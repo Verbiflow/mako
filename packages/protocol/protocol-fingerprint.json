@@ -4,7 +4,7 @@
       "PROTOCOL_VERSION": 1,
       "LINK_VERSION": 45
     },
-    "sha256": "668b64062c5e61211eb85883f001cb0b5bfabb3c8454154dff275300684c865d",
+    "sha256": "bbfeea04f77be1eb812192a6fc49e6b3e117da0e71135a2e684e90c7c6ab2970",
     "keys": {
       "access-choices:ACCESS_CHOICES_MAX": "e29c9c180c6279b0",
       "access-choices:ACCESS_CHOICES_PATH": "6760ec130fb00f9a",
@@ -79,8 +79,8 @@
       "apex-cloud:AccountApexesAnswerSchema": "6368f72d80f485ef",
       "apex-cloud:ApexCloudFinCallSchema": "acf8f9e6839ee085",
       "apex-cloud:ApexCloudFinChannelSchema": "7dc7b9047129a846",
-      "apex-cloud:ApexFinCallAnswerSchema": "99b916576e21eb61",
-      "apex-cloud:ApexFinCallRefusalSchema": "53b5ea89253beb34",
+      "apex-cloud:ApexFinCallAnswerSchema": "4af0d9521c1c0a29",
+      "apex-cloud:ApexFinCallRefusalSchema": "7ff3711116cc6558",
       "apex-cloud:ApexFinCallSchema": "95fcca4e1adcffa2",
       "apex-cloud:ApexFinChannelSchema": "a77157931eb18a33",
       "apex-cloud:CloudThreadIdSchema": "126d080543f3a21d",
@@ -1081,6 +1081,10 @@
       {
         "sha256": "668b64062c5e61211eb85883f001cb0b5bfabb3c8454154dff275300684c865d",
         "reason": "NUMBERED_PARAM moved from live-form.ts to socket.ts with the same value, numbered, so Electron's main process doesn't load it at start; nothing on the wire changed. test:protocol's 'a gateway says the owner's number of each update only on a connection that said it reads them' proves the parameter still reads the same both ways"
+      },
+      {
+        "sha256": "bbfeea04f77be1eb812192a6fc49e6b3e117da0e71135a2e684e90c7c6ab2970",
+        "reason": "The account's relayed-call answer gains the refusal reason fenced. A host from before it can't parse such an answer and reads it as a lost call, so it keeps a stop and closes no edge (scripts/test-machine-cloud-fin-relay.ts, a refusal it can't read closes nothing); no gateway sends it until the account relays the fence."
       }
     ]
   },

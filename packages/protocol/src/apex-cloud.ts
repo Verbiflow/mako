@@ -110,9 +110,12 @@ export function apexCloudCaller(call: ApexFinCall, cloudThread: string): ApexFin
  * Why the account didn't pass a call on, or what became of it: `forbidden`, the call isn't this Apex's on a Fin of its
  * own tree's records; `offline`, the Fin's device isn't connected; `unsupported`, its Mako is from before it took a
  * relayed call; `lost`, it went and no answer came, so whether it was done isn't known (ask again with the same key);
- * `failed`, its host answered with a failure, said in `why`; `invalid` and `too-large`, it isn't a call.
+ * `failed`, its host answered with a failure, said in `why`; `invalid` and `too-large`, it isn't a call; `fenced`, the
+ * Fin's cloud Thread takes no calls because of a return, its fence's title in `why` (`RETURN_FENCE_TITLES` in
+ * `./moves` when the return ended it for good), as a call straight to that Thread is refused. A reader from before
+ * `fenced` can't parse the answer, and reads it as a call whose answer was lost.
  */
-export const ApexFinCallRefusalSchema = z.enum(["forbidden", "offline", "unsupported", "lost", "failed", "invalid", "too-large"])
+export const ApexFinCallRefusalSchema = z.enum(["forbidden", "offline", "unsupported", "lost", "failed", "invalid", "too-large", "fenced"])
 export type ApexFinCallRefusal = z.infer<typeof ApexFinCallRefusalSchema>
 
 /** The account's answer: the Fin's host's own value, or why not. */
