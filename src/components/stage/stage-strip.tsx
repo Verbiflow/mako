@@ -1,4 +1,5 @@
 import { personNow } from "@/state/screen-origin"
+import { drivePath } from "@mako/protocol/local-folder"
 import { IconAction } from "@/components/ui/kit"
 import { ShareButton } from "@/components/share/share-button"
 import { StillMark } from "@/components/transcript/message-avatar"
@@ -56,10 +57,12 @@ export function StageStrip({
   const shownTab = sessionTabs.find((tab) => tab.id === onScreenTab(here))
   const shownRef = shownTab?.kind === "session" ? shownTab.ref : undefined
   const refCwd = useWorktrees((state) => (shownRef ? workingFolder(state, shownRef) : undefined))
-  const checkoutCwd =
+  const reportedCwd =
     here.cwd ??
     (shownTab?.kind === "draft" ? shownTab.draft.cwd : refCwd ?? shownTab?.presence?.cwd) ??
     (bound || remote?.workspace === workspaceCwd ? undefined : workspaceCwd)
+  // A tab's presence can come from a device on an older build, in a harness's extended spelling (`\\?\C:\…`).
+  const checkoutCwd = reportedCwd && drivePath(reportedCwd)
   // A remote path can happen to name a different local checkout.
   const elsewhere = bound ? shownTab?.kind === "session" && shownTab.presence?.elsewhere : active.elsewhere
   // Observe the existing strip, which has geometry even before its app's first answer.

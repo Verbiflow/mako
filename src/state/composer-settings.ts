@@ -16,6 +16,7 @@ import {
   acpForThread,
   acpStore,
   activeAcp,
+  replyAgent,
   type AcpConversation,
 } from "@/state/acp-state"
 import { store } from "@/state/session"
@@ -51,7 +52,7 @@ export function liveSettingsTarget(
   conversation: AcpConversation
 ): ComposerTarget {
   const binding = conversation.control?.bindings.find((item) => item.id === conversation.replyBindingId)
-  const harness = binding?.provider ?? conversation.harness
+  const harness = replyAgent(conversation)
   return resolveSettingsTarget({
     harness,
     live: { id: conversation.key, harness, cwd: conversation.cwd, path: binding?.path ?? conversation.threadPath, elsewhere: conversation.elsewhere },

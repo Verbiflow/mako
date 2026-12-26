@@ -17,8 +17,14 @@ import { RefusedAnswerSchema, callChanges, callerOf, callerRefusal, noteCall, ty
 import { ControlPreviewSchema, type ControlPreview } from "@mako/control-runtime/preview-contracts"
 import { z } from "zod"
 
-/** Whether another host answered a call, and its answer as that host encoded it. */
-export type RoutedCall = { handled: false } | { handled: true; value: EncodedValue }
+/**
+ * Whether another host answered a call, and its answer as that host encoded it. `elsewhere`: a call to be answered here
+ * alone (`invokeHere`) is about a conversation another host owns now, and went nowhere.
+ */
+export type RoutedCall = { handled: false; elsewhere?: true } | { handled: true; value: EncodedValue }
+
+/** A call made to be answered here (`invokeHere`) whose conversation another host owns now. */
+class CalledElsewhereError extends Error {}
 
 /** Where each domain declares the methods it answers. */
 export interface HostMethodsOptions {
@@ -28,8 +34,8 @@ export interface HostMethodsOptions {
    */
   stopping?: HostStopping
   fixtureDesk: boolean
-  /** A call about a conversation another host owns is answered there. */
-  route(channel: HostChannel, args: unknown[]): Promise<RoutedCall>
+  /** A call about a conversation another host owns is answered there; with `here`, it's said `elsewhere` instead. */
+  route(channel: HostChannel, args: unknown[], here?: true): Promise<RoutedCall>
   /** A history-paging client gets each reply's history as pages. */
   presentHistory<Result>(value: Result): Result
   /** Notes each call by its channel alone, for the trail a crash report carries. */
@@ -64,7 +70,7 @@ export interface HostMethodsOptions {
 /** The host's method table: each domain declares its methods here, and the socket calls them. */
 export class HostMethods implements MethodTable {
   /** Each call's value, encoded once for whichever transport carries it. */
-  private readonly calls = new Map<HostChannel, (args: unknown[]) => Promise<EncodedValue>>()
+  private readonly calls = new Map<HostChannel, (args: unknown[], here?: boolean) => Promise<EncodedValue>>()
   private preview: ((args: unknown[]) => Promise<ControlPreview | null>) | undefined
   private readonly videos = new Map<VideoRead, (args: unknown[]) => Promise<Uint8Array>>()
   private readonly lifetime: HostCallLifetime
@@ -84,7 +90,7 @@ export class HostMethods implements MethodTable {
     // Built at the call's first use rather than when the host starts.
     let schema: HostCallInput<Channel> | undefined
     // Each answer is delivered inside the call's work, so the event-loop monitor names a slow encode with its call.
-    const call = <Answer>(args: unknown[], local: (value: Awaited<Result>) => Answer, encoded: (value: EncodedValue) => Answer) => this.answering(() => this.lifetime.run(() => this.options.work.run(channel, async () => {
+    const call = <Answer>(args: unknown[], local: (value: Awaited<Result>) => Answer, encoded: (value: EncodedValue) => Answer, here = false) => this.answering(() => this.lifetime.run(() => this.options.work.run(channel, async () => {
       this.refuseOutsideFixture(channel)
       // SAFETY: the schema is selected by this exact Channel and parses every argument; TypeScript loses that key/output correlation when indexing the heterogeneous table.
       const parsed = (schema ??= hostCallSchema(channel)).parse(args) as HostArguments<Channel>
@@ -105,13 +111,15 @@ export class HostMethods implements MethodTable {
       // An answer already encoded, the owner's or another call's, had its history paged by whoever encoded it.
       let value: Awaited<Result>
       try {
-        const owner = await this.options.route(channel, parsed)
+        const owner = await this.options.route(channel, parsed, here || undefined)
+        if (!owner.handled && owner.elsewhere) throw new CalledElsewhereError()
         if (owner.handled) {
           if (changes) noteCall(channel, caller, "done", hostCorrelation())
           return encoded(owner.value)
         }
         value = await listener(...parsed)
       } catch (error) {
+        if (error instanceof CalledElsewhereError) throw error
         this.failed.note(channel, { error })
         if (changes) noteCall(channel, caller, "failed", hostCorrelation())
         throw error
@@ -122,7 +130,7 @@ export class HostMethods implements MethodTable {
     }))).catch((error: Error) => {
       throw stoppedCallError(error)
     })
-    this.calls.set(channel, (args) => call(args, encodeRuntimeValue, (value) => value))
+    this.calls.set(channel, (args, here) => call(args, encodeRuntimeValue, (value) => value, here))
     if (channel === "mako:control-preview") {
       const preview = ControlPreviewSchema.nullable()
       this.preview = (args) => call(args, (value) => preview.parse(value), (value) => preview.parse(decodeRuntimeValue(value)))
@@ -139,7 +147,25 @@ export class HostMethods implements MethodTable {
    * Every value is encoded here, once: the socket and the gateway carry the same text to the caller.
    * `socket`: the call came through the socket from a process on this computer (`SocketCall`); absent for the host's own code and the gateway.
    */
-  async invoke(channel: string, args: unknown[], client = "web", history = hostHistoryPaging(), correlationId?: string, socket?: SocketCall): Promise<EncodedValue> {
+  invoke(channel: string, args: unknown[], client = "web", history = hostHistoryPaging(), correlationId?: string, socket?: SocketCall): Promise<EncodedValue> {
+    return this.invokeOn(channel, args, client, history, correlationId, socket, false)
+  }
+
+  /**
+   * A call this host answers itself or not at all, with every check `invoke` makes: one about a conversation another
+   * host owns now is answered undefined, never sent on there. It's decided where every call is routed, so a
+   * conversation that moved away meanwhile is never taken for this host's (`mako:live-resend`).
+   */
+  async invokeHere(channel: HostChannel, args: unknown[], client: string): Promise<EncodedValue | undefined> {
+    try {
+      return await this.invokeOn(channel, args, client, hostHistoryPaging(), undefined, undefined, true)
+    } catch (error) {
+      if (error instanceof CalledElsewhereError) return undefined
+      throw error
+    }
+  }
+
+  private async invokeOn(channel: string, args: unknown[], client: string, history: boolean, correlationId: string | undefined, socket: SocketCall | undefined, here: boolean): Promise<EncodedValue> {
     if (isClientCall(channel)) throw new Error(CLIENT_CALL_ON_SOCKET)
     this.refuseOutsideFixture(channel)
     if (channel === "mako:control-preview" || isVideoRead(channel) || channel === "mako:control-preview-frame") throw new Error("Preview delivery requires a matching binary-capable client. Update the Mako client and host.")
@@ -158,7 +184,7 @@ export class HostMethods implements MethodTable {
     // or a forward, retaining the correlation that guards a read against returning in a loop.
     const origin = correlationId === undefined ? safeCorrelation(hostCorrelation()) : safeCorrelation(correlationId) ?? crypto.randomUUID()
     this.repeated.note(client, channel, args, origin)
-    return withHostClient(client, () => call(args), history, origin, socket)
+    return withHostClient(client, () => call(args, here), history, origin, socket)
   }
 
   /** The same validated handler and client authority, without serializing pixels. */
@@ -195,7 +221,7 @@ export class HostMethods implements MethodTable {
   }
 
   /** A method's handler, once the domain declaring it has loaded. */
-  private async declared(channel: HostChannel): Promise<(args: unknown[]) => Promise<EncodedValue>> {
+  private async declared(channel: HostChannel): Promise<(args: unknown[], here?: boolean) => Promise<EncodedValue>> {
     const ready = this.calls.get(channel)
     if (ready) return ready
     await this.options.declaring(channel)

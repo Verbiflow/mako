@@ -34,7 +34,10 @@ export function selectedCheckout(git: GitStatus) {
   }
 }
 
-/** A local checkout head tells us about a linked worktree. Only Git status names the selected branch. */
+/**
+ * A local checkout head tells us about a linked worktree. Only Git status names the selected branch. `cwd` is in a
+ * local drive's plain spelling, as the host reads Git in it: `useOnScreen` and the stage strip give it so.
+ */
 export function useCurrentCheckout(cwd?: string, device?: string) {
   const { focus, transition, held, failure, snapshot } = useWorkspaceGit()
   const sameDevice = focus.elsewhere ? !!device && device === focus.device : !device

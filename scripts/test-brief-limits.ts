@@ -199,7 +199,8 @@ test("a placed Fin gets a long boundary whole: as a boundary where it's kept, in
       checkoutOf: async (remote) => (remoteKey(remote) === remoteKey(REMOTE) ? { folder: world.root } : { refused: "not found" }),
     })
     const methods = new HostMethods({ fixtureDesk: false, route: async () => ({ handled: false }), presentHistory: (v) => v, breadcrumb: () => {}, declaring: async () => {}, work: unwatchedWork })
-    declareAgentMethods(methods, () => world.agents)
+    // Each device grants the others' Apexes, as a paired device's trust does: an Apex call without one is refused.
+    declareAgentMethods(methods, () => world.agents, async () => undefined)
     const served = await serveHostThroughGateway(await gateway.connectRuntime(), { runtimeId: `d-${id}`, build: "test", invoke: (channel, args, client, history, correlationId) => methods.invoke(channel, args, client, history, correlationId) })
     const entry = { id, name, world, close: async () => { served.close(); await world.close() } }
     devices.push(entry)

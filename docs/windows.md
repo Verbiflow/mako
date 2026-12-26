@@ -72,6 +72,7 @@ Live [device connections](device-network.md) and provider resume need separate c
 | Stopping the host | SIGTERM | SIGTERM | `mako-host stop` (Windows has no SIGTERM), Ctrl-Break | `prove.mjs`, the installer smoke |
 | Sign-in flows that need a terminal | `script` | `script` | A ConPTY bridge | `test-windows-launch.ts` (the bridge, not a real sign-in) |
 | Projects by typed path | `/…`, `~/…` | Same | Also `C:\…`, `C:/…`, `~\…`; shares are opened only when asked, device paths never | `test-host-paths.ts` |
+| A harness's folder in the extended spelling | — | — | Codex reports `\\?\C:\…`. The host takes it in as `C:\…` (`drivePath`) wherever it arrives: the catalog's listed rows, Codex's thread replies, saved journals and the thread index. The window converts what's on screen too, for a device on an older build | `test-harness-folder-spelling.ts`, `test-codex-protocol.ts`, `test-stage-layout.ts`, `test-outside-worktrees.tsx` |
 | A Thread's app (`thread-processes`) | `ps` | `ps`, `/proc` | One CIM query, kept 1.5 s; ports by `Get-NetTCPConnection` | `prove-thread-app.ts` |
 | Local Control (`mako-control`) | Unix socket | Unix socket | `mako-control.cmd`, proven pipes, a relay to the task's worker | `prove.mjs`, the installer smoke |
 | Computer use | cua-driver (AX) | cua-driver (AT-SPI, X11) | cua-driver for Windows (UI Automation), shipped beside `Mako.exe`, proving itself to the host | `windows-control.yml`, the installer smoke |

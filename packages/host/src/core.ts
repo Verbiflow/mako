@@ -64,7 +64,7 @@ const CATALOGUED_FRESH_MS = 10 * 60_000
 
 /** The domains every window uses, built together, and what the socket asks of them. */
 export interface Core {
-  route(channel: HostChannel, args: unknown[]): Promise<RoutedCall>
+  route(channel: HostChannel, args: unknown[], here?: true): Promise<RoutedCall>
   presentHistory<Result>(value: Result): Result
   /** What a window on this Mac reads: a signed file, or a path in its open workspace (`readWindowFile`). */
   file(request: Request, client?: string): Promise<Response>
@@ -374,7 +374,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
   declareAttributionMethods(methods, () => late.attribution)
   declareGitAndSetupMethods({ methods, turnMedia, environment, workspaces, threads, pullChecks, withHost, git, secrets, shell, late, preferences, store, fixtureDesk, live, catalog, oneShotRoutes, helperOrigin, emit, harnesses, workspace, cloudMachine, carriedFiles, providerHost, cloudConversations })
   const { journalBackups, warmLaunch, usageDigest, usage } = openUsage({ providerHost, finDefaults, environment, late, shell, methods, tools, control, workspace, machine, fixtureDesk, preferences, config, machineLink, preferenceListeners, emit, harnesses, workspaces, catalog, store, enrollment, deviceInventory, publicationOwner, threads, publication, records, appUpdates, watchReadings, pinnedBuilds })
-  const { arrival, deviceArrivals } = openArrivals({ config, git, machineLink, workspaceClients, machineWorkspace, preferences, catalog, harnesses, live, threads, late, shell, opened, environment, carryHome, fixtureDesk, deviceTrust, records, refreshMcp, workspaces, recipeApprovals, methods, cloudConversations })
+  const { arrival, deviceArrivals } = openArrivals({ config, git, machineLink, workspaceClients, machineWorkspace, preferences, catalog, harnesses, live, threads, late, shell, opened, environment, carryHome, fixtureDesk, deviceTrust, records, refreshMcp, workspaces, recipeApprovals, methods, cloudConversations, publicationOwner })
   /** The Thread's files outside its folder that this machine's journal ties to it, with strong evidence: what a carry takes. */
   const threadOutside = (thread: ThreadId) => late.attribution?.outside(thread).filter((entry) => entry.evidence === "strong").map(({ path, access, secret }) => ({ path, access, secret })) ?? []
   const threadHistory = (thread: ThreadId) => late.attribution?.threadHistory(thread)
@@ -382,7 +382,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
   /** The Thread's notes files on this machine, which go back with it. */
   const threadNotes = (thread: ThreadId) => redactHeld(late.conversations?.apexes?.carriedNotes(thread), variableValues.redaction())
   const { peerHistory, conversationMedia, desktopHistory, machineTracker, unwatchSaves } = openHistories({ arrival, threads, git, environment, shell, machineLink, workspaceClients, live, catalog, variableValues, threadOutside, threadHistory, threadTree, threadNotes, late, turnMedia, opened, methods, config, enrollment, publicationOwner, publication, historyIndex, movesUnderWay, reportWindow, deviceInventory, cloudConversations, accountProject, sessions, UPLOADS_RETRY_MS, UPLOADS_RECONCILE_MS, emit, devicesLink })
-  declareCoreConversationMethods({ methods, toolRefusals, late, cloudConversations, deviceInventory, peerHistory, journalBackups, deviceTrust, cloudHandOffs, git, sessions, variableValues, turnMedia, conversationMedia, opened, harnesses, threads, workspaces, workspaceMovers, lifecycle, telemetry, conversationFiles, workspace, emit, accessChoices, finDefaults, deviceArrivals, arrival, machineWorkspace, machineLink, workspaceClients, live, catalog, environment, threadOutside, threadHistory, threadTree, threadNotes })
+  declareCoreConversationMethods({ methods, toolRefusals, late, cloudConversations, deviceInventory, peerHistory, journalBackups, deviceTrust, cloudHandOffs, git, sessions, variableValues, turnMedia, conversationMedia, opened, harnesses, threads, workspaces, workspaceMovers, lifecycle, telemetry, conversationFiles, workspace, emit, accessChoices, finDefaults, deviceArrivals, arrival, machineWorkspace, machineLink, machineRunner, workspaceClients, live, catalog, environment, threadOutside, threadHistory, threadTree, threadNotes })
   const { application, builds } = openApplication({ methods, owner, late, devicesLink, deviceTrust, syncAreas, shell, live, native, runs, admission, appUpdates, wake, cloudHandOffs, handOffUnavailable, emit, web, crashes, config, fixtureDesk, environment, opened, sessions, watchBackend })
   appUpdates.start()
   linuxUpdates?.start((name, everyMs, run, firstAfterMs) => shell.jobs.every(name, everyMs, run, { firstAfterMs }))

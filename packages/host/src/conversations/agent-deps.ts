@@ -79,6 +79,11 @@ export interface AgentsDeps {
   /** `thread_history`'s tools, for `agents_read`'s `search` of one Fin; absent until the host builds them. */
   history?: () => ThreadHistoryTools | undefined
   store(): ThreadStore | undefined
+  /**
+   * The account this device is signed in to now (`LiveDependencies.publicationOwner`): a Fin placed here is admitted
+   * under it, and starts only while it still is (`ThreadStore.markPlacedStart`). None on a host that publishes nothing.
+   */
+  owner?(): string | undefined
   catalog: Pick<ThreadCatalog, "nativePath" | "ref" | "page" | "activity" | "subscribe" | "announce"> & Partial<Pick<ThreadCatalog, "readRef">>
   jobs: HostJobs
   live: Live
