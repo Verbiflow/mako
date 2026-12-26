@@ -43,7 +43,7 @@ const { submitTransfer } = await import("../src/state/live-transfers")
 const { acp } = await import("../src/state/acp")
 const { restorePendingStart } = await import("../src/state/acp-start")
 const { acknowledgeLiveAction } = await import("../src/state/live-actions")
-const { watchDoor, watchReads } = await import("./live-door-watch")
+const { fromWindowCode, watchDoor, watchReads, writerOf } = await import("./live-door-watch")
 
 const door = watchDoor(acpStore, receivingLive)
 // Every read of a conversation's snapshot on either bridge, made with no read of it out (`readLive`), is caught.
@@ -69,6 +69,25 @@ async function through(what: string, id: string, act: () => void | Promise<void>
   assert.deepEqual(bypassed(), [], `${what}: read through the window's one read`)
 }
 
+// The watch reads a stack with either separator (a Windows checkout's has backslashes): the store's frames, its own and
+// asWindow's are passed, the writer named, and the window's code told from a suite's.
+{
+  const stack = (writer: string) => ["Error: where",
+    "    at Object.set (C:\\work\\mako\\src\\state\\store.ts:52:44)",
+    "    at <anonymous> (C:\\work\\mako\\scripts\\live-door-watch.ts:49:57)",
+    "    at <anonymous> (C:\\work\\mako\\src\\state\\acp-state.ts:907:27)",
+    "    at asWindow (C:\\work\\mako\\src\\state\\screen-origin.ts:39:12)",
+    "    at removeAcpConversation (C:\\work\\mako\\src\\state\\acp-state.ts:907:3)",
+    `    at ${writer}`,
+    "    at process.processTicksAndRejections (node:internal/process/task_queues:105:5)"].join("\n")
+  const fromWindow = writerOf(stack("forgetLive (C:\\work\\mako\\src\\state\\live-recovery.ts:1283:3)"))
+  assert.equal(fromWindow, "at forgetLive (C:\\work\\mako\\src\\state\\live-recovery.ts:1283:3)", "a Windows stack's writer is named")
+  assert.equal(fromWindowCode(fromWindow), true, "as the window's code")
+  const fromSuite = writerOf(stack("<anonymous> (C:\\work\\mako\\scripts\\test-live-refresh.ts:779:5)"))
+  assert.equal(fromSuite, "at <anonymous> (C:\\work\\mako\\scripts\\test-live-refresh.ts:779:5)", "a suite's writer is named")
+  assert.equal(fromWindowCode(fromSuite), false, "and not taken for the window's code")
+}
+
 // The watch itself: what its host said, written around the door, is caught; through it, it isn't.
 {
   const id = "watched"
@@ -76,7 +95,10 @@ async function through(what: string, id: string, act: () => void | Promise<void>
   updateAcpConversation(id, (current) => ({ ...current, sending: true }))
   assert.deepEqual(door.strays.splice(0), [], "what only the window says needs no door")
   updateAcpConversation(id, (current) => current.kind === "live" ? { ...current, permission: approval("around") } : current)
-  assert.deepEqual(door.strays.splice(0).map(({ key, fields }) => ({ key, fields })), [{ key: id, fields: ["permission"] }], "a host's word written around the door is caught")
+  const written = door.strays.splice(0)
+  assert.deepEqual(written.map(({ key, fields }) => ({ key, fields })), [{ key: id, fields: ["permission"] }], "a host's word written around the door is caught")
+  // Named by what wrote it, a write that runs in no scope of the window's (`asWindow`) as a removal does: this suite.
+  assert.match(written[0]?.by ?? "", /scripts\/test-live-door\.ts/, `named by its writer, not ${written[0]?.by}`)
   receiveLive(id, { from: "answer" }, () => updateAcpConversation(id, (current) => current.kind === "live" ? { ...current, permission: null } : current))
   assert.deepEqual(door.strays.splice(0), [], "and through it, isn't")
   // A removal counts as a change does: an unlisting around the door is caught, and through it, or as the window's own
@@ -93,6 +115,14 @@ async function through(what: string, id: string, act: () => void | Promise<void>
   const forgotten = door.strays.splice(0)
   assert.deepEqual(forgotten.map(({ key, fields }) => ({ key, fields })), [{ key: id, fields: ["removed"] }], "the window's own removal around the door is caught")
   assert.match(forgotten[0]?.by ?? "", /src\/state\/live-recovery\.ts/, `named by the window's code, not ${forgotten[0]?.by}`)
+  // However short a stack this process keeps: the writer is below the store's frames, asWindow's and the watch's own.
+  const limit = Error.stackTraceLimit
+  Error.stackTraceLimit = 3
+  recovery.applyLiveSnapshot(snapshot(id, "g1.watchroot.a", 2))
+  recovery.forgetLive(id)
+  Error.stackTraceLimit = limit
+  const deep = door.strays.splice(0)
+  assert.match(deep[0]?.by ?? "", /src\/state\/live-recovery\.ts/, `named however short the stack kept, not ${deep[0]?.by}`)
   recovery.applyLiveSnapshot(snapshot(id, "g1.watchroot.a", 2))
   recovery.unlistLive([id])
   recovery.applyLiveSnapshot(snapshot(id, "g1.watchroot.a", 3))
