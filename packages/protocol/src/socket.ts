@@ -252,7 +252,9 @@ type Connection = {
    * once the socket is heard, or, if it's dropped, answered as never sent unless a frame of its id already went
    * (`written`), so a write is never left uncertain in a socket already under suspicion.
    */
-  check?: { deadline: number; timer: ReturnType<typeof setTimeout>; sent?: number; onPong?: (ms: number) => void; held?: Array<() => void> }
+  check?: { deadline: number; timer: ReturnType<typeof setTimeout>; sent?: number; onPong?: (ms: number) => void; held?: Array<() => void>; arrived?: number }
+  /** What reaches its socket's connection below its messages, where it can be seen (`ClientSessionOptions.arrivals`). */
+  arrivals?: ConnectionArrivals
   /**
    * The calls with a frame written, by id: a drop answers any other `not-applied`, for its caller to repeat. One id can
    * have several waiters, a call and its repeats, so a call is never sent only if none of its frames was written: held by
@@ -313,7 +315,7 @@ function checkConnection(connection: Connection, slackMs: number, shown: () => n
   const deadline = Date.now() + answerMs
   const pending = connection.check
   if (pending && pending.deadline <= deadline) return
-  const timer = setTimeout(connection.drop, answerMs)
+  const timer = setTimeout(() => unanswered(connection), answerMs)
   timer.unref?.()
   if (pending) {
     clearTimeout(pending.timer)
@@ -323,10 +325,34 @@ function checkConnection(connection: Connection, slackMs: number, shown: () => n
   }
   const check: Connection["check"] = { deadline, timer, onPong }
   connection.check = check
-  void connection.socket.then(() => {
+  void connection.socket.then((socket) => {
     if (connection.check !== check) return
+    // Only what reaches the connection after this ping answers it.
+    check.arrived = connection.arrivals?.bytesArrived(socket)
     if (write(connection, PING) && onPong) check.sent = Date.now()
   }, () => undefined)
+}
+
+/**
+ * A check's deadline passed with no frame delivered. Where what reaches its connection can be seen (`arrivals`), it's
+ * decided once what came in by now has been read off the connection, and bytes that reached it after the ping answer
+ * it, as any frame after a ping does, though not delivered yet: a frame can wait long after its bytes came in, behind a
+ * hold of this process's loop or its threadpool (the gateway's frames come compressed, and are inflated there), and a
+ * connection that answered isn't ended for that. What the check held goes then. A connection whose bytes are never
+ * delivered is still ended once nothing has been heard for `silentMs`, by the heartbeat, which counts only what's
+ * delivered. Where they can't be seen, the deadline ends the connection, as it always did.
+ */
+function unanswered(connection: Connection): void {
+  const check = connection.check
+  const arrivals = connection.arrivals
+  if (!check || !arrivals) return connection.drop()
+  arrivals.afterIO(() => {
+    if (connection.check !== check || connection.stopping) return
+    const now = connection.ready && arrivals.bytesArrived(connection.ready)
+    if (check.arrived === undefined || now === undefined || now <= check.arrived) return connection.drop()
+    clearCheck(connection)
+    for (const send of check.held ?? []) send()
+  })
 }
 
 export type ClientSessionOverSockets = ClientSession & SshClient & {
@@ -373,6 +399,18 @@ export type ClientSessionOverSockets = ClientSession & SshClient & {
   heardOn?(stream: StreamId, heard: () => void): () => void
 }
 
+/**
+ * What reaches a connection below its messages, where this runtime can see it (the host's `SocketArrivals`): the
+ * bytes its connection has read, which come in before its frames are delivered, and the turn after which what came in
+ * by now has been read off every connection.
+ */
+export interface ConnectionArrivals {
+  /** The bytes that have reached `socket`'s own connection so far, or undefined where that can't be seen. */
+  bytesArrived(socket: MessageSocket): number | undefined
+  /** Runs `run` once what has come in by now has been read off this runtime's connections: an I/O turn in Node. */
+  afterIO(run: () => void): void
+}
+
 export type ClientSessionOptions = {
   /** Release a failed route before a proxy finishes the socket close handshake. */
   onDrop?: () => void
@@ -413,6 +451,11 @@ export type ClientSessionOptions = {
    * renewals are too small to matter and aren't said. It must not throw.
    */
   carried?: (endpoint: ClientEndpoint, frame: CarriedFrame) => void
+  /**
+   * What reaches each connection below its messages: a check whose ping's answer reached the connection but isn't
+   * delivered yet keeps it (`unanswered`). Without it, a check is answered by delivered frames alone.
+   */
+  arrivals?: ConnectionArrivals
 }
 
 /** A media watch on a connection: a Thread's, or a device's own on its runtime endpoint. */
@@ -495,6 +538,7 @@ export function clientSessionOverSockets(
       }),
       ready: undefined,
       heard: Date.now(),
+      ...(options.arrivals && { arrivals: options.arrivals }),
       drop: () => {
         // Closed at once, even while it's opening: a socket left to open after it was given up holds its dial.
         void connection.made.then((socket) => socket.close(4000, "silent"), () => undefined)
