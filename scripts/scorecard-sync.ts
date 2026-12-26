@@ -24,7 +24,7 @@ import { latestPendingQuestion } from "@mako/host/contracts/live-questions"
 import { assertOwnHarnessStores } from "./lib/proof-host.ts"
 import { boundedCommand, openTunnel, SSH_OPTIONS, tunnelArgs } from "./lib/scorecard-command.ts"
 import { listedAfter, listedWords, listingTimes, opened, openedFor, ownerWatched, railOpen, routeWords, stampedBefore, untilWatched, type Route } from "./lib/scorecard-rail-open.ts"
-import { FAMILY, KINDS, laterOf, retained, sampler, scoreCard, StatusSchema, words, type Kind } from "./lib/scorecard-compare.ts"
+import { attempt, FAMILY, KINDS, laterOf, retained, sampler, scoreCard, StatusSchema, words, type Kind } from "./lib/scorecard-compare.ts"
 import { restoreAtStart } from "./lib/scorecard-restore.ts"
 import { fakeCloud, type Delivered } from "./lib/sync-bench-cloud.ts"
 import { accepted, askStop, boundedCall, connected, connectFailure, DRIVER_GONE, DRIVER_SILENCE_MS, FOLDERS_MS, HOST_STOP_MS, peer, spawned, stopDevice, StoppedSchema, watchSilence, type Peer, type Stopped } from "./lib/scorecard-peer.ts"
@@ -172,6 +172,16 @@ if (!Number.isInteger(DISTURB_ROUNDS) || DISTURB_ROUNDS < 1) throw new Error(`--
 /* ---------------------------------------------------------- the kinds */
 
 // Each schema is made once here: one made in a function is made and compiled again on every call.
+/** What a device's host holds of a conversation: sizes in characters, and its resident memory in bytes where `ps` says it. */
+interface HostHeld {
+  baseBytes: number
+  baseEntries: number
+  inlineImages: number
+  blockBytes: number
+  rss?: number
+}
+/** What a host's window reads of a conversation (`mako:live-snapshot`), as far as what it holds is measured. */
+const HeldSchema = z.object({ base: z.object({ entries: z.array(z.unknown()) }).loose().nullish(), blocks: z.array(z.unknown()).optional() }).loose().nullable()
 const TextSchema = z.string()
 const CountSchema = z.number()
 const RestoredSchema = z.object({ ms: z.number(), held: z.boolean() })
@@ -719,6 +729,19 @@ async function device(): Promise<void> {
       return held?.kind === "live" ? { status: held.session.status, revision: held.revision, ...(held.epoch !== undefined && { epoch: held.epoch }) } : null
     },
     counts: async () => ({ events: Object.fromEntries(carried.events), reads: carried.reads, rereads }),
+    /**
+     * What this host holds of the conversation, read as its own window reads it: the history page's size and entries,
+     * the images carried in it inline, the live blocks' size, and the host process's resident memory where `ps` says it.
+     */
+    held: async (args) => {
+      const snapshot = HeldSchema.parse(await call("mako:live-snapshot", [TextSchema.parse(args.conversation)]))
+      const base = JSON.stringify(snapshot?.base ?? null)
+      const held: HostHeld = { baseBytes: base.length,
+        baseEntries: snapshot?.base?.entries.length ?? 0, inlineImages: base.split('"kind":"inline"').length - 1, blockBytes: JSON.stringify(snapshot?.blocks ?? []).length }
+      const kb = process.platform === "win32" || !child?.pid ? undefined : spawnSync("ps", ["-o", "rss=", "-p", String(child.pid)], { encoding: "utf8", timeout: 5_000 }).stdout?.trim()
+      if (kb) held.rss = Number(kb) * 1024
+      return held
+    },
     prompts: async () => prompts.map((text) => text.slice(0, 4000)),
     heard: async (args) => prompts.some((text) => text.includes(TextSchema.parse(args.text))),
     dumpPrompt: async (args) => void writeFileSync(TextSchema.parse(args.path), prompts.join("\n\n=====\n\n")),
@@ -1419,6 +1442,10 @@ async function driver(): Promise<void> {
     // Each device's records under its role, so the owner's uploads aren't mixed with the watcher's.
     records: Object.fromEntries(Object.entries(since(deliveredBefore.records, deliveredAfter.records)).map(([key, taken]) => [key.replace(ownerHost.deviceId, "owner").replace(watcherHost.deviceId, "watcher"), taken])),
   } satisfies Delivered
+  // What the owner's host holds of the main conversation once the steady rounds are done, apart from every sample: a
+  // read that fails is said in its place.
+  const ownerHeld = await attempt(() => owner.ask("held", { conversation }))
+  progress(`the owner's host holds ${JSON.stringify(ownerHeld)}`)
   const steadyBytes = { ownerUp: ownerLink.bytes.up - bytesBefore.owner.up, watcherDown: watcherLink.bytes.down - bytesBefore.watcher.down, ...(directLink && { directDown: directLink.bytes.down - (bytesBefore.direct.down ?? 0) }), delivered }
   for (const disturbance of ["cut", "stall", "owner-stall"] as const)
     for (let round = 0; round < DISTURB_ROUNDS; round++) for (const kind of kinds) await item(kind, round, disturbance)
@@ -1438,6 +1465,7 @@ async function driver(): Promise<void> {
     card,
     opens,
     steadyBytes,
+    ownerHeld,
     driverLoop,
     // What the owner's direct listener carried: none of the watcher's calls or updates means it went through the cloud.
     ...(values.direct && { direct: { port: directPort, carried: directLink?.bytes, reading: await owner.ask("call", { channel: "mako:direct-routes-reading", args: [] }) } }),

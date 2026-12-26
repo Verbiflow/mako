@@ -73,8 +73,11 @@ export interface Replayed {
     table: string
     retained: unknown[]
   }
-  /** The asks made after each raw sample, and the samples as the comparison left them, what came after included. */
-  later: { asks: Asked[]; samples: Sample[] }
+  /**
+   * The asks made after each raw sample, the samples as the comparison left them, what came after included, and the
+   * owner's desk, which answers no op of its own past the item's (it has no `held`).
+   */
+  later: { asks: Asked[]; samples: Sample[]; owner: Desk }
 }
 
 const CONVERSATION = "conversation-main"
@@ -267,7 +270,7 @@ export async function replay(comparison: Comparison, fixtures: readonly Fixture[
   })
   // The raw samples as the raw comparison made them; what came after each is the later part's.
   const rawSamples = samples.map(({ later: _later, ...sample }) => sample)
-  return { raw: { samples: rawSamples, progress, asks: raw, links, card, table, retained: comparison.retained(samples) }, later: { asks: laterAsks, samples } }
+  return { raw: { samples: rawSamples, progress, asks: raw, links, card, table, retained: comparison.retained(samples) }, later: { asks: laterAsks, samples, owner: desks.owner } }
 }
 
 const DIGEST = { kind: "inline", sha256: "same", size: 10 }

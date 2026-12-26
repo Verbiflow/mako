@@ -285,7 +285,7 @@ const SETTLE_MS = 30_000
 type Look<D extends Desk> = { owner: D; watcher: D; id: string; kind: Kind; n: number; raw: Readonly<Sample>; drew: Drew | undefined; madeAt: number; now: () => number; sleep: (ms: number) => Promise<void> }
 
 /** `work`'s record, or why it failed: one part's failure is said in that part, and the others are still read. */
-async function attempt<T>(work: () => Promise<T>): Promise<T | Failed> {
+export async function attempt<T>(work: () => Promise<T>): Promise<T | Failed> {
   try {
     return await work()
   } catch (error) {

@@ -3,7 +3,7 @@ import { readFileSync, writeFileSync } from "node:fs"
 import { fileURLToPath } from "node:url"
 import { parseArgs } from "node:util"
 import { z } from "zod"
-import { laterOf, retained, sampler, scoreCard } from "./lib/scorecard-compare.ts"
+import { attempt, laterOf, retained, sampler, scoreCard } from "./lib/scorecard-compare.ts"
 import { FIXTURES, replay } from "./lib/scorecard-replay.ts"
 
 // The scorecard's raw comparison of an item on two desks, pinned byte for byte.
@@ -124,4 +124,8 @@ for (const op of ["status", "items"]) {
   assert.ok(asked.size > 0, `${op} was asked after a raw sample`)
   refused.later.samples.forEach((sample, index) => assert.equal(JSON.stringify(sample.later).includes(`${op}: the stand-in refuses it once the raw sample is made`), asked.has(index + 1), `item ${index + 1}'s later record says the refused ${op} if it asked it`))
 }
+// What the owner's host holds is read once, outside every sample; a read that fails is said in its place in the report.
+const ownerHeld = await attempt(() => replayed.later.owner.ask("held", { conversation: "conversation-main" }))
+assert.deepEqual(ownerHeld, { error: "owner held: the stand-in has no such op" }, "a failed read of what the owner holds is said, not thrown")
+assert.doesNotThrow(() => JSON.stringify({ card: replayed.raw.card, ownerHeld, samples: retained(all), later: laterOf(all), table: replayed.raw.table }), "and the report is still made")
 console.log("what's read after each raw sample is said in its later record, and a failed read there leaves the raw comparison and the report's raw samples as they were")
