@@ -1,5 +1,5 @@
 import { useEffect } from "react"
-import { drivePath } from "@mako/host/contracts/worktree-paths"
+import { drivePath } from "@mako/protocol/local-folder"
 import { useWorkspaceFocus } from "@/components/stage/workspace-focus-context"
 import { workspaceName } from "@/lib/format"
 import type { GitStatus } from "@/lib/types"
