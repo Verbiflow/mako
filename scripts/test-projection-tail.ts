@@ -397,7 +397,12 @@ function saved(entries: Entry[], covered: number, updates: Update[], blockStart 
     let early = 0
     projection.messages.forEach((message, at) => {
       const role = message.role
-      Object.defineProperty(message, "role", { get: () => (read.add(message), at < settled && early++, role), enumerable: true })
+      const get = () => {
+        read.add(message)
+        if (at < settled) early++
+        return role
+      }
+      Object.defineProperty(message, "role", { get, enumerable: true })
     })
     let most = 0
     for (let step = 0; step < 20; step++) {
