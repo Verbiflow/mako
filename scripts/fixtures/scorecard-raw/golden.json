@@ -859,7 +859,7 @@
    "watcherAt": [],
    "complete": null,
    "outcome": "applied",
-   "error": "owner: conversation-approvals never settled: the owner still asks approval permission: the watcher's answer never reached it"
+   "error": "owner: conversation-approvals never settled: the owner still asks approval permission: the watcher's answer may never have reached it"
   },
   {
    "kind": "approval",
@@ -1044,7 +1044,7 @@
   "watcher-send #28 (none): watcher drew 4/4, complete false",
   "text #29 (none): watcher drew 3/3, complete true",
   "text #30 (cut): watcher drew 2/3, complete true",
-  "approval #31 (none): watcher drew 0/2, complete null, error owner: conversation-approvals never settled: the owner still asks approval permission: the watcher's answer never reached it",
+  "approval #31 (none): watcher drew 0/2, complete null, error owner: conversation-approvals never settled: the owner still asks approval permission: the watcher's answer may never have reached it",
   "approval #32 (cut): watcher drew 2/2, complete true",
   "question #33 (stall): watcher drew 3/3, complete true",
   "watcher-send #34 (owner-stall): watcher drew 0/4, complete true, error the watcher's write: watcher call: the stand-in refuses it",
@@ -3489,7 +3489,7 @@
     "the watcher drew the command but never its approval",
     "the watcher's write: watcher call: the stand-in refuses it",
     "watcher approval: the stand-in refuses it",
-    "owner: conversation-approvals never settled: the owner still asks approval permission: the watcher's answer never reached it"
+    "owner: conversation-approvals never settled: the owner still asks approval permission: the watcher's answer may never have reached it"
    ]
   },
   {
@@ -3904,7 +3904,7 @@
    ],
    "complete": null,
    "outcome": "applied",
-   "error": "owner: conversation-approvals never settled: the owner still asks approval permission: the watcher's answer never reached it"
+   "error": "owner: conversation-approvals never settled: the owner still asks approval permission: the watcher's answer may never have reached it"
   },
   {
    "kind": "watcher-send",

@@ -936,7 +936,14 @@ only while plan mode is on, and clicking it turns plan mode off:
   (`leavePlanMode`: its `planReturn`, else its `launchMode`), then what this
   window saw it leave, then the person's saved level, then the level the
   harness declares its default, and no further: never the first level in the
-  provider's list, which can be its widest. A window that
+  provider's list, which can be its widest. Past that, plan mode stays on and
+  the desk says there's no level to go back to and to choose one under
+  Access, which leaves plan mode for that level. Each harness here that plans
+  through a mode declares a default, though nothing checks that one does. So,
+  with nothing remembered or saved, a desk gets there when it lacks the
+  harness's descriptor (another device's Thread on a harness not installed
+  here), or when the declared default isn't among the levels the live session
+  reports, as when the reply goes through another agent's binding. A window that
   reloaded, the web and a phone have no memory of their own, and a
   launch-only harness (OpenCode, Grok) refuses any level but the one its
   process launched at, so a saved default there failed OpenCode's Build. Grok's access tiers are launch-only, but its Plan is
@@ -975,10 +982,14 @@ prompt would run the work twice. Without an approval it leaves plan mode and
 sends the implement request. An earlier plan revision never answers the
 current approval. "Build in new session" stops the planning session's turn by
 its own key, then opens a new tab in the plan's own Thread with the request
-and the plan attached, on the same agent, out of plan mode: no plan choice
+and the plan attached, on the same agent, out of plan mode. The agent is the
+one the conversation replies through, which a reply from an earlier binding
+can make another than its session's; plan mode is left for that agent, and
+the session's own mode, another agent's, isn't carried over. No plan choice
 waits where the tab starts, and it starts in the mode the planning session
 would leave plan for (`leavePlanMode`), not in plan mode, even when it's a tab
-the Thread kept from a + pressed while planning.
+the Thread kept from a + pressed while planning, and even once the planning
+session itself left plan mode.
 The plan's Thread is read from the plan, never from the screen: a plan's tab
 stays open over other Threads. The stop takes seconds on a slow link. If the
 person changes nothing on screen meanwhile, the new tab shows with its
@@ -1656,6 +1667,24 @@ place, and none can set a raw sample's error or change what the card counts;
 the test refuses each read in turn to show it. They do push the next item back,
 by up to a minute, so a run's timings and steady counts aren't a run without
 them. Revisions say when a desk held something, never that two draw the same.
+
+`--fin` asks instead whether a Fin placed on the other device opens on both:
+the owner's Apex places one on the watcher, and the report says what each side's
+index, desk and host show of it, then whether the watcher still opens it once
+the owner's host has stopped. Both hosts can be here, or the watcher on another
+computer (`--owner local --remote`): a Fin on a different computer from its Apex. Device trust
+signs the cloud's address into every object it makes, so both devices are told
+one: with the watcher elsewhere, the port its link is forwarded to there, which
+the owner reaches its own link at here too, a port free on both. Here that's
+checked by listening at 0.0.0.0 and [::] for a moment, which fails while any
+process of any user holds it there, since a loopback listen succeeds beside
+one; a port that can't be told to be free is given up, saying so. Mako won't
+clone a folder on another computer, so the Fin's bare repository is then served
+from here, on loopback and to GET alone, over Git's read-only HTTP at an address
+that names it on both. The Apex
+can't be the remote one (`--owner remote` is refused): its project is made here.
+The run stops the owner's device itself (`earlyStops`), so its ending isn't a
+lost device, and the Fin's checkout goes once the devices have stopped.
 
 The account's rows here (`CloudConversations`) take nothing from a catalog that
 isn't read: until `catalog.ready()`, and while a lost reader is replaced,

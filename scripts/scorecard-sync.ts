@@ -1,6 +1,6 @@
 import { spawn, spawnSync, type ChildProcess } from "node:child_process"
 import { createHash, randomUUID } from "node:crypto"
-import { existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs"
 import { createRequire } from "node:module"
 import { connect, createServer, type Server, type Socket } from "node:net"
 import { constants, tmpdir } from "node:os"
@@ -28,6 +28,7 @@ import { listedAfter, listedWords, listingTimes, opened, openedFor, ownerWatched
 import { attempt, FAMILY, KINDS, laterOf, retained, sampler, scoreCard, StatusSchema, words, type Kind } from "./lib/scorecard-compare.ts"
 import { restoreAtStart } from "./lib/scorecard-restore.ts"
 import { fakeCloud, type Delivered } from "./lib/sync-bench-cloud.ts"
+import { deskOfFin, earlyStops, finRefusal, firstHost, indexRow, linkThere, placedFinProof, servedProject, signInCloud, type Wiring } from "./lib/scorecard-fin.ts"
 import { accepted, askStop, boundedCall, connected, connectFailure, DRIVER_GONE, DRIVER_SILENCE_MS, FOLDERS_MS, HOST_STOP_MS, peer, spawned, stopDevice, StoppedSchema, watchSilence, type Peer, type Stopped } from "./lib/scorecard-peer.ts"
 import { cleanUpDevice, COPY_LOG, deviceCommand, deviceFolders, drawApart, END_PROCESSES, endProcessesInput, LIST_PROCESSES, LIST_RUNS, listProcessesHere, makeDeviceRoot, MAKE_TASK, PORT_OWNERS, PortOwnersSchema, ProcessesSchema, readEarlierRuns, REMOTE_BOOT, remoteInput, remotePorts, REMOVE, removeUnnamed, runnerScript, strayListeners, type OwnFolder, type Sweep } from "./lib/scorecard-sweep.ts"
 import { scriptedModel, type ScriptedReply } from "./scripted-model.ts"
@@ -125,6 +126,8 @@ const { values } = parseArgs({
     run: { type: "string" },
     keep: { type: "boolean", default: false },
     direct: { type: "boolean", default: false },
+    /** Instead of the card: a Fin the owner places on the watcher, and whether each opens it (`scorecard-fin.ts`). */
+    fin: { type: "boolean", default: false },
     /**
      * With `--direct` on one computer: the direct route goes through a link of its own, cut and stalled with the
      * cloud's, as it is between two computers (the owner says its route is on the link's port).
@@ -150,6 +153,11 @@ const { values } = parseArgs({
      * driver whose devices are all here hands it on.
      */
     "fail-stop": { type: "boolean", default: false },
+    /**
+     * A test's, whose stand-in hosts never sign in: once the owner's host has started, the run stops the owner's device
+     * as `--fin`'s proof does partway, through the same stop, then waits to be ended.
+     */
+    "stop-owner-early": { type: "boolean", default: false },
   },
 })
 // The test's options only where a test needs them: never for a run that reaches another computer.
@@ -157,6 +165,12 @@ if (values["host-folder"] && (values.role === "device" ? values.listen !== undef
   throw new Error("--host-folder is a test's, for a device on this computer or a driver with --owner local and no --remote")
 if (values["fail-stop"] && (values.role === "device" ? values.listen !== undefined : values.remote !== undefined || values.owner !== "local"))
   throw new Error("--fail-stop is a test's, for a device on this computer or a driver with --owner local and no --remote")
+if (values["stop-owner-early"] && (values.role === "device" || values.remote !== undefined || values.owner !== "local"))
+  throw new Error("--stop-owner-early is a test's, for a driver with --owner local and no --remote")
+// The Fin's project is made on this computer, where its Apex runs and the owner's checkout has to be: the Fin can be
+// placed on another computer (`--remote`, the watcher there), its Apex can't be there.
+const finRefused = finRefusal({ fin: values.fin, owner: values.owner })
+if (finRefused) throw new Error(finRefused)
 if (values["hold-start"] && (values.role !== "device" || values.listen !== undefined)) throw new Error("--hold-start is a test's, for a device on this computer")
 if (values["driver-silence"] && (values.role !== "device" || values.listen !== undefined)) throw new Error("--driver-silence is a test's, for a device on this computer")
 // A silence that isn't a number of milliseconds would end the device at its first tick, or never (Infinity is one, and
@@ -390,6 +404,7 @@ async function device(): Promise<void> {
   const root = makeDeviceRoot({ root: values.root, run: values.listen ? values.run : undefined, kept: Boolean(values.keep), temp: tmpdir() })
   let child: ChildProcess | undefined
   let socket = ""
+  let hostData = ""
   let call: (channel: string, args: JsonValue[]) => ReturnType<typeof invokeRuntime> = async () => {
     throw new Error("no host yet")
   }
@@ -472,6 +487,7 @@ async function device(): Promise<void> {
       count = MaybeCountSchema.parse(args.words) ?? count
       const home = join(root, name)
       const dataRoot = join(home, "data")
+      hostData = dataRoot
       mkdirSync(join(home, ".mako"), { recursive: true })
       writeFileSync(join(home, ".mako", "syncd-login-optout"), "")
       mkdirSync(join(dataRoot, "cloud"), { recursive: true, mode: 0o700 })
@@ -489,7 +505,7 @@ async function device(): Promise<void> {
       for (let n = 1; n <= 200; n++) writeFileSync(join(api, "card", `mkimg${n}w1.png`), png(64, n))
       mkdirSync(join(home, ".codex"), { recursive: true })
       let modelUrl = "http://127.0.0.1:9"
-      if (owner) {
+      if (owner || args.fin === true) {
         const model = await scriptedModel({
           pace: Number(args.pace ?? values.pace),
           received: (text) => void prompts.push(text.slice(0, 200_000)),
@@ -528,6 +544,8 @@ async function device(): Promise<void> {
         // Codex on Windows finds its home from the system's profile folder, never USERPROFILE: named, it keeps to this
         // one, whose config points at the stand-in model. And should anything still reach for a real model, it finds
         // only a proxy that isn't there: the stand-in and the fake gateway are on loopback, which goes direct.
+        // A device that pairs (`--fin`) keeps its device key in a file of its own, never the login keychain.
+        ...(args.fin === true && { MAKO_SECRET_KEY_FILE: join(home, "secret.key") }),
         CODEX_HOME: join(home, ".codex"), HTTPS_PROXY: "http://127.0.0.1:9", HTTP_PROXY: "http://127.0.0.1:9", ALL_PROXY: "http://127.0.0.1:9", NO_PROXY: "127.0.0.1,localhost,::1",
         ...(values.codex && { PATH: `${values.codex}${delimiter}${process.env.PATH ?? ""}` }),
       }
@@ -793,6 +811,9 @@ async function device(): Promise<void> {
       if (kb) held.rss = Number(kb) * 1024
       return held
     },
+    // For `--fin`: the host's Thread index row of a Thread, and what the desk says of a Fin of an Apex.
+    indexRow: async (args) => indexRow(hostData, TextSchema.parse(args.thread)),
+    finDesk: async (args) => deskOfFin(TextSchema.parse(args.apex), TextSchema.parse(args.child)),
     prompts: async () => prompts.map((text) => text.slice(0, 4000)),
     heard: async (args) => prompts.some((text) => text.includes(TextSchema.parse(args.text))),
     dumpPrompt: async (args) => void writeFileSync(TextSchema.parse(args.path), prompts.join("\n\n=====\n\n")),
@@ -1059,6 +1080,12 @@ function since(before: Delivered["replies"], after: Delivered["replies"]): Deliv
   return Object.fromEntries(Object.entries(after).map(([kind, now]) => [kind, { n: now.n - (before[kind]?.n ?? 0), bytes: now.bytes - (before[kind]?.bytes ?? 0) }]))
 }
 
+/** A sign-in page as the host opened it, but naming the device `name`: two hosts on one computer share its name otherwise. */
+function deviceNamed(page: string, name: string): string {
+  const url = new URL(page)
+  url.searchParams.set("device_name", name)
+  return url.href
+}
 
 /** Aligns `it`'s clock with this one by the round trip that took least time. */
 async function align(it: Peer): Promise<void> {
@@ -1135,6 +1162,15 @@ async function driver(): Promise<void> {
   wholeLoop.enable()
   const cloudPort = Number(new URL(cloud.url).port)
   await cloud.account()
+  // The checkout `--fin`'s Fin works in, which goes with the run once the devices that may still write in it have
+  // stopped: registered before they start, it's undone after them (newest first).
+  const finRoot = values.fin ? mkdtempSync(join(values.root ? (mkdirSync(values.root, { recursive: true }), values.root) : tmpdir(), "fin-")) : undefined
+  if (finRoot)
+    cleanups.push(async () => {
+      if (values.keep) return
+      rmSync(finRoot, { recursive: true, force: true, maxRetries: 5 })
+      progress(`removed the Fin's checkout ${finRoot}`)
+    })
   const script = ["scripts/scorecard-sync.ts", "--role", "device"]
   const ownerRemote = values.owner === "remote"
   if (ownerRemote && !values.remote) throw new Error("--owner remote needs --remote <ssh host> and --remote-dir")
@@ -1167,7 +1203,7 @@ async function driver(): Promise<void> {
     void cleanUp().finally(() => process.exit(1))
   }
   /** A tunnel the run measures through, once it's up. */
-  const carrying = async (what: string, { up, ended }: ReturnType<typeof tunnel>) => {
+  const carrying = async (what: string, { up, ended }: Pick<ReturnType<typeof tunnel>, "up" | "ended">) => {
     await up
     void ended.then((how) => lost(`the ${what} route: ${how}`))
   }
@@ -1205,10 +1241,18 @@ async function driver(): Promise<void> {
   const remotePortsTaken = new Set(remoteRuns?.ports)
   /** The ports this run uses there, drawn away from those and checked once forwarded (`remotePorts`). */
   const ports = remotePorts(remotePortsTaken, { say: progress, owners: async (port) => PortOwnersSchema.parse(JSON.parse(await powershell(`looking at port ${port}`, PORT_OWNERS, { port }))) })
+  /** How a remote device and the Fin's project are wired (`linkThere`, `servedProject`). */
+  const wiring: Wiring = {
+    forwardLink: (open) => ports.forwardLink(open),
+    tunnel,
+    cleanup: (step) => void cleanups.push(step),
+  }
   /** Where remote runners and their logs go: beside the checkout. */
   const runnerFolder = remoteRuns?.folder ?? ""
   /** Where a remote device keeps its folder: one of this run's own, which goes once nothing names it (`outlasting`). */
   const remoteHome = values["remote-root"] ?? remoteRuns?.temp ?? ""
+  /** Devices the run stopped before its end (`--fin` stops the owner's): not lost, and their stop's answer counted. */
+  const stoppedEarly = earlyStops()
   /**
    * Stops a device once it's reached, even one still starting as the run began to end: it answers once its host is
    * stopped and its folders are gone, and then ends. Its channel closing is what says it ended, not a guess at how long
@@ -1222,7 +1266,7 @@ async function driver(): Promise<void> {
     // Its stop answers within its own bound, its host's stop and its folders' (DEVICE_STOP_MS): this waits that and more.
     // One that ended before it was asked (Ctrl-C reaches the devices here as well as this driver) said, as it ended,
     // what its own stop left.
-    const answered = StoppedSchema.safeParse(await askStop(() => it.ask("stop"), sleep))
+    const answered = StoppedSchema.safeParse(await (stoppedEarly.answer(name) ?? askStop(() => it.ask("stop"), sleep)))
     const outcome = answered.success ? answered.data : await Promise.race([it.ownStop, sleep(5_000).then(() => undefined)])
     for (const what of outcome?.left ?? []) leftBehind(`the ${name} device: ${what}`)
     if (!(await Promise.race([it.gone.then(() => true), sleep(10_000).then(() => false)]))) return leftBehind(`the ${name} device didn't end when stopped`)
@@ -1249,7 +1293,7 @@ async function driver(): Promise<void> {
   /** A device reached as the run starts. One that ends before the run does has lost it: the run ends then, not at its next ask. */
   const reached = (name: string, it: Peer) => {
     if (ending) throw new Error("the run is ending")
-    void it.gone.then((why) => lost(`the ${name} device ${why}`))
+    void it.gone.then((why) => stoppedEarly.stopped(name) || lost(`the ${name} device ${why}`))
     return it
   }
   /**
@@ -1329,7 +1373,10 @@ async function driver(): Promise<void> {
     // before the runner is written, so the run is alive to a sweep for as long as its runner and task are.
     // One another process listens on too (a stale tunnel's) is given up for another: Windows lets a second listener
     // share a port, and the device might reach that one, never its own link (`forwardPort`).
-    const linked = await ports.forwardLink((linkPort) => tunnel("-L", `${localPort}:127.0.0.1:${devicePort}`, "-R", `${linkPort}:127.0.0.1:${port}`)).catch((error: Error) => {
+    // Under `--fin` both devices name the cloud by one address (`finCloud`): the device here reaches its own link at this
+    // one's port there, so it's a port free on both computers.
+    const other = name === "owner" ? { name: watcherLink.name, port: watcherPort } : { name: ownerLink.name, port: ownerPort }
+    const linked = await linkThere({ ...wiring, link }, { fin: values.fin, name, other, localPort, devicePort, port }).catch((error: Error) => {
       throw new Error(`the ${name} device's link couldn't be set up: ${error.message}`)
     })
     linkPorts.set(name, linked.port)
@@ -1359,6 +1406,8 @@ async function driver(): Promise<void> {
   }
   const owner = await start("owner", ownerRemote, ownerPort)
   const watcher = await start("watcher", !ownerRemote && Boolean(values.remote), watcherPort)
+  // The owner's device stopped partway, as a device that goes quiet (`--fin`): stopped by the run, it isn't lost.
+  const stopOwner = async () => void (await stoppedEarly.stop(owner.name, () => askStop(() => owner.ask("stop"), sleep)))
   await Promise.all([align(owner), align(watcher)])
   progress(`owner ${owner.platform} offset ${owner.offset.toFixed(1)} ±${owner.bound.toFixed(1)} ms; watcher ${watcher.platform} offset ${watcher.offset.toFixed(1)} ±${watcher.bound.toFixed(1)} ms`)
 
@@ -1400,11 +1449,20 @@ async function driver(): Promise<void> {
     await directLink.listen(saidPort)
   }
   const signIn = async (it: Peer, port: number, isOwner: boolean) => {
-    const started = StartedSchema.parse(await it.ask("start", { name: it.name, cloud: `http://127.0.0.1:${linkPorts.get(it.name) ?? port}`, owner: isOwner, words: Number(values.words), pace: Number(values.pace), direct: values.direct, ...(values.direct && isOwner && { directPort, ...(saidPort !== undefined && { saidPort }) }) }))
-    if (started.signIn) await it.ask("fetch", { url: cloud.signInCallback(started.signIn) })
+    // Every device-trust object names the cloud's origin, so for `--fin` both devices reach it at the one URL.
+    const started = StartedSchema.parse(await it.ask("start", { name: it.name, cloud: signInCloud({ fin: values.fin, remote: Boolean(values.remote), cloudUrl: cloud.url, linkPorts, name: it.name, port }), owner: isOwner, words: Number(values.words), pace: Number(values.pace), direct: values.direct, ...(values.direct && isOwner && { directPort, ...(saidPort !== undefined && { saidPort }) }), ...(values.fin && { fin: true }) }))
+    if (started.signIn) await it.ask("fetch", { url: cloud.signInCallback(values.fin ? deviceNamed(started.signIn, it.name) : started.signIn) })
     const deviceId = TextSchema.parse(await it.ask("signedIn"))
     await it.ask("desk")
     return { ...started, deviceId }
+  }
+  if (values["stop-owner-early"]) {
+    // Its start waits on a stand-in host that never signs in: once that host has started, the owner goes as it does in
+    // `--fin`'s proof, and the run, still waiting on its sign-in, goes on until it's ended.
+    await firstHost(owner, signIn(owner, ownerPort, true), 120_000, sleep)
+    await stopOwner()
+    progress("stopped the owner's device early")
+    await new Promise<never>(() => undefined)
   }
   const [ownerHost, watcherHost] = await Promise.all([signIn(owner, ownerPort, true), signIn(watcher, watcherPort, false)])
   progress(`signed in: owner ${ownerHost.deviceId} (${owner.platform}), watcher ${watcherHost.deviceId} (${watcher.platform})`)
@@ -1429,9 +1487,10 @@ async function driver(): Promise<void> {
   const created = new Map([[conversation, await stampedBefore(now, () => owner.ask("call", { channel: "mako:live-start", args: ["codex", ownerHost.api, { conversationId: conversation, modeId: "access:full", title: "Scorecard", initialRequest: { id: randomUUID(), text: "CARD-text-0 hello", attachments: [] } }] }))]])
   // The watcher's desk starts on the conversation as its owner creates it, as a window opening on the one the app last
   // showed: on a slow link it isn't listed there yet, and the start holds it for the listing.
-  const restoring = watcher.ask("restore", { conversation })
+  // Not under `--fin`, whose proof has the watcher's desk open what it checks, and ends before this would be awaited.
+  const restoring = values.fin ? undefined : watcher.ask("restore", { conversation })
   // Awaited once the owner's first turn is done; a run that stops before then says why it stopped, not this.
-  restoring.catch(() => {})
+  restoring?.catch(() => {})
   await owner.ask("open", { conversation })
   // The owner's turn must reach the stand-in model: a harness that found a real sign-in stops the scorecard here.
   let heard = false
@@ -1441,6 +1500,16 @@ async function driver(): Promise<void> {
   if (!heard) {
     const requests = JSON.stringify(await owner.ask("prompts")).length
     throw new Error(`the owner's first turn (${firstTurn}, ${requests} bytes of requests) never reached the stand-in model: its harness may have used a real sign-in; stopping`)
+  }
+  if (finRoot) {
+    // The watcher on another computer clones the Fin's project from here, at an address that names it on both.
+    const served = await servedProject({ ...wiring, carrying }, { remote: Boolean(values.remote), root: finRoot })
+    const report = await placedFinProof(owner, watcher, conversation, watcher.name, finRoot, () => cloud.listed(), (id) => cloud.linkOf(id)?.up, stopOwner, served)
+    process.stdout.write(`${JSON.stringify(report, null, 2)}\n`)
+    if (values.out) writeFileSync(values.out, JSON.stringify(report, null, 2))
+    await cleanUp()
+    if (reportLost) progress(`the report couldn't be written out: ${reportLost}`)
+    process.exit(report.ok && !cleanupFailed && !reportLost ? 0 : 1)
   }
   created.set(approvals, await stampedBefore(now, () => owner.ask("call", { channel: "mako:live-start", args: ["codex", ownerHost.api, { conversationId: approvals, modeId: "access:ask", title: "Scorecard approvals", initialRequest: { id: randomUUID(), text: "CARD-text-0 hello", attachments: [] } }] })))
   await owner.ask("open", { conversation: approvals })

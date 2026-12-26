@@ -1,5 +1,5 @@
 import { z } from "zod"
-import { DEVICE_OPERATIONS_HEADER, type DeviceReceipt, DeviceControlAnswerSchema, DeviceControlCallSchema, MachineDevicesAnswerSchema, deviceControlFits, machineDeviceControlPath, machineDevicesPath } from "@mako/protocol/device-control"
+import { DEVICE_OPERATIONS_HEADER, MACHINE_DEVICES_LISTED, type DeviceReceipt, DeviceControlAnswerSchema, DeviceControlCallSchema, MachineDeviceSchema, type MachineDevice, deviceControlFits, machineDeviceControlPath, machineDevicesPath } from "@mako/protocol/device-control"
 import { errorMessage } from "../base/error-message.js"
 import { hostStopping, untilStopped } from "../base/host-stopping.js"
 import { OwnerUnavailableError, RuntimeDisconnectedError } from "../contracts/host-connection.js"
@@ -21,6 +21,15 @@ type MachineAccountLink = { gatewayUrl: string; machine: string; credential: str
 const CALL_MS = 75_000
 
 const OLDER_CLOUD = "Mako's cloud doesn't let a cloud Thread use your devices yet."
+
+/** The kinds of device this build reads from the account's list: a Mac with its app and a machine with no window. */
+const KNOWN_KINDS = ["desktop", "runtime"] as const satisfies readonly MachineDevice["kind"][]
+/**
+ * The account's answer, each device read on its own: one of a kind a newer account adds is left out, and the rest of
+ * the list stands, so a new kind of device never stops the machine reading the account's others.
+ */
+const ListedSchema = z.lazy(() => z.object({ devices: z.array(z.json()).max(MACHINE_DEVICES_LISTED) }).strict())
+const KnownKindSchema = z.lazy(() => z.looseObject({ kind: z.enum(KNOWN_KINDS) }))
 
 async function callAccount(link: MachineAccountLink, path: string, init: { method: "GET" } | { method: "POST"; body: string }, signal: AbortSignal, fetching: typeof fetch): Promise<{ status: number; text: string }> {
   const lifetime = hostStopping()?.signal
@@ -53,8 +62,8 @@ export function machineDeviceReach(link: () => MachineAccountLink | null, runner
       const called = await callAccount(linked(), machineDevicesPath(linked().machine), { method: "GET" }, new AbortController().signal, fetching)
       if (called.status === 404) throw new Error(OLDER_CLOUD)
       if (called.status !== 200) throw new Error(`Mako's cloud answered ${called.status} for your devices.`)
-      const answer = MachineDevicesAnswerSchema.parse(JSON.parse(called.text))
-      const devices: AccountDevice[] = answer.devices.map((device) => ({
+      const listed = ListedSchema.parse(JSON.parse(called.text)).devices.filter((device) => KnownKindSchema.safeParse(device).success)
+      const devices: AccountDevice[] = listed.map((each) => MachineDeviceSchema.parse(each)).map((device) => ({
         id: device.id,
         name: device.name,
         kind: device.kind,
