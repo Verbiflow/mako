@@ -37,6 +37,11 @@ export interface ThreadEnvironment extends Omit<ThreadEnvironmentValues, "usedAt
   threadDataDir?: string
   /** Disposable, separately owned per Thread; never the shared app data folder. */
   scratchDir?: string
+  /**
+   * Build caches every Thread and worktree of this checkout's project share on this device (`MAKO_BUILD_CACHE_DIR`),
+   * so each builds incrementally from the others' output instead of from nothing. Absent without a checkout.
+   */
+  buildCacheDir?: string
   /** The project recipe's names for these values, such as `PORT`, resolved for this Thread. */
   values?: Record<string, string>
   /**

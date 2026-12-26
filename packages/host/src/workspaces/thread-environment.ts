@@ -19,7 +19,7 @@ import {
   type ThreadRecipeProcess,
 } from "../contracts/thread-environments.js"
 import type { ThreadStore } from "../threads/index.js"
-import { checkoutOf, processPort, projectRoot, readRecipe, recipeValues, type RecipeApprovalCheck } from "./thread-recipe.js"
+import { checkoutOf, processPort, projectKey, projectRoot, readRecipe, recipeValues, type RecipeApprovalCheck } from "./thread-recipe.js"
 import { linkedCarry, linkedEntries, missingEntries, missingText } from "./worktree-carry.js"
 import type { Recipe, RecipeAccounts, RecipeWhere } from "./thread-recipe.js"
 import { localWords } from "@mako/protocol/computer-words"
@@ -148,6 +148,8 @@ interface ThreadEnvironmentDependencies {
   dataRoot: string
   /** Where Mako keeps projects' recipes, one file per repository. */
   recipesRoot?: string
+  /** Where each project's shared build cache goes, one folder per repository (`ThreadEnvironment.buildCacheDir`). */
+  buildCacheRoot?: string
   /** Where recipes run here: this computer or a cloud machine (`recipeIn`). */
   where?: RecipeWhere
   /** The account's authority for projects it keeps the recipes of. */
@@ -245,6 +247,7 @@ export class ThreadEnvironments {
     if (launched?.thread === placed.thread && launched.scratchDir) environment.scratchDir = launched.scratchDir
     await mkdir(environment.dataDir, { recursive: true, mode: 0o700 })
     if (!checkout) return environment
+    if (this.dependencies.buildCacheRoot) environment.buildCacheDir = join(this.dependencies.buildCacheRoot, await projectKey(this.git, checkout))
     if (agent) {
       const variables = await this.dependencies.variables?.(checkout, placed.thread)
       if (variables && Object.keys(variables).length) environment.variables = variables

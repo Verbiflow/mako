@@ -279,6 +279,7 @@ export function openWorkspaces(deps: WorkspacesDeps): Workspaces {
   // folder was then refused as linked.
   const shared = store ? realpathSync.native(dirname(store.path)) : undefined
   const recipes = shared ? join(shared, "recipes") : undefined
+  const buildCaches = shared ? join(shared, "build-cache") : undefined
   let scratch: ThreadScratch | null = null
   let threadData: ThreadScratch | null = null
   let footprints: ThreadFootprints | null = null
@@ -293,7 +294,7 @@ export function openWorkspaces(deps: WorkspacesDeps): Workspaces {
         if (!threadData) throw new Error("Thread data ownership is unavailable.")
         return threadData.ensure(thread)
       },
-    }, recipesRoot: recipes, where: deps.where, recipes: deps.recipes, ...(deps.approvals && { approvals: deps.approvals }), ...(deps.variables && { variables: deps.variables }) })
+    }, recipesRoot: recipes, buildCacheRoot: buildCaches, where: deps.where, recipes: deps.recipes, ...(deps.approvals && { approvals: deps.approvals }), ...(deps.variables && { variables: deps.variables }) })
     : null
   const whoseApp = (app: AppKey): string | undefined => {
     const thread = ThreadIdSchema.safeParse(app)
