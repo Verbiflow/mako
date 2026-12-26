@@ -5,7 +5,7 @@ import { writeFileAtomically } from "@mako/lazy/atomic-file"
 import { errorMessage } from "../base/error-message.js"
 import { hostLog, hostWarn } from "../base/host-log.js"
 import { ThreadIdSchema, type ThreadId } from "../contracts/thread-identity.js"
-import { FOOTPRINT_PARTS, type FootprintParts, type ThreadFootprint } from "../contracts/thread-footprint.js"
+import { FOOTPRINT_PARTS, FOOTPRINT_REARM_SHARE, footprintStep, type FootprintCrossing, type FootprintParts, type ThreadFootprint } from "../contracts/thread-footprint.js"
 import type { FolderFootprint } from "./tree-walks.js"
 
 /** How often the pass looks: the disk watch's cadence (`DISK_EVERY_MS`). */
@@ -18,7 +18,7 @@ const LARGEST = 3
 const PartsSchema = z.lazy(() => z.object({ scratch: z.number(), data: z.number(), worktree: z.number() }).strict())
 const EntrySchema = z.lazy(() => z.object({
   thread: ThreadIdSchema, bytes: z.number(), parts: PartsSchema, largest: z.array(z.object({ path: z.string(), bytes: z.number() })).max(LARGEST),
-  measuredAt: z.number(),
+  measuredAt: z.number(), step: z.number().default(0),
 }).strict())
 const StateSchema = z.lazy(() => z.object({ version: z.literal(1), threads: z.array(EntrySchema) }).strict())
 type Entry = z.infer<typeof EntrySchema>
@@ -48,11 +48,15 @@ interface Deps {
  * A pass every `FOOTPRINT_PASS_MS` measures only the Threads at work now or at the last pass (a turn that just ended
  * wrote until it did), plus a few never measured and any marked `changed` (a removal). A quiet Thread costs nothing.
  * Each walk runs on the tree-walk worker; what it found is kept in `file`, so a restart measures nothing again.
+ *
+ * A Thread that reaches a step (`footprintStep`: 20 GB, then each doubling) is a crossing once: the step is kept with
+ * its footprint before the pass answers, so neither another write nor a restart says it again. One already over a step
+ * when first measured, and quiet, is taken as it stands, so a first start doesn't announce every big Thread at once.
  */
 export class ThreadFootprints {
   readonly #deps: Deps
   #state: State | undefined
-  #pass: Promise<void> | undefined
+  #pass: Promise<FootprintCrossing[]> | undefined
   /** At work at the last pass: measured once more after their turn ends. */
   #working = new Set<ThreadId>()
   readonly #dirty = new Set<ThreadId>()
@@ -78,22 +82,24 @@ export class ThreadFootprints {
     await writeFileAtomically(this.#deps.file, JSON.stringify({ version: 1, threads: [...state.values()] }), { mode: 0o600 })
   }
 
-  /** One pass at a time; a second asker shares it. */
-  pass(): Promise<void> {
+  /** One pass at a time; a second asker shares it. It answers the Threads that reached a step they weren't told of. */
+  pass(): Promise<FootprintCrossing[]> {
     this.#pass ??= this.#run().finally(() => { this.#pass = undefined })
     return this.#pass
   }
 
-  async #run(): Promise<void> {
+  async #run(): Promise<FootprintCrossing[]> {
     const started = performance.now()
     const state = await this.#load()
     const working = new Set(this.#deps.working())
     const known = await this.#deps.threads()
     const unmeasured = known.filter((thread) => !state.has(thread)).slice(0, BACKLOG_PER_PASS)
     const due = new Set([...working, ...this.#working, ...this.#dirty, ...unmeasured])
+    const worked = new Set([...working, ...this.#working])
     this.#working = working
     this.#dirty.clear()
     let measured = 0
+    const crossings: FootprintCrossing[] = []
     for (const thread of due) {
       const entry = await this.#measure(thread).catch((error) => {
         hostWarn("storage", "a Thread's footprint could not be measured", { thread, error: errorMessage({ error }) })
@@ -101,17 +107,30 @@ export class ThreadFootprints {
       })
       if (!entry) continue
       measured += 1
-      state.set(thread, entry)
+      const before = state.get(thread), reached = footprintStep(entry.bytes)
+      // A Thread that cleaned up well under the step it heard of can hear of it again if it grows back.
+      let step = before && entry.bytes >= before.step * FOOTPRINT_REARM_SHARE ? before.step : Math.min(before?.step ?? 0, reached)
+      if (reached > step) {
+        if (before || worked.has(thread)) crossings.push({ footprint: this.#footprint({ ...entry, step: reached }) })
+        step = reached
+      }
+      state.set(thread, { ...entry, step })
     }
     // A Thread with no root left here (removed, moved away) is forgotten, and measured afresh if it comes back.
     const present = new Set(known)
     let forgot = 0
     for (const thread of state.keys()) if (!present.has(thread) && state.delete(thread)) forgot += 1
     if (measured || forgot) await this.#save(state)
-    if (measured) hostLog("storage", "measured Thread footprints", { measured, known: known.length, ms: Math.round(performance.now() - started) })
+    if (measured) hostLog("storage", "measured Thread footprints", { measured, known: known.length, crossed: crossings.length, ms: Math.round(performance.now() - started) })
+    return crossings
   }
 
-  async #measure(thread: ThreadId): Promise<Entry> {
+  #footprint(entry: Entry): ThreadFootprint {
+    const title = this.#deps.title?.(entry.thread)
+    return { ...entry, ...title !== undefined && { title } }
+  }
+
+  async #measure(thread: ThreadId): Promise<Omit<Entry, "step">> {
     const roots = this.#deps.roots(thread)
     const parts: FootprintParts = { scratch: 0, data: 0, worktree: 0 }
     const largest: Entry["largest"] = []
@@ -134,11 +153,6 @@ export class ThreadFootprints {
   /** Every measured Thread's footprint, biggest first. */
   async list(): Promise<ThreadFootprint[]> {
     const state = await this.#load()
-    return [...state.values()]
-      .map((entry) => {
-        const title = this.#deps.title?.(entry.thread)
-        return { ...entry, ...title !== undefined && { title } }
-      })
-      .sort((a, b) => b.bytes - a.bytes)
+    return [...state.values()].map((entry) => this.#footprint(entry)).sort((a, b) => b.bytes - a.bytes)
   }
 }

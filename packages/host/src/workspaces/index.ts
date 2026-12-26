@@ -508,7 +508,7 @@ export function openWorkspaces(deps: WorkspacesDeps): Workspaces {
       measure: (path, skip) => walks.footprint(path, { skip }),
     })
     const measuring = footprints
-    deps.jobs.every("measure working Threads' footprints", FOOTPRINT_PASS_MS, () => measuring.pass(), { firstAfterMs: 2 * 60_000 })
+    deps.jobs.every("measure working Threads' footprints", FOOTPRINT_PASS_MS, async () => { await measuring.pass() }, { firstAfterMs: 2 * 60_000 })
   }
   // Reconsider registered worlds left by a crash once conversations have opened, then hourly; with them, what Threads
   // left in their data folders before scratch had a place of its own, once it's expendable now.
