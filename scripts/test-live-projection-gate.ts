@@ -21,14 +21,15 @@ import { changedEntryStart, isTurnStart, LiveUpdateSchema, reduceLiveUpdates, ty
 import type { Entry } from "@mako/sessions/entries"
 import { applyBasePatch, basePatchedLiveBatch, compactLiveBatch, splicePage, type BasePatch, type LiveBatch, type LiveSnapshot } from "@mako/host/contracts/live-conversations"
 import type { ThreadPage } from "@mako/sessions"
-import type { LiveHistoryRead } from "@mako/host/contracts/live-history"
+import type { LiveHistoryPage, LiveHistoryRead } from "@mako/host/contracts/live-history"
 import { LiveHistoryReader } from "@mako/host/conversations/live-history-reader"
 import type { MakoBridge } from "@mako/host/contracts/renderer-bridge"
 import { auditId } from "./performance-audit-fixtures"
 import { continueTurnPrompt } from "@mako/host/contracts/turn-continuation"
 import { projectLive, type LiveProjection } from "../src/state/live-projection"
 import { toExchanges } from "../src/lib/exchanges"
-import { releasedExchanges } from "../src/state/transcript-residency"
+import { historyTurns, releasedExchanges, releaseEntries, type ReleasedTurn } from "../src/state/transcript-residency"
+import { promptAuthors } from "../src/state/person-prompts"
 import type { PendingPrompt } from "../src/state/prompt-delivery"
 
 type LiveRequest = LiveSnapshot["requests"][number]
@@ -254,7 +255,8 @@ const CELLS = [
   "coverage moving × the whole base", "coverage moving × a loaded base suffix", "coverage still × the whole base", "coverage still × a loaded base suffix",
   ...(["opening from the predecessor", "folded from the predecessor"] as const).flatMap((moved) =>
     (["all live", "predecessor saved and owner live", "both saved with a live answer"] as const).map((seam) => `${moved} × ${seam}`)),
-  "no move × all live", "no move × owner saved with a live answer",
+  "no move × all live", "no move × owner saved with a live answer", "released predecessor",
+  "after release × a live preview", "after release × a saved call's head", "after release × a placeholder", "after release × a turn read back",
 ] as const
 type Cell = (typeof CELLS)[number]
 const cells = new Map<Cell, { reducer: number; desk: number }>(CELLS.map((cell) => [cell, { reducer: 0, desk: 0 }]))
@@ -350,14 +352,19 @@ for (const seed of SEEDS) reducerTrack(seed)
  * answered, nothing left queued, the desk at the revision the host last sent.
  */
 Object.defineProperty(globalThis, "window", { value: {}, configurable: true })
+// A desk that stops waiting says so in a toast, which draws on the next frame.
+Object.assign(globalThis, { requestAnimationFrame: (run: () => void) => setTimeout(run, 16), cancelAnimationFrame: clearTimeout })
 const { installMockBridge } = await import("../src/dev/mock-bridge")
 const { getMako } = await import("../src/lib/bridge")
 const { acpStore } = await import("../src/state/acp-state")
 const { failAroundTheDoor } = await import("./live-door-watch")
 const { receivingLive, readingLive } = await import("../src/state/live-door")
 failAroundTheDoor(acpStore, receivingLive, readingLive)
-const { applyLiveBatch, hydrateLive } = await import("../src/state/live-recovery")
+const { applyLiveBatch, hydrateLive, liveFailure, refreshReconnectedOwner } = await import("../src/state/live-recovery")
 const { stagePrompt } = await import("../src/state/acp-pending")
+const { loadReleasedLiveTurn } = await import("../src/state/live-history")
+const { watchLiveResidency } = await import("../src/state/live-residency")
+const { liveReadingSource, transcriptReaders } = await import("../src/state/transcript-reading")
 installMockBridge()
 mock.timers.enable({ apis: ["setTimeout"] })
 
@@ -431,7 +438,7 @@ function advance(host: Host, steps: Step[], indexes: number[]): LiveBatch {
 }
 
 /** What the desk is expected to hold: the transport fields, as a read or the host's batches make them. */
-type Expected = Pick<LiveSnapshot, "blocks" | "base" | "baseCoveredBlocks" | "history" | "requests" | "session">
+type Expected = Pick<LiveSnapshot, "blocks" | "base" | "baseCoveredBlocks" | "history" | "requests" | "session"> & { releasedTurns?: ReleasedTurn[] }
 
 /** E after a batch merged in place: its updates reduced onto E, its block count the history's end (live-recovery). */
 function merged(expected: Expected, batch: LiveBatch, patch?: BasePatch): Expected {
@@ -458,6 +465,8 @@ function readAgain(expected: Expected, batch: LiveBatch, patch?: BasePatch): str
     return readAgain(expected, { ...batch, base: page })
   }
   if (batch.changedFrom !== undefined && expected.history && batch.changedFrom < expected.history.blockStart) return "a change before the window"
+  if (expected.releasedTurns?.length && batch.updates.length &&
+      (batch.changedFrom === undefined || expected.releasedTurns.some((turn) => batch.changedFrom! < turn.blocks.end))) return "a change to a released turn"
   const previewed = new Set(expected.blocks.flatMap((block) => (block.type === "tool" && block.historyRest ? [block.id] : [])))
   if (batch.updates.some((update) => update.kind === "tool-update" && previewed.has(update.id))) return "an update to a call held as a preview"
   if ((batch.base !== undefined || batch.baseCoveredBlocks !== undefined) && expected.history) {
@@ -521,6 +530,8 @@ function deskRun(name: string, from: Partial<LiveSnapshot> = {}) {
   const reader = new LiveHistoryReader()
   const out: { input: LiveHistoryRead; asked: LiveSnapshot; answer: (as: LiveSnapshot) => Promise<void> }[] = []
   const answers: LiveSnapshot[] = []
+  const ranges: LiveHistoryPage[] = []
+  let unchanged = 0
   const failures: string[] = []
   let calls = 0
   const liveRead: MakoBridge["liveRead"] = (_id, input) => {
@@ -529,8 +540,12 @@ function deskRun(name: string, from: Partial<LiveSnapshot> = {}) {
       const chunk = await reader.read(id, input, async () => as)
       if (input.kind === "snapshot") {
         if (chunk.next !== null) failures.push("a read that doesn't fit one part")
-        answers.push(JSON.parse(chunk.data))
+        const value: LiveSnapshot | { kind: "unchanged" } = JSON.parse(chunk.data)
+        // A conditional read the view still answers says only that: the desk keeps what it holds.
+        if ("kind" in value) unchanged++
+        else answers.push(value)
       }
+      if (input.kind === "range") ranges.push(JSON.parse(chunk.data))
       resolve(chunk)
     } }))
   }
@@ -543,8 +558,12 @@ function deskRun(name: string, from: Partial<LiveSnapshot> = {}) {
     await tick()
   }
 
-  /** Lets every read out go, each answered as of `when`; a read the desk asks for meanwhile is answered too. */
-  async function answer(when: "asked" | "now" | LiveSnapshot = "now"): Promise<void> {
+  /**
+   * Lets every read out go, each answered as of `when`; a read the desk asks for meanwhile is answered too. A whole read
+   * out is first asked for again, which must share it, unless `shared` says the reads out aren't the conversation's
+   * own (a turn read back recaptures apart from them).
+   */
+  async function answer(when: "asked" | "now" | LiveSnapshot = "now", shared = true): Promise<void> {
     for (let pass = 0; ; pass++) {
       if (pass === 12) {
         failures.push("reads still going after 12 passes")
@@ -553,7 +572,7 @@ function deskRun(name: string, from: Partial<LiveSnapshot> = {}) {
       const seen = calls
       while (out.length) {
         const read = out.shift()!
-        if (read.input.kind === "snapshot") {
+        if (read.input.kind === "snapshot" && shared) {
           const before = calls
           void hydrateLive(id, true)
           if (calls !== before) failures.push("asking again while a read is out read again")
@@ -582,16 +601,17 @@ function deskRun(name: string, from: Partial<LiveSnapshot> = {}) {
     else {
       if (held.revision !== committed.revision || held.epoch !== committed.epoch) found.push(`not committed: at ${held.epoch} ${held.revision}, expected ${committed.epoch} ${committed.revision}`)
       if (out.length) found.push("a read still out")
-      const transport = (value: { blocks: Entry[]; base?: Expected["base"]; baseCoveredBlocks?: number; history?: Expected["history"]; requests?: readonly LiveRequest[] }) =>
-        JSON.parse(JSON.stringify({ blocks: value.blocks, base: value.base ?? null, baseCoveredBlocks: value.baseCoveredBlocks, history: value.history, requests: value.requests }))
+      const transport = (value: { blocks: Entry[]; base?: Expected["base"]; baseCoveredBlocks?: number; history?: Expected["history"]; requests?: readonly LiveRequest[]; releasedTurns?: ReleasedTurn[] }) =>
+        JSON.parse(JSON.stringify({ blocks: value.blocks, base: value.base ?? null, baseCoveredBlocks: value.baseCoveredBlocks, history: value.history, requests: value.requests,
+          releasedTurns: value.releasedTurns?.length ? value.releasedTurns : undefined }))
       if (!isDeepStrictEqual(transport(held), transport(expected))) found.push("transport")
       if (JSON.stringify(held.pendingPrompts ?? []) !== JSON.stringify(pending)) found.push("the outbox")
-      for (const block of expected.blocks) {
+      for (const block of [...expected.blocks, ...expected.base?.entries ?? []]) {
         const was = captured.get(block)
         if (was !== undefined && was !== JSON.stringify(block)) found.push(`a captured entry changed in place: ${was.slice(0, 80)}`)
       }
       const input = { blocks: expected.blocks, base: expected.base ?? null, baseCoveredBlocks: expected.baseCoveredBlocks, history: expected.history,
-        session: { status: expected.session.status, harness: expected.session.harness }, requests: expected.requests }
+        session: { status: expected.session.status, harness: expected.session.harness }, requests: expected.requests, releasedTurns: expected.releasedTurns }
       const fresh = projectLive(structuredClone(input), undefined, pending.length ? structuredClone(pending) : undefined)
       if (!held.projection) found.push("nothing drawn")
       else {
@@ -605,7 +625,7 @@ function deskRun(name: string, from: Partial<LiveSnapshot> = {}) {
     return found.length === 0
   }
 
-  return { id, host, answers, deliver, answer, turn, compare, reads: () => calls, out: () => out.length,
+  return { id, host, answers, ranges, deliver, answer, turn, compare, reads: () => calls, out: () => out.length, unchanged: () => unchanged,
     open: () => {
       acpStore.set({ activeKey: id })
       void hydrateLive(id)
@@ -617,7 +637,7 @@ function captureOf(answer: LiveSnapshot) {
   const expected: Expected = structuredClone(answer)
   desk.reads++
   desk.previews += expected.blocks.filter((block) => block.type === "tool" && block.historyRest).length
-  return { expected, captured: new Map(expected.blocks.map((block) => [block, JSON.stringify(block)])) }
+  return { expected, captured: new Map([...expected.blocks, ...expected.base?.entries ?? []].map((block) => [block, JSON.stringify(block)])) }
 }
 
 /** One seed's conversation, cut one way, heard in one form. */
@@ -629,6 +649,66 @@ async function deskTrack(seed: number, partition: Partition, form: (typeof FORMS
   if (await deskOver(`seed ${seed}, ${partition}, ${form}`, steps, batches, opensAt, form)) desk.conversations++
 }
 
+/**
+ * Lets the desk's residency release what the pane doesn't read, as the window does when idle: the pane reads `keep`,
+ * and the sweep runs at a budget every conversation is over. The turns it released, in the order it did.
+ */
+function releaseCold(id: string, keep: string[]): ReleasedTurn[] {
+  const idle: (() => void)[] = []
+  const earlier = acpStore.get().conversations[id]
+  const before = earlier?.kind === "live" ? earlier.releasedTurns ?? [] : []
+  Object.defineProperty(globalThis, "requestIdleCallback", { configurable: true, value: (run: IdleRequestCallback) => {
+    idle.push(() => run({ didTimeout: false, timeRemaining: () => 50 }))
+    return idle.length
+  } })
+  const source = liveReadingSource(id)
+  const pane = transcriptReaders.attach(source, `gate-${id}`)
+  const blockStart = earlier?.kind === "live" ? earlier.history?.blockStart ?? 0 : 0
+  pane.report({ visible: keep, nearby: [], following: false, moving: false, interacting: false, anchor: { turn: keep[0]!, offset: 0 }, window: { blocks: blockStart, base: 0 } })
+  const stop = watchLiveResidency({ bytes: 1e9, recent: 2 }, 0)
+  try {
+    for (let turn = 0; idle.length && turn < 100; turn++) idle.shift()!()
+  } finally {
+    stop()
+    pane.release()
+    Reflect.deleteProperty(globalThis, "requestIdleCallback")
+  }
+  const held = acpStore.get().conversations[id]
+  return held?.kind === "live" ? (held.releasedTurns ?? []).filter((turn) => !before.includes(turn)) : []
+}
+
+/** E with `turns` released, as residency releases them: each turn's entries made placeholders on both sides. */
+function released(expected: Expected, turns: readonly ReleasedTurn[]): Expected {
+  return {
+    ...expected,
+    blocks: releaseEntries(expected.blocks, expected.history?.blockStart ?? 0, turns, "blocks"),
+    base: expected.base && { ...expected.base, entries: releaseEntries(expected.base.entries, expected.base.start, turns, "base") },
+    releasedTurns: [...expected.releasedTurns ?? [], ...turns],
+  }
+}
+
+/** E with `turn` read back: the range's entries in its places, and the turn no longer released. */
+function readBack(expected: Expected, turn: ReleasedTurn, page: LiveHistoryPage): Expected {
+  const blocks = expected.blocks.slice()
+  blocks.splice(turn.blocks.start - (expected.history?.blockStart ?? 0), page.blocks.length, ...page.blocks)
+  const base = expected.base && { ...expected.base, entries: expected.base.entries.slice() }
+  if (base && page.base) base.entries.splice(turn.base.start - base.start, page.base.entries.length, ...page.base.entries)
+  return { ...expected, blocks, base, releasedTurns: expected.releasedTurns?.filter((each) => each.id !== turn.id) }
+}
+
+/**
+ * A release in a desk run: after which batch, which exchanges the pane reads then, and how a released turn is read
+ * back at the end: by the recapture it begins with, or, with the last batch landing while that's out, by its range
+ * under the view the recapture couldn't replace.
+ */
+interface Release {
+  after: number
+  keep: (projection: LiveProjection) => string[]
+  readBack?: "whole" | "by range"
+  /** What the desk holds once the release is compared, and what it released. */
+  held?: (projection: LiveProjection, expected: Expected, turns: readonly ReleasedTurn[]) => void
+}
+
 /** What the desk held as it took its last batch: its blocks before, and what it drew after. */
 interface Held {
   before: Entry[]
@@ -636,13 +716,15 @@ interface Held {
 }
 
 /** The desk track over `steps` cut into `batches`, opened after the first `opensAt`; what it last held, if all held. */
-async function deskOver(name: string, steps: Step[], batches: number[][], opensAt: number, form: Form): Promise<Held | undefined> {
+async function deskOver(name: string, steps: Step[], batches: number[][], opensAt: number, form: Form, release?: Release): Promise<Held | undefined> {
   const run = deskRun(name)
   for (const indexes of batches.slice(0, opensAt)) advance(run.host, steps, indexes)
   run.open()
   await run.answer()
   let { expected, captured } = captureOf(run.answers.at(-1)!)
   let read = run.answers.length
+  /** The revision of the last read E took: a batch merged after it is one `takeView` counts. */
+  let since = run.answers.at(-1)!.revision
   const committed = () => ({ epoch: FIRST_START, revision: run.host.snapshot.revision })
   if (!run.compare("opened", expected, captured, committed())) return undefined
   const holding = () => {
@@ -655,7 +737,8 @@ async function deskOver(name: string, steps: Step[], batches: number[][], opensA
   const unheld = () => {
     pending = pending.filter((prompt) => !expected.requests.some((request) => request.id === prompt.id))
   }
-  for (const [index, indexes] of batches.slice(opensAt).entries()) {
+  const until = release?.readBack === "by range" ? batches.length - 1 : batches.length
+  for (const [index, indexes] of batches.slice(opensAt, until).entries()) {
     const previous = run.host.snapshot
     for (const at of indexes)
       for (const prompt of steps[at]!.pending ?? []) {
@@ -674,8 +757,10 @@ async function deskOver(name: string, steps: Step[], batches: number[][], opensA
     await run.answer()
     if (why && run.answers.length === read) misses.push(`desk, ${name}: no read for ${why}`)
     if (!why && run.answers.length !== read) misses.push(`desk, ${name}: read again where it could merge`)
-    if (run.answers.length !== read) ({ expected, captured } = captureOf(run.answers.at(-1)!))
-    else {
+    if (run.answers.length !== read) {
+      ({ expected, captured } = captureOf(run.answers.at(-1)!))
+      since = run.answers.at(-1)!.revision
+    } else {
       expected = merged(expected, batch, patch)
       if (batch.updates.length) count(form === "whole" ? "batch whole" : "batch compact", "desk")
       if (patch) {
@@ -700,6 +785,63 @@ async function deskOver(name: string, steps: Step[], batches: number[][], opensA
       count(retract, "desk")
     }
     if (after.projection) last = { before: before.blocks, projection: after.projection }
+    if (release?.after === index && after.projection) {
+      const turns = releaseCold(run.id, release.keep(after.projection))
+      // The turns residency may let go of, by E: the finished ones of what a fresh projection of E groups.
+      const fresh = projectLive(structuredClone({ blocks: expected.blocks, base: expected.base ?? null, baseCoveredBlocks: expected.baseCoveredBlocks, history: expected.history,
+        session: expected.session, requests: expected.requests, releasedTurns: expected.releasedTurns }))
+      const candidates = historyTurns(fresh.exchanges, expected.blocks, expected.history?.blockStart ?? 0, expected.base?.entries ?? [], expected.base?.start ?? 0, promptAuthors(expected.requests))
+      if (!turns.length) misses.push(`desk, ${name}: nothing released`)
+      for (const turn of turns)
+        if (!candidates.some((each) => isDeepStrictEqual(each, turn))) misses.push(`desk, ${name}: released ${turn.id}, which isn't a finished turn of E`)
+      expected = released(expected, turns)
+      // A released entry's baseline is its placeholder.
+      for (const entry of [...expected.blocks, ...expected.base?.entries ?? []]) if (!captured.has(entry)) captured.set(entry, JSON.stringify(entry))
+      if (!turns.length || !run.compare(`released after batch ${index + 1}`, expected, captured, committed(), pending)) return undefined
+      const now = holding().projection!
+      if (now.exchanges.some((exchange) => exchange.unloaded !== undefined)) count("after release × a placeholder", "desk")
+      release.held?.(now, expected, turns)
+      last = { before: before.blocks, projection: now }
+    }
+  }
+  if (release?.readBack) {
+    const turn = expected.releasedTurns?.[0]
+    if (!turn) return undefined
+    const reads = run.answers.length
+    const ranges = run.ranges.length
+    const loading = loadReleasedLiveTurn(run.id, turn.id)
+    if (release.readBack === "by range") {
+      // The recapture goes out, the host's next batch lands and merges, and the recapture answers as of before it.
+      for (let turns = 0; !run.out() && turns < 8; turns++) await run.turn()
+      if (!run.out()) misses.push(`desk, ${name}: no recapture went out`)
+      const previous = run.host.snapshot
+      const batch = advance(run.host, steps, batches.at(-1)!)
+      const heard = run.deliver(batch, form, previous)
+      const patch = "basePatch" in heard ? heard.basePatch : undefined
+      const why = readAgain(expected, batch, patch)
+      if (why) misses.push(`desk, ${name}: the batch during the recapture can't merge: ${why}`)
+      expected = merged(expected, batch, patch)
+    }
+    await run.answer(release.readBack === "by range" ? "asked" : "now", false)
+    await loading
+    // A read whole is E as it answers, unless it's older than what E holds; a range read back goes in E's places for the turn.
+    const answered = run.answers.at(-1)
+    if (run.answers.length !== reads && answered && answered.revision >= run.host.snapshot.revision) ({ expected, captured } = captureOf(answered))
+    // Refused as older, it lends its view where every batch since the last read merged and its page starts no later.
+    else if (answered && run.answers.length !== reads && expected.history && answered.history && since <= answered.revision &&
+        answered.history.token !== expected.history.token && !(expected.base && (!answered.base || answered.base.start > expected.base.start)))
+      expected = { ...expected, history: { ...expected.history, token: answered.history.token } }
+    const page = run.ranges.at(-1)
+    if (run.ranges.length !== ranges && page) {
+      if (!expected.releasedTurns?.some((each) => each.id === turn.id)) misses.push(`desk, ${name}: read ${turn.id} back where E holds it whole`)
+      else expected = readBack(expected, turn, page)
+      for (const entry of [...expected.blocks, ...expected.base?.entries ?? []]) if (!captured.has(entry)) captured.set(entry, JSON.stringify(entry))
+    }
+    if (!run.compare(`${turn.id} read back`, expected, captured, committed(), pending)) return undefined
+    const held = acpStore.get().conversations[run.id]
+    const drawn = holding().projection?.exchanges.find((exchange) => exchange.id === turn.id)
+    if (held?.kind === "live" && !held.releasedTurns?.some((each) => each.id === turn.id) && drawn && drawn.unloaded === undefined && run.ranges.length !== ranges)
+      count("after release × a turn read back", "desk")
   }
   return last
 }
@@ -864,6 +1006,68 @@ for (const kind of ["setup", "fold", "none"] as const)
     }
   }
 
+/*
+ * Releases. The window lets go of finished turns the pane doesn't read (live-residency); what it keeps draws as it did,
+ * what it let go of draws as a placeholder, and a turn read back draws whole again. A predecessor let go of before its
+ * successor's answer gives that successor no setup to take: its trailing note is empty text now.
+ */
+{
+  const done1: LiveRequest = { id: "q1", text: "Read the notes", attachments: [], status: "completed" }
+  const steps = scripted([asked("q1", "Read the notes", []), { kind: "text", id: "a1", text: "Read." }, { updates: [], requests: [done1], status: "ready" }, setupNote,
+    asked("q2", "Fix the date", [done1]), { kind: "text", id: "a2", text: "Fixed." }])
+  for (const form of FORMS) {
+    const held = await deskOver(`released predecessor, ${form}`, steps, steps.map((_, at) => [at]), 0, form,
+      { after: 4, keep: (projection) => [projection.exchanges.at(-1)!.id] })
+    const exchanges = held?.projection.exchanges.filter((exchange) => !exchange.direct) ?? []
+    const owner = exchanges.at(-1)
+    if (exchanges.at(-2)?.unloaded !== undefined && owner?.prompt && !owner.system.some(({ message }) => message.note?.setup)) count("released predecessor", "desk")
+  }
+}
+{
+  // A long call kept in the record, and one the host streamed: a page carries each as its head.
+  const long = "line of output\n".repeat(400)
+  const saved: Entry[] = [
+    ...savedTurn(0),
+    { type: "user", id: "u-long", text: "Read the log" },
+    { type: "tool", id: "sc-long", title: "Read", toolKind: "read", status: "completed", input: "{}", output: long },
+    { type: "text", id: "a-long", text: "Read it." },
+    ...savedTurn(2),
+  ]
+  const steps: Step[] = [{ updates: [], base: pageOf(saved, 1), covered: 0, families: [] }]
+  let requests: LiveRequest[] = []
+  for (const [n, call] of [false, true, false, false].entries()) {
+    const id = `lr${n}`
+    requests = [...requests, { id, text: `Look at live part ${n}`, attachments: [], status: "dispatching" }]
+    steps.push(...scripted([asked(id, `Look at live part ${n}`, requests.slice(0, -1)),
+      ...call ? [{ kind: "tool", id: `lt${n}`, title: "Read", toolKind: "read", status: "completed", input: "{}", output: long } as const] : [],
+      { kind: "text", id: `la${n}`, text: "Looked." }]))
+    requests = requests.map((request) => (request.id === id ? { ...request, status: "completed" } : request))
+    steps.push({ updates: [], requests, status: "ready", families: [] })
+  }
+  steps.push(...scripted([asked("lr4", "Look once more", requests), { kind: "text", id: "la4", text: "Looking." }, { kind: "text", id: "la4", text: " Done." }]))
+  // The exchanges whose calls a page carries as their heads, and the newest.
+  const keep = (projection: LiveProjection) => [projection.exchanges.at(-1)!.id, ...projection.exchanges.filter((exchange) =>
+    [...exchange.response, ...exchange.system.map(({ message }) => message)].some((message) => message.blocks.some((block) => block.type === "toolResult" && block.rest))).map((exchange) => exchange.id)]
+  const kept = (projection: LiveProjection, expected: Expected) => {
+    for (const exchange of projection.exchanges) {
+      if (exchange.unloaded !== undefined) continue
+      for (const message of [...exchange.response, ...exchange.system.map(({ message: each }) => each)])
+        for (const block of message.blocks) {
+          if (block.type !== "toolResult" || !block.rest || !("live" in block.rest)) continue
+          const at = block.rest.live.at
+          const entry = at.kind === "base" ? expected.base?.entries.find((each) => each.id === at.id) : expected.blocks[at.index - (expected.history?.blockStart ?? 0)]
+          if (entry?.type !== "tool" || !entry.historyVersion) continue
+          if (at.kind === "base" && entry.contentOmitted) count("after release × a saved call's head", "desk")
+          if (at.kind !== "base" && entry.historyRest) count("after release × a live preview", "desk")
+        }
+    }
+  }
+  // Opened once the host holds the calls, so its read carries both as heads; let go of after the newest turn's first text.
+  for (const form of FORMS)
+    for (const readBack of ["whole", "by range"] as const)
+      await deskOver(`released turns, ${form}, read back ${readBack}`, steps, steps.map((_, at) => [at]), steps.length - 2, form, { after: 0, keep, readBack, held: kept })
+}
+
 const RESTS = ["live", "saved, under the view", "saved, no token"]
 if (misses.length) console.error(`These didn't hold:\n${misses.join("\n")}`)
 console.log("required cells, by track:")
@@ -886,6 +1090,7 @@ assert.deepEqual(deskMissing, [], `The desk track sent none of these families: $
 const RECOVERIES = [
   "dropped patch then read", "read ahead of the trigger", "late batch after recovery", "buffered replay in arrival order",
   "a hole inside the buffer", "a rejected stale read then a fresh one", "history change", "carriesBase change", "another epoch",
+  "retries capped per waiting batch", "a superseded read and the read it chains",
 ] as const
 type Recovery = (typeof RECOVERIES)[number]
 const recovered = new Map<Recovery, number>(RECOVERIES.map((recovery) => [recovery, 0]))
@@ -966,13 +1171,13 @@ async function recovery(seed: number, schedule: Recovery, form: (typeof FORMS)[n
   }
   /** Every read out answered as of `when`, each one E reads, and what that left committed. */
   const settle = async (when: "asked" | "now" | LiveSnapshot = "now") => {
-    const before = run.answers.length
+    const before = run.answers.length + run.unchanged()
     await run.answer(when)
     for (const answer of run.answers.slice(answered)) model.read(answer)
     answered = run.answers.length
     settled++
     if (!model.now().reading) check(`settled ${settled}`)
-    return run.answers.length - before
+    return run.answers.length + run.unchanged() - before
   }
   /** Delivered without letting its read go: the read stays out until `settle`. */
   const hold = async () => {
@@ -1028,6 +1233,25 @@ async function recovery(seed: number, schedule: Recovery, form: (typeof FORMS)[n
       entries: [{ type: "user" as const, id: "saved-1", text: "Earlier" }], start: 0, total: 1, hasEarlier: false }
     send(write({ base }))
     hit = (await settle()) === 1
+  } else if (schedule === "retries capped per waiting batch") {
+    // A host that answers behind the batch the desk waits on, again and again: the desk asks once and five times more,
+    // then says it's waiting and stops. A batch it hears after asks again, as many times at most.
+    const old = run.host.snapshot
+    write()
+    send(write())
+    const first = await settle(old)
+    const waiting = liveFailure(run.id) !== undefined
+    send(write())
+    const second = await settle(old)
+    hit = first === 6 && waiting && second >= 1 && second <= 6
+  } else if (schedule === "a superseded read and the read it chains") {
+    // The owner reconnects while a read is out: that read's answer can't say what the new connection holds, so it reads
+    // again once that one settles, and both are let go.
+    write()
+    send(write())
+    await hold()
+    const reconnected = refreshReconnectedOwner(run.id)
+    hit = (await settle()) === 2 && (await reconnected)
   } else {
     // The host starts again: its numbering starts over under a newer start.
     run.host.snapshot = { ...run.host.snapshot, epoch: NEXT_START, revision: 0 }
