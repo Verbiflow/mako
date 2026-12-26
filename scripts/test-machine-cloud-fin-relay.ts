@@ -148,7 +148,8 @@ try {
     const fin = ThreadIdSchema.parse(begun.child)
     const placed = leadMachine.store.edges().of(fin)?.placed
     assert.ok(placed?.target.kind === "cloud")
-    refusing.set(placed.target.thread, { reason: "fenced", why: title })
+    const cloud = placed.target.thread
+    refusing.set(cloud, { reason: "fenced", why: title })
     if (name === "lexer") {
       const listed = await leadMachine.agents.list(apex.caller, {})
       assert.ok(!("refused" in listed), JSON.stringify(listed))
@@ -160,7 +161,7 @@ try {
     assert.notEqual(shut?.closedAt, undefined, `${name}: a fence relayed by the account closes its edge`)
     assert.equal(shut?.placed?.working, false)
     assert.equal(shut?.placed?.stop, undefined, `${name}: and keeps no stop to send again`)
-    const asked = () => relayedTo.filter((cloud) => cloud === placed.target.thread).length
+    const asked = () => relayedTo.filter((each) => each === cloud).length
     const before = asked()
     leadMachine.agents.knock()
     await leadMachine.agents.list(apex.caller, {})
