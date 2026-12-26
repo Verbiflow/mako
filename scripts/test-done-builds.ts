@@ -485,3 +485,28 @@ test("a pass that fails doesn't stop the next, and Removing… ends with the las
   assert.equal(await exists(join(repo, "target")), false)
   assert.equal((await done.report()).freeing, false)
 })
+
+test("a folder put in a cache's place while it's walked aside is left alone, not removed or moved", async () => {
+  const repo = await repository("live-swap")
+  const target = join(repo, "target")
+  await cache(target)
+  const asideFile = join(root, "live-swap-aside.json")
+  let aside = ""
+  // As the walk of the folder aside ends, it's moved away and a folder of the person's made by its name.
+  const swapping = {
+    taggedFolders: walks.taggedFolders.bind(walks),
+    cacheSize: async (path: string, limit: number) => {
+      const size = await walks.cacheSize(path, limit)
+      aside = path
+      await rename(path, join(repo, "moved-away"))
+      await mkdir(path)
+      await writeFile(join(path, "notes.md"), "the person's\n")
+      return size
+    },
+  }
+  await assert.rejects(removeCache(target, (await folderIdentity(target))!, asideFile, swapping, () => undefined), /replaced while it was walked/)
+  assert.ok(await exists(join(aside, "notes.md")), "the folder put in its place stays where it was put")
+  assert.equal(await exists(target), false, "and isn't moved to the cache's old name")
+  assert.ok(await exists(join(repo, "moved-away", "CACHEDIR.TAG")), "the cache that was moved away is untouched")
+  assert.deepEqual(JSON.parse(await readFile(asideFile, "utf8").catch(() => '{"aside":[]}')).aside, [], "and no note names the folder there")
+})

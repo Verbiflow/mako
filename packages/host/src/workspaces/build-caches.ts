@@ -199,22 +199,33 @@ type Aside = z.infer<typeof AsideSchema>["aside"][number]
  * What was renamed must be the folder measured (`identity`), still tagged, and, walked again now that nothing reaches
  * it by its old name, hold no repository moved in since it was measured; otherwise it's put back. The folder aside is
  * written down after that with its identity, as far as the disk lets it, so a removal a crash cut short is finished by
- * the next pass (`finishCutRemovals`), and only for that same folder.
+ * the next pass (`finishCutRemovals`), and only for that same folder. It's looked at once more just before removal:
+ * one put in its place during the walk is left where it is.
  */
 export async function removeCache(path: string, identity: FolderIdentity, asideFile: string, walks: Walks, last: () => void): Promise<void> {
   const aside = join(dirname(path), `.${basename(path)}.mako-removing-${randomUUID()}`)
+  const stillIt = async () => sameIdentity(await folderIdentity(aside), identity) && await ownFolder(aside) && await cacheTagged(aside)
   if (!sameIdentity(await folderIdentity(path), identity)) throw new Error("The folder was replaced while it was looked at.")
   last()
   await rename(path, aside)
-  const changed = !sameIdentity(await folderIdentity(aside), identity) || !await ownFolder(aside) || !await cacheTagged(aside)
-    ? "changed as it was moved aside"
-    : await walks.cacheSize(aside, CACHE_WALK_LIMIT).then((size) => size.nestedGit ? "holds a repository now" : size.stopped ? "couldn't be read through again" : undefined, () => "couldn't be read through again")
+  // What the rename took was at the folder's place a moment ago: if it isn't the folder measured, it goes back there.
+  if (!await stillIt()) {
+    const back = await rename(aside, path).then(() => "it was put back", () => `it was left at ${aside}`)
+    throw new Error(`The folder changed as it was moved aside; ${back}.`)
+  }
+  const changed = await walks.cacheSize(aside, CACHE_WALK_LIMIT).then((size) => size.nestedGit ? "holds a repository now" : size.stopped ? "couldn't be read through again" : undefined, () => "couldn't be read through again")
+  const record: Aside = { path: aside, ...identity }
+  if (!changed) await noteAside(asideFile, (list) => [...list, record]).catch(() => undefined)
+  // Looked at once more as the walk and the note end, just before the removal: a folder put in its place during
+  // either is someone else's, and is neither removed nor moved.
+  if (!await stillIt()) {
+    await noteAside(asideFile, (list) => list.filter((entry) => entry.path !== aside)).catch(() => undefined)
+    throw new Error(`The folder aside was replaced while it was walked; what's at ${aside} now is kept.`)
+  }
   if (changed) {
     const back = await rename(aside, path).then(() => "it was put back", () => `it was left at ${aside}`)
     throw new Error(`The folder ${changed}; ${back}.`)
   }
-  const record: Aside = { path: aside, ...identity }
-  await noteAside(asideFile, (list) => [...list, record]).catch(() => undefined)
   await removeTree(aside)
   await noteAside(asideFile, (list) => list.filter((entry) => entry.path !== aside)).catch(() => undefined)
 }
