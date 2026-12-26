@@ -20,10 +20,14 @@ export interface Stray { key: string; fields: string[]; by?: string }
 /** A watch of the door: the strays it has seen so far, and how to end it. */
 export interface DoorWatch { strays: Stray[]; stop: () => void }
 
-/** The first frame of the stack that isn't the store's or this watch's: what wrote the change. */
+/**
+ * The first frame of the stack that isn't the store's, this watch's or the window's scope around a change (`asWindow`,
+ * which runs what it's handed and writes nothing of its own; the store's removal runs inside one): what wrote the
+ * change.
+ */
 function writer(): string | undefined {
   return new Error("where").stack?.split("\n").slice(1).map((line) => line.trim())
-    .find((line) => !/live-door-watch|state\/store\.ts|state\/acp-state\.ts|node:/.test(line))
+    .find((line) => !/live-door-watch|state\/store\.ts|state\/acp-state\.ts|node:/.test(line) && !/^at asWindow \(.*state\/screen-origin\.ts:/.test(line))
 }
 
 /**

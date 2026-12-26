@@ -155,23 +155,28 @@ try {
     const path = join(folder, "backlogged.lock")
     const listening = `require("node:net").createServer().listen({ path: ${JSON.stringify(lockName(path))}, backlog: 1 }, () => process.stdout.write("listening"))`
     const holder = spawn(process.execPath, ["-e", listening], { stdio: ["ignore", "pipe", "inherit"] })
-    await once(holder.stdout, "data")
-    holder.kill("SIGSTOP")
+    const exited = once(holder, "exit")
     const queued = []
-    let answer = "connect"
-    while (answer === "connect" && queued.length < 16) {
-      const socket = createConnection(lockName(path))
-      queued.push(socket)
-      answer = await new Promise((resolve) => {
-        socket.once("connect", () => resolve("connect"))
-        socket.once("error", (error) => resolve(error.code))
-      })
+    // Killed however the block ends: a stopped holder outlives this process, and stays stopped where no container ends with it.
+    try {
+      await once(holder.stdout, "data")
+      holder.kill("SIGSTOP")
+      let answer = "connect"
+      while (answer === "connect" && queued.length < 16) {
+        const socket = createConnection(lockName(path))
+        queued.push(socket)
+        answer = await new Promise((resolve) => {
+          socket.once("connect", () => resolve("connect"))
+          socket.once("error", (error) => resolve(error.code))
+        })
+      }
+      assert.equal(answer, "EAGAIN", `the holder's backlog fills after ${queued.length} connections`)
+      assert.equal(await probeLock(path), "held", "a holder whose backlog is full holds its lock")
+    } finally {
+      for (const socket of queued) socket.destroy()
+      holder.kill("SIGKILL")
+      await exited
     }
-    assert.equal(answer, "EAGAIN", `the holder's backlog fills after ${queued.length} connections`)
-    assert.equal(await probeLock(path), "held", "a holder whose backlog is full holds its lock")
-    for (const socket of queued) socket.destroy()
-    holder.kill("SIGKILL")
-    await once(holder, "exit")
   }
 
   // An intent's owner: running while its process holds its lock, gone once that process is killed.

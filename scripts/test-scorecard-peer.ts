@@ -136,6 +136,15 @@ const unanswered = () => new Socket()
 assert.equal(await connectFailure(absent, 0, unanswered), "no answer to a connection before the stop's time ran out", "a look that outlasts the time left says the time ran out")
 assert.equal(await connectFailure(absent, 500, unanswered), "no answer to a connection before the stop's time ran out", "as does one given less than a second")
 assert.equal(await connectFailure(absent, 5_000, unanswered), "no answer to a connection in 1 s", "while one with more is given a second")
+// The short look with no time left is long enough for a refusal that takes a moment, as on a loaded computer: a
+// connection refused after 50 ms still says so. (A missing socket on macOS answers within a millisecond, which
+// proves nothing about how long the look is.)
+const refusedLate = () => {
+  const late = new Socket()
+  setTimeout(() => late.emit("error", Object.assign(new Error("connect ECONNREFUSED"), { code: "ECONNREFUSED" })), 50)
+  return late
+}
+assert.equal(await connectFailure(absent, 0, refusedLate), "ECONNREFUSED", "a look with no time left still waits a moment for its answer")
 const taker = createServer((socket) => socket.destroy())
 await new Promise<void>((resolve) => taker.listen(absent, resolve))
 assert.equal(await connectFailure(absent, 1_000), "something takes connections there now, but didn't take the call's", "or that something takes it now")

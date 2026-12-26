@@ -1442,6 +1442,43 @@ test("a held file that can't be opened for a reason that passes (too many open f
   assert.deepEqual(heldBeside(t, path), new Map([[readingId(row), "sharing"]]), "the file is kept")
 })
 
+for (const errcode of [5, 6, 15, 10]) test(`a held file of another user's, read-only to this one, that SQLite can't read for now (${errcode}) is kept, not taken as damage`, async t => {
+  const { path, row, other } = oneCopy(t)
+  const options = { authorized: () => true, read: async () => undefined }
+  const file = join(path, "peer-refusals-held.db")
+  holdRefusal(path, row, "sharing")
+  chmodSync(file, 0o444)
+  cleanup(t).defer(() => { if (existsSync(file)) chmodSync(file, 0o644) })
+  // This user may not change another user's mode.
+  const chmod = fs.chmodSync
+  t.mock.method(fs, "chmodSync", (target: fs.PathLike, mode: fs.Mode) => {
+    if (target === file) throw Object.assign(new Error("not the owner"), { code: "EPERM" })
+    chmod(target, mode)
+  })
+  syncBuiltinESMExports()
+  const prepare = DatabaseSync.prototype.prepare
+  t.mock.method(DatabaseSync.prototype, "prepare", function (this: DatabaseSync, sql: string) {
+    if (sql.includes("AS bad FROM rows")) throw Object.assign(new Error("refused"), { code: "ERR_SQLITE_ERROR", errcode })
+    return prepare.call(this, sql)
+  })
+  cleanup(t).defer(() => { t.mock.restoreAll(); syncBuiltinESMExports() })
+  const unread = linesFrom(t, "Could not read the owners' refusals")
+  const cache = open(t, path, options)
+  t.mock.restoreAll()
+  syncBuiltinESMExports()
+  cache.update(other)
+  assert.equal(await capture(cache, other), null, "it may have named any copy")
+  const busy = errcode !== 10
+  assert.deepEqual(unread.map(({ level, why, code }) => ({ level, why, code })),
+    [{ level: busy ? "info" : "warn", why: busy ? "busy" : "unusable", code: errcode }])
+  assert.deepEqual(heldBeside(t, path), new Map([[readingId(row), "sharing"]]), "the file is kept")
+  cache.close()
+  const again = open(t, path, options)
+  again.update(other)
+  assert.equal(again.refusal(row), "sharing", "the next launch that reads it records its refusal")
+  assert.ok(await capture(again, other), "and serves the rest")
+})
+
 test("a held file another host holds, whose mode this user can't change, is kept for a later launch, journal and all", async t => {
   const { path, row, other } = oneCopy(t)
   const options = { authorized: () => true, read: async () => undefined }

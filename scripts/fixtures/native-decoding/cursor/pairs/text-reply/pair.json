@@ -1,13 +1,13 @@
 {
   "harness": "cursor",
   "native": {
-    "version": "1.6.0"
+    "version": "1.7.0"
   },
   "about": "Reply with the word amber. A reply of words alone: no reasoning and no tool.",
   "stores": [
     {
       "reader": "cursor",
-      "path": ".mako/cursor-sdk/agents/agent-a26ea8923c6d3db98c1c1a366d57d0309c2377d5df1436add3f59f422072010d/store.db",
+      "path": ".mako/cursor-sdk/agents/agent-db28dba1327d524069fbad7c4b6eb511f316197c40eedb188425ad7dab94c9a1/store.db",
       "known": []
     }
   ]

@@ -74,6 +74,11 @@ export interface PeerReadingOptions {
   read(key: PeerReadingKey, input: LiveHistoryRead, signal: AbortSignal, correlationId?: string): Promise<LiveHistoryChunk | Json | undefined>
   /** Consult the current account, trust, opt-outs, placement and (for Fins) parent proof on every read. */
   authorized(key: PeerReadingKey): boolean
+  /**
+   * Whether an owner's refusal of `key` is kept: as `authorized`, and also where that's held back only for a while (the
+   * desktop's listing being repaired), since a refusal only hides what it names. `authorized` unless given.
+   */
+  refusable?(key: PeerReadingKey): boolean
   accessChanged?(key: PeerReadingKey, refusal: PeerRefusal | null): void
   /** Only a complete, current owner answer can replace the index's same-device Fin routes. */
   roster?(key: PeerReadingKey, locations: readonly PeerLocation[], stamp: Stamp): void
@@ -445,7 +450,7 @@ export class PeerReadingWindow {
   /** The owner refused this identity. Retire its bytes and pre-refusal reads, but let a new
    * grant for the same listing repopulate it on a later read or reconnect. */
   refused(key: PeerReadingKey, reason: PeerRefusal): void {
-    if (!this.#options.authorized(key) || (!this.#closed && key.account !== this.#account)) return
+    if (!(this.#options.refusable?.(key) ?? this.#options.authorized(key)) || (!this.#closed && key.account !== this.#account)) return
     let refused = false
     if (!this.#closed) {
       try { refused = this.#stored("refuse", () => this.#store.refuse(key, reason), false) }

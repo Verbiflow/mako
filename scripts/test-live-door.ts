@@ -93,7 +93,17 @@ async function through(what: string, id: string, act: () => void | Promise<void>
   // A removal counts as a change does: an unlisting around the door is caught, and through it, or as the window's own
   // let-go (the person closed it), isn't.
   removeAcpConversation(id)
-  assert.deepEqual(door.strays.splice(0).map(({ key, fields }) => ({ key, fields })), [{ key: id, fields: ["removed"] }], "an unlisting written around the door is caught")
+  const around = door.strays.splice(0)
+  assert.deepEqual(around.map(({ key, fields }) => ({ key, fields })), [{ key: id, fields: ["removed"] }], "an unlisting written around the door is caught")
+  // Named by what removed it, not by the window's scope the store's removal runs in (`asWindow`): here, this suite,
+  // whose own fixtures may write around the door.
+  assert.match(around[0]?.by ?? "", /scripts\/test-live-door\.ts/, `named by its caller, not ${around[0]?.by}`)
+  // The window's own code letting it go around the door is caught as well, and named.
+  recovery.applyLiveSnapshot(snapshot(id, "g1.watchroot.a", 2))
+  recovery.forgetLive(id)
+  const forgotten = door.strays.splice(0)
+  assert.deepEqual(forgotten.map(({ key, fields }) => ({ key, fields })), [{ key: id, fields: ["removed"] }], "the window's own removal around the door is caught")
+  assert.match(forgotten[0]?.by ?? "", /src\/state\/live-recovery\.ts/, `named by the window's code, not ${forgotten[0]?.by}`)
   recovery.applyLiveSnapshot(snapshot(id, "g1.watchroot.a", 2))
   recovery.unlistLive([id])
   recovery.applyLiveSnapshot(snapshot(id, "g1.watchroot.a", 3))
