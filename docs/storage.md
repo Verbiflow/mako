@@ -90,7 +90,12 @@ What goes is recognised as T3 Code recognises it (`workspaces/build-caches.ts`),
   `check-ignore`), so a folder whose files are each ignored, or one Git tracks, stays; in scratch outside any repository
   the tag alone says, unless scratch itself sits in a checkout;
 - it isn't a link or a junction (nor reached through one) and holds no `.git`, of any case, anywhere inside; a folder or
-  file in it that can't be read keeps it, since it could hide one;
+  file in it that can't be read keeps it, since it could hide one. The one exception is a Cargo build script's own
+  clone in its output folder, `[<triple>/]<profile>/build/<package>/out/` at any depth (`-sys` crates clone the sources
+  they build there, as `release/build/manifold3d-sys-<hash>/out/manifold-src/.git`), matched in any case and with either
+  separator (`workspaces/build-script-output.ts`). There a `.git` folder, or a `.git` file naming a repository inside the
+  cache (a submodule's), doesn't keep it; a link named `.git`, or a `.git` file naming anything outside, still does. The
+  walks of a folder renamed aside and of one a cut-short removal left apply the same rule;
 - removing it frees at least 50 MB, a file with another name (a hard link) counting as nothing.
 
 Only a Thread's own worktree under Mako's worktrees folder, while it's still a linked worktree of the main checkout it was
