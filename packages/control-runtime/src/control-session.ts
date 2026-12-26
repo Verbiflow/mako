@@ -78,7 +78,7 @@ import {
   type WindowControlTarget,
 } from "@mako/control/control"
 import { pageOutlineLines } from "@mako/control/browser"
-import { BROWSER_ACTIONS, type BrowserCall } from "./browser-tools-runtime.js"
+import { browserActions, type BrowserCall } from "./browser-tools-runtime.js"
 import { ProtocolReference } from "./browser-protocol-help.js"
 import { CONTROL_HELP_TOPICS } from "./control-session-protocol.js"
 import { browserControlClient } from "./browser-control-client.js"
@@ -261,10 +261,13 @@ export function nativeDriveTarget(tool: string, args: Readonly<Record<string, Js
 }
 // Read only the fields that distinguish actions from observations. The dispatch path validates the full payload.
 const namedCallSchema = z.lazy(() => z.object({ name: z.string() }))
-const pageEffectSchema = z.lazy(() => z.object({
-  name: z.custom<BrowserCommand["action"]>(name => BROWSER_ACTIONS.some(action => action === name)),
-  args: z.object({ operation: z.string(), respond: z.string(), auto: z.string() }).partial().optional(),
-}))
+const pageEffectSchema = z.lazy(() => {
+  const actions = browserActions()
+  return z.object({
+    name: z.custom<BrowserCommand["action"]>(name => actions.some(action => action === name)),
+    args: z.object({ operation: z.string(), respond: z.string(), auto: z.string() }).partial().optional(),
+  })
+})
 const deviceOperationSchema = z.lazy(() => z.object({
   action: z.string(), preview: z.boolean().optional(), cancel: z.boolean().optional(),
   name: z.string().optional(), operation: z.unknown().optional(), args: z.unknown().optional(), target: z.unknown().optional(),
@@ -1441,6 +1444,7 @@ export function createControlSession(
     invocation: DriverInvocation = {}
   ) => {
     const available = await tools()
+    signal.throwIfAborted()
     const connection = client
     if (!connection)
       throw new Error("Computer control connection is unavailable")
@@ -1591,6 +1595,7 @@ export function createControlSession(
         )
     }
     if (driven || pointed || checkPlace) await checkInput()
+    signal.throwIfAborted()
     const startedAt = Date.now()
     invocation.beforeDispatch?.(driverArgs)
     let reply: Awaited<ReturnType<ComputerDriverClient["callTool"]>>
@@ -1701,6 +1706,7 @@ export function createControlSession(
         ? basename(request.app_path, ".app")
         : (request.name ?? bundleId?.split(".").at(-1) ?? "app")
     const requestedIdentity = bundleId ?? label
+    signal.throwIfAborted()
     beforeDispatch?.()
     const launch = await runCommand(
       "/usr/bin/open",
@@ -2841,9 +2847,9 @@ export function createControlSession(
           for (const candidate of affected) invalidateControlTarget(candidate)
         dispatched = true
       }
+      const launchPage =
+        request.name === "launch_app" && request.args.page_route === true
       try {
-        const launchPage =
-          request.name === "launch_app" && request.args.page_route === true
         const args = { ...request.args }
         if (launchPage) delete args.page_route
         const result = launchPage
@@ -2858,13 +2864,21 @@ export function createControlSession(
             "unknown"
           )
         return result
-      } catch (error) {
+      } catch (cause) {
         if (!dispatched)
           throw new ControlFault(
-            controlFaultData(error)?.code ?? "native-preflight-failed",
-            error instanceof Error ? error.message : "Native preflight failed",
+            controlFaultData(cause)?.code ?? "native-preflight-failed",
+            cause instanceof Error ? cause.message : "Native preflight failed",
             "not-dispatched"
           )
+        // A refusal to list windows or attach the browser says nothing about whether open launched the app.
+        const error = launchPage
+          ? new ControlFault(
+              controlFaultData(cause)?.code ?? "launch-unconfirmed",
+              `The application may already be running. Observe the exact window before continuing. ${cause instanceof Error ? cause.message : "Page route setup failed."}`,
+              "unknown"
+            )
+          : cause
         const detail = controlFaultData(error)
         if (!readOnly && (!detail || detail.outcome === "unknown")) {
           const orphaned = detail?.code === "driver-exited"
@@ -2878,6 +2892,8 @@ export function createControlSession(
             if (orphaned) orphanedUnscoped = true
           }
         }
+        if (!detail && signal.aborted)
+          throw new ControlFault("cancelled", "Native call cancelled after dispatch. Observe the exact target before continuing.", "unknown")
         throw error
       }
     }
@@ -3498,7 +3514,7 @@ export function createControlSession(
             ...MAKO_ACTIONS.map((tool) => tool.name),
             ...available.map((tool) => tool.name),
           ],
-      extra: !unified && browserCall ? { browser: BROWSER_ACTIONS } : {},
+      extra: !unified && browserCall ? { browser: browserActions() } : {},
       artifacts,
       replDocumentation: unified ? controlReplDocumentation : undefined,
       call: async (command, signal, namespace) => {

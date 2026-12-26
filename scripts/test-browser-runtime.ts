@@ -3,8 +3,8 @@ import { mkdtemp, readFile, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { z } from "zod"
-import { BROWSER_ACTIONS, BrowserToolsRuntime } from "../packages/control-runtime/src/browser-tools-runtime.js"
-import { BrowserCommandSchema } from "../packages/control-runtime/src/contracts/browser-control.js"
+import { browserActions, BrowserToolsRuntime } from "../packages/control-runtime/src/browser-tools-runtime.js"
+import { browserCommandCatalog, BrowserCommandSchema } from "../packages/control-runtime/src/contracts/browser-control.js"
 import {
   INLINE_IMAGE_COUNT,
   outlineOf,
@@ -19,10 +19,12 @@ const textOf = (block: ControlProgramOutput | undefined) =>
 
 // Each action is read from its member's literal, not its JSON Schema (which cost every session worker's start): the
 // same names, in the wire contract's order.
+assert.equal(browserCommandCatalog(), browserCommandCatalog(), "catalog inspection reuses the parser's union")
+assert.deepEqual(BrowserCommandSchema.parse({ action: "status" }), { action: "status" })
 const ActionLiteral = z.object({ action: z.object({ const: z.string() }) })
 assert.deepEqual(
-  BROWSER_ACTIONS,
-  BrowserCommandSchema.options.map((schema) => ActionLiteral.parse(z.toJSONSchema(schema, { io: "input" }).properties).action.const)
+  browserActions(),
+  browserCommandCatalog().options.map((schema) => ActionLiteral.parse(z.toJSONSchema(schema, { io: "input" }).properties).action.const)
 )
 
 const artifacts = await mkdtemp(join(tmpdir(), "mako-control-artifacts-"))
