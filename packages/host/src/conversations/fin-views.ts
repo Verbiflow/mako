@@ -262,8 +262,9 @@ export class FinViews {
         const held = strips.find(strip => strip.child === edge.child)
         if (!held || (edge.placed?.target.kind !== "cloud" && !edge.placed?.moving)) return
         const stop = this.awayStops.unansweredStop(edge)
-        held.unconfirmed = stop ?? (listed.asleep ? CLOUD_FIN_ASLEEP : listed.unconfirmed)
-        if (!stop && listed.asleep) held.asleep = true
+        const asleep = !stop && listed.asleep && held.state.kind === "working"
+        held.unconfirmed = stop ?? (asleep ? CLOUD_FIN_ASLEEP : listed.unconfirmed)
+        if (asleep) held.asleep = true
         return
       }
       for (const strip of listed.children) {
@@ -298,12 +299,13 @@ export class FinViews {
       const runsOn = reading.runsOn ? finTuningLine(reading.runsOn) : reading.model ?? edge.asked.model
       // Two cached readings disagree. Neither identifies a turn that ended, so keep its budget slot.
       const missed = this.placed.unconfirmedCloud.get(edge.child)
-      const stop = edge.placed?.target.kind === "cloud" && state.kind === "working" ? this.awayStops.unansweredStop(edge) : undefined
+      const cloudWorking = edge.placed?.target.kind === "cloud" && state.kind === "working" ? edge.placed : undefined
+      const stop = cloudWorking ? this.awayStops.unansweredStop(edge) : undefined
       // A passive look found its machine asleep: it runs no turn while it sleeps, and is asked again once it wakes.
-      const asleep = edge.placed?.target.kind === "cloud" && state.kind === "working" && !stop && missed?.asleep && missed.epoch === (edge.placed.epoch ?? 1)
-      const unconfirmed = edge.placed?.target.kind === "cloud" && state.kind === "working" && !asleep && (
-        stop ?? (missed?.epoch === (edge.placed.epoch ?? 1) ? missed.why :
-        edge.placed.unconfirmedAt === (edge.placed.epoch ?? 1) ? "The last check could not confirm this Fin. List it again to check its owner without waking it." :
+      const asleep = cloudWorking && !stop && missed?.asleep && missed.epoch === (cloudWorking.epoch ?? 1)
+      const unconfirmed = cloudWorking && !asleep && (
+        stop ?? (missed?.epoch === (cloudWorking.epoch ?? 1) ? missed.why :
+        cloudWorking.unconfirmedAt === (cloudWorking.epoch ?? 1) ? "The last check could not confirm this Fin. List it again to check its owner without waking it." :
         !cloud?.unavailable && cloud?.running === 0 ? "The account last reported no running machines." : undefined)
       )
       fins.push({

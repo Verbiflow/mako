@@ -230,6 +230,8 @@ export class PlacedFins {
   }
 
   missedStanding(edge: ThreadParent, why: string, asleep?: true): MissedStanding {
+    // Only a Fin at work is in doubt while its machine sleeps: one idle or finished there is as it last said.
+    const sleeping = asleep && edge.placed?.working ? asleep : undefined
     // A late failure cannot qualify a newer notice or a turn sent while the check was in flight.
     if (edge.placed?.target.kind === "cloud") {
       const store = this.store()
@@ -238,11 +240,11 @@ export class PlacedFins {
       if (store && kept?.op === edge.op && current?.target.kind === "cloud" && current.target.thread === edge.placed.target.thread &&
           current.epoch === edge.placed.epoch && current.said?.owner === edge.placed.said?.owner && current.said?.seq === edge.placed.said?.seq) {
         const epoch = current.epoch ?? 1
-        this.unconfirmedCloud.set(edge.child, { epoch, why, ...(asleep && { asleep }) })
+        this.unconfirmedCloud.set(edge.child, { epoch, why, ...(sleeping && current.working && { asleep: sleeping }) })
         if (current.working && current.unconfirmedAt !== epoch) store.keepPlaced(edge.child, { unconfirmedAt: epoch })
       }
     }
-    return { unconfirmed: why, ...(asleep && { asleep }) }
+    return { unconfirmed: why, ...(sleeping && { asleep: sleeping }) }
   }
 
   /**
