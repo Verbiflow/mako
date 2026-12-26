@@ -1,8 +1,7 @@
 import "./lib/scratch-git.mjs"
 import assert from "node:assert/strict"
 import { randomUUID } from "node:crypto"
-import { link, lstat, mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
+import { link, lstat, mkdir, readFile, realpath, symlink, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { after, test } from "node:test"
 import { Git } from "@mako/git"
@@ -12,19 +11,17 @@ import type { ReclaimOutcome } from "@mako/host/contracts/storage"
 import { cacheQualifies, finishCutRemovals, removeCache } from "@mako/host/workspaces/build-caches"
 import { DoneBuildOutput } from "@mako/host/workspaces/done-build-output"
 import { TreeWalks } from "@mako/host/workspaces/tree-walks"
+import { testScratch } from "./lib/test-scratch.mjs"
 
 /*
  * Done Threads give back their build output (`workspaces/done-build-output.ts`): only tagged caches Git ignores by a
  * rule for the folder itself, in a Thread's own worktree and scratch, once Done ten minutes and idle. Everything here
  * is a temporary folder; nothing on the machine running it is touched.
  */
-const root = await realpath(await mkdtemp(join(tmpdir(), "mako-done-builds-")))
+const root = await realpath(testScratch("mako-done-builds-"))
 const git = new Git()
 const walks = new TreeWalks()
-after(async () => {
-  await walks.close()
-  await rm(root, { recursive: true, force: true })
-})
+after(() => walks.close())
 
 const MB = 1024 ** 2
 const TAG = `${CACHE_TAG_SIGNATURE}\n# This file is a cache directory tag created by cargo.\n`

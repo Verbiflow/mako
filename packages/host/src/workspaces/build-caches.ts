@@ -5,6 +5,7 @@ import { z } from "zod"
 import { writeFileAtomically } from "@mako/lazy/atomic-file"
 import type { Git } from "@mako/git"
 import { removeTree } from "../base/physical-files.js"
+import { onWindows } from "../base/platform.js"
 import { BUILD_CACHE_MIN_BYTES, CACHE_TAG_MAX_BYTES, CACHE_TAG_SIGNATURE } from "../contracts/done-builds.js"
 import type { TreeWalks } from "./tree-walks.js"
 
@@ -51,7 +52,7 @@ export async function cacheTagged(folder: string): Promise<boolean> {
 /** The same folder as Git or the system names it: forward slashes and a drive's case don't make another one. */
 function samePath(a: string, b: string): boolean {
   const left = resolve(a), right = resolve(b)
-  return process.platform === "win32" ? left.toLowerCase() === right.toLowerCase() : left === right
+  return onWindows() ? left.toLowerCase() === right.toLowerCase() : left === right
 }
 
 /** Whether `folder` is itself, not reached through a link or a junction, and a folder. */
