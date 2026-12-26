@@ -87,6 +87,8 @@ showGit("C:\\Users\\someone\\app", "C:\\Users\\someone\\app", "main")
 const extendedComposer = renderToStaticMarkup(<WorkspaceChoice />)
 assert.doesNotMatch(extendedComposer, /Git unavailable|Reading Git/, "a folder in its extended spelling is the same checkout")
 assert.match(extendedComposer, />main</)
+const { currentOnScreen } = await import("@/state/thread-sessions")
+assert.equal(currentOnScreen().cwd, "C:\\Users\\someone\\app", "what's on screen, the move hold and the strip's checkout use the plain spelling")
 threadsStore.set({ ...threadsStore.get(), opening: null })
 
 // The owner's folder can have the exact same path as a worktree here.
