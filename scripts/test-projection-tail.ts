@@ -421,5 +421,42 @@ function saved(entries: Entry[], covered: number, updates: Update[], blockStart 
   pin(`tail-regroups-the-tail: ${long.early} reads of the turns before the last three over 20 updates, none`, long.early === 0)
 }
 
+/*
+ * restart-search-linear: where every prompt folds a cause nothing answered, no prompt is one grouping can start again
+ * at, and the search for one weighs each message once an update, not once for every prompt after it. Counted as the
+ * values put in sets (`Set.prototype.add`, which a set made from a list calls for each value too) over 20 updates
+ * streaming the last answer of 500 turns.
+ */
+{
+  const updates: Update[] = Array.from({ length: 500 }, (_, index) => [
+    { kind: "provider-turn" as const, reason: `Background command ${index} finished` },
+    { kind: "user" as const, requestId: `p${index}`, text: `Prompt ${index}` },
+    { kind: "text" as const, id: `a${index}`, text: "Done." },
+  ]).flat()
+  let input = live(reduceLiveUpdates([], [...updates, { kind: "provider-turn", reason: "Background last" }, { kind: "user", requestId: "last", text: "Last" }]))
+  let projection = projectLive(input)
+  const add = Set.prototype.add
+  let added = 0
+  function counting<Value>(this: Set<Value>, value: Value): Set<Value> {
+    added++
+    return add.call(this, value)
+  }
+  let most = 0
+  Object.defineProperty(Set.prototype, "add", { value: counting, configurable: true, writable: true })
+  try {
+    for (let step = 0; step < 20; step++) {
+      added = 0
+      input = { ...input, blocks: reduceLiveUpdates(input.blocks, [{ kind: "text", id: `t${step}`, text: "Going." }]) }
+      projection = projectLive(input, projection)
+      most = Math.max(most, added)
+    }
+  } finally {
+    Object.defineProperty(Set.prototype, "add", { value: add, configurable: true, writable: true })
+  }
+  const messages = projection.messages.length
+  pin(`restart-search-linear: at most ${most} values put in sets an update for ${messages} messages, at most 4 each`, most <= 4 * messages)
+  asFresh("restart-search-linear", projection, input)
+}
+
 assert.deepEqual(misses, [], `These didn't hold:\n${misses.join("\n")}`)
 console.log("projection tail: a released turn read back, and every tail, project as a fresh projection does")
