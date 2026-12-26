@@ -2,7 +2,7 @@ import { lstat } from "node:fs/promises"
 import { join } from "node:path"
 import { cloneFolder } from "@mako/lazy/clone-file"
 import { GitError, type Git } from "@mako/git"
-import { physicalFiles } from "../base/physical-files.js"
+import { diskFiles } from "../base/physical-files.js"
 
 /**
  * The upstream's commit, checked out clean in Mako's own clone of the source
@@ -23,7 +23,7 @@ const NO_HOOKS = ["-c", "core.hooksPath=/dev/null", "-c", "advice.detachedHead=f
 /** Check `commit` out clean in the clone under `root`, making it first, and answer its folder. */
 export async function checkoutUpstream(git: Git, source: string, root: string, commit: string, signal?: AbortSignal): Promise<string> {
   const copy = join(root, UPSTREAM_COPY)
-  const files = await physicalFiles()
+  const files = diskFiles
   const place = async () => {
     await git.run({ cwd: copy, args: [...NO_HOOKS, "checkout", "--quiet", "--force", "--detach", commit], timeoutMs: 5 * 60_000, signal })
     await git.run({ cwd: copy, args: [...NO_HOOKS, "clean", "-ffdq"], timeoutMs: 2 * 60_000, signal })
@@ -55,7 +55,7 @@ export async function checkoutUpstream(git: Git, source: string, root: string, c
  * commit's package-lock.json lists beyond it, in the copy.
  */
 export async function seedDependencies(source: string, copy: string): Promise<boolean> {
-  const files = await physicalFiles()
+  const files = diskFiles
   if (await lstat(join(copy, "node_modules")).catch(() => null)) return false
   if (!(await lstat(join(source, "node_modules")).catch(() => null))?.isDirectory()) return false
   await cloneFolder(join(source, "node_modules"), join(copy, "node_modules"), files)

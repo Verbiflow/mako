@@ -6,7 +6,7 @@ import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSyn
 import { tmpdir } from "node:os"
 import { join, sep } from "node:path"
 import { installKey, npmInstallMatches, SharedInstalls } from "@mako/host/workspaces/shared-installs"
-import { physicalFileSystem } from "@mako/host/base/physical-files"
+import { disk } from "@mako/host/base/physical-files"
 import { carryOutputs, LINKED_MARK, matchedEntries } from "@mako/host/workspaces/worktree-carry"
 import { installsDue } from "@mako/host/workspaces/checkout-install"
 import { AppKeySchema, type ThreadEnvironment } from "@mako/host/contracts/thread-environments"
@@ -131,7 +131,6 @@ try {
   // The main checkout installed once, then pulled forward to a new lockfile without installing again.
   installHere(main)
   // The package the new lockfile changes holds an archive, as `electron` does: the build takes it out of its seed.
-  const disk = await physicalFileSystem()
   disk.writeFileSync(join(main, "node_modules", "left-pad", "app.asar"), asar())
   write(join(main, "package-lock.json"), lockfile({ "left-pad": "1.1.0", "right-pad": "2.0.0" }))
   git(main, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qam", "left-pad 1.1.0")
