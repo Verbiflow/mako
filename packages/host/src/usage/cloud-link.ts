@@ -15,7 +15,8 @@ import type { SocketArrivals } from "./socket-arrivals.js"
  *   healthy connection seconds from the cloud answers in time and is kept, as one tens of milliseconds away always was.
  * - Any frame after a probe's ping answers it, and so do bytes that reached its connection after the ping but aren't
  *   delivered yet (`#arrivalsSince`): this process's own holds don't make a connection that answered look silent. Bytes
- *   answer only for a minute from when a probe first found them waiting, so undelivered ones keep no link past that.
+ *   answer only until probes have found them waiting for a minute of this process's running, so undelivered ones keep
+ *   no link past that.
  * - Going away on purpose (`quiet`, as the Mac goes to sleep or shuts down), it closes at once and waits for `wake`.
  * - It reports "offline" only once it has been down for `offlineAfterMs`. A reconnect that's over in seconds, after
  *   a deploy or a network change, is never shown.
@@ -72,6 +73,13 @@ const RESUME_PROBE_MS = 1_500
  */
 const STABLE_MS = 5_000
 const WAITING_PING_MS = 5_000
+/**
+ * The most of the time between two probes that found a link's bytes waiting undelivered that counts toward its minute
+ * (`#arrivalsSince`). While ownership work waits, a running process finds them every `WAITING_PING_MS`, give or take
+ * its round trip; a longer gap is time it didn't run, a pause of the machine or a hold of its loop, which leaves the
+ * bytes waiting though this process couldn't deliver them.
+ */
+const UNDELIVERED_STEP_MS = 2 * WAITING_PING_MS
 /** How long past its own round trip a connection has to answer the probe ownership work waiting sends. */
 const WAITING_ANSWER_MS = 3_000
 /**
@@ -88,10 +96,11 @@ const OFFLINE_AFTER_MS = 15_000
 type Arrivals = "arrived" | "none" | "unseen" | "undelivered"
 
 /**
- * `undelivered`: since when bytes its connection read have waited undelivered, as a probe first found them
- * (`#arrivalsSince`), until the next frame is delivered.
+ * `undelivered`: how long bytes its connection read have waited undelivered as far as its probes have found them
+ * (`#arrivalsSince`): when one last found them waiting (`at`) and the time counted so far (`ms`), until the next
+ * frame is delivered.
  */
-type Open = { socket: WebSocket; token: string; opened: boolean; openedAt: number; lastHeard: number; undelivered?: number; detach: CloudLinkAttachment | undefined; received: number; answer: AnswerTime; waiting?: NodeJS.Timeout; watched?: NodeJS.Timeout; probe?: NodeJS.Timeout }
+type Open = { socket: WebSocket; token: string; opened: boolean; openedAt: number; lastHeard: number; undelivered?: { at: number; ms: number }; detach: CloudLinkAttachment | undefined; received: number; answer: AnswerTime; waiting?: NodeJS.Timeout; watched?: NodeJS.Timeout; probe?: NodeJS.Timeout }
 
 /**
  * A wake's probe of its connection (`reconnect`): who waits to hear how the link came back, and the connection opened
@@ -384,20 +393,26 @@ export class CloudLink {
    * that `arrived` answer it, as any frame after a ping does, though this process hasn't delivered them yet: a frame can
    * wait long after its bytes came in, behind a hold of this process's loop or its threadpool (the cloud's frames are
    * inflated there). Read after an I/O turn (`#afterIO`), so what came in during a hold has been read off the
-   * connection. They answer only for `SILENT_MS` from when a probe first found bytes waiting undelivered, the bound the
+   * connection. They answer only until probes have found bytes waiting undelivered for `SILENT_MS`, the bound the
    * heartbeat holds an idle link to: bytes that are never delivered (`undelivered`, a threadpool stuck for good) keep
    * no link longer, on any probe's path, ownership waiting's included, whose own probes stand in for the heartbeat's.
-   * That minute is one this process ran through, finding them waiting. It isn't the time since the last delivery,
-   * which a pause of the whole machine also lengthens though nothing went undelivered: a link that answered across a
-   * pause of more than a minute is kept. `unseen` where they can't be seen, and `none` where nothing came.
+   * That minute is one this process ran through: from the first probe that found them, each gap to the next counts up
+   * to `UNDELIVERED_STEP_MS`, so a pause of the machine, or a hold of this process's loop, between two findings
+   * counts for no more than the probes' own cadence. Neither the time since the last delivery nor the wall clock since
+   * the first finding is it: either runs through a pause, though nothing went undelivered while this process ran, and
+   * a link that answered across a pause of more than a minute is kept. `unseen` where they can't be seen, and `none`
+   * where nothing came.
    */
   #arrivalsSince(open: Open, before: number | undefined): Arrivals {
     const now = this.#arrived(open)
     if (before === undefined || now === undefined) return "unseen"
     if (now <= before) return "none"
     // No frame answered since `before`, so what came since waits undelivered.
-    open.undelivered ??= Date.now()
-    return Date.now() - open.undelivered < SILENT_MS ? "arrived" : "undelivered"
+    const at = Date.now()
+    const found = open.undelivered
+    const ms = found ? found.ms + Math.min(at - found.at, UNDELIVERED_STEP_MS) : 0
+    open.undelivered = { at, ms }
+    return ms < SILENT_MS ? "arrived" : "undelivered"
   }
 
   /** The bytes that have reached `open`'s connection so far, where they can be seen. */
@@ -493,8 +508,8 @@ export class CloudLink {
     this.#reached(true)
     // Its open's channel message, which joins it to its connection (`SocketArrivals`), comes just after the event this
     // runs in. What's said of it, and the probe ownership work waiting sends at once, wait for that: a probe asked
-    // before it would be judged by messages alone. So whoever waited on `reach` hears first, and a watched send it makes
-    // is probed then, which ownership's probe shares: one probe at a time, with the earlier deadline.
+    // before it would be judged by messages alone. So whoever waited on `reach` hears the link opened first (on the
+    // account's link, the one link that's both reached and waited on).
     queueMicrotask(() => {
       if (open !== this.#open) return
       // Once per connection: what was negotiated, whether what reaches it can be seen, and how many connections the
