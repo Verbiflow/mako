@@ -1,6 +1,10 @@
 import type { AcpConversation, AcpState } from "../src/state/acp-state"
 import type { Store } from "../src/state/store"
 import type { MakoBridge } from "@mako/host/contracts/renderer-bridge"
+import { fileURLToPath } from "node:url"
+
+/** This checkout's root, whose own `src/` is the window's code. */
+const CHECKOUT_ROOT = fileURLToPath(new URL("..", import.meta.url))
 
 /**
  * What only this window says of a live conversation: its draft, what it is sending or stopping, what the person has
@@ -45,9 +49,15 @@ function writer(): string | undefined {
   }
 }
 
-/** Whether `by` (`writerOf`) is the window's own code, anything under `src/` (either separator), not a suite's. */
-export function fromWindowCode(by: string | undefined): boolean {
-  return by !== undefined && /[\\/]src[\\/]/.test(by)
+/**
+ * Whether `by` (`writerOf`) is the window's own code: a file under the `src/` of the checkout at `root` (this one's by
+ * default), with either separator, as a path or a file URL. Not a suite's, nor any other folder named src: one the
+ * checkout sits under (~/src/mako), a package's own (node_modules/x/src) or another checkout's.
+ */
+export function fromWindowCode(by: string | undefined, root = CHECKOUT_ROOT): boolean {
+  if (by === undefined) return false
+  const own = `${root.replace(/\\/g, "/").replace(/\/+$/, "")}/src/`.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
+  return new RegExp(`(?:^at |\\(|file:///?)${own}`).test(by.replace(/\\/g, "/"))
 }
 
 /**
