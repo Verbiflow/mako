@@ -539,15 +539,22 @@ async function init(folder: string): Promise<void> {
   await git.output(folder, ["init", "-q", "-b", "main"])
 }
 
+/** Whether the disk the test runs on tells `a` from `A`, as Linux's do and Windows's and macOS's by default don't. */
+const caseSensitive = await (async () => {
+  const probe = join(root, "case-probe")
+  await writeFile(probe, "")
+  return !await exists(join(root, "CASE-PROBE"))
+})()
+
 test("a build script's output folder is [<triple>/]<profile>/build/<package>-<hash>/out, split at the disk's own separator, in any case", () => {
   const run = (relative: string, separator = "/") => buildScriptRun(relative, separator)?.join("/")
   const posix = `release/build/${PACKAGE}`
-  assert.equal(run(`${posix}/out`), posix)
-  assert.equal(run(`${posix}/out/manifold-src/extern/glm`), posix)
-  assert.equal(run(`x86_64-unknown-linux-gnu/debug/build/${PACKAGE}/out/src`), `x86_64-unknown-linux-gnu/debug/build/${PACKAGE}`)
-  assert.equal(run(`release\\build\\${PACKAGE}\\out\\manifold-src`, "\\"), posix, "Windows separators")
-  assert.equal(run(`x86_64-pc-windows-msvc\\release\\build\\${PACKAGE}\\out`, "\\"), `x86_64-pc-windows-msvc/release/build/${PACKAGE}`)
-  assert.equal(run(`Release\\BUILD\\${PACKAGE.toUpperCase()}\\Out\\src`, "\\"), `Release/BUILD/${PACKAGE.toUpperCase()}`, "any case")
+  assert.equal(run(`${posix}/out`), `${posix}/out`)
+  assert.equal(run(`${posix}/out/manifold-src/extern/glm`), `${posix}/out`)
+  assert.equal(run(`x86_64-unknown-linux-gnu/debug/build/${PACKAGE}/out/src`), `x86_64-unknown-linux-gnu/debug/build/${PACKAGE}/out`)
+  assert.equal(run(`release\\build\\${PACKAGE}\\out\\manifold-src`, "\\"), `${posix}/out`, "Windows separators")
+  assert.equal(run(`x86_64-pc-windows-msvc\\release\\build\\${PACKAGE}\\out`, "\\"), `x86_64-pc-windows-msvc/release/build/${PACKAGE}/out`)
+  assert.equal(run(`Release\\BUILD\\${PACKAGE.toUpperCase()}\\Out\\src`, "\\"), `Release/BUILD/${PACKAGE.toUpperCase()}/Out`, "any case, as the disk spells it")
   for (const outside of [
     "",
     "release",
@@ -624,6 +631,10 @@ test("a .git anywhere else in a target, outside a run folder Cargo made, a link 
       const source = join(await scriptRun(target), "src")
       await clone(source)
       await writeFile(join(source, ".git", "commondir"), `${join(elsewhere, ".git")}\n`)
+    },
+    // Where the disk tells them apart, `OUT` beside Cargo's `out` is someone else's folder, Cargo's files beside it or not.
+    ...caseSensitive && {
+      "an OUT beside Cargo's out on a case-sensitive disk": async (target) => { await scriptRun(target); await init(join(target, RUN, "OUT", "work")) },
     },
     ...process.platform !== "win32" && {
       "a POSIX folder whose one name spells a run folder's out": async (target) => {
