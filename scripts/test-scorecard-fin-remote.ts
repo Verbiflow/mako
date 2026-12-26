@@ -6,7 +6,7 @@ import { networkInterfaces, tmpdir } from "node:os"
 import { join } from "node:path"
 import { z } from "zod"
 import { cloneableRemote } from "@mako/host/contracts/place-checkout"
-import { cloneable, fileServer, finCloud, finRefusal, linkThere, listenedHereToo, servedProject, signInCloud, type Forwarded, type Relay, type Wiring } from "./lib/scorecard-fin.ts"
+import { cloneable, fileServer, finCloud, finRefusal, heldHere, linkThere, listenedHereToo, servedProject, signInCloud, type Forwarded, type Relay, type Wiring } from "./lib/scorecard-fin.ts"
 import { forwardPort } from "./lib/scorecard-sweep.ts"
 
 // `--fin` with the watcher on another computer (`--remote`): the Fin it places there is the case that matters, a Fin placed on a
@@ -153,6 +153,65 @@ try {
   listeners.clear()
 }
 
+// What a listen at each address says of a port, on stand-ins for the listens: one that fails but not as taken can't
+// tell the port is free, and is said as that; a computer without IPv6 has nothing to hold at [::].
+const answering = (answers: Record<string, string | undefined>) => async (_port: number, host: string) => {
+  const code = answers[host]
+  return code === undefined ? undefined : Object.assign(new Error(`listen ${code}`), { code })
+}
+assert.equal(await heldHere(41_000, answering({ "0.0.0.0": "EADDRINUSE" })), "something here already listens at 0.0.0.0:41000", "held at 0.0.0.0")
+assert.equal(await heldHere(41_000, answering({ "0.0.0.0": "EACCES" })), "couldn't tell whether anything here listens at 0.0.0.0:41000: listen EACCES", "a listen refused otherwise can't tell")
+assert.equal(await heldHere(41_000, answering({ "::": "EMFILE" })), "couldn't tell whether anything here listens at [::]:41000: listen EMFILE", "at [::] too")
+assert.equal(await heldHere(41_000, answering({ "::": "EAFNOSUPPORT" })), undefined, "without IPv6, nothing is held at [::]")
+assert.equal(await heldHere(41_000, answering({ "::": "EADDRNOTAVAIL" })), undefined, "nor where [::] isn't an address here")
+assert.equal(await heldHere(41_000, answering({ "::": "EAFNOSUPPORT", "::1": "EAFNOSUPPORT" })), undefined, "nor at ::1")
+assert.equal(await heldHere(41_000, answering({ "0.0.0.0": "EAFNOSUPPORT" })), "couldn't tell whether anything here listens at 0.0.0.0:41000: listen EAFNOSUPPORT", "though an IPv4 one is no such excuse")
+
+// A service on ::1 alone, which a client that's refused at 127.0.0.1 tries next: the run's relay there would answer
+// it instead, so the port is held for the run too.
+{
+  const loopback6 = createServer()
+  const at = await new Promise<number | undefined>((resolve) => {
+    loopback6.once("error", () => resolve(undefined)).listen({ port: 0, host: "::1", ipv6Only: true }, () => resolve(AddressSchema.parse(loopback6.address()).port))
+  })
+  if (at === undefined) console.log("scorecard fin remote: no ::1 here, so a holder there isn't tried")
+  else {
+    assert.equal(await heldHere(at), `something here already listens at [::1]:${at}`, "a port held at ::1 alone is held")
+    await new Promise<void>((resolve) => loopback6.close(() => resolve()))
+    assert.equal(await heldHere(at), undefined, "and free once it isn't")
+  }
+}
+
+// Every port tried taken on this computer: that's said, rather than blamed on the other computer's ssh server.
+{
+  const held = await Promise.all([listening(), listening(), listening()])
+  const ports = held.map(({ port }) => port)
+  const from = Math.min(...ports)
+  const range = { from, span: Math.max(...ports) - from + 1 }
+  const drawn = new Set<number>()
+  const order = [...ports]
+  const next = () => {
+    const free = Array.from({ length: range.span }, (_, at) => from + at).filter((port) => !drawn.has(port))
+    return (free.indexOf(order.shift() ?? from) + 0.5) / free.length
+  }
+  try {
+    await assert.rejects(forwardPort<Forwarded>({
+      taken: drawn, range, random: next,
+      open: (port) => listenedHereToo(port, { up: Promise.resolve(), ended: new Promise(() => undefined), child: { kill: () => true } }, () => listenHere(port), () => listeners.get(port)?.close()),
+      owners: async () => ({ known: true, owners: [1] }),
+      say: () => undefined,
+    }), (error: Error) => {
+      assert.match(error.message, /3 ports tried, each taken on this computer$/, "each taken here, it says so")
+      assert.doesNotMatch(error.message, /ssh server/, "and doesn't blame the other computer")
+      return true
+    })
+  } finally {
+    for (const { server } of held) server.close()
+    for (const server of listeners.values()) server.close()
+    listeners.clear()
+  }
+}
+
 // The Fin's project: cloneable from another computer by Mako's rule, which a folder here isn't, and cloned from the
 // address it's served at.
 const above = mkdtempSync(join(tmpdir(), "scorecard-fin-remote-"))
@@ -198,8 +257,9 @@ try {
   for (const method of ["POST", "PUT", "DELETE"]) assert.equal((await fetch(`${address}/fin-origin.git/HEAD`, { method })).status, 404, `a ${method} isn't answered`)
   // On loopback alone: the tunnel carries it to the other computer, and nothing on the network reaches it.
   const network = Object.values(networkInterfaces()).flat().find((each) => each?.family === "IPv4" && !each.internal)?.address
-  assert.ok(network, "this computer has an address on a network, to be refused at")
-  assert.ok(await refused(served, network), "it listens on loopback alone: this computer's network address is refused")
+  // A computer on no network (offline, a container with loopback alone) has no address to be refused at.
+  if (network === undefined) console.log("scorecard fin remote: no network address here, so loopback alone isn't tried")
+  else assert.ok(await refused(served, network), "it listens on loopback alone: this computer's network address is refused")
   files.close()
   assert.ok(await refused(served), "and once closed, not at all")
 } finally {

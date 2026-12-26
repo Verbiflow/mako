@@ -134,28 +134,37 @@ export interface Forwarded {
   ended: Promise<string>
 }
 
-/** Whether a TCP listen here on every address at `host` (0.0.0.0 or ::) and `port` fails, and why. */
-function bindsAt(port: number, host: "0.0.0.0" | "::"): Promise<NodeJS.ErrnoException | undefined> {
+/** Why a TCP listen here at `host` and `port` failed, or nothing when it didn't: what `heldHere` asks each address. */
+export type ListensAt = (port: number, host: string) => Promise<NodeJS.ErrnoException | undefined>
+
+/**
+ * Whether a TCP listen here at `host` and `port` fails, and why: listened and closed at once. A listen at 0.0.0.0 or [::]
+ * is on every address for that moment, so a Mac's firewall may ask once whether node accepts incoming connections (when
+ * that node isn't Developer ID-signed, or signed software isn't allowed). Deny is fine: the listen still says whether
+ * the port is held, and serves nothing.
+ */
+const bindsAt: ListensAt = (port, host) => {
   return new Promise((resolve) => {
     // It takes no connection while it's up: one that arrives is closed at once.
     const probe = createNetServer((socket) => socket.destroy())
     probe.maxConnections = 0
     probe.once("error", (error: NodeJS.ErrnoException) => resolve(error))
-    probe.listen({ port, host, ipv6Only: host === "::" }, () => probe.close(() => resolve(undefined)))
+    probe.listen({ port, host, ipv6Only: host.includes(":") }, () => probe.close(() => resolve(undefined)))
   })
 }
 
 /**
- * Why `port` here is held at every address, by any process of any user, or can't be told to be free; nothing when it's
- * free. A listen on 127.0.0.1 succeeds beside one at 0.0.0.0 or [::], so a listen alone doesn't say it is; a listen at
- * each fails with EADDRINUSE while anything holds it there, whoever owns it, with no tool to ask.
+ * Why `port` here is held where a loopback client would reach it, by any process of any user, or can't be told to be
+ * free; nothing when it's free. A listen on 127.0.0.1 succeeds beside one at 0.0.0.0 or [::], so a listen alone doesn't
+ * say it is; a listen at each fails with EADDRINUSE while anything holds it there, whoever owns it, with no tool to ask.
+ * So does one at ::1, where a client refused at 127.0.0.1 tries next: a service there would meet the run's relay.
  */
-export async function heldHere(port: number): Promise<string | undefined> {
-  for (const host of ["0.0.0.0", "::"] as const) {
-    const at = host === "::" ? `[::]:${port}` : `${host}:${port}`
-    const failed = await bindsAt(port, host)
-    // A computer without IPv6 has no [::] for anything to hold.
-    if (!failed || (host === "::" && (failed.code === "EAFNOSUPPORT" || failed.code === "EADDRNOTAVAIL"))) continue
+export async function heldHere(port: number, listensAt: ListensAt = bindsAt): Promise<string | undefined> {
+  for (const host of ["0.0.0.0", "::", "::1"] as const) {
+    const at = host.includes(":") ? `[${host}]:${port}` : `${host}:${port}`
+    const failed = await listensAt(port, host)
+    // A computer without IPv6 has no [::] or ::1 for anything to hold.
+    if (!failed || (host.includes(":") && (failed.code === "EAFNOSUPPORT" || failed.code === "EADDRNOTAVAIL"))) continue
     return failed.code === "EADDRINUSE" ? `something here already listens at ${at}` : `couldn't tell whether anything here listens at ${at}: ${failed.message}`
   }
   return undefined
@@ -170,9 +179,9 @@ export async function heldHere(port: number): Promise<string | undefined> {
  */
 export function listenedHereToo(port: number, opened: Forwarded, listen: () => Promise<void>, close: () => void): Forwarded {
   const here = heldHere(port).then(async (held) => {
-    if (held) throw new PortTaken(`port ${port} is taken on this computer: ${held}`)
+    if (held) throw new PortTaken(`port ${port} is taken on this computer: ${held}`, true)
     await listen().catch((error: Error) => {
-      throw new PortTaken(`port ${port} is taken on this computer: ${error.message}`)
+      throw new PortTaken(`port ${port} is taken on this computer: ${error.message}`, true)
     })
   })
   // Both settle before `up` does, so a tunnel that fails first leaves no listener unawaited.
