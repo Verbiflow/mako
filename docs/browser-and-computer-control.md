@@ -914,7 +914,10 @@ consumer holds a lease, a transport identity at the daemon, so its sessions,
 cursor, recordings and screenshot frames are its own and end with it: the
 person's Appshots in process, and each task's session from its worker over
 the broker's private socket with the grant `ControlSessions` gives it
-(`connectBrokeredDriver`); a worker never sees the daemon's socket. Calls
+(`connectBrokeredDriver`); a worker never sees the daemon's socket. Issuing a
+grant leaves the daemon idle or absent. The first authenticated lease starts
+it if needed, so JavaScript and browser-only work skip native startup and
+capture warm-up. A cold native call waits for the daemon to connect. Calls
 go on connections of their own: one proxy read one call at a time, and a
 quick read waited 3.1 s behind a 3 s `verify_state` on the same connection.
 A task's calls stay in order; the Appshots lease lets its reads overlap.

@@ -116,7 +116,8 @@ function fakeDaemon({ snapshotScope, contract = "0.8.0" } = {}) {
 let daemon = fakeDaemon()
 await daemon.listen()
 const lines = []
-const broker = new DriverBroker({ socket: async () => socket, own: () => [7], log: (message, fields) => lines.push({ message, ...fields }) })
+let starts = 0
+const broker = new DriverBroker({ socket: async () => { starts++; return socket }, own: () => [7], log: (message, fields) => lines.push({ message, ...fields }) })
 const ms = (since) => performance.now() - since
 try {
   const listen = broker.listen.bind(broker)
@@ -136,7 +137,13 @@ try {
   broker.revoke("agent early")
   const replacement = broker.grant("agent early")
   await assert.rejects(starting, DriverNotDispatchedError)
-  const renewed = await connectBrokeredDriver(await replacement)
+  const grantOnly = await replacement
+  assert.equal(starts, 0, "a grant alone never starts the daemon or warms capture")
+  broker.revoke("agent early")
+  await assert.rejects(connectBrokeredDriver(grantOnly), DriverNotDispatchedError)
+  assert.equal(starts, 0, "a revoked grant cannot start the daemon")
+  const renewed = await connectBrokeredDriver(await broker.grant("agent early"))
+  assert.equal(starts, 1, "the first authenticated lease starts the daemon")
   await renewed.close()
   broker.revoke("agent early")
   const closing = new DriverBroker({ socket: async () => null })
