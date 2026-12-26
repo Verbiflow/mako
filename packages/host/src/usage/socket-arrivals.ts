@@ -1,6 +1,7 @@
 import { subscribe, unsubscribe, type ChannelListener } from "node:diagnostics_channel"
 import { Socket } from "node:net"
 import { z } from "zod"
+import type { ConnectionArrivals, MessageSocket } from "@mako/protocol"
 
 /**
  * How many bytes have reached a WebSocket's own connection, read from the connection rather than from the WebSocket's
@@ -14,15 +15,16 @@ import { z } from "zod"
  * is joined only to the one live connection at that end: none, or more than one (a proxy's tunnel and the connection
  * inside it share an end), leaves it unjoined, and its link judges by messages, as it always did. Nothing here holds
  * a connection or a WebSocket alive: connections are held weakly until they close, WebSockets only as keys.
- * `CloudAccounts` makes one for the host's links, so its listeners are one pair per host, never one per link.
+ * `CloudAccounts` makes one for the host's links and its gateway sessions, so its listeners are one pair per host,
+ * never one per link.
  */
 
 /** What reaches each of this host's WebSocket connections: made once per host, by what opens its cloud links. */
-export class SocketArrivals {
+export class SocketArrivals implements ConnectionArrivals {
   /** Each live connection the HTTP client opened, by its local end, until it closes. */
   readonly #connections = new Map<string, Set<WeakRef<Socket>>>()
   /** Each WebSocket's own connection, where it's known for certain. */
-  readonly #joined = new WeakMap<WebSocket, Socket>()
+  readonly #joined = new WeakMap<MessageSocket, Socket>()
   readonly #listeners: Array<[string, ChannelListener]>
 
   /**
@@ -44,9 +46,17 @@ export class SocketArrivals {
   }
 
   /** The bytes that have reached `socket`'s own connection so far, or undefined where that can't be seen. */
-  bytesArrived(socket: WebSocket): number | undefined {
+  bytesArrived(socket: MessageSocket): number | undefined {
     const connection = this.#joined.get(socket)
     return connection && !connection.destroyed ? connection.bytesRead : undefined
+  }
+
+  /**
+   * Runs `run` after the loop's next I/O turn: what reached a connection during a hold of this process has been read
+   * off it then, so `bytesArrived` counts it, though its frames wait on the threadpool to be delivered.
+   */
+  afterIO(run: () => void): void {
+    setImmediate(run)
   }
 
   /** How many connections it watches now: each from when the HTTP client opened it until it closed. */

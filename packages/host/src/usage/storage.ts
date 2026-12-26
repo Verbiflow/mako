@@ -23,7 +23,8 @@ import {
   type StoragePart,
   type StorageReport,
 } from "../contracts/storage.js"
-import { computerWords, computerWordsFor, localComputerWords, type ComputerWords } from "@mako/protocol/computer-words"
+import { computerWordsFor, localComputerWords, type ComputerWords } from "@mako/protocol/computer-words"
+import { diskNoticeBytes, diskNoticeWords, type ThreadFootprint } from "../contracts/thread-footprint.js"
 const run = hostCommand
 
 /** Collectors run this often, the first a while after the host starts, so a start's own work goes first. */
@@ -34,6 +35,9 @@ const DISK_EVERY_MS = 10 * 60_000
 const RECLAIM_EVERY_MS = 60 * 60_000
 /** Once warned, free space must climb this far over the line before Mako warns again. */
 const REARM_BYTES = 2 * 1024 ** 3
+/** Free space must climb back past this share of the step last noticed before that step is noticed again. */
+const DISK_NOTICE_REARM = 1.25
+const DiskNoticeSchema = z.lazy(() => z.object({ version: z.literal(1), step: z.number().nonnegative() }).strict())
 /** A part smaller than this is counted under the rest. */
 const SHOWN_BYTES = 50 * 1024 ** 2
 const MEASURE_TIMEOUT_MS = 5 * 60_000
@@ -130,6 +134,10 @@ interface StorageDeps {
   budgetFile?: string
   /** Every Thread's scratch against its budget, as its last pass measured it. */
   scratch?: () => StorageReport["scratch"]
+  /** Each Thread's own footprint as last measured, biggest first, for the notices to name. */
+  threads?: () => Promise<readonly ThreadFootprint[]>
+  /** Where the step of free space last noticed is kept, so a restart doesn't notice it again. */
+  noticesFile?: string
   emit: (event: HostEvent) => void
   /** The system Mako measures and words its notices for: `du` where there is one, a walk on a worker on Windows. */
   platform?: ProcessPlatform
@@ -161,6 +169,8 @@ export class MakoStorage {
   #reclaiming: Promise<void> | undefined
   #reclaims: ReclaimOutcome[] = []
   #budget: StorageBudgetSettings = { autoFree: true }
+  /** The step of free space last noticed (`diskNoticeBytes` and its halvings); 0 for none; read once. */
+  #noticed: number | undefined
   readonly #sizes = new Map<string, { bytes: number | null; at: number }>()
 
   constructor(deps: StorageDeps) {
@@ -369,6 +379,7 @@ export class MakoStorage {
     if (!disk) return
     this.#disk = disk
     const low = storageLowBytes(disk.totalBytes)
+    await this.#noticeDisk(disk, low).catch((error) => hostWarn("storage", "the free-space notice failed", { error: errorMessage({ error }) }))
     if (disk.freeBytes >= low + REARM_BYTES) this.#lastLowPass = undefined
     if (disk.freeBytes >= low) return
     const now = Date.now()
@@ -399,9 +410,42 @@ export class MakoStorage {
     this.#deps.emit({
       type: "notice",
       level: "error",
-      message: computerWords(`This Mac has ${gigabytes(disk.freeBytes)} free.`, this.#computerWords()),
+      message: diskNoticeWords(disk.freeBytes, await this.#biggest(), this.#computerWords()),
       action: { label: `Free ${gigabytes(low - disk.freeBytes)}`, does: "open-storage" },
     })
+  }
+
+  /** The Threads keeping the most here, by their own footprint; none when unmeasured or unreadable. */
+  async #biggest(): Promise<readonly ThreadFootprint[]> {
+    return (await this.#deps.threads?.().catch(() => []) ?? []).slice(0, 3)
+  }
+
+  /**
+   * One calm notice as free space falls under `diskNoticeBytes`, and one at each halving after, down to the low line,
+   * where the low-disk pass speaks instead. Each names the Threads keeping the most. The step is kept, so neither the
+   * next look nor a restart says it again; free space climbing a quarter back over a step lets it be said again.
+   */
+  async #noticeDisk(disk: NonNullable<StorageReport["disk"]>, low: number): Promise<void> {
+    const file = this.#deps.noticesFile
+    if (this.#noticed === undefined) {
+      const text = file ? await readFile(file, "utf8").catch(() => null) : null
+      this.#noticed = text === null ? 0 : keptStep(text)
+    }
+    const step = diskStep(disk.freeBytes, diskNoticeBytes(disk.totalBytes), low)
+    let noticed = this.#noticed
+    if (noticed && disk.freeBytes >= noticed * DISK_NOTICE_REARM) noticed = step
+    const say = step !== 0 && (noticed === 0 || step < noticed) && disk.freeBytes >= low
+    if (say || (step !== 0 && disk.freeBytes < low)) noticed = Math.min(noticed || step, step)
+    if (noticed !== this.#noticed) {
+      this.#noticed = noticed
+      if (file) {
+        await mkdir(dirname(file), { recursive: true, mode: 0o700 })
+        await writeFileAtomically(file, JSON.stringify({ version: 1, step: noticed }), { mode: 0o600 })
+      }
+    }
+    if (!say) return
+    hostLog("storage", "free space is getting low", { free: disk.freeBytes, step })
+    this.#deps.emit({ type: "notice", level: "info", message: diskNoticeWords(disk.freeBytes, await this.#biggest(), this.#computerWords()), action: { label: "Review storage", does: "open-storage" } })
   }
 
   async #measure(): Promise<void> {
@@ -525,6 +569,24 @@ function walk(root: string): Promise<{ total: number; entries: [string, number][
     worker.once("error", (error) => finish(error))
     worker.once("exit", (code) => finish(new Error(`The walk exited with ${code}.`)))
   })
+}
+
+/** The lowest step still over both `free` and the low line: `line`, then each halving; 0 at or over `line`. */
+function diskStep(free: number, line: number, low: number): number {
+  if (free >= line) return 0
+  let step = line
+  while (step / 2 > free && step / 2 > low) step /= 2
+  return step
+}
+
+/** The step a notices file keeps; 0 for a torn or hand-edited one. */
+function keptStep(text: string): number {
+  try {
+    const parsed = DiskNoticeSchema.safeParse(JSON.parse(text))
+    return parsed.success ? parsed.data.step : 0
+  } catch {
+    return 0
+  }
 }
 
 function classBytes(items: readonly ReclaimItem[], kind: ReclaimItem["class"]): number {

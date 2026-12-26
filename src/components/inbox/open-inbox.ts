@@ -1,15 +1,20 @@
 import { toast } from "sonner"
 import { inboxModel, inboxView, inboxViewStore, openInboxItem } from "@/state/inbox"
+import { inboxListStore } from "@/state/inbox-view"
 import { stage } from "@/state/stage"
 import { viewer } from "@/state/viewer"
 import { personNow } from "@/state/screen-origin"
 
-/** The Inbox in the main pane, over the conversation, and the first item ready for Enter. */
-export function openInbox(): void {
+/**
+ * The Inbox in the main pane, over the conversation, and the first item ready for Enter; or, given one (`select`), that
+ * row selected, so its answers (a proposal's change and Approve) are open under it.
+ */
+export function openInbox(select?: string): void {
   viewer.showAgent(personNow())
   stage.showChat()
+  if (select) inboxListStore.set({ selected: select })
   inboxView.open()
-  requestAnimationFrame(() => document.querySelector<HTMLElement>("[data-inbox-item]")?.focus())
+  requestAnimationFrame(() => (document.querySelector<HTMLElement>(select ? `[data-inbox-item="${CSS.escape(select)}"]` : "[data-inbox-item]") ?? document.querySelector<HTMLElement>("[data-inbox-item]"))?.focus())
 }
 
 /**

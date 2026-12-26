@@ -1448,6 +1448,11 @@ export class Agents implements AgentOperations, ConversationChildren {
     this.placed.knock()
   }
 
+  /** A cloud Thread this host heard awake: its Fins whose machine was last found asleep are asked how they stand. */
+  cloudThreadAwake(thread: string): void {
+    this.placed.heardAwake(thread)
+  }
+
   posting(): boolean {
     return this.placed.posting()
   }

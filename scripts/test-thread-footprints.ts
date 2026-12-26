@@ -1,0 +1,197 @@
+import assert from "node:assert/strict"
+import { randomUUID } from "node:crypto"
+import { mkdir, mkdtemp, realpath, writeFile } from "node:fs/promises"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { after, test } from "node:test"
+import { ThreadIdSchema, type ThreadId } from "@mako/host/contracts/thread-identity"
+import { footprintNoticeWords, footprintStep, nextFootprintStep } from "@mako/host/contracts/thread-footprint"
+import { ThreadFootprints, type FootprintRoots } from "@mako/host/workspaces/thread-footprints"
+import { TreeWalks, type FolderFootprint } from "@mako/host/workspaces/tree-walks"
+import { removeScratch } from "./lib/remove-scratch.mjs"
+
+/**
+ * Each Thread's own footprint (`ThreadFootprints`): measured on the walk worker, only while its Thread works (and once
+ * after), kept across restarts, and each Thread counting only what is in its own roots.
+ */
+const root = await realpath(await mkdtemp(join(tmpdir(), "mako-thread-footprints-")))
+const walks = new TreeWalks()
+after(async () => { await walks.close(); await removeScratch(root) })
+const MB = 1024 ** 2, GB = 1024 ** 3
+const id = () => ThreadIdSchema.parse(randomUUID())
+
+test("the worker counts a folder's files, names its biggest entries and leaves out what it's told to skip", async () => {
+  const folder = join(root, "checkout")
+  await mkdir(join(folder, "target", "debug"), { recursive: true })
+  await mkdir(join(folder, ".git"), { recursive: true })
+  await writeFile(join(folder, "target", "debug", "big.bin"), Buffer.alloc(3 * MB, 1))
+  await writeFile(join(folder, "model.glb"), Buffer.alloc(2 * MB, 1))
+  await writeFile(join(folder, ".git", "pack"), Buffer.alloc(4 * MB, 1))
+  const found = await walks.footprint(folder, { skip: [".git"] })
+  assert.ok(found.bytes >= 5 * MB && found.bytes < 6 * MB, `the checkout's own files without Git's metadata: ${found.bytes}`)
+  assert.deepEqual(found.largest.map((entry) => entry.path), [join(folder, "target"), join(folder, "model.glb")], "biggest first, each by its absolute path")
+  assert.ok(found.largest[0]!.bytes >= 3 * MB)
+  assert.deepEqual(await walks.footprint(join(root, "missing")), { bytes: 0, largest: [] }, "a root that isn't there holds nothing")
+})
+
+/** A world of Threads whose roots the test sizes, counting each measurement. */
+function world() {
+  const sizes = new Map<string, number>()
+  const measured: string[] = []
+  const roots = new Map<ThreadId, FootprintRoots>()
+  let working: ThreadId[] = []
+  const file = join(root, `footprints-${randomUUID()}.json`)
+  const make = () => new ThreadFootprints({
+    file,
+    threads: async () => [...roots.keys()],
+    roots: (thread) => roots.get(thread) ?? {},
+    working: () => working,
+    title: (thread) => `Thread ${thread.slice(0, 4)}`,
+    measure: async (path): Promise<FolderFootprint> => {
+      measured.push(path)
+      const bytes = sizes.get(path) ?? 0
+      return { bytes, largest: bytes ? [{ path: join(path, "out"), bytes }] : [] }
+    },
+  })
+  return {
+    sizes, measured, roots, make,
+    work: (...threads: ThreadId[]) => { working = threads },
+    add: (thread: ThreadId, parts: FootprintRoots) => roots.set(thread, parts),
+  }
+}
+
+test("only a Thread at work is measured again, once more after its turn ends, and each counts only its own roots", async () => {
+  const w = world()
+  const lead = id(), fin = id(), quiet = id()
+  w.add(lead, { scratch: "/s/lead", worktree: "/w/lead" })
+  w.add(fin, { scratch: "/s/fin", data: "/d/fin" })
+  w.add(quiet, { scratch: "/s/quiet" })
+  w.sizes.set("/s/lead", 2 * MB).set("/w/lead", 1 * MB).set("/s/fin", 30 * MB).set("/d/fin", 5 * MB).set("/s/quiet", 9 * MB)
+  const footprints = w.make()
+  await footprints.pass()
+  assert.equal(w.measured.length, 5, "a first pass measures every Thread never measured")
+  const first = await footprints.list()
+  assert.deepEqual(first.map((each) => each.thread), [fin, quiet, lead], "biggest first")
+  assert.equal(first[0]!.bytes, 35 * MB, "the Fin's own scratch and data, never its lead's")
+  assert.deepEqual(first[0]!.parts, { scratch: 30 * MB, data: 5 * MB, worktree: 0 })
+  assert.equal(first[2]!.bytes, 3 * MB, "its lead counts its own scratch and worktree, not its Fin's")
+
+  w.measured.length = 0
+  await footprints.pass()
+  assert.deepEqual(w.measured, [], "nothing at work: nothing is walked")
+
+  w.work(fin)
+  w.sizes.set("/s/fin", 40 * MB)
+  await footprints.pass()
+  assert.deepEqual(w.measured.sort(), ["/d/fin", "/s/fin"], "only the Thread at work is walked")
+  w.work()
+  w.measured.length = 0
+  await footprints.pass()
+  assert.deepEqual(w.measured.sort(), ["/d/fin", "/s/fin"], "once more after its turn ends, for what it wrote until then")
+  w.measured.length = 0
+  await footprints.pass()
+  assert.deepEqual(w.measured, [], "then not again while it stays quiet")
+
+  footprints.changed(quiet)
+  await footprints.pass()
+  assert.deepEqual(w.measured, ["/s/quiet"], "a Thread whose files were removed is measured again")
+
+  w.measured.length = 0
+  const restarted = w.make()
+  await restarted.pass()
+  assert.deepEqual(w.measured, [], "a restart starts from what was kept and measures nothing again")
+  assert.equal((await restarted.list()).find((each) => each.thread === fin)?.bytes, 45 * MB)
+
+  w.roots.delete(quiet)
+  await restarted.pass()
+  assert.equal((await restarted.list()).some((each) => each.thread === quiet), false, "a Thread with no root left here is forgotten")
+})
+
+test("a first start walks a backlog of Threads a few at a time", async () => {
+  const w = world()
+  for (let index = 0; index < 30; index++) w.add(id(), { scratch: `/s/${index}` })
+  const footprints = w.make()
+  await footprints.pass()
+  const first = w.measured.length
+  assert.ok(first > 0 && first < 30, `one pass takes up only some: ${first}`)
+  for (let pass = 0; pass < 5; pass++) await footprints.pass()
+  assert.equal(new Set(w.measured).size, 30, "and later passes the rest, each once")
+  assert.equal(w.measured.length, 30)
+})
+
+test("the steps are 20 GB and then each doubling", () => {
+  assert.equal(footprintStep(19.9 * GB), 0)
+  assert.equal(footprintStep(20 * GB), 20 * GB)
+  assert.equal(footprintStep(39 * GB), 20 * GB)
+  assert.equal(footprintStep(40 * GB), 40 * GB)
+  assert.equal(footprintStep(170 * GB), 160 * GB)
+  assert.equal(nextFootprintStep(0), 20 * GB)
+  assert.equal(nextFootprintStep(40 * GB), 80 * GB)
+})
+
+test("crossing 20 GB is said once, staying above it isn't, 40 GB is, and a restart says nothing again", async () => {
+  const w = world()
+  const fin = id()
+  w.add(fin, { scratch: "/s/fin" })
+  w.sizes.set("/s/fin", 5 * GB)
+  w.work(fin)
+  const footprints = w.make()
+  assert.deepEqual(await footprints.pass(), [], "under 20 GB: nothing")
+  w.sizes.set("/s/fin", 21 * GB)
+  const crossed = await footprints.pass()
+  assert.equal(crossed.length, 1, "crossing 20 GB: one crossing")
+  assert.equal(crossed[0]!.footprint.thread, fin)
+  assert.equal(crossed[0]!.footprint.step, 20 * GB)
+  for (const size of [22, 25, 31, 39.9]) {
+    w.sizes.set("/s/fin", size * GB)
+    assert.deepEqual(await footprints.pass(), [], `${size} GB, still over 20: nothing more, however many writes`)
+  }
+  const restarted = w.make()
+  w.sizes.set("/s/fin", 39.95 * GB)
+  assert.deepEqual(await restarted.pass(), [], "a restart doesn't say 20 GB again")
+  w.sizes.set("/s/fin", 41 * GB)
+  const again = await restarted.pass()
+  assert.equal(again.length, 1, "40 GB is the next step")
+  assert.equal(again[0]!.footprint.step, 40 * GB)
+  w.sizes.set("/s/fin", 79 * GB)
+  assert.deepEqual(await restarted.pass(), [], "nothing more until 80 GB")
+})
+
+test("a Thread that cleans up well under its step hears of it again only when it grows back", async () => {
+  const w = world()
+  const thread = id()
+  w.add(thread, { scratch: "/s/t" })
+  w.work(thread)
+  w.sizes.set("/s/t", 21 * GB)
+  const footprints = w.make()
+  assert.equal((await footprints.pass()).length, 1, "first measured while it works, over the step: said")
+  w.sizes.set("/s/t", 16 * GB)
+  assert.deepEqual(await footprints.pass(), [], "a little under the step: nothing")
+  w.sizes.set("/s/t", 21 * GB)
+  assert.deepEqual(await footprints.pass(), [], "back over it from a little under: not said again")
+  w.sizes.set("/s/t", 8 * GB)
+  await footprints.pass()
+  w.sizes.set("/s/t", 22 * GB)
+  assert.equal((await footprints.pass()).length, 1, "from well under, growing back is news")
+})
+
+test("a big quiet Thread first measured is taken as it stands, without a crossing", async () => {
+  const w = world()
+  const quiet = id()
+  w.add(quiet, { scratch: "/s/quiet" })
+  w.sizes.set("/s/quiet", 90 * GB)
+  const footprints = w.make()
+  assert.deepEqual(await footprints.pass(), [], "a first start doesn't announce every big Thread at once")
+  assert.equal((await footprints.list())[0]!.step, 80 * GB, "its step is kept, so it isn't said later either")
+  footprints.changed(quiet)
+  assert.deepEqual(await footprints.pass(), [])
+})
+
+test("the person's notice names the Threads that crossed in one sentence, and says nothing is removed", () => {
+  const crossing = (title: string, gb: number, worktree = 0) => ({ footprint: { thread: id(), title, bytes: gb * GB, parts: { scratch: (gb - worktree) * GB, data: 0, worktree: worktree * GB }, largest: [], measuredAt: 0, step: footprintStep(gb * GB) } })
+  assert.equal(footprintNoticeWords([crossing("Render the trailer", 21.4, 3.2)]),
+    "Render the trailer now keeps 21.4 GB on this Mac (scratch 18.2 GB, worktree 3.2 GB). Mako removes nothing unless you choose to.")
+  assert.equal(footprintNoticeWords([crossing("Render the trailer", 41), crossing("Rust port", 20.5), crossing("", 22), crossing("Stems", 20.1), crossing("Maps", 20.2)]),
+    "Render the trailer now keeps 41.0 GB, Rust port 20.5 GB, A Thread 22.0 GB, and 2 more on this Mac. Mako removes nothing unless you choose to.",
+    "several in one pass: one notice, the first three named")
+})

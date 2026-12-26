@@ -8,7 +8,7 @@ import type { MethodTable } from "../base/methods.js"
 import type { MachineOffer } from "../contracts/machine-offer.js"
 import type { ElsewhereFolder } from "./elsewhere.js"
 import { folderUnmade } from "../contracts/cloud-threads.js"
-import { windowsRemoteOrDevicePath } from "../contracts/local-folder.js"
+import { windowsRemoteOrDevicePath } from "@mako/protocol/local-folder"
 import { onWindows } from "../base/platform.js"
 
 export interface SessionMethodsDeps {

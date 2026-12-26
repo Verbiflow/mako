@@ -684,7 +684,10 @@ export class CloudAccounts {
   #freshRefresh = false
   /** How far each call got, for the log line of one that fails or is slow. */
   readonly #traces = new RequestTraces(CORRELATION_HEADER)
-  /** What reaches each of this host's cloud links below its messages, for their probes (`SocketArrivals`). */
+  /**
+   * What reaches each of this host's cloud connections below its messages, for its links' probes and its gateway
+   * sessions' checks (`SocketArrivals`).
+   */
   readonly #arrivals = new SocketArrivals()
   #closed = false
   #closing: Promise<void> | undefined
@@ -2892,6 +2895,8 @@ export class CloudAccounts {
       {
         credential: this.#credential(),
         heartbeatMs: PING_MS,
+        // The gateway's frames come compressed, as the links' do: a check its answer reached is kept the same way.
+        arrivals: this.#arrivals,
         // Its connections are dialed to the address its token comes from, with that token.
         roundTrip: () => this.dialRoundTrip(),
         onClosing: (_endpoint, reason) => {

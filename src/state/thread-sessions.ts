@@ -6,6 +6,7 @@ import { everyWhileShown } from "@/lib/window-shown"
 import type { ThreadGroup } from "@mako/host/contracts/thread-groups"
 import { openingChoice, type OpenedBy, type SessionFacts, type SessionState } from "@mako/host/contracts/session-choice"
 import { laterPrompt } from "@mako/host/contracts/worked-at"
+import { drivePath } from "@mako/protocol/local-folder"
 import type { PromptAttachment, ThreadRef } from "@/lib/types"
 import { harnessLabel } from "@/lib/harness-label"
 import { getMako } from "@/lib/bridge"
@@ -82,8 +83,17 @@ export interface OnScreen {
   title?: string
 }
 
+/**
+ * What's on screen, its folder in a local drive's plain spelling: a device on an older build can still report a
+ * harness's extended one (`\\?\C:\…`), which the host refuses to open and Git reads as another folder.
+ */
+function onScreen(...args: Parameters<typeof chosenOnScreen>): ReturnType<typeof chosenOnScreen> {
+  const shown = chosenOnScreen(...args)
+  return shown.cwd ? { ...shown, cwd: drivePath(shown.cwd) } : shown
+}
+
 /** The same choice `ConversationSurface` makes between the viewer and a live panel. */
-function onScreen(view: ViewSlot | null, live: LiveSlot | null, draft: SessionDraft | null, threadOf: Readonly<Record<string, string>>, liveMovedTo: string | undefined, places: WorktreePlaces): OnScreen & { path?: string } {
+function chosenOnScreen(view: ViewSlot | null, live: LiveSlot | null, draft: SessionDraft | null, threadOf: Readonly<Record<string, string>>, liveMovedTo: string | undefined, places: WorktreePlaces): OnScreen & { path?: string } {
   const viewerShown = view && (!live || view.viewingPath !== live.threadPath || (live.starting && view.viewingPath !== undefined))
   if (viewerShown) {
     const { ref } = view
@@ -126,7 +136,8 @@ export function useOnScreen(): OnScreen {
   const threadOf = useThreadGroups((state) => state.threadOf)
   const places = useWorktrees((state) => state)
   // Whether the folder a harness moved to is a worktree is read from its checkout.
-  const moved = live?.elsewhere ? undefined : liveMovedTo ?? view?.ref.currentCwd
+  const reportedMove = live?.elsewhere ? undefined : liveMovedTo ?? view?.ref.currentCwd
+  const moved = reportedMove && drivePath(reportedMove)
   useEffect(() => {
     if (moved) followCheckouts([moved])
   }, [moved])

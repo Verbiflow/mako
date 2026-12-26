@@ -1444,6 +1444,20 @@ and takes none of the cloud's room. Only one direct row for that Fin with a newe
 can confirm the list. Regaining confirmation counts as a change for a
 list's `since` mark.
 
+A passive look that finds a working cloud Fin's machine asleep says so:
+`agents_list` marks its row `asleep` and `agents_status` gives it the state
+`asleep`, counted apart from `unconfirmed`. Its machine runs no turn while it
+sleeps, but whether the turn it was on ended isn't known, so it stays open
+and takes none of the cloud's room, as an unconfirmed Fin does. Nothing tells
+an Apex's host that a machine woke, so it asks again when it hears that
+Thread awake itself: a notice from the Fin, a relink's list, or this device
+reading that cloud Thread (`CloudConversations` heard it awake, and
+`Agents.cloudThreadAwake` lists each Fin found asleep there). A Thread's
+events wake it many times over, so it's asked once at a time, and a wake
+heard while a look is still out asks again if that look comes back
+saying asleep. Only a Fin last known working is marked asleep; an idle
+one isn't, and a stop its machine never answered reads over asleep.
+
 A cloud Fin whose Thread went back to a device, or was archived, is no
 passing failure. The gateway refuses every call for that Thread as
 `fenced`, and only its title says which (`RETURN_FENCE_TITLES` in
@@ -1465,7 +1479,7 @@ never consults the Thread's returns. An archived or returned cloud Thread has
 no machine, so the relay answers that its owner is offline, as it answers for
 a machine that's asleep. That Fin's edge stays open and unconfirmed until the
 relay carries the fence, and it costs time for as long as it stays open. Each
-list, relink, send and stop from that Apex to the Fin waits out the cloud
+list, relink, read, send, answer and stop from that Apex to the Fin waits out the cloud
 relay's whole call bound, close to a minute, before it answers offline, and
 every later call waits again. A stop sent from there is kept and sent again,
 and an hour later the Apex is told the Fin was never confirmed stopped, though
@@ -1696,10 +1710,11 @@ The host result and `mako agents status --json` keep their original fields.
 
 Status makes no call to a Fin. It counts a cloud Fin as `unconfirmed`
 when its cached working flag conflicts with a reading of zero running
-machines or a check could not reach its owner. When several listed Fins
-share that same explanation and no listed unconfirmed Fin differs, compact
-MCP status gives it once in `unconfirmedWhy`. Otherwise each has its own
-`why`. Detailed status keeps each reason and last report on its row.
+machines or a check could not reach its owner, and as `asleep` when a
+passive look found its machine asleep. When several listed Fins in one
+of those states share the same explanation and none listed in that state
+differs, compact MCP status gives it once, in `unconfirmedWhy` or
+`asleepWhy`. Otherwise each has its own `why`. Detailed status keeps each reason and last report on its row.
 A report can arrive before its turn ends, and a machine count identifies
 no particular turn. Neither releases a slot in `room.tree`. A passive
 `agents_list` can confirm work or its end once the owner is available.

@@ -51,3 +51,19 @@ export function localProjectPath(path: string, windows: boolean): boolean {
     ? /^[A-Za-z]:[\\/]/.test(path) && !windowsRemoteOrDevicePath(path)
     : path.startsWith("/") && !path.startsWith("//")
 }
+
+/**
+ * A local drive's folder in its plain spelling (`C:\work`) when Windows gave its extended one (`\\?\C:\work`) and
+ * Win32 reads both as the same folder; any other path as it is. The prefix stays on a name Win32 would read differently
+ * (a trailing dot or space, a reserved device name, a forward slash), so two folders never become one.
+ */
+export function drivePath(path: string): string {
+  if (!path.startsWith("\\\\?\\") && !path.startsWith("//?/")) return path
+  const drive = path.slice(4)
+  if (drive.includes(path[0] === "/" ? "\\" : "/") || !linkableLocalFolder(drive, true)) return path
+  const tail = drive.replaceAll("\\", "/").toLowerCase().slice(3).replace(/\/$/, "")
+  return !tail || tail.split("/").every(part =>
+    part && !/[. ]$|[<>"|?*]/.test(part) &&
+    !/^(con|prn|aux|nul|conin\$|conout\$|com[1-9¹²³]|lpt[1-9¹²³]) *(\.|$)/.test(part)
+  ) ? drive : path
+}

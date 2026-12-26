@@ -10,7 +10,7 @@ import { findExecutable } from "../base/executable.js"
 import { hostLog } from "../base/host-log.js"
 import { onMac, onWindows } from "../base/platform.js"
 import type { MethodTable } from "../base/methods.js"
-import { windowsDevicePath, windowsSharePath } from "../contracts/local-folder.js"
+import { windowsDevicePath, windowsSharePath } from "@mako/protocol/local-folder"
 import type { HostEvent } from "../contracts/host-events-boot.js"
 import {
   CloneRequestSchema,

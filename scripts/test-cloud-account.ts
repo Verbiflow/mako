@@ -172,6 +172,11 @@ async function fakeCloud({ runtimeEnrolled, finLimits, preferences, tree = true,
   const clientPings = new Map<ServerSocket, number>()
   const silentClients = new Set<ServerSocket>()
   /**
+   * Viewers whose pings are answered with a WebSocket ping, a control frame: its bytes reach the viewer's connection and
+   * no message is delivered, as a pong held behind a busy loop or threadpool isn't yet.
+   */
+  const undeliveredClients = new Set<ServerSocket>()
+  /**
    * `clientUpgrades`, `linkUpgrades`: a client's, or an account or runtime link's, upgrade is taken in and never
    * answered, as on a path that died before the 101. `releaseLinks` ends the links' held upgrades and answers new ones.
    */
@@ -551,7 +556,8 @@ async function fakeCloud({ runtimeEnrolled, finLimits, preferences, tree = true,
       const text = String(data)
       if (text === PING) {
         clientPings.set(ws, (clientPings.get(ws) ?? 0) + 1)
-        if (!silentClients.has(ws)) ws.send(PONG)
+        if (undeliveredClients.has(ws)) ws.ping()
+        else if (!silentClients.has(ws)) ws.send(PONG)
         return
       }
       const frame = decodeClientFrame(text)
@@ -603,6 +609,7 @@ async function fakeCloud({ runtimeEnrolled, finLimits, preferences, tree = true,
     pings,
     clientPings,
     silentClients,
+    undeliveredClients,
     held,
     /** Records an event on the account's stream, as the account's object does, and sends it to every follower. */
     announce(event: AccountEvent | { type: string }, at = new Date().toISOString()) {
@@ -3380,6 +3387,28 @@ test("passive changes release shared watches on a silent viewer and preserve oth
   } finally {
     await accounts.close()
     await owner.accounts.close()
+  }
+})
+
+test("a viewer whose answer to a wake reached its connection, not yet delivered, is kept: the host's sessions see what reaches each connection", async () => {
+  const cloud = await fakeCloud()
+  const { accounts } = await signedIn(cloud, { direct: false })
+  try {
+    const session = accounts.session()
+    session.subscribe({ stream: "session:d-peer:held", after: 0 })
+    await waitFor(() => cloud.clients().length === 1, "viewer connected")
+    const viewer = cloud.clients()[0]!
+    await callThrough(session, accounts, "d-peer")
+    cloud.undeliveredClients.add(viewer)
+    const asked = cloud.clientPings.get(viewer) ?? 0
+    accounts.wake()
+    await waitFor(() => (cloud.clientPings.get(viewer) ?? 0) > asked, "the wake asked the viewer")
+    // Past the wake's check: three seconds past the connection's round trip, which is a few milliseconds here.
+    await delay(4_500)
+    assert.equal(viewer.readyState, viewer.OPEN, "the viewer whose answer reached its connection is kept")
+    assert.deepEqual(cloud.clients(), [viewer], "and not replaced")
+  } finally {
+    await accounts.close()
   }
 })
 
