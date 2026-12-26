@@ -5,7 +5,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { after, test } from "node:test"
 import { ThreadIdSchema, type ThreadId } from "@mako/host/contracts/thread-identity"
-import { footprintStep, nextFootprintStep } from "@mako/host/contracts/thread-footprint"
+import { footprintNoticeWords, footprintStep, nextFootprintStep } from "@mako/host/contracts/thread-footprint"
 import { ThreadFootprints, type FootprintRoots } from "@mako/host/workspaces/thread-footprints"
 import { TreeWalks, type FolderFootprint } from "@mako/host/workspaces/tree-walks"
 import { removeScratch } from "./lib/remove-scratch.mjs"
@@ -185,4 +185,13 @@ test("a big quiet Thread first measured is taken as it stands, without a crossin
   assert.equal((await footprints.list())[0]!.step, 80 * GB, "its step is kept, so it isn't said later either")
   footprints.changed(quiet)
   assert.deepEqual(await footprints.pass(), [])
+})
+
+test("the person's notice names the Threads that crossed in one sentence, and says nothing is removed", () => {
+  const crossing = (title: string, gb: number, worktree = 0) => ({ footprint: { thread: id(), title, bytes: gb * GB, parts: { scratch: (gb - worktree) * GB, data: 0, worktree: worktree * GB }, largest: [], measuredAt: 0, step: footprintStep(gb * GB) } })
+  assert.equal(footprintNoticeWords([crossing("Render the trailer", 21.4, 3.2)]),
+    "Render the trailer now keeps 21.4 GB on this Mac (scratch 18.2 GB, worktree 3.2 GB). Mako removes nothing unless you choose to.")
+  assert.equal(footprintNoticeWords([crossing("Render the trailer", 41), crossing("Rust port", 20.5), crossing("", 22), crossing("Stems", 20.1), crossing("Maps", 20.2)]),
+    "Render the trailer now keeps 41.0 GB, Rust port 20.5 GB, A Thread 22.0 GB, and 2 more on this Mac. Mako removes nothing unless you choose to.",
+    "several in one pass: one notice, the first three named")
 })

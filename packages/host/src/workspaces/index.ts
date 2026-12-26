@@ -8,6 +8,7 @@ import { turnOf } from "../base/poll-answers.js"
 import { ThreadScratch, threadArchived, SCRATCH_PASS_MS, threadDataAncestorsClosed } from "./thread-scratch.js"
 import { declareThreadScratchMethods } from "./thread-scratch-methods.js"
 import { FOOTPRINT_PASS_MS, ThreadFootprints } from "./thread-footprints.js"
+import { footprintNoticeWords } from "../contracts/thread-footprint.js"
 import { AppOutputHints } from "./app-output-hints.js"
 import type { BuildSlots } from "./build-slots.js"
 import { sessionAccessTier } from "../contracts/access.js"
@@ -509,7 +510,12 @@ export function openWorkspaces(deps: WorkspacesDeps): Workspaces {
       measure: (path, skip) => walks.footprint(path, { skip }),
     })
     const measuring = footprints
-    deps.jobs.every("measure working Threads' footprints", FOOTPRINT_PASS_MS, async () => { await measuring.pass() }, { firstAfterMs: 2 * 60_000 })
+    // The person hears once per pass of the Threads that reached a step: one calm notice, whatever the number, with the
+    // one place that shows each root and removes what they choose. Nothing is removed for them (#2920).
+    deps.jobs.every("measure working Threads' footprints", FOOTPRINT_PASS_MS, async () => {
+      const crossed = await measuring.pass()
+      if (crossed.length) emit({ type: "notice", level: "info", message: footprintNoticeWords(crossed), action: { label: "Review storage", does: "open-storage" } })
+    }, { firstAfterMs: 2 * 60_000 })
   }
   // Reconsider registered worlds left by a crash once conversations have opened, then hourly; with them, what Threads
   // left in their data folders before scratch had a place of its own, once it's expendable now.
