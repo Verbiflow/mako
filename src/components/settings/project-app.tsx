@@ -1,3 +1,4 @@
+import { claimOpen } from "@/state/screen-origin"
 import { useCallback, useEffect, useState, type ReactNode } from "react"
 import type { CarriedFilesView } from "@mako/host/contracts/cloud-carried-files"
 import type { ProjectAppSetup, RecipeProofSummary, RecipeVersionView, RecipeView } from "@mako/host/contracts/project-app"
@@ -31,7 +32,7 @@ function close() {
 /** A new Thread in the project with the request written; the person picks the agent and sends it. */
 async function newThreadWith(root: string, text: string) {
   close()
-  if (!(await actions.newConversationIn(root))) return
+  if (!(await actions.newConversationIn(claimOpen(), root))) return
   requestAnimationFrame(() => window.dispatchEvent(new CustomEvent("mako:compose", { detail: { text } })))
 }
 

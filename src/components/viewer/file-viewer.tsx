@@ -1,3 +1,4 @@
+import { personNow } from "@/state/screen-origin"
 import { LazyBoundary } from "@/components/ui/lazy-boundary"
 import { LazyFailed } from "@/components/ui/lazy-failed"
 import { PatientFallback } from "@/components/ui/patient-fallback"
@@ -102,7 +103,7 @@ export function FileViewer({
       if (event.defaultPrevented) return
       if (event.key === "Escape") {
         event.preventDefault()
-        viewer.showAgent()
+        viewer.showAgent(personNow())
       }
     }
     window.addEventListener("keydown", onKey)
@@ -268,7 +269,7 @@ const FilePane = memo(function FilePane({
         swallow.current =
           !focused && agent && Boolean(pane.session) && Boolean(target && chat.current?.contains(target)) && !resting
         if (resting) engageWorkbenchPane(pane.id)
-        else focusWorkbenchPane(pane.id)
+        else focusWorkbenchPane(personNow(), pane.id)
       }}
       className={cn(
         "workbench-pane relative flex min-h-0 min-w-0 flex-1 flex-col bg-surface",
@@ -306,7 +307,7 @@ function EmptyPane({ paneId, canClose }: { paneId: string; canClose: boolean }) 
     <div data-pane-empty className="flex min-h-0 flex-1 flex-col items-center justify-center gap-3 px-6 text-center text-ui text-faint">
       <p>Nothing is open in this pane.</p>
       {canClose ? (
-        <Action tone="tonal" size="md" onClick={() => closeWorkbenchPane(paneId)}>
+        <Action tone="tonal" size="md" onClick={() => closeWorkbenchPane(personNow(), paneId)}>
           Close pane
         </Action>
       ) : null}
@@ -396,7 +397,7 @@ export function DocumentView({ document }: { document: ViewerDocument }) {
             <IconAction
               label="Re-read from disk"
               size="xs"
-              onClick={() => peerFile(document.liveId) ? viewer.retry(document.id) : viewer.refresh(document.path)}
+              onClick={() => peerFile(document.liveId) ? viewer.retry(personNow(), document.id) : viewer.refresh(document.path)}
             >
               <RefreshCwIcon />
             </IconAction>
@@ -599,12 +600,12 @@ function Unread({ document }: { document: ViewerDocument }) {
     <Blank
       title={`${document.title} isn't on disk anymore`}
       body="It was moved or deleted since it opened."
-      action={<Action size="sm" className="mt-1" onClick={() => viewer.closeTab(paneId, document.id)}>Close tab</Action>}
+      action={<Action size="sm" className="mt-1" onClick={() => viewer.closeTab(personNow(), paneId, document.id)}>Close tab</Action>}
     />
   ) : (
     <Blank
       title={`${document.title} couldn't be read`}
-      action={<Action size="sm" className="mt-1" onClick={() => viewer.retry(document.id)}>Read again</Action>}
+      action={<Action size="sm" className="mt-1" onClick={() => viewer.retry(personNow(), document.id)}>Read again</Action>}
     />
   )
 }

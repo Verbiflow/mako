@@ -1,3 +1,4 @@
+import { personNow } from "@/state/screen-origin"
 import { memo, use, useEffect, useMemo } from "react"
 import { threadName } from "@mako/host/contracts/thread-names"
 import { clearPicked, offerPick, pickByClick, useRailSelection } from "@/state/rail-selection"
@@ -156,7 +157,7 @@ export const LiveAgentRow = memo(function LiveAgentRow({
     named ?? threadName(presence.threadTitle, presence, harnessLabel)
   const open = () => {
     if (folded) openFoldedThread(folded.thread, folded.members)
-    else openConversation(presence)
+    else openConversation(personNow(), presence)
   }
   const archiveTargets = folded?.members.map((member): ThreadTarget =>
     member.kind === "native" ? nativeThreadTarget(member.ref) : { kind: "live", id: member.key }

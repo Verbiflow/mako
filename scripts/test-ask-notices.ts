@@ -223,7 +223,7 @@ async function run(seed: number, steps: number): Promise<Record<string, number>>
     const ask = host.remote
     const summary: LiveSummary = { session: { id: remote, harness: "codex", cwd: "/elsewhere", title: "Elsewhere", status: "ready", connection: "connected", modes: [], currentMode: null, configOptions: [] }, revision: counter, createdAt: 3, elsewhere: "another Mac", ...(ask && { waitingOn: `Wait ${ask.id}`, attention: { kind: noticeKind(ask), key: ask.id } }) }
     if (initial) listLive([summary])
-    else hydrateLiveSummaries([summary], true)
+    else hydrateLiveSummaries([summary], "reconnect")
   }
   /** Reads of a Session out now (the window's own, recovering, or the run's), answered as of when they were asked. */
   const reads: { session: Session; epoch: string; revision: number; answer: (snapshot: LiveSnapshot) => void }[] = []
@@ -447,7 +447,7 @@ async function run(seed: number, steps: number): Promise<Record<string, number>>
       const summary: LiveSummary = { session: sessionOf(session, state), threadId: thread, sessionId: ids[session], epoch: epochOf(host.start), revision: host.revision[session], createdAt: session === "older" ? 1 : 2 }
       trail.push(`the host lists the ${session} Session at ${host.revision[session]} of ${epochOf(host.start)}`)
       if (pick() < 0.5) listLive([summary])
-      else hydrateLiveSummaries([summary], true)
+      else hydrateLiveSummaries([summary], "reconnect")
     } else if (roll < 0.96) {
       // The host restarts: a new start, its numbers begun again, holding what it held. It tells the window by what it sends
       // from then on; reads the last start had out are answered late, as that start had it.
@@ -1362,7 +1362,7 @@ async function run(seed: number, steps: number): Promise<Record<string, number>>
     applyLiveSnapshot(state(key, epoch, 3, [fin], [approval]))
     unloadLive(key)
     assert.equal(unseen(), 1, "its approval is said")
-    hydrateLiveSummaries([{ session: state(key, epoch, 5, [fin]).session, epoch, revision: 5, createdAt: 1 }], true)
+    hydrateLiveSummaries([{ session: state(key, epoch, 5, [fin]).session, epoch, revision: 5, createdAt: 1 }], "reconnect")
     assert.equal(approvalShown(key), "approve", "the reconnect doesn't take it for answered")
     assert.equal(bridgeReads.length, 1, "it's read again")
     bridgeReads.shift()!(state(key, epoch, 5, [fin]))

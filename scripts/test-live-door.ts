@@ -7,6 +7,7 @@ import { createElement } from "react"
 import { renderToString } from "react-dom/server"
 import { toast } from "sonner"
 import type { LiveBatch, LiveSnapshot, LiveSummary } from "@mako/host/contracts/live-conversations"
+import { personNow } from "../src/state/screen-origin"
 
 /**
  * One door for what reaches the window about a live conversation (`receiveLive`, `src/state/live-door.ts`). The
@@ -406,11 +407,11 @@ async function through(what: string, id: string, act: () => void | Promise<void>
   answer = (asked) => snapshot(asked, epoch, 8)
   // SAFETY: a transfer as the switch sends it; this bridge reads only its id.
   const transfer = { id: "transfer-1", provider: "claude" } as never
-  await through("a transfer's answer", id, async () => { await submitTransfer(id, transfer) })
+  await through("a transfer's answer", id, async () => { await submitTransfer(personNow(), id, transfer) })
   answer = (asked) => snapshot(asked, epoch, 9)
   await through("an action acknowledged, read back", id, () => acknowledgeLiveAction(id, "action-1"))
   answer = undefined
-  await through("a reconnect's summary", id, () => recovery.hydrateLiveSummaries([summary(id, epoch, 7, { waitingOn: "Approve" })], true))
+  await through("a reconnect's summary", id, () => recovery.hydrateLiveSummaries([summary(id, epoch, 7, { waitingOn: "Approve" })], "reconnect"))
   await through("its owner gone", id, () => recovery.markLiveOwnerDisconnected([id]))
   // SAFETY: each step as its host event says it, with only the fields its handler reads for the conversation.
   await through("a move's step", id, () => threadMoveStepped(id, "move-1", { kind: "moved", conversations: [id] } as never))
@@ -419,7 +420,7 @@ async function through(what: string, id: string, act: () => void | Promise<void>
   // SAFETY: as above.
   await through("a continue's step", id, () => threadContinueStepped(id, "op-1", { kind: "continued", cloudThread: "t-door" } as never))
   await through("a listing", id, () => recovery.listLive([summary(id, epoch, 8, { elsewhere: "another Mac", waitingOn: "Approve: run" })]))
-  await through("a boot's summary", "door-boot", () => recovery.hydrateLiveSummaries([summary("door-boot", epoch, 1)]))
+  await through("a boot's summary", "door-boot", () => recovery.hydrateLiveSummaries([summary("door-boot", epoch, 1)], { restore: personNow() }))
   acpStore.set({ activeKey: null })
   await through("an unlisting", id, () => recovery.unlistLive([id]))
   answer = undefined
@@ -530,7 +531,7 @@ for (const kind of ["fork", "relocated fork", "transfer"] as const) {
   const target = kind === "fork" ? fork : source
   recovery.applyLiveSnapshot(snapshot(source, epoch, 1))
   const pending = kind === "transfer"
-    ? submitTransfer(source, { id: "identity-transfer", provider: "codex", text: "", attachments: [] })
+    ? submitTransfer(personNow(), source, { id: "identity-transfer", provider: "codex", text: "", attachments: [] })
     : recovery.readLive(fork, () => legacy.liveFork(source, { id: fork }))
   await settle()
   assert.equal(reads.length, 1, `${kind}: the read is out`)
@@ -607,7 +608,7 @@ for (const kind of ["fork", "relocated fork", "transfer"] as const) {
   let starts = 0
   const send = async (failure: Error, requestId?: string) => {
     Object.assign(legacy, { liveStart: async () => { starts++; throw failure } })
-    const starting = beginStart({ cwd, harness: "fixture", projectDraft, blocks: [{ type: "user", text }], hiddenUserPrompt: null })
+    const starting = beginStart(personNow(), { cwd, harness: "fixture", projectDraft, blocks: [{ type: "user", text }], hiddenUserPrompt: null })
     answer = id => snapshot(id, "g1.project.a", 1)
     const files: import("../src/lib/types").PromptAttachment[] = []
     if (requestId) identifyMessage(files, requestId)

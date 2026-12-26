@@ -1,3 +1,4 @@
+import { personNow } from "@/state/screen-origin"
 import { memo, useState } from "react"
 import { threadName } from "@mako/host/contracts/thread-names"
 import { projectFolder } from "@mako/host/contracts/worktree-paths"
@@ -69,7 +70,7 @@ export const ApexTile = memo(function ApexTile({ threadRef: ref, folded }: { thr
     : selectedPath ? selectedPath === ref.path : selectedLive || (focusedPath ? focusedPath === ref.path : active))
   const open = () => {
     if (folded) openFoldedThread(folded.thread, folded.members)
-    else void threads.view(ref)
+    else void threads.view(personNow(), ref)
   }
   const statusLabel = threadStatusLabel(status, ref.harness)
   // The row's states: its Fins asking while it rests, an answer marked to read again, its own; its Fins at work turn

@@ -6,6 +6,7 @@ import { bindTheme, prefsStore, setPref } from "@/state/prefs"
 import { reviewStore } from "@/state/review"
 import { store } from "@/state/session"
 import { viewer } from "@/state/viewer"
+import { personNow } from "@/state/screen-origin"
 import { workspaceTransitionStore } from "@/state/workspace-transition"
 import { LineCommentsFixture } from "./line-comments-fixture"
 import { installMockBridge } from "./mock-bridge"
@@ -73,11 +74,11 @@ export function longReview() {
 }
 
 export function openFile() {
-  return viewer.open(`${ROOT}/${PATH}`)
+  return viewer.open(personNow(), `${ROOT}/${PATH}`)
 }
 
 export function openCommitDiff() {
-  return viewer.openDiff(`bbbbbbb · ${PATH}`, async () => ({ diffs: [diff(PATH)], base: "bbbbbbb^", root: ROOT }))
+  return viewer.openDiff(personNow(), `bbbbbbb · ${PATH}`, async () => ({ diffs: [diff(PATH)], base: "bbbbbbb^", root: ROOT }))
 }
 
 export function layout(value: "files" | "review") {

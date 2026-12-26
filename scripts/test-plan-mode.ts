@@ -214,7 +214,7 @@ providerStore.set({
 })
 const sent: string[] = []
 let delivered = true
-acp.send = (text) => {
+acp.send = (_by, text) => {
   sent.push(text)
   return Promise.resolve(delivered)
 }

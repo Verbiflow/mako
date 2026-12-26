@@ -9,6 +9,7 @@ import { selectAcpPresence, selectSessionOwners } from "../src/state/acp-presenc
 import { acpForThread, acpStore, conversationRoster, finSources, listedCounts, railAcpStore, replaceAcpConversation, threadChildren, type AcpState } from "../src/state/acp-state"
 import { apexPips } from "../src/state/fin-pips"
 import { applyLiveBatch, hydrateLiveSummaries, listLive } from "../src/state/live-recovery"
+import { personNow } from "../src/state/screen-origin"
 import { threadLiveKey } from "../src/state/thread-status"
 
 /**
@@ -88,7 +89,7 @@ function live(id: string) {
 test("a list of conversations is one change to the store, at boot and on a reconnect", () => {
   acpStore.set({ activeKey: null, conversations: {} })
   const booted = watch()
-  hydrateLiveSummaries(summaries())
+  hydrateLiveSummaries(summaries(), { restore: personNow() })
   booted.stop()
   assert.equal(Object.keys(acpStore.get().conversations).length, COUNT)
   assert.equal(booted.seen.conversations.size, 1, "boot: the conversations were set once, not once per summary")
@@ -97,7 +98,7 @@ test("a list of conversations is one change to the store, at boot and on a recon
 
   acpStore.set({ activeKey: "elsewhere" })
   const again = watch()
-  hydrateLiveSummaries(summaries().map((each) => ({ ...each, revision: 5, session: { ...each.session, status: "running" as const } })), true)
+  hydrateLiveSummaries(summaries().map((each) => ({ ...each, revision: 5, session: { ...each.session, status: "running" as const } })), "reconnect")
   again.stop()
   assert.equal(again.seen.live, 1, "a reconnect: one change")
   assert.equal(again.seen.rail, 1, "said to the rail once")
