@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpath
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { DEGRADED_MEMORY_BYTES, SAMPLE_EVERY_MS, type FileEventsService } from "@mako/host/contracts/file-events-service"
-import { clientPids, FileEventsServiceWatch, restartCommand, zoneCounts, type DaemonReading, type FileEventsServiceDeps, type PrivilegedOutcome } from "@mako/host/workspaces/file-events-service"
+import { clientPids, droppedClients, FileEventsServiceWatch, restartCommand, stuckClients, zoneCounts, type DaemonReading, type FileEventsServiceDeps, type PrivilegedOutcome } from "@mako/host/workspaces/file-events-service"
 
 /*
  * The read of fseventsd's health and its restart, against fakes: a memory
@@ -211,7 +211,30 @@ try {
   assert.deepEqual(cancelled.emitted.map((service) => service.restarting).filter(Boolean), ["restarting"])
 
   // The restart, through: evidence first in the one privileged step, saved in diagnostics; every watch starts over; before and after.
-  const sample = "    8079 Thread_4637: com.apple.fseventsd.notify\n    12 Thread_9: com.apple.fseventsd.client.46417\n    3 Thread_10: com.apple.fseventsd.client.46417\n    2 Thread_11: com.apple.fseventsd.client.645\n"
+  // A client thread blocked sending for the whole sample is the client fseventsd waits on; one waiting on its condition is idle.
+  const sample = [
+    "Call graph:",
+    "    4102 Thread_4637: com.apple.fseventsd.notify",
+    "    + 4102 thread_start  (in libsystem_pthread.dylib) + 8  [0x18a816c1c]",
+    "    4102 Thread_9: com.apple.fseventsd.client.46417",
+    "    + 4102 thread_start  (in libsystem_pthread.dylib) + 8  [0x18a816c1c]",
+    "    +   4102 ???  (in fseventsd)  load address 0x1001f4000 + 0xbeb8  [0x1001ffeb8]",
+    "    +     4102 mach_msg2_trap  (in libsystem_kernel.dylib) + 8  [0x18a7d7c34]",
+    "    4102 Thread_10: com.apple.fseventsd.client.645",
+    "    + 4100 _pthread_cond_wait  (in libsystem_pthread.dylib) + 980  [0x18a81c128]",
+    "    + ! 4100 __psynch_cvwait  (in libsystem_kernel.dylib) + 8  [0x18a7db50c]",
+    "    + 2 mach_msg2_trap  (in libsystem_kernel.dylib) + 8  [0x18a7d7c34]",
+    "    240 Thread_11: com.apple.fseventsd.client.46417",
+    "      240 _pthread_cond_wait  (in libsystem_pthread.dylib) + 980  [0x18a81c128]",
+    "        240 __psynch_cvwait  (in libsystem_kernel.dylib) + 8  [0x18a7db50c]",
+    "    120 Thread_12: com.apple.fseventsd.client.7",
+    "      120 _pthread_cond_wait  (in libsystem_pthread.dylib) + 980  [0x18a81c128]",
+    "",
+    "Total number in stack (recursive counted multiple, when >=5):",
+    "        120       mach_msg2_trap  (in libsystem_kernel.dylib) + 0  [0x18a7d7c34]",
+  ].join("\n")
+  const dropped = (pid: number) => `2026-11-03 10:00:00.000 E  fseventsd[338:711310b] [com.apple.fsevents:daemon] client_buffer_flush: sending client(0x8b2081000) USER DROPPED event to pid ${pid}`
+  const log = [dropped(645), dropped(645), dropped(99_999_999), dropped(645), "2026-11-03 fseventsd: other lines"].join("\n")
   const vmmap = [
     "MALLOC ZONE                            SIZE       SIZE       SIZE       SIZE      COUNT  ALLOCATED  FRAG SIZE  % FRAG   COUNT",
     "===========                         =======  =========  =========  =========  =========  =========  =========  ======  ======",
@@ -227,7 +250,7 @@ try {
       const made = mkdtempSync(join(root, "restarted", "root-made."))
       writeFileSync(join(made, "sample.txt"), sample)
       writeFileSync(join(made, "vmmap.txt"), vmmap)
-      writeFileSync(join(made, "log.txt"), "2026-11-03 fseventsd: log lines\n")
+      writeFileSync(join(made, "log.txt"), log)
       writeFileSync(join(made, "ps.txt"), "  PID  %CPU    RSS\n  338 146.4 10539216\n")
       restarted.daemon.pid = 19_513
       restarted.daemon.residentBytes = Math.round(8.2 * MB)
@@ -258,10 +281,15 @@ try {
   const evidence = outcome.restart?.evidence
   assert.ok(evidence && evidence.startsWith(join(root, "restarted", "crashes", "fseventsd-")), "saved in Mako's diagnostics")
   assert.deepEqual(readdirSync(evidence).sort(), ["clients.txt", "log.txt", "ps.txt", "sample.txt", "summary.json", "vmmap.txt"])
-  assert.match(readFileSync(join(evidence, "clients.txt"), "utf8"), /^46417\t.*\n645\t/, "who subscribed, from the sample's client threads, each once")
+  assert.match(readFileSync(join(evidence, "clients.txt"), "utf8"), /^46417\t[^\t\n]*\tstuck: fseventsd waited on it the whole sample\n645\t[^\t\n]*\n7\t[^\t\n]*\n$/, "who subscribed, from the sample's client threads, each once, and the one it waited on")
   // SAFETY: the service wrote summary.json just above, in this test's own folder, with these fields.
-  const summary = JSON.parse(readFileSync(join(evidence, "summary.json"), "utf8")) as { before: unknown; after: unknown; samples: unknown[] }
+  const summary = JSON.parse(readFileSync(join(evidence, "summary.json"), "utf8")) as { before: unknown; after: unknown; samples: unknown[]; zones: unknown; clients: number; stuck: { pid: number }[]; dropped: { pid: number; times: number }[] }
   assert.deepEqual(summary.after, { lagMs: 12, residentBytes: Math.round(8.2 * MB) })
+  assert.deepEqual(summary.zones, { DefaultMallocZone: 89_967_604, PathStringZone: 34_892_270 }, "what the daemon held stays in the summary once the outcome joins it")
+  assert.equal(summary.clients, 3)
+  assert.deepEqual(summary.stuck.map(({ pid }) => pid), [46_417], "the client fseventsd waited on is named")
+  assert.deepEqual(summary.dropped.map(({ pid, times }) => [pid, times]), [[645, 3], [99_999_999, 1]], "and the ones it dropped events for, slowest first, gone or not")
+  assert.ok(restarted.lines.some((line) => line.message === "fseventsd restarted" && String(line.fields.stuck).startsWith("46417 ") && String(line.fields.droppedFor).startsWith("645 ")), "both said in the log")
   assert.ok(summary.samples.length >= 2, "with the day's samples")
   assert.equal(readdirSync(join(root, "restarted")).some((name) => name.startsWith("root-made.")), false, "root's folder is gone once copied")
   assert.ok(restarted.lines.some((line) => line.message === "fseventsd restarted" && line.fields.beforeLagMs === 2_600 && line.fields.afterLagMs === 12))
@@ -398,7 +426,10 @@ try {
   assert.throws(() => restartCommand(-1))
   assert.throws(() => restartCommand(501, "/tmp/$(reboot)"))
   assert.deepEqual(zoneCounts(vmmap), { DefaultMallocZone: 89_967_604, PathStringZone: 34_892_270 })
-  assert.deepEqual(clientPids(sample), [46_417, 645])
+  assert.deepEqual(clientPids(sample), [46_417, 645, 7])
+  assert.deepEqual(stuckClients(sample), [46_417], "an idle client, one sending now and then, and the totals after the graph are not stuck")
+  assert.deepEqual(stuckClients("    4102 Thread_9: com.apple.fseventsd.client.5\n    + 2000 mach_msg2_trap\n    + 2102 __psynch_cvwait\n"), [], "half the sample sending is busy, not stuck")
+  assert.deepEqual([...droppedClients(log)], [[645, 3], [99_999_999, 1]])
   assert.equal(existsSync(join(root, "restarted", "fseventsd.jsonl")), true)
   console.log("file events service: healthy and a busy Mac's few hundred milliseconds say nothing; a median beat past 1 s over three to five minutes on a quiet Mac, two memory readings past 1 GB, or three minutes unheard is degraded, with the numbers; just after a restart only memory is judged; Not now holds for the day and across hosts unless twice as bad or for a new reason; one notice an episode; samples every 15 minutes with what Mako did, kept across hosts; a restart by anyone starts every watch over and marks earlier history lost; the restart asks once, captures the evidence before the restart, saves it in diagnostics with who subscribed, and says before and after; a cancel or failure changes nothing")
 } finally {

@@ -122,6 +122,66 @@ export function clientPids(sample: string): number[] {
   return [...new Set([...sample.matchAll(/com\.apple\.fseventsd\.client\.(\d+)/g)].map((match) => Number(match[1])))]
 }
 
+/** Of a thread's samples, the share spent sending before fseventsd counts it as waiting on its client. */
+const STUCK_SHARE = 0.9
+const THREAD_HEAD = /^ {4}(\d+) Thread_\S+.*$/
+const CLIENT_THREAD = /com\.apple\.fseventsd\.client\.(\d+)/
+const SENDING = /(\d+) mach_msg2?_trap\b/
+
+/**
+ * The clients fseventsd was waiting on for nearly the whole `sample`. A client thread with nothing to send waits on a
+ * condition; it sits in `mach_msg` only while the process it sends to doesn't take the message, and everything that
+ * process watches piles up in fseventsd meanwhile. One such client held 2.1 GB, in 11 million allocations, on a Mac
+ * whose other client threads were all idle.
+ */
+export function stuckClients(sample: string): number[] {
+  const stuck = new Set<number>()
+  let thread: { pid: number | undefined; total: number; sending: number } | undefined
+  const settle = () => {
+    if (thread?.pid !== undefined && thread.total > 0 && thread.sending >= thread.total * STUCK_SHARE) stuck.add(thread.pid)
+  }
+  for (const line of sample.split("\n")) {
+    const head = THREAD_HEAD.exec(line)
+    if (head) {
+      settle()
+      const client = CLIENT_THREAD.exec(line)
+      thread = { pid: client ? Number(client[1]) : undefined, total: Number(head[1]), sending: 0 }
+      continue
+    }
+    // The call graph ends at the first line outside it ("Total number in stack", or a blank line).
+    if (!line.startsWith("      ") && !line.startsWith("    +")) {
+      settle()
+      thread = undefined
+      continue
+    }
+    const sending = thread && SENDING.exec(line)
+    if (sending && thread) thread.sending += Number(sending[1])
+  }
+  settle()
+  return [...stuck]
+}
+
+/** How often fseventsd's log says it dropped a client's events because the client read too slowly, by pid. */
+export function droppedClients(log: string): Map<number, number> {
+  const dropped = new Map<number, number>()
+  for (const match of log.matchAll(/USER DROPPED event to pid (\d+)/g)) {
+    const pid = Number(match[1])
+    dropped.set(pid, (dropped.get(pid) ?? 0) + 1)
+  }
+  return dropped
+}
+
+/** The slowest readers a restart's evidence names. */
+const DROPPED_NAMED = 5
+
+/** What a restart's evidence says about who held fseventsd up: the clients it waited on and the ones it dropped events for. */
+interface EvidenceFindings {
+  zones: ZoneCounts
+  clients: number
+  stuck: { pid: number; command: string }[]
+  dropped: { pid: number; command: string; times: number }[]
+}
+
 export interface FileEventsServiceDeps {
   /** Off macOS there's no fseventsd: the state stays unknown and nothing is read. */
   mac: boolean
@@ -324,9 +384,15 @@ export class FileEventsServiceWatch implements DeliveryListener {
       this.notices.episode = { ...this.notices.episode, acknowledged: true, baseline: { lag: false, memory: false, ...after } }
       await this.saveNotices()
     }
-    this.lastRestart = { at, outcome: "restarted", before, after, ...(evidence && { evidence }) }
-    if (evidence) await writeFile(join(evidence, "summary.json"), JSON.stringify({ ...this.lastRestart, samples: this.samples.filter((sample) => sample.at >= at - DAY_MS) }, null, 2)).catch(() => {})
-    this.deps.log("fseventsd restarted", { pid: restarted?.pid ?? 0, ...numbers("before", before), ...numbers("after", after) })
+    this.lastRestart = { at, outcome: "restarted", before, after, ...(evidence && { evidence: evidence.folder }) }
+    // The whole summary again, now with the outcome: the findings stay in it.
+    if (evidence) await writeFile(join(evidence.folder, "summary.json"), JSON.stringify({ ...this.lastRestart, ...evidence.findings, samples: this.samples.filter((sample) => sample.at >= at - DAY_MS) }, null, 2)).catch(() => {})
+    const named = (clients: { pid: number; command: string }[]) => clients.map(({ pid, command }) => `${pid} ${command}`).join(", ")
+    this.deps.log("fseventsd restarted", {
+      pid: restarted?.pid ?? 0, ...numbers("before", before), ...numbers("after", after),
+      ...(evidence?.findings.stuck.length && { stuck: named(evidence.findings.stuck) }),
+      ...(evidence?.findings.dropped.length && { droppedFor: named(evidence.findings.dropped) }),
+    })
     await this.sample("restarted")
   }
 
@@ -457,7 +523,7 @@ export class FileEventsServiceWatch implements DeliveryListener {
   }
 
   /** The privileged step's folder, checked to be what it made and handed over, copied into Mako's diagnostics with who was subscribed. */
-  private async saveEvidence(made: string, at: number, before: FileEventsMeasure): Promise<string> {
+  private async saveEvidence(made: string, at: number, before: FileEventsMeasure): Promise<{ folder: string; findings: EvidenceFindings }> {
     const temporary = this.deps.evidenceTemporary ?? EVIDENCE_TEMPORARY
     if (!made.startsWith(temporary) || !/^[A-Za-z0-9]+$/.test(made.slice(temporary.length))) throw new Error(`The restart didn't say where its evidence is (${made.slice(0, 80)})`)
     const stat = await lstat(made)
@@ -470,14 +536,23 @@ export class FileEventsServiceWatch implements DeliveryListener {
       await rm(made, { recursive: true, force: true }).catch(() => {})
     }
     const sample = await readFile(join(folder, "sample.txt"), "utf8").catch(() => "")
-    const clients = await Promise.all(clientPids(sample).map(async (pid) => {
+    const command = async (pid: number) => {
       const { stdout } = await hostProbe("ps", ["-o", "command=", "-p", String(pid)], { timeout: 5_000 }).catch(() => ({ stdout: "" }))
-      return `${pid}\t${stdout.trim().split(" ")[0] || "(exited)"}`
-    }))
-    await writeFile(join(folder, "clients.txt"), `${clients.join("\n")}\n`)
-    const zones = zoneCounts(await readFile(join(folder, "vmmap.txt"), "utf8").catch(() => ""))
-    await writeFile(join(folder, "summary.json"), JSON.stringify({ at, before, zones, clients: clients.length }, null, 2))
-    return folder
+      return stdout.trim().split(" ")[0] || "(exited)"
+    }
+    const pids = clientPids(sample)
+    const commands = new Map(await Promise.all(pids.map(async (pid) => [pid, await command(pid)] as const)))
+    const stuck = new Set(stuckClients(sample))
+    await writeFile(join(folder, "clients.txt"), `${pids.map((pid) => `${pid}\t${commands.get(pid)}${stuck.has(pid) ? "\tstuck: fseventsd waited on it the whole sample" : ""}`).join("\n")}\n`)
+    const dropped = [...droppedClients(await readFile(join(folder, "log.txt"), "utf8").catch(() => ""))].sort((a, b) => b[1] - a[1]).slice(0, DROPPED_NAMED)
+    const findings: EvidenceFindings = {
+      zones: zoneCounts(await readFile(join(folder, "vmmap.txt"), "utf8").catch(() => "")),
+      clients: pids.length,
+      stuck: [...stuck].map((pid) => ({ pid, command: commands.get(pid) ?? "(exited)" })),
+      dropped: await Promise.all(dropped.map(async ([pid, times]) => ({ pid, command: commands.get(pid) ?? await command(pid), times }))),
+    }
+    await writeFile(join(folder, "summary.json"), JSON.stringify({ at, before, ...findings }, null, 2))
+    return { folder, findings }
   }
 
   /** Keeps a sample, in memory for a day and in the file for a week. */
