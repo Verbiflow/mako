@@ -11,8 +11,8 @@
  */
 
 /**
- * A name Cargo could give a package: ASCII letters, digits, `_` and `-`, not starting with `-`. A folder renamed by
- * hand (`my crate.backup`) isn't Cargo's, so a repository in it keeps the cache.
+ * A name Cargo could give a package: ASCII letters, digits, `_` and `-`, not starting with `-`. A folder renamed to a
+ * name Cargo never gives (`my crate.backup`) isn't Cargo's, so a repository in it keeps the cache.
  */
 const PACKAGE = "[a-z0-9_][a-z0-9_-]*"
 /** Stable Cargo names a build script's run folder for its package and a 16-digit hash of its unit's metadata. */
