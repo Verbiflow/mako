@@ -30,9 +30,19 @@ export function writerOf(stack: string | undefined): string | undefined {
     .find((line) => !/live-door-watch|state[\\/]store\.ts|state[\\/]acp-state\.ts|node:/.test(line) && !/^at asWindow \(.*state[\\/]screen-origin\.ts:/.test(line))
 }
 
-/** What wrote the change being made now (`writerOf`). */
+/**
+ * What wrote the change being made now (`writerOf`), from a stack kept whole for it: one cut at `Error.stackTraceLimit`
+ * (10 frames by default) can end inside the store's frames, asWindow's and the watch's own, and name no writer, which
+ * no count would take as the window's code.
+ */
 function writer(): string | undefined {
-  return writerOf(new Error("where").stack)
+  const limit = Error.stackTraceLimit
+  Error.stackTraceLimit = Infinity
+  try {
+    return writerOf(new Error("where").stack)
+  } finally {
+    Error.stackTraceLimit = limit
+  }
 }
 
 /** Whether `by` (`writerOf`) is the window's own code, anything under `src/` (either separator), not a suite's. */
