@@ -101,7 +101,10 @@ What goes is recognised as T3 Code recognises it (`workspaces/build-caches.ts`),
   it's touched. A store on another disk makes real copies, so this counts less than it frees, which only keeps more.
 - a checkout's installs are one unit, as in T3 Code: measured together, they must free 50 MB together, and one that
   must stay (a `.git` in a package from Git, say, or a file open in it) keeps them all. Every one passes the checks
-  before any is renamed, all are renamed aside before any is removed, and one that can't be puts back the others.
+  before any is renamed, and each again just before its own rename, with nothing slow between renames; all are walked
+  again only once all are aside, and noted before the first is removed. Anything refused before then puts back the
+  others; a removal that fails keeps its note, for the next pass to finish, and puts back those not reached. As in T3
+  Code, what Git ignores inside an install goes with it, an edit to an installed package included.
 
 Only a Thread's own worktree under Mako's worktrees folder, while it's still a linked worktree of the main checkout it was
 made from, and its scratch, while it's still the folder registered to the Thread, are looked at: never a main checkout
