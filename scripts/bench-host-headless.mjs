@@ -248,6 +248,7 @@ export const WORKER_ENTRIES = [
   "attribution/journal-vacuum-worker.js",
   "workspaces/snapshot-catalog-worker.js",
   "workspaces/tree-walk-worker.js",
+  "usage/storage-measure-worker.js",
   "base/file-lock-worker.js",
   "control/preview-frames-worker.js",
   "harnesses/codex/question-worker.js",
