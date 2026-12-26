@@ -104,7 +104,9 @@ What goes is recognised as T3 Code recognises it (`workspaces/build-caches.ts`),
   commits of its own nobody pushed. A `.git` file (a submodule's or a linked worktree's) names a repository that may
   be anywhere, so it still keeps the cache, as does a `worktrees` or `commondir` anywhere in the clone's `.git`, which
   ties it to a checkout outside. The walks of a folder renamed aside and of one a cut-short removal left apply the
-  same rule, so one whose tag a cut-short removal already took keeps a clone, and with it the folder;
+  same rule, so one whose tag a cut-short removal already took keeps a clone, and with it the folder, as does a
+  cut-short removal of installed packages, told by the `.node_modules.mako-removing-<uuid>` name it was moved aside
+  under;
 - removing it frees at least 50 MB, a file with another name (a hard link) counting as nothing, and so does pnpm's
   virtual store whenever `.modules.yaml` says pnpm made the install, since pnpm links or clones each file from its
   store. That manifest is anyone's to write, so it is read only as a small regular file (never through a link, nor
