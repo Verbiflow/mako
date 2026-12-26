@@ -94,10 +94,33 @@ async function through(what: string, id: string, act: () => void | Promise<void>
     "    at process.processTicksAndRejections (node:internal/process/task_queues:105:5)"].join("\n")
   const fromWindow = writerOf(stack("forgetLive (C:\\work\\mako\\src\\state\\live-recovery.ts:1283:3)"))
   assert.equal(fromWindow, "at forgetLive (C:\\work\\mako\\src\\state\\live-recovery.ts:1283:3)", "a Windows stack's writer is named")
-  assert.equal(fromWindowCode(fromWindow), true, "as the window's code")
+  assert.equal(fromWindowCode(fromWindow, "C:\\work\\mako"), true, "as the window's code")
   const fromSuite = writerOf(stack("<anonymous> (C:\\work\\mako\\scripts\\test-live-refresh.ts:779:5)"))
   assert.equal(fromSuite, "at <anonymous> (C:\\work\\mako\\scripts\\test-live-refresh.ts:779:5)", "a suite's writer is named")
-  assert.equal(fromWindowCode(fromSuite), false, "and not taken for the window's code")
+  assert.equal(fromWindowCode(fromSuite, "C:\\work\\mako"), false, "and not taken for the window's code")
+}
+
+// The window's code is this repository's own src, not any folder named src: a checkout under one (~/src/mako) or a
+// package's own (node_modules/x/src), a suite's frame there or a frame of another checkout's src beside it.
+{
+  const root = "/Users/someone/src/mako"
+  const frame = (at: string) => `at write (${at}:1:1)`
+  assert.equal(fromWindowCode(frame(`${root}/src/state/live-recovery.ts`), root), true, "this checkout's src is the window's code")
+  assert.equal(fromWindowCode(`at ${root}/src/state/live-recovery.ts:1:1`, root), true, "named with no function too")
+  assert.equal(fromWindowCode(frame(`file://${root}/src/state/live-recovery.ts`), root), true, "or as a file URL")
+  assert.equal(fromWindowCode(frame(`${root}/node_modules/x/src/index.js`), root), false, "a package's src isn't")
+  assert.equal(fromWindowCode(frame(`${root}/scripts/test-live-refresh.ts`), root), false, "nor a suite under a src folder")
+  assert.equal(fromWindowCode(frame("/Users/someone/src/other/src/state/live-recovery.ts"), root), false, "nor another checkout's src")
+  assert.equal(fromWindowCode(frame(`/elsewhere${root}/src/state/live-recovery.ts`), root), false, "nor a path that only ends like it")
+  assert.equal(fromWindowCode(frame("C:\\Users\\someone\\src\\mako\\node_modules\\x\\src\\index.js"), "C:\\Users\\someone\\src\\mako"), false, "with either separator")
+  assert.equal(fromWindowCode(frame("file:///C:/Users/someone/src/mako/src/state/live-recovery.ts"), "C:\\Users\\someone\\src\\mako"), true, "a Windows file URL of this checkout's src is")
+  // Windows paths name the same file in either case (a drive letter the stack writes lower), and a file URL spells a
+  // space or another character of the path in percent escapes.
+  assert.equal(fromWindowCode(frame("c:\\users\\someone\\src\\mako\\src\\state\\live-recovery.ts"), "C:\\Users\\someone\\src\\mako"), true, "a Windows path in another case is this checkout's")
+  assert.equal(fromWindowCode(frame("/users/someone/src/mako/src/state/live-recovery.ts"), root), false, "a POSIX path's case still counts")
+  assert.equal(fromWindowCode(frame("file:///Users/someone/my%20checkouts/mako/src/state/live-recovery.ts"), "/Users/someone/my checkouts/mako"), true, "a file URL's escapes are read")
+  assert.equal(fromWindowCode(frame("file:///C:/Users/someone/my%20checkouts/mako/src/state/live-recovery.ts"), "C:\\Users\\someone\\my checkouts\\mako"), true, "a Windows file URL's too")
+  assert.equal(fromWindowCode(frame("file:///Users/someone/my%20checkouts/mako/node_modules/x/src/index.js"), "/Users/someone/my checkouts/mako"), false, "and a package's src under it still isn't")
 }
 
 // The watch itself: what its host said, written around the door, is caught; through it, it isn't.
@@ -110,7 +133,7 @@ async function through(what: string, id: string, act: () => void | Promise<void>
   const written = door.strays.splice(0)
   assert.deepEqual(written.map(({ key, fields }) => ({ key, fields })), [{ key: id, fields: ["permission"] }], "a host's word written around the door is caught")
   // Named by what wrote it, a write that runs in no scope of the window's (`asWindow`) as a removal does: this suite.
-  assert.match(written[0]?.by ?? "", /scripts\/test-live-door\.ts/, `named by its writer, not ${written[0]?.by}`)
+  assert.match(written[0]?.by ?? "", /scripts[\\/]test-live-door\.ts/, `named by its writer, not ${written[0]?.by}`)
   receiveLive(id, { from: "answer" }, () => updateAcpConversation(id, (current) => current.kind === "live" ? { ...current, permission: null } : current))
   assert.deepEqual(door.strays.splice(0), [], "and through it, isn't")
   // A removal counts as a change does: an unlisting around the door is caught, and through it, or as the window's own
@@ -120,21 +143,27 @@ async function through(what: string, id: string, act: () => void | Promise<void>
   assert.deepEqual(around.map(({ key, fields }) => ({ key, fields })), [{ key: id, fields: ["removed"] }], "an unlisting written around the door is caught")
   // Named by what removed it, not by the window's scope the store's removal runs in (`asWindow`): here, this suite,
   // whose own fixtures may write around the door.
-  assert.match(around[0]?.by ?? "", /scripts\/test-live-door\.ts/, `named by its caller, not ${around[0]?.by}`)
+  assert.match(around[0]?.by ?? "", /scripts[\\/]test-live-door\.ts/, `named by its caller, not ${around[0]?.by}`)
   // The window's own code letting it go around the door is caught as well, and named.
   recovery.applyLiveSnapshot(snapshot(id, "g1.watchroot.a", 2))
   recovery.forgetLive(id)
   const forgotten = door.strays.splice(0)
   assert.deepEqual(forgotten.map(({ key, fields }) => ({ key, fields })), [{ key: id, fields: ["removed"] }], "the window's own removal around the door is caught")
-  assert.match(forgotten[0]?.by ?? "", /src\/state\/live-recovery\.ts/, `named by the window's code, not ${forgotten[0]?.by}`)
+  assert.match(forgotten[0]?.by ?? "", /src[\\/]state[\\/]live-recovery\.ts/, `named by the window's code, not ${forgotten[0]?.by}`)
+  // Told apart by this checkout's own root, as a suite's watch tells them (`failAroundTheDoor`).
+  assert.equal(fromWindowCode(forgotten[0]?.by), true, "the window's removal is counted as the window's code")
+  assert.equal(fromWindowCode(around[0]?.by), false, "and this suite's isn't")
   // However short a stack this process keeps: the writer is below the store's frames, asWindow's and the watch's own.
   const limit = Error.stackTraceLimit
   Error.stackTraceLimit = 3
-  recovery.applyLiveSnapshot(snapshot(id, "g1.watchroot.a", 2))
-  recovery.forgetLive(id)
-  Error.stackTraceLimit = limit
+  try {
+    recovery.applyLiveSnapshot(snapshot(id, "g1.watchroot.a", 2))
+    recovery.forgetLive(id)
+  } finally {
+    Error.stackTraceLimit = limit
+  }
   const deep = door.strays.splice(0)
-  assert.match(deep[0]?.by ?? "", /src\/state\/live-recovery\.ts/, `named however short the stack kept, not ${deep[0]?.by}`)
+  assert.match(deep[0]?.by ?? "", /src[\\/]state[\\/]live-recovery\.ts/, `named however short the stack kept, not ${deep[0]?.by}`)
   recovery.applyLiveSnapshot(snapshot(id, "g1.watchroot.a", 2))
   recovery.unlistLive([id])
   recovery.applyLiveSnapshot(snapshot(id, "g1.watchroot.a", 3))
