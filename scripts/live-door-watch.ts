@@ -21,13 +21,23 @@ export interface Stray { key: string; fields: string[]; by?: string }
 export interface DoorWatch { strays: Stray[]; stop: () => void }
 
 /**
- * The first frame of the stack that isn't the store's, this watch's or the window's scope around a change (`asWindow`,
+ * The first frame of `stack` that isn't the store's, this watch's or the window's scope around a change (`asWindow`,
  * which runs what it's handed and writes nothing of its own; the store's removal runs inside one): what wrote the
  * change.
  */
-function writer(): string | undefined {
-  return new Error("where").stack?.split("\n").slice(1).map((line) => line.trim())
+export function writerOf(stack: string | undefined): string | undefined {
+  return stack?.split("\n").slice(1).map((line) => line.trim())
     .find((line) => !/live-door-watch|state\/store\.ts|state\/acp-state\.ts|node:/.test(line) && !/^at asWindow \(.*state\/screen-origin\.ts:/.test(line))
+}
+
+/** What wrote the change being made now (`writerOf`). */
+function writer(): string | undefined {
+  return writerOf(new Error("where").stack)
+}
+
+/** Whether `by` (`writerOf`) is the window's own code, anything under `src/`, rather than a suite's. */
+export function fromWindowCode(by: string | undefined): boolean {
+  return by?.includes("/src/") ?? false
 }
 
 /**
@@ -119,8 +129,8 @@ export function failAroundTheDoor(acpStore: Store<AcpState>, receivingLive: (id:
   const bridge = globalThis.window?.mako
   const reads: ReadWatch = readingLive && bridge ? watchReads(bridge, readingLive) : { bypasses: [] }
   process.on("exit", () => {
-    const around = strays.filter((stray) => stray.by?.includes("/src/"))
-    const unread = reads.bypasses.filter((bypass) => bypass.by?.includes("/src/"))
+    const around = strays.filter((stray) => fromWindowCode(stray.by))
+    const unread = reads.bypasses.filter((bypass) => fromWindowCode(bypass.by))
     if (around.length) console.error(`Written around the live door (receiveLive), ${around.length} times: ${JSON.stringify(around.slice(0, 5))}`)
     if (unread.length) console.error(`Read around the window's one read (readLive), ${unread.length} times: ${JSON.stringify(unread.slice(0, 5))}`)
     if (around.length || unread.length) process.exitCode = 1
