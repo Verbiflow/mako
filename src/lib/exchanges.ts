@@ -592,7 +592,8 @@ function restartOf(messages: readonly ChatMessage[], previous: readonly Exchange
     for (const note of exchange.system) if (!passedMessages.has(note.message)) before.add(note.message)
     const { prompt } = exchange
     if (!prompt) continue
-    const found = messages.lastIndexOf(prompt, from - 1)
+    // Searched only before `from`: from -1, `lastIndexOf` would search from the end.
+    const found = from > 0 ? messages.lastIndexOf(prompt, from - 1) : -1
     // A prompt drawn again after the seam.
     if (found < 0) {
       if (skipped) return undefined

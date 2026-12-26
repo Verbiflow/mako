@@ -7,7 +7,7 @@ import assert from "node:assert/strict"
 import { isDeepStrictEqual } from "node:util"
 import { projectLive, type LiveProjection } from "../src/state/live-projection"
 import { historyTurns, releasedExchanges, releaseEntries } from "../src/state/transcript-residency"
-import { toExchanges, type Exchange } from "../src/lib/exchanges"
+import { regroupedExchanges, toExchanges, type Exchange } from "../src/lib/exchanges"
 import type { ChatMessage } from "../src/lib/types"
 import { reduceLiveUpdates } from "@mako/sessions/live-content"
 import { continueTurnPrompt } from "@mako/host/contracts/turn-continuation"
@@ -519,6 +519,15 @@ advancing("restart-not-past-steer", running(reduceLiveUpdates([], [
   [{ kind: "text", id: "ac", text: "Working" }],
   [{ kind: "text", id: "ac", text: " more" }],
 ])
+
+// restart-at-seam-zero: with nothing kept before the seam, nothing is where grouping starts again, though the prompts
+// after the seam are the ones grouped before.
+{
+  const later = [prompt("q1"), prompt("q2")]
+  const previous = toExchanges([prompt("q0"), ...later])
+  const messages = [prompt("q0"), answer("a0"), ...later]
+  pin("restart-at-seam-zero: grouped as a fresh grouping is", isDeepStrictEqual(said(regroupedExchanges(messages, previous, 0)), said(toExchanges(messages))))
+}
 
 assert.deepEqual(misses, [], `These didn't hold:\n${misses.join("\n")}`)
 console.log("projection tail: a released turn read back, and every tail, project as a fresh projection does")
