@@ -4530,7 +4530,7 @@ test("an answer to a device whose link blips is kept by the gateway for its next
   await new Promise((resolve) => setTimeout(resolve, 50))
   assert.deepEqual(peer.answers, [])
   await peer.ownerLinks()
-  assert.ok((await settles("the answer's call ends", sent)).handled)
+  assert.ok((await within("the answer's call ends", sent)).handled)
   assert.deepEqual(peer.answers, ["approval"], "taken once, on its next link")
   assert.deepEqual(peer.gatewayCalls.slice(calls), ["host.live-permission"], "sent once from here, and nothing asked whether the device is back")
 })
@@ -4548,7 +4548,7 @@ test("an answer on its way as its device's link drops is carried to its next lin
   await new Promise((resolve) => setTimeout(resolve, 50))
   assert.deepEqual((await peer.router.heldWrites()), [{ kind: "answer", conversationId: peer.first.conversation, requestId: "approval" }], "on its way, not held waiting here")
   await peer.ownerLinks()
-  assert.ok((await settles("the answer's call ends", sent)).handled)
+  assert.ok((await within("the answer's call ends", sent)).handled)
   assert.deepEqual(peer.answers, ["approval"], "taken once, on its next link")
   assert.deepEqual(peer.gatewayCalls.slice(calls), ["host.live-permission"], "sent once from here, and nothing asked whether the device is back")
 })
@@ -5647,10 +5647,7 @@ test("a peer route cannot duplicate a queued prompt or redirect a send whose out
     if (unknown) await assert.rejects(sent, (error) => error instanceof RuntimeDisconnectedError && error.unconfirmed)
     else {
       // Sent again only after the relink's real wait (`RELINK_ASK_MS`): waited for in time, not turns.
-      let ended = false
-      void sent.finally(() => { ended = true }).catch(() => undefined)
-      await until("the prompt's call ends", () => ended)
-      assert.ok((await sent).handled)
+      assert.ok((await within("the prompt's call ends", sent)).handled)
     }
     await new Promise<void>((resolve) => setImmediate(resolve))
     // Refused unapplied, the gateway having waited for the owner's link as long as it would (`nextLinkWaitMs`), it waits
