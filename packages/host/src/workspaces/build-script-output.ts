@@ -10,9 +10,15 @@
  * (`release/build/manifold3d-sys/<hash>/out/manifold-src/.git`, `.../<hash>/run/root-output`).
  */
 
+/**
+ * A name Cargo could give a package: ASCII letters, digits, `_` and `-`, not starting with `-`. A folder renamed by
+ * hand (`my crate.backup`) isn't Cargo's, so a repository in it keeps the cache.
+ */
+const PACKAGE = "[a-z0-9_][a-z0-9_-]*"
 /** Stable Cargo names a build script's run folder for its package and a 16-digit hash of its unit's metadata. */
-const RUN_FOLDER = /^.+-[0-9a-f]{16}$/i
+const RUN_FOLDER = new RegExp(`^${PACKAGE}-[0-9a-f]{16}$`, "i")
 /** The newer layout puts that hash in a folder of its own, under one named for the package. */
+const PACKAGE_FOLDER = new RegExp(`^${PACKAGE}$`, "i")
 const HASH_FOLDER = /^[0-9a-f]{16}$/i
 
 /** A build script's output folder a path is in, and where Cargo's own files for that run must be. */
@@ -68,7 +74,7 @@ function cargoRun(parts: readonly string[]): { depth: number; out: string[]; fol
     return { depth: 2, out: [first, "out"], folder: [first], files: STABLE_RUN_FILES }
   }
   // The newer build-dir layout: `<package>/<hash>/out`, the run's files in `run` beside `out`.
-  if (first !== undefined && second !== undefined && third?.toLowerCase() === "out" && HASH_FOLDER.test(second)) {
+  if (first !== undefined && second !== undefined && third?.toLowerCase() === "out" && PACKAGE_FOLDER.test(first) && HASH_FOLDER.test(second)) {
     return { depth: 3, out: [first, second, "out"], folder: [first, second, "run"], files: RUN_DIR_FILES }
   }
   return undefined
