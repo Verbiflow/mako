@@ -1065,7 +1065,7 @@ async function run(seed: number, steps: number): Promise<Record<string, number>>
     readSnapshot = () => new Promise((_answer, refused) => { refuse = refused })
     const reading = hydrateLive(key)
     await turn()
-    assert.ok(acp.close(), "the person closes the Session")
+    assert.ok(acp.close(personNow()), "the person closes the Session")
     refuse(new Error(UNREPAIRED_READ))
     assert.equal(await reading, false)
     for (let wait = 0; wait < 6; wait += 1) await turn()
