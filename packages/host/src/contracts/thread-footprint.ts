@@ -1,3 +1,4 @@
+import { localWords } from "@mako/protocol/computer-words"
 import type { ThreadId } from "./thread-identity.js"
 
 const GIB = 1024 ** 3
@@ -85,4 +86,35 @@ export function footprintAgentLine(footprint: Pick<ThreadFootprint, "bytes" | "p
     "Delete with your shell what your work no longer needs (old builds, downloaded models, renders) and keep what it still uses.",
     `You'll hear this again only past ${gigabytes(nextFootprintStep(footprint.step))}.`,
   ].filter(Boolean).join(" ")
+}
+
+/** "Fixing renders keeps 24.1 GB, Audio stems 21.3 GB": each Thread by its own footprint. */
+function threadsWords(footprints: readonly Pick<ThreadFootprint, "title" | "bytes">[], verb?: string): string {
+  return footprints.map((footprint, index) => `${footprint.title?.trim() || "A Thread"}${verb && !index ? ` ${verb}` : ""} ${gigabytes(footprint.bytes)}`).join(", ")
+}
+
+/**
+ * The person's one notice for the Threads that reached a step in one pass, in this computer's words ("this Mac" on a
+ * Mac). It says nothing is removed: removal is theirs unless they turned it on.
+ */
+export function footprintNoticeWords(crossings: readonly Pick<FootprintCrossing, "footprint">[]): string {
+  const shown = crossings.slice(0, 3).map(({ footprint }) => footprint)
+  const more = crossings.length > shown.length ? `, and ${crossings.length - shown.length} more` : ""
+  const [only] = crossings.length === 1 ? shown : []
+  const parts = only ? footprintPartsWords(only.parts) : ""
+  return localWords(`${threadsWords(shown, "now keeps")}${more} on this Mac${parts ? ` (${parts})` : ""}. Mako removes nothing unless you choose to.`)
+}
+
+/**
+ * Where the device's free space earns a calm notice: under 50 GB, or 5% of a disk over a TB, at most 100 GB. Each
+ * halving below it is a step of its own, down to the low line (`storageLowBytes`), where Mako's own pass speaks.
+ */
+export function diskNoticeBytes(totalBytes: number): number {
+  return Math.min(100 * GIB, Math.max(50 * GIB, Math.round(totalBytes * 0.05)))
+}
+
+/** The low-disk notice, in this computer's words, naming the Threads that keep the most here. */
+export function diskNoticeWords(freeBytes: number, biggest: readonly Pick<ThreadFootprint, "title" | "bytes">[]): string {
+  const named = biggest.slice(0, 3)
+  return localWords(`This Mac has ${gigabytes(freeBytes)} free.${named.length ? ` The Threads keeping the most: ${threadsWords(named)}.` : ""}`)
 }
