@@ -53,8 +53,10 @@ declareAgentMethods(finMethods, () => finMachine.agents)
 
 // The account: it reads the call, stamps where the lead runs, and delivers it as its own call for the lead's Thread.
 const relayed: string[] = []
-/** By cloud Thread: the title of the fence the account answers its calls with, once a return ended it there. */
-const fenced = new Map<string, string>()
+/** The cloud Thread each relayed call was for. */
+const relayedTo: string[] = []
+/** By cloud Thread: the refusal the account answers its calls with in place of its machine's answer. */
+const refusing = new Map<string, { reason: string; why: string }>()
 const fetching: typeof fetch = async (url, init) => {
   const path = new URL(String(url)).pathname
   // The lead's records of its Fins, kept by the account.
@@ -62,8 +64,9 @@ const fetching: typeof fetch = async (url, init) => {
   if (path !== machineCloudFinCallPath("m-00000000000000a1")) return new Response("not found", { status: 404 })
   const call = ApexCloudFinCallSchema.parse(JSON.parse(String(init?.body)))
   relayed.push(call.channel)
-  const fence = fenced.get(call.cloud)
-  if (fence) return new Response(JSON.stringify({ ok: false, reason: "fenced", why: fence } satisfies ApexFinCallAnswer), { status: 200, headers: { "content-type": "application/json" } })
+  relayedTo.push(call.cloud)
+  const refusal = refusing.get(call.cloud)
+  if (refusal) return new Response(JSON.stringify({ ok: false, ...refusal }), { status: 200, headers: { "content-type": "application/json" } })
   const stamped = apexCloudFinCallStamped(call, LEAD_CLOUD)
   // The host's answer as its wire text, which the account decodes as it answers the lead's machine.
   const value = JSON.parse(String(await finMethods.invoke("mako:apex-cloud-fin-call", [stamped], `gateway:runtime:gateway:${call.caller?.thread ?? LEAD_CLOUD}`)))
@@ -121,6 +124,22 @@ try {
   } finally {
     await device.close()
   }
+  // A reason this host doesn't know yet, as a host from before `fenced` reads that one: a call whose answer was lost,
+  // so its stop is kept and its edge stays open. No older reader closes anything on a refusal it can't read.
+  {
+    const begun = await leadMachine.agents.start(apex.caller, { brief: { objective: "Fix the ledger." }, harness: "codex", name: "ledger", place: "cloud", access: "full", clientKey: "ledger" })
+    assert.ok(!("refused" in begun), JSON.stringify(begun))
+    const fin = ThreadIdSchema.parse(begun.child)
+    const placed = leadMachine.store.edges().of(fin)?.placed
+    assert.ok(placed?.target.kind === "cloud")
+    refusing.set(placed.target.thread, { reason: "a-reason-from-later", why: RETURN_FENCE_TITLES.archived })
+    const told = await leadMachine.agents.stop(apex.caller, { child: fin, reason: "not needed" })
+    assert.ok("pending" in told || ("refused" in told && /kept/.test(told.why)), JSON.stringify(told))
+    assert.equal(leadMachine.store.edges().of(fin)?.closedAt, undefined, "an unknown refusal closes nothing")
+    assert.ok(leadMachine.store.edges().of(fin)?.placed?.stop, "and the stop is kept, as for a lost answer")
+    refusing.delete(placed.target.thread)
+  }
+
   // A cloud Fin whose Thread went to the archive or back to a device: the account answers its calls with the fence at
   // once, and the lead closes its edge as a Mac's Apex does, asking nothing of it again.
   for (const [name, title] of [["lexer", RETURN_FENCE_TITLES.archived], ["tokens", RETURN_FENCE_TITLES.returned]] as const) {
@@ -129,7 +148,7 @@ try {
     const fin = ThreadIdSchema.parse(begun.child)
     const placed = leadMachine.store.edges().of(fin)?.placed
     assert.ok(placed?.target.kind === "cloud")
-    fenced.set(placed.target.thread, title)
+    refusing.set(placed.target.thread, { reason: "fenced", why: title })
     if (name === "lexer") {
       const listed = await leadMachine.agents.list(apex.caller, {})
       assert.ok(!("refused" in listed), JSON.stringify(listed))
@@ -141,13 +160,14 @@ try {
     assert.notEqual(shut?.closedAt, undefined, `${name}: a fence relayed by the account closes its edge`)
     assert.equal(shut?.placed?.working, false)
     assert.equal(shut?.placed?.stop, undefined, `${name}: and keeps no stop to send again`)
-    const asked = relayed.length
+    const asked = () => relayedTo.filter((cloud) => cloud === placed.target.thread).length
+    const before = asked()
     leadMachine.agents.knock()
     await leadMachine.agents.list(apex.caller, {})
-    assert.equal(relayed.length, asked, `${name}: nothing asks it again`)
+    assert.equal(asked(), before, `${name}: nothing asks it again`)
   }
 
-  console.log("machine cloud Fin relay: a cloud lead starts its Fin on a cloud machine of its own and stops it there through the account; a Fin there keeps its lead's access, a cloud lead's or a Mac's; other callers, other leads and devices are refused")
+  console.log("machine cloud Fin relay: a cloud lead starts its Fin on a cloud machine of its own and stops it there through the account; a Fin there keeps its lead's access, a cloud lead's or a Mac's; other callers, other leads and devices are refused; a fence the account relays closes a Fin's edge, and a refusal it can't read closes nothing")
 } finally {
   await leadMachine.close()
   await finMachine.close()
