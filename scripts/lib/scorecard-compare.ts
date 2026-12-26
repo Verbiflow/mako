@@ -1,0 +1,281 @@
+import { z } from "zod"
+import type { JsonValue } from "@mako/host/contracts/json"
+import { caughtUp, undrawnApproval, unsettledTurn } from "./scorecard-owner-turn.ts"
+import type { Peer } from "./scorecard-peer.ts"
+import { listedWords } from "./scorecard-rail-open.ts"
+
+/**
+ * The scorecard's comparison of one item on two desks (`npm run scorecard:sync`), and the card it makes of them.
+ *
+ * It sits apart from scripts/scorecard-sync.ts, which runs a device or a driver as it loads, so that a test can
+ * replay fixed device answers through it on a fake clock (scripts/test-scorecard-raw.ts). What it needs from a run
+ * comes in as `Sampling`: the two devices, the links it cuts and stalls, and the clock.
+ */
+
+/** The item kinds a round produces, in order, each in one turn of the owner's Thread. */
+export const KINDS = ["text", "thinking", "command", "large-output", "edit", "plan", "image", "question", "approval", "watcher-send"] as const
+export type Kind = (typeof KINDS)[number]
+
+export const StatusSchema = z.object({ status: z.string() }).loose().nullable()
+const PermissionSchema = z.object({ id: z.string(), options: z.array(z.object({ optionId: z.string(), kind: z.string().optional() }).loose()) }).loose()
+const MaybePermissionSchema = PermissionSchema.nullable()
+const ItemsSchema = z.record(z.string(), z.string())
+/** A question the watcher's form draws: its id and each question's options, the first of which the scorecard picks. */
+const QuestionSchema = z.object({ id: z.string(), native: z.object({ questions: z.array(z.object({ id: z.string(), options: z.array(z.object({ label: z.string(), value: z.string().optional() }).loose()) }).loose()) }).loose() }).loose()
+const MaybeQuestionSchema = QuestionSchema.nullable()
+const MediaSchema = z.object({ kind: z.string().optional(), sha256: z.string().optional(), size: z.number().optional(), error: z.string().optional() })
+/** Each kind's marker family: what the owner's desk and the watcher's both draw of it. */
+export const FAMILY = {
+  text: "text", thinking: "thk", command: "out", "large-output": "big", edit: "edit", plan: "plan", image: "img", question: "quest", approval: "ask", "watcher-send": "sent",
+} as const satisfies Record<Kind, string>
+export const words = (family: string, n: number, count: number) => Array.from({ length: count }, (_, index) => `mk${family}${n}w${index + 1}`)
+
+/** The fields that say how an item is kept, not what a desk draws of it: a record's entry and the live item differ in them. */
+const KEPT_AS = new Set(["id", "anchor", "origin", "timestamp", "requestId"])
+
+/** What a family's items show, as `items` wrote them, one JSON line each, with how each is kept left out. */
+function shownWords(text: string): string {
+  return text.split("\n").map((line) => JSON.stringify(JSON.parse(line, (key: string, value: JsonValue) => (KEPT_AS.has(key) ? undefined : value)))).join("\n")
+}
+
+/** Where two desks' drawings of an item part: the first character they differ at, and a little of each from there. */
+function difference(key: string, mine: string | undefined, theirs: string | undefined): string {
+  if (mine === undefined || theirs === undefined) return `${key}: ${mine === undefined ? "the owner" : "the watcher"} drew none of it`
+  let at = 0
+  while (at < mine.length && mine[at] === theirs[at]) at++
+  const from = Math.max(0, at - 120)
+  return `${key} at ${at} of ${mine.length}/${theirs.length}: owner …${mine.slice(from, at + 300)} | watcher …${theirs.slice(from, at + 300)}`
+}
+
+type Drawn = { kind?: string; sha256?: string; size?: number; error?: string }
+export type Sample = { kind: Kind; round: number; disturbance: string; markers: string[]; ownerAt: Array<number | undefined>; watcherAt: Array<number | undefined>; complete: boolean | null; diff?: string; sameWords?: boolean; error?: string; outcome?: string; writeMs?: number; openMs?: number; image?: { owner: Drawn; watcher: Drawn }; ownerTurn?: string }
+
+/** What a link does while an item is made: nothing, cut the watcher's, or stall the watcher's or the owner's. */
+export type Disturbance = "none" | "cut" | "stall" | "owner-stall"
+/** A link the driver relays a device through, which it can cut, stall, or keep down for a while. */
+export type Link = { cut: () => void; freeze: () => void; thaw: () => void; down: () => void; up: () => void }
+/** What the comparison asks of a device: its name, the markers its desk drew, and its ops. */
+export type Desk = Pick<Peer, "name" | "seen" | "ask">
+/**
+ * What one run gives the comparison. Only what reaches outside it is here: the devices and their links, randomness,
+ * and time, `Date.now` included, so a replay gives the same answers and the same clock to every implementation.
+ */
+export interface Sampling<D extends Desk> {
+  owner: D
+  watcher: D
+  conversation: string
+  approvals: string
+  values: { words: string; "write-while-down": boolean }
+  idle: (it: D, id: string) => Promise<string>
+  ownerLink: Link
+  watcherLink: Link
+  directLink: Link | undefined
+  progress: (line: string) => void
+  now: () => number
+  sleep: (ms: number) => Promise<void>
+  Date: Pick<DateConstructor, "now">
+  randomUUID: () => string
+}
+
+/** Each item's comparison, made as `item` is called, into `samples`, in order. */
+export function sampler<D extends Desk>(sampling: Sampling<D>) {
+  // `Date` is the run's, so a replay's clock is the one its deadlines read too.
+  const { owner, watcher, conversation, approvals, values, idle, ownerLink, watcherLink, directLink, progress, now, sleep, Date, randomUUID } = sampling
+  const samples: Sample[] = []
+  const markersOf = (kind: Kind, n: number): string[] => {
+    switch (kind) {
+      case "text": return words("text", n, Number(values.words))
+      case "watcher-send": return [...words("sent", n, 1), ...words("reply", n, Number(values.words))]
+      case "thinking": return words("thk", n, 40)
+      case "command": return words("out", n, 2)
+      case "large-output": return [`mkbig${n}w1`, `mkbig${n}w1500`]
+      case "edit": return words("edit", n, 20)
+      case "plan": return words("plan", n, 4)
+      case "image": return [`mkimg${n}w1`]
+      case "question": return words("quest", n, 3)
+      case "approval": return [`mkask${n}w1`, `mkask${n}w2`]
+    }
+  }
+  let n = 0
+  /** One item of `kind`: made on the owner, timed on both desks, compared once both settle. */
+  const item = async (kind: Kind, round: number, disturbance: "none" | "cut" | "stall" | "owner-stall") => {
+    n += 1
+    const id = kind === "approval" ? approvals : conversation
+    const markers = markersOf(kind, n)
+    const sample: Sample = { kind, round, disturbance, markers, ownerAt: [], watcherAt: [], complete: null }
+    try {
+      let answeredAt: number | undefined
+      // The approval the watcher answered: an owner turn still asking it waits on an answer the watcher's route lost.
+      let answered: string | undefined
+      const text = `CARD-${kind}-${n} ${kind === "watcher-send" ? `mksent${n}w1 from the watcher` : "please"}`
+      // The watcher's write is made while its link is down: the disturbance starts with it rather than after the prompt.
+      const during = values["write-while-down"] && disturbance !== "none" && (kind === "approval" || kind === "question" || kind === "watcher-send")
+      const disturb = async () => {
+        if (disturbance === "cut" && during) {
+          watcherLink.down()
+          directLink?.down()
+          await sleep(8_000)
+          watcherLink.up()
+          directLink?.up()
+        } else if (disturbance === "cut") {
+          watcherLink.cut()
+          directLink?.cut()
+        }
+        if (disturbance === "stall") {
+          watcherLink.freeze()
+          directLink?.freeze()
+          await sleep(8_000)
+          watcherLink.thaw()
+          directLink?.thaw()
+        }
+        if (disturbance === "owner-stall") {
+          ownerLink.freeze()
+          directLink?.freeze()
+          await sleep(8_000)
+          ownerLink.thaw()
+          directLink?.thaw()
+        }
+      }
+      let disturbed = disturbance === "none" || during ? Promise.resolve() : sleep(200).then(disturb)
+      /** The watcher's write, a second into the disturbance when `during`: whether it went through, and when it was made. */
+      const write = async (channel: string, args: JsonValue[]) => {
+        if (during) {
+          disturbed = disturb()
+          await sleep(1_000)
+        }
+        const at = now()
+        sample.outcome = await watcher.ask("call", { channel, args }).then(() => "applied", (error: Error) => error.message.split("\n")[0]!)
+        if (sample.outcome !== "applied") sample.error = `the watcher's write: ${sample.outcome}`
+        return at
+      }
+      let sentAt = now()
+      if (kind === "watcher-send") sentAt = await write("mako:live-prompt", [id, randomUUID(), text, []])
+      else await owner.ask("call", { channel: "mako:live-prompt", args: [id, randomUUID(), text, []] })
+      let questionLanded: Promise<number | undefined> | undefined
+      if (kind === "question" && values["write-while-down"]) {
+        // Asked on the owner; answered from the watcher's question form, as the person would. It goes as the request of its id.
+        let question: z.infer<typeof QuestionSchema> | undefined
+        for (const deadline = Date.now() + 60_000; !(question = MaybeQuestionSchema.parse(await watcher.ask("question", { conversation: id })) ?? undefined); await sleep(50))
+          if (Date.now() > deadline) throw new Error("the watcher never drew the question")
+        const asked = question
+        const answers = Object.fromEntries(asked.native.questions.map((each) => [each.id, [each.options[0]?.value ?? each.options[0]?.label ?? "yes"]]))
+        const answering = write("mako:live-permission", [id, asked.id, { kind: "answers", answers }])
+        questionLanded = (async () => {
+          for (const deadline = Date.now() + 90_000; Date.now() < deadline; await sleep(50))
+            if (await owner.ask("holds", { conversation: id, request: asked.id })) return now()
+          return undefined
+        })()
+        answeredAt = await answering
+      }
+      if (kind === "approval") {
+        // Asked on the owner; answered from the watcher once its desk draws it and its computer is awake, as the person would.
+        await disturbed
+        for (const deadline = Date.now() + 60_000; !watcher.seen.has(`mkask${n}w1`); await sleep(50)) {
+          if (Date.now() <= deadline) continue
+          const status = StatusSchema.parse(await owner.ask("status", { conversation: id }))
+          sample.ownerTurn = undrawnApproval(owner.seen.has(`mkask${n}w1`), status?.status)
+          throw new Error(`the watcher never drew the approval; the owner ${owner.seen.has(`mkask${n}w1`) ? "drew" : "never drew"} it, asking ${JSON.stringify(await owner.ask("approval", { conversation: id }))}, status ${JSON.stringify(status)}`)
+        }
+        // The command shows in its call as its approval is asked: what's answered is the approval the watcher holds.
+        let permission: z.infer<typeof PermissionSchema> | undefined
+        for (const deadline = Date.now() + 30_000; !(permission = MaybePermissionSchema.parse(await watcher.ask("approval", { conversation: id })) ?? undefined); await sleep(50))
+          if (Date.now() > deadline) throw new Error("the watcher drew the command but never its approval")
+        const allow = permission.options.find((option) => option.kind === "allow_once") ?? permission.options[0]!
+        answered = permission.id
+        answeredAt = await write("mako:live-permission", [id, permission.id, { kind: "choice", optionId: allow.optionId }])
+      }
+      await disturbed
+      await sleep(500)
+      // A turn that failed on the owner draws nothing on either desk: say so, rather than leave it to look like a sync gap.
+      let ended: string
+      try {
+        ended = await idle(owner, id)
+      } catch (error) {
+        const unsettled = await unsettledTurn(async () => MaybePermissionSchema.parse(await owner.ask("approval", { conversation: id }))?.id ?? null, answered)
+        sample.ownerTurn = unsettled.ownerTurn
+        throw new Error(`${error instanceof Error ? error.message : String(error)}: ${unsettled.why}`)
+      }
+      if (ended !== "ready") sample.ownerTurn = ended
+      // What the watcher still has to catch up, after a disturbance or a slow link.
+      for (const deadline = Date.now() + 30_000; Date.now() < deadline && markers.some((marker) => !watcher.seen.has(marker)); await sleep(100));
+      await sleep(1_000)
+      // A write from the watcher: from its call to the owner's desk drawing what it caused.
+      const caused = kind === "approval" ? { from: answeredAt, marker: `mkask${n}w2` } : kind === "watcher-send" ? { from: sentAt, marker: `mksent${n}w1` } : undefined
+      const landed = caused?.from !== undefined ? owner.seen.get(caused.marker) : questionLanded && await questionLanded
+      const from = caused?.from ?? answeredAt
+      if (from !== undefined && landed !== undefined) sample.writeMs = Math.round(landed - from)
+      // A long output's rest is read when its row opens: opened on both, its last line is shown once it's read.
+      if (kind === "large-output") {
+        const opened = now()
+        const [mineOpened, theirsOpened] = await Promise.all([owner.ask("expand", { conversation: id, call: `call_big${n}` }), watcher.ask("expand", { conversation: id, call: `call_big${n}` })])
+        sample.openMs = Math.round(now() - opened)
+        if (!mineOpened && !theirsOpened) sample.openMs = undefined
+      }
+      sample.ownerAt = markers.map((marker) => owner.seen.get(marker))
+      sample.watcherAt = markers.map((marker) => watcher.seen.get(marker))
+      const family = `${FAMILY[kind]}${n}`
+      const [mine, theirs] = await Promise.all([owner.ask("items", { conversation: id }), watcher.ask("items", { conversation: id })]).then((both) => both.map((each) => ItemsSchema.parse(each)))
+      const families = kind === "watcher-send" ? [`sent${n}`, `reply${n}`] : [family]
+      const differs = families.filter((key) => mine?.[key] !== theirs?.[key])
+      sample.complete = families.every((key) => mine?.[key] !== undefined) ? differs.length === 0 : null
+      if (differs.length) sample.diff = differs.map((key) => difference(key, mine?.[key], theirs?.[key])).join("\n")
+      // Whether what differs is only how the items are kept: the same words shown, under other ids on one of the two desks.
+      if (differs.length) sample.sameWords = differs.every((key) => mine?.[key] !== undefined && theirs?.[key] !== undefined && shownWords(mine[key]) === shownWords(theirs[key]))
+      if (kind === "image") {
+        // An image is complete where the watcher's desk loads the same bytes the owner's does, however it's carried.
+        const [ownerImage, watcherImage] = await Promise.all([owner.ask("media", { conversation: id, name: `mkimg${n}w1.png` }), watcher.ask("media", { conversation: id, name: `mkimg${n}w1.png` })]).then((both) => both.map((each) => MediaSchema.parse(each)))
+        sample.image = { owner: ownerImage!, watcher: watcherImage! }
+        sample.complete = Boolean(ownerImage!.sha256) && ownerImage!.sha256 === watcherImage!.sha256
+      }
+    } catch (error) {
+      sample.error = error instanceof Error ? error.message : String(error)
+    }
+    samples.push(sample)
+    const shown = sample.watcherAt.filter((at) => at !== undefined).length
+    progress(`${kind} #${n} (${disturbance}): watcher drew ${shown}/${markers.length}, complete ${sample.complete}${sample.ownerTurn ? `, owner turn ${sample.ownerTurn}` : ""}${sample.error ? `, error ${sample.error}` : ""}`)
+  }
+  return { samples, item }
+}
+
+/** The card of what `samples` say, kind by kind, and its table. */
+export function scoreCard({ kinds, samples, notOpened, opens, watcher }: { kinds: readonly Kind[]; samples: Sample[]; notOpened: (kind: Kind) => boolean; opens: Record<"main" | "approvals", { listedMs: number; relisted?: true }>; watcher: Pick<Peer, "bound"> }) {
+  /* -- the scorecard */
+  const pct = (xs: number[], p: number) => (xs.length ? Math.round(xs[Math.min(xs.length - 1, Math.floor((p / 100) * xs.length))]! * 10) / 10 : null)
+  const card = kinds.map((kind) => {
+    const steady = samples.filter((sample) => sample.kind === kind && sample.disturbance === "none")
+    // A long output's last line is read when its row opens on each desk (`openMs`), so only its first line is pushed.
+    const lags = steady.flatMap((sample) => sample.markers.flatMap((_, index) => {
+      if (kind === "large-output" && index > 0) return []
+      const mine = sample.ownerAt[index], theirs = sample.watcherAt[index]
+      return mine === undefined || theirs === undefined ? [] : [theirs - mine]
+    })).sort((a, b) => a - b)
+    const drawn = steady.reduce((sum, sample) => sum + sample.watcherAt.filter((at) => at !== undefined).length, 0)
+    const total = steady.reduce((sum, sample) => sum + sample.markers.length, 0)
+    const survived = (disturbance: string) => caughtUp(samples.filter((each) => each.kind === kind && each.disturbance === disturbance))
+    return {
+      kind,
+      shown: notOpened(kind) ? `not opened (${drawn}/${total})` : `${drawn}/${total}`,
+      complete: steady.every((sample) => sample.complete === true) ? "yes" : steady.some((sample) => sample.complete === false) ? "no" : "unknown",
+      p50: pct(lags, 50),
+      p90: pct(lags, 90),
+      cut: survived("cut"),
+      stall: survived("stall"),
+      ownerStall: survived("owner-stall"),
+      writeMs: steady.flatMap((sample) => (sample.writeMs === undefined ? [] : [sample.writeMs])),
+      openMs: steady.flatMap((sample) => (sample.openMs === undefined ? [] : [sample.openMs])),
+      // Each write the watcher made under a disturbance: whether it went through, and how long until the owner drew it.
+      writes: samples.filter((sample) => sample.kind === kind && sample.disturbance !== "none" && sample.outcome !== undefined)
+        .map(({ disturbance, outcome, writeMs }) => ({ disturbance, outcome, writeMs })),
+      errors: steady.flatMap((sample) => (sample.error ? [sample.error] : [])),
+    }
+  })
+  const table = ["| kind | shown | complete | p50 ms | p90 ms | link cut | watcher asleep | owner asleep |", "|---|---|---|---|---|---|---|---|",
+    ...card.map((row) => `| ${row.kind} | ${row.shown} | ${row.complete} | ${row.p50 ?? "-"} | ${row.p90 ?? "-"} | ${row.cut ?? "-"} | ${row.stall ?? "-"} | ${row.ownerStall ?? "-"} |`),
+    "", `listed by the watcher's desk after its owner was asked to create it: ${listedWords("main", opens.main.listedMs, watcher.bound, opens.main.relisted === true)}, ${listedWords("approvals", opens.approvals.listedMs, watcher.bound, opens.approvals.relisted === true)}`].join("\n")
+  return { card, table }
+}
+
+/** The samples a report keeps: those that failed, differed or carry an image, without their markers' times. */
+export function retained(samples: Sample[]) {
+  return samples.map(({ ownerAt: _o, watcherAt: _w, ...rest }) => rest).filter((sample) => sample.diff || sample.error || sample.complete === false || sample.image || sample.ownerTurn)
+}
