@@ -131,6 +131,9 @@ async function through(what: string, id: string, act: () => void | Promise<void>
   const forgotten = door.strays.splice(0)
   assert.deepEqual(forgotten.map(({ key, fields }) => ({ key, fields })), [{ key: id, fields: ["removed"] }], "the window's own removal around the door is caught")
   assert.match(forgotten[0]?.by ?? "", /src[\\/]state[\\/]live-recovery\.ts/, `named by the window's code, not ${forgotten[0]?.by}`)
+  // Told apart by this checkout's own root, as a suite's watch tells them (`failAroundTheDoor`).
+  assert.equal(fromWindowCode(forgotten[0]?.by), true, "the window's removal is counted as the window's code")
+  assert.equal(fromWindowCode(around[0]?.by), false, "and this suite's isn't")
   // However short a stack this process keeps: the writer is below the store's frames, asWindow's and the watch's own.
   const limit = Error.stackTraceLimit
   Error.stackTraceLimit = 3
