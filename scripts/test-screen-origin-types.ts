@@ -57,6 +57,8 @@ const screen: All<{
   openAutomations: typeof import("@/state/automations-view").openAutomations
   showAutomation: typeof import("@/state/automations-view").showAutomation
   showDraft: typeof import("@/state/thread-sessions").showDraft
+  showDraftBeside: typeof import("@/state/thread-sessions").showDraftBeside
+  personMoves: typeof import("@/state/open-when-listed").personMoves
   openWhenListed: typeof import("@/state/open-when-listed").openWhenListed
   openTab: Actions["openTab"]
   newConversationIn: Actions["newConversationIn"]
