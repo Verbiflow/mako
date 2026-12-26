@@ -870,9 +870,15 @@ async function reachQuietLink(): Promise<void> {
     signedIn: () => true, onState() {},
     attach: () => ({ close() {} }),
     arrivals: { bytesArrived: (socket) => arrived.get(socket as unknown as Socket), watched: 1 },
-    log: (message) => lines.push(message),
+    log: (message, fields) => lines.push(`${Date.now()} ${message} ${JSON.stringify(fields)}`),
   })
-  const settle = async () => { for (let at = 0; at < 4_000; at += 100) await advance(100) }
+  // Past the longest a probe waits, its round trip at the most it's taken to be.
+  const settle = async () => { for (let at = 0; at < 15_000; at += 100) await advance(100) }
+  // The held answer is delivered at last: the link is heard, and a later pause finds it quiet afresh.
+  const delivered = async (socket: Socket) => {
+    socket.dispatchEvent(new MessageEvent("message", { data: PONG }))
+    await advance(0)
+  }
   const quiet = async () => {
     // Quieter than a heartbeat allows a heard link, not yet the minute that replaces a silent one.
     mock.timers.setTime(Date.now() + 40_000)
@@ -894,6 +900,7 @@ async function reachQuietLink(): Promise<void> {
     assert.equal(await woken, "kept", `a reach while a wake's probe asks the link leaves that probe to decide (${lines.join("; ")})`)
     assert.equal(reachedDuringWake, true, "and hears the link it kept")
     assert.equal(first.readyState, Socket.OPEN, "whose connection stays open")
+    await delivered(first)
 
     await quiet()
     let reachedQuiet: boolean | undefined
@@ -901,6 +908,7 @@ async function reachQuietLink(): Promise<void> {
     await settle()
     assert.equal(reachedQuiet, true, `a reach of a quiet link whose answer reached it keeps it (${lines.join("; ")})`)
     assert.equal(first.readyState, Socket.OPEN, "its connection stays open")
+    await delivered(first)
 
     answering.delete(first)
     await quiet()
