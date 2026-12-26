@@ -67,7 +67,7 @@ Each pass checks eligibility again and leaves anything needing approval alone.
 | --- | --- | --- |
 | Worktrees | A finished Fin's or archived Thread's checkout. It must be clean, quiet for the worktree days, and pushed, landed by a squash merge, or holding no commit of its own. A checkout of several repositories goes whole. | A quiet checkout whose commits are only on this Mac. A ref of Mako's (`refs/mako/retired/<thread>`) keeps those commits from branch deletion and garbage collection. |
 | Installed packages | A finished Fin's or archived Thread's checkout that stays (uncommitted work, or its quiet days not yet up) loses its `node_modules`/`.venv` once quiet a day. | |
-| Build output | A Thread marked Done (by the person, its pull request merging or its issues closing), archived, or a Fin that finished loses the tagged build caches in its own worktree and scratch, and its checkouts' Git-ignored `node_modules`, even a checkout kept for its local changes, once at rest ten minutes and idle (*Build output of Done Threads*, below). | What a Fin holds while the Thread that started it works, or a Thread Done or a Fin finished a moment ago: one Remove in Settings › Maintenance, also the low-disk warning's action. |
+| Build output | A Thread marked Done (by the person, its pull request merging or its issues closing), archived, or a Fin that finished loses the tagged build caches in its own worktree and scratch, and its checkouts' Git-ignored `node_modules`, even a checkout kept for its local changes, once at rest ten minutes and idle (*Build output of Done Threads*, below). | What a finished Fin with no Done mark holds while the Thread that started it works, or a Thread Done or a Fin finished a moment ago: one Remove in Settings › Maintenance, also the low-disk warning's action. |
 | Shared installs | An install in `installs/<key>` that no checkout's links reach and nothing used for three days, and what a stopped build left. Looked at every six hours (`SharedInstalls.prune`, `docs/git.md`). | |
 | Scratch | Nothing, unless the person turns it on (below). Then: registered scratch some quiet days (three unless they choose) after its Thread finishes, or once it's archived; over its budget (5% of the disk, 10–64 GiB), the roots whose Threads have been quiet longest go first, once quiet half a day, until scratch is a sixteenth under it. | Any root nothing uses and nothing keeps (a `.keep`, a live receipt): what would go by itself, and what only its quiet days keep. |
 | Thread data | Nothing, unless the person turns on scratch removal. Then: a Thread's folder from before scratch had a place of its own, once the Thread is archived, or is a Fin that finished under closed Apexes and stayed quiet, and with "Remove both" a Fin's own data folder too. Looked at hourly. | Those folders, an agent-made `scratch` nothing registered, a finished personal Thread's, a Thread this Mac no longer lists, and a folder's shared app data. |
@@ -139,7 +139,11 @@ ends, and a mistaken Done is undone in seconds); an archived one, since it went 
 finished and went quiet. Nothing goes while its turn runs
 or one is queued, while it continues elsewhere, while a provider, app, kept server or another Thread at work has its
 checkout open, or while a file in the folder is open (on Windows, which has no open-file reading, the rename is refused
-instead). A Fin is held while the Thread that started it works, since it may still build there. Each folder is measured
+instead). A Fin that only finished is held while the Thread that started it works, since that Thread may still build
+there before it lands the work. A Fin marked Done (by the person or its pull request merging) or archived isn't: its
+work is over, and a Thread that started a hundred Fins works nearly all the time, so on 2026-12-26 waiting on it held
+85 GB of 53 Done Fins' caches on one Mac with nothing to free them but the person's Remove. A starting Thread that is
+actually in the checkout is still caught by who has it open and which files are open. Each folder is measured
 again first, the slow step; then everything quick is read again just before it goes, since any of it may have changed
 during the walk: who has the checkout open, which files are open, that Git still ignores the whole folder by its own
 rule with nothing in it tracked, its checkout's HEAD, Git folders and locks (`index.lock`, a worktree's `locked`), and
@@ -159,7 +163,7 @@ restore and no warning. Every removal is logged (`removed a Done Thread's build 
 something is one line in Settings › Maintenance's recent removals. The rail says it once, faintly, on a project's
 "N done" line ("60.1 GB freed"), from what each Thread freed (`done-builds.json`), with no notice per Thread. Settings ›
 Maintenance has one line: what Done Threads and finished Fins still hold and why, with Remove for what waits only on the
-person (a Fin whose starting Thread works, a Thread Done or a Fin finished a moment ago, a refused removal); a working Thread's stays even then. When
+person (a finished Fin whose starting Thread works, a Thread Done or a Fin finished a moment ago, a refused removal); a working Thread's stays even then. When
 the disk runs low and Done Threads still hold such build output, removing it is the warning's one action.
 
 Scratch and Thread data are off until the person turns removal on in Settings › Maintenance ("Thread scratch and
