@@ -491,6 +491,10 @@ export async function fakeCloud(options: { links?: boolean; records?: boolean } 
     return callback.href
   }
 
+  // As the real cloud does: it says nothing of how long it keeps an idle connection (no `Keep-Alive: timeout=`), and keeps
+  // it for minutes, so the client's own idle time (undici's four seconds) is what ends one. Node's default says five
+  // seconds and closes at six, which on a slow link closes connections under calls the real cloud would have taken.
+  server.keepAliveTimeout = 0
   server.listen(0, "127.0.0.1")
   await once(server, "listening")
   // SAFETY: listening on a TCP host and port, so the address is an AddressInfo.
