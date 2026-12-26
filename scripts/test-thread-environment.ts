@@ -231,8 +231,66 @@ async function heldBefore(): Promise<void> {
   raw.close()
 }
 
+/**
+ * Every checkout of one repository builds into one cache, so Fins of a project share one incremental Cargo build
+ * instead of each building the workspace from nothing in its own scratch; another repository gets its own.
+ */
+async function sharedBuildCache(): Promise<void> {
+  const store = new ThreadStore(join(root, "build-cache.sqlite"), { now })
+  const cacheRoot = join(root, "build-cache")
+  const environments = new ThreadEnvironments({ git: gitRunner, store, dataRoot: join(root, "build-cache-data"), buildCacheRoot: cacheRoot, listening: async () => false, now })
+  const project = realpathSync(mkdtempSync(join(root, "cache-")))
+  const engine = join(project, "engine")
+  const other = join(project, "tools")
+  for (const folder of [engine, other]) {
+    execFileSync("git", ["init", "-q", "-b", "main", folder])
+    execFileSync("git", ["-C", folder, "-c", "user.name=Someone", "-c", "user.email=someone@example.com", "commit", "-q", "--allow-empty", "-m", "start"])
+  }
+  const worktree = join(project, "engine-fix")
+  execFileSync("git", ["-C", engine, "worktree", "add", "-q", "-b", "fix", worktree])
+  const first = started(store)
+  const owner = started(store)
+  const third = started(store)
+  store.attachWorktree({ path: worktree, thread: owner.thread, repoRoot: engine, project: "engine", branch: "fix", base: "main" })
+  const main = await environments.forLaunch(first.conversationId, "Main", engine)
+  const fin = await environments.forLaunch(owner.conversationId, "Fix", worktree)
+  const elsewhere = await environments.forLaunch(third.conversationId, "Tools", other)
+  assert.ok(main?.buildCacheDir && fin?.buildCacheDir && elsewhere?.buildCacheDir, "a Thread in a checkout gets the project's build cache")
+  assert.ok(main.buildCacheDir.startsWith(join(cacheRoot, "engine-")), "the cache is named after its project, under the build cache root")
+  assert.equal(fin.buildCacheDir, main.buildCacheDir, "a worktree's Thread shares the main checkout's cache")
+  assert.notEqual(elsewhere.buildCacheDir, main.buildCacheDir, "another repository has its own")
+  assert.equal((await environments.forLaunch(started(store).conversationId))?.buildCacheDir, undefined, "a Thread with no folder has no project cache")
+
+  const env = (base: NodeJS.ProcessEnv, environment: NonNullable<typeof main>) => { const copy = { ...base }; applyThreadEnvironment(copy, environment); return copy }
+  const one = env({}, main)
+  const two = env({}, fin)
+  assert.equal(one.MAKO_BUILD_CACHE_DIR, main.buildCacheDir)
+  assert.equal(one.CARGO_TARGET_DIR, join(main.buildCacheDir, "cargo-target"), "Cargo builds into the project's cache")
+  assert.equal(two.CARGO_TARGET_DIR, one.CARGO_TARGET_DIR, "every Thread of the project builds into the same target")
+  assert.notEqual(env({}, elsewhere).CARGO_TARGET_DIR, one.CARGO_TARGET_DIR)
+  assert.equal(env({ CARGO_TARGET_DIR: "/opt/target" }, main).CARGO_TARGET_DIR, "/opt/target", "the person's own target is left alone")
+  assert.equal(env({}, { ...main, values: { CARGO_TARGET_DIR: "/srv/recipe-target" } }).CARGO_TARGET_DIR, "/srv/recipe-target", "the recipe's target wins")
+
+  // A Mako started inside a Thread inherits the outer one's cache and target: neither reaches its own agents.
+  const nested = env(one, { ...elsewhere, buildCacheDir: undefined })
+  assert.equal(nested.MAKO_BUILD_CACHE_DIR, undefined)
+  assert.equal(nested.CARGO_TARGET_DIR, undefined, "a target an outer Mako set is cleared")
+  const bare = { ...one }
+  applyThreadEnvironment(bare)
+  assert.equal(bare.CARGO_TARGET_DIR, undefined)
+  assert.equal(env(one, elsewhere).CARGO_TARGET_DIR, join(elsewhere.buildCacheDir, "cargo-target"), "and the inner Thread gets its own project's")
+  assert.equal(env({ ...one, CARGO_TARGET_DIR: "/opt/target" }, elsewhere).CARGO_TARGET_DIR, "/opt/target", "a target the person set survives nesting")
+
+  const note = threadEnvironmentInstructions(main)
+  assert.match(note, /MAKO_BUILD_CACHE_DIR/, "the note names the shared cache")
+  assert.match(note, /git clone --shared/, "and how to make a second copy without copying objects")
+  assert.ok(!/Clones, builds/.test(note), "scratch is no longer where builds go")
+  store.close()
+}
+
 try {
   await stableAndApart()
+  await sharedBuildCache()
   await onePerFolder()
   await heldBefore()
   await reclaimed()

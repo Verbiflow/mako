@@ -4,6 +4,7 @@ import { mkdir } from "node:fs/promises"
 import { connect } from "node:net"
 import { basename, join } from "node:path"
 import { hostWarn } from "../base/host-log.js"
+import { within } from "../base/path-style.js"
 import { SESSION_PROOF_VARIABLE } from "../contracts/agent-tools.js"
 import { SESSION_VARIABLE, ThreadIdSchema, type ThreadId } from "../contracts/thread-identity.js"
 import { worktreeCheckout, worktreeSlug } from "../contracts/thread-worktrees.js"
@@ -25,7 +26,9 @@ import type { Recipe, RecipeAccounts, RecipeWhere } from "./thread-recipe.js"
 import { localWords } from "@mako/protocol/computer-words"
 
 // `MAKO_COMMIT_ATTRIBUTION` is an older Mako's, cleared so a Mako started from one of its Threads doesn't carry it.
-const VARIABLES = ["MAKO_SESSION_ID", "MAKO_SESSION_PROOF", "MAKO_THREAD_ID", "MAKO_THREAD_HOST", "MAKO_THREAD_PORT", "MAKO_THREAD_PORTS", "MAKO_THREAD_URL", "MAKO_THREAD_DATA_DIR", "MAKO_APP_DATA_DIR", "MAKO_THREAD_SCRATCH_DIR", "MAKO_THREAD_VALUES", "MAKO_THREAD_VARIABLES", "MAKO_COMMIT_ATTRIBUTION"] as const
+const VARIABLES = ["MAKO_SESSION_ID", "MAKO_SESSION_PROOF", "MAKO_THREAD_ID", "MAKO_THREAD_HOST", "MAKO_THREAD_PORT", "MAKO_THREAD_PORTS", "MAKO_THREAD_URL", "MAKO_THREAD_DATA_DIR", "MAKO_APP_DATA_DIR", "MAKO_THREAD_SCRATCH_DIR", "MAKO_BUILD_CACHE_DIR", "MAKO_THREAD_VALUES", "MAKO_THREAD_VARIABLES", "MAKO_COMMIT_ATTRIBUTION"] as const
+/** Where Cargo builds in a project's shared cache (`ThreadEnvironment.buildCacheDir`). */
+const CARGO_TARGET = "cargo-target"
 /** Lists the recipe's names Mako set, so a Mako started inside a Thread can clear them. */
 const RECIPE_NAMES = "MAKO_THREAD_VALUES"
 /** Lists the names of the person's variables Mako set (`ThreadEnvironment.variables`), for the same. */
@@ -44,6 +47,8 @@ const MISSING_FRESH_MS = 30_000
  */
 export function applyThreadEnvironment(env: NodeJS.ProcessEnv, environment?: ThreadEnvironment): void {
   for (const name of [...(env[RECIPE_NAMES]?.split(",") ?? []), ...(env[VARIABLE_NAMES]?.split(",") ?? [])]) if (/^[A-Za-z_][A-Za-z0-9_]*$/.test(name)) delete env[name]
+  // A target an outer Mako set lies in its build cache; one the person set anywhere else stays.
+  if (env.MAKO_BUILD_CACHE_DIR && env.CARGO_TARGET_DIR && within(env.MAKO_BUILD_CACHE_DIR, env.CARGO_TARGET_DIR)) delete env.CARGO_TARGET_DIR
   for (const name of VARIABLES) delete env[name]
   if (!environment) return
   if (environment.thread) env.MAKO_THREAD_ID = environment.thread
@@ -54,6 +59,14 @@ export function applyThreadEnvironment(env: NodeJS.ProcessEnv, environment?: Thr
   env.MAKO_APP_DATA_DIR = environment.dataDir
   env.MAKO_THREAD_DATA_DIR = environment.threadDataDir ?? environment.dataDir
   if (environment.scratchDir) env.MAKO_THREAD_SCRATCH_DIR = environment.scratchDir
+  if (environment.buildCacheDir) {
+    env.MAKO_BUILD_CACHE_DIR = environment.buildCacheDir
+    // Every checkout of the project builds into one Cargo target, so a new worktree's build reuses what the others
+    // built. Cargo locks a target while it builds, so two Threads' builds of one project take turns; one incremental
+    // build waiting its turn still beats a cold build per Fin, on disk always and usually on time. Set before the
+    // person's variables and the recipe's values, which win; a target the person already has is theirs.
+    env.CARGO_TARGET_DIR ||= join(environment.buildCacheDir, CARGO_TARGET)
+  }
   if (environment.commits) applyCommitHooks(env, environment.commits)
   // The person's variables for a Thread of a project they turned on here, held in memory only; the recipe's own values,
   // such as a Thread's port, are set after them and win a name they share.
@@ -105,9 +118,11 @@ export function threadEnvironmentInstructions(environment: ThreadEnvironment, pl
     : "Other Threads' agents share this machine: never stop a process you didn't start, and if the project needs a fixed port that is taken, say so instead."
   const values = `This Thread's own values, already in your shell's environment: ports ${environment.port}-${last} (MAKO_THREAD_PORT, MAKO_THREAD_PORTS), host ${environment.host} (${threadUrl(environment)} is MAKO_THREAD_URL; the name keeps this Thread's cookies apart), and a private data folder (MAKO_THREAD_DATA_DIR). Run anything you start for this Thread on those ports. ${sharing}`
   // Before this, agents were told clones and builds go in the data folder, and nothing removed it: 175 GB on one Mac.
-  const scratch = environment.scratchDir ? `Clones, builds, packaged apps, test homes and benchmark worlds go in ${environment.scratchDir} (MAKO_THREAD_SCRATCH_DIR), never in the checkout or the data folder. It belongs only to this Thread, and Mako removes it once the Thread is archived, a Fin finishes, or the Thread has been quiet for a few days; put a .keep file in it only if the person must keep something there.` : undefined
+  // Then each Fin copied the repository into its scratch and built it there from nothing: 577 GiB on one Windows PC.
+  const builds = environment.buildCacheDir ? `Build in your checkout, never in a copy of it: ${environment.buildCacheDir} (MAKO_BUILD_CACHE_DIR) holds build caches every Thread of this project shares, and Cargo builds into it (CARGO_TARGET_DIR) unless the person or the recipe set a target; another Thread's build of this project can hold its lock for a while, so wait for it. If you truly need a second copy of the repository, \`git clone --shared\` it from the main checkout, so its objects aren't copied.` : undefined
+  const scratch = environment.scratchDir ? `Packaged apps, test homes, benchmark worlds and generated outputs go in ${environment.scratchDir} (MAKO_THREAD_SCRATCH_DIR), never in the checkout or the data folder. It belongs only to this Thread, and Mako removes it once the Thread is archived, a Fin finishes, or the Thread has been quiet for a few days; put a .keep file in it only if the person must keep something there.` : undefined
   const data = environment.threadDataDir ? "MAKO_THREAD_DATA_DIR is for small evidence someone reads afterwards (screenshots, reports, proofs), never a copy of the checkout or a build. A Fin’s goes after it finishes and every ancestor closes or is archived, once that cleanup is enabled; a .keep file retains it. Shared app state stays in MAKO_APP_DATA_DIR and recipe {data}; it is not retired with the Thread." : undefined
-  return [values, data, scratch, missingInstructions(environment), recipeInstructions(environment)].filter(Boolean).join(" ")
+  return [values, data, builds, scratch, missingInstructions(environment), recipeInstructions(environment)].filter(Boolean).join(" ")
 }
 
 function missingInstructions(environment: ThreadEnvironment): string | undefined {
