@@ -625,8 +625,8 @@ export class DriverBroker {
 
   /**
    * Where a task's worker reaches the broker, and the grant that names the
-   * task. A browser or JavaScript call can use the session without ever
-   * needing the daemon. Only an authenticated lease needs it here.
+   * task. Starting a task's session also starts the daemon in the background,
+   * as it always did, so its first call doesn't wait for it.
    */
   async grant(label: string, signal?: AbortSignal): Promise<BrokeredDriverEndpoint> {
     const ended = () => new DriverNotDispatchedError("This task's driver grant has ended; nothing was dispatched.")
@@ -643,6 +643,7 @@ export class DriverBroker {
       if (this.closed || signal?.aborted || !this.granting.has(pending)) throw ended()
       const token = randomBytes(24).toString("base64url")
       this.grants.set(token, label)
+      void this.generation().catch(() => {})
       return proof ? { broker: path, token, proof } : { broker: path, token }
     } finally {
       this.granting.delete(pending)

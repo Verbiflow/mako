@@ -123,13 +123,9 @@ let daemon = fakeDaemon()
 await daemon.listen()
 const lines = []
 let starts = 0
-const entered = Promise.withResolvers()
-const ready = Promise.withResolvers()
 const broker = new DriverBroker({
   socket: async () => {
     starts++
-    entered.resolve()
-    await ready.promise
     return socket
   },
   own: () => [7],
@@ -155,10 +151,13 @@ try {
   const replacement = broker.grant("agent early")
   await assert.rejects(starting, DriverNotDispatchedError)
   const grantOnly = await replacement
-  assert.equal(starts, 0, "a grant alone never starts the daemon or warms capture")
+  assert.equal(starts, 1, "issuing a grant starts the daemon in the background")
   broker.revoke("agent early")
   await assert.rejects(connectBrokeredDriver(grantOnly), DriverNotDispatchedError)
-  assert.equal(starts, 0, "a revoked grant cannot start the daemon")
+  // Let the sentinel and warm-up finish so only the worker can enter this session_begin.
+  await broker.warm()
+  const acquiringLease = { entered: Promise.withResolvers(), ready: Promise.withResolvers() }
+  daemon.state.holdLease = acquiringLease
 
   // A PID-less launch has no window checks between acquiring the driver and sending input.
   const session = createControlSession(await broker.grant("agent early"), "cold", undefined, { previewEnvironment: {} })
@@ -167,9 +166,10 @@ try {
   try {
     const acquiring = new AbortController()
     const pending = session.call(launch, acquiring.signal)
-    await entered.promise
+    await acquiringLease.entered.promise
     acquiring.abort()
-    ready.resolve()
+    daemon.state.holdLease = undefined
+    acquiringLease.ready.resolve()
     await assert.rejects(pending, { outcome: "not-dispatched" })
     assert.equal(launches(), 0)
     await session.call(launch, AbortSignal.timeout(5000))
@@ -190,7 +190,7 @@ try {
     await session.close()
     broker.revoke("agent early")
   }
-  assert.equal(starts, 1, "the first authenticated lease starts the daemon")
+  assert.equal(starts, 1, "the worker reuses the daemon started by its grant")
 
   const closing = new DriverBroker({ socket: async () => null })
   const interrupted = closing.grant("agent closing")

@@ -917,9 +917,8 @@ cursor, recordings and screenshot frames are its own and end with it: the
 person's Appshots in process, and each task's session from its worker over
 the broker's private socket with the grant `ControlSessions` gives it
 (`connectBrokeredDriver`); a worker never sees the daemon's socket. Issuing a
-grant leaves the daemon idle or absent. The first authenticated lease starts
-it if needed, so JavaScript and browser-only work skip native startup and
-capture warm-up. Cancelling a cold call while it waits for a lease or a
+grant starts the daemon in the background so startup can overlap the
+worker's own initialization. Cancelling a cold call while it waits for a lease or a
 broker connection leaves the lease available for later calls and sends no
 action. The broker also checks for cancellation before writing to the daemon.
 Once the worker sends an action, cancellation without a confirmed result
