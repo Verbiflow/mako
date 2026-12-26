@@ -164,7 +164,23 @@ assert.equal(await heldHere(41_000, answering({ "0.0.0.0": "EACCES" })), "couldn
 assert.equal(await heldHere(41_000, answering({ "::": "EMFILE" })), "couldn't tell whether anything here listens at [::]:41000: listen EMFILE", "at [::] too")
 assert.equal(await heldHere(41_000, answering({ "::": "EAFNOSUPPORT" })), undefined, "without IPv6, nothing is held at [::]")
 assert.equal(await heldHere(41_000, answering({ "::": "EADDRNOTAVAIL" })), undefined, "nor where [::] isn't an address here")
+assert.equal(await heldHere(41_000, answering({ "::": "EAFNOSUPPORT", "::1": "EAFNOSUPPORT" })), undefined, "nor at ::1")
 assert.equal(await heldHere(41_000, answering({ "0.0.0.0": "EAFNOSUPPORT" })), "couldn't tell whether anything here listens at 0.0.0.0:41000: listen EAFNOSUPPORT", "though an IPv4 one is no such excuse")
+
+// A service on ::1 alone, which a client that's refused at 127.0.0.1 tries next: the run's relay there would answer
+// it instead, so the port is held for the run too.
+{
+  const loopback6 = createServer()
+  const at = await new Promise<number | undefined>((resolve) => {
+    loopback6.once("error", () => resolve(undefined)).listen({ port: 0, host: "::1", ipv6Only: true }, () => resolve(AddressSchema.parse(loopback6.address()).port))
+  })
+  if (at === undefined) console.log("scorecard fin remote: no ::1 here, so a holder there isn't tried")
+  else {
+    assert.equal(await heldHere(at), `something here already listens at [::1]:${at}`, "a port held at ::1 alone is held")
+    await new Promise<void>((resolve) => loopback6.close(() => resolve()))
+    assert.equal(await heldHere(at), undefined, "and free once it isn't")
+  }
+}
 
 // The Fin's project: cloneable from another computer by Mako's rule, which a folder here isn't, and cloned from the
 // address it's served at.

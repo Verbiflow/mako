@@ -144,21 +144,22 @@ const bindsAt: ListensAt = (port, host) => {
     const probe = createNetServer((socket) => socket.destroy())
     probe.maxConnections = 0
     probe.once("error", (error: NodeJS.ErrnoException) => resolve(error))
-    probe.listen({ port, host, ipv6Only: host === "::" }, () => probe.close(() => resolve(undefined)))
+    probe.listen({ port, host, ipv6Only: host.includes(":") }, () => probe.close(() => resolve(undefined)))
   })
 }
 
 /**
- * Why `port` here is held at every address, by any process of any user, or can't be told to be free; nothing when it's
- * free. A listen on 127.0.0.1 succeeds beside one at 0.0.0.0 or [::], so a listen alone doesn't say it is; a listen at
- * each fails with EADDRINUSE while anything holds it there, whoever owns it, with no tool to ask.
+ * Why `port` here is held where a loopback client would reach it, by any process of any user, or can't be told to be
+ * free; nothing when it's free. A listen on 127.0.0.1 succeeds beside one at 0.0.0.0 or [::], so a listen alone doesn't
+ * say it is; a listen at each fails with EADDRINUSE while anything holds it there, whoever owns it, with no tool to ask.
+ * So does one at ::1, where a client refused at 127.0.0.1 tries next: a service there would meet the run's relay.
  */
 export async function heldHere(port: number, listensAt: ListensAt = bindsAt): Promise<string | undefined> {
-  for (const host of ["0.0.0.0", "::"] as const) {
-    const at = host === "::" ? `[::]:${port}` : `${host}:${port}`
+  for (const host of ["0.0.0.0", "::", "::1"] as const) {
+    const at = host.includes(":") ? `[${host}]:${port}` : `${host}:${port}`
     const failed = await listensAt(port, host)
-    // A computer without IPv6 has no [::] for anything to hold.
-    if (!failed || (host === "::" && (failed.code === "EAFNOSUPPORT" || failed.code === "EADDRNOTAVAIL"))) continue
+    // A computer without IPv6 has no [::] or ::1 for anything to hold.
+    if (!failed || (host.includes(":") && (failed.code === "EAFNOSUPPORT" || failed.code === "EADDRNOTAVAIL"))) continue
     return failed.code === "EADDRINUSE" ? `something here already listens at ${at}` : `couldn't tell whether anything here listens at ${at}: ${failed.message}`
   }
   return undefined

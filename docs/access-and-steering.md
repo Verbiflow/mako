@@ -1659,9 +1659,10 @@ computer (`--owner local --remote`): a Fin on a different computer from its Apex
 signs the cloud's address into every object it makes, so both devices are told
 one: with the watcher elsewhere, the port its link is forwarded to there, which
 the owner reaches its own link at here too, a port free on both. Here that's
-checked by listening at 0.0.0.0 and [::] for a moment, which fails while any
-process of any user holds it there, since a loopback listen succeeds beside
-one; a port that can't be told to be free is given up, saying so. Mako won't
+checked by listening at 0.0.0.0, [::] and ::1 for a moment, which fails while
+any process of any user holds it there, since a loopback listen succeeds beside
+one (and a client refused at 127.0.0.1 tries ::1 next); a port that can't be
+told to be free is given up, saying so. Mako won't
 clone a folder on another computer, so the Fin's bare repository is then served
 from here, on loopback and to GET alone, over Git's read-only HTTP at an address
 that names it on both. The Apex
