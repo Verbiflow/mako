@@ -58,6 +58,7 @@ function daemonFor(worker, target, fixture) {
       const start = performance.now()
       const tree = await worker.tree()
       pipes.treePipe = performance.now() - start
+      if (fixture.audit) pipes.staleReads = tree.stale
       assert.equal(tree.status, 1)
       fixture.validate(tree, count)
       generation = tree.generation
@@ -74,6 +75,7 @@ function daemonFor(worker, target, fixture) {
     if (receipt.status === -4) return refuse("unsupported")
     if (receipt.status !== 1) {
       blocked = true
+      if (fixture.audit) console.error("Unverified RUN", { attempts, status: receipt.status, cause: receipt.cause })
       return uncertain
     }
     count++
@@ -151,11 +153,17 @@ export async function benchmark(fixture) {
   try {
     assert.equal((await worker.open()).status, 1)
     const bindMs = performance.now() - start
+    const startup = {}
+    if (fixture.audit) {
+      startup.events = await worker.settle()
+      startup.settleMs = performance.now() - start - bindMs
+    }
     await once(daemon.server.listen(socket), "listening")
     await once(gate.listen(port, "127.0.0.1"), "listening")
     const call = await grant("fixture")
     const read = () => call("get_window_state")
     const type = text => call("type_text", { text })
+    let firstMs
     async function round(index) {
       const before = performance.now()
       const tree = await read()
@@ -163,12 +171,13 @@ export async function benchmark(fixture) {
       const middle = performance.now()
       const receipt = await type(fixture.input(index))
       const end = performance.now()
+      if (index === 1) firstMs = end - start
       assert.equal(receipt.verified, 1)
       assert.equal(receipt.count, index)
-      return { read: middle - before, verifiedInput: end - middle, pair: end - before, ...daemon.pipes }
+      const audit = fixture.audit ? { auditMs: await fixture.audit(index) } : {}
+      return { read: middle - before, verifiedInput: end - middle, pair: end - before, ...daemon.pipes, ...audit }
     }
     const initial = await round(1)
-    const firstMs = performance.now() - start
     const samples = []
     const total = fixture.repeats + 1
     for (let index = 2; index <= total; index++) samples.push(await round(index))
@@ -197,7 +206,7 @@ export async function benchmark(fixture) {
       const sorted = samples.map(sample => sample[key]).sort((a, b) => a - b)
       timing[key] = { p50: sorted[Math.ceil(samples.length * 0.5) - 1], p95: sorted[Math.ceil(samples.length * 0.95) - 1] }
     }
-    return { bindMs, firstMs, initial, repeats: samples.length, timing, samples }
+    return { bindMs, ...startup, firstMs, initial, repeats: samples.length, timing, samples }
   } finally {
     await Promise.all(sessions.map(session => session.close()))
     await broker.close()
