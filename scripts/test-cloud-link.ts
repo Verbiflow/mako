@@ -882,16 +882,12 @@ async function reachQuietLink(name: string, ask: (link: CloudLink) => Promise<bo
     socket.dispatchEvent(new MessageEvent("message", { data: PONG }))
     await advance(0)
   }
-  // What the reach answered, once it has; a wake answers nothing (`waits` false).
+  // Asks the link, and says later whether it answered that the link is there; a wake answers nothing to wait on.
   const asked = () => {
-    const answer: { waits: boolean; opened?: boolean } = { waits: false }
     const answered = ask(link)
-    answer.waits = answered !== undefined
-    void answered?.then((opened) => { answer.opened = opened })
-    return answer
-  }
-  const opened = (answer: { waits: boolean; opened?: boolean }, what: string) => {
-    if (answer.waits) assert.equal(answer.opened, true, what)
+    let opened: boolean | undefined
+    void answered?.then((value) => { opened = value })
+    return () => answered === undefined || opened === true
   }
   const quiet = async () => {
     // Quieter than a heartbeat allows a heard link, not yet the minute that replaces a silent one.
@@ -911,7 +907,7 @@ async function reachQuietLink(name: string, ask: (link: CloudLink) => Promise<bo
     const duringWake = asked()
     await settle()
     assert.equal(await woken, "kept", `a reach while a wake's probe asks the ${name} link leaves that probe to decide (${lines.join("; ")})`)
-    opened(duringWake, "and hears the link it kept")
+    assert.ok(duringWake(), "and hears the link it kept")
     assert.equal(first.readyState, Socket.OPEN, "whose connection stays open")
     await delivered(first)
 
@@ -919,7 +915,7 @@ async function reachQuietLink(name: string, ask: (link: CloudLink) => Promise<bo
     const whileQuiet = asked()
     await settle()
     assert.equal(first.readyState, Socket.OPEN, `a reach of a quiet ${name} link whose answer reached it keeps its connection (${lines.join("; ")})`)
-    opened(whileQuiet, "and answers that the link is there")
+    assert.ok(whileQuiet(), "and answers that the link is there")
     await delivered(first)
 
     answering.delete(first)
@@ -928,7 +924,7 @@ async function reachQuietLink(name: string, ask: (link: CloudLink) => Promise<bo
     await settle()
     assert.equal(first.readyState, Socket.CLOSED, `a quiet ${name} link that doesn't answer is replaced`)
     assert.equal(link.heard, true, "by a connection that opened")
-    opened(silent, "and the reach hears the connection after it opened")
+    assert.ok(silent(), "and the reach hears the connection after it opened")
   } finally {
     link.stop()
     Reflect.set(globalThis, "WebSocket", original)
