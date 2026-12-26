@@ -285,7 +285,7 @@ export async function setPlanMode(context: PlanContext, on: boolean): Promise<vo
   const next = on
     ? control.mode.id
     : leavePlanMode({ modes: context.modes, plan: control.mode.id, kept: context.kept, remembered: returnMode(target), saved: context.saved, defaulted: context.defaulted })
-  if (!next) throw new Error(`${harnessLabel(target.harness)} names no level to leave plan mode for. Pick one in the access picker.`)
+  if (!next) throw new Error("There's no access level to go back to from plan mode. Choose one under Access.")
   if (on && context.currentMode && context.currentMode !== control.mode.id) rememberReturnMode(target, context.currentMode)
   if (context.phase === "live" && context.conversation) {
     if (!hasBridge()) return
