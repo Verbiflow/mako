@@ -995,7 +995,11 @@ test("a sign-out before a lost read goes once more is a sign-out to its caller, 
     network.dropKept(1, 150)
     const read = mac.accounts.sessionListings().then(() => undefined, (error: Error) => error)
     await delay(50)
-    await mac.accounts.signOut()
+    const signingOut = mac.accounts.signOut()
+    // The loop held as the sign-out begins: the read goes once more, and its answer comes, after the cloud has
+    // removed this Mac and before the sign-out has forgotten the account.
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 150)
+    await signingOut
     const error = await read
     assert.ok(error instanceof SignedOut, `the account went before it went again: ${String(error)}`)
     const said = logged.filter((fields) => fields.route === "sessions.list" && fields.outcome !== "retry")
