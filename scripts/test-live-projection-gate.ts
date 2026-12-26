@@ -19,7 +19,8 @@ import { mock } from "node:test"
 import { setImmediate as tick } from "node:timers/promises"
 import { changedEntryStart, isTurnStart, LiveUpdateSchema, reduceLiveUpdates, type LiveUpdate } from "@mako/sessions/live-content"
 import type { Entry } from "@mako/sessions/entries"
-import { compactLiveBatch, type LiveBatch, type LiveSnapshot } from "@mako/host/contracts/live-conversations"
+import { applyBasePatch, basePatchedLiveBatch, compactLiveBatch, splicePage, type BasePatch, type LiveBatch, type LiveSnapshot } from "@mako/host/contracts/live-conversations"
+import type { ThreadPage } from "@mako/sessions"
 import type { LiveHistoryRead } from "@mako/host/contracts/live-history"
 import { LiveHistoryReader } from "@mako/host/conversations/live-history-reader"
 import type { MakoBridge } from "@mako/host/contracts/renderer-bridge"
@@ -38,7 +39,7 @@ type ProjectionInput = Parameters<typeof projectLive>[0]
 const FAMILIES = [
   "prompt", "unnamed prompt", "steer", "continuation", "provider", "provider turn", "opener", "setup note",
   "direct", "text", "phase", "replace", "thinking", "plan", "proposed plan", "event amended", "tool", "long output",
-  "edit", "retract", "limit", "move", "status", "harness", "request status", "pending prompt",
+  "edit", "retract", "limit", "move", "status", "harness", "request status", "pending prompt", "receipt",
 ] as const
 type Family = (typeof FAMILIES)[number]
 
@@ -49,6 +50,9 @@ interface Step {
   harness?: string
   requests?: LiveRequest[]
   pending?: PendingPrompt[]
+  /** The saved history's page, and how many of the live blocks it covers, as a turn's end writes them. */
+  base?: ThreadPage | null
+  covered?: number
   families: Family[]
 }
 
@@ -179,19 +183,24 @@ function truthAfter(steps: Step[]) {
   let harness = "codex"
   let requests: LiveRequest[] = []
   let pending: PendingPrompt[] | undefined
+  let base: ThreadPage | null = null
+  let covered: number | undefined
   for (const step of steps) {
     status = step.status ?? status
     harness = step.harness ?? harness
     requests = step.requests ?? requests
     pending = step.pending ?? pending
+    base = step.base === undefined ? base : step.base
+    covered = step.covered ?? covered
   }
-  return { input: viewOf(blocks, status, harness, requests), pending }
+  return { input: viewOf(blocks, status, harness, requests, base, covered), pending }
 }
 
-function viewOf(blocks: Entry[], status: Status, harness: string, requests: LiveRequest[]): ProjectionInput {
+function viewOf(blocks: Entry[], status: Status, harness: string, requests: LiveRequest[], base: ThreadPage | null = null, covered?: number): ProjectionInput {
   return {
     blocks,
-    base: null,
+    base,
+    ...covered !== undefined && { baseCoveredBlocks: covered },
     history: { token: "view", blockStart: 0, blockEnd: blocks.length, turnStart: 0, earlierRequests: [], before: null },
     session: { status, harness },
     requests,
@@ -209,13 +218,24 @@ function differ(name: string, left: LiveProjection[keyof LiveProjection] | Entry
 }
 
 /** Each live call is named by its block's place and its id; each result by its call. */
-function misnamedCalls(projection: LiveProjection, blocks: Entry[], blockStart: number): string[] {
-  const expected = blocks.flatMap((block, at) => (block.type === "tool" && block.id !== undefined ? [`${at + blockStart}:${block.id}`] : []))
-  const calls = projection.messages.flatMap((message) => message.blocks.flatMap((block) => (block.type === "toolCall" ? [block.id] : [])))
+/**
+ * Each saved call is named by its message and its id, then each live call by its block's place and its id: the saved
+ * page's calls first, then the live blocks' from the first the page doesn't cover. Each result is named by its call.
+ */
+function misnamedCalls(projection: LiveProjection, view: Pick<ProjectionInput, "blocks" | "base" | "baseCoveredBlocks" | "history">): string[] {
+  const blockStart = view.history?.blockStart ?? 0
+  const drawnFrom = Math.max(0, (view.baseCoveredBlocks ?? 0) - blockStart)
+  const savedCalls = (view.base?.entries ?? []).flatMap((entry) => (entry.type === "tool" && entry.id !== undefined ? [entry.id] : []))
+  const liveCalls = view.blocks.flatMap((block, at) => (at >= drawnFrom && block.type === "tool" && block.id !== undefined ? [`${at + blockStart}:${block.id}`] : []))
+  const all = projection.messages.flatMap((message) => message.blocks.flatMap((block) => (block.type === "toolCall" && block.id !== undefined ? [block.id] : [])))
+  const saved = all.filter((id) => !/^\d+:/.test(id))
+  if (!isDeepStrictEqual(saved.map((id) => id.slice(id.lastIndexOf("-tool-") + 6)), savedCalls) || !saved.every((id) => id.includes("-tool-")))
+    return [`saved call ids ${JSON.stringify(saved)}, the page's ${JSON.stringify(savedCalls)}`]
+  const calls = all.filter((id) => /^\d+:/.test(id))
   const results = projection.messages.flatMap((message) => message.blocks.flatMap((block) => (block.type === "toolResult" && block.id !== undefined ? [block.id] : [])))
   const found: string[] = []
-  if (!isDeepStrictEqual(calls, expected)) found.push(`call ids ${JSON.stringify(calls)}, the blocks' ${JSON.stringify(expected)}`)
-  const named = new Set(calls)
+  if (!isDeepStrictEqual(calls, liveCalls)) found.push(`call ids ${JSON.stringify(calls)}, the blocks' ${JSON.stringify(liveCalls)}`)
+  const named = new Set(all)
   const unpaired = results.filter((id) => !named.has(id) && !id.startsWith("plan-"))
   if (unpaired.length) found.push(`results with no call: ${unpaired.join(", ")}`)
   return found
@@ -230,7 +250,11 @@ const CELLS = [
   ...(["prompt", "opener", "lead"] as const).flatMap((owner) => [0, 1, 2].map((directs) => `owner ${owner} × ${directs} trailing directs`)),
   "retract removed text", "retract removed thinking", "retract removed tool",
   "retract attempted text before the turn", "retract attempted thinking before the turn", "retract attempted tool before the turn", "retract attempted prompt",
-  "batch whole", "batch compact",
+  "batch whole", "batch compact", "batch base-patched", "base patch after a loaded prefix",
+  "coverage moving × the whole base", "coverage moving × a loaded base suffix", "coverage still × the whole base", "coverage still × a loaded base suffix",
+  ...(["opening from the predecessor", "folded from the predecessor"] as const).flatMap((moved) =>
+    (["all live", "predecessor saved and owner live", "both saved with a live answer"] as const).map((seam) => `${moved} × ${seam}`)),
+  "no move × all live", "no move × owner saved with a live answer",
 ] as const
 type Cell = (typeof CELLS)[number]
 const cells = new Map<Cell, { reducer: number; desk: number }>(CELLS.map((cell) => [cell, { reducer: 0, desk: 0 }]))
@@ -265,12 +289,14 @@ function reducerTrack(seed: number): void {
 }
 
 /** The reducer track over `steps`; the projection it ends with. */
-function reducerOver(name: string, steps: Step[]): LiveProjection | undefined {
+function reducerOver(name: string, steps: Step[], viewless = false): LiveProjection | undefined {
   let blocks: Entry[] = []
   let status: Status = "ready"
   let harness = "codex"
   let requests: LiveRequest[] = []
   let pending: PendingPrompt[] | undefined
+  let base: ThreadPage | null = null
+  let covered: number | undefined
   let projection: LiveProjection | undefined
   for (const [at, step] of steps.entries()) {
     for (const family of step.families) hits.set(family, (hits.get(family) ?? 0) + 1)
@@ -282,13 +308,20 @@ function reducerOver(name: string, steps: Step[]): LiveProjection | undefined {
     requests = step.requests ?? requests
     pending = step.pending ?? pending
     const truth = truthAfter(steps.slice(0, at + 1))
+    // With no view, what's trimmed of a saved call is named by its entry, not read under a view.
+    if (viewless) truth.input.history = undefined
     const found = differ("blocks", blocks, truth.input.blocks)
-    projection = projectLive(viewOf(blocks, status, harness, requests), projection, pending)
+    base = step.base === undefined ? base : step.base
+    covered = step.covered ?? covered
+    const view = viewOf(blocks, status, harness, requests, base, covered)
+    if (viewless) view.history = undefined
+    projection = projectLive(view, projection, pending)
     const fresh = projectLive(structuredClone(truth.input), undefined, structuredClone(truth.pending))
     for (const field of ["messages", "exchanges", "plan", "files"] as const) found.push(...differ(field, projection[field], fresh[field]))
     if (!isDeepStrictEqual(projection.exchanges, releasedExchanges(toExchanges(projection.messages), undefined)))
       found.push("exchanges as grouping its messages again makes them")
-    found.push(...misnamedCalls(projection, blocks, 0))
+    found.push(...misnamedCalls(projection, view))
+    found.push(...misplacedRests(projection, truth.input))
     if (retract) {
       const held = retractHolds(retract, step.updates[0]?.kind === "retract" ? step.updates[0].ids[0] : undefined, before, { blocks, projection })
       found.push(...held)
@@ -331,6 +364,8 @@ mock.timers.enable({ apis: ["setTimeout"] })
 const PARTITIONS = ["each", "seeded", "all in one", "at prompts", "before answers"] as const
 type Partition = (typeof PARTITIONS)[number]
 const FORMS = ["whole", "compact"] as const
+/** How a batch is heard: whole, compact, or compact with its page as what changed of the one held (`basePatch`). */
+type Form = (typeof FORMS)[number] | "patched"
 
 const OPENS: Family[] = ["prompt", "unnamed prompt", "continuation", "provider turn", "steer"]
 
@@ -366,14 +401,18 @@ function advance(host: Host, steps: Step[], indexes: number[]): LiveBatch {
   const updates = indexes.flatMap((at) => steps[at]!.updates)
   let { status, harness } = before.session
   let requests = before.requests
+  let base = before.base
+  let covered = before.baseCoveredBlocks
   for (const at of indexes) {
     status = steps[at]!.status ?? status
     harness = steps[at]!.harness ?? harness
     requests = steps[at]!.requests ?? requests
+    base = steps[at]!.base === undefined ? base : steps[at]!.base!
+    covered = steps[at]!.covered ?? covered
   }
   const blocks = updates.length ? reduceLiveUpdates(before.blocks, updates) : before.blocks
   const revision = before.revision + 1
-  host.snapshot = { ...before, revision, blocks, requests, session: { ...before.session, status, harness } }
+  host.snapshot = { ...before, revision, blocks, requests, base, ...covered !== undefined && { baseCoveredBlocks: covered }, session: { ...before.session, status, harness } }
   const sessionChanges = {
     ...status !== before.session.status && { status },
     ...harness !== before.session.harness && { harness },
@@ -386,6 +425,8 @@ function advance(host: Host, steps: Step[], indexes: number[]): LiveBatch {
     ...blocks !== before.blocks && { changedFrom: changedEntryStart(before.blocks, blocks), blockCount: blocks.length },
     ...Object.keys(sessionChanges).length && { sessionChanges },
     ...requests !== before.requests && { requests },
+    ...base !== before.base && { base },
+    ...covered !== before.baseCoveredBlocks && { baseCoveredBlocks: covered ?? 0 },
   }
 }
 
@@ -393,7 +434,7 @@ function advance(host: Host, steps: Step[], indexes: number[]): LiveBatch {
 type Expected = Pick<LiveSnapshot, "blocks" | "base" | "baseCoveredBlocks" | "history" | "requests" | "session">
 
 /** E after a batch merged in place: its updates reduced onto E, its block count the history's end (live-recovery). */
-function merged(expected: Expected, batch: LiveBatch): Expected {
+function merged(expected: Expected, batch: LiveBatch, patch?: BasePatch): Expected {
   const blocks = batch.updates.length ? reduceLiveUpdates(expected.blocks, batch.updates) : expected.blocks
   return {
     ...expected,
@@ -401,34 +442,63 @@ function merged(expected: Expected, batch: LiveBatch): Expected {
     history: expected.history && { ...expected.history, blockEnd: batch.blockCount ?? expected.history.blockStart + blocks.length },
     requests: batch.requests ?? expected.requests,
     session: { ...expected.session, ...batch.sessionChanges },
+    // A page the window holds part of goes on from where it holds it (`splicePage`); `readAgain` says it can.
+    base: patch ? splicePage(expected.base!, applyBasePatch(expected.base, patch)!)!.page
+      : batch.base === undefined ? expected.base : batch.base && expected.base ? splicePage(expected.base, batch.base)!.page : batch.base,
+    baseCoveredBlocks: batch.baseCoveredBlocks ?? expected.baseCoveredBlocks,
   }
 }
 
 /** Whether the desk must read `batch`'s conversation again rather than merge it, by the rules it reads them by. */
-function readAgain(expected: Expected, batch: LiveBatch): string | undefined {
+function readAgain(expected: Expected, batch: LiveBatch, patch?: BasePatch): string | undefined {
+  // A page heard as what changed is read against the page held; one it can't be read against is read whole.
+  if (patch) {
+    const page = applyBasePatch(expected.base, patch)
+    if (!page) return "a page patch the held page can't take"
+    return readAgain(expected, { ...batch, base: page })
+  }
   if (batch.changedFrom !== undefined && expected.history && batch.changedFrom < expected.history.blockStart) return "a change before the window"
   const previewed = new Set(expected.blocks.flatMap((block) => (block.type === "tool" && block.historyRest ? [block.id] : [])))
   if (batch.updates.some((update) => update.kind === "tool-update" && previewed.has(update.id))) return "an update to a call held as a preview"
+  if ((batch.base !== undefined || batch.baseCoveredBlocks !== undefined) && expected.history) {
+    const covered = expected.baseCoveredBlocks ?? 0
+    if (expected.history.blockStart > Math.min(covered, batch.baseCoveredBlocks ?? covered)) return "coverage before the window"
+    if (batch.base !== undefined && !(expected.base && batch.base && splicePage(expected.base, batch.base))) return "a page the window can't splice"
+  }
   return undefined
 }
 
+/** The kinds of rest address the gate resolved: a live preview's, and a saved call's under a view or by its entry. */
+const restKinds = new Set<string>()
+
 /** Where each rest address the projection holds leads: to E's entry at that place, with that rest, under E's view. */
-function misplacedRests(projection: LiveProjection, expected: Expected): string[] {
+function misplacedRests(projection: LiveProjection, expected: Pick<Expected, "blocks" | "base" | "history">): string[] {
   const found: string[] = []
   for (const message of projection.messages)
     for (const block of message.blocks) {
       if (block.type !== "toolResult" || !block.rest) continue
       const { rest } = block
       if (!("live" in rest)) {
-        found.push(`a rest with no view: ${JSON.stringify(rest)}`)
+        // A saved call's rest with no view to read it under: named by its entry in the page.
+        const entry = expected.base?.entries.find((each) => each.id === rest.entry)
+        if (entry?.type !== "tool") found.push(`a rest names no saved call ${rest.entry}`)
+        else restKinds.add("saved, no token")
         continue
       }
       if (rest.live.token !== expected.history?.token) found.push(`a rest under view ${rest.live.token}, E's ${expected.history?.token}`)
       const at = rest.live.at
-      const entry = at.kind === "live" ? expected.blocks[at.index - (expected.history?.blockStart ?? 0)] : undefined
+      if (at.kind === "base") {
+        const entry = expected.base?.entries.find((each) => each.id === at.id)
+        if (entry?.type !== "tool" || !(entry.contentOmitted || (entry.outputLength ?? 0) > (entry.output?.length ?? 0)))
+          found.push(`a rest names no trimmed saved call ${at.id}`)
+        else restKinds.add("saved, under the view")
+        continue
+      }
+      const entry = expected.blocks[at.index - (expected.history?.blockStart ?? 0)]
       const named = block.id?.slice(block.id.indexOf(":") + 1)
       if (entry?.type !== "tool" || entry.id !== named || !entry.historyRest || entry.historyRest.length !== rest.length)
         found.push(`a rest at ${JSON.stringify(at)} names no previewed call ${named} there`)
+      else restKinds.add("live")
     }
   return found
 }
@@ -444,10 +514,10 @@ const NEXT_START = "g2.fixtureroot.b"
  * One conversation the desk holds, the host that writes it, and the bridge between them. Reads stay out until `answer`
  * lets them go, as of the host when they were asked or when they're answered.
  */
-function deskRun(name: string) {
+function deskRun(name: string, from: Partial<LiveSnapshot> = {}) {
   const id = auditId(20_000 + conversation++)
   const session = { id, harness: "codex", nativeId: "native-1", cwd: "/fixture", title: "Fixture", status: "ready" as const, connection: "connected" as const, modes: [], currentMode: null, configOptions: [] }
-  const host: Host = { snapshot: { session, revision: 1, epoch: FIRST_START, createdAt: 1, base: null, blocks: [], requests: [], permissions: [] } }
+  const host: Host = { snapshot: { session, revision: 1, epoch: FIRST_START, createdAt: 1, base: null, blocks: [], requests: [], permissions: [], ...from } }
   const reader = new LiveHistoryReader()
   const out: { input: LiveHistoryRead; asked: LiveSnapshot; answer: (as: LiveSnapshot) => Promise<void> }[] = []
   const answers: LiveSnapshot[] = []
@@ -496,9 +566,11 @@ function deskRun(name: string) {
   }
 
   /** What the desk holds after `heard`, the batch delivered as `form` hears it. */
-  function deliver(batch: LiveBatch, form: (typeof FORMS)[number], before: Pick<LiveSnapshot, "blocks" | "requests">): void {
-    const heard = form === "whole" ? batch : compactLiveBatch(batch, before)
+  function deliver(batch: LiveBatch, form: Form, before: Pick<LiveSnapshot, "blocks" | "requests" | "base">) {
+    const compact = compactLiveBatch(batch, before)
+    const heard = form === "whole" ? batch : form === "patched" && batch.base ? (basePatchedLiveBatch(compact, before.base) ?? compact) : compact
     applyLiveBatch(JSON.parse(JSON.stringify(heard)))
+    return heard
   }
 
   /** The desk against E, once committed at `committed`: the transport, what's captured, the projection and its rests and calls. */
@@ -525,7 +597,7 @@ function deskRun(name: string) {
       else {
         for (const field of ["messages", "exchanges", "plan", "files"] as const) found.push(...differ(field, held.projection[field], fresh[field]))
         found.push(...misplacedRests(held.projection, expected))
-        found.push(...misnamedCalls(held.projection, expected.blocks, expected.history?.blockStart ?? 0))
+        found.push(...misnamedCalls(held.projection, expected))
       }
     }
     desk.compared++
@@ -564,7 +636,7 @@ interface Held {
 }
 
 /** The desk track over `steps` cut into `batches`, opened after the first `opensAt`; what it last held, if all held. */
-async function deskOver(name: string, steps: Step[], batches: number[][], opensAt: number, form: (typeof FORMS)[number]): Promise<Held | undefined> {
+async function deskOver(name: string, steps: Step[], batches: number[][], opensAt: number, form: Form): Promise<Held | undefined> {
   const run = deskRun(name)
   for (const indexes of batches.slice(0, opensAt)) advance(run.host, steps, indexes)
   run.open()
@@ -592,18 +664,26 @@ async function deskOver(name: string, steps: Step[], batches: number[][], opensA
       }
     const before = holding()
     const batch = advance(run.host, steps, indexes)
-    const why = readAgain(expected, batch)
     // A retract alone: a batch that also moves the status or the requests changes what's drawn by those.
     const alone = !batch.sessionChanges && !batch.requests && indexes.every((at) => !steps[at]!.pending?.length)
     const retract = alone ? retractCell(before.blocks, batch.updates) : undefined
-    run.deliver(batch, form, previous)
+    const heldStart = expected.base?.start ?? 0
+    const heard = run.deliver(batch, form, previous)
+    const patch = "basePatch" in heard ? heard.basePatch : undefined
+    const why = readAgain(expected, batch, patch)
     await run.answer()
     if (why && run.answers.length === read) misses.push(`desk, ${name}: no read for ${why}`)
     if (!why && run.answers.length !== read) misses.push(`desk, ${name}: read again where it could merge`)
     if (run.answers.length !== read) ({ expected, captured } = captureOf(run.answers.at(-1)!))
     else {
-      expected = merged(expected, batch)
+      expected = merged(expected, batch, patch)
       if (batch.updates.length) count(form === "whole" ? "batch whole" : "batch compact", "desk")
+      if (patch) {
+        count("batch base-patched", "desk")
+        if (patch.from > heldStart) count("base patch after a loaded prefix", "desk")
+      }
+      if (batch.base !== undefined || batch.baseCoveredBlocks !== undefined)
+        count(`coverage ${batch.baseCoveredBlocks === undefined ? "still" : "moving"} × ${(expected.base?.start ?? 0) > 0 ? "a loaded base suffix" : "the whole base"}`, "desk")
     }
     if (batch.requests || run.answers.length !== read) unheld()
     read = run.answers.length
@@ -688,11 +768,110 @@ for (const owner of ["prompt", "opener", "lead"] as const)
     }
   }
 
+/*
+ * Saved history. A conversation whose record holds earlier turns: a few, which the window's page holds whole, or 180,
+ * whose newest the window's page holds. Each live turn ends with its record read back: the page with the turn's
+ * entries, the live blocks it covers, and its prompt's receipt naming the saved prompt. Then the record rewrites an
+ * entry it holds, which moves no coverage. Heard whole, compact, and with its page as what changed.
+ */
+const savedRef = { harness: "codex", nativeId: "native-1", path: "/records/rollout.jsonl", bytes: 1, updatedAt: "2026-12-23T00:00:00Z" }
+function pageOf(entries: Entry[], bytes: number): ThreadPage {
+  const kept = entries.slice(-510).map((entry) => structuredClone(entry))
+  return { ref: { ...savedRef, bytes }, entries: kept, start: entries.length - kept.length, total: entries.length, hasEarlier: entries.length > 510 }
+}
+const savedTurn = (n: number): Entry[] => [
+  { type: "user", id: `u${n}`, text: `Look at part ${n}` },
+  // A long call, its output as its record kept it: the first lines, and how long it was.
+  ...n % 4 === 1 ? [{ type: "tool" as const, id: `sc${n}`, title: "Read", toolKind: "read", status: "completed", input: "{}", output: "line\n".repeat(40), outputLength: 15_000 }] : [],
+  { type: "text", id: `a${n}`, text: `Part ${n} is done.` },
+]
+const receipt = (request: LiveRequest, messageId: string): LiveRequest => ({ ...request, status: "completed",
+  nativePrompt: { provider: "codex", nativeId: "native-1", path: savedRef.path, messageId, attemptId: `${request.id}-attempt`, bindingId: "binding" },
+  nativeDelivery: { attemptId: `${request.id}-attempt`, bindingId: "binding", ownerEpoch: FIRST_START, evidence: { kind: "accepted", source: "native-echo", referenceId: messageId } } })
+
+function savedConversation(turns: number) {
+  const saved = Array.from({ length: turns }, (_, n) => savedTurn(n)).flat()
+  const base = pageOf(saved, 1)
+  const steps: Step[] = []
+  let requests: LiveRequest[] = []
+  let entries = saved
+  for (let n = 0; n < 3; n++) {
+    const id = `lr${n}`
+    const text = `Look at live part ${n}`
+    requests = [...requests, { id, text, attachments: [], status: "dispatching" }]
+    steps.push(...scripted([{ updates: [{ kind: "user", requestId: id, text }], requests, status: "running", families: ["prompt"] }, { kind: "text", id: `la${n}`, text: "Looking." }]))
+    steps.push(...scripted([{ kind: "text", id: `la${n}`, text: " Done." }]))
+    entries = [...entries, { type: "user", id: `lu${n}`, text }, { type: "text", id: `la${n}`, text: "Looking. Done." }]
+    requests = requests.map((request) => (request.id === id ? receipt(request, `lu${n}`) : request))
+    const covered = steps.flatMap((step) => step.updates).length
+    steps.push({ updates: [], requests, status: "ready", base: pageOf(entries, 100 + n), covered: reduceLiveUpdates([], steps.flatMap((step) => step.updates)).length || covered, families: ["receipt", "status"] })
+  }
+  // The record rewrites an entry it holds, a call's result read back: the page moves, its coverage doesn't.
+  const rewritten = entries.map((entry, at) => (at === entries.length - 2 ? { ...entry, text: "Looked again." } : entry))
+  steps.push({ updates: [], base: pageOf(rewritten, 200), families: [] })
+  steps.push(...scripted([{ kind: "text", id: "after", text: "One more thing." }]))
+  return { steps, base }
+}
+
+for (const turns of [3, 180]) {
+  const { steps, base } = savedConversation(turns)
+  reducerOver(`saved ${turns}`, [{ updates: [], base, covered: 0, families: [] }, ...steps])
+  reducerOver(`saved ${turns}, no view`, [{ updates: [], base, covered: 0, families: [] }, ...steps], true)
+  for (const form of [...FORMS, "patched"] as const)
+    await deskOver(`saved ${turns}, ${form}`, [{ updates: [], base, covered: 0, families: [] }, ...steps], [...steps.keys(), steps.length].map((at) => [at]), 1, form)
+}
+
+/*
+ * Seams. What a prompt takes from the exchange before it (the setup notes it ends with, or a provider's turn nothing
+ * answered, which it folds), where the saved history ends: before both, between them, or after the prompt with its
+ * answer live.
+ */
+const setupNote = { kind: "event", label: "MCP server one failed to start", setup: true } as const
+const savedOf = (kind: "setup" | "fold" | "none", withPrompt: boolean): Entry[] => [
+  { type: "user", id: "u1", text: "Read the notes" }, { type: "text", id: "a1", text: "Read." },
+  ...kind === "setup" ? [{ type: "event" as const, id: "s1", label: setupNote.label, setup: true }] : kind === "fold" ? [{ type: "provider-turn" as const, id: "p1", reason: providerTurn.reason }] : [],
+  ...withPrompt ? [{ type: "user" as const, id: "u2", text: "Fix the date" }] : [],
+]
+for (const kind of ["setup", "fold", "none"] as const)
+  for (const seam of ["all live", "owner live", "answer live"] as const) {
+    if (kind === "none" && seam === "owner live") continue
+    const asks1 = asked("q1", "Read the notes", [])
+    const done1: LiveRequest = { id: "q1", text: "Read the notes", attachments: [], status: "completed" }
+    const before = scripted([asks1, { kind: "text", id: "a1", text: "Read." }, { updates: [], requests: [done1], status: "ready" }, ...kind === "setup" ? [setupNote] : kind === "fold" ? [providerTurn] : []])
+    const prompt = scripted([asked("q2", "Fix the date", [done1])])
+    const answer = scripted([{ kind: "text", id: "a2", text: "Fixed." }])
+    const coveredSteps = seam === "all live" ? [] : seam === "owner live" ? before : [...before, ...prompt]
+    const covered = reduceLiveUpdates([], coveredSteps.flatMap((step) => step.updates)).length
+    const page: Step[] = seam === "all live" ? [] : [{ updates: [], base: pageOf(savedOf(kind, seam === "answer live"), 1), covered, families: [] }]
+    const steps = seam === "answer live" ? [...before, ...prompt, ...page, ...answer] : seam === "owner live" ? [...before, ...page, ...prompt, ...answer] : [...before, ...prompt, ...answer]
+    const opensAt = seam === "all live" ? 0 : steps.indexOf(page[0]!) + 1
+    reducerOver(`seam ${kind}, ${seam}`, steps)
+    for (const form of FORMS) {
+      const held = await deskOver(`seam ${kind}, ${seam}, ${form}`, steps, steps.map((_, at) => [at]), opensAt, form)
+      if (!held) continue
+      const owner = held.projection.exchanges.findLast((exchange) => !exchange.direct)
+      if (!owner?.prompt) continue
+      const note = owner.system.find(({ message }) => message.note?.setup || message.opensTurn)
+      const moved = !note ? "no move" : note.message.note?.setup ? "opening from the predecessor" : "folded from the predecessor"
+      const live = (id: string | undefined) => id?.startsWith("acp-") === true
+      const heldSeam = live(owner.prompt.id)
+        ? note && !live(note.message.id) ? "predecessor saved and owner live" : "all live"
+        : owner.response.some((message) => live(message.id)) ? moved === "no move" ? "owner saved with a live answer" : "both saved with a live answer" : undefined
+      if (heldSeam) {
+        const cell = CELLS.find((each) => each === `${moved} × ${heldSeam}`)
+        if (cell) count(cell, "desk")
+      }
+    }
+  }
+
+const RESTS = ["live", "saved, under the view", "saved, no token"]
 if (misses.length) console.error(`These didn't hold:\n${misses.join("\n")}`)
 console.log("required cells, by track:")
 for (const [cell, { reducer, desk: held }] of cells) console.log(`  ${cell.padEnd(44)} reducer ${String(reducer).padStart(4)}  desk ${String(held).padStart(4)}`)
 const unhit = [...cells].filter(([, { desk: held }]) => held === 0).map(([cell]) => cell)
 assert.deepEqual(unhit, [], `No conversation held these cells: ${unhit.join(", ")}`)
+const unresolved = RESTS.filter((kind) => !restKinds.has(kind))
+assert.deepEqual(unresolved, [], `No rest address of these kinds was resolved: ${unresolved.join(", ")}`)
 const deskMissing = [...deskHits].filter(([, count]) => count === 0).map(([family]) => family)
 assert.deepEqual(deskMissing, [], `The desk track sent none of these families: ${deskMissing.join(", ")}`)
 
