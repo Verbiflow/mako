@@ -122,7 +122,7 @@ const PointerTargetSchema = z
   )
 export const KeyModifierSchema = z.enum(["Alt", "Control", "Meta", "Shift"])
 
-export const BrowserCommandSchema = z.discriminatedUnion("action", [
+const buildCommands = () => z.discriminatedUnion("action", [
   z
     .object({
       action: z.literal("recording"),
@@ -780,6 +780,10 @@ export const BrowserCommandSchema = z.discriminatedUnion("action", [
     })
     .strict(),
 ])
+// The session worker needs browser faults even for native calls. Construct the full
+// catalog only for browser commands. Parsing and unwrapping must share one union.
+let commands: ReturnType<typeof buildCommands> | undefined
+export const BrowserCommandSchema = z.lazy(() => commands ??= buildCommands())
 export type BrowserCommand = z.infer<typeof BrowserCommandSchema>
 
 /** Page evidence is invalidated by effects, not by using the raw transport. */

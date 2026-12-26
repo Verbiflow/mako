@@ -123,6 +123,8 @@ Cancellation after dispatch can leave an unknown outcome.
 The desktop loads a spare Local Control worker only while one session uses the computer and another session
 is listening for its first call. When either group empties, the pool retires its spare. An unused spare also
 expires after ten quiet minutes. Closing the pool waits for retiring workers to exit.
+The session worker builds the browser command schema and action list on first browser use.
+Native calls and JavaScript that never uses a browser skip that work.
 
 A worker lives as long as its task, so its young generations are capped: V8 grows them as cells allocate and never
 gives the space back. The worker's main isolate starts with `--max-semi-space-size=4` (`WORKER_V8_FLAGS`) and the

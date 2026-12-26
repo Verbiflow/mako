@@ -1,3 +1,7 @@
+import { BrowserCommandSchema as browserCommands } from "./contracts/browser-control.js"
+
+// Keep the public discriminated union available for callers that enumerate its options.
+export const BrowserCommandSchema = browserCommands.unwrap()
 export * from "./contracts/browser-control.js"
 export * from "./contracts/control-preview.js"
 export * from "./contracts/control-preview-media.js"

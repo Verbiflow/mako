@@ -78,7 +78,7 @@ import {
   type WindowControlTarget,
 } from "@mako/control/control"
 import { pageOutlineLines } from "@mako/control/browser"
-import { BROWSER_ACTIONS, type BrowserCall } from "./browser-tools-runtime.js"
+import { browserActions, type BrowserCall } from "./browser-tools-runtime.js"
 import { ProtocolReference } from "./browser-protocol-help.js"
 import { CONTROL_HELP_TOPICS } from "./control-session-protocol.js"
 import { browserControlClient } from "./browser-control-client.js"
@@ -262,7 +262,7 @@ export function nativeDriveTarget(tool: string, args: Readonly<Record<string, Js
 // Read only the fields that distinguish actions from observations. The dispatch path validates the full payload.
 const namedCallSchema = z.lazy(() => z.object({ name: z.string() }))
 const pageEffectSchema = z.lazy(() => z.object({
-  name: z.custom<BrowserCommand["action"]>(name => BROWSER_ACTIONS.some(action => action === name)),
+  name: z.custom<BrowserCommand["action"]>(name => browserActions().some(action => action === name)),
   args: z.object({ operation: z.string(), respond: z.string(), auto: z.string() }).partial().optional(),
 }))
 const deviceOperationSchema = z.lazy(() => z.object({
@@ -3498,7 +3498,7 @@ export function createControlSession(
             ...MAKO_ACTIONS.map((tool) => tool.name),
             ...available.map((tool) => tool.name),
           ],
-      extra: !unified && browserCall ? { browser: BROWSER_ACTIONS } : {},
+      extra: !unified && browserCall ? { browser: browserActions() } : {},
       artifacts,
       replDocumentation: unified ? controlReplDocumentation : undefined,
       call: async (command, signal, namespace) => {

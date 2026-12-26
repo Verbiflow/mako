@@ -8,7 +8,7 @@ import {
 import { z } from "zod"
 import { BrowserCommandSchema, BrowserFault } from "./contracts/browser-control.js"
 import { browserControlClient } from "./browser-control-client.js"
-import { BROWSER_ACTIONS, actionNameOf, BrowserToolsRuntime, type BrowserCall } from "./browser-tools-runtime.js"
+import { browserActions, actionNameOf, BrowserToolsRuntime, type BrowserCall } from "./browser-tools-runtime.js"
 import { ProtocolReference } from "./browser-protocol-help.js"
 import {
   ControlProgramError,
@@ -94,7 +94,7 @@ interface ActionReference {
 
 /** The browser API as a program sees it, derived from the wire contract. */
 function actionReference(): ActionReference[] {
-  return BrowserCommandSchema.options.map((schema) => {
+  return BrowserCommandSchema.unwrap().options.map((schema) => {
     // Input mode keeps defaulted fields optional; output mode would
     // publish every default as required.
     const input = serializedInput.parse(z.toJSONSchema(schema, { io: "input" }))
@@ -182,7 +182,7 @@ function browserHelp(protocol: ProtocolReference, args: z.infer<typeof BROWSER_T
     if (!entry)
       throw new BrowserFault({
         code: "invalid-request",
-        message: `Unknown browser action "${args.action}". Actions: ${BROWSER_ACTIONS.join(", ")}.`,
+        message: `Unknown browser action "${args.action}". Actions: ${browserActions().join(", ")}.`,
         outcome: "not-dispatched",
       })
     return {
