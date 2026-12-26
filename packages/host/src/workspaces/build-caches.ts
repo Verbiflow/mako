@@ -277,48 +277,75 @@ const putBack = (moved: MovedCache) => rename(moved.aside, moved.path).then(() =
  * before it goes.
  */
 export async function removeCache(path: string, identity: FolderIdentity, asideFile: string, walks: Walks, last: () => void, kind?: FoundCache["kind"]): Promise<void> {
-  await removeCaches([{ path, identity, ...kind && { kind } }], asideFile, walks, last)
+  await removeCaches([{ path, identity, ...kind && { kind } }], asideFile, walks, { last })
 }
 
 /**
- * Removes `caches` together, as `removeCache` removes one: each is moved aside and checked first, and only once all
- * are aside does any go. One that can't be moved or has changed puts back those moved before it and throws, so a
- * checkout's installs never go in part.
+ * Removes `caches` together, as `removeCache` removes one, so a checkout's installs never go in part. Each is checked
+ * (`ready`, quick: Git, open files, who's at work) just before its own rename, with nothing slow between one rename and
+ * the next; only once all are aside is each walked again, and only once every walk passes is any removed. Each is
+ * noted before the first removal, so a crash finishes them all. Anything refused before the first removal puts back
+ * every folder still the one moved; a removal that fails keeps its note, for the next pass to finish, and puts back
+ * those not reached.
  */
-export async function removeCaches(caches: readonly CacheToRemove[], asideFile: string, walks: Walks, last: () => void): Promise<void> {
+export async function removeCaches(caches: readonly CacheToRemove[], asideFile: string, walks: Walks, checks: { ready?: (cache: CacheToRemove) => Promise<void>; last: () => void }): Promise<void> {
   const moved: MovedCache[] = []
+  const putAllBack = async (list: readonly MovedCache[]) => {
+    for (const each of [...list].reverse()) if (await stillMoved(each)) await putBack(each)
+  }
   try {
-    for (const cache of caches) moved.push(await moveAside(cache, walks, last))
+    for (const cache of caches) {
+      await checks.ready?.(cache)
+      moved.push(await moveAside(cache, checks.last))
+    }
+    for (const each of moved) await walkedAgain(each, walks)
   } catch (error) {
-    for (const each of moved.reverse()) await putBack(each)
+    await putAllBack(moved)
     throw error
   }
+  const records = moved.map((each) => ({ path: each.aside, ...each.identity }))
+  await noteAside(asideFile, (list) => [...list, ...records]).catch(() => undefined)
   for (const [index, each] of moved.entries()) {
-    await noteAside(asideFile, (list) => [...list, { path: each.aside, ...each.identity }]).catch(() => undefined)
+    const rest = moved.slice(index + 1)
+    const unnote = (gone: readonly MovedCache[]) => noteAside(asideFile, (list) => list.filter((entry) => !gone.some((one) => one.aside === entry.path))).catch(() => undefined)
     // Looked at once more as the note ends, just before the removal; those not reached yet go back.
     if (!await stillMoved(each)) {
-      await noteAside(asideFile, (list) => list.filter((entry) => entry.path !== each.aside)).catch(() => undefined)
-      for (const rest of moved.slice(index + 1)) await putBack(rest)
+      await unnote([each, ...rest])
+      await putAllBack(rest)
       throw new Error(`The folder aside was replaced; what's at ${each.aside} now is kept.`)
     }
-    await removeTree(each.aside)
-    await noteAside(asideFile, (list) => list.filter((entry) => entry.path !== each.aside)).catch(() => undefined)
+    try {
+      await removeTree(each.aside)
+    } catch (error) {
+      // Part of it may be gone: its note stays, so the next pass finishes it. The rest go back untouched.
+      await unnote(rest)
+      await putAllBack(rest)
+      throw error
+    }
+    await unnote([each])
   }
 }
 
-/** One cache moved aside and walked again there, or put back (or left as found) with why. */
-async function moveAside(cache: CacheToRemove, walks: Walks, last: () => void): Promise<MovedCache> {
+/** One cache moved aside, the very folder measured, or put back with why. Quick: nothing is walked. */
+async function moveAside(cache: CacheToRemove, last: () => void): Promise<MovedCache> {
   const moved: MovedCache = { ...cache, aside: join(dirname(cache.path), `.${basename(cache.path)}.mako-removing-${randomUUID()}`) }
   if (!sameIdentity(await folderIdentity(cache.path), cache.identity)) throw new Error("The folder was replaced while it was looked at.")
   last()
   await rename(cache.path, moved.aside)
   // What the rename took was at the folder's place a moment ago: if it isn't the folder measured, it goes back there.
   if (!await stillMoved(moved)) throw new Error(`The folder changed as it was moved aside; ${await putBack(moved)}.`)
-  const changed = await walks.cacheSize(moved.aside, CACHE_WALK_LIMIT).then((size) => size.nestedGit ? "holds a repository now" : size.stopped ? "couldn't be read through again" : undefined, () => "couldn't be read through again")
-  // A folder put in its place during the walk is someone else's, and is neither removed nor moved.
-  if (!await stillMoved(moved)) throw new Error(`The folder aside was replaced while it was walked; what's at ${moved.aside} now is kept.`)
-  if (changed) throw new Error(`The folder ${changed}; ${await putBack(moved)}.`)
   return moved
+}
+
+/**
+ * Walks a folder moved aside again, now that nothing reaches it by its old name: one holding a repository moved in
+ * since it was measured, or one that can't be read through, throws, and is put back with the rest. A folder put in its
+ * place during the walk is someone else's: it's neither removed nor moved.
+ */
+async function walkedAgain(moved: MovedCache, walks: Walks): Promise<void> {
+  const changed = await walks.cacheSize(moved.aside, CACHE_WALK_LIMIT).then((size) => size.nestedGit ? "holds a repository now" : size.stopped ? "couldn't be read through again" : undefined, () => "couldn't be read through again")
+  if (!await stillMoved(moved)) throw new Error(`The folder aside was replaced while it was walked; what's at ${moved.aside} now is kept.`)
+  if (changed) throw new Error(`The folder ${changed}; it was put back.`)
 }
 
 /**

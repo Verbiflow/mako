@@ -72,6 +72,9 @@ const HOLD_WORDS = {
   refused: "Its removal was refused; the next pass tries again.",
 } satisfies Record<DoneBuildHold, string>
 
+/** A folder that no longer qualifies just before it's moved: it, and the rest of its unit, simply stay. */
+class NoLongerStands extends Error {}
+
 class Held extends Error {
   readonly hold: DoneBuildHold
   constructor(hold: DoneBuildHold, reason = HOLD_WORDS[hold]) {
@@ -216,18 +219,23 @@ export class DoneBuildOutput {
       // on between it and the rename.
       const measured = await this.#qualifyUnit(unit)
       if (!measured) continue
-      // Every folder of the unit passes these before any is moved: a checkout's installs never go in part.
-      await guard()
-      const open = await this.#deps.openFiles?.().catch(() => null)
-      if (open === null) hold("in use", "Which files are open couldn't be read.")
-      for (const cache of unit) if (open?.some((file) => file === cache.path || file.startsWith(`${cache.path}${sep}`))) hold("in use", "A process has a file open in it.")
-      let stands = true
-      for (const cache of unit) if (await cacheStands(this.#deps.git, cache)) stands = false
-      if (!stands) continue
+      // Every folder of the unit passes these before any is moved, and each again just before its own rename, since
+      // a folder moved before it may have taken a moment: a checkout's installs never go in part.
+      const ready = async (cache: FoundCache) => {
+        await guard()
+        const open = await this.#deps.openFiles?.().catch(() => null)
+        if (open === null) hold("in use", "Which files are open couldn't be read.")
+        if (open?.some((file) => file === cache.path || file.startsWith(`${cache.path}${sep}`))) hold("in use", "A process has a file open in it.")
+        const kept = await cacheStands(this.#deps.git, cache)
+        if (kept) throw new NoLongerStands(kept)
+      }
       try {
-        await removeCaches(unit.map((cache, index) => ({ path: cache.path, identity: measured[index]!.identity, ...cache.kind && { kind: cache.kind } })), this.#deps.asideFile, this.#deps.walks, resting)
+        for (const cache of unit) await ready(cache)
+        const byPath = new Map(unit.map((cache) => [cache.path, cache]))
+        await removeCaches(unit.map((cache, index) => ({ path: cache.path, identity: measured[index]!.identity, ...cache.kind && { kind: cache.kind } })), this.#deps.asideFile, this.#deps.walks, { ready: (cache) => ready(byPath.get(cache.path)!), last: resting })
       } catch (error) {
         if (error instanceof Held) throw error
+        if (error instanceof NoLongerStands) continue
         hostWarn("storage", "a Done Thread's build output was kept", { thread, path: unit[0]!.path, folders: unit.length, error: errorMessage({ error }) })
         hold("refused", `Its removal was refused (${errorMessage({ error })}); the next pass tries again.`)
       }
