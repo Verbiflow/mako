@@ -326,7 +326,7 @@ function advance(host: Host, steps: Step[], indexes: number[]): LiveBatch {
   return {
     id: before.session.id,
     revision,
-    epoch: "e1",
+    epoch: before.epoch,
     updates,
     ...blocks !== before.blocks && { changedFrom: changedEntryStart(before.blocks, blocks), blockCount: blocks.length },
     ...Object.keys(sessionChanges).length && { sessionChanges },
@@ -380,29 +380,29 @@ function misplacedRests(projection: LiveProjection, expected: Expected): string[
 
 const desk = { conversations: 0, reads: 0, previews: 0, compared: 0 }
 let conversation = 0
+/** Two starts of one host, in the order `olderLiveVersion` reads them. */
+const FIRST_START = "g1.fixtureroot.a"
+const NEXT_START = "g2.fixtureroot.b"
 
-/** One seed's conversation, cut one way, heard in one form. */
-async function deskTrack(seed: number, partition: Partition, form: (typeof FORMS)[number]): Promise<void> {
-  const steps = rawStream(seed)
-  const batches = batchesOf(steps, partition, seed)
+/**
+ * One conversation the desk holds, the host that writes it, and the bridge between them. Reads stay out until `answer`
+ * lets them go, as of the host when they were asked or when they're answered.
+ */
+function deskRun(name: string) {
   const id = auditId(20_000 + conversation++)
-  const name = `seed ${seed}, ${partition}, ${form}`
   const session = { id, harness: "codex", nativeId: "native-1", cwd: "/fixture", title: "Fixture", status: "ready" as const, connection: "connected" as const, modes: [], currentMode: null, configOptions: [] }
-  const host: Host = { snapshot: { session, revision: 1, epoch: "e1", createdAt: 1, base: null, blocks: [], requests: [], permissions: [] } }
-  // Opened before its first batch, or halfway, once the host holds calls the reader gives as previews.
-  const opensAt = random(seed * 13 + 5)() < 0.5 ? 0 : Math.floor(batches.length / 2)
-  for (const indexes of batches.slice(0, opensAt)) advance(host, steps, indexes)
-
+  const host: Host = { snapshot: { session, revision: 1, epoch: FIRST_START, createdAt: 1, base: null, blocks: [], requests: [], permissions: [] } }
   const reader = new LiveHistoryReader()
-  const open: { input: LiveHistoryRead; release: () => Promise<void> }[] = []
+  const out: { input: LiveHistoryRead; asked: LiveSnapshot; answer: (as: LiveSnapshot) => Promise<void> }[] = []
   const answers: LiveSnapshot[] = []
+  const failures: string[] = []
   let calls = 0
   const liveRead: MakoBridge["liveRead"] = (_id, input) => {
     calls++
-    return new Promise((resolve) => open.push({ input, release: async () => {
-      const chunk = await reader.read(id, input, async () => host.snapshot)
+    return new Promise((resolve) => out.push({ input, asked: host.snapshot, answer: async (as) => {
+      const chunk = await reader.read(id, input, async () => as)
       if (input.kind === "snapshot") {
-        assert.equal(chunk.next, null, `${name}: a read that fits one part`)
+        if (chunk.next !== null) failures.push("a read that doesn't fit one part")
         answers.push(JSON.parse(chunk.data))
       }
       resolve(chunk)
@@ -410,51 +410,52 @@ async function deskTrack(seed: number, partition: Partition, form: (typeof FORMS
   }
   mock.method(getMako(), "liveRead", liveRead)
 
-  /** Until a pass makes no new call and leaves nothing open: every read answered, its queued work run, a retry fired. */
-  async function settle(): Promise<string[]> {
-    const found: string[] = []
+  /** Runs what the desk queued: a turn, the next retry, a turn. */
+  async function turn(): Promise<void> {
+    await tick()
+    mock.timers.tick(8_000)
+    await tick()
+  }
+
+  /** Lets every read out go, each answered as of `when`; a read the desk asks for meanwhile is answered too. */
+  async function answer(when: "asked" | "now" | LiveSnapshot = "now"): Promise<void> {
     for (let pass = 0; ; pass++) {
-      if (pass === 12) return [...found, "reads still going after 12 passes"]
+      if (pass === 12) {
+        failures.push("reads still going after 12 passes")
+        return
+      }
       const seen = calls
-      while (open.length) {
-        const read = open.shift()!
+      while (out.length) {
+        const read = out.shift()!
         if (read.input.kind === "snapshot") {
           const before = calls
           void hydrateLive(id, true)
-          if (calls !== before) found.push("asking again while a read is out read again")
+          if (calls !== before) failures.push("asking again while a read is out read again")
         }
-        await read.release()
+        await read.answer(when === "asked" ? read.asked : when === "now" ? host.snapshot : when)
       }
-      await tick()
-      mock.timers.tick(8_000)
-      await tick()
-      if (calls === seen && !open.length) return found
+      await turn()
+      if (calls === seen && !out.length) return
     }
   }
 
-  acpStore.set({ activeKey: id })
-  void hydrateLive(id)
-  const failures = await settle()
-  let expected: Expected | undefined = answers.at(-1)
-  let captured = new Map<Entry, string>()
-  let read = answers.length
-  const capture = () => {
-    expected = structuredClone(answers.at(-1)!)
-    captured = new Map(expected.blocks.map((block) => [block, JSON.stringify(block)]))
-    read = answers.length
-    desk.reads++
-    desk.previews += expected.blocks.filter((block) => block.type === "tool" && block.historyRest).length
+  /** What the desk holds after `heard`, the batch delivered as `form` hears it. */
+  function deliver(batch: LiveBatch, form: (typeof FORMS)[number], before: Pick<LiveSnapshot, "blocks" | "requests">): void {
+    const heard = form === "whole" ? batch : compactLiveBatch(batch, before)
+    applyLiveBatch(JSON.parse(JSON.stringify(heard)))
   }
-  if (expected) capture()
 
-  const compare = (step: string): boolean => {
+  /** The desk against E, once committed at `committed`: the transport, what's captured, the projection and its rests and calls. */
+  function compare(step: string, expected: Expected | undefined, captured: Map<Entry, string>, committed: { epoch: string; revision: number }): boolean {
     const found = failures.splice(0)
     const held = acpStore.get().conversations[id]
     if (!expected) found.push("never read")
     else if (held?.kind !== "live" || !held.hydrated) found.push("not hydrated")
     else {
-      if (held.revision !== host.snapshot.revision || held.epoch !== "e1") found.push(`not committed: at ${held.epoch} ${held.revision}, the host at e1 ${host.snapshot.revision}`)
-      const transport = (value: { blocks: Entry[]; base?: Expected["base"]; baseCoveredBlocks?: number; history?: Expected["history"]; requests?: readonly LiveRequest[] }) => JSON.parse(JSON.stringify({ blocks: value.blocks, base: value.base ?? null, baseCoveredBlocks: value.baseCoveredBlocks, history: value.history, requests: value.requests }))
+      if (held.revision !== committed.revision || held.epoch !== committed.epoch) found.push(`not committed: at ${held.epoch} ${held.revision}, expected ${committed.epoch} ${committed.revision}`)
+      if (out.length) found.push("a read still out")
+      const transport = (value: { blocks: Entry[]; base?: Expected["base"]; baseCoveredBlocks?: number; history?: Expected["history"]; requests?: readonly LiveRequest[] }) =>
+        JSON.parse(JSON.stringify({ blocks: value.blocks, base: value.base ?? null, baseCoveredBlocks: value.baseCoveredBlocks, history: value.history, requests: value.requests }))
       if (!isDeepStrictEqual(transport(held), transport(expected))) found.push("transport")
       for (const block of expected.blocks) {
         const was = captured.get(block)
@@ -474,31 +475,230 @@ async function deskTrack(seed: number, partition: Partition, form: (typeof FORMS
     if (found.length) misses.push(`desk, ${name}, ${step}: ${[...new Set(found)].join("; ")}`)
     return found.length === 0
   }
-  if (!compare("opened")) return
 
+  return { id, host, answers, deliver, answer, turn, compare, reads: () => calls, out: () => out.length,
+    open: () => {
+      acpStore.set({ activeKey: id })
+      void hydrateLive(id)
+    } }
+}
+
+/** E as a read leaves it, and what it captured, by identity: an entry no batch since touched is the same object. */
+function captureOf(answer: LiveSnapshot) {
+  const expected: Expected = structuredClone(answer)
+  desk.reads++
+  desk.previews += expected.blocks.filter((block) => block.type === "tool" && block.historyRest).length
+  return { expected, captured: new Map(expected.blocks.map((block) => [block, JSON.stringify(block)])) }
+}
+
+/** One seed's conversation, cut one way, heard in one form. */
+async function deskTrack(seed: number, partition: Partition, form: (typeof FORMS)[number]): Promise<void> {
+  const steps = rawStream(seed)
+  const batches = batchesOf(steps, partition, seed)
+  const run = deskRun(`seed ${seed}, ${partition}, ${form}`)
+  // Opened before its first batch, or halfway, once the host holds calls the reader gives as previews.
+  const opensAt = random(seed * 13 + 5)() < 0.5 ? 0 : Math.floor(batches.length / 2)
+  for (const indexes of batches.slice(0, opensAt)) advance(run.host, steps, indexes)
+  run.open()
+  await run.answer()
+  let { expected, captured } = captureOf(run.answers.at(-1)!)
+  let read = run.answers.length
+  const committed = () => ({ epoch: FIRST_START, revision: run.host.snapshot.revision })
+  if (!run.compare("opened", expected, captured, committed())) return
   for (const [index, indexes] of batches.slice(opensAt).entries()) {
-    const previous = host.snapshot
-    const batch = advance(host, steps, indexes)
-    const why = expected && readAgain(expected, batch)
-    const heard = form === "whole" ? batch : compactLiveBatch(batch, { blocks: previous.blocks, requests: previous.requests })
-    applyLiveBatch(JSON.parse(JSON.stringify(heard)))
-    failures.push(...await settle())
-    if (why) {
-      if (answers.length === read) failures.push(`no read for ${why}`)
-      else capture()
-    } else {
-      if (answers.length !== read) failures.push("read again where it could merge")
-      if (expected) expected = merged(expected, batch)
-      if (answers.length !== read) capture()
-    }
-    if (!compare(`batch ${index + 1} (steps ${indexes[0]! + 1}–${indexes.at(-1)! + 1})`)) return
+    const previous = run.host.snapshot
+    const batch = advance(run.host, steps, indexes)
+    const why = readAgain(expected, batch)
+    run.deliver(batch, form, previous)
+    await run.answer()
+    if (why && run.answers.length === read) misses.push(`desk, seed ${seed}, ${partition}, ${form}: no read for ${why}`)
+    if (!why && run.answers.length !== read) misses.push(`desk, seed ${seed}, ${partition}, ${form}: read again where it could merge`)
+    if (run.answers.length !== read) ({ expected, captured } = captureOf(run.answers.at(-1)!))
+    else expected = merged(expected, batch)
+    read = run.answers.length
+    if (!run.compare(`batch ${index + 1} (steps ${indexes[0]! + 1}–${indexes.at(-1)! + 1})`, expected, captured, committed())) return
   }
   desk.conversations++
 }
 
 for (const seed of SEEDS) for (const partition of PARTITIONS) for (const form of FORMS) await deskTrack(seed, partition, form)
-mock.timers.reset()
 console.log(`desk track: ${desk.conversations} of ${SEEDS.length * PARTITIONS.length * FORMS.length} conversations whole, ${desk.compared} committed steps compared, ${desk.reads} reads, ${desk.previews} previewed calls`)
+
+/*
+ * Recovery schedules. Each opens a seed's conversation halfway and then delivers its next batches out of the order the
+ * host wrote them: one dropped, late, behind a read that's out, or of another start. E follows the desk's rules for
+ * them, written here from live-recovery's: a batch at or before the revision held is past; the next one merges; one
+ * past it, or one that can't merge, waits and the conversation is read again; an accepted read is E, and what waited
+ * is then delivered again in the order it came; a read older than what's held is refused, and leaves E as it was but
+ * for the view, which it takes when every batch since the last read merged in order (`takeView`).
+ */
+const RECOVERIES = [
+  "dropped patch then read", "read ahead of the trigger", "late batch after recovery", "buffered replay in arrival order",
+  "a hole inside the buffer", "a rejected stale read then a fresh one", "history change", "carriesBase change", "another epoch",
+] as const
+type Recovery = (typeof RECOVERIES)[number]
+const recovered = new Map<Recovery, number>(RECOVERIES.map((recovery) => [recovery, 0]))
+
+/** The expected desk under a schedule: E, what it captured, the revision it holds, and what waits behind a read. */
+function expectedDesk(answer: LiveSnapshot) {
+  let { expected, captured } = captureOf(answer)
+  let committed = { epoch: answer.epoch ?? FIRST_START, revision: answer.revision }
+  let since = answer.revision
+  const waiting: LiveBatch[] = []
+  let reading = false
+  /** A batch delivered, by the rules; whether it asks for a read. */
+  const take = (batch: LiveBatch): void => {
+    const epoch = batch.epoch ?? committed.epoch
+    if (epoch === committed.epoch && batch.revision <= committed.revision) return
+    const mergeable = epoch === committed.epoch && batch.revision === committed.revision + 1 && !batch.historyChanged && batch.base === undefined && !readAgain(expected, batch)
+    if (mergeable) {
+      expected = merged(expected, batch)
+      committed = { epoch, revision: batch.revision }
+      return
+    }
+    waiting.push(batch)
+    reading = true
+  }
+  /** A read answered with `answer`. */
+  const read = (answer: LiveSnapshot): void => {
+    reading = false
+    const epoch = answer.epoch ?? committed.epoch
+    if (epoch === committed.epoch && answer.revision < committed.revision) {
+      // Refused; it lends its view where every batch since the last accepted read merged.
+      if (expected.history && answer.history && since <= answer.revision && answer.history.token !== expected.history.token)
+        expected = { ...expected, history: { ...expected.history, token: answer.history.token } }
+      return
+    }
+    ;({ expected, captured } = captureOf(answer))
+    committed = { epoch, revision: answer.revision }
+    since = answer.revision
+    const again = waiting.splice(0).filter((batch) => (batch.epoch ?? epoch) === epoch || olderThan(epoch, batch.epoch))
+    for (const batch of again) take(batch)
+  }
+  return { take, read, now: () => ({ expected, captured, committed, reading }) }
+}
+
+/** Whether a batch of start `batch` goes on after a read of start `held`: a newer start of the same host. */
+function olderThan(held: string, batch: string | undefined): boolean {
+  return held === FIRST_START && batch === NEXT_START
+}
+
+/** One schedule over one seed. */
+async function recovery(seed: number, schedule: Recovery, form: (typeof FORMS)[number]): Promise<void> {
+  const steps = rawStream(seed)
+  const batches = batchesOf(steps, "each", seed)
+  const run = deskRun(`seed ${seed}, ${schedule}, ${form}`)
+  const half = Math.floor(batches.length / 2)
+  for (const indexes of batches.slice(0, half)) advance(run.host, steps, indexes)
+  run.open()
+  await run.answer()
+  const model = expectedDesk(run.answers.at(-1)!)
+  let answered = run.answers.length
+  let made = half
+  let settled = 0
+  const check = (step: string) => {
+    const now = model.now()
+    return run.compare(step, now.expected, now.captured, now.committed)
+  }
+  if (!check("opened")) return
+  /** The host's next batch, with what the schedule changes of it; delivered or not. */
+  const write = (change: Partial<LiveBatch> = {}) => {
+    const before = run.host.snapshot
+    const indexes = batches[made++]
+    const batch = { ...(indexes ? advance(run.host, steps, indexes) : advance(run.host, steps, [])), ...change }
+    if (change.base !== undefined) run.host.snapshot = { ...run.host.snapshot, base: change.base }
+    return { batch, before }
+  }
+  const send = ({ batch, before }: ReturnType<typeof write>) => {
+    run.deliver(batch, form, before)
+    model.take(batch)
+  }
+  /** Every read out answered as of `when`, each one E reads, and what that left committed. */
+  const settle = async (when: "asked" | "now" | LiveSnapshot = "now") => {
+    const before = run.answers.length
+    await run.answer(when)
+    for (const answer of run.answers.slice(answered)) model.read(answer)
+    answered = run.answers.length
+    settled++
+    if (!model.now().reading) check(`settled ${settled}`)
+    return run.answers.length - before
+  }
+  /** Delivered without letting its read go: the read stays out until `settle`. */
+  const hold = async () => {
+    await run.turn()
+  }
+  let hit = false
+  if (schedule === "dropped patch then read") {
+    write()
+    send(write())
+    hit = (await settle()) === 1
+  } else if (schedule === "read ahead of the trigger") {
+    write()
+    send(write())
+    await hold()
+    const late = [write(), write()]
+    hit = (await settle("now")) === 1
+    for (const each of late) send(each)
+    await settle()
+  } else if (schedule === "late batch after recovery") {
+    const dropped = write()
+    send(write())
+    await settle()
+    send(dropped)
+    hit = (await settle()) === 0
+  } else if (schedule === "buffered replay in arrival order") {
+    write()
+    send(write())
+    await hold()
+    send(write())
+    send(write())
+    hit = (await settle("asked")) === 1 && run.host.snapshot.revision === model.now().committed.revision
+  } else if (schedule === "a hole inside the buffer") {
+    write()
+    send(write())
+    await hold()
+    write()
+    send(write())
+    hit = (await settle("asked")) === 2
+  } else if (schedule === "a rejected stale read then a fresh one") {
+    const old = run.host.snapshot
+    send(write())
+    send(write())
+    await settle()
+    void hydrateLive(run.id)
+    const refused = await settle(old)
+    void hydrateLive(run.id)
+    hit = refused === 1 && (await settle()) === 1
+  } else if (schedule === "history change") {
+    send(write({ historyChanged: true }))
+    hit = (await settle()) === 1
+  } else if (schedule === "carriesBase change") {
+    const base = { ref: { harness: "codex", nativeId: "native-1", path: "/records/rollout.jsonl", bytes: 10, updatedAt: "2026-12-23T00:00:10Z" },
+      entries: [{ type: "user" as const, id: "saved-1", text: "Earlier" }], start: 0, total: 1, hasEarlier: false }
+    send(write({ base }))
+    hit = (await settle()) === 1
+  } else {
+    // The host starts again: its numbering starts over under a newer start.
+    run.host.snapshot = { ...run.host.snapshot, epoch: NEXT_START, revision: 0 }
+    send(write({ epoch: NEXT_START }))
+    hit = (await settle()) === 1
+    send(write({ epoch: NEXT_START }))
+    await settle()
+  }
+  // Then the rest of its batches, in order.
+  while (made < batches.length) {
+    send(write(run.host.snapshot.epoch === NEXT_START ? { epoch: NEXT_START } : {}))
+    await settle()
+  }
+  if (model.now().reading) misses.push(`desk, seed ${seed}, ${schedule}, ${form}: E still waits on a read`)
+  if (check("after the schedule") && hit) recovered.set(schedule, (recovered.get(schedule) ?? 0) + 1)
+}
+
+const RECOVERY_SEEDS = SEEDS.slice(0, 8)
+for (const seed of RECOVERY_SEEDS) for (const schedule of RECOVERIES) for (const form of FORMS) await recovery(seed, schedule, form)
+mock.timers.reset()
+console.log("recovery schedules, conversations each went as its schedule says:")
+for (const [schedule, count] of recovered) console.log(`  ${schedule.padEnd(40)} ${count} of ${RECOVERY_SEEDS.length * FORMS.length}`)
 
 console.log(`reducer track, ${SEEDS.length} seeds; steps by family:`)
 for (const [family, count] of hits) console.log(`  ${family.padEnd(16)} ${count}`)
