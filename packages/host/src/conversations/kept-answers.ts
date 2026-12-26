@@ -2,13 +2,13 @@ import { mkdir, readFile, stat } from "node:fs/promises"
 import { dirname } from "node:path"
 import { writeFileAtomically } from "@mako/lazy/atomic-file"
 import { z } from "zod"
-import { HELD_ON_LOSS } from "./held-answers.js"
+import { HELD_ON_LOSS } from "./held-writes.js"
 
 /**
  * An answer to another device's or cloud Thread's approval or question, as this host was sending it: what it called
  * (`channel`, one held on loss, and `args`), as which operation (`operationId`, logged under `correlationId`), to which
  * runtime or cloud Thread (`owner`), for which account and device, and for a Fin, where it's opened from (`fin`: its
- * parent's conversation and its own Thread). What `HeldAnswers` names it by is made from these (`answerKey`), so the
+ * parent's conversation and its own Thread). What `HeldWrites` names it by is made from these (`answerKey`), so the
  * person's words are kept once.
  */
 const KeptAnswerSchema = z.lazy(() => z.object({
@@ -25,7 +25,7 @@ const KeptAnswerSchema = z.lazy(() => z.object({
 
 export type KeptAnswer = z.infer<typeof KeptAnswerSchema>
 
-/** What `HeldAnswers` names an answer by: what it sends, and to whom, so the same answer given again joins the first. */
+/** What `HeldWrites` names an answer by: what it sends, and to whom, so the same answer given again joins the first. */
 export function answerKey(owner: string, channel: string, args: readonly unknown[]): string {
   return JSON.stringify([owner, channel, args])
 }

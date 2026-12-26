@@ -1642,7 +1642,7 @@ stand-in model, so a harness that found a real sign-in never answers it.
 
 Each item's raw comparison (`scripts/lib/scorecard-compare.ts`) is made as it
 always was, and its sample, the card and the samples the report keeps come from
-it alone. `scripts/test-scorecard-raw.ts` replays thirty-seven fixed items through it
+it alone. `scripts/test-scorecard-raw.ts` replays thirty-eight fixed items through it
 on a fake clock and compares every byte it makes with a golden file recorded
 when it moved out of `scorecard-sync.ts`. Only then is the item read again,
 into the report's `later`, one record per sample, passes included: each desk's

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { AdmissionRefusedError, HostCallTimeoutError, OwnerUnavailableError } from "@mako/host/contracts/host-connection"
-import type { HeldAnswer } from "@mako/host/contracts/held-answers"
+import type { HeldWrite, WriteOf } from "@mako/host/contracts/held-writes"
 import { copySnapshot } from "@mako/host/contracts/copy-history"
 import { setImmediate as turn } from "node:timers/promises"
 import { createElement } from "react"
@@ -24,10 +24,10 @@ let answer: ((id: string) => LiveSnapshot) | undefined
 const read = (id: string) => answer ? Promise.resolve(answer(id)) : new Promise<LiveSnapshot>((done) => reads.push(done))
 let approvalCalls = 0
 /** What the host says it's sending, and the answers taken back from it. */
-let hostHeld: HeldAnswer[] = []
-const takenBack: HeldAnswer[] = []
+let hostHeld: HeldWrite[] = []
+const takenBack: WriteOf[] = []
 const legacy = { liveSnapshot: read, livePermission: async () => { approvalCalls++ },
-  heldAnswers: async (cancel?: HeldAnswer) => {
+  heldWrites: async (cancel?: WriteOf) => {
     if (cancel) takenBack.push(cancel)
     return hostHeld
   }, liveEarlier: (id: string) => read(id), liveTransfer: (id: string) => read(id), liveAcknowledgeAction: async () => {}, answerAgentAsk: async (id: string, ask: string, allow: boolean) => { const want = held(id)?.control?.asks?.find(each => each.id === ask)?.want; return want ? { outcome: "answered", ask, allow, want } : { outcome: "missing", ask } },
@@ -47,7 +47,7 @@ Object.assign(globalThis, { requestAnimationFrame: (run: () => void) => setTimeo
 const { acpStore, removeAcpConversation, updateAcpConversation } = await import("../src/state/acp-state")
 const recovery = await import("../src/state/live-recovery")
 const { letGoLive, readingLive, receiveLive, receivingLive } = await import("../src/state/live-door")
-const { answerLiveApproval, answerSending, heldAnswersChanged, readHeldAnswers, takeBackAnswer, useAnswerHeld } = await import("../src/state/live-approvals")
+const { answerLiveApproval, answerSending, heldAnswersChanged, heldAnswersRead, takeBackAnswer, useAnswerHeld } = await import("../src/state/live-approvals")
 const { answerAgentAsk } = await import("../src/state/agent-ask-cards")
 const { threadMoveStepped, threadReturnStepped } = await import("../src/state/cloud-moves")
 const { threadContinueStepped } = await import("../src/state/cloud-continues")
@@ -194,7 +194,7 @@ async function through(what: string, id: string, act: () => void | Promise<void>
     return call.promise
   }
   const allow = { kind: "choice", optionId: "allow" } as const
-  const held = { conversationId: id, requestId: "held" }
+  const held = { kind: "answer" as const, conversationId: id, requestId: "held" }
   const first = answerLiveApproval(id, "held", allow)
   await settle()
   assert.equal(answerSending("held"), true, "the card says it's sending")
@@ -221,8 +221,7 @@ async function through(what: string, id: string, act: () => void | Promise<void>
   heldAnswersChanged([held])
   calls[2]!.reject(new HostCallTimeoutError(true))
   await lost
-  hostHeld = []
-  await readHeldAnswers()
+  await heldAnswersRead([])
   assert.equal(answerSending("held"), false, "gone with the host that held it: the card asks again")
 
   // Held, then taken back from the card: the host is told, and the card asks again once it says so.
@@ -233,12 +232,12 @@ async function through(what: string, id: string, act: () => void | Promise<void>
   assert.equal(answerSending("held"), false)
 
   // Taken back while its host is away: nothing throws, and the card shows what its host last said until it's back.
-  const holds = legacy.heldAnswers
-  legacy.heldAnswers = async () => { throw new Error("The host stopped") }
+  const holds = legacy.heldWrites
+  legacy.heldWrites = async () => { throw new Error("The host stopped") }
   heldAnswersChanged([{ ...held, waiting: true }])
   await takeBackAnswer("held")
   assert.equal(answerSending("held"), true, "still on its way, as its host last said")
-  legacy.heldAnswers = holds
+  legacy.heldWrites = holds
   heldAnswersChanged([])
 
   // Taken back after a try may have reached the device: a window that stopped waiting for it reads it back, since it may
@@ -246,18 +245,18 @@ async function through(what: string, id: string, act: () => void | Promise<void>
   let readBack = 0
   const reading = legacy.liveSnapshot
   legacy.liveSnapshot = (asked: string) => (readBack++, reading(asked))
-  for (const unconfirmed of [true, false]) {
+  for (const perhapsTaken of [true, false]) {
     const given = answerLiveApproval(id, "held", allow)
     await settle()
     heldAnswersChanged([held])
-    assert.equal(calls.length, unconfirmed ? 4 : 5, "sent")
+    assert.equal(calls.length, perhapsTaken ? 4 : 5, "sent")
     calls.at(-1)!.reject(new HostCallTimeoutError(true))
     await given
     readBack = 0
-    heldAnswersChanged([], { ...held, outcome: "cancelled", reason: "You took your answer back before it was sent.", ...unconfirmed && { unconfirmed } })
+    heldAnswersChanged([], { ...held, outcome: "cancelled", reason: "You took your answer back before it was sent.", ...perhapsTaken && { perhapsTaken } })
     await settle()
     assert.equal(answerSending("held"), false)
-    assert.equal(readBack, unconfirmed ? 1 : 0, unconfirmed ? "perhaps taken: read back" : "not sent: nothing to read")
+    assert.equal(readBack, perhapsTaken ? 1 : 0, perhapsTaken ? "perhaps taken: read back" : "not sent: nothing to read")
   }
 
   // The window that gave the answer offers Take back as soon as its host says the answer waits, with its own call still
@@ -338,7 +337,7 @@ async function through(what: string, id: string, act: () => void | Promise<void>
   assert.equal(stored.size, 1, "left in the profile's storage as it goes")
   const beforeOpen = toast.getHistory().length
   const opened = await windowOf("opened")
-  await opened.readHeldAnswers()
+  await opened.heldAnswersRead([])
   await settle()
   assert.deepEqual(titles(beforeOpen), [], "nothing said by the window that opened")
   assert.equal(stored.size, 1, "nor taken up")
@@ -359,7 +358,7 @@ async function through(what: string, id: string, act: () => void | Promise<void>
   // The app starts again within seconds: the answer is younger than a call can be out, so it waits till it's older.
   clock.ahead = 44_950
   const started = await windowOf("started")
-  await started.readHeldAnswers()
+  await started.heldAnswersRead([])
   await settle()
   assert.deepEqual(titles(before), [], "not yet: a window's call could still be out for it")
   clock.ahead = 46_000
@@ -369,7 +368,7 @@ async function through(what: string, id: string, act: () => void | Promise<void>
   assert.equal(stored.size, 0, "and taken out")
   Date.now = realNow
   // The window from before, still open, doesn't say it again.
-  await readHeldAnswers()
+  await heldAnswersRead([])
   await settle()
   assert.equal(toast.getHistory().length, before + 1, "said once")
   Reflect.deleteProperty(globalThis, "localStorage")

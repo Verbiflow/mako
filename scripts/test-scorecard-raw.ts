@@ -69,6 +69,9 @@ assert.equal(at(36).writeMs, undefined, "an answer the owner never holds has no 
 const card = z.array(z.object({ kind: z.string(), writes: z.array(z.unknown()) }).loose()).parse(replayed.raw.card)
 const writes = (kind: string) => card.find((row) => row.kind === kind)?.writes.length
 assert.equal(writes("watcher-send"), 3, "the card lists each disturbed write")
+assert.equal(at(38).outcome, "applied", "an answer made while the owner's link blips goes through")
+assert.deepEqual(replayed.raw.links.filter((each) => each.item === 38 && each.link === "owner").map((each) => each.did), ["freeze", "down", "up"], "the owner's link froze, dropped and came back")
+assert.match(replayed.raw.table, /\| owner relinks \|/, "the table has the owner-relink column")
 assert.ok(replayed.raw.links.some((each) => each.did === "freeze") && replayed.raw.links.some((each) => each.did === "cut"), "the links were cut and stalled")
 assert.ok(replayed.raw.retained.length > 0 && replayed.raw.retained.length < samples.length, "the report keeps some samples and not others")
 console.log(`the raw comparison's ${bytes.length} bytes match the golden, over ${FIXTURES.length} items`)

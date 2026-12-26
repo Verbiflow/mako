@@ -64,7 +64,7 @@ const CATALOGUED_FRESH_MS = 10 * 60_000
 
 /** The domains every window uses, built together, and what the socket asks of them. */
 export interface Core {
-  route(channel: HostChannel, args: unknown[]): Promise<RoutedCall>
+  route(channel: HostChannel, args: unknown[], here?: true): Promise<RoutedCall>
   presentHistory<Result>(value: Result): Result
   /** What a window on this Mac reads: a signed file, or a path in its open workspace (`readWindowFile`). */
   file(request: Request, client?: string): Promise<Response>

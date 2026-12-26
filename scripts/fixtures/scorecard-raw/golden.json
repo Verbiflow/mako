@@ -991,6 +991,26 @@
    "complete": true,
    "outcome": "applied",
    "writeMs": 5
+  },
+  {
+   "kind": "approval",
+   "round": 1,
+   "disturbance": "owner-blip",
+   "markers": [
+    "mkask38w1",
+    "mkask38w2"
+   ],
+   "ownerAt": [
+    1750370000205,
+    1750370007215
+   ],
+   "watcherAt": [
+    1750370000245,
+    1750370007255
+   ],
+   "complete": true,
+   "outcome": "applied",
+   "writeMs": 15
   }
  ],
  "progress": [
@@ -1030,7 +1050,8 @@
   "watcher-send #34 (owner-stall): watcher drew 0/4, complete true, error the watcher's write: watcher call: the stand-in refuses it",
   "question #35 (cut): watcher drew 0/3, complete null, error the watcher never drew the question",
   "question #36 (none): watcher drew 3/3, complete true",
-  "watcher-send #37 (stall): watcher drew 4/4, complete true"
+  "watcher-send #37 (stall): watcher drew 4/4, complete true",
+  "approval #38 (owner-blip): watcher drew 2/2, complete true"
  ],
  "asks": [
   {
@@ -2980,6 +3001,80 @@
    },
    "at": 1750360010500,
    "times": 1
+  },
+  {
+   "item": 38,
+   "side": "owner",
+   "op": "call",
+   "args": {
+    "channel": "mako:live-prompt",
+    "args": [
+     "conversation-approvals",
+     "request-38",
+     "CARD-approval-38 please",
+     []
+    ]
+   },
+   "at": 1750370000200,
+   "times": 1
+  },
+  {
+   "item": 38,
+   "side": "watcher",
+   "op": "approval",
+   "args": {
+    "conversation": "conversation-approvals"
+   },
+   "at": 1750370007200,
+   "times": 1
+  },
+  {
+   "item": 38,
+   "side": "watcher",
+   "op": "call",
+   "args": {
+    "channel": "mako:live-permission",
+    "args": [
+     "conversation-approvals",
+     "permission",
+     {
+      "kind": "choice",
+      "optionId": "allow"
+     }
+    ]
+   },
+   "at": 1750370007200,
+   "times": 1
+  },
+  {
+   "item": 38,
+   "side": "owner",
+   "op": "idle",
+   "args": {
+    "id": "conversation-approvals"
+   },
+   "at": 1750370007700,
+   "times": 1
+  },
+  {
+   "item": 38,
+   "side": "owner",
+   "op": "items",
+   "args": {
+    "conversation": "conversation-approvals"
+   },
+   "at": 1750370008700,
+   "times": 1
+  },
+  {
+   "item": 38,
+   "side": "watcher",
+   "op": "items",
+   "args": {
+    "conversation": "conversation-approvals"
+   },
+   "at": 1750370008700,
+   "times": 1
   }
  ],
  "links": [
@@ -3186,6 +3281,42 @@
    "link": "direct",
    "did": "thaw",
    "at": 1750360009000
+  },
+  {
+   "item": 38,
+   "link": "owner",
+   "did": "freeze",
+   "at": 1750370000200
+  },
+  {
+   "item": 38,
+   "link": "direct",
+   "did": "freeze",
+   "at": 1750370000200
+  },
+  {
+   "item": 38,
+   "link": "owner",
+   "did": "down",
+   "at": 1750370002200
+  },
+  {
+   "item": 38,
+   "link": "direct",
+   "did": "down",
+   "at": 1750370002200
+  },
+  {
+   "item": 38,
+   "link": "owner",
+   "did": "up",
+   "at": 1750370007200
+  },
+  {
+   "item": 38,
+   "link": "direct",
+   "did": "up",
+   "at": 1750370007200
   }
  ],
  "card": [
@@ -3198,6 +3329,7 @@
    "cut": "0/1",
    "stall": null,
    "ownerStall": null,
+   "ownerBlip": null,
    "writeMs": [],
    "openMs": [],
    "writes": [],
@@ -3212,6 +3344,7 @@
    "cut": null,
    "stall": null,
    "ownerStall": null,
+   "ownerBlip": null,
    "writeMs": [],
    "openMs": [],
    "writes": [],
@@ -3226,6 +3359,7 @@
    "cut": null,
    "stall": null,
    "ownerStall": null,
+   "ownerBlip": null,
    "writeMs": [],
    "openMs": [],
    "writes": [],
@@ -3242,6 +3376,7 @@
    "cut": null,
    "stall": null,
    "ownerStall": null,
+   "ownerBlip": null,
    "writeMs": [],
    "openMs": [
     0
@@ -3260,6 +3395,7 @@
    "cut": "1/1",
    "stall": null,
    "ownerStall": null,
+   "ownerBlip": null,
    "writeMs": [],
    "openMs": [],
    "writes": [],
@@ -3276,6 +3412,7 @@
    "cut": null,
    "stall": "1/1",
    "ownerStall": null,
+   "ownerBlip": null,
    "writeMs": [],
    "openMs": [],
    "writes": [],
@@ -3290,6 +3427,7 @@
    "cut": null,
    "stall": null,
    "ownerStall": "0/1",
+   "ownerBlip": null,
    "writeMs": [],
    "openMs": [],
    "writes": [],
@@ -3306,6 +3444,7 @@
    "cut": "0/1",
    "stall": "1/1",
    "ownerStall": null,
+   "ownerBlip": null,
    "writeMs": [],
    "openMs": [],
    "writes": [
@@ -3329,6 +3468,7 @@
    "cut": "1/2",
    "stall": null,
    "ownerStall": null,
+   "ownerBlip": "1/1",
    "writeMs": [
     15
    ],
@@ -3336,6 +3476,11 @@
    "writes": [
     {
      "disturbance": "cut",
+     "outcome": "applied",
+     "writeMs": 15
+    },
+    {
+     "disturbance": "owner-blip",
      "outcome": "applied",
      "writeMs": 15
     }
@@ -3356,6 +3501,7 @@
    "cut": null,
    "stall": "1/2",
    "ownerStall": "0/1",
+   "ownerBlip": null,
    "writeMs": [
     5,
     5,
@@ -3381,7 +3527,7 @@
    "errors": []
   }
  ],
- "table": "| kind | shown | complete | p50 ms | p90 ms | link cut | watcher asleep | owner asleep |\n|---|---|---|---|---|---|---|---|\n| text | 14/15 | no | 40 | 40 | 0/1 | - | - |\n| thinking | 40/40 | yes | 40 | 40 | - | - | - |\n| command | 0/2 | unknown | - | - | - | - | - |\n| large-output | 4/6 | unknown | 40 | 40 | - | - | - |\n| edit | 20/20 | unknown | 40 | 40 | 1/1 | - | - |\n| plan | 0/0 | yes | - | - | - | 1/1 | - |\n| image | 4/4 | no | 40 | 40 | - | - | 0/1 |\n| question | 6/9 | unknown | 40 | 40 | 0/1 | 1/1 | - |\n| approval | not opened (3/10) | unknown | 40 | 40 | 1/2 | - | - |\n| watcher-send | 12/12 | no | 40 | 40 | - | 1/2 | 0/1 |\n\nlisted by the watcher's desk after its owner was asked to create it: main 1234 ±3 ms, approvals 2345 ±3 ms (from its latest listing: the desk dropped it and listed it again)",
+ "table": "| kind | shown | complete | p50 ms | p90 ms | link cut | watcher asleep | owner asleep | owner relinks |\n|---|---|---|---|---|---|---|---|---|\n| text | 14/15 | no | 40 | 40 | 0/1 | - | - | - |\n| thinking | 40/40 | yes | 40 | 40 | - | - | - | - |\n| command | 0/2 | unknown | - | - | - | - | - | - |\n| large-output | 4/6 | unknown | 40 | 40 | - | - | - | - |\n| edit | 20/20 | unknown | 40 | 40 | 1/1 | - | - | - |\n| plan | 0/0 | yes | - | - | - | 1/1 | - | - |\n| image | 4/4 | no | 40 | 40 | - | - | 0/1 | - |\n| question | 6/9 | unknown | 40 | 40 | 0/1 | 1/1 | - | - |\n| approval | not opened (3/10) | unknown | 40 | 40 | 1/2 | - | - | 1/1 |\n| watcher-send | 12/12 | no | 40 | 40 | - | 1/2 | 0/1 | - |\n\nlisted by the watcher's desk after its owner was asked to create it: main 1234 ±3 ms, approvals 2345 ±3 ms (from its latest listing: the desk dropped it and listed it again)",
  "retained": [
   {
    "kind": "text",

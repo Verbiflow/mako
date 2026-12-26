@@ -373,4 +373,6 @@ export const FIXTURES: readonly Fixture[] = [
   { kind: "question", writeWhileDown: true, holds: [false] },
   // 37. A message the watcher sends while asleep.
   { kind: "watcher-send", disturbance: "stall", writeWhileDown: true },
+  // 38. The watcher's answer to an approval while the owner's link drops for a few seconds and is back.
+  { kind: "approval", disturbance: "owner-blip" },
 ]

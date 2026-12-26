@@ -61,9 +61,10 @@ import { scriptedModel, type ScriptedReply } from "./scripted-model.ts"
  * Kinds: streamed text, thinking, a command and its output, a large output (its rest read as its row opens), a file edit
  * and its diff, a plan, an image a tool viewed (complete when both desks load the same bytes), a question, an approval
  * (asked on the owner, answered from the watcher), and a message sent from the watcher.
- * Then each kind again while the watcher's link is cut, while it is stalled as a sleeping computer's is, and while the
- * owner's is; `--disturb-rounds <n>` does each disturbance n times, to measure a race one pass rarely meets. The
- * report says which is shown, complete, its p50 and p90, and how many of n survived (an item whose owner turn failed apart).
+ * Then each kind again while the watcher's link is cut, while it is stalled as a sleeping computer's is, while the
+ * owner's is, and while the owner's drops and is back seconds later (`owner-blip`); `--disturb-rounds <n>` does each
+ * disturbance n times, to measure a race one pass rarely meets. The report says which is shown, complete, its p50 and
+ * p90, and how many of n survived (an item whose owner turn failed apart).
  *
  * Every device reaches the fake gateway through a TCP link in the driver that the driver can cut or stall. A device
  * over SSH reaches it through a reverse tunnel to that link, so nothing listens beyond loopback on either computer.
@@ -1497,7 +1498,7 @@ async function driver(): Promise<void> {
   const ownerHeld = await attempt(() => owner.ask("held", { conversation }))
   progress(`the owner's host holds ${JSON.stringify(ownerHeld)}`)
   const steadyBytes = { ownerUp: ownerLink.bytes.up - bytesBefore.owner.up, watcherDown: watcherLink.bytes.down - bytesBefore.watcher.down, ...(directLink && { directDown: directLink.bytes.down - (bytesBefore.direct.down ?? 0) }), delivered }
-  for (const disturbance of ["cut", "stall", "owner-stall"] as const)
+  for (const disturbance of ["cut", "stall", "owner-stall", "owner-blip"] as const)
     for (let round = 0; round < DISTURB_ROUNDS; round++) for (const kind of kinds) await item(kind, round, disturbance)
   wholeLoop.disable()
   const ms = (ns: number) => Math.round(ns / 1e4) / 100

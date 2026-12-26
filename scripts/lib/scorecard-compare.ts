@@ -103,8 +103,8 @@ export type Later = {
 /** The families each desk drew as the raw comparison read them. */
 type Drew = { mine?: Record<string, string>; theirs?: Record<string, string> }
 
-/** What a link does while an item is made: nothing, cut the watcher's, or stall the watcher's or the owner's. */
-export type Disturbance = "none" | "cut" | "stall" | "owner-stall"
+/** What a link does while an item is made: nothing, cut the watcher's, stall either's, or drop the owner's for seconds. */
+export type Disturbance = "none" | "cut" | "stall" | "owner-stall" | "owner-blip"
 /** A link the driver relays a device through, which it can cut, stall, or keep down for a while. */
 export type Link = { cut: () => void; freeze: () => void; thaw: () => void; down: () => void; up: () => void }
 /** What the comparison asks of a device: its name, the markers its desk drew, the revisions it held, and its ops. */
@@ -151,7 +151,7 @@ export function sampler<D extends Desk>(sampling: Sampling<D>) {
   }
   let n = 0
   /** One item of `kind`: made on the owner, timed on both desks, compared once both settle. */
-  const item = async (kind: Kind, round: number, disturbance: "none" | "cut" | "stall" | "owner-stall") => {
+  const item = async (kind: Kind, round: number, disturbance: "none" | "cut" | "stall" | "owner-stall" | "owner-blip") => {
     n += 1
     const id = kind === "approval" ? approvals : conversation
     const markers = markersOf(kind, n)
@@ -189,6 +189,18 @@ export function sampler<D extends Desk>(sampling: Sampling<D>) {
           await sleep(8_000)
           ownerLink.thaw()
           directLink?.thaw()
+        }
+        if (disturbance === "owner-blip") {
+          // The owner's link drops with the watcher's write on its way to it (held in the frozen link, a second after
+          // the write), and is back five seconds later: well within the account's quiet threshold, so never said quiet.
+          ownerLink.freeze()
+          directLink?.freeze()
+          await sleep(2_000)
+          ownerLink.down()
+          directLink?.down()
+          await sleep(5_000)
+          ownerLink.up()
+          directLink?.up()
         }
       }
       let disturbed = disturbance === "none" || during ? Promise.resolve() : sleep(200).then(disturb)
@@ -450,6 +462,7 @@ export function scoreCard({ kinds, samples, notOpened, opens, watcher }: { kinds
       cut: survived("cut"),
       stall: survived("stall"),
       ownerStall: survived("owner-stall"),
+      ownerBlip: survived("owner-blip"),
       writeMs: steady.flatMap((sample) => (sample.writeMs === undefined ? [] : [sample.writeMs])),
       openMs: steady.flatMap((sample) => (sample.openMs === undefined ? [] : [sample.openMs])),
       // Each write the watcher made under a disturbance: whether it went through, and how long until the owner drew it.
@@ -458,8 +471,8 @@ export function scoreCard({ kinds, samples, notOpened, opens, watcher }: { kinds
       errors: steady.flatMap((sample) => (sample.error ? [sample.error] : [])),
     }
   })
-  const table = ["| kind | shown | complete | p50 ms | p90 ms | link cut | watcher asleep | owner asleep |", "|---|---|---|---|---|---|---|---|",
-    ...card.map((row) => `| ${row.kind} | ${row.shown} | ${row.complete} | ${row.p50 ?? "-"} | ${row.p90 ?? "-"} | ${row.cut ?? "-"} | ${row.stall ?? "-"} | ${row.ownerStall ?? "-"} |`),
+  const table = ["| kind | shown | complete | p50 ms | p90 ms | link cut | watcher asleep | owner asleep | owner relinks |", "|---|---|---|---|---|---|---|---|---|",
+    ...card.map((row) => `| ${row.kind} | ${row.shown} | ${row.complete} | ${row.p50 ?? "-"} | ${row.p90 ?? "-"} | ${row.cut ?? "-"} | ${row.stall ?? "-"} | ${row.ownerStall ?? "-"} | ${row.ownerBlip ?? "-"} |`),
     "", `listed by the watcher's desk after its owner was asked to create it: ${listedWords("main", opens.main.listedMs, watcher.bound, opens.main.relisted === true)}, ${listedWords("approvals", opens.approvals.listedMs, watcher.bound, opens.approvals.relisted === true)}`].join("\n")
   return { card, table }
 }

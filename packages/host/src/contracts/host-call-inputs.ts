@@ -3260,10 +3260,14 @@ const inputs = {
         clientKey: z.string(),
       }),
     ]),
-  "mako:held-answers": () =>
+  "mako:held-writes": () =>
     z.tuple([
       z
-        .object({ conversationId: z.string(), requestId: z.string() })
+        .object({
+          kind: z.union([z.literal("answer"), z.literal("message")]),
+          conversationId: z.string(),
+          requestId: z.string(),
+        })
         .optional(),
     ]),
   "mako:hook-act": () =>
@@ -3694,6 +3698,18 @@ const inputs = {
           ]),
         }),
       ]),
+    ]),
+  "mako:live-resend": () =>
+    z.tuple([
+      z.string(),
+      z.string(),
+      z.union([z.literal("mako:live-action"), z.literal("mako:live-prompt")]),
+      z.array(
+        z.union([
+          z.object({ kind: z.literal("absent") }),
+          z.object({ kind: z.literal("value"), value: z.json() }),
+        ])
+      ),
     ]),
   "mako:live-review": () =>
     z.tuple([
@@ -6757,7 +6773,7 @@ const domains = /* @__PURE__ */ new Map<HostChannel, HostMethodDomain>([
   ["mako:harness-update", "harnesses"],
   ["mako:harness-updates", "harnesses"],
   ["mako:harnesses-act", "conversations"],
-  ["mako:held-answers", "conversations"],
+  ["mako:held-writes", "conversations"],
   ["mako:hook-act", "tools"],
   ["mako:host-log-path", "application"],
   ["mako:install-update", "application"],
@@ -6806,6 +6822,7 @@ const domains = /* @__PURE__ */ new Map<HostChannel, HostMethodDomain>([
   ["mako:live-prompt", "conversations"],
   ["mako:live-prompt-versions", "conversations"],
   ["mako:live-read", "conversations"],
+  ["mako:live-resend", "conversations"],
   ["mako:live-review", "conversations"],
   ["mako:live-rewind", "conversations"],
   ["mako:live-rewind-preview", "conversations"],
