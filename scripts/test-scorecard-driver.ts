@@ -178,11 +178,14 @@ async function run(end: End): Promise<{ took: number; stops: string[] }> {
       assert.ok(naming().some((row) => Number(row.trim().split(/\s+/)[0]) === owner.device), `the owner's device is the run's (${what})`)
       process.kill(owner.device, "SIGKILL")
     } else process.kill(-(driver.pid ?? 0), "SIGINT")
-    /** Writes `file` once the run has said `line`, or has ended: a step that must come after what the line says. When. */
+    /**
+     * Writes `file` once the run has said `line`, or has ended: a step that must come after what the line says. Resolves
+     * with when it wrote it, a little after the line was said, or with nothing if the run ended without saying it.
+     */
     const afterLine = async (line: string, file: string) => {
       while (driver.exitCode === null && !said.includes(line)) await pause(100)
       signal(file)
-      return Date.now()
+      return said.includes(line) ? Date.now() : undefined
     }
     const steps = Promise.all([
       // The owner's host listens, and the watcher's exits, only once each device's stop is waiting on it.
@@ -195,7 +198,11 @@ async function run(end: End): Promise<{ took: number; stops: string[] }> {
       end === "killed" && afterLine("[watcher] its stop has begun", "listen"),
     ])
     const [code] = await Promise.race([exited, sleep(170_000).then(() => [undefined])])
-    const [, , , slowBegan] = await steps
+    const stepped = await steps
+    // Each step came after its line, not after a run that ended without saying it: the killed run's SIGTERM is held
+    // against when its line was said.
+    assert.ok(!stepped.includes(undefined), `the run said each line its steps wait for (${what}): ${said.slice(-3_000)}`)
+    const slowBegan = stepped[3]
     const took = Date.now() - sent
     const stops = [...said.matchAll(/^.*host \d+ (stopped in|didn't stop).*$/gm)].map((match) => match[0])
     assert.equal(code, end === "killed" ? 1 : 130, `the run ends as ${end === "killed" ? "a lost device" : "Ctrl-C"} ends it (${what}): ${said.slice(-3_000)}`)
