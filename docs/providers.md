@@ -1707,10 +1707,10 @@ The host result and `mako agents status --json` keep their original fields.
 Status makes no call to a Fin. It counts a cloud Fin as `unconfirmed`
 when its cached working flag conflicts with a reading of zero running
 machines or a check could not reach its owner, and as `asleep` when a
-passive look found its machine asleep. When several listed Fins
-share that same explanation and no listed unconfirmed Fin differs, compact
-MCP status gives it once in `unconfirmedWhy`. Otherwise each has its own
-`why`. Detailed status keeps each reason and last report on its row.
+passive look found its machine asleep. When several listed Fins in one
+of those states share the same explanation and none listed in that state
+differs, compact MCP status gives it once, in `unconfirmedWhy` or
+`asleepWhy`. Otherwise each has its own `why`. Detailed status keeps each reason and last report on its row.
 A report can arrive before its turn ends, and a machine count identifies
 no particular turn. Neither releases a slot in `room.tree`. A passive
 `agents_list` can confirm work or its end once the owner is available.
