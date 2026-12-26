@@ -1247,7 +1247,9 @@ async function standingSetAside(): Promise<void> {
     assert.notEqual(edge()?.closedAt, undefined, "a queued notice that it's at work doesn't reopen a closed edge")
     console.log("set aside: a cloud Fin's notice that it was at work left its closed edge closed")
 
-    // A stop kept for it: a notice that it's idle, of its newest turn, doesn't settle the stop or what it does.
+    // A stop kept for it: a notice that it's idle, of its newest turn, doesn't settle the stop or what it does. This
+    // holds the pair, not the kept-stop check in standingHeard alone: the notice resends the stop first (`stopHeard`),
+    // and the send in flight sets the notice aside, so the case passes without that check as long as the resend stays.
     store.reopenEdge(child, Date.now())
     cloud.disconnected = true
     const stopped = await mac.world.agents.stop(apex.caller, { child, reason: "Not needed now." })
