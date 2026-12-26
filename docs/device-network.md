@@ -414,6 +414,55 @@ in memory. It requires zero owner calls and zero repeated copy reads across 128 
 
 ### Following a conversation
 
+A desktop follows another device's conversation once the account's list names it. On a slow link that list reaches
+it seconds after the owner reported the conversation, so a read made before then goes to this host, which has none,
+and the desk reads it again when it's listed only if it's still the one on screen. A read of the list that fails is
+read again on a sign that what it lacked may be back, never on a timer of its own (`#cure` in `cloud-conversations.ts`,
+`usage/cloud-failure.ts`). There are three signs:
+- the cloud answering the account's link's heartbeat, for no answer or a busy cloud;
+- the cloud answering another of this Mac's calls begun after the read it's heard against began: one heard while a read
+  is out must have begun after that read did. The read's own calls (the list, the devices beside it and their token)
+  never count;
+- the account relaying a change on its stream.
+
+Each gives one read for each way the list fails in a row. A read a sign gave that fails the same way says the sign
+wasn't what it lacked, so a cloud that answers everything but the list is read a few times, not on every answer. Only
+when the list's last read failed while the cloud failed other calls the same way (no answer, busy, or its server
+failing) does the cloud answering again give each sign its read back, once, and only a call begun after the list's
+read says it answers again. The read's own calls neither mark the cloud down nor say it's back: the devices' read
+failing with the list would make every other answer give the signs back, and answering would wipe an outage another
+call is still in. That's a known choice with one cost: the token refresh (`devices.token`) serves every call, so an
+outage that begins once the token is stale shows only as its failures and marks nothing, and the cloud answering again
+gives no sign back. The list is still read on the next sign, and once none is left Diagnostics offers Read the list
+again. An on-demand devices read outside a list read isn't a sign either; any other call answering is, and so is the pong
+for a list that went unanswered or found the cloud busy. A call heard answering as its answer began whose body then
+stalled or broke off (`cloud.answer`) marks the cloud unreachable, as no answer does, so the call that answers after
+it gives the signs back to a list that failed with it; the list's own calls stalling say nothing of the rest. A
+refusal, an answer this build can't read, or a list that failed while the rest answered is the list's own, so another
+route failing and answering again, as a polled one may every 45 s, never reads it. A busy cloud that says when to ask
+again (`Retry-After`) is read again then: its own time, not a guess. That time is one more sign, spent like the
+others, so a cloud that keeps saying "now" is read once more, not back to back. It holds to a wait of ten minutes at
+most (`LONGEST_LIST_WAIT_MS`): within them the row offers nothing, since the list reads itself soon and a read now
+would ask a busy cloud inside the wait it asked for; a longer time is taken as none. A read sooner (the person's, or
+another sign's) that is busy again and names no time leaves the promised read standing; one that names a time moves
+it, and no older timer is left to read a later run. Failing another way starts a new run with its own reads, and
+another account's list starts afresh. A change reads the list too, whatever the kind: a new link, a wake, the network
+changing, a gap, another account or a relist. A read the heartbeat alone repeated would go every 5 s while this Mac's
+ownership waits, and one on every answer would go as often as the host calls the cloud.
+
+Meanwhile the `thread-list` sync area stands as failing, in words for each kind. Reads that fail the same way again
+write no line: Diagnostics counts them. There's a line when it starts failing, each time how it fails changes, and when
+it's read whole again, saying how many reads failed (`docs/tracing.md`). While a sign may still come, the words say what
+reads it; once every sign has had its read, they say the cloud answers the rest but not the list, and Diagnostics offers
+Read the list again, its one fix, rather than promise a read that won't come; a refusal offers nothing, since the cloud
+would refuse that read too. A busy cloud's time to ask again isn't said as a number, which would be wrong a second
+later. An answer this build can't read is fixed
+only by another build: Diagnostics offers Restart to update when one is ready, a check where none is known yet and what
+it found, and nothing on a build that's already the newest or doesn't update. Signed out, the list waits on a sign-in.
+A snapshot older than a gap's repair isn't the list read whole, so
+the area stands as it did until a later link brings the missing range. The list's calls are reads, so one that a kept
+HTTP connection lost is first sent once more on a new connection (`docs/cloud-experience.md`, section 4).
+
 When a device stream has lost updates that the gateway can no longer replay, the desktop host tells its
 windows which conversation missed them. Each open view checks its history with the owner, who can confirm
 that nothing changed or return the current page with its roster and wait. A check already underway finishes
@@ -879,8 +928,30 @@ When an owner sends an update to a gateway watcher, three seconds of silence on 
 ping. Any incoming frame settles that check immediately. A later send starts its own check, even if the previous
 deadline hasn't passed.
 
-The host lets the socket deliver queued frames before acting on a missed heartbeat or probe. A watched update
-and a machine wake each allow 1.5 seconds for a reply. Ownership work waiting on the account allows three seconds.
+The host lets the socket deliver queued frames before acting on a missed heartbeat or probe. Any frame after a
+probe's ping answers it, and so do bytes that reached the link's connection after the ping but haven't been delivered
+yet. The cloud's frames come compressed, and the WebSocket inflates each on the threadpool, three trips in a row for
+a final frame, before it delivers the message. A pong that came in while the desk's loop was held, or while its
+threadpool was busy with its own file work, was read off the connection by the deadline but not yet delivered, and
+the link was replaced anyway. On 2026-12-24 a desk whose loop was held 1.6 to 8.8 s at a time replaced its healthy
+runtime link six times in an hour, and each replacement held the reads waiting on it for tens of seconds. So each
+probe notes how many bytes its connection had read when it pinged, and at the deadline, after an I/O turn, any more
+means the connection answered (`CloudLink`'s `#arrivalsSince`, `socket-arrivals.ts`). A probe with nothing more is
+decided at its deadline, as before, however busy the threadpool is. Bytes that arrive and are never delivered (a
+threadpool stuck for good) keep the link only while something was delivered within the last minute, the bound the
+heartbeat holds an idle link to. Every probe holds it, not the heartbeat alone: while ownership work waits, the
+heartbeat leaves the link to that work's own probes every five seconds, so the first of those past the minute replaces
+it (`arrivals: undelivered`). The probe ownership work sends as a link opens waits for the open's channel message
+(below), so it's judged by bytes like every other. The connection is found through the HTTP client's documented diagnostics channels (`undici:client:connected`,
+`undici:websocket:open`), joined by the connection's local end, by one `SocketArrivals` per host that its account's
+links share. A cloud machine's runtime link isn't given one and judges by messages. Where that end is shared or unknown, as a proxied
+`wss://` link's tunnel and the TLS connection inside it share one, the link judges by messages alone. It says so once
+per connection (`cloud <link>: connected`, with `arrivals: unseen` and the negotiated `extensions`) and on each
+replacement (`arrivals`: `none`, `unseen` or `undelivered`). The join is by local end alone: a WebSocket on a connection opened
+before the host's `SocketArrivals` existed, whose local end another connection to a different remote shares (Linux
+can allow it), would be joined to that other one; the host makes its `SocketArrivals` before it opens any link. An HTTP/2 WebSocket would be joined to its session's connection, whose bytes
+include other streams'; the HTTP client doesn't use HTTP/2 for these. Over `wss://`, TLS records that aren't frames
+count as bytes too. Each is bounded by the minute. A watched update and a machine wake each allow 1.5 seconds for a reply. Ownership work waiting on the account allows three seconds.
 Each of these, and each viewer session's own checks, runs past its connection's round trip as it has shown it
 (`AnswerTime` in `@mako/protocol`): until the first pong, how long it took to open; from then on, a smoothed round trip
 plus four times its variation, as TCP times a retransmission (RFC 6298), so the deadline follows a path that gets slower

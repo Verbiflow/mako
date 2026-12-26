@@ -762,6 +762,8 @@ export function createMakoBridge(transport: BridgeTransport) {
     syncAreas: () => invokeTrustedHost<SyncAreasReading>("mako:sync-areas"),
     /** Every log line naming an id, or an area's, here and on the person's paired desktops, in one timeline. */
     trace: (request: TraceRequest) => invokeTrustedHost<TraceAnswer>("mako:trace", request),
+    /** Reads the account's list again now, when nothing else will (Diagnostics' "read-again" fix); resolves as that read ends. */
+    threadListReadAgain: () => invokeTrustedHost<void>("mako:thread-list-read-again"),
     /** Reads a Session this Mac couldn't read into its records again, now: whether it was read. */
     syncReadAgain: (harness: string, nativeId: string) => invokeTrustedHost<boolean>("mako:sync-read-again", harness, nativeId),
     /** What Mako itself costs this Mac now: its processes, its file watching and its rescans, for Diagnostics. */

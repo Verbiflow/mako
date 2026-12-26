@@ -4213,6 +4213,8 @@ export function installMockBridge() {
         { area: "cold-storage", label: "Cold storage", state: "held" as const, lastOkAt: Date.now() - 26 * 3_600_000, lastAt: Date.now() - 600_000, last: { op: "keep threads", outcome: "held", reason: "power" }, held: { reason: "power", since: Date.now() - 15 * 60_000 } },
       ],
     }),
+    // The mock's list is read already: reading it again changes nothing.
+    threadListReadAgain: async () => undefined,
     trace: async () => ({ lines: [], devices: [{ name: "here", outcome: "read" as const, lines: 0 }], truncated: false }),
     // The mock has no account's Thread index: Search shows other devices' Threads through `cloudHistory` instead.
     accountThreadIndex: async () => null,

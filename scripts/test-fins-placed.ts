@@ -17,7 +17,7 @@ import type { AccessTier } from "@mako/host/contracts/access"
 import { listedUnderApex, ORCHESTRATION_VERSION, PlacedRulesSchema, type AgentCaller, type AgentRefused, type AgentsNoticed, type AgentsNoticeInput, type AgentsPlaced, type AgentsPlaceInput, type ThreadParent } from "@mako/host/contracts/agents"
 import type { AgentsMoveResult, AgentsReadResult, AgentsSendResult, AgentsStarted, AgentsStartResult, AgentsStopResult } from "@mako/host/contracts/agent-tools"
 import { gatewayHostCalls, sendWithRepeats } from "@mako/host/contracts/gateway-host-calls"
-import { RuntimeDisconnectedError } from "@mako/host/contracts/host-connection"
+import { RuntimeDisconnectedError, ThreadFencedError } from "@mako/host/contracts/host-connection"
 import { decodeRuntimeValue } from "@mako/host/contracts/runtime-value"
 import { OUTBOX_JOB, type PlaceDevice, type PlaceLink } from "@mako/host/conversations/agent-places"
 import { declareAgentMethods, type AgentCallTrust } from "@mako/host/conversations/agent-tools"
@@ -93,6 +93,8 @@ interface Account {
   lose: Set<string>
   /** Calls the network loses once on their way, by channel: the device never hears them, and its caller can't tell. */
   drop: Set<string>
+  /** Calls a device's link answers as the gateway answers a call for a cloud Thread a return ended, by channel, once. */
+  fence: Set<string>
   /** Calls held on their way once, by channel, until the promise settles; `held` names those waiting there. */
   delay: Map<string, Promise<void>>
   held: Set<string>
@@ -126,6 +128,7 @@ function linkOf(account: Account, self: string): PlaceLink {
         account.held.delete(channel)
       }
       if (account.drop.delete(channel)) throw new RuntimeDisconnectedError(true)
+      if (account.fence.delete(channel)) throw new ThreadFencedError("This Thread is archived: restore it to work in it again")
       account.sent.push({ channel, args })
       const send = gatewayHostCalls(await session, { runtimeId: runtime, actor }).call(channel, args)
       const answer = decodeRuntimeValue(await sendWithRepeats(channel, send, { runtime }))
@@ -174,7 +177,7 @@ async function device(account: Account, name: string, script: Script, options: P
 }
 
 function account(): Account {
-  return { gateway: createFakeGateway(), devices: [], lose: new Set(), drop: new Set(), delay: new Map(), held: new Set(), sent: [], apiRuns: new Set(), runs: new Map() }
+  return { gateway: createFakeGateway(), devices: [], lose: new Set(), drop: new Set(), fence: new Set(), delay: new Map(), held: new Set(), sent: [], apiRuns: new Set(), runs: new Map() }
 }
 
 function started(answer: AgentsStartResult): AgentsStarted {
@@ -362,6 +365,12 @@ async function operationsAreRouted(): Promise<void> {
 
     const read: AgentsReadResult = await mac.world.agents.read(apex.caller, { child: "header" })
     assert.ok("text" in read && /Reviewed the header: nothing to change\./.test(read.text), "its report is read from its device")
+    // Only a cloud Thread's fence ends a Fin there: a device never answers one, and words like it from a device's
+    // link close nothing.
+    cloud.fence.add("mako:agents-read")
+    const unfenced = await mac.world.agents.read(apex.caller, { child: "header" })
+    assert.doesNotMatch(JSON.stringify(unfenced), /cloud Thread/, "a device's failure isn't read as a cloud Thread's end")
+    assert.equal(mac.world.store.edges().of(header.child!)?.closedAt, undefined, "and its Fin isn't closed")
 
     // A message to it: delivered there under the same key, once, as its Apex's words; its result wakes the Apex again.
     const sent: AgentsSendResult = await mac.world.agents.send(apex.caller, { to: "header", text: "Also check the README's install steps.", clientKey: "s1" })

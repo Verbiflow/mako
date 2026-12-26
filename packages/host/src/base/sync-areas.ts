@@ -1,4 +1,4 @@
-import type { SyncAreaReading, SyncAreasReading } from "../contracts/sync-areas.js"
+import type { SyncAreaFix, SyncAreaReading, SyncAreasReading } from "../contracts/sync-areas.js"
 import { errorMessage, type FailureBoundary } from "./error-message.js"
 import { logOutcome, scrubSecrets, type HostLogFields, type TraceIds, type TraceOutcome } from "./host-log.js"
 import { topic } from "./topic.js"
@@ -16,8 +16,13 @@ export interface SyncOutcome {
   /** Counts written to the line, and kept as the area's facts. */
   fields?: HostLogFields
   failure?: FailureBoundary
-  /** Where it stands in the area's own words, for Diagnostics (`SyncAreaReading.said`); never written to the line. */
+  /**
+   * Where it stands in the area's own words, for Diagnostics (`SyncAreaReading.said`); never written to the line. For a
+   * failure, what it means, said while it fails (`failing.said`).
+   */
   said?: string
+  /** A failure's one fix, where it doesn't fix itself (`failing.fix`). */
+  fix?: SyncAreaFix
 }
 
 type SyncFacts = Record<string, number | string | boolean>
@@ -101,23 +106,27 @@ class AreaState {
 
   heard(at: number, facts?: SyncFacts): void {
     this.#reading.lastAt = at
+    // A frame heard while the area's work fails isn't that work done: "last done" stays at the last time it was.
+    if (this.#reading.state === "failing") return
     this.#reading.lastOkAt = at
     if (facts) this.#reading.facts = { ...facts }
     if (this.#reading.state === "idle") this.#reading.state = "ok"
   }
 
-  record(at: number, { op, outcome, reason, pending, fields, failure, said }: SyncOutcome): void {
+  record(at: number, { op, outcome, reason, pending, fields, failure, said, fix }: SyncOutcome): void {
     const reading = this.#reading
     reading.lastAt = at
-    if (said !== undefined) reading.said = said
+    const failed = outcome === "failed" || outcome === "refused"
+    if (said !== undefined && !failed) reading.said = said
     reading.last = { op, outcome, ...reason !== undefined && { reason } }
     if (pending !== undefined) reading.pending = pending
     const facts = Object.entries(fields ?? {}).filter((entry): entry is [string, number | string | boolean] => entry[1] !== undefined && entry[1] !== null)
     if (facts.length) reading.facts = Object.fromEntries(facts.slice(0, FACTS_KEPT))
-    if (outcome === "failed" || outcome === "refused") {
+    if (failed) {
       const failing = reading.failing
       const error = failure ? maskWritten(scrubSecrets(errorMessage(failure))).slice(0, 300) : failing?.error
-      reading.failing = { since: failing?.since ?? at, count: (failing?.count ?? 0) + 1, ...reason !== undefined && { reason }, ...error !== undefined && { error } }
+      reading.failing = { since: failing?.since ?? at, count: (failing?.count ?? 0) + 1, ...reason !== undefined && { reason }, ...error !== undefined && { error },
+        ...said !== undefined && { said }, ...fix !== undefined && { fix } }
       reading.state = "failing"
       return
     }

@@ -897,10 +897,11 @@ saved copy (it's only a cache) and then the file: SQLite says it's malformed or 
 isn't four strings, its table lacks any of this build's four columns (a later build renamed one), a
 directory sits at its path, or another user's mode keeps this one from opening it. One this user's own
 mode keeps it from (a restore or a sudo run can leave it so) has its mode changed, and is read again;
-still refused, something the mode doesn't show refuses it (an ACL, a Windows DACL), and it goes too. A
-held file another host holds past those 100 ms is never damage, whatever its mode: it's kept, journal and
-all. One that can't be read for now (that, an I/O error, no memory) is kept, and that launch reads no
-saved copy, since any could be refused; the next launch that reads it serves the rest. A store that
+still refused, something the mode doesn't show refuses it (an ACL, a Windows DACL), and it goes too. Only a
+failure a mode or a directory can explain (SQLite couldn't open it, or found it read-only) asks the file.
+One that can't be read for now (another host holds it past those 100 ms, an I/O error, no memory) is
+never damage, whatever its mode: it's kept, journal and all, and that launch reads no saved copy, since
+any could be refused; the next launch that reads it serves the rest. A store that
 can't let the copies go yet reads none of them that launch, and one whose file can't be removed yet
 (Windows refuses while another program has it open) lets go of them again at the next open. None of
 these closes the cache or drops the desktop's reading. A held file this desktop can't write (a restore
