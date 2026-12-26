@@ -13,10 +13,11 @@ import ts from "typescript"
  * The browser has no async context, so this reads where each one sits, across all of src: after an await in its
  * function, or in a callback that runs later (`then`, `catch`, `finally`, a timer, a frame, a microtask). A function
  * that takes an origin itself at once (as `showAutomation` does) is read the same way where it's called, through every
- * function that calls it at once, by name, across files; so is one handed to a later callback by reference. A callback
- * handed to any other function counts as run where it's written. A change made inside `asWindow` or `by.apply` is
- * marked, as one is under a check that the action's own intent still stands (`if (by.mine())`, or an early return
- * when it doesn't).
+ * function that calls it at once, by name or by a name it's given (`const back = backToApex`), across files; so is one
+ * handed to a later callback by reference. A store's `subscribe` callback runs later, at whatever changes the store.
+ * A callback handed to any other function (`forEach`, `startTransition`) runs as late as where it's written. A change
+ * made inside `asWindow` or `by.apply` is marked, as one is under a check that the action's own intent still stands
+ * (`if (by.mine())`, or an early return when it doesn't).
  *
  *   node scripts/check-late-origins.mjs [--test]
  */
@@ -24,7 +25,7 @@ const TAKES = /(^|\.)(personNow|claimOpen|moveIntent|inboxView\.(pendingOpen|beg
 const STORES = /^(acpStore|threadsStore|viewerStore)\.set$/
 const WRAPS = /^(asWindow|[\w.]+\.apply)$/
 const INTENT = /\b(current|mine|currentOpen|still)\(\)/
-const LATER = /^(then|catch|finally|setTimeout|requestAnimationFrame|queueMicrotask)$/
+const LATER = /^(then|catch|finally|setTimeout|requestAnimationFrame|queueMicrotask|subscribe)$/
 
 /**
  * Sites that take an origin late and are sound as they stand, each with why. A key is the file, the function and the
@@ -32,6 +33,7 @@ const LATER = /^(then|catch|finally|setTimeout|requestAnimationFrame|queueMicrot
  */
 const SOUND = new Map([
   ["src/components/automations/automation-editor.tsx leave automationsBack", "what it awaits is the confirm dialog, and what ends the wait is the person's own Discard: the page goes back in their press"],
+  ["src/components/shell/app-shell.tsx (anonymous) bootHost", "the window's start, in a microtask queued as the shell mounts: no event of the person's runs before a microtask, so the intent it notes is the one the window started under"],
 ])
 
 /** The callee as it's named: `(await import("m")).acp.open` is `acp.open`. */
@@ -39,11 +41,11 @@ function calleeOf(call, source) {
   return call.expression.getText(source).replace(/^\(.*\)\./s, "").replace(/\?\./g, ".")
 }
 
-/** A store write that changes the active conversation or the Thread viewed. */
+/** A store write that changes the active conversation, the Thread viewed or the pane in focus. */
 function writesScreen(call, source) {
   const [set] = call.arguments
   return STORES.test(calleeOf(call, source)) && set !== undefined && ts.isObjectLiteralExpression(set) &&
-    set.properties.some((property) => property.name !== undefined && ts.isIdentifier(property.name) && /^(activeKey|viewing)$/.test(property.name.text))
+    set.properties.some((property) => property.name !== undefined && ts.isIdentifier(property.name) && /^(activeKey|viewing|focusedPaneId)$/.test(property.name.text))
 }
 
 /** A function's names: its own, or the variable or property it's given to, and `object.name` for an object's method. */
@@ -107,6 +109,8 @@ function read(path, text, files) {
   const functions = []
   const late = []
   const local = new Set()
+  /** A name this file gives a function that's named elsewhere (`const back = backToApex`): what it names. */
+  const aliases = new Map()
   /** A name this file binds to another module's export (`*` for the module itself). */
   const imported = new Map()
   const bind = (pattern, module) => {
@@ -130,6 +134,8 @@ function read(path, text, files) {
       return
     }
     if (ts.isVariableDeclaration(node) && node.initializer && importOf(node.initializer)) bind(node.name, importOf(node.initializer))
+    if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && node.initializer && (ts.isIdentifier(node.initializer) || ts.isPropertyAccessExpression(node.initializer)))
+      aliases.set(node.name.text, node.initializer)
     if (ts.isFunctionLike(node) && node !== fn && "body" in node && node.body) {
       const call = node.parent && ts.isCallExpression(node.parent) && node.parent.arguments.includes(node) ? node.parent : undefined
       const later = call !== undefined && LATER.test(ts.isPropertyAccessExpression(call.expression) ? call.expression.name.text : call.expression.getText(source))
@@ -143,7 +149,7 @@ function read(path, text, files) {
       functions.push(record)
       // What's taken inside a marked change (`asWindow`, `by.apply`) is that change's, and takes nothing of the person's.
       const handedOn = call !== undefined && !later && !WRAPS.test(calleeOf(call, source))
-      ts.forEachChild(node, (child) => visit(child, node, { late: later }, handedOn && !state.late ? [record, ...own] : [record]))
+      ts.forEachChild(node, (child) => visit(child, node, { late: later || (handedOn && state.late) }, handedOn && !state.late ? [record, ...own] : [record]))
       return
     }
     if (ts.isIfStatement(node)) {
@@ -185,7 +191,7 @@ function read(path, text, files) {
     }
     if (ts.isCallExpression(node)) {
       const callee = calleeOf(node, source)
-      const taking = TAKES.test(callee)
+      const taking = TAKES.test(callee) || (ts.isIdentifier(node.expression) && aliases.has(node.expression.text) && TAKES.test(aliases.get(node.expression.text).getText(source)))
       const where = namesOf(fn)[0] ?? "(anonymous)"
       if (state.late) {
         if (!marked(node, fn, source)) late.push({ line: at(node), call: callee, target: node.expression, in: where, direct: taking || writesScreen(node, source) })
@@ -212,6 +218,8 @@ function read(path, text, files) {
     while (ts.isParenthesizedExpression(target) || ts.isNonNullExpression(target)) target = target.expression
     if (ts.isIdentifier(target)) {
       if (local.has(target.text)) return `${path}#${target.text}`
+      const named = aliases.get(target.text)
+      if (named && named !== callee) return resolve(named)
       const from = imported.get(target.text)
       return from && from.name !== "*" ? `${from.file}#${from.name}` : undefined
     }
@@ -294,6 +302,12 @@ if (process.argv.includes("--test")) {
   assert.deepEqual(said("function open(by) { by.apply(() => inboxView.close()) }\nasync function f() { await x(); open(by) }"), [], "the intent moved inside its origin's change")
   assert.deepEqual(said("function show() { personNow() }\nfunction f() { x().then(show) }"), ["2: show"], "one handed to a later callback")
   assert.deepEqual(said("function open(by) { acp.open(by, k) }\nasync function f() { const by = personNow(); await x(); open(by) }"), [], "one that takes its origin")
+  assert.deepEqual(said("async function f() { await x(); [k].forEach((key) => acp.open(personNow(), key)) }"), ["1: personNow"], "a callback handed on late")
+  assert.deepEqual(said("function back() { personNow() }\nasync function f() { await x(); [k].forEach(() => back()) }"), ["2: back"], "one that takes it, called in a callback handed on late")
+  assert.deepEqual(said("function back() { personNow() }\nasync function f() { const go = back; await x(); go() }"), ["2: go"], "one that takes it, by another name")
+  assert.deepEqual(said("async function f() { const take = personNow; await x(); acp.open(take(), k) }"), ["1: take"], "personNow by another name")
+  assert.deepEqual(said("function f() { store.subscribe(() => acp.open(personNow(), k)) }"), ["1: personNow"], "a store's subscriber")
+  assert.deepEqual(said("async function f() { await x(); viewerStore.set({ focusedPaneId: p }) }"), ["1: viewerStore.set"], "the pane in focus written raw, late")
 }
 
 const root = new URL("..", import.meta.url).pathname

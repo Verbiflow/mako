@@ -265,8 +265,9 @@ type checker refuses a call without one, through a helper, an alias or a callbac
 passes `WINDOW`. An origin taken after an await would claim the person's newer intent for an older action, so one is
 taken only where the person acts. The types can't hold that, so `scripts/check-late-origins.mjs` (in `npm run lint`)
 does: across src it fails an origin taken (`personNow`, `claimOpen`, `inboxView`'s opens), the intent moved, or the
-active conversation or the Thread viewed written raw, after an await or in a callback run later, and a call made there
-to a function that does any of those at once, by its name and imports, across files. One that's sound as it stands
+active conversation, the Thread viewed or the pane in focus written raw, after an await or in a callback run later (a
+store's subscriber included, and one handed on from a late place), and a call made there to a function that does any
+of those at once, by its name, a name it's given and imports, across files. One that's sound as it stands
 is named in its `SOUND` list with why. The focused Session a reload puts back waits for its Thread's modules, so
 it gives way to an ask held before it starts, and one asked while it's read outranks it the same way. An open the
 person starts (a conversation, a Thread, a pane beside, a Fin in its Apex, the Inbox, Automations or Pulls, a rewind,
