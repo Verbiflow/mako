@@ -188,8 +188,11 @@ export class DoneBuildOutput {
     const { thread } = rest
     const known = this.#held.get(thread), early = this.#holdNow(rest, trigger)
     if (known && early) {
-      this.#held.set(thread, { ...known, hold: early, reason: holdWords(early, rest) })
-      throw new Held(early, holdWords(early, rest))
+      // What its folders said (a file open in it) outranks what's known without reading them (its starting Thread
+      // works): the person's Remove can't take a checkout in use, so Maintenance mustn't offer its bytes.
+      const kept = !personMayFree(known.hold) && personMayFree(early) ? known : { ...known, hold: early, reason: holdWords(early, rest) }
+      this.#held.set(thread, kept)
+      throw new Held(kept.hold, kept.reason)
     }
     const places = await this.#deps.places(thread)
     const found: FoundCache[] = []
