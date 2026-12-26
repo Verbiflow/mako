@@ -115,6 +115,14 @@ async function through(what: string, id: string, act: () => void | Promise<void>
   const forgotten = door.strays.splice(0)
   assert.deepEqual(forgotten.map(({ key, fields }) => ({ key, fields })), [{ key: id, fields: ["removed"] }], "the window's own removal around the door is caught")
   assert.match(forgotten[0]?.by ?? "", /src\/state\/live-recovery\.ts/, `named by the window's code, not ${forgotten[0]?.by}`)
+  // However short a stack this process keeps: the writer is below the store's frames, asWindow's and the watch's own.
+  const limit = Error.stackTraceLimit
+  Error.stackTraceLimit = 3
+  recovery.applyLiveSnapshot(snapshot(id, "g1.watchroot.a", 2))
+  recovery.forgetLive(id)
+  Error.stackTraceLimit = limit
+  const deep = door.strays.splice(0)
+  assert.match(deep[0]?.by ?? "", /src\/state\/live-recovery\.ts/, `named however short the stack kept, not ${deep[0]?.by}`)
   recovery.applyLiveSnapshot(snapshot(id, "g1.watchroot.a", 2))
   recovery.unlistLive([id])
   recovery.applyLiveSnapshot(snapshot(id, "g1.watchroot.a", 3))
