@@ -83,8 +83,8 @@ class Held extends Error {
 /**
  * Done Threads give back their build output (`contracts/done-builds.ts`): a Thread marked Done, by the person or by
  * its pull request merging or its issues closing, or archived, loses the tagged build caches in its own worktree and
- * scratch once it has been Done ten minutes and nothing runs in it, even when its checkout stays for its local
- * changes. Its next turn ends Done and builds again. Each folder is looked at again just before it goes.
+ * scratch, and its checkouts' ignored `node_modules`, once it has been Done ten minutes and nothing runs in it, even
+ * when its checkout stays for its local changes. Its next turn ends Done and builds or installs again. Each folder is looked at again just before it goes.
  */
 export class DoneBuildOutput {
   readonly #deps: Deps
