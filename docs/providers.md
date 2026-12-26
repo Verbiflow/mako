@@ -1452,7 +1452,11 @@ and takes none of the cloud's room, as an unconfirmed Fin does. Nothing tells
 an Apex's host that a machine woke, so it asks again when it hears that
 Thread awake itself: a notice from the Fin, a relink's list, or this device
 reading that cloud Thread (`CloudConversations` heard it awake, and
-`Agents.cloudThreadAwake` lists each Fin found asleep there).
+`Agents.cloudThreadAwake` lists each Fin found asleep there). A Thread's
+events wake it many times over, so it's asked once at a time, and a wake
+heard while a look is still out asks again if that look comes back
+saying asleep. Only a Fin last known working is marked asleep; an idle
+one isn't, and a stop its machine never answered reads over asleep.
 
 A cloud Fin whose Thread went back to a device, or was archived, is no
 passing failure. The gateway refuses every call for that Thread as
