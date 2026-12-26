@@ -279,13 +279,19 @@ Four rules hold this together, and each has a specific failure it prevents:
   keeps the messages before the tail by where each message it drew starts,
   so a tail no live block opens (a saved prompt whose answer is live) keeps
   the saved history before it. Its exchanges are grouped again from a
-  prompt before the tail's that nothing after it reaches past, the one
-  before the last such prompt, so the exchange that prompt ends, whose limit
-  lines read the next one's notes, is folded again; the exchanges before it
-  stand as they were (`regroupedExchanges`). Where there is no such prompt
-  (a steer to an earlier one, a placeholder of a released turn, notes a
-  prompt took from before it) all the messages are grouped, as a fresh
-  projection groups them. Each prompt and note is classified once a message
+  prompt before the tail, and the exchanges before that prompt stand as they
+  were (`regroupedExchanges`). The last prompt before the tail is passed
+  over, clean or not: a direct exchange after it doesn't take grouping on,
+  so the exchange before it can still read the notes the tail adds (its
+  limit lines give way to a move, `foldLimitMoves`), and it is folded again.
+  Grouping starts at the nearest prompt before that one that took no notes
+  from before it (notes it opens with, a cause it folds), found in one pass
+  back over the exchanges and messages. All the messages are grouped, as a
+  fresh projection groups them, where a steer from that prompt on is to an
+  earlier one, where a placeholder of a released turn lies between, and
+  where every prompt took notes from before it: every prompt of 3,000 turns
+  folding a cause nothing answered costs about 4.5 ms an update.
+  Each prompt and note is classified once a message
   (`continuations`, `noteKinds`), each setup note is placed once, and an
   exchange whose fields are all the same is the same object
   (`sameExchange`). Streaming the last answer of a 500-turn conversation
