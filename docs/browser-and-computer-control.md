@@ -938,6 +938,96 @@ never their contents. `packages/control-runtime/test/driver-broker.mjs`
 covers it against a fake daemon, `scripts/benchmark-control-driver.mjs`
 measures the topology.
 
+### Testing the Mako CU v1 worker without a desktop
+
+The optional benchmark uses a private test daemon behind the real driver broker.
+A Control session calls `get_window_state` and `type_text` on one synthetic window.
+The test daemon translates those calls into TREE and a single RUN on the C++ worker's
+private pipes. A read supplies a single-use 64-bit generation. The worker checks the
+fake adapter's send count before and after the action. Only a verified increment
+counts. An uncertain result closes admission to the binding.
+
+Use Node 24 and Clang on macOS or Linux. Set `CU_SOURCE` to a trusted Mako CU
+source checkout at `f9ba8a76639e4ddc5efb17778b07a8a7b840b18c`. Use a short,
+absolute private scratch directory and an available assigned loopback port.
+Run from the Mako root. Only the test runner chooses the build directory.
+Never substitute a desktop adapter.
+
+```sh
+set -eu
+out=$(mktemp -d "${MAKO_THREAD_SCRATCH_DIR:?}/worker-XXXXXX")
+trap 'rm -rf "$out"' EXIT
+sh "${CU_SOURCE:?}/engine/build.sh" "$out" release --with-fake
+npm run build -w @mako/control-runtime
+node packages/control-runtime/test/cu-worker-test.mjs "$out"
+node packages/control-runtime/test/cu-benchmark.mjs "$out"
+```
+
+`MAKO_THREAD_PORT` serves the fixture's authenticated drive gate. The benchmark
+checks the final pause decision, a cancelled request, another lease, revocation,
+a different window, missing observation, unsupported input and lost delivery
+acknowledgement. The separate pipe test cancels a real outstanding WAIT.
+All durations are milliseconds. `bindMs` starts before spawn. `firstMs` starts
+at the same instant and includes listener setup, grant, lease and the first
+verified pair. Both exclude module loading. The next 200 pairs report Control
+latency and the TREE and RUN pipe intervals nested within it. Negative cases
+are outside timing. The fake's counter measures dispatch verification overhead.
+It cannot establish text delivery in an app or a speedup against a desktop driver.
+
+Production still needs a trusted, versioned worker and adapter distribution,
+a binding proven to match the authorized OS window ID across title changes
+and PID reuse, and a real postcondition for each supported action. The v1
+binding takes a PID and exact title. An accepted daemon call can outlive the
+broker caller. Revocation, pause and cancellation must reach the owner before
+dispatch, with uncertain completion held for reconciliation across lease or
+process loss. This fixture uses a synthetic host gate and no model, permission
+prompt, screenshots, or user applications. It changes no installed driver route.
+
+### Manual Linux editor benchmark
+
+For a real text delivery check, use the same clean CU revision and installed
+Mako dependencies as above. From the Mako root with Docker available, run
+`sh packages/control-runtime/test/cu-mousepad.sh`. Set `CU_SOURCE`,
+`MAKO_THREAD_SCRATCH_DIR`, `MAKO_THREAD_DATA_DIR` and `MAKO_THREAD_PORT`.
+The script prints a new evidence directory. It downloads Debian packages in a
+disposable Node 24 container, disconnects the network before copying any source,
+then builds the release worker and Linux adapter there. It mounts no home,
+desktop, socket or checkout. Only the private loopback gate uses the port.
+
+Each trial starts its own Xvfb, session bus, Openbox, two unmodified Mousepad
+processes, Node session, broker, test daemon and worker. A Python observer seeds
+two unsaved documents so the title stays stable. It checks both child PIDs,
+the active XID, each unique window's title and XRes client PID, and both GTK
+text values through a separate AT-SPI client before binding and after every
+edit. The v1 worker binds by PID and exact title with foreground access in this
+private display. After OPEN, the worker observes GTK startup events until
+one 80 ms WAIT expires without a change, within a four-second startup budget. This follows
+the CU GTK workflow. `firstMs` includes this interval, reported separately as
+`settleMs`. Each Control read checks the previous text and supplies a
+single-use generation. Each type request runs one insert with exact before and
+after text predicates. GTK can invalidate a tree mid-read. Up to four stale
+trees may be discarded within the measured read (`staleReads`). Failed input
+ends the run without retry. The same lease, pause and pre-cancellation checks
+run here, plus rejected requests for the real decoy and a final audit of both
+buffers.
+
+`summary.json` pools six numbered trials for six fresh and 120 warm pairs.
+Each input order starts three trials. It reports medians and nearest-rank p95
+(the maximum for six observations). The separate `capture-Ab` trial adds screenshots in
+`frames/` and is excluded from timing. `initial` and `samples` contain the same
+stage durations as the synthetic run, with `auditMs` measured separately after
+each pair. `firstMs` excludes editor setup, module loading and that audit.
+`resources` gives process CPU ticks and current RSS in KiB before the benchmark
+and after the last audit of measured input, before negative checks. Subtract
+the initial ticks (zero for the newly spawned worker) and divide by the clock
+rate on line one of `platform` for CPU seconds. These snapshots omit the display,
+bus and decoy processes and do not measure peak memory.
+
+This proves in-memory edits on a static desktop. The gate and daemon are test
+fixtures. The observer shares the OS accessibility service with the adapter.
+There is no atomic OS-window handoff, mid-dispatch revocation proof, saved-file
+check, production route or comparison against another driver.
+
 ## Granting computer use on a Mac: the permission card
 
 Computer use on a Mac needs two grants for Mako, which only the person can
