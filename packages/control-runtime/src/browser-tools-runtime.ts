@@ -1,6 +1,7 @@
 import { z } from "zod"
 import {
   BrowserCommandSchema,
+  browserCommandCatalog,
   BrowserFault,
   type BrowserCommand,
 } from "./contracts/browser-control.js"
@@ -31,16 +32,15 @@ const imageSchema = z.lazy(() => z.object({
  * and 7 MB it kept.
  */
 export function actionNameOf(
-  schema: ReturnType<typeof BrowserCommandSchema.unwrap>["options"][number]
+  schema: ReturnType<typeof browserCommandCatalog>["options"][number]
 ): string {
   return ActionLiteral.parse([...(schema._zod.propValues?.action ?? [])])[0]
 }
 const ActionLiteral = z.lazy(() => z.tuple([z.string()]))
 
 /** Every browser action, in the order the API reference lists them. */
-let actions: string[] | undefined
 export function browserActions() {
-  return actions ??= BrowserCommandSchema.unwrap().options.map(actionNameOf)
+  return browserCommandCatalog().options.map(actionNameOf)
 }
 
 export type BrowserOutput = ControlProgramOutput

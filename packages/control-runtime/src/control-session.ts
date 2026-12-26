@@ -261,10 +261,13 @@ export function nativeDriveTarget(tool: string, args: Readonly<Record<string, Js
 }
 // Read only the fields that distinguish actions from observations. The dispatch path validates the full payload.
 const namedCallSchema = z.lazy(() => z.object({ name: z.string() }))
-const pageEffectSchema = z.lazy(() => z.object({
-  name: z.custom<BrowserCommand["action"]>(name => browserActions().some(action => action === name)),
-  args: z.object({ operation: z.string(), respond: z.string(), auto: z.string() }).partial().optional(),
-}))
+const pageEffectSchema = z.lazy(() => {
+  const actions = browserActions()
+  return z.object({
+    name: z.custom<BrowserCommand["action"]>(name => actions.some(action => action === name)),
+    args: z.object({ operation: z.string(), respond: z.string(), auto: z.string() }).partial().optional(),
+  })
+})
 const deviceOperationSchema = z.lazy(() => z.object({
   action: z.string(), preview: z.boolean().optional(), cancel: z.boolean().optional(),
   name: z.string().optional(), operation: z.unknown().optional(), args: z.unknown().optional(), target: z.unknown().optional(),

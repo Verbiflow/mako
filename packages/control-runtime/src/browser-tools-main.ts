@@ -6,7 +6,7 @@ import {
   ListToolsResultSchema,
 } from "@modelcontextprotocol/sdk/types.js"
 import { z } from "zod"
-import { BrowserCommandSchema, BrowserFault } from "./contracts/browser-control.js"
+import { browserCommandCatalog, BrowserFault } from "./contracts/browser-control.js"
 import { browserControlClient } from "./browser-control-client.js"
 import { browserActions, actionNameOf, BrowserToolsRuntime, type BrowserCall } from "./browser-tools-runtime.js"
 import { ProtocolReference } from "./browser-protocol-help.js"
@@ -94,7 +94,7 @@ interface ActionReference {
 
 /** The browser API as a program sees it, derived from the wire contract. */
 function actionReference(): ActionReference[] {
-  return BrowserCommandSchema.unwrap().options.map((schema) => {
+  return browserCommandCatalog().options.map((schema) => {
     // Input mode keeps defaulted fields optional; output mode would
     // publish every default as required.
     const input = serializedInput.parse(z.toJSONSchema(schema, { io: "input" }))

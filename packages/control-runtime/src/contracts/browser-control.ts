@@ -122,7 +122,7 @@ const PointerTargetSchema = z
   )
 export const KeyModifierSchema = z.enum(["Alt", "Control", "Meta", "Shift"])
 
-const buildCommands = () => z.discriminatedUnion("action", [
+export const BrowserCommandSchema = z.lazy(() => z.discriminatedUnion("action", [
   z
     .object({
       action: z.literal("recording"),
@@ -779,11 +779,11 @@ const buildCommands = () => z.discriminatedUnion("action", [
         .describe("Absolute local file paths. Empty clears the input."),
     })
     .strict(),
-])
-// The session worker needs browser faults even for native calls. Construct the full
-// catalog only for browser commands. Parsing and unwrapping must share one union.
-let commands: ReturnType<typeof buildCommands> | undefined
-export const BrowserCommandSchema = z.lazy(() => commands ??= buildCommands())
+]))
+// Zod caches the union used by the parser here. Calling unwrap() rebuilds every member.
+export function browserCommandCatalog() {
+  return BrowserCommandSchema._zod.innerType
+}
 export type BrowserCommand = z.infer<typeof BrowserCommandSchema>
 
 /** Page evidence is invalidated by effects, not by using the raw transport. */
