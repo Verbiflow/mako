@@ -189,7 +189,7 @@ interface CacheSize {
  * The bytes removing the folder at `path` frees: each file's allocated blocks (its size on Windows, which reports none),
  * none for a file with more than one name, since its other name keeps its blocks. Links are not followed. A `.git` of
  * any case anywhere inside ends the walk: that folder holds a repository, and is never a build's to remove. So does a
- * folder that can't be read, which could hide one.
+ * folder or file that can't be read, which could hide one.
  */
 async function cacheSize(job: Extract<Job, { kind: "cache" }>): Promise<CacheSize> {
   const size: CacheSize = { bytes: 0, nestedGit: false }
@@ -198,8 +198,10 @@ async function cacheSize(job: Extract<Job, { kind: "cache" }>): Promise<CacheSiz
   while (queue.length) {
     const path = queue.pop()!
     if (++read > job.limit) return { ...size, stopped: "The folder holds too many files to measure in one pass." }
-    const info = await lstat(path).catch(() => undefined)
-    if (!info) continue
+    const info = await lstat(path).catch((error: NodeJS.ErrnoException) => error.code === "ENOENT" ? null : undefined)
+    // Gone since its folder was read: nothing of it to free or to hide. Any other failure could hide a repository.
+    if (info === null) continue
+    if (!info) return { ...size, stopped: "A file in it couldn't be read." }
     if (info.isDirectory()) {
       size.bytes += info.blocks * 512
       const names = await readdir(path).catch(() => undefined)
