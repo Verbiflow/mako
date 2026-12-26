@@ -358,7 +358,7 @@ function conversations(account: CloudAccount, file: string, copies?: CloudCopies
   const changed: string[] = []
   /** Each turn end heard, as `<conversation> <Thread>`. */
   const ended: string[] = []
-  const options: CloudConversationsOptions = { account: () => account, file, emit: (event) => (event.type === "cloud-start-step" ? starts : events).push(event), repositoryOf: async () => REPOSITORY, changed: (id) => changed.push(id), turnEnded: (conversation, thread) => ended.push(`${conversation} ${thread}`) }
+  const options: CloudConversationsOptions = { heardAwake: () => {}, account: () => account, file, emit: (event) => (event.type === "cloud-start-step" ? starts : events).push(event), repositoryOf: async () => REPOSITORY, changed: (id) => changed.push(id), turnEnded: (conversation, thread) => ended.push(`${conversation} ${thread}`) }
   if (copies) options.copies = copies
   if (asleepMs) options.asleepMs = asleepMs
   if (readings) options.readings = readings
@@ -2095,7 +2095,7 @@ test("a send whose harness changed since one was started ahead closes that one a
 test("onboarding offers this Mac's recent projects for project bases once per account, each repository once", async () => {
   const machine = await cloudMachine()
   const file = join(scratch, "onboarding", "conversations.json")
-  const router = new CloudConversations({
+  const router = new CloudConversations({ heardAwake: () => {},
     account: () => machine.account,
     file,
     emit: () => {},
@@ -2126,7 +2126,7 @@ test("onboarding offers this Mac's recent projects for project bases once per ac
 })
 
 test("a Mac that isn't signed in makes nothing ahead", async () => {
-  const router = new CloudConversations({ account: () => undefined, file: join(scratch, "signed-out", "conversations.json"), emit: () => {}, repositoryOf: async () => REPOSITORY })
+  const router = new CloudConversations({ heardAwake: () => {}, account: () => undefined, file: join(scratch, "signed-out", "conversations.json"), emit: () => {}, repositoryOf: async () => REPOSITORY })
   after(() => router.dispose())
   assert.equal(await prepare(router), "none")
 })
@@ -2698,7 +2698,7 @@ test("in a Thread that moved to the cloud, a new tab and a fork start on its mac
   const handoff = store.release({ operationId: randomUUID(), move, actor: store.person() })
   store.confirm({ operationId: randomUUID(), receipt: { move, owner: { kind: "cloud", runtime }, sessions: handoff.sessions.map((session) => ({ id: session.id, generation: session.generation + 1 })) }, actor: store.person() })
   let returning: Promise<void> | undefined
-  const router = new CloudConversations({ account: () => machine.account, file: join(folder, "conversations.json"), emit: () => {}, repositoryOf: async () => REPOSITORY, threads: () => store, returning: () => returning })
+  const router = new CloudConversations({ heardAwake: () => {}, account: () => machine.account, file: join(folder, "conversations.json"), emit: () => {}, repositoryOf: async () => REPOSITORY, threads: () => store, returning: () => returning })
   after(() => router.dispose())
   await router.adopt({ conversationId: moved, threadId: cloudThread, harness: "codex", repository: REPOSITORY })
   router.started(moved, encodeRuntimeValue({ session: { id: moved, harness: "codex", cwd: CLONE, status: "ready", nativeId: "n-0" }, revision: 1, createdAt: 1 }))
@@ -2980,7 +2980,7 @@ test("a Thread this Mac moved to the cloud that another device took from there: 
   machine.account.sessionListings = async () => ({ sessions: [row], seq: 1 })
   machine.account.devices = async () => ({ devices: [{ id: studio, name: "Studio" }], current: myDevice! })
   machine.account.onThreadListings = () => () => {}
-  const router = new CloudConversations({ account: () => machine.account, file: join(folder, "conversations.json"), emit: () => {}, repositoryOf: async () => REPOSITORY, threads: () => store })
+  const router = new CloudConversations({ heardAwake: () => {}, account: () => machine.account, file: join(folder, "conversations.json"), emit: () => {}, repositoryOf: async () => REPOSITORY, threads: () => store })
   after(() => router.dispose())
   await router.adopt({ conversationId: moved, threadId: cloudThread, harness: "codex", repository: REPOSITORY })
   await router.start()
@@ -3020,7 +3020,7 @@ test("a second Mako on this Mac, which lists this Mac's own sessions as its own,
   machine.account.devices = async () => ({ devices: [{ id: profile, name: "Ana's MacBook Pro (2)" }, ...(deviceReads++ ? [{ id: studio, name: "Studio" }] : [])], current: myDevice! })
   machine.account.onThreadListings = () => () => {}
   const events: RuntimeEvent[] = []
-  const router = new CloudConversations({
+  const router = new CloudConversations({ heardAwake: () => {},
     account: () => machine.account, file: join(testScratch("mako-listed-here-"), "conversations.json"), emit: (event) => events.push(event), repositoryOf: async () => REPOSITORY,
     keepsNative: (harness, nativeId, at) => kept.has(`${harness}\n${nativeId}\n${at}`),
     nativeChangedMs: 0,
@@ -3065,7 +3065,7 @@ test("the account's rows for sessions this Mac may keep wait for its catalog, a 
   const kept = new Set([`claude\n0b7e\n${folder}`])
   let asked = 0
   const events: RuntimeEvent[] = []
-  const router = new CloudConversations({
+  const router = new CloudConversations({ heardAwake: () => {},
     account: () => machine.account, file: join(testScratch("mako-keeps-"), "conversations.json"), emit: (event) => events.push(event), repositoryOf: async () => REPOSITORY,
     keepsNative: (harness, nativeId, at) => {
       asked += 1
@@ -3123,7 +3123,7 @@ test("an account event is looked at for the rows it names alone: one Session's c
   }
   // Each row of another device is asked whether this Mac keeps its session: what a look at a row costs.
   let asked = 0
-  const router = new CloudConversations({
+  const router = new CloudConversations({ heardAwake: () => {},
     account: () => machine.account, file: join(testScratch("mako-named-"), "conversations.json"), emit: () => {}, repositoryOf: async () => REPOSITORY,
     keepsNative: () => (asked++, false),
     nativeChangedMs: 0,
@@ -3169,7 +3169,7 @@ test("a quiet device's conversation a window has open stops working there too, a
   })
   after(() => studioRuntime.close())
   const events: RuntimeEvent[] = []
-  const router = new CloudConversations({ account: () => machine.account, file: join(testScratch("mako-quiet-open-"), "conversations.json"), emit: (event) => events.push(event), repositoryOf: async () => REPOSITORY })
+  const router = new CloudConversations({ heardAwake: () => {}, account: () => machine.account, file: join(testScratch("mako-quiet-open-"), "conversations.json"), emit: (event) => events.push(event), repositoryOf: async () => REPOSITORY })
   after(() => router.dispose())
   await router.start()
   await until("listed", () => router.summaries().some((summary) => summary.session.id === listed.conversation))
@@ -3216,7 +3216,7 @@ test("a cloud conversation this Mac started is ranked here by its machine's word
     for (const listener of listeners) listener(heard)
   }
   const events: RuntimeEvent[] = []
-  const router = new CloudConversations({ account: () => machine.account, file, emit: (event) => events.push(event), repositoryOf: async () => REPOSITORY })
+  const router = new CloudConversations({ heardAwake: () => {}, account: () => machine.account, file, emit: (event) => events.push(event), repositoryOf: async () => REPOSITORY })
   after(() => router.dispose())
   await router.start()
   const promptedAt = () => router.summaries().find((each) => each.session.id === conversation)?.promptedAt
@@ -3244,7 +3244,7 @@ test("the account's archived cloud Threads are said only from a list it answered
   let tell: ((heard: AccountListHeard | "account-changed") => void) | undefined
   machine.account.onThreadListings = (listener) => ((tell = listener), () => {})
   const heard: [string, string[]][] = []
-  const router = new CloudConversations({
+  const router = new CloudConversations({ heardAwake: () => {},
     account: () => machine.account, file: join(testScratch("mako-archived-"), "conversations.json"), emit: () => {}, repositoryOf: async () => REPOSITORY,
     archivedChanged: (account, archived) => heard.push([account, [...archived.keys()]]),
   })
@@ -3289,7 +3289,7 @@ test("a quiet device's rows are listed as it left them, but none at work or wait
   const say = (heard: AccountListHeard) => {
     for (const listener of listeners) listener(heard)
   }
-  const router = new CloudConversations({ account: () => machine.account, file: join(testScratch("mako-quiet-"), "conversations.json"), emit: () => {}, repositoryOf: async () => REPOSITORY })
+  const router = new CloudConversations({ heardAwake: () => {}, account: () => machine.account, file: join(testScratch("mako-quiet-"), "conversations.json"), emit: () => {}, repositoryOf: async () => REPOSITORY })
   after(() => router.dispose())
   await router.start()
   const shown = (each: ListedSession) => router.summaries().find((summary) => summary.session.id === each.conversation)
@@ -4756,7 +4756,7 @@ async function movingThread(name: string, threadIds: string[]) {
   machine.account.onThreadListings = (listener) => ((tell = listener), () => {})
   const returning = new Map<string, Promise<void>>()
   const events: RuntimeEvent[] = []
-  const router = new CloudConversations({
+  const router = new CloudConversations({ heardAwake: () => {},
     account: () => machine.account, file: join(folder, "conversations.json"), emit: (event) => events.push(event), repositoryOf: async () => REPOSITORY,
     threads: () => store, returning: (threadId) => returning.get(threadId),
   })
@@ -4912,7 +4912,7 @@ test("a message that waited in the account for this Mac's own Session is claimed
   const taken: string[] = []
   let release: (() => void) | undefined
   const held = new Promise<void>((resolve) => (release = resolve))
-  const options: CloudConversationsOptions = {
+  const options: CloudConversationsOptions = { heardAwake: () => {},
     account: () => machine.account, file: join(scratch, "taking", "conversations.json"), emit: () => {}, repositoryOf: async () => REPOSITORY,
     takeWaiting: async (waiting, claim) => {
       if (waiting.session === moved) return "not-mine"
@@ -4958,7 +4958,7 @@ test("a message on a list heard late, which went to the cloud with a continue, i
   machine.account.claimWaiting = async (_session, id) => (claims.push(id), answer(id))
   const ran: string[] = []
   const uncertain: string[] = []
-  const router = new CloudConversations({
+  const router = new CloudConversations({ heardAwake: () => {},
     account: () => machine.account, file: join(scratch, "taking-late", "conversations.json"), emit: () => {}, repositoryOf: async () => REPOSITORY,
     takeWaiting: async (waiting, claim, guard) => {
       if (guard.recovering) {
@@ -5082,7 +5082,7 @@ for (const change of ["unchanged", "withdrawn", "moved", "account-changed"]) tes
   }
   const ran: string[] = []
   let checks = 0
-  const router = new CloudConversations({
+  const router = new CloudConversations({ heardAwake: () => {},
     account: () => machine.account, file: join(scratch, "taking-burst-" + change, "conversations.json"), emit: () => {}, repositoryOf: async () => REPOSITORY,
     takeWaiting: async (message, claim) => {
       checks++
