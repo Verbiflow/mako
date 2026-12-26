@@ -1164,18 +1164,18 @@ test("an owner's refusal of a background read the listing's repair let go is hea
     }
     throw new AdmissionRefusedError("This conversation is no longer shared by this device.")
   }
-  // The owner's turn ends: the listing moves, and the window reads the newest page in the background.
-  const ended = new Date().toISOString()
-  const moved = { ...d.row, activityAt: ended, changedAt: ended }
-  d.state.rows = d.state.rows.map(row => row.session === d.row.session ? moved : row)
-  d.change({ type: "sessions-listed", sessions: [moved] })
+  // The listing never moves, so the window holds this revision's page, and only a repair has it read again: each
+  // repair that completes gives every reading a new revision (its repair id), so the copy is checked once its refresh
+  // is due. A first repair completes unchanged, and the window's background read of it is out.
+  await repairCompletes(t, await repairing(d))
+  await t.waitFor(() => assert.ok(held, "a repair has the window check its copy again"), { timeout: 15_000 })
   await asked.promise
-  // A repair begins while it's out, which lets every read go: the owner's refusal of this one is answered meanwhile.
+  // A second repair begins while it's out, which lets every read go: the owner's refusal of this one is answered
+  // meanwhile, and unheard.
   const cursor = d.events.length
   const repaired = await repairing(d)
   refuse.resolve()
-  // The repair gives each reading a new revision, so the window reads it again once its refresh is due, and keeps
-  // what the owner says then.
+  // That repair completing has the window read it again, and it keeps what the owner says then.
   await repairCompletes(t, repaired)
   await t.waitFor(() => assert.ok(accessNotices(d.events.slice(cursor)).some(item => item.session.id === id && item.readRefusal === "sharing")), { timeout: 15_000 })
   d.state.before = async () => {}
