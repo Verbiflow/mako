@@ -912,6 +912,7 @@ Only an unanswered link reconnects. An ordinary request to reach the account sti
 finds the account's link open but quiet, as after a pause, asks it as a wake does, or waits for the wake's ping
 already asking it, rather than replacing it at once: a turn's owner check that reaches the account just after a
 resume would otherwise drop a connection whose answer had already arrived, with whatever the cloud was sending on it.
+The runtime link, which that request wakes too, is held to the same rule.
 
 While signed in, a device host listens for address and default route changes even with direct routes off. On
 macOS the bundled helper watches System Configuration. On Windows the host helper listens to IP Helper. Linux

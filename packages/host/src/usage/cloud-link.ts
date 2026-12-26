@@ -210,7 +210,10 @@ export class CloudLink {
     this.#reached(false)
   }
 
-  /** A reach can trust a recent frame. After a network change even that frame may predate a silent loss. */
+  /**
+   * A reach can trust a recent frame, and asks a link gone quiet before it's replaced, as `reach` does (`#asked`).
+   * After a network change even that frame may predate a silent loss.
+   */
   wake(reason: "reach" | "network" | "path" = "reach"): void {
     // A route going away as the device sleeps must not undo an intentional departure.
     if (!this.#running || (reason === "path" && this.#quiet)) return
@@ -222,7 +225,9 @@ export class CloudLink {
         open.answer.restart()
         return this.#probe(open, RESUME_PROBE_MS)
       }
-      if (open.probe || Date.now() - open.lastHeard < WOKEN_QUIET_MS) return
+      if (open.probe || this.heard) return
+      void this.#asked(open)
+      return
     }
     this.#attempt = 0
     this.#reconnect(0)
@@ -331,7 +336,10 @@ export class CloudLink {
     waking?.done(how)
   }
 
-  /** How the link comes back from asking `open`: a wake's probe asking it already is waited on, or one asks it now. */
+  /**
+   * How the link comes back from asking `open`, gone quiet, for a reach (`reach`, or `wake` as one): a wake's probe
+   * asking it already is waited on, or one asks it now (`reconnect`).
+   */
   #asked(open: Open): Promise<WokenLink> {
     const waking = this.#waking
     if (waking?.open !== open) return this.reconnect()
