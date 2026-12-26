@@ -1,3 +1,4 @@
+import "../lib/harness-launch-guard.mjs"
 import { spawn } from "node:child_process"
 import { appendFile, mkdir, readFile } from "node:fs/promises"
 import { join } from "node:path"

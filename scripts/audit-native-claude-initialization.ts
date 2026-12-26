@@ -1,3 +1,4 @@
+import "./lib/harness-launch-guard.mjs"
 import { randomUUID } from "node:crypto"
 import { mkdtemp, rm, writeFile } from "node:fs/promises"
 import { tmpdir, homedir } from "node:os"
@@ -11,6 +12,10 @@ import { spawnClaudeProcess } from "@mako/host/harnesses/claude/sdk-process"
 import { ClaudeInput } from "@mako/host/harnesses/claude/input"
 import { traceProviderLaunch } from "@mako/host/harnesses/provider-launch"
 import { NativeStores } from "@mako/sessions/read-only-sqlite"
+import { requireRealModels } from "./lib/real-models.mjs"
+
+// It launches Claude on the person's own accounts, in their own home.
+requireRealModels("Claude initialization audit", "Claude launches on each of the person's accounts, and with --authenticated one question to each")
 
 const nativeStores = new NativeStores(false)
 

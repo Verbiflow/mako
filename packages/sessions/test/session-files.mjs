@@ -1,3 +1,5 @@
+// CI starts this with Node directly, past the .npmrc that loads the guard into what npm starts: it seals itself first.
+import "../../../scripts/lib/harness-launch-guard.mjs"
 import assert from "node:assert/strict"
 import fs from "node:fs"
 import files, { mkdir, mkdtemp, open, readdir, rm, utimes, writeFile } from "node:fs/promises"
@@ -104,14 +106,23 @@ try {
   const platform = Object.getOwnPropertyDescriptor(process, "platform")
   Object.defineProperty(process, "platform", { value: "win32" })
   const unsupported = mock.method(files, "link", async () => { throw Object.assign(new Error("unsupported"), { code: "ENOTSUP" }) })
+  // Nothing holds a view's file open there, so the file put in its place can take the number it was known by: a FAT
+  // volume's file IDs are a place in the folder, and an ext4 runner hands a freed inode out again.
+  const realStat = files.stat
+  const sameNumber = mock.method(files, "stat", async (file, options) => {
+    const info = await realStat(file, options)
+    return String(file).startsWith(folder + sep) && options?.bigint ? Object.assign(info, { ino: 7n }) : info
+  })
   syncBuiltinESMExports()
   try {
     const [before, same] = await Promise.all([reader.view(path, stamp(3)), reader.view(path, stamp(3))])
     assert.equal(before, same)
     await writer.write(path, stamp(4), { ref, entries: [first], resume }, 50)
-    assert.deepEqual((await reader.view(path, stamp(4))).entries(), [first])
+    assert.deepEqual((await reader.view(path, stamp(4)))?.entries(), [first], "a replaced view read again under the number its file had")
     await writer.continued(path, stamp(5), async () => ({ ref, entries: [second] }))
-    assert.deepEqual((await reader.view(path, stamp(5))).entries(), [first, second])
+    assert.deepEqual((await reader.view(path, stamp(5)))?.entries(), [first, second])
+    sameNumber.mock.restore()
+    syncBuiltinESMExports()
     assert.deepEqual(before.entries(), [second])
     assert.ok(unsupported.mock.callCount() > 0)
 
@@ -145,6 +156,84 @@ try {
   }
   assert.equal((await reader.stats()).views, 1)
   assert.deepEqual(await readdir(folder), [basename(initial.file)], "a later sweep removes the leftovers")
+
+  // Where the view's own file can be linked as the part its continuation names, the link is that very file: its meta
+  // isn't read back to check it (`keepAsPart`).
+  {
+    const views = join(root, "views-linked")
+    const publisher = new ViewCache(views, build)
+    const prepare = DatabaseSync.prototype.prepare
+    let readBack = 0
+    try {
+      // Entries that outweigh the continuation's, so it keeps them as a part.
+      const earlier = Array.from({ length: 200 }, (_, at) => ({ type: "user", id: `earlier-${at}`, text: `${at} `.padEnd(800, "x") }))
+      await publisher.write(path, stamp(1), { ref, entries: earlier, resume: { ...resume, entry: earlier.length } }, 50)
+      const counted = mock.method(DatabaseSync.prototype, "prepare", function (sql, ...rest) {
+        if (String(sql).includes("FROM meta") && String(this.location() ?? "").endsWith(".part.db")) readBack++
+        return prepare.call(this, sql, ...rest)
+      })
+      try {
+        const grown = await publisher.continued(path, stamp(2), async () => ({ ref, entries: [second] }))
+        assert.deepEqual(grown?.entries(), [...earlier, second])
+        assert.equal(grown?.meta.parts?.length, 1, "the view it continued is kept as its part")
+        assert.ok(counted.mock.callCount() > 0, "the reads went through the counted prepare")
+      } finally {
+        counted.mock.restore()
+      }
+    } finally {
+      publisher.close()
+    }
+    assert.equal(readBack, 0, "a part linked from the view's own file isn't read back")
+  }
+
+  // What a file's number can be, simulated by what stat says of the views' files. On Windows a reader holds a snapshot,
+  // not the file: a FAT volume gives the file renamed into a view's place the same number and, tunnelled, the same
+  // creation time, and a volume with no creation times says 0. Where libuv reads the change time as the creation time,
+  // each read's touch changes it. Each case reads the view it asks for, and a view read twice is the one held open.
+  const cases = [
+    { name: "a FAT volume's number and tunnelled creation time", windows: true, stat: (info) => Object.assign(info, { ino: 7n, birthtimeNs: 1n }) },
+    { name: "a volume with no creation times", windows: true, stat: (info) => Object.assign(info, { ino: 7n, birthtimeNs: 0n }) },
+    { name: "the change time read as the creation time", windows: false, stat: (info) => Object.assign(info, { birthtimeNs: info.ctimeNs }) },
+    { name: "the change time read as the creation time, on Windows", windows: true, stat: (info) => Object.assign(info, { birthtimeNs: info.ctimeNs }) },
+  ]
+  for (const [index, simulated] of cases.entries()) {
+    const views = join(root, `views-${index}`)
+    const native = Object.getOwnPropertyDescriptor(process, "platform")
+    const statOf = files.stat
+    const said = mock.method(files, "stat", async (file, options) => {
+      const info = await statOf(file, options)
+      return String(file).startsWith(views + sep) && options?.bigint ? simulated.stat(info) : info
+    })
+    if (simulated.windows) {
+      Object.defineProperty(process, "platform", { value: "win32" })
+      mock.method(files, "link", async () => { throw Object.assign(new Error("unsupported"), { code: "ENOTSUP" }) })
+    }
+    syncBuiltinESMExports()
+    const publisher = new ViewCache(views, build)
+    const viewer = new ViewCache(views, build)
+    try {
+      await publisher.write(path, stamp(1), { ref, entries: [first], resume }, 50)
+      const once = await viewer.view(path, stamp(1))
+      assert.deepEqual(once?.entries(), [first], simulated.name)
+      assert.equal(await viewer.view(path, stamp(1)), once, `${simulated.name}: a view read twice is the one held open`)
+      assert.equal(await viewer.view(path, stamp(9)), null, `${simulated.name}: a stamp no view was made from has none`)
+      assert.equal(await viewer.view(path, stamp(1)), once, `${simulated.name}: and a check of the file that finds it unchanged keeps the one held`)
+      await publisher.write(path, stamp(2), { ref, entries: [second], resume }, 50)
+      assert.deepEqual((await viewer.view(path, stamp(2)))?.entries(), [second], `${simulated.name}: the view that replaced it`)
+      await publisher.continued(path, stamp(3), async () => ({ ref, entries: [first] }))
+      assert.deepEqual((await viewer.view(path, stamp(3)))?.entries(), [second, first], `${simulated.name}: and the one continued from that`)
+      assert.equal(await viewer.view(path, stamp(1)), null, `${simulated.name}: the first is no longer the view of its session`)
+      assert.deepEqual(once.entries(), [first], `${simulated.name}: and whoever holds it still reads it`)
+      assert.ok(said.mock.callCount() > 0, `${simulated.name}: stat said it`)
+    } finally {
+      publisher.close()
+      viewer.close()
+      mock.restoreAll()
+      syncBuiltinESMExports()
+      Object.defineProperty(process, "platform", native)
+    }
+  }
+  console.log("PASS: a view read under a file number that a replaced file had, or a creation time that tunnels, is 0 or changes, is the one asked for, and held open")
   console.log("PASS: copies stand in for unavailable hard links and cleanup failures preserve the published view and original error")
   console.log("PASS: originals and reading copies push after a real flush, failed flushes block sends, and open views survive continuation and replacement")
 } finally {

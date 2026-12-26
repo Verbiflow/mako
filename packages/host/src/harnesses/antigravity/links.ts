@@ -6,7 +6,8 @@ import { onWindows } from "../../base/platform.js"
 import { entryAt, linkFile } from "../../base/links.js"
 import { withFileLock } from "../../base/file-lock.js"
 
-export const SIGN_IN_FILE = "antigravity-oauth-token"
+import { SIGN_IN_FILE } from "./sign-in-file.js"
+export { SIGN_IN_FILE }
 
 // The run and account folders hold credentials. Only their individual entries may point elsewhere.
 export async function privateDirectory(path: string): Promise<void> {

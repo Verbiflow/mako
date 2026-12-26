@@ -1,11 +1,13 @@
 import "./lib/scratch-git.mjs"
+import { withoutAccounts } from "./lib/account-variables.mjs"
 import assert from "node:assert/strict"
-import { execFileSync, spawn } from "node:child_process"
+import { execFileSync, spawn, spawnSync } from "node:child_process"
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs"
 import { mkdtemp, rm } from "node:fs/promises"
-import { homedir, tmpdir, userInfo } from "node:os"
+import { homedir, tmpdir } from "node:os"
 import { dirname, join, relative } from "node:path"
 import { createInterface } from "node:readline"
+import { pathToFileURL } from "node:url"
 import { PackagedApp } from "./lib/packaged-app.mjs"
 import { run as runHarness } from "./native-harnesses.ts"
 import { assertSealed, sandboxed, sealedHomeEnv } from "./harness-sandbox.ts"
@@ -45,7 +47,7 @@ try {
   const refusals: [string, NodeJS.ProcessEnv | undefined, RegExp][] = [
     ["the process's own environment", undefined, /this process's environment/],
     ["no HOME", { PATH: scratch.PATH }, /names no HOME/],
-    ["the person's HOME", { ...process.env, HOME: real }, /person's own home or holds it/],
+    ["the person's HOME", { ...withoutAccounts(process.env), HOME: real }, /person's own home or holds it/],
     ["a HOME holding theirs", { ...scratch, HOME: "/" }, /person's own home or holds it/],
     ["GROK_HOME in the person's home", { ...scratch, GROK_HOME: join(real, ".grok") }, /GROK_HOME .* is outside its scratch home/],
     ["an npm prefix in the person's home", { ...scratch, npm_config_prefix: join(real, ".npm-global") }, /npm_config_prefix .* is outside its scratch home/],
@@ -70,7 +72,7 @@ try {
   // A refused install spawns nothing: the command would leave a mark.
   const mark = join(root, "ran")
   const marking = ["-e", "require('node:fs').writeFileSync(process.argv[1], process.env.HOME)", mark]
-  await assert.rejects(scratchInstall(process.execPath, marking, { env: { ...process.env, HOME: real } }, real), /person's own home/)
+  await assert.rejects(scratchInstall(process.execPath, marking, { env: { ...withoutAccounts(process.env), HOME: real } }, real), /person's own home/)
   assert.equal(existsSync(mark), false, "nothing ran with the person's home")
   await assert.rejects(scratchInstall(process.execPath, marking, { env: undefined }, real), /this process's environment/)
   assert.equal(existsSync(mark), false, "nothing ran with the process's own environment")
@@ -105,34 +107,40 @@ try {
   })
   try {
     const claude = { claudeAiOauth: { accessToken: "claude-access", refreshToken: "claude-refresh", expiresAt: Date.now() + 3_600_000, scopes: ["user:inference"] } }
-    const seeded = seedScratchHome(join(root, "seeded"), { ...readPersonSignIns(person), claude }, {}, person)
+    const seeded = seedScratchHome(join(root, "seeded"), { ...readPersonSignIns(person), claude, cursor: "cursor-api-key-0123456789" }, {}, person)
     const own = join(root, "seeded", "home")
     assert.equal(seeded.home, own)
     assertScratchEnvironment(seeded.env, "a seeded home", person)
     for (const name of ["ANTHROPIC_API_KEY", "XDG_DATA_HOME", "npm_config_prefix", "MAKO_DATA_ROOT"]) assert.equal(seeded.env[name], undefined, `${name} isn't inherited`)
     assert.equal(seeded.env["CLAUDE_CONFIG_DIR"], join(own, ".claude"))
     assert.equal(seeded.env["CODEX_HOME"], join(own, ".codex"))
+    assert.equal(seeded.env["CURSOR_API_KEY"], "cursor-api-key-0123456789", "a Cursor key handed to it goes with the home")
     assert.deepEqual(JSON.parse(readFileSync(join(own, ".claude", ".credentials.json"), "utf8")), { claudeAiOauth: { accessToken: "claude-access", expiresAt: claude.claudeAiOauth.expiresAt, scopes: ["user:inference"] } }, "a host's Claude finds the access token, and no refresh token")
     assert.equal(JSON.parse(readFileSync(join(own, ".codex", "auth.json"), "utf8")).tokens.refresh_token, "")
     const path = (seeded.env["PATH"] ?? "").split(":")
     assert.ok(path.indexOf(join(person, ".local", "bin")) > path.indexOf((saved["PATH"] ?? "").split(":")[0]!), "the person's CLIs come after this PATH")
     assert.ok(path.includes(join(person, ".grok", "bin")) && path.includes(join(person, ".opencode", "bin")), "every folder a host finds a harness CLI in is on PATH")
 
-    // A host's or an app's home, from what the person is signed in with: on macOS a keychain of its own, and theirs untouched.
+    // A host's or an app's home, from what the person is signed in with: on macOS a keychain of its own, and the
+    // caller's untouched. The caller's is the one this test's children get: under the seal the sealed home's, which may
+    // have no default yet (a failure, compared as it is), and the person's otherwise.
     const keychains = () => process.platform === "darwin"
-      ? execFileSync("/usr/bin/security", ["list-keychains", "-d", "user"], { encoding: "utf8", env: { ...saved, HOME: userInfo().homedir } }) + execFileSync("/usr/bin/security", ["default-keychain", "-d", "user"], { encoding: "utf8", env: { ...saved, HOME: userInfo().homedir } })
+      ? ["list-keychains", "default-keychain"].map((command) => {
+        const ran = spawnSync("/usr/bin/security", [command, "-d", "user"], { encoding: "utf8", env: saved })
+        return `${ran.status} ${ran.stdout} ${ran.stderr}`
+      }).join("\n")
       : ""
     const theirs = keychains()
     const host = scratchHostHome(join(root, "host"))
     scratchHostHome(join(root, "host"))
     assert.equal(JSON.parse(readFileSync(join(host.home, ".grok", "auth.json"), "utf8")).xai.refresh_token, "", "Grok's copy can't renew itself")
     assert.equal(readFileSync(join(host.home, ".local", "share", "devin", "credentials.toml"), "utf8"), "api_key = \"devin\"\n")
-    assert.equal(host.env["CURSOR_API_KEY"], "cursor-api-key-0123456789")
+    assert.equal(host.env["CURSOR_API_KEY"], undefined, "a stand-in person takes no Cursor key from this shell, whose key is the person's")
     if (process.platform === "darwin") {
       const keychain = join(host.home, "Library", "Keychains", "scratch.keychain-db")
       assert.ok(existsSync(keychain), "the home has a keychain of its own")
       assert.match(execFileSync("/usr/bin/security", ["default-keychain", "-d", "user"], { encoding: "utf8", env: { ...saved, HOME: host.home } }), new RegExp(keychain.replaceAll(".", "\\.")), "it's the home's default keychain")
-      assert.equal(keychains(), theirs, "the person's keychain search list and default are as they were")
+      assert.equal(keychains(), theirs, "the caller's keychain search list and default are as they were")
     }
 
     // A packaged app runs as `root/home`; a caller's own HOME is taken, never the person's.
@@ -170,7 +178,7 @@ try {
     const child = join(root, "child.ts")
     writeFileSync(child, [
       // Run as one process (Node with tsx's loader), so the signal reaches the run itself.
-      `import { scratchHostHome } from ${JSON.stringify(join(scripts, "scratch-harness-home.ts"))}`,
+      `import { scratchHostHome } from ${JSON.stringify(pathToFileURL(join(scripts, "scratch-harness-home.ts")).href)}`,
       `const [how, at] = process.argv.slice(2)`,
       `const { home } = scratchHostHome(at, { keep: how === "kill" })`,
       // Said once the pipe has it: a write to a pipe is asynchronous on macOS, and SIGKILL would drop it.
@@ -214,6 +222,23 @@ try {
     Object.assign(process.env, saved)
   }
 
+  // Given a home of its own, a packaged app takes none of this shell's keys: its host would sign in with them (Cursor's
+  // as the default Cursor account, Gemini's as Antigravity's).
+  const keys = { CURSOR_API_KEY: "the-shell's-cursor-key", GEMINI_API_KEY: "the-shell's-gemini-key" }
+  // npm's global prefix, as a shell under nvm holds it, is outside the app's home, which it refuses for its own reason.
+  const before = { CURSOR_API_KEY: process.env["CURSOR_API_KEY"], GEMINI_API_KEY: process.env["GEMINI_API_KEY"], npm_config_prefix: process.env["npm_config_prefix"] }
+  Object.assign(process.env, keys)
+  delete process.env["npm_config_prefix"]
+  try {
+    const own = new PackagedApp({ executable: "/usr/bin/false", root: join(root, "own"), workspace: root, env: { HOME: join(root, "own", "home") } }).environment()
+    for (const name of Object.keys(keys)) assert.equal(own[name], undefined, `a packaged app with a home of its own takes no ${name} from this shell`)
+  } finally {
+    for (const [name, value] of Object.entries(before)) {
+      if (value === undefined) delete process.env[name]
+      else process.env[name] = value
+    }
+  }
+
   // Every script that starts a harness session runs it in a scratch or sealed home, and none drives this Mac's own Mako.
   const files = [...readdirSync(scripts), ...readdirSync(join(scripts, "lib")).map((name) => join("lib", name)), ...readdirSync(join(scripts, "linux-host")).map((name) => join("linux-host", name))]
     .filter((name) => /\.(ts|mjs)$/.test(name) && name !== "test-scratch-home.ts")
@@ -221,12 +246,10 @@ try {
   const runsHost = /node_modules\/\.bin\/electron|\(\s*["']electron["']\s*\)|electronExecutable|spawnHost\(|hostCommand\(|startHost\(|from\s+["']@anthropic-ai\/claude-agent-sdk["']/
   const runsCli = /(?:spawn|execFile|run|execute|execa)(?:Sync)?\(\s*(?:["'`](?:claude|codex|grok|opencode|opencode2|devin|cursor-agent)["'`]|claudeSdkBinary\(\)|codexBinary\(\))/
   const personsMako = /runtimeDataRoot\(appDataFolder\(\)|localRuntime\(\)/
-  const isolated = /scratchHostHome\(|scratchHarnessHome\(|enterScratchHome\(|seedScratchHome\(|sandboxed\(|assertScratchEnvironment\(|proofDataRoot\(|new PackagedApp\(|authoringWorld\(|\bHOME:\s*(?!homedir\(\)|process\.env)[\w(]/
+  const isolated = /scratchHostHome\(|standInHostHome\(|scratchHarnessHome\(|enterScratchHome\(|seedScratchHome\(|sandboxed\(|assertScratchEnvironment\(|proofDataRoot\(|new PackagedApp\(|authoringWorld\(|\bHOME:\s*(?!homedir\(\)|process\.env)[\w(]/
   /** Scripts the rules above match where no real harness runs, or none in the person's stores; each says why. */
   const exempt = {
     "bench-rail-scale.mjs": "times the rail's fixture page in Electron; liveStartMs is a measure's name, and no harness runs",
-    "audit-native-claude-initialization.ts": "audits each account's Claude start; its one turn keeps no session (persistSession: false)",
-    "eval-briefs.ts": "run by hand, never in CI, on this computer's Claude sign-in; its turns keep no session (persistSession: false) and read no settings (settingSources: [])",
     "lib/claude-recovery-controls.ts": "drives test-claude-sdk.ts's injected Agent SDK queries; no Claude runs",
     "linux-host/prove.mjs": "runs only inside the Linux host's container, whose home is the container's",
     "test-background-work.ts": "recorded Agent SDK messages; no Claude runs",
@@ -243,16 +266,26 @@ try {
     "test-session-memory.ts": "injected fixture drivers",
     "test-keychain-locked-turns.ts": "an injected fixture driver behind LiveConversations and a stand-in security; no harness runs",
   } satisfies Record<string, string>
+  /**
+   * Scripts that run a real harness in the person's own home on purpose, on their sign-in: each keeps no session there,
+   * and each takes the real-model opt-in first (`lib/real-models.mjs`), so nothing runs on their accounts by accident.
+   */
+  const onTheirSignIn = {
+    "audit-native-claude-initialization.ts": "audits each account's Claude start; its one turn keeps no session (persistSession: false)",
+    "eval-briefs.ts": "run by hand, never in CI, on this computer's Claude sign-in; its turns keep no session (persistSession: false) and read no settings (settingSources: [])",
+  } satisfies Record<string, string>
+  for (const name of Object.keys(onTheirSignIn))
+    assert.match(readFileSync(join(scripts, name), "utf8"), /\brequireRealModels\(/, `${name} runs on the person's sign-in, so it calls requireRealModels first`)
   const unsealed: string[] = []
   for (const name of files) {
     const text = readFileSync(join(scripts, name), "utf8")
     const why = (startsSession.test(text) && runsHost.test(text) && "starts a harness session in a host, app or SDK it runs")
       || (runsCli.test(text) && "spawns a harness CLI")
       || (startsSession.test(text) && personsMako.test(text) && "starts a session in this Mac's own Mako")
-    if (why && !isolated.test(text) && !(name in exempt)) unsealed.push(`${name}: ${why} with the person's own home`)
+    if (why && !isolated.test(text) && !(name in exempt) && !(name in onTheirSignIn)) unsealed.push(`${name}: ${why} with the person's own home`)
   }
-  assert.deepEqual(unsealed, [], `run each in a scratch home (scratch-harness-home.ts) or a host of its own (lib/proof-host.ts), or name it in this test's exemptions with why no real harness runs there:\n${unsealed.join("\n")}`)
-  for (const name of Object.keys(exempt)) assert.ok(files.includes(name), `the exemption for ${name} names a script that exists`)
+  assert.deepEqual(unsealed, [], `run each in a scratch home (scratch-harness-home.ts) or a host of its own (lib/proof-host.ts), or name it in this test's exemptions with why no real harness runs there (or, run on the person's sign-in on purpose, in onTheirSignIn, calling requireRealModels):\n${unsealed.join("\n")}`)
+  for (const name of [...Object.keys(exempt), ...Object.keys(onTheirSignIn)]) assert.ok(files.includes(name), `the exemption for ${name} names a script that exists`)
   console.log(`Scratch home: installs refuse the person's home (${refusals.length} cases) before spawning, ${proofs.length} proof scripts install only through scratchInstall, the home holds access alone${process.platform === "darwin" ? " and a keychain of its own" : ""}, 0600 in 0700 folders, gone when its run ends normally or by SIGTERM and swept after a kill, and of ${files.length} scripts every one that runs a harness gives it a scratch or sealed home (${Object.keys(exempt).length} named run none)`)
 } finally {
   await rm(root, { recursive: true, force: true })

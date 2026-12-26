@@ -6,6 +6,7 @@
 //   MAKO_AGY=/path/to/agy node scripts/prove-antigravity-live.mjs        (agy 1.5.19 or later; no account is used)
 //
 // Needs `npx tsgo -b packages/host` first: it loads the host from its dist.
+import "./lib/harness-launch-guard.mjs"
 import assert from "node:assert/strict"
 import { spawn } from "node:child_process"
 import { randomUUID } from "node:crypto"

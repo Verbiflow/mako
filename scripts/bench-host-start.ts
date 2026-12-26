@@ -1,3 +1,5 @@
+import "./lib/harness-launch-guard.mjs"
+import { withoutAccounts } from "./lib/account-variables.mjs"
 import { spawn, spawnSync } from "node:child_process"
 import { randomUUID } from "node:crypto"
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
@@ -63,7 +65,7 @@ if (!existsSync(hostScript)) throw new Error(`${hostScript} isn't built: npx tsg
 const recorder = join(import.meta.dirname, "lib/host-load-recorder.mjs")
 
 const paths = { home: join(worldDir, "home"), dataRoot: join(worldDir, "data"), temporary: join(worldDir, "tmp") }
-const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !/^(MAKO_|CLAUDE_|CODEX_HOME|CURSOR_|GROK_|XAI_|npm_)/.test(name)))
+const env = Object.fromEntries(Object.entries(withoutAccounts(process.env)).filter(([name]) => !/^(MAKO_|npm_)/.test(name)))
 const { directory, socket } = runtimeLocation(paths.dataRoot)
 
 /** The host running now, ended with this process however it ends: one left behind holds the world's data root. */

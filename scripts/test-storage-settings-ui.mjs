@@ -1,3 +1,4 @@
+import { withoutAccounts } from "./lib/account-variables.mjs"
 import assert from "node:assert/strict"
 import { realpath, writeFile } from "node:fs/promises"
 import { join } from "node:path"
@@ -19,7 +20,7 @@ if (!process.versions.electron) {
   try {
     await server.listen()
     await writeFile(join(root, "package.json"), JSON.stringify({ name: "storage-settings", main: fileURLToPath(import.meta.url) }))
-    const env = { ...process.env, HOME: root, MAKO_UI_TEST_ROOT: root, MAKO_UI_TEST_URL: server.resolvedUrls.local[0] }
+    const env = { ...withoutAccounts(process.env), HOME: root, MAKO_UI_TEST_ROOT: root, MAKO_UI_TEST_URL: server.resolvedUrls.local[0] }
     delete env.ELECTRON_RUN_AS_NODE
     process.exitCode = await runElectronCheck("Storage settings", [root], { env, ms: 90_000 })
   } finally {

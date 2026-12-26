@@ -7,6 +7,7 @@
  *
  *   npm run test:agents-cli
  */
+import { withoutAccounts } from "./lib/account-variables.mjs"
 import assert from "node:assert/strict"
 import { execFile, spawn, type ChildProcess } from "node:child_process"
 import { randomUUID } from "node:crypto"
@@ -52,7 +53,7 @@ echo "The agents stand-in for grok answers --version and agent stdio, not: $*" >
 exit 2
 `, { mode: 0o755 })
   const env: NodeJS.ProcessEnv = {
-    ...process.env,
+    ...withoutAccounts(process.env),
     HOME: home,
     MAKO_DATA_ROOT: dataRoot,
     MAKO_WEB_SOCKET: location.socket,

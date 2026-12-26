@@ -2,6 +2,9 @@
 // installed agent is replaced by a recorder that writes the environment it
 // was started with and exits, under a private HOME, so no provider store or
 // account is touched.
+import { withoutAccounts } from "./lib/account-variables.mjs"
+import { pointHomeNowhere, pointNowhere } from "./lib/stand-in-configs.mjs"
+import "./lib/harness-launch-guard.mjs"
 import assert from "node:assert/strict"
 import { spawn } from "node:child_process"
 import { randomUUID } from "node:crypto"
@@ -28,7 +31,8 @@ if (!process.versions.electron) {
     await writeFile(join(root, "recorder.mjs"), `
 import { appendFileSync } from "node:fs"
 const [name, ...args] = process.argv.slice(2)
-const values = Object.fromEntries(Object.entries(process.env).filter(([key]) => key.startsWith("MAKO_THREAD_") || ["MAKO_APP_DATA_DIR", "PORT", "API_URL", "STALE_NAME", "GEMINI_API_KEY"].includes(key)))
+// The project's key, not the stand-in's that every harness of a sealed host is started with (pointHomeNowhere).
+const values = Object.fromEntries(Object.entries(process.env).filter(([key, value]) => key.startsWith("MAKO_THREAD_") || ["MAKO_APP_DATA_DIR", "PORT", "API_URL", "STALE_NAME"].includes(key) || (key === "GEMINI_API_KEY" && value !== ${JSON.stringify(pointNowhere("antigravity").env.GEMINI_API_KEY)})))
 appendFileSync(${JSON.stringify(join(root, "launches.jsonl"))}, JSON.stringify({ name, args, values }) + "\\n")
 if (args.includes("--version")) { console.log("2.0.0"); process.exit(0) }
 setTimeout(() => process.exit(1), 500)
@@ -38,8 +42,11 @@ setTimeout(() => process.exit(1), 500)
       await writeFile(path, `#!/bin/sh\nELECTRON_RUN_AS_NODE=1 exec "${process.execPath}" "${join(root, "recorder.mjs")}" ${name} "$@"\n`)
       await chmod(path, 0o755)
     }
+    // The host that starts them is sealed (the launch guard seals every child), so each harness's model is pointed at a
+    // closed port on this computer: the recorders send nothing either way.
     const env = {
-      ...process.env,
+      ...withoutAccounts(process.env),
+      ...pointHomeNowhere(join(root, "home")),
       HOME: join(root, "home"),
       PATH: `${bin}:/usr/bin:/bin`,
       CLAUDE_CODE_EXECUTABLE: join(bin, "claude"),
@@ -54,6 +61,8 @@ setTimeout(() => process.exit(1), 500)
       MAKO_LAUNCH_ROOT: root,
     }
     delete env.ELECTRON_RUN_AS_NODE
+    // Mako's own copies of the harnesses come before PATH: from a shell Mako opened, they'd start instead of the recorder.
+    delete env.MAKO_HARNESS_BUILDS
     const { default: electron } = await import("electron")
     const child = spawn(electron, [root], { stdio: "inherit", env })
     const deadline = setTimeout(() => child.kill("SIGTERM"), 120_000)

@@ -1,3 +1,4 @@
+import "./harness-launch-guard.mjs"
 import { spawn, type ChildProcess } from "node:child_process"
 import { existsSync, mkdirSync } from "node:fs"
 import { join, resolve } from "node:path"

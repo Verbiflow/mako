@@ -19,6 +19,7 @@ import { runtimeLocation } from "@mako/host/transport/service"
 import { assertOwnHarnessStores } from "./lib/proof-host.ts"
 import { assertScratchEnvironment, seedScratchHome } from "./scratch-harness-home.ts"
 import { scriptedModel, type ScriptedReply } from "./scripted-model.ts"
+import { openCodeStandIn } from "./scripted-harness-env.ts"
 
 /**
  * Public API runs on the person's own devices, live against a deployed cloud: Mako's half. Two hosts of this checkout's
@@ -235,7 +236,7 @@ async function makeDevice(key: string, name: string, reach: string): Promise<Pro
   const heard: string[] = []
   const model = await scriptedModel({ reply: answers(heard), aside: "API device runs proof" })
   await mkdir(join(home, ".config", "opencode"), { recursive: true })
-  await writeFile(join(home, ".config", "opencode", "opencode.json"), JSON.stringify({ $schema: "https://opencode.ai/config.json", enabled_providers: ["anthropic"], provider: { anthropic: { options: { baseURL: `${model.url}/v1`, apiKey: "api-device-runs-proof" } } } }, null, 2))
+  await writeFile(join(home, ".config", "opencode", "opencode.json"), JSON.stringify(openCodeStandIn(`${model.url}/v1`, "api-device-runs-proof"), null, 2))
   const dataRoot = join(home, "mako-data")
   const folder = join(root, key, "work")
   await mkdir(folder, { recursive: true })

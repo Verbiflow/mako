@@ -17,6 +17,7 @@ import { devinDefaultModel } from "@mako/host/harnesses/devin/settings"
 import { devinExecutable } from "@mako/host/harnesses/devin/executable"
 import { DiscoveryProcesses } from "@mako/host/harnesses/discovery-process"
 import { NativeStores } from "@mako/sessions/read-only-sqlite"
+import { assertRealModels } from "./lib/real-models.mjs"
 
 const nativeStores = new NativeStores(false)
 
@@ -135,6 +136,7 @@ try {
     "Devin probes release native locks before CLI deletion, recover lost replies and abandoned cleanup, and preserve unrelated sessions"
   )
   if (process.argv.includes("--live")) {
+    assertRealModels("test-devin-settings --live", "discovery sessions on the person's Devin account")
     const installed = devinExecutable()
     assert.ok(installed)
     const native = new DatabaseSync(

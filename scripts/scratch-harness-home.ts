@@ -1,14 +1,18 @@
+import "./lib/harness-launch-guard.mjs"
 import { execFile, execFileSync } from "node:child_process"
 import { createHash } from "node:crypto"
-import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
-import { homedir, tmpdir } from "node:os"
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs"
+import { homedir, tmpdir, userInfo } from "node:os"
 import { delimiter, dirname, join, resolve } from "node:path"
 import { promisify } from "node:util"
 import { z } from "zod"
 import { executableCandidates } from "@mako/host/base/executable"
 import { CURSOR_CLI_KEYCHAIN_ACCOUNT, CURSOR_CLI_KEYCHAIN_SERVICE } from "@mako/host/harnesses/cursor/sdk/cli-keychain"
+import { withoutAccounts } from "./lib/account-variables.mjs"
+import { realPath, sealFor } from "./lib/harness-seal.mjs"
+import { assertRealModels } from "./lib/real-models.mjs"
 import { removeScratchSync } from "./lib/scratch-processes.mjs"
-import { HARNESS_FOLDERS, PROFILE_VARIABLES, inside, profileEnv } from "./lib/sealed-profile.ts"
+import { HARNESS_FOLDERS, PROFILE_VARIABLES, SYSTEM_PROFILE, inside, profileEnv } from "./lib/sealed-profile.ts"
 
 /**
  * A home of its own for the real harness CLIs, signed in as this machine's
@@ -60,8 +64,11 @@ import { HARNESS_FOLDERS, PROFILE_VARIABLES, inside, profileEnv } from "./lib/se
 const run = promisify(execFile)
 const SECURITY = "/usr/bin/security"
 
-/** Credentials, endpoints, homes and the parent Claude Code session a harness would otherwise take from this shell, and where npm installs globals (a harness's own updater installs there). */
-const INHERITED = /^(ANTHROPIC_|CLAUDE|CODEX_|OPENAI_|XAI_|GROK_|GEMINI_|OPENCODE_|DEVIN_|WINDSURF_|CURSOR_|MAKO_|XDG_|npm_config_prefix$|NPM_CONFIG_PREFIX$)/
+/**
+ * Beside the credentials, endpoints, homes and the parent Claude Code session a harness would otherwise take from this
+ * shell (`withoutAccounts`): Mako's own, and where npm installs globals (a harness's own updater installs there).
+ */
+const fromThisShell = (name: string) => /^(MAKO_|XDG_|npm_config_prefix$|NPM_CONFIG_PREFIX$)/.test(name)
 
 const ClaudeKeychain = z.object({ claudeAiOauth: z.object({ accessToken: z.string(), expiresAt: z.number() }).loose() }).loose()
 /** Who the person is signed in to Claude as, from Claude's state file: names the account, holds no secret. */
@@ -106,7 +113,7 @@ function jwtExpiry(token: string): number {
 function keychainSecret(service: string, account?: string): string | undefined {
   if (process.platform !== "darwin") return undefined
   try {
-    return execFileSync(SECURITY, ["find-generic-password", "-s", service, ...(account ? ["-a", account] : []), "-w"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], env: { ...process.env, HOME: homedir() } }).trim()
+    return execFileSync(SECURITY, ["find-generic-password", "-s", service, ...(account ? ["-a", account] : []), "-w"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], env: { ...withoutAccounts(process.env), HOME: homedir() } }).trim()
   } catch {
     return undefined
   }
@@ -121,17 +128,56 @@ function readJsonFile<T>(path: string, schema: z.ZodType<T>): T | undefined {
   }
 }
 
-/** The person's sign-ins, read once; nothing here writes anywhere. */
-export function readPersonSignIns(real = homedir()): PersonSignIns {
+/**
+ * Whether `folder` is the person's own home, however it's spelled: through a link, or in another case where the file
+ * system ignores case (macOS, Windows).
+ */
+export function isPersonsHome(folder: string): boolean {
+  const canonical = (path: string) => {
+    let real = resolve(path)
+    try { real = realpathSync(real) } catch { /* a folder not made yet is no one's home */ }
+    return process.platform === "darwin" || process.platform === "win32" ? real.toLowerCase() : real
+  }
+  return canonical(folder) === canonical(userInfo().homedir)
+}
+
+/** Whose sign-ins a run takes by default: its `HOME`'s, unless that's the sealed home, which is no one's. */
+function signInsHome(): string {
+  const sealed = sealFor(process.env).home
+  return sealed && realPath(homedir()) === realPath(sealed) ? userInfo().homedir : homedir()
+}
+
+/**
+ * The person's sign-ins, read once; nothing here writes anywhere. A harness given them sends to the person's accounts,
+ * so reading their own home's takes the real-model opt-in (`lib/real-models.mjs`): every scratch home and packaged app
+ * signed in as them comes through here. A test's stand-in person, with a home and HOME of its own, needs none. With
+ * no folder given it reads `HOME`'s, or the person's own when `HOME` is the sealed home, which stands for no one: a
+ * sealed run that asks for the person's sign-ins is refused, rather than given none.
+ */
+export function readPersonSignIns(real = signInsHome()): PersonSignIns {
+  // Their keychain is read under this process's HOME whatever `real` is, so a stand-in person needs a HOME of its own too.
+  const theirs = isPersonsHome(real) || isPersonsHome(homedir())
+  if (theirs) assertRealModels("a run signed in as the person", "prompts to the person's own harness accounts")
   const claude = ClaudeKeychain.safeParse(JSON.parse(keychainSecret("Claude Code-credentials") ?? "null")).data
   const claudeAccount = readJsonFile(join(real, ".claude.json"), ClaudeState)?.oauthAccount
   const codex = readJsonFile(join(real, ".codex", "auth.json"), CodexAuth)
   const grok = readJsonFile(join(real, ".grok", "auth.json"), GrokAuth)
-  const key = process.env["CURSOR_API_KEY"] || keychainSecret(CURSOR_CLI_KEYCHAIN_SERVICE, CURSOR_CLI_KEYCHAIN_ACCOUNT)
+  // This shell's Cursor key is the person's whoever the run stands for: only their own run, opted in above, takes it.
+  // A stand-in person's is in its own keychain, or handed to `seedScratchHome`.
+  const key = (theirs ? process.env["CURSOR_API_KEY"] : undefined) || keychainSecret(CURSOR_CLI_KEYCHAIN_SERVICE, CURSOR_CLI_KEYCHAIN_ACCOUNT)
   const cursor = key && CURSOR_KEY.test(key) ? key : undefined
   const devinPath = join(real, ".local", "share", "devin", "credentials.toml")
   const devin = existsSync(devinPath) ? readFileSync(devinPath) : undefined
   return { ...claude && { claude }, ...claudeAccount && { claudeAccount }, ...codex && { codex }, ...grok && { grok }, ...cursor && { cursor }, ...devin && { devin } }
+}
+
+/**
+ * A file of the person's own sign-in, for a harness that must share it rather than hold a copy (Devin's
+ * `credentials.toml`, linked into a sealed home, renews in place). Takes the opt-in, as `readPersonSignIns` does.
+ */
+export function personSignInFile(...parts: string[]): string {
+  assertRealModels(`a run linked to the person's ${parts.join("/")}`, "prompts to the person's own harness account")
+  return join(homedir(), ...parts)
 }
 
 /**
@@ -177,7 +223,7 @@ function removeSecrets(home: string, keep: boolean): void {
   const keychain = join(home, ...KEYCHAIN)
   if (process.platform === "darwin" && existsSync(keychain)) {
     // Out of the home's search list too; the file goes below either way.
-    try { execFileSync(SECURITY, ["delete-keychain", keychain], { env: { ...process.env, HOME: home }, stdio: "ignore" }) } catch { /* removed below */ }
+    try { execFileSync(SECURITY, ["delete-keychain", keychain], { env: { ...withoutAccounts(process.env), HOME: home }, stdio: "ignore" }) } catch { /* removed below */ }
   }
   // The sign-ins go first, so a home a process still writes into keeps none of them.
   for (const parts of SECRET_FILES) rmSync(join(home, ...parts), { force: true })
@@ -272,7 +318,7 @@ export function seedScratchHome(root: string, signIns: PersonSignIns, options: S
   assertOutsideRepository(home)
   sweepScratchHomes()
   const expiries: number[] = []
-  const env: NodeJS.ProcessEnv = Object.fromEntries(Object.entries(process.env).filter(([name]) => !INHERITED.test(name)))
+  const env: NodeJS.ProcessEnv = Object.fromEntries(Object.entries(withoutAccounts(process.env)).filter(([name]) => !fromThisShell(name)))
   const profile = profileEnv(home)
   Object.assign(env, {
     // The XDG folders are left to default under the home: `cursor-agent` keeps its chats under `XDG_CONFIG_HOME` when it's set, where Mako's reader doesn't look.
@@ -345,7 +391,7 @@ export async function scratchHarnessHome(root: string, trusted: readonly string[
 export function scratchKeychain(home: string): void {
   if (process.platform !== "darwin") return
   const keychain = join(home, ...KEYCHAIN)
-  const env = { ...process.env, HOME: home }
+  const env = { ...withoutAccounts(process.env), HOME: home }
   const security = (...args: string[]) => execFileSync(SECURITY, args, { env, stdio: "ignore" })
   // The search list and default are preferences of this home: without its folder, they'd be kept nowhere.
   mkdirSync(join(home, "Library", "Preferences"), { recursive: true })
@@ -378,6 +424,17 @@ export function scratchHostHome(root: string, options: ScratchHomeOptions = {}):
 }
 
 /**
+ * `scratchHostHome` with none of the person's sign-ins, for a host whose harnesses all answer from stand-ins: it reads
+ * nothing of theirs, so it needs no opt-in.
+ */
+export function standInHostHome(root: string, options: ScratchHomeOptions = {}): ScratchHome {
+  const scratch = seedScratchHome(root, {}, options)
+  scratchKeychain(scratch.home)
+  assertScratchEnvironment(scratch.env, "a stand-in host")
+  return scratch
+}
+
+/**
  * Moves this process into a scratch home under `root` before it drives a
  * harness itself (a driver in-process, a CLI it spawns with its own
  * environment): every later `homedir()` and child is the scratch home's. Call
@@ -393,6 +450,18 @@ export function enterScratchHome(root: string, options: ScratchHomeOptions = {})
 
 /** The variables that say where a harness or its installer writes: each must be inside the scratch home. */
 const WRITES_UNDER = [...PROFILE_VARIABLES, ...HARNESS_FOLDERS, "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME", "npm_config_prefix", "NPM_CONFIG_PREFIX"] as const
+
+/**
+ * `env` without the folders under a home that a harness or an installer writes in (a harness's own, as `CODEX_HOME`,
+ * XDG's, npm's): the shell's are the person's, so an environment given a home of its own takes none of them, and each
+ * harness finds its folder in that home. The system's profile variables are the caller's to give, and refused when
+ * they're the person's.
+ */
+export function withoutHomeFolders(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  const profile = new Set<string>(SYSTEM_PROFILE)
+  const dropped = new Set<string>(WRITES_UNDER)
+  return Object.fromEntries(Object.entries(env).filter(([name]) => profile.has(name) || !dropped.has(name)))
+}
 
 /**
  * Refuses an environment an installer or a harness could write the person's

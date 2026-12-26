@@ -10,6 +10,9 @@ import { setTimeout as delay } from "node:timers/promises"
 import { processResources, summarizeProcessResources } from "./lib/control-process-resources.mjs"
 import { NativeStores } from "@mako/sessions/read-only-sqlite"
 import { testScratch } from "./lib/test-scratch.mjs"
+import { requireRealModels } from "./lib/real-models.mjs"
+
+requireRealModels("native wake acceptance", "prompts to real harnesses, signed in as the person")
 
 const nativeStores = new NativeStores(false)
 

@@ -1,7 +1,7 @@
 import { z } from "zod"
 import type { ResetCreditKind, ResetCreditOption, ResetCreditOutcome, UsageResetCredits, UsageWindow } from "../../contracts/accounts.js"
 import type { JsonValue } from "../../contracts/json.js"
-import { hostFetch } from "../../base/host-stopping.js"
+import { hostFetch } from "../../base/host-fetch.js"
 
 /**
  * Claude's resets ("cedar_ember"), as Claude Code 2.1.346 reads and claims them: its usage API lists the account's

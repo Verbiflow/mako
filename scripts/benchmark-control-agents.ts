@@ -41,6 +41,7 @@ import { CuaEmbedded } from "@mako/host/control/cua-embedded"
 const cua = new CuaEmbedded()
 import { resolveExecutable } from "@mako/host/base/executable"
 import type { JsonObject, JsonValue } from "@mako/host/contracts/json"
+import { shellApiKey } from "./lib/real-models.mjs"
 import {
   frontmostPid,
   sampleFrontmost,
@@ -384,13 +385,14 @@ function modelClient(options: Options): ModelClient {
   const host = new URL(options.endpoint).hostname
   const azure = host.endsWith(".openai.azure.com")
   const auth = options.auth ?? (azure ? "api-key" : "bearer")
+  const sends = `the benchmark's tasks to ${host}`
   const key =
-    process.env.MAKO_BENCH_API_KEY ??
-    (azure ? process.env.AZURE_OPENAI_API_KEY : undefined) ??
+    shellApiKey("MAKO_BENCH_API_KEY", sends) ??
+    (azure ? shellApiKey("AZURE_OPENAI_API_KEY", sends) : undefined) ??
     (host.endsWith("fireworks.ai")
-      ? process.env.FIREWORKS_API_KEY
+      ? shellApiKey("FIREWORKS_API_KEY", sends)
       : undefined) ??
-    process.env.OPENAI_API_KEY
+    shellApiKey("OPENAI_API_KEY", sends)
   if (!key)
     throw new Error(
       "no API key: set MAKO_BENCH_API_KEY (or the provider's own variable) in the environment"

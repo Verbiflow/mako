@@ -16,6 +16,9 @@ import { createServer } from "vite"
 import { webHostProxy } from "../electron/web-dev-proxy.mjs"
 import { spawnHost } from "./lib/host-launch.mjs"
 import { NativeStores } from "@mako/sessions/read-only-sqlite"
+import { requireRealModels } from "./lib/real-models.mjs"
+
+requireRealModels("rewind e2e", "prompts to real harnesses, signed in as the person")
 
 const nativeStores = new NativeStores(false)
 

@@ -8,6 +8,11 @@ import { dirname, join, resolve } from "node:path"
 import { pathToFileURL } from "node:url"
 import { CursorSdkClient } from "@mako/host/harnesses/cursor/sdk/client"
 import { CURSOR_SDK_EXIT, cursorSdkExitReason } from "@mako/host/harnesses/cursor/sdk/wire"
+import { pointNowhere } from "./scripted-harness-env.ts"
+
+// Each child here crashes or runs out of memory before it could send anything; in this process's own (sealed) home,
+// and pointed nowhere, so the launch guard can tell.
+const STAND_IN = { PATH: process.env.PATH, HOME: process.env.HOME, ...pointNowhere("cursor").env }
 
 // An uncaught failure inside the child reaches the host as one bounded log
 // line before exit, naming where it was thrown and not what it said.
@@ -16,7 +21,7 @@ const inject = `let chunks = 0; process.stdin.on("data", () => { if (++chunks ==
 const crashing = spawn(process.execPath, [
   "--import", `data:text/javascript,${encodeURIComponent(inject)}`,
   resolve("packages/host/dist/harnesses/cursor/sdk/child.js"),
-], { stdio: ["pipe", "pipe", "ignore"], env: { PATH: process.env.PATH } })
+], { stdio: ["pipe", "pipe", "ignore"], env: STAND_IN })
 let output = ""
 const exited = once(crashing, "exit")
 const answered = new Promise<void>((settle) => crashing.stdout.on("data", (chunk: Buffer) => {
@@ -47,7 +52,7 @@ const closedStream = `class ClosedStream extends Error { constructor(message) { 
 const rejecting = spawn(process.execPath, [
   "--import", `data:text/javascript,${encodeURIComponent(`${closedStream}; let chunks = 0; process.stdin.on("data", () => { chunks += 1; if (chunks === 2) { Promise.reject(Object.assign(new Error(${JSON.stringify(secret)}), { code: "ENOENT", syscall: "spawn /bin/zsh" })); Promise.reject(new ClosedStream(${JSON.stringify(secret)})) } if (chunks === 4) { const error = Object.assign(new Error(${JSON.stringify(secret)}), { name: "ConnectError", code: 14 }); Object.defineProperty(error, Symbol.for("mako.cursor-sdk.team-repos-unavailable"), { value: true }); Promise.reject(error) } })`)}`,
   resolve("packages/host/dist/harnesses/cursor/sdk/child.js"),
-], { stdio: ["pipe", "pipe", "ignore"], env: { PATH: process.env.PATH } })
+], { stdio: ["pipe", "pipe", "ignore"], env: STAND_IN })
 let rejected = ""
 const rejectingExit = once(rejecting, "exit")
 const rejectingEnded = once(rejecting.stdout, "end")
@@ -78,7 +83,7 @@ rejecting.stdin.destroy()
 const brokenPipe = spawn(process.execPath, [
   "--import", `data:text/javascript,${encodeURIComponent(`process.stdin.once("data", () => setImmediate(() => process.stdout.emit("error", Object.assign(new Error("EPIPE"), { code: "EPIPE" }))))`)}`,
   resolve("packages/host/dist/harnesses/cursor/sdk/child.js"),
-], { stdio: ["pipe", "pipe", "ignore"], env: { PATH: process.env.PATH } })
+], { stdio: ["pipe", "pipe", "ignore"], env: STAND_IN })
 const brokenExit = once(brokenPipe, "exit")
 brokenPipe.stdin.write(`${JSON.stringify({ id: 1, method: "hello" })}\n`)
 const [brokenCode] = await brokenExit
@@ -95,7 +100,7 @@ try {
   const node = join(oomRoot, "node")
   writeFileSync(node, `#!/bin/sh\nexec ${JSON.stringify(process.execPath)} --max-old-space-size=24 --import ${JSON.stringify(pathToFileURL(allocate).href)} "$@"\n`)
   chmodSync(node, 0o755)
-  const client = new CursorSdkClient({ owner: "oom-fixture", cwd: oomRoot, env: { PATH: process.env.PATH }, onEvent: () => {}, execPath: node, entry: resolve("packages/host/dist/harnesses/cursor/sdk/child.js") })
+  const client = new CursorSdkClient({ owner: "oom-fixture", cwd: oomRoot, env: STAND_IN, onEvent: () => {}, execPath: node, entry: resolve("packages/host/dist/harnesses/cursor/sdk/child.js") })
   await client.hello().catch(() => {})
   const exit = await client.exited
   assert.equal(exit.fatal, "it ran out of JavaScript heap", `a heap exhaustion is named on exit: ${JSON.stringify(exit)}`)

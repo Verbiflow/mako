@@ -3,6 +3,7 @@ import { existsSync, readFileSync, realpathSync, readdirSync, rmSync } from "nod
 import { tmpdir } from "node:os"
 import { basename, dirname, join, relative, resolve } from "node:path"
 import { bundledOutputs } from "../build-preload.mjs"
+import { realModelsAllowed } from "./real-models.mjs"
 import { machineCaptureBuildOptions } from "../build-machine-capture.mjs"
 
 // The launcher exits with this code only when an isolated build needs replacing.
@@ -21,6 +22,8 @@ export function previewEnvironment(folder, port, automation) {
     MAKO_DISABLE_MACOS_LOGIN_SHELL: "1", MAKO_HARNESS_BUILDS: "none", MAKO_TELEMETRY: "off",
     MAKO_PROFILE: basename(folder), MAKO_DATA_ROOT: join(folder, "data"),
     PORT: port, ...(automation && { MAKO_AUTOMATION: automation }),
+    // The desk it starts runs a host, which starts harnesses only on a stand-in (`docs/development.md`, "The sealed host").
+    ...!realModelsAllowed() && { MAKO_SEALED: "1" },
   }
 }
 

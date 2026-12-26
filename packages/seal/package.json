@@ -1,0 +1,11 @@
+{
+  "name": "@mako/seal",
+  "version": "0.0.0",
+  "private": true,
+  "license": "Elastic-2.0",
+  "description": "Loads the launch guard into every Node process npm starts in this repository (the root .npmrc's node-options), so a test is sealed off the person's accounts however it's run.",
+  "type": "module",
+  "exports": {
+    ".": "./index.mjs"
+  }
+}

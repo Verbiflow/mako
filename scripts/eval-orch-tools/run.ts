@@ -36,6 +36,7 @@ import { firstRequest, replaySample, REPLAY_HARNESSES, type Described, type Repl
 import { startStubMako } from "./stub-mako.ts"
 import { TEMPLATE_NAMES, writeTemplate } from "./templates.ts"
 import type { PersonSignIns } from "../scratch-harness-home.ts"
+import { shellApiKey } from "../lib/real-models.mjs"
 
 const args = process.argv.slice(2)
 const flag = (name: string) => args.includes(name)
@@ -326,7 +327,9 @@ try {
     const chosen = z.enum(REPLAY_HARNESSES).safeParse(option("--replay"))
     if (!chosen.success) throw new Error(`--replay ${REPLAY_HARNESSES.join("|")}`)
     const harness = chosen.data
-    const keys = { anthropic: process.env.ANTHROPIC_API_KEY, openai: process.env.OPENAI_API_KEY }
+    const keys = harness === "claude"
+      ? { anthropic: shellApiKey("ANTHROPIC_API_KEY", "the replay's samples to Anthropic's API") }
+      : { openai: shellApiKey("OPENAI_API_KEY", "the replay's samples to OpenAI's API") }
     if (harness === "claude" ? !keys.anthropic : !keys.openai)
       throw new Error(`The ${harness} replay calls the model's API: set ${harness === "claude" ? "ANTHROPIC_API_KEY" : "OPENAI_API_KEY"}. --dry-run builds every request without one.`)
     const model = option("--model") ?? DEFAULT_MODEL[harness]
@@ -355,7 +358,7 @@ try {
     // SDK Mako bundles, so it has no pin. Run before the scratch home, which keeps the `PATH` this sets.
     const pinned = await pinnedProof(harnesses.filter((harness) => harness !== "cursor"))
     // Antigravity's key, taken before the run's environment is cleared: it reaches only agy's own launch.
-    const geminiKey = harnesses.includes("antigravity") ? process.env.MAKO_EVAL_GEMINI_API_KEY : undefined
+    const geminiKey = harnesses.includes("antigravity") ? shellApiKey("MAKO_EVAL_GEMINI_API_KEY", "the samples to Gemini's API") : undefined
     if (harnesses.includes("antigravity") && !geminiKey)
       throw new Error("Antigravity runs on a Gemini API key in MAKO_EVAL_GEMINI_API_KEY: in a Mako Thread, add it under the project's Variables.")
     if (geminiKey) unsaid.push(geminiKey)
