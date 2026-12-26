@@ -1469,9 +1469,13 @@ returned Thread and answers that its owner is offline, as it answers for a
 machine that's asleep. Then each list, relink, read, send, answer and stop
 from that Apex waits out the relay's call bound, close to a minute, the Fin
 stays unconfirmed, and a stop sent from there is kept until an hour later the
-Apex is told the Fin was never confirmed stopped. A host from before the
-`fenced` answer reads it as a call whose answer was lost: it keeps a stop and
-closes nothing.
+Apex is told the Fin was never confirmed stopped. The relay answers
+`fenced` only on a call that says its host reads it (`fenced=1` on the call's
+path, `CLOUD_FIN_CALL_READS_FENCED`), and `offline` to the rest, as before. A
+host from before the `fenced` answer can't parse it and would read it as a
+call whose answer was lost: a message or an answer would mark the Fin at
+work, which an idle Fin on an archived Thread would then read as for as long
+as its edge stayed open, and a stop would be kept with nothing closed.
 
 A replacement opened from a save without its parent record cannot prove
 the relationship. The parent can still read a result it already received.

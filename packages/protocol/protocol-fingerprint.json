@@ -4,7 +4,7 @@
       "PROTOCOL_VERSION": 1,
       "LINK_VERSION": 45
     },
-    "sha256": "fe91c26be24a937d7ffe36a7df78b564680b3881f8eeb1f0cd5a48b8336ee29e",
+    "sha256": "e7667770e4cb15413dc178cef0a7ee3ef5ff111adb39f07db0714407ecd2b86a",
     "keys": {
       "access-choices:ACCESS_CHOICES_MAX": "e29c9c180c6279b0",
       "access-choices:ACCESS_CHOICES_PATH": "6760ec130fb00f9a",
@@ -83,6 +83,7 @@
       "apex-cloud:ApexFinCallRefusalSchema": "7ff3711116cc6558",
       "apex-cloud:ApexFinCallSchema": "95fcca4e1adcffa2",
       "apex-cloud:ApexFinChannelSchema": "a77157931eb18a33",
+      "apex-cloud:CLOUD_FIN_CALL_READS_FENCED": "aec6172622c11f44",
       "apex-cloud:CloudThreadIdSchema": "126d080543f3a21d",
       "apex-mail:APEX_ASK_BY_MAX_MS": "e4ee343ddea0000d",
       "apex-mail:APEX_ASK_BY_MS": "2226a6341638d9ab",
@@ -1084,8 +1085,8 @@
         "reason": "NUMBERED_PARAM moved from live-form.ts to socket.ts with the same value, numbered, so Electron's main process doesn't load it at start; nothing on the wire changed. test:protocol's 'a gateway says the owner's number of each update only on a connection that said it reads them' proves the parameter still reads the same both ways"
       },
       {
-        "sha256": "fe91c26be24a937d7ffe36a7df78b564680b3881f8eeb1f0cd5a48b8336ee29e",
-        "reason": "The account's relayed-call answer gains the refusal reason fenced. A host from before it can't parse such an answer and reads it as a lost call, so it keeps a stop and closes no edge (scripts/test-machine-cloud-fin-relay.ts, a refusal it can't read closes nothing); no gateway sends it until the account relays the fence."
+        "sha256": "e7667770e4cb15413dc178cef0a7ee3ef5ff111adb39f07db0714407ecd2b86a",
+        "reason": "The account's relayed-call answer gains the refusal reason fenced, and a cloud call says its host reads it with CLOUD_FIN_CALL_READS_FENCED (fenced=1) on its path, which an older gateway ignores. The account sends fenced only on a call that says so, as owner's numbers go only on a connection that says numbered=1. An older host can't parse fenced and would read it as a lost call: a message or an answer would mark its Fin at work, and a stop would be kept with nothing closed. So it is answered offline, as before, which leaves its Fin as it was. Proved by scripts/test-machine-cloud-fin-relay.ts: every cloud call says it reads a fence, a fence relayed closes its Fin's edge, and an answer it can't read is a lost call that closes nothing and marks an idle Fin it messaged at work."
       }
     ]
   },

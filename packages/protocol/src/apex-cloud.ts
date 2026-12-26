@@ -112,8 +112,8 @@ export function apexCloudCaller(call: ApexFinCall, cloudThread: string): ApexFin
  * relayed call; `lost`, it went and no answer came, so whether it was done isn't known (ask again with the same key);
  * `failed`, its host answered with a failure, said in `why`; `invalid` and `too-large`, it isn't a call; `fenced`, the
  * Fin's cloud Thread takes no calls because of a return, its fence's title in `why` (`RETURN_FENCE_TITLES` in
- * `./moves` when the return ended it for good), as a call straight to that Thread is refused. A reader from before
- * `fenced` can't parse the answer, and reads it as a call whose answer was lost.
+ * `./moves` when the return ended it for good), as a call straight to that Thread is refused. It's sent only on a cloud
+ * call that says its host reads it (`CLOUD_FIN_CALL_READS_FENCED`).
  */
 export const ApexFinCallRefusalSchema = z.enum(["forbidden", "offline", "unsupported", "lost", "failed", "invalid", "too-large", "fenced"])
 export type ApexFinCallRefusal = z.infer<typeof ApexFinCallRefusalSchema>
@@ -175,9 +175,17 @@ export function apexFinCallOperation(call: ApexFinCall, options: { id: string; t
  */
 export const apexFinCallReply: (reply: Reply | undefined) => ApexFinCallAnswer = deviceControlReply
 
+/**
+ * The query parameter on a cloud call (`machineCloudFinCallPath`, set to 1) saying its host reads the refusal `fenced`.
+ * The account answers `fenced` only to a call that says so, and `offline` to the rest, as before: a host from before
+ * it can't parse `fenced` and reads it as a call whose answer was lost, which marks a Fin it messaged or answered at
+ * work. An older gateway ignores the parameter and never sends `fenced`.
+ */
+export const CLOUD_FIN_CALL_READS_FENCED = "fenced"
+
 /** Where a cloud machine's host posts its Apex's operation on a Fin it placed in the cloud (`ApexCloudFinCall`). */
 export function machineCloudFinCallPath(machine: string): string {
-  return `/v1/machines/${encodeURIComponent(machine)}/cloud-fins/call`
+  return `/v1/machines/${encodeURIComponent(machine)}/cloud-fins/call?${CLOUD_FIN_CALL_READS_FENCED}=1`
 }
 
 /**
