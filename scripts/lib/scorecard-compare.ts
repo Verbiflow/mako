@@ -16,7 +16,8 @@ import { listedWords } from "./scorecard-rail-open.ts"
 export const KINDS = ["text", "thinking", "command", "large-output", "edit", "plan", "image", "question", "approval", "watcher-send"] as const
 export type Kind = (typeof KINDS)[number]
 
-export const StatusSchema = z.object({ status: z.string() }).loose().nullable()
+/** What a desk says it holds of a conversation: its session's status, and the revision it holds with its epoch. */
+export const StatusSchema = z.object({ status: z.string(), revision: z.number().optional(), epoch: z.string().optional() }).loose().nullable()
 const PermissionSchema = z.object({ id: z.string(), options: z.array(z.object({ optionId: z.string(), kind: z.string().optional() }).loose()) }).loose()
 const MaybePermissionSchema = PermissionSchema.nullable()
 const ItemsSchema = z.record(z.string(), z.string())

@@ -257,7 +257,7 @@ const CommandSchema = z.object({ id: z.number(), op: z.string(), args: z.record(
 /** What a device's command answers: anything JSON can carry, written as its line. */
 type Answer = JsonValue | object | undefined | void
 /** A device's line to the driver: an answer, its being ready, or a marker its desk drew. */
-type DeviceLine = { id: number; value: Answer } | { id: number; error: string } | { ev: "ready"; at: number; platform: string } | { ev: "seen"; marker: string; at: number } | { ev: "events-ended"; at: number } | ({ ev: "stopped" } & Stopped)
+type DeviceLine = { id: number; value: Answer } | { id: number; error: string } | { ev: "ready"; at: number; platform: string } | { ev: "seen"; marker: string; at: number } | { ev: "revision"; conversation: string; revision: number; epoch?: string; at: number } | { ev: "events-ended"; at: number } | ({ ev: "stopped" } & Stopped)
 type Op = (args: JsonObject) => Promise<Answer>
 const AccountSchema = z.object({
   state: z.object({ status: z.string(), url: z.string().optional(), device: z.object({ id: z.string() }).loose().optional(), account: z.object({ entitlements: z.array(z.string()) }).loose().optional() }).loose(),
@@ -351,7 +351,8 @@ async function quitHost({ child, location, listening, client, stays }: { child: 
 
 /**
  * One device: its host, and a desk's state following conversations on it. Answers the driver's commands on stdin, one
- * JSON line each, and says what its desk drew as it drew it (`seen`), stamped with this computer's clock.
+ * JSON line each, and says what its desk drew as it drew it (`seen`), and each newer revision it holds (`revision`),
+ * stamped with this computer's clock.
  */
 async function device(): Promise<void> {
   // Over stdio, or, where the driver can't hold this process's stdio (a scheduled task), one loopback connection.
@@ -400,9 +401,18 @@ async function device(): Promise<void> {
     const shown = projection.projectAcp(held)
     return JSON.stringify({ messages: shown.messages, plan: shown.plan, files: shown.files, permission: held.permission, fins: held.nativeAgents })
   }
+  /** The revision the desk last said it holds of each conversation, and its epoch. */
+  const revisionsHeld = new Map<string, { revision: number; epoch?: string }>()
   const scan = () => {
     const at = now()
     for (const conversation of followed) {
+      const held = acp?.acpStore.get().conversations[conversation]
+      const last = revisionsHeld.get(conversation)
+      // A host that started again numbers its revisions afresh, under a new epoch: its first is said, however low.
+      if (held?.kind === "live" && held.revision !== undefined && (!last || held.epoch !== last.epoch || held.revision > last.revision)) {
+        revisionsHeld.set(conversation, { revision: held.revision, epoch: held.epoch })
+        say({ ev: "revision", conversation, revision: held.revision, ...(held.epoch !== undefined && { epoch: held.epoch }), at })
+      }
       const text = drawn(conversation)
       for (const match of text.matchAll(MARKER))
         if (!seen.has(match[0])) {
@@ -697,7 +707,7 @@ async function device(): Promise<void> {
     },
     status: async (args) => {
       const held = acp?.acpStore.get().conversations[TextSchema.parse(args.conversation)]
-      return held?.kind === "live" ? { status: held.session.status, revision: held.revision } : null
+      return held?.kind === "live" ? { status: held.session.status, revision: held.revision, ...(held.epoch !== undefined && { epoch: held.epoch }) } : null
     },
     counts: async () => ({ events: Object.fromEntries(carried.events), reads: carried.reads, rereads }),
     prompts: async () => prompts.map((text) => text.slice(0, 4000)),
