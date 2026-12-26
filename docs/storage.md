@@ -717,4 +717,8 @@ captures, which the next start takes again from the harnesses' own files; a cras
 - `workspaces/snapshot-budget.ts`: rewind checkpoints; `conversations/live-journal.ts` (`SnapshotSettlementReader`): what the conversations say of them.
 - `application/local-updates.ts` (`pruneIdleCopies`): update builds.
 - `usage/storage.ts`: Settings › Maintenance, the low-disk pass, and the collectors.
+  Folders are measured by `du` in a low-priority process. Windows has no `du`, so there `usage/storage-measure-worker.ts`
+  walks each folder on a worker thread with lstat. It counts each file's length, never follows a symlink or a
+  junction, and counts a hard link once per name. It leaves out what vanished or couldn't be read, and after five
+  minutes it answers with what it has counted.
 - `usage/cold-records.ts`, `SessionCatalog.evictCold`: cold Threads' records.
