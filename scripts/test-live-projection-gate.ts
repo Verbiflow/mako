@@ -17,7 +17,7 @@ import assert from "node:assert/strict"
 import { isDeepStrictEqual } from "node:util"
 import { mock } from "node:test"
 import { setImmediate as tick } from "node:timers/promises"
-import { changedEntryStart, LiveUpdateSchema, reduceLiveUpdates, type LiveUpdate } from "@mako/sessions/live-content"
+import { changedEntryStart, isTurnStart, LiveUpdateSchema, reduceLiveUpdates, type LiveUpdate } from "@mako/sessions/live-content"
 import type { Entry } from "@mako/sessions/entries"
 import { compactLiveBatch, type LiveBatch, type LiveSnapshot } from "@mako/host/contracts/live-conversations"
 import type { LiveHistoryRead } from "@mako/host/contracts/live-history"
@@ -80,6 +80,8 @@ function rawStream(seed: number): Step[] {
   }
   const turns = 3 + Math.floor(next() * 4)
   let limited = false
+  // Earlier turns' text, thinking and calls: a retract of one is no withdrawal, the reducer withdraws only the newest turn's.
+  const earlier: string[] = []
   for (let turn = 0; turn < turns; turn++) {
     // The turn's own text, thinking and calls, which a retract may withdraw; and the prompt a steer goes to.
     const withdrawable: string[] = []
@@ -148,7 +150,8 @@ function rawStream(seed: number): Step[] {
         send([{ kind: "user", requestId: id, steeringFor: owner, text: "Also check the date" }], ["steer"], { requests })
       } else if (kind === "retract") {
         // What the turn sent, or what an earlier one did, or a prompt: only the first is withdrawn.
-        const target = withdrawable.length && chance(0.6) ? pick(withdrawable) : owner && chance(0.5) ? owner : `gone${count++}`
+        const roll = next()
+        const target = withdrawable.length && roll < 0.45 ? pick(withdrawable) : earlier.length && roll < 0.75 ? pick(earlier) : owner && roll < 0.9 ? owner : `gone${count++}`
         send([{ kind: "retract", ids: [target] }], ["retract"])
       } else if (kind === "direct") {
         send([{ kind: "event", label: "Sent to the person", direct: { to: "person", fin: "00000000-0000-4000-8000-000000000001", request: fresh("d"), received: "Check the date", delivery: "turn", at: 1_800_000_000_000 } }], ["direct"])
@@ -162,6 +165,7 @@ function rawStream(seed: number): Step[] {
     }
     if (owner) send([], ["request status"], { requests: setRequest(owner, "completed") })
     send([], ["status"], { status: "ready" })
+    earlier.push(...withdrawable)
   }
   send([{ kind: "text", id: fresh("t"), text: "One more thing." }], ["text"])
   // What the wire carries: its JSON, parsed as the host's updates are.
@@ -217,9 +221,51 @@ function misnamedCalls(projection: LiveProjection, blocks: Entry[], blockStart: 
   return found
 }
 
+/*
+ * Required cells. Each counts the shape a track holds after a step, not the one its stream aimed at; the gate prints
+ * every count and fails on any zero.
+ */
+const CELLS = [
+  "fold up × before the answer", "fold up × between the openers", "fold pu × before the answer", "fold pu × between the openers",
+  ...(["prompt", "opener", "lead"] as const).flatMap((owner) => [0, 1, 2].map((directs) => `owner ${owner} × ${directs} trailing directs`)),
+  "retract removed text", "retract removed thinking", "retract removed tool",
+  "retract attempted text before the turn", "retract attempted thinking before the turn", "retract attempted tool before the turn", "retract attempted prompt",
+  "batch whole", "batch compact",
+] as const
+type Cell = (typeof CELLS)[number]
+const cells = new Map<Cell, { reducer: number; desk: number }>(CELLS.map((cell) => [cell, { reducer: 0, desk: 0 }]))
+const count = (cell: Cell, track: "reducer" | "desk") => cells.get(cell)![track]++
+
+/** What a lone retract does to `before`, by the reducer's rule: only the newest turn's text, thinking and calls go. */
+function retractCell(before: Entry[], updates: LiveUpdate[]): Cell | undefined {
+  const [update] = updates
+  if (updates.length !== 1 || update?.kind !== "retract") return undefined
+  const turnStart = before.findLastIndex(isTurnStart)
+  const target = update.ids[0]
+  const at = before.findIndex((block) => (block.type === "text" || block.type === "thinking" || block.type === "tool") && block.id === target)
+  const block = before[at]
+  if (block && (block.type === "text" || block.type === "thinking" || block.type === "tool"))
+    return at > turnStart ? `retract removed ${block.type}` : `retract attempted ${block.type} before the turn`
+  if (before.some((each) => each.type === "user" && each.requestId === target)) return "retract attempted prompt"
+  return undefined
+}
+
+/** A retract's cell held: what it removed is gone, and one that removes nothing leaves the blocks and what's drawn. */
+function retractHolds(cell: Cell, target: string | undefined, before: { blocks: Entry[]; projection: LiveProjection | undefined }, after: { blocks: Entry[]; projection: LiveProjection | undefined }): string[] {
+  if (cell.startsWith("retract removed")) return after.blocks.some((block) => "id" in block && block.id === target) ? [`${cell}: ${target} is still there`] : []
+  const found: string[] = []
+  if (after.blocks !== before.blocks && !isDeepStrictEqual(after.blocks, before.blocks)) found.push(`${cell}: the blocks moved`)
+  if (!isDeepStrictEqual(after.projection, before.projection)) found.push(`${cell}: what's drawn moved`)
+  return found
+}
+
 /** The reducer track over one seed. */
 function reducerTrack(seed: number): void {
-  const steps = rawStream(seed)
+  reducerOver(`seed ${seed}`, rawStream(seed))
+}
+
+/** The reducer track over `steps`; the projection it ends with. */
+function reducerOver(name: string, steps: Step[]): LiveProjection | undefined {
   let blocks: Entry[] = []
   let status: Status = "ready"
   let harness = "codex"
@@ -228,6 +274,8 @@ function reducerTrack(seed: number): void {
   let projection: LiveProjection | undefined
   for (const [at, step] of steps.entries()) {
     for (const family of step.families) hits.set(family, (hits.get(family) ?? 0) + 1)
+    const before = { blocks, projection }
+    const retract = retractCell(blocks, step.updates)
     blocks = step.updates.length ? reduceLiveUpdates(blocks, step.updates) : blocks
     status = step.status ?? status
     harness = step.harness ?? harness
@@ -241,11 +289,17 @@ function reducerTrack(seed: number): void {
     if (!isDeepStrictEqual(projection.exchanges, releasedExchanges(toExchanges(projection.messages), undefined)))
       found.push("exchanges as grouping its messages again makes them")
     found.push(...misnamedCalls(projection, blocks, 0))
+    if (retract) {
+      const held = retractHolds(retract, step.updates[0]?.kind === "retract" ? step.updates[0].ids[0] : undefined, before, { blocks, projection })
+      found.push(...held)
+      if (!held.length) count(retract, "reducer")
+    }
     if (found.length) {
-      misses.push(`seed ${seed}, step ${at + 1} of ${steps.length} (${step.families.join(", ")}): ${found.join("; ")}`)
-      return
+      misses.push(`${name}, step ${at + 1} of ${steps.length} (${step.families.join(", ")}): ${found.join("; ")}`)
+      return undefined
     }
   }
+  return projection
 }
 
 const SEEDS = Array.from({ length: 40 }, (_, index) => 1_000 + index)
@@ -270,6 +324,7 @@ const { failAroundTheDoor } = await import("./live-door-watch")
 const { receivingLive, readingLive } = await import("../src/state/live-door")
 failAroundTheDoor(acpStore, receivingLive, readingLive)
 const { applyLiveBatch, hydrateLive } = await import("../src/state/live-recovery")
+const { stagePrompt } = await import("../src/state/acp-pending")
 installMockBridge()
 mock.timers.enable({ apis: ["setTimeout"] })
 
@@ -379,6 +434,7 @@ function misplacedRests(projection: LiveProjection, expected: Expected): string[
 }
 
 const desk = { conversations: 0, reads: 0, previews: 0, compared: 0 }
+const deskHits = new Map<Family, number>(FAMILIES.map((family) => [family, 0]))
 let conversation = 0
 /** Two starts of one host, in the order `olderLiveVersion` reads them. */
 const FIRST_START = "g1.fixtureroot.a"
@@ -446,7 +502,7 @@ function deskRun(name: string) {
   }
 
   /** The desk against E, once committed at `committed`: the transport, what's captured, the projection and its rests and calls. */
-  function compare(step: string, expected: Expected | undefined, captured: Map<Entry, string>, committed: { epoch: string; revision: number }): boolean {
+  function compare(step: string, expected: Expected | undefined, captured: Map<Entry, string>, committed: { epoch: string; revision: number }, pending: PendingPrompt[] = []): boolean {
     const found = failures.splice(0)
     const held = acpStore.get().conversations[id]
     if (!expected) found.push("never read")
@@ -457,13 +513,14 @@ function deskRun(name: string) {
       const transport = (value: { blocks: Entry[]; base?: Expected["base"]; baseCoveredBlocks?: number; history?: Expected["history"]; requests?: readonly LiveRequest[] }) =>
         JSON.parse(JSON.stringify({ blocks: value.blocks, base: value.base ?? null, baseCoveredBlocks: value.baseCoveredBlocks, history: value.history, requests: value.requests }))
       if (!isDeepStrictEqual(transport(held), transport(expected))) found.push("transport")
+      if (JSON.stringify(held.pendingPrompts ?? []) !== JSON.stringify(pending)) found.push("the outbox")
       for (const block of expected.blocks) {
         const was = captured.get(block)
         if (was !== undefined && was !== JSON.stringify(block)) found.push(`a captured entry changed in place: ${was.slice(0, 80)}`)
       }
       const input = { blocks: expected.blocks, base: expected.base ?? null, baseCoveredBlocks: expected.baseCoveredBlocks, history: expected.history,
         session: { status: expected.session.status, harness: expected.session.harness }, requests: expected.requests }
-      const fresh = projectLive(structuredClone(input), undefined, held.pendingPrompts)
+      const fresh = projectLive(structuredClone(input), undefined, pending.length ? structuredClone(pending) : undefined)
       if (!held.projection) found.push("nothing drawn")
       else {
         for (const field of ["messages", "exchanges", "plan", "files"] as const) found.push(...differ(field, held.projection[field], fresh[field]))
@@ -495,34 +552,149 @@ function captureOf(answer: LiveSnapshot) {
 async function deskTrack(seed: number, partition: Partition, form: (typeof FORMS)[number]): Promise<void> {
   const steps = rawStream(seed)
   const batches = batchesOf(steps, partition, seed)
-  const run = deskRun(`seed ${seed}, ${partition}, ${form}`)
   // Opened before its first batch, or halfway, once the host holds calls the reader gives as previews.
   const opensAt = random(seed * 13 + 5)() < 0.5 ? 0 : Math.floor(batches.length / 2)
+  if (await deskOver(`seed ${seed}, ${partition}, ${form}`, steps, batches, opensAt, form)) desk.conversations++
+}
+
+/** What the desk held as it took its last batch: its blocks before, and what it drew after. */
+interface Held {
+  before: Entry[]
+  projection: LiveProjection
+}
+
+/** The desk track over `steps` cut into `batches`, opened after the first `opensAt`; what it last held, if all held. */
+async function deskOver(name: string, steps: Step[], batches: number[][], opensAt: number, form: (typeof FORMS)[number]): Promise<Held | undefined> {
+  const run = deskRun(name)
   for (const indexes of batches.slice(0, opensAt)) advance(run.host, steps, indexes)
   run.open()
   await run.answer()
   let { expected, captured } = captureOf(run.answers.at(-1)!)
   let read = run.answers.length
   const committed = () => ({ epoch: FIRST_START, revision: run.host.snapshot.revision })
-  if (!run.compare("opened", expected, captured, committed())) return
+  if (!run.compare("opened", expected, captured, committed())) return undefined
+  const holding = () => {
+    const held = acpStore.get().conversations[run.id]
+    return held?.kind === "live" ? { blocks: held.blocks, projection: held.projection } : { blocks: [], projection: undefined }
+  }
+  let last: Held | undefined
+  // The outbox: what the person sent that no request holds yet, as the desk's composer stages it.
+  let pending: PendingPrompt[] = []
+  const unheld = () => {
+    pending = pending.filter((prompt) => !expected.requests.some((request) => request.id === prompt.id))
+  }
   for (const [index, indexes] of batches.slice(opensAt).entries()) {
     const previous = run.host.snapshot
+    for (const at of indexes)
+      for (const prompt of steps[at]!.pending ?? []) {
+        stagePrompt(run.id, prompt)
+        pending = [...pending, prompt]
+      }
+    const before = holding()
     const batch = advance(run.host, steps, indexes)
     const why = readAgain(expected, batch)
+    // A retract alone: a batch that also moves the status or the requests changes what's drawn by those.
+    const alone = !batch.sessionChanges && !batch.requests && indexes.every((at) => !steps[at]!.pending?.length)
+    const retract = alone ? retractCell(before.blocks, batch.updates) : undefined
     run.deliver(batch, form, previous)
     await run.answer()
-    if (why && run.answers.length === read) misses.push(`desk, seed ${seed}, ${partition}, ${form}: no read for ${why}`)
-    if (!why && run.answers.length !== read) misses.push(`desk, seed ${seed}, ${partition}, ${form}: read again where it could merge`)
+    if (why && run.answers.length === read) misses.push(`desk, ${name}: no read for ${why}`)
+    if (!why && run.answers.length !== read) misses.push(`desk, ${name}: read again where it could merge`)
     if (run.answers.length !== read) ({ expected, captured } = captureOf(run.answers.at(-1)!))
-    else expected = merged(expected, batch)
+    else {
+      expected = merged(expected, batch)
+      if (batch.updates.length) count(form === "whole" ? "batch whole" : "batch compact", "desk")
+    }
+    if (batch.requests || run.answers.length !== read) unheld()
     read = run.answers.length
-    if (!run.compare(`batch ${index + 1} (steps ${indexes[0]! + 1}–${indexes.at(-1)! + 1})`, expected, captured, committed())) return
+    if (!run.compare(`batch ${index + 1} (steps ${indexes[0]! + 1}–${indexes.at(-1)! + 1})`, expected, captured, committed(), pending)) return undefined
+    for (const at of indexes) for (const family of steps[at]!.families) deskHits.set(family, (deskHits.get(family) ?? 0) + 1)
+    const after = holding()
+    if (retract) {
+      const target = batch.updates[0]?.kind === "retract" ? batch.updates[0].ids[0] : undefined
+      const found = retractHolds(retract, target, before, after)
+      if (found.length) {
+        misses.push(`desk, ${name}, batch ${index + 1}: ${found.join("; ")}`)
+        return undefined
+      }
+      count(retract, "desk")
+    }
+    if (after.projection) last = { before: before.blocks, projection: after.projection }
   }
-  desk.conversations++
+  return last
 }
 
 for (const seed of SEEDS) for (const partition of PARTITIONS) for (const form of FORMS) await deskTrack(seed, partition, form)
 console.log(`desk track: ${desk.conversations} of ${SEEDS.length * PARTITIONS.length * FORMS.length} conversations whole, ${desk.compared} committed steps compared, ${desk.reads} reads, ${desk.previews} previewed calls`)
+
+/*
+ * Scripted cells. A turn answered, then the shapes the random streams reach only by chance: a prompt and a provider's
+ * turn opening together in either order, cut before the answer or between them; and the newest exchange's owner (a
+ * prompt, a provider's opener, or the lead before any prompt) with none, one or two direct notes after it.
+ */
+function scripted(updates: (LiveUpdate | Omit<Step, "families"> & { families?: Family[] })[]): Step[] {
+  return updates.map((each) => ("kind" in each
+    ? { updates: [LiveUpdateSchema.parse(JSON.parse(JSON.stringify(each)))], families: [] }
+    : { families: [], ...each, updates: each.updates.map((update) => LiveUpdateSchema.parse(JSON.parse(JSON.stringify(update)))) }))
+}
+const asked = (id: string, text: string, requests: LiveRequest[]): Omit<Step, "families"> =>
+  ({ updates: [{ kind: "user", requestId: id, text }], requests: [...requests, { id, text, attachments: [], status: "dispatching" }], status: "running" })
+const first: LiveRequest = { id: "q0", text: "Read the notes", attachments: [], status: "completed" }
+const answeredTurn = [asked("q0", "Read the notes", []), { kind: "text", id: "a0", text: "Read." } as const, { updates: [], requests: [first], status: "ready" as const }]
+const providerTurn = { kind: "provider-turn", reason: "Background command finished" } as const
+const directNote = (n: number) => ({ kind: "event", label: "Sent to the person", direct: { to: "person", fin: "00000000-0000-4000-8000-000000000001", request: `direct-${n}`, received: "Check the date", delivery: "turn", at: 1_800_000_000_000 + n } }) as const
+
+/** Both tracks over `steps`; the desk's batches each one step, but for `together`, the indexes it carries as one. */
+async function bothTracks(name: string, steps: Step[], together: number[][] = []): Promise<Held[]> {
+  reducerOver(name, steps)
+  const joined = new Set(together.flat())
+  const batches = [...steps.keys()].filter((at) => !joined.has(at)).map((at) => [at])
+  for (const group of together) batches.push(group)
+  batches.sort((left, right) => left[0]! - right[0]!)
+  const held: Held[] = []
+  for (const form of FORMS) {
+    const last = await deskOver(`${name}, ${form}`, steps, batches, 0, form)
+    if (last) held.push(last)
+  }
+  return held
+}
+
+for (const order of ["up", "pu"] as const)
+  for (const split of ["before the answer", "between the openers"] as const) {
+    const openers = order === "up" ? [asked("fu", "Fix the date", [first]), providerTurn] : [providerTurn, asked("fu", "Fix the date", [first])]
+    const steps = scripted([...answeredTurn, ...openers, { kind: "text", id: "ft", text: "Fixed." }])
+    const at = answeredTurn.length
+    const together = split === "before the answer" ? [[at, at + 1]] : [[at + 1, at + 2]]
+    for (const held of await bothTracks(`fold ${order}, ${split}`, steps, together)) {
+      // What the desk held as the last batch came: both openers, or the first; and which came first.
+      const opened = held.before.filter(isTurnStart).slice(1)
+      const heldSplit = opened.length === 2 ? "before the answer" : opened.length === 1 ? "between the openers" : undefined
+      const heldOrder = opened[0]?.type === "user" ? "up" : opened[0]?.type === "provider-turn" ? "pu" : undefined
+      if (heldSplit && heldOrder) count(`fold ${heldOrder} × ${heldSplit}`, "desk")
+    }
+  }
+
+for (const owner of ["prompt", "opener", "lead"] as const)
+  for (const directs of [0, 1, 2] as const) {
+    const opening = owner === "prompt" ? [...answeredTurn, asked("q2", "Check the date", [first])] : owner === "opener" ? [...answeredTurn, providerTurn] : []
+    const steps = scripted([...opening, { kind: "text", id: "o1", text: "Checked." }, ...Array.from({ length: directs }, (_, n) => directNote(n))])
+    for (const held of await bothTracks(`owner ${owner}, ${directs} directs`, steps)) {
+      const { exchanges } = held.projection
+      const trailing = exchanges.length - 1 - exchanges.findLastIndex((exchange) => !exchange.direct)
+      const newest = exchanges.findLast((exchange) => !exchange.direct)
+      const heldOwner = newest?.prompt ? "prompt" : newest?.opener ? "opener" : newest ? "lead" : undefined
+      const heldDirects = ([0, 1, 2] as const).find((each) => each === trailing)
+      if (heldOwner && heldDirects !== undefined) count(`owner ${heldOwner} × ${heldDirects} trailing directs`, "desk")
+    }
+  }
+
+if (misses.length) console.error(`These didn't hold:\n${misses.join("\n")}`)
+console.log("required cells, by track:")
+for (const [cell, { reducer, desk: held }] of cells) console.log(`  ${cell.padEnd(44)} reducer ${String(reducer).padStart(4)}  desk ${String(held).padStart(4)}`)
+const unhit = [...cells].filter(([, { desk: held }]) => held === 0).map(([cell]) => cell)
+assert.deepEqual(unhit, [], `No conversation held these cells: ${unhit.join(", ")}`)
+const deskMissing = [...deskHits].filter(([, count]) => count === 0).map(([family]) => family)
+assert.deepEqual(deskMissing, [], `The desk track sent none of these families: ${deskMissing.join(", ")}`)
 
 /*
  * Recovery schedules. Each opens a seed's conversation halfway and then delivers its next batches out of the order the
@@ -699,6 +871,8 @@ for (const seed of RECOVERY_SEEDS) for (const schedule of RECOVERIES) for (const
 mock.timers.reset()
 console.log("recovery schedules, conversations each went as its schedule says:")
 for (const [schedule, count] of recovered) console.log(`  ${schedule.padEnd(40)} ${count} of ${RECOVERY_SEEDS.length * FORMS.length}`)
+const unrecovered = [...recovered].filter(([, count]) => count === 0).map(([schedule]) => schedule)
+assert.deepEqual(unrecovered, [], `No conversation went as these schedules say: ${unrecovered.join(", ")}`)
 
 console.log(`reducer track, ${SEEDS.length} seeds; steps by family:`)
 for (const [family, count] of hits) console.log(`  ${family.padEnd(16)} ${count}`)
