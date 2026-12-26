@@ -39,6 +39,13 @@ async function cache(folder: string, size = 60 * MB, tag = TAG): Promise<void> {
   await bytes(join(folder, "debug", "deps", "libmako.rlib"), size)
 }
 
+/** Installed packages as npm leaves them: a package's manifest and its code. */
+async function install(folder: string, size = 60 * MB): Promise<void> {
+  await mkdir(join(folder, "left-pad"), { recursive: true })
+  await writeFile(join(folder, "left-pad", "package.json"), "{\"name\":\"left-pad\"}\n")
+  await bytes(join(folder, "left-pad", "index.js"), size)
+}
+
 async function exists(path: string): Promise<boolean> {
   return lstat(path).then(() => true, () => false)
 }
@@ -92,8 +99,8 @@ function pass(world: World) {
     git,
     walks: {
       taggedFolders: (path, depth, limit) => walks.taggedFolders(path, depth, limit),
-      cacheSize: async (path, limit) => {
-        const size = await walks.cacheSize(path, limit)
+      cacheSize: async (path, limit, shared) => {
+        const size = await walks.cacheSize(path, limit, shared)
         measures.set(path, (measures.get(path) ?? 0) + 1)
         await world.measured?.(path, measures.get(path)!)
         return size
@@ -509,4 +516,94 @@ test("a folder put in a cache's place while it's walked aside is left alone, not
   assert.equal(await exists(target), false, "and isn't moved to the cache's old name")
   assert.ok(await exists(join(repo, "moved-away", "CACHEDIR.TAG")), "the cache that was moved away is untouched")
   assert.deepEqual(JSON.parse(await readFile(asideFile, "utf8").catch(() => '{"aside":[]}')).aside, [], "and no note names the folder there")
+})
+
+test("Done frees a checkout's ignored node_modules together, even with uncommitted work; sources and lockfile stay", async () => {
+  const repo = await repository("installs", "node_modules/\n")
+  await writeFile(join(repo, "package-lock.json"), "{}\n")
+  await mkdir(join(repo, "packages", "a"), { recursive: true })
+  await writeFile(join(repo, "packages", "a", "index.ts"), "export const a = 1\n")
+  await git.output(repo, ["add", "."])
+  await git.output(repo, ["commit", "-qm", "packages"])
+  // Neither is 50 MB alone; the checkout's installs together are.
+  await install(join(repo, "node_modules"), 30 * MB)
+  await install(join(repo, "packages", "a", "node_modules"), 30 * MB)
+  await writeFile(join(repo, "src", "main.rs"), "fn main() { println!(\"uncommitted\") }\n")
+  await writeFile(join(repo, "src", "new.ts"), "export const untracked = 1\n")
+  const thread = id()
+  const { done, outcomes } = pass({ thread, repositories: [repo] })
+  const { report } = await done.run("done")
+  assert.equal(await exists(join(repo, "node_modules")), false, "the ignored install went")
+  assert.equal(await exists(join(repo, "packages", "a", "node_modules")), false, "and the nested one with it")
+  for (const kept of ["package-lock.json", "packages/a/index.ts", "src/new.ts", "scene.glb"]) assert.ok(await exists(join(repo, kept)), `${kept} stays`)
+  assert.equal(await readFile(join(repo, "src", "main.rs"), "utf8"), "fn main() { println!(\"uncommitted\") }\n", "the uncommitted change stays")
+  assert.deepEqual((await git.output(repo, ["status", "--porcelain"])).split("\n").map((line) => line.trim()).sort(), ["?? src/new.ts", "M src/main.rs"], "nothing but the work is left, no folder aside")
+  assert.deepEqual(outcomes[0]?.removed.map((item) => [item.path, item.reason]).sort(), [
+    [join(repo, "node_modules"), "Its Thread is Done; the next install makes it again."],
+    [join(repo, "packages", "a", "node_modules"), "Its Thread is Done; the next install makes it again."],
+  ])
+  assert.ok((report.freed.find((entry) => entry.thread === thread)?.bytes ?? 0) >= 60 * MB)
+})
+
+test("node_modules not ignored, ignored file by file, linked, holding a .git, under 50 MB, in scratch outside a checkout, or a running Thread's, stays", async () => {
+  const cases: [string, string, (repo: string) => Promise<void>][] = [
+    ["unignored", "", (repo) => install(join(repo, "node_modules"))],
+    ["by-files", "node_modules/*\n", (repo) => install(join(repo, "node_modules"))],
+    ["linked", "node_modules\n", async (repo) => {
+      const outside = join(root, "outside-install")
+      await install(outside)
+      await symlink(outside, join(repo, "node_modules"), "junction")
+    }],
+    ["git-dep", "node_modules/\n", async (repo) => {
+      await install(join(repo, "node_modules"))
+      await mkdir(join(repo, "node_modules", "from-git", ".git"), { recursive: true })
+    }],
+    ["small", "node_modules/\n", (repo) => install(join(repo, "node_modules"), 10 * MB)],
+  ]
+  for (const [name, ignore, make] of cases) {
+    const repo = await repository(`kept-install-${name}`, ignore)
+    await make(repo)
+    const { done, outcomes } = pass({ thread: id(), repositories: [repo] })
+    await done.run("done")
+    assert.ok(await exists(join(repo, "node_modules", "left-pad", "package.json")), `${name}: node_modules stays`)
+    assert.equal(outcomes.length, 0, `${name}: nothing removed`)
+  }
+  assert.ok(await exists(join(root, "outside-install", "left-pad", "index.js")), "what the link points at stays")
+
+  // One install of a checkout holding a repository keeps its others too: they go together or not at all.
+  const grouped = await repository("kept-install-group", "node_modules/\n")
+  await install(join(grouped, "node_modules"))
+  await install(join(grouped, "web", "node_modules"))
+  await mkdir(join(grouped, "web", "node_modules", "from-git", ".git"), { recursive: true })
+  await pass({ thread: id(), repositories: [grouped] }).done.run("done")
+  assert.ok(await exists(join(grouped, "node_modules", "left-pad", "index.js")), "the checkout's other install stays with it")
+
+  const scratch = join(root, "scratch-install")
+  await install(join(scratch, "tool", "node_modules"))
+  await pass({ thread: id(), scratch }).done.run("done")
+  assert.ok(await exists(join(scratch, "tool", "node_modules", "left-pad", "index.js")), "untagged packages outside any checkout stay")
+
+  const running = await repository("kept-install-running", "node_modules/\n")
+  await install(join(running, "node_modules"))
+  const { report } = await pass({ thread: id(), repositories: [running], quiet: false }).done.run("person")
+  assert.ok(await exists(join(running, "node_modules", "left-pad", "index.js")), "a running Thread's install stays, even on the person's Remove")
+  assert.equal(report.held[0]?.hold, "working")
+})
+
+test("pnpm's packages cloned from a store on the same disk count as nothing toward 50 MB; a store it can't find counts them", async () => {
+  const pnpm = async (name: string, storeDir: string) => {
+    const repo = await repository(name, "node_modules\n")
+    const modules = join(repo, "node_modules")
+    await install(join(modules, ".pnpm", "left-pad@1.3.0", "node_modules"))
+    await install(modules, 1024)
+    await writeFile(join(modules, ".modules.yaml"), `layoutVersion: 5\nstoreDir: ${JSON.stringify(storeDir)}\nvirtualStoreDir: .pnpm\n`)
+    await pass({ thread: id(), repositories: [repo] }).done.run("done")
+    return modules
+  }
+  const store = join(root, "pnpm-store", "v10")
+  await mkdir(store, { recursive: true })
+  const shared = await pnpm("pnpm-shared", store)
+  assert.ok(await exists(join(shared, ".pnpm", "left-pad@1.3.0", "node_modules", "left-pad", "index.js")), "the store keeps its blocks: too little to free")
+  const missing = await pnpm("pnpm-missing-store", join(root, "no-such-store"))
+  assert.equal(await exists(missing), false, "without the store on this disk the copies are real bytes, and go")
 })
