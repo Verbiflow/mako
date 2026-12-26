@@ -283,6 +283,18 @@ if (process.platform !== "win32") {
       console.log(JSON.stringify({ said, marker: process.env.MAKO_SEALED_HOME ?? null, home: process.env.HOME }))
     `)
     writeFileSync(join(work, "self.mjs"), `import ${JSON.stringify(guard)}\n${probe}`)
+    // The program an inert npm script names (`preview`), which imports the guard itself, and its worker thread: one sharing
+    // its environment and options (`shared`, which takes the guard from the .npmrc's options the process started with),
+    // else one given an environment of its own.
+    writeFileSync(join(work, "named-self.mjs"), `import ${JSON.stringify(guard)}
+      import { SHARE_ENV, Worker } from "node:worker_threads"
+      const env = process.argv[2] === "shared" ? SHARE_ENV : { PATH: process.env.PATH }
+      const worker = new Worker("require('node:worker_threads').parentPort.postMessage(JSON.stringify([String(globalThis[Symbol.for('mako.harnessLaunchGuard')]), process.env.${MARKER_VARIABLE} ?? null]))", { eval: true, env })
+      worker.once("message", (said) => {
+        console.log(JSON.stringify({ marker: process.env.${MARKER_VARIABLE} ?? null, home: process.env.HOME, sealed: process.env.MAKO_SEALED ?? null, key: process.env.ANTHROPIC_API_KEY ?? null, inert: process.env.MAKO_SEAL_INERT_PID ?? null, worker: JSON.parse(said) }))
+        void worker.terminate()
+      })
+    `)
     writeFileSync(join(work, "ci.mjs"), `import ${JSON.stringify(`${guard}?seal-only`)}\n${probe}`)
     // A worker thread sharing the process's environment and options, as ESLint's `--concurrency` makes one.
     writeFileSync(join(work, "workers.mjs"), `
@@ -296,7 +308,7 @@ if (process.platform !== "win32") {
         own.once("message", (said) => { console.log(JSON.stringify([process.env.${MARKER_VARIABLE}, process.env.HOME]) + " " + said); void own.terminate() })
       })
     `)
-    writeFileSync(join(work, "package.json"), JSON.stringify({ name: "mako", private: true, type: "module", scripts: { dev: "npm run web", web: "node electron/start.mjs --web", "test:probe": "node probe.mjs", "test:self": "node self.mjs", "test:workers": "node workers.mjs" } }))
+    writeFileSync(join(work, "package.json"), JSON.stringify({ name: "mako", private: true, type: "module", scripts: { dev: "npm run web", web: "node electron/start.mjs --web", "test:probe": "node probe.mjs", "test:self": "node self.mjs", "test:workers": "node workers.mjs", preview: "node named-self.mjs shared" } }))
     // Started as from a person's shell, outside this sealed tree: `env -u` drops the marker, the guard this process's
     // children load and the npm script this runs under.
     // A fixture key in that shell, which the top takes out.
@@ -365,6 +377,23 @@ if (process.platform !== "win32") {
     assert.equal(entry.status, 0, entry.stderr)
     const gate = Probe.parse(lastLine(entry.stdout))
     sealedAlone(gate, "a CI entry run below the dev app")
+    // The program an inert script names, when it imports the guard itself: sealed, with its hosts checked, and its worker
+    // thread in its seal, whether npm started it (the .npmrc's guard first finds it inert) or it inherited npm's variables.
+    const NamedSelf = z.object({ marker: z.string().nullable(), home: z.string(), sealed: z.string().nullable(), key: z.string().nullable(), inert: z.string().nullable(), worker: z.tuple([z.string(), z.string().nullable()]) })
+    const namedRuns = {
+      "npm run preview": spawnSync("env", [...outside, "npm", "run", "-s", "preview"], { cwd: work, encoding: "utf8" }),
+      "the same program with npm's variables": spawnSync("env", [...outside, "npm_lifecycle_event=preview", "npm_lifecycle_script=node named-self.mjs", "npm_package_name=mako", process.execPath, "named-self.mjs"], { cwd: work, encoding: "utf8" }),
+    }
+    for (const [how, ran] of Object.entries(namedRuns)) {
+      assert.equal(ran.status, 0, `${how}: ${ran.stderr}`)
+      const named = NamedSelf.parse(lastLine(ran.stdout))
+      assert.ok(named.marker && named.marker !== process.env[MARKER_VARIABLE], `${how}: the program an inert script names, importing the guard itself, is sealed`)
+      assert.equal(named.home, join(named.marker, "home"), `${how}: in its sealed home`)
+      assert.equal(named.key, null, `${how}: with the shell's key taken out`)
+      assert.equal(named.sealed, "1", `${how}: and its hosts checked`)
+      assert.equal(named.inert, null, `${how}: with no record left that it is inert`)
+      assert.deepEqual(named.worker, ["sealed", named.marker], `${how}: and its worker thread in its seal`)
+    }
     console.log("npm seals a test's script and npm exec, and leaves the dev app, through its nested script, unsealed and startable anywhere; a script below it is sealed")
   } finally {
     rmSync(work, { recursive: true, force: true })

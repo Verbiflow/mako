@@ -28,7 +28,7 @@ import cp from "node:child_process"
 import module, { syncBuiltinESMExports } from "node:module"
 import workers from "node:worker_threads"
 import { check, checkThisProcess, loadCheck, loadsWorkerGuard, sealed, SEALED_VARIABLE, withGuard, withWorkerGuard } from "./harness-launch-check.mjs"
-import { inertHere, installSeal, loadsNpmGuard, markInert, withoutNpmGuard } from "./harness-seal.mjs"
+import { clearInert, inertHere, installSeal, loadsNpmGuard, markInert, withoutNpmGuard } from "./harness-seal.mjs"
 import { realModelsAllowed } from "./real-models.mjs"
 
 export { SEALED_VARIABLE }
@@ -36,8 +36,14 @@ export { SEALED_VARIABLE }
 const INSTALLED = Symbol.for("mako.harnessLaunchGuard")
 /** This instance is the seal alone (`?seal-only`): the host's check on each launch is the script's own to ask for. */
 const sealOnly = new URL(import.meta.url).searchParams.has("seal-only")
-/** The `NODE_OPTIONS` this thread started with, which a worker sharing its options loads as they were. */
-const startOptions = process.env.NODE_OPTIONS ?? ""
+/**
+ * The `NODE_OPTIONS` this thread started with, which a worker sharing its options loads as they were. The first guard
+ * instance in the thread keeps them, since an inert one takes the `.npmrc`'s entry out of the environment before a
+ * script's own import of the guard loads.
+ */
+const START_OPTIONS = Symbol.for("mako.harnessLaunchGuard.startOptions")
+globalThis[START_OPTIONS] ??= process.env.NODE_OPTIONS ?? ""
+const startOptions = globalThis[START_OPTIONS]
 
 /** A launch's environment from the `NAME=value` pairs Node hands its spawn. */
 const environmentOf = (pairs) => Object.fromEntries((pairs ?? []).map((pair) => [pair.slice(0, pair.indexOf("=")), pair.slice(pair.indexOf("=") + 1)]))
@@ -50,13 +56,17 @@ function normalized(args, options) {
 }
 
 if (!globalThis[INSTALLED] && realModelsAllowed()) globalThis[INSTALLED] = "open"
-if (!globalThis[INSTALLED] && sealOnly && inertHere(process.env, process.argv[1], workers.isMainThread)) {
+if (!globalThis[INSTALLED] && inertHere(process.env, process.argv[1], workers.isMainThread)) {
   // A build, lint, install or the person's own app (`npm run dev`), as npm started it: nothing is sealed.
   globalThis[INSTALLED] = "inert"
   if (workers.isMainThread) markInert(process.env)
 }
-// A script that imports the guard itself is sealed under whichever npm script started it.
-if (globalThis[INSTALLED] === "inert" && !sealOnly) globalThis[INSTALLED] = undefined
+// A script that imports the guard itself is sealed under whichever npm script started it, even the one that script
+// names: this is the one place that holds it. Its worker threads then join its seal, not the record it made.
+if (globalThis[INSTALLED] === "inert" && !sealOnly) {
+  globalThis[INSTALLED] = undefined
+  if (workers.isMainThread) clearInert(process.env)
+}
 if (globalThis[INSTALLED] === "open" || globalThis[INSTALLED] === "inert") {
   // What it starts doesn't load the guard by its `.npmrc` name, which a Node in a folder outside this checkout couldn't
   // find.

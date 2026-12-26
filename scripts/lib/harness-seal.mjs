@@ -424,8 +424,8 @@ export function namedByScript(script = "", main = process.argv[1], env = process
  * unknown script of this repository's is a test's. Inside a sealed tree either stays sealed, as a test may run one.
  * Only the program npm's script names is inert (`namedByScript`): a process below it, which inherits npm's variables
  * (the person's app passes them to every harness and shell it starts), is sealed. A worker thread goes by its own
- * process's decision, which that thread records by pid (`markInert`). Only the `.npmrc`'s seal asks: a script that
- * loads the guard itself is always sealed.
+ * process's decision, which that thread records by pid (`markInert`). A script that loads the guard itself is always
+ * sealed, whatever this says (the guard takes it back).
  */
 export function inertHere(env = process.env, main = process.argv[1], mainThread = true) {
   const event = env.npm_lifecycle_event
@@ -438,6 +438,11 @@ export function inertHere(env = process.env, main = process.argv[1], mainThread 
 /** Records that this process is inert, for its worker threads (`inertHere`). */
 export function markInert(env = process.env) {
   env[INERT_VARIABLE] = String(process.pid)
+}
+
+/** Takes back that record, for a process sealed after all: one that imports the guard itself (`inertHere`). */
+export function clearInert(env = process.env) {
+  if (env[INERT_VARIABLE] === String(process.pid)) delete env[INERT_VARIABLE]
 }
 
 /** Every command a harness goes by, or a launcher that starts one (`cursor`), as the host's list declares them. */

@@ -21,6 +21,7 @@ export function loadsNpmGuard(options?: string): boolean
 export function namedByScript(script?: string, main?: string, env?: NodeJS.ProcessEnv): boolean
 export function inertHere(env?: NodeJS.ProcessEnv, main?: string, mainThread?: boolean): boolean
 export function markInert(env?: NodeJS.ProcessEnv): void
+export function clearInert(env?: NodeJS.ProcessEnv): void
 export function installSeal(env?: NodeJS.ProcessEnv): Seal
 export function sealFor(env?: NodeJS.ProcessEnv): Seal
 export function activeSeal(): Seal | undefined
