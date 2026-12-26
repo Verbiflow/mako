@@ -1455,6 +1455,23 @@ await test("a plan built in a new session beside a new tab the person left in pl
   }
 })
 
+await test("a plan built in a new session, its planning session out of plan mode by then, still takes the tab the person left in plan mode out of it", async () => {
+  const build = await planBuild(2053)
+  try {
+    // Pressed + while planning, so the tab took plan mode; the person then turned plan off in the planning session.
+    const left = { id: crypto.randomUUID(), thread: build.a.threadId!, cwd: build.a.session.cwd, title: "Planning", access: { harness: build.a.session.harness, mode: "plan" } }
+    threadGroupsStore.set({ drafts: { ...threadGroupsStore.get().drafts, [left.thread]: left } })
+    const live = acpStore.get().conversations[build.a.session.id]
+    assert.ok(live?.kind === "live")
+    acpStore.set({ conversations: { ...acpStore.get().conversations, [live.key]: { ...live, session: { ...live.session, currentMode: "default" } } } })
+    await build.build()
+    const draft = build.built()
+    assert.equal(draft.id, left.id, "the tab the person left is the one reused")
+  } finally {
+    build.done()
+  }
+})
+
 await test("a plan built in a new session, the person moving the screen without an open during the cancel, as a shared link does, keeps what they moved to", async () => {
   const build = await planBuild(2043)
   try {
