@@ -1,10 +1,11 @@
 import { lstat, readFile, readdir, realpath } from "node:fs/promises"
-import { join } from "node:path"
+import { dirname, join, relative, resolve } from "node:path"
 import { parentPort } from "node:worker_threads"
 import { z } from "zod"
 import { errorMessage } from "../base/error-message.js"
 import { onWindows } from "../base/platform.js"
 import { strictlyInside } from "../base/real-folders.js"
+import { gitFileTarget, inBuildScriptOutput } from "./build-script-output.js"
 
 /*
  * The retention passes' walks of whole trees (`TreeWalks`), each a stat of every entry: the hourly passes ran up to
@@ -185,11 +186,30 @@ interface CacheSize {
   stopped?: string
 }
 
+/** A `.git` file names its repository in one short line; a bigger one isn't Git's. */
+const GIT_FILE_MAX_BYTES = 4096
+
+/**
+ * Whether the `.git` at `entry`, in the cache at `root`, is a build script's own clone (`build-script-output.ts`): in
+ * its output folder, and a folder, or a `.git` file (a submodule's) naming a repository inside the cache too. A link,
+ * anything else, or one that can't be read is a repository the cache mustn't take.
+ */
+async function buildScriptClone(root: string, entry: string): Promise<boolean> {
+  if (!inBuildScriptOutput(relative(root, dirname(entry)))) return false
+  const info = await lstat(entry).catch(() => undefined)
+  if (!info || info.isSymbolicLink()) return false
+  if (info.isDirectory()) return true
+  if (!info.isFile() || info.size > GIT_FILE_MAX_BYTES) return false
+  const target = gitFileTarget(await readFile(entry, "utf8").catch(() => ""))
+  return target !== undefined && strictlyInside(root, resolve(dirname(entry), target))
+}
+
 /**
  * The bytes removing the folder at `path` frees: each file's allocated blocks (its size on Windows, which reports none),
  * none for a file with more than one name, since its other name keeps its blocks. Links are not followed. A `.git` of
- * any case anywhere inside ends the walk: that folder holds a repository, and is never a build's to remove. So does a
- * folder or file that can't be read, which could hide one.
+ * any case anywhere inside ends the walk: that folder holds a repository, and is never a build's to remove. The one
+ * exception is a build script's own clone in its output folder, walked and counted like the rest. A folder or file
+ * that can't be read ends it too, since it could hide one.
  */
 async function cacheSize(job: Extract<Job, { kind: "cache" }>): Promise<CacheSize> {
   const size: CacheSize = { bytes: 0, nestedGit: false }
@@ -207,9 +227,10 @@ async function cacheSize(job: Extract<Job, { kind: "cache" }>): Promise<CacheSiz
       const names = await readdir(path).catch(() => undefined)
       if (!names) return { ...size, stopped: "A folder in it couldn't be read." }
       for (const name of names) {
+        const entry = join(path, name)
         // Any case: on a disk that ignores it, `.GIT` is the repository's folder too.
-        if (name.toLowerCase() === ".git") return { ...size, nestedGit: true }
-        queue.push(join(path, name))
+        if (name.toLowerCase() === ".git" && !await buildScriptClone(job.path, entry)) return { ...size, nestedGit: true }
+        queue.push(entry)
       }
     } else if (info.isFile() && info.nlink === 1) size.bytes += onWindows() ? info.size : info.blocks * 512
   }
