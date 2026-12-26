@@ -1197,6 +1197,44 @@ async function doneAfterLostMessage(): Promise<void> {
 }
 
 /**
+ * A cloud Fin at work whose machine fell asleep: a passive look finds it so and leaves it asleep, and it reads as asleep,
+ * not as a Fin whose machine couldn't confirm it. Once this host hears its Thread awake, it's asked how it stands then.
+ */
+async function asleepThenAwake(): Promise<void> {
+  const world = await placed({ linked: false })
+  const { account, mac, cloud, apex, child, conversation } = world
+  try {
+    assert.equal(mac.world.store.edges().of(child)?.placed?.working, true)
+    cloud.asleep = true
+    account.calls.length = 0
+    mac.world.agents.knock()
+    await until("the passive look at its machine", () => account.calls.some((call) => call.channel === "mako:agents-list" && call.passive))
+    await until("the look's answer", () => mac.world.store.edges().of(child)?.placed?.unconfirmedAt !== undefined)
+    const sleeping = await mac.world.agents.status(apex.caller, {})
+    assert.ok("fins" in sleeping, JSON.stringify(sleeping))
+    assert.equal(sleeping.list[0]?.state, "asleep", "a Fin whose machine sleeps reads as asleep")
+    assert.match(sleeping.list[0]?.why ?? "", /machine is asleep/)
+    assert.equal(sleeping.fins.asleep, 1)
+    assert.equal(sleeping.fins.unconfirmed, undefined, "and not as one its machine couldn't confirm")
+    const listed = await mac.world.agents.list(apex.caller, {})
+    assert.ok("children" in listed && listed.children[0]?.asleep === true, JSON.stringify(listed))
+    assert.equal(cloud.wakes, 0, "nothing woke it")
+
+    // Its turn ended while nothing here heard; its machine wakes, and this host hears its Thread awake.
+    cloud.world.release(conversation)
+    await until("the Fin's turn to end", () => !cloud.world.live.atWork(conversation))
+    cloud.asleep = false
+    account.calls.length = 0
+    mac.world.agents.cloudThreadAwake(cloud.thread)
+    await until("its machine asked how it stands", () => account.calls.some((call) => call.channel === "mako:agents-list"))
+    await until("its word that it's idle", () => mac.world.store.edges().of(child)?.placed?.working === false)
+    const awake = await mac.world.agents.status(apex.caller, {})
+    assert.ok("fins" in awake && awake.fins.asleep === undefined && awake.list.every((fin) => fin.state !== "asleep"), JSON.stringify(awake))
+    console.log("asleep, then awake: a cloud Fin whose machine slept read as asleep, and was asked how it stood once its Thread was heard awake")
+  } finally { await world.close() }
+}
+
+/**
  * What a cloud Fin's notice is not taken for. One from before a message reached its machine is a reason to ask it,
  * but not while a message is still on its way, since its answer says more. A stop kept for it, or its edge closed
  * here, is a later word than any queued notice that says it's idle or at work.
@@ -1364,6 +1402,7 @@ const cases: Array<[string, () => Promise<void> | void]> = [
   ["knock", knockLeavesMachinesAsleep],
   ["done-after-lost", doneAfterLostMessage],
   ["set-aside", standingSetAside],
+  ["asleep-then-awake", asleepThenAwake],
   ["devices", deviceToDeviceUnchanged],
 ]
 
