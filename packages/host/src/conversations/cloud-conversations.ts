@@ -1421,12 +1421,13 @@ export class CloudConversations {
       if (!writing && answers?.count !== previous && error instanceof Error && peerReadRefusal(error.message))
         throw new RuntimeDisconnectedError(false, id)
       if (row && runtime && peer && answers?.count === previous && this.#entries.get(id) === entry && this.#peers.get(runtime) === peer &&
-          peer.path === path && peer.direct !== "removed" && this.#reading?.authorized(row)) {
+          peer.path === path && peer.direct !== "removed" && this.#reading?.refusable(row)) {
         const current = this.#reading.current(id)
         const refusal = error instanceof Error && peerReadRefusal(error.message)
+        // Kept during a repair too (`refusable`): a refusal only hides its copy, and dropped, the copy is served once the owner is off.
         if ((writing || channel === "mako:live-read" || channel === "mako:live-snapshot") && refusal && current && this.#reading.answers(current) === answers)
           this.#reading.refused(current, hostClient(), refusal)
-        else if (current === row && newest && !entry.readerClosed && !peer.off &&
+        else if (current === row && newest && !entry.readerClosed && !peer.off && this.#reading.authorized(row) &&
             (error instanceof HostCallTimeoutError || (error instanceof RuntimeDisconnectedError && !(error instanceof OwnerUnavailableError))))
           return { handled: true, value: await this.#offCall(entry, channel, args, error) }
       }
