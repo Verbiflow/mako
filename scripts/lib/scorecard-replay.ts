@@ -10,6 +10,11 @@ import { FAMILY, KINDS, words, type Desk, type Disturbance, type Kind, type Link
  * comparison made, as JSON: each sample before the report filters it, the progress lines, what it asked of each desk
  * and did to each link, the card, its table and the samples a report keeps. Two implementations given the same
  * fixtures can then be compared byte for byte (scripts/test-scorecard-raw.ts).
+ *
+ * Once an item's raw sample is made (its progress line said), its desks answer what's read after it: each holds
+ * revision 10 × the item's number, the watcher after `held.lag` looks or under another epoch, and the watcher draws
+ * what the owner does after `converges` reads of its items. Until then they answer exactly as they did when the golden
+ * was recorded, so the raw part stays the same bytes.
  */
 
 type Side = "owner" | "watcher"
@@ -39,6 +44,12 @@ export interface Fixture {
   idle?: string
   /** A desk that refuses one op, or one call of `call`, while this item is made. */
   refuse?: { side: Side; op: string; channel?: string }
+  /** How many looks after the raw sample the watcher takes to hold the owner's revision, and the epoch it holds. */
+  held?: { lag?: number; epoch?: string }
+  /** After how many reads of its items, once the raw sample is made, the watcher draws what the owner does. */
+  converges?: number
+  /** An op a desk refuses only once the raw sample is made: what's read after it fails, and nothing before it. */
+  refuseLater?: { side?: Side; op: string }
 }
 
 /** What the comparison under test is: the functions scorecard-compare.ts exports, or another implementation of them. */
@@ -62,7 +73,8 @@ export interface Replayed {
     table: string
     retained: unknown[]
   }
-  later: { asks: Asked[] }
+  /** The asks made after each raw sample, and the samples as the comparison left them, what came after included. */
+  later: { asks: Asked[]; samples: Sample[] }
 }
 
 const CONVERSATION = "conversation-main"
@@ -129,7 +141,12 @@ export async function replay(comparison: Comparison, fixtures: readonly Fixture[
   let approvalsAsked = 0
   let questionsAsked = 0
   let holdsAsked = 0
+  let looks = 0
+  let reads = 0
   const seen = { owner: new Map<string, number>(), watcher: new Map<string, number>() }
+  const revisions = { owner: new Map<string, Array<{ revision: number; epoch?: string; at: number }>>(), watcher: new Map<string, Array<{ revision: number; epoch?: string; at: number }>>() }
+  const revision = (n: number) => 10 * n
+  const epochOf = (side: Side) => (side === "watcher" && fixture.held?.epoch) || "epoch-1"
   const draw = (n: number, from: "prompt" | "answer") => {
     const markers = markersOf(fixture.kind, n)
     // The approval's second marker is the command it let run, drawn once the watcher answers it.
@@ -140,12 +157,21 @@ export async function replay(comparison: Comparison, fixtures: readonly Fixture[
         const after = (fixture.seen?.[side] ?? ((at: number) => 5 + 10 * at + (side === "watcher" ? 40 : 0)))(index)
         if (after !== undefined && !seen[side].has(marker)) seen[side].set(marker, clock + after)
       })
+    // Each desk holds the turn's revision once it's drawn, the watcher 40 ms after the owner.
+    if (from === "prompt")
+      for (const side of ["owner", "watcher"] as const) {
+        const id = fixture.kind === "approval" ? APPROVALS : CONVERSATION
+        revisions[side].set(id, [...revisions[side].get(id) ?? [], { revision: revision(n), epoch: epochOf(side), at: clock + (side === "owner" ? 30 : 70) }])
+      }
   }
   const desk = (side: Side): Desk => ({
     name: side,
     seen: seen[side],
+    revisions: revisions[side],
     ask: async (op, args = {}) => {
       asked(side, op, args)
+      const refusedLater = fixture.refuseLater
+      if (made && refusedLater && (refusedLater.side ?? side) === side && refusedLater.op === op) throw new Error(`${side} ${op}: the stand-in refuses it once the raw sample is made`)
       const refused = fixture.refuse
       if (refused && refused.side === side && refused.op === op && (refused.channel === undefined || refused.channel === args.channel)) throw new Error(`${side} ${op}: the stand-in refuses it`)
       const answer = (value: Answer | undefined, otherwise: JsonValue): JsonValue => {
@@ -157,7 +183,12 @@ export async function replay(comparison: Comparison, fixtures: readonly Fixture[
           if (args.channel === "mako:live-prompt") draw(current, "prompt")
           if (args.channel === "mako:live-permission") draw(current, "answer")
           return null
-        case "items": return answer(fixture.items?.(current)[side], drawnBoth(fixture.kind, current, markersOf(fixture.kind, current)))
+        case "items": {
+          const drawn = (of: Side) => answer(fixture.items?.(current)[of], drawnBoth(fixture.kind, current, markersOf(fixture.kind, current)))
+          // Once the raw sample is made, the watcher draws what the owner does after `converges` reads.
+          if (made && side === "watcher" && fixture.converges !== undefined && reads++ >= fixture.converges) return drawn("owner")
+          return drawn(side)
+        }
         case "expand": return answer(fixture.expand?.[side], 1)
         case "media": return answer(fixture.media?.[side], { kind: "inline", sha256: "same", size: 10 })
         case "approval": {
@@ -172,7 +203,10 @@ export async function replay(comparison: Comparison, fixtures: readonly Fixture[
           const said = fixture.holds ?? [true]
           return answer(said[Math.min(holdsAsked++, said.length - 1)], false)
         }
-        case "status": return { status: "ready" }
+        case "status":
+          if (!made) return { status: "ready" }
+          if (side === "owner") return { status: "ready", revision: revision(current), epoch: epochOf("owner") }
+          return { status: "ready", revision: looks++ < (fixture.held?.lag ?? 0) ? revision(current) - 1 : revision(current), epoch: epochOf("watcher") }
         default: throw new Error(`${side} ${op}: the stand-in has no such op`)
       }
     },
@@ -217,6 +251,8 @@ export async function replay(comparison: Comparison, fixtures: readonly Fixture[
     approvalsAsked = 0
     questionsAsked = 0
     holdsAsked = 0
+    looks = 0
+    reads = 0
     made = false
     clock = START + index * ITEM_MS
     await item(each.kind, each.round ?? 1, each.disturbance ?? "none")
@@ -229,7 +265,9 @@ export async function replay(comparison: Comparison, fixtures: readonly Fixture[
     opens: { main: { listedMs: 1234 }, approvals: { listedMs: 2345, relisted: true } },
     watcher: { bound: 3.4 },
   })
-  return { raw: { samples, progress, asks: raw, links, card, table, retained: comparison.retained(samples) }, later: { asks: laterAsks } }
+  // The raw samples as the raw comparison made them; what came after each is the later part's.
+  const rawSamples = samples.map(({ later: _later, ...sample }) => sample)
+  return { raw: { samples: rawSamples, progress, asks: raw, links, card, table, retained: comparison.retained(samples) }, later: { asks: laterAsks, samples } }
 }
 
 const DIGEST = { kind: "inline", sha256: "same", size: 10 }
@@ -241,12 +279,12 @@ const QUESTION = { id: "question", native: { questions: [{ id: "pick", options: 
  * place here, from 1.
  */
 export const FIXTURES: readonly Fixture[] = [
-  // 1. Both desks draw the same.
-  { kind: "text" },
-  // 2. The watcher never draws the last word, and draws less of the item.
+  // 1. Both desks draw the same; the watcher holds the owner's revision on its fourth look.
+  { kind: "text", held: { lag: 3 } },
+  // 2. The watcher never draws the last word, and draws less of the item, even once it holds the owner's revision.
   { kind: "text", seen: { watcher: (index) => (index === 2 ? undefined : 50 + index) }, items: (n) => ({ watcher: { [`text${n}`]: itemLines([`mktext${n}w1 mktext${n}w2`]) } }) },
-  // 3. The same words under other ids: only how they're kept differs.
-  { kind: "text", items: (n) => ({ watcher: { [`text${n}`]: itemLines([words("text", n, 3).join(" ")], "b") } }) },
+  // 3. The same words under other ids: only how they're kept differs, until the watcher draws the owner's.
+  { kind: "text", converges: 0, items: (n) => ({ watcher: { [`text${n}`]: itemLines([words("text", n, 3).join(" ")], "b") } }) },
   // 4. The owner draws none of the family, so whether it's complete is unknown.
   { kind: "text", items: () => ({ owner: {} }) },
   // 5. The owner's turn failed.
@@ -298,8 +336,8 @@ export const FIXTURES: readonly Fixture[] = [
   // 28. The sent message's words differ, and the watcher's reply isn't JSON: the comparison stops at the first family
   // whose words differ, so it never reads the reply's.
   { kind: "watcher-send", items: (n) => ({ watcher: { [`sent${n}`]: itemLines(["other"]), [`reply${n}`]: "not json" } }) },
-  // 29. A second round, and a later one cut.
-  { kind: "text", round: 2 },
+  // 29. A second round, whose watcher holds another epoch's revisions; and a later one cut.
+  { kind: "text", round: 2, held: { epoch: "epoch-2" } },
   { kind: "text", round: 1, disturbance: "cut", seen: { watcher: (index) => (index === 0 ? undefined : 900) } },
   // 31. An approval answered from the watcher whose owner turn never settles, the owner still asking it.
   { kind: "approval", idle: "refuse" },

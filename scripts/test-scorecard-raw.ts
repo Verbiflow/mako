@@ -3,7 +3,7 @@ import { readFileSync, writeFileSync } from "node:fs"
 import { fileURLToPath } from "node:url"
 import { parseArgs } from "node:util"
 import { z } from "zod"
-import { retained, sampler, scoreCard } from "./lib/scorecard-compare.ts"
+import { laterOf, retained, sampler, scoreCard } from "./lib/scorecard-compare.ts"
 import { FIXTURES, replay } from "./lib/scorecard-replay.ts"
 
 // The scorecard's raw comparison of an item on two desks, pinned byte for byte.
@@ -72,3 +72,33 @@ assert.equal(writes("watcher-send"), 3, "the card lists each disturbed write")
 assert.ok(replayed.raw.links.some((each) => each.did === "freeze") && replayed.raw.links.some((each) => each.did === "cut"), "the links were cut and stalled")
 assert.ok(replayed.raw.retained.length > 0 && replayed.raw.retained.length < samples.length, "the report keeps some samples and not others")
 console.log(`the raw comparison's ${bytes.length} bytes match the golden, over ${FIXTURES.length} items`)
+
+// What's read once each raw sample is made: its `later`, for every sample, passes included.
+const all = replayed.later.samples
+const records = laterOf(all)
+assert.equal(records.length, samples.length, "every sample has its later record")
+const held = (n: number) => {
+  const record = all[n - 1]!.later?.held
+  assert.ok(record && !("error" in record), `item ${n}'s held comparison was made`)
+  return record
+}
+assert.deepEqual(held(1), { owner: { revision: 10, epoch: "epoch-1" }, watcher: { revision: 10, epoch: "epoch-1" }, lastMs: 40, complete: true }, "a watcher that holds the owner's revision late is waited for, and compared then")
+assert.equal(held(2).complete, false, "an item the watcher still draws less of once it holds the revision differs then too")
+assert.equal(held(3).complete, true, "one that matched once the watcher held the revision is complete then")
+assert.equal(held(29).behind, true, "a watcher on another epoch never holds the owner's revision")
+assert.equal(held(29).watcher?.epoch, "epoch-2")
+
+// Each read after a raw sample refused in turn: the raw part is the golden's bytes, so no sample's raw fields, error or
+// pass count moved, and the report is still made, with the failure in the later part.
+for (const op of ["status", "items"]) {
+  const refused = await replay({ sampler, scoreCard, retained }, FIXTURES.map((each) => ({ ...each, refuseLater: { op } })))
+  assert.equal(`${JSON.stringify(refused.raw, null, 1)}\n`, golden, `a refused ${op} after the raw sample leaves the raw comparison's bytes as they were`)
+  const report = JSON.parse(JSON.stringify({ card: refused.raw.card, table: refused.raw.table, samples: retained(refused.later.samples), later: laterOf(refused.later.samples) }))
+  assert.deepEqual(report.samples, JSON.parse(golden).retained, `the report keeps the same raw samples with ${op} refused`)
+  assert.equal(report.later.length, samples.length, `and a later record for every sample with ${op} refused`)
+  // Each sample that asked it after its raw sample says so; one that didn't ask (a watcher never caught up) has nothing to say.
+  const asked = new Set(refused.later.asks.filter((each) => each.op === op).map((each) => each.item))
+  assert.ok(asked.size > 0, `${op} was asked after a raw sample`)
+  refused.later.samples.forEach((sample, index) => assert.equal(JSON.stringify(sample.later).includes(`${op}: the stand-in refuses it once the raw sample is made`), asked.has(index + 1), `item ${index + 1}'s later record says the refused ${op} if it asked it`))
+}
+console.log("what's read after each raw sample is said in its later record, and a failed read there leaves the raw comparison and the report's raw samples as they were")

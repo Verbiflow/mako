@@ -24,7 +24,7 @@ import { latestPendingQuestion } from "@mako/host/contracts/live-questions"
 import { assertOwnHarnessStores } from "./lib/proof-host.ts"
 import { boundedCommand, openTunnel, SSH_OPTIONS, tunnelArgs } from "./lib/scorecard-command.ts"
 import { listedAfter, listedWords, listingTimes, opened, openedFor, ownerWatched, railOpen, routeWords, stampedBefore, untilWatched, type Route } from "./lib/scorecard-rail-open.ts"
-import { FAMILY, KINDS, retained, sampler, scoreCard, StatusSchema, words, type Kind } from "./lib/scorecard-compare.ts"
+import { FAMILY, KINDS, laterOf, retained, sampler, scoreCard, StatusSchema, words, type Kind } from "./lib/scorecard-compare.ts"
 import { restoreAtStart } from "./lib/scorecard-restore.ts"
 import { fakeCloud, type Delivered } from "./lib/sync-bench-cloud.ts"
 import { accepted, askStop, boundedCall, connected, connectFailure, DRIVER_GONE, DRIVER_SILENCE_MS, FOLDERS_MS, HOST_STOP_MS, peer, spawned, stopDevice, StoppedSchema, watchSilence, type Peer, type Stopped } from "./lib/scorecard-peer.ts"
@@ -44,6 +44,12 @@ import { scriptedModel, type ScriptedReply } from "./scripted-model.ts"
  * an item is shown when it is in what the desk draws (`projectAcp`, the approval asked and the Fins listed). Every item
  * carries unique markers (`mk<kind><n>w<i>`). Its latency is from the owner's desk showing a marker to the watcher's.
  * An item is complete when the watcher draws exactly what the owner draws for it.
+ *
+ * That raw comparison (scripts/lib/scorecard-compare.ts) is made as it always was. Then each item is read again, and
+ * what that finds goes in the report's `later`, one record per sample, passes included: the comparison once the
+ * watcher holds the revision the owner's desk held (`held`), with how long after the owner it held it (`lastMs`), or
+ * `behind` if it didn't in 30 s. What's read later never changes a raw sample, its error or what the card counts, and a
+ * part that fails says so in that part. It does push the next item's start back, by up to that 30 s wait.
  *
  * Kinds: streamed text, thinking, a command and its output, a large output (its rest read as its row opens), a file edit
  * and its diff, a plan, an image a tool viewed (complete when both desks load the same bytes), a question, an approval
@@ -1436,6 +1442,8 @@ async function driver(): Promise<void> {
     watcherCounts: await watcher.ask("counts"),
     ownerCounts: await owner.ask("counts"),
     samples: retained(samples),
+    // Read after each raw sample was made, for every sample: what the raw comparison says stands without it.
+    later: laterOf(samples),
     table,
   }
   process.stdout.write(`${table}\n\nsteady: owner sent ${steadyBytes.ownerUp} B, watcher took ${steadyBytes.watcherDown} B; its subscriptions ${delivered.frames} frames, ${delivered.bytes} B, of them ${delivered.baseFrames} carried a history page (${delivered.baseBytes} characters); replies ${JSON.stringify(delivered.replies)}; runtimes uploaded ${JSON.stringify(delivered.uploaded)}; records taken ${JSON.stringify(delivered.records)}; driver loop ${JSON.stringify(driverLoop)}\n`)

@@ -49,14 +49,34 @@ function difference(key: string, mine: string | undefined, theirs: string | unde
 }
 
 type Drawn = { kind?: string; sha256?: string; size?: number; error?: string }
-export type Sample = { kind: Kind; round: number; disturbance: string; markers: string[]; ownerAt: Array<number | undefined>; watcherAt: Array<number | undefined>; complete: boolean | null; diff?: string; sameWords?: boolean; error?: string; outcome?: string; writeMs?: number; openMs?: number; image?: { owner: Drawn; watcher: Drawn }; ownerTurn?: string }
+export type Sample = { kind: Kind; round: number; disturbance: string; markers: string[]; ownerAt: Array<number | undefined>; watcherAt: Array<number | undefined>; complete: boolean | null; diff?: string; sameWords?: boolean; error?: string; outcome?: string; writeMs?: number; openMs?: number; image?: { owner: Drawn; watcher: Drawn }; ownerTurn?: string; later?: Later }
+
+/** A part of what came after a raw sample that couldn't be read, and why. */
+type Failed = { error: string }
+/** A revision a desk held, and the epoch that numbered it. */
+type Held = { revision?: number; epoch?: string }
+/**
+ * What the scorecard read of an item once its raw sample was made, each part apart: its record, or why it couldn't
+ * be read. Nothing here changes the raw sample, its error or what the card counts of it.
+ */
+export type Later = {
+  /** The item's number, as its markers and its progress line have it. */
+  item: number
+  /**
+   * The comparison made again once the watcher held the revision the owner's desk held as the raw sample was made:
+   * a turn's last items carry no marker (its closing words, a call's result), so the raw comparison can come before
+   * the watcher has them. `lastMs` is how long after the owner's desk the watcher's held that revision; `behind`, that
+   * it didn't within 30 s.
+   */
+  held?: { owner: Held; watcher: Held | null; lastMs?: number; behind?: true; complete?: boolean | null; diff?: string } | Failed
+}
 
 /** What a link does while an item is made: nothing, cut the watcher's, or stall the watcher's or the owner's. */
 export type Disturbance = "none" | "cut" | "stall" | "owner-stall"
 /** A link the driver relays a device through, which it can cut, stall, or keep down for a while. */
 export type Link = { cut: () => void; freeze: () => void; thaw: () => void; down: () => void; up: () => void }
 /** What the comparison asks of a device: its name, the markers its desk drew, and its ops. */
-export type Desk = Pick<Peer, "name" | "seen" | "ask">
+export type Desk = Pick<Peer, "name" | "seen" | "revisions" | "ask">
 /**
  * What one run gives the comparison. Only what reaches outside it is here: the devices and their links, randomness,
  * and time, `Date.now` included, so a replay gives the same answers and the same clock to every implementation.
@@ -234,8 +254,68 @@ export function sampler<D extends Desk>(sampling: Sampling<D>) {
     samples.push(sample)
     const shown = sample.watcherAt.filter((at) => at !== undefined).length
     progress(`${kind} #${n} (${disturbance}): watcher drew ${shown}/${markers.length}, complete ${sample.complete}${sample.ownerTurn ? `, owner turn ${sample.ownerTurn}` : ""}${sample.error ? `, error ${sample.error}` : ""}`)
+    // The raw sample is made and said. What's read after it goes only into its `later`.
+    sample.later = await later({ owner, watcher, id, kind, n, now, sleep })
   }
   return { samples, item }
+}
+
+/** How long the watcher is waited for to hold the owner's revision once a raw sample is made. */
+const HELD_MS = 30_000
+
+/** What reading an item again after its raw sample needs: the two desks, the conversation, the item and the clock. */
+type Look<D extends Desk> = { owner: D; watcher: D; id: string; kind: Kind; n: number; now: () => number; sleep: (ms: number) => Promise<void> }
+
+/** `work`'s record, or why it failed: one part's failure is said in that part, and the others are still read. */
+async function attempt<T>(work: () => Promise<T>): Promise<T | Failed> {
+  try {
+    return await work()
+  } catch (error) {
+    return { error: error instanceof Error ? error.message : String(error) }
+  }
+}
+
+/** What's read of an item after its raw sample, each part in its own attempt. */
+async function later<D extends Desk>(look: Look<D>): Promise<Later> {
+  return { item: look.n, held: await attempt(() => heldAgain(look)) }
+}
+
+/** The families an item draws, as the raw comparison names them. */
+function familiesOf(kind: Kind, n: number): string[] {
+  return kind === "watcher-send" ? [`sent${n}`, `reply${n}`] : [`${FAMILY[kind]}${n}`]
+}
+
+/** Whether two desks' items draw `families` the same: unknown where the owner draws none of one, and where they part. */
+function compared(families: string[], mine: Record<string, string>, theirs: Record<string, string>) {
+  const differs = families.filter((key) => mine[key] !== theirs[key])
+  const complete = families.every((key) => mine[key] !== undefined) ? differs.length === 0 : null
+  return { complete, ...(differs.length > 0 && { diff: differs.map((key) => difference(key, mine[key], theirs[key])).join("\n") }) }
+}
+
+/** When `it`'s desk first held `revision` of `conversation`, or a later one, under `epoch`, on the driver's clock. */
+function heldAt(it: Desk, conversation: string, revision: number, epoch: string | undefined): number | undefined {
+  return it.revisions.get(conversation)?.find((held) => held.epoch === epoch && held.revision >= revision)?.at
+}
+
+/**
+ * The comparison once the watcher holds the revision the owner's desk holds now, under the same epoch: waited for up
+ * to `HELD_MS`, and said as `behind` if it never does.
+ */
+async function heldAgain<D extends Desk>({ owner, watcher, id, kind, n, now, sleep }: Look<D>): Promise<NonNullable<Later["held"]>> {
+  const status = async (it: D) => StatusSchema.parse(await it.ask("status", { conversation: id }))
+  const mine = await status(owner)
+  const record = { owner: { revision: mine?.revision, epoch: mine?.epoch } }
+  // A desk that says no revision gives nothing to wait for.
+  if (mine?.revision === undefined) return { ...record, watcher: null }
+  const last = mine.revision
+  let theirs = await status(watcher)
+  const holds = () => theirs?.epoch === mine.epoch && (theirs?.revision ?? -1) >= last
+  for (const deadline = now() + HELD_MS; !holds() && now() < deadline; theirs = await status(watcher)) await sleep(50)
+  const mineAt = heldAt(owner, id, last, mine.epoch), theirsAt = heldAt(watcher, id, last, mine.epoch)
+  const held = { ...record, watcher: theirs ? { revision: theirs.revision, epoch: theirs.epoch } : null, ...(mineAt !== undefined && theirsAt !== undefined && { lastMs: Math.round(theirsAt - mineAt) }) }
+  if (!holds()) return { ...held, behind: true }
+  const [ownerItems, watcherItems] = await Promise.all([owner.ask("items", { conversation: id }), watcher.ask("items", { conversation: id })]).then((both) => both.map((each) => ItemsSchema.parse(each)))
+  return { ...held, ...compared(familiesOf(kind, n), ownerItems!, watcherItems!) }
 }
 
 /** The card of what `samples` say, kind by kind, and its table. */
@@ -276,7 +356,15 @@ export function scoreCard({ kinds, samples, notOpened, opens, watcher }: { kinds
   return { card, table }
 }
 
-/** The samples a report keeps: those that failed, differed or carry an image, without their markers' times. */
+/**
+ * The samples a report keeps: those that failed, differed or carry an image, without their markers' times, and as
+ * the raw comparison made them: what came after is in `laterOf`.
+ */
 export function retained(samples: Sample[]) {
-  return samples.map(({ ownerAt: _o, watcherAt: _w, ...rest }) => rest).filter((sample) => sample.diff || sample.error || sample.complete === false || sample.image || sample.ownerTurn)
+  return samples.map(({ ownerAt: _o, watcherAt: _w, later: _l, ...rest }) => rest).filter((sample) => sample.diff || sample.error || sample.complete === false || sample.image || sample.ownerTurn)
+}
+
+/** What came after every sample's raw comparison, the passing ones' too, each named by its item. */
+export function laterOf(samples: Sample[]) {
+  return samples.map(({ kind, round, disturbance, later }) => ({ kind, round, disturbance, ...later }))
 }
