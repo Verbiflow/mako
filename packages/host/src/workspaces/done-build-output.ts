@@ -82,6 +82,12 @@ function holdWords(hold: DoneBuildHold, rest: RestingThread): string {
   return hold === "just done" && rest.finished ? "It finished a moment ago." : HOLD_WORDS[hold]
 }
 
+/** Where a Thread's build output lies (`Deps.places`). */
+type Places = Awaited<ReturnType<Deps["places"]>>
+
+/** Every folder of `places`: a file open anywhere in one keeps all of its caches. */
+const rootsOf = (places: Places) => [...new Set([places.checkout, places.scratch, ...places.repositories.map(({ path }) => path)].filter((path): path is string => path !== undefined))]
+
 /** Whether `path` is `folder` or inside it, as open-file paths are spelled. */
 const inside = (path: string, folder: string) => path === folder || path.startsWith(`${folder}${sep}`)
 
@@ -188,11 +194,13 @@ export class DoneBuildOutput {
     const { thread } = rest
     const known = this.#held.get(thread), early = this.#holdNow(rest, trigger)
     if (known && early) {
-      // What its folders said (a file open in it) outranks what's known without reading them (its starting Thread
-      // works): the person's Remove can't take a checkout in use, so Maintenance mustn't offer its bytes.
-      const kept = !personMayFree(known.hold) && personMayFree(early) ? known : { ...known, hold: early, reason: holdWords(early, rest) }
-      this.#held.set(thread, kept)
-      throw new Held(kept.hold, kept.reason)
+      // A hold the person's Remove can't waive (something has its folders open) is looked at again, without walking
+      // them, before one it can (its starting Thread works) takes its place: Maintenance offers only bytes Remove can
+      // free, and a hold that's over isn't kept.
+      const busy = !personMayFree(known.hold) && personMayFree(early) ? await this.#inUse(thread, await this.#deps.places(thread)) : undefined
+      const next: DoneBuildHeld = busy ? { ...known, hold: "in use", reason: busy } : { ...known, hold: early, reason: holdWords(early, rest) }
+      this.#held.set(thread, next)
+      throw new Held(next.hold, next.reason)
     }
     const places = await this.#deps.places(thread)
     const found: FoundCache[] = []
@@ -230,7 +238,7 @@ export class DoneBuildOutput {
         if (users.length) hold("in use", `Its checkout is open in ${users[0]}.`)
       }
     }
-    const roots = [...new Set([places.checkout, places.scratch, ...places.repositories.map(({ path }) => path)].filter((path): path is string => path !== undefined))]
+    const roots = rootsOf(places)
     await guard()
     for (const unit of new Set(caches.map((entry) => entry.unit))) {
       // The unit measured afresh (the walk is slow), then everything quick looked at again just before it's moved
@@ -275,6 +283,21 @@ export class DoneBuildOutput {
         outcome.freedBytes += bytes
       }
     }
+  }
+
+  /** Why something has the Thread's folders open now, as each removal reads it, without walking them; or nothing. */
+  async #inUse(thread: ThreadId, places: Places): Promise<string | undefined> {
+    const other = places.checkout && this.#deps.othersAtWork(places.checkout, thread)
+    if (other) return `Its checkout is shared with ${other}.`
+    for (const path of [places.checkout, places.scratch]) {
+      if (!path) continue
+      const users = await this.#deps.using(path, thread).catch(() => ["an unknown user"])
+      if (users.length) return `Its checkout is open in ${users[0]}.`
+    }
+    const open = await this.#deps.openFiles?.().catch(() => null)
+    if (open === null) return "Which files are open couldn't be read."
+    const roots = rootsOf(places)
+    return open?.some((file) => roots.some((root) => inside(file, root))) ? "A process has its checkout open." : undefined
   }
 
   /**

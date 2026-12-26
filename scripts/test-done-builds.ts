@@ -356,12 +356,17 @@ test("a Fin held because a file is open in its checkout stays held so when the T
   // file still open is why the person's Remove couldn't take it either.
   world.starterQuiet = false
   ;({ report } = await done.run("done"))
-  assert.equal(report.held[0]?.hold, "in use", "the hold its folders gave stays")
-  assert.equal(report.held[0]?.reason, "A process has a file open in it.")
+  assert.equal(report.held[0]?.hold, "in use", "the file still open keeps the hold its folders gave")
+  assert.equal(report.held[0]?.reason, "A process has its checkout open.")
   assert.equal(done.removableBytes(), 0, "so Maintenance offers nothing to remove")
 
-  // Once the file is closed and the Thread that started it is idle, it goes: the hold kept is never kept for good.
+  // The file closes while the Thread that started it still works: what holds it now is what the person may waive.
   world.openFiles = []
+  ;({ report } = await done.run("done"))
+  assert.equal(report.held[0]?.hold, "starter working", "a hold that's over isn't kept")
+  assert.ok(done.removableBytes() >= 60 * MB, "and Maintenance offers what Remove can free")
+
+  // Once the Thread that started it is idle, it goes.
   world.starterQuiet = true
   ;({ report } = await done.run("done"))
   assert.equal(report.held.length, 0)
