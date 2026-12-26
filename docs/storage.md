@@ -138,12 +138,14 @@ A Thread is looked at every five minutes once it has been Done ten minutes (a me
 ends, and a mistaken Done is undone in seconds); an archived one, since it went quiet; a finished Fin, since it
 finished and went quiet. Nothing goes while its turn runs
 or one is queued, while it continues elsewhere, while a provider, app, kept server or another Thread at work has its
-checkout open, or while a file in the folder is open (on Windows, which has no open-file reading, the rename is refused
-instead). A Fin that only finished is held while the Thread that started it works, since that Thread may still build
-there before it lands the work. A Fin marked Done (by the person or its pull request merging) or archived isn't: its
-work is over, and a Thread that started a hundred Fins works nearly all the time, so on 2026-12-26 waiting on it held
-85 GB of 53 Done Fins' caches on one Mac with nothing to free them but the person's Remove. A starting Thread that is
-actually in the checkout is still caught by who has it open and which files are open. Each folder is measured
+checkout open, or while any process has a file or its working folder anywhere in the checkout or scratch, as worktree
+retirement reads it (on Windows, which has no open-file reading, the rename is refused instead). A Fin that only
+finished is held while the Thread that started it works, since that Thread may still build there before it lands the
+work. A Fin marked Done (by the person or its pull request merging) or archived isn't: its work is over, and a Thread
+that started a hundred Fins works nearly all the time, so on 2026-12-26 waiting on it held 85 GB of 53 Done Fins'
+caches on one Mac with nothing to free them but the person's Remove. A command the starting Thread runs in the Fin's
+checkout (`cd <checkout> && node check.mjs`) is caught by its working folder even while it holds nothing open in a
+cache. Where open files can't be read (Windows), a Done Fin still waits on the Thread that started it. Each folder is measured
 again first, the slow step; then everything quick is read again just before it goes, since any of it may have changed
 during the walk: who has the checkout open, which files are open, that Git still ignores the whole folder by its own
 rule with nothing in it tracked, its checkout's HEAD, Git folders and locks (`index.lock`, a worktree's `locked`), and
