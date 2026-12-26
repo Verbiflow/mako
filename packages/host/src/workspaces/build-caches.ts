@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto"
-import { lstat, open, readFile, realpath, rename } from "node:fs/promises"
+import { lstat, open, readFile, realpath, rename, stat } from "node:fs/promises"
 import { basename, dirname, join, relative, resolve, sep } from "node:path"
+import { parse as parseYaml } from "yaml"
 import { z } from "zod"
 import { writeFileAtomically } from "@mako/lazy/atomic-file"
 import type { Git } from "@mako/git"
@@ -12,8 +13,9 @@ import type { TreeWalks } from "./tree-walks.js"
 /*
  * Build caches Mako may remove (`contracts/done-builds.ts`), recognised as T3 Code recognises them: a folder its own
  * tool tagged as a cache (https://bford.info/cachedir/), which, in a Git checkout, Git ignores by a rule naming that
- * folder itself. Nothing is chosen by its name alone: a `target` without a tag, or one Git tracks or ignores only file
- * by file, stays.
+ * folder itself; and, in a checkout only, installed packages: a `node_modules` Git ignores by such a rule, the one name
+ * that counts by itself, since a package manager makes it again from the checkout's lockfile. A `target` without a
+ * tag, a `dist`, or any folder Git tracks or ignores only file by file, stays.
  */
 
 /** A cache's walk reads at most this many entries; one bigger is kept, since a `.git` past the limit can't be ruled out. */
@@ -30,10 +32,18 @@ type Walks = Pick<TreeWalks, "cacheSize" | "taggedFolders">
 /** A checkout's repository as it stood when a cache in it was found; each removal checks it still stands so. */
 export interface CacheRepository { root: string; gitDir: string; commonDir: string; head: string }
 
+/** The installed packages a checkout's package manager makes again: the one folder named, not tagged. */
+const PACKAGES = "node_modules"
+
 /** A cache folder found, and the repository whose rules ignore it (none in scratch outside any repository). */
 export interface FoundCache {
   path: string
   repository?: CacheRepository
+  /**
+   * `packages`: a checkout's ignored `node_modules`, needing no tag, always with its repository. A checkout's installs
+   * go together, or none of them does, and together must free `BUILD_CACHE_MIN_BYTES`.
+   */
+  kind?: "packages"
 }
 
 /** A folder itself, as the disk knows it: a folder made in its place, or reached by another way, isn't it. */
@@ -99,21 +109,23 @@ export async function repositoryAt(git: GitRun, root: string, main?: string): Pr
 const gitName = (root: string, path: string) => relative(root, path).split(sep).join("/")
 
 /**
- * The tagged caches Git ignores by a rule for the folder itself in the checkout at `root` (a linked worktree of `main`,
- * when given). Git lists only folders that track nothing (HEAD counted as tracked, so a file taken out of the index
- * still counts), and never a link or a repository; it also lists a folder whose files each happen to be ignored, which
- * `check-ignore` then leaves out.
+ * The tagged caches and the installed packages (`node_modules`) Git ignores by a rule for the folder itself in the
+ * checkout at `root` (a linked worktree of `main`, when given). Git lists only folders that track nothing (HEAD counted
+ * as tracked, so a file taken out of the index still counts), and never a link or a repository; it also lists a folder
+ * whose files each happen to be ignored, which `check-ignore` then leaves out.
  */
 export async function checkoutCaches(git: GitRun, root: string, main?: string): Promise<FoundCache[]> {
   const repository = await repositoryAt(git, root, main)
   if (!repository) return []
-  const tagged: string[] = []
+  const found: { name: string; packages: boolean }[] = []
   for (const name of await ignoredFolders(git, root)) {
     const folder = join(root, name)
-    if (await ownFolder(folder) && await cacheTagged(folder)) tagged.push(name)
+    if (!await ownFolder(folder)) continue
+    if (name.split("/").at(-1) === PACKAGES) found.push({ name, packages: true })
+    else if (await cacheTagged(folder)) found.push({ name, packages: false })
   }
-  const ignored = await ignoredByOwnRule(git, root, tagged)
-  return tagged.filter((name) => ignored.has(name)).map((name) => ({ path: join(root, name), repository }))
+  const ignored = await ignoredByOwnRule(git, root, found.map(({ name }) => name))
+  return found.filter(({ name }) => ignored.has(name)).map(({ name, packages }) => ({ path: join(root, name), repository, ...packages && { kind: "packages" as const } }))
 }
 
 /** The folders Git lists as wholly untracked and ignored, in all of `root` or only at `only`. */
@@ -154,14 +166,16 @@ export async function scratchCaches(git: GitRun, walks: Walks, root: string): Pr
 }
 
 /**
- * Why `cache` mustn't go now, or nothing when it still may: its own tagged folder, its checkout the same repository at
- * the same HEAD with no Git lock held, and Git still ignoring the whole folder by a rule of its own, nothing in it
- * tracked; outside a checkout, still outside every one. Quick: read again just before the folder is moved aside.
+ * Why `cache` mustn't go now, or nothing when it still may: its own folder, tagged unless it's installed packages, its
+ * checkout the same repository at the same HEAD with no Git lock held, and Git still ignoring the whole folder by a
+ * rule of its own, nothing in it tracked; outside a checkout (a tagged cache only), still outside every one. Quick:
+ * read again just before the folder is moved aside.
  */
 export async function cacheStands(git: GitRun, cache: FoundCache): Promise<string | undefined> {
   if (!await ownFolder(cache.path)) return "It's a link, or no longer there."
-  if (!await cacheTagged(cache.path)) return "It's no longer tagged as a cache."
+  if (cache.kind !== "packages" && !await cacheTagged(cache.path)) return "It's no longer tagged as a cache."
   const repository = cache.repository
+  if (!repository && cache.kind === "packages") return "Installed packages go only from a checkout."
   if (!repository) return await inWorkTree(git, dirname(cache.path)) === false ? undefined : "It's in a checkout now."
   const now = await repositoryAt(git, repository.root)
   if (!now || now.head !== repository.head || !samePath(now.gitDir, repository.gitDir) || !samePath(now.commonDir, repository.commonDir)) return "Its checkout moved on while it was looked at."
@@ -172,19 +186,48 @@ export async function cacheStands(git: GitRun, cache: FoundCache): Promise<strin
 }
 
 /**
- * Why `cache` mustn't go, or its bytes and identity when it may: `cacheStands`, and freeing at least
- * `BUILD_CACHE_MIN_BYTES` with no repository inside and every folder in it read.
+ * Why `cache` mustn't go, or its bytes and identity when it may: `cacheStands`, and freeing at least `floor` (a
+ * checkout's installs are held to it together, so each alone to none) with no repository inside and every folder in
+ * it read. pnpm's packages cloned from a store on the same disk share its blocks, so they count as nothing.
  */
-export async function cacheQualifies(git: GitRun, walks: Walks, cache: FoundCache): Promise<{ bytes: number; identity: FolderIdentity } | { kept: string }> {
+export async function cacheQualifies(git: GitRun, walks: Walks, cache: FoundCache, floor = BUILD_CACHE_MIN_BYTES): Promise<{ bytes: number; identity: FolderIdentity } | { kept: string }> {
   const kept = await cacheStands(git, cache)
   if (kept) return { kept }
   const identity = await folderIdentity(cache.path)
   if (!identity) return { kept: "It's a link, or no longer there." }
-  const size = await walks.cacheSize(cache.path, CACHE_WALK_LIMIT)
+  const shared = cache.kind === "packages" ? await pnpmSharedStore(cache.path) : undefined
+  const size = await walks.cacheSize(cache.path, CACHE_WALK_LIMIT, shared === undefined ? undefined : [shared])
   if (size.nestedGit) return { kept: "It holds a repository." }
   if (size.stopped) return { kept: size.stopped }
-  if (size.bytes < BUILD_CACHE_MIN_BYTES) return { kept: "It's too small to be worth a rebuild." }
+  if (size.bytes < floor) return { kept: "It's too small to be worth a rebuild." }
   return { bytes: size.bytes, identity }
+}
+
+const PnpmModulesSchema = z.object({ storeDir: z.string().min(1), virtualStoreDir: z.string().min(1).optional() })
+
+/**
+ * pnpm's virtual store inside the installs at `folder`, when its store is on the same disk: pnpm then clones (or
+ * reflinks) each package file from the store, one name sharing the store's blocks, so removing it frees almost
+ * nothing. A store elsewhere makes real copies, which count. `.modules.yaml` is anyone's to write, so a network path
+ * in it is never looked at (on Windows that signs in to its host), and a store it names wrongly only counts less.
+ */
+async function pnpmSharedStore(folder: string): Promise<string | undefined> {
+  const text = await readFile(join(folder, ".modules.yaml"), "utf8").catch(() => undefined)
+  if (text === undefined || text.length > 1024 * 1024) return undefined
+  let parsed: z.infer<typeof PnpmModulesSchema>
+  try {
+    const result = PnpmModulesSchema.safeParse(parseYaml(text))
+    if (!result.success) return undefined
+    parsed = result.data
+  } catch {
+    return undefined
+  }
+  const network = (path: string) => /^[\\/]{2}/.test(path)
+  if (network(parsed.storeDir) || network(parsed.virtualStoreDir ?? "")) return undefined
+  const virtualStore = resolve(folder, parsed.virtualStoreDir ?? ".pnpm")
+  if (!virtualStore.startsWith(`${folder}${sep}`)) return undefined
+  const [store, virtual] = await Promise.all([stat(parsed.storeDir).catch(() => undefined), stat(virtualStore).catch(() => undefined)])
+  return store && virtual && store.dev === virtual.dev ? virtualStore : undefined
 }
 
 const AsideSchema = z.lazy(() => z.object({
@@ -196,15 +239,15 @@ type Aside = z.infer<typeof AsideSchema>["aside"][number]
 /**
  * Removes a cache folder: renamed aside in one step first (a rename needs no free space, so this works on a full disk,
  * where writing anything first would fail), then removed. `last` runs just before the rename and throws to keep it.
- * What was renamed must be the folder measured (`identity`), still tagged, and, walked again now that nothing reaches
+ * What was renamed must be the folder measured (`identity`), still tagged (unless it's installed packages, `kind`), and, walked again now that nothing reaches
  * it by its old name, hold no repository moved in since it was measured; otherwise it's put back. The folder aside is
  * written down after that with its identity, as far as the disk lets it, so a removal a crash cut short is finished by
  * the next pass (`finishCutRemovals`), and only for that same folder. It's looked at once more just before removal:
  * one put in its place during the walk is left where it is.
  */
-export async function removeCache(path: string, identity: FolderIdentity, asideFile: string, walks: Walks, last: () => void): Promise<void> {
+export async function removeCache(path: string, identity: FolderIdentity, asideFile: string, walks: Walks, last: () => void, kind?: FoundCache["kind"]): Promise<void> {
   const aside = join(dirname(path), `.${basename(path)}.mako-removing-${randomUUID()}`)
-  const stillIt = async () => sameIdentity(await folderIdentity(aside), identity) && await ownFolder(aside) && await cacheTagged(aside)
+  const stillIt = async () => sameIdentity(await folderIdentity(aside), identity) && await ownFolder(aside) && (kind === "packages" || await cacheTagged(aside))
   if (!sameIdentity(await folderIdentity(path), identity)) throw new Error("The folder was replaced while it was looked at.")
   last()
   await rename(path, aside)
