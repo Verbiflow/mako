@@ -1344,17 +1344,21 @@ async function wakeAsksItsThread(): Promise<void> {
     const other = machine(account, "m-00000000000000a3", held)
     account.next = other
     const second = started(await mac.world.agents.start(apex.caller, { brief: { objective: "Fix the lexer." }, harness: "codex", name: "lexer", place: "cloud", clientKey: "k2", cwd: mac.world.root }))
-    await until("the second Fin at work", () => mac.world.store.edges().of(second.child)?.placed?.working === true)
+    const lexer = second.child
+    assert.ok(lexer)
+    await until("the second Fin at work", () => mac.world.store.edges().of(lexer)?.placed?.working === true)
+    const thread = other.thread
+    assert.ok(thread)
     cloud.asleep = true
     other.asleep = true
     const list = await mac.world.agents.list(apex.caller, {})
     assert.ok("children" in list && list.children.filter((row) => row.asleep).length === 2, JSON.stringify(list))
     other.asleep = false
     account.calls.length = 0
-    mac.world.agents.cloudThreadAwake(other.thread)
-    await until("the Fin on the Thread heard awake asked", () => account.calls.some((call) => call.channel === "mako:agents-list" && call.thread === other.thread))
+    mac.world.agents.cloudThreadAwake(thread)
+    await until("the Fin on the Thread heard awake asked", () => account.calls.some((call) => call.channel === "mako:agents-list" && call.thread === thread))
     await new Promise((resolve) => setTimeout(resolve, 300))
-    assert.deepEqual([...new Set(account.calls.map((call) => call.thread))], [other.thread], "the Fin asleep on another Thread isn't asked")
+    assert.deepEqual([...new Set(account.calls.map((call) => call.thread))], [thread], "the Fin asleep on another Thread isn't asked")
     assert.equal(cloud.wakes, 0)
     console.log("wake asks its Thread: a wake heard on one cloud Thread asked its Fin alone")
   } finally { await world.close() }
