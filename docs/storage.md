@@ -656,6 +656,14 @@ time. Every walk runs on the tree-walk worker, counting allocated blocks, or a f
 (some Windows and network volumes). What a pass found is kept in `thread-footprints.json` beside the scratch
 registries, so a restart walks nothing again; a Thread with no root left here is forgotten.
 
+A Thread's footprint is told of in steps: 20 GB, then each doubling (40, 80, 160 GB…), as the person asked on
+2026-12-25, after a PC was down to 21 GB free with most of it in Threads' scratch. A Thread that reaches a step is a
+crossing once: the step is kept with its footprint before anyone is told, so more writes, more files and a restart
+say nothing until the next step. Doubling bounds the words: a Thread growing without end hears a handful of lines,
+never one per file or write. A Thread that cleans up to under three quarters of its step can be told of it again when
+it grows back, and one merely hovering around the step isn't. A big, quiet Thread first measured (a first start after
+this update) is taken as it stands, so the person isn't told of every big Thread at once.
+
 ## What Mako writes
 
 macOS keeps a count of what each app writes and files a "disk writes" report past 2, 8, 34 and 137 GB in a day
