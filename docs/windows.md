@@ -150,6 +150,9 @@ A cached Session view is a completed SQLite database. On Windows each reader ope
 link. On volumes without hard links it makes a private copy instead, at the cost of extra disk space and I/O.
 Mako can then replace the published file while the reader finishes paging its previous version. Closing the
 reader removes its link or copy. A later sweep retries cleanup if the file is still locked or the process exits.
+Because no reader holds the published file itself open, the file that replaces it can get the same file number,
+as a FAT volume's file IDs do. Mako therefore identifies a view's file by its number together with its creation
+time.
 The cross-platform workflow checks uploads, view replacement and cleanup with synthetic Sessions in
 `packages/sessions/test/session-files.mjs`.
 

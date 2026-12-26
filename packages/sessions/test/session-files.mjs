@@ -106,14 +106,23 @@ try {
   const platform = Object.getOwnPropertyDescriptor(process, "platform")
   Object.defineProperty(process, "platform", { value: "win32" })
   const unsupported = mock.method(files, "link", async () => { throw Object.assign(new Error("unsupported"), { code: "ENOTSUP" }) })
+  // Nothing holds a view's file open there, so the file put in its place can take the number it was known by: a FAT
+  // volume's file IDs are a place in the folder, and an ext4 runner hands a freed inode out again.
+  const realStat = files.stat
+  const sameNumber = mock.method(files, "stat", async (file, options) => {
+    const info = await realStat(file, options)
+    return String(file).startsWith(folder + sep) && options?.bigint ? Object.assign(info, { ino: 7n }) : info
+  })
   syncBuiltinESMExports()
   try {
     const [before, same] = await Promise.all([reader.view(path, stamp(3)), reader.view(path, stamp(3))])
     assert.equal(before, same)
     await writer.write(path, stamp(4), { ref, entries: [first], resume }, 50)
-    assert.deepEqual((await reader.view(path, stamp(4))).entries(), [first])
+    assert.deepEqual((await reader.view(path, stamp(4)))?.entries(), [first], "a replaced view read again under the number its file had")
     await writer.continued(path, stamp(5), async () => ({ ref, entries: [second] }))
-    assert.deepEqual((await reader.view(path, stamp(5))).entries(), [first, second])
+    assert.deepEqual((await reader.view(path, stamp(5)))?.entries(), [first, second])
+    sameNumber.mock.restore()
+    syncBuiltinESMExports()
     assert.deepEqual(before.entries(), [second])
     assert.ok(unsupported.mock.callCount() > 0)
 

@@ -1,4 +1,4 @@
-import { rmSync } from "node:fs"
+import { rmSync, type BigIntStats } from "node:fs"
 import { createHash, randomUUID } from "node:crypto"
 import { link, mkdir, readdir, rename, rm, stat, utimes } from "node:fs/promises"
 import { basename, dirname, join } from "node:path"
@@ -271,9 +271,9 @@ export class View implements SessionView {
 
   /**
    * `parts` are the databases of `meta.parts`, in order, which other views of the session can share: `releaseParts` lets
-   * them go as this one closes. `identity` is the file's, where it was read from one.
+   * them go as this one closes. `identity` is the file's (`fileIdentity`), where it was read from one.
    */
-  constructor(readonly meta: ViewMeta, private readonly db: DatabaseSync, parts: readonly DatabaseSync[] = [], private readonly releaseParts?: () => void, readonly identity?: bigint) {
+  constructor(readonly meta: ViewMeta, private readonly db: DatabaseSync, parts: readonly DatabaseSync[] = [], private readonly releaseParts?: () => void, readonly identity?: string) {
     const described = meta.parts ?? []
     if (described.length !== parts.length) throw new Error("A view's parts don't match what it names")
     this.segments = [...described.map((part, index) => ({ db: parts[index]!, from: part.from, to: part.to })), { db, from: described.at(-1)?.to ?? 0, to: meta.total }]
@@ -574,7 +574,7 @@ async function keepAsPart(file: string, part: string, view: View): Promise<void>
   const now = new Date()
   await utimes(part, now, now)
   // A link is the very file the view was read from; a copy says so by its meta.
-  if (view.identity !== undefined && (await stat(part, { bigint: true })).ino === view.identity) return
+  if (view.identity !== undefined && fileIdentity(await stat(part, { bigint: true })) === view.identity) return
   const meta = view.meta
   let db: DatabaseSync | undefined
   try {
@@ -680,6 +680,15 @@ function* continueView(db: DatabaseSync, previous: View, meta: Omit<ViewMeta, "t
     db.exec("ROLLBACK")
     throw error
   }
+}
+
+/**
+ * Which file a view was read from. The number alone isn't enough where nothing holds the file open: a Windows
+ * snapshot is read in its place, so the file put there next can be given the freed number (a FAT volume's file IDs
+ * are a place in its folder). Its creation time tells them apart, and stays as the file is renamed or touched.
+ */
+function fileIdentity(info: BigIntStats): string {
+  return `${info.ino}:${info.birthtimeNs}`
 }
 
 function sameStamp(meta: ViewMeta, stamp: ViewStamp): boolean {
@@ -871,7 +880,7 @@ export class ViewCache {
     const file = this.file(path)
     const info = await stat(file, { bigint: true }).catch(() => null)
     if (!info) return null
-    const key = `${path}\0${info.ino}`
+    const key = `${path}\0${fileIdentity(info)}`
     const open = this.open.get(key)
     if (open) {
       this.open.delete(key)
@@ -916,7 +925,7 @@ export class ViewCache {
       db.close()
       return raced
     }
-    const view = new View(meta, db, parts, release, info.ino)
+    const view = new View(meta, db, parts, release, fileIdentity(info))
     this.open.set(key, view)
     while (this.open.size > OPEN_VIEWS) {
       const [oldest] = this.open.keys()
@@ -995,7 +1004,7 @@ export class ViewCache {
     await mkdir(this.folder, { recursive: true })
     // The parts of the view it replaces, when that one is open: the usual case, as a whole decode follows a read of it.
     const published = await stat(this.file(meta.path), { bigint: true }).catch(() => null)
-    const replaced = published ? this.open.get(`${meta.path}\0${published.ino}`)?.meta.parts?.map((part) => part.file) : undefined
+    const replaced = published ? this.open.get(`${meta.path}\0${fileIdentity(published)}`)?.meta.parts?.map((part) => part.file) : undefined
     await this.evict(meta.path, await this.publish(meta.path, (db) => build(db, meta, thread), undefined, replaced))
   }
 
