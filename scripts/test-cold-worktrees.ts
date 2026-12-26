@@ -1,5 +1,6 @@
 import "./lib/scratch-git.mjs"
 import assert from "node:assert/strict"
+import { mock } from "node:test"
 import { randomUUID } from "node:crypto"
 import { existsSync } from "node:fs"
 import { copyFile, mkdir, mkdtemp, readdir, readFile, realpath, rename, rm, stat, symlink, writeFile } from "node:fs/promises"
@@ -306,7 +307,28 @@ async function projectCheckout() {
     await during(async () => { await git.output(app, ["config", "--local", "test.revision", "2"]) })
 
     account.afterSend = undefined
-    assert.equal(await cold.run(), 1)
+    // A Fin's checkout made from another Thread's checkout names that one in its marker, not the project folder.
+    const lead = projectCheckoutText(join(root, "group-worktrees", "lead"))
+    await writeFile(marker, lead)
+    // A marker that's no longer Mako's once the first repository has moved aside: the checkout is put back, marker and all.
+    const output = git.output.bind(git)
+    let swapped = false
+    const moving = mock.method(git, "output", async (cwd: string, args: readonly string[], background?: boolean) => {
+      const result = await output(cwd, args, background)
+      if (!swapped && args[0] === "worktree" && args[1] === "move") {
+        swapped = true
+        await writeFile(marker, projectCheckoutText("relative"))
+      }
+      return result
+    })
+    assert.notEqual((await cold.reclaim([item])).get(item.id), true, "a marker changed during the move keeps the checkout")
+    moving.mock.restore()
+    assert.ok(swapped)
+    assert.equal(await readFile(marker, "utf8"), projectCheckoutText("relative"), "and the changed marker stays")
+    assert.equal(await git.output(app, ["rev-parse", "--show-toplevel"]), app, "with each repository back in place")
+    assert.deepEqual(world.store.retiredWorktrees(), [])
+    await writeFile(marker, lead)
+    assert.equal(await cold.run(), 1, "Mako's marker goes with the checkout whichever checkout it names")
     assert.equal(existsSync(checkout), false)
     assert.equal((await service.restoreRetired(checkout))?.kind, "restored")
     assert.equal(await git.output(app, ["show", ":readme.md"]), "new stage")

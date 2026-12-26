@@ -2554,7 +2554,7 @@ export class ThreadWorktreeService {
         const reserved = () => isDeepStrictEqual(this.retiredAt(checkout), record)
         // Read while the checkout is in place: verification looks again at each repository once it's moved aside.
         const outputs = new Map(await Promise.all(together.map(async (worktree) => [worktree.path, await this.installOutputs(checkout, worktree.path)] as const)))
-        await removeCold(this.git, record, this.homeOf(home), {
+        await removeCold(this.git, record, {
           finish,
           reserve: () => {
             if (this.retiredAt(checkout)) throw new Error("A retirement already holds this checkout.")
