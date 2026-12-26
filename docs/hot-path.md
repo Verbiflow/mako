@@ -290,7 +290,10 @@ Four rules hold this together, and each has a specific failure it prevents:
   fresh projection groups them, where a steer from that prompt on is to an
   earlier one, where a placeholder of a released turn lies between, and
   where every prompt took notes from before it: every prompt of 3,000 turns
-  folding a cause nothing answered costs about 4.5 ms an update.
+  folding a cause nothing answered costs about 4.5 ms an update. A note of
+  the newest turn drawn as a new object (an event amended under its id)
+  reads as one from before every prompt too, and groups everything, about
+  3.3 ms an update at 3,000 turns.
   Each prompt and note is classified once a message
   (`continuations`, `noteKinds`), each setup note is placed once, and an
   exchange whose fields are all the same is the same object
