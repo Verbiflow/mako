@@ -5,7 +5,7 @@ import { childEntry, ThreadParentSchema } from "@mako/host/contracts/agents"
 import { SessionIdSchema, ThreadIdSchema } from "@mako/host/contracts/thread-identity"
 import { NativeAgentSchema, type NativeAgent } from "@mako/host/contracts/native-agents"
 import type { AgentAsk } from "@mako/host/contracts/agent-asks"
-import type { LiveBatch, LiveSnapshot, LiveSummary } from "@mako/host/contracts/live-conversations"
+import { UNREPAIRED_READ, type LiveBatch, type LiveSnapshot, type LiveSummary } from "@mako/host/contracts/live-conversations"
 import type { ContinuationResolution } from "@mako/host/contracts/thread-continuation"
 import type { LiveHistoryChunk, LiveHistoryRead } from "@mako/host/contracts/live-history"
 import { toast } from "sonner"
@@ -72,7 +72,7 @@ Object.assign(globalThis, {
   cancelAnimationFrame: clock.clear,
 })
 const { acpStore } = await import("../src/state/acp-state")
-const { applyLiveBatch, applyLiveSnapshot, hydrateLive, hydrateLiveSummaries, listLive, readContinuation, readLive, readLives, recaptureLive, refreshOnOpen, refreshReconnectedOwner, unlistLive, unloadLive } = await import("../src/state/live-recovery")
+const { applyLiveBatch, applyLiveSnapshot, hydrateLive, hydrateLiveSummaries, listLive, liveFailure, readContinuation, readLive, readLives, recaptureLive, refreshOnOpen, refreshReconnectedOwner, unlistLive, unloadLive } = await import("../src/state/live-recovery")
 const { installNotificationEnvironment, notificationsStore, reconcileVisible, subjectId } = await import("../src/state/notifications")
 const { applyThreadGroupChange } = await import("../src/state/thread-groups")
 const { applyThreadActivity } = await import("../src/state/threads")
@@ -1048,6 +1048,28 @@ async function run(seed: number, steps: number): Promise<Record<string, number>>
     toast.error = shown
     readSnapshot = () => new Promise((answer) => bridgeReads.push(answer))
     assert.deepEqual(errors, [], "no error for a Session the person closed")
+    assert.equal(acpStore.get().conversations[key], undefined)
+    acpStore.set({ activeKey: null })
+  }
+
+  // The read the person closed a Session during is refused late because this computer is reading the account's list
+  // again (`UNREPAIRED_READ`): the Session is gone, so nothing waits for its naming, and nothing says it's catching up,
+  // as the close cleared (`forgetLive`).
+  {
+    const key = "closed-read-unrepaired", epoch = "g1.unrepairedclosed.a"
+    fresh()
+    acpStore.set({ activeKey: key })
+    applyLiveSnapshot(state(key, epoch, 3, [fin]))
+    let refuse: (error: Error) => void = () => {}
+    readSnapshot = () => new Promise((_answer, refused) => { refuse = refused })
+    const reading = hydrateLive(key)
+    await turn()
+    assert.ok(acp.close(), "the person closes the Session")
+    refuse(new Error(UNREPAIRED_READ))
+    assert.equal(await reading, false)
+    for (let wait = 0; wait < 6; wait += 1) await turn()
+    readSnapshot = () => new Promise((answer) => bridgeReads.push(answer))
+    assert.equal(liveFailure(key), undefined, "the closed Session isn't marked as catching up")
     assert.equal(acpStore.get().conversations[key], undefined)
     acpStore.set({ activeKey: null })
   }
