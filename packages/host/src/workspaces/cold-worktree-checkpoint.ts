@@ -135,13 +135,26 @@ export async function verifyColdRepository(git: Git, worktree: Repository, folde
 
 const ProjectMarker = z.lazy(() => z.object({ project: z.string().min(1) }))
 
-/** A Fin started from another checkout can name the original project. Only Mako's exact marker is disposable. */
+/**
+ * Whether `bytes` are Mako's own project marker, to the byte, naming an absolute project path. A Fin started from
+ * another checkout names that checkout, so which path it names isn't compared. Only such a marker is disposable.
+ */
+export function isProjectMarker(bytes: Buffer): boolean {
+  let named: ReturnType<typeof ProjectMarker.safeParse>
+  try {
+    named = ProjectMarker.safeParse(JSON.parse(bytes.toString()))
+  } catch {
+    return false
+  }
+  if (!named.success) return false
+  const { project } = named.data
+  return isAbsolute(project) && !project.includes("\0") && bytes.equals(Buffer.from(projectCheckoutText(project)))
+}
+
 async function projectMarker(path: string): Promise<boolean> {
   if ((await lstat(join(path, PROJECT_CHECKOUT_FILE))).size > 16 * 1024) return false
   const bytes = await copyBytes(path, PROJECT_CHECKOUT_FILE)
-  if (!bytes) return false
-  const { project } = ProjectMarker.parse(JSON.parse(bytes.toString()))
-  return isAbsolute(project) && !project.includes("\0") && bytes.equals(Buffer.from(projectCheckoutText(project)))
+  return bytes !== undefined && isProjectMarker(bytes)
 }
 
 /**

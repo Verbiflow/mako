@@ -10,7 +10,7 @@ import { localWords } from "@mako/protocol/computer-words"
 import type { ThreadId } from "../contracts/thread-identity.js"
 import type { ReclaimItem } from "../contracts/storage.js"
 import type { RetiredWork, ThreadWorktree, WorktreeRetentionReport, WorktreeRetentionSettings, WorktreeRetirement } from "../contracts/thread-worktrees.js"
-import { isProjectCheckoutText, PROJECT_CHECKOUT_FILE, worktreeCheckout } from "../contracts/thread-worktrees.js"
+import { PROJECT_CHECKOUT_FILE, projectCheckoutText, worktreeCheckout } from "../contracts/thread-worktrees.js"
 import { TreeWalks } from "./tree-walks.js"
 
 export const WORKTREE_RETENTION_MS = 60 * 60_000
@@ -37,6 +37,7 @@ export const DEFAULT_WORKTREE_RETENTION: WorktreeRetentionSettings = { mode: "pr
  * be dropped by its next save, turning removal back on. Absent, they're retired.
  */
 const FinishedFinsSchema = z.lazy(() => z.object({ keep: z.boolean() }))
+const ProjectCheckoutSchema = z.lazy(() => z.object({ project: z.string().min(1) }))
 /** A path is at most a few KB; a larger file by that name is nothing Mako wrote, and isn't read. */
 const MARKER_MAX_BYTES = 16 * 1024
 /** A checkout with more entries than this isn't judged in one pass; it's kept. */
@@ -380,7 +381,7 @@ export class WorktreeRetention {
       }
       // Mako's own file, to the byte, whichever project it names: a checkout started from another Thread's is recorded
       // as made from that one (`first.project`) and names the project that one is of.
-      if (walked.outside || (walked.markerText !== undefined && !isProjectCheckoutText(walked.markerText))) result.checkoutSkip = "Files outside the repositories keep this project checkout."
+      if (walked.outside || (walked.markerText !== undefined && !namesProject(walked.markerText))) result.checkoutSkip = "Files outside the repositories keep this project checkout."
       if (walked.stopped !== undefined) {
         result.packageSkip = walked.stopped
         result.checkoutSkip ??= walked.stopped
@@ -432,4 +433,15 @@ export class WorktreeRetention {
   }
 
   #now(): number { return (this.#deps.now ?? Date.now)() }
+}
+
+/** Whether `text` is what Mako writes in a project checkout's `PROJECT_CHECKOUT_FILE` for some project, to the byte. */
+function namesProject(text: string): boolean {
+  let named: ReturnType<typeof ProjectCheckoutSchema.safeParse>
+  try {
+    named = ProjectCheckoutSchema.safeParse(JSON.parse(text))
+  } catch {
+    return false
+  }
+  return named.success && text === projectCheckoutText(named.data.project)
 }
