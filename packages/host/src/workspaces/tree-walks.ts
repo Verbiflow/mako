@@ -112,9 +112,12 @@ export class TreeWalks {
     return this.#ask({ kind: "checkout", ...job }, CheckoutWalkSchema)
   }
 
-  /** What removing the folder at `path` frees, a file with another name counted as nothing, reading at most `limit` entries. */
-  async cacheSize(path: string, limit: number): Promise<CacheSize> {
-    return this.#ask({ kind: "cache", path, limit }, CacheSizeSchema)
+  /**
+   * What removing the folder at `path` frees, a file with another name, or one in a folder of `shared`, counted as
+   * nothing, reading at most `limit` entries.
+   */
+  async cacheSize(path: string, limit: number, shared?: readonly string[]): Promise<CacheSize> {
+    return this.#ask({ kind: "cache", path, limit, ...shared?.length && { shared: [...shared] } }, CacheSizeSchema)
   }
 
   /** The tagged cache folders and the repositories under `path`, to `depth` folders down, reading at most `limit`. */

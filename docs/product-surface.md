@@ -795,7 +795,7 @@ the local catalog. Archive and withdrawal take rows out of the active list as us
 A merged pull request of a Thread's worktree marks it Done once per pull request (`markPullMerged`), as its linked
 issues all closing do once per closing (`issueRead`), and a Done
 Thread folds into its project's "N done" after three days. Once Done ten minutes and idle, a Thread gives back its
-tagged build caches (`docs/storage.md`, "Build output of Done Threads"); the "N done" line says what its Threads freed,
+tagged build caches and ignored `node_modules` (`docs/storage.md`, "Build output of Done Threads"); the "N done" line says what its Threads freed,
 faintly at its end ("60.1 GB freed"), and nothing else tells of it. Work that starts in a Done Thread ends its Done
 (`doneEndsAtWork`): its status clears, not back to the one before, so it reads as at work on every surface. It's heard
 at each turn's start and each steer here (`core-conversations.ts`'s `turnStarted` and `steered`), and for a Thread running on the
