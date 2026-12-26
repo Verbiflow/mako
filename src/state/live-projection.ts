@@ -4,7 +4,7 @@ import type { LiveSnapshot, ChatMessage } from "@/lib/types"
 import { entriesToMessages, type PlanStep } from "@/lib/entry-messages"
 import { reconcileMessages } from "@/lib/reconcile"
 import { foldTools } from "@/lib/tools"
-import { toExchanges, type Exchange } from "@/lib/exchanges"
+import { regroupedExchanges, toExchanges, type Exchange } from "@/lib/exchanges"
 import { changedEntryStart, isTurnStart } from "@mako/sessions/live-content"
 import { touchedFiles, type TouchedFile } from "@/lib/context-files"
 import { nativePromptRequestIds } from "@mako/host/contracts/native-prompt-identity"
@@ -28,10 +28,8 @@ interface ProjectionCache {
   pending?: PendingPrompt[]
   starting: boolean
   cursor: { start: number; plan: PlanStep[] }
+  /** The first of the projection's messages drawn from `cursor.start` on: the tail the next re-projects. */
   messageStart: number
-  exchangeStart: number
-  /** The projection's newest turn is one exchange from `cursor.start` on, so the next can re-project only that tail. */
-  tail: boolean
   tools: ReturnType<typeof toolInputs>
   /** The base's prompts the requests name (`nativePromptRequestIds`), read when a change of requests asks. */
   names?: Map<string, string>
@@ -75,16 +73,19 @@ export function projectLive(
           old.input === tool.input
         )
       })
+    /*
+     * Drawn from the tail on, grouped again from before it: what an exchange holds can reach back past where the tail
+     * starts (an answer to a prompt the saved history holds, notes a prompt opens with, a cause it folds), so grouping
+     * starts again at a prompt before the tail's that nothing after reaches past (`regroupedExchanges`). The exchanges
+     * before it stand as they were.
+     */
     const result: LiveProjection = {
       messages,
       files: sameTools ? previous.files : touchedFiles(messages),
-      exchanges: [
-        ...previous.exchanges.slice(0, held.exchangeStart),
-        ...toExchanges(tail, previous.exchanges.slice(held.exchangeStart)),
-      ],
+      exchanges: releasedExchanges(regroupedExchanges(messages, previous.exchanges, held.messageStart), snapshot.releasedTurns, previous.exchanges),
       plan: live.plan,
     }
-    remember(result, snapshot, pendingPrompts, false, held)
+    remember(result, snapshot, pendingPrompts, false, live.starts, held)
     return result
   }
   const { starting } = promptDelivery({ ...snapshot, pendingPrompts })
@@ -151,7 +152,7 @@ export function projectLive(
     exchanges: releasedExchanges(toExchanges(messages, previous?.exchanges), snapshot.releasedTurns, previous?.exchanges),
     plan: live.plan,
   }
-  remember(result, snapshot, pendingPrompts, Boolean(starting))
+  remember(result, snapshot, pendingPrompts, Boolean(starting), live.starts)
   return result
 }
 
@@ -161,7 +162,6 @@ function canProjectTail(
   pending?: PendingPrompt[]
 ): boolean {
   if (
-    !held.tail ||
     held.starting ||
     held.input.base !== input.base ||
     held.input.releasedTurns !== input.releasedTurns ||
@@ -215,6 +215,7 @@ function remember(
   input: ProjectionInput,
   pending: PendingPrompt[] | undefined,
   starting: boolean,
+  drawn: readonly number[],
   previous?: ProjectionCache
 ): void {
   // A continuation goes on in the turn it continues (`toExchanges`), so the tail starts where that turn did.
@@ -227,26 +228,16 @@ function remember(
     const block = input.blocks[index]
     if (block?.type === "plan") plan = block.entries
   }
-  const opener = input.blocks[start]
   const absolute = start + (input.history?.blockStart ?? 0)
-  const id =
-    opener?.type === "user"
-      ? opener.requestId
-        ? `acp-request-${opener.requestId}`
-        : `acp-user-${absolute}`
-      : opener?.type === "provider-turn"
-        ? `acp-turn-${absolute}`
-        : undefined
-  const unchanged = previous?.cursor.start === start
-  const messageStart = unchanged
-    ? previous.messageStart
-    : id
-      ? Math.max(
-          0,
-          result.messages.findIndex((message) => message.id === id)
-        )
-      : start >= input.blocks.length ? result.messages.length : 0
-  const opened = unchanged ? previous.exchangeStart : id ? result.exchanges.findIndex((exchange) => exchange.id === id) : undefined
+  /*
+   * The messages end with the ones this projection drew, one for each, in order (`drawn` says where each started), and
+   * hold before them what it kept: the saved history, or the messages before the tail it re-projected. So the tail's
+   * first message is where the kept ones end plus the drawn ones that start before it, the saved history's whole length
+   * when the tail is the newest turn under it, and the end when nothing drawn starts there.
+   */
+  const kept = result.messages.length - drawn.length
+  const before = drawn.findIndex((at) => at >= absolute)
+  const messageStart = kept + (before === -1 ? drawn.length : before)
   cache.set(result, {
     input: { ...input, session: { ...input.session } },
     pending,
@@ -254,13 +245,6 @@ function remember(
     cursor: { start, plan },
     messageStart,
     tools: toolInputs(result.messages.slice(messageStart)),
-    exchangeStart: opened !== undefined
-      ? Math.max(0, opened)
-      : start >= input.blocks.length ? result.exchanges.length : 0,
-    // A continuation opens the tail only when the turn it continues began before these blocks (in the saved
-    // history), and then it has no exchange of its own: the next projection reads the whole conversation again
-    // rather than lose what came before.
-    tail: !(opened === -1 && opener?.type === "user" && savedContinuation(opener.text)),
   })
 }
 

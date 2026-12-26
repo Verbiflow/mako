@@ -1,8 +1,8 @@
 /**
  * A Done Thread's build output: the cache folders a build tool tagged as its own (`CACHEDIR.TAG`, as Cargo's `target`
- * does) in the Thread's own worktree and scratch. They're made again by the next build from what's tracked, so once a
- * Thread is Done and nothing runs in it they go, even from a checkout kept for its uncommitted changes. Sources,
- * uncommitted files and the rest of scratch stay. `docs/storage.md`, "Build output of Done Threads", says why.
+ * does) in the Thread's own worktree and scratch, and its checkouts' Git-ignored `node_modules`. The next build or
+ * install makes them again from what's tracked, so once a Thread is Done and nothing runs in it they go, even from a
+ * checkout kept for its uncommitted changes. Sources, uncommitted files and the rest of scratch stay. `docs/storage.md`, "Build output of Done Threads", says why.
  */
 
 /** A Thread stays Done this long before its build output goes: a merge lands while its agent's turn ends, and a mistaken Done is undone in seconds. */

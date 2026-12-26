@@ -1,5 +1,5 @@
 import type { Exchange } from "@/lib/exchanges"
-import { promptLabel } from "@/lib/exchanges"
+import { promptLabel, sameExchange } from "@/lib/exchanges"
 import { personPromptLabel, type PromptAuthors } from "@/state/person-prompts"
 import type { Entry } from "@mako/sessions/entries"
 
@@ -23,10 +23,9 @@ export function releasedExchanges(exchanges: Exchange[], released: readonly Rele
     const turn = byId.get(exchange.id)
     if (!turn) return exchange
     const old = held.get(exchange.id)
+    const placeholder: Exchange = { ...exchange, response: [], system: [], unloaded: turn.label, unloadedPrompt: turn.prompt }
     // Made again each time, every placeholder row of a long conversation drew again whenever it was projected whole.
-    return old && old.unloaded === turn.label && old.unloadedPrompt === turn.prompt && old.prompt === exchange.prompt && old.opener === exchange.opener &&
-      old.direct === exchange.direct && old.timestamp === exchange.timestamp && old.refused === exchange.refused
-      ? old : { ...exchange, response: [], system: [], unloaded: turn.label, unloadedPrompt: turn.prompt }
+    return old && sameExchange(old, placeholder) ? old : placeholder
   })
 }
 

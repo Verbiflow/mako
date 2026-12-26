@@ -23,7 +23,7 @@ const JobSchema = z.lazy(() => z.object({
     z.object({ kind: z.literal("allocated"), paths: z.array(z.string()) }),
     z.object({ kind: z.literal("footprint"), path: z.string(), skip: z.array(z.string()), largest: z.number() }),
     z.object({ kind: z.literal("checkout"), path: z.string(), members: z.array(z.string()), marker: z.string(), markerMaxBytes: z.number(), cutoff: z.number(), limit: z.number() }),
-    z.object({ kind: z.literal("cache"), path: z.string(), limit: z.number(), tagged: z.boolean() }),
+    z.object({ kind: z.literal("cache"), path: z.string(), limit: z.number(), tagged: z.boolean(), shared: z.array(z.string()).optional() }),
     z.object({ kind: z.literal("tagged"), path: z.string(), depth: z.number(), limit: z.number() }),
   ]),
 }))
@@ -224,12 +224,19 @@ async function buildScriptClone(root: string, entry: string): Promise<boolean> {
 /** Whether `path`, inside the cache at `root`, is in a build script's clone's `.git`, the only one a walk goes into. */
 const inClone = (root: string, path: string) => relative(root, path).split(sep).some((part) => part.toLowerCase() === ".git")
 
+/** What a bare repository (`git init --bare`, a mirror) holds with no `.git` of its own, in any case, as T3 Code tells it. */
+const BARE = ["head", "objects", "refs"]
+const bareRepository = (names: readonly string[]) => BARE.every((part) => names.some((name) => name.toLowerCase() === part))
+
 /**
  * The bytes removing the folder at `path` frees: each file's allocated blocks (its size on Windows, which reports none),
- * none for a file with more than one name, since its other name keeps its blocks. Links are not followed. A `.git` of
- * any case anywhere inside ends the walk: that folder holds a repository, and is never a build's to remove. The one
- * exception, only in a folder tagged as a cache (`tagged`), is a build script's own clone in its output folder, walked
- * and counted like the rest, unless something in its `.git` ties it to a checkout outside. A folder or file that can't be read ends it too, since it could hide one.
+ * none for a file with more than one name, since its other name keeps its blocks, nor for anything in a folder of
+ * `shared`, whose files share their blocks with a store elsewhere (pnpm's clones), though it's walked. Links are not
+ * followed. A `.git` of any case anywhere inside, or a bare repository's `HEAD`, `objects` and `refs` together, ends
+ * the walk: that folder holds a repository, and is never a build's to remove. The one exception, only in a folder
+ * tagged as a cache (`tagged`), is a build script's own clone in its output folder, walked and counted like the rest,
+ * unless something in its `.git` ties it to a checkout outside. A folder or file that can't be read ends it too, since
+ * it could hide one.
  */
 async function cacheSize(job: Extract<Job, { kind: "cache" }>): Promise<CacheSize> {
   const size: CacheSize = { bytes: 0, nestedGit: false }
@@ -242,10 +249,14 @@ async function cacheSize(job: Extract<Job, { kind: "cache" }>): Promise<CacheSiz
     // Gone since its folder was read: nothing of it to free or to hide. Any other failure could hide a repository.
     if (info === null) continue
     if (!info) return { ...size, stopped: "A file in it couldn't be read." }
+    const shared = job.shared?.some((folder) => strictlyInside(folder, path)) ?? false
     if (info.isDirectory()) {
-      size.bytes += info.blocks * 512
+      if (!shared) size.bytes += info.blocks * 512
       const names = await readdir(path).catch(() => undefined)
       if (!names) return { ...size, stopped: "A folder in it couldn't be read." }
+      // A clone's own `.git` (and a submodule's folder in it) holds `HEAD`, `objects` and `refs` too: the walk only
+      // goes in there once the clone was taken for a build script's, and anywhere else that's a bare repository.
+      if (bareRepository(names) && !inClone(job.path, path)) return { ...size, nestedGit: true }
       for (const name of names) {
         const entry = join(path, name)
         // Any case: on a disk that ignores it, `.GIT` is the repository's folder too.
@@ -254,7 +265,7 @@ async function cacheSize(job: Extract<Job, { kind: "cache" }>): Promise<CacheSiz
         if (TIED.has(lower) && inClone(job.path, path)) return { ...size, nestedGit: true }
         queue.push(entry)
       }
-    } else if (info.isFile() && info.nlink === 1) size.bytes += onWindows() ? info.size : info.blocks * 512
+    } else if (info.isFile() && info.nlink === 1 && !shared) size.bytes += onWindows() ? info.size : info.blocks * 512
   }
   return size
 }
