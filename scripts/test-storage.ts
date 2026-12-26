@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import { createHash } from "node:crypto"
 import { existsSync } from "node:fs"
-import { mkdir, mkdtemp, readdir, readFile, rm, utimes, writeFile } from "node:fs/promises"
+import { mkdir, mkdtemp, readdir, readFile, rm, symlink, truncate, utimes, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { DatabaseSync } from "node:sqlite"
@@ -14,7 +14,7 @@ import type { HostEvent } from "@mako/host/contracts/host-events-boot"
 import { storageLowBytes, type StorageCollection } from "@mako/host/contracts/storage"
 import { CursorCheckpointCollector } from "@mako/host/harnesses/cursor/sdk/checkpoint-collector"
 import { followHostLog } from "@mako/host/base/host-log"
-import { MakoStorage, type HarnessStorage } from "@mako/host/usage/storage"
+import { MakoStorage, type HarnessStorage, type StorageReclaimer } from "@mako/host/usage/storage"
 import { LeftoverFiles, RecordRepacks } from "@mako/host/usage/storage-collectors"
 
 /**
@@ -84,6 +84,41 @@ test("parts, the warning and the collectors", async () => {
 
   await storage.free()
   assert.deepEqual(triggers.at(-1), "person")
+})
+
+test("on Windows each folder is measured by a walk on a worker, not `du`, and a link or junction is not followed", async () => {
+  const root = join(scratch, "windows-root"), outside = join(scratch, "windows-outside"), nested = join(root, "nested")
+  await mkdir(join(nested, "deeper"), { recursive: true })
+  await mkdir(outside, { recursive: true })
+  // Sparse files: a part is shown from 50 MB, and the walk counts a file's length as Windows reports it.
+  await writeFile(join(nested, "deeper", "big.bin"), "")
+  await truncate(join(nested, "deeper", "big.bin"), 64 * 1024 ** 2)
+  await writeFile(join(nested, "beside.txt"), "x".repeat(500))
+  await writeFile(join(root, "top.txt"), "x".repeat(1234))
+  await writeFile(join(outside, "elsewhere.bin"), "")
+  await truncate(join(outside, "elsewhere.bin"), 80 * 1024 ** 2)
+  // A junction on Windows (made without the right to make symlinks), a symlink elsewhere.
+  await symlink(outside, join(root, "linked"), "junction")
+  await symlink(outside, join(nested, "linked"), "junction")
+  const store: StorageReclaimer = {
+    store: "scratch",
+    items: async () => [nested, root, join(root, "gone")].map((path) => ({ id: `scratch:${path}`, store: "scratch", path, label: path.slice(root.length) || "root", bytes: null, class: "now", reason: "" })),
+    reclaim: async () => new Map(),
+  }
+  const platform = Object.getOwnPropertyDescriptor(process, "platform")!
+  // The process reads as Windows too, so a host that still spawned `du` fails as it does there: `nice` has no drive.
+  Object.defineProperty(process, "platform", { ...platform, value: "win32" })
+  try {
+    const storage = new MakoStorage({ roots: [root], platform: "win32", collectors: () => [], reclaimers: () => [store], emit: () => {}, disk: async () => ({ freeBytes: 400 * GB, totalBytes: 926 * GB }) })
+    const report = await storage.measure()
+    assert.deepEqual(report.parts.map((part) => [part.id, part.path, part.bytes]), [["nested", nested, 64 * 1024 ** 2 + 500], ["rest", "", 1234]],
+      "each top-level entry by its files' bytes; the links count nothing and what they point at isn't walked")
+    const plan = await storage.plan()
+    assert.deepEqual(plan.items.map((item) => [item.label, item.bytes]), [["root", 64 * 1024 ** 2 + 1734], ["/nested", 64 * 1024 ** 2 + 500], ["/gone", null]],
+      "a reclaim item's whole folder, and none for one that isn't there")
+  } finally {
+    Object.defineProperty(process, "platform", platform)
+  }
 })
 
 test("copies a process died before renaming go once it's gone and they're an hour old; nothing else does", async () => {
