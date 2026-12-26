@@ -2481,6 +2481,7 @@ test("a cloud app's view is asked passively at this Mac's preview of its port; a
 
   // The machine goes to sleep: the look says so at once, from what this Mac kept, and wakes nothing.
   await machine.served.close()
+  const wakesBeforeSleep = heardAwake.length
   const { result: asleep, waits: lookWaits } = await ranOut(() => look())
   assert.deepEqual(lookWaits, [], "answered at once, never waited out")
   const expected: ThreadAppView = {
@@ -2495,6 +2496,7 @@ test("a cloud app's view is asked passively at this Mac's preview of its port; a
   await look()
   assert.equal(machineEvents().length, 1, "a look finding it still asleep says nothing new")
   assert.equal(warned.length, 0, `a look the cloud passed over as designed is no warning: ${warned.join("; ")}`)
+  assert.equal(heardAwake.length, wakesBeforeSleep, "a machine found asleep is never heard awake")
 
   // A host that restarts meanwhile knows nothing in memory, and says the same from what was kept with the conversation.
   await until("the kept app written", () => existsSync(file) && readFileSync(file, "utf8").includes('"app"'))
@@ -2513,7 +2515,8 @@ test("a cloud app's view is asked passively at this Mac's preview of its port; a
   await reading
   await until("awake told", () => machineEvents().at(-1)?.machine === "awake")
   assert.deepEqual(machineEvents().map((event) => event.machine), ["asleep", "waking", "awake"])
-  assert.equal(new Set(heardAwake).size, 1, "and its Fins' Apexes here hear that Thread awake, to ask a Fin there whose machine was found asleep")
+  assert.ok(heardAwake.length > wakesBeforeSleep, "and its Fins' Apexes here hear that Thread awake, to ask a Fin there whose machine was found asleep")
+  assert.equal(new Set(heardAwake).size, 1, "only that Thread")
   const awake = await look()
   assert.equal(awake.kind, "ready")
   // The stand-in gateway refuses what the cloud's would hold for the wake: a person's call refused is still a warning.
