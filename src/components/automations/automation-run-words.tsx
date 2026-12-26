@@ -1,3 +1,4 @@
+import { personNow } from "@/state/screen-origin"
 import { WorkflowIcon } from "lucide-react"
 import { causeWords, localTime, nextRunOf, nextRunTitle, whenAheadIn } from "@/lib/automation-words"
 import type { RunLineProps } from "./automation-run-line"
@@ -14,7 +15,7 @@ export function AutomationRunWords({ run, heard, asked, view }: RunLineProps) {
       <button
         type="button"
         data-automation-run-link
-        onClick={() => showAutomation(run.project, run.id)}
+        onClick={() => showAutomation(personNow(), run.project, run.id)}
         title={`Open ${name} in Automations`}
         className="pressable flex h-6 min-w-0 items-center gap-1.5 px-1.5 text-muted-foreground hover:bg-fill-hover hover:text-foreground"
       >

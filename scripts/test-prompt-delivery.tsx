@@ -6,6 +6,7 @@ import { readingLive, receivingLive } from "../src/state/live-door"
 import { failAroundTheDoor } from "./live-door-watch"
 import { stagePrompt, removePendingPrompt } from "../src/state/acp-pending"
 import { beginStart } from "../src/state/acp-start"
+import { personNow } from "../src/state/screen-origin"
 import { autoContinuePending, continueTurnPrompt, foldedPromptParts, promptDelivery, recoverableRequests, recoveriesByPlace, makoPrompts, queuedNotThePerson, savedMakoPrompt, turnStopLabel, turnStops, turnWords } from "../src/state/prompt-delivery"
 import { foldedSeparator } from "@mako/host/contracts/live-conversations"
 import { FROM_AGENTS, fromAgent, YOUR_LEAD } from "@mako/host/contracts/children"
@@ -151,7 +152,7 @@ assert.equal(
   1,
   "A refused follow-up removes only its own optimistic row"
 )
-const starting = beginStart({
+const starting = beginStart(personNow(), {
   harness: "claude",
   cwd: "/disposable",
   blocks: [{ type: "user", text: "First prompt", requestId: request.id }],

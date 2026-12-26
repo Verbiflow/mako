@@ -1,3 +1,4 @@
+import { claimOpen } from "@/state/screen-origin"
 import type { CloudTurnOn, TurnOnStepId, TurnOnStepOf } from "@mako/host/contracts/cloud-turn-on"
 import { getMako, hasBridge } from "@/lib/bridge"
 import { desktop } from "@/state/desktop"
@@ -77,7 +78,7 @@ export const cloudTurnOn = {
   async startThread(folder: string) {
     runPlaceStore.set({ cloud: true, device: undefined, bring: false, owner: undefined })
     window.dispatchEvent(new CustomEvent("mako:close-settings"))
-    if (!(await actions.newConversationIn(folder))) {
+    if (!(await actions.newConversationIn(claimOpen(), folder))) {
       cloudTurnOnStore.set({ failure: { action: "start", message: `A new Thread couldn't open in ${folder}.` } })
       return
     }

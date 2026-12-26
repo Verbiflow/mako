@@ -196,6 +196,14 @@ export function carriedFailureSeen(
 
 export type AcpConversation = StartingAcpConversation | LiveAcpConversation
 
+/**
+ * The agent a conversation's next reply goes to: the provider of the binding the person chose to reply from
+ * (`replyBindingId`), else its session's. The composer, a tab opened beside it and a build all start on this one.
+ */
+export function replyAgent(conversation: AcpConversation): string {
+  return conversation.control?.bindings.find((binding) => binding.id === conversation.replyBindingId)?.provider ?? conversation.harness
+}
+
 export interface AcpState {
   activeKey: string | null
   conversations: Record<string, AcpConversation>

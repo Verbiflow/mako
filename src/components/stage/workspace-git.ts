@@ -1,4 +1,5 @@
 import { useEffect } from "react"
+import { drivePath } from "@mako/host/contracts/worktree-paths"
 import { useWorkspaceFocus } from "@/components/stage/workspace-focus-context"
 import { workspaceName } from "@/lib/format"
 import type { GitStatus } from "@/lib/types"
@@ -35,7 +36,9 @@ export function selectedCheckout(git: GitStatus) {
 }
 
 /** A local checkout head tells us about a linked worktree. Only Git status names the selected branch. */
-export function useCurrentCheckout(cwd?: string, device?: string) {
+export function useCurrentCheckout(reported?: string, device?: string) {
+  // The host reads Git in a local drive's plain spelling, whichever one the harness reported (`workspaceFocusOf`).
+  const cwd = reported && drivePath(reported)
   const { focus, transition, held, failure, snapshot } = useWorkspaceGit()
   const sameDevice = focus.elsewhere ? !!device && device === focus.device : !device
   const git = snapshot?.cwd === cwd && sameDevice ? snapshot : undefined

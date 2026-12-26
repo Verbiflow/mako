@@ -29,7 +29,7 @@ import { hostLog, hostWarn } from "../base/host-log.js"
 import { unreservedNumbers } from "../base/update-numbers.js"
 import { archivedByKeys, liveArchiveKeys, threadArchiveKey } from "../contracts/thread-lifecycle.js"
 import { namedUuid } from "./cloud-moves.js"
-import { finActivity, keepsParent, ownerFins, publishedWork, rememberFins } from "./fin-window.js"
+import { finActivity, keepsParent, namesFin, ownerFins, publishedWork, rememberFins } from "./fin-window.js"
 import { syncChangeAt, syncTier } from "./sync-window.js"
 import { asks, needsYouWaiting, type Waiting } from "@mako/protocol/attention"
 
@@ -473,7 +473,7 @@ export function ownedSessions(sources: ReportSources, quiet?: (rows: ReportedSes
   }
 
   const families = new Map<string, ReturnType<typeof ownerFins>>()
-  const published = sources.publication?.threads
+  const published = sources.publication
   const bySession = new Map<string, ReportedSession>()
   const add = (row: ReportedSession) => {
     const allowed = sources.publication
@@ -482,7 +482,7 @@ export function ownedSessions(sources: ReportSources, quiet?: (rows: ReportedSes
       if (!allowed.conversations.has(row.conversation) && row.conversation !== nativeConversation(row.session)) return
       if (row.nativeId && allowed.natives.get(`${row.harness}\n${row.nativeId}`) !== row.session) return
       if (row.fins && !sources.roster) {
-        row.fins = row.fins.filter(fin => allowed.threads.has(fin.thread))
+        row.fins = row.fins.filter(fin => namesFin(allowed, fin.thread))
         if (!row.fins.length) delete row.fins
       }
     }
@@ -501,7 +501,7 @@ export function ownedSessions(sources: ReportSources, quiet?: (rows: ReportedSes
     const shown = conversationShown({
       session, working: work.get(session.id), execution, waitingOn: sources.waitingOn,
       background: sources.background?.(session.id), promptedAt: summary.promptedAt, asked: sources.asked,
-      asking: sources.asking, finAllowed: published && ((fin) => published.has(fin)),
+      asking: sources.asking, finAllowed: published && ((fin) => namesFin(published, fin)),
       fins: sources.roster ? () => families.get(placed.thread)?.listed : sources.fins,
     })
     const movedAt = Math.max(summary.createdAt, sources.lastMoved(session.id) ?? 0)

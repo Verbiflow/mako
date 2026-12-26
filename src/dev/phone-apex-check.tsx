@@ -1,4 +1,5 @@
 // Explicit isolated fixture for the phone's Apex and its Fins; never imported by the application entry point.
+import { personNow } from "@/state/screen-origin"
 import { createRoot } from "react-dom/client"
 import { Toaster } from "@/components/ui/sonner"
 import { TooltipProvider } from "@/components/ui/tooltip"
@@ -133,7 +134,7 @@ const client: WebClient = Object.assign(Object.create(WebClient.prototype), {
   conversations: async () => ({
     open: (session: { row: { conversation: string } }) => {
       const conversation = session.row.conversation
-      acp.activate(conversation, false)
+      acp.activate(personNow(), conversation, false)
       // One this page doesn't hold (`phoneApex.forget()`, as a reload leaves it) is read from its owner, "Syncing…"
       // meanwhile, as `WebConversations.open` reads it. One it holds isn't read again here: the checks that move it by
       // batches would see a read put it back.

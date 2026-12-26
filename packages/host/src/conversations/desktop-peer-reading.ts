@@ -329,6 +329,16 @@ export class DesktopPeerReading {
     }
   }
 
+  /** The account said `device` linked again (`PeerReadingWindow.linked`). */
+  linked(device: string): void {
+    this.#window.linked(device)
+  }
+
+  /** Whether reads from `device` wait for a sign it's back (`PeerReadingWindow.paused`). */
+  paused(device: string): boolean {
+    return this.#window.paused(device)
+  }
+
   reconnect(device?: string): void {
     if (!device && this.#repair) {
       this.#repair = false

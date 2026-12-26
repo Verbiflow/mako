@@ -12,6 +12,7 @@ import { invokeRuntime } from "@mako/host/transport/connection"
 import { startWebHost } from "@mako/host/transport/server"
 import type { LiveSnapshot, LiveStartOptions } from "@mako/host/contracts/live-conversations"
 import { NativeStores } from "@mako/sessions/read-only-sqlite"
+import { personNow } from "../src/state/screen-origin"
 
 const nativeStores = new NativeStores(false)
 
@@ -153,19 +154,19 @@ try {
     const storage = globalThis.localStorage
     Reflect.deleteProperty(globalThis, "localStorage")
     try {
-      assert.equal(await acp.startFresh(provider, root, "Do not dispatch without storage"), false)
+      assert.equal(await acp.startFresh(personNow(), provider, root, "Do not dispatch without storage"), false)
       assert.equal(start.mock.callCount(), callsBefore)
       assert.equal(errors.at(-1), "Message storage is unavailable. Your draft has not been sent.")
     } finally { Object.defineProperty(globalThis, "localStorage", { configurable: true, value: storage }) }
     reset()
     const storageFailure = mock.method(globalThis.localStorage, "setItem", () => { throw new Error("Fixture storage is full") })
     try {
-      assert.equal(await acp.startFresh(provider, root, "Do not dispatch without saving"), false)
+      assert.equal(await acp.startFresh(personNow(), provider, root, "Do not dispatch without saving"), false)
       assert.equal(start.mock.callCount(), callsBefore, `${provider}: storage failure must prevent provider dispatch`)
       assert.equal(errors.at(-1), "Fixture storage is full")
     } finally { storageFailure.mock.restore() }
     reset()
-    assert.equal(await acp.startFresh(provider, root, "Fresh prompt"), true)
+    assert.equal(await acp.startFresh(personNow(), provider, root, "Fresh prompt"), true)
     assert.deepEqual(pendingMessages(), [], "accepted start removes the saved command")
     let call = last(provider)
     for (const field of ["threadPath", "displayPrompt", "modeId"] as const) {
@@ -188,14 +189,14 @@ try {
     }
     const failedSource = { ...source, requests: [savedRequest] }
     acpStore.set({ conversations: { ...acpStore.get().conversations, [sourceId]: failedSource } })
-    assert.equal(await acp.recoverFresh(sourceId, savedRequest.id), true)
+    assert.equal(await acp.recoverFresh(personNow(), sourceId, savedRequest.id), true)
     assert.notEqual(last(provider).dispatched.conversationId, sourceId)
     assert.equal(last(provider).dispatched.resume, undefined)
     assert.equal(last(provider).dispatched.initialRequest?.text, savedRequest.text)
     assert.deepEqual(last(provider).dispatched.initialRequest?.attachments, savedRequest.attachments)
     assert.equal(acpStore.get().conversations[sourceId], failedSource, "fresh recovery preserves the original conversation")
     reset()
-    const empty = beginStart({
+    const empty = beginStart(personNow(), {
       harness: provider,
       cwd: root,
       settingsTarget: { kind: "new", harness: provider, cwd: root },
@@ -206,7 +207,7 @@ try {
     assert.equal(last(provider).dispatched.initialRequest, undefined)
     reset()
     accessChoicesStore.set({ modes: { [provider]: "saved-fixture-mode" } })
-    const configured = beginStart({
+    const configured = beginStart(personNow(), {
       harness: provider,
       cwd: root,
       blocks: [{ type: "user", text: "Configured prompt" }],
@@ -237,7 +238,7 @@ try {
     )
     reset()
     accessChoicesStore.set({ modes: { [provider]: "saved-fixture-mode" } })
-    const explicit = beginStart({
+    const explicit = beginStart(personNow(), {
       harness: provider,
       cwd: root,
       blocks: [],
@@ -250,7 +251,7 @@ try {
     assert.equal(last(provider).dispatched.modeId, "explicit-fixture-mode")
     reset()
     assert.equal(
-      await acp.startFresh(
+      await acp.startFresh(personNow(), 
         provider,
         root,
         "Read retained context, then continue",
@@ -274,7 +275,7 @@ try {
         cwd: root,
         title: "Saved thread",
       }
-      assert.equal(await acp.resumeAndSend(ref, "Resume prompt"), true)
+      assert.equal(await acp.resumeAndSend(personNow(), ref, "Resume prompt"), true)
       call = last(provider)
       assert.equal(call.dispatched.resume, ref.nativeId)
       assert.equal(call.dispatched.threadPath, ref.path)

@@ -9,7 +9,7 @@ import { sameAcpPresence, selectAcpPresence } from "@/state/acp-presence"
 import { acpStore, activeLiveAcp, type AcpState } from "@/state/acp-state"
 import { descriptorFor } from "@/state/descriptors"
 import { readLive } from "@/state/live-recovery"
-import { landsLater } from "@/state/screen-origin"
+import { personNow } from "@/state/screen-origin"
 import { nativeThreadTarget, threadLifecycle, type ThreadTarget } from "@/state/thread-lifecycle"
 import type { ThreadsState } from "@/state/thread-state"
 import { threadsStore } from "@/state/threads"
@@ -239,7 +239,7 @@ export async function moveToWorktree(changed: number): Promise<boolean> {
   const source = sourceOnScreen(acpStore.get(), threadsStore.get())
   if (!source) return false
   const before = new Set(worktreesStore.get().worktrees.map((worktree) => worktree.path))
-  const land = landsLater()
+  const by = personNow()
   try {
     const { acp } = await import("@/state/acp")
     // The fork is taken as it's answered (`readLive`).
@@ -248,7 +248,7 @@ export async function moveToWorktree(changed: number): Promise<boolean> {
       toast("Moves to its own branch when its turns end", { description: "Nothing moves under a running turn. Cancel it above the composer." })
       return true
     }
-    land(() => acp.activate(fork.session.id))
+    acp.activate(by, fork.session.id)
     await refreshWorktrees()
     const relocated = leaving.kind === "live" && leaving.id === fork.session.id
     if (!relocated) await threadLifecycle.archive([leaving], true, false).catch(() => false)

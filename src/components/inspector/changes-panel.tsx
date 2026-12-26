@@ -37,6 +37,7 @@ import { discardFiles } from "@/state/git-discard"
 import { prefsStore, setPref, togglePref, usePrefs } from "@/state/prefs"
 import { Menu, MenuContent, MenuLabel, MenuRadioGroup, MenuRadioItem, MenuSeparator, MenuTrigger } from "@/components/ui/menu"
 import { viewer } from "@/state/viewer"
+import { personNow } from "@/state/screen-origin"
 import type { GitDiff, GitFile, GitStatus } from "@/lib/types"
 import { useWorkspaceFocus } from "@/components/stage/workspace-focus-context"
 import { FileIcon } from "@/components/ui/file-icon"
@@ -241,7 +242,7 @@ function WorkspaceChanges({ inline = false }: { inline?: boolean }) {
   // wrong for reading history. Split view, Escape gives the chat back.
   const pickCommitFile = useCallback((hash: string, filePath: string) => {
     const root = store.get().git?.root
-    void viewer.openDiff(`${hash.slice(0, 7)} · ${filePath}`, async () => ({
+    void viewer.openDiff(personNow(), `${hash.slice(0, 7)} · ${filePath}`, async () => ({
       diffs: [await gitActions.commitFileDiff(hash, filePath)],
       base: `${hash.slice(0, 7)}^`,
       root,
@@ -250,7 +251,7 @@ function WorkspaceChanges({ inline = false }: { inline?: boolean }) {
 
   const pickCommit = useCallback((hash: string, subject: string) => {
     const root = store.get().git?.root
-    void viewer.openDiff(`${hash.slice(0, 7)} — ${subject}`, async () => {
+    void viewer.openDiff(personNow(), `${hash.slice(0, 7)} — ${subject}`, async () => {
       const { diffs, truncated } = await gitActions.commitDiffAll(hash)
       return {
         diffs,
@@ -263,7 +264,7 @@ function WorkspaceChanges({ inline = false }: { inline?: boolean }) {
 
   const openWorkingTree = useCallback(() => {
     const root = store.get().git?.root
-    void viewer.openDiff("Current changes", async () => {
+    void viewer.openDiff(personNow(), "Current changes", async () => {
       const { diffs, truncated } = await gitActions.diffAll()
       return {
         diffs,
@@ -287,7 +288,7 @@ function WorkspaceChanges({ inline = false }: { inline?: boolean }) {
         })
       }
       if (prefsStore.get().autoOpenDiff) setPref("autoOpenDiff", false)
-      void viewer.openDiff(filePath, async () => ({
+      void viewer.openDiff(personNow(), filePath, async () => ({
         diffs: [await gitActions.diff(filePath)],
         base: "HEAD",
         root,

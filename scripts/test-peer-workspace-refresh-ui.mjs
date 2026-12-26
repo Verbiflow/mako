@@ -91,7 +91,7 @@ async function checkWindow() {
     })()`)
     await evaluate(`import('/src/state/prefs.ts').then(({prefsStore}) => prefsStore.set({railGrouping: 'project', railWidth: 264, theme: 'dark'}))`)
     await until(`Boolean(document.querySelector('.composer-input'))`, "the composer")
-    await evaluate(`import('/src/state/acp.ts').then(({ acp }) => { acp.open(${JSON.stringify(conversation)}); return true })`)
+    await evaluate(`Promise.all([import('/src/state/acp.ts'), import('/src/state/screen-origin.ts')]).then(([{ acp }, { personNow }]) => { acp.open(personNow(), ${JSON.stringify(conversation)}); return true })`)
     await until(`Boolean(document.querySelector('[data-side-rail] [data-surface-id=changes]'))`, "the right rail's Changes")
     await evaluate(`document.querySelector('[data-side-rail] [data-surface-id=changes]').click(); true`)
     await until(`Boolean(document.querySelector('[data-side-rail] [data-surface-id=changes][aria-selected=true], [data-side-rail] [data-surface-id=changes][data-state=active]')) || document.body.innerText.includes('desk-refactor')`, "Changes on screen")

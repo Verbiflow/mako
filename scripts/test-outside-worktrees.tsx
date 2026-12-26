@@ -80,6 +80,13 @@ assert.match(renderToStaticMarkup(<WorkspaceChoice />), /data-workspace="own-bra
 threadsStore.set({ ...threadsStore.get(), opening: { kind: "loading", ref: { ...ref, cwd: "/Users/you/app", currentCwd: "/Users/you/app/api" } } })
 showGit("/Users/you/app", "/Users/you/app", "main")
 assert.match(renderToStaticMarkup(<WorkspaceChoice />), /data-workspace="project-folder"/, "a cd leaves it in the project folder")
+// Codex on Windows reports its folder in the extended spelling (`\\?\C:\…`); the host reads Git in the plain one.
+const extended = { ...ref, cwd: "\\\\?\\C:\\Users\\someone\\app" }
+threadsStore.set({ ...threadsStore.get(), opening: { kind: "loading", ref: extended } })
+showGit("C:\\Users\\someone\\app", "C:\\Users\\someone\\app", "main")
+const extendedComposer = renderToStaticMarkup(<WorkspaceChoice />)
+assert.doesNotMatch(extendedComposer, /Git unavailable|Reading Git/, "a folder in its extended spelling is the same checkout")
+assert.match(extendedComposer, />main</)
 threadsStore.set({ ...threadsStore.get(), opening: null })
 
 // The owner's folder can have the exact same path as a worktree here.

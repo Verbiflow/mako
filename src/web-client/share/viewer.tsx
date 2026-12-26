@@ -1,3 +1,4 @@
+import { personNow } from "@/state/screen-origin"
 import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from "react"
 import { ArrowDownIcon, CheckIcon, ClipboardCopyIcon, DownloadIcon, FileIcon, LayersIcon, XIcon } from "lucide-react"
 import { toast } from "sonner"
@@ -52,11 +53,11 @@ export function ShareViewer({ reader }: { reader: ShareReader }) {
       createdAt: Date.parse(opened.createdAt),
       elsewhere: "the computer it runs on",
     }])
-    acp.activate(conversation, false)
+    acp.activate(personNow(), conversation, false)
     const stop = followShare(reader, conversation, () => setStopped(true))
     return () => {
       stop()
-      acp.deactivate()
+      acp.deactivate(personNow())
     }
   }, [reader, conversation, harness])
   useEffect(() => {

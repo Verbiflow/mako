@@ -1,3 +1,4 @@
+import { personNow } from "@/state/screen-origin"
 import { useContext, useEffect, useRef, useState } from "react"
 import { FailedRequestsContext } from "./failed-requests"
 import { ChevronRightIcon, CircleAlertIcon, MoreHorizontalIcon } from "lucide-react"
@@ -137,6 +138,7 @@ export function FailureRow({ conversationId, request, quoted = false, compact = 
   const root = useVisibility(key)
 
   const run = async (action: RecoveryAction) => {
+    const by = personNow()
     if (busy) return
     switch (action.kind) {
       case "copy":
@@ -166,7 +168,7 @@ export function FailureRow({ conversationId, request, quoted = false, compact = 
       action.kind === "continue" ? await continueTurn(conversationId, action.reason)
         : action.kind === "resend" ? await sendTo(conversationId, request.text, request.attachments)
         : action.kind === "resume-at" ? await holdUntil(conversationId, request.id, action.at)
-          : action.kind === "fresh" ? await acp.recoverFresh(conversationId, request.id)
+          : action.kind === "fresh" ? await acp.recoverFresh(by, conversationId, request.id)
           : action.kind === "history" ? await continueWithHistory(conversationId, request.id)
             : await compactAndRetry(conversationId, request)
     setBusy(null)

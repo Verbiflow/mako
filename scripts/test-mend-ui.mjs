@@ -118,12 +118,12 @@ async function check() {
 
   // Files: one gone from disk closes; one that wasn't read reads again.
   await evaluate(`window.mako.readFile = async (path) => { if (path.includes("gone")) throw new Error("ENOENT: no such file or directory, open '" + path + "'"); throw new Error("${RAW}") }; true`)
-  await evaluate("import('/src/state/viewer.ts').then((m) => { void m.viewer.open('src/gone.ts'); return true })")
+  await evaluate("Promise.all([import('/src/state/viewer.ts'), import('/src/state/screen-origin.ts')]).then(([m, o]) => { void m.viewer.open(o.personNow(), 'src/gone.ts'); return true })")
   await text(/gone\.ts isn't on disk anymore/, "the gone file's words")
   await quiet("a file that's gone")
   await press("Close tab")
   await until("!/gone\\.ts isn't on disk/.test(document.body.innerText)", "the gone file's tab closed")
-  await evaluate("import('/src/state/viewer.ts').then((m) => { void m.viewer.open('src/locked.ts'); return true })")
+  await evaluate("Promise.all([import('/src/state/viewer.ts'), import('/src/state/screen-origin.ts')]).then(([m, o]) => { void m.viewer.open(o.personNow(), 'src/locked.ts'); return true })")
   await text(/locked\.ts couldn't be read/, "the unread file's words")
   await quiet("a file that wasn't read")
   await evaluate(`window.mako.readFile = async (path) => ({ path, contents: "export const locked = false\\n", size: 28, binary: false, truncated: false }); true`)

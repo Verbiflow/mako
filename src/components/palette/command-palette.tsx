@@ -19,6 +19,7 @@ import { openProjectPalette } from "@/state/open-project"
 import { openProjectSettings } from "@/state/project-settings"
 import { useWorkspaceFiles } from "@/state/files"
 import { viewer } from "@/state/viewer"
+import { claimOpen, personNow } from "@/state/screen-origin"
 import { search } from "@/state/search"
 import { usePullRequestSearch } from "@/state/pull-request-search"
 import { memoryBoost, rememberPick } from "@/state/palette-memory"
@@ -513,7 +514,7 @@ function RowIcon({ icon }: { icon: PaletteIcon }) {
 function projectActions(scope: Extract<PaletteScope, { kind: "project" }>): PaletteItem[] {
   const base = { group: "actions" as const, primary: 1, project: scope.path, icon: { kind: "glyph" as const, name: "new" as const } }
   return [
-    { ...base, id: `scope:new:${scope.path}`, title: `New Thread in ${scope.name}`, fields: fieldsOf(`New Thread in ${scope.name}`, "start create"), suggested: -2, verb: "Start", run: () => void actions.newConversationIn(scope.path) },
+    { ...base, id: `scope:new:${scope.path}`, title: `New Thread in ${scope.name}`, fields: fieldsOf(`New Thread in ${scope.name}`, "start create"), suggested: -2, verb: "Start", run: () => void actions.newConversationIn(claimOpen(), scope.path) },
     { ...base, id: `scope:settings:${scope.path}`, title: `${scope.name} settings`, fields: fieldsOf(`${scope.name} settings`, "project settings scripts environment"), icon: { kind: "glyph", name: "setting" }, suggested: -1, run: () => openProjectSettings(scope.path) },
   ]
 }
@@ -559,7 +560,7 @@ function newThreadWith(term: string, scope: PaletteScope | undefined): PaletteIt
     icon: { kind: "glyph", name: "new" },
     verb: "Start",
     run: () => {
-      void (scope?.kind === "project" ? actions.newConversationIn(scope.path) : actions.newSession())
+      void (scope?.kind === "project" ? actions.newConversationIn(claimOpen(), scope.path) : actions.newSession(claimOpen()))
       // The new Thread's composer mounts a frame or two after; the words go in once it has.
       requestAnimationFrame(() => requestAnimationFrame(() => window.dispatchEvent(new CustomEvent("mako:insert", { detail: term }))))
     },
@@ -610,7 +611,7 @@ function useFileItems(active: boolean, term: string): FileRows {
         icon: { kind: "file", path },
         suggested: order,
         alternate: { label: "Mention in the composer", run: () => window.dispatchEvent(new CustomEvent("mako:insert", { detail: `@${path} ` })) },
-        run: () => void viewer.open(path),
+        run: () => void viewer.open(personNow(), path),
       }
     })
   }, [active, term, found, finder, index.files])

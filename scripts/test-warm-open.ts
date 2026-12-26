@@ -4,6 +4,7 @@ import type { ThreadRef } from "@mako/sessions"
 import type { LiveHistoryRead } from "@mako/host/contracts/live-history"
 import type { LiveSnapshot } from "@mako/host/contracts/live-conversations"
 import { auditId, auditSnapshot } from "./performance-audit-fixtures"
+import { personNow } from "../src/state/screen-origin"
 
 /**
  * Opening a conversation costs what changed since it was last drawn, and one read. A conversation that took batches
@@ -61,10 +62,10 @@ function watchEntries(entries: readonly { type: string }[]) {
   const id = long.session.id
   applyLiveSnapshot(long)
   applyLiveSnapshot(other)
-  acp.activate(id, false)
+  acp.activate(personNow(), id, false)
   const shown = held(id).projection
   assert.ok(shown)
-  acp.activate(other.session.id, false)
+  acp.activate(personNow(), other.session.id, false)
   let revision = long.revision
   const last = long.requests.at(-1)!
   const next = auditId(7000)
@@ -79,7 +80,7 @@ function watchEntries(entries: readonly { type: string }[]) {
   assert.equal(held(id).behind, shown, "What it last drew waits for it")
   // Every entry of the turns the batches left alone: all but the last turn it held, and the one that arrived.
   const settled = watchEntries(held(id).blocks.slice(0, (TURNS - 1) * 3))
-  acp.activate(id, false)
+  acp.activate(personNow(), id, false)
   const opened = held(id).projection
   assert.ok(opened)
   assert.equal(settled.count, 0, "Opening it reads no entry of a turn its batches didn't change")
@@ -110,23 +111,23 @@ function watchEntries(entries: readonly { type: string }[]) {
     asked === path ? { transport: "attached" as const, provider: "claude", conversationId: snapshot.session.id, snapshot } : null)
   applyThreads([row, other])
   applyLiveSnapshot(snapshot)
-  await threads.view(other)
+  await threads.view(personNow(), other)
   await tick()
   const owned = () => owners.mock.calls.filter((call) => call.arguments[0] === path).length
   const asked = () => snapshots.mock.callCount() + owned()
   const before = asked()
-  await threads.view(row)
+  await threads.view(personNow(), row)
   await tick()
   await tick()
   assert.equal(acpStore.get().activeKey, snapshot.session.id, "The row opens the conversation it's held as")
   assert.equal(owned(), 0, "A conversation the window holds isn't asked of its owner")
   assert.equal(asked() - before, 1, "Opening a held conversation reads one snapshot")
   // One it only lists (after a restart) is read once too, by the same read.
-  await threads.view(other)
+  await threads.view(personNow(), other)
   await tick()
   assert.ok(unloadLive(snapshot.session.id))
   const listed = asked()
-  await threads.view(row)
+  await threads.view(personNow(), row)
   await tick()
   await tick()
   assert.equal(held(snapshot.session.id).hydrated, true)
@@ -162,7 +163,7 @@ function watchEntries(entries: readonly { type: string }[]) {
   lease.release()
   applyLiveSnapshot({ ...page(9), blocks: [], history: undefined })
   assert.ok(unloadLive(id))
-  acp.activate(id)
+  acp.activate(personNow(), id)
   await tick()
   await tick()
   assert.equal(asks.length, 1, "Opening it reads one snapshot")

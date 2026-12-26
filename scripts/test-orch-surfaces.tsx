@@ -16,6 +16,7 @@ import { acp } from "@/state/acp"
 import { acpStore, threadChildren } from "@/state/acp-state"
 import { address, addresseeOf, addresseeStore, apexViewStore, finMentionHint, finPick, pickedFin, sendDirect, stopCounts } from "@/state/apex-fins"
 import { applyLiveBatch, listLive } from "@/state/live-recovery"
+import { personNow } from "@/state/screen-origin"
 
 /**
  * An Apex's front door and its Fins' names, drawn without a window from the mock desk's Apex scene ("Mobile polish"
@@ -36,7 +37,7 @@ const inApex = (node: ReactNode) => inTranscript(APEX_CONVERSATION, node)
 acpStore.set({ activeKey: null, conversations: {}, threadSessions: {} })
 listLive(apexSummaries())
 applyLiveBatch({ id: APEX_CONVERSATION, revision: 2, updates: [], nativeAgents: { agents: apexFins(), limited: false } })
-acp.activate(APEX_CONVERSATION, false)
+acp.activate(personNow(), APEX_CONVERSATION, false)
 const fins = threadChildren(acpStore.get(), APEX_THREAD)
 assert.equal(fins.length, 12)
 const fin = (name: string): NativeAgent => fins.find((agent) => agent.child?.name === name)!
@@ -91,7 +92,7 @@ assert.match(stop, /title="Stop the Thread and 9 Fins"/)
 // a breadcrumb that says whose it is and Stop while it works; closed, the tab and the crumb go.
 const sheet = fin("sheet-motion")
 assert.equal(renderToStaticMarkup(<OpenFinTab thread={APEX_THREAD} />), "", "twelve Fins add nothing to the strip")
-acp.activate(sheet.child!.conversation!, false)
+acp.activate(personNow(), sheet.child!.conversation!, false)
 apexViewStore.set({ open: { apex: APEX_THREAD, apexTitle: APEX_TITLE, child: sheet.child!.thread, shown: true } })
 const crumb = renderToStaticMarkup(<ChildBreadcrumb />)
 assert.match(text(crumb), /^Mobile polish \/ Sheet motion on iPad .* Stop$/, text(crumb))
@@ -102,7 +103,7 @@ assert.match(tab, new RegExp(`aria-selected="true"[^>]*data-child-tab="${sheet.c
 apexViewStore.set({ open: null })
 assert.equal(renderToStaticMarkup(<OpenFinTab thread={APEX_THREAD} />), "", "going back gives the Fin's tab up")
 assert.equal(renderToStaticMarkup(<ChildBreadcrumb />), "", "none once the Fin isn't open in place")
-acp.activate(APEX_CONVERSATION, false)
+acp.activate(personNow(), APEX_CONVERSATION, false)
 
 // In the Fin's own transcript: its brief from the Apex first, without the lines that are the Fin's alone, and the message the Apex passed on as the
 // person's own, with what the Apex added under it.

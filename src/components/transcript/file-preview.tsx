@@ -6,6 +6,7 @@ import { heldTranscriptFile, readTranscriptFile } from "@/state/transcript-media
 import { CATCH_UP_STALLED, CATCHING_UP, readBeganAt, useRepairStalled, whenReadAgain } from "@/state/transcript-owner"
 import { hostWords } from "@/lib/mend"
 import { viewer } from "@/state/viewer"
+import { personNow } from "@/state/screen-origin"
 import { formatBytes } from "@/lib/attachments"
 import { filePreviewFormat } from "@mako/host/contracts/file-preview"
 import type { FileContents } from "@/lib/types"
@@ -227,7 +228,7 @@ export function InlineFilePreview({
           waiting={waiting}
           openPath={openPath}
           onExpand={() => changeEnlarged(true)}
-          onOpen={() => void viewer.open(path, undefined, context.threadPath, context.liveId, undefined, query)}
+          onOpen={() => void viewer.open(personNow(), path, undefined, context.threadPath, context.liveId, undefined, query)}
           onRetry={() => setAttempt(attempt + 1)}
         />
         {page && !collection ? <ExpandedFilePreview file={page} name={name} mode="preview" open={enlarged} onOpenChange={changeEnlarged} focusTarget={() => host.current?.querySelector<HTMLButtonElement>('button[title="Full screen"]') ?? null} /> : null}
@@ -238,7 +239,7 @@ export function InlineFilePreview({
     return (
       <div ref={host} data-inline-file-preview={path} className="not-prose my-2 flex min-w-0 items-center gap-2 text-ui">
         <FileIcon path={name} mimeType={file.mimeType} className="size-4 shrink-0 text-muted-foreground" />
-        <button type="button" className="pressable min-w-0 truncate font-medium underline decoration-hairline underline-offset-3 hover:decoration-current" onClick={() => void viewer.open(path, undefined, context.threadPath, context.liveId)}>{name}</button>
+        <button type="button" className="pressable min-w-0 truncate font-medium underline decoration-hairline underline-offset-3 hover:decoration-current" onClick={() => void viewer.open(personNow(), path, undefined, context.threadPath, context.liveId)}>{name}</button>
         <span className="min-w-0 truncate text-label text-faint">{file.withheld}</span>
       </div>
     )
@@ -292,7 +293,7 @@ export function InlineFilePreview({
         {resolvedFile?.previewUrl ? (
           <a className="pressable px-2 py-1 text-label text-muted-foreground hover:bg-fill-hover" href={resolvedFile.previewUrl} target="_blank" rel="noreferrer">Open original</a>
         ) : (
-          <button type="button" className="pressable px-2 py-1 text-label text-muted-foreground hover:bg-fill-hover" onClick={() => void viewer.open(path, undefined, context.threadPath, context.liveId)}>Open</button>
+          <button type="button" className="pressable px-2 py-1 text-label text-muted-foreground hover:bg-fill-hover" onClick={() => void viewer.open(personNow(), path, undefined, context.threadPath, context.liveId)}>Open</button>
         )}
       </div>
       {result?.error ? (

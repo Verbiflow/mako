@@ -1,3 +1,4 @@
+import { claimOpen } from "@/state/screen-origin"
 import { useEffect } from "react"
 import { DownloadIcon, FolderGit2Icon, FolderOpenIcon } from "lucide-react"
 import { Keys } from "@/components/ui/kit"
@@ -31,7 +32,7 @@ export function FirstProject() {
       <p className="max-w-[30ch] text-ui leading-relaxed text-faint">{localWords("Pick a folder you already work in. Mako finds the ones on this Mac.")}</p>
       <div className="mt-3 flex w-full flex-col gap-0.5">
         {offered.map((checkout) => (
-          <button key={checkout.path} type="button" data-first-project-found={checkout.path} onClick={() => void openProject(checkout.path)} title={tildePath(checkout.path, home)} className={row}>
+          <button key={checkout.path} type="button" data-first-project-found={checkout.path} onClick={() => void openProject(claimOpen(), checkout.path)} title={tildePath(checkout.path, home)} className={row}>
             <FolderGit2Icon className="size-3.5 shrink-0 text-faint group-hover:text-foreground/80" aria-hidden />
             <span className="min-w-0 flex-1 truncate">{checkout.name}</span>
             <span className="shrink-0 text-label text-faint group-hover:text-foreground">Open</span>

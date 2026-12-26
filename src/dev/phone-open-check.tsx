@@ -1,5 +1,6 @@
 /* eslint-disable react-refresh/only-export-components -- This isolated acceptance entry is never imported by the application. */
 // Explicit isolated fixture for opening a phone's live Session; never imported by the application entry point.
+import { personNow } from "@/state/screen-origin"
 import { createRoot } from "react-dom/client"
 import { createHook, createStore } from "@/state/store"
 import { TooltipProvider } from "@/components/ui/tooltip"
@@ -139,12 +140,12 @@ const client: WebClient = Object.assign(Object.create(WebClient.prototype), {
   conversations: async () => ({
     open: () => {
       listLive([session.summary])
-      acp.activate(conversation, false)
+      acp.activate(personNow(), conversation, false)
       // Read from its owner, "Syncing…" meanwhile, as `WebConversations.open` reads it.
       syncingStore.set({ conversation })
       void hydrateLive(conversation).finally(() => syncingStore.set({ conversation: undefined }))
       return () => {
-        if (acpStore.get().activeKey === conversation) acp.deactivate()
+        if (acpStore.get().activeKey === conversation) acp.deactivate(personNow())
       }
     },
   }),

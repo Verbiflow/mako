@@ -3,6 +3,7 @@ import { mock } from "node:test"
 import type { ThreadPage, ThreadRef } from "@mako/sessions"
 import type { LiveSnapshot } from "@mako/host/contracts/live-conversations"
 import { auditSnapshot } from "./performance-audit-fixtures"
+import { personNow } from "../src/state/screen-origin"
 
 /**
  * A conversation moved to another harness stays there. Coming back to it
@@ -75,9 +76,9 @@ function reply() {
 }
 
 async function openFromRow(label: string) {
-  await threads.view(otherRow)
+  await threads.view(personNow(), otherRow)
   await tick()
-  await threads.view(claudeRow)
+  await threads.view(personNow(), claudeRow)
   await tick()
   await tick()
   assert.equal(acpStore.get().activeKey, "conversation", `${label}: the row opens its conversation`)
@@ -121,7 +122,7 @@ await openFromRow("adopted from its owner")
 
 // Sending goes to the active session as a plain prompt: no transfer, no reach back.
 const before = { prompts: prompts.mock.callCount(), continues: continues.mock.callCount(), transfers: transfers.mock.callCount() }
-assert.equal(await acp.send("Carry on"), true)
+assert.equal(await acp.send(personNow(), "Carry on"), true)
 await tick()
 assert.equal(prompts.mock.callCount(), before.prompts + 1, "the message is a prompt to the active session")
 assert.equal(continues.mock.callCount(), before.continues, "it never targets the harness the conversation left")
@@ -140,7 +141,7 @@ assert.equal(reply(), undefined, "a move to another binding drops a target carri
 // A move from the viewer to the harness the conversation is already on is a reply, not a switch.
 mock.method(getMako(), "liveCapture", async () => ({ ...moved, revision: moved.revision + 4 }))
 const movesBefore = { prompts: prompts.mock.callCount(), transfers: transfers.mock.callCount() }
-assert.equal(await threads.moveAndSend(claudeRow, "cursor", "Keep going"), true)
+assert.equal(await threads.moveAndSend(personNow(), claudeRow, "cursor", "Keep going"), true)
 await tick()
 assert.equal(transfers.mock.callCount(), movesBefore.transfers, "no session is opened on the harness it is already on")
 assert.equal(prompts.mock.callCount(), movesBefore.prompts + 1, "the message goes on in its session")

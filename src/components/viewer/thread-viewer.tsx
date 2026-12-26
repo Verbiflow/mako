@@ -1,3 +1,4 @@
+import { personNow } from "@/state/screen-origin"
 import { useHarnessIdentity } from "@/lib/harness-label"
 import { NativeRequestNotice } from "./native-request-notice"
 import { NativeRunDropped } from "./native-run-dropped"
@@ -80,7 +81,7 @@ export function ThreadViewer() {
       if (event.defaultPrevented) return
       if (event.key === "Escape") {
         event.preventDefault()
-        threads.closeViewer()
+        threads.closeViewer(personNow())
       }
     }
     window.addEventListener("keydown", onKey)
@@ -132,7 +133,7 @@ function RefreshFailedLine({ opening, error }: { opening: ThreadRef; error: stri
       <span aria-hidden>·</span>
       <button
         type="button"
-        onClick={() => void threads.view(opening)}
+        onClick={() => void threads.view(personNow(), opening)}
         className="pressable text-muted-foreground transition-colors duration-100 hover:text-foreground"
       >
         Retry
@@ -160,14 +161,14 @@ function ThreadLoadingShell({
             <Action
               tone="tonal"
               size="md"
-              onClick={() => void threads.view(opening)}
+              onClick={() => void threads.view(personNow(), opening)}
             >
               Retry loading
             </Action>
             <Action
               tone="tonal"
               size="md"
-              onClick={() => threads.closeViewer()}
+              onClick={() => threads.closeViewer(personNow())}
             >
               Close
             </Action>

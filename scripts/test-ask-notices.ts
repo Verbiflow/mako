@@ -80,6 +80,7 @@ const { answerLiveApproval } = await import("../src/state/live-approvals")
 const { answerAgentAsk } = await import("../src/state/agent-ask-cards")
 const { readBackLive } = await import("../src/state/live-recovery")
 const { acp } = await import("../src/state/acp")
+const { personNow } = await import("../src/state/screen-origin")
 const { currentStarts, receivingLive } = await import("../src/state/live-door")
 const { watchDoor } = await import("./live-door-watch")
 // Every change to what a host said of a conversation, in every case and run, goes through the door.
@@ -223,7 +224,7 @@ async function run(seed: number, steps: number): Promise<Record<string, number>>
     const ask = host.remote
     const summary: LiveSummary = { session: { id: remote, harness: "codex", cwd: "/elsewhere", title: "Elsewhere", status: "ready", connection: "connected", modes: [], currentMode: null, configOptions: [] }, revision: counter, createdAt: 3, elsewhere: "another Mac", ...(ask && { waitingOn: `Wait ${ask.id}`, attention: { kind: noticeKind(ask), key: ask.id } }) }
     if (initial) listLive([summary])
-    else hydrateLiveSummaries([summary], true)
+    else hydrateLiveSummaries([summary], "reconnect")
   }
   /** Reads of a Session out now (the window's own, recovering, or the run's), answered as of when they were asked. */
   const reads: { session: Session; epoch: string; revision: number; answer: (snapshot: LiveSnapshot) => void }[] = []
@@ -447,7 +448,7 @@ async function run(seed: number, steps: number): Promise<Record<string, number>>
       const summary: LiveSummary = { session: sessionOf(session, state), threadId: thread, sessionId: ids[session], epoch: epochOf(host.start), revision: host.revision[session], createdAt: session === "older" ? 1 : 2 }
       trail.push(`the host lists the ${session} Session at ${host.revision[session]} of ${epochOf(host.start)}`)
       if (pick() < 0.5) listLive([summary])
-      else hydrateLiveSummaries([summary], true)
+      else hydrateLiveSummaries([summary], "reconnect")
     } else if (roll < 0.96) {
       // The host restarts: a new start, its numbers begun again, holding what it held. It tells the window by what it sends
       // from then on; reads the last start had out are answered late, as that start had it.
@@ -721,7 +722,7 @@ async function run(seed: number, steps: number): Promise<Record<string, number>>
     applyLiveSnapshot(state(key, epoch, 3, [fin]))
     const reading = via === "hydrate" ? hydrateLive(key) : readBackLive(key)
     await turn()
-    assert.ok(acp.close(), "the person closes the Session")
+    assert.ok(acp.close(personNow()), "the person closes the Session")
     assert.equal(acpStore.get().conversations[key], undefined)
     bridgeReads.shift()!(state(key, epoch, 4, [fin], [approval]))
     await reading
@@ -749,7 +750,7 @@ async function run(seed: number, steps: number): Promise<Record<string, number>>
     const hydrating = hydrateLive(key)
     const reads = [readBackLive(key), readBackLive(key), readBackLive(other)]
     await turn()
-    assert.ok(acp.close(), "the person closes the Session")
+    assert.ok(acp.close(personNow()), "the person closes the Session")
     const [hydration, readBack, lingering, beside] = bridgeReads.splice(0, 4)
     readBack!(state(key, epoch, 4, [fin], [approval]))
     beside!(state(other, epoch, 4, [fin], [approval]))
@@ -759,7 +760,7 @@ async function run(seed: number, steps: number): Promise<Record<string, number>>
     assert.equal(approvalShown(other), "approve", "with its ask")
     // Listed and opened again: it's read, and asked again meanwhile (a reply of a start it can't place).
     listLive([{ session: state(key, epoch, 6, [fin]).session, epoch, revision: 6, createdAt: 1 }])
-    assert.ok(acp.open(key), "opened again")
+    assert.ok(acp.open(personNow(), key), "opened again")
     await turn()
     assert.equal(bridgeReads.length, 1, "the open reads it itself")
     applyLiveSnapshot(state(key, "LegacyClosed1", 9, [fin]))
@@ -769,7 +770,7 @@ async function run(seed: number, steps: number): Promise<Record<string, number>>
     await answered()
     assert.equal(acpStore.get().conversations[key]?.revision, 6, "the open's read is taken")
     assert.equal(bridgeReads.length, 1, "and the read asked again meanwhile goes out")
-    assert.ok(acp.close(), "the person closes it again")
+    assert.ok(acp.close(personNow()), "the person closes it again")
     bridgeReads.shift()!(state(key, epoch, 7, [fin], [approval]))
     lingering!(state(key, epoch, 7, [fin], [approval]))
     await Promise.all(reads)
@@ -789,7 +790,7 @@ async function run(seed: number, steps: number): Promise<Record<string, number>>
     applyLiveSnapshot(state(key, epoch, 3, [fin]))
     const closedRead = hydrateLive(key)
     await turn()
-    assert.ok(acp.close(), "the person closes the Session")
+    assert.ok(acp.close(personNow()), "the person closes the Session")
     const opening = acp.openRelated(key)
     await turn()
     assert.equal(bridgeReads.length, 2, "the open reads the Session itself")
@@ -821,7 +822,7 @@ async function run(seed: number, steps: number): Promise<Record<string, number>>
     applyLiveSnapshot(state(key, epoch, 3, [fin]))
     const closedRead = hydrateLive(key)
     await turn()
-    assert.ok(acp.close(), "the person closes the Session")
+    assert.ok(acp.close(personNow()), "the person closes the Session")
     const opening = acp.openRelated(key)
     await turn()
     assert.equal(bridgeReads.length, 2, "the open reads the Session itself")
@@ -854,7 +855,7 @@ async function run(seed: number, steps: number): Promise<Record<string, number>>
     await turn()
     applyLiveSnapshot(state(key, "LegacyReread1", 9, [fin]))
     assert.equal(bridgeReads.length, 1, "asked again, it waits on the read out")
-    assert.ok(acp.close(), "the person closes the Session")
+    assert.ok(acp.close(personNow()), "the person closes the Session")
     const opening = acp.openRelated(key)
     await turn()
     assert.equal(bridgeReads.length, 2, "the open reads the Session itself")
@@ -879,7 +880,7 @@ async function run(seed: number, steps: number): Promise<Record<string, number>>
     applyLiveSnapshot(state(key, epoch, 3, [fin]))
     const closedRead = hydrateLive(key)
     await turn()
-    assert.ok(acp.close(), "the person closes the Session")
+    assert.ok(acp.close(personNow()), "the person closes the Session")
     const opening = acp.openRelated(key)
     await turn()
     assert.equal(bridgeReads.length, 2, "the open reads the Session itself")
@@ -908,7 +909,7 @@ async function run(seed: number, steps: number): Promise<Record<string, number>>
     applyLiveSnapshot(state(key, epoch, 3, [fin]))
     const closedRead = hydrateLive(key)
     await turn()
-    assert.ok(acp.close(), "the person closes the Session")
+    assert.ok(acp.close(personNow()), "the person closes the Session")
     listLive([{ session: state(key, epoch, 6, [fin]).session, epoch, revision: 6, createdAt: 1 }])
     applyLiveBatch({ id: key, revision: 7, epoch, updates: [], permissions: [approval] })
     await turn()
@@ -932,7 +933,7 @@ async function run(seed: number, steps: number): Promise<Record<string, number>>
     applyLiveSnapshot(state(key, epoch, 3, [fin]))
     const closedRead = hydrateLive(key)
     await turn()
-    assert.ok(acp.close(), "the person closes the Session")
+    assert.ok(acp.close(personNow()), "the person closes the Session")
     listLive([{ session: state(key, epoch, 6, [fin]).session, epoch, revision: 6, createdAt: 1 }])
     const back = readBackLive(key)
     await turn()
@@ -969,7 +970,7 @@ async function run(seed: number, steps: number): Promise<Record<string, number>>
     const closedRead = hydrateLive(key, false, false, true, "open")
     await turn()
     assert.equal(pages.length, 1, "the open reads the Session")
-    assert.ok(acp.close(), "the person closes the Session")
+    assert.ok(acp.close(personNow()), "the person closes the Session")
     const opening = acp.openRelated(key)
     await turn()
     assert.equal(pages.length, 2, "the open by a link reads it itself")
@@ -1008,7 +1009,7 @@ async function run(seed: number, steps: number): Promise<Record<string, number>>
     const reconnected = refreshReconnectedOwner(key)
     await turn()
     assert.equal(bridgeReads.length, 1, "the reconnect waits on the read out")
-    assert.ok(acp.close(), "the person closes the Session")
+    assert.ok(acp.close(personNow()), "the person closes the Session")
     const opening = acp.openRelated(key)
     await turn()
     assert.equal(bridgeReads.length, 2, "the open reads the Session itself")
@@ -1041,7 +1042,7 @@ async function run(seed: number, steps: number): Promise<Record<string, number>>
     toast.error = ((title: string) => { errors.push(title); return "" }) as typeof toast.error
     const reading = hydrateLive(key)
     await turn()
-    assert.ok(acp.close(), "the person closes the Session")
+    assert.ok(acp.close(personNow()), "the person closes the Session")
     fail(new Error("The journal can't be read"))
     assert.equal(await reading, false)
     for (let wait = 0; wait < 6; wait += 1) await turn()
@@ -1089,7 +1090,7 @@ async function run(seed: number, steps: number): Promise<Record<string, number>>
     let rewound: (snapshots: LiveSnapshot[]) => void = () => {}
     const rewinding = readLives(() => new Promise((done) => { rewound = done }))
     await turn()
-    assert.ok(acp.close(), "the person closes the Session")
+    assert.ok(acp.close(personNow()), "the person closes the Session")
     continued(attached(state(key, epoch, 4, [fin], [approval])))
     await continuing
     rewound([state(key, epoch, 5, [fin], [approval])])
@@ -1384,7 +1385,7 @@ async function run(seed: number, steps: number): Promise<Record<string, number>>
     applyLiveSnapshot(state(key, epoch, 3, [fin], [approval]))
     unloadLive(key)
     assert.equal(unseen(), 1, "its approval is said")
-    hydrateLiveSummaries([{ session: state(key, epoch, 5, [fin]).session, epoch, revision: 5, createdAt: 1 }], true)
+    hydrateLiveSummaries([{ session: state(key, epoch, 5, [fin]).session, epoch, revision: 5, createdAt: 1 }], "reconnect")
     assert.equal(approvalShown(key), "approve", "the reconnect doesn't take it for answered")
     assert.equal(bridgeReads.length, 1, "it's read again")
     bridgeReads.shift()!(state(key, epoch, 5, [fin]))

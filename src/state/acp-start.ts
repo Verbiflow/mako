@@ -1,4 +1,5 @@
 import { cloudHold, holdCloud, releaseCloud } from "./cloud-recovery"
+import { asWindow, type Origin } from "@/state/screen-origin"
 import { MARKER, readMessage } from "@/lib/context/wire"
 import { takeStartAccount } from "@/state/start-account"
 import { readLiveSnapshot } from "@/state/live-history"
@@ -95,7 +96,8 @@ interface BeginStartInput {
   goal?: StartingAcpConversation["goal"]
 }
 
-export function beginStart(input: BeginStartInput): StartingAcpConversation {
+/** A conversation starting, shown at once as `by`'s change: it addresses the composer until the host has it. */
+export function beginStart(by: Origin, input: BeginStartInput): StartingAcpConversation {
   const now = Date.now()
   revealWorkedProject(input.cwd)
   const key = crypto.randomUUID()
@@ -124,10 +126,12 @@ export function beginStart(input: BeginStartInput): StartingAcpConversation {
   if (input.goal) conversation.goal = input.goal
   conversation.projection = projectAcp(conversation)
   replaceAcpConversation(key, conversation)
-  acpStore.set({ activeKey: key })
-  // The composer now addresses this conversation, so its pickers read this
-  // agent's settings, not the one the composer had picked before.
-  if (threadsStore.get().composerHarness !== input.harness) threadsStore.set({ composerHarness: input.harness })
+  by.apply(() => {
+    acpStore.set({ activeKey: key })
+    // The composer now addresses this conversation, so its pickers read this
+    // agent's settings, not the one the composer had picked before.
+    if (threadsStore.get().composerHarness !== input.harness) threadsStore.set({ composerHarness: input.harness })
+  })
   return conversation
 }
 
@@ -348,8 +352,13 @@ function adoptStart(starting: StartingAcpConversation, snapshot: LiveSnapshot, i
   // carry a prompt the answer doesn't (its request, or a steer the host took), and one staged beside it shows twice.
   const held = acpStore.get().conversations[snapshot.session.id] ?? snapshot
   for (const prompt of pending ?? []) if (!holdsPrompt(held, prompt.id)) stagePrompt(snapshot.session.id, prompt)
-  if (snapshot.session.id !== starting.key) removeAcpConversation(starting.key)
-  if (selected) acpStore.set({ activeKey: snapshot.session.id })
+  if (snapshot.session.id === starting.key) return
+  // The host named the start: the window shows the same conversation under its name, as its own bookkeeping, so an
+  // ask the person made while it was out still stands.
+  asWindow(() => {
+    removeAcpConversation(starting.key)
+    if (selected) acpStore.set({ activeKey: snapshot.session.id })
+  })
 }
 
 function deliverStart(starting: StartingAcpConversation, input: LiveStartOptions, check = false): Promise<boolean> {
