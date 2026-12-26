@@ -6,7 +6,7 @@
 import assert from "node:assert/strict"
 import { isDeepStrictEqual } from "node:util"
 import { projectLive, type LiveProjection } from "../src/state/live-projection"
-import { historyTurns, releaseEntries } from "../src/state/transcript-residency"
+import { historyTurns, releasedExchanges, releaseEntries } from "../src/state/transcript-residency"
 import { toExchanges, type Exchange } from "../src/lib/exchanges"
 import type { ChatMessage } from "../src/lib/types"
 import { reduceLiveUpdates } from "@mako/sessions/live-content"
@@ -61,6 +61,10 @@ function live(blocks: Entry[], more: Partial<ProjectionInput> = {}): ProjectionI
   pin("release-restore-identity: the turn read back isn't the placeholder", restored.exchanges[0] !== released.exchanges[0])
   pin("release-restore-identity: the unchanged prompt after it keeps its exchange", restored.exchanges[1] === released.exchanges[1])
 
+  // release-relabel: the same turn released under other words is a placeholder made again, not the one held.
+  const relabeled = turns.map((turn) => ({ ...turn, label: "Q0, renamed", prompt: "Q0, renamed" }))
+  const renamed = releasedExchanges(toExchanges(released.messages, released.exchanges), relabeled, released.exchanges)
+  pin("release-relabel: the placeholder says the new words", renamed[0]?.unloaded === "Q0, renamed" && renamed[0].unloadedPrompt === "Q0, renamed")
 }
 
 /*
@@ -119,6 +123,37 @@ const said = (exchanges: Exchange[]) => exchanges.map((exchange) => ({ id: excha
   pin("standing-notes-own-move: the limit's line gives way to the move after it", isDeepStrictEqual(said(toExchanges([prompt("q0"), failure, move])), [
     { id: "q0", response: [], system: [["moved", 0]] },
   ]))
+}
+
+// release-restore-provider-turn: a turn the provider started, released and read back. It has no person's prompt, so
+// its placeholder says only what `unloaded` does.
+{
+  const blocks = reduceLiveUpdates([], [
+    { kind: "provider-turn", reason: "Background command finished" },
+    { kind: "text", id: "t0", text: "Saw it." },
+    { kind: "user", requestId: "q1", text: "Q1" },
+  ])
+  const whole = projectLive(live(blocks))
+  const turns = historyTurns(whole.exchanges, blocks, 0, [], 0)
+  assert.deepEqual(turns.map((turn) => turn.id), ["acp-turn-0"], "the provider's turn is the one released")
+  const released = projectLive(live(releaseEntries(blocks, 0, turns, "blocks"), { releasedTurns: turns }), whole)
+  assert.equal(released.exchanges[0]?.unloaded, "Background command finished", "released, it's a placeholder")
+  const restored = projectLive(live(blocks), released)
+  pin("release-restore-provider-turn: read back, it's no placeholder", restored.exchanges[0]?.unloaded === undefined)
+  asFresh("release-restore-provider-turn", restored, live(blocks))
+
+  // Grouped again beside its placeholder, a turn that holds what the placeholder does (its opener, nothing after it)
+  // is still the turn: only `unloaded` tells them apart.
+  const opener = whole.messages[0]!
+  const direct: ChatMessage = { id: "direct", role: "system", blocks: [{ type: "text", text: "Sent to the Apex" }], note: {
+    label: "Sent to the Apex",
+    direct: { to: "fin", fin: "00000000-0000-4000-8000-000000000000", request: "r1", received: "r1", delivery: "turn", at: 1 },
+  } }
+  const messages = [opener, direct, prompt("q2")]
+  const grouped = toExchanges(messages)
+  assert.deepEqual(said(grouped), [{ id: opener.id, response: [], system: [] }, { id: "direct", response: [], system: [] }, { id: "q2", response: [], system: [] }], "the turn holds only its opener")
+  const placeholder: Exchange = { ...grouped[0]!, unloaded: "Background command finished" }
+  pin("release-restore-provider-turn: a turn holding what its placeholder does isn't the placeholder", toExchanges(messages, [placeholder, ...grouped.slice(1)])[0]?.unloaded === undefined)
 }
 
 // The same placements at their smallest, and where only part of a run moves: what grouping made before.
