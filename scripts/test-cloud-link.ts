@@ -676,7 +676,7 @@ await unseenArrivals()
  */
 async function reachBeforeOpeningProbe(): Promise<void> {
   const original = globalThis.WebSocket
-  const sent: unknown[] = []
+  const sent: string[] = []
   class Socket extends EventTarget {
     static readonly OPEN = 1
     static readonly CONNECTING = 0
@@ -686,7 +686,7 @@ async function reachBeforeOpeningProbe(): Promise<void> {
       super()
       queueMicrotask(() => { this.readyState = Socket.OPEN; this.dispatchEvent(new Event("open")) })
     }
-    send(data: unknown): void { sent.push(data) }
+    send(data: string): void { sent.push(data) }
     close(): void { this.readyState = Socket.CLOSED; this.dispatchEvent(new Event("close")) }
   }
   mock.timers.enable({ apis: ["Date", "setTimeout"] })
