@@ -45,8 +45,13 @@ interface Deps {
   quietAt(thread: ThreadId): number | undefined
   /** The Thread that started this Fin; undefined for the person's own. */
   starter(thread: ThreadId): ThreadId | undefined
-  /** What has `path` open: a provider, an app, a server, another Thread at work there. Rejected: unknown, kept. */
+  /** What has `path` open: a provider, an app, a server. Rejected: unknown, kept. */
   using(path: string, thread: ThreadId): Promise<string[]>
+  /**
+   * Another Thread at work whose checkout is `path`, is in it or holds it, as known without waiting on anything: read
+   * last before each rename, since it may start while open files and Git are read.
+   */
+  othersAtWork(path: string, thread: ThreadId): string | undefined
   /** Every open file here; absent on Windows, where renaming a folder with a file open in it is refused instead. */
   openFiles?(): Promise<string[]>
   title(thread: ThreadId): string | undefined
@@ -115,21 +120,16 @@ export class DoneBuildOutput {
    * second asker joins the pass running.
    */
   run(trigger: "done" | "person"): Promise<DoneBuildsPass> {
-    const previous = this.#pass ?? Promise.resolve(undefined)
+    const previous: Promise<unknown> = this.#pass ?? Promise.resolve()
     this.#passes++
-    const pass: Promise<DoneBuildsPass> = previous.then(() => this.#run(trigger)).finally(() => {
+    // A pass that failed doesn't stop the next: each runs once the one before it ends, however it ended.
+    const start = () => this.#runPass(trigger)
+    const pass: Promise<DoneBuildsPass> = previous.then(start, start).finally(() => {
+      this.#passes--
       if (this.#pass === pass) this.#pass = undefined
     })
     this.#pass = pass
     return pass
-  }
-
-  async #run(trigger: "done" | "person"): Promise<DoneBuildsPass> {
-    try {
-      return await this.#runPass(trigger)
-    } finally {
-      this.#passes--
-    }
   }
 
   async #runPass(trigger: "done" | "person"): Promise<DoneBuildsPass> {
@@ -191,6 +191,8 @@ export class DoneBuildOutput {
     const resting = () => {
       const now = this.#holdNow(thread, since, trigger)
       if (now) hold(now)
+      const other = places.checkout && this.#deps.othersAtWork(places.checkout, thread)
+      if (other) hold("in use", `Its checkout is shared with ${other}.`)
     }
     const guard = async () => {
       resting()
@@ -214,7 +216,7 @@ export class DoneBuildOutput {
       if (open?.some((file) => file === cache.path || file.startsWith(`${cache.path}${sep}`))) hold("in use", "A process has a file open in it.")
       if (await cacheStands(this.#deps.git, cache)) continue
       try {
-        await removeCache(cache.path, qualified.identity, this.#deps.asideFile, resting)
+        await removeCache(cache.path, qualified.identity, this.#deps.asideFile, this.#deps.walks, resting)
       } catch (error) {
         if (error instanceof Held) throw error
         hostWarn("storage", "a Done Thread's build output was kept", { thread, path: cache.path, error: errorMessage({ error }) })

@@ -71,6 +71,12 @@ interface World {
   /** The main checkout each repository is a linked worktree of, as Mako's worktree rows say. */
   main?: Record<string, string>
   openFiles?: string[]
+  /** Runs as open files are read, the last wait before a rename. */
+  onOpenFiles?: () => void
+  /** Another Thread at work sharing the checkout, as Mako's rows say. */
+  othersAtWork?: string
+  /** Throws from the first read of who rests. */
+  restingFails?: boolean
   /** Runs after each measurement of a cache, as the walk ends: what may change while it's slow. */
   measured?: (path: string, count: number) => Promise<void> | void
 }
@@ -93,13 +99,17 @@ function pass(world: World) {
         return size
       },
     },
-    resting: () => world.resting === false ? [] : [{ thread: world.thread, since: world.since ?? LONG_AGO }],
+    resting: () => {
+      if (world.restingFails) { world.restingFails = false; throw new Error("the store couldn't be read") }
+      return world.resting === false ? [] : [{ thread: world.thread, since: world.since ?? LONG_AGO }]
+    },
     stillResting: () => world.resting !== false,
     places: async () => ({ repositories: (world.repositories ?? []).map((path) => ({ path, ...world.main?.[path] && { main: world.main[path] } })), ...world.repositories?.[0] && { checkout: world.repositories[0] }, ...world.scratch && { scratch: world.scratch } }),
     quietAt: (thread) => (thread === world.thread ? world.quiet !== false : world.starterQuiet !== false) ? LONG_AGO : undefined,
     starter: () => world.starter,
     using: async () => world.using ?? [],
-    openFiles: async () => world.openFiles ?? [],
+    othersAtWork: () => world.othersAtWork,
+    openFiles: async () => { world.onOpenFiles?.(); return world.openFiles ?? [] },
     title: () => "Rust port",
     changed: (report) => reports.push(report),
   })
@@ -261,7 +271,7 @@ test("on a full disk a cache is renamed aside first, so it goes even when nothin
   // Every write of Mako's own fails here, as each does with ENOSPC on a full disk: the note of the folder aside can't be written.
   const unwritable = join(root, "no-room", "aside.json")
   await writeFile(join(root, "no-room"), "a file where a folder would be")
-  await removeCache(join(repo, "target"), (await folderIdentity(join(repo, "target")))!, unwritable, () => undefined)
+  await removeCache(join(repo, "target"), (await folderIdentity(join(repo, "target")))!, unwritable, walks, () => undefined)
   assert.equal(await exists(join(repo, "target")), false, "removed with nothing written first")
   assert.equal((await git.output(repo, ["status", "--porcelain"])), "", "and nothing left aside")
 
@@ -399,4 +409,79 @@ test("Maintenance hears Removing… only while a pass waits, what's held leaves 
   const third = await done.run("person")
   assert.ok(third.freedBytes >= 60 * MB && third.freedBytes < 120 * MB, "a later pass says only what it freed, not the Thread's total")
   assert.ok((third.report.freed.find((entry) => entry.thread === world.thread)?.bytes ?? 0) >= 120 * MB, "while the rail's total counts both")
+})
+
+test("a cut-short removal is finished only for its own folder: not one swapped in during the walk, nor one from a disk without birth times", async () => {
+  const repo = await repository("recovery-swaps")
+  const asideFile = join(root, "recovery-swaps-aside.json")
+  const swapped = join(repo, `.target.mako-removing-${randomUUID()}`)
+  await cache(swapped)
+  await writeFile(asideFile, JSON.stringify({ version: 1, aside: [{ path: swapped, ...(await folderIdentity(swapped))! }] }))
+  // As the walk of the folder aside ends, it's moved away and a folder of the person's made by its name.
+  await finishCutRemovals(asideFile, {
+    taggedFolders: (path, depth, limit) => walks.taggedFolders(path, depth, limit),
+    cacheSize: async (path, limit) => {
+      const size = await walks.cacheSize(path, limit)
+      await rename(path, join(repo, "moved-away"))
+      await mkdir(path)
+      await writeFile(join(path, "notes.md"), "the person's\n")
+      return size
+    },
+  })
+  assert.ok(await exists(join(swapped, "notes.md")), "the folder put in its place during the walk stays")
+
+  // A disk that keeps no birth time: device and inode alone can name a folder made in a removed one's place.
+  const undated = join(repo, `.undated.mako-removing-${randomUUID()}`)
+  await cache(undated)
+  const { born: _born, ...identity } = (await folderIdentity(undated))!
+  await writeFile(asideFile, JSON.stringify({ version: 1, aside: [{ path: undated, ...identity }] }))
+  await finishCutRemovals(asideFile, walks)
+  assert.ok(await exists(join(undated, "CACHEDIR.TAG")), "without a birth time it's kept")
+  assert.deepEqual(JSON.parse(await readFile(asideFile, "utf8")).aside, [], "and its note dropped")
+})
+
+test("a repository moved into a cache after it was measured, or one a failed read hides, keeps the cache", async () => {
+  const scratch = join(root, "scratch-moved-in")
+  const target = join(scratch, "tool", "target")
+  await cache(target)
+  const clone = await repository("moved-in-clone")
+  await pass({ thread: id(), scratch, measured: async (path, count) => { if (path === target && count === 2) await rename(clone, join(target, "vendor")) } }).done.run("done")
+  assert.ok(await exists(join(target, "vendor", ".git")), "the repository moved in after the last measurement stays")
+  assert.ok(await exists(join(target, "CACHEDIR.TAG")), "and the cache is put back where it was")
+
+  const hidden = join(root, "scratch-hidden")
+  const vendor = join(hidden, "tool", "target", "vendor")
+  await cache(join(hidden, "tool", "target"))
+  await mkdir(join(vendor, "repo", ".git"), { recursive: true })
+  // Readable but not searchable: its names list, but each can't be looked at, as with an I/O error.
+  await chmod(vendor, 0o444)
+  try {
+    await pass({ thread: id(), scratch: hidden }).done.run("done")
+  } finally {
+    await chmod(vendor, 0o755)
+  }
+  assert.ok(await exists(join(vendor, "repo", ".git")), "a repository a failed read hid stays")
+  assert.ok(await exists(join(hidden, "tool", "target", "CACHEDIR.TAG")), "and so does the cache")
+})
+
+test("another Thread sharing the checkout that starts while open files are read keeps the cache", async () => {
+  const repo = await repository("shared-starts")
+  await cache(join(repo, "target"))
+  const world: World = { thread: id(), repositories: [repo] }
+  world.onOpenFiles = () => { world.othersAtWork = "another Thread at work" }
+  const { report } = await pass(world).done.run("done")
+  assert.ok(await exists(join(repo, "target", "CACHEDIR.TAG")))
+  assert.equal(report.held[0]?.hold, "in use")
+})
+
+test("a pass that fails doesn't stop the next, and Removing… ends with the last", async () => {
+  const repo = await repository("failed-pass")
+  await cache(join(repo, "target"))
+  const world: World = { thread: id(), repositories: [repo], restingFails: true }
+  const { done } = pass(world)
+  const [first, second] = await Promise.allSettled([done.run("done"), done.run("done")])
+  assert.equal(first.status, "rejected")
+  assert.equal(second.status, "fulfilled", "the pass waiting behind it ran")
+  assert.equal(await exists(join(repo, "target")), false)
+  assert.equal((await done.report()).freeing, false)
 })

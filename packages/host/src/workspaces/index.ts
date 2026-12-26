@@ -562,11 +562,13 @@ export function openWorkspaces(deps: WorkspacesDeps): Workspaces {
       }
       for (const server of await deps.keptServers?.running() ?? [])
         if (!server.folder || pathInside(path, server.folder)) users.push("a server an agent left running")
+      return users
+    },
+    othersAtWork: (path, thread) => {
       // Another Thread at work whose worktree is in this checkout or holds it, however either path is spelled.
       const overlaps = (other: string) => pathInside(path, other) || pathInside(other, path)
-      for (const row of store.worktrees())
-        if (row.thread !== thread && (overlaps(worktreeCheckout(row)) || overlaps(row.path)) && deps.scratchOwner?.(row.thread) === undefined) users.push("another Thread at work")
-      return users
+      const row = store.worktrees().find((row) => row.thread !== thread && (overlaps(worktreeCheckout(row)) || overlaps(row.path)) && deps.scratchOwner?.(row.thread) === undefined)
+      return row ? "another Thread at work" : undefined
     },
     // Windows has no open-file reading; there, renaming a folder with a file open in it is refused instead.
     ...!onWindows() && { openFiles },
