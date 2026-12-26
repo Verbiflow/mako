@@ -15,9 +15,15 @@
  */
 import assert from "node:assert/strict"
 import { isDeepStrictEqual } from "node:util"
-import { LiveUpdateSchema, reduceLiveUpdates, type LiveUpdate } from "@mako/sessions/live-content"
+import { mock } from "node:test"
+import { setImmediate as tick } from "node:timers/promises"
+import { changedEntryStart, LiveUpdateSchema, reduceLiveUpdates, type LiveUpdate } from "@mako/sessions/live-content"
 import type { Entry } from "@mako/sessions/entries"
-import type { LiveSnapshot } from "@mako/host/contracts/live-conversations"
+import { compactLiveBatch, type LiveBatch, type LiveSnapshot } from "@mako/host/contracts/live-conversations"
+import type { LiveHistoryRead } from "@mako/host/contracts/live-history"
+import { LiveHistoryReader } from "@mako/host/conversations/live-history-reader"
+import type { MakoBridge } from "@mako/host/contracts/renderer-bridge"
+import { auditId } from "./performance-audit-fixtures"
 import { continueTurnPrompt } from "@mako/host/contracts/turn-continuation"
 import { projectLive, type LiveProjection } from "../src/state/live-projection"
 import { toExchanges } from "../src/lib/exchanges"
@@ -244,6 +250,255 @@ function reducerTrack(seed: number): void {
 
 const SEEDS = Array.from({ length: 40 }, (_, index) => 1_000 + index)
 for (const seed of SEEDS) reducerTrack(seed)
+
+/*
+ * Desk track. The desk opens each seed's conversation with `hydrateLive`, through a bridge whose reads the host's own
+ * `LiveHistoryReader` answers over the host's state, and hears its batches as the host's flush writes them, whole or
+ * compact, after a JSON round trip, through `applyLiveBatch`. The stream is cut into batches five ways.
+ *
+ * The expected view E is made from the reader's answers as the test kept them, the batches it sent, and the contract
+ * functions, and never from what the desk holds: an accepted read is E, a batch merged in place is reduced onto E, and
+ * a batch the desk can't merge (a call's update to a preview it holds, a change before its window) is read again,
+ * which the test says beforehand and checks the bridge saw. Each step is compared only once it's committed: every read
+ * answered, nothing left queued, the desk at the revision the host last sent.
+ */
+Object.defineProperty(globalThis, "window", { value: {}, configurable: true })
+const { installMockBridge } = await import("../src/dev/mock-bridge")
+const { getMako } = await import("../src/lib/bridge")
+const { acpStore } = await import("../src/state/acp-state")
+const { failAroundTheDoor } = await import("./live-door-watch")
+const { receivingLive, readingLive } = await import("../src/state/live-door")
+failAroundTheDoor(acpStore, receivingLive, readingLive)
+const { applyLiveBatch, hydrateLive } = await import("../src/state/live-recovery")
+installMockBridge()
+mock.timers.enable({ apis: ["setTimeout"] })
+
+const PARTITIONS = ["each", "seeded", "all in one", "at prompts", "before answers"] as const
+type Partition = (typeof PARTITIONS)[number]
+const FORMS = ["whole", "compact"] as const
+
+const OPENS: Family[] = ["prompt", "unnamed prompt", "continuation", "provider turn", "steer"]
+
+/** The steps each batch carries, in order. */
+function batchesOf(steps: Step[], partition: Partition, seed: number): number[][] {
+  const next = random(seed * 7 + 1)
+  const cuts = new Set<number>()
+  let answered = true
+  steps.forEach((step, at) => {
+    if (partition === "each") cuts.add(at)
+    if (partition === "seeded" && next() < 0.35) cuts.add(at)
+    if (partition === "at prompts" && step.families.some((family) => OPENS.includes(family))) cuts.add(at)
+    if (step.families.some((family) => OPENS.includes(family))) answered = false
+    else if (!answered && step.updates.some((update) => update.kind === "text")) {
+      if (partition === "before answers") cuts.add(at)
+      answered = true
+    }
+  })
+  // All in one, but for the last delta: the cursor that whole batch leaves is weighed by one more.
+  if (partition === "all in one") cuts.add(steps.length - 1)
+  cuts.add(0)
+  const starts = [...cuts].sort((left, right) => left - right)
+  return starts.map((start, index) => Array.from({ length: (starts[index + 1] ?? steps.length) - start }, (_, offset) => start + offset))
+}
+
+interface Host {
+  snapshot: LiveSnapshot
+}
+
+/** The host after `batch`'s steps, and the batch its flush writes for them. */
+function advance(host: Host, steps: Step[], indexes: number[]): LiveBatch {
+  const before = host.snapshot
+  const updates = indexes.flatMap((at) => steps[at]!.updates)
+  let { status, harness } = before.session
+  let requests = before.requests
+  for (const at of indexes) {
+    status = steps[at]!.status ?? status
+    harness = steps[at]!.harness ?? harness
+    requests = steps[at]!.requests ?? requests
+  }
+  const blocks = updates.length ? reduceLiveUpdates(before.blocks, updates) : before.blocks
+  const revision = before.revision + 1
+  host.snapshot = { ...before, revision, blocks, requests, session: { ...before.session, status, harness } }
+  const sessionChanges = {
+    ...status !== before.session.status && { status },
+    ...harness !== before.session.harness && { harness },
+  }
+  return {
+    id: before.session.id,
+    revision,
+    epoch: "e1",
+    updates,
+    ...blocks !== before.blocks && { changedFrom: changedEntryStart(before.blocks, blocks), blockCount: blocks.length },
+    ...Object.keys(sessionChanges).length && { sessionChanges },
+    ...requests !== before.requests && { requests },
+  }
+}
+
+/** What the desk is expected to hold: the transport fields, as a read or the host's batches make them. */
+type Expected = Pick<LiveSnapshot, "blocks" | "base" | "baseCoveredBlocks" | "history" | "requests" | "session">
+
+/** E after a batch merged in place: its updates reduced onto E, its block count the history's end (live-recovery). */
+function merged(expected: Expected, batch: LiveBatch): Expected {
+  const blocks = batch.updates.length ? reduceLiveUpdates(expected.blocks, batch.updates) : expected.blocks
+  return {
+    ...expected,
+    blocks,
+    history: expected.history && { ...expected.history, blockEnd: batch.blockCount ?? expected.history.blockStart + blocks.length },
+    requests: batch.requests ?? expected.requests,
+    session: { ...expected.session, ...batch.sessionChanges },
+  }
+}
+
+/** Whether the desk must read `batch`'s conversation again rather than merge it, by the rules it reads them by. */
+function readAgain(expected: Expected, batch: LiveBatch): string | undefined {
+  if (batch.changedFrom !== undefined && expected.history && batch.changedFrom < expected.history.blockStart) return "a change before the window"
+  const previewed = new Set(expected.blocks.flatMap((block) => (block.type === "tool" && block.historyRest ? [block.id] : [])))
+  if (batch.updates.some((update) => update.kind === "tool-update" && previewed.has(update.id))) return "an update to a call held as a preview"
+  return undefined
+}
+
+/** Where each rest address the projection holds leads: to E's entry at that place, with that rest, under E's view. */
+function misplacedRests(projection: LiveProjection, expected: Expected): string[] {
+  const found: string[] = []
+  for (const message of projection.messages)
+    for (const block of message.blocks) {
+      if (block.type !== "toolResult" || !block.rest) continue
+      const { rest } = block
+      if (!("live" in rest)) {
+        found.push(`a rest with no view: ${JSON.stringify(rest)}`)
+        continue
+      }
+      if (rest.live.token !== expected.history?.token) found.push(`a rest under view ${rest.live.token}, E's ${expected.history?.token}`)
+      const at = rest.live.at
+      const entry = at.kind === "live" ? expected.blocks[at.index - (expected.history?.blockStart ?? 0)] : undefined
+      const named = block.id?.slice(block.id.indexOf(":") + 1)
+      if (entry?.type !== "tool" || entry.id !== named || !entry.historyRest || entry.historyRest.length !== rest.length)
+        found.push(`a rest at ${JSON.stringify(at)} names no previewed call ${named} there`)
+    }
+  return found
+}
+
+const desk = { conversations: 0, reads: 0, previews: 0, compared: 0 }
+let conversation = 0
+
+/** One seed's conversation, cut one way, heard in one form. */
+async function deskTrack(seed: number, partition: Partition, form: (typeof FORMS)[number]): Promise<void> {
+  const steps = rawStream(seed)
+  const batches = batchesOf(steps, partition, seed)
+  const id = auditId(20_000 + conversation++)
+  const name = `seed ${seed}, ${partition}, ${form}`
+  const session = { id, harness: "codex", nativeId: "native-1", cwd: "/fixture", title: "Fixture", status: "ready" as const, connection: "connected" as const, modes: [], currentMode: null, configOptions: [] }
+  const host: Host = { snapshot: { session, revision: 1, epoch: "e1", createdAt: 1, base: null, blocks: [], requests: [], permissions: [] } }
+  // Opened before its first batch, or halfway, once the host holds calls the reader gives as previews.
+  const opensAt = random(seed * 13 + 5)() < 0.5 ? 0 : Math.floor(batches.length / 2)
+  for (const indexes of batches.slice(0, opensAt)) advance(host, steps, indexes)
+
+  const reader = new LiveHistoryReader()
+  const open: { input: LiveHistoryRead; release: () => Promise<void> }[] = []
+  const answers: LiveSnapshot[] = []
+  let calls = 0
+  const liveRead: MakoBridge["liveRead"] = (_id, input) => {
+    calls++
+    return new Promise((resolve) => open.push({ input, release: async () => {
+      const chunk = await reader.read(id, input, async () => host.snapshot)
+      if (input.kind === "snapshot") {
+        assert.equal(chunk.next, null, `${name}: a read that fits one part`)
+        answers.push(JSON.parse(chunk.data))
+      }
+      resolve(chunk)
+    } }))
+  }
+  mock.method(getMako(), "liveRead", liveRead)
+
+  /** Until a pass makes no new call and leaves nothing open: every read answered, its queued work run, a retry fired. */
+  async function settle(): Promise<string[]> {
+    const found: string[] = []
+    for (let pass = 0; ; pass++) {
+      if (pass === 12) return [...found, "reads still going after 12 passes"]
+      const seen = calls
+      while (open.length) {
+        const read = open.shift()!
+        if (read.input.kind === "snapshot") {
+          const before = calls
+          void hydrateLive(id, true)
+          if (calls !== before) found.push("asking again while a read is out read again")
+        }
+        await read.release()
+      }
+      await tick()
+      mock.timers.tick(8_000)
+      await tick()
+      if (calls === seen && !open.length) return found
+    }
+  }
+
+  acpStore.set({ activeKey: id })
+  void hydrateLive(id)
+  const failures = await settle()
+  let expected: Expected | undefined = answers.at(-1)
+  let captured = new Map<Entry, string>()
+  let read = answers.length
+  const capture = () => {
+    expected = structuredClone(answers.at(-1)!)
+    captured = new Map(expected.blocks.map((block) => [block, JSON.stringify(block)]))
+    read = answers.length
+    desk.reads++
+    desk.previews += expected.blocks.filter((block) => block.type === "tool" && block.historyRest).length
+  }
+  if (expected) capture()
+
+  const compare = (step: string): boolean => {
+    const found = failures.splice(0)
+    const held = acpStore.get().conversations[id]
+    if (!expected) found.push("never read")
+    else if (held?.kind !== "live" || !held.hydrated) found.push("not hydrated")
+    else {
+      if (held.revision !== host.snapshot.revision || held.epoch !== "e1") found.push(`not committed: at ${held.epoch} ${held.revision}, the host at e1 ${host.snapshot.revision}`)
+      const transport = (value: { blocks: Entry[]; base?: Expected["base"]; baseCoveredBlocks?: number; history?: Expected["history"]; requests?: readonly LiveRequest[] }) => JSON.parse(JSON.stringify({ blocks: value.blocks, base: value.base ?? null, baseCoveredBlocks: value.baseCoveredBlocks, history: value.history, requests: value.requests }))
+      if (!isDeepStrictEqual(transport(held), transport(expected))) found.push("transport")
+      for (const block of expected.blocks) {
+        const was = captured.get(block)
+        if (was !== undefined && was !== JSON.stringify(block)) found.push(`a captured entry changed in place: ${was.slice(0, 80)}`)
+      }
+      const input = { blocks: expected.blocks, base: expected.base ?? null, baseCoveredBlocks: expected.baseCoveredBlocks, history: expected.history,
+        session: { status: expected.session.status, harness: expected.session.harness }, requests: expected.requests }
+      const fresh = projectLive(structuredClone(input), undefined, held.pendingPrompts)
+      if (!held.projection) found.push("nothing drawn")
+      else {
+        for (const field of ["messages", "exchanges", "plan", "files"] as const) found.push(...differ(field, held.projection[field], fresh[field]))
+        found.push(...misplacedRests(held.projection, expected))
+        found.push(...misnamedCalls(held.projection, expected.blocks, expected.history?.blockStart ?? 0))
+      }
+    }
+    desk.compared++
+    if (found.length) misses.push(`desk, ${name}, ${step}: ${[...new Set(found)].join("; ")}`)
+    return found.length === 0
+  }
+  if (!compare("opened")) return
+
+  for (const [index, indexes] of batches.slice(opensAt).entries()) {
+    const previous = host.snapshot
+    const batch = advance(host, steps, indexes)
+    const why = expected && readAgain(expected, batch)
+    const heard = form === "whole" ? batch : compactLiveBatch(batch, { blocks: previous.blocks, requests: previous.requests })
+    applyLiveBatch(JSON.parse(JSON.stringify(heard)))
+    failures.push(...await settle())
+    if (why) {
+      if (answers.length === read) failures.push(`no read for ${why}`)
+      else capture()
+    } else {
+      if (answers.length !== read) failures.push("read again where it could merge")
+      if (expected) expected = merged(expected, batch)
+      if (answers.length !== read) capture()
+    }
+    if (!compare(`batch ${index + 1} (steps ${indexes[0]! + 1}–${indexes.at(-1)! + 1})`)) return
+  }
+  desk.conversations++
+}
+
+for (const seed of SEEDS) for (const partition of PARTITIONS) for (const form of FORMS) await deskTrack(seed, partition, form)
+mock.timers.reset()
+console.log(`desk track: ${desk.conversations} of ${SEEDS.length * PARTITIONS.length * FORMS.length} conversations whole, ${desk.compared} committed steps compared, ${desk.reads} reads, ${desk.previews} previewed calls`)
 
 console.log(`reducer track, ${SEEDS.length} seeds; steps by family:`)
 for (const [family, count] of hits) console.log(`  ${family.padEnd(16)} ${count}`)
