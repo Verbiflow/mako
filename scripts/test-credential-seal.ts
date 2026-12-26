@@ -8,7 +8,7 @@ import assert from "node:assert/strict"
 import { spawnSync } from "node:child_process"
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { tmpdir, userInfo } from "node:os"
-import { basename, delimiter, join } from "node:path"
+import { basename, delimiter, join, resolve } from "node:path"
 import { pathToFileURL } from "node:url"
 import { SEAL_FILE, STARTS_THE_APP, inertScript, sealDeclarations } from "./generate-harness-seal.ts"
 import { HARNESS_FOLDERS } from "./lib/sealed-profile.ts"
@@ -19,7 +19,7 @@ import { findExecutable, resolveExecutable } from "@mako/host/base/executable"
 import { LAUNCH_GUARD_SHIMS } from "@mako/host/base/sealed-host"
 import { packageTestReach } from "./lib/package-test-graph.mjs"
 import { NOT_TESTS, firstImportsGuard, startsAProcess, workflowEntries } from "./lib/workflow-entries.mjs"
-import { MARKER_VARIABLE, allowed, harnessCommands, inertHere, installTop, sealAt, sealChild, sealRefusal } from "./lib/harness-seal.mjs"
+import { MARKER_VARIABLE, allowed, harnessCommands, inertHere, installTop, namedByScript, sealAt, sealChild, sealRefusal } from "./lib/harness-seal.mjs"
 import { z } from "zod"
 
 /** What the npm probe prints: its seal marker, home and NODE_OPTIONS, and what the Node it starts said. */
@@ -135,10 +135,24 @@ const lastLine = (output: string) => JSON.parse(output.trim().split("\n").at(-1)
   for (const name of ["dev", "web", "dev:hot", "dev:host", "dev:desk", "desktop"]) assert.ok(inert.includes(name), `${name} is inert`)
   // A dependency's own install script (esbuild's, as `npm ci` runs it) is no test of this repository's, and runs before
   // the host is built; inside a sealed tree (a test's scratch install of a harness) it stays sealed.
-  const dependency = { npm_lifecycle_event: "postinstall", npm_package_name: "esbuild", npm_package_json: join(import.meta.dirname, "..", "node_modules", "esbuild", "package.json") }
-  assert.equal(inertHere(dependency), true, "a dependency's install script is inert")
-  assert.equal(inertHere({ ...dependency, [MARKER_VARIABLE]: process.env[MARKER_VARIABLE] }), false, "and sealed inside a sealed tree")
-  assert.equal(inertHere({ npm_lifecycle_event: "test:credential-seal", npm_package_name: "mako", npm_package_json: join(import.meta.dirname, "..", "package.json") }), false, "the repository's own scripts go by what they run")
+  // npm runs it in its package's folder, where `install.js` is the file this process runs.
+  const dependency = { npm_lifecycle_event: "postinstall", npm_lifecycle_script: "node install.js", npm_package_name: "esbuild", npm_package_json: join(import.meta.dirname, "..", "node_modules", "esbuild", "package.json") }
+  const installer = resolve("install.js")
+  assert.equal(inertHere(dependency, installer), true, "a dependency's install script is inert")
+  assert.equal(inertHere({ ...dependency, [MARKER_VARIABLE]: process.env[MARKER_VARIABLE] }, installer), false, "and sealed inside a sealed tree")
+  assert.equal(inertHere({ npm_lifecycle_event: "test:credential-seal", npm_lifecycle_script: "tsx scripts/test-credential-seal.ts", npm_package_name: "mako", npm_package_json: join(import.meta.dirname, "..", "package.json") }, resolve("scripts/test-credential-seal.ts")), false, "the repository's own scripts go by what they run")
+  // Only the process npm started for the script is inert. A process below it inherits npm's variables: the person's
+  // app passes them to every harness and shell it starts, so a test an agent runs there would otherwise run unsealed.
+  const web = { npm_lifecycle_event: "web", npm_lifecycle_script: "node electron/start.mjs --web", npm_package_name: "mako" }
+  assert.equal(inertHere(web, resolve("electron/start.mjs")), true, "the program npm's inert script names is inert")
+  assert.equal(inertHere(web, resolve("scripts/ci-gate.mjs")), false, "a Node below it, running a file of its own, isn't")
+  assert.equal(inertHere(web, "[worker eval]"), false, "nor is a worker thread that names no file")
+  assert.equal(inertHere({ ...web, MAKO_SEAL_INERT_PID: String(process.pid) }, "[worker eval]", false), true, "a worker thread goes by its own process's record")
+  assert.equal(inertHere({ ...web, MAKO_SEAL_INERT_PID: String(process.pid + 1) }, "[worker eval]", false), false, "a record a process above made isn't its process's")
+  assert.ok(namedByScript("npm run web", "/opt/node/lib/node_modules/npm/bin/npm-cli.js", { npm_execpath: "/opt/node/lib/node_modules/npm/bin/npm-cli.js" }), "npm itself, for a nested npm run")
+  assert.ok(namedByScript("vite build", "/work/node_modules/.bin/vite", {}), "a package's program by its bin link")
+  assert.ok(namedByScript("electron-builder --mac", "/work/node_modules/electron-builder/cli.js", {}), "or by the file a Windows shim runs")
+  assert.ok(!namedByScript("vite build", "/work/scripts/vite.mjs", {}), "a file of the same name outside a package isn't the program")
 }
 
 // A job that hasn't built the host (public-text, lint's rules, a dependency's install) still starts what isn't a
@@ -257,7 +271,17 @@ if (process.platform !== "win32") {
     writeFileSync(join(work, ".npmrc"), readFileSync(join(import.meta.dirname, "..", ".npmrc")))
     writeFileSync(join(work, "electron", "start.mjs"), probe)
     writeFileSync(join(work, "probe.mjs"), probe)
-    // A script that loads the guard itself, and a CI entry that takes the seal alone first.
+    // A script that loads the guard itself and starts a harness (a stand-in, on a PATH of the stand-in and the system's
+    // own folders), and a CI entry that takes the seal alone first.
+    const standIns = join(work, "stand-ins")
+    mkdirSync(standIns)
+    writeFileSync(join(standIns, "claude"), "#!/bin/sh\necho \"ran HOME=$HOME KEY=${ANTHROPIC_API_KEY:-none}\"\n", { mode: 0o755 })
+    writeFileSync(join(work, "harness.mjs"), `import ${JSON.stringify(guard)}
+      import { execFileSync } from "node:child_process"
+      let said
+      try { said = execFileSync("claude", ["-p", "hi"], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim() } catch (error) { said = "refused " + String(error.stderr || error.message).split("\\n")[0] }
+      console.log(JSON.stringify({ said, marker: process.env.MAKO_SEALED_HOME ?? null, home: process.env.HOME }))
+    `)
     writeFileSync(join(work, "self.mjs"), `import ${JSON.stringify(guard)}\n${probe}`)
     writeFileSync(join(work, "ci.mjs"), `import ${JSON.stringify(`${guard}?seal-only`)}\n${probe}`)
     // A worker thread sharing the process's environment and options, as ESLint's `--concurrency` makes one.
@@ -326,7 +350,22 @@ if (process.platform !== "win32") {
     assert.equal(inside.marker, process.env[MARKER_VARIABLE], "inside a sealed tree, an inert script stays in it")
     assert.ok(inside.options.includes("harness-launch-guard.mjs"), "and its guard installed, passing itself on by its file")
     assert.equal(inside.sealed, "1", "and the check this test's own guard holds, passed on")
-    console.log("npm seals a test's script and npm exec, and leaves the dev app, through its nested script, unsealed and startable anywhere")
+    // Below the person's app (`npm run dev`, which passes npm's variables to every harness and shell it starts), a script
+    // an agent runs directly is sealed: npm started the app, not it.
+    const below = ["npm_lifecycle_event=web", "npm_lifecycle_script=node electron/start.mjs --web", "npm_package_name=mako", `PATH=${standIns}:/usr/bin:/bin`]
+    const direct = spawnSync("env", [...outside, ...below, process.execPath, "harness.mjs"], { cwd: work, encoding: "utf8" })
+    assert.equal(direct.status, 0, direct.stderr)
+    const started = z.object({ said: z.string(), marker: z.string().nullable(), home: z.string() }).parse(lastLine(direct.stdout))
+    console.log(`a script below the dev app: ${started.said.slice(0, 160)} (its HOME ${started.home})`)
+    assert.ok(started.marker, "a script that loads the guard itself, below an inert npm script, is sealed")
+    assert.equal(started.home, join(started.marker, "home"), "in its sealed home")
+    assert.ok(!started.said.includes("fixture-key") && !started.said.includes(`HOME=${process.env.HOME}\u0020`), `the harness it starts has neither the shell's key nor its home: ${started.said}`)
+    assert.ok(started.said.startsWith("refused ") || started.said === `ran HOME=${join(started.marker, "home")} KEY=none`, `it is refused, or runs sealed: ${started.said}`)
+    const entry = spawnSync("env", [...outside, ...below, process.execPath, "ci.mjs"], { cwd: work, encoding: "utf8" })
+    assert.equal(entry.status, 0, entry.stderr)
+    const gate = Probe.parse(lastLine(entry.stdout))
+    sealedAlone(gate, "a CI entry run below the dev app")
+    console.log("npm seals a test's script and npm exec, and leaves the dev app, through its nested script, unsealed and startable anywhere; a script below it is sealed")
   } finally {
     rmSync(work, { recursive: true, force: true })
   }

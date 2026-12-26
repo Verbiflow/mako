@@ -27,7 +27,7 @@ import cp from "node:child_process"
 import module, { syncBuiltinESMExports } from "node:module"
 import workers from "node:worker_threads"
 import { check, checkThisProcess, loadCheck, loadsWorkerGuard, sealed, SEALED_VARIABLE, withGuard, withWorkerGuard } from "./harness-launch-check.mjs"
-import { inertHere, installSeal, loadsNpmGuard, withoutNpmGuard } from "./harness-seal.mjs"
+import { inertHere, installSeal, loadsNpmGuard, markInert, withoutNpmGuard } from "./harness-seal.mjs"
 import { realModelsAllowed } from "./real-models.mjs"
 
 export { SEALED_VARIABLE }
@@ -48,10 +48,17 @@ function normalized(args, options) {
   return Array.isArray(args) ? { args: args.map(String), options: options ?? {} } : { args: [], options: args ?? {} }
 }
 
-if (!globalThis[INSTALLED] && (realModelsAllowed() || inertHere(process.env))) {
-  // Opted in, or a build, lint, install or the person's own app (`npm run dev`): nothing is sealed, and what it starts
-  // doesn't load the guard by its `.npmrc` name, which a Node in a folder outside this checkout couldn't find.
-  globalThis[INSTALLED] = "open"
+if (!globalThis[INSTALLED] && realModelsAllowed()) globalThis[INSTALLED] = "open"
+if (!globalThis[INSTALLED] && sealOnly && inertHere(process.env, process.argv[1], workers.isMainThread)) {
+  // A build, lint, install or the person's own app (`npm run dev`), as npm started it: nothing is sealed.
+  globalThis[INSTALLED] = "inert"
+  if (workers.isMainThread) markInert(process.env)
+}
+// A script that imports the guard itself is sealed under whichever npm script started it.
+if (globalThis[INSTALLED] === "inert" && !sealOnly) globalThis[INSTALLED] = undefined
+if (globalThis[INSTALLED] === "open" || globalThis[INSTALLED] === "inert") {
+  // What it starts doesn't load the guard by its `.npmrc` name, which a Node in a folder outside this checkout couldn't
+  // find.
   if (process.env.NODE_OPTIONS) process.env.NODE_OPTIONS = withoutNpmGuard(process.env.NODE_OPTIONS)
 }
 // A script that imports the guard itself, after the `.npmrc` or its runner sealed it, asks for the host's check too.

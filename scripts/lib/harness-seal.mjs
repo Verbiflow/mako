@@ -388,17 +388,56 @@ export const loadsNpmGuard = (options = "") => /(^|\s)--require[= ]@mako\/seal(?
 /** `NODE_OPTIONS` without the `.npmrc`'s guard entry, every other option kept. */
 export const withoutNpmGuard = (options = "") => options.replace(NPM_GUARD, "$1").replace(/\s+/g, " ").trim()
 
+/** Set by an inert process to its pid, for its own worker threads: a process below it has a pid of its own. */
+const INERT_VARIABLE = "MAKO_SEAL_INERT_PID"
+
 /**
- * Whether this process starts no test, so the guard stays out of it: npm runs it for a script that builds, lints,
+ * Whether `main`, this process's script, is a program npm's script `script` names, so this is the process npm started
+ * for it, or the script's own launcher's (tsx's): `node electron/start.mjs`, `node install.js`, a package's program by
+ * its bin link or the file a Windows shim runs (`vite`, `tsx`, `electron-builder`), or npm itself for a nested
+ * `npm run`. A process further below inherits npm's variables, and runs a file of its own.
+ */
+export function namedByScript(script = "", main = process.argv[1], env = process.env) {
+  if (!main || main.startsWith("[")) return false
+  const same = (a, b) => (onWindows ? a.toLowerCase() === b.toLowerCase() : a === b)
+  // A bin link (nvm's `bin/npm`) is the file it links to.
+  const real = (path) => {
+    try { return realpathSync(path) } catch { return resolve(path) }
+  }
+  const file = resolve(main)
+  const parts = file.split(/[\\/]/)
+  return script.split(/\s+|&&|\|\||;|\|/).some((word) => {
+    const name = word.replace(/^["']|["']$/g, "")
+    if (!name || name.startsWith("-") || /^[A-Za-z_]\w*=/.test(name)) return false
+    if (same(resolve(name), file) || same(real(name), real(file))) return true
+    if ((name === "npm" || name === "npx") && env.npm_execpath && same(real(env.npm_execpath), real(file))) return true
+    const program = basename(name)
+    if (!parts.some((part) => part === "node_modules")) return false
+    return same(basename(file).replace(/\.[cm]?[jt]s$/, ""), program) || parts.some((part, at) => part === "node_modules" && same(parts[at + 1] ?? "", program))
+  })
+}
+
+/**
+ * Whether this process starts no test, so the guard stays out of it: npm started it for a script that builds, lints,
  * installs or starts the person's own app (`inertScripts`, decided by what each script runs), or a dependency's own
  * (esbuild's install script, as `npm ci` runs it before the host is built), and no sealed tree is above it. An
  * unknown script of this repository's is a test's. Inside a sealed tree either stays sealed, as a test may run one.
+ * Only the program npm's script names is inert (`namedByScript`): a process below it, which inherits npm's variables
+ * (the person's app passes them to every harness and shell it starts), is sealed. A worker thread goes by its own
+ * process's decision, which that thread records by pid (`markInert`). Only the `.npmrc`'s seal asks: a script that
+ * loads the guard itself is always sealed.
  */
-export function inertHere(env = process.env) {
+export function inertHere(env = process.env, main = process.argv[1], mainThread = true) {
   const event = env.npm_lifecycle_event
   if (!event || sealAt(env[MARKER_VARIABLE])) return false
-  if (/[\\/]node_modules[\\/]/.test(env.npm_package_json ?? "")) return true
-  return declarations().inertScripts?.[env.npm_package_name ?? ""]?.includes(event) ?? false
+  const inertScript = /[\\/]node_modules[\\/]/.test(env.npm_package_json ?? "") || (declarations().inertScripts?.[env.npm_package_name ?? ""]?.includes(event) ?? false)
+  if (!inertScript) return false
+  return mainThread ? namedByScript(env.npm_lifecycle_script, main, env) : env[INERT_VARIABLE] === String(process.pid)
+}
+
+/** Records that this process is inert, for its worker threads (`inertHere`). */
+export function markInert(env = process.env) {
+  env[INERT_VARIABLE] = String(process.pid)
 }
 
 /** Every command a harness goes by, or a launcher that starts one (`cursor`), as the host's list declares them. */
