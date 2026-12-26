@@ -103,13 +103,17 @@ What goes is recognised as T3 Code recognises it (`workspaces/build-caches.ts`),
   could hide one. The one exception, only in a folder that holds its cache tag when it's walked (never installed
   packages), is a Cargo build script's own clone in its output folder (`-sys` crates clone the sources they build
   there, as `release/build/manifold3d-sys-<hash>/out/manifold-src/.git`; `workspaces/build-script-output.ts`). The
-  `.git` must be a folder, not a link, at any depth below `[<triple>/]<profile>/build/<package>-<16 hex digits>/out`,
-  with that path split at the disk's own separator and `build` and `out` matched in any case. The folder matched must
-  be the one Cargo's own spelling, `build/<package>-<hash>/out`, names (by device and inode: on a case-sensitive disk
-  an `OUT` beside Cargo's `out` is someone else's folder), and the run folder must hold the `output` and `root-output`
-  files Cargo writes there. That folder is build output by contract, so a clone there goes with the target even with
-  commits of its own nobody pushed. A `.git` file (a submodule's or a linked worktree's) names a repository that may
-  be anywhere, so it still keeps the cache, as does a `worktrees` or `commondir` anywhere in the clone's `.git`, which
+  `.git` must be a folder, not a link, at any depth below `[<triple>/]<profile>/build/<package>-<16 hex digits>/out`
+  (stable Cargo's layout) or `[<triple>/]<profile>/build/<package>/<16 hex digits>/out` (Cargo's newer build-dir
+  layout), with that path split at the disk's own separator and `build` and `out` matched in any case. The folder
+  matched must be the one Cargo's own spelling (`build`, `out`) names (by device and inode: on a case-sensitive disk
+  an `OUT` beside Cargo's `out` is someone else's folder), and the run's files Cargo writes must be there: `output`
+  and `root-output` beside `out` in the stable layout, `root-output` and `stdout` in a `run` folder (a folder, not a
+  link) beside `out` in the newer one. `<package>` must be a name Cargo could give (ASCII letters, digits, `_` and
+  `-`), so a run folder renamed to a name Cargo never gives (`my crate.backup`), or a sibling such as `long-out`, is
+  not Cargo's and keeps the cache. That folder is build output by contract, so a clone there goes with the target
+  even with commits of its own nobody pushed. A `.git` file (a submodule's or a linked worktree's) names a repository
+  that may be anywhere, so it still keeps the cache, as does a `worktrees` or `commondir` anywhere in the clone's `.git`, which
   ties it to a checkout outside. The walks of a folder renamed aside and of one a cut-short removal left apply the
   same rule, so one whose tag a cut-short removal already took keeps a clone, and with it the folder, as does a
   cut-short removal of installed packages, told by the `.node_modules.mako-removing-<uuid>` name it was moved aside

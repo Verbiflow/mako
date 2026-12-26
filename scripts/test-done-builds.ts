@@ -638,6 +638,21 @@ async function scriptRun(target: string, run = RUN): Promise<string> {
   return join(folder, "out")
 }
 
+const HASH = "543f8d410b26a620"
+/** Where Cargo's newer build-dir layout puts the same run: a package folder, then one per hash. */
+const HASHED = join("release", "build", "manifold3d-sys", HASH)
+
+/**
+ * The run Cargo's newer build-dir layout makes for a build script at `run` inside `target`: `out`, and beside it `run`
+ * with the files Cargo writes there (`files` to leave some out) and `fingerprint`.
+ */
+async function hashedRun(target: string, run = HASHED, files = ["root-output", "stdout", "stderr", "invoked.timestamp"]): Promise<string> {
+  const folder = join(target, run)
+  for (const name of ["out", "run", "fingerprint"]) await mkdir(join(folder, name), { recursive: true })
+  for (const file of files) await writeFile(join(folder, "run", file), file === "root-output" ? join(folder, "out") : "")
+  return join(folder, "out")
+}
+
 /** A repository the build scripts clone from. */
 const upstream = await repository("build-script-upstream")
 
@@ -661,7 +676,7 @@ const caseSensitive = await (async () => {
 })()
 
 test("a build script's output folder is [<triple>/]<profile>/build/<package>-<hash>/out, split at the disk's own separator, in any case", () => {
-  const run = (relative: string, separator = "/") => buildScriptRun(relative, separator)?.join("/")
+  const run = (relative: string, separator = "/") => buildScriptRun(relative, separator)?.out.join("/")
   const posix = `release/build/${PACKAGE}`
   assert.equal(run(`${posix}/out`), `${posix}/out`)
   assert.equal(run(`${posix}/out/manifold-src/extern/glm`), `${posix}/out`)
@@ -688,7 +703,55 @@ test("a build script's output folder is [<triple>/]<profile>/build/<package>-<ha
     `x86_64-unknown-linux-gnu/.git/build/${PACKAGE}/out`,
     // On POSIX `\` is part of a name: this is one folder, not a run folder's `out`.
     `release\\build\\${PACKAGE}\\out`,
+    `${posix}/long-out`,
+    // Names Cargo never gives a package: a run folder renamed by hand.
+    "release/build/my crate.backup-0123456789abcdef/out",
+    "release/build/-manifold3d-sys-0123456789abcdef/out",
   ]) assert.equal(run(outside), undefined, outside)
+})
+
+test("in Cargo's newer build-dir layout a build script's output folder is [<triple>/]<profile>/build/<package>/<hash>/out, its run's files in run beside it", () => {
+  const posix = `release/build/manifold3d-sys/${HASH}`
+  const run = (relative: string, separator = "/") => {
+    const found = buildScriptRun(relative, separator)
+    return found && { out: found.out.join("/"), cargoOut: found.cargoOut.join("/"), runFolder: found.runFolder.join("/"), runFiles: [...found.runFiles] }
+  }
+  const hashed = { cargoOut: `${posix}/out`, runFolder: `${posix}/run`, runFiles: ["root-output", "stdout"] }
+  assert.deepEqual(run(`${posix}/out/manifold-src/.git`), { out: `${posix}/out`, ...hashed })
+  assert.deepEqual(run(`${posix}/out`), { out: `${posix}/out`, ...hashed })
+  assert.equal(run(`x86_64-pc-windows-msvc\\release\\build\\manifold3d-sys\\${HASH}\\out\\src`, "\\")?.runFolder, `x86_64-pc-windows-msvc/${posix}/run`, "Windows separators, under a triple")
+  assert.deepEqual(run(`Release/BUILD/manifold3d-sys/${HASH.toUpperCase()}/OUT/src`), {
+    out: `Release/BUILD/manifold3d-sys/${HASH.toUpperCase()}/OUT`,
+    cargoOut: `Release/build/manifold3d-sys/${HASH.toUpperCase()}/out`,
+    runFolder: `Release/build/manifold3d-sys/${HASH.toUpperCase()}/run`,
+    runFiles: ["root-output", "stdout"],
+  }, "any case as the disk spells it, and Cargo's spelling for the folders the caller checks")
+  assert.deepEqual(run(`release/build/${PACKAGE}/out`), {
+    out: `release/build/${PACKAGE}/out`,
+    cargoOut: `release/build/${PACKAGE}/out`,
+    runFolder: `release/build/${PACKAGE}`,
+    runFiles: ["output", "root-output"],
+  }, "the stable layout keeps its files beside out")
+  for (const outside of [
+    posix,
+    `${posix}/run`,
+    `${posix}/run/out`,
+    `${posix}/fingerprint`,
+    `${posix}/long-out/src`,
+    `${posix}/out-old`,
+    `release/build/manifold3d-sys/543f8d410b26a62/out`,
+    `release/build/manifold3d-sys/543f8d410b26a62g/out`,
+    `release/build/${HASH}/out`,
+    `release/build/.git/${HASH}/out`,
+    `release/build/manifold3d-sys/extra/${HASH}/out`,
+    `a/b/release/build/manifold3d-sys/${HASH}/out`,
+    `build/manifold3d-sys/${HASH}/out`,
+    `release/deps/manifold3d-sys/${HASH}/out`,
+    `release/build/my crate.backup/${HASH}/out`,
+    `release/build/manifold3d-sys.old/${HASH}/out`,
+    `release/build/-manifold3d-sys/${HASH}/out`,
+  ]) assert.equal(run(outside), undefined, outside)
+  assert.equal(run(`release/build/manifold3d_sys-2/${HASH}/out`)?.out, `release/build/manifold3d_sys-2/${HASH}/out`, "letters, digits, _ and - are Cargo's")
 })
 
 test("a target whose only repositories are build scripts' clones in their out folders is freed, in a worktree and in scratch", async () => {
@@ -708,6 +771,25 @@ test("a target whose only repositories are build scripts' clones in their out fo
   await clone(join(await scriptRun(tripled, join("x86_64-unknown-linux-gnu", "debug", "build", PACKAGE)), "src"))
   await pass({ thread: id(), scratch }).done.run("done")
   assert.equal(await exists(tripled), false, "a clone in <triple>/debug/build/<package>/out doesn't keep it either")
+})
+
+test("Cargo's newer build-dir layout frees too: a clone in build/<package>/<hash>/out, with run/root-output beside it", async () => {
+  const repo = await repository("hashed-build-script-clone")
+  const target = join(repo, "target")
+  await cache(target)
+  // As Cargo leaves it: a profile folder with its locks and no deps, and a package with runs of several hashes.
+  await clone(join(await hashedRun(target), "manifold-src"))
+  await clone(join(await hashedRun(target, join("release", "build", "manifold3d-sys", "0123456789abcdef")), "manifold-src"))
+  for (const lock of [".cargo-artifact-lock", ".cargo-build-lock"]) await writeFile(join(target, "release", lock), "")
+  await pass({ thread: id(), repositories: [repo] }).done.run("done")
+  assert.equal(await exists(target), false, "the target went, its build scripts' clones with it")
+
+  const scratch = join(root, "scratch-hashed-triple")
+  const tripled = join(scratch, "tool", "target")
+  await cache(tripled)
+  await clone(join(await hashedRun(tripled, join("x86_64-pc-windows-msvc", "release", "build", "manifold3d-sys", HASH)), "src"))
+  await pass({ thread: id(), scratch }).done.run("done")
+  assert.equal(await exists(tripled), false, "nor under a target triple's folder")
 })
 
 test("a .git anywhere else in a target, outside a run folder Cargo made, a link or file, or tied to a checkout outside still keeps it", async () => {
@@ -742,6 +824,46 @@ test("a .git anywhere else in a target, outside a run folder Cargo made, a link 
       await git.output(source, ["worktree", "add", "-q", "-b", `topic-${outside}`, join(root, `outside-worktree-${outside++}`)])
     },
     "a bare repository in out": async (target) => { await git.output(await scriptRun(target), ["init", "-q", "--bare", "mirror"]) },
+    "a sibling of out whose name ends in out": async (target) => { await scriptRun(target); await clone(join(target, RUN, "long-out", "src")) },
+    "newer layout: out with no run folder beside it": async (target) => {
+      const out = join(target, HASHED, "out")
+      await mkdir(out, { recursive: true })
+      await clone(join(out, "src"))
+    },
+    "newer layout: run without root-output": async (target) => clone(join(await hashedRun(target, HASHED, ["stdout", "stderr", "invoked.timestamp"]), "src")),
+    "newer layout: run without stdout": async (target) => clone(join(await hashedRun(target, HASHED, ["root-output", "stderr"]), "src")),
+    "newer layout: root-output a folder, not a file": async (target) => {
+      const out = await hashedRun(target, HASHED, ["stdout"])
+      await mkdir(join(target, HASHED, "run", "root-output"))
+      await clone(join(out, "src"))
+    },
+    "newer layout: run a link to a folder holding Cargo's files": async (target) => {
+      const out = await hashedRun(target, HASHED, [])
+      const files = join(root, `linked-run-${outside++}`)
+      await mkdir(files)
+      for (const file of ["root-output", "stdout"]) await writeFile(join(files, file), "")
+      await rm(join(target, HASHED, "run"), { recursive: true })
+      await symlink(files, join(target, HASHED, "run"), "junction")
+      await clone(join(out, "src"))
+    },
+    "newer layout: a .git in run": async (target) => { await hashedRun(target); await init(join(target, HASHED, "run")) },
+    "newer layout: a .git beside out": async (target) => { await hashedRun(target); await init(join(target, HASHED)) },
+    "newer layout: a .git in the package folder": async (target) => { await hashedRun(target); await init(join(target, HASHED, "..")) },
+    "newer layout: a sibling of out whose name ends in out": async (target) => { await hashedRun(target); await clone(join(target, HASHED, "long-out", "src")) },
+    "newer layout: a package folder renamed to a name Cargo never gives, with Cargo's run files kept": async (target) => {
+      await hashedRun(target)
+      const renamed = join(target, "release", "build", "my crate.backup", HASH)
+      await mkdir(dirname(renamed), { recursive: true })
+      await rename(join(target, HASHED), renamed)
+      await init(join(renamed, "out", "work"))
+    },
+    "a stable run folder renamed to a name Cargo never gives": async (target) => {
+      await scriptRun(target)
+      const renamed = join(target, "release", "build", `my crate.backup-${HASH}`)
+      await rename(join(target, RUN), renamed)
+      await init(join(renamed, "out", "work"))
+    },
+    "newer layout: a bare repository in out": async (target) => { await git.output(await hashedRun(target), ["init", "-q", "--bare", "mirror"]) },
     "a clone in out that is itself a linked worktree's Git folder": async (target) => {
       const source = join(await scriptRun(target), "src")
       await clone(source)
@@ -750,6 +872,7 @@ test("a .git anywhere else in a target, outside a run folder Cargo made, a link 
     // Where the disk tells them apart, `OUT` beside Cargo's `out` is someone else's folder, Cargo's files beside it or not.
     ...caseSensitive && {
       "an OUT beside Cargo's out on a case-sensitive disk": async (target) => { await scriptRun(target); await init(join(target, RUN, "OUT", "work")) },
+      "newer layout: an OUT beside Cargo's out on a case-sensitive disk": async (target) => { await hashedRun(target); await init(join(target, HASHED, "OUT", "work")) },
     },
     ...process.platform !== "win32" && {
       "a POSIX folder whose one name spells a run folder's out": async (target) => {
@@ -822,6 +945,15 @@ test("a build script's clone is passed over only in a folder tagged as a cache: 
   await bytes(join(untagged, "big.bin"), 60 * MB)
   assert.equal((await walks.cacheSize(untagged, 100_000, { tagged: false })).nestedGit, true, "untagged, the clone is a repository")
   assert.equal((await walks.cacheSize(untagged, 100_000, { tagged: true })).nestedGit, false, "the walk itself is told, not left to guess")
+
+  // Installed packages shaped as Cargo's newer layout: untagged, the clone keeps them, and Done leaves them.
+  const installs = await repository("untagged-hashed-layout", "node_modules/\n")
+  const modules = join(installs, "node_modules")
+  await install(modules)
+  await clone(join(await hashedRun(modules), "src"))
+  assert.equal((await walks.cacheSize(modules, 100_000, { tagged: false })).nestedGit, true, "untagged, a clone in the newer layout is a repository")
+  await pass({ thread: id(), repositories: [installs] }).done.run("done")
+  assert.ok(await exists(join(modules, HASHED, "out", "src", ".git")), "the installed packages stay, the clone with them")
 
   // A removal cut short after the tag went: the clone left in it keeps it, though everything else says it may go.
   const repo = await repository("untagged-cut")
