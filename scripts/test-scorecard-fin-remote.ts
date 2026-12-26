@@ -6,7 +6,7 @@ import { networkInterfaces, tmpdir } from "node:os"
 import { join } from "node:path"
 import { z } from "zod"
 import { cloneableRemote } from "@mako/host/contracts/place-checkout"
-import { cloneable, fileServer, finCloud, finRefusal, linkThere, listenedHereToo, servedProject, signInCloud, type Forwarded, type Relay, type Wiring } from "./lib/scorecard-fin.ts"
+import { cloneable, fileServer, finCloud, finRefusal, heldHere, linkThere, listenedHereToo, servedProject, signInCloud, type Forwarded, type Relay, type Wiring } from "./lib/scorecard-fin.ts"
 import { forwardPort } from "./lib/scorecard-sweep.ts"
 
 // `--fin` with the watcher on another computer (`--remote`): the Fin it places there is the case that matters, a Fin placed on a
@@ -152,6 +152,19 @@ try {
   for (const server of listeners.values()) server.close()
   listeners.clear()
 }
+
+// What a listen at each address says of a port, on stand-ins for the listens: one that fails but not as taken can't
+// tell the port is free, and is said as that; a computer without IPv6 has nothing to hold at [::].
+const answering = (answers: Record<string, string | undefined>) => async (_port: number, host: string) => {
+  const code = answers[host]
+  return code === undefined ? undefined : Object.assign(new Error(`listen ${code}`), { code })
+}
+assert.equal(await heldHere(41_000, answering({ "0.0.0.0": "EADDRINUSE" })), "something here already listens at 0.0.0.0:41000", "held at 0.0.0.0")
+assert.equal(await heldHere(41_000, answering({ "0.0.0.0": "EACCES" })), "couldn't tell whether anything here listens at 0.0.0.0:41000: listen EACCES", "a listen refused otherwise can't tell")
+assert.equal(await heldHere(41_000, answering({ "::": "EMFILE" })), "couldn't tell whether anything here listens at [::]:41000: listen EMFILE", "at [::] too")
+assert.equal(await heldHere(41_000, answering({ "::": "EAFNOSUPPORT" })), undefined, "without IPv6, nothing is held at [::]")
+assert.equal(await heldHere(41_000, answering({ "::": "EADDRNOTAVAIL" })), undefined, "nor where [::] isn't an address here")
+assert.equal(await heldHere(41_000, answering({ "0.0.0.0": "EAFNOSUPPORT" })), "couldn't tell whether anything here listens at 0.0.0.0:41000: listen EAFNOSUPPORT", "though an IPv4 one is no such excuse")
 
 // The Fin's project: cloneable from another computer by Mako's rule, which a folder here isn't, and cloned from the
 // address it's served at.

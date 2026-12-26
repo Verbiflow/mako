@@ -134,8 +134,11 @@ export interface Forwarded {
   ended: Promise<string>
 }
 
-/** Whether a TCP listen here on every address at `host` (0.0.0.0 or ::) and `port` fails, and why. */
-function bindsAt(port: number, host: "0.0.0.0" | "::"): Promise<NodeJS.ErrnoException | undefined> {
+/** Why a TCP listen here at `host` and `port` failed, or nothing when it didn't: what `heldHere` asks each address. */
+export type ListensAt = (port: number, host: string) => Promise<NodeJS.ErrnoException | undefined>
+
+/** Whether a TCP listen here at `host` and `port` fails, and why: listened and closed at once. */
+const bindsAt: ListensAt = (port, host) => {
   return new Promise((resolve) => {
     // It takes no connection while it's up: one that arrives is closed at once.
     const probe = createNetServer((socket) => socket.destroy())
@@ -150,10 +153,10 @@ function bindsAt(port: number, host: "0.0.0.0" | "::"): Promise<NodeJS.ErrnoExce
  * free. A listen on 127.0.0.1 succeeds beside one at 0.0.0.0 or [::], so a listen alone doesn't say it is; a listen at
  * each fails with EADDRINUSE while anything holds it there, whoever owns it, with no tool to ask.
  */
-export async function heldHere(port: number): Promise<string | undefined> {
+export async function heldHere(port: number, listensAt: ListensAt = bindsAt): Promise<string | undefined> {
   for (const host of ["0.0.0.0", "::"] as const) {
     const at = host === "::" ? `[::]:${port}` : `${host}:${port}`
-    const failed = await bindsAt(port, host)
+    const failed = await listensAt(port, host)
     // A computer without IPv6 has no [::] for anything to hold.
     if (!failed || (host === "::" && (failed.code === "EAFNOSUPPORT" || failed.code === "EADDRNOTAVAIL"))) continue
     return failed.code === "EADDRINUSE" ? `something here already listens at ${at}` : `couldn't tell whether anything here listens at ${at}: ${failed.message}`
