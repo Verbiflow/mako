@@ -69,6 +69,12 @@ export type Later = {
    * it didn't within 30 s.
    */
   held?: { owner: Held; watcher: Held | null; lastMs?: number; behind?: true; complete?: boolean | null; diff?: string } | Failed
+  /**
+   * For an item the raw comparison found different: both desks read again every 250 ms for up to 30 s, to tell an item
+   * drawn late from one never drawn. `ms` is how long after the raw sample was made they first drew it the same, or
+   * `diff` how they still differed at the end; each read says the revision and epoch each desk held as it was read.
+   */
+  settle?: { ms?: number; diff?: string; reads: Array<{ ms: number; owner: Held | null; watcher: Held | null; same: boolean }> } | Failed
 }
 
 /** What a link does while an item is made: nothing, cut the watcher's, or stall the watcher's or the owner's. */
@@ -255,16 +261,21 @@ export function sampler<D extends Desk>(sampling: Sampling<D>) {
     const shown = sample.watcherAt.filter((at) => at !== undefined).length
     progress(`${kind} #${n} (${disturbance}): watcher drew ${shown}/${markers.length}, complete ${sample.complete}${sample.ownerTurn ? `, owner turn ${sample.ownerTurn}` : ""}${sample.error ? `, error ${sample.error}` : ""}`)
     // The raw sample is made and said. What's read after it goes only into its `later`.
-    sample.later = await later({ owner, watcher, id, kind, n, now, sleep })
+    sample.later = await later({ owner, watcher, id, kind, n, raw: sample, madeAt: now(), now, sleep })
   }
   return { samples, item }
 }
 
 /** How long the watcher is waited for to hold the owner's revision once a raw sample is made. */
 const HELD_MS = 30_000
+/** How long two desks whose raw comparison differed are read again for, to tell an item drawn late from one never drawn. */
+const SETTLE_MS = 30_000
 
-/** What reading an item again after its raw sample needs: the two desks, the conversation, the item and the clock. */
-type Look<D extends Desk> = { owner: D; watcher: D; id: string; kind: Kind; n: number; now: () => number; sleep: (ms: number) => Promise<void> }
+/**
+ * What reading an item again after its raw sample needs: the two desks, the conversation, the item, its raw sample,
+ * which it only reads, when that was made, and the clock.
+ */
+type Look<D extends Desk> = { owner: D; watcher: D; id: string; kind: Kind; n: number; raw: Readonly<Sample>; madeAt: number; now: () => number; sleep: (ms: number) => Promise<void> }
 
 /** `work`'s record, or why it failed: one part's failure is said in that part, and the others are still read. */
 async function attempt<T>(work: () => Promise<T>): Promise<T | Failed> {
@@ -277,7 +288,9 @@ async function attempt<T>(work: () => Promise<T>): Promise<T | Failed> {
 
 /** What's read of an item after its raw sample, each part in its own attempt. */
 async function later<D extends Desk>(look: Look<D>): Promise<Later> {
-  return { item: look.n, held: await attempt(() => heldAgain(look)) }
+  const record: Later = { item: look.n, held: await attempt(() => heldAgain(look)) }
+  if (look.raw.diff !== undefined) record.settle = await attempt(() => settle(look))
+  return record
 }
 
 /** The families an item draws, as the raw comparison names them. */
@@ -316,6 +329,21 @@ async function heldAgain<D extends Desk>({ owner, watcher, id, kind, n, now, sle
   if (!holds()) return { ...held, behind: true }
   const [ownerItems, watcherItems] = await Promise.all([owner.ask("items", { conversation: id }), watcher.ask("items", { conversation: id })]).then((both) => both.map((each) => ItemsSchema.parse(each)))
   return { ...held, ...compared(familiesOf(kind, n), ownerItems!, watcherItems!) }
+}
+
+/** Two desks that differed, read again until they draw the item the same or `SETTLE_MS` has passed since the first read. */
+async function settle<D extends Desk>({ owner, watcher, id, kind, n, madeAt, now, sleep }: Look<D>): Promise<NonNullable<Later["settle"]>> {
+  const reads: Array<{ ms: number; owner: Held | null; watcher: Held | null; same: boolean }> = []
+  const heldBy = (status: z.infer<typeof StatusSchema>) => (status ? { revision: status.revision, epoch: status.epoch } : null)
+  for (const deadline = now() + SETTLE_MS; ; await sleep(250)) {
+    const [mine, theirs] = await Promise.all([owner.ask("items", { conversation: id }), watcher.ask("items", { conversation: id })]).then((both) => both.map((each) => ItemsSchema.parse(each)))
+    const [mineHeld, theirsHeld] = await Promise.all([owner.ask("status", { conversation: id }), watcher.ask("status", { conversation: id })]).then((both) => both.map((each) => heldBy(StatusSchema.parse(each))))
+    const { diff } = compared(familiesOf(kind, n), mine!, theirs!)
+    const ms = Math.round(now() - madeAt)
+    reads.push({ ms, owner: mineHeld!, watcher: theirsHeld!, same: diff === undefined })
+    if (diff === undefined) return { ms, reads }
+    if (now() >= deadline) return { diff, reads }
+  }
 }
 
 /** The card of what `samples` say, kind by kind, and its table. */

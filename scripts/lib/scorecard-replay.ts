@@ -317,8 +317,8 @@ export const FIXTURES: readonly Fixture[] = [
   { kind: "approval", disturbance: "cut", seen: { watcher: () => undefined } },
   // 19. The watcher draws the command but never its approval.
   { kind: "approval", approval: [null] },
-  // 20. A message from the watcher, whose reply's words differ on the watcher.
-  { kind: "watcher-send", items: (n) => ({ watcher: { [`sent${n}`]: itemLines([`mksent${n}w1`]), [`reply${n}`]: itemLines([`mkreply${n}w1 other words`]) } }) },
+  // 20. A message from the watcher, whose reply's words differ on the watcher until its third read after.
+  { kind: "watcher-send", converges: 3, items: (n) => ({ watcher: { [`sent${n}`]: itemLines([`mksent${n}w1`]), [`reply${n}`]: itemLines([`mkreply${n}w1 other words`]) } }) },
   // 21. Its sent message under another id, and its reply missing on the watcher, its link stalled.
   { kind: "watcher-send", disturbance: "stall", items: (n) => ({ watcher: { [`sent${n}`]: itemLines([`mksent${n}w1`], "b") } }) },
   // 22. The owner's turn never settles.

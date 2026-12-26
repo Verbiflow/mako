@@ -88,6 +88,20 @@ assert.equal(held(3).complete, true, "one that matched once the watcher held the
 assert.equal(held(29).behind, true, "a watcher on another epoch never holds the owner's revision")
 assert.equal(held(29).watcher?.epoch, "epoch-2")
 
+// Two desks the raw comparison found different are read again until they draw the same, and that's timed.
+const settle = (n: number) => {
+  const record = all[n - 1]!.later?.settle
+  assert.ok(record && !("error" in record), `item ${n} was read again`)
+  return record
+}
+assert.equal(all[0]!.later?.settle, undefined, "an item that didn't differ isn't read again")
+assert.deepEqual({ ms: settle(20).ms, reads: settle(20).reads.map((read) => read.same) }, { ms: 500, reads: [false, false, true] }, "a watcher that draws the item on its third read is timed from the raw sample")
+assert.deepEqual(settle(20).reads[0], { ms: 0, owner: { revision: 200, epoch: "epoch-1" }, watcher: { revision: 200, epoch: "epoch-1" }, same: false }, "each read says what each desk held")
+assert.equal(settle(3).ms, 0, "one already the same is so at its first read")
+assert.equal(settle(2).ms, undefined, "one never the same says so")
+assert.match(settle(2).diff ?? "", /^text2 at /, "and how they still differ")
+assert.ok(settle(2).reads.at(-1)!.ms >= 30_000, "after 30 s of reads")
+
 // Each read after a raw sample refused in turn: the raw part is the golden's bytes, so no sample's raw fields, error or
 // pass count moved, and the report is still made, with the failure in the later part.
 for (const op of ["status", "items"]) {
