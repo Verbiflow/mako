@@ -215,6 +215,8 @@ try {
         assert.ok(edge().closedAt, `${fence}: a fenced answer closes its edge`)
         assert.match(edge().closedReason ?? "", fence === "archived" ? /archived/ : /went back to a device/)
         assert.deepEqual([edge().placed?.working, edge().placed?.unconfirmedAt], [false, undefined], "it holds no cloud place, and isn't left unconfirmed")
+        // The relink's list came back refused after the fence closed its edge: nothing is kept to confirm it later.
+        assert.equal(host.agents["placed"].unconfirmedCloud.has(child), false, `${fence}: no unconfirmed reading is kept for a closed edge`)
         host.agents.knock()
         for (let turn = 0; turn < 40; turn += 1) await settle()
         assert.equal(lists.length, 1, `${fence}: the next relink asks it nothing`)
