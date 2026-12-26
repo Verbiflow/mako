@@ -7,7 +7,7 @@ import type { Git } from "@mako/git"
 import { removeTree } from "../base/physical-files.js"
 import { onWindows } from "../base/platform.js"
 import { BUILD_CACHE_MIN_BYTES, CACHE_TAG_MAX_BYTES, CACHE_TAG_SIGNATURE } from "../contracts/done-builds.js"
-import type { TreeWalks } from "./tree-walks.js"
+import type { CacheSize, TreeWalks } from "./tree-walks.js"
 
 /*
  * Build caches Mako may remove (`contracts/done-builds.ts`), recognised as T3 Code recognises them: a folder its own
@@ -133,6 +133,11 @@ async function ignoredByOwnRule(git: GitRun, root: string, names: readonly strin
   return new Set(checked?.stdout.toString("utf8").split("\0") ?? [])
 }
 
+/** The cache walk of the folder at `path`, told whether it's tagged as a cache now: only then may a clone in it go. */
+async function measure(walks: Walks, path: string): Promise<CacheSize> {
+  return walks.cacheSize(path, CACHE_WALK_LIMIT, { tagged: await cacheTagged(path) })
+}
+
 /** Whether `folder` is in a Git work tree: undefined when Git can't say, which keeps what's there. */
 async function inWorkTree(git: GitRun, folder: string): Promise<boolean | undefined> {
   const result = await git.run({ cwd: folder, args: ["rev-parse", "--is-inside-work-tree"], read: true, idle: true, codes: [128] }).catch(() => undefined)
@@ -180,7 +185,7 @@ export async function cacheQualifies(git: GitRun, walks: Walks, cache: FoundCach
   if (kept) return { kept }
   const identity = await folderIdentity(cache.path)
   if (!identity) return { kept: "It's a link, or no longer there." }
-  const size = await walks.cacheSize(cache.path, CACHE_WALK_LIMIT)
+  const size = await measure(walks, cache.path)
   if (size.nestedGit) return { kept: "It holds a repository." }
   if (size.stopped) return { kept: size.stopped }
   if (size.bytes < BUILD_CACHE_MIN_BYTES) return { kept: "It's too small to be worth a rebuild." }
@@ -213,7 +218,7 @@ export async function removeCache(path: string, identity: FolderIdentity, asideF
     const back = await rename(aside, path).then(() => "it was put back", () => `it was left at ${aside}`)
     throw new Error(`The folder changed as it was moved aside; ${back}.`)
   }
-  const changed = await walks.cacheSize(aside, CACHE_WALK_LIMIT).then((size) => size.nestedGit ? "holds a repository now" : size.stopped ? "couldn't be read through again" : undefined, () => "couldn't be read through again")
+  const changed = await measure(walks, aside).then((size) => size.nestedGit ? "holds a repository now" : size.stopped ? "couldn't be read through again" : undefined, () => "couldn't be read through again")
   const record: Aside = { path: aside, ...identity }
   if (!changed) await noteAside(asideFile, (list) => [...list, record]).catch(() => undefined)
   // Looked at once more as the walk and the note end, just before the removal: a folder put in its place during
@@ -233,7 +238,8 @@ export async function removeCache(path: string, identity: FolderIdentity, asideF
 /**
  * Each folder aside a removal left: removed when it's still the very folder that removal moved aside (by its name and
  * identity, birth time included, since an inode alone is reused at once on ext4), not a link, with no repository
- * inside, and still that folder once the walk that says so ends. Its tag may be gone, taken by the removal cut short.
+ * inside, and still that folder once the walk that says so ends. Its tag may be gone, taken by the removal cut short;
+ * then a build script's clone left in it keeps it, as anything untagged does.
  * A record no longer naming that folder, or one from a disk that keeps no birth time, is dropped and the folder kept.
  */
 export async function finishCutRemovals(asideFile: string, walks: Walks): Promise<void> {
@@ -241,7 +247,7 @@ export async function finishCutRemovals(asideFile: string, walks: Walks): Promis
     const still = async () => record.born !== undefined && sameIdentity(await folderIdentity(record.path), record) && ASIDE.test(basename(record.path)) && await ownFolder(record.path)
     let drop = !await still()
     if (!drop) {
-      const size = await walks.cacheSize(record.path, CACHE_WALK_LIMIT).catch(() => undefined)
+      const size = await measure(walks, record.path).catch(() => undefined)
       if (!size || size.stopped) continue
       if (size.nestedGit || !await still()) drop = true
       else drop = await removeTree(record.path).then(() => true, () => false)

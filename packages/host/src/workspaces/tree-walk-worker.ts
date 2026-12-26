@@ -23,7 +23,7 @@ const JobSchema = z.lazy(() => z.object({
     z.object({ kind: z.literal("allocated"), paths: z.array(z.string()) }),
     z.object({ kind: z.literal("footprint"), path: z.string(), skip: z.array(z.string()), largest: z.number() }),
     z.object({ kind: z.literal("checkout"), path: z.string(), members: z.array(z.string()), marker: z.string(), markerMaxBytes: z.number(), cutoff: z.number(), limit: z.number() }),
-    z.object({ kind: z.literal("cache"), path: z.string(), limit: z.number() }),
+    z.object({ kind: z.literal("cache"), path: z.string(), limit: z.number(), tagged: z.boolean() }),
     z.object({ kind: z.literal("tagged"), path: z.string(), depth: z.number(), limit: z.number() }),
   ]),
 }))
@@ -228,8 +228,8 @@ const inClone = (root: string, path: string) => relative(root, path).split(sep).
  * The bytes removing the folder at `path` frees: each file's allocated blocks (its size on Windows, which reports none),
  * none for a file with more than one name, since its other name keeps its blocks. Links are not followed. A `.git` of
  * any case anywhere inside ends the walk: that folder holds a repository, and is never a build's to remove. The one
- * exception is a build script's own clone in its output folder, walked and counted like the rest, unless something in
- * its `.git` ties it to a checkout outside. A folder or file that can't be read ends it too, since it could hide one.
+ * exception, only in a folder tagged as a cache (`tagged`), is a build script's own clone in its output folder, walked
+ * and counted like the rest, unless something in its `.git` ties it to a checkout outside. A folder or file that can't be read ends it too, since it could hide one.
  */
 async function cacheSize(job: Extract<Job, { kind: "cache" }>): Promise<CacheSize> {
   const size: CacheSize = { bytes: 0, nestedGit: false }
@@ -250,7 +250,7 @@ async function cacheSize(job: Extract<Job, { kind: "cache" }>): Promise<CacheSiz
         const entry = join(path, name)
         // Any case: on a disk that ignores it, `.GIT` is the repository's folder too.
         const lower = name.toLowerCase()
-        if (lower === ".git" && !await buildScriptClone(job.path, entry)) return { ...size, nestedGit: true }
+        if (lower === ".git" && !(job.tagged && await buildScriptClone(job.path, entry))) return { ...size, nestedGit: true }
         if (TIED.has(lower) && inClone(job.path, path)) return { ...size, nestedGit: true }
         queue.push(entry)
       }
