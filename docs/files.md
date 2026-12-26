@@ -129,7 +129,14 @@ to the person. Mako copies it into its crash-report folder as
 `fseventsd-<time>/` with `clients.txt` (the sample's
 `com.apple.fseventsd.client.<pid>` threads: who subscribed, gone or not) and
 `summary.json` (the zones' allocation counts, before and after, the day's
-samples), starts the watcher child over (`recover`: every watch hears
+samples). Both name the client fseventsd was stuck on (`stuckClients`: its
+thread sat sending for nine tenths of the sample, where an idle one waits on
+a condition), and the summary and the host log's `fseventsd restarted` line
+also name the five clients its log says it dropped events for most often
+(`droppedClients`). A process that stops reading its stream makes fseventsd hold
+everything that stream would have delivered: in one person's 2.1 GB
+capture, 11 million allocations, every client thread was idle but the one
+sending to an old sync daemon. Mako then starts the watcher child over (`recover`: every watch hears
 `dropped` and rescans), and measures
 delivery again with a probe (`probeDelivery`, five beats in a child of its
 own). A new fseventsd pid, from Mako's restart or anyone's, is a restart: every
