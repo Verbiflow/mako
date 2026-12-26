@@ -11,7 +11,7 @@ import type { ReclaimOutcome } from "@mako/host/contracts/storage"
 import { cacheQualifies, finishCutRemovals, folderIdentity, removeCache } from "@mako/host/workspaces/build-caches"
 import { buildScriptRun } from "@mako/host/workspaces/build-script-output"
 import { DoneBuildOutput } from "@mako/host/workspaces/done-build-output"
-import { TreeWalks } from "@mako/host/workspaces/tree-walks"
+import { TreeWalks, type CacheWalk } from "@mako/host/workspaces/tree-walks"
 import { testScratch } from "./lib/test-scratch.mjs"
 
 /*
@@ -93,8 +93,8 @@ function pass(world: World) {
     git,
     walks: {
       taggedFolders: (path, depth, limit) => walks.taggedFolders(path, depth, limit),
-      cacheSize: async (path, limit) => {
-        const size = await walks.cacheSize(path, limit)
+      cacheSize: async (path, limit, of) => {
+        const size = await walks.cacheSize(path, limit, of)
         measures.set(path, (measures.get(path) ?? 0) + 1)
         await world.measured?.(path, measures.get(path)!)
         return size
@@ -421,8 +421,8 @@ test("a cut-short removal is finished only for its own folder: not one swapped i
   // As the walk of the folder aside ends, it's moved away and a folder of the person's made by its name.
   await finishCutRemovals(asideFile, {
     taggedFolders: (path, depth, limit) => walks.taggedFolders(path, depth, limit),
-    cacheSize: async (path, limit) => {
-      const size = await walks.cacheSize(path, limit)
+    cacheSize: async (path, limit, of) => {
+      const size = await walks.cacheSize(path, limit, of)
       await rename(path, join(repo, "moved-away"))
       await mkdir(path)
       await writeFile(join(path, "notes.md"), "the person's\n")
@@ -496,8 +496,8 @@ test("a folder put in a cache's place while it's walked aside is left alone, not
   // As the walk of the folder aside ends, it's moved away and a folder of the person's made by its name.
   const swapping = {
     taggedFolders: walks.taggedFolders.bind(walks),
-    cacheSize: async (path: string, limit: number) => {
-      const size = await walks.cacheSize(path, limit)
+    cacheSize: async (path: string, limit: number, of: CacheWalk) => {
+      const size = await walks.cacheSize(path, limit, of)
       aside = path
       await rename(path, join(repo, "moved-away"))
       await mkdir(path)
@@ -664,9 +664,9 @@ test("the walk of a folder renamed aside, and of one a cut-short removal left, p
   // Something changes in the folder aside as it's walked again, before the walk reads it.
   const changing = (change: (aside: string) => Promise<void>) => ({
     taggedFolders: walks.taggedFolders.bind(walks),
-    cacheSize: async (path: string, limit: number) => {
+    cacheSize: async (path: string, limit: number, of: CacheWalk) => {
       await change(path)
-      return walks.cacheSize(path, limit)
+      return walks.cacheSize(path, limit, of)
     },
   })
   const asideFile = join(root, "aside-clone.json")
@@ -698,4 +698,24 @@ test("the walk of a folder renamed aside, and of one a cut-short removal left, p
   await finishCutRemovals(asideFile, walks)
   assert.equal(await exists(cut), false, "a cut-short removal holding only a build script's clone is finished")
   assert.ok(await exists(join(holding, RUN, "src", ".git")), "one holding a repository elsewhere stays")
+})
+
+test("a build script's clone is passed over only in a folder tagged as a cache: the same layout untagged keeps its folder", async () => {
+  // As installed packages (node_modules) are: untagged, so a Cargo-shaped folder in them is no build's to take.
+  const untagged = join(root, "untagged-layout")
+  await clone(join(await scriptRun(untagged), "src"))
+  await bytes(join(untagged, "big.bin"), 60 * MB)
+  assert.equal((await walks.cacheSize(untagged, 100_000, { tagged: false })).nestedGit, true, "untagged, the clone is a repository")
+  assert.equal((await walks.cacheSize(untagged, 100_000, { tagged: true })).nestedGit, false, "the walk itself is told, not left to guess")
+
+  // A removal cut short after the tag went: the clone left in it keeps it, though everything else says it may go.
+  const repo = await repository("untagged-cut")
+  const cut = join(repo, `.target.mako-removing-${randomUUID()}`)
+  await cache(cut)
+  await clone(join(await scriptRun(cut), "src"))
+  await rm(join(cut, "CACHEDIR.TAG"))
+  const asideFile = join(root, "untagged-cut.json")
+  await writeFile(asideFile, JSON.stringify({ version: 1, aside: [{ path: cut, ...(await folderIdentity(cut))! }] }))
+  await finishCutRemovals(asideFile, walks)
+  assert.ok(await exists(join(cut, RUN, "out", "src", ".git")), "the untagged folder aside stays, its clone with it")
 })
