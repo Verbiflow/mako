@@ -143,9 +143,12 @@ export type PlacedSection = ResponseSection | { kind: "made"; id: string; media:
  */
 export function isContinuation(message: ChatMessage): SavedContinuation | undefined {
   if (message.role !== "user" || message.steeringFor) return undefined
+  if (continuations.has(message)) return continuations.get(message)
   // Asked of every prompt as the projection runs: a prompt that doesn't open as one is never read whole.
   const first = message.blocks.find((block) => block.type === "text" && block.text)
-  return first?.type === "text" && opensContinuation(first.text) ? savedContinuation(textOf(message.blocks)) : undefined
+  const continued = first?.type === "text" && opensContinuation(first.text) ? savedContinuation(textOf(message.blocks)) : undefined
+  continuations.set(message, continued)
+  return continued
 }
 
 export type ResumedAccount = NonNullable<ReturnType<typeof savedResumeAccount>>
@@ -153,9 +156,19 @@ export type ResumedAccount = NonNullable<ReturnType<typeof savedResumeAccount>>
 /** What a message says when it is Mako's account of calls a resumed turn had already run, known by its header. */
 export function resumedAccount(message: ChatMessage): ResumedAccount | undefined {
   if (message.role !== "user") return undefined
+  if (resumedAccounts.has(message)) return resumedAccounts.get(message)
   const first = message.blocks.find((block) => block.type === "text" && block.text)
-  return first?.type === "text" ? savedResumeAccount(first.text) : undefined
+  const account = first?.type === "text" ? savedResumeAccount(first.text) : undefined
+  resumedAccounts.set(message, account)
+  return account
 }
+
+/*
+ * What each prompt was found to be, once a message: grouping asks it of every prompt each time it runs, and a drawn
+ * message's role, steer and words don't change once it's drawn. A message reconciling makes again is a key of its own.
+ */
+const continuations = new WeakMap<ChatMessage, SavedContinuation | undefined>()
+const resumedAccounts = new WeakMap<ChatMessage, ResumedAccount | undefined>()
 
 /** A user message that is part of the turn it joined, never a request of its own: a steer, or a resume account. */
 function joinsTurn(message: ChatMessage): boolean {
@@ -372,15 +385,17 @@ export function responseSections(
   return sections
 }
 
-/** Takes the setup notes an exchange ends on, after all of its answer. */
-function openingNotes(exchange: Exchange): ExchangeNote[] {
-  let start = exchange.system.length
-  while (start > 0) {
-    const note = exchange.system[start - 1]!
-    if (note.after < exchange.response.length || !note.message.note?.setup) break
-    start--
-  }
-  return exchange.system.splice(start)
+/**
+ * Takes the `run` setup notes an exchange ends on, after all of its answer, placed at the start of the prompt they go
+ * to. Every one of them was placed after the answer as it stands, so where they sit is that length. Notes that are all
+ * the exchange holds go as they are: a prompt nothing answered passes them on whole, so a run of them moves for no more
+ * than one does however many prompts it passes, and each is placed again at most once.
+ */
+function openingNotes(exchange: Exchange, run: number): ExchangeNote[] {
+  if (!run) return []
+  const notes = run === exchange.system.length ? exchange.system : exchange.system.splice(exchange.system.length - run)
+  if (notes === exchange.system) exchange.system = []
+  return exchange.response.length ? notes.map((note) => ({ message: note.message, after: 0 })) : notes
 }
 
 /** A reply's prose as its row draws it (`Response`): its text blocks, one after another. */
@@ -412,6 +427,17 @@ export function toExchanges(
   const exchanges: Exchange[] = []
   const prompts = new Map<string, Exchange>()
   let current: Exchange | null = null
+  // How many setup notes each exchange ends on after all of its answer, kept as its notes and answer grow: found again
+  // at each prompt, a run of N setup notes ahead of N prompts nothing answered was read N times over.
+  const setupRuns = new Map<Exchange, number>()
+  const answer = (exchange: Exchange, message: ChatMessage) => {
+    exchange.response.push(message)
+    setupRuns.delete(exchange)
+  }
+  const place = (exchange: Exchange, note: ExchangeNote) => {
+    exchange.system.push(note)
+    setupRuns.set(exchange, note.after >= exchange.response.length && note.message.note?.setup ? (setupRuns.get(exchange) ?? 0) + 1 : 0)
+  }
 
   for (const message of messages) {
     if (message.role === "user") {
@@ -419,7 +445,7 @@ export function toExchanges(
         ? prompts.get(message.steeringFor)
         : undefined
       if (steered) {
-        steered.response.push(message)
+        answer(steered, message)
         continue
       }
       // Mako's words picking up a turn that was cut short are not a new
@@ -433,7 +459,7 @@ export function toExchanges(
           current = { id: LEAD_EXCHANGE_ID, response: [], system: [], timestamp: message.timestamp }
           exchanges.push(current)
         }
-        current.response.push(message)
+        answer(current, message)
         continue
       }
       if (isContinuation(message)) {
@@ -441,7 +467,7 @@ export function toExchanges(
           current = { id: LEAD_EXCHANGE_ID, response: [], system: [], timestamp: message.timestamp }
           exchanges.push(current)
         }
-        current.response.push(message)
+        answer(current, message)
         prompts.set(message.id, current)
         continue
       }
@@ -454,7 +480,7 @@ export function toExchanges(
           exchanges.unshift(leading)
         }
         current ??= leading
-        leading.response.push(message)
+        answer(leading, message)
         continue
       }
       // A cause nothing answered was delivered with this prompt, as Claude
@@ -466,18 +492,21 @@ export function toExchanges(
       // What a session said as it opened (servers that did not start) is
       // about the prompt it opened for, whichever side of that prompt the
       // harness reported it on: never the end of the answer before it.
-      const opening: ExchangeNote[] = !folded && current && exchanges.at(-1) === current ? openingNotes(current) : []
+      const opening: ExchangeNote[] = !folded && current && exchanges.at(-1) === current ? openingNotes(current, setupRuns.get(current) ?? 0) : []
+      if (current && opening.length) setupRuns.delete(current)
       if (current && opening.length && current.id === LEAD_EXCHANGE_ID && !current.response.length && !current.system.length)
         exchanges.pop()
       current = {
         id: message.requestId ? `acp-request-${message.requestId}` : message.id,
         prompt: message,
         response: [],
-        system: folded?.opener
-          ? [{ message: folded.opener, after: 0 }, ...folded.system]
-          : opening.map((note) => ({ message: note.message, after: 0 })),
+        system: folded?.opener ? [{ message: folded.opener, after: 0 }, ...folded.system] : opening,
         timestamp: message.timestamp,
       }
+      // The notes it opens with end it as they ended what they came from: behind a folded cause, the cause's own run,
+      // and the cause itself too if every note was one.
+      const run = folded?.opener ? setupRuns.get(folded) ?? 0 : opening.length
+      setupRuns.set(current, folded?.opener && run === folded.system.length && folded.opener.note?.setup ? run + 1 : run)
       exchanges.push(current)
       prompts.set(message.id, current)
       continue
@@ -491,7 +520,7 @@ export function toExchanges(
 
     if (message.role === "system" && message.opensTurn) {
       if (current && current.id !== LEAD_EXCHANGE_ID && current.response.length === 0) {
-        current.system.push({ message, after: 0 })
+        place(current, { message, after: 0 })
         continue
       }
       current = {
@@ -518,32 +547,45 @@ export function toExchanges(
       exchanges.push(current)
     }
 
-    if (message.role === "system")
-      current.system.push({ message, after: current.response.length })
-    else current.response.push(message)
+    if (message.role === "system") place(current, { message, after: current.response.length })
+    else answer(current, message)
   }
 
   const byId = new Map(previous.map((exchange) => [exchange.id, exchange]))
   return foldLimitMoves(foldUsageLimits(exchanges)).map((exchange) => {
     const old = byId.get(exchange.id)
-    return old &&
-      old.prompt === exchange.prompt &&
-      old.opener === exchange.opener &&
-      old.direct === exchange.direct &&
-      old.response.length === exchange.response.length &&
-      old.system.length === exchange.system.length &&
-      old.response.every(
-        (message, index) => message === exchange.response[index]
-      ) &&
-      old.system.every(
-        (note, index) =>
-          note.message === exchange.system[index]!.message &&
-          note.after === exchange.system[index]!.after
-      ) &&
-      sameRefused(old.refused, exchange.refused)
-      ? old
-      : exchange
+    return old && sameExchange(old, exchange) ? old : exchange
   })
+}
+
+/**
+ * One comparison for each field of an exchange, each reading its own by name: a field added to `Exchange` fails to
+ * compile until it says how it's compared. Its messages are the projection's, kept or made again by reconciling, so
+ * they're the same objects or not the same; the lists holding them are made for each grouping and compared by what they
+ * hold. A placeholder of a released turn and the turn read back say different things with the same messages.
+ */
+const EXCHANGE_FIELDS = {
+  id: (a, b) => a.id === b.id,
+  unloaded: (a, b) => a.unloaded === b.unloaded,
+  unloadedPrompt: (a, b) => a.unloadedPrompt === b.unloadedPrompt,
+  prompt: (a, b) => a.prompt === b.prompt,
+  opener: (a, b) => a.opener === b.opener,
+  direct: (a, b) => a.direct === b.direct,
+  timestamp: (a, b) => Object.is(a.timestamp, b.timestamp),
+  run: (a, b) => a.run === b.run,
+  refused: (a, b) => sameRefused(a.refused, b.refused),
+  response: (a, b) => a.response.length === b.response.length && a.response.every((message, index) => message === b.response[index]),
+  system: (a, b) =>
+    a.system.length === b.system.length &&
+    a.system.every((note, index) => note.message === b.system[index]!.message && note.after === b.system[index]!.after),
+} satisfies { [Key in keyof Required<Exchange>]-?: (a: Exchange, b: Exchange) => boolean }
+const exchangeFields = Object.values(EXCHANGE_FIELDS)
+
+/** Whether an exchange made again says what one held already does, so the held one can stand. */
+export function sameExchange(a: Exchange, b: Exchange): boolean {
+  if (a === b) return true
+  for (const same of exchangeFields) if (!same(a, b)) return false
+  return true
 }
 
 function sameRefused(left: Exchange["refused"], right: Exchange["refused"]): boolean {
