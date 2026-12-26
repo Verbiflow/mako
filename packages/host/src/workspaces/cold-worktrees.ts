@@ -1,8 +1,10 @@
 import { createHash } from "node:crypto"
-import { mkdir, mkdtemp, realpath, rm } from "node:fs/promises"
+import { mkdir, mkdtemp, readFile, realpath, rm } from "node:fs/promises"
 import { join, sep } from "node:path"
 import { relativeInFolder, strictlyInside } from "../base/real-folders.js"
 import { setImmediate } from "node:timers/promises"
+import { z } from "zod"
+import { writeFileAtomically } from "@mako/lazy/atomic-file"
 import type { MoveCheckpoint } from "@mako/protocol/moves"
 import { hostLog, hostWarn, traceOp } from "../base/host-log.js"
 import { syncArea } from "../base/sync-areas.js"
@@ -57,6 +59,8 @@ interface Deps {
   retired?(): Promise<{ retired: number; restorable: number }>
   /** A checkout's size before it goes, as `du` counts it (clones in full); null when unknown. */
   size?(path: string): Promise<number | null>
+  /** Where the passes' waits for checkouts that failed are kept, so a host restart doesn't try them all again at once. */
+  retries?: string
   now?(): number
 }
 
@@ -78,25 +82,30 @@ const blockers = {
   conflicts: "Resolve the Git conflicts before retiring this checkout.",
   "too-large": "This checkout exceeds the checkpoint size limit. It stays local.",
 }
-interface Retry {
-  reason: keyof typeof blockers
-  registration: string
-  hours: number
-  time: number
-}
+/** What the background pass waits out before trying a checkout again: the blockers, and failures nothing explains. */
+const RETRIED: ReadonlySet<string> = new Set([...Object.keys(blockers), "unverified"])
+
+/** What stopped a checkout last (`Stayed.slug`), and how long the background pass leaves it before trying again. */
+const RetrySchema = z.lazy(() => z.object({
+  path: z.string().min(1),
+  reason: z.string().min(1),
+  registration: z.string().min(1),
+  hours: z.number().positive().max(24),
+  time: z.number().nonnegative(),
+}))
+const RetriesSchema = z.lazy(() => z.object({ version: z.literal(1), retries: z.array(RetrySchema).max(256) }))
+type Retry = Omit<z.infer<typeof RetrySchema>, "path">
 
 interface Stayed {
   why: string
   slug: string
-  /** A blocker the background pass waits out, longer each time it's met again. */
-  blocker?: keyof typeof blockers
 }
 
 /** Why a checkout stayed, from what stopped its retirement. */
 function stayed(error: Error): Stayed {
   const blocker = error instanceof UnavailableSource ? "source" : error instanceof MoveCheckpointError &&
     (error.kind === "too-large" || error.kind === "conflicts") ? error.kind : undefined
-  if (blocker) return { why: blockers[blocker], slug: blocker, blocker }
+  if (blocker) return { why: blockers[blocker], slug: blocker }
   if (error instanceof Kept) return { why: error.message, slug: error.slug }
   return { why: "The checkout could not be verified or retired.", slug: "unverified" }
 }
@@ -122,6 +131,7 @@ export class ColdWorktrees {
   #remaining = new Set<string>()
   // Scheduling hints only. Never cache evidence that a checkout may be removed.
   readonly #retries = new Map<string, Retry>()
+  #retriesRead: Promise<void> | undefined
   /** What this host's retirements freed, as `du` counts each checkout (clones in full). */
   #reclaimed = 0
 
@@ -177,10 +187,14 @@ export class ColdWorktrees {
       return true
     } catch (error) {
       const why = stayed(error instanceof Error ? error : new Error(String(error)))
-      if (why.blocker && background) {
-        const hours = previous?.reason === why.blocker ? Math.min(previous.hours * 2, 24) : 1
+      // A blocker or a failure nothing explains, the background pass waits out, longer each time the same one comes
+      // back: otherwise a checkout that fails every time takes one of the pass's few turns every hour. On 2026-12-26
+      // one Mac's pass retired nothing for hours while 123 checkouts waited, its turns spent on the same failing ones.
+      // A reason Mako keeps a checkout for (the person's keep, work since) is read again each pass instead.
+      if (background && RETRIED.has(why.slug)) {
+        const hours = previous?.reason === why.slug ? Math.min(previous.hours * 2, 24) : 1
         if (this.#retries.size >= 256) this.#retries.delete(this.#retries.keys().next().value!)
-        this.#retries.set(path, { reason: why.blocker, hours, registration: registration(background.members, background.at), time: this.#now() })
+        this.#retries.set(path, { reason: why.slug, hours, registration: registration(background.members, background.at), time: this.#now() })
       }
       return why
     }
@@ -192,14 +206,33 @@ export class ColdWorktrees {
     return this.#pass
   }
 
+  /** The waits an earlier host kept, read once: an unreadable file is no wait, as before it was kept. */
+  #readRetries(): Promise<void> {
+    const file = this.#deps.retries
+    this.#retriesRead ??= file ? readFile(file, "utf8").then((text) => {
+      for (const { path, ...retry } of RetriesSchema.parse(JSON.parse(text)).retries) this.#retries.set(path, retry)
+    }).catch(() => undefined) : Promise.resolve()
+    return this.#retriesRead
+  }
+
+  async #saveRetries(): Promise<void> {
+    const file = this.#deps.retries
+    if (!file) return
+    const retries = [...this.#retries].map(([path, retry]) => ({ path, ...retry }))
+    await writeFileAtomically(file, JSON.stringify(RetriesSchema.parse({ version: 1, retries })), { mode: 0o600 })
+      .catch((error: Error) => hostWarn("storage", "quiet worktrees' retry waits couldn't be kept", { error: error.message }))
+  }
+
   async #run(): Promise<number> {
     const start = performance.now()
+    await this.#readRetries()
     await this.#deps.reanchor?.().catch((error: Error) => hostWarn("storage", "stranded worktrees couldn't be re-anchored", { error: error.message }))
     const account = this.#deps.account()
     const unavailable = account ? await account.unavailable() : "No place holds checkpoints."
     if (unavailable) {
       this.#remaining.clear()
       this.#retries.clear()
+      await this.#saveRetries()
       status.stands({ op: "retire quiet worktrees", outcome: "held", reason: unavailable, fields: { live: this.#checkouts().size, ...await this.#deps.retired?.() } })
       return 0
     }
@@ -261,6 +294,7 @@ export class ColdWorktrees {
       if (result === true) went++
       else blocked.set(result.slug, (blocked.get(result.slug) ?? 0) + 1)
     }
+    await this.#saveRetries()
     const [reason] = [...blocked].sort((a, b) => b[1] - a[1])[0] ?? []
     const blockedCount = [...blocked.values()].reduce((sum, count) => sum + count, 0) + deferred
     status.stands({
