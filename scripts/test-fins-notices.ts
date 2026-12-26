@@ -1269,6 +1269,29 @@ async function wakesWhileAsked(): Promise<void> {
 }
 
 /**
+ * A wake heard while a passive look is on its way, which comes back saying its machine is asleep: the look crossed the
+ * wake, so its Fin is asked again rather than left asleep with nothing to ask it.
+ */
+async function wakeCrossesLook(): Promise<void> {
+  const world = await placed({ linked: false })
+  const { account, mac, cloud, child } = world
+  try {
+    const lists = () => account.calls.filter((call) => call.channel === "mako:agents-list" && call.thread === cloud.thread).length
+    let release = () => {}
+    account.holdCall = new Map([["mako:agents-list", new Promise<void>((resolve) => { release = resolve })]])
+    cloud.asleep = true
+    mac.world.agents.knock()
+    await until("the look on its way", () => lists() === 1)
+    mac.world.agents.cloudThreadAwake(cloud.thread)
+    account.holdCall = undefined
+    release()
+    await until("the look's answer", () => mac.world.store.edges().of(child)?.placed?.unconfirmedAt !== undefined)
+    await until("its Fin asked again, the look having crossed a wake", () => lists() === 2)
+    console.log("wake crosses look: a wake heard while a passive look was out asked its cloud Fin again once it came back asleep")
+  } finally { await world.close() }
+}
+
+/**
  * An idle cloud Fin whose machine sleeps is no Fin "last known working": its list row says nothing of the machine, and a
  * wake heard there asks it nothing, since nothing about it is in doubt.
  */
@@ -1465,6 +1488,7 @@ const cases: Array<[string, () => Promise<void> | void]> = [
   ["asleep-then-awake", asleepThenAwake],
   ["idle-asleep", idleAsleep],
   ["wakes-while-asked", wakesWhileAsked],
+  ["wake-crosses-look", wakeCrossesLook],
   ["devices", deviceToDeviceUnchanged],
 ]
 
