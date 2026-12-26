@@ -504,6 +504,7 @@ export function openWorkspaces(deps: WorkspacesDeps): Workspaces {
         return { scratch: owned.path(thread), data: data.path(thread), ...worktree && { worktree: worktreeCheckout(worktree) } }
       },
       working: () => deps.workingThreads?.() ?? [],
+      ended: (thread) => store.edges().of(thread)?.closedAt !== undefined || threadArchived(store, deps.archived, thread),
       title: (thread) => store.thread(thread)?.title,
       measure: (path, skip) => walks.footprint(path, { skip }),
     })

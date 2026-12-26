@@ -570,6 +570,18 @@ never one per file or write. A Thread that cleans up to under three quarters of 
 it grows back, and one merely hovering around the step isn't. A big, quiet Thread first measured (a first start after
 this update) is taken as it stands, so the person isn't told of every big Thread at once.
 
+The agent told is the one that wrote the files: the Thread or Fin whose root crossed, while it was at work and isn't
+finished. The Thread that started it, its siblings, an idle Thread and a closed or archived Fin hear nothing; only the
+person's notice names them. It hears one line on its next turn, through Mako's note (`makoNote`'s notices), which
+every harness's prompt carries the same way:
+
+> Storage: this Thread's own files on this computer reached 21.4 GB (scratch 18.2 GB, worktree 3.2 GB). Largest:
+> …/scratch/target (12.1 GB), …/scratch/models (4.0 GB). Delete with your shell what your work no longer needs (old
+> builds, downloaded models, renders) and keep what it still uses. You'll hear this again only past 40.0 GB.
+
+The line is kept with the footprint until a turn takes it, so a restart neither loses nor repeats it.
+`scripts/test-footprint-delivery.ts` sends it through LiveConversations and each harness's own input serializer.
+
 ## What Mako writes
 
 macOS keeps a count of what each app writes and files a "disk writes" report past 2, 8, 34 and 137 GB in a day
