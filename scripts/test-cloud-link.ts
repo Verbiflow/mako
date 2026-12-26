@@ -671,6 +671,51 @@ async function unseenArrivals(): Promise<void> {
 await unseenArrivals()
 
 /**
+ * What waits on `reach` hears the link opened before the probe ownership work waiting sends as it opens, which waits
+ * for its connection to be joined: a watched send that waiter makes is probed, and ownership's probe shares that ping.
+ */
+async function reachBeforeOpeningProbe(): Promise<void> {
+  const original = globalThis.WebSocket
+  const sent: unknown[] = []
+  class Socket extends EventTarget {
+    static readonly OPEN = 1
+    static readonly CONNECTING = 0
+    static readonly CLOSED = 3
+    readyState = Socket.CONNECTING
+    constructor() {
+      super()
+      queueMicrotask(() => { this.readyState = Socket.OPEN; this.dispatchEvent(new Event("open")) })
+    }
+    send(data: unknown): void { sent.push(data) }
+    close(): void { this.readyState = Socket.CLOSED; this.dispatchEvent(new Event("close")) }
+  }
+  mock.timers.enable({ apis: ["Date", "setTimeout"] })
+  Reflect.set(globalThis, "WebSocket", Socket)
+  const link = new CloudLink({
+    name: "runtime", url: new URL("http://127.0.0.1/fixture"), token: async () => "fixture", refused() {}, removed() {},
+    signedIn: () => true, onState() {}, attach: () => ({ close() {} }), waiting: () => true,
+  })
+  try {
+    link.start()
+    let sentAtReach: number | undefined
+    const reached = link.reach().then((opened) => {
+      sentAtReach = sent.length
+      if (opened) link.probeIfSilent(0, ANSWER_MS)
+    })
+    await advance(0)
+    await reached
+    assert.equal(sentAtReach, 0, "a reach hears the link opened before ownership's probe goes out")
+    assert.deepEqual(sent, [PING], "ownership's probe shares the ping of the watched send made on hearing it")
+  } finally {
+    link.stop()
+    Reflect.set(globalThis, "WebSocket", original)
+    mock.timers.reset()
+  }
+}
+
+await reachBeforeOpeningProbe()
+
+/**
  * What `SocketArrivals` joins, told of connections made up here on the HTTP client's own channels: a WebSocket is
  * joined to the one live connection at its end, a destroyed one says nothing, and one that closed isn't watched.
  */
@@ -882,7 +927,9 @@ async function heldPeer(): Promise<void> {
       const silent = await probe(asked, false)
       replacedInTime(silent, `${ASKED[asked]}, unanswered`)
       assert.equal(silent.arrivals, "none", `${ASKED[asked]}, unanswered, says nothing reached its connection`)
-      assert.deepEqual(silent.connected, { extensions: "permessage-deflate", arrivals: "seen" }, "each connection says what it negotiated, once")
+      const { watched, ...said } = silent.connected ?? {}
+      assert.deepEqual(said, { extensions: "permessage-deflate", arrivals: "seen" }, "each connection says what it negotiated, once")
+      assert.ok(Number(watched) >= 1, `and how many connections the host watches (${watched})`)
       for (const pastMs of PAST_MS) {
         const held = await probe(asked, true, (deadlineMs) => hold(deadlineMs + pastMs))
         assert.ok(held.kept, `${ASKED[asked]}, answered while this process's loop was held ${pastMs} ms past its deadline, keeps the link`)
@@ -911,9 +958,15 @@ async function heldPeer(): Promise<void> {
     assert.equal(unjoined.connected?.arrivals, "unseen", "a connection that shares its end with another isn't joined to either")
     replacedInTime(unjoined, "a silent link whose arrivals can't be seen")
     assert.equal(unjoined.arrivals, "unseen")
-    // Answers that reach the connection but are never delivered, its threadpool stuck for good: they keep it only until
-    // nothing was delivered for a minute, the bound an idle link has, whether ownership work waits or not. On the mock
-    // clock, past a real compressing peer.
+    /** Real I/O goes on under the mock clock: turns of the loop until `done`, within a hang guard on the real one. */
+    const until = async (done: () => boolean, what: string) => {
+      const guard = performance.now() + OPENS_MS
+      while (!done() && performance.now() < guard) await new Promise<void>((resolve) => setImmediate(resolve))
+      assert.ok(done(), what)
+    }
+    // Answers that reach the connection but are never delivered, its threadpool stuck for good: they keep it only for a
+    // minute from when a probe first finds them undelivered, whether ownership work waits or not. On the mock clock,
+    // past a real compressing peer.
     const undelivered = async (waits: boolean) => {
       let attached = 0
       let socket: WebSocket | undefined
@@ -932,12 +985,6 @@ async function heldPeer(): Promise<void> {
         },
         log: (message, fields = {}) => lines.push({ message, fields, at: Date.now() }),
       })
-      /** Real I/O goes on under the mock clock: turns of the loop until `done`, within a hang guard on the real one. */
-      const until = async (done: () => boolean, what: string) => {
-        const guard = performance.now() + OPENS_MS
-        while (!done() && performance.now() < guard) await new Promise<void>((resolve) => setImmediate(resolve))
-        assert.ok(done(), what)
-      }
       const bytes = () => arrivals.bytesArrived(socket!) ?? 0
       try {
         await answering(true)
@@ -965,8 +1012,9 @@ async function heldPeer(): Promise<void> {
           for (let turn = 0; turn < 5; turn += 1) await new Promise<void>((resolve) => setImmediate(resolve))
           await answers()
         }
-        assert.ok(lines.some((line) => line.message === kept), "an answer not yet delivered keeps it")
-        return { goneMs: gone() && gone()!.at - openedAt, line: gone() }
+        const firstKept = lines.find((line) => line.message === kept)
+        assert.ok(firstKept, "an answer not yet delivered keeps it")
+        return { goneMs: gone() && gone()!.at - openedAt, sinceKeptMs: gone() && gone()!.at - firstKept.at, line: gone() }
       } finally {
         link.stop()
         mock.timers.reset()
@@ -980,8 +1028,48 @@ async function heldPeer(): Promise<void> {
       const waiting = await undelivered(true)
       assert.equal(waiting.line?.message, "cloud held: unanswered while ownership waits; reconnecting", "ownership work waiting doesn't hold off the minute")
       assert.equal(waiting.line?.fields.arrivals, "undelivered", "it says its answers reached the connection but weren't delivered")
-      assert.ok(waiting.goneMs !== undefined && waiting.goneMs > 60_000 && waiting.goneMs <= 60_000 + WAITING_EVERY_MS + SLACK_MS.ownership + 1_000,
-        `while ownership work waits, replaced once nothing was delivered for a minute (${waiting.goneMs} ms)`)
+      assert.ok(waiting.sinceKeptMs !== undefined && waiting.sinceKeptMs >= 60_000 && waiting.sinceKeptMs <= 60_000 + WAITING_EVERY_MS + 1_000,
+        `while ownership work waits, replaced a minute after its answers were first found undelivered (${waiting.sinceKeptMs} ms)`)
+      assert.ok(waiting.goneMs !== undefined && waiting.goneMs <= 60_000 + 2 * WAITING_EVERY_MS + SLACK_MS.ownership + 1_000, `and within about a minute of the threadpool sticking (${waiting.goneMs} ms)`)
+    }
+
+    // A link that survived a pause of more than a minute while ownership work waited: what it was asked just before
+    // was answered during the pause, and the answer is read off its connection, not yet delivered, as the pause ends.
+    // Nothing went undelivered while this process ran, so it's kept. The pause is the mock clock jumping, which leaves
+    // every timer overdue, as a pause does; the answer reaches the connection while this process's loop is held.
+    {
+      let attached = 0
+      let waiting = false
+      const lines: Line[] = []
+      mock.timers.enable({ apis: ["Date", "setTimeout"] })
+      const link = new CloudLink({
+        name: "held", url: new URL(`http://127.0.0.1:${port}/`), token: async () => "token", refused() {}, removed() {}, onState() {},
+        signedIn: () => true, waiting: () => waiting, arrivals, attach: () => { attached += 1; return { close() {} } },
+        log: (message, fields = {}) => lines.push({ message, fields, at: Date.now() }),
+      })
+      try {
+        await answering(true)
+        link.start()
+        await until(() => attached === 1 && lines.some((line) => line.message === "cloud held: connected"), "the link opened")
+        waiting = true
+        // Twice: what a probe found waiting undelivered before the pause before this one was delivered since, so it
+        // doesn't count toward this one's minute.
+        for (const pause of ["first", "second"]) {
+          const asked = lines.length
+          const decided = () => lines.find((line, at) => at >= asked && /ownership waits/.test(line.message))
+          link.checkWaiting()
+          hold(300)
+          mock.timers.setTime(Date.now() + 61_000)
+          mock.timers.tick(0)
+          await until(() => decided() !== undefined, "ownership's probe was decided")
+          assert.equal(decided()?.message, "cloud held: answered while ownership waits, before this host read it; kept",
+            `a link that answered across the ${pause} pause of more than a minute is kept (${JSON.stringify(decided()?.fields)})`)
+          await until(() => link.heard, "its answer was delivered")
+        }
+      } finally {
+        link.stop()
+        mock.timers.reset()
+      }
     }
 
     console.log("Cloud link: to a compressing peer, a link that answered is kept however this process's loop or threadpool held its answer; a silent one is replaced at its deadline")
