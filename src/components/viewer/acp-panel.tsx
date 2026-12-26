@@ -36,6 +36,7 @@ import { ConversationTimeline } from "@/components/transcript/conversation-timel
 import { useKeptEntries } from "@/components/transcript/use-kept-entries"
 import { usePacedProjection } from "./paced-projection"
 import { acp, acpStore, activeLiveAcp, useAcp } from "@/state/acp"
+import { heldAnswerWords, takeBackAnswer, useAnswerHeld, useAnswerSending } from "@/state/live-approvals"
 import { awaitingPeerHistory } from "@/state/acp-state"
 import { scopedAcp, scopedLiveAcp, useConversationScope } from "@/state/conversation-scope"
 import { useThreads } from "@/state/threads"
@@ -658,8 +659,12 @@ function ApprovalsBehind() {
 }
 
 function PermissionInput({ permission }: { permission: LivePermissionRequest }) {
+  // Answered, and not yet taken where it was asked: held while the link to that device is down.
+  const sending = useAnswerSending(permission.id)
+  const held = useAnswerHeld(permission.id)
+  const elsewhere = useAcp((state) => activeLiveAcp(state)?.elsewhere)
   const answer = (option: string | null, answers?: Record<string, string[]>) => {
-    if (activeLiveAcp(acpStore.get())?.permission !== permission) return
+    if (sending || activeLiveAcp(acpStore.get())?.permission !== permission) return
     // The answer that consents to a page opens it here, where the person chose it.
     if (permission.link && option === permission.link.opens) window.open(permission.link.url, "_blank", "noopener,noreferrer")
     acp.answerPermission(option, answers)
@@ -674,8 +679,9 @@ function PermissionInput({ permission }: { permission: LivePermissionRequest }) 
     <AskCard
       askKey={`permission:${permission.id}`}
       data-permission={permission.id}
-      summary={`Waiting for your answer: ${asked}`}
+      summary={sending ? `Sending your answer: ${asked}` : `Waiting for your answer: ${asked}`}
       nav={<ApprovalsBehind />}
+      busy={sending}
       head={
         <>
           {permission.kind ? (
@@ -687,7 +693,10 @@ function PermissionInput({ permission }: { permission: LivePermissionRequest }) 
         </>
       }
       footer={
-        permission.kind === "authentication" ? (
+        held ? (
+          // Held while the device that asked can't be reached: taken back, the card asks again.
+          <AskQuiet data-answer-take-back onClick={() => void takeBackAnswer(permission.id)}>Take back</AskQuiet>
+        ) : permission.kind === "authentication" ? (
           <AskQuiet onClick={() => answer(null)}>Cancel sign-in</AskQuiet>
         ) : null
       }
@@ -705,6 +714,7 @@ function PermissionInput({ permission }: { permission: LivePermissionRequest }) 
         // Said only where there is a "how long" to choose: a plain Allow or Deny says it all.
         <p className="text-label text-faint">Choose how long to allow it.</p>
       ) : null}
+      {sending ? <p data-answer-sending className="text-label text-faint">{held ? heldAnswerWords(elsewhere) : "Sending your answer…"}</p> : null}
       <div className="flex flex-wrap gap-1.5">
         {permission.options.map((option, index) => {
           const allow = option.kind?.startsWith("allow") === true
@@ -715,6 +725,7 @@ function PermissionInput({ permission }: { permission: LivePermissionRequest }) 
               n={index + 1}
               tone={allow && !always ? "primary" : always ? "quiet" : "refuse"}
               data-permission-option={option.kind ?? "other"}
+              disabled={sending}
               onClick={() => answer(option.optionId)}
             >
               {always ? <CheckCheckIcon className="size-3" /> : allow ? <CheckIcon className="size-3" /> : <XIcon className="size-3" />}

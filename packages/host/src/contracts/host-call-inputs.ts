@@ -3260,6 +3260,12 @@ const inputs = {
         clientKey: z.string(),
       }),
     ]),
+  "mako:held-answers": () =>
+    z.tuple([
+      z
+        .object({ conversationId: z.string(), requestId: z.string() })
+        .optional(),
+    ]),
   "mako:hook-act": () =>
     z.tuple([
       sharedInput1(),
@@ -6751,6 +6757,7 @@ const domains = /* @__PURE__ */ new Map<HostChannel, HostMethodDomain>([
   ["mako:harness-update", "harnesses"],
   ["mako:harness-updates", "harnesses"],
   ["mako:harnesses-act", "conversations"],
+  ["mako:held-answers", "conversations"],
   ["mako:hook-act", "tools"],
   ["mako:host-log-path", "application"],
   ["mako:install-update", "application"],

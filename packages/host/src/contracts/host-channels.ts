@@ -328,6 +328,7 @@ export const HOST_CHANNELS = [
   "mako:harness-update",
   "mako:harness-updates",
   "mako:harnesses-act",
+  "mako:held-answers",
   "mako:hook-act",
   "mako:host-log-path",
   "mako:install-update",
