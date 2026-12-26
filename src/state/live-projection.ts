@@ -30,8 +30,6 @@ interface ProjectionCache {
   cursor: { start: number; turn: number; plan: PlanStep[] }
   /** The first of the projection's messages drawn from `cursor.start` on: the tail the next re-projects. */
   messageStart: number
-  /** The projection's newest turn is one exchange from `cursor.start` on, so the next can re-project only that tail. */
-  tail: boolean
   tools: ReturnType<typeof toolInputs>
   /** The base's prompts the requests name (`nativePromptRequestIds`), read when a change of requests asks. */
   names?: Map<string, string>
@@ -165,7 +163,6 @@ function canProjectTail(
   pending?: PendingPrompt[]
 ): boolean {
   if (
-    !held.tail ||
     held.starting ||
     held.input.base !== input.base ||
     held.input.releasedTurns !== input.releasedTurns ||
@@ -234,16 +231,7 @@ function remember(
     if (isTurnStart(block)) turn++
     if (block?.type === "plan") plan = block.entries
   }
-  const opener = input.blocks[start]
   const absolute = start + (input.history?.blockStart ?? 0)
-  const id =
-    opener?.type === "user"
-      ? opener.requestId
-        ? `acp-request-${opener.requestId}`
-        : `acp-user-${absolute}`
-      : opener?.type === "provider-turn"
-        ? `acp-turn-${absolute}`
-        : undefined
   /*
    * The messages end with the ones this projection drew, one for each, in order (`drawn` says where each started), and
    * hold before them what it kept: the saved history, or the messages before the tail it re-projected. So the tail's
@@ -253,8 +241,6 @@ function remember(
   const kept = result.messages.length - drawn.length
   const before = drawn.findIndex((at) => at >= absolute)
   const messageStart = kept + (before === -1 ? drawn.length : before)
-  const unchanged = previous?.cursor.start === start
-  const opened = unchanged ? undefined : id ? result.exchanges.findIndex((exchange) => exchange.id === id) : undefined
   cache.set(result, {
     input: { ...input, session: { ...input.session } },
     pending,
@@ -262,10 +248,6 @@ function remember(
     cursor: { start, turn, plan },
     messageStart,
     tools: toolInputs(result.messages.slice(messageStart)),
-    // A continuation opens the tail only when the turn it continues began before these blocks (in the saved
-    // history), and then it has no exchange of its own: the next projection reads the whole conversation again
-    // rather than lose what came before.
-    tail: !(opened === -1 && opener?.type === "user" && savedContinuation(opener.text)),
   })
 }
 
