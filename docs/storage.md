@@ -231,18 +231,21 @@ Electron's Node, whose `node:fs` takes an `.asar` file for a folder: its `rm` st
 a half-removed `.retired-packages-*` beside them and three scratch generations (1 GiB) held "unconfirmed" for good.
 A scratch pass now finishes a generation renamed aside when the folder there is still the registered one.
 
-The walks and measures read the disk the same way (`disk` and `diskFiles`), and `scripts/check-repo-rules.mjs` keeps
-each walker off `node:fs`. Electron's `node:fs` opens every `.asar` that a read meets, even a single `lstat`, and keeps
-the handle for the rest of the process's life, worker threads included. On 2026-12-26 the host had
+The walks, measures and reads of other folders (checkouts, scratch, caches, artifacts, carries and checkpoints) read
+the disk the same way (`disk` and `diskFiles`), and `scripts/check-repo-rules.mjs` keeps each of those modules off
+`node:fs`. Electron's `node:fs` opens every `.asar` that a read meets, even a single `lstat`, and keeps the handle for
+the rest of the process's life, worker threads included. On 2026-12-26 the host had
 `node_modules/electron/.../default_app.asar` open in 38 checkouts because it had measured their installs. Its own
 open-file check then held 31 Done Threads' build output (71 GB) "in use" on every pass, and worktree retirement and the
-cold pass read the same list. As a backstop, the open-file check (`workspaces/open-files.ts`) leaves out the host's own
-handles on archives, and only those: a file the host has open in a Thread's data still keeps its folder.
-`scripts/test-asar-walks.ts` runs under Electron's binary and fails if any walk leaves an archive open.
+cold pass read the same list. The open-file check (`workspaces/open-files.ts`) still counts the host's own handles,
+archives included. lsof can't tell a handle Electron keeps from a read the host is making that moment (a transfer of
+scratch, an artifact it uploads), so leaving them out would let a pass remove a folder in use.
+`scripts/test-asar-walks.ts` runs under Electron's binary and fails if any of these reads leaves an archive open.
 
-A Thread held because a file is open in it keeps that reason when a later automatic pass sees its starting Thread
-working. Otherwise Maintenance would show "starter working" and offer, under Remove, bytes that the person's Remove
-can't free.
+A Thread held because a file is open in it is looked at again, without walking it, when a later automatic pass sees
+its starting Thread working. It stays "in use" while something still has it open, and becomes "starter working" once
+nothing does. Otherwise Maintenance would offer, under Remove, bytes that the person's Remove can't free, or keep a
+hold that's over.
 
 A Fin made from another Thread's worktree records that worktree as its source. Once that one is gone, the Fin's
 checkout couldn't retire ("Restore the original project before retiring this checkout."). The cold pass points it at

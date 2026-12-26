@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { spawnSync } from "node:child_process"
+import { execFileSync, spawnSync } from "node:child_process"
 import { fstatSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs"
 import { lstat } from "node:fs/promises"
 import { createRequire } from "node:module"
@@ -14,8 +14,7 @@ import { z } from "zod"
  * Under Electron's Node (the host's runtime), `node:fs` opens an `.asar` archive that any read meets, and keeps that
  * handle for the life of the process, workers included. Every checkout's `node_modules/electron` holds one, so the
  * host's own measuring of a Done Thread's installs held that checkout "in use" by its own open-file check, for good
- * (71 GB on one Mac, 2026-12-26). The walks read the disk as it is (`base/physical-files.ts`); this holds them to it,
- * and holds the open-file check to leaving out what the host itself holds that way.
+ * (71 GB on one Mac, 2026-12-26). The walks read the disk as it is (`base/physical-files.ts`); this holds them to it.
  *
  * Plain Node has no archive reading, so this file runs itself again under Electron's binary in Node mode.
  */
@@ -30,6 +29,8 @@ if (!process.versions.electron) {
 const { disk } = await import("@mako/host/base/physical-files")
 const { TreeWalks } = await import("@mako/host/workspaces/tree-walks")
 const { openFilePaths } = await import("@mako/host/workspaces/open-files")
+const { turnChanges } = await import("@mako/host/media/artifact-files")
+const { Git } = await import("@mako/git")
 
 /** An Electron archive with one file, as `node_modules/electron` and every packaged app hold. */
 function archive(): Buffer {
@@ -117,17 +118,34 @@ test("Maintenance's walk where there's no du (Windows) leaves no archive open", 
   if (countable) for (const ino of archives) assert.equal(held(ino), 0)
 })
 
-test("the open-file check leaves out only the host's own archive handles", () => {
+test("a turn's new files, read for its artifacts, are read without opening an archive among them", { skip: !countable && "no /dev/fd" }, async () => {
+  // An agent packaged an app in its checkout, and in scratch: the archive is a file it made, never a folder.
+  const repo = join(root, "artifacts")
+  mkdirSync(repo, { recursive: true })
+  execFileSync("git", ["init", "-q"], { cwd: repo })
+  const built = writeArchive(join(repo, "release", "app.asar"))
+  const scratch = join(root, "artifact-scratch")
+  const made = writeArchive(join(scratch, "build", "app.asar"))
+  const changed = await turnChanges(new Git(), repo, Date.now() - 60_000, [scratch])
+  assert.ok(changed.includes(join(repo, "release", "app.asar")), "the archive in the checkout is one of the turn's files")
+  assert.ok(changed.includes(join(scratch, "build", "app.asar")), "and the one in scratch")
+  for (const ino of [built, made]) assert.equal(held(ino), 0)
+})
+
+test("the open-file check counts the host's own handles like any other's", () => {
   const field = (...parts: string[]) => parts.map((part) => `${part}\0`).join("\n")
   const output = [
     field("p100", "fcwd", `n${checkout}`),
     field("p200", "f12", `n${join(modules, "electron", "dist", "Electron.app", "Contents", "Resources", "default_app.asar")}`, "f13", `n${join(root, "data", "journal.sqlite")}`),
     field("p300", "f9", `n${join(root, "scratch", "Example.app", "Contents", "Resources", "app.asar")}`),
   ].join("")
-  assert.deepEqual(openFilePaths(output, 200), [
+  // lsof can't tell an archive Electron's node:fs keeps open from one the host reads that moment (a transfer of
+  // scratch, an artifact it uploads): leaving either out would let a pass remove a folder in use.
+  assert.deepEqual(openFilePaths(output), [
     checkout,
+    join(modules, "electron", "dist", "Electron.app", "Contents", "Resources", "default_app.asar"),
     join(root, "data", "journal.sqlite"),
     join(root, "scratch", "Example.app", "Contents", "Resources", "app.asar"),
-  ], "the host's archive is left out; a file it writes, and another process's archive (a running app), still count")
-  assert.throws(() => openFilePaths("garbage\0", 200), /incomplete/)
+  ])
+  assert.throws(() => openFilePaths("garbage\0"), /incomplete/)
 })
