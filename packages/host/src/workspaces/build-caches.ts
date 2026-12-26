@@ -196,18 +196,22 @@ type Aside = z.infer<typeof AsideSchema>["aside"][number]
 /**
  * Removes a cache folder: renamed aside in one step first (a rename needs no free space, so this works on a full disk,
  * where writing anything first would fail), then removed. `last` runs just before the rename and throws to keep it.
- * What was renamed must be the folder measured (`identity`) and still tagged, or it's put back. The folder aside is
- * written down after the rename with its identity, as far as the disk lets it, so a removal a crash cut short is
- * finished by the next pass (`finishCutRemovals`), and only for that same folder.
+ * What was renamed must be the folder measured (`identity`), still tagged, and, walked again now that nothing reaches
+ * it by its old name, hold no repository moved in since it was measured; otherwise it's put back. The folder aside is
+ * written down after that with its identity, as far as the disk lets it, so a removal a crash cut short is finished by
+ * the next pass (`finishCutRemovals`), and only for that same folder.
  */
-export async function removeCache(path: string, identity: FolderIdentity, asideFile: string, last: () => void): Promise<void> {
+export async function removeCache(path: string, identity: FolderIdentity, asideFile: string, walks: Walks, last: () => void): Promise<void> {
   const aside = join(dirname(path), `.${basename(path)}.mako-removing-${randomUUID()}`)
   if (!sameIdentity(await folderIdentity(path), identity)) throw new Error("The folder was replaced while it was looked at.")
   last()
   await rename(path, aside)
-  if (!sameIdentity(await folderIdentity(aside), identity) || !await ownFolder(aside) || !await cacheTagged(aside)) {
+  const changed = !sameIdentity(await folderIdentity(aside), identity) || !await ownFolder(aside) || !await cacheTagged(aside)
+    ? "changed as it was moved aside"
+    : await walks.cacheSize(aside, CACHE_WALK_LIMIT).then((size) => size.nestedGit ? "holds a repository now" : size.stopped ? "couldn't be read through again" : undefined, () => "couldn't be read through again")
+  if (changed) {
     const back = await rename(aside, path).then(() => "it was put back", () => `it was left at ${aside}`)
-    throw new Error(`The folder changed as it was moved aside; ${back}.`)
+    throw new Error(`The folder ${changed}; ${back}.`)
   }
   const record: Aside = { path: aside, ...identity }
   await noteAside(asideFile, (list) => [...list, record]).catch(() => undefined)
@@ -217,17 +221,18 @@ export async function removeCache(path: string, identity: FolderIdentity, asideF
 
 /**
  * Each folder aside a removal left: removed when it's still the very folder that removal moved aside (by its name and
- * identity), not a link, with no repository inside. Its tag may be gone, taken by the removal cut short. A record no
- * longer naming that folder is dropped and whatever is there kept.
+ * identity, birth time included, since an inode alone is reused at once on ext4), not a link, with no repository
+ * inside, and still that folder once the walk that says so ends. Its tag may be gone, taken by the removal cut short.
+ * A record no longer naming that folder, or one from a disk that keeps no birth time, is dropped and the folder kept.
  */
 export async function finishCutRemovals(asideFile: string, walks: Walks): Promise<void> {
   for (const record of await readAside(asideFile)) {
-    const here = await folderIdentity(record.path)
-    let drop = !sameIdentity(here, record) || !ASIDE.test(basename(record.path)) || !await ownFolder(record.path)
+    const still = async () => record.born !== undefined && sameIdentity(await folderIdentity(record.path), record) && ASIDE.test(basename(record.path)) && await ownFolder(record.path)
+    let drop = !await still()
     if (!drop) {
       const size = await walks.cacheSize(record.path, CACHE_WALK_LIMIT).catch(() => undefined)
       if (!size || size.stopped) continue
-      if (size.nestedGit) drop = true
+      if (size.nestedGit || !await still()) drop = true
       else drop = await removeTree(record.path).then(() => true, () => false)
     }
     if (drop) await noteAside(asideFile, (list) => list.filter((entry) => entry.path !== record.path)).catch(() => undefined)
