@@ -22,7 +22,7 @@ const JobSchema = z.lazy(() => z.object({
     z.object({ kind: z.literal("allocated"), paths: z.array(z.string()) }),
     z.object({ kind: z.literal("footprint"), path: z.string(), skip: z.array(z.string()), largest: z.number() }),
     z.object({ kind: z.literal("checkout"), path: z.string(), members: z.array(z.string()), marker: z.string(), markerMaxBytes: z.number(), cutoff: z.number(), limit: z.number() }),
-    z.object({ kind: z.literal("cache"), path: z.string(), limit: z.number() }),
+    z.object({ kind: z.literal("cache"), path: z.string(), limit: z.number(), shared: z.array(z.string()).optional() }),
     z.object({ kind: z.literal("tagged"), path: z.string(), depth: z.number(), limit: z.number() }),
   ]),
 }))
@@ -187,7 +187,8 @@ interface CacheSize {
 
 /**
  * The bytes removing the folder at `path` frees: each file's allocated blocks (its size on Windows, which reports none),
- * none for a file with more than one name, since its other name keeps its blocks. Links are not followed. A `.git` of
+ * none for a file with more than one name, since its other name keeps its blocks, nor for one in a folder of `shared`,
+ * whose files share their blocks with a store elsewhere (pnpm's clones), though those are walked. Links are not followed. A `.git` of
  * any case anywhere inside ends the walk: that folder holds a repository, and is never a build's to remove. So does a
  * folder or file that can't be read, which could hide one.
  */
@@ -211,7 +212,7 @@ async function cacheSize(job: Extract<Job, { kind: "cache" }>): Promise<CacheSiz
         if (name.toLowerCase() === ".git") return { ...size, nestedGit: true }
         queue.push(join(path, name))
       }
-    } else if (info.isFile() && info.nlink === 1) size.bytes += onWindows() ? info.size : info.blocks * 512
+    } else if (info.isFile() && info.nlink === 1 && !job.shared?.some((folder) => strictlyInside(folder, path))) size.bytes += onWindows() ? info.size : info.blocks * 512
   }
   return size
 }
