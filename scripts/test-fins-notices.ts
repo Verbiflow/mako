@@ -107,6 +107,8 @@ interface Tree {
   /** Every cloud call the Apex's device made, with whether it was passive. */
   calls: Array<{ channel: string; thread: string; passive: boolean }>
   listReply?: { children: Json[] }
+  /** By channel: a cloud call on it waits for the promise before its machine is asked, so it is still on its way. */
+  holdCall?: Map<string, Promise<void>>
   evidence?(ask: TreeEvidenceAsk): Promise<TreeEvidence>
   apex?: { thread: string; session: string }
   close(): Promise<void>
@@ -249,6 +251,7 @@ function apexDevice(account: Tree, script: Script = () => "Noted."): ApexDevice 
       const there = [...account.machines.values()].find((each) => each.thread === target.thread) ?? account.next
       assert.ok(there, `no machine runs ${target.thread}`)
       account.calls.push({ channel, thread: target.thread, passive: how?.passive === true })
+      await account.holdCall?.get(channel)
       if (there.disconnected) throw new RuntimeDisconnectedError(true)
       if (there.asleep) {
         // A passive look leaves it asleep and answers at once that it is; anything else wakes it.
@@ -1159,6 +1162,104 @@ async function knockLeavesMachinesAsleep(): Promise<void> {
   } finally { await world.close() }
 }
 
+/**
+ * A message to a cloud Fin whose answer was lost: its Apex's device counts it at work under the message's count
+ * (`Placed.epoch`), but the message never reached the machine, whose host still says it heard the start alone. The
+ * Fin reports it's done and its turn ends: each notice says so as it heard (`standing.heard` 1, the edge's epoch 2).
+ * Such a notice can't say how the Fin stands after a message it never heard, so its Apex's device asks its machine,
+ * as it asks a device whose notice is from before a message reached it, and takes the machine's word: idle. Before,
+ * a cloud notice like that was dropped and nothing asked, so the Fin stayed at work here, and once its machine slept
+ * no ask could ever answer: its edge was never idle, so it never closed as finished.
+ */
+async function doneAfterLostMessage(): Promise<void> {
+  const world = await placed()
+  const { account, mac, cloud, apex, child, there, conversation } = world
+  try {
+    cloud.disconnected = true
+    const sent = await mac.world.agents.send(apex.caller, { to: there.name, text: "Also check the lexer.", clientKey: "lost" })
+    assert.ok("refused" in sent && /didn't answer|isn't known|not confirmed/i.test(sent.why), JSON.stringify(sent))
+    cloud.disconnected = false
+    assert.deepEqual([mac.world.store.edges().of(child)?.placed?.working, mac.world.store.edges().of(child)?.placed?.epoch], [true, 2], "at work under the lost message's count")
+    assert.equal(cloud.world.store.edges().of(child)?.remote?.heard ?? 1, 1, "the machine heard the start alone")
+    const told = await cloud.world.agents.report(cloud.world.caller(conversation), { status: "done", summary: "The parser is fixed.", clientKey: "done" })
+    assert.ok(!("refused" in told), JSON.stringify(told))
+    cloud.world.release(conversation)
+    await until("the Fin's turn to end", () => !cloud.world.live.atWork(conversation))
+    await until("its report on the Apex's device", () => summaries(mac, child).includes("The parser is fixed."))
+    await until("the Apex's device to take the machine's word that it's idle", () => mac.world.store.edges().of(child)?.placed?.working === false, 10_000)
+    // Its machine sleeps now: nothing sets it to work again, and it's idle for its edge to close as finished in time.
+    cloud.asleep = true
+    mac.world.agents.knock()
+    await until("the look at a machine asleep", () => account.calls.some((call) => call.channel === "mako:agents-list" && call.passive) && cloud.wakes === 0)
+    assert.equal(mac.world.store.edges().of(child)?.placed?.working, false, "and stays idle while its machine sleeps")
+    console.log("done after a lost message: a cloud Fin's notices from before the message were taken as a reason to ask its machine, which said it was idle")
+  } finally { await world.close() }
+}
+
+/**
+ * What a cloud Fin's notice is not taken for. One from before a message reached its machine is a reason to ask it,
+ * but not while a message is still on its way, since its answer says more. A stop kept for it, or its edge closed
+ * here, is a later word than any queued notice that says it's idle or at work.
+ */
+async function standingSetAside(): Promise<void> {
+  const world = await placed({ linked: false })
+  const { account, mac, cloud, child, there, apex } = world
+  try {
+    const report = await world.report("one", "The parser is ready.")
+    const notice = deliveryOf(there, report, cloud)
+    const post = (seq: number, heard: number, working: boolean) => mac.world.agents.notice({
+      ...notice, standing: { owner: 1, seq, heard, working },
+      from: { ...notice.from, place: { kind: "cloud", thread: cloud.thread, machine: cloud.name, generation: 1 } },
+    }, there.parent)
+    const edge = () => mac.world.store.edges().of(child)
+    const listed = () => account.calls.filter((call) => call.channel === "mako:agents-list").length
+
+    // A message lost on its way: this device counts it, its machine heard the start alone.
+    cloud.disconnected = true
+    const lost = await mac.world.agents.send(apex.caller, { to: child, text: "Also check the lexer.", clientKey: "lost" })
+    assert.ok("refused" in lost, JSON.stringify(lost))
+    cloud.disconnected = false
+    assert.equal(edge()?.placed?.epoch, 2)
+    // Another message, held on its way: the machine's notice from before both isn't asked about meanwhile.
+    const sends = () => account.calls.filter((call) => call.channel === "mako:agents-send").length
+    let release = () => {}
+    account.holdCall = new Map([["mako:agents-send", new Promise<void>((resolve) => { release = resolve })]])
+    const sending = mac.world.agents.send(apex.caller, { to: child, text: "And the tokens.", clientKey: "held" })
+    await until("the second message on its way", () => sends() === 2)
+    const before = listed()
+    assert.deepEqual(await post(2, 1, false), { heard: true })
+    await new Promise((resolve) => setTimeout(resolve, 300))
+    assert.equal(listed(), before, "a notice from before the messages asks nothing while one is on its way")
+    release()
+    account.holdCall = undefined
+    const sent = await sending
+    assert.ok(!("refused" in sent), JSON.stringify(sent))
+    console.log("set aside: a notice from before a message asked its machine nothing while another message was on its way")
+
+    // Its edge closed here: a notice that it's at work, of its newest turn, doesn't open it again.
+    const store = mac.world.store
+    const epoch = edge()!.placed!.epoch ?? 1
+    assert.equal(edge()?.placed?.working, true)
+    store.keepEdge({ ...edge()!, closedAt: Date.now(), closedReason: "Closed here." })
+    assert.notEqual(edge()?.closedAt, undefined)
+    await post(3, epoch, true)
+    assert.notEqual(edge()?.closedAt, undefined, "a queued notice that it's at work doesn't reopen a closed edge")
+    console.log("set aside: a cloud Fin's notice that it was at work left its closed edge closed")
+
+    // A stop kept for it: a notice that it's idle, of its newest turn, doesn't settle the stop or what it does.
+    store.reopenEdge(child, Date.now())
+    cloud.disconnected = true
+    const stopped = await mac.world.agents.stop(apex.caller, { child, reason: "Not needed now." })
+    assert.ok(!("refused" in stopped) || /kept|once/.test(stopped.why), JSON.stringify(stopped))
+    assert.ok(edge()?.placed?.stop, "the stop is kept")
+    assert.equal(edge()?.placed?.working, true)
+    await post(4, edge()!.placed!.epoch ?? 1, false)
+    assert.equal(edge()?.placed?.working, true, "a queued notice that it's idle doesn't stand for a kept stop's answer")
+    assert.ok(edge()?.placed?.stop, "and the stop stays kept")
+    console.log("set aside: a cloud Fin's notice left a stop kept for it, and its work, as they were")
+  } finally { await world.close() }
+}
+
 /** A Fin on another device, its Apex on this one: its notice still goes straight to the Apex's device's runtime, as a device's client, with its start's op. */
 async function deviceToDeviceUnchanged(): Promise<void> {
   const account = await tree()
@@ -1261,6 +1362,8 @@ const cases: Array<[string, () => Promise<void> | void]> = [
   ["saved", savedStanding],
   ["saved-list", () => savedStanding(true)],
   ["knock", knockLeavesMachinesAsleep],
+  ["done-after-lost", doneAfterLostMessage],
+  ["set-aside", standingSetAside],
   ["devices", deviceToDeviceUnchanged],
 ]
 

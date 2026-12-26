@@ -277,8 +277,11 @@ export class PlacedFins {
     if (!standing || !edge?.placed) return
     const epoch = edge.placed.epoch ?? 1
     this.engine.stopHeard(edge)
-    // A queued cloud update can outlive a stop or a new message. It must describe this exact turn.
-    if (edge.placed.target.kind === "cloud" && (standing.heard !== epoch || edge.placed.stop || edge.closedAt !== undefined)) return
+    // A queued cloud update can outlive a stop or a new message. It must describe this exact turn. One from before a
+    // message reached its machine is no word on the turn that message started, but it's no reason to stop asking either:
+    // its machine is asked below, as a device is. Dropped, a message whose answer was lost and that never arrived left
+    // the Fin at work here for good once its machine slept, so its edge never closed as finished.
+    if (edge.placed.target.kind === "cloud" && (standing.heard > epoch || edge.placed.stop || edge.closedAt !== undefined)) return
     const machine = place?.kind === "cloud" ? { name: place.machine, generation: place.generation } : undefined
     const last = edge.placed.machine
     if (last && machine && (last.name !== machine.name || machine.generation < last.generation)) return
