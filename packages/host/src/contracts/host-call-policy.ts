@@ -135,6 +135,8 @@ const reads = [
   "mako:storage",
   /** Previews what each store could give back, measuring with `du`; removes nothing. */
   "mako:storage-plan",
+  /** What Done Threads' build output came to, as the last pass found it. */
+  "mako:done-builds",
   "mako:worktree-review",
   "mako:worktree-review-diffs",
   "mako:worktree-branches",
@@ -468,6 +470,8 @@ const replays = [
   "mako:storage-free",
   /** Sets the same low-disk switch. */
   "mako:storage-budget-set",
+  /** `DoneBuildOutput.run`: a pass asked for while one runs follows it, and finds nothing more to free. */
+  "mako:done-builds-free",
   /** Only the outbox can start another preparation after a disconnect. A cancelled row must stay removed. */
   "mako:cancel-prompt-files",
   /** A verified range is written once and a completed upload never admits a prompt. */

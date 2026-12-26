@@ -67,11 +67,61 @@ Each pass checks eligibility again and leaves anything needing approval alone.
 | --- | --- | --- |
 | Worktrees | A finished Fin's or archived Thread's checkout. It must be clean, quiet for the worktree days, and pushed, landed by a squash merge, or holding no commit of its own. A checkout of several repositories goes whole. | A quiet checkout whose commits are only on this Mac. A ref of Mako's (`refs/mako/retired/<thread>`) keeps those commits from branch deletion and garbage collection. |
 | Installed packages | A finished Fin's or archived Thread's checkout that stays (uncommitted work, or its quiet days not yet up) loses its `node_modules`/`.venv` once quiet a day. | |
+| Build output | A Thread marked Done (by the person, its pull request merging or its issues closing) or archived loses the tagged build caches in its own worktree and scratch, even a checkout kept for its local changes, once Done ten minutes and idle (*Build output of Done Threads*, below). | What a Fin holds while the Thread that started it works, or a Thread Done a moment ago: one Remove in Settings › Maintenance, also the low-disk warning's action. |
 | Shared installs | An install in `installs/<key>` that no checkout's links reach and nothing used for three days, and what a stopped build left. Looked at every six hours (`SharedInstalls.prune`, `docs/git.md`). | |
 | Scratch | Nothing, unless the person turns it on (below). Then: registered scratch some quiet days (three unless they choose) after its Thread finishes, or once it's archived; over its budget (5% of the disk, 10–64 GiB), the roots whose Threads have been quiet longest go first, once quiet half a day, until scratch is a sixteenth under it. | Any root nothing uses and nothing keeps (a `.keep`, a live receipt): what would go by itself, and what only its quiet days keep. |
 | Thread data | Nothing, unless the person turns on scratch removal. Then: a Thread's folder from before scratch had a place of its own, once the Thread is archived, or is a Fin that finished under closed Apexes and stayed quiet, and with "Remove both" a Fin's own data folder too. Looked at hourly. | Those folders, an agent-made `scratch` nothing registered, a finished personal Thread's, a Thread this Mac no longer lists, and a folder's shared app data. |
 | Rewind checkpoints | The oldest past the 8 GiB budget, whatever folder or conversation they're in, except what something still needs (*What a rewind point waits for*, below). This includes checkpoints of removed worktrees and moved branches, and those a worktree took before it was made again at the same path. Those no turn will ever name go within the budget too. Looked at ten minutes after Mako starts, hourly, after turns settle and before each checkpoint; a store over its budget is brought a sixteenth under it in passes seconds apart. | |
 | Update builds | A private build copy no build used for two weeks. | |
+
+### Build output of Done Threads
+
+On 2026-12-25 a PC's `~/.mako` held about 1 TB with 18 GiB free; 577 GiB of it was Cargo `target` folders in finished
+Fins' scratch and worktrees. Scratch removal is the person's to turn on and stays off, and worktree retention keeps a
+checkout with uncommitted changes, so nothing freed them. Done is the signal instead: the person, a merged pull
+request or closed issues already say a Thread's work is finished, and a build cache is the one thing in its folders
+that the next build makes again from what's tracked (`workspaces/done-build-output.ts`).
+
+What goes is recognised as T3 Code recognises it (`workspaces/build-caches.ts`), and every condition must hold:
+
+- the folder holds a `CACHEDIR.TAG` that is a regular file of 4 KB or less starting with
+  `Signature: 8a477f597d28d172789f06886806bc55` (https://bford.info/cachedir/; Cargo, uv and others write it);
+- in a Git checkout, Git ignores it by a rule naming the folder itself (`ls-files --others --ignored --directory`, then
+  `check-ignore`), so a folder whose files are each ignored, or one Git tracks, stays; in scratch outside any repository
+  the tag alone says, unless scratch itself sits in a checkout;
+- it isn't a link or a junction (nor reached through one) and holds no `.git`, of any case, anywhere inside; a folder or
+  file in it that can't be read keeps it, since it could hide one;
+- removing it frees at least 50 MB, a file with another name (a hard link) counting as nothing.
+
+Only a Thread's own worktree under Mako's worktrees folder, while it's still a linked worktree of the main checkout it was
+made from, and its scratch, while it's still the folder registered to the Thread, are looked at: never a main checkout
+a Thread shares, nor a clone or a folder put in their place. Sources, uncommitted and untracked files, models, renders and the rest of scratch stay.
+
+A Thread is looked at every five minutes once it has been Done ten minutes (a merge marks it Done as its agent's turn
+ends, and a mistaken Done is undone in seconds); an archived one, since it went quiet. Nothing goes while its turn runs
+or one is queued, while it continues elsewhere, while a provider, app, kept server or another Thread at work has its
+checkout open, or while a file in the folder is open (on Windows, which has no open-file reading, the rename is refused
+instead). A Fin is held while the Thread that started it works, since it may still build there. Each folder is measured
+again first, the slow step; then everything quick is read again just before it goes, since any of it may have changed
+during the walk: who has the checkout open, which files are open, that Git still ignores the whole folder by its own
+rule with nothing in it tracked, its checkout's HEAD, Git folders and locks (`index.lock`, a worktree's `locked`), and
+that it is still the folder measured (its device, inode and birth time). Whether the Thread still rests, and whether
+another Thread at work shares its checkout, are read last, with nothing waited on between them and the rename. The folder is renamed aside in one step (`.<name>.mako-removing-<uuid>`),
+which needs no free space, so removal works on a full disk where writing anything first would fail; what was renamed must
+be the folder measured, still tagged, and, walked once more now that nothing reaches it by its old name, hold no
+repository moved in since, or it is put back. The folder aside is noted then with its identity, as far as the disk
+allows, and the next pass finishes one a crash cut short only while it is that very folder, birth time included, with no
+repository inside, both before and after the walk that says so; a note naming anything else, or from a disk that keeps
+no birth time, is dropped and the folder kept. Scratch is looked at only where its folder can be told from one made in
+its place (`removableFolder`).
+
+Reopening just works: any turn ends Done (`doneEndsAtWork`), and the build makes its cache again; there is nothing to
+restore and no warning. Every removal is logged (`removed a Done Thread's build output`), and each pass that removed
+something is one line in Settings › Maintenance's recent removals. The rail says it once, faintly, on a project's
+"N done" line ("60.1 GB freed"), from what each Thread freed (`done-builds.json`), with no notice per Thread. Settings ›
+Maintenance has one line: what Done Threads still hold and why, with Remove for what waits only on the person (a Fin
+whose starting Thread works, a Thread Done a moment ago, a refused removal); a working Thread's stays even then. When
+the disk runs low and Done Threads still hold such build output, removing it is the warning's one action.
 
 Scratch and Thread data are off until the person turns removal on in Settings › Maintenance ("Thread scratch and
 Fins' data"). On 2026-12-23 they chose never to have scratch cleared by itself: Threads doing important work keep

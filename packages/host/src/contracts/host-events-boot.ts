@@ -11,6 +11,7 @@ import type { FileEventsService } from "./file-events-service.js"
 import type { McpSignIns } from "./mcp-sign-ins.js"
 import type { ThreadTitleEntry } from "./thread-titles.js"
 import type { ThreadMarkEntry } from "./thread-marks.js"
+import type { DoneBuildsReport } from "./done-builds.js"
 import type { ThreadParentChange } from "./agents.js"
 import type { Entry } from "@mako/sessions/entries"
 import type { WorktreeStep, WorktreeSummary, WorktreeSummaryChanges } from "./thread-worktrees.js"
@@ -293,6 +294,8 @@ type HostEventBody =
   | { type: "thread-titles"; titles: ThreadTitleEntry[] }
   /** Threads the person (or a merged pull request, or their issues closing) marked: their whole marks as they now stand. */
   | { type: "thread-marks"; marks: ThreadMarkEntry[] }
+  /** Done Threads' build output after a pass: what each one's freed, and what's still held and why. Window-wide. */
+  | { type: "done-builds"; report: DoneBuildsReport }
   /** These GitHub issues' links to Threads changed, or GitHub said something new of them (`issueKey`s). Window-wide. */
   | { type: "issue-links"; issues: string[] }
   /** Every deliberate Apex, whenever one is made, changed or let go (`Apexes.list`). */
@@ -354,7 +357,7 @@ type HostEventBody =
 export const REWIND_CUT_SHORT = "A rewind didn't finish when Mako last stopped, so some files may be only partly put back."
 
 /** The one thing a notice's button does: open Settings › Maintenance or Updates, restart Mako, or finish a rewind cut short. */
-export type NoticeAction = { label: string; does: "open-storage" | "open-updates" | "restart" | "recover-rewinds" }
+export type NoticeAction = { label: string; does: "open-storage" | "open-updates" | "restart" | "recover-rewinds" | "free-done-builds" }
 
 /**
  * Every event says which tab it came from.

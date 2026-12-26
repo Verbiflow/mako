@@ -219,6 +219,25 @@ export class ThreadScratch {
     return result.value
   }
 
+  /** The Threads with a folder registered here. */
+  async owners(): Promise<ThreadId[]> {
+    const names = await readdir(this.#deps.registry).catch((): string[] => [])
+    return names.flatMap((name) => { const parsed = ThreadIdSchema.safeParse(name.endsWith(".json") ? name.slice(0, -5) : ""); return parsed.success ? [parsed.data] : [] })
+  }
+
+  /**
+   * The Thread's folder while it's the one registered to it surely enough to remove from (`removableFolder`), read
+   * under its lock: undefined when none is, it's being retired, the folder there now was made in its place, or its disk
+   * keeps no time a folder was made, so a replacement can't be told apart. What only computes the name (`path`) doesn't say.
+   */
+  registered(thread: ThreadId): Promise<string | undefined> {
+    return this.#locked(thread, async () => {
+      const record = await this.#record(thread)
+      if (!record || record.retiring || !record.identity) return undefined
+      return removableFolder(record, await this.#folder(thread)) ? this.path(thread) : undefined
+    }).catch(() => undefined)
+  }
+
   /** Called before a provider launch; an existing unregistered folder is never adopted. */
   ensure(thread: ThreadId): Promise<string> {
     ThreadIdSchema.parse(thread)

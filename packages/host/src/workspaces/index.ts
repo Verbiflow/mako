@@ -8,6 +8,7 @@ import { turnOf } from "../base/poll-answers.js"
 import { ThreadScratch, threadArchived, SCRATCH_PASS_MS, threadDataAncestorsClosed } from "./thread-scratch.js"
 import { declareThreadScratchMethods } from "./thread-scratch-methods.js"
 import { FOOTPRINT_PASS_MS, ThreadFootprints } from "./thread-footprints.js"
+import { DONE_BUILDS_PASS_MS, DoneBuildOutput, type RestingThread } from "./done-build-output.js"
 import { footprintNoticeWords } from "../contracts/thread-footprint.js"
 import { AppOutputHints } from "./app-output-hints.js"
 import type { BuildSlots } from "./build-slots.js"
@@ -178,6 +179,8 @@ export interface Workspaces {
   threadData: ThreadScratch | null
   /** Each Thread's own files here (scratch, data, worktree), measured while it works. */
   footprints: ThreadFootprints | null
+  /** Done Threads' build output, given back once they're Done and idle (`DoneBuildOutput`). */
+  doneBuilds: DoneBuildOutput | null
   /** What agents left in `thread-data/<app key>` before scratch had a root of its own; Settings › Maintenance removes it. */
   appData: AppDataRetention | null
   /** Cold Threads' worktrees, kept as checkpoints on this Mac (and the account on the cloud plan). */
@@ -518,6 +521,62 @@ export function openWorkspaces(deps: WorkspacesDeps): Workspaces {
       if (crossed.length) emit({ type: "notice", level: "info", message: footprintNoticeWords(crossed), action: { label: "Review storage", does: "open-storage" } })
     }, { firstAfterMs: 2 * 60_000 })
   }
+  // Done Threads give back their tagged build caches, kept checkouts and scratch included, once idle (`DoneBuildOutput`).
+  const doneBuilds = !deps.readOnly && store && shared && worktrees ? new DoneBuildOutput({
+    file: join(shared, "done-builds.json"),
+    asideFile: join(shared, "done-builds-aside.json"),
+    git,
+    walks,
+    resting: async () => {
+      const resting = new Map<ThreadId, number>()
+      for (const mark of store.marks()) {
+        const thread = ThreadIdSchema.safeParse(mark.thread)
+        if (mark.status === "done" && mark.statusAt !== null && thread.success) resting.set(thread.data, mark.statusAt)
+      }
+      // Archive goes further than Done: an archived Thread, with a worktree or only scratch, rests since it went quiet.
+      for (const thread of new Set([...store.worktrees().map((row) => row.thread), ...await scratch?.owners() ?? []])) {
+        const quiet = deps.scratchOwner?.(thread)?.quietAt
+        if (!resting.has(thread) && quiet !== undefined && threadArchived(store, deps.archived, thread)) resting.set(thread, quiet)
+      }
+      return [...resting].map(([thread, since]): RestingThread => ({ thread, since }))
+    },
+    stillResting: (thread, since) => {
+      const mark = store.markEntry(thread)
+      return (mark?.status === "done" && mark.statusAt === since) || threadArchived(store, deps.archived, thread)
+    },
+    places: async (thread) => {
+      // Only a worktree of Mako's, linked to the main checkout it was made from (never that checkout, nor a clone put in
+      // its place), and only one no Thread at work shares; scratch only while it's the folder registered to the Thread.
+      const rows = store.worktrees().filter((row) => row.thread === thread && pathInside(worktrees.root, row.path) && !pathInside(row.path, row.repoRoot))
+      const checkout = rows[0] ? worktreeCheckout(rows[0]) : undefined
+      const owned = await scratch?.registered(thread)
+      return { repositories: rows.map((row) => ({ path: row.path, main: row.repoRoot })), ...checkout && { checkout }, ...owned && { scratch: owned } }
+    },
+    quietAt: (thread) => deps.scratchOwner?.(thread)?.quietAt,
+    starter: (thread) => store.edges().of(thread)?.parent,
+    using: async (path, thread) => {
+      if (!deps.retirementUsers || !processes) throw new Error("Live-use checks are unavailable.")
+      const users = await deps.retirementUsers(path, thread)
+      for (const app of await processes.activeRead()) {
+        const checkout = processes.checkoutOf(app.app)
+        if (!checkout || pathInside(path, checkout)) users.push("a running app")
+      }
+      for (const server of await deps.keptServers?.running() ?? [])
+        if (!server.folder || pathInside(path, server.folder)) users.push("a server an agent left running")
+      return users
+    },
+    othersAtWork: (path, thread) => {
+      // Another Thread at work whose worktree is in this checkout or holds it, however either path is spelled.
+      const overlaps = (other: string) => pathInside(path, other) || pathInside(other, path)
+      const row = store.worktrees().find((row) => row.thread !== thread && (overlaps(worktreeCheckout(row)) || overlaps(row.path)) && deps.scratchOwner?.(row.thread) === undefined)
+      return row ? "another Thread at work" : undefined
+    },
+    // Windows has no open-file reading; there, renaming a folder with a file open in it is refused instead.
+    ...!onWindows() && { openFiles },
+    title: (thread) => store.thread(thread)?.title,
+    changed: (report) => emit({ type: "done-builds", report }),
+  }) : null
+  if (doneBuilds) deps.jobs.every("free Done Threads' build output", DONE_BUILDS_PASS_MS, async () => { await doneBuilds.run("done") }, { firstAfterMs: 2 * 60_000 })
   // Reconsider registered worlds left by a crash once conversations have opened, then hourly; with them, what Threads
   // left in their data folders before scratch had a place of its own, once it's expendable now.
   if (scratch) deps.jobs.every("retire owned Thread scratch", SCRATCH_PASS_MS, async () => { await scratch?.run(); await threadData?.run(); await appData?.run() }, { firstAfterMs: 60_000 })
@@ -597,6 +656,7 @@ export function openWorkspaces(deps: WorkspacesDeps): Workspaces {
     scratch,
     threadData,
     footprints,
+    doneBuilds,
     appData,
     cold,
     saved: store && checkpoints ? () => savedWorktrees(store.retiredWorktrees(), checkpoints, (thread) => store.thread(thread)?.title) : null,

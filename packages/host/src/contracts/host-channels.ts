@@ -239,6 +239,8 @@ export const HOST_CHANNELS = [
   "mako:direct-routes",
   "mako:direct-routes-reading",
   "mako:direct-tail",
+  "mako:done-builds",
+  "mako:done-builds-free",
   "mako:element-pick-cancel",
   "mako:element-pick-check",
   "mako:element-pick-freeze",

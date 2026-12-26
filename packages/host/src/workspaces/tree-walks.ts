@@ -57,6 +57,13 @@ interface CheckoutWalkJob {
   limit: number
 }
 
+const CacheSizeSchema = z.lazy(() => z.object({ bytes: z.number(), nestedGit: z.boolean(), stopped: z.string().optional() }))
+/** What removing a build cache frees, whether a repository is inside it, and why its walk stopped early, if it did. */
+export type CacheSize = z.infer<typeof CacheSizeSchema>
+const TaggedSchema = z.lazy(() => z.object({ tagged: z.array(z.string()), repositories: z.array(z.string()), stopped: z.string().optional() }))
+/** The folders a tool tagged as its cache under a root, and the repositories there, each walked no further. */
+export type TaggedFolders = z.infer<typeof TaggedSchema>
+
 type Reply = z.infer<typeof ReplySchema>
 /** A walk asked and not yet answered: what reads its reply, and what fails it. */
 interface Asked {
@@ -69,6 +76,8 @@ type Job =
   | { kind: "allocated"; paths: string[] }
   | { kind: "footprint"; path: string; skip: string[]; largest: number }
   | ({ kind: "checkout" } & CheckoutWalkJob)
+  | { kind: "cache"; path: string; limit: number }
+  | { kind: "tagged"; path: string; depth: number; limit: number }
 
 /**
  * The retention passes' tree walks, run on a worker so the host's main thread only reads their answers: on
@@ -101,6 +110,16 @@ export class TreeWalks {
 
   async checkout(job: CheckoutWalkJob): Promise<CheckoutWalk> {
     return this.#ask({ kind: "checkout", ...job }, CheckoutWalkSchema)
+  }
+
+  /** What removing the folder at `path` frees, a file with another name counted as nothing, reading at most `limit` entries. */
+  async cacheSize(path: string, limit: number): Promise<CacheSize> {
+    return this.#ask({ kind: "cache", path, limit }, CacheSizeSchema)
+  }
+
+  /** The tagged cache folders and the repositories under `path`, to `depth` folders down, reading at most `limit`. */
+  async taggedFolders(path: string, depth: number, limit: number): Promise<TaggedFolders> {
+    return this.#ask({ kind: "tagged", path, depth, limit }, TaggedSchema)
   }
 
   /** Ends the worker; walks still asked fail. */

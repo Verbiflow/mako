@@ -47,6 +47,7 @@ import type { ThreadPurpose } from "./thread-purposes.js"
 import type { ThreadOrigin } from "./thread-origins.js"
 import type { ThreadSplit } from "./thread-splits.js"
 import type { ThreadMarkChange, ThreadMarkEntry } from "./thread-marks.js"
+import type { DoneBuildsPass, DoneBuildsReport } from "./done-builds.js"
 import type { ThreadTitleEntry } from "./thread-titles.js"
 import type { ProjectAppSetup } from "./project-app.js"
 import type { WorktreeRetentionSettings, WorktreeRetentionReport, ThreadWorktrees, WorktreeBranch, WorktreeInventory, WorktreePull, WorktreeReview, WorktreeStartPoint, WorktreeSummariesHeld, WorktreeSummary, WorktreeRemoval, WorktreeRestored, WorktreeUpdate } from "./thread-worktrees.js"
@@ -317,6 +318,8 @@ export function createMakoBridge(transport: BridgeTransport) {
     freeStorage: () => invokeTrustedHost<StorageReport>("mako:storage-free"),
     planStorage: () => invokeTrustedHost<StorageReport>("mako:storage-plan"),
     reclaimStorage: (consent: "now" | "approve", ids: string[]) => invokeTrustedHost<StorageReport>("mako:storage-reclaim", consent, ids),
+    doneBuilds: () => invokeTrustedHost<DoneBuildsReport>("mako:done-builds"),
+    freeDoneBuilds: () => invokeTrustedHost<DoneBuildsPass>("mako:done-builds-free"),
     setStorageBudget: (settings: StorageBudgetSettings) => invokeTrustedHost<StorageReport>("mako:storage-budget-set", settings),
     worktreeReview: (path: string) => invokeTrustedHost<WorktreeReview>("mako:worktree-review", path),
     worktreeReviewDiffs: (path: string) => invokeTrustedHost<{ diffs: GitDiff[]; truncated: number }>("mako:worktree-review-diffs", path),

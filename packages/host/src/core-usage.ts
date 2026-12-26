@@ -216,11 +216,13 @@ export function openUsage({ providerHost, finDefaults, environment, late, shell,
     scratch: () => workspaces.scratch?.budgetReport(),
     threads: async () => await workspaces.footprints?.list() ?? [],
     noticesFile: join(environment.userRoot, "storage-notices.json"),
+    doneBuilds: () => workspaces.doneBuilds?.removableBytes() ?? 0,
     emit,
   })
+  workspaces.doneBuilds?.tellRemovals((outcome) => storage.record(outcome))
   // The fixture desk writes no store and stands in for no one's disk.
   if (!fixtureDesk) storage.schedule(shell.jobs)
-  declareStorageMethods(methods, storage)
+  declareStorageMethods(methods, storage, () => workspaces.doneBuilds)
   declareFootprintMethods(methods, () => ({ watching: watchReadings.reading(), rescans: late.attribution?.rescans() ?? null, journalWriter: late.attribution?.writerMemory(), attributionFailure: late.attribution?.failure() }))
   // Every launch runs Mako's own copy, its vendor's updater off; a start gets it ready first: at once when it's in place,
   // else after the download under way, else after one it begins (`RuntimeUpdates.ready`), so a start never finds no

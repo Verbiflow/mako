@@ -66,6 +66,8 @@ if (window.mako)
     freeStorage: refused,
     planStorage: refused,
     reclaimStorage: refused,
+    doneBuilds: refused,
+    freeDoneBuilds: refused,
     setStorageBudget: refused,
     threadGroups: refused,
     threadTitles: refused,

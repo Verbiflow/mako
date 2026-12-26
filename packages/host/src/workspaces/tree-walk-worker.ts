@@ -3,6 +3,7 @@ import { join } from "node:path"
 import { parentPort } from "node:worker_threads"
 import { z } from "zod"
 import { errorMessage } from "../base/error-message.js"
+import { onWindows } from "../base/platform.js"
 import { strictlyInside } from "../base/real-folders.js"
 
 /*
@@ -21,6 +22,8 @@ const JobSchema = z.lazy(() => z.object({
     z.object({ kind: z.literal("allocated"), paths: z.array(z.string()) }),
     z.object({ kind: z.literal("footprint"), path: z.string(), skip: z.array(z.string()), largest: z.number() }),
     z.object({ kind: z.literal("checkout"), path: z.string(), members: z.array(z.string()), marker: z.string(), markerMaxBytes: z.number(), cutoff: z.number(), limit: z.number() }),
+    z.object({ kind: z.literal("cache"), path: z.string(), limit: z.number() }),
+    z.object({ kind: z.literal("tagged"), path: z.string(), depth: z.number(), limit: z.number() }),
   ]),
 }))
 type Asked = z.infer<typeof JobSchema>
@@ -174,8 +177,78 @@ async function checkoutWalk(job: Extract<Job, { kind: "checkout" }>): Promise<Fo
   return found
 }
 
-function answer(job: Job): Promise<number | Found | FolderFacts[] | Footprint> {
+/** What removing a build cache would free (`build-caches.ts`): a file with another name elsewhere frees nothing. */
+interface CacheSize {
+  bytes: number
+  /** A repository inside it, whose work removing it would take. */
+  nestedGit: boolean
+  stopped?: string
+}
+
+/**
+ * The bytes removing the folder at `path` frees: each file's allocated blocks (its size on Windows, which reports none),
+ * none for a file with more than one name, since its other name keeps its blocks. Links are not followed. A `.git` of
+ * any case anywhere inside ends the walk: that folder holds a repository, and is never a build's to remove. So does a
+ * folder or file that can't be read, which could hide one.
+ */
+async function cacheSize(job: Extract<Job, { kind: "cache" }>): Promise<CacheSize> {
+  const size: CacheSize = { bytes: 0, nestedGit: false }
+  const queue = [job.path]
+  let read = 0
+  while (queue.length) {
+    const path = queue.pop()!
+    if (++read > job.limit) return { ...size, stopped: "The folder holds too many files to measure in one pass." }
+    const info = await lstat(path).catch((error: NodeJS.ErrnoException) => error.code === "ENOENT" ? null : undefined)
+    // Gone since its folder was read: nothing of it to free or to hide. Any other failure could hide a repository.
+    if (info === null) continue
+    if (!info) return { ...size, stopped: "A file in it couldn't be read." }
+    if (info.isDirectory()) {
+      size.bytes += info.blocks * 512
+      const names = await readdir(path).catch(() => undefined)
+      if (!names) return { ...size, stopped: "A folder in it couldn't be read." }
+      for (const name of names) {
+        // Any case: on a disk that ignores it, `.GIT` is the repository's folder too.
+        if (name.toLowerCase() === ".git") return { ...size, nestedGit: true }
+        queue.push(join(path, name))
+      }
+    } else if (info.isFile() && info.nlink === 1) size.bytes += onWindows() ? info.size : info.blocks * 512
+  }
+  return size
+}
+
+/** The folders a walk of scratch found: those a tool tagged as its cache, and the repositories, walked no further. */
+interface Tagged {
+  tagged: string[]
+  repositories: string[]
+  stopped?: string
+}
+
+/**
+ * Under `path`, to `depth` folders down: each folder holding a `CACHEDIR.TAG` (whose text the host reads before it
+ * removes anything), and each holding a `.git`, which the host asks Git about instead. Neither is walked further, nor
+ * is a link. At most `limit` folders are read; what was found before stays.
+ */
+async function taggedFolders(job: Extract<Job, { kind: "tagged" }>): Promise<Tagged> {
+  const found: Tagged = { tagged: [], repositories: [] }
+  let level = [job.path], read = 0
+  for (let depth = 0; depth <= job.depth && level.length; depth++) {
+    const next: string[] = []
+    for (const folder of level) {
+      if (++read > job.limit) return { ...found, stopped: "Scratch holds too many folders to look through in one pass." }
+      const entries = await readdir(folder, { withFileTypes: true }).catch(() => [])
+      if (entries.some((entry) => entry.name.toLowerCase() === ".git")) { found.repositories.push(folder); continue }
+      if (folder !== job.path && entries.some((entry) => entry.name === "CACHEDIR.TAG" && entry.isFile())) { found.tagged.push(folder); continue }
+      for (const entry of entries) if (entry.isDirectory() && !entry.isSymbolicLink()) next.push(join(folder, entry.name))
+    }
+    level = next
+  }
+  return found
+}
+
+function answer(job: Job): Promise<number | Found | FolderFacts[] | Footprint | CacheSize | Tagged> {
   if (job.kind === "folders") return folderFacts(job)
+  if (job.kind === "cache") return cacheSize(job)
+  if (job.kind === "tagged") return taggedFolders(job)
   if (job.kind === "allocated") return allocatedBytes(job.paths)
   if (job.kind === "footprint") return footprint(job)
   return checkoutWalk(job)

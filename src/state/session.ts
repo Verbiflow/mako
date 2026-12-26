@@ -29,6 +29,7 @@ import { applyMcpSignIns, loadMcpSignIns } from "@/state/mcp-sign-ins"
 import { loadUnopened } from "@/state/unopened-conversations"
 import { applyThreadTitles, loadThreadTitles } from "@/state/thread-titles"
 import { applyThreadMarks, loadThreadMarks } from "@/state/thread-marks"
+import { applyDoneBuilds, freeDoneBuilds, loadDoneBuilds } from "@/state/done-builds"
 import { applyApexes, applyApexPlan, applyApexRules, loadApexes } from "@/state/apexes"
 import { applyPauseAll, loadPauseAll } from "@/state/pause-all"
 import { applyWorktreeSummaries, applyWorktreeSummaryChanges, refreshWorktrees, refreshWorktreeSummaries, worktreeSizesWereMeasured } from "@/state/worktrees"
@@ -96,7 +97,7 @@ import {
   writeCache,
   type TabCache,
 } from "@/state/tabs"
-import { workspaceName } from "@/lib/format"
+import { formatBytes, workspaceName } from "@/lib/format"
 import { viewer, viewerStore } from "@/state/viewer"
 import { stage } from "@/state/stage"
 import { applyUpdate, updates } from "@/state/updates"
@@ -474,6 +475,10 @@ function apply(event: HostEvent) {
   }
   if (event.type === "thread-marks") {
     applyThreadMarks(event.marks)
+    return
+  }
+  if (event.type === "done-builds") {
+    applyDoneBuilds(event.report)
     return
   }
   if (event.type === "thread-parents") {
@@ -862,6 +867,18 @@ function act(action: NoticeAction): void {
     )
     return
   }
+  if (action.does === "free-done-builds") {
+    // The toast says what this Remove freed; with nothing freed, Maintenance says what holds the rest.
+    void freeDoneBuilds().then(
+      (pass) => {
+        const freed = pass?.freedBytes ?? 0
+        if (freed) toast.success(`Freed ${formatBytes(freed)} of build output.`)
+        else openSettings("storage")
+      },
+      () => openSettings("storage"),
+    )
+    return
+  }
   if (action.does === "restart") void updates.relaunch()
   else openSettings(action.does === "open-storage" ? "storage" : "updates")
 }
@@ -1033,6 +1050,8 @@ async function loadGroups() {
     loadUnopened().catch(() => undefined),
     quietly("Thread titles", loadThreadTitles).catch((error) => unread("Thread titles", { error })),
     quietly("Thread marks", loadThreadMarks).catch((error) => unread("Thread marks", { error })),
+    // What Done Threads' build output freed, for the rail's "N done"; a host without the reading has none to say.
+    loadDoneBuilds().catch(() => undefined),
     quietly("Apexes", loadApexes).catch((error) => unread("Apexes", { error })),
     quietly("Pause all", loadPauseAll).catch((error) => unread("Pause all", { error })),
   ])
