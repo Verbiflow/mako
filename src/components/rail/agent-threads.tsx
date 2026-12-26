@@ -15,6 +15,9 @@ import { ProjectDragLayer } from "@/components/rail/project-drag-layer"
 import { combinedOrder, orderByHand, placedByHand, useProjectOrder } from "@/state/project-order"
 import { WorkGlyph } from "@/components/rail/work-status"
 import { foldedAsDone, useThreadMarks } from "@/state/thread-marks"
+import { freedBy, useDoneBuilds } from "@/state/done-builds"
+import { formatBytes } from "@/lib/format"
+import { BUILD_CACHE_MIN_BYTES } from "@mako/host/contracts/done-builds"
 import { rowStarted, rowThread } from "@/state/thread-groups"
 import { JUMP_HINT_MS, jumpHintsStart, jumpRow, railThreadRows } from "@/components/rail/rail-keys"
 import { moreFoldersWords, projectHints, railAge, RAIL_GROUPING_WORDS } from "@/lib/rail-marks"
@@ -1492,6 +1495,12 @@ const FolderSection = memo(function FolderSection({
   const folded = doneKeys ? new Set(doneKeys.split("\n")) : null
   const refs = folded ? folder.rows.filter((row) => !folded.has(projectRowKey(row))) : folder.rows
   const doneRefs = folded && showDone ? folder.rows.filter((row) => folded.has(projectRowKey(row))) : []
+  // What their build output gave back, said once on the line, faintly: no notice per Thread.
+  const freed = useDoneBuilds((state) => {
+    if (!folded) return 0
+    const threads = new Set(folder.rows.flatMap((row) => folded.has(projectRowKey(row)) ? rowThread(row, threadOf) ?? [] : []))
+    return freedBy(state.report, threads)
+  })
   const { visible, more } = folderPage(refs, pages)
   const renderRow = (row: ProjectRow) => railRow(row, fold, times, now, "folder")
   const project = folder.cwd === null ? null : { ...folder, cwd: folder.cwd }
@@ -1621,6 +1630,11 @@ const FolderSection = memo(function FolderSection({
               <WorkGlyph status="done" className="text-faint" />
               {folded.size} done
               <ChevronRightIcon className={cn("size-3 transition-transform duration-200 ease-out", showDone && "rotate-90")} />
+              {freed >= BUILD_CACHE_MIN_BYTES ? (
+                <span data-folder-done-freed className="ml-auto pr-2.5 tabular-nums" title="Build output their Threads gave back once Done. Their next build makes it again.">
+                  {formatBytes(freed)} freed
+                </span>
+              ) : null}
             </button>
           ) : null}
           {/* The Done Threads it holds, under it, all of them: they're out of the project's paging. */}
