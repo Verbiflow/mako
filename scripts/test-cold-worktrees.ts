@@ -319,9 +319,52 @@ async function projectCheckout() {
   }
 }
 
+/** A checkout that fails every time waits like a blocked one, and the wait outlives the host. */
+async function waitsOutliveRestarts() {
+  const area = join(root, "restart")
+  const retries = join(root, "restart-retries.json")
+  const rows = Array.from({ length: 4 }, (_, index) => ({
+    path: join(area, String(index)), thread: ThreadIdSchema.parse(randomUUID()),
+    repoRoot: area, project: area, base: "a".repeat(40), branch: "topic", createdAt: 1,
+  }))
+  for (const row of rows) await mkdir(row.path, { recursive: true })
+  const account = new FakeAccount()
+  let now = DAY * 10, attempts = 0
+  const host = () => new ColdWorktrees({
+    root: area, scratch: join(root, "restart-scratch"), now: () => now, retries,
+    worktrees: () => rows, settings: async () => ({ days: 7, kept: [] }),
+    closedFinished: () => false, leadsOpenFins: () => false, quietAt: () => 1,
+    title: () => undefined, using: async () => [], account: () => account, openFiles: async () => [],
+    capture: async () => {
+      attempts++
+      throw new Error("private detail")
+    },
+    retire: async () => assert.fail("a failed capture cannot retire"),
+  })
+  let cold = host()
+  for (let hour = 0; hour < 8; hour++) {
+    await cold.run()
+    now += DAY / 24
+  }
+  assert.equal(attempts, 16, "four failing checkouts run only at hours 0, 1, 3 and 7, not every hour")
+  assert.doesNotMatch(await readFile(retries, "utf8"), /private detail/, "only the reason's slug is kept")
+  // Each restart used to forget the waits, so the same oldest failing checkouts took every turn again.
+  cold = host()
+  await cold.run()
+  assert.equal(attempts, 16, "a host started again keeps the waits")
+  now += DAY / 3
+  await cold.run()
+  assert.equal(attempts, 20, "and tries again once the longest is over")
+  await writeFile(retries, "{")
+  cold = host()
+  await cold.run()
+  assert.equal(attempts, 24, "an unreadable file is no wait")
+}
+
 try {
   await backgroundPass()
   await repeatedBlockers()
+  await waitsOutliveRestarts()
   await projectCheckout()
   const project = join(root, "project"), remote = join(root, "remote.git"), worktree = join(root, "worktrees", "cold")
   await mkdir(project, { recursive: true })
@@ -414,9 +457,9 @@ try {
     }))
     for (const row of rows) await mkdir(row.path)
     const attempts: string[] = []
-    let looks = 0
+    let looks = 0, clock = Date.now()
     const rounds = new ColdWorktrees({
-      root: join(root, "worktrees"), worktrees: () => rows, settings: async () => settings, closedFinished: () => false,
+      root: join(root, "worktrees"), now: () => clock, worktrees: () => rows, settings: async () => settings, closedFinished: () => false,
       quietAt: () => quietAt, leadsOpenFins: () => false, title: () => undefined,
       using: async () => [], openFiles: async () => { looks += 1; return [] }, account: () => account,
       capture: async (row) => { attempts.push(row.path); throw new Error("Too large") },
@@ -428,6 +471,9 @@ try {
     assert.equal(attempts.length, 4)
     assert.equal(await rounds.run(), 0)
     assert.deepEqual(attempts, rows.map((row) => row.path))
+    await rounds.run()
+    assert.equal(attempts.length, 6, "a failed checkout waits an hour before its next try")
+    clock += 3_600_000
     await rounds.run()
     assert.deepEqual(attempts.slice(6), attempts.slice(0, 4), "failures are reconsidered next round")
 

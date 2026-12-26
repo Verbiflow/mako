@@ -610,6 +610,7 @@ export function openWorkspaces(deps: WorkspacesDeps): Workspaces {
       await worktrees.remove(member.path, "finished", checkpoints)
     },
     scratch: join(shared, "cold-checkpoints"),
+    retries: join(shared, "cold-worktree-retries.json"),
   }) : null
   if (worktrees && checkpoints) worktrees.followColdCheckpoints((sha256, file) => checkpoints.read(sha256, file))
   // Hourly, a few at a time. Checkpoints no retired worktree names any longer go a week after they were kept.
