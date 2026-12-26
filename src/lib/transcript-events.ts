@@ -169,15 +169,39 @@ function glyphOf(note: TranscriptEvent): EventGlyph {
  * line beside it says which. One that does fail says so in the queue. Everything else that failed stays a failure.
  */
 export function limitFailure(note: Pick<TranscriptEvent, "label" | "detail">): boolean {
-  return note.label === TURN_FAILED && usageLimitWords(note.detail)
+  return kindOf(note).limitFailure
 }
 
 /**
  * A line saying what came of a limit: the Thread's "Moved to …", the tree's "… ran out …", or "Waited until …" once a
  * wait for its reset ended.
  */
-function saysMove(note: Pick<TranscriptEvent, "label">): boolean {
-  return note.label.startsWith("Moved to ") || note.label.startsWith("Continued on ") || note.label.startsWith("Switched to ") || note.label.startsWith(WAITED_UNTIL) || / ran out( until |$)/.test(note.label)
+function saysMove(note: Pick<TranscriptEvent, "label" | "detail">): boolean {
+  return kindOf(note).move
+}
+
+/** What a note says of a limit, read once from its words. */
+interface NoteKind {
+  limitFailure: boolean
+  move: boolean
+}
+
+/*
+ * Each note's, once a note: grouping asks of every note each time it runs, and a drawn note's words don't change once
+ * it's drawn. A note drawn again is a key of its own.
+ */
+const noteKinds = new WeakMap<Pick<TranscriptEvent, "label" | "detail">, NoteKind>()
+
+function kindOf(note: Pick<TranscriptEvent, "label" | "detail">): NoteKind {
+  const known = noteKinds.get(note)
+  if (known) return known
+  const { label } = note
+  const kind: NoteKind = {
+    limitFailure: label === TURN_FAILED && usageLimitWords(note.detail),
+    move: label.startsWith("Moved to ") || label.startsWith("Continued on ") || label.startsWith("Switched to ") || label.startsWith(WAITED_UNTIL) || / ran out( until |$)/.test(label),
+  }
+  noteKinds.set(note, kind)
+  return kind
 }
 
 /**

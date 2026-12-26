@@ -153,5 +153,47 @@ const said = (exchanges: Exchange[]) => exchanges.map((exchange) => ({ id: excha
   for (const [name, messages, expected] of shapes) pin(`note placement: ${name}`, isDeepStrictEqual(said(toExchanges(messages)), expected))
 }
 
-assert.deepEqual(misses, [], `A step-by-step projection said what a fresh one doesn't:\n${misses.join("\n")}`)
+/*
+ * Grouping finds what each prompt and note is once a message. Observed in grouping alone (`toExchanges`), through
+ * getters on the messages' blocks, which only that finding reads there, and on the notes' words: reconciling and the
+ * projection's own reads of its newest blocks are elsewhere, and not counted.
+ */
+function watchedPrompt(id: string, text = id): { message: ChatMessage; reads: () => number } {
+  let count = 0
+  const blocks: ChatMessage["blocks"] = [{ type: "text", text }]
+  const message: ChatMessage = { id, role: "user", blocks }
+  Object.defineProperty(message, "blocks", { get: () => (count++, blocks), enumerable: true })
+  return { message, reads: () => count }
+}
+
+// unchanged-prompts-zero-classification: 50 turns grouped once, then grouped again 20 times as the last one grows.
+{
+  const turns = Array.from({ length: 50 }, (_, index) => ({ prompt: watchedPrompt(`p${index}`), answer: answer(`a${index}`) }))
+  const failure = counted("limit", { label: "Turn failed", detail: "You've hit your usage limit" })
+  const settled = [...turns.flatMap((turn) => [turn.prompt.message, turn.answer]), failure]
+  let grouped = toExchanges(settled)
+  const before = turns.reduce((sum, turn) => sum + turn.prompt.reads(), 0)
+  reads.label = 0
+  for (let step = 0; step < 20; step++) grouped = toExchanges([...settled, answer(`more${step}`)], grouped)
+  const again = turns.reduce((sum, turn) => sum + turn.prompt.reads(), 0) - before
+  pin(`unchanged-prompts-zero-classification: ${again} reads of 50 settled prompts over 20 groupings, none`, again === 0)
+  pin(`unchanged-prompts-zero-classification: ${reads.label} reads of a settled note's words over 20 groupings, none`, reads.label === 0)
+}
+
+// new-prompt-once, new-note-once: found the first time grouping meets it, and not again.
+{
+  const fresh = watchedPrompt("fresh")
+  const failure = counted("fresh-limit", { label: "Turn failed", detail: "You've hit your usage limit" })
+  reads.label = 0
+  let grouped = toExchanges([fresh.message, failure])
+  const first = fresh.reads()
+  const firstLabels = reads.label
+  for (let step = 0; step < 5; step++) grouped = toExchanges([fresh.message, failure, answer(`next${step}`)], grouped)
+  pin("new-prompt-once: read the first time", first > 0)
+  pin(`new-prompt-once: ${fresh.reads() - first} reads in 5 more groupings, none`, fresh.reads() === first)
+  pin("new-note-once: read the first time", firstLabels > 0)
+  pin(`new-note-once: ${reads.label - firstLabels} reads in 5 more groupings, none`, reads.label === firstLabels)
+}
+
+assert.deepEqual(misses, [], `These didn't hold:\n${misses.join("\n")}`)
 console.log("projection tail: a released turn read back, and every tail, project as a fresh projection does")

@@ -143,9 +143,12 @@ export type PlacedSection = ResponseSection | { kind: "made"; id: string; media:
  */
 export function isContinuation(message: ChatMessage): SavedContinuation | undefined {
   if (message.role !== "user" || message.steeringFor) return undefined
+  if (continuations.has(message)) return continuations.get(message)
   // Asked of every prompt as the projection runs: a prompt that doesn't open as one is never read whole.
   const first = message.blocks.find((block) => block.type === "text" && block.text)
-  return first?.type === "text" && opensContinuation(first.text) ? savedContinuation(textOf(message.blocks)) : undefined
+  const continued = first?.type === "text" && opensContinuation(first.text) ? savedContinuation(textOf(message.blocks)) : undefined
+  continuations.set(message, continued)
+  return continued
 }
 
 export type ResumedAccount = NonNullable<ReturnType<typeof savedResumeAccount>>
@@ -153,9 +156,19 @@ export type ResumedAccount = NonNullable<ReturnType<typeof savedResumeAccount>>
 /** What a message says when it is Mako's account of calls a resumed turn had already run, known by its header. */
 export function resumedAccount(message: ChatMessage): ResumedAccount | undefined {
   if (message.role !== "user") return undefined
+  if (resumedAccounts.has(message)) return resumedAccounts.get(message)
   const first = message.blocks.find((block) => block.type === "text" && block.text)
-  return first?.type === "text" ? savedResumeAccount(first.text) : undefined
+  const account = first?.type === "text" ? savedResumeAccount(first.text) : undefined
+  resumedAccounts.set(message, account)
+  return account
 }
+
+/*
+ * What each prompt was found to be, once a message: grouping asks it of every prompt each time it runs, and a drawn
+ * message's role, steer and words don't change once it's drawn. A message reconciling makes again is a key of its own.
+ */
+const continuations = new WeakMap<ChatMessage, SavedContinuation | undefined>()
+const resumedAccounts = new WeakMap<ChatMessage, ResumedAccount | undefined>()
 
 /** A user message that is part of the turn it joined, never a request of its own: a steer, or a resume account. */
 function joinsTurn(message: ChatMessage): boolean {
