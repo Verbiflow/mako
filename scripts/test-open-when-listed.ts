@@ -1491,6 +1491,28 @@ await test("a plan built in a new session of a conversation replying through ano
   }
 })
 
+await test("a plan built in a new session, replying through another agent, still takes a kept tab on the planning agent out of its plan mode", async () => {
+  const build = await planBuild(2057)
+  try {
+    const live = acpStore.get().conversations[build.a.session.id]
+    assert.ok(live?.kind === "live")
+    // Pressed + while Claude planned, and picked Claude in the tab; then the reply went to an earlier Codex binding.
+    const left = { id: crypto.randomUUID(), thread: build.a.threadId!, cwd: build.a.session.cwd, title: "Planning", harness: live.harness, access: { harness: live.harness, mode: "plan" } }
+    threadGroupsStore.set({ drafts: { ...threadGroupsStore.get().drafts, [left.thread]: left } })
+    const binding = (id: string, provider: string) => ({ id, provider, nativeId: `native-${id}`, path: `/${provider}/${id}`, coveredBlocks: 0, includesBase: true })
+    const control = { merges: [], transfers: [], activeBindingId: "own", bindings: [binding("own", live.harness), binding("earlier", "codex")] }
+    acpStore.set({ conversations: { ...acpStore.get().conversations, [live.key]: { ...live, control, replyBindingId: "earlier" } } })
+    await build.build()
+    const draft = threadGroupsStore.get().drafts[build.a.threadId!]
+    assert.ok(draft)
+    assert.equal(draft.id, left.id, "the tab the person left is the one reused")
+    assert.equal(draft.harness, live.harness, "on the agent they picked in it")
+    assert.notEqual(draft.access?.mode, "plan", "and out of that agent's plan mode, though the reply goes to another")
+  } finally {
+    build.done()
+  }
+})
+
 await test("a plan built in a new session, the person moving the screen without an open during the cancel, as a shared link does, keeps what they moved to", async () => {
   const build = await planBuild(2043)
   try {

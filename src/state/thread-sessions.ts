@@ -530,8 +530,11 @@ export interface SessionPlace {
   /** The agent the draft starts with, unless it already has a pick of its own. */
   harness?: string
   access?: SessionDraft["access"]
-  /** A mode the draft mustn't start in, a build's plan mode: a tab the Thread kept in it takes `access` instead. */
-  notIn?: SessionDraft["access"]
+  /**
+   * For a build: what a tab the Thread kept starts in instead of its own access, when that's its agent's plan mode
+   * (pressed + while planning); undefined, it keeps its own. Asked as the tab is reused, of the agent it's on by then.
+   */
+  outOfPlan?: (harness: string, access: NonNullable<SessionDraft["access"]>) => { access: SessionDraft["access"] } | undefined
 }
 
 /**
@@ -571,13 +574,13 @@ export function placeOf(live: AcpConversation | undefined, ref: ThreadRef | unde
 }
 
 /** The draft beside `place`'s Thread: the one it has, else a fresh one, reusing an empty Session a failed start left. */
-function draftBeside({ thread, cwd, title, harness, access, notIn }: SessionPlace): SessionDraft {
+function draftBeside({ thread, cwd, title, harness, access, outOfPlan }: SessionPlace): SessionDraft {
   const { drafts, groups } = threadGroupsStore.get()
   const kept = drafts[thread]
   if (kept) {
     const named = kept.harness || !harness ? kept : { ...kept, harness }
-    if (!notIn || kept.access?.harness !== notIn.harness || kept.access.mode !== notIn.mode) return named
-    return { ...named, access }
+    const instead = outOfPlan && named.harness && kept.access ? outOfPlan(named.harness, kept.access) : undefined
+    return instead ? { ...named, access: instead.access } : named
   }
   const empty = groups[thread]?.sessions.find((session) => !session.started)
   return {
