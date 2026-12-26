@@ -49,6 +49,7 @@
     "./account-home": "./dist/account-home.js",
     "./source-project": "./dist/source-project.js",
     "./attribution": "./dist/attribution.js",
+    "./local-folder": "./dist/local-folder.js",
     "./ids": "./dist/ids.js",
     "./map-limit": "./dist/map-limit.js",
     "./cloud-fins": "./dist/cloud-fins.js",

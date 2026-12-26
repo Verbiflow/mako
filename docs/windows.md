@@ -72,6 +72,7 @@ Live [device connections](device-network.md) and provider resume need separate c
 | Stopping the host | SIGTERM | SIGTERM | `mako-host stop` (Windows has no SIGTERM), Ctrl-Break | `prove.mjs`, the installer smoke |
 | Sign-in flows that need a terminal | `script` | `script` | A ConPTY bridge | `test-windows-launch.ts` (the bridge, not a real sign-in) |
 | Projects by typed path | `/…`, `~/…` | Same | Also `C:\…`, `C:/…`, `~\…`; shares are opened only when asked, device paths never | `test-host-paths.ts` |
+| A harness's folder in the extended spelling | — | — | Codex reports `\\?\C:\…`. The host takes it in as `C:\…` (`drivePath`) wherever it arrives: the catalog's listed rows, Codex's thread replies, saved journals and the thread index. The window converts what's on screen too, for a device on an older build | `test-harness-folder-spelling.ts`, `test-codex-protocol.ts`, `test-stage-layout.ts`, `test-outside-worktrees.tsx` |
 | A Thread's app (`thread-processes`) | `ps` | `ps`, `/proc` | One CIM query, kept 1.5 s; ports by `Get-NetTCPConnection` | `prove-thread-app.ts` |
 | Local Control (`mako-control`) | Unix socket | Unix socket | `mako-control.cmd`, proven pipes, a relay to the task's worker | `prove.mjs`, the installer smoke |
 | Computer use | cua-driver (AX) | cua-driver (AT-SPI, X11) | cua-driver for Windows (UI Automation), shipped beside `Mako.exe`, proving itself to the host | `windows-control.yml`, the installer smoke |
@@ -150,6 +151,11 @@ A cached Session view is a completed SQLite database. On Windows each reader ope
 link. On volumes without hard links it makes a private copy instead, at the cost of extra disk space and I/O.
 Mako can then replace the published file while the reader finishes paging its previous version. Closing the
 reader removes its link or copy. A later sweep retries cleanup if the file is still locked or the process exits.
+Because no reader holds the published file itself open, the file that replaces it can get the same file number:
+a FAT volume's file IDs are a place in the folder, and its creation times tunnel to a file renamed into a name
+just freed. So on Windows a view held under a file's number that isn't the one asked for is read from the file
+again, and kept only if the file is still the one it was read from. On macOS and Linux a reader holds the file
+itself, so its number can't be given to another file while the view is open.
 The cross-platform workflow checks uploads, view replacement and cleanup with synthetic Sessions in
 `packages/sessions/test/session-files.mjs`.
 

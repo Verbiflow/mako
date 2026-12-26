@@ -5486,3 +5486,38 @@ test("a Session at work has its head read again at most once a minute, and soon 
   await advance(500)
   assert.equal(heads, 3, "the head after its turn ends goes within the ordinary refresh")
 })
+
+// The account says a device linked again after each call refused as off, so a read out to a device that's up is left
+// to finish; one that then fails as the link before dropped would wait for a word that came already
+// (review-f5-delta2's F7: nothing then cleared the pause until this Mac relinked).
+for (const linked of [true, false])
+  test(`a read that fails as its link dropped ${linked ? "after the account said its device linked again is read again" : "with no word since waits for one"}`, async (t) => {
+    const advance = clock(t)
+    const row = listed()
+    const reader = new LiveHistoryReader()
+    const calls: string[] = []
+    const out = Promise.withResolvers<void>()
+    const cache = open(t, folder(t), {
+      authorized: () => true,
+      read: async (key, input) => {
+        calls.push(key.conversation)
+        if (calls.length === 1) {
+          await out.promise
+          throw new OwnerUnavailableError(false)
+        }
+        return reader.read(key.conversation, input, async () => snapshot({ ...row, ...key }))
+      },
+    })
+    cache.update(row)
+    await advance()
+    await advance(500)
+    assert.equal(calls.length, 1, "a read is out")
+    if (linked) cache.linked(row.device)
+    out.resolve()
+    await advance()
+    await advance(500)
+    await advance(60_000)
+    assert.equal(cache.paused(row.device), !linked)
+    assert.equal(calls.length, linked ? 2 : 1, linked ? "read again" : "until a word says the device is back")
+    if (linked) assert.ok(await capture(cache, row))
+  })

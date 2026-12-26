@@ -33,6 +33,8 @@ export const SessionDetailSchema = z.lazy(() => z.object({
   merged_into: z.string().nullable(),
 }))
 export const MembershipRowSchema = z.lazy(() => z.object({ thread_id: z.string() }))
+/** A journal's Session and the Thread that Session is a member of. */
+export const JournalHomeRowSchema = z.lazy(() => z.object({ session_id: z.string(), thread_id: z.string() }))
 export const ThreadRowSchema = z.lazy(() => z.object({
   id: z.string(),
   owner_id: z.string(),

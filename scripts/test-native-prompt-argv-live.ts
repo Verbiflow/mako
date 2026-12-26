@@ -15,7 +15,6 @@ import assert from "node:assert/strict"
 import { spawn, execFileSync } from "node:child_process"
 import { existsSync } from "node:fs"
 import { mkdir, readdir, symlink } from "node:fs/promises"
-import { homedir } from "node:os"
 import { join } from "node:path"
 import { normalizeCursorSdkModels } from "@mako/sessions"
 import { NativeStores } from "@mako/sessions/read-only-sqlite"
@@ -33,6 +32,8 @@ import { sandboxed, type Sandbox } from "./harness-sandbox.ts"
 import { pointAt, SCRIPTED_GETS } from "./scripted-harness-env.ts"
 import { scriptedModel } from "./scripted-model.ts"
 import { scriptedWindsurf } from "./scripted-windsurf.ts"
+import { realModelsFor } from "./lib/real-models.mjs"
+import { personSignInFile } from "./scratch-harness-home.ts"
 
 const ANSWER = "scripted answer for the prompt check"
 const stores = new NativeStores(false)
@@ -145,8 +146,10 @@ const checks = {
     })
   },
   async devin() {
-    const signedIn = join(homedir(), ".local/share/devin/credentials.toml")
     if (!devinExecutable()) return "not installed; skipped"
+    // Its model is scripted, but Devin starts only signed in, and the sign-in linked here is the person's account.
+    if (!realModelsFor("prompt arguments on Devin", "nothing to a model, but signs Devin in as the person")) return "needs the person's sign-in; skipped"
+    const signedIn = personSignInFile(".local/share/devin/credentials.toml")
     if (!existsSync(signedIn)) return "not signed in; skipped"
     return sandboxed("prompt-argv", "devin", async (sandbox) => {
       const heard: string[] = []

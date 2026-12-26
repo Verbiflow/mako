@@ -109,8 +109,34 @@ function read(path, text, files) {
   const functions = []
   const late = []
   const local = new Set()
-  /** A name this file gives a function that's named elsewhere (`const back = backToApex`): what it names. */
+  /**
+   * The names this file gives a function that's named elsewhere (`const back = backToApex`), by the block they're
+   * declared in, each with what it names: a use reads the nearest one around it, as the language does, so the same
+   * name given another function elsewhere in the file neither adds a finding nor hides one.
+   */
   const aliases = new Map()
+  /** The block, function or file a declaration made at `node` belongs to. */
+  const scopeOf = (node) => {
+    let at = node.parent
+    while (at && !(ts.isBlock(at) || ts.isSourceFile(at) || ts.isModuleBlock(at) || ts.isCaseBlock(at) || ts.isFunctionLike(at))) at = at.parent
+    return at
+  }
+  /**
+   * What a name stands for once every alias around it is followed: `back` in `const go = back; const back = open`
+   * is `open`. A chain that comes back on itself (code the type checker refuses) stops where it would repeat.
+   */
+  const unalias = (node) => {
+    const seen = new Set()
+    let at = node
+    while (ts.isIdentifier(at) && !seen.has(at)) {
+      seen.add(at)
+      let named
+      for (let scope = at.parent; scope && !named; scope = scope.parent) named = aliases.get(scope)?.get(at.text)
+      if (!named) break
+      at = named
+    }
+    return at
+  }
   /** A name this file binds to another module's export (`*` for the module itself). */
   const imported = new Map()
   const bind = (pattern, module) => {
@@ -134,8 +160,10 @@ function read(path, text, files) {
       return
     }
     if (ts.isVariableDeclaration(node) && node.initializer && importOf(node.initializer)) bind(node.name, importOf(node.initializer))
-    if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && node.initializer && (ts.isIdentifier(node.initializer) || ts.isPropertyAccessExpression(node.initializer)))
-      aliases.set(node.name.text, node.initializer)
+    if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && node.initializer && (ts.isIdentifier(node.initializer) || ts.isPropertyAccessExpression(node.initializer))) {
+      const scope = scopeOf(node)
+      aliases.set(scope, (aliases.get(scope) ?? new Map()).set(node.name.text, node.initializer))
+    }
     if (ts.isFunctionLike(node) && node !== fn && "body" in node && node.body) {
       const call = node.parent && ts.isCallExpression(node.parent) && node.parent.arguments.includes(node) ? node.parent : undefined
       const later = call !== undefined && LATER.test(ts.isPropertyAccessExpression(call.expression) ? call.expression.name.text : call.expression.getText(source))
@@ -191,7 +219,7 @@ function read(path, text, files) {
     }
     if (ts.isCallExpression(node)) {
       const callee = calleeOf(node, source)
-      const taking = TAKES.test(callee) || (ts.isIdentifier(node.expression) && aliases.has(node.expression.text) && TAKES.test(aliases.get(node.expression.text).getText(source)))
+      const taking = TAKES.test(callee) || (ts.isIdentifier(node.expression) && TAKES.test(calleeOf({ expression: unalias(node.expression) }, source)))
       const where = namesOf(fn)[0] ?? "(anonymous)"
       if (state.late) {
         if (!marked(node, fn, source)) late.push({ line: at(node), call: callee, target: node.expression, in: where, direct: taking || writesScreen(node, source) })
@@ -218,8 +246,8 @@ function read(path, text, files) {
     while (ts.isParenthesizedExpression(target) || ts.isNonNullExpression(target)) target = target.expression
     if (ts.isIdentifier(target)) {
       if (local.has(target.text)) return `${path}#${target.text}`
-      const named = aliases.get(target.text)
-      if (named && named !== callee) return resolve(named)
+      const named = unalias(target)
+      if (named !== target) return resolve(named)
       const from = imported.get(target.text)
       return from && from.name !== "*" ? `${from.file}#${from.name}` : undefined
     }
@@ -306,6 +334,10 @@ if (process.argv.includes("--test")) {
   assert.deepEqual(said("function back() { personNow() }\nasync function f() { await x(); [k].forEach(() => back()) }"), ["2: back"], "one that takes it, called in a callback handed on late")
   assert.deepEqual(said("function back() { personNow() }\nasync function f() { const go = back; await x(); go() }"), ["2: go"], "one that takes it, by another name")
   assert.deepEqual(said("async function f() { const take = personNow; await x(); acp.open(take(), k) }"), ["1: take"], "personNow by another name")
+  assert.deepEqual(said("function back() { personNow() }\nasync function f() { const go = back; const again = go; await x(); again() }"), ["2: again"], "through a chain of names")
+  assert.deepEqual(said("async function f() { const p1 = p2; const p2 = p1; await x(); p1() }"), [], "names that alias each other, which the type checker refuses, end")
+  assert.deepEqual(said("function back() { personNow() }\nfunction quiet() {}\nasync function f() { const go = back; await x(); go() }\nfunction g() { const go = quiet; go() }"), ["3: go"], "a name given another function in another scope hides nothing")
+  assert.deepEqual(said("function back() { personNow() }\nfunction quiet() {}\nfunction g() { const go = back; go() }\nasync function f() { const go = quiet; await x(); go() }"), [], "nor adds a finding")
   assert.deepEqual(said("function f() { store.subscribe(() => acp.open(personNow(), k)) }"), ["1: personNow"], "a store's subscriber")
   assert.deepEqual(said("async function f() { await x(); viewerStore.set({ focusedPaneId: p }) }"), ["1: viewerStore.set"], "the pane in focus written raw, late")
 }

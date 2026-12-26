@@ -8,6 +8,9 @@ import { fileURLToPath } from "node:url"
 import { setTimeout as delay } from "node:timers/promises"
 import { NativeStores } from "@mako/sessions/read-only-sqlite"
 import { testScratch } from "./lib/test-scratch.mjs"
+import { requireRealModels } from "./lib/real-models.mjs"
+
+requireRealModels("turn recovery live", "prompts to real harnesses, signed in as the person")
 
 const nativeStores = new NativeStores(false)
 

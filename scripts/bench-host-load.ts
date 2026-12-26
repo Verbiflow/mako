@@ -1,3 +1,4 @@
+import { withoutAccounts } from "./lib/account-variables.mjs"
 import { execFileSync, fork, spawn, spawnSync, type ChildProcess } from "node:child_process"
 import { randomUUID } from "node:crypto"
 import { appendFileSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs"
@@ -17,7 +18,7 @@ import { bySource } from "./lib/host-load-sources.ts"
 import { ownedScratch } from "./lib/owned-scratch.mjs"
 import { once } from "node:events"
 import { scriptedModel } from "./scripted-model.ts"
-import { SCRIPTED_GETS } from "./scripted-harness-env.ts"
+import { SCRIPTED_GETS, openCodeStandIn } from "./scripted-harness-env.ts"
 import { hostLoadOutcome, type HostLoadExit } from "./lib/host-load-exit.ts"
 import { fakeCloud, type AccountReports } from "./lib/sync-bench-cloud.ts"
 import { createMakoBridge } from "@mako/host/contracts/renderer-bridge"
@@ -392,7 +393,7 @@ if (model) {
 
   const { directory, socket } = runtimeLocation(world.dataRoot)
   mkdirSync(directory, { recursive: true, mode: 0o700 })
-  const env: NodeJS.ProcessEnv = Object.fromEntries(Object.entries(process.env).filter(([name]) => !/^(MAKO_|CLAUDE_|CODEX_HOME|CURSOR_|GROK_|XAI_)/.test(name)))
+  const env: NodeJS.ProcessEnv = Object.fromEntries(Object.entries(withoutAccounts(process.env)).filter(([name]) => !name.startsWith("MAKO_")))
   const profileDir = values["cpu-prof"] ? resolve(values["cpu-prof"]) : record && !values["no-profile"] ? join(record, "profiles") : undefined
   if (profileDir) mkdirSync(profileDir, { recursive: true })
   // `--node-arg` passes options to the host's Node (a heap limit, `--heap-prof`); `--gc` traces its collections.
@@ -443,7 +444,7 @@ if (model) {
     env: { ...env, ...runtimeEnv, HOME: world.home, TMPDIR: world.temporary, MAKO_DATA_ROOT: world.dataRoot, ...harness === "claude" && { CLAUDE_CONFIG_DIR: join(world.home, ".claude") },
       // A sealed OpenCode (`--harness opencode`): Anthropic's models only, through the stand-in, as `pointAt` points it.
       ...harness === "opencode" && model && {
-        OPENCODE_CONFIG_CONTENT: JSON.stringify({ enabled_providers: ["anthropic"], provider: { anthropic: { options: { baseURL: `${model.url}/v1`, apiKey: "mako-host-load" } } } }),
+        OPENCODE_CONFIG_CONTENT: JSON.stringify(openCodeStandIn(`${model.url}/v1`, "mako-host-load")),
         OPENCODE_DISABLE_MODELS_FETCH: "1", OPENCODE_DISABLE_AUTOUPDATE: "1",
       },
       // A sealed Grok (`--harness grok`): its home the world's, its key and every endpoint the stand-in's, as `pointAt` points it.

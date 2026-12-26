@@ -193,6 +193,10 @@ assert.equal(
   parseThreadResponse({ thread: { cwd: "/tmp/project" } }).valid,
   false
 )
+// Codex on Windows reports a Thread's folder as `\\?\C:\…`: the session takes it in the plain spelling the host opens.
+const extendedFolder = parseThreadResponse({ thread: { id: "windows", cwd: "\\\\?\\C:\\Users\\someone\\app" } })
+assert.ok(extendedFolder.valid)
+if (extendedFolder.valid) assert.equal(extendedFolder.value.thread.cwd, "C:\\Users\\someone\\app")
 assert.equal(parseThreadResponse({ thread: { id: "ephemeral", path: null } }).valid, true)
 assert.equal(parseThreadResponse({ thread: { id: "legacy" } }).valid, true)
 const effectivePolicy = parseThreadResponse({ thread: { id: "native-full" }, approvalPolicy: "on-request", approvalsReviewer: "user", sandbox: { type: "dangerFullAccess" } })

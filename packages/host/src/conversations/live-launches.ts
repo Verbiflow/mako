@@ -27,6 +27,14 @@ type LaunchAccess = Pick<LiveAccess,
   "actor" | "retainAttachments" | "holdAttachments" | "moves" | "flush" | "noteWork" | "drain" | "scheduleHibernation" | "failedStart" | "driverEvents" | "remakeWorktree">
 
 /** New conversations, from their journal's first write to their provider's first native session. */
+/** A start's edge without the account its placement names, which only the host writes. */
+function withoutPlacedOwner<Start extends { placed?: { owner?: string | undefined } | undefined }>(start: Start): Start {
+  if (start.placed?.owner === undefined) return start
+  const placed = { ...start.placed }
+  delete placed.owner
+  return { ...start, placed }
+}
+
 export class LiveLaunches {
   private readonly access: LaunchAccess
   private readonly starts = new Map<string, Promise<LiveSessionState>>()
@@ -245,7 +253,9 @@ export class LiveLaunches {
       else if (options.parent && !options.resume) {
         const store = dependencies.threads
         if (!store?.writable) throw new Error("A child Thread needs the Thread store, which can't be written.")
-        const parent = ChildStartSchema.parse(options.parent)
+        // Whose a placement is is the host's own record (`keepPlacedEdge`, `keepReturningFin`), never a start's word: a
+        // caller that named an account there would put its Thread among the Fins of that account's Apex.
+        const parent = withoutPlacedOwner(ChildStartSchema.parse(options.parent))
         const owner = creator && creator === dependencies.publicationOwner?.() && id === namedUuid(parent.op) ? creator : undefined
         edge = store.startFin(facts, actor ?? store.person(), parent, owner, () => resident.journal.commit(snapshot))
         registeredThread = edge.child

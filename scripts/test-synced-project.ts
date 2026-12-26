@@ -5,7 +5,7 @@ import { closeSync, existsSync, ftruncateSync, mkdirSync, mkdtempSync, openSync,
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { personalRunsFolder } from "@mako/host/contracts/chat-folders"
-import { linkableLocalFolder } from "@mako/host/contracts/local-folder"
+import { linkableLocalFolder } from "@mako/protocol/local-folder"
 import { projectPathKey, worktreePathKey } from "@mako/host/contracts/worktree-paths"
 import { Git, type RunOptions } from "@mako/git"
 import { withHostClient } from "@mako/host/base/host-client"

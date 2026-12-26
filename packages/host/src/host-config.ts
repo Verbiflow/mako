@@ -1,5 +1,6 @@
 import { basename, dirname, resolve } from "node:path"
 import { DEV_HOST_BUILD_ENV } from "./base/dev-host-build.js"
+import { MACHINE_RUNTIME_ENV } from "./contracts/machine-start.js"
 import { processHostEnvironment, type HostEnvironment } from "./base/host-environment.js"
 import { onWindows } from "./base/platform.js"
 import type { KeptPipe } from "./base/kept-pipe.js"
@@ -58,6 +59,11 @@ export interface HostConfig {
   /** On a cloud machine, the agent's channel (`contracts/machine-agent.ts`): the host serves as the machine's runtime. */
   machineAgentFd?: number | undefined
   /**
+   * On a booted cloud machine, the machine runtime its agent started this host as (`<machine>.g<generation>`), which
+   * the host's start on its data root carries (`takeHostStart`), so a restored or forked machine's epochs are its own.
+   */
+  machineRuntime: string | undefined
+  /**
    * Cloud Fins open on this host for a proof run (`MAKO_CLOUD_FIN_PROOF=open`), only on a host isolated from the
    * person's own (`HostEnvironment.isolated`): no shipping build or profile opens them, and a cloud whose starts are
    * closed still refuses each one.
@@ -82,6 +88,8 @@ export function processHostConfig(env: NodeJS.ProcessEnv = process.env): HostCon
   const executable = env.MAKO_HOST_EXECUTABLE ?? process.execPath
   const agentFd = env[MACHINE_AGENT_FD_ENV]
   if (agentFd !== undefined && !/^[3-9]$/.test(agentFd)) return { refused: `${MACHINE_AGENT_FD_ENV} names the agent's channel, a descriptor from 3 to 9`, code: 64 }
+  // Only hashed into the data root's name: any the agent gives is its own, and none (an unbooted machine's) leaves it random.
+  const machineRuntime = agentFd === undefined ? undefined : env[MACHINE_RUNTIME_ENV] || undefined
   // Windows: a pipe drawn for this start alone, whatever its launcher named; it is published once it listens.
   const identity = runtimeIdentity(environment.dataRoot)
   const pipe = onWindows() ? drawHostPipe(identity) : undefined
@@ -101,6 +109,7 @@ export function processHostConfig(env: NodeJS.ProcessEnv = process.env): HostCon
     gitTrace: env.MAKO_GIT_TRACE === "1",
     launchProfile: env.MAKO_LAUNCH_PROFILE === "1",
     machineAgentFd: agentFd === undefined ? undefined : Number(agentFd),
+    machineRuntime,
     cloudFinProof,
   }
 }

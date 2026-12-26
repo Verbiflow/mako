@@ -11,7 +11,7 @@ const drew = (marks: number): Counted => ({ watcherAt: Array.from({ length: 2 },
 // approval, so its turn never settles. That's the watcher's miss, not the owner's turn failing.
 const lost = await unsettledTurn(holding("permission-1"), "permission-1")
 assert.equal(lost.ownerTurn, undefined, "an owner still asking the approval the watcher answered waits on the watcher")
-assert.match(lost.why, /the watcher's answer never reached it/)
+assert.match(lost.why, /the owner still asks approval permission-1: the watcher's answer may never have reached it/)
 assert.equal(caughtUp([{ ...drew(1), error: `owner: never settled: ${lost.why}`, ownerTurn: lost.ownerTurn }]), "0/1", "and counts against the watcher's route")
 
 // The answer reached the owner, which then never settled: the owner's own turn failed.

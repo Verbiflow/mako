@@ -215,6 +215,8 @@ try {
         assert.ok(edge().closedAt, `${fence}: a fenced answer closes its edge`)
         assert.match(edge().closedReason ?? "", fence === "archived" ? /archived/ : /went back to a device/)
         assert.deepEqual([edge().placed?.working, edge().placed?.unconfirmedAt], [false, undefined], "it holds no cloud place, and isn't left unconfirmed")
+        // The relink's list came back refused after the fence closed its edge: nothing is kept to confirm it later.
+        assert.equal(host.agents["placed"].unconfirmedCloud.has(child), false, `${fence}: no unconfirmed reading is kept for a closed edge`)
         host.agents.knock()
         for (let turn = 0; turn < 40; turn += 1) await settle()
         assert.equal(lists.length, 1, `${fence}: the next relink asks it nothing`)
@@ -387,7 +389,9 @@ try {
 
   // A fence describes the cloud Thread it was asked of. If the Fin's edge changed while the call was on its way (its
   // place moved to another cloud Thread, or a move of it began), the fence says nothing of where it is now, and its
-  // edge stays open. The store never gives an edge another op, so the op guard can't be driven from here.
+  // edge stays open. The op guard can't be driven from here: the store never rewrites a kept edge with another op, and
+  // the one way a child gets a new op, its edge released and written again as a handed Fin's (`Apexes.hand`), leaves it
+  // with no placed cloud record, which the guard's `!placed` turns away first.
   {
     for (const change of ["thread", "moving"] as const) {
       const cloud = account()

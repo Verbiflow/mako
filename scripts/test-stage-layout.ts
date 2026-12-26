@@ -332,6 +332,14 @@ assert.deepEqual(
     ready: true,
   }
 )
+// Codex on Windows reports its folder in the extended spelling (`\\?\C:\…`), which the host refuses to open as written:
+// the window opens it in the plain spelling, and is ready once the host has.
+assert.deepEqual(
+  workspaceFocusOf({ sessionCwd: "C:\\Users\\someone\\app", live: { id: "codex-1", cwd: "\\\\?\\C:\\Users\\someone\\app" } }),
+  { cwd: "C:\\Users\\someone\\app", title: undefined, identity: "live:codex-1", ready: true },
+)
+assert.equal(workspaceFocusOf({ live: { id: "codex-1", cwd: "\\\\?\\C:\\Users\\someone\\app." } }).cwd, "\\\\?\\C:\\Users\\someone\\app.",
+  "a name Win32 reads differently keeps its prefix, and the host's refusal")
 // Two cloud conversations of one repository share a path on their machines: the folder is the conversation's, so a
 // window on one isn't ready for the other, and one on this Mac's folder isn't ready for either.
 const CLONE = "/home/node/work/acme/app"

@@ -9,6 +9,7 @@ import { fileURLToPath } from "node:url"
 import { toast } from "sonner"
 import { z } from "zod"
 import type { LiveAction, LiveActionInput, LiveSnapshot, PromptAttachment } from "@/lib/types"
+import type { WriteOf } from "@mako/host/contracts/held-writes"
 import { AdmissionRefusedError, CloudRecoveryError, HostCallTimeoutError, RuntimeDisconnectedError } from "@mako/host/contracts/host-connection"
 import { auditId, auditSnapshot } from "./performance-audit-fixtures"
 
@@ -483,6 +484,111 @@ if (!reloaded) {
     assert.deepEqual(host.took.map(row => row.id), [large])
     assert.deepEqual(outbox(), [])
     console.log("Durable outbox: interrupted uploads resume before admission and removal cancels the exact attempt")
+
+    // A message whose answer was lost and its host holds to send again once the link to its device is back
+    // (`held-writes`): dismissing its row stops the host from sending it, and the host's word on how a held one ended
+    // refuses or settles its row at once, even after this window stopped waiting for its own call.
+    {
+      const { heldMessagesChanged } = await import("../src/state/acp-queue")
+      const lostOnItsWay = async (text: string) => {
+        const id = crypto.randomUUID()
+        host.refusals = [new HostCallTimeoutError(true)]
+        assert.equal(await sendTo(conversation, text, [], id), true)
+        await until(() => pending().some((prompt) => prompt.id === id && prompt.checking))
+        return { kind: "message" as const, conversationId: conversation, requestId: id }
+      }
+      const cancels: WriteOf[] = []
+      const heldWrites = mock.method(bridge, "heldWrites", async (cancel?: WriteOf) => {
+        if (cancel) cancels.push(cancel)
+        return []
+      })
+      reset()
+      const dismissed = await lostOnItsWay("dismissed while held")
+      // A resend on its way may still land: its row can't be removed until the host holds it waiting again.
+      heldMessagesChanged([dismissed])
+      assert.equal(discardWaiting(conversation, dismissed.requestId), false, "a held message with a try on its way stays")
+      assert.deepEqual(cancels, [])
+      assert.deepEqual(outbox(), [dismissed.requestId])
+      heldMessagesChanged([{ ...dismissed, waiting: true }])
+      assert.ok(discardWaiting(conversation, dismissed.requestId))
+      await until(() => cancels.length > 0)
+      assert.deepEqual(cancels, [dismissed], "the host is told not to send it again")
+      assert.deepEqual(outbox(), [])
+
+      // The window that sent it still waits for its own call while the host holds the message (45 s on a desktop):
+      // dismissing it goes through the host all the same, and the row stays on its way until the host says how it ended.
+      const openCall = async (text: string, reached = true) => {
+        const id = crypto.randomUUID()
+        const call = Promise.withResolvers<void>()
+        const prompt = mock.method(bridge, "livePrompt", async (_id: string, requestId: string, words: string) => {
+          host.asked++
+          if (reached) host.took.push({ how: "prompt", id: requestId, text: words })
+          await call.promise
+        })
+        const sent = sendTo(conversation, text, [], id)
+        await until(() => prompt.mock.callCount() > 0)
+        prompt.mock.restore()
+        return { write: { kind: "message" as const, conversationId: conversation, requestId: id }, call, sent }
+      }
+      cancels.length = 0
+      const open = await openCall("dismissed while its window's call is open")
+      heldMessagesChanged([{ ...open.write, waiting: true }])
+      assert.ok(discardWaiting(conversation, open.write.requestId), "the host can still stop sending it")
+      await until(() => cancels.length > 0)
+      assert.deepEqual(cancels, [open.write])
+      assert.deepEqual(outbox(), [open.write.requestId], "kept until the host says how it ended")
+      const row = pending().find((prompt) => prompt.id === open.write.requestId)
+      assert.ok(row && !row.waiting && !row.checking, "its row reads Sending… meanwhile")
+      // Cancelled after its first try may have reached its device: its row is followed by its receipt, which it has.
+      heldMessagesChanged([], { ...open.write, outcome: "cancelled", reason: "You dismissed your message before it was sent again.", perhapsTaken: true })
+      // Its row isn't removed on the host's word alone: it may be in the transcript already, so its receipt decides.
+      assert.ok(outbox().includes(open.write.requestId), "followed by its receipt, not removed as unsent")
+      assert.ok(pending().some((prompt) => prompt.id === open.write.requestId))
+      open.call.reject(new RuntimeDisconnectedError(true, conversation, "You dismissed your message before it was sent again."))
+      assert.equal(await open.sent, true)
+      await until(() => !outbox().includes(open.write.requestId))
+      assert.deepEqual(host.took.map((each) => each.id), [open.write.requestId], "nothing is sent again")
+
+      // One the host ended as unsent is gone at once.
+      reset()
+      const unsent = await openCall("dismissed before it reached its device", false)
+      heldMessagesChanged([{ ...unsent.write, waiting: true }])
+      assert.ok(discardWaiting(conversation, unsent.write.requestId))
+      heldMessagesChanged([], { ...unsent.write, outcome: "cancelled", reason: "You dismissed your message before it was sent again." })
+      assert.deepEqual(outbox(), [])
+      assert.equal(pending().some((prompt) => prompt.id === unsent.write.requestId), false)
+      unsent.call.reject(new Error("You dismissed your message before it was sent again."))
+      await unsent.sent
+      assert.deepEqual(outbox(), [])
+      assert.equal(pending().some((prompt) => prompt.id === unsent.write.requestId), false, "nothing brings its row back")
+      assert.equal(host.took.length, 0, "it never reached its device")
+      reset()
+
+      const refused = await lostOnItsWay("refused once the link was back")
+      heldMessagesChanged([refused])
+      heldMessagesChanged([], { ...refused, outcome: "refused", reason: "A provider switch is pending." })
+      assert.equal(deliveryState(refused.requestId), "refused", "its row says it wasn't sent, and Send now can send it again")
+      assert.equal(pending().find((prompt) => prompt.id === refused.requestId)?.refused, true)
+      assert.ok(discardWaiting(conversation, refused.requestId))
+
+      const taken = await lostOnItsWay("taken once the link was back")
+      heldMessagesChanged([taken])
+      host.took.push({ how: "prompt", id: taken.requestId, text: "taken once the link was back" })
+      heldMessagesChanged([], { ...taken, outcome: "taken" })
+      await until(() => !outbox().includes(taken.requestId), 500)
+      assert.deepEqual(host.took.map((each) => each.id), [taken.requestId], "its receipt settles it, and nothing is sent from here")
+
+      // Let go by its host (its Thread moved, or this Mac signed in to another account) after its first try may have
+      // reached its device: it's followed by its receipt, never left on "On its way" or dropped unsent.
+      const dropped = await lostOnItsWay("let go after it may have landed")
+      heldMessagesChanged([dropped])
+      host.took.push({ how: "prompt", id: dropped.requestId, text: "let go after it may have landed" })
+      heldMessagesChanged([], { ...dropped, outcome: "dropped", reason: "This Thread moved, so your message wasn't sent again. Send it where it runs now.", perhapsTaken: true })
+      await until(() => !outbox().includes(dropped.requestId), 500)
+      assert.deepEqual(host.took.map((each) => each.id), [taken.requestId, dropped.requestId], "its receipt settles it")
+      heldWrites.mock.restore()
+      console.log("Durable outbox: a message the host holds can be dismissed while it waits, even while its window's call is open, and its host's word refuses or settles its row")
+    }
 
     // 6. The page restarts mid-delivery: the reloaded page sends what the outbox kept once, and nothing the host already took.
     reset()

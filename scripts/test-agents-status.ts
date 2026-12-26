@@ -147,6 +147,15 @@ for (const role of AGENT_TOOL_ROLES) {
     assert.equal(mixed.unconfirmedWhy, undefined)
     assert.equal(mixed.list[0]!.why, "Owner unavailable")
     assert.equal(mixed.list[1]!.why, unconfirmed)
+    // Fins whose cloud machines sleep share one reason too, given once beside the list rather than on every row.
+    const asleep = "Its cloud machine is asleep, so it runs no turn now. It was last known working."
+    answers = snapshot({ ...large, fins: large.fins.map(fin => fin.unconfirmed ? { ...fin, unconfirmed: undefined, asleep } : fin) })
+    const sleeping = await call(false)
+    const slept = DoorStatus.parse(JSON.parse(sleeping))
+    assert.equal(slept.list.filter(row => row.state === "asleep").length, 5)
+    assert.equal(slept.asleepWhy, asleep)
+    assert.equal(sleeping.split(asleep).length, 2)
+    assert.doesNotMatch(sleeping, /Previous checks/)
     answers = snapshot(small)
     const brief = await call(false)
     assert.ok(tokensOf(brief) < 150)

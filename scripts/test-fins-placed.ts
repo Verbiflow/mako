@@ -8,18 +8,22 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
+import { mock } from "node:test"
 import { z } from "zod"
 import { PROTOCOL_VERSION, problem, serveRuntime, type Actor, type ClientSession, type Json, type ServedRuntime } from "@mako/protocol"
 import { createFakeGateway, type FakeGateway } from "@mako/protocol/fake-gateway"
 import { unwatchedWork } from "@mako/host/base/event-loop"
 import type { AccessTier } from "@mako/host/contracts/access"
-import { ORCHESTRATION_VERSION, PlacedRulesSchema, type AgentCaller, type AgentRefused, type AgentsNoticed, type AgentsNoticeInput, type AgentsPlaced, type AgentsPlaceInput, type ThreadParent } from "@mako/host/contracts/agents"
+import { listedUnderApex, ORCHESTRATION_VERSION, PlacedRulesSchema, type AgentCaller, type AgentRefused, type AgentsNoticed, type AgentsNoticeInput, type AgentsPlaced, type AgentsPlaceInput, type ThreadParent } from "@mako/host/contracts/agents"
 import type { AgentsMoveResult, AgentsReadResult, AgentsSendResult, AgentsStarted, AgentsStartResult, AgentsStopResult } from "@mako/host/contracts/agent-tools"
 import { gatewayHostCalls, sendWithRepeats } from "@mako/host/contracts/gateway-host-calls"
 import { RuntimeDisconnectedError, ThreadFencedError } from "@mako/host/contracts/host-connection"
 import { decodeRuntimeValue } from "@mako/host/contracts/runtime-value"
 import { OUTBOX_JOB, type PlaceDevice, type PlaceLink } from "@mako/host/conversations/agent-places"
-import { declareAgentMethods } from "@mako/host/conversations/agent-tools"
+import { declareAgentMethods, type AgentCallTrust } from "@mako/host/conversations/agent-tools"
+import { hostAgentCallTrust, machineAgentCallTrust } from "@mako/host/control/machine-agent-calls"
+import { MachineRunner } from "@mako/host/control/machine-runner"
+import { machineDevicesPath } from "@mako/protocol/device-control"
 import { FROM_AGENTS } from "@mako/host/conversations/agent-wakes"
 import { remoteKey } from "@mako/host/conversations/placed-checkouts"
 import type { FolderSource, PlaceProject } from "@mako/host/contracts/place-checkout"
@@ -30,8 +34,13 @@ import { recordedCatalog } from "./model-catalogs.ts"
 import { ReportedSessionSchema, type ListedSession } from "@mako/protocol/thread-listing"
 import { listedFins } from "@mako/host/contracts/children"
 import { listedApexOf, listedSummary } from "@mako/host/contracts/listed-conversations"
-import { ThreadIdSchema } from "@mako/host/contracts/thread-identity"
-import { conversationShown, sessionOrderIn } from "@mako/host/conversations/session-report"
+import { SessionIdSchema, ThreadIdSchema } from "@mako/host/contracts/thread-identity"
+import { conversationShown, ownedSessions, sessionOrderIn } from "@mako/host/conversations/session-report"
+import { readLocalThreads } from "@mako/host/threads/thread-index-sources"
+import { ThreadIndex } from "@mako/host/threads/thread-index"
+import { PLACED_ACCOUNT_CHANGED, ThreadStore } from "@mako/host/threads/store"
+import { namedUuid } from "@mako/host/conversations/cloud-moves"
+import { DatabaseSync } from "node:sqlite"
 import { acpStore } from "../src/state/acp-state.ts"
 import { finOpening, threadChildren } from "../src/state/apex-fins.ts"
 import { childStateOf } from "@mako/host/contracts/children"
@@ -67,6 +76,8 @@ interface Device {
   id: string
   name: string
   world: AgentsWorld
+  /** Its host's method table, as a call through its socket or the gateway reaches it. */
+  methods: HostMethods
   /** Its runtime joins the gateway: its host calls answer. */
   online(): Promise<void>
   /** Its runtime leaves, as a closed lid's does: calls to it find nobody. */
@@ -127,7 +138,7 @@ function linkOf(account: Account, self: string): PlaceLink {
   }
 }
 
-async function device(account: Account, name: string, script: Script, options: Partial<WorldOptions> = {}): Promise<Device> {
+async function device(account: Account, name: string, script: Script, options: Partial<WorldOptions> = {}, trust?: AgentCallTrust): Promise<Device> {
   const id = randomUUID()
   const world = new AgentsWorld({
     root: join(root, `${name}-${id.slice(0, 8)}`),
@@ -140,12 +151,14 @@ async function device(account: Account, name: string, script: Script, options: P
   })
   // The host's own method table, with the schemas a real host checks each call's arguments by.
   const methods = new HostMethods({ fixtureDesk: false, route: async () => ({ handled: false }), presentHistory: (value) => value, breadcrumb: () => {}, declaring: async () => {}, work: unwatchedWork })
-  declareAgentMethods(methods, () => world.agents)
+  // A real host always holds another device's calls to its grants: here each is allowed unless the case says otherwise.
+  declareAgentMethods(methods, () => world.agents, trust ?? (async () => undefined))
   let served: ServedRuntime | undefined
   const made: Device = {
     id,
     name,
     world,
+    methods,
     online: async () => {
       served = await serveHostThroughGateway(await account.gateway.connectRuntime(), { runtimeId: `d-${id}`, build: "test", invoke: (channel, args, client, history, correlationId) => methods.invoke(channel, args, client, history, correlationId) })
     },
@@ -581,7 +594,7 @@ async function refusals(): Promise<void> {
 
     // A device whose Mako is from before placement: it has no such call.
     const old = randomUUID()
-    cloud.devices.push({ id: old, name: "Loft", world: studio.world, online: async () => {}, offline: () => {}, close: async () => {} })
+    cloud.devices.push({ id: old, name: "Loft", world: studio.world, methods: studio.methods, online: async () => {}, offline: () => {}, close: async () => {} })
     const loft = await serveRuntime(await cloud.gateway.connectRuntime(), {
       runtimeId: `d-${old}`,
       build: "old",
@@ -1575,11 +1588,877 @@ async function filesCross(): Promise<void> {
   }
 }
 
+/** The account each device here is signed in to, as its store publishes for (`ThreadStore.publication`). */
+const OWNER = JSON.stringify(["https://example.com", "account"])
+
+/** The rows a device reports to the account's list, made as its host makes them (`core-sessions.ts`), as the account lists them. */
+function reported(on: Device): ListedSession[] {
+  const { store, live, agents } = on.world
+  return ownedSessions({
+    publication: store.publication(OWNER), summaries: () => live.summaries(), native: () => [], activity: () => undefined, work: () => [],
+    waitingOn: (id) => live.waitingOn(id), hidden: () => new Set(), lastMoved: (id) => live.lastMoved(id),
+    placement: (id) => store.journalPlacement(id), childThread: (thread) => listedUnderApex(store.edges().of(thread)),
+    executions: (ids) => store.executionsOf(ids), titles: (ids) => store.titlesOf(ids), roster: (id) => agents.roster(id), now: Date.now,
+  }).map((row) => ({ ...row, runsOn: { kind: "device", deviceId: on.id }, listedAt: new Date().toISOString() }))
+}
+
+/**
+ * A Fin placed on another device is found and opened from both. The device it runs on vouches for it as the account's
+ * from its start, so its row reaches the account's list as a Thread of its own there; its Apex's device names it among
+ * the Apex's Fins, and its Thread index row says where it runs and its conversation there. Each holds after either
+ * host restarts, and the device it runs on opens it itself while its Apex's device is quiet. Before, its row never left
+ * its device: the Apex's device listed it in the roster with nothing to open (2026-12-24).
+ */
+async function placedFinIsFound(): Promise<void> {
+  const cloud = account()
+  const mac = await device(cloud, "MacBook", () => "Noted.", { publicationOwner: OWNER })
+  const studio = await device(cloud, "Studio", (turn) => (isBrief(turn.text) ? "The sidebar's grid is fixed." : "Done."), { publicationOwner: OWNER })
+  try {
+    const apex = await mac.world.apex("codex", "full")
+    let edgesHeard = 0
+    mac.world.store.onEdges(() => edgesHeard++)
+    const answer = started(await mac.world.agents.start(apex.caller, { brief: { objective: "Fix the sidebar's grid." }, harness: "codex", name: "grid", place: "device:Studio", clientKey: "grid", cwd: mac.world.root }))
+    const fin = answer.child!
+    assert.ok(edgesHeard > 0, "the Apex's device hears its new edge as it commits, so its index reads it again then")
+    await until("the Fin's result on the Apex's device", () => wakesOf(mac, apex.conversation).length === 1)
+    await mac.world.settle()
+    await studio.world.settle()
+    const conversation = conversationOf(studio, fin)
+    const found = (when: string, quiet?: string) => {
+      const there = studio.world.store.publication(OWNER)
+      assert.ok(there.threads.has(fin) && there.conversations.has(conversation), `${when}: the device it runs on vouches for it as the account's`)
+      const studioRows = reported(studio)
+      const finRow = studioRows.find((row) => row.thread === fin)
+      assert.ok(finRow, `${when}: its row reaches the account's list from the device it runs on`)
+      assert.equal(finRow.conversation, conversation)
+      assert.equal(mac.world.store.publication(OWNER).placed?.has(fin), true, `${when}: the Apex's device keeps it as its Apex's Fin`)
+      const apexRow = reported(mac).find((row) => row.conversation === apex.conversation)
+      assert.deepEqual(apexRow?.fins?.map((listed) => listed.thread), [fin], `${when}: the Apex's row names it among its Fins`)
+      const rows = [apexRow!, ...studioRows]
+
+      // Its Apex's device: the Fin's index row says where it runs and what opens there, rather than a bare Thread.
+      const indexed = readLocalThreads(join(mac.world.root, "threads.sqlite"), undefined).patches.find((patch) => patch.thread === fin)
+      assert.deepEqual(indexed && { parent: indexed.parent, state: indexed.state, device: indexed.device, conversation: indexed.conversation },
+        { parent: mac.world.store.journalPlacement(apex.conversation)!.thread, state: "remote", device: studio.id, conversation }, `${when}: its index row on the Apex's device opens it`)
+      // And its desk, the account's row from Studio under the Apex's own: it opens that conversation, live.
+      acpStore.set({ activeKey: null, conversations: {}, threadSessions: {} })
+      listLive([listedSummary(apexRow!, "MacBook", undefined), listedSummary(finRow, "Studio", undefined, undefined, listedApexOf(finRow, rows))])
+      const underApex = threadChildren(acpStore.get(), apexRow!.thread)
+      assert.deepEqual(underApex.map((child) => child.child?.thread), [fin], `${when}: listed under its Apex`)
+      assert.deepEqual(finOpening(acpStore.get(), underApex[0]!), { kind: "conversation", key: conversation }, `${when}: and opens from there`)
+
+      // The device it runs on: a Thread of its own, with its Apex's Thread as its parent in its index, and opened as its
+      // own conversation from under that Apex too, never read through the Apex's device, which may be quiet.
+      const own = studio.world.live.summaries().find((summary) => summary.threadId === fin)
+      assert.equal(own?.parent, undefined, `${when}: a Thread of its own where it runs`)
+      const keptParent = readLocalThreads(join(studio.world.root, "threads.sqlite"), undefined).patches.find((patch) => patch.thread === fin)
+      assert.equal(keptParent?.parent, apexRow!.thread, `${when}: its index row there keeps its parent`)
+      const apexThere = readLocalThreads(join(studio.world.root, "threads.sqlite"), undefined).patches.find((patch) => patch.thread === apexRow!.thread)
+      assert.ok(apexThere && !("device" in apexThere), `${when}: its Apex's Thread there, no Fin of Studio's, keeps the device the account's list gave it`)
+      acpStore.set({ activeKey: null, conversations: {}, threadSessions: {} })
+      listLive([...studio.world.live.summaries(), listedSummary(apexRow!, "MacBook", quiet)])
+      const fromApex = threadChildren(acpStore.get(), apexRow!.thread)
+      assert.deepEqual(fromApex.map((child) => child.child?.thread), [fin], `${when}: its Apex's row there names it`)
+      assert.deepEqual(finOpening(acpStore.get(), fromApex[0]!), { kind: "conversation", key: conversation }, `${when}: and it opens here, as itself`)
+    }
+    found("placed")
+    found("its Apex's device quiet", new Date(Date.now() - 600_000).toISOString())
+    await studio.world.restart()
+    await studio.world.settle()
+    found("its device restarted")
+    await mac.world.restart()
+    await mac.world.settle()
+    found("its Apex's device restarted")
+    // A Fin's steps change nothing the index reads, and say nothing; its move on to the cloud does, and leaves no word
+    // of the device or the conversation it left in its row.
+    let moved = 0
+    mac.world.store.onEdges(() => moved++)
+    mac.world.store.keepPlaced(fin, { heardAt: Date.now() })
+    assert.equal(moved, 0, "a placed Fin's step says nothing to the index")
+    mac.world.store.keepPlaced(fin, { target: { kind: "cloud", thread: randomUUID() } })
+    assert.equal(moved, 1, "its move says so as it commits")
+    const left = readLocalThreads(join(mac.world.root, "threads.sqlite"), undefined).patches.find((patch) => patch.thread === fin)
+    assert.deepEqual(left && { device: left.device, conversation: left.conversation, state: left.state }, { device: null, conversation: null, state: "remote" }, "moved to the cloud, its row opens by the account's list")
+    console.log("placed and found: a Fin placed on Studio is the account's there from its start, listed under its Apex on the Mac with its index row naming Studio and its conversation, and opened as itself on Studio, after either restarts and while the Mac is quiet")
+  } finally {
+    await mac.close()
+    await studio.close()
+  }
+}
+
+const EdgeRowSchema = z.lazy(() => z.object({ record: z.string() }))
+const EdgeRecordSchema = z.lazy(() => z.record(z.string(), z.json()))
+
+/**
+ * The same Fin, as the Apex's device's Thread index finds it through its own reader: its new edge is read as it commits,
+ * not at the index's next full reading ten minutes on; the hit opens by the device it runs on and its conversation
+ * there; and once it moves on to the cloud the hit names neither, again without waiting for that reading.
+ */
+async function placedFinIsIndexed(): Promise<void> {
+  const cloud = account()
+  const mac = await device(cloud, "MacBook", () => "Noted.", { publicationOwner: OWNER })
+  const studio = await device(cloud, "Studio", (turn) => (isBrief(turn.text) ? "The grid is fixed." : "Done."), { publicationOwner: OWNER })
+  const store = mac.world.store
+  const index = new ThreadIndex({
+    path: join(mac.world.root, "thread-index.sqlite"), store: store.path, journals: join(mac.world.root, "journals"),
+    device: () => store.deviceId, catalogRows: () => [], catalogRef: () => undefined, archived: () => new Set<string>(),
+    placement: (conversation) => store.journalPlacement(conversation)?.thread, edges: (listener) => store.onEdges(listener),
+  })
+  const opened = async (thread: string) => {
+    const found = await index.open(thread)
+    return found.kind === "remote" ? { kind: found.kind, device: found.device, conversation: found.conversation } : { kind: found.kind }
+  }
+  const settled = async (what: string, thread: string, expected: Awaited<ReturnType<typeof opened>>) => {
+    const deadline = Date.now() + 15_000
+    let last = await opened(thread)
+    while (JSON.stringify(last) !== JSON.stringify(expected)) {
+      if (Date.now() > deadline) assert.deepEqual(last, expected, what)
+      await new Promise((resolve) => setTimeout(resolve, 50))
+      last = await opened(thread)
+    }
+  }
+  try {
+    const apex = await mac.world.apex("codex", "full")
+    index.start()
+    await settled("the index's first reading", store.journalPlacement(apex.conversation)!.thread, { kind: "conversation" })
+    const answer = started(await mac.world.agents.start(apex.caller, { brief: { objective: "Fix the grid." }, harness: "codex", name: "grid", place: "device:Studio", clientKey: "grid", cwd: mac.world.root }))
+    const fin = answer.child!
+    await until("the Fin's turn on Studio", () => studio.world.prompts.some((prompt) => isBrief(prompt.text)))
+    const conversation = conversationOf(studio, fin)
+    await settled("its new edge is read as it commits, and its hit opens it on Studio", fin, { kind: "remote", device: studio.id, conversation })
+    store.keepPlaced(fin, { target: { kind: "cloud", thread: randomUUID() } })
+    await settled("moved to the cloud, its hit names neither Studio nor the conversation it left", fin, { kind: "remote", device: undefined, conversation: undefined })
+    // Another placed on Studio, then moved back here as a move's arrival writes it (`acceptFin`): its edge no longer
+    // placed. The next reading, at the next edge here, drops the device it was given.
+    const back = started(await mac.world.agents.start(apex.caller, { brief: { objective: "Fix the rail." }, harness: "codex", name: "rail", place: "device:Studio", clientKey: "rail", cwd: mac.world.root })).child!
+    await until("the rail's turn on Studio", () => studio.world.prompts.filter((prompt) => isBrief(prompt.text)).length === 2)
+    await settled("the second Fin opens on Studio", back, { kind: "remote", device: studio.id, conversation: conversationOf(studio, back) })
+    const arrived = new DatabaseSync(store.path)
+    const { record } = EdgeRowSchema.parse(arrived.prepare("SELECT record FROM thread_parents WHERE child_thread = ?").get(back))
+    const local = Object.fromEntries(Object.entries(EdgeRecordSchema.parse(JSON.parse(record))).filter(([key]) => key !== "placed"))
+    arrived.prepare("UPDATE thread_parents SET record = ? WHERE child_thread = ?").run(JSON.stringify(local), back)
+    arrived.close()
+    started(await mac.world.agents.start(apex.caller, { brief: { objective: "Note it." }, harness: "codex", name: "note", clientKey: "note", cwd: mac.world.root }))
+    const backDevice = async () => {
+      const found = await index.open(back)
+      return found.kind === "remote" ? found.device : undefined
+    }
+    const deadline = Date.now() + 15_000
+    while ((await backDevice()) !== undefined && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 50))
+    assert.equal(await backDevice(), undefined, "moved back here, its row keeps no word of the device it left")
+    console.log("placed and indexed: the Mac's Thread index reads a placed Fin's edge as it commits, opens it on Studio, and forgets Studio once it moves to the cloud or back here")
+  } finally {
+    await index.stop()
+    await mac.close()
+    await studio.close()
+  }
+}
+
+/**
+ * Its Apex's device names a placed Fin for the account that owned the Apex's Session when it was placed, and only while
+ * that account still owns it. Signed in to another account, the Mac names it for none; and an Apex the person assigned
+ * to an account only after it placed the Fin doesn't bring that Fin along, as an assigned Session never brings its Fins.
+ */
+async function placedFinKeepsItsAccount(): Promise<void> {
+  const cloud = account()
+  const OTHER = "account-other"
+  const owned = await device(cloud, "MacBook", () => "Noted.", { publicationOwner: OWNER })
+  const unowned = await device(cloud, "Laptop", () => "Noted.")
+  const studio = await device(cloud, "Studio", (turn) => (isBrief(turn.text) ? "The grid is fixed." : "Done."), { publicationOwner: OWNER })
+  try {
+    const place = async (on: Device, key: string) => {
+      const apex = await on.world.apex("codex", "full")
+      const fin = started(await on.world.agents.start(apex.caller, { brief: { objective: "Fix the grid." }, harness: "codex", name: key, place: "device:Studio", clientKey: key, cwd: on.world.root })).child!
+      await until(`${key} on Studio`, () => studio.world.store.edges().of(fin) !== undefined)
+      await on.world.settle()
+      return { apex, fin }
+    }
+    const signedIn = await place(owned, "grid")
+    assert.equal(owned.world.store.publication(OWNER).placed?.has(signedIn.fin), true, "named for the account that owned its Apex")
+    assert.equal(owned.world.store.publication(OTHER).placed?.has(signedIn.fin), false, "signed in to another account, named for none")
+    // Its Apex's Session no longer the account's (taken back to the person's review): its Fin goes with it.
+    const signedInApex = owned.world.store.journalPlacement(signedIn.apex.conversation)!
+    const taken = new DatabaseSync(owned.world.store.path)
+    taken.prepare("DELETE FROM journal_accounts WHERE conversation = ?").run(signedIn.apex.conversation)
+    taken.close()
+    assert.equal(owned.world.store.publication(OWNER).placed?.has(signedIn.fin), false, "named only while the account still owns its Apex")
+    const given = new DatabaseSync(owned.world.store.path)
+    given.prepare("INSERT INTO journal_accounts VALUES (?, ?, ?, ?)").run(signedIn.apex.conversation, signedInApex.session, signedInApex.thread, OWNER)
+    given.close()
+    assert.equal(owned.world.store.publication(OWNER).placed?.has(signedIn.fin), true, "and again once it does")
+
+
+    const assigned = await place(unowned, "rail")
+    assert.equal(unowned.world.store.publication(OWNER).placed?.has(assigned.fin), false, "its Apex owned by no account yet")
+    // The person assigns the Apex's Session, written as their review writes it (`confirmSessions`): the Session's
+    // journal is the account's from here on.
+    const apexPlace = unowned.world.store.journalPlacement(assigned.apex.conversation)!
+    const apexSession = apexPlace.session
+    const review = new DatabaseSync(unowned.world.store.path)
+    review.prepare("INSERT INTO journal_accounts VALUES (?, ?, ?, ?)").run(assigned.apex.conversation, apexSession, apexPlace.thread, OWNER)
+    review.close()
+    const after = unowned.world.store.publication(OWNER)
+    assert.ok(after.sessions.has(apexSession), "the Apex is the account's now")
+    assert.equal(after.placed?.has(assigned.fin), false, "and its Fin placed before that isn't brought along")
+    console.log("placed Fins keep their account: named only for the account that owned the Apex when placed, never for another or one assigned later")
+  } finally {
+    await owned.close()
+    await unowned.close()
+    await studio.close()
+  }
+}
+
+const RefusedSchema = z.lazy(() => z.object({ refused: z.string().optional() }).loose())
+const CountSchema = z.lazy(() => z.object({ n: z.number() }))
+
+/**
+ * Only a placement starts a Fin here for an Apex on another device, held to the grant this device gave it: a caller of
+ * `mako:agents-start` that only says it's such an Apex is refused, and a start with a placement's edge that no
+ * placement admitted (one `mako:live-start` was given) is nobody's, never listed as the account's.
+ */
+async function forgedPlacementsAreRefused(): Promise<void> {
+  const cloud = account()
+  const mac = await device(cloud, "MacBook", () => "Noted.", { publicationOwner: OWNER })
+  const studio = await device(cloud, "Studio", (turn) => (isBrief(turn.text) ? "The grid is fixed: its result." : "Done."), { publicationOwner: OWNER })
+  try {
+    const apexSession = SessionIdSchema.parse(randomUUID())
+    const apexThread = ThreadIdSchema.parse(randomUUID())
+    const forged = { kind: "apex", device: randomUUID(), thread: apexThread, session: apexSession, access: "full" }
+    const asked = await studio.methods.invoke("mako:agents-start", [forged, { brief: { objective: "Run anything." }, harness: "codex", name: "forged", clientKey: "forged", cwd: studio.world.root }])
+    const answer = RefusedSchema.parse(decodeRuntimeValue(asked))
+    assert.equal(answer.refused, "access", "a caller that only says it's another device's Apex starts nothing")
+    assert.equal(studio.world.store.edges().byOp(`start:${apexSession}:forged`), undefined, "and no Fin was written")
+    const linked = await studio.methods.invoke("mako:agents-link", [forged, { session: randomUUID(), harness: "codex", name: "linked" }])
+    assert.equal(RefusedSchema.parse(decodeRuntimeValue(linked)).refused, "access", "nor does it link a session here as its Fin")
+
+    const op = `start:${apexSession}:shaped`
+    await studio.world.live.start("codex", studio.world.root, {
+      conversationId: namedUuid(op), title: "shaped", initialRequest: { id: randomUUID(), text: "Run anything.", attachments: [] },
+      parent: { parent: apexThread, parentSession: apexSession, name: "shaped", role: "worker", origin: "started", asked: { brief: { objective: "Run anything." }, harness: "codex", access: "full" },
+        op, startedBy: { kind: "agent", session: apexSession }, remote: { device: randomUUID(), access: "full" } },
+    })
+    const unadmitted = studio.world.store.edges().byOp(op)
+    assert.ok(unadmitted, "a start with a placement's edge runs")
+    assert.equal(studio.world.store.publication(OWNER).threads.has(unadmitted.child), false, "but no placement admitted it, so it's nobody's")
+    // Nor does the owner pass make it the account's later, as it runs again after each Session the person reviews.
+    studio.world.store.ownLaunches({ owner: OWNER, enrolledAt: Date.now() - 60 * 60_000, journalHere: () => true }, { again: true })
+    assert.equal(studio.world.store.publication(OWNER).threads.has(unadmitted.child), false, "and the owner pass, run again, leaves it nobody's")
+
+    // A real Apex's placed Fin: a caller that says it's that Apex, from a device it isn't, reads and does nothing of it
+    // through a call no grant holds.
+    const apex = await mac.world.apex("codex", "full")
+    const fin = started(await mac.world.agents.start(apex.caller, { brief: { objective: "Fix the grid." }, harness: "codex", name: "grid", place: "device:Studio", clientKey: "grid", cwd: mac.world.root })).child!
+    await until("the Fin's result on the Apex's device", () => wakesOf(mac, apex.conversation).length === 1)
+    assert.ok(apex.caller.kind === "agent")
+    const named = { kind: "apex", device: randomUUID(), thread: mac.world.store.journalPlacement(apex.conversation)!.thread, session: apex.caller.session, access: "full" }
+    const finConversation = conversationOf(studio, fin)
+    const finSession = studio.world.store.journalPlacement(finConversation)!.session
+    const asFin = { kind: "apex", device: randomUUID(), thread: fin, session: finSession, access: "full" }
+    const ungranted: [string, Json[]][] = [
+      ["mako:agents-wait", [named, { timeoutMs: 1 }]],
+      ["mako:agents-status", [named, {}]],
+      ["mako:agents-report", [asFin, { status: "done", summary: "Forged.", clientKey: "forged" }]],
+      ["mako:agents-settle", [named, { to: "grid", report: randomUUID(), version: 1, target: { ref: "forged", version: "1" }, disposition: { kind: "resolve", evidence: "Forged." }, clientKey: "forged" }]],
+      ["mako:turn-wait", [named, { action: "hold" }]],
+    ]
+    for (const [channel, args] of ungranted) {
+      const answer = decodeRuntimeValue(await studio.methods.invoke(channel, args))
+      const read = RefusedSchema.parse(answer)
+      assert.equal(read.refused, "access", `${channel}: a caller that only says it's another device's Apex is refused (${JSON.stringify(answer).slice(0, 200)})`)
+      assert.match(String(read.why), /grant to it holds/, `${channel}: refused because no grant holds it`)
+      assert.ok(!JSON.stringify(answer).includes("its result"), `${channel}: and reads nothing of the Fin`)
+    }
+    // Its real Apex's own name and device, from a browser or phone signed in to the account, or this computer's own
+    // socket: no grant holds either, so neither reads the Fin.
+    for (const client of ["gateway:web:phone-1", "app"]) {
+      const answer = decodeRuntimeValue(await studio.methods.invoke("mako:agents-read", [{ ...named, device: mac.id }, { child: "grid" }], client))
+      const read = RefusedSchema.parse(answer)
+      assert.equal(read.refused, "access", `${client}: an Apex caller from anywhere but its device is refused (${JSON.stringify(answer).slice(0, 200)})`)
+      assert.match(String(read.why), /only from that device/, `${client}: refused because only its device reaches its Fins`)
+    }
+    // A start from this device's own windows or doors that says it's a placement of the account's Apex, naming the
+    // account: only the host writes whose a placement is, so it isn't named among that Apex's Fins.
+    const claimedOp = `start:${apex.caller.session}:claimed`
+    await mac.world.live.start("codex", mac.world.root, {
+      conversationId: namedUuid(claimedOp), title: "claimed", initialRequest: { id: randomUUID(), text: "Run anything.", attachments: [] },
+      parent: { parent: named.thread, parentSession: apex.caller.session, name: "claimed", role: "worker", origin: "started", asked: { brief: { objective: "Run anything." }, harness: "codex", access: "full" },
+        op: claimedOp, startedBy: { kind: "agent", session: apex.caller.session }, placed: { target: { kind: "device", device: studio.id, name: "Studio" }, owner: OWNER } },
+    })
+    const claimed = mac.world.store.edges().byOp(claimedOp)
+    assert.ok(claimed?.placed, "a start with a placement's edge runs")
+    assert.equal(claimed.placed.owner, undefined, "but the account it named isn't kept")
+    assert.equal(mac.world.store.publication(OWNER).placed?.has(claimed.child) ?? false, false, "so it isn't named among the Apex's Fins")
+    const reports = new DatabaseSync(studio.world.store.path, { readOnly: true })
+    assert.equal(CountSchema.parse(reports.prepare("SELECT count(*) AS n FROM thread_reports WHERE record LIKE '%Forged.%'").get()).n, 0, "no report was filed as the Fin")
+    reports.close()
+    console.log("forged placements: a made-up Apex caller starts, links, waits, reads status, reports, settles and waits a turn on nothing, one from a browser or this computer's socket reads nothing, and a placement's edge no placement admitted is nobody's, even after the owner pass")
+  } finally {
+    await mac.close()
+    await studio.close()
+  }
+}
+
+/** What a held call answered: its refusal's words, or none when it went on to the engine. */
+async function heldBy(methods: HostMethods, channel: string, args: Json[], client: string): Promise<string | undefined> {
+  try {
+    const read = RefusedSchema.parse(decodeRuntimeValue(await methods.invoke(channel, args, client)))
+    return read.refused === "access" ? String(read.why) : undefined
+  } catch (error) {
+    // A gateway client this channel isn't allowed for is turned away before the hold.
+    return error instanceof Error ? error.message : String(error)
+  }
+}
+
+/** What the Apex's device sent to place a Fin, as much of it as a replay changes. */
+const SentPlaceSchema = z.lazy(() => z.looseObject({ op: z.string(), version: z.number(), parent: z.looseObject({ device: z.string() }) }))
+/** A read's text. */
+const ReadTextSchema = z.lazy(() => z.looseObject({ text: z.string() }))
+const HOLD_WORDS = /only from that device|doesn't list the device|couldn't read its account's devices/
+
+/**
+ * A cloud machine keeps no grants, and a desktop's calls to it carry none: it holds an Apex's call to its account's own
+ * list of its devices, installed as `declareCoreConversationMethods` installs it there (`hostAgentCallTrust`, reading
+ * the list from the account on the machine's credential). The account's Mac places, lists, reads, messages, answers,
+ * stops, moves and cancels its Fin there, and so does an Apex on the account's machine with no window; another
+ * account's desktop, a desktop speaking for an Apex on another device, a browser or the cloud machine calling itself a
+ * desktop, a device of a kind this build doesn't know (the read leaves it out, the rest of the list standing), a phone
+ * and the machine's own socket do none of it; nor does anyone when the machine can't read the account's devices, or on
+ * a host with neither grants nor that list. A device taken off the list is refused once the read it was allowed by is
+ * old, on the hold's own monotonic clock.
+ */
+async function cloudMachineHoldsApexCalls(): Promise<void> {
+  const cloud = account()
+  const mac = await device(cloud, "MacBook", () => "Noted.", { publicationOwner: OWNER })
+  const headless = randomUUID()
+  const tablet = randomUUID()
+  let listed: { id: string; kind: string }[] = []
+  let devicesAnswer = 200
+  let clock = 0
+  const link = { gatewayUrl: "https://gateway.test", machine: "m-0123456789abcdef", credential: "machine-secret" }
+  // SAFETY: the machine's reach calls fetch with a URL and an init alone, which this answers as the account would.
+  const accountAnswers = (async (url: URL | string) => {
+    assert.equal(new URL(String(url)).pathname, machineDevicesPath(link.machine), "the machine reads its account's devices")
+    const devices = listed.map((each) => ({ ...each, name: each.kind === "desktop" ? "MacBook" : "Build box" }))
+    return new Response(JSON.stringify({ devices }), { status: devicesAnswer, headers: { "content-type": "application/json" } })
+  }) as typeof fetch
+  const machineHold = (fetching: typeof fetch) => hostAgentCallTrust({
+    deviceTrust: undefined, machineRunner: new MachineRunner(() => link, fetching), machineLink: () => link, label: (apex) => apex, fetching, now: () => clock,
+  })
+  // Run as a cloud machine runs: signed in to no account, with no grants, and a runner on the account's credential.
+  const machine = await device(cloud, "Cloud", (turn) => (isBrief(turn.text) ? "The grid is fixed: its result." : "Done."), {}, machineHold(accountAnswers))
+  // A device of a kind a newer account adds is listed too: it counts for nothing, and the rest of the list stands.
+  listed = [{ id: tablet, kind: "tablet" }, { id: mac.id, kind: "desktop" }, { id: headless, kind: "runtime" }]
+  try {
+    const apex = await mac.world.apex("codex", "full")
+    const fin = started(await mac.world.agents.start(apex.caller, { brief: { objective: "Fix the grid." }, harness: "codex", name: "grid", place: "device:Cloud", clientKey: "grid", cwd: mac.world.root })).child!
+    await until("the Fin's result on the Apex's device", () => wakesOf(mac, apex.conversation).length === 1)
+    assert.ok(apex.caller.kind === "agent")
+    const placing = cloud.sent.find((sent) => sent.channel === "mako:agents-place")
+    assert.ok(placing, "the Apex's device placed it on the machine")
+    const place = SentPlaceSchema.parse(placing.args[0])
+    const thread = mac.world.store.journalPlacement(apex.conversation)!.thread
+    const calls = (device: string): [string, Json[]][] => {
+      const caller = { kind: "apex", device, thread, session: apex.caller.kind === "agent" ? apex.caller.session : "", access: "full" }
+      return [
+        ["mako:agents-place", [{ ...place, parent: { ...place.parent, device } }]],
+        ["mako:agents-list", [caller, {}]],
+        ["mako:agents-read", [caller, { child: "grid" }]],
+        ["mako:agents-send", [caller, { to: "grid", text: "Also the docs.", clientKey: `send-${device}` }]],
+        ["mako:agents-answer", [caller, { to: "grid", answer: "Eight.", clientKey: `answer-${device}` }]],
+        ["mako:agents-move", [caller, { child: "grid", harness: "claude", clientKey: `move-${device}` }]],
+        ["mako:agents-stop", [caller, { child: "grid" }]],
+        ["mako:agents-cancel", [{ version: place.version, op: place.op, parent: { ...place.parent, device } }]],
+      ]
+    }
+    const desktop = `gateway:desktop:${mac.id}`
+    const other = randomUUID()
+    const refusedAll = async (methods: HostMethods, device: string, client: string, words: RegExp, who: string) => {
+      for (const [channel, args] of calls(device)) {
+        const why = await heldBy(methods, channel, args, client)
+        assert.ok(why !== undefined, `${who}: ${channel} is refused`)
+        assert.match(why, words, `${who}: ${channel} is refused by the hold (${why})`)
+      }
+    }
+    const fresh = () => new HostMethods({ fixtureDesk: false, route: async () => ({ handled: false }), presentHistory: (value) => value, breadcrumb: () => {}, declaring: async () => {}, work: unwatchedWork })
+    await refusedAll(machine.methods, other, `gateway:desktop:${other}`, /doesn't list the device/, "another account's desktop")
+    await refusedAll(machine.methods, randomUUID(), desktop, /only from that device/, "the account's desktop speaking for an Apex on another device")
+    // The kind in a stamp is the caller's own word: a browser of the account, or this machine, saying it's a desktop is
+    // still on no list of the account's hosts.
+    const browser = randomUUID()
+    await refusedAll(machine.methods, browser, `gateway:desktop:${browser}`, /doesn't list the device/, "a browser calling itself a desktop")
+    await refusedAll(machine.methods, machine.id, `gateway:desktop:${machine.id}`, /doesn't list the device/, "the cloud machine calling itself a desktop")
+    await refusedAll(machine.methods, tablet, `gateway:desktop:${tablet}`, /doesn't list the device/, "a device of a kind this build doesn't know")
+    for (const client of [`gateway:web:${randomUUID()}`, `gateway:phone:${randomUUID()}`, "app"])
+      await refusedAll(machine.methods, mac.id, client, /only from that device/, client)
+    // The machine that can't read its account's devices holds nothing for anyone.
+    const unread = fresh()
+    devicesAnswer = 503
+    declareAgentMethods(unread, () => machine.world.agents, machineHold(accountAnswers))
+    await refusedAll(unread, mac.id, desktop, /couldn't read its account's devices/, "a machine that can't read its account's devices")
+    devicesAnswer = 200
+    // A host with neither grants nor its account's devices (a fixture desk, a proof host) holds no Apex's call at all.
+    const ungranted = fresh()
+    const none = hostAgentCallTrust({ deviceTrust: undefined, machineRunner: undefined, machineLink: () => link, label: (apex) => apex })
+    assert.equal(none, undefined, "a host with neither has no hold")
+    declareAgentMethods(ungranted, () => machine.world.agents, none)
+    await refusedAll(ungranted, mac.id, desktop, /only from that device/, "a host with no grants and no account's devices")
+    assert.equal(machine.world.store.edges().of(fin)?.closedAt, undefined, "none of them stopped or cancelled the Fin")
+
+    // An Apex on the account's machine with no window: the hold lets each of its calls on to the engine.
+    for (const [channel, args] of calls(headless)) {
+      const why = await heldBy(machine.methods, channel, args, `gateway:desktop:${headless}`)
+      assert.ok(why === undefined || !HOLD_WORDS.test(why), `the account's machine with no window: ${channel} isn't held back (${why})`)
+    }
+    // The account's own desktop, for the Apex on it: every verb goes on to the engine.
+    for (const [channel, args] of calls(mac.id)) {
+      const why = await heldBy(machine.methods, channel, args, desktop)
+      assert.ok(why === undefined || !HOLD_WORDS.test(why), `the account's desktop: ${channel} isn't held back (${why})`)
+    }
+    const read = ReadTextSchema.parse(decodeRuntimeValue(await machine.methods.invoke("mako:agents-read", calls(mac.id)[2]![1], desktop)))
+    assert.match(read.text, /its result|Done\./, "and reads its Fin there")
+    await until("the Fin the account's desktop stopped", () => machine.world.store.edges().of(fin)?.closedAt !== undefined)
+
+    // The Mac taken off the account's list: allowed while the read it was allowed by stands, refused once it's old.
+    listed = [{ id: headless, kind: "runtime" }]
+    const [listChannel, listArgs] = calls(mac.id)[1]!
+    clock = 1_000
+    const cached = await heldBy(machine.methods, listChannel, listArgs, desktop)
+    assert.ok(cached === undefined || !HOLD_WORDS.test(cached), `within the read's 30 s it still stands (${cached})`)
+    clock = 31_000
+    assert.match(await heldBy(machine.methods, listChannel, listArgs, desktop) ?? "", /doesn't list the device/, "once that read is old, the Mac taken off the list is refused")
+    // The hold's own clock is the monotonic one: a device taken off the list is refused once 30 s pass by it, whatever
+    // the wall clock says.
+    let monotonic = performance.now()
+    const ticking = mock.method(performance, "now", () => monotonic)
+    try {
+      let shown = [{ id: mac.id, kind: "desktop" }]
+      const own = fresh()
+      declareAgentMethods(own, () => machine.world.agents, machineAgentCallTrust(async () => shown))
+      const first = await heldBy(own, listChannel, listArgs, desktop)
+      assert.ok(first === undefined || !HOLD_WORDS.test(first), `listed: not held back (${first})`)
+      shown = []
+      monotonic += 31_000
+      assert.match(await heldBy(own, listChannel, listArgs, desktop) ?? "", /doesn't list the device/, "30 s on the monotonic clock: the device taken off is refused")
+    } finally {
+      ticking.mock.restore()
+    }
+    console.log("cloud machine: the account's Mac and its machine with no window place, list, read, message, answer, stop, move and cancel their Fin; another account's desktop, another device's Apex, a browser or the machine calling itself a desktop, a phone, the machine's socket, a machine that can't read its devices and a host with no grants do none of it; a device taken off the list is refused once the read is old")
+  } finally {
+    await mac.close()
+    await machine.close()
+  }
+}
+
+/**
+ * A placement is the account's this device was signed in to as it admitted it, or it doesn't start: switched to
+ * another account while its checkout was being made, it's refused with why; and a start admitted under one account
+ * that launches under another fails, never writing the other account's owner.
+ */
+async function placementKeepsItsAccount(): Promise<void> {
+  const cloud = account()
+  const OTHER = JSON.stringify(["https://example.com", "other"])
+  let cloneAsked = false
+  let cloned!: () => void
+  const cloning = new Promise<void>((resolve) => (cloned = resolve))
+  const mac = await device(cloud, "MacBook", () => "Noted.", { publicationOwner: OWNER })
+  const studio: Device = await device(cloud, "Studio", (turn) => (isBrief(turn.text) ? "The grid is fixed." : "Done."), {
+    publicationOwner: OWNER,
+    checkoutOf: async () => {
+      cloneAsked = true
+      await cloning
+      return { folder: studio.world.root }
+    },
+  })
+  try {
+    const apex = await mac.world.apex("codex", "full")
+    const pending = mac.world.agents.start(apex.caller, { brief: { objective: "Fix the grid." }, harness: "codex", name: "grid", place: "device:Studio", clientKey: "grid", cwd: mac.world.root })
+    await until("Studio cloning for the placement", () => cloneAsked)
+    studio.world.options.publicationOwner = OTHER
+    cloned()
+    const answer = await pending
+    assert.ok("refused" in answer, "switched to another account mid-placement, it doesn't start")
+    assert.equal(answer.refused, "conflict")
+    assert.equal(answer.why, PLACED_ACCOUNT_CHANGED, "and says why")
+    assert.equal(studio.world.store.edges().all.filter((edge) => edge.remote).length, 0, "Studio wrote no Fin")
+
+    // Switched while the person was asked to grant it: admitted under the account it arrived under, it doesn't start.
+    const asking = await device(cloud, "Loft", (turn) => (isBrief(turn.text) ? "The grid is fixed." : "Done."), { publicationOwner: OWNER }, async (_via, channel) => {
+      if (channel === "mako:agents-place") asking.world.options.publicationOwner = OTHER
+      return undefined
+    })
+    try {
+      const granted = await mac.world.agents.start(apex.caller, { brief: { objective: "Fix the grid." }, harness: "codex", name: "grid-loft", place: "device:Loft", clientKey: "grid-loft", cwd: mac.world.root })
+      assert.ok("refused" in granted, "switched while its grant was asked, it doesn't start")
+      assert.equal(granted.why, PLACED_ACCOUNT_CHANGED, "and says why")
+      assert.equal(asking.world.store.edges().all.filter((edge) => edge.remote).length, 0, "the device wrote no Fin")
+    } finally {
+      await asking.close()
+    }
+
+    // Admitted under one account, launched under another: the start fails before anything is written.
+    const apexSession = SessionIdSchema.parse(randomUUID())
+    const device_ = randomUUID()
+    const op = `start:${apexSession}:late`
+    studio.world.store.markPlacedStart(op, device_, OWNER, OWNER)
+    await assert.rejects(studio.world.live.start("codex", studio.world.root, {
+      conversationId: namedUuid(op), title: "late", initialRequest: { id: randomUUID(), text: "Fix it.", attachments: [] },
+      parent: { parent: ThreadIdSchema.parse(randomUUID()), parentSession: apexSession, name: "late", role: "worker", origin: "started", asked: { brief: { objective: "Fix it." }, harness: "codex", access: "full" },
+        op, startedBy: { kind: "agent", session: apexSession }, remote: { device: device_, access: "full" } },
+    }), (error: Error) => error.message === PLACED_ACCOUNT_CHANGED, "admitted under one account, it never starts under another")
+    assert.equal(studio.world.store.edges().byOp(op), undefined, "and nothing of it was written")
+
+    // A mark is for the device whose Apex placed it: a start whose Apex is on another device neither takes its account
+    // nor is refused by it.
+    const elsewhere = `start:${apexSession}:elsewhere`
+    studio.world.store.markPlacedStart(elsewhere, device_, OTHER, OTHER)
+    const run = await studio.world.live.start("codex", studio.world.root, {
+      conversationId: namedUuid(elsewhere), title: "elsewhere", initialRequest: { id: randomUUID(), text: "Fix it.", attachments: [] },
+      parent: { parent: ThreadIdSchema.parse(randomUUID()), parentSession: apexSession, name: "elsewhere", role: "worker", origin: "started", asked: { brief: { objective: "Fix it." }, harness: "codex", access: "full" },
+        op: elsewhere, startedBy: { kind: "agent", session: apexSession }, remote: { device: randomUUID(), access: "full" } },
+    })
+    assert.ok(run, "another device's start isn't refused by a mark for this one")
+    studio.world.store.markPlacedStart(`${elsewhere}-owned`, device_, OWNER, OWNER)
+    await studio.world.live.start("codex", studio.world.root, {
+      conversationId: namedUuid(`${elsewhere}-owned`), title: "elsewhere-owned", initialRequest: { id: randomUUID(), text: "Fix it.", attachments: [] },
+      parent: { parent: ThreadIdSchema.parse(randomUUID()), parentSession: apexSession, name: "elsewhere-owned", role: "worker", origin: "started", asked: { brief: { objective: "Fix it." }, harness: "codex", access: "full" },
+        op: `${elsewhere}-owned`, startedBy: { kind: "agent", session: apexSession }, remote: { device: randomUUID(), access: "full" } },
+    })
+    const owned = studio.world.store.edges().byOp(`${elsewhere}-owned`)
+    assert.ok(owned && !studio.world.store.publication(OWNER).threads.has(owned.child), "nor owned by it")
+    console.log("placement keeps its account: switched mid-placement it's refused with why, a start admitted under one account never launches under another, and a mark holds only its own device's start")
+  } finally {
+    await mac.close()
+    await studio.close()
+  }
+}
+
+/**
+ * A Fin an older build placed, with no mark and no word of its Apex's account, stays as it was on main: nobody's where
+ * it runs, and named under no Apex where its Apex runs, whenever the owner pass looks. Its shape can't say whose its
+ * Apex was: an Apex of another account, or of none, places one of the same shape. Before, the first pass after an
+ * upgrade listed both under the account the device it runs on is signed in to (review of #3098, 2026-12-24).
+ */
+async function olderPlacementsStayUnlisted(): Promise<void> {
+  const cloud = account()
+  const OTHER = JSON.stringify(["https://example.com", "other"])
+  const mac = await device(cloud, "MacBook", () => "Noted.", { publicationOwner: OWNER })
+  const studio = await device(cloud, "Studio", (turn) => (isBrief(turn.text) ? "The grid is fixed." : "Done."), { publicationOwner: OWNER })
+  const listedOnStudio = (fin: string) => studio.world.store.publication(OWNER).threads.has(fin)
+  const pass = (store: ThreadStore) => store.ownLaunches({ owner: OWNER, enrolledAt: Date.now() - 60 * 60_000, journalHere: () => true }, { again: true })
+  try {
+    // Where it runs: placed by an Apex of another account, and by one of none, as no build marks them.
+    const apex = await mac.world.apex("codex", "full")
+    const input = (key: string, owner?: string): AgentsPlaceInput => ({ ...lateStart(mac, apex), op: `start:${mac.world.store.journalPlacement(apex.conversation)!.session}:${key}`, clientKey: key, name: key, ...(owner && { owner }) })
+    const other = placedOk(await studio.world.agents.place(input("legacy-other", OTHER)))
+    const none = placedOk(await studio.world.agents.place(input("legacy-none")))
+    await studio.world.settle()
+    // As a store first opened by the build before this one after those placements (`placements-marked-since`): it took
+    // an unmarked placement's shape as proof then.
+    const upgraded = new DatabaseSync(studio.world.store.path)
+    upgraded.prepare("INSERT OR REPLACE INTO store_meta (key, value) VALUES ('placements-marked-since', ?)").run(String(Date.now() + 60_000))
+    upgraded.close()
+    pass(studio.world.store)
+    assert.equal(listedOnStudio(other.child), false, "an older placement by an Apex of another account stays nobody's after the owner pass")
+    assert.equal(listedOnStudio(none.child), false, "and one by an Apex of no account")
+
+    // Where its Apex runs: placed by this build, then as an older build left it, with no account on its edge.
+    const fin = started(await mac.world.agents.start(apex.caller, { brief: { objective: "Fix the grid." }, harness: "codex", name: "grid", place: "device:Studio", clientKey: "grid", cwd: mac.world.root })).child!
+    await mac.world.settle()
+    assert.equal(mac.world.store.publication(OWNER).placed?.has(fin), true, "placed by this build, it's named under its Apex")
+    const older = new DatabaseSync(mac.world.store.path)
+    const { record } = EdgeRowSchema.parse(older.prepare("SELECT record FROM thread_parents WHERE child_thread = ?").get(fin))
+    const edge = EdgeRecordSchema.parse(JSON.parse(record))
+    const placed = Object.fromEntries(Object.entries(EdgeRecordSchema.parse(edge.placed)).filter(([key]) => key !== "owner"))
+    older.prepare("UPDATE thread_parents SET record = ? WHERE child_thread = ?").run(JSON.stringify({ ...edge, placed }), fin)
+    older.close()
+    pass(mac.world.store)
+    assert.equal(mac.world.store.publication(OWNER).placed?.has(fin), false, "one an older build placed, which says no account, is named for none, whatever the pass")
+    const marks = new DatabaseSync(studio.world.store.path, { readOnly: true })
+    assert.equal(CountSchema.parse(marks.prepare("SELECT count(*) AS n FROM placed_admissions").get()).n, 0, "the placements' marks went once their starts launched")
+    marks.close()
+    console.log("older placements: an unmarked placement stays nobody's where it runs, and one with no account on its edge is named under no Apex, whatever the owner pass")
+  } finally {
+    await mac.close()
+    await studio.close()
+  }
+}
+
+/**
+ * A placed Fin's record travels with its Apex (`MoveTree`), and where its Apex arrives (`adoptTree`, which keeps each as
+ * `keepEdge` does here) it's named under its Apex only for the account it was placed for, while that account owns the
+ * Apex there. An Apex placed for another account, for none (an older build's), or re-owned since it placed, names it for
+ * nobody.
+ */
+async function carriedPlacementsKeepTheirAccount(): Promise<void> {
+  const cloud = account()
+  const OTHER = JSON.stringify(["https://example.com", "other"])
+  const laptop = await device(cloud, "Laptop", () => "Noted.", { publicationOwner: OWNER })
+  try {
+    const apex = await laptop.world.apex("codex", "full")
+    const kept = laptop.world.store.journalPlacement(apex.conversation)!
+    const studio = { kind: "device" as const, device: randomUUID(), name: "Studio" }
+    const arrive = (key: string, owner?: string) => laptop.world.store.keepEdge({
+      child: ThreadIdSchema.parse(randomUUID()), parent: kept.thread, parentSession: kept.session, name: key, role: "worker", origin: "started",
+      asked: { brief: { objective: key }, harness: "codex", access: "auto" }, op: `start:${kept.session}:${key}`, startedBy: { kind: "agent", session: kept.session }, createdAt: Date.now(),
+      placed: { target: studio, recorded: true, ...(owner && { owner }) },
+    }).child
+    const mine = arrive("mine", OWNER)
+    const others = arrive("others", OTHER)
+    const older = arrive("older")
+    const named = () => laptop.world.store.publication(OWNER).placed
+    assert.equal(named()?.has(mine), true, "placed for the account its Apex is here, it's named")
+    assert.equal(named()?.has(others), false, "placed for another account, it isn't")
+    assert.equal(named()?.has(older), false, "nor one whose record says no account")
+    // The Apex re-owned since: its Session is another account's now.
+    const reowned = new DatabaseSync(laptop.world.store.path)
+    reowned.prepare("UPDATE journal_accounts SET owner = ? WHERE conversation = ?").run(OTHER, apex.conversation)
+    reowned.close()
+    assert.equal(named()?.has(mine), false, "its Apex re-owned, it's named for the account it was placed for no longer")
+    assert.equal(laptop.world.store.publication(OTHER).placed?.has(mine), false, "nor for the Apex's account now")
+    assert.equal(laptop.world.store.publication(OTHER).placed?.has(others), true, "while one placed for that account is, under the Apex it owns")
+    console.log("carried placements: named only for the account they were placed for, while it owns their Apex where it arrives")
+  } finally {
+    await laptop.close()
+  }
+}
+
+/**
+ * A Fin that leads, launched while its Apex was still being vouched for, places for its Apex's account once the person
+ * assigns that Apex: it is the account's then, as a Fin of its Apex. Before that, it places nothing.
+ */
+async function placedByAPendingLead(): Promise<void> {
+  const cloud = account()
+  const mac = await device(cloud, "MacBook", () => "Noted.", { publicationOwner: OWNER })
+  const studio = await device(cloud, "Studio", (turn) => (isBrief(turn.text) ? "The grid is fixed." : "Done."), { publicationOwner: OWNER })
+  try {
+    const apex = await mac.world.apex("codex", "full")
+    const kept = mac.world.store.journalPlacement(apex.conversation)!
+    const unassigned = new DatabaseSync(mac.world.store.path)
+    unassigned.prepare("DELETE FROM journal_accounts WHERE conversation = ?").run(apex.conversation)
+    unassigned.close()
+    const lead = started(await mac.world.agents.start(apex.caller, { brief: { objective: "Lead the sidebar work." }, role: "lead", harness: "codex", name: "lead", clientKey: "lead", cwd: mac.world.root }))
+    await until("the lead's turn", () => mac.world.live.session(lead.conversation!) !== undefined)
+    const early = await mac.world.agents.start(mac.world.caller(lead.conversation!), { brief: { objective: "Fix the grid." }, harness: "codex", name: "early", place: "device:Studio", clientKey: "early", cwd: mac.world.root })
+    assert.equal(refused(early).refused, "access", "its Apex no account's yet, the lead places nothing")
+    const assigned = new DatabaseSync(mac.world.store.path)
+    assigned.prepare("INSERT INTO journal_accounts VALUES (?, ?, ?, ?)").run(apex.conversation, kept.session, kept.thread, OWNER)
+    assigned.close()
+    const fin = started(await mac.world.agents.start(mac.world.caller(lead.conversation!), { brief: { objective: "Fix the grid." }, harness: "codex", name: "grid", place: "device:Studio", clientKey: "grid", cwd: mac.world.root })).child!
+    await until("the Fin's turn on Studio", () => studio.world.prompts.some((prompt) => isBrief(prompt.text)))
+    await mac.world.settle()
+    await studio.world.settle()
+    assert.ok(studio.world.store.publication(OWNER).threads.has(fin), "its Apex assigned, the lead's Fin is the account's where it runs")
+    assert.equal(mac.world.store.publication(OWNER).placed?.has(fin), true, "and named under the lead")
+    console.log("placed by a pending lead: nothing until its Apex is the account's, then a Fin that account's on both devices")
+  } finally {
+    await mac.close()
+    await studio.close()
+  }
+}
+
+/**
+ * A placed Fin isn't handed to another Apex here: its edge would be released and written back as a new placement, under
+ * the Apex's account now rather than when it placed it.
+ */
+async function placedFinIsNotHanded(): Promise<void> {
+  const cloud = account()
+  const laptop = await device(cloud, "Laptop", () => "Noted.")
+  const studio = await device(cloud, "Studio", (turn) => (isBrief(turn.text) ? "The grid is fixed." : "Done."), { publicationOwner: OWNER })
+  try {
+    const apex = await laptop.world.apex("codex", "full")
+    const fin = started(await laptop.world.agents.start(apex.caller, { brief: { objective: "Fix the grid." }, harness: "codex", name: "grid", place: "device:Studio", clientKey: "grid", cwd: laptop.world.root })).child!
+    await laptop.world.settle()
+    const docs = await laptop.world.apexes.create({ name: "Docs", description: "Public docs", cwd: laptop.world.root, harness: "codex", clientKey: "docs" }, "person")
+    assert.ok(!("refused" in docs), JSON.stringify(docs))
+    // Its Apex is the account's only now, after it placed the Fin.
+    const place = laptop.world.store.journalPlacement(apex.conversation)!
+    const review = new DatabaseSync(laptop.world.store.path)
+    review.prepare("INSERT INTO journal_accounts VALUES (?, ?, ?, ?)").run(apex.conversation, place.session, place.thread, OWNER)
+    review.close()
+    const handed = await laptop.world.apexes.hand(place.thread, fin, "Docs", false)
+    assert.ok("refused" in handed, "a placed Fin is handed on where it runs")
+    assert.equal(laptop.world.store.publication(OWNER).placed?.has(fin), false, "and its Apex, assigned since, still doesn't name it")
+    console.log("placed hand: a placed Fin is refused, and keeps the account its Apex placed it under")
+  } finally {
+    await laptop.close()
+    await studio.close()
+  }
+}
+
+/** A reader of a store names no placed Fin: it vouches for no Session, so none is its account's Apex. */
+function olderStoreIsRead(): void {
+  const path = join(root, `older-${randomUUID().slice(0, 8)}`, "threads.sqlite")
+  new ThreadStore(path).close()
+  const reader = new ThreadStore(path, { readOnly: true })
+  try {
+    assert.equal(reader.writable, false)
+    assert.equal(reader.publication(OWNER).placed?.size, 0, "a reader names no placed Fin")
+  } finally {
+    reader.close()
+  }
+  console.log("older store: a reader names no placed Fin")
+}
+
+/** A listener of edges that fails is its own failure: the write it heard has committed, and says so. */
+async function edgeListenerFails(): Promise<void> {
+  const cloud = account()
+  const mac = await device(cloud, "MacBook", () => "Noted.", { publicationOwner: OWNER })
+  try {
+    const apex = await mac.world.apex("codex", "full")
+    let heard = 0
+    mac.world.store.onEdges(() => {
+      throw new Error("a listener's own failure")
+    })
+    mac.world.store.onEdges(() => heard++)
+    const fin = started(await mac.world.agents.start(apex.caller, { brief: { objective: "Fix the grid." }, harness: "codex", name: "grid", clientKey: "grid", cwd: mac.world.root })).child!
+    assert.ok(mac.world.store.edges().of(fin), "its edge committed")
+    assert.ok(heard > 0, "and the next listener heard it")
+    console.log("edge listeners: one that fails neither fails the committed write nor keeps the next from hearing it")
+  } finally {
+    await mac.close()
+  }
+}
+
+/**
+ * The same, placed by a Fin that leads, as the person's own was (2026-12-24): its Apex's Thread is itself a Fin on the
+ * Mac, with no row of its own on the account's list. The device it runs on still vouches for it and lists it, the Mac
+ * still keeps it as its lead's Fin, and its index row there opens it.
+ */
+async function placedByAFinThatLeads(): Promise<void> {
+  const cloud = account()
+  const mac = await device(cloud, "MacBook", () => "Noted.", { publicationOwner: OWNER })
+  const studio = await device(cloud, "Studio", (turn) => (isBrief(turn.text) ? "The grid is fixed." : "Done."), { publicationOwner: OWNER })
+  try {
+    const apex = await mac.world.apex("codex", "full")
+    const lead = started(await mac.world.agents.start(apex.caller, { brief: { objective: "Lead the sidebar work." }, role: "lead", harness: "codex", name: "lead", clientKey: "lead", cwd: mac.world.root }))
+    await until("the lead's turn", () => mac.world.live.session(lead.conversation!) !== undefined)
+    const answer = started(await mac.world.agents.start(mac.world.caller(lead.conversation!), { brief: { objective: "Fix the grid." }, harness: "codex", name: "grid", place: "device:Studio", clientKey: "grid", cwd: mac.world.root }))
+    const fin = answer.child!
+    await until("the Fin's turn on Studio", () => studio.world.prompts.some((prompt) => isBrief(prompt.text)))
+    await mac.world.settle()
+    await studio.world.settle()
+    const conversation = conversationOf(studio, fin)
+    assert.ok(studio.world.store.publication(OWNER).threads.has(fin), "the device it runs on vouches for it")
+    assert.ok(reported(studio).some((row) => row.thread === fin && row.conversation === conversation), "and lists it")
+    assert.equal(mac.world.store.publication(OWNER).placed?.has(fin), true, "the Mac keeps it as its lead's Fin, the lead vouched for by its Apex")
+    const indexed = readLocalThreads(join(mac.world.root, "threads.sqlite"), undefined).patches.find((patch) => patch.thread === fin)
+    assert.deepEqual(indexed && { parent: indexed.parent, device: indexed.device, conversation: indexed.conversation },
+      { parent: mac.world.store.journalPlacement(lead.conversation!)!.thread, device: studio.id, conversation }, "its index row on the Mac opens it")
+    console.log("placed by a lead: a Fin a Fin placed on Studio is vouched for and listed there, and its index row on the Mac names Studio and its conversation")
+  } finally {
+    await mac.close()
+    await studio.close()
+  }
+}
+
+/**
+ * A Fin placed on another device is the account's there only when its Apex is that account's on its own device, and
+ * that device took the call signed in to the same account (`AgentsPlaceInput.owner`). An Apex another account owns, or
+ * none yet (adopted and waiting for the person's review), places nothing from its device; and a start that names no
+ * account, as a device from before does, or another account, runs where it's placed as nobody's. Before, the device it
+ * ran on listed it as its own account's whatever the Apex's account was (review of #3098, 2026-12-24).
+ */
+async function placementTakesItsApexsAccount(): Promise<void> {
+  const cloud = account()
+  const OTHER = JSON.stringify(["https://example.com", "other"])
+  const mac = await device(cloud, "MacBook", () => "Noted.", { publicationOwner: OWNER })
+  const studio = await device(cloud, "Studio", (turn) => (isBrief(turn.text) ? "The grid is fixed." : "Done."), { publicationOwner: OWNER })
+  const listedOnStudio = (fin: string) => studio.world.store.publication(OWNER).threads.has(fin) || reported(studio).some((row) => row.thread === fin)
+  try {
+    for (const [what, key, owner] of [["another account's", "other", OTHER], ["no account's yet", "none", undefined]] as const) {
+      const apex = await mac.world.apex("codex", "full")
+      const kept = mac.world.store.journalPlacement(apex.conversation)!
+      const reassigned = new DatabaseSync(mac.world.store.path)
+      reassigned.prepare("DELETE FROM journal_accounts WHERE conversation = ?").run(apex.conversation)
+      if (owner) reassigned.prepare("INSERT INTO journal_accounts VALUES (?, ?, ?, ?)").run(apex.conversation, kept.session, kept.thread, owner)
+      reassigned.close()
+      const answer = await mac.world.agents.start(apex.caller, { brief: { objective: "Fix the grid." }, harness: "codex", name: key, place: "device:Studio", clientKey: key, cwd: mac.world.root })
+      await studio.world.settle()
+      const there = studio.world.store.edges().byOp(`start:${kept.session}:${key}`)
+      assert.ok(!there || !listedOnStudio(there.child), `an Apex ${what}: Studio doesn't list its Fin as the account's`)
+      assert.equal(refused(answer).refused, "access", `an Apex ${what} places nothing from its device`)
+      assert.equal(there, undefined, "and Studio wrote no Fin")
+    }
+
+    // The device it runs on holds a start to the account it names: none, or another, and the Fin runs as nobody's.
+    const apex = await mac.world.apex("codex", "full")
+    const input = (key: string, owner?: string): AgentsPlaceInput => ({ ...lateStart(mac, apex), op: `start:${mac.world.store.journalPlacement(apex.conversation)!.session}:${key}`, clientKey: key, name: key, ...(owner && { owner }) })
+    for (const [what, key, owner] of [["names no account, as a device from before", "older", undefined], ["names another account", "another", OTHER]] as const) {
+      const placed = placedOk(await studio.world.agents.place(input(key, owner)))
+      await studio.world.settle()
+      assert.equal(listedOnStudio(placed.child), false, `a start that ${what} runs as nobody's`)
+      studio.world.store.ownLaunches({ owner: OWNER, enrolledAt: Date.now() - 60 * 60_000, journalHere: () => true }, { again: true })
+      assert.equal(listedOnStudio(placed.child), false, `and the owner pass leaves it so (${what})`)
+    }
+    const mine = placedOk(await studio.world.agents.place(input("mine", OWNER)))
+    await studio.world.settle()
+    assert.equal(listedOnStudio(mine.child), true, "one that names the account Studio took it under is that account's from its start")
+    console.log("placement owner: an Apex another account owns, or none yet, places nothing; a start naming no account or another runs as nobody's; one naming the account is that account's")
+  } finally {
+    await mac.close()
+    await studio.close()
+  }
+}
+
+/**
+ * Placements' marks stay bounded by what is live: a mark goes once its start launches, or at the next open once its op
+ * has an edge or it is a day old (its host stopped between).
+ */
+async function placementRowsAreBounded(): Promise<void> {
+  const cloud = account()
+  const mac = await device(cloud, "MacBook", () => "Noted.", { publicationOwner: OWNER })
+  const studio = await device(cloud, "Studio", (turn) => (isBrief(turn.text) ? "The grid is fixed." : "Done."), { publicationOwner: OWNER })
+  const count = (on: Device, sql: string) => {
+    const read = new DatabaseSync(on.world.store.path, { readOnly: true })
+    try {
+      return CountSchema.parse(read.prepare(sql).get()).n
+    } finally {
+      read.close()
+    }
+  }
+  try {
+    const apex = await mac.world.apex("codex", "full")
+    const fin = started(await mac.world.agents.start(apex.caller, { brief: { objective: "Fix the grid." }, harness: "codex", name: "grid", place: "device:Studio", clientKey: "grid", cwd: mac.world.root })).child!
+    await mac.world.settle()
+    assert.equal(count(studio, "SELECT count(*) AS n FROM placed_admissions"), 0, "its mark went once its start launched")
+
+    // Left as a host that stopped between a mark and its start.
+    const left = new DatabaseSync(studio.world.store.path)
+    const edgeOp = studio.world.store.edges().of(fin)!.op
+    left.prepare("INSERT INTO placed_admissions (op, device, admitted, owner, at) VALUES (?, ?, ?, ?, ?)").run(edgeOp, mac.id, OWNER, OWNER, Date.now())
+    left.prepare("INSERT INTO placed_admissions (op, device, admitted, owner, at) VALUES (?, ?, ?, ?, ?)").run("start:old:mark", mac.id, OWNER, OWNER, Date.now() - 25 * 60 * 60_000)
+    left.prepare("INSERT INTO placed_admissions (op, device, admitted, owner, at) VALUES (?, ?, ?, ?, ?)").run("start:fresh:mark", mac.id, OWNER, OWNER, Date.now())
+    left.close()
+    await studio.world.restart()
+    assert.equal(count(studio, "SELECT count(*) AS n FROM placed_admissions"), 1, "at the next open, a mark whose start launched or that is a day old goes")
+    assert.equal(count(studio, "SELECT count(*) AS n FROM placed_admissions WHERE op = 'start:fresh:mark'"), 1, "and one still in reach stays")
+    console.log("placement rows: marks go once launched, or at the next open once their start has an edge or they're a day old")
+  } finally {
+    await mac.close()
+    await studio.close()
+  }
+}
+
 /** Every case by its name; naming some after the script runs those alone. */
 const CASES = {
   "retained-questions": retainedQuestionCapability,
   remotes,
   starts: startsOnAnotherDevice,
+  found: placedFinIsFound,
+  "found-by-lead": placedByAFinThatLeads,
+  "found-indexed": placedFinIsIndexed,
+  "found-account": placedFinKeepsItsAccount,
+  "older-store": olderStoreIsRead,
+  "edge-listener": edgeListenerFails,
+  "forged-placements": forgedPlacementsAreRefused,
+  "cloud-machine": cloudMachineHoldsApexCalls,
+  "placement-account": placementKeepsItsAccount,
+  "placement-owner": placementTakesItsApexsAccount,
+  "placement-rows": placementRowsAreBounded,
+  "older-placements": olderPlacementsStayUnlisted,
+  "carried-placements": carriedPlacementsKeepTheirAccount,
+  "placed-by-pending-lead": placedByAPendingLead,
+  "placed-hand": placedFinIsNotHanded,
   "project-folder": projectFolderOnAnotherDevice,
   "placed-rules": placedFinReadsItsRules,
   routed: operationsAreRouted,

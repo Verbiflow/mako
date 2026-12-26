@@ -1,4 +1,4 @@
-import { hostFetch } from "../../base/host-stopping.js"
+import { hostFetch } from "../../base/host-fetch.js"
 import { createHash, randomBytes } from "node:crypto"
 import { chmod, mkdir } from "node:fs/promises"
 import { tmpdir } from "node:os"

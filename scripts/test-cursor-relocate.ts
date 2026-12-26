@@ -5,6 +5,7 @@ import { join } from "node:path"
 import { Agent, Cursor } from "@cursor/sdk"
 import { SqliteLocalAgentStore } from "@cursor/sdk/sqlite"
 import { relocateCursorAgent } from "@mako/host/harnesses/cursor/sdk/import"
+import { realModelsFor, shellApiKey } from "./lib/real-models.mjs"
 
 /**
  * A Cursor agent goes on in the folder it resumes in, against the real SDK
@@ -57,9 +58,11 @@ try {
   assert.equal(await relocateCursorAgent({ get: async () => null, update: async () => assert.fail("nothing to move") }, agentId, main), false)
   console.log("cursor relocate: resumed in the new folder under the same id, with its checkpoint")
 
-  const apiKey = process.env.CURSOR_API_KEY
-  if (!apiKey) console.log("cursor relocate: no CURSOR_API_KEY, so no real turn")
-  else await realTurns(apiKey)
+  if (realModelsFor("cursor relocate: real turns", "two turns to Cursor's model on this shell's CURSOR_API_KEY")) {
+    const apiKey = shellApiKey("CURSOR_API_KEY", "two turns to Cursor's model")
+    if (!apiKey) console.log("cursor relocate: no CURSOR_API_KEY, so no real turn")
+    else await realTurns(apiKey)
+  }
 } finally {
   rmSync(root, { recursive: true, force: true })
 }

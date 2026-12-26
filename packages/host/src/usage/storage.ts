@@ -1,11 +1,15 @@
 import { hostCommand } from "../base/host-command.js"
 import { mkdir, readFile, statfs } from "node:fs/promises"
-import { basename, dirname } from "node:path"
+import { basename, dirname, join } from "node:path"
+import { Worker } from "node:worker_threads"
 import { z } from "zod"
 import { writeFileAtomically } from "@mako/lazy/atomic-file"
 import type { HostJobs } from "../base/host-jobs.js"
 import { errorMessage } from "../base/error-message.js"
 import { hostLog, hostWarn } from "../base/host-log.js"
+import { nodePlatform } from "../base/platform.js"
+import { workerLimits } from "../base/worker-limits.js"
+import type { ProcessPlatform } from "../contracts/platform.js"
 import type { HostEvent } from "../contracts/host-events-boot.js"
 import {
   storageLowBytes,
@@ -19,7 +23,8 @@ import {
   type StoragePart,
   type StorageReport,
 } from "../contracts/storage.js"
-import { localWords } from "@mako/protocol/computer-words"
+import { computerWordsFor, localComputerWords, type ComputerWords } from "@mako/protocol/computer-words"
+import { diskNoticeBytes, diskNoticeWords, type ThreadFootprint } from "../contracts/thread-footprint.js"
 const run = hostCommand
 
 /** Collectors run this often, the first a while after the host starts, so a start's own work goes first. */
@@ -30,10 +35,19 @@ const DISK_EVERY_MS = 10 * 60_000
 const RECLAIM_EVERY_MS = 60 * 60_000
 /** Once warned, free space must climb this far over the line before Mako warns again. */
 const REARM_BYTES = 2 * 1024 ** 3
+/** Free space must climb back past this share of the step last noticed before that step is noticed again. */
+const DISK_NOTICE_REARM = 1.25
+const DiskNoticeSchema = z.lazy(() => z.object({ version: z.literal(1), step: z.number().nonnegative() }).strict())
 /** A part smaller than this is counted under the rest. */
 const SHOWN_BYTES = 50 * 1024 ** 2
 const MEASURE_TIMEOUT_MS = 5 * 60_000
+/** A walk (`storage-measure-worker.ts`) that doesn't answer this long after its own deadline is ended. */
+const WALK_GRACE_MS = 30_000
 const PartialOutputSchema = z.lazy(() => z.object({ stdout: z.string().min(1) }))
+const WalkedSchema = z.lazy(() => z.union([
+  z.object({ ok: z.literal(true), total: z.number(), entries: z.array(z.tuple([z.string(), z.number()])), partial: z.boolean(), timedOut: z.boolean() }),
+  z.object({ ok: z.literal(false), error: z.string() }),
+]))
 const BudgetSchema = z.lazy(() => z.object({ autoFree: z.boolean() }).strict())
 /** A folder's measured size stands this long: a preview opened twice in a row measures once. */
 const SIZE_FRESH_MS = 30 * 60_000
@@ -120,7 +134,13 @@ interface StorageDeps {
   budgetFile?: string
   /** Every Thread's scratch against its budget, as its last pass measured it. */
   scratch?: () => StorageReport["scratch"]
+  /** Each Thread's own footprint as last measured, biggest first, for the notices to name. */
+  threads?: () => Promise<readonly ThreadFootprint[]>
+  /** Where the step of free space last noticed is kept, so a restart doesn't notice it again. */
+  noticesFile?: string
   emit: (event: HostEvent) => void
+  /** The system Mako measures and words its notices for: `du` where there is one, a walk on a worker on Windows. */
+  platform?: ProcessPlatform
   /** Test hooks. */
   measure?: (root: string) => Promise<Map<string, number>>
   measureFolder?: (path: string) => Promise<number | null>
@@ -129,7 +149,8 @@ interface StorageDeps {
 
 /**
  * What Mako keeps on this Mac (Settings › Maintenance): each folder at the top
- * of its roots, measured by `du` in its own process, and the harnesses'
+ * of its roots, measured by `du` in its own process (a walk on a worker on
+ * Windows, which has no `du`), and the harnesses'
  * collectors, run every six hours, when the person asks, and when the disk
  * runs low; and each store's folders that belong to Threads, projects or
  * turns (`StorageReclaimer`), previewed by how expendable they are and removed
@@ -148,6 +169,8 @@ export class MakoStorage {
   #reclaiming: Promise<void> | undefined
   #reclaims: ReclaimOutcome[] = []
   #budget: StorageBudgetSettings = { autoFree: true }
+  /** The step of free space last noticed (`diskNoticeBytes` and its halvings); 0 for none; read once. */
+  #noticed: number | undefined
   readonly #sizes = new Map<string, { bytes: number | null; at: number }>()
 
   constructor(deps: StorageDeps) {
@@ -238,7 +261,7 @@ export class MakoStorage {
       const held = this.#sizes.get(path)
       let bytes = held && Date.now() - held.at < SIZE_FRESH_MS ? held.bytes : undefined
       if (bytes === undefined) {
-        bytes = await (this.#deps.measureFolder ?? measureFolder)(path).catch(() => null)
+        bytes = await (this.#deps.measureFolder ?? ((folder) => measureFolder(folder, this.#platform())))(path).catch(() => null)
         this.#sizes.set(path, { bytes, at: Date.now() })
       }
       if (bytes === null) return null
@@ -356,6 +379,7 @@ export class MakoStorage {
     if (!disk) return
     this.#disk = disk
     const low = storageLowBytes(disk.totalBytes)
+    await this.#noticeDisk(disk, low).catch((error) => hostWarn("storage", "the free-space notice failed", { error: errorMessage({ error }) }))
     if (disk.freeBytes >= low + REARM_BYTES) this.#lastLowPass = undefined
     if (disk.freeBytes >= low) return
     const now = Date.now()
@@ -386,9 +410,42 @@ export class MakoStorage {
     this.#deps.emit({
       type: "notice",
       level: "error",
-      message: localWords(`This Mac has ${gigabytes(disk.freeBytes)} free.`),
+      message: diskNoticeWords(disk.freeBytes, await this.#biggest(), this.#computerWords()),
       action: { label: `Free ${gigabytes(low - disk.freeBytes)}`, does: "open-storage" },
     })
+  }
+
+  /** The Threads keeping the most here, by their own footprint; none when unmeasured or unreadable. */
+  async #biggest(): Promise<readonly ThreadFootprint[]> {
+    return (await this.#deps.threads?.().catch(() => []) ?? []).slice(0, 3)
+  }
+
+  /**
+   * One calm notice as free space falls under `diskNoticeBytes`, and one at each halving after, down to the low line,
+   * where the low-disk pass speaks instead. Each names the Threads keeping the most. The step is kept, so neither the
+   * next look nor a restart says it again; free space climbing a quarter back over a step lets it be said again.
+   */
+  async #noticeDisk(disk: NonNullable<StorageReport["disk"]>, low: number): Promise<void> {
+    const file = this.#deps.noticesFile
+    if (this.#noticed === undefined) {
+      const text = file ? await readFile(file, "utf8").catch(() => null) : null
+      this.#noticed = text === null ? 0 : keptStep(text)
+    }
+    const step = diskStep(disk.freeBytes, diskNoticeBytes(disk.totalBytes), low)
+    let noticed = this.#noticed
+    if (noticed && disk.freeBytes >= noticed * DISK_NOTICE_REARM) noticed = step
+    const say = step !== 0 && (noticed === 0 || step < noticed) && disk.freeBytes >= low
+    if (say || (step !== 0 && disk.freeBytes < low)) noticed = Math.min(noticed || step, step)
+    if (noticed !== this.#noticed) {
+      this.#noticed = noticed
+      if (file) {
+        await mkdir(dirname(file), { recursive: true, mode: 0o700 })
+        await writeFileAtomically(file, JSON.stringify({ version: 1, step: noticed }), { mode: 0o600 })
+      }
+    }
+    if (!say) return
+    hostLog("storage", "free space is getting low", { free: disk.freeBytes, step })
+    this.#deps.emit({ type: "notice", level: "info", message: diskNoticeWords(disk.freeBytes, await this.#biggest(), this.#computerWords()), action: { label: "Review storage", does: "open-storage" } })
   }
 
   async #measure(): Promise<void> {
@@ -397,7 +454,7 @@ export class MakoStorage {
     const parts: StoragePart[] = []
     let rest = 0
     for (const root of this.#deps.roots) {
-      const sizes = await (this.#deps.measure ?? measureFolders)(root).catch((error) => {
+      const sizes = await (this.#deps.measure ?? ((folder) => measureFolders(folder, this.#platform())))(root).catch((error) => {
         hostWarn("storage", "a folder could not be measured", { root, error: errorMessage({ error }) })
         return new Map<string, number>()
       })
@@ -421,6 +478,15 @@ export class MakoStorage {
     hostLog("storage", "measured", { parts: parts.length, bytes: parts.reduce((sum, part) => sum + part.bytes, 0), free: this.#disk?.freeBytes ?? -1, ms: Math.round(performance.now() - started) })
   }
 
+  #platform(): ProcessPlatform {
+    return this.#deps.platform ?? nodePlatform()
+  }
+
+  /** The words for the platform Mako was given, else those `localWords` uses. */
+  #computerWords(): ComputerWords {
+    return this.#deps.platform ? computerWordsFor(this.#deps.platform) : localComputerWords()
+  }
+
   async #readDisk(path: string): Promise<StorageReport["disk"]> {
     try {
       if (this.#deps.disk) return await this.#deps.disk(path)
@@ -432,8 +498,9 @@ export class MakoStorage {
   }
 }
 
-/** Each file and folder at the top of `root` with its size in bytes, as `du` counts it. */
-async function measureFolders(root: string): Promise<Map<string, number>> {
+/** Each file and folder at the top of `root` with its size in bytes, as `du` counts it, or the walk on Windows. */
+async function measureFolders(root: string, platform: ProcessPlatform): Promise<Map<string, number>> {
+  if (platform === "win32") return new Map((await walk(root)).entries.map(([name, bytes]) => [join(root, name), bytes]))
   const sizes = new Map<string, number>()
   let stdout: string
   try {
@@ -455,8 +522,9 @@ async function measureFolders(root: string): Promise<Map<string, number>> {
   return sizes
 }
 
-/** `du -sk` of one folder, in its own low-priority process. */
-async function measureFolder(path: string): Promise<number | null> {
+/** `du -sk` of one folder, in its own low-priority process, or the walk on Windows. */
+async function measureFolder(path: string, platform: ProcessPlatform): Promise<number | null> {
+  if (platform === "win32") return walk(path).then((walked) => walked.total, () => null)
   let stdout: string
   try {
     ;({ stdout } = await run("/usr/bin/nice", ["-n", "10", "du", "-sk", path], { timeout: MEASURE_TIMEOUT_MS, maxBuffer: 1024 * 1024 }))
@@ -467,6 +535,58 @@ async function measureFolder(path: string): Promise<number | null> {
   }
   const kilobytes = Number(stdout.slice(0, stdout.indexOf("\t")))
   return Number.isFinite(kilobytes) ? kilobytes * 1024 : null
+}
+
+/**
+ * `root` walked on a worker (`storage-measure-worker.ts`), for a system without `du`: a file's length rather than its
+ * allocated blocks, links and junctions not followed, and a hard-linked file once a walk. What vanished or
+ * couldn't be read is left out, and a walk past `MEASURE_TIMEOUT_MS` answers with what it counted, as `du` does.
+ */
+function walk(root: string): Promise<{ total: number; entries: [string, number][] }> {
+  return new Promise((resolve, reject) => {
+    const worker = new Worker(new URL("./storage-measure-worker.js", import.meta.url), {
+      workerData: { root, deadline: Date.now() + MEASURE_TIMEOUT_MS },
+      resourceLimits: workerLimits({ maxOldGenerationSizeMb: 128 }),
+    })
+    let done = false
+    const finish = (outcome: { total: number; entries: [string, number][] } | Error) => {
+      if (done) return
+      done = true
+      clearTimeout(timer)
+      void worker.terminate()
+      if (outcome instanceof Error) reject(outcome)
+      else resolve(outcome)
+    }
+    const timer = setTimeout(() => finish(new Error("The walk didn't answer.")), MEASURE_TIMEOUT_MS + WALK_GRACE_MS)
+    timer.unref?.()
+    worker.once("message", (message) => {
+      const reply = WalkedSchema.safeParse(message)
+      if (!reply.success) return finish(new Error("The walk's answer couldn't be read."))
+      if (!reply.data.ok) return finish(new Error(reply.data.error))
+      if (reply.data.timedOut) hostWarn("storage", "a walk ran out of time", { root, ms: MEASURE_TIMEOUT_MS })
+      finish(reply.data)
+    })
+    worker.once("error", (error) => finish(error))
+    worker.once("exit", (code) => finish(new Error(`The walk exited with ${code}.`)))
+  })
+}
+
+/** The lowest step still over both `free` and the low line: `line`, then each halving; 0 at or over `line`. */
+function diskStep(free: number, line: number, low: number): number {
+  if (free >= line) return 0
+  let step = line
+  while (step / 2 > free && step / 2 > low) step /= 2
+  return step
+}
+
+/** The step a notices file keeps; 0 for a torn or hand-edited one. */
+function keptStep(text: string): number {
+  try {
+    const parsed = DiskNoticeSchema.safeParse(JSON.parse(text))
+    return parsed.success ? parsed.data.step : 0
+  } catch {
+    return 0
+  }
 }
 
 function classBytes(items: readonly ReclaimItem[], kind: ReclaimItem["class"]): number {

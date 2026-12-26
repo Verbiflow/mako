@@ -6,6 +6,7 @@
 // resuming the same native session, or a refused send that carried nothing
 // new, doesn't repeat it. Codex's primer, its turn's application context,
 // follows the same rule, read from the thread's rollout.
+import "./lib/harness-launch-guard.mjs"
 import assert from "node:assert/strict"
 import { randomUUID } from "node:crypto"
 import { mkdtempSync, rmSync } from "node:fs"

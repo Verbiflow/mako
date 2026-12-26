@@ -124,6 +124,13 @@ export const PlaceTargetSchema = z.lazy(() => z.discriminatedUnion("kind", [
 export type PlaceTarget = z.infer<typeof PlaceTargetSchema>
 
 /**
+ * The account a placement is for, as the Apex's device names it (`AgentsPlaceInput.owner`) and its edge keeps it
+ * (`Placed.owner`): an account key, bounded on the wire as the edge bounds it.
+ * @wire z.string().min(1).max(512)
+ */
+export type PlacementAccount = string
+
+/**
  * A Fin placed elsewhere, on its Apex's device: the Apex's own record of where it put it. The Fin's edge is its
  * owner's, there; this one only routes the Apex's operations and takes the Fin's notices.
  */
@@ -168,6 +175,15 @@ export const PlacedSchema = z.lazy(() => z.object({
   recorded: z.literal(true).optional(),
   /** This Fin stayed behind during a move. Its source supports selecting a report question by ID. */
   routed: z.literal(true).optional(),
+  /**
+   * The account it was placed for: its Apex's, as this device held its Apex as it placed it (`AgentsPlaceInput.owner`),
+   * or, for a Fin that stayed where it went as its Apex came back, the account it was launched for here. Its Apex's row
+   * names it only for that account, while the account still owns its Apex (`SessionPublication.placed`); it travels
+   * with the edge when its Apex moves. Absent from a placement an older build made, or from an Apex no account held:
+   * named for none.
+   * @wire z.string().min(1).max(512)
+   */
+  owner: z.string().min(1).max(512).optional(),
   /**
    * When this device last took a report of it, by this device's own clock: what its closing and its record's idle
    * time count from (`PlacedFins.placedIdle`), never the report's own time, which is its device's clock.
@@ -1554,6 +1570,12 @@ export interface AgentsPlaceInput {
   op: string
   clientKey: string
   parent: { device: string; thread: string; session: string; conversation?: string; access: AccessTier; records?: true }
+  /**
+   * The account the Apex's Session is on its device's list for, which is that device's own: the Fin is that account's
+   * here only when this device took the call signed in to the same one. A device from before sends none, and a Fin of
+   * an Apex no account holds is nobody's (`ThreadStore.startFin`).
+   */
+  owner?: PlacementAccount
   brief: Brief
   name: string
   title?: string

@@ -1,7 +1,7 @@
 import { statSync, watch, type FSWatcher } from "node:fs"
 import { dirname, parse } from "node:path"
 import { hostWarn } from "./host-log.js"
-import { localProjectPath } from "../contracts/local-folder.js"
+import { localProjectPath } from "@mako/protocol/local-folder"
 import { nodePlatform, onWindows } from "./platform.js"
 
 /** Check the root before stat or realpath can add the current drive. */

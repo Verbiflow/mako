@@ -1,3 +1,4 @@
+import { withoutAccounts } from "./lib/account-variables.mjs"
 import { configureOpenCodeCalls, OPENCODE_CALL_PLUGIN_ID } from "@mako/host/harnesses/opencode/call-plugin"
 import { WriteHolds } from "@mako/host/harnesses/write-holds"
 import { ToolDelivery } from "@mako/host/harnesses/tool-delivery"
@@ -430,7 +431,7 @@ server.listen(0, "127.0.0.1", () => console.log(JSON.stringify({ url: "http://12
 process.stdin.resume()
 process.stdin.on("end", () => process.exit(0))
 `, { mode: 0o700 })
-  const env: NodeJS.ProcessEnv = { ...process.env, OPENCODE_BIN_PATH: executable, HOME: home, XDG_DATA_HOME: join(home, "data"), XDG_CONFIG_HOME: join(home, "config") }
+  const env: NodeJS.ProcessEnv = { ...withoutAccounts(process.env), OPENCODE_BIN_PATH: executable, HOME: home, XDG_DATA_HOME: join(home, "data"), XDG_CONFIG_HOME: join(home, "config") }
   const encoder = new TextEncoder()
   let push: (native: OpenCodeEvent) => void = () => {}
   const grant = { token: "", computerUrl: "http://localhost/computer", makoUrl: "http://localhost/mako" }

@@ -2,6 +2,7 @@
 // step), as a failed turn or as the usage limit Gemini named, and the step agy keeps for each failed attempt of a
 // request it tries again, folded into one retries marker. Wordings are agy 1.5.22's, captured in a scratch home
 // against a scripted Gemini endpoint (2026-12-02), but the Google sign-in's, written from agy's reported wording.
+import "./lib/harness-launch-guard.mjs"
 import assert from "node:assert/strict"
 import type { SessionNotification } from "@agentclientprotocol/sdk"
 import { mkdir, mkdtemp, rm, utimes, writeFile } from "node:fs/promises"

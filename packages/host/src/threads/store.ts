@@ -68,7 +68,7 @@ import { reviewForks, type ForkPair } from "./review-forks.js"
 import { JOURNAL_OWNERS_KEY, JOURNAL_OWNERS_VERSION, planOwners, type OwnerProof, type OwnersPlan } from "./journal-owners.js"
 import { ThreadHandles, type HandleFound } from "./thread-handles.js"
 import { ADD_SOURCE, API_RUN_TABLE, APEX_TABLES, changesChildNatives, CLAIM_NATIVE, EDGE_TABLES, ENVIRONMENT_TABLE, EXECUTION_TABLES, heldBy, ISSUE_TABLE, MARK_TABLE, PLACEMENT_LOG, PLACEMENT_LOG_KEEP, PURPOSE_TABLE, RETIRED_WORKTREE_TABLE, SCHEMA, TITLE_COLUMNS, TITLE_TABLES, WORKTREE_REPOSITORY_TABLE, WORKTREE_TABLE, writesExecutions, writesPublication } from "./store-tables.js"
-import { MetaRowSchema, SessionRowSchema, LocatorRowSchema, LocatorPathRowSchema, AnsweredAskRowSchema, ReportStampRowSchema, AsksStampRowSchema, DeliveredAtRowSchema, RefusedNoticeRowSchema, PendingActionRowSchema, SessionDetailSchema, MembershipRowSchema, ThreadRowSchema, ThreadPlaceRowSchema, OperationRowSchema, PlacementSchema, CountSchema, ReminderCounts, ReportPositionSchema, FirstJournalSchema, VersionSchema, TotalChangesSchema, PlacementChangeRowSchema, ExecutionRowSchema, SessionExecutionRowSchema, ForkRowSchema, SeqRowSchema, JournalThreadRowSchema, SeqRecordRowSchema, ThreadConversationRowSchema, ThreadTitleRowSchema, GroupMemberRowSchema, groupMember, MovePhaseSchema, MoveRowSchema, MoveBeganSchema, MovedSchema, JournalRowSchema, NativeRowSchema, ChildNativeRowSchema, RetiredWorktreeSchema, WorktreeRowSchema, WorktreeRepositoryRowSchema, IssueRowSchema, linkHow, LooseRecordSchema, SplitOriginRowSchema, DerivedRowSchema, PlaceOriginRowSchema, PeerSendRowSchema, MarkRowSchema, PurposeRowSchema, TitleRowSchema, NAMED_THREADS, TITLE_ROW, UNNAMED, TITLE_SETTLED, TITLE_LEASE_MS, GeneratedTitleRowSchema, TitleChangeRowSchema, ColumnRowSchema, PurposeKindSchema, LegacyBackgroundAgentSchema, RecordRowSchema, LimitNoticeRowSchema, FinMoveRowSchema, ReportRowSchema, KeptAnswerSchema, keptAnswer, KeptPullWakeSchema, keptPullWake, FinPullSchema, ApexMessageSchema, ApexSentRowSchema, MailSentRowSchema, MAIL_SENT_KEPT_MS, MailOutRowSchema, apexMessage, keptTurnWait, QueuedSpawnRowSchema, EnvironmentRowSchema, EnvironmentTaken, environmentValues, type ExecutionRow, type KeptMark, type KeptSince, type MoveRow, type MovePhase, type ReleasedMove, type WorktreeRepository, type IssueRow, type TitleRow, type KeptAnswer, type KeptPullWake, type FinPull, type ApexMessage, type WaitingReport } from "./store-rows.js"
+import { MetaRowSchema, SessionRowSchema, LocatorRowSchema, LocatorPathRowSchema, AnsweredAskRowSchema, ReportStampRowSchema, AsksStampRowSchema, DeliveredAtRowSchema, RefusedNoticeRowSchema, PendingActionRowSchema, SessionDetailSchema, MembershipRowSchema, JournalHomeRowSchema, ThreadRowSchema, ThreadPlaceRowSchema, OperationRowSchema, PlacementSchema, CountSchema, ReminderCounts, ReportPositionSchema, FirstJournalSchema, VersionSchema, TotalChangesSchema, PlacementChangeRowSchema, ExecutionRowSchema, SessionExecutionRowSchema, ForkRowSchema, SeqRowSchema, JournalThreadRowSchema, SeqRecordRowSchema, ThreadConversationRowSchema, ThreadTitleRowSchema, GroupMemberRowSchema, groupMember, MovePhaseSchema, MoveRowSchema, MoveBeganSchema, MovedSchema, JournalRowSchema, NativeRowSchema, ChildNativeRowSchema, RetiredWorktreeSchema, WorktreeRowSchema, WorktreeRepositoryRowSchema, IssueRowSchema, linkHow, LooseRecordSchema, SplitOriginRowSchema, DerivedRowSchema, PlaceOriginRowSchema, PeerSendRowSchema, MarkRowSchema, PurposeRowSchema, TitleRowSchema, NAMED_THREADS, TITLE_ROW, UNNAMED, TITLE_SETTLED, TITLE_LEASE_MS, GeneratedTitleRowSchema, TitleChangeRowSchema, ColumnRowSchema, PurposeKindSchema, LegacyBackgroundAgentSchema, RecordRowSchema, LimitNoticeRowSchema, FinMoveRowSchema, ReportRowSchema, KeptAnswerSchema, keptAnswer, KeptPullWakeSchema, keptPullWake, FinPullSchema, ApexMessageSchema, ApexSentRowSchema, MailSentRowSchema, MAIL_SENT_KEPT_MS, MailOutRowSchema, apexMessage, keptTurnWait, QueuedSpawnRowSchema, EnvironmentRowSchema, EnvironmentTaken, environmentValues, type ExecutionRow, type KeptMark, type KeptSince, type MoveRow, type MovePhase, type ReleasedMove, type WorktreeRepository, type IssueRow, type TitleRow, type KeptAnswer, type KeptPullWake, type FinPull, type ApexMessage, type WaitingReport } from "./store-rows.js"
 
 /**
  * The per-user Thread store: which Session every journal and native session
@@ -260,6 +260,12 @@ export interface SessionPublication {
   sessions: ReadonlySet<string>
   threads: ReadonlySet<string>
   natives: ReadonlyMap<string, string>
+  /**
+   * The Fins this account's Sessions here placed on its other devices (`ThreadParent.placed`), each placed for this
+   * account (`Placed.owner`): each is named among its Apex's Fins, so every device shows it there, while its own row is
+   * the device's that runs it. Never a row here.
+   */
+  placed?: ReadonlySet<string>
   /** Something here isn't vouched for (a Session, `unvouched`, or a native record), or nothing can be: this host only reads the store. */
   review: boolean
   /**
@@ -273,6 +279,54 @@ export interface SessionPublication {
 // An older host must neither publish a pending launch nor offer it for reassignment.
 // Real account keys are pairs of service origin and account ID.
 const PENDING_FIN = "pending-fin"
+/** The account a journal was written for: none, an account, or a Fin's still being vouched for (`PENDING_FIN`). */
+const JournalOwnerRowSchema = z.lazy(() => z.object({ owner: z.string().nullable() }))
+const HandoffRowSchema = z.lazy(() => z.object({ handoff: z.string() }))
+/** An arrival this store recorded (`recordArrival`): where it sits in `moves`, and the handoff it took. */
+const ArrivalRowSchema = z.lazy(() => z.object({ at: z.number().int(), id: z.string(), handoff: z.string().nullable() }))
+/** A row of `moves`, by where it sits. */
+const LastMoveRowSchema = z.lazy(() => z.object({ at: z.number().int(), id: z.string() }).optional())
+/**
+ * How far `followArrivedOwners` has read this store's moves for an account, kept under this key and the account: the
+ * row it read last, by where it sits and its ID (which says a copy of the store that numbered its rows again isn't the
+ * one read). Each account has its own, so a pass for one never moves another's.
+ */
+const ARRIVED_OWNERS_KEY = "arrived-owners"
+/** Arrivals `followArrivedOwners` reads in one write transaction: a few milliseconds of the event loop at most. */
+const ARRIVALS_PER_TURN = 250
+/** One batch of `followArrivedOwners`: the rows it wrote, and whether arrivals past it are still to be read. */
+interface ArrivalsFollowed {
+  wrote: number
+  more: boolean
+}
+/** The one pass of `followArrivedOwners` a store runs at a time: for which account, whether to stop, and its end. */
+interface ArrivalsPass {
+  owner: string
+  stopping: boolean
+  done: Promise<number>
+}
+/** The next turn of the event loop, after what's waiting in it. */
+const nextTurn = () => new Promise<void>((resolve) => setImmediate(resolve))
+/** Text a row keeps as JSON; text that isn't JSON is taken by nothing it's piped to. */
+const JsonText = z.string().transform((text, context) => {
+  try {
+    return JSON.parse(text)
+  } catch {
+    context.addIssue({ code: "custom", message: "not JSON" })
+    return z.NEVER
+  }
+})
+const ArrivedOwnersSchema = z.lazy(() => JsonText.pipe(z.tuple([z.number().int(), z.string()])))
+const ArrivedHandoffSchema = z.lazy(() => JsonText.pipe(HandoffSchema))
+/**
+ * A placement's mark: the device whose Apex placed it, the account this device was signed in to as it admitted it, and
+ * the account whose it is, when its Apex's device said its Apex is that same account's.
+ */
+const PlacedStartRowSchema = z.lazy(() => z.object({ device: z.string(), admitted: z.string().nullable(), owner: z.string().nullable() }))
+/** A mark whose start never launched or was refused (its host stopped between): gone at the next open. */
+const PLACED_MARK_KEEP_MS = 24 * 60 * 60_000
+/** Why a placed start whose device changed accounts while it was being placed doesn't run here. */
+export const PLACED_ACCOUNT_CHANGED = "This device was signed in to another account when it took this start, so it doesn't run here: start it again."
 
 function freshBindings(facts: JournalFacts): boolean {
   return !facts.threadPath && !facts.bindings.some(binding => binding.nativeId || binding.path)
@@ -281,6 +335,18 @@ function freshBindings(facts: JournalFacts): boolean {
 function localFinLaunch(edge: ThreadParent): boolean {
   return edge.origin === "started" && !edge.remote && !edge.placed && !edge.run &&
     edge.startedBy.kind === "agent" && edge.startedBy.session === edge.parentSession &&
+    edge.op.startsWith(`start:${edge.parentSession}:`)
+}
+
+/**
+ * Whether `edge` has the shape of a start this device made for an Apex on another device of its account
+ * (`mako:agents-place`). The shape proves nothing by itself: a caller of `mako:live-start` can write such an edge. A
+ * start is owned as placed only by its mark (`placed_admissions`, `markPlacedStart`), which `place` writes with the
+ * account its Apex's device said owns its Apex. Nothing else owns one: the owner pass never does, so a Fin an older
+ * build placed stays nobody's, as it always was.
+ */
+function placedFinLaunch(edge: ThreadParent): boolean {
+  return edge.origin === "started" && !!edge.remote && !edge.remote.source && !edge.placed && !edge.run &&
     edge.op.startsWith(`start:${edge.parentSession}:`)
 }
 
@@ -481,6 +547,8 @@ export class ThreadStore {
   /** Whether this turn of the loop has looked for other processes' commits already (`versionPerTurn`). */
   private versionRead = false
   private published?: { owner: string; value: SessionPublication }
+  /** The pass of `followArrivedOwners` under way, if one is. */
+  private following?: ArrivalsPass
   /**
    * Counts the commits this store has seen, this host's and every other's. What's read of many Sessions or Threads at
    * once (`executionsOf`, `titlesOf`, `groups`) is answered from memory until it moves; never inside a write.
@@ -554,6 +622,9 @@ export class ThreadStore {
   private worktreesSeq = 0
   /** Who hears this device's worktrees change here (`onWorktrees`). */
   private readonly worktreeListeners = new Set<() => void>()
+  private readonly edgeListeners = new Set<() => void>()
+  /** The write under way added an edge or changed where its Fin runs: its listeners hear of it once it commits (`onEdges`). */
+  private edgesMoved = false
   private changeSeq = 0
   private titleSeq = 0
   /** Threads whose name another host changed since `takeExternalTitles` last ran. */
@@ -733,6 +804,10 @@ export class ThreadStore {
     return this.write(() => {
       if (this.sql("SELECT 1 FROM journals WHERE conversation_id=?").get(facts.conversationId))
         throw new Error("That conversation already has a journal.")
+      // A placement admitted under one account never starts under another: its brief and transcript are that account's.
+      const marked = parent.remote && !parent.remote.source ? this.placedStart(parent.op) : undefined
+      const placedHere = marked?.device === parent.remote?.device ? marked : undefined
+      if (placedHere && (placedHere.admitted ?? undefined) !== creator) throw new Error(PLACED_ACCOUNT_CHANGED)
       const placed = this.registerJournal(facts, actor)
       const edge = this.keepEdge({ ...parent, child: placed.thread, createdAt: this.now() })
       if (edge.child !== placed.thread || edge.op !== parent.op) throw new Error("That start already belongs to another Thread.")
@@ -745,10 +820,37 @@ export class ThreadStore {
         this.sql("INSERT INTO journal_accounts VALUES (?, ?, ?, ?)").run(facts.conversationId, placed.session, placed.thread, pending ? PENDING_FIN : creator)
         if (pending) this.sql("INSERT INTO fin_launches VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
           .run(facts.conversationId, placed.session, placed.thread, creator, this.deviceId, edge.parent, edge.parentSession, edge.op, edge.createdAt, facts.createdAt)
+      } else if (creator && placedHere?.owner === creator && this.self.kind === "device" && !facts.session && !facts.ancestry && freshBindings(facts) && placedFinLaunch(edge)) {
+        // A Fin placed here is its Apex's account's from its start, as a Thread the person starts here is: without an
+        // owner its row never reached the account's list, so no other device could open it, its Apex's least of all.
+        // Only its mark says it was placed, and whose: an edge of the same shape is anyone's, and an Apex its own
+        // device doesn't hold to this account (another's, or one not yet assigned) places a Fin that stays nobody's.
+        this.sql("INSERT INTO journal_accounts VALUES (?, ?, ?, ?)").run(facts.conversationId, placed.session, placed.thread, creator)
       }
       commit()
       return edge
     })
+  }
+
+  /**
+   * `mako:agents-place` admitted `op` for an Apex on `device`, under `admitted`, the account this device was signed in
+   * to as it did (`FinsHere.place`), for `owner`, the Apex's account as its device said it: the one proof that the start
+   * it launches was placed here, and whose it is (`startFin`), only when the two are the same account. Written again by
+   * each admission of the op, so a start that waited out an account switch is held to the account now.
+   */
+  markPlacedStart(op: string, device: string, admitted: string | undefined, owner: string | undefined): void {
+    this.write(() => void this.sql("INSERT OR REPLACE INTO placed_admissions (op, device, admitted, owner, at) VALUES (?, ?, ?, ?, ?)")
+      .run(op, device, admitted ?? null, owner ?? null, this.now()))
+  }
+
+  /** A placement's mark, once its start has launched or been refused: only its start reads it (`startFin`). */
+  forgetPlacedStart(op: string): void {
+    this.write(() => void this.sql("DELETE FROM placed_admissions WHERE op = ?").run(op))
+  }
+
+  private placedStart(op: string): z.infer<typeof PlacedStartRowSchema> | undefined {
+    const row = this.sql("SELECT device, admitted, owner FROM placed_admissions WHERE op = ?").get(op)
+    return row ? PlacedStartRowSchema.parse(row) : undefined
   }
 
   /** A legacy tab was allocated before it had a Thread of its own. Its receipt names the old
@@ -1128,6 +1230,7 @@ export class ThreadStore {
     const sessions = new Set<string>()
     const threads = new Set<string>()
     const natives = new Map<string, string>()
+    const placed = new Set<string>()
     let review = !this.writable
     let unvouched: Set<string> | undefined
     if (this.writable) {
@@ -1189,8 +1292,12 @@ export class ThreadStore {
       }
       unvouched = new Set<string>()
       for (const row of rows) if (!sessions.has(String(row.session))) unvouched.add(String(row.session))
+      // Placed for this account, as its record says (`Placed.owner`), by an Apex this account still owns: a Session the
+      // person assigns to an account later brings none of the Fins it placed before, and one placed by an older build,
+      // which says no account, is named for none.
+      for (const edge of this.edges().all) if (edge.placed?.owner === owner && sessions.has(edge.parentSession)) placed.add(edge.child)
     }
-    const value = { conversations, sessions, threads, natives, review, ...unvouched && { unvouched } }
+    const value = { conversations, sessions, threads, natives, placed, review, ...unvouched && { unvouched } }
     this.published = { owner, value }
     return value
   }
@@ -1378,6 +1485,7 @@ export class ThreadStore {
         ON CONFLICT (child_thread) DO UPDATE SET run_harness = excluded.run_harness, run_native_id = excluded.run_native_id,
           record = excluded.record, closed_at = excluded.closed_at`)
         .run(next.child, next.parent, next.name, next.op, next.run?.harness ?? null, next.run?.nativeId ?? null, JSON.stringify(next), next.createdAt, next.closedAt ?? null)
+      if (!previous) this.edgesMoved = true
       return next
     })
   }
@@ -1610,6 +1718,7 @@ export class ThreadStore {
       if (!previous.placed) return undefined
       const next: ThreadParent = { ...previous, placed: { ...previous.placed, ...standing } }
       this.sql("UPDATE thread_parents SET record = ? WHERE child_thread = ?").run(JSON.stringify(next), child)
+      if (standing.target) this.edgesMoved = true
       return next
     })
   }
@@ -2790,6 +2899,18 @@ export class ThreadStore {
     return () => this.worktreeListeners.delete(listener)
   }
 
+  /**
+   * Hears an edge committed here that changes what the Thread index reads of it: a new one (a Fin started here, or
+   * placed here or elsewhere), one released, or one whose Fin moved to another place. The index reads the store again
+   * for it, so a new Fin's row names its Apex, and one placed on another device that device and its conversation there,
+   * as soon as it's written rather than at the index's next full reading. A Fin's steps, which change none of that,
+   * say nothing.
+   */
+  onEdges(listener: () => void): () => void {
+    this.edgeListeners.add(listener)
+    return () => this.edgeListeners.delete(listener)
+  }
+
   private worktreesMoved(): void {
     this.forgetWorktrees()
     this.worktreeFolders.clear()
@@ -3273,6 +3394,7 @@ export class ThreadStore {
       const filed = edge?.origin === "linked" && edge.startedBy.kind === "person"
       if (!edge || (edge.origin !== "attached" && !filed && !also.some((origin) => origin === edge.origin))) return undefined
       this.sql("DELETE FROM thread_parents WHERE child_thread = ?").run(child)
+      this.edgesMoved = true
       return edge
     })
   }
@@ -4315,6 +4437,7 @@ export class ThreadStore {
         return this.handoffSession(session, generation)
       })
       const moved = this.handoffThread(thread)
+      const account = this.journalsAccount(sessions.flatMap((session) => session.journals))
       const handoff = HandoffSchema.parse({
         move: move.id,
         source: this.self,
@@ -4322,6 +4445,7 @@ export class ThreadStore {
         releasedAt: this.now(),
         thread: moved,
         sessions,
+        ...(account && { account }),
       })
       this.setMovePhase(move.id, "released", { handoff: JSON.stringify(handoff) })
       return handoff
@@ -4333,13 +4457,13 @@ export class ThreadStore {
    * claimed at most once: claiming it again returns the first receipt, and a
    * move this store refused is never claimed.
    */
-  claim(input: { following?: { parent: string; op: string; from: string; groupMove: string }; operationId: string; handoff: Handoff; actor: Actor; adopt?: () => void }): ClaimReceipt {
+  claim(input: { following?: { parent: string; op: string; from: string; groupMove: string }; operationId: string; handoff: Handoff; actor: Actor; adopt?: () => void; owner?: string | undefined }): ClaimReceipt {
     const handoff = HandoffSchema.parse(input.handoff)
     if (!sameOwner(handoff.target, this.self)) throw new Error("This handoff is addressed to another environment")
     return this.takeHandoff(input.operationId, handoff, input.actor, () => {
       if (input.following) this.acceptFin(handoff.thread.id, input.following)
       input.adopt?.()
-    })
+    }, input.owner)
   }
 
   /**
@@ -4370,9 +4494,11 @@ export class ThreadStore {
       throw new Error("The parent or its Fin changed during the move. The Fin stays on its device.")
     const local = ThreadParentSchema.parse({ ...edge, placed: undefined, asked: { ...edge.asked, place: undefined } })
     this.sql("UPDATE thread_parents SET record = ? WHERE child_thread = ?").run(JSON.stringify(local), child)
+    this.edgesMoved = true
   }
 
-  private takeHandoff(operationId: string, handoff: Handoff, actor: Actor, adopt?: () => void): ClaimReceipt {
+  /** `owner`: the account this device is signed in to as it claims, which owns what the handoff says was its (`claim`). */
+  private takeHandoff(operationId: string, handoff: Handoff, actor: Actor, adopt?: () => void, owner?: string): ClaimReceipt {
     return this.write(() => {
       const known = this.moveRow(handoff.move)
       if (known?.phase === "arrived" && known.outcome) return ClaimReceiptSchema.parse(JSON.parse(known.outcome))
@@ -4396,10 +4522,119 @@ export class ThreadStore {
           sessions: handoff.sessions.map((session) => ({ id: session.id, generation: session.generation + 1 })),
         })
         for (const session of receipt.sessions) this.setExecution(session.id, this.self, session.generation, null, actor)
+        if (owner) this.ownArrived(handoff, owner, this.carriedAccount(handoff) === owner)
         adopt?.()
         this.recordArrival(handoff, "arrived", JSON.stringify(receipt), actor)
         return receipt
       }, ClaimReceiptSchema)
+    })
+  }
+
+  /**
+   * The journals a claim laid in, as `owner`'s, the account this device is signed in to: each journal the handoff names
+   * that sits now under the Session it names it under, in the Thread it claims. One this store holds for no account is
+   * that account's when the Thread left as its (`carried`), as it was there. A row of that account's own that still names
+   * where the journal was before its Session moved is pointed at where it is now, so the Thread it came back in is
+   * listed; publication reads a row only where it names the journal's Session and Thread (`publication`). A journal
+   * whose Session a split has taken into a Thread of its own since is followed there. A row of
+   * another account's, or of a Fin still being vouched for, stays as it is, and so does a journal this store files under
+   * a Session the handoff doesn't name it under. Answers how many rows it wrote.
+   */
+  private ownArrived(handoff: Handoff, owner: string, carried: boolean): number {
+    let wrote = 0
+    for (const session of handoff.sessions) {
+      for (const journal of session.journals) {
+        const home = JournalHomeRowSchema.safeParse(this.sql(`SELECT journals.session_id, memberships.thread_id FROM journals
+          JOIN memberships ON memberships.session_id = journals.session_id WHERE journals.conversation_id = ?`).get(journal)).data
+        // In the Thread it claims, or the one a split made of it for that Session since (`splitThreads`, at each open).
+        if (home?.session_id !== session.id || (home.thread_id !== handoff.thread.id &&
+          !this.sql("SELECT 1 FROM thread_splits WHERE thread_id = ? AND from_thread = ? AND session_id = ?").get(home.thread_id, handoff.thread.id, session.id))) continue
+        if (carried)
+          wrote += Number(this.sql("INSERT OR IGNORE INTO journal_accounts VALUES (?, ?, ?, ?)").run(journal, home.session_id, home.thread_id, owner).changes)
+        wrote += Number(this.sql("UPDATE journal_accounts SET session = ?, thread = ? WHERE conversation = ? AND owner = ? AND (session <> ? OR thread <> ?)")
+          .run(home.session_id, home.thread_id, journal, owner, home.session_id, home.thread_id).changes)
+      }
+    }
+    return wrote
+  }
+
+  /**
+   * Rows of `owner`'s that a claim from before left naming where its journals were (`ownArrived`), pointed at where the
+   * claim laid them: every move this store took records its handoff, so each is read again, once per account. Where
+   * the last pass for `owner` stopped is kept (`ARRIVED_OWNERS_KEY`), so a pass with nothing new since reads two rows and
+   * writes nothing. The arrivals are read `batch` at a time, each batch in a write transaction of its own that moves the
+   * mark past it, with a turn of the event loop between (`turn`): a store with many arrivals doesn't hold the host, and
+   * a pass that stops part way (the host quits) goes on from the mark at the next. Each batch reads the store as it is
+   * then, and a row is pointed only at where its journal is now, so a claim between batches stands. A handoff that
+   * can't be read is left as it is, said once, and the rest still followed. Answers how many rows it wrote. Nothing new
+   * is owned here: only a row the account already had follows its journal.
+   *
+   * One pass at a time. A call for the account a pass is under way for waits for that pass and answers 0, its rows
+   * counted there. A call for another account (the person signed in to it) stops that pass at its next batch and waits
+   * for it to end before it begins, and so does a call for the account of a pass already stopped that way: it follows
+   * what that pass left, from the mark.
+   */
+  async followArrivedOwners(owner: string, options: { batch?: number; turn?: () => Promise<void> } = {}): Promise<number> {
+    const batch = options.batch ?? ARRIVALS_PER_TURN
+    if (!Number.isInteger(batch) || batch < 1) throw new RangeError(`A batch of arrivals is a whole number from 1, not ${batch}`)
+    for (let running = this.following; running; running = this.following) {
+      if (running.owner === owner && !running.stopping) return running.done.then(() => 0, () => 0)
+      running.stopping = true
+      await running.done.catch(() => 0)
+    }
+    const pass: ArrivalsPass = { owner, stopping: false, done: Promise.resolve(0) }
+    this.following = pass
+    // The next pass begins only once this one's end has settled, after this.
+    pass.done = this.followInTurns(pass, batch, options.turn ?? nextTurn).finally(() => { this.following = undefined })
+    return pass.done
+  }
+
+  /** `pass`'s batches, a turn of the event loop between, until none is left or it's stopped. */
+  private async followInTurns(pass: ArrivalsPass, batch: number, turn: () => Promise<void>): Promise<number> {
+    let wrote = 0
+    while (!pass.stopping) {
+      const read = this.followArrivals(pass.owner, batch)
+      wrote += read.wrote
+      if (!read.more) break
+      await turn()
+    }
+    return wrote
+  }
+
+  /** Up to `batch` of the arrivals past `owner`'s mark followed (`followArrivedOwners`), and whether there are more. */
+  private followArrivals(owner: string, batch: number): ArrivalsFollowed {
+    const none: ArrivalsFollowed = { wrote: 0, more: false }
+    if (!this.writable || this.self.kind !== "device" || !owner) return none
+    // Rows sit in `moves` in the order they were written: none is ever deleted, and an arrival is written arrived.
+    const last = () => LastMoveRowSchema.parse(this.sql("SELECT rowid AS at, id FROM moves ORDER BY rowid DESC LIMIT 1").get())
+    const markKey = `${ARRIVED_OWNERS_KEY} ${owner}`
+    const readTo = () => {
+      const mark = ArrivedOwnersSchema.safeParse(this.meta(markKey)).data
+      if (!mark) return 0
+      return LastMoveRowSchema.parse(this.sql("SELECT rowid AS at, id FROM moves WHERE rowid = ?").get(mark[0]))?.id === mark[1] ? mark[0] : 0
+    }
+    const newest = last()
+    if (!newest || readTo() === newest.at) return none
+    return this.write(() => {
+      const from = readTo()
+      const to = last()
+      if (!to || from === to.at) return none
+      const rows = this.sql(`SELECT rowid AS at, id, handoff FROM moves
+        WHERE rowid > ? AND rowid <= ? AND phase = 'arrived' AND target_kind = ? AND target_id = ? ORDER BY rowid LIMIT ?`)
+        .all(from, to.at, ...ownerColumns(this.self), batch).map((row) => ArrivalRowSchema.parse(row))
+      let wrote = 0
+      let unread = 0
+      for (const row of rows) {
+        // The store's own record of the handoff it took (`recordArrival`).
+        const handoff = ArrivedHandoffSchema.safeParse(row.handoff).data
+        if (handoff) wrote += this.ownArrived(handoff, owner, false)
+        else unread++
+      }
+      const more = rows.length === batch
+      const mark = more ? rows[rows.length - 1]! : to
+      this.sql("INSERT OR REPLACE INTO store_meta (key, value) VALUES (?, ?)").run(markKey, JSON.stringify([mark.at, mark.id]))
+      if (unread) hostWarn("threads", "arrivals whose recorded handoff couldn't be read keep their owner rows as they are", { unread })
+      return { wrote, more }
     })
   }
 
@@ -4477,11 +4712,27 @@ export class ThreadStore {
             return owner.state === "elsewhere" && (!cloud || (owner.owner.kind === "cloud" && owner.owner.runtime === runtime))
           }))
         throw new Error("The returning Thread could not confirm its Fin’s location.")
-      const placed = cloud ? { ...edge.placed, target: { kind: "cloud", thread: cloud }, moving: undefined } : edge.placed
+      const owner = this.launchedFor(edge.child)
+      const placed = { ...edge.placed, ...(cloud && { target: { kind: "cloud", thread: cloud }, moving: undefined }), owner }
       const next = ThreadParentSchema.parse({ ...previous, placed, remote: undefined, asked: edge.asked })
       this.sql("UPDATE thread_parents SET record = ? WHERE child_thread = ?").run(JSON.stringify(next), edge.child)
+      this.edgesMoved = true
       return next
     })
+  }
+
+  /**
+   * The account a Fin that followed its Apex away was launched for here, which it keeps as the account it's placed for
+   * once it stays where it went as its Apex comes back (`Placed.owner`): no placement admitted it, so its own launch
+   * record says whose it is. It was its Apex's local Fin, and its journals here keep the account they were written for
+   * (a launch under an Apex that account owned, the owner pass's proof of one, or the person's review). Only when every
+   * one of them is that account's, none still being vouched for: as it would be listed had it stayed. Inside a write.
+   */
+  private launchedFor(child: string): string | undefined {
+    const owners = new Set(this.sql(`SELECT a.owner FROM memberships m JOIN journals j ON j.session_id = m.session_id
+      LEFT JOIN journal_accounts a ON a.conversation = j.conversation_id WHERE m.thread_id = ?`).all(child).map((row) => JournalOwnerRowSchema.parse(row).owner))
+    const [owner] = owners
+    return owners.size === 1 && owner && owner !== PENDING_FIN ? owner : undefined
   }
 
   /** The destination refused the Thread for good; it runs here again. */
@@ -4971,7 +5222,8 @@ export class ThreadStore {
         session TEXT PRIMARY KEY, thread TEXT NOT NULL, owner TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS journal_natives (
         conversation TEXT NOT NULL, harness TEXT NOT NULL, native TEXT NOT NULL,
-        PRIMARY KEY (conversation, harness, native))`)
+        PRIMARY KEY (conversation, harness, native));
+      CREATE TABLE IF NOT EXISTS placed_admissions (op TEXT PRIMARY KEY, device TEXT NOT NULL, admitted TEXT, owner TEXT, at INTEGER NOT NULL)`)
     this.db.exec(EXECUTION_TABLES)
     this.db.exec(PLACEMENT_LOG)
     this.db.prepare("DELETE FROM placement_changes WHERE seq <= (SELECT max(seq) FROM placement_changes) - ?").run(PLACEMENT_LOG_KEEP)
@@ -4985,6 +5237,9 @@ export class ThreadStore {
     this.db.exec(MARK_TABLE)
     this.db.exec(ISSUE_TABLE)
     this.db.exec(EDGE_TABLES)
+    // A placement's mark lasts until its start launches: one a stopped host left goes once its start has an edge, or
+    // is a day old.
+    this.db.prepare("DELETE FROM placed_admissions WHERE at < ? OR op IN (SELECT op FROM thread_parents)").run(this.now() - PLACED_MARK_KEEP_MS)
     this.db.exec(APEX_TABLES)
     this.db.exec(API_RUN_TABLE)
     this.closeInternalRuns()
@@ -5090,6 +5345,33 @@ export class ThreadStore {
     if (!move || !sameOwner(ownerFrom(move.source_kind, move.source_id), this.self)) throw new Error("This store never started that move")
     if (move.phase !== "leaving") throw new Error(`This move was already ${move.phase}`)
     return move
+  }
+
+  /** The one account every journal of `journals` was launched for here, none still being vouched for; else none. */
+  private journalsAccount(journals: readonly string[]): string | undefined {
+    const owners = new Set<string>()
+    for (const journal of journals) {
+      const row = this.sql("SELECT owner FROM journal_accounts WHERE conversation = ?").get(journal)
+      const owner = row ? JournalOwnerRowSchema.parse(row).owner : null
+      if (!owner || owner === PENDING_FIN) return undefined
+      owners.add(owner)
+    }
+    const [account] = owners
+    return owners.size === 1 ? account : undefined
+  }
+
+  /**
+   * The account a handoff carries for its journals. From a cloud machine, which no account signs in to and whose
+   * handoff this device writes itself (`CloudReturns`), it's this store's own word: the account its release of the
+   * Thread to that machine carried. From another device, that device's.
+   */
+  private carriedAccount(handoff: Handoff): string | undefined {
+    if (handoff.source.kind !== "cloud") return handoff.account
+    const [kind, id] = ownerColumns(handoff.source)
+    const [selfKind, selfId] = ownerColumns(this.self)
+    const row = this.sql(`SELECT handoff FROM moves WHERE thread_id = ? AND source_kind = ? AND source_id = ? AND target_kind = ? AND target_id = ?
+      AND handoff IS NOT NULL ORDER BY created_at DESC LIMIT 1`).get(handoff.thread.id, selfKind, selfId, kind, id)
+    return row ? HandoffSchema.parse(JSON.parse(HandoffRowSchema.parse(row).handoff)).account : undefined
   }
 
   private releasedMove(id: MoveId): ReleasedMove {
@@ -5366,18 +5648,22 @@ export class ThreadStore {
     if (this.depth > 0) return work()
     this.db.exec("BEGIN IMMEDIATE")
     this.depth += 1
+    let result: T
+    let moved: boolean
     try {
       // Other hosts' commits before this one are theirs; the rest are this write's.
       this.syncVersion(true)
       const raised = this.newer
       if (raised) throw declinedThreads(raised)
-      const result = work()
+      result = work()
       this.db.exec("COMMIT")
       this.committed()
       this.consumeChanges(false)
-      return result
+      moved = this.edgesMoved
+      this.edgesMoved = false
     } catch (error) {
       this.db.exec("ROLLBACK")
+      this.edgesMoved = false
       this.published = undefined
       this.forgetPlacements()
       this.executions.clear()
@@ -5393,6 +5679,20 @@ export class ThreadStore {
       throw error
     } finally {
       this.depth -= 1
+    }
+    // After the transaction has closed: a listener sees the committed store, may write in a transaction of its own,
+    // and its failure is its own, never the write's that has already committed.
+    if (moved) this.edgesHeard()
+    return result
+  }
+
+  private edgesHeard(): void {
+    for (const listener of this.edgeListeners) {
+      try {
+        listener()
+      } catch (error) {
+        hostLog("threads", "an edge listener failed", { error: error instanceof Error ? error.message : String(error) })
+      }
     }
   }
 }

@@ -114,7 +114,7 @@ async function desk(t: TestContext, independent = false) {
   }
   const copies: string[] = []
   const launch = async () => {
-    const router = new CloudConversations({
+    const router = new CloudConversations({ heardAwake: () => {},
       account: () => account, file: join(root, "conversations.json"), emit: (event) => {
         events.push(event)
         if (event.type === "live-listed") notify(decodeRuntimeEvent<HostEvent>(event.payload))

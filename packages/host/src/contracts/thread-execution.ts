@@ -60,6 +60,14 @@ export const HandoffSchema = z.lazy(() => z.object({
     generation: z.number().int().positive(),
     journals: z.array(z.string().uuid()),
   })).min(1),
+  /**
+   * The account every journal it names was launched for on the source, none still being vouched for: a destination
+   * signed in to the same account owns the ones it doesn't hold yet (`ThreadStore.claim`), so a Thread that moved there
+   * is that account's as it was here. Absent from a source from before, or for a Thread its source held for no one
+   * account: the destination owns none of them, as before. Bounded on the wire as a placement's account is.
+   * @wire z.string().min(1).max(512)
+   */
+  account: z.string().min(1).max(512).optional(),
 }))
 export type Handoff = z.infer<typeof HandoffSchema>
 

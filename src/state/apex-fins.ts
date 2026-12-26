@@ -43,7 +43,9 @@ export function finOpening(state: AcpState, child: NativeAgent): FinOpening | un
   const source = finSources(state).get(thread)
   const conversation = source?.kind === "device" ? source.listed : childConversation(state, thread)
   if (conversation) {
-    const independent = source?.kind === "device" || (target.place && conversation.elsewhere === undefined)
+    // A Fin placed on this device by an Apex elsewhere runs here: its own conversation opens, never a read through
+    // that Apex's device. One opened through its Apex is held as elsewhere's, and a copy runs nowhere.
+    const independent = source?.kind === "device" || (conversation.elsewhere === undefined && (target.place !== undefined || !conversation.copy))
     if (!parent || (independent && matches(conversation))) return { kind: "conversation", key: conversation.key }
   }
   // A path from another host is never a path on this computer.

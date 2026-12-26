@@ -1,4 +1,4 @@
-import { answerTime, CLOSE_CODES, sendPing, subprotocols, type AnswerTime } from "@mako/protocol"
+import { answerTime, CLOSE_CODES, mostWithin, sendPing, subprotocols, type AnswerTime } from "@mako/protocol"
 import type { SocketArrivals } from "./socket-arrivals.js"
 
 /**
@@ -15,7 +15,8 @@ import type { SocketArrivals } from "./socket-arrivals.js"
  *   healthy connection seconds from the cloud answers in time and is kept, as one tens of milliseconds away always was.
  * - Any frame after a probe's ping answers it, and so do bytes that reached its connection after the ping but aren't
  *   delivered yet (`#arrivalsSince`): this process's own holds don't make a connection that answered look silent. Bytes
- *   answer only while something was delivered within the last minute, so undelivered ones keep no link past that.
+ *   answer only until probes have found them waiting for a minute of this process's running, so undelivered ones keep
+ *   no link past that.
  * - Going away on purpose (`quiet`, as the Mac goes to sleep or shuts down), it closes at once and waits for `wake`.
  * - It reports "offline" only once it has been down for `offlineAfterMs`. A reconnect that's over in seconds, after
  *   a deploy or a network change, is never shown.
@@ -51,7 +52,7 @@ export type CloudLinkOptions = {
    * What reaches each connection below its messages, for the host's links to share (`SocketArrivals`). Without it, a
    * probe is answered by messages alone.
    */
-  arrivals?: Pick<SocketArrivals, "bytesArrived">
+  arrivals?: Pick<SocketArrivals, "bytesArrived" | "watched">
   /** Current account ownership work, not an idle subscription. `checkWaiting` notices changes at once. */
   waiting?: () => boolean
 }
@@ -75,6 +76,14 @@ const WAITING_PING_MS = 5_000
 /** How long past its own round trip a connection has to answer the probe ownership work waiting sends. */
 const WAITING_ANSWER_MS = 3_000
 /**
+ * The most of the time between two probes that found a link's bytes waiting undelivered that counts toward its minute
+ * (`#arrivalsSince`). While ownership work waits, a running process sends its next probe at the first `WAITING_PING_MS`
+ * tick after the last one's deadline, its round trip past `WAITING_ANSWER_MS`, so its findings come up to that longest
+ * deadline rounded up to the next tick apart: 15 s on the slowest path. A longer gap is time it didn't run, a pause of
+ * the machine or a hold of its loop, which leaves the bytes waiting though this process couldn't deliver them.
+ */
+const UNDELIVERED_STEP_MS = (Math.floor(mostWithin(WAITING_ANSWER_MS) / WAITING_PING_MS) + 1) * WAITING_PING_MS
+/**
  * After a drop, connect again this soon, then back off while it keeps failing. The first is a quarter second: what the
  * other devices watch of this Mac's conversations is back within a second of a network change, and a cloud restart is
  * still met by Macs spread over a tenth of a second by the jitter.
@@ -87,7 +96,12 @@ const OFFLINE_AFTER_MS = 15_000
 /** What reached a probed connection that no frame answered (`#arrivalsSince`). */
 type Arrivals = "arrived" | "none" | "unseen" | "undelivered"
 
-type Open = { socket: WebSocket; token: string; opened: boolean; openedAt: number; lastHeard: number; detach: CloudLinkAttachment | undefined; received: number; answer: AnswerTime; waiting?: NodeJS.Timeout; watched?: NodeJS.Timeout; probe?: NodeJS.Timeout }
+/**
+ * `undelivered`: how long bytes its connection read have waited undelivered as far as its probes have found them
+ * (`#arrivalsSince`): when one last found them waiting (`at`) and the time counted so far (`ms`), until the next
+ * frame is delivered.
+ */
+type Open = { socket: WebSocket; token: string; opened: boolean; openedAt: number; lastHeard: number; undelivered?: { at: number; ms: number }; detach: CloudLinkAttachment | undefined; received: number; answer: AnswerTime; waiting?: NodeJS.Timeout; watched?: NodeJS.Timeout; probe?: NodeJS.Timeout }
 
 /**
  * A wake's probe of its connection (`reconnect`): who waits to hear how the link came back, and the connection opened
@@ -380,16 +394,26 @@ export class CloudLink {
    * that `arrived` answer it, as any frame after a ping does, though this process hasn't delivered them yet: a frame can
    * wait long after its bytes came in, behind a hold of this process's loop or its threadpool (the cloud's frames are
    * inflated there). Read after an I/O turn (`#afterIO`), so what came in during a hold has been read off the
-   * connection. They answer only while something was delivered within `SILENT_MS`, the bound the heartbeat holds an
-   * idle link to: bytes that are never delivered (`undelivered`, a threadpool stuck for good) keep no link longer, on
-   * any probe's path, ownership waiting's included, whose own probes stand in for the heartbeat's. `unseen` where they
-   * can't be seen, and `none` where nothing came.
+   * connection. They answer only until probes have found bytes waiting undelivered for `SILENT_MS`, the bound the
+   * heartbeat holds an idle link to: bytes that are never delivered (`undelivered`, a threadpool stuck for good) keep
+   * no link longer, on any probe's path, ownership waiting's included, whose own probes stand in for the heartbeat's.
+   * That minute is one this process ran through: from the first probe that found them, each gap to the next counts up
+   * to `UNDELIVERED_STEP_MS`, so a pause of the machine, or a hold of this process's loop, between two findings
+   * counts for no more than the longest gap the probes themselves leave. Neither the time since the last delivery nor the wall clock since
+   * the first finding is it: either runs through a pause, though nothing went undelivered while this process ran, and
+   * a link that answered across a pause of more than a minute is kept. `unseen` where they can't be seen, and `none`
+   * where nothing came.
    */
   #arrivalsSince(open: Open, before: number | undefined): Arrivals {
     const now = this.#arrived(open)
     if (before === undefined || now === undefined) return "unseen"
     if (now <= before) return "none"
-    return Date.now() - open.lastHeard < SILENT_MS ? "arrived" : "undelivered"
+    // No frame answered since `before`, so what came since waits undelivered.
+    const at = Date.now()
+    const found = open.undelivered
+    const ms = found ? found.ms + Math.min(at - found.at, UNDELIVERED_STEP_MS) : 0
+    open.undelivered = { at, ms }
+    return ms < SILENT_MS ? "arrived" : "undelivered"
   }
 
   /** The bytes that have reached `open`'s connection so far, where they can be seen. */
@@ -457,6 +481,7 @@ export class CloudLink {
     socket.addEventListener("message", () => {
       if (open !== this.#open) return
       open.lastHeard = Date.now()
+      open.undelivered = undefined
       open.received += 1
       // A send after this frame needs its own check, even in the same millisecond.
       this.#clearProbe(open, "watched")
@@ -484,11 +509,14 @@ export class CloudLink {
     this.#reached(true)
     // Its open's channel message, which joins it to its connection (`SocketArrivals`), comes just after the event this
     // runs in. What's said of it, and the probe ownership work waiting sends at once, wait for that: a probe asked
-    // before it would be judged by messages alone.
+    // before it would be judged by messages alone. So whoever waited on `reach` hears the link opened first (on the
+    // account's link, the one link that's both reached and waited on).
     queueMicrotask(() => {
       if (open !== this.#open) return
-      // Once per connection, what was negotiated and whether what reaches it can be seen.
-      this.#options.log?.(`cloud ${this.#options.name}: connected`, { extensions: open.socket.extensions || "none", arrivals: this.#arrived(open) === undefined ? "unseen" : "seen" })
+      // Once per connection: what was negotiated, whether what reaches it can be seen, and how many connections the
+      // host watches to see it (one per open connection, closed ones gone).
+      const watched = this.#options.arrivals?.watched
+      this.#options.log?.(`cloud ${this.#options.name}: connected`, { extensions: open.socket.extensions || "none", arrivals: this.#arrived(open) === undefined ? "unseen" : "seen", ...watched !== undefined && { watched } })
       this.checkWaiting()
     })
   }

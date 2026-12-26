@@ -1,6 +1,7 @@
 import { z } from "zod"
 import { heavy } from "../base/heavy-packages.js"
-import { hostFetch, untilStopped } from "../base/host-stopping.js"
+import { untilStopped } from "../base/host-stopping.js"
+import { hostFetch } from "../base/host-fetch.js"
 import { DeviceMcpAnswer, type DeviceMcp, type DeviceMcpCall } from "../contracts/device-mcp.js"
 import { isMakoExternal } from "../contracts/mcp-reach.js"
 import type { McpProxyDeps } from "./mcp-proxy.js"

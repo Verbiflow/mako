@@ -1,3 +1,4 @@
+import { withoutAccounts } from "./lib/account-variables.mjs"
 import { execFileSync, spawn, type ChildProcess } from "node:child_process"
 import { createHash, randomBytes, randomUUID } from "node:crypto"
 import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs"
@@ -281,7 +282,7 @@ let daemon: ChildProcess | undefined
 const stand = new RecordsStandIn(port, gatewayMs)
 try {
   await stand.start()
-  const env: NodeJS.ProcessEnv = { ...process.env, ...ON_DEMAND_CATALOG_ENV, HOME: home }
+  const env: NodeJS.ProcessEnv = { ...withoutAccounts(process.env), ...ON_DEMAND_CATALOG_ENV, HOME: home }
   for (const name of ["CODEX_HOME", "CLAUDE_CONFIG_DIR", "XDG_DATA_HOME", "OPENCODE_DB", "MAKO_DATA_ROOT"]) delete env[name]
   mkdirSync(join(home, ".mako"), { recursive: true })
   mkdirSync(join(home, ".codex", "sessions"), { recursive: true })

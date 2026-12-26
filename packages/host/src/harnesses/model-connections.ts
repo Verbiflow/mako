@@ -1,5 +1,5 @@
 import { stoppingSignal } from "../base/host-stopping.js"
-import { hostFetch } from "../base/host-stopping.js"
+import { hostFetch } from "../base/host-fetch.js"
 import { randomBytes } from "node:crypto"
 import { readFile } from "node:fs/promises"
 import { join } from "node:path"

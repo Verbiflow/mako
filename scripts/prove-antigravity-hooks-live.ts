@@ -10,6 +10,7 @@
 //
 // Without `--agy` (or `MAKO_AGY`), Mako's pinned build for this machine is downloaded into the scratch folder, checked
 // against its sha256.
+import { withoutAccounts } from "./lib/account-variables.mjs"
 import assert from "node:assert/strict"
 import { spawn, spawnSync } from "node:child_process"
 import { existsSync, readFileSync, writeFileSync } from "node:fs"
@@ -108,7 +109,7 @@ try {
   })
   const grant = servers.mint("proof", "proof")
   const env: NodeJS.ProcessEnv = {
-    ...process.env, AGY_CLI_DISABLE_AUTO_UPDATE: "true",
+    ...withoutAccounts(process.env), AGY_CLI_DISABLE_AUTO_UPDATE: "true",
     HOME: home, USERPROFILE: home, APPDATA: join(home, "AppData", "Roaming"), LOCALAPPDATA: join(home, "AppData", "Local"), XDG_CONFIG_HOME: join(home, ".config"),
     GEMINI_API_KEY: "mako-hooks-proof", GOOGLE_GEMINI_BASE_URL: model.url, AGY_ACP_FORCE_FILE_STORAGE: "1",
   }

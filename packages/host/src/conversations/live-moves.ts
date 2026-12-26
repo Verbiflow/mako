@@ -228,7 +228,8 @@ export class LiveMoves {
   }
 
   claim(input: { operationId: string; handoff: Handoff; actor: Actor }): ClaimReceipt {
-    const receipt = this.store().claim(input)
+    // Under the account this device is signed in to now, which owns what was that account's where the Thread was.
+    const receipt = this.store().claim({ ...input, owner: this.access.dependencies.publicationOwner?.() })
     const journals = input.handoff.sessions.flatMap((session) => session.journals)
     this.resume(journals)
     this.rowsMoved(journals)

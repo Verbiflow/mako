@@ -1,3 +1,4 @@
+import { withoutAccounts } from "./lib/account-variables.mjs"
 import assert from "node:assert/strict"
 import { mkdir, rm } from "node:fs/promises"
 import { join, resolve } from "node:path"
@@ -30,7 +31,7 @@ try {
     executable: resolve("node_modules/electron/dist/Electron.app/Contents/MacOS/Electron"),
     args: [resolve(".")],
     cwd: resolve("."),
-    env: { ...process.env, HOME: home, MAKO_EXIT_HOLD_MS: String(HOLD_MS) },
+    env: { ...withoutAccounts(process.env), HOME: home, MAKO_EXIT_HOLD_MS: String(HOLD_MS) },
   })
   const occupied = await acquireHostLock(dataRoot)
   if (occupied.kind === "held") await occupied.release()

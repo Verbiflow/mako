@@ -70,9 +70,10 @@ export interface QueuedStart {
   /**
    * It starts in another place: where its start is sent, and the Git remote its checkout there is of. `sent` once its
    * start left for that place, written before the call: from then, whether a Fin runs there is that place's to say.
-   * `stop` once its Apex stopped it with that unsaid, kept until that place answers (`cancelAway`).
+   * `stop` once its Apex stopped it with that unsaid, kept until that place answers (`cancelAway`). `owner`: the account
+   * its start said it was placed for (`AgentsPlaceInput.owner`), which its edge keeps (`Placed.owner`).
    */
-  away?: { target: PlaceTarget; remote?: string; project?: PlaceProject; sent?: number; stop?: { at: number; why: string }; cloud?: CloudAway }
+  away?: { target: PlaceTarget; remote?: string; project?: PlaceProject; sent?: number; stop?: { at: number; why: string }; cloud?: CloudAway; owner?: string }
 }
 
 export interface AfterRef {
@@ -111,7 +112,7 @@ const QueuedStartSchema = z.object({
   after: z.array(z.object({ name: z.string(), gate: GateSchema.optional(), child: z.string().optional(), op: z.string().optional() })).optional(),
   refused: z.string().optional(),
   wake: z.string().optional(),
-  away: z.object({ target: PlaceTargetSchema, remote: z.string().optional(), project: PlaceProjectSchema.optional(), sent: z.number().optional(), stop: z.object({ at: z.number(), why: z.string() }).optional(), cloud: z.object({ start: CloudFinStartSchema, repository: ContinueRepositorySchema, source: CommittedFinSourceSchema, at: z.string().optional(), folder: z.string().optional() }).optional() }).optional(),
+  away: z.object({ target: PlaceTargetSchema, remote: z.string().optional(), project: PlaceProjectSchema.optional(), sent: z.number().optional(), owner: z.string().min(1).max(512).optional(), stop: z.object({ at: z.number(), why: z.string() }).optional(), cloud: z.object({ start: CloudFinStartSchema, repository: ContinueRepositorySchema, source: CommittedFinSourceSchema, at: z.string().optional(), folder: z.string().optional() }).optional() }).optional(),
 }) satisfies z.ZodType<QueuedStart>
 
 /** What a queued start's record still says when it no longer parses whole (an older Mako's): whose it is, and its name. */

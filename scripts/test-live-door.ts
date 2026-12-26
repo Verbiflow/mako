@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { AdmissionRefusedError, HostCallTimeoutError, OwnerUnavailableError } from "@mako/host/contracts/host-connection"
-import type { HeldAnswer } from "@mako/host/contracts/held-answers"
+import type { HeldWrite, WriteOf } from "@mako/host/contracts/held-writes"
 import { copySnapshot } from "@mako/host/contracts/copy-history"
 import { setImmediate as turn } from "node:timers/promises"
 import { createElement } from "react"
@@ -24,10 +24,10 @@ let answer: ((id: string) => LiveSnapshot) | undefined
 const read = (id: string) => answer ? Promise.resolve(answer(id)) : new Promise<LiveSnapshot>((done) => reads.push(done))
 let approvalCalls = 0
 /** What the host says it's sending, and the answers taken back from it. */
-let hostHeld: HeldAnswer[] = []
-const takenBack: HeldAnswer[] = []
+let hostHeld: HeldWrite[] = []
+const takenBack: WriteOf[] = []
 const legacy = { liveSnapshot: read, livePermission: async () => { approvalCalls++ },
-  heldAnswers: async (cancel?: HeldAnswer) => {
+  heldWrites: async (cancel?: WriteOf) => {
     if (cancel) takenBack.push(cancel)
     return hostHeld
   }, liveEarlier: (id: string) => read(id), liveTransfer: (id: string) => read(id), liveAcknowledgeAction: async () => {}, answerAgentAsk: async (id: string, ask: string, allow: boolean) => { const want = held(id)?.control?.asks?.find(each => each.id === ask)?.want; return want ? { outcome: "answered", ask, allow, want } : { outcome: "missing", ask } },
@@ -47,7 +47,7 @@ Object.assign(globalThis, { requestAnimationFrame: (run: () => void) => setTimeo
 const { acpStore, removeAcpConversation, updateAcpConversation } = await import("../src/state/acp-state")
 const recovery = await import("../src/state/live-recovery")
 const { letGoLive, readingLive, receiveLive, receivingLive } = await import("../src/state/live-door")
-const { answerLiveApproval, answerSending, heldAnswersChanged, readHeldAnswers, takeBackAnswer, useAnswerHeld } = await import("../src/state/live-approvals")
+const { answerLiveApproval, answerSending, heldAnswersChanged, heldAnswersRead, takeBackAnswer, useAnswerHeld } = await import("../src/state/live-approvals")
 const { answerAgentAsk } = await import("../src/state/agent-ask-cards")
 const { threadMoveStepped, threadReturnStepped } = await import("../src/state/cloud-moves")
 const { threadContinueStepped } = await import("../src/state/cloud-continues")
@@ -94,10 +94,33 @@ async function through(what: string, id: string, act: () => void | Promise<void>
     "    at process.processTicksAndRejections (node:internal/process/task_queues:105:5)"].join("\n")
   const fromWindow = writerOf(stack("forgetLive (C:\\work\\mako\\src\\state\\live-recovery.ts:1283:3)"))
   assert.equal(fromWindow, "at forgetLive (C:\\work\\mako\\src\\state\\live-recovery.ts:1283:3)", "a Windows stack's writer is named")
-  assert.equal(fromWindowCode(fromWindow), true, "as the window's code")
+  assert.equal(fromWindowCode(fromWindow, "C:\\work\\mako"), true, "as the window's code")
   const fromSuite = writerOf(stack("<anonymous> (C:\\work\\mako\\scripts\\test-live-refresh.ts:779:5)"))
   assert.equal(fromSuite, "at <anonymous> (C:\\work\\mako\\scripts\\test-live-refresh.ts:779:5)", "a suite's writer is named")
-  assert.equal(fromWindowCode(fromSuite), false, "and not taken for the window's code")
+  assert.equal(fromWindowCode(fromSuite, "C:\\work\\mako"), false, "and not taken for the window's code")
+}
+
+// The window's code is this repository's own src, not any folder named src: a checkout under one (~/src/mako) or a
+// package's own (node_modules/x/src), a suite's frame there or a frame of another checkout's src beside it.
+{
+  const root = "/Users/someone/src/mako"
+  const frame = (at: string) => `at write (${at}:1:1)`
+  assert.equal(fromWindowCode(frame(`${root}/src/state/live-recovery.ts`), root), true, "this checkout's src is the window's code")
+  assert.equal(fromWindowCode(`at ${root}/src/state/live-recovery.ts:1:1`, root), true, "named with no function too")
+  assert.equal(fromWindowCode(frame(`file://${root}/src/state/live-recovery.ts`), root), true, "or as a file URL")
+  assert.equal(fromWindowCode(frame(`${root}/node_modules/x/src/index.js`), root), false, "a package's src isn't")
+  assert.equal(fromWindowCode(frame(`${root}/scripts/test-live-refresh.ts`), root), false, "nor a suite under a src folder")
+  assert.equal(fromWindowCode(frame("/Users/someone/src/other/src/state/live-recovery.ts"), root), false, "nor another checkout's src")
+  assert.equal(fromWindowCode(frame(`/elsewhere${root}/src/state/live-recovery.ts`), root), false, "nor a path that only ends like it")
+  assert.equal(fromWindowCode(frame("C:\\Users\\someone\\src\\mako\\node_modules\\x\\src\\index.js"), "C:\\Users\\someone\\src\\mako"), false, "with either separator")
+  assert.equal(fromWindowCode(frame("file:///C:/Users/someone/src/mako/src/state/live-recovery.ts"), "C:\\Users\\someone\\src\\mako"), true, "a Windows file URL of this checkout's src is")
+  // Windows paths name the same file in either case (a drive letter the stack writes lower), and a file URL spells a
+  // space or another character of the path in percent escapes.
+  assert.equal(fromWindowCode(frame("c:\\users\\someone\\src\\mako\\src\\state\\live-recovery.ts"), "C:\\Users\\someone\\src\\mako"), true, "a Windows path in another case is this checkout's")
+  assert.equal(fromWindowCode(frame("/users/someone/src/mako/src/state/live-recovery.ts"), root), false, "a POSIX path's case still counts")
+  assert.equal(fromWindowCode(frame("file:///Users/someone/my%20checkouts/mako/src/state/live-recovery.ts"), "/Users/someone/my checkouts/mako"), true, "a file URL's escapes are read")
+  assert.equal(fromWindowCode(frame("file:///C:/Users/someone/my%20checkouts/mako/src/state/live-recovery.ts"), "C:\\Users\\someone\\my checkouts\\mako"), true, "a Windows file URL's too")
+  assert.equal(fromWindowCode(frame("file:///Users/someone/my%20checkouts/mako/node_modules/x/src/index.js"), "/Users/someone/my checkouts/mako"), false, "and a package's src under it still isn't")
 }
 
 // The watch itself: what its host said, written around the door, is caught; through it, it isn't.
@@ -110,7 +133,7 @@ async function through(what: string, id: string, act: () => void | Promise<void>
   const written = door.strays.splice(0)
   assert.deepEqual(written.map(({ key, fields }) => ({ key, fields })), [{ key: id, fields: ["permission"] }], "a host's word written around the door is caught")
   // Named by what wrote it, a write that runs in no scope of the window's (`asWindow`) as a removal does: this suite.
-  assert.match(written[0]?.by ?? "", /scripts\/test-live-door\.ts/, `named by its writer, not ${written[0]?.by}`)
+  assert.match(written[0]?.by ?? "", /scripts[\\/]test-live-door\.ts/, `named by its writer, not ${written[0]?.by}`)
   receiveLive(id, { from: "answer" }, () => updateAcpConversation(id, (current) => current.kind === "live" ? { ...current, permission: null } : current))
   assert.deepEqual(door.strays.splice(0), [], "and through it, isn't")
   // A removal counts as a change does: an unlisting around the door is caught, and through it, or as the window's own
@@ -120,21 +143,27 @@ async function through(what: string, id: string, act: () => void | Promise<void>
   assert.deepEqual(around.map(({ key, fields }) => ({ key, fields })), [{ key: id, fields: ["removed"] }], "an unlisting written around the door is caught")
   // Named by what removed it, not by the window's scope the store's removal runs in (`asWindow`): here, this suite,
   // whose own fixtures may write around the door.
-  assert.match(around[0]?.by ?? "", /scripts\/test-live-door\.ts/, `named by its caller, not ${around[0]?.by}`)
+  assert.match(around[0]?.by ?? "", /scripts[\\/]test-live-door\.ts/, `named by its caller, not ${around[0]?.by}`)
   // The window's own code letting it go around the door is caught as well, and named.
   recovery.applyLiveSnapshot(snapshot(id, "g1.watchroot.a", 2))
   recovery.forgetLive(id)
   const forgotten = door.strays.splice(0)
   assert.deepEqual(forgotten.map(({ key, fields }) => ({ key, fields })), [{ key: id, fields: ["removed"] }], "the window's own removal around the door is caught")
-  assert.match(forgotten[0]?.by ?? "", /src\/state\/live-recovery\.ts/, `named by the window's code, not ${forgotten[0]?.by}`)
+  assert.match(forgotten[0]?.by ?? "", /src[\\/]state[\\/]live-recovery\.ts/, `named by the window's code, not ${forgotten[0]?.by}`)
+  // Told apart by this checkout's own root, as a suite's watch tells them (`failAroundTheDoor`).
+  assert.equal(fromWindowCode(forgotten[0]?.by), true, "the window's removal is counted as the window's code")
+  assert.equal(fromWindowCode(around[0]?.by), false, "and this suite's isn't")
   // However short a stack this process keeps: the writer is below the store's frames, asWindow's and the watch's own.
   const limit = Error.stackTraceLimit
   Error.stackTraceLimit = 3
-  recovery.applyLiveSnapshot(snapshot(id, "g1.watchroot.a", 2))
-  recovery.forgetLive(id)
-  Error.stackTraceLimit = limit
+  try {
+    recovery.applyLiveSnapshot(snapshot(id, "g1.watchroot.a", 2))
+    recovery.forgetLive(id)
+  } finally {
+    Error.stackTraceLimit = limit
+  }
   const deep = door.strays.splice(0)
-  assert.match(deep[0]?.by ?? "", /src\/state\/live-recovery\.ts/, `named however short the stack kept, not ${deep[0]?.by}`)
+  assert.match(deep[0]?.by ?? "", /src[\\/]state[\\/]live-recovery\.ts/, `named however short the stack kept, not ${deep[0]?.by}`)
   recovery.applyLiveSnapshot(snapshot(id, "g1.watchroot.a", 2))
   recovery.unlistLive([id])
   recovery.applyLiveSnapshot(snapshot(id, "g1.watchroot.a", 3))
@@ -194,7 +223,7 @@ async function through(what: string, id: string, act: () => void | Promise<void>
     return call.promise
   }
   const allow = { kind: "choice", optionId: "allow" } as const
-  const held = { conversationId: id, requestId: "held" }
+  const held = { kind: "answer" as const, conversationId: id, requestId: "held" }
   const first = answerLiveApproval(id, "held", allow)
   await settle()
   assert.equal(answerSending("held"), true, "the card says it's sending")
@@ -221,8 +250,7 @@ async function through(what: string, id: string, act: () => void | Promise<void>
   heldAnswersChanged([held])
   calls[2]!.reject(new HostCallTimeoutError(true))
   await lost
-  hostHeld = []
-  await readHeldAnswers()
+  await heldAnswersRead([])
   assert.equal(answerSending("held"), false, "gone with the host that held it: the card asks again")
 
   // Held, then taken back from the card: the host is told, and the card asks again once it says so.
@@ -233,12 +261,12 @@ async function through(what: string, id: string, act: () => void | Promise<void>
   assert.equal(answerSending("held"), false)
 
   // Taken back while its host is away: nothing throws, and the card shows what its host last said until it's back.
-  const holds = legacy.heldAnswers
-  legacy.heldAnswers = async () => { throw new Error("The host stopped") }
+  const holds = legacy.heldWrites
+  legacy.heldWrites = async () => { throw new Error("The host stopped") }
   heldAnswersChanged([{ ...held, waiting: true }])
   await takeBackAnswer("held")
   assert.equal(answerSending("held"), true, "still on its way, as its host last said")
-  legacy.heldAnswers = holds
+  legacy.heldWrites = holds
   heldAnswersChanged([])
 
   // Taken back after a try may have reached the device: a window that stopped waiting for it reads it back, since it may
@@ -246,18 +274,18 @@ async function through(what: string, id: string, act: () => void | Promise<void>
   let readBack = 0
   const reading = legacy.liveSnapshot
   legacy.liveSnapshot = (asked: string) => (readBack++, reading(asked))
-  for (const unconfirmed of [true, false]) {
+  for (const perhapsTaken of [true, false]) {
     const given = answerLiveApproval(id, "held", allow)
     await settle()
     heldAnswersChanged([held])
-    assert.equal(calls.length, unconfirmed ? 4 : 5, "sent")
+    assert.equal(calls.length, perhapsTaken ? 4 : 5, "sent")
     calls.at(-1)!.reject(new HostCallTimeoutError(true))
     await given
     readBack = 0
-    heldAnswersChanged([], { ...held, outcome: "cancelled", reason: "You took your answer back before it was sent.", ...unconfirmed && { unconfirmed } })
+    heldAnswersChanged([], { ...held, outcome: "cancelled", reason: "You took your answer back before it was sent.", ...perhapsTaken && { perhapsTaken } })
     await settle()
     assert.equal(answerSending("held"), false)
-    assert.equal(readBack, unconfirmed ? 1 : 0, unconfirmed ? "perhaps taken: read back" : "not sent: nothing to read")
+    assert.equal(readBack, perhapsTaken ? 1 : 0, perhapsTaken ? "perhaps taken: read back" : "not sent: nothing to read")
   }
 
   // The window that gave the answer offers Take back as soon as its host says the answer waits, with its own call still
@@ -338,7 +366,7 @@ async function through(what: string, id: string, act: () => void | Promise<void>
   assert.equal(stored.size, 1, "left in the profile's storage as it goes")
   const beforeOpen = toast.getHistory().length
   const opened = await windowOf("opened")
-  await opened.readHeldAnswers()
+  await opened.heldAnswersRead([])
   await settle()
   assert.deepEqual(titles(beforeOpen), [], "nothing said by the window that opened")
   assert.equal(stored.size, 1, "nor taken up")
@@ -359,7 +387,7 @@ async function through(what: string, id: string, act: () => void | Promise<void>
   // The app starts again within seconds: the answer is younger than a call can be out, so it waits till it's older.
   clock.ahead = 44_950
   const started = await windowOf("started")
-  await started.readHeldAnswers()
+  await started.heldAnswersRead([])
   await settle()
   assert.deepEqual(titles(before), [], "not yet: a window's call could still be out for it")
   clock.ahead = 46_000
@@ -369,7 +397,7 @@ async function through(what: string, id: string, act: () => void | Promise<void>
   assert.equal(stored.size, 0, "and taken out")
   Date.now = realNow
   // The window from before, still open, doesn't say it again.
-  await readHeldAnswers()
+  await heldAnswersRead([])
   await settle()
   assert.equal(toast.getHistory().length, before + 1, "said once")
   Reflect.deleteProperty(globalThis, "localStorage")

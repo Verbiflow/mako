@@ -1,5 +1,6 @@
 import { use, useState } from "react"
 import { AskBringBack } from "@/components/composer/ask-bring-back"
+import { reviewAgentProposal } from "@/components/composer/review-proposal"
 import { AskCard, AskChoice } from "@/components/composer/ask-stepper"
 import { VariablesAskSlot } from "@/components/composer/variables-ask-slot"
 import { HarnessIcon } from "@/components/ui/provider-icon"
@@ -7,16 +8,7 @@ import { runChoice, wantLine } from "@/lib/ask-card"
 import { useHarnessLabels } from "@/lib/harness-label"
 import { activeLiveAcp, useAcp } from "@/state/acp"
 import { agentAskCard, answerAgentAsk } from "@/state/agent-ask-cards"
-import type { ProposalWant } from "@/state/agent-asks"
-import { openAutomations, showAutomation } from "@/state/automations-view"
-import { personNow } from "@/state/screen-origin"
 import type { AgentAsk } from "@mako/host/contracts/agent-asks"
-
-/** An agent's automation proposal, opened where its change is shown and decided: its page, or the list for a new one. */
-function reviewProposal({ cwd, target, change }: ProposalWant): void {
-  if (change === "create" || !cwd) openAutomations(personNow(), { kind: "list" })
-  else showAutomation(personNow(), cwd, target)
-}
 
 const NO_ASKS: readonly AgentAsk[] = []
 
@@ -35,7 +27,7 @@ export function AgentAsks() {
   if (!key || !harness || !asks.length) return null
   const index = Math.min(at, asks.length - 1)
   const ask = asks[index]!
-  const card = agentAskCard(key, ask, labels[harness] ?? harness, pressBack, reviewProposal)
+  const card = agentAskCard(key, ask, labels[harness] ?? harness, pressBack, (want) => reviewAgentProposal(key, ask, want))
   return (
     <AskCard
       askKey={`agent-ask:${key}:${asks.map((each) => each.id).join(",")}`}

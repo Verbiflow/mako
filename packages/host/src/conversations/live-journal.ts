@@ -1,4 +1,5 @@
 import { isDeepStrictEqual } from "node:util"
+import { drivePath } from "@mako/protocol/local-folder"
 import { FolderHoldSchema } from "../contracts/folder-hold.js"
 import { askedWaiting, type AgentAsk } from "../contracts/agent-asks.js"
 import { HostFailureError } from "../contracts/provider-failure.js"
@@ -316,7 +317,9 @@ const MetadataSchema = z.lazy(() => z.object({
     id: z.string(),
     nativeId: z.string().optional(),
     harness: z.string(),
-    cwd: z.string(),
+    // A session a harness started before the host took its folder in the plain spelling (Codex on Windows reported
+    // `\\?\C:\…`) reads back in that spelling, one the host opens.
+    cwd: z.string().overwrite(drivePath),
     title: z.string().optional(),
     status: z.enum(["starting", "ready", "running", "failed", "closed"]),
     // Retain old journals without restoring retired host-enforced choices.

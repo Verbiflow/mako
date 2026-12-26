@@ -21,7 +21,7 @@ import {
 } from "lucide-react"
 import { acp, activeAcp, activeLiveAcp, useAcp } from "@/state/acp"
 import { queuedNotThePerson, queuedPrompts, type PendingPrompt } from "@/state/prompt-delivery"
-import { discardWaiting, editQueuedPrompt, sendWaitingNow, type QueueTarget } from "@/state/acp-queue"
+import { discardWaiting, editQueuedPrompt, sendWaitingNow, useMessageHeld, type QueueTarget } from "@/state/acp-queue"
 
 const EMPTY: PendingPrompt[] = []
 
@@ -121,6 +121,9 @@ export function PromptQueue({ onEdit }: { onEdit: (request: PendingPrompt, body:
   const accepted = useAcp((state) => activeLiveAcp(state)?.requests)
   const limit = native || waitsFor ? undefined : usageLimitWait(accepted ?? [])
   const delivery = limit?.request.continues?.auto ? listed.filter(request => request.id !== limit.request.id) : listed
+  // The first held by the host for its device: the header says what the row does, why it waits.
+  const firstHeld = useMessageHeld(delivery[0]?.id ?? "")
+  const elsewhere = useAcp((state) => activeLiveAcp(state)?.elsewhere)
   const [expanded, setExpanded] = useState(false)
   const [pageIndex, setPageIndex] = useState(0)
   // What was queued when the list was first drawn stands; what's queued after it arrives (`animate-enter`).
@@ -165,6 +168,8 @@ export function PromptQueue({ onEdit }: { onEdit: (request: PendingPrompt, body:
                 ? `Trying again at ${clockText(delivery[0].retry.at)}`
               : delivery[0]?.status === "held"
                 ? "Paused"
+                : firstHeld
+                  ? `Sends once ${elsewhere ?? "its device"} can be reached`
                 : delivery[0] && "waiting" in delivery[0] && delivery[0].waiting
                   ? "Waiting for Mako"
                   : delivery[0] && "steering" in delivery[0] && delivery[0].steering
@@ -243,7 +248,11 @@ export function PromptQueue({ onEdit }: { onEdit: (request: PendingPrompt, body:
  */
 function OutboxLine({ conversation, request }: { conversation: string; request: PendingPrompt }) {
   const held = useCloudHold(conversation)
-  const words = request.refused ? "This message wasn’t sent." : held ? request.checking ? "Delivery hasn’t been confirmed" : "Waiting for recovery" : request.checking ? "Delivery hasn’t been confirmed. Mako won’t send this again." : request.waiting
+  // Its answer was lost on the way, and the host sends it again, once, when the device that runs it can be reached. It
+  // can be removed only while the host waits for that device: a try on its way may still land.
+  const hostHeld = useMessageHeld(request.id)
+  const elsewhere = useAcp((state) => activeLiveAcp(state)?.elsewhere)
+  const words = request.refused ? "This message wasn’t sent." : hostHeld ? `On its way once ${elsewhere ?? "its device"} can be reached.` : held ? request.checking ? "Delivery hasn’t been confirmed" : "Waiting for recovery" : request.checking ? "Delivery hasn’t been confirmed. Mako won’t send this again." : request.waiting
     ? `${request.waiting.replace(/\.$/, "")}. It goes by itself${request.steering ? ", into the turn or after it" : ""}.`
     : request.steering ? "Steering into the running turn…" : "Sending…"
   return (
@@ -251,12 +260,12 @@ function OutboxLine({ conversation, request }: { conversation: string; request: 
       <span className="min-w-0 flex-1 truncate" title={words}>{words}</span>
       {request.waiting ? (
         <>
-          {!held && <button type="button" data-outbox-action="send" className="pressable px-2 py-0.5 text-foreground hover:bg-fill-hover" onClick={() => void sendWaitingNow(conversation, request.id)}>
+          {!held && !hostHeld && <button type="button" data-outbox-action="send" className="pressable px-2 py-0.5 text-foreground hover:bg-fill-hover" onClick={() => void sendWaitingNow(conversation, request.id)}>
             {request.checking ? "Check status" : "Send now"}
           </button>}
-          <button type="button" data-outbox-action="remove" className="pressable px-2 py-0.5 hover:bg-fill-hover hover:text-foreground" onClick={() => discardWaiting(conversation, request.id)}>
+          {hostHeld !== "sending" && <button type="button" data-outbox-action="remove" className="pressable px-2 py-0.5 hover:bg-fill-hover hover:text-foreground" onClick={() => discardWaiting(conversation, request.id)}>
             {request.checking ? "Dismiss" : "Remove"}
-          </button>
+          </button>}
         </>
       ) : null}
     </div>

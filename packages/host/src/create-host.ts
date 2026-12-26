@@ -170,7 +170,7 @@ export function createHost(config: HostConfig, owner: HostOwner): Host {
   const methods = new HostMethods({
     stopping,
     fixtureDesk,
-    route: async (channel, args) => core.current()?.route(channel, args) ?? { handled: false },
+    route: async (channel, args, here) => core.current()?.route(channel, args, here) ?? { handled: false },
     presentHistory: (value) => core.current()?.presentHistory(value) ?? value,
     breadcrumb: (note) => owner.crashes.breadcrumb(note),
     declaring: (channel) => declaring(channel),

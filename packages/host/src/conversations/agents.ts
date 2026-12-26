@@ -1448,6 +1448,11 @@ export class Agents implements AgentOperations, ConversationChildren {
     this.placed.knock()
   }
 
+  /** A cloud Thread this host heard awake: its Fins whose machine was last found asleep are asked how they stand. */
+  cloudThreadAwake(thread: string): void {
+    this.placed.heardAwake(thread)
+  }
+
   posting(): boolean {
     return this.placed.posting()
   }
@@ -1494,6 +1499,10 @@ export class Agents implements AgentOperations, ConversationChildren {
 
   place(input: AgentsPlaceInput, relayed?: boolean): Promise<AgentsPlaced | AgentRefused> {
     return this.hosted.place(input, relayed)
+  }
+
+  placing(): (input: AgentsPlaceInput) => Promise<AgentsPlaced | AgentRefused> {
+    return this.hosted.placing()
   }
 
   cancel(input: AgentsCancelInput, relayed?: boolean): Promise<AgentsCancelled> {

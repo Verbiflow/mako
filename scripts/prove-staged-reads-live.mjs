@@ -9,6 +9,8 @@
 //   MAKO_HARNESS_BUILDS=<a folder of Mako's copies of grok and antigravity> node scripts/prove-staged-reads-live.mjs
 //
 // Needs `npx tsgo -b packages/sessions packages/host` first: it loads the host from its dist. No account is used.
+import "./lib/harness-launch-guard.mjs"
+import { withoutAccounts } from "./lib/account-variables.mjs"
 import assert from "node:assert/strict"
 import { spawn } from "node:child_process"
 import { randomUUID } from "node:crypto"
@@ -112,8 +114,8 @@ async function check() {
     const url = `http://127.0.0.1:${server.address().port}`
     if (grok) writeFileSync(join(home, ".grok", "config.toml"), `[features]\ntelemetry = false\n\n[models]\ndefault = "double"\n\n[model.double]\nmodel = "double"\nbase_url = "${url}/v1"\nname = "Double"\napi_key = "double-key"\napi_backend = "chat_completions"\ncontext_window = 128000\n`)
     const env = grok
-      ? { ...process.env, HOME: home, GROK_HOME: join(home, ".grok"), GROK_TELEMETRY_ENABLED: "0" }
-      : { ...process.env, HOME: home, GOOGLE_GEMINI_BASE_URL: url, GEMINI_API_KEY: "scripted-key", AGY_ACP_FORCE_FILE_STORAGE: "1", AGY_CLI_DISABLE_AUTO_UPDATE: "true" }
+      ? { ...withoutAccounts(process.env), HOME: home, GROK_HOME: join(home, ".grok"), GROK_TELEMETRY_ENABLED: "0" }
+      : { ...withoutAccounts(process.env), HOME: home, GOOGLE_GEMINI_BASE_URL: url, GEMINI_API_KEY: "scripted-key", AGY_ACP_FORCE_FILE_STORAGE: "1", AGY_CLI_DISABLE_AUTO_UPDATE: "true" }
     const source = grok ? createGrokAcpSource() : antigravityAcp
     const engine = createAcpEngine(source, {
       processes: providerHost.discovery, servesMcp: () => false, appRoot: repo, approvalRoot: join(home, "approvals"),

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
-import { createHash } from "node:crypto"
+import { createHash, randomUUID } from "node:crypto"
 import { existsSync } from "node:fs"
-import { mkdir, mkdtemp, readdir, readFile, rm, utimes, writeFile } from "node:fs/promises"
+import { link, mkdir, mkdtemp, readdir, readFile, rm, symlink, truncate, utimes, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { DatabaseSync } from "node:sqlite"
@@ -12,9 +12,10 @@ import { createContinuationPlanner } from "@mako/host/conversations/continuation
 import { restoringResume } from "@mako/host/conversations/kept-resume"
 import type { HostEvent } from "@mako/host/contracts/host-events-boot"
 import { storageLowBytes, type StorageCollection } from "@mako/host/contracts/storage"
+import { ThreadIdSchema } from "@mako/host/contracts/thread-identity"
 import { CursorCheckpointCollector } from "@mako/host/harnesses/cursor/sdk/checkpoint-collector"
 import { followHostLog } from "@mako/host/base/host-log"
-import { MakoStorage, type HarnessStorage } from "@mako/host/usage/storage"
+import { MakoStorage, type HarnessStorage, type StorageReclaimer } from "@mako/host/usage/storage"
 import { LeftoverFiles, RecordRepacks } from "@mako/host/usage/storage-collectors"
 
 /**
@@ -43,7 +44,7 @@ test("parts, the warning and the collectors", async () => {
       return { part: "cursor-sdk", at: new Date().toISOString(), trigger, freedBytes: 0, collected: 0, skipped: 0, ms: 0 }
     },
   }
-  let free = 40 * GB
+  let free = 60 * GB
   const storage = new MakoStorage({
     roots: ["/user", "/data"],
     collectors: () => [collector],
@@ -61,7 +62,7 @@ test("parts, the warning and the collectors", async () => {
     ["rest", "Everything else", false],
   ], "the biggest first, each named, the small ones together")
   assert.equal(report.parts.at(-1)?.bytes, 10 * 1024 ** 2 + 4096)
-  assert.equal(report.disk?.freeBytes, 40 * GB)
+  assert.equal(report.disk?.freeBytes, 60 * GB)
 
   await storage.watch()
   assert.equal(events.length, 0, "a disk with room says nothing")
@@ -84,6 +85,102 @@ test("parts, the warning and the collectors", async () => {
 
   await storage.free()
   assert.deepEqual(triggers.at(-1), "person")
+})
+
+test("on Windows each folder is measured by a walk on a worker, not `du`, and a link or junction is not followed", async () => {
+  const root = join(scratch, "windows-root"), outside = join(scratch, "windows-outside"), nested = join(root, "nested")
+  await mkdir(join(nested, "deeper"), { recursive: true })
+  await mkdir(outside, { recursive: true })
+  // Sparse files: a part is shown from 50 MB, and the walk counts a file's length as Windows reports it.
+  await writeFile(join(nested, "deeper", "big.bin"), "")
+  await truncate(join(nested, "deeper", "big.bin"), 64 * 1024 ** 2)
+  await writeFile(join(nested, "beside.txt"), "x".repeat(500))
+  // A second name for the same file, as Mako links a shared file on Windows: it counts once.
+  await link(join(nested, "deeper", "big.bin"), join(nested, "twin.bin"))
+  await writeFile(join(root, "top.txt"), "x".repeat(1234))
+  await writeFile(join(outside, "elsewhere.bin"), "")
+  await truncate(join(outside, "elsewhere.bin"), 80 * 1024 ** 2)
+  // A junction on Windows (made without the right to make symlinks), a symlink elsewhere.
+  await symlink(outside, join(root, "linked"), "junction")
+  await symlink(outside, join(nested, "linked"), "junction")
+  const store: StorageReclaimer = {
+    store: "scratch",
+    items: async () => [nested, root, join(root, "gone")].map((path) => ({ id: `scratch:${path}`, store: "scratch", path, label: path.slice(root.length) || "root", bytes: null, class: "now", reason: "" })),
+    reclaim: async () => new Map(),
+  }
+  const platform = Object.getOwnPropertyDescriptor(process, "platform")!
+  // The process reads as Windows too, so a host that still spawned `du` fails as it does there: `nice` has no drive.
+  Object.defineProperty(process, "platform", { ...platform, value: "win32" })
+  try {
+    const storage = new MakoStorage({ roots: [root], platform: "win32", collectors: () => [], reclaimers: () => [store], emit: () => {}, disk: async () => ({ freeBytes: 400 * GB, totalBytes: 926 * GB }) })
+    const report = await storage.measure()
+    assert.deepEqual(report.parts.map((part) => [part.id, part.path, part.bytes]), [["nested", nested, 64 * 1024 ** 2 + 500], ["rest", "", 1234]],
+      "each top-level entry by its files' bytes, a hard-linked file once; the links count nothing and what they point at isn't walked")
+    const plan = await storage.plan()
+    assert.deepEqual(plan.items.map((item) => [item.label, item.bytes]), [["root", 64 * 1024 ** 2 + 1734], ["/nested", 64 * 1024 ** 2 + 500], ["/gone", null]],
+      "a reclaim item's whole folder, and none for one that isn't there")
+  } finally {
+    Object.defineProperty(process, "platform", platform)
+  }
+})
+
+test("the low-disk notices name a Windows PC as a computer", async () => {
+  const events: HostEvent[] = []
+  let free = 40 * GB
+  const storage = new MakoStorage({ roots: ["/user"], platform: "win32", collectors: () => [], emit: (event) => events.push(event), measure: async () => new Map(), disk: async () => ({ freeBytes: free, totalBytes: 926 * GB }) })
+  // Under its line first (the step's calm notice), then under the low line (the warning).
+  await storage.watch()
+  free = STORAGE_LOW_BYTES - GB
+  await storage.watch()
+  const messages = events.flatMap((event) => event.type === "notice" ? [event.message] : [])
+  assert.deepEqual(messages, ["This computer has 40.0 GB free.", "This computer has 29.0 GB free."], "each notice says \"This computer\", never \"Mac\"")
+})
+
+test("free space under its line (50 GB, or 5% of a big disk) is noticed once per step, naming the Threads keeping the most, and not again after a restart", async () => {
+  const events: HostEvent[] = []
+  const noticesFile = join(scratch, "storage-notices.json")
+  const threads = [
+    { title: "Render the trailer", bytes: 41 * GB },
+    { title: "Rust port", bytes: 17.2 * GB },
+    { title: "Audio stems", bytes: 9.8 * GB },
+    { title: "Small one", bytes: 1 * GB },
+  ].map((footprint) => ({ ...footprint, thread: ThreadIdSchema.parse(randomUUID()), parts: { scratch: footprint.bytes, data: 0, worktree: 0 }, largest: [], measuredAt: 0, step: 0 }))
+  let free = 120 * GB, total = 1880 * GB
+  const make = () => new MakoStorage({ roots: ["/user"], collectors: () => [], emit: (event) => events.push(event), noticesFile, threads: async () => threads, disk: async () => ({ freeBytes: free, totalBytes: total }) })
+  const storage = make()
+  const notices = () => events.filter((event) => event.type === "notice")
+  await storage.watch()
+  assert.equal(notices().length, 0, "120 GB free on a 1.88 TB disk: nothing (its line is 5%, 94 GB)")
+  free = 93 * GB
+  await storage.watch()
+  assert.deepEqual(notices(), [{
+    type: "notice", level: "info",
+    message: "This Mac has 93.0 GB free. The Threads keeping the most: Render the trailer 41.0 GB, Rust port 17.2 GB, Audio stems 9.8 GB.",
+    action: { label: "Review storage", does: "open-storage" },
+  }], "under the line: one calm notice naming the three biggest Threads, with the one place that frees space")
+  for (const left of [90, 80, 60, 48]) {
+    free = left * GB
+    await storage.watch()
+  }
+  assert.equal(notices().length, 1, "falling further within the step says nothing more")
+  free = 46 * GB
+  await make().watch()
+  assert.equal(notices().length, 2, "the next step, half the line, is noticed, after a restart too")
+  free = 45 * GB
+  await make().watch()
+  assert.equal(notices().length, 2, "and a restart doesn't notice it again")
+  free = storageLowBytes(total) - GB
+  const low = make()
+  await low.watch()
+  assert.equal(notices().length, 3, "under the low line, the low-disk pass says it, once")
+  assert.equal(notices()[2]!.type === "notice" && notices()[2]!.level, "error")
+  assert.match(notices()[2]!.type === "notice" ? notices()[2]!.message : "", /^This Mac has 29\.0 GB free\. The Threads keeping the most: Render the trailer 41\.0 GB/, "naming the biggest Threads too")
+  free = 130 * GB
+  await low.watch()
+  free = 93 * GB
+  await low.watch()
+  assert.equal(notices().length, 4, "once the disk had room again, falling under the line is news again")
+  assert.equal(JSON.parse(await readFile(noticesFile, "utf8")).step, Math.round(total * 0.05), "the step is kept on disk")
 })
 
 test("copies a process died before renaming go once it's gone and they're an hour old; nothing else does", async () => {

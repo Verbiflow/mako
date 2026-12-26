@@ -243,7 +243,7 @@ async function world(name: string, ownerCheckMs = { check: 10_000, most: 30_000 
   const adopted: string[] = []
   const ended = new Set<string>()
   const readings = new SyncRecorder()
-  router = new CloudConversations({
+  router = new CloudConversations({ heardAwake: () => {},
     account: () => account, readings, file: join(folder, "conversations.json"), emit: () => {}, repositoryOf: async () => ({ url: "https://github.com/ana/api", branch: "webhooks" }),
     threads: () => threads,
     continued: (session, listed) => moves?.joinContinue(session, listed),
@@ -718,7 +718,7 @@ scenario("with the account's link heard, a message runs at once and nothing is t
 
 // Signed out: there's no account to hear, and nothing waits.
 scenario("signed out, nothing waits", async () => {
-  const router = new CloudConversations({ account: () => undefined, file: join(root, "signed-out.json"), emit: () => {}, repositoryOf: async () => ({ url: "https://github.com/ana/api" }) })
+  const router = new CloudConversations({ heardAwake: () => {}, account: () => undefined, file: join(root, "signed-out.json"), emit: () => {}, repositoryOf: async () => ({ url: "https://github.com/ana/api" }) })
   assert.notEqual(router.ownerCheck(), undefined, "until it starts, the host may have been away")
   await router.start()
   assert.equal(router.ownerCheck(), undefined)

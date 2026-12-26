@@ -285,7 +285,7 @@ export async function setPlanMode(context: PlanContext, on: boolean): Promise<vo
   const next = on
     ? control.mode.id
     : leavePlanMode({ modes: context.modes, plan: control.mode.id, kept: context.kept, remembered: returnMode(target), saved: context.saved, defaulted: context.defaulted })
-  if (!next) throw new Error(`${harnessLabel(target.harness)} names no level to leave plan mode for. Pick one in the access picker.`)
+  if (!next) throw new Error("There's no access level to go back to from plan mode. Choose one under Access.")
   if (on && context.currentMode && context.currentMode !== control.mode.id) rememberReturnMode(target, context.currentMode)
   if (context.phase === "live" && context.conversation) {
     if (!hasBridge()) return
@@ -509,19 +509,33 @@ export async function buildPlan(source: PlanSource, plan: ProposedPlan): Promise
   if (!sent) throw new Error("The implementation request was not sent.")
 }
 
+/** An agent's plan mode, and the mode leaving it returns to (`leavePlanMode`), if it plans through a mode. */
+function planLeaving(target: ComposerTarget, conversation?: AcpConversation): { plan: string; to?: string } | undefined {
+  const context = planContextFor(target, conversation)
+  const { control } = context
+  if (control.kind !== "mode") return undefined
+  return { plan: control.mode.id, to: leavePlanMode({ modes: context.modes, plan: control.mode.id, kept: context.kept, remembered: returnMode(target), saved: context.saved, defaulted: context.defaulted }) }
+}
+
 /**
  * A build's place, out of plan mode: its Thread's access, except plan mode, which gives way to the mode leaving it
  * returns to (`leavePlanMode`), or to the default for new conversations where there's none. The planning session runs
- * in plan mode, and so may a tab the Thread kept (pressed + while planning): a tab started there would plan again.
+ * in plan mode, and so may a tab the Thread kept (pressed + while planning): a tab started there would plan again. That
+ * tab is judged by its own agent's plan mode, which a pick in it can make another than the build's.
  */
 function outOfPlan(place: SessionPlace, target: ComposerTarget, conversation: AcpConversation | undefined): SessionPlace {
-  const context = planContextFor(target, conversation)
-  const { control } = context
-  if (control.kind !== "mode") return place
-  const notIn = { harness: target.harness, mode: control.mode.id }
-  if (place.access?.harness !== notIn.harness || place.access.mode !== notIn.mode) return { ...place, notIn }
-  const mode = leavePlanMode({ modes: context.modes, plan: control.mode.id, kept: context.kept, remembered: returnMode(target), saved: context.saved, defaulted: context.defaulted })
-  return { ...place, access: mode ? { harness: notIn.harness, mode } : undefined, notIn }
+  const own = planLeaving(target, conversation)
+  const planning = own !== undefined && place.access?.harness === target.harness && place.access.mode === own.plan
+  return {
+    ...place,
+    access: !planning ? place.access : own.to ? { harness: target.harness, mode: own.to } : undefined,
+    outOfPlan: (harness, access) => {
+      if (access.harness !== harness) return undefined
+      const leaving = harness === target.harness ? own : planLeaving(newTabSettingsTarget(harness))
+      if (!leaving || access.mode !== leaving.plan) return undefined
+      return { access: leaving.to ? { harness, mode: leaving.to } : undefined }
+    },
+  }
 }
 
 /**
@@ -550,10 +564,11 @@ export async function buildPlanInNewSession(source: PlanSource, plan: ProposedPl
   if (windowRoutesStore.get().routes) throw new Error("This window can't open a new session beside it. Build it here instead.")
   const conversation = sourceConversation(acpStore.get(), source)
   const ref = source.threadPath ? threadRef(threadsStore.get(), source.threadPath) : undefined
+  // The agent it replies through (`replyAgent`), which the tab starts on too: plan mode is left for that one.
+  const target = conversation ? liveSettingsTarget(conversation) : ref ? threadSettingsTarget(ref) : undefined
   // The plan's own Thread, read from the plan, never the screen: a plan's tab stays open over other Threads.
   const thread = placeOf(conversation, ref)
   if (!thread) throw new Error("This conversation isn't in a Thread, so there's no place to start one beside it.")
-  const target = conversation ? liveSettingsTarget(conversation) : ref ? threadSettingsTarget(ref) : undefined
   const place = target ? outOfPlan(thread, target, conversation) : thread
   // Stopping a running turn takes seconds on a slow link. It stops that conversation by its key, so nothing here moves
   // the screen; whatever the person opens meanwhile stays, and the build waits as a new tab beside the plan's Thread.

@@ -13,6 +13,7 @@ import { scriptedReply, seeds, type Seed, type Verdict } from "./held-out-seeds.
 import { checkout, previewTool, World, type Observation } from "./held-out-world.ts"
 import { bareName } from "./names.ts"
 import { REPLAY_HARNESSES, replaySample, type Described } from "./replay.ts"
+import { shellApiKey } from "../lib/real-models.mjs"
 
 interface Attempt extends Omit<Observation, "result"> {
   step: number
@@ -122,7 +123,7 @@ async function runScenario(driver: ProviderLiveDriver, scenario: Scenario, optio
       const respond = script && scriptedReply(script, spawn, replay === "claude")
       try {
         const outcome = await replaySample(replay, orchCase, "on", described, options.model ?? "fixture",
-          seed ? {} : { openai: process.env.OPENAI_API_KEY, anthropic: process.env.ANTHROPIC_API_KEY }, 6, {
+          seed ? {} : { openai: shellApiKey("OPENAI_API_KEY", "held-out turns to OpenAI's API"), anthropic: shellApiKey("ANTHROPIC_API_KEY", "held-out turns to Anthropic's API") }, 6, {
             answer,
             received(usage) {
               received = true

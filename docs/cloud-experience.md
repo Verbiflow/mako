@@ -264,8 +264,10 @@ this build can't read. HTTP alone would call that last one a success, so it gets
 refusal. A busy answer's `Retry-After` is kept with it, for a caller that waits on it, read only as HTTP writes one (seconds or a date); any other value is none. How long a wait to hold to is the caller's to say. An answer whose headers came but
 whose body then stopped arriving, or that nobody read in time, is `unreachable` too: its words say only that it stopped,
 and what it stalled on is in the call's line and its `cloud.answer` event. A sign-out or a switch of account under a
-call, or before it, is no failure of the cloud's (`SignedOut`), and isn't reported as a call that failed. A caller
-decides by the kind when asking again can help (`docs/device-network.md`).
+call, or before it, is no failure of the cloud's (`SignedOut`), and isn't reported as a call that failed. A sign-out
+counts from the moment it begins, not once it has forgotten the account: it asks the cloud to remove this Mac first,
+so a read sent again meanwhile doesn't go, and a 401 the cloud gives a call after that removal is the sign-out's own
+answer, not a refusal. A caller decides by the kind when asking again can help (`docs/device-network.md`).
 
 A gateway can answer heartbeats while one read waits for a wake that never answers. The host gives the read one
 minute across all attempts, including connection setup. At that point the socket forgets just that waiter. Other

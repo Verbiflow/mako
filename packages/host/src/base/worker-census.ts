@@ -22,10 +22,11 @@ export interface WorkerCount {
 const WorkerMadeSchema = z.lazy(() => z.object({ worker: z.instanceof(Worker) }))
 
 /**
- * Frames the name passes over: Node's own, the census's own listener and the worker wrapper, known by their names as
- * the bundle keeps them (its files are chunks, so a file says nothing of what's in it).
+ * Frames the name passes over: Node's own, the census's own listener and the worker wrappers (the host's, and in a
+ * test's process the launch guard's `GuardedWorker`), known by their names as the bundle keeps them (its files are
+ * chunks, so a file says nothing of what's in it).
  */
-const WRAPPER = /\(node:|at node:|countMadeWorker|new StoppableWorker /
+const WRAPPER = /\(node:|at node:|countMadeWorker|new StoppableWorker |new GuardedWorker /
 
 /** The function that started a worker, from the stack the channel is published on. */
 export function starterOf(stack: string | undefined): string {

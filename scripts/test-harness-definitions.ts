@@ -27,6 +27,9 @@ import { z } from "zod"
 import { currentPairVersions } from "./native-decoding.ts"
 import { CONTRACT_KEYS, HARNESS_CONTRACT } from "@mako/host/harnesses/harness-contract"
 import { AWAITING_PROOF, CONTRACT_PROOFS, contractCell, contractProofs, CONTRADICTED_BY_RECORDINGS, REQUIRED, UNRECORDABLE } from "./harness-contract-proofs.ts"
+import { placed } from "@mako/host/harnesses/sealed-launch"
+import { HARNESS_RUNS_AS } from "@mako/host/harnesses/harness-list"
+import { HARNESS_MODEL_ENDPOINTS } from "@mako/host/harnesses/model-endpoints"
 
 // What this reads of @mako/sessions comes from its build (`dist`), the host's from source: a build older than its
 // source names the vocabularies' versions from before, which read as records out of step with `tested` (a worktree's
@@ -186,8 +189,24 @@ const definition: HarnessDefinition = {
   features: ownless,
   unique: [],
   cloud: cloudMakoLacks("test"),
+  modelEndpoint: { via: "test", read: () => placed("http://127.0.0.1:9") },
+  runsAs: { executables: ["example"], folders: [], accountVariables: /^EXAMPLE_/ },
 }
 assert.throws(() => installHarness(host, definition), /example's live capability is filed under codex/)
+// Where its model is, which a sealed host reads before it starts it, is every harness's to say.
+{
+  const { modelEndpoint: _endpoint, ...unplaced } = definition
+  // SAFETY: a definition from an older build, before `modelEndpoint` was required: what `installHarness` must refuse.
+  assert.throws(() => installHarness(host, unplaced as HarnessDefinition), /doesn't say where its model is/)
+}
+
+// What its command is called is every harness's to say, so a script's launch guard knows its launches.
+{
+  const { runsAs: _runsAs, ...unnamed } = definition
+  // SAFETY: a definition from an older build, before `runsAs` was required: what `installHarness` must refuse.
+  assert.throws(() => installHarness(host, unnamed as HarnessDefinition), /doesn't say what its command is called/)
+  assert.throws(() => installHarness(host, { ...definition, provider: "codex", runsAs: { ...definition.runsAs } }), /aren't the ones HARNESSES and HARNESS_MODEL_ENDPOINTS name/)
+}
 
 // Whether a cloud machine runs it is every harness's to say: left out, without words, or claimed with nothing for a
 // machine to run or sign in as, the definition is refused before anything installs.
@@ -224,7 +243,10 @@ for (const [features, refusal] of [
 ] satisfies [FeatureDeclarations, RegExp][]) {
   assert.throws(() => installHarness(host, { ...definition, features }), refusal)
 }
-assert.throws(() => installHarness(host, { ...definition, provider: "codex", features: { ...ownless, webSearch: { mako: harnessLacks("test") } } }),
+const codexRunsAs = HARNESS_RUNS_AS.get("codex")
+const codexEndpoint = HARNESS_MODEL_ENDPOINTS.codex
+assert.ok(codexRunsAs && codexEndpoint, "codex's declarations")
+assert.throws(() => installHarness(host, { ...definition, provider: "codex", runsAs: codexRunsAs, modelEndpoint: codexEndpoint, features: { ...ownless, webSearch: { mako: harnessLacks("test") } } }),
   /says it lacks Web search, but its vocabulary offers `web_search`/)
 assert.throws(() => installHarness(host, { ...definition, live: { ...definition.live, provider: "example" }, profile: { ...definition.profile, provider: "example" }, unique: [{ name: "Goals", native: "test", mako: harnessLacks("test") }] }),
   /lists Goals as its own, but it's Mako's shared Goals/)

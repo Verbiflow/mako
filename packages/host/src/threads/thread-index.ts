@@ -53,6 +53,11 @@ export interface ThreadIndexDeps {
   listed?(): Iterable<ListedSession>
   /** The account's Thread index searched for `text` (every device's Threads, any age); none where there's no account. */
   cloudSearch?(text: string): Promise<CloudThreadIndexItem[]>
+  /**
+   * Hears each commit to the Thread store that changes what this index reads of a Fin's edge (`ThreadStore.onEdges`):
+   * a new one, one released, or one whose Fin moved to another place. Answers how to stop hearing.
+   */
+  edges(listener: () => void): () => void
 }
 
 /** Rows of the catalog compared in one turn of the host's loop: about a millisecond of it. */
@@ -128,6 +133,7 @@ export class ThreadIndex {
   #catalogTimer: ReturnType<typeof setTimeout> | undefined
   #localTimer: ReturnType<typeof setTimeout> | undefined
   #resync: ReturnType<typeof setInterval> | undefined
+  #unheard: (() => void) | undefined
   #journalTimer: ReturnType<typeof setTimeout> | undefined
   #listingTimer: ReturnType<typeof setTimeout> | undefined
   readonly #journalsAsked = new Set<string>()
@@ -165,12 +171,18 @@ export class ThreadIndex {
     })
     this.#resync = setInterval(() => this.#localSoon(), RESYNC_MS)
     this.#resync.unref()
+    // An edge names a Fin's parent and where it runs: only the Thread store is read again for it, never the catalog or
+    // the archive, which no edge changes.
+    this.#unheard = this.#deps.edges(() => {
+      if (!this.#stopped) this.#localSoon()
+    })
   }
 
   async stop(): Promise<void> {
     this.#stopped = true
     for (const timer of [this.#catalogTimer, this.#localTimer, this.#journalTimer, this.#listingTimer]) clearTimeout(timer)
     clearInterval(this.#resync)
+    this.#unheard?.()
     for (const [, pending] of this.#pending) {
       clearTimeout(pending.timer)
       pending.reject(new Error("The Thread index stopped"))
@@ -545,8 +557,11 @@ export class ThreadIndex {
     if (!hit) return { kind: "missing" }
     const ref = hit.path ? this.#deps.catalogRef(hit.path) : undefined
     if (ref) return { kind: "ref", ref }
+    // Another device's Thread, a Fin placed there from here among them, says its conversation there for a window that
+    // lists it, and falls back to how it's found when the window no longer does.
+    if (hit.state === "remote") return { kind: "remote", thread, ...hit.device && { device: hit.device }, ...hit.title && { title: hit.title },
+      ...hit.conversation && { conversation: hit.conversation } }
     if (hit.conversation) return { kind: "conversation", conversation: hit.conversation, thread }
-    if (hit.state === "remote") return { kind: "remote", thread, ...hit.device && { device: hit.device }, ...hit.title && { title: hit.title } }
     return { kind: "missing" }
   }
 

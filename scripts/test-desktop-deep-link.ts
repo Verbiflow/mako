@@ -4,7 +4,7 @@ import { lstat, mkdir, mkdtemp, realpath, rename, rm, symlink, writeFile } from 
 import { tmpdir } from "node:os"
 import { join, sep } from "node:path"
 import { deepLinkInArgv, localFolderRefusal, openProjectLink, parseDeepLink, projectLinkOpener, resolveLinkedFolder, type FolderReader } from "../electron/desktop-deep-link.ts"
-import { LINKED_FOLDER_MAX_LENGTH, linkableLocalFolder, windowsRemoteOrDevicePath } from "@mako/host/contracts/local-folder"
+import { LINKED_FOLDER_MAX_LENGTH, linkableLocalFolder, windowsRemoteOrDevicePath } from "@mako/protocol/local-folder"
 import { refuseRemoteFolder } from "@mako/host/workspaces/session-methods"
 
 /** What a `mako:` link asks the desktop for, and which linked folders it may open: on its own, and here on this machine. */

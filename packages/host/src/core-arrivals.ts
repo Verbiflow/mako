@@ -42,13 +42,15 @@ interface ArrivalsParts {
   recipeApprovals: RecipeApprovals
   methods: HostMethods
   cloudConversations: CloudConversations | undefined
+  /** The account this device is signed in to, which owns a Thread that arrives having been that account's. */
+  publicationOwner: () => string | undefined
 }
 
 /**
  * Threads that arrive here from another place: a cloud machine's arrival from a device and a lost machine's restore
  * (`arrival`), and on a person's own device its arrivals from the cloud or another device (`DeviceArrivals`).
  */
-export function openArrivals({ config, git, machineLink, workspaceClients, machineWorkspace, preferences, catalog, harnesses, live, threads, late, shell, opened, environment, carryHome, fixtureDesk, deviceTrust, records, refreshMcp, workspaces, recipeApprovals, methods, cloudConversations }: ArrivalsParts) {
+export function openArrivals({ config, git, machineLink, workspaceClients, machineWorkspace, preferences, catalog, harnesses, live, threads, late, shell, opened, environment, carryHome, fixtureDesk, deviceTrust, records, refreshMcp, workspaces, recipeApprovals, methods, cloudConversations, publicationOwner }: ArrivalsParts) {
   /** On a cloud machine: what a Thread arriving from a device needs (`mako:move-arrive`), and a lost machine's restore. */
   const arrival: MoveArrivalDeps | undefined = config.machineAgentFd === undefined ? undefined : {
     git,
@@ -110,6 +112,7 @@ export function openArrivals({ config, git, machineLink, workspaceClients, machi
     ...(deviceTrust && { finAccess: { load: async () => { await deviceTrust.access.setting() }, allowed: () => deviceTrust.access.elsewhere() } }),
     git,
     threads: () => threads.store ?? undefined,
+    owner: publicationOwner,
     files: {
       recordsRoot: records,
       account: () => late.cloud,

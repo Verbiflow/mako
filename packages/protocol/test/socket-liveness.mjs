@@ -928,3 +928,151 @@ test("a new connection's handshakes are given their round trips at the path's ro
   assert.equal(connectingWithin(undefined), 23_000)
   assert.equal(connectingWithin(60_000), 23_000)
 })
+
+/**
+ * What reaches each mock socket below its messages, as the host's `SocketArrivals` reads a real one's connection, and
+ * the turn after which what has come in has been read: held here until `read`, so a frame can be delivered first.
+ */
+function arrivalsOf({ seen = true } = {}) {
+  const bytes = new WeakMap()
+  const turns = []
+  return {
+    arrive(socket, count = 8) {
+      bytes.set(socket, (bytes.get(socket) ?? 0) + count)
+    },
+    bytesArrived: (socket) => (seen ? bytes.get(socket) ?? 0 : undefined),
+    afterIO: (run) => void turns.push(run),
+    read() {
+      for (const run of turns.splice(0)) run()
+    },
+  }
+}
+
+const liveCall = (id = crypto.randomUUID()) => ({
+  v: PROTOCOL_VERSION, id, op: "host.live-prompt", input: Payload.of({}),
+  target: { kind: "runtime", runtimeId: "device" }, actor: { kind: "client", client: "web", deviceId: "phone" },
+  correlationId: crypto.randomUUID(), attempt: 1,
+})
+
+class Calls extends Socket {
+  calls = 0
+  send(data) {
+    super.send(data)
+    if (data !== PING) this.calls++
+  }
+}
+
+test("bytes that reached a checked connection after its ping answer it, though not delivered yet, and what the check held goes", async (t) => {
+  const tick = clock(t)
+  const arrivals = arrivalsOf()
+  const socket = new Calls()
+  const session = clientSessionOverSockets(() => socket, { arrivals })
+  session.subscribe({ stream, after: 0 })
+  await tick(1)
+  session.wake(undefined, 700)
+  const reply = session.call(liveCall())
+  await tick(1)
+  assert.equal(socket.pings, 1)
+  // Its answer reached the connection; this process's loop or threadpool hasn't delivered it.
+  arrivals.arrive(socket)
+  await tick(699)
+  arrivals.read()
+  await tick(0)
+  assert.deepEqual(socket.closes, [], "a connection whose answer came in is kept")
+  assert.equal(socket.calls, 2, "the call the check held is written")
+  socket.hear(PONG)
+  await tick(3_000)
+  assert.deepEqual(socket.closes, [])
+  session.close()
+  void reply
+})
+
+test("a check is decided once what came in has been read: a frame delivered by then answers it", async (t) => {
+  const tick = clock(t)
+  const arrivals = arrivalsOf()
+  const socket = new Socket()
+  const session = clientSessionOverSockets(() => socket, { arrivals })
+  session.subscribe({ stream, after: 0 })
+  await tick(1)
+  session.wake(undefined, 700)
+  await tick(700)
+  assert.deepEqual(socket.closes, [], "not decided before the turn that reads what came in")
+  socket.hear(PONG)
+  arrivals.read()
+  await tick(0)
+  assert.deepEqual(socket.closes, [])
+  session.close()
+})
+
+test("bytes that came before a check's ping, or that can't be seen, don't answer it", async (t) => {
+  const tick = clock(t)
+  for (const [what, arrivals, before] of [["before the ping", arrivalsOf(), true], ["unseen", arrivalsOf({ seen: false }), false]]) {
+    const socket = new Socket()
+    const session = clientSessionOverSockets(() => socket, { arrivals })
+    session.subscribe({ stream, after: 0 })
+    await tick(1)
+    if (before) arrivals.arrive(socket)
+    session.wake(undefined, 700)
+    await tick(1)
+    if (!before) arrivals.arrive(socket)
+    await tick(699)
+    arrivals.read()
+    await tick(0)
+    assert.deepEqual(socket.closes, [4000], `bytes ${what}: a silent connection is ended at its deadline`)
+  }
+})
+
+/** Every ping's answer reaches the connection and is never delivered, as behind a threadpool stuck for good. */
+function stuckOn(arrivals) {
+  return new (class extends Calls {
+    send(data) {
+      super.send(data)
+      if (data === PING) arrivals.arrive(this)
+    }
+  })()
+}
+
+test("bytes that are never delivered keep a connection, at the host's own timings, only until nothing was heard for the silence its heartbeat allows", async (t) => {
+  const tick = clock(t)
+  const arrivals = arrivalsOf()
+  const socket = stuckOn(arrivals)
+  // The host's: a ping every 25 s, so nothing heard for 60 s ends a connection, and a quiet one is checked after 30 s.
+  const heartbeatMs = 25_000
+  const silentMs = heartbeatMs * 2 + 10_000
+  const session = clientSessionOverSockets(() => socket, { arrivals, heartbeatMs })
+  session.subscribe({ stream, after: 0 })
+  await tick(1)
+  session.wake(undefined, 1_500)
+  let endedAt
+  for (let ms = 0; ms < 2 * silentMs && endedAt === undefined; ms += 250) {
+    await tick(250)
+    arrivals.read()
+    await tick(0)
+    if (socket.closes.length) endedAt = ms + 250
+  }
+  assert.ok(socket.pings >= 3, `checks kept by bytes alone, more than once, before it ended (${socket.pings} pings)`)
+  assert.ok(endedAt !== undefined && endedAt > silentMs && endedAt <= silentMs + heartbeatMs, `ended once nothing was heard for ${silentMs} ms, by the next heartbeat (${endedAt} ms)`)
+  assert.deepEqual(socket.closes, [4000])
+})
+
+test("a check its bytes answered is over: a call after it goes straight out, and a later wake asks again", async (t) => {
+  const tick = clock(t)
+  const arrivals = arrivalsOf()
+  const socket = stuckOn(arrivals)
+  const session = clientSessionOverSockets(() => socket, { arrivals })
+  session.subscribe({ stream, after: 0 })
+  await tick(1)
+  session.wake(undefined, 700)
+  await tick(701)
+  arrivals.read()
+  await tick(0)
+  assert.deepEqual(socket.closes, [], "kept by its bytes")
+  const { pings, calls } = socket
+  void session.call(liveCall())
+  await tick(1)
+  assert.equal(socket.calls, calls + 1, "a call after the decision isn't held")
+  session.wake(undefined, 700)
+  await tick(1)
+  assert.equal(socket.pings, pings + 1, "a later wake pings again")
+  session.close()
+})

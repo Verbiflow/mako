@@ -956,6 +956,16 @@ export class LiveConversations {
     return steering?.kind === "supported" ? { hears: steering.hears, answersOnEnd: steering.answersOnEnd === true } : undefined
   }
 
+  /** Whether conversation `id` took `requestId`: as a message, a steer or a transfer, each kept by its id. */
+  took(id: string, requestId: string): boolean {
+    const resident = this.records.get(id)
+    if (!resident) return false
+    const control = conversationControl(resident)
+    return resident.snapshot.requests.some((request) => request.id === requestId) ||
+      control.transfers.some((transfer) => transfer.input.id === requestId) ||
+      !!control.actions?.some((action) => action.input.id === requestId && action.state.kind !== "not-accepted")
+  }
+
   /** What the agent said at the end of a request's turn, and how the request ended; undefined for one not in memory. */
   turnReply(id: string, requestId: string): (TurnReply & { request?: LiveRequest }) | undefined {
     const resident = this.records.get(id)

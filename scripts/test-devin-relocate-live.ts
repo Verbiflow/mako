@@ -7,7 +7,6 @@ import assert from "node:assert/strict"
 import { spawn } from "node:child_process"
 import { existsSync } from "node:fs"
 import { mkdir, symlink } from "node:fs/promises"
-import { homedir } from "node:os"
 import { join } from "node:path"
 import { DatabaseSync } from "node:sqlite"
 import { z } from "zod"
@@ -20,12 +19,16 @@ import { emitDevinSession } from "../packages/sessions/src/emit.ts"
 import { DevinCliProvider } from "../packages/sessions/src/providers/devin-cli.ts"
 import { assertSeedHolds, seeded, seedThread } from "./lib/seed-readback.ts"
 import { NativeStores } from "@mako/sessions/read-only-sqlite"
+import { requireRealModels } from "./lib/real-models.mjs"
+import { personSignInFile } from "./scratch-harness-home.ts"
+
+requireRealModels("Devin relocate", "two prompts to the person's Devin account")
 
 const nativeStores = new NativeStores(false)
 const devinAcpSource = createDevinAcpSource(nativeStores)
 
 const executable = devinExecutable()
-const signedIn = join(homedir(), ".local/share/devin/credentials.toml")
+const signedIn = personSignInFile(".local/share/devin/credentials.toml")
 if (!executable || !existsSync(signedIn)) {
   console.log(`devin relocate: Devin is ${executable ? "not signed in" : "not installed"}; skipped`)
   process.exit(0)

@@ -1,5 +1,5 @@
 import { posix, win32 } from "node:path"
-import { linkableLocalFolder } from "@mako/host/contracts/local-folder"
+import { linkableLocalFolder } from "@mako/protocol/local-folder"
 
 /** The scheme Mako registers for itself on Windows (`app.setAsDefaultProtocolClient`). */
 export const DEEP_LINK_SCHEME = "mako"

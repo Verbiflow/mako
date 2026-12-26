@@ -409,6 +409,41 @@ const inboxItem = (agent: NativeAgent): FinInboxItem => {
   assert.match(serverRow.question, /^2 Threads wait on it/)
 }
 
+// 8. An agent's own proposal of a kind the Inbox shows (a rule from memory_save, a skill, a server, a hook): its card over
+// the composer leads to that very Inbox row in one press, where the change and Approve are; Decline stays. Never a
+// card with only Decline and words that send the person looking (2026-12-25).
+{
+  const { reviewAgentProposal } = await import("../src/components/composer/review-proposal")
+  const { inboxViewStore, inboxListStore } = await import("../src/state/inbox-view")
+  const { agentAskInboxKey } = await import("../src/state/inbox")
+  const focused: string[] = []
+  Object.defineProperty(globalThis, "document", { value: { querySelector: (selector: string) => ({ focus: () => focused.push(selector) }) }, configurable: true })
+  Object.defineProperty(globalThis, "CSS", { value: { escape: (value: string) => value }, configurable: true })
+  Object.assign(bridge, { unwatchFile: async () => {} })
+  for (const of of PROPOSAL_KINDS.filter((kind) => kind !== "automation")) {
+    const want = { kind: "proposal", proposal: `p-${of}`, of, change: "create", target: "folder", cwd: "/Users/you/mako" } as const
+    const proposal = ask(want)
+    const reviewed: string[] = []
+    const card = agentAskCard(CONVERSATION, proposal, "Claude", undefined, (want) => reviewed.push(want.proposal))
+    assert.deepEqual(card.choices.map((each) => [each.answer, each.label, Boolean(each.primary)]), [["allow", REVIEW_THE_CHANGE, true], ["keep", "Decline", false]], `a ${of} proposal's card leads to its change`)
+    assert.equal(card.note, undefined, `a ${of} proposal's card sends no one looking`)
+    assert.equal(await choice(card, "allow").choose(), false, "leading there answers nothing")
+    assert.deepEqual(reviewed, [`p-${of}`])
+    // Where it leads: the Inbox, open on this ask's own row, so its change and Approve are under it.
+    focused.length = 0
+    reviewAgentProposal(CONVERSATION, proposal, want)
+    assert.equal(inboxViewStore.get().open, true, `a ${of} proposal opens the Inbox`)
+    assert.equal(inboxListStore.get().selected, agentAskInboxKey(CONVERSATION, proposal.id), `on the ${of} proposal's own row`)
+    await new Promise((done) => setTimeout(done, 20))
+    assert.deepEqual(focused, [`[data-inbox-item="${agentAskInboxKey(CONVERSATION, proposal.id)}"]`], "that row takes the keyboard")
+  }
+  // Without a way there (the Inbox itself, the web app), Decline and where it's approved, as before.
+  const rule = ask({ kind: "proposal", proposal: "p-plain", of: "rule", change: "create", target: "folder" })
+  const plain = agentAskCard(CONVERSATION, rule, "Claude")
+  assert.deepEqual(plain.choices.map((each) => each.label), ["Decline"])
+  assert.equal(plain.note, "Approve it in the Inbox, where its change is shown")
+}
+
 {
   // The card over the composer is a raised panel, a gap above the composer, never flat on the transcript (2026-12-09).
   const { AskCard } = await import("../src/components/composer/ask-stepper")
@@ -419,4 +454,4 @@ const inboxItem = (agent: NativeAgent): FinInboxItem => {
   assert.doesNotMatch(root, /bg-surface/, "not the transcript's own tone")
 }
 
-console.log("Agent ask cards: moves and returns in their words, refused answers free the card, values provided before the allow, a server's to it alone, a Fin's ask in its own words, a Fin's proposal as Review the change and Decline, one row per cause, the card raised over the composer")
+console.log("Agent ask cards: moves and returns in their words, refused answers free the card, values provided before the allow, a server's to it alone, a Fin's ask in its own words, a Fin's proposal as Review the change and Decline, an agent's own leading to its Inbox row, one row per cause, the card raised over the composer")

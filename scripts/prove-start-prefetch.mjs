@@ -3,6 +3,7 @@
 // writes the person's own configuration, and without a sign-in, as a cloud machine runs it while it boots.
 //
 //   npm run build:electron && node scripts/prove-start-prefetch.mjs [harness …]
+import { withoutAccounts } from "./lib/account-variables.mjs"
 import assert from "node:assert/strict"
 import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
@@ -13,7 +14,7 @@ import { runPrefetch } from "@mako/host/harnesses/start-prefetch"
 
 const asked = process.argv.slice(2)
 const home = await mkdtemp(join(tmpdir(), "mako-start-prefetch-"))
-const env = { ...process.env, HOME: home }
+const env = { ...withoutAccounts(process.env), HOME: home }
 for (const name of ["XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME", "CODEX_HOME", "CLAUDE_CONFIG_DIR", "GROK_HOME"]) delete env[name]
 const host = createHarnessHost(detachedHarnessContext(new NativeStores(false)))
 let failed = 0

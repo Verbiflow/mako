@@ -26,6 +26,10 @@ import { createFakeGateway } from "@mako/protocol/fake-gateway"
 import { mayReplace, sameListed, type ListedSession, type SessionListings } from "@mako/protocol/thread-listing"
 import type { JsonValue } from "@mako/host/contracts/json"
 import { WakeFactsSchema, type WakeFacts } from "@mako/protocol/wake"
+import {
+  DEVICE_TRUST_GRANTS_PATH, DEVICE_TRUST_KEYS_PATH, DEVICE_TRUST_PAIRINGS_PATH, DEVICE_TRUST_PATH, DEVICE_TRUST_REVOKES_PATH,
+  GrantSchema, KeyEntrySchema, PairingAnswerSchema, PairingRevealSchema, PairingStartSchema, RevokeSchema, readKeyList, type DeviceTrust,
+} from "@mako/protocol/device-trust"
 import type { WebConnection } from "../../src/web-client/gateway.ts"
 import { RecordsStandIn } from "./records-stand-in.ts"
 
@@ -72,6 +76,8 @@ export interface FakeBenchCloud extends BenchCloud {
   linkOf(device: string): { up: boolean } | undefined
   /** What clients were sent of their subscriptions so far, and how much of it was a batch's history page (`base`). */
   delivered(): Delivered
+  /** The account's list of Sessions now, as every device reads it. */
+  listed(): ListedSession[]
   /** How long the records routes' answers held this process's event loop so far, in all and the longest (`RecordsStandIn.busy`). */
   recordsBusy(): RecordsStandIn["busy"]
 }
@@ -246,6 +252,32 @@ export async function fakeCloud(options: { links?: boolean; records?: boolean } 
   const linked = new Map<string, { open: number; at: string }>()
   const wakeSaid = new Map<string, WakeFacts>()
   const wakePinned = new Map<string, WakeFacts>()
+  // The account's device trust (`@mako/protocol/device-trust`), so two devices can pair and call each other. A key
+  // entry is taken only where it extends the list, as the cloud takes one; the rest each device checks itself.
+  const trust: DeviceTrust = { keys: [], grants: [], revokes: [], pairings: [], revision: 0 }
+  const trustPost = async (path: string, method: string, body: JsonValue, env: string): Promise<JsonValue> => {
+    if (path === DEVICE_TRUST_KEYS_PATH) {
+      const entry = KeyEntrySchema.parse(body)
+      const read = await readKeyList([...trust.keys, entry], { env, account: account.id })
+      if (!read.ok) return { ok: false, why: read.why }
+      trust.keys.push(entry)
+      trust.pairings = trust.pairings.filter((pairing) => pairing.key.id !== entry.key.id)
+    } else if (path === DEVICE_TRUST_GRANTS_PATH) trust.grants.push(GrantSchema.parse(body))
+    else if (path === DEVICE_TRUST_REVOKES_PATH) trust.revokes.push(RevokeSchema.parse(body))
+    else if (path === DEVICE_TRUST_PAIRINGS_PATH) {
+      const at = Date.now()
+      trust.pairings.push({ ...PairingStartSchema.parse(body), at, expires: at + 300_000 })
+    } else {
+      const [, id, step] = path.slice(DEVICE_TRUST_PAIRINGS_PATH.length).split("/")
+      const pairing = trust.pairings.find((each) => each.id === id)
+      if (!pairing) return { ok: false, why: "no such pairing" }
+      if (method === "DELETE") trust.pairings = trust.pairings.filter((each) => each !== pairing)
+      else if (step === "answer") pairing.answer = PairingAnswerSchema.parse(body)
+      else if (step === "reveal") pairing.reveal = PairingRevealSchema.parse(body)
+    }
+    trust.revision += 1
+    return { ok: true, revision: trust.revision }
+  }
 
   // Signed as a gateway signs them (an Ed25519 key, as its retired one), and published where it publishes its keys, so a
   // device's direct listener checks a token here as it would a real cloud's.
@@ -367,6 +399,11 @@ export async function fakeCloud(options: { links?: boolean; records?: boolean } 
       return send(204)
     }
     if (request.method === "GET" && url.pathname === `/v1/accounts/${account.id}/sign-ins`) return send(200, { signIns: [], kept: [] })
+    if (request.method === "GET" && url.pathname === DEVICE_TRUST_PATH) return send(200, { ...trust, pairings: trust.pairings.filter((each) => each.expires > Date.now()) })
+    if ((request.method === "POST" || request.method === "DELETE") && url.pathname.startsWith(`${DEVICE_TRUST_PATH}/`)) {
+      const body: JsonValue = request.method === "POST" ? await json(request) : null
+      return send(200, await trustPost(url.pathname, request.method, body, `http://${request.headers.host ?? ""}`))
+    }
     if (request.method === "DELETE" && url.pathname === `/v1/devices/${caller.id}`) {
       devices.delete(caller.id)
       return send(204)
@@ -518,6 +555,7 @@ export async function fakeCloud(options: { links?: boolean; records?: boolean } 
     }),
     recordsBusy: () => ({ ...(records?.busy ?? { ms: 0, longestMs: 0 }) }),
     wakeSaid: (id) => wakeSaid.get(id),
+    listed: () => [...rows.values()],
     pinWake: (id, facts) => void wakePinned.set(id, facts),
     linkOf: (id) => {
       const link = linked.get(id)

@@ -10,6 +10,8 @@
 //
 // Needs `npx tsgo -b packages/sessions packages/host` first: it loads the host from its dist. About seven minutes:
 // the four run at once.
+import "./lib/harness-launch-guard.mjs"
+import { withoutAccounts } from "./lib/account-variables.mjs"
 import assert from "node:assert/strict"
 import { spawn } from "node:child_process"
 import { randomUUID } from "node:crypto"
@@ -107,7 +109,7 @@ async function check() {
     const work = join(home, "work")
     mkdirSync(work, { recursive: true })
     const { server, requests } = await scriptedGemini(steps)
-    const env = { ...process.env, HOME: home, GOOGLE_GEMINI_BASE_URL: `http://127.0.0.1:${server.address().port}` }
+    const env = { ...withoutAccounts(process.env), HOME: home, GOOGLE_GEMINI_BASE_URL: `http://127.0.0.1:${server.address().port}` }
     const acp = createAcpEngine(source, { processes: providerHost.discovery, servesMcp: () => false, appRoot: repo, approvalRoot: join(root, "approvals", label) })
     const id = randomUUID()
     const events = []
