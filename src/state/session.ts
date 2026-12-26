@@ -868,11 +868,10 @@ function act(action: NoticeAction): void {
     return
   }
   if (action.does === "free-done-builds") {
-    // What this Remove freed is what's newer than it; with nothing freed, Maintenance says what holds the rest.
-    const started = Date.now()
+    // The toast says what this Remove freed; with nothing freed, Maintenance says what holds the rest.
     void freeDoneBuilds().then(
-      (report) => {
-        const freed = report?.freed.filter((entry) => entry.at >= started).reduce((sum, entry) => sum + entry.bytes, 0) ?? 0
+      (pass) => {
+        const freed = pass?.freedBytes ?? 0
         if (freed) toast.success(`Freed ${formatBytes(freed)} of build output.`)
         else openSettings("storage")
       },

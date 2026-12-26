@@ -1,14 +1,14 @@
 import "./lib/scratch-git.mjs"
 import assert from "node:assert/strict"
 import { randomUUID } from "node:crypto"
-import { link, lstat, mkdir, readFile, realpath, symlink, writeFile } from "node:fs/promises"
+import { chmod, link, lstat, mkdir, readFile, realpath, rename, rm, symlink, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { after, test } from "node:test"
 import { Git } from "@mako/git"
 import { CACHE_TAG_SIGNATURE, DONE_FREES_AFTER_MS, type DoneBuildsReport } from "@mako/host/contracts/done-builds"
 import { ThreadIdSchema, type ThreadId } from "@mako/host/contracts/thread-identity"
 import type { ReclaimOutcome } from "@mako/host/contracts/storage"
-import { cacheQualifies, finishCutRemovals, removeCache } from "@mako/host/workspaces/build-caches"
+import { cacheQualifies, finishCutRemovals, folderIdentity, removeCache } from "@mako/host/workspaces/build-caches"
 import { DoneBuildOutput } from "@mako/host/workspaces/done-build-output"
 import { TreeWalks } from "@mako/host/workspaces/tree-walks"
 import { testScratch } from "./lib/test-scratch.mjs"
@@ -68,24 +68,38 @@ interface World {
   starter?: ThreadId
   starterQuiet?: boolean
   using?: string[]
+  /** The main checkout each repository is a linked worktree of, as Mako's worktree rows say. */
+  main?: Record<string, string>
+  openFiles?: string[]
+  /** Runs after each measurement of a cache, as the walk ends: what may change while it's slow. */
+  measured?: (path: string, count: number) => Promise<void> | void
 }
 
 /** The pass over one Thread, with what it reads of Mako given here. */
 function pass(world: World) {
   const outcomes: ReclaimOutcome[] = []
   const reports: DoneBuildsReport[] = []
+  const measures = new Map<string, number>()
   const done = new DoneBuildOutput({
     file: join(root, `${world.thread}-freed.json`),
     asideFile: join(root, `${world.thread}-aside.json`),
     git,
-    walks,
+    walks: {
+      taggedFolders: (path, depth, limit) => walks.taggedFolders(path, depth, limit),
+      cacheSize: async (path, limit) => {
+        const size = await walks.cacheSize(path, limit)
+        measures.set(path, (measures.get(path) ?? 0) + 1)
+        await world.measured?.(path, measures.get(path)!)
+        return size
+      },
+    },
     resting: () => world.resting === false ? [] : [{ thread: world.thread, since: world.since ?? LONG_AGO }],
     stillResting: () => world.resting !== false,
-    places: () => ({ repositories: world.repositories ?? [], ...world.repositories?.[0] && { checkout: world.repositories[0] }, ...world.scratch && { scratch: world.scratch } }),
+    places: async () => ({ repositories: (world.repositories ?? []).map((path) => ({ path, ...world.main?.[path] && { main: world.main[path] } })), ...world.repositories?.[0] && { checkout: world.repositories[0] }, ...world.scratch && { scratch: world.scratch } }),
     quietAt: (thread) => (thread === world.thread ? world.quiet !== false : world.starterQuiet !== false) ? LONG_AGO : undefined,
     starter: () => world.starter,
     using: async () => world.using ?? [],
-    openFiles: async () => [],
+    openFiles: async () => world.openFiles ?? [],
     title: () => "Rust port",
     changed: (report) => reports.push(report),
   })
@@ -102,7 +116,7 @@ test("Done frees a tagged target in a kept worktree with uncommitted work; sourc
   await writeFile(join(repo, "src", "new.rs"), "pub fn untracked() {}\n")
   const thread = id()
   const { done, outcomes, reports } = pass({ thread, repositories: [repo] })
-  const report = await done.run("done")
+  const { report } = await done.run("done")
   assert.equal(await exists(join(repo, "target")), false, "the tagged, ignored target went")
   assert.equal(await readFile(join(repo, "src", "main.rs"), "utf8"), "fn main() { println!(\"uncommitted\") }\n", "the uncommitted change stays")
   assert.ok(await exists(join(repo, "src", "new.rs")), "an untracked source stays")
@@ -182,18 +196,18 @@ test("a running Thread's build output is held, and a Fin's while the Thread that
   const running = await repository("running")
   await cache(join(running, "target"))
   const working = pass({ thread: id(), repositories: [running], quiet: false })
-  let report = await working.done.run("done")
+  let { report } = await working.done.run("done")
   assert.ok(await exists(join(running, "target")), "a working Thread keeps its build output")
   assert.equal(report.held[0]?.hold, "working")
   assert.ok((report.held[0]?.bytes ?? 0) >= 60 * MB, "and says how much it holds")
-  report = await working.done.run("person")
+  ;({ report } = await working.done.run("person"))
   assert.ok(await exists(join(running, "target")), "even the person's Remove leaves a working Thread's")
 
   const fin = await repository("fin")
   await cache(join(fin, "target"))
   const starter = id()
   const held = pass({ thread: id(), repositories: [fin], starter, starterQuiet: false })
-  report = await held.done.run("done")
+  ;({ report } = await held.done.run("done"))
   assert.ok(await exists(join(fin, "target")), "a Fin's is held while the Thread that started it works")
   assert.equal(report.held[0]?.hold, "starter working")
   assert.ok(held.done.removableBytes() >= 60 * MB, "the low-disk warning can offer it")
@@ -203,7 +217,7 @@ test("a running Thread's build output is held, and a Fin's while the Thread that
   const busy = await repository("in-use")
   await cache(join(busy, "target"))
   const open = pass({ thread: id(), repositories: [busy], using: ["an open provider"] })
-  report = await open.done.run("person")
+  ;({ report } = await open.done.run("person"))
   assert.ok(await exists(join(busy, "target")), "a checkout open in a provider keeps its build output")
   assert.equal(report.held[0]?.hold, "in use")
 })
@@ -213,7 +227,7 @@ test("a Thread Done a moment ago keeps its build output until its ten minutes ar
   await cache(join(repo, "target"))
   const world: World = { thread: id(), repositories: [repo], since: Date.now() }
   const { done } = pass(world)
-  const report = await done.run("done")
+  const { report } = await done.run("done")
   assert.ok(await exists(join(repo, "target")))
   assert.equal(report.held[0]?.hold, "just done")
   world.since = LONG_AGO
@@ -247,23 +261,142 @@ test("on a full disk a cache is renamed aside first, so it goes even when nothin
   // Every write of Mako's own fails here, as each does with ENOSPC on a full disk: the note of the folder aside can't be written.
   const unwritable = join(root, "no-room", "aside.json")
   await writeFile(join(root, "no-room"), "a file where a folder would be")
-  await removeCache(join(repo, "target"), unwritable)
+  await removeCache(join(repo, "target"), (await folderIdentity(join(repo, "target")))!, unwritable, () => undefined)
   assert.equal(await exists(join(repo, "target")), false, "removed with nothing written first")
   assert.equal((await git.output(repo, ["status", "--porcelain"])), "", "and nothing left aside")
 
-  // A removal a crash cut short: its folder aside, noted. The next pass finishes a tagged one by the name a removal
-  // gives it, and nothing else, whatever the note says.
+  // Removals a crash cut short: each folder aside noted with its identity. The next pass finishes only the very
+  // folder a removal moved aside, by the name it gives and that identity, even with its tag already gone.
   const asideFile = join(root, "aside.json")
+  const note = async (path: string) => ({ path, ...(await folderIdentity(path))! })
   const cut = join(repo, `.target.mako-removing-${randomUUID()}`)
-  const mine = join(repo, `.untagged.mako-removing-${randomUUID()}`)
+  const untagged = join(repo, `.half.mako-removing-${randomUUID()}`)
+  const replaced = join(repo, `.reused.mako-removing-${randomUUID()}`)
+  const remade = join(repo, `.remade.mako-removing-${randomUUID()}`)
+  const holding = join(repo, `.holding.mako-removing-${randomUUID()}`)
   const named = join(repo, "renamed-by-the-person")
-  await cache(cut)
-  await mkdir(mine)
-  await cache(named)
-  await writeFile(asideFile, JSON.stringify({ version: 1, aside: [cut, mine, named] }))
-  await finishCutRemovals(asideFile)
-  assert.equal(await exists(cut), false, "the tagged folder aside went")
-  assert.ok(await exists(mine), "an untagged one stays")
+  for (const folder of [cut, replaced, remade, holding, named]) await cache(folder)
+  await mkdir(join(untagged, "debug"), { recursive: true })
+  await mkdir(join(holding, "vendor", ".git"), { recursive: true })
+  const records = [await note(cut), await note(untagged), await note(replaced), await note(remade), await note(holding), await note(named)]
+  // The noted folder went; a folder made later by that name holds a clone of the person's.
+  await rm(replaced, { recursive: true })
+  await cache(replaced)
+  await mkdir(join(replaced, "clone", ".git"), { recursive: true })
+  // And one made by that name holding only the person's files.
+  await rm(remade, { recursive: true })
+  await mkdir(remade)
+  await writeFile(join(remade, "notes.md"), "the person's\n")
+  await writeFile(asideFile, JSON.stringify({ version: 1, aside: records }))
+  await finishCutRemovals(asideFile, walks)
+  assert.equal(await exists(cut), false, "the folder aside went")
+  assert.equal(await exists(untagged), false, "one whose tag the cut-short removal took went too")
+  assert.ok(await exists(join(replaced, "clone", ".git")), "a folder made in a noted one's place stays")
+  assert.ok(await exists(join(remade, "notes.md")), "with a repository in it or not")
+  assert.ok(await exists(join(holding, "vendor", ".git")), "one holding a repository stays")
   assert.ok(await exists(join(named, "CACHEDIR.TAG")), "a folder not named as one aside stays")
-  assert.deepEqual(JSON.parse(await readFile(asideFile, "utf8")).aside, [mine, named], "the note keeps what's still there")
+  assert.deepEqual(JSON.parse(await readFile(asideFile, "utf8")).aside, [], "and no note is kept of what stays")
+})
+
+test("what changes during the walk keeps the folder: a turn starting, the folder replaced, Git's rules changed, a file force-added", async () => {
+  // Each change lands as the removal's own measurement ends, the slow step right before the folder would be moved aside.
+  const started = await repository("starts-during-walk")
+  await cache(join(started, "target"))
+  const world: World = { thread: id(), repositories: [started], measured: (_path, count) => { if (count === 2) world.quiet = false } }
+  const { done } = pass(world)
+  const { report } = await done.run("done")
+  assert.ok(await exists(join(started, "target", "CACHEDIR.TAG")), "a turn that started during the walk keeps it")
+  assert.equal(report.held[0]?.hold, "working")
+
+  const swapped = await repository("swapped-during-walk")
+  await cache(join(swapped, "target"))
+  await pass({ thread: id(), repositories: [swapped], measured: async (path, count) => {
+    if (count !== 2) return
+    await rename(path, join(swapped, "measured"))
+    await cache(path)
+    await writeFile(join(path, "new.txt"), "made after the walk\n")
+  } }).done.run("done")
+  assert.ok(await exists(join(swapped, "target", "new.txt")), "a folder put in the measured one's place stays")
+  assert.ok(await exists(join(swapped, "measured", "CACHEDIR.TAG")), "and so does the one measured, under its new name")
+
+  const unignored = await repository("unignored-during-walk")
+  await cache(join(unignored, "target"))
+  await pass({ thread: id(), repositories: [unignored], measured: async (_path, count) => { if (count === 2) await writeFile(join(unignored, ".gitignore"), "") } }).done.run("done")
+  assert.ok(await exists(join(unignored, "target", "CACHEDIR.TAG")), "a rule taken out during the walk keeps it")
+
+  const added = await repository("added-during-walk")
+  await cache(join(added, "target"))
+  await writeFile(join(added, "target", "keep.rs"), "pub fn kept() {}\n")
+  await pass({ thread: id(), repositories: [added], measured: async (_path, count) => { if (count === 2) await git.output(added, ["add", "-f", "target/keep.rs"]) } }).done.run("done")
+  assert.equal(await readFile(join(added, "target", "keep.rs"), "utf8"), "pub fn kept() {}\n", "a file force-added during the walk keeps it")
+})
+
+test("a worktree row's folder is freed only while it's a linked worktree of its main checkout, not a clone put in its place", async () => {
+  const main = await repository("linked-main")
+  const worktree = join(root, "linked-worktree")
+  await git.output(main, ["worktree", "add", "-q", "-b", "thread", worktree])
+  await cache(join(worktree, "target"))
+  await pass({ thread: id(), repositories: [worktree], main: { [worktree]: main } }).done.run("done")
+  assert.equal(await exists(join(worktree, "target")), false, "the linked worktree's target goes")
+
+  // The row stays; its folder is now an ordinary clone with a tagged, ignored target of its own.
+  const stale = join(root, "stale-worktree")
+  await git.output(main, ["worktree", "add", "-q", "-b", "stale", stale])
+  await git.output(main, ["worktree", "remove", "--force", stale])
+  await git.output(root, ["clone", "-q", main, stale])
+  await cache(join(stale, "target"))
+  await pass({ thread: id(), repositories: [stale], main: { [stale]: main } }).done.run("done")
+  assert.ok(await exists(join(stale, "target", "CACHEDIR.TAG")), "a clone in a worktree's place keeps its build output")
+})
+
+test("in scratch, a repository whose folder is spelled .GIT, or a folder that can't be read, keeps the cache", async () => {
+  const scratch = join(root, "scratch-cased")
+  await mkdir(scratch, { recursive: true })
+  // A clone whose tagged target Git tracks: on a disk that ignores case, Git reads .GIT as its repository.
+  const clone = await repository("scratch-cased/app", "")
+  await cache(join(clone, "target"))
+  await git.output(clone, ["add", "."])
+  await git.output(clone, ["commit", "-qm", "tracked build"])
+  await rename(join(clone, ".git"), join(clone, ".GIT"))
+  await pass({ thread: id(), scratch }).done.run("done")
+  assert.ok(await exists(join(clone, "target", "CACHEDIR.TAG")), "a tracked target under .GIT stays")
+
+  const unreadable = join(root, "scratch-unreadable")
+  await cache(join(unreadable, "tool", "target"))
+  const locked = join(unreadable, "tool", "target", "locked")
+  await mkdir(locked)
+  await chmod(locked, 0o000)
+  try {
+    const { report } = await pass({ thread: id(), scratch: unreadable }).done.run("done")
+    assert.ok(await exists(join(unreadable, "tool", "target", "CACHEDIR.TAG")), "a folder in it that can't be read could hide a repository: it stays")
+    assert.equal(report.held.length, 0)
+  } finally {
+    await chmod(locked, 0o700)
+  }
+})
+
+test("Maintenance hears Removing… only while a pass waits, what's held leaves out what went, and each pass says what it freed", async () => {
+  const repo = await repository("passes")
+  await cache(join(repo, "target"))
+  await cache(join(repo, "out"))
+  await writeFile(join(repo, ".gitignore"), "/target\n/out\n")
+  await git.output(repo, ["commit", "-qam", "ignore out"])
+  const world: World = { thread: id(), repositories: [repo], openFiles: [join(repo, "target", "debug", "deps", "libmako.rlib")] }
+  const { done, reports } = pass(world)
+  const [first, second] = await Promise.all([done.run("done"), done.run("done")])
+  assert.deepEqual(reports.map((report) => report.freeing), [true, false], "the first pass's report says another waits; the last says none does")
+  assert.equal((await done.report()).freeing, false)
+  assert.equal(await exists(join(repo, "out")), false, "out went")
+  assert.ok(await exists(join(repo, "target", "CACHEDIR.TAG")), "target, with a file open in it, stays")
+  const held = first.report.held[0]
+  assert.equal(held?.hold, "in use")
+  assert.equal(held?.folders, 1, "what's held is only target")
+  assert.ok(held && held.bytes >= 60 * MB && held.bytes < 120 * MB, "and its bytes leave out what went")
+  assert.ok(first.freedBytes >= 60 * MB && first.freedBytes < 120 * MB, "the first pass freed out")
+  assert.equal(second.freedBytes, 0, "the second, nothing new")
+
+  world.openFiles = []
+  const third = await done.run("person")
+  assert.ok(third.freedBytes >= 60 * MB && third.freedBytes < 120 * MB, "a later pass says only what it freed, not the Thread's total")
+  assert.ok((third.report.freed.find((entry) => entry.thread === world.thread)?.bytes ?? 0) >= 120 * MB, "while the rail's total counts both")
 })

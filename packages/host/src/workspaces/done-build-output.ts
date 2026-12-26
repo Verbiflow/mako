@@ -5,10 +5,10 @@ import { writeFileAtomically } from "@mako/lazy/atomic-file"
 import type { Git } from "@mako/git"
 import { hostLog, hostWarn } from "../base/host-log.js"
 import { errorMessage } from "../base/error-message.js"
-import { DONE_FREES_AFTER_MS, personMayFree, type DoneBuildHeld, type DoneBuildHold, type DoneBuildsReport } from "../contracts/done-builds.js"
+import { DONE_FREES_AFTER_MS, personMayFree, type DoneBuildHeld, type DoneBuildHold, type DoneBuildsPass, type DoneBuildsReport } from "../contracts/done-builds.js"
 import type { ReclaimItem, ReclaimOutcome } from "../contracts/storage.js"
 import type { ThreadId } from "../contracts/thread-identity.js"
-import { cacheQualifies, checkoutCaches, finishCutRemovals, removeCache, scratchCaches, type FoundCache } from "./build-caches.js"
+import { cacheQualifies, cacheStands, checkoutCaches, finishCutRemovals, removeCache, scratchCaches, type FoundCache } from "./build-caches.js"
 import type { TreeWalks } from "./tree-walks.js"
 
 /** How often Done Threads are looked at; a Thread Done ten minutes is freed within this of it. */
@@ -30,11 +30,14 @@ interface Deps {
   git: Pick<Git, "run">
   walks: Pick<TreeWalks, "cacheSize" | "taggedFolders">
   /** Every Thread marked Done, or archived, here. */
-  resting(): readonly RestingThread[]
+  resting(): readonly RestingThread[] | Promise<readonly RestingThread[]>
   /** Whether `thread` is still at rest since `since`: reopened (any turn ends Done), it's not. */
   stillResting(thread: ThreadId, since: number): boolean
-  /** The Thread's own worktree repositories, under Mako's worktrees folder, and its registered scratch. Never a main checkout. */
-  places(thread: ThreadId): { repositories: string[]; checkout?: string; scratch?: string }
+  /**
+   * The Thread's own worktree repositories under Mako's worktrees folder, each with the main checkout it's a linked
+   * worktree of, and its scratch while that's still the folder registered to it. Never a main checkout.
+   */
+  places(thread: ThreadId): Promise<{ repositories: { path: string; main?: string }[]; checkout?: string; scratch?: string }>
   /**
    * When the Thread went quiet: undefined while a turn runs or one is queued, while it continues elsewhere, or when
    * that's unknown. Nothing of a Thread that isn't quiet goes.
@@ -85,7 +88,9 @@ export class DoneBuildOutput {
   #held = new Map<ThreadId, DoneBuildHeld>()
   /** Threads looked at to the end since they came to rest, by when: looked at again only once they rest anew. */
   readonly #looked = new Map<ThreadId, number>()
-  #pass: Promise<DoneBuildsReport> | undefined
+  #pass: Promise<DoneBuildsPass> | undefined
+  /** Passes asked for and not yet finished, the one running included: Maintenance says Removing… while any are. */
+  #passes = 0
   #removed: ((outcome: ReclaimOutcome) => void) | undefined
 
   constructor(deps: Deps) { this.#deps = deps }
@@ -96,7 +101,7 @@ export class DoneBuildOutput {
   #now(): number { return (this.#deps.now ?? Date.now)() }
 
   async report(): Promise<DoneBuildsReport> {
-    return { at: this.#at, freed: await this.#readFreed(), held: [...this.#held.values()].sort((a, b) => b.bytes - a.bytes), freeing: this.#pass !== undefined }
+    return { at: this.#at, freed: await this.#readFreed(), held: [...this.#held.values()].sort((a, b) => b.bytes - a.bytes), freeing: this.#passes > 0 }
   }
 
   /** What the person's Remove would take: what's held only for a reason they may waive. */
@@ -109,20 +114,29 @@ export class DoneBuildOutput {
    * a moment ago and a Fin's whose starting Thread works. Neither takes a working Thread's or a checkout in use. A
    * second asker joins the pass running.
    */
-  run(trigger: "done" | "person"): Promise<DoneBuildsReport> {
+  run(trigger: "done" | "person"): Promise<DoneBuildsPass> {
     const previous = this.#pass ?? Promise.resolve(undefined)
-    const pass: Promise<DoneBuildsReport> = previous.then(() => this.#run(trigger)).finally(() => {
+    this.#passes++
+    const pass: Promise<DoneBuildsPass> = previous.then(() => this.#run(trigger)).finally(() => {
       if (this.#pass === pass) this.#pass = undefined
     })
     this.#pass = pass
     return pass
   }
 
-  async #run(trigger: "done" | "person"): Promise<DoneBuildsReport> {
+  async #run(trigger: "done" | "person"): Promise<DoneBuildsPass> {
+    try {
+      return await this.#runPass(trigger)
+    } finally {
+      this.#passes--
+    }
+  }
+
+  async #runPass(trigger: "done" | "person"): Promise<DoneBuildsPass> {
     await mkdir(dirname(this.#deps.asideFile), { recursive: true, mode: 0o700 }).catch(() => undefined)
-    await finishCutRemovals(this.#deps.asideFile).catch(() => undefined)
+    await finishCutRemovals(this.#deps.asideFile, this.#deps.walks).catch(() => undefined)
     const outcome: ReclaimOutcome = { at: new Date(this.#now()).toISOString(), trigger: trigger === "person" ? "person" : "done", consent: trigger === "person" ? "approve" : "now", freedBytes: 0, removed: [], kept: [] }
-    const resting = this.#deps.resting()
+    const resting = await this.#deps.resting()
     const restingIds = new Set(resting.map(({ thread }) => thread))
     for (const thread of this.#held.keys()) if (!restingIds.has(thread)) this.#held.delete(thread)
     for (const { thread, since } of resting) {
@@ -142,9 +156,10 @@ export class DoneBuildOutput {
       hostLog("storage", "Done Threads' build output freed", { trigger, folders: outcome.removed.length, freed: outcome.freedBytes })
       this.#removed?.(outcome)
     }
-    const report = await this.report()
+    // The report Maintenance hears says Removing… only while another pass waits: this one is over.
+    const report = { ...await this.report(), freeing: this.#passes > 1 }
     this.#deps.changed(report)
-    return report
+    return { report, freedBytes: outcome.freedBytes }
   }
 
   /**
@@ -157,24 +172,28 @@ export class DoneBuildOutput {
       this.#held.set(thread, { ...known, hold: early, reason: HOLD_WORDS[early] })
       throw new Held(early)
     }
-    const places = this.#deps.places(thread)
+    const places = await this.#deps.places(thread)
     const found: FoundCache[] = []
-    for (const repository of places.repositories) found.push(...await checkoutCaches(this.#deps.git, repository))
+    for (const { path, main } of places.repositories) found.push(...await checkoutCaches(this.#deps.git, path, main))
     if (places.scratch) found.push(...await scratchCaches(this.#deps.git, this.#deps.walks, places.scratch))
-    const caches: { cache: FoundCache; bytes: number }[] = []
+    const caches: { cache: FoundCache; bytes: number; removed?: true }[] = []
     for (const cache of found) {
       const qualified = await cacheQualifies(this.#deps.git, this.#deps.walks, cache)
       if ("bytes" in qualified) caches.push({ cache, bytes: qualified.bytes })
     }
     if (!caches.length) return
+    // What's held is what's still there: a folder removed before the hold isn't counted again.
     const hold = (kind: DoneBuildHold, reason?: string): never => {
-      const held = new Held(kind, reason)
-      this.#held.set(thread, { thread, ...this.#deps.title(thread) !== undefined && { title: this.#deps.title(thread) }, bytes: caches.reduce((sum, { bytes }) => sum + bytes, 0), folders: caches.length, hold: kind, reason: held.message })
+      const held = new Held(kind, reason), left = caches.filter((entry) => !entry.removed)
+      this.#held.set(thread, { thread, ...this.#deps.title(thread) !== undefined && { title: this.#deps.title(thread) }, bytes: left.reduce((sum, { bytes }) => sum + bytes, 0), folders: left.length, hold: kind, reason: held.message })
       throw held
     }
+    const resting = () => {
+      const now = this.#holdNow(thread, since, trigger)
+      if (now) hold(now)
+    }
     const guard = async () => {
-      const early = this.#holdNow(thread, since, trigger)
-      if (early) hold(early)
+      resting()
       for (const path of [places.checkout, places.scratch]) {
         if (!path) continue
         const users = await this.#deps.using(path, thread).catch(() => ["an unknown user"])
@@ -182,20 +201,26 @@ export class DoneBuildOutput {
       }
     }
     await guard()
-    for (const { cache } of caches) {
-      // Looked at again as it goes: a turn may have started, a file may have entered Git, HEAD may have moved.
+    for (const entry of caches) {
+      const { cache } = entry
+      // Measured afresh (the walk is slow), then everything quick looked at again just before it's moved aside: who's
+      // in the checkout, which files are open, whether Git still ignores it all, and that it's still the folder
+      // measured. Whether the Thread is at rest is looked at last, with nothing waited on between it and the rename.
+      const qualified = await cacheQualifies(this.#deps.git, this.#deps.walks, cache)
+      if ("kept" in qualified) continue
       await guard()
       const open = await this.#deps.openFiles?.().catch(() => null)
       if (open === null) hold("in use", "Which files are open couldn't be read.")
       if (open?.some((file) => file === cache.path || file.startsWith(`${cache.path}${sep}`))) hold("in use", "A process has a file open in it.")
-      const qualified = await cacheQualifies(this.#deps.git, this.#deps.walks, cache)
-      if ("kept" in qualified) continue
+      if (await cacheStands(this.#deps.git, cache)) continue
       try {
-        await removeCache(cache.path, this.#deps.asideFile)
+        await removeCache(cache.path, qualified.identity, this.#deps.asideFile, resting)
       } catch (error) {
+        if (error instanceof Held) throw error
         hostWarn("storage", "a Done Thread's build output was kept", { thread, path: cache.path, error: errorMessage({ error }) })
         hold("refused", `Its removal was refused (${errorMessage({ error })}); the next pass tries again.`)
       }
+      entry.removed = true
       hostLog("storage", "removed a Done Thread's build output", { thread, path: cache.path, bytes: qualified.bytes })
       tally.bytes += qualified.bytes
       const item: ReclaimItem = { id: `build-output:${cache.path}`, store: "build-output", path: cache.path, label: this.#deps.title(thread) ?? `Thread ${thread}`, thread, bytes: qualified.bytes, class: "now", reason: "Its Thread is Done; the next build makes it again." }

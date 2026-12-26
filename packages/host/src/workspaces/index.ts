@@ -526,16 +526,16 @@ export function openWorkspaces(deps: WorkspacesDeps): Workspaces {
     asideFile: join(shared, "done-builds-aside.json"),
     git,
     walks,
-    resting: () => {
+    resting: async () => {
       const resting = new Map<ThreadId, number>()
       for (const mark of store.marks()) {
         const thread = ThreadIdSchema.safeParse(mark.thread)
         if (mark.status === "done" && mark.statusAt !== null && thread.success) resting.set(thread.data, mark.statusAt)
       }
-      // Archive goes further than Done: an archived Thread rests since it went quiet.
-      for (const row of store.worktrees()) {
-        const quiet = deps.scratchOwner?.(row.thread)?.quietAt
-        if (!resting.has(row.thread) && quiet !== undefined && threadArchived(store, deps.archived, row.thread)) resting.set(row.thread, quiet)
+      // Archive goes further than Done: an archived Thread, with a worktree or only scratch, rests since it went quiet.
+      for (const thread of new Set([...store.worktrees().map((row) => row.thread), ...await scratch?.owners() ?? []])) {
+        const quiet = deps.scratchOwner?.(thread)?.quietAt
+        if (!resting.has(thread) && quiet !== undefined && threadArchived(store, deps.archived, thread)) resting.set(thread, quiet)
       }
       return [...resting].map(([thread, since]): RestingThread => ({ thread, since }))
     },
@@ -543,11 +543,13 @@ export function openWorkspaces(deps: WorkspacesDeps): Workspaces {
       const mark = store.markEntry(thread)
       return (mark?.status === "done" && mark.statusAt === since) || threadArchived(store, deps.archived, thread)
     },
-    places: (thread) => {
-      // Only a worktree of Mako's, never the main checkout a Thread may share, and only one no Thread at work shares.
-      const rows = store.worktrees().filter((row) => row.thread === thread && pathInside(worktrees.root, row.path))
+    places: async (thread) => {
+      // Only a worktree of Mako's, linked to the main checkout it was made from (never that checkout, nor a clone put in
+      // its place), and only one no Thread at work shares; scratch only while it's the folder registered to the Thread.
+      const rows = store.worktrees().filter((row) => row.thread === thread && pathInside(worktrees.root, row.path) && !pathInside(row.path, row.repoRoot))
       const checkout = rows[0] ? worktreeCheckout(rows[0]) : undefined
-      return { repositories: rows.map((row) => row.path), ...checkout && { checkout }, ...scratch && { scratch: scratch.path(thread) } }
+      const owned = await scratch?.registered(thread)
+      return { repositories: rows.map((row) => ({ path: row.path, main: row.repoRoot })), ...checkout && { checkout }, ...owned && { scratch: owned } }
     },
     quietAt: (thread) => deps.scratchOwner?.(thread)?.quietAt,
     starter: (thread) => store.edges().of(thread)?.parent,
@@ -560,9 +562,10 @@ export function openWorkspaces(deps: WorkspacesDeps): Workspaces {
       }
       for (const server of await deps.keptServers?.running() ?? [])
         if (!server.folder || pathInside(path, server.folder)) users.push("a server an agent left running")
-      // Another Thread's worktree row on the same checkout, at work: it builds here too.
+      // Another Thread at work whose worktree is in this checkout or holds it, however either path is spelled.
+      const overlaps = (other: string) => pathInside(path, other) || pathInside(other, path)
       for (const row of store.worktrees())
-        if (row.thread !== thread && worktreeCheckout(row) === path && deps.scratchOwner?.(row.thread) === undefined) users.push("another Thread at work")
+        if (row.thread !== thread && (overlaps(worktreeCheckout(row)) || overlaps(row.path)) && deps.scratchOwner?.(row.thread) === undefined) users.push("another Thread at work")
       return users
     },
     // Windows has no open-file reading; there, renaming a folder with a file open in it is refused instead.

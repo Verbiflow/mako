@@ -2,13 +2,13 @@ import type { MethodTable } from "../base/methods.js"
 import { hostWarn } from "../base/host-log.js"
 import { errorMessage } from "../base/error-message.js"
 import type { StorageBudgetSettings, StorageReport } from "../contracts/storage.js"
-import type { DoneBuildsReport } from "../contracts/done-builds.js"
+import type { DoneBuildsPass, DoneBuildsReport } from "../contracts/done-builds.js"
 import type { MakoStorage } from "./storage.js"
 
 /** Done Threads' build output as the methods reach it (`DoneBuildOutput`). */
 interface DoneBuilds {
   report(): Promise<DoneBuildsReport>
-  run(trigger: "person"): Promise<DoneBuildsReport>
+  run(trigger: "person"): Promise<DoneBuildsPass>
 }
 
 /**
@@ -37,11 +37,11 @@ export function declareStorageMethods(methods: MethodTable, storage: MakoStorage
     const builds = doneBuilds?.()
     return builds ? builds.report() : { at: null, freed: [], held: [], freeing: false }
   })
-  methods.handle("mako:done-builds-free", async (): Promise<DoneBuildsReport> => {
+  methods.handle("mako:done-builds-free", async (): Promise<DoneBuildsPass> => {
     const builds = doneBuilds?.()
     if (!builds) throw new Error("This Mako keeps no Thread worktrees, so there's no build output to remove.")
-    const report = await builds.run("person")
+    const pass = await builds.run("person")
     void storage.measure().catch((error) => hostWarn("storage", "a measurement failed", { error: errorMessage({ error }) }))
-    return report
+    return pass
   })
 }

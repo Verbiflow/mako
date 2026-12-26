@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto"
 import { lstat, open, readFile, realpath, rename } from "node:fs/promises"
-import { basename, dirname, join, resolve } from "node:path"
+import { basename, dirname, join, relative, resolve, sep } from "node:path"
 import { z } from "zod"
 import { writeFileAtomically } from "@mako/lazy/atomic-file"
 import type { Git } from "@mako/git"
@@ -27,11 +27,17 @@ const ASIDE = /^\..+\.mako-removing-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]
 type GitRun = Pick<Git, "run">
 type Walks = Pick<TreeWalks, "cacheSize" | "taggedFolders">
 
+/** A checkout's repository as it stood when a cache in it was found; each removal checks it still stands so. */
+export interface CacheRepository { root: string; gitDir: string; commonDir: string; head: string }
+
 /** A cache folder found, and the repository whose rules ignore it (none in scratch outside any repository). */
 export interface FoundCache {
   path: string
-  repository?: { root: string; gitDir: string; head: string }
+  repository?: CacheRepository
 }
+
+/** A folder itself, as the disk knows it: a folder made in its place, or reached by another way, isn't it. */
+export interface FolderIdentity { device: string; inode: string; born?: string }
 
 /** Whether `folder` holds a cache directory tag: a regular file of 4 KB or less that starts with the signature. */
 export async function cacheTagged(folder: string): Promise<boolean> {
@@ -55,7 +61,7 @@ function samePath(a: string, b: string): boolean {
   return onWindows() ? left.toLowerCase() === right.toLowerCase() : left === right
 }
 
-/** Whether `folder` is itself, not reached through a link or a junction, and a folder. */
+/** Whether `folder` is itself, not reached through a link or a junction (its own or a parent's), and a folder. */
 async function ownFolder(folder: string): Promise<boolean> {
   const info = await lstat(folder).catch(() => undefined)
   if (!info?.isDirectory() || info.isSymbolicLink()) return false
@@ -63,95 +69,172 @@ async function ownFolder(folder: string): Promise<boolean> {
   return real !== undefined && samePath(real, folder)
 }
 
-/** The repository at `root`: its own top (not a parent's), its Git folder and its HEAD; undefined when it isn't one. */
-export async function repositoryAt(git: GitRun, root: string): Promise<FoundCache["repository"]> {
-  const result = await git.run({ cwd: root, args: ["rev-parse", "--show-toplevel", "--absolute-git-dir", "HEAD"], read: true, idle: true }).catch(() => undefined)
-  const [top, gitDir, head] = result?.stdout.toString("utf8").trim().split(/\r?\n/) ?? []
-  if (!top || !gitDir || !head || !samePath(top, root)) return undefined
-  return { root, gitDir, head }
+/** The folder at `path` as the disk knows it; undefined for a link, a file or nothing. */
+export async function folderIdentity(path: string): Promise<FolderIdentity | undefined> {
+  const info = await lstat(path, { bigint: true }).catch(() => undefined)
+  if (!info?.isDirectory() || info.isSymbolicLink()) return undefined
+  return { device: String(info.dev), inode: String(info.ino), ...info.birthtimeNs > 0n && { born: String(info.birthtimeNs) } }
 }
 
+const sameIdentity = (a: FolderIdentity | undefined, b: FolderIdentity) => a?.device === b.device && a.inode === b.inode && a.born === b.born
+
 /**
- * The tagged caches Git ignores by a rule for the folder itself in the checkout at `root`. Git lists only folders that
- * track nothing (HEAD counted as tracked, so a file taken out of the index still counts), and never a link or a
- * repository; it also lists a folder whose files each happen to be ignored, which `check-ignore` then leaves out.
+ * The repository at `root`: its own top (not a parent's), its Git folders and its HEAD; undefined when it isn't one or
+ * Git can't say. With `main`, only a linked worktree of the repository at `main`: a folder replaced by a clone of its
+ * own, or by the main checkout, isn't the worktree Mako made there.
  */
-export async function checkoutCaches(git: GitRun, root: string): Promise<FoundCache[]> {
-  const repository = await repositoryAt(git, root)
+export async function repositoryAt(git: GitRun, root: string, main?: string): Promise<CacheRepository | undefined> {
+  const read = (cwd: string) => git.run({ cwd, args: ["rev-parse", "--path-format=absolute", "--show-toplevel", "--git-dir", "--git-common-dir", "HEAD"], read: true, idle: true })
+    .then((result) => result.stdout.toString("utf8").trim().split(/\r?\n/), () => [])
+  const [top, gitDir, commonDir, head] = await read(root)
+  if (!top || !gitDir || !commonDir || !head || !samePath(top, root)) return undefined
+  if (main !== undefined) {
+    const [, , mainCommon] = await read(main)
+    if (!mainCommon || !samePath(mainCommon, commonDir) || samePath(gitDir, commonDir)) return undefined
+  }
+  return { root, gitDir, commonDir, head }
+}
+
+/** A path inside `root` as Git's pathspecs name it, taken literally. */
+const gitName = (root: string, path: string) => relative(root, path).split(sep).join("/")
+
+/**
+ * The tagged caches Git ignores by a rule for the folder itself in the checkout at `root` (a linked worktree of `main`,
+ * when given). Git lists only folders that track nothing (HEAD counted as tracked, so a file taken out of the index
+ * still counts), and never a link or a repository; it also lists a folder whose files each happen to be ignored, which
+ * `check-ignore` then leaves out.
+ */
+export async function checkoutCaches(git: GitRun, root: string, main?: string): Promise<FoundCache[]> {
+  const repository = await repositoryAt(git, root, main)
   if (!repository) return []
-  const listed = await git.run({
-    cwd: root, read: true, idle: true, maxBytes: 16 * 1024 * 1024,
-    args: ["-c", "core.quotePath=false", "ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--directory", "--with-tree=HEAD"],
-  }).catch(() => undefined)
-  if (!listed || listed.truncated) return []
   const tagged: string[] = []
-  for (const entry of listed.stdout.toString("utf8").split("\0")) {
-    if (!entry.endsWith("/") || entry.includes("\uFFFD")) continue
-    const name = entry.slice(0, -1), folder = join(root, name)
+  for (const name of await ignoredFolders(git, root)) {
+    const folder = join(root, name)
     if (await ownFolder(folder) && await cacheTagged(folder)) tagged.push(name)
   }
-  if (!tagged.length) return []
-  const checked = await git.run({ cwd: root, read: true, idle: true, args: ["check-ignore", "-z", "--stdin"], input: tagged.map((name) => `${name}\0`).join(""), codes: [0, 1] }).catch(() => undefined)
-  const ignored = new Set(checked?.stdout.toString("utf8").split("\0") ?? [])
+  const ignored = await ignoredByOwnRule(git, root, tagged)
   return tagged.filter((name) => ignored.has(name)).map((name) => ({ path: join(root, name), repository }))
+}
+
+/** The folders Git lists as wholly untracked and ignored, in all of `root` or only at `only`. */
+async function ignoredFolders(git: GitRun, root: string, only?: string): Promise<string[]> {
+  const listed = await git.run({
+    cwd: root, read: true, idle: true, maxBytes: 16 * 1024 * 1024,
+    args: ["-c", "core.quotePath=false", "ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--directory", "--with-tree=HEAD", ...only === undefined ? [] : ["--", `:(literal)${only}`]],
+  }).catch(() => undefined)
+  if (!listed || listed.truncated) return []
+  return listed.stdout.toString("utf8").split("\0").flatMap((entry) => entry.endsWith("/") && !entry.includes("\uFFFD") ? [entry.slice(0, -1)] : [])
+}
+
+/** Which of `names` a rule ignores by naming the folder itself. */
+async function ignoredByOwnRule(git: GitRun, root: string, names: readonly string[]): Promise<Set<string>> {
+  if (!names.length) return new Set()
+  const checked = await git.run({ cwd: root, read: true, idle: true, args: ["check-ignore", "-z", "--stdin"], input: names.map((name) => `${name}\0`).join(""), codes: [0, 1] }).catch(() => undefined)
+  return new Set(checked?.stdout.toString("utf8").split("\0") ?? [])
+}
+
+/** Whether `folder` is in a Git work tree: undefined when Git can't say, which keeps what's there. */
+async function inWorkTree(git: GitRun, folder: string): Promise<boolean | undefined> {
+  const result = await git.run({ cwd: folder, args: ["rev-parse", "--is-inside-work-tree"], read: true, idle: true, codes: [128] }).catch(() => undefined)
+  if (!result) return undefined
+  if (result.code === 0) return true
+  return /not a git repository/i.test(result.stderr) ? false : undefined
 }
 
 /**
  * The caches in a Thread's scratch: each repository there as `checkoutCaches` finds them, and a tagged folder outside
- * any by its tag alone, unless scratch itself sits in a checkout, whose rules would then have to say.
+ * any by its tag alone, unless scratch itself sits in a checkout, whose rules would then have to say, or Git can't say.
  */
 export async function scratchCaches(git: GitRun, walks: Walks, root: string): Promise<FoundCache[]> {
   if (!await ownFolder(root)) return []
   const found = await walks.taggedFolders(root, SCRATCH_DEPTH, SCRATCH_LIMIT)
-  const inCheckout = await git.run({ cwd: root, args: ["rev-parse", "--is-inside-work-tree"], read: true, idle: true }).then(() => true, () => false)
-  const caches: FoundCache[] = inCheckout ? [] : found.tagged.map((path) => ({ path }))
+  const caches: FoundCache[] = await inWorkTree(git, root) === false ? found.tagged.map((path) => ({ path })) : []
   for (const repository of found.repositories) caches.push(...await checkoutCaches(git, repository))
   return caches
 }
 
 /**
- * Why `cache` mustn't go, or its bytes when it may: still its own tagged folder, its checkout's HEAD where it was and no
- * Git lock held, and freeing at least `BUILD_CACHE_MIN_BYTES` with no repository inside. Read again just before removal.
+ * Why `cache` mustn't go now, or nothing when it still may: its own tagged folder, its checkout the same repository at
+ * the same HEAD with no Git lock held, and Git still ignoring the whole folder by a rule of its own, nothing in it
+ * tracked; outside a checkout, still outside every one. Quick: read again just before the folder is moved aside.
  */
-export async function cacheQualifies(git: GitRun, walks: Walks, cache: FoundCache): Promise<{ bytes: number } | { kept: string }> {
-  if (!await ownFolder(cache.path)) return { kept: "It's a link, or no longer there." }
-  if (!await cacheTagged(cache.path)) return { kept: "It's no longer tagged as a cache." }
-  if (cache.repository) {
-    const now = await repositoryAt(git, cache.repository.root)
-    if (now?.head !== cache.repository.head) return { kept: "Its checkout moved on while it was looked at." }
-    for (const lock of ["index.lock", "locked"]) if (await lstat(join(cache.repository.gitDir, lock)).then(() => true, () => false)) return { kept: "Git holds a lock on its checkout." }
-  }
+export async function cacheStands(git: GitRun, cache: FoundCache): Promise<string | undefined> {
+  if (!await ownFolder(cache.path)) return "It's a link, or no longer there."
+  if (!await cacheTagged(cache.path)) return "It's no longer tagged as a cache."
+  const repository = cache.repository
+  if (!repository) return await inWorkTree(git, dirname(cache.path)) === false ? undefined : "It's in a checkout now."
+  const now = await repositoryAt(git, repository.root)
+  if (!now || now.head !== repository.head || !samePath(now.gitDir, repository.gitDir) || !samePath(now.commonDir, repository.commonDir)) return "Its checkout moved on while it was looked at."
+  for (const lock of ["index.lock", "locked"]) if (await lstat(join(repository.gitDir, lock)).then(() => true, () => false)) return "Git holds a lock on its checkout."
+  const name = gitName(repository.root, cache.path)
+  if (!(await ignoredFolders(git, repository.root, name)).includes(name) || !(await ignoredByOwnRule(git, repository.root, [name])).has(name)) return "Git no longer ignores all of it."
+  return undefined
+}
+
+/**
+ * Why `cache` mustn't go, or its bytes and identity when it may: `cacheStands`, and freeing at least
+ * `BUILD_CACHE_MIN_BYTES` with no repository inside and every folder in it read.
+ */
+export async function cacheQualifies(git: GitRun, walks: Walks, cache: FoundCache): Promise<{ bytes: number; identity: FolderIdentity } | { kept: string }> {
+  const kept = await cacheStands(git, cache)
+  if (kept) return { kept }
+  const identity = await folderIdentity(cache.path)
+  if (!identity) return { kept: "It's a link, or no longer there." }
   const size = await walks.cacheSize(cache.path, CACHE_WALK_LIMIT)
   if (size.nestedGit) return { kept: "It holds a repository." }
   if (size.stopped) return { kept: size.stopped }
   if (size.bytes < BUILD_CACHE_MIN_BYTES) return { kept: "It's too small to be worth a rebuild." }
-  return { bytes: size.bytes }
+  return { bytes: size.bytes, identity }
 }
 
-const AsideSchema = z.lazy(() => z.object({ version: z.literal(1), aside: z.array(z.string()) }).strict())
+const AsideSchema = z.lazy(() => z.object({
+  version: z.literal(1),
+  aside: z.array(z.object({ path: z.string(), device: z.string(), inode: z.string(), born: z.string().optional() }).strict()),
+}).strict())
+type Aside = z.infer<typeof AsideSchema>["aside"][number]
 
 /**
  * Removes a cache folder: renamed aside in one step first (a rename needs no free space, so this works on a full disk,
- * where writing anything first would fail), then removed. The folder aside is written down after the rename, as far as
- * the disk lets it, so a removal a crash cut short is finished by the next pass (`finishCutRemovals`).
+ * where writing anything first would fail), then removed. `last` runs just before the rename and throws to keep it.
+ * What was renamed must be the folder measured (`identity`) and still tagged, or it's put back. The folder aside is
+ * written down after the rename with its identity, as far as the disk lets it, so a removal a crash cut short is
+ * finished by the next pass (`finishCutRemovals`), and only for that same folder.
  */
-export async function removeCache(path: string, asideFile: string): Promise<void> {
+export async function removeCache(path: string, identity: FolderIdentity, asideFile: string, last: () => void): Promise<void> {
   const aside = join(dirname(path), `.${basename(path)}.mako-removing-${randomUUID()}`)
+  if (!sameIdentity(await folderIdentity(path), identity)) throw new Error("The folder was replaced while it was looked at.")
+  last()
   await rename(path, aside)
-  await noteAside(asideFile, (list) => [...list, aside]).catch(() => undefined)
+  if (!sameIdentity(await folderIdentity(aside), identity) || !await ownFolder(aside) || !await cacheTagged(aside)) {
+    const back = await rename(aside, path).then(() => "it was put back", () => `it was left at ${aside}`)
+    throw new Error(`The folder changed as it was moved aside; ${back}.`)
+  }
+  const record: Aside = { path: aside, ...identity }
+  await noteAside(asideFile, (list) => [...list, record]).catch(() => undefined)
   await removeTree(aside)
-  await noteAside(asideFile, (list) => list.filter((entry) => entry !== aside)).catch(() => undefined)
+  await noteAside(asideFile, (list) => list.filter((entry) => entry.path !== aside)).catch(() => undefined)
 }
 
-/** Each folder aside a removal left: removed, if it's still a tagged cache by the name a removal gives it. */
-export async function finishCutRemovals(asideFile: string): Promise<void> {
-  for (const aside of await readAside(asideFile)) {
-    if (ASIDE.test(basename(aside)) && await ownFolder(aside) && await cacheTagged(aside)) await removeTree(aside).catch(() => undefined)
-    if (!await lstat(aside).then(() => true, () => false)) await noteAside(asideFile, (list) => list.filter((entry) => entry !== aside)).catch(() => undefined)
+/**
+ * Each folder aside a removal left: removed when it's still the very folder that removal moved aside (by its name and
+ * identity), not a link, with no repository inside. Its tag may be gone, taken by the removal cut short. A record no
+ * longer naming that folder is dropped and whatever is there kept.
+ */
+export async function finishCutRemovals(asideFile: string, walks: Walks): Promise<void> {
+  for (const record of await readAside(asideFile)) {
+    const here = await folderIdentity(record.path)
+    let drop = !sameIdentity(here, record) || !ASIDE.test(basename(record.path)) || !await ownFolder(record.path)
+    if (!drop) {
+      const size = await walks.cacheSize(record.path, CACHE_WALK_LIMIT).catch(() => undefined)
+      if (!size || size.stopped) continue
+      if (size.nestedGit) drop = true
+      else drop = await removeTree(record.path).then(() => true, () => false)
+    }
+    if (drop) await noteAside(asideFile, (list) => list.filter((entry) => entry.path !== record.path)).catch(() => undefined)
   }
 }
 
-async function readAside(file: string): Promise<string[]> {
+async function readAside(file: string): Promise<Aside[]> {
   const text = await readFile(file, "utf8").catch(() => null)
   if (text === null) return []
   try {
@@ -162,6 +245,6 @@ async function readAside(file: string): Promise<string[]> {
   }
 }
 
-async function noteAside(file: string, change: (list: string[]) => string[]): Promise<void> {
+async function noteAside(file: string, change: (list: Aside[]) => Aside[]): Promise<void> {
   await writeFileAtomically(file, JSON.stringify({ version: 1, aside: change(await readAside(file)) }), { mode: 0o600 })
 }

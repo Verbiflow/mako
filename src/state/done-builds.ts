@@ -1,4 +1,4 @@
-import { personMayFree, type DoneBuildHeld, type DoneBuildsReport } from "@mako/host/contracts/done-builds"
+import { personMayFree, type DoneBuildHeld, type DoneBuildsPass, type DoneBuildsReport } from "@mako/host/contracts/done-builds"
 import { getMako, hasBridge } from "@/lib/bridge"
 import { createHook, createStore } from "@/state/store"
 
@@ -24,11 +24,11 @@ export async function loadDoneBuilds(): Promise<void> {
 }
 
 /** The person's Remove: what's held only for a reason they may waive goes, a working Thread's stays. */
-export async function freeDoneBuilds(): Promise<DoneBuildsReport | null> {
+export async function freeDoneBuilds(): Promise<DoneBuildsPass | null> {
   if (!hasBridge()) return null
-  const report = await getMako().freeDoneBuilds()
-  applyDoneBuilds(report)
-  return report
+  const pass = await getMako().freeDoneBuilds()
+  applyDoneBuilds(pass.report)
+  return pass
 }
 
 /** What the person's Remove would take now. */

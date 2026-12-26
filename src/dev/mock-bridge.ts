@@ -1482,6 +1482,7 @@ export function installMockBridge() {
     doneBuilds: async () => doneBuildsReport,
     freeDoneBuilds: async () => {
       const at = Date.now()
+      const freedBytes = doneBuildsReport.held.filter((held) => held.hold !== "working" && held.hold !== "in use").reduce((sum, held) => sum + held.bytes, 0)
       doneBuildsReport = {
         ...doneBuildsReport,
         at,
@@ -1489,7 +1490,7 @@ export function installMockBridge() {
         held: doneBuildsReport.held.filter((held) => held.hold === "working" || held.hold === "in use"),
       }
       emit({ type: "done-builds", report: doneBuildsReport })
-      return doneBuildsReport
+      return { report: doneBuildsReport, freedBytes }
     },
     markThread: async (_operationId: string, thread: string, change: ThreadMarkChange) => {
       const now = Date.now()

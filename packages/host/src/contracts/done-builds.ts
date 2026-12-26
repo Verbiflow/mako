@@ -44,12 +44,18 @@ export interface DoneBuildHeld {
 export interface DoneBuildsReport {
   /** When the last pass ended; null before the first. */
   at: number | null
-  /** Each Thread's build output freed by its latest removal, kept across restarts, so the rail can say what Done freed. */
+  /** The build output each Thread's removals freed in all, kept across restarts, so the rail can say what Done freed. */
   freed: { thread: string; bytes: number; at: number }[]
   /** What Done Threads still hold, and why, as the last pass found it. */
   held: DoneBuildHeld[]
-  /** A pass running now. */
+  /** A pass running now, or one waiting to. */
   freeing: boolean
+}
+
+/** One pass (`mako:done-builds-free`): the report after it, and what that pass itself freed. */
+export interface DoneBuildsPass {
+  report: DoneBuildsReport
+  freedBytes: number
 }
 
 /** What the person's Remove may take: every hold but a Thread at work or a checkout in use. */
