@@ -94,8 +94,11 @@ What goes is recognised as T3 Code recognises it (`workspaces/build-caches.ts`),
   clone in its output folder (`-sys` crates clone the sources they build there, as
   `release/build/manifold3d-sys-<hash>/out/manifold-src/.git`; `workspaces/build-script-output.ts`). The `.git` must
   be a folder, not a link, at any depth below `[<triple>/]<profile>/build/<package>-<16 hex digits>/out`, with that
-  path split at the disk's own separator and `build` and `out` matched in any case, and the run folder must hold the
-  `output` and `root-output` files Cargo writes there. A `.git` file (a submodule's or a linked worktree's) names a
+  path split at the disk's own separator and `build` and `out` matched in any case. The folder matched must be the one
+  Cargo's own spelling, `build/<package>-<hash>/out`, names (by device and inode: on a case-sensitive disk an `OUT`
+  beside Cargo's `out` is someone else's folder), and the run folder must hold the `output` and `root-output` files
+  Cargo writes there. That folder is build output by contract, so a clone there goes with the target even with commits
+  of its own nobody pushed. A `.git` file (a submodule's or a linked worktree's) names a
   repository that may be anywhere, so it still keeps the cache, as does a `worktrees` or `commondir` anywhere in the
   clone's `.git`, which ties it to a checkout outside. The walks of a folder renamed aside and of one a cut-short
   removal left apply the same rule;
