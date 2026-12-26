@@ -771,7 +771,73 @@ async function pauseAfterFinding(): Promise<void> {
   }
 }
 
+/**
+ * On a slow path a threadpool stuck for good keeps no link longer than on a fast one. Pongs that take 8 s put
+ * ownership's probe deadline past 10 s, so its findings come 15 s apart; each of those gaps is time this process ran
+ * through, and the link is replaced a minute after its bytes were first found undelivered, as on a fast path.
+ */
+async function slowPathStuck(): Promise<void> {
+  const original = globalThis.WebSocket
+  const pongMs = 8_000
+  const cadenceMs = 5_000
+  let bytes = 0
+  let stuck = false
+  class Socket extends EventTarget {
+    static readonly OPEN = 1
+    static readonly CONNECTING = 0
+    static readonly CLOSED = 3
+    readyState = Socket.CONNECTING
+    constructor() {
+      super()
+      queueMicrotask(() => { this.readyState = Socket.OPEN; this.dispatchEvent(new Event("open")) })
+    }
+    send(data: string): void {
+      if (data !== PING) return
+      bytes += 10
+      setTimeout(() => { if (!stuck) this.dispatchEvent(new MessageEvent("message", { data: PONG })) }, pongMs)
+    }
+    close(): void { this.readyState = Socket.CLOSED; this.dispatchEvent(new Event("close")) }
+  }
+  mock.timers.enable({ apis: ["Date", "setTimeout"] })
+  mockMonotonic()
+  Reflect.set(globalThis, "WebSocket", Socket)
+  const lines: Array<{ message: string; fields: LogFields; at: number }> = []
+  const link = new CloudLink({
+    name: "account", url: new URL("http://127.0.0.1/fixture"), token: async () => "fixture", refused() {}, removed() {},
+    signedIn: () => true, onState() {}, waiting: () => true,
+    attach: () => ({ close() {} }),
+    arrivals: { bytesArrived: () => bytes, watched: 1 },
+    log: (message, fields = {}) => lines.push({ message, fields, at: Date.now() }),
+  })
+  const run = async (ms: number) => { for (let at = 0; at < ms; at += 100) await advance(100) }
+  try {
+    link.start()
+    await advance(0)
+    // Two minutes of 8 s pongs: the connection's round trip settles there.
+    await run(120_000)
+    assert.deepEqual(lines.filter((line) => /reconnecting/.test(line.message)), [], "a slow path's pongs keep its link")
+    stuck = true
+    const from = lines.length
+    await run(200_000)
+    const after = lines.slice(from)
+    const first = after.find((line) => /before this host read it; kept/.test(line.message))
+    const gone = after.find((line) => /unanswered while ownership waits; reconnecting/.test(line.message))
+    assert.ok(first && Number(first.fields.answerMs) > 2 * cadenceMs, `the slow path's probe waits past two cadences (${JSON.stringify(first?.fields)})`)
+    assert.ok(gone, "a threadpool stuck for good replaces the link")
+    assert.equal(gone.fields.arrivals, "undelivered", "as its bytes waited undelivered")
+    const sinceFirstMs = gone.at - first.at
+    assert.ok(sinceFirstMs >= 60_000 && sinceFirstMs <= 60_000 + cadenceMs + 1_000,
+      `the stuck threadpool's bound on a slow path: replaced a minute after its answers were first found undelivered (${sinceFirstMs} ms)`)
+  } finally {
+    link.stop()
+    Reflect.set(globalThis, "WebSocket", original)
+    mock.restoreAll()
+    mock.timers.reset()
+  }
+}
+
 await pauseAfterFinding()
+await slowPathStuck()
 await reachBeforeOpeningProbe()
 
 /**
