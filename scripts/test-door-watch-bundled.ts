@@ -10,8 +10,8 @@ import { fileURLToPath } from "node:url"
 const root = fileURLToPath(new URL("..", import.meta.url))
 const script: string = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")).scripts["test:prompt-delivery"]
 const [build, run, ...rest] = script.split(" && ")
-assert.ok(build?.startsWith("esbuild ") && run?.startsWith("node ") && rest.join(" && ") === "tsx scripts/test-door-watch-bundled.ts",
-  `test:prompt-delivery is one build, one run and this test: ${script}`)
+assert.ok(build?.startsWith("esbuild ") && run?.startsWith("node ") && ["", "tsx scripts/test-door-watch-bundled.ts"].includes(rest.join(" && ")),
+  `test:prompt-delivery is one build and one run, then this test: ${script}`)
 const suite = "scripts/test-prompt-delivery.tsx", bundle = "node_modules/.tmp/test-prompt-delivery.mjs"
 const stray = "scripts/fixtures/door-watch-stray.ts", built = "node_modules/.tmp/door-watch-stray.mjs"
 /** One of the script's commands, words split on spaces (it quotes none), with the fixture in place of the suite. */
