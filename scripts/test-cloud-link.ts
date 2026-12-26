@@ -845,7 +845,8 @@ async function reachQuietLink(): Promise<void> {
   const original = globalThis.WebSocket
   // Bytes reach a connection on each ping while it answers, and none of them is delivered: its answer is held.
   const answering = new Set<Socket>()
-  const arrived = new Map<Socket, number>()
+  // Keyed by whatever socket the link asks about, so the link's own type needs no cast to look one up.
+  const arrived = new Map<unknown, number>()
   class Socket extends EventTarget {
     static readonly OPEN = 1
     static readonly CONNECTING = 0
@@ -869,7 +870,7 @@ async function reachQuietLink(): Promise<void> {
     name: "account", url: new URL("http://127.0.0.1/fixture"), token: async () => "fixture", refused() {}, removed() {},
     signedIn: () => true, onState() {},
     attach: () => ({ close() {} }),
-    arrivals: { bytesArrived: (socket) => arrived.get(socket as unknown as Socket), watched: 1 },
+    arrivals: { bytesArrived: (socket) => arrived.get(socket), watched: 1 },
     log: (message, fields) => lines.push(`${Date.now()} ${message} ${JSON.stringify(fields)}`),
   })
   // Past the longest a probe waits, its round trip at the most it's taken to be.
