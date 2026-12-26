@@ -503,10 +503,9 @@ export function toExchanges(
         system: folded?.opener ? [{ message: folded.opener, after: 0 }, ...folded.system] : opening,
         timestamp: message.timestamp,
       }
-      // The notes it opens with end it as they ended what they came from: behind a folded cause, the cause's own run,
-      // and the cause itself too if every note was one.
-      const run = folded?.opener ? setupRuns.get(folded) ?? 0 : opening.length
-      setupRuns.set(current, folded?.opener && run === folded.system.length && folded.opener.note?.setup ? run + 1 : run)
+      // The notes it opens with end it as they ended what they came from: behind a folded cause, the cause's own run. A
+      // cause is a provider's turn starting, never a setup note (`entry-messages.ts`), so it ends no run.
+      setupRuns.set(current, folded?.opener ? setupRuns.get(folded) ?? 0 : opening.length)
       exchanges.push(current)
       prompts.set(message.id, current)
       continue
