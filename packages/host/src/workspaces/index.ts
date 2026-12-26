@@ -7,6 +7,7 @@ import { ColdCheckpoints, retiredCounts, savedWorktrees, type ColdAccountReader 
 import { turnOf } from "../base/poll-answers.js"
 import { ThreadScratch, threadArchived, SCRATCH_PASS_MS, threadDataAncestorsClosed } from "./thread-scratch.js"
 import { declareThreadScratchMethods } from "./thread-scratch-methods.js"
+import { FOOTPRINT_PASS_MS, ThreadFootprints } from "./thread-footprints.js"
 import { AppOutputHints } from "./app-output-hints.js"
 import type { BuildSlots } from "./build-slots.js"
 import { sessionAccessTier } from "../contracts/access.js"
@@ -16,7 +17,7 @@ import type { PullRequestsAs } from "../contracts/github-authorship.js"
 import type { Git } from "@mako/git"
 import { realpathSync } from "node:fs"
 import { present } from "../base/present.js"
-import { rm, stat, statfs } from "node:fs/promises"
+import { readdir, rm, stat, statfs } from "node:fs/promises"
 import { basename, dirname, join } from "node:path"
 import { declareSessionMethods, type SessionMethodsDeps } from "./session-methods.js"
 import type { MethodTable } from "../base/methods.js"
@@ -174,6 +175,8 @@ export interface Workspaces {
   retention: WorktreeRetention | null
   scratch: ThreadScratch | null
   threadData: ThreadScratch | null
+  /** Each Thread's own files here (scratch, data, worktree), measured while it works. */
+  footprints: ThreadFootprints | null
   /** What agents left in `thread-data/<app key>` before scratch had a root of its own; Settings › Maintenance removes it. */
   appData: AppDataRetention | null
   /** Cold Threads' worktrees, kept as checkpoints on this Mac (and the account on the cloud plan). */
@@ -226,6 +229,8 @@ interface WorkspacesDeps {
   working(path: string): Promise<string[]>
   /** Every folder a conversation is mid-turn in. */
   workingFolders(): Promise<string[]>
+  /** The Threads with a conversation mid-turn. */
+  workingThreads?(): ThreadId[]
   /** What holds a removed worktree, and its conversations going on in the main checkout. */
   conversations: CheckoutConversations
   /** The recipe's cleanup for a worktree about to be removed, once the app tools exist. */
@@ -276,6 +281,7 @@ export function openWorkspaces(deps: WorkspacesDeps): Workspaces {
   const recipes = shared ? join(shared, "recipes") : undefined
   let scratch: ThreadScratch | null = null
   let threadData: ThreadScratch | null = null
+  let footprints: ThreadFootprints | null = null
   let appData: AppDataRetention | null = null
   const environments = store && shared
     ? new ThreadEnvironments({ git, store, dataRoot: join(shared, "thread-data"), scratch: (thread) => {
@@ -483,6 +489,27 @@ export function openWorkspaces(deps: WorkspacesDeps): Workspaces {
       walks,
     })
   }
+  if (scratch && threadData && store && shared) {
+    const owned = scratch, data = threadData
+    const registered = async (registry: string) => (await readdir(join(shared, registry)).catch((): string[] => []))
+      .flatMap((name) => name.endsWith(".json") ? [name.slice(0, -5)] : [])
+    footprints = new ThreadFootprints({
+      file: join(shared, "thread-footprints.json"),
+      threads: async () => {
+        const ids = new Set([...await registered("scratch-owners"), ...await registered("thread-data-owners"), ...store.worktrees().map((row) => row.thread)])
+        return [...ids].flatMap((id) => { const parsed = ThreadIdSchema.safeParse(id); return parsed.success ? [parsed.data] : [] })
+      },
+      roots: (thread) => {
+        const worktree = store.worktrees().find((row) => row.thread === thread)
+        return { scratch: owned.path(thread), data: data.path(thread), ...worktree && { worktree: worktreeCheckout(worktree) } }
+      },
+      working: () => deps.workingThreads?.() ?? [],
+      title: (thread) => store.thread(thread)?.title,
+      measure: (path, skip) => walks.footprint(path, { skip }),
+    })
+    const measuring = footprints
+    deps.jobs.every("measure working Threads' footprints", FOOTPRINT_PASS_MS, () => measuring.pass(), { firstAfterMs: 2 * 60_000 })
+  }
   // Reconsider registered worlds left by a crash once conversations have opened, then hourly; with them, what Threads
   // left in their data folders before scratch had a place of its own, once it's expendable now.
   if (scratch) deps.jobs.every("retire owned Thread scratch", SCRATCH_PASS_MS, async () => { await scratch?.run(); await threadData?.run(); await appData?.run() }, { firstAfterMs: 60_000 })
@@ -561,6 +588,7 @@ export function openWorkspaces(deps: WorkspacesDeps): Workspaces {
     retention,
     scratch,
     threadData,
+    footprints,
     appData,
     cold,
     saved: store && checkpoints ? () => savedWorktrees(store.retiredWorktrees(), checkpoints, (thread) => store.thread(thread)?.title) : null,

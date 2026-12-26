@@ -548,6 +548,20 @@ For these transcript files, recovery reads the last saved content and preserves
 the version history. Without that content, recovery stops before writing the
 Session. See [restoring older record bundles](../packages/sessions/README.md#restoring-older-record-bundles).
 
+## Each Thread's footprint
+
+Mako measures what each Thread keeps on this device (`workspaces/thread-footprints.ts`): its registered scratch, its
+own data folder, and the worktree Mako made for it without Git's metadata (its builds, installs and untracked files).
+Each Thread counts only its own roots: a Fin's scratch is the Fin's, never added to the Thread that started it. A
+Thread working in the main checkout has no worktree of its own, so nothing of that checkout counts.
+
+Walking a tree costs a stat of every entry, so a pass every ten minutes walks only the Threads with a turn at work now,
+and each once more after its turn ends, for what it wrote until then. A quiet Thread is never walked again. A Thread
+whose files a removal took is walked at the next pass, and a first start walks the Threads never measured a dozen at a
+time. Every walk runs on the tree-walk worker, counting allocated blocks, or a file's size where the disk reports none
+(some Windows and network volumes). What a pass found is kept in `thread-footprints.json` beside the scratch
+registries, so a restart walks nothing again; a Thread with no root left here is forgotten.
+
 ## What Mako writes
 
 macOS keeps a count of what each app writes and files a "disk writes" report past 2, 8, 34 and 137 GB in a day
@@ -620,6 +634,7 @@ captures, which the next start takes again from the harnesses' own files; a cras
 
 - `workspaces/worktree-retention.ts`, `thread-worktrees.ts`, `worktree-rebuildable.ts`: worktrees.
 - `workspaces/thread-scratch.ts`, `app-data-retention.ts`: scratch and Thread data.
+- `workspaces/thread-footprints.ts`: each Thread's own footprint.
 - `workspaces/snapshot-budget.ts`: rewind checkpoints; `conversations/live-journal.ts` (`SnapshotSettlementReader`): what the conversations say of them.
 - `application/local-updates.ts` (`pruneIdleCopies`): update builds.
 - `usage/storage.ts`: Settings › Maintenance, the low-disk pass, and the collectors.
