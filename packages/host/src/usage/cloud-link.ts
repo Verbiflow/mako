@@ -1,4 +1,4 @@
-import { answerTime, CLOSE_CODES, sendPing, subprotocols, type AnswerTime } from "@mako/protocol"
+import { answerTime, CLOSE_CODES, mostWithin, sendPing, subprotocols, type AnswerTime } from "@mako/protocol"
 import type { SocketArrivals } from "./socket-arrivals.js"
 
 /**
@@ -73,15 +73,16 @@ const RESUME_PROBE_MS = 1_500
  */
 const STABLE_MS = 5_000
 const WAITING_PING_MS = 5_000
-/**
- * The most of the time between two probes that found a link's bytes waiting undelivered that counts toward its minute
- * (`#arrivalsSince`). While ownership work waits, a running process finds them every `WAITING_PING_MS`, give or take
- * its round trip; a longer gap is time it didn't run, a pause of the machine or a hold of its loop, which leaves the
- * bytes waiting though this process couldn't deliver them.
- */
-const UNDELIVERED_STEP_MS = 2 * WAITING_PING_MS
 /** How long past its own round trip a connection has to answer the probe ownership work waiting sends. */
 const WAITING_ANSWER_MS = 3_000
+/**
+ * The most of the time between two probes that found a link's bytes waiting undelivered that counts toward its minute
+ * (`#arrivalsSince`). While ownership work waits, a running process sends its next probe at the first `WAITING_PING_MS`
+ * tick after the last one's deadline, its round trip past `WAITING_ANSWER_MS`, so its findings come up to that longest
+ * deadline rounded up to the next tick apart: 15 s on the slowest path. A longer gap is time it didn't run, a pause of
+ * the machine or a hold of its loop, which leaves the bytes waiting though this process couldn't deliver them.
+ */
+const UNDELIVERED_STEP_MS = (Math.floor(mostWithin(WAITING_ANSWER_MS) / WAITING_PING_MS) + 1) * WAITING_PING_MS
 /**
  * After a drop, connect again this soon, then back off while it keeps failing. The first is a quarter second: what the
  * other devices watch of this Mac's conversations is back within a second of a network change, and a cloud restart is
@@ -398,7 +399,7 @@ export class CloudLink {
    * no link longer, on any probe's path, ownership waiting's included, whose own probes stand in for the heartbeat's.
    * That minute is one this process ran through: from the first probe that found them, each gap to the next counts up
    * to `UNDELIVERED_STEP_MS`, so a pause of the machine, or a hold of this process's loop, between two findings
-   * counts for no more than the probes' own cadence. Neither the time since the last delivery nor the wall clock since
+   * counts for no more than the longest gap the probes themselves leave. Neither the time since the last delivery nor the wall clock since
    * the first finding is it: either runs through a pause, though nothing went undelivered while this process ran, and
    * a link that answered across a pause of more than a minute is kept. `unseen` where they can't be seen, and `none`
    * where nothing came.
