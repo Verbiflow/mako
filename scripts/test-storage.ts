@@ -121,6 +121,16 @@ test("on Windows each folder is measured by a walk on a worker, not `du`, and a 
   }
 })
 
+test("the low-disk warning names a Windows PC as a computer", async () => {
+  const events: HostEvent[] = []
+  const storage = new MakoStorage({ roots: ["/user"], platform: "win32", collectors: () => [], emit: (event) => events.push(event), measure: async () => new Map(), disk: async () => ({ freeBytes: STORAGE_LOW_BYTES - GB, totalBytes: 926 * GB }) })
+  await storage.watch()
+  const notice = events.find((event) => event.type === "notice")
+  assert.ok(notice?.type === "notice")
+  assert.equal(notice.message, "This computer has 29.0 GB free.")
+  assert.doesNotMatch(notice.message, /\bMac\b/)
+})
+
 test("copies a process died before renaming go once it's gone and they're an hour old; nothing else does", async () => {
   const root = join(scratch, "leftovers")
   await mkdir(join(root, "folder.41.tmp"), { recursive: true })

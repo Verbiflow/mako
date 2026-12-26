@@ -23,7 +23,7 @@ import {
   type StoragePart,
   type StorageReport,
 } from "../contracts/storage.js"
-import { localWords } from "@mako/protocol/computer-words"
+import { computerWords, computerWordsFor, localComputerWords, type ComputerWords } from "@mako/protocol/computer-words"
 const run = hostCommand
 
 /** Collectors run this often, the first a while after the host starts, so a start's own work goes first. */
@@ -399,7 +399,7 @@ export class MakoStorage {
     this.#deps.emit({
       type: "notice",
       level: "error",
-      message: localWords(`This Mac has ${gigabytes(disk.freeBytes)} free.`),
+      message: computerWords(`This Mac has ${gigabytes(disk.freeBytes)} free.`, this.#computerWords()),
       action: { label: `Free ${gigabytes(low - disk.freeBytes)}`, does: "open-storage" },
     })
   }
@@ -436,6 +436,11 @@ export class MakoStorage {
 
   #platform(): ProcessPlatform {
     return this.#deps.platform ?? nodePlatform()
+  }
+
+  /** The words for the platform Mako was given, else those `localWords` uses. */
+  #computerWords(): ComputerWords {
+    return this.#deps.platform ? computerWordsFor(this.#deps.platform) : localComputerWords()
   }
 
   async #readDisk(path: string): Promise<StorageReport["disk"]> {
