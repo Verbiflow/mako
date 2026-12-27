@@ -1,3 +1,4 @@
+import type { DeviceSignInsRead, DeviceSignInsWrite } from "@mako/protocol/device-sign-ins"
 import { createHash, randomUUID } from "node:crypto"
 import { isApiKeyAccount } from "./api-key-accounts.js"
 import { readFile } from "node:fs/promises"
@@ -119,6 +120,8 @@ const LISTED_SAFETY_MS = 60 * 60_000
 
 /** Where this Mac's sign-ins go: the account's store in Mako Cloud, through this Mac's device sign-in. */
 export interface CloudSignInStore {
+  deviceSignIns?(known?: string): Promise<DeviceSignInsRead | undefined>
+  publishDeviceSignIns?(write: DeviceSignInsWrite): Promise<void>
   scope?(): string | undefined
   /** Stable across permission changes, specific to this account and device enrollment. */
   enrollment?(): string | undefined
@@ -326,6 +329,8 @@ export class CloudSignInSync {
     }
     this.#store = {
       blocked: () => store.blocked(),
+      deviceSignIns: store.deviceSignIns && guarded(store.deviceSignIns.bind(store), false),
+      publishDeviceSignIns: store.publishDeviceSignIns && guarded(store.publishDeviceSignIns.bind(store), false),
       list: guarded(store.list.bind(store), false),
       put: guarded(store.put.bind(store)),
       remove: guarded(store.remove.bind(store)),

@@ -1,3 +1,4 @@
+import type { DeviceSignInsRead, DeviceSignInsWrite } from "@mako/protocol/device-sign-ins"
 import { declareDevicePermissions, type PermissionTrust } from "./device-permissions.js"
 import type { ThreadIndexQuery, ThreadIndexReceipt, ThreadIndexResults, ThreadIndexWrite } from "@mako/protocol/thread-index"
 import { SlotsSettingSchema } from "./device-slots.js"
@@ -388,6 +389,8 @@ export interface CloudAccount {
 
 /** The account's store of shared sign-ins in Mako Cloud, through this Mac's device sign-in. */
 interface HarnessSignInStore {
+  deviceSignIns(known?: string): Promise<DeviceSignInsRead | undefined>
+  publishDeviceSignIns(write: DeviceSignInsWrite): Promise<void>
   scope?(): string | undefined
   enrollment?(): string | undefined
   /** Why nothing can be sent now, or undefined when it can. */
@@ -555,6 +558,8 @@ export function declareCloudAccountMethods(methods: MethodTable & Pick<HostMetho
       enrollment: () => cloud.signInEnrollment(),
       blocked: () => cloud.signInsBlocked(),
       list: () => cloud.signIns(),
+      deviceSignIns: (known) => cloud.deviceSignIns(known),
+      publishDeviceSignIns: (write) => cloud.publishDeviceSignIns(write),
       put: (signIn) => cloud.saveSignIn(signIn),
       remove: (harness) => cloud.removeSignIn(harness),
       putAccount: (harness, account, signIn) => cloud.saveAccountSignIn(harness, account, signIn),

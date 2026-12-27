@@ -1,3 +1,4 @@
+import { deviceSignInsPath, DeviceSignInsReadSchema, type DeviceSignInsRead, type DeviceSignInsWrite } from "@mako/protocol/device-sign-ins"
 import { RETAINED_HISTORY_PATH, RetainedAnswerSchema, type RetainedRequest } from "@mako/protocol/retained-history"
 import { DESKTOP_GIT_READ, DESKTOP_PROJECT_READ, DesktopGitReadSchema, DesktopProjectRequestSchema } from "@mako/protocol/desktop-git"
 import { desktopGitRead, type DesktopGitInput, type DesktopGitSigner } from "./desktop-git.js"
@@ -1426,6 +1427,18 @@ export class CloudAccounts {
     await this.#ready
     if (this.#state.status !== "signed-in") return "signed-out"
     return this.#state.account.entitlements.includes(CLOUD_ENTITLEMENT) ? undefined : "no-cloud"
+  }
+
+  /** A gateway before device sharing has no such route. Its absence never means a peer signed out. */
+  async deviceSignIns(known?: string): Promise<DeviceSignInsRead | undefined> {
+    const path = deviceSignInsPath(this.#accountId())
+    const response = await this.#call("sign-ins.devices", "GET", known ? `${path}?known=${known}` : path, undefined, false, [404])
+    if (response.status === 404) return undefined
+    return DeviceSignInsReadSchema.parse(await response.json())
+  }
+
+  async publishDeviceSignIns(write: DeviceSignInsWrite): Promise<void> {
+    letGo(await this.#call("sign-ins.publish", "PUT", deviceSignInsPath(this.#accountId()), write))
   }
 
   /** The sign-ins the account's store holds, and those the cloud keeps by itself, without their values. */
