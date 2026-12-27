@@ -6,9 +6,14 @@ import { createControlSession, DriverBroker } from "../dist/host.js"
 let starts = 0
 const broker = new DriverBroker({ socket: async () => { starts++; return null } })
 const grant = {
+  scope: "synthetic",
   target: { pid: 42, windowId: 7, title: "Fixture", birthTicks: 1n, lifetime: 2n },
   launchPinnedWorker() { starts++; throw new Error("unexpected start") },
   active: () => false,
+}
+for (const scope of [undefined, "native", "linux-exact"]) {
+  assert.throws(() => broker.grantCu("one", { ...grant, scope, active: () => true }), error =>
+    controlFaultData(error)?.outcome === "not-dispatched")
 }
 const lease = broker.grantCu("one", grant)
 assert.throws(() => broker.grantCu("two", grant))

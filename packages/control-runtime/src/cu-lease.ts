@@ -19,6 +19,8 @@ const click = z.lazy(() => z.strictObject({ ...target, element_token: z.string()
 
 /** Host capabilities only. The caller owns the trusted distribution and local device authority. */
 export interface CuGrant {
+  /** The trusted launcher may only supply a synthetic adapter with no desktop access. */
+  scope: "synthetic"
   target: CuWindow
   launchPinnedWorker: () => ChildProcessWithoutNullStreams
   /** Synchronously check current approval, device ownership, target lifetime and pause/stop state. */
@@ -44,6 +46,9 @@ export class CuLease implements ComputerDriverClient {
   private observed?: { token: string; generation: bigint }
 
   constructor(readonly task: string, private readonly grant: CuGrant) {
+    // OPEN_EXACT_V1 can validate a native ID while the accessibility provider resolves
+    // another window. No desktop adapter is admitted until it proves that mapping at use.
+    if (grant.scope !== "synthetic") refuse()
     this.target = Object.freeze(binding.parse(grant.target))
     this.action = grant.input && Object.freeze(press.parse(grant.input.action))
   }

@@ -960,7 +960,18 @@ including after worker loss. There is no setting, environment switch, CLI
 argument or remote grant for this backend. The installed host continues to
 use its existing driver. No cross-build wire changes.
 
-The host supplies all of the following before offering this route.
+The only accepted host grant has `scope: "synthetic"`. The trusted launcher
+must pin a synthetic adapter with no desktop access. There is no native
+scope. OPEN_EXACT_V1 checks a window identifier, but the Linux adapter can
+independently resolve an AT-SPI object by PID and title. It cannot prove
+that this object belongs to the approved XID or that its lifetime still
+matches at the final accessibility call. General reads and actions stay
+unavailable until the adapter proves both at each read and dispatch, including
+through duplicate titles and window replacement. Never label a native adapter
+as synthetic. The host supplies both the pin and scope independently of the
+worker reply.
+
+The host supplies all of the following for an isolated fixture.
 
 - `target` identifies an approved local window by PID, exact title, positive
   safe-integer window ID, process birth ticks and a window lifetime marker.
@@ -971,8 +982,8 @@ The host supplies all of the following before offering this route.
   and matching adapter from private verified storage with private pipes,
   no inherited loader settings and no request-controlled arguments. Control
   accepts a child process only. It cannot attest the child. Use an approved
-  build supporting OPEN_EXACT_V1 (command 8, flags zero) and a trusted,
-  isolated local desktop. Never derive a pin from a package sent by a task.
+  synthetic build supporting OPEN_EXACT_V1 (command 8, flags zero). Never
+  derive a pin from a package sent by a task.
 - `active(task, target, action?)` synchronously checks approval, exclusive
   device ownership, continued target identity and pause or stop state.
   It must stay true for a valid operation through receipt. Revoke on loss.

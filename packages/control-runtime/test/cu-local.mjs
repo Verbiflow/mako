@@ -42,6 +42,7 @@ async function run(test, options = {}) {
   let child
   let closed
   const lease = broker.grantCu(task, {
+    scope: "synthetic",
     target: { ...target, ...options.target },
     launchPinnedWorker() {
       launches++
@@ -69,7 +70,7 @@ async function run(test, options = {}) {
   })
   assert.throws(() => createControlSession(lease, "other", undefined, { previewEnvironment }))
   if (!options.readOnly) assert.throws(() => createControlSession(lease, task))
-  assert.throws(() => broker.grantCu("other", { target }))
+  assert.throws(() => broker.grantCu("other", { scope: "synthetic", target }))
   const session = createControlSession(lease, task, undefined, { previewEnvironment })
   const call = (name, args = {}) => session.call({ action: "native", name, args: { pid: 42, window_id: target.windowId, ...args } }, controller.signal)
   const read = () => call("get_window_state")
