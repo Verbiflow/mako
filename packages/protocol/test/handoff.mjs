@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto"
 import { test } from "node:test"
 import { OwnerAnswerSchema, OwnerAskSchema, ParkedTurnSchema, QuietAnswerSchema, QuietNoteSchema, autoContinueOp } from "../dist/handoff.js"
 import { continueCloudThread } from "../dist/continues.js"
-import { QUIET_OTHERS_LINK_VERSION, QUIET_PROJECT_FROM_LINK_VERSION, QUIET_PROJECT_LINK_VERSION } from "../dist/version.js"
+import { CLOUD_PLACE_LINK_VERSION, QUIET_OTHERS_LINK_VERSION, QUIET_PROJECT_FROM_LINK_VERSION, QUIET_PROJECT_LINK_VERSION } from "../dist/version.js"
 
 const session = randomUUID()
 const note = () => ({ note: randomUUID(), reason: "sleep", at: 1, threads: [{ thread: "t-device", sessions: [{ session, generation: 4 }], checkpoint: { version: 1, sha256: "a".repeat(64), bytes: 409, head: "b".repeat(40), branch: "mako/fix", index: "c".repeat(40), work: "d".repeat(40), standby: "t-standby" } }] })
@@ -114,5 +114,12 @@ test("a project folder's Thread names its project worktree, absolute and at most
   Object.assign(from.threads[0], { project: "/Users/ada/.mako/worktrees/shop-1a2b/fix", projectFrom: "/Users/ada/shop" })
   assert.equal(QuietNoteSchema.safeParse(from).success, true)
   assert.equal(QuietNoteSchema.safeParse({ ...from, threads: [{ ...from.threads[0], projectFrom: "shop" }] }).success, false, "absolute")
+  // As a Windows device writes it, for a folder no machine can make. Where the machine holds it stays a path from `/`.
+  assert.equal(CLOUD_PLACE_LINK_VERSION, 46, "sent only to a gateway whose link agreed it")
+  const thread = { ...from.threads[0], project: "/home/mako/projects/acme/api" }
+  const reads = (given) => QuietNoteSchema.safeParse({ ...from, threads: [{ ...thread, ...given }] }).success
+  for (const folder of ["C:\\Users\\ada\\shop", "c:/Users/ada/shop", "D:\\", "\\\\server\\share\\shop", "/Volumes/work/shop"]) assert.equal(reads({ projectFrom: folder }), true, folder)
+  for (const folder of ["", "C:", "C:shop", "\\shop", "shop\\api", "~/shop", `C:\\${"a".repeat(4_094)}`]) assert.equal(reads({ projectFrom: folder }), false, folder.slice(0, 12))
+  assert.equal(reads({ project: "C:\\Users\\ada\\shop" }), false, "a machine has no such folder")
   assert.equal(QUIET_PROJECT_FROM_LINK_VERSION, 26)
 })
