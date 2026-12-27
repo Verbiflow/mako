@@ -950,6 +950,84 @@ never their contents. `packages/control-runtime/test/driver-broker.mjs`
 covers it against a fake daemon, `scripts/benchmark-control-driver.mjs`
 measures the topology.
 
+### Opting a local Control session into Mako CU
+
+Only a trusted host in the same process can call `broker.grantCu(task, grant)`
+and pass the returned lease to `createControlSession(lease, task, undefined,
+{ previewEnvironment })`. Close the session and call `broker.revoke(task)`
+at task teardown. The broker reserves the task and window until revocation,
+including after worker loss. There is no setting, environment switch, CLI
+argument or remote grant for this backend. The installed host continues to
+use its existing driver. No cross-build wire changes.
+
+The host supplies all of the following before offering this route.
+
+- `target` identifies an approved local window by PID, exact title, positive
+  safe-integer window ID, process birth ticks and a window lifetime marker.
+  The last two are nonzero unsigned 64-bit bigints. The adapter must prove
+  identity continuously, refuse duplicates and replacements, and exclude
+  secret values. A title and PID alone never suffice.
+- `launchPinnedWorker()` must launch a fresh, independently pinned worker
+  and matching adapter from private verified storage with private pipes,
+  no inherited loader settings and no request-controlled arguments. Control
+  accepts a child process only. It cannot attest the child. Use an approved
+  build supporting OPEN_EXACT_V1 (command 8, flags zero) and a trusted,
+  isolated local desktop. Never derive a pin from a package sent by a task.
+- `active(task, target, action?)` synchronously checks approval, exclusive
+  device ownership, continued target identity and pause or stop state.
+  It must stay true for a valid operation through receipt. Revoke on loss.
+  This authority spans brokers and processes. A broker's local reservation
+  alone cannot prove ownership.
+- Omit `input` for read-only use. Input also requires the host drive gate,
+  `input.action` with a unique button name and a label with distinct
+  before and after values, and `input.consume()` that atomically records this
+  approval as spent in durable storage. Return true only on confirmed commit.
+  Keep the operation unresolved across crashes until independently reconciled.
+  No platform distribution, authority or durable approval store is provisioned
+  here. Leave the route disabled wherever any required guarantee is missing.
+
+Use `observe` on the exact window and `dispatch` an `activate` with the
+returned ref, or raw `get_window_state` and `click` with its element token.
+The tree is flat and bounded to 1 MiB. A read replaces the previous generation.
+Only the approved button can receive a token. Only one press can be consumed.
+The worker checks the generation and both predicates, sends an accessibility
+press and verifies the changed label. The standard dispatch receipt keeps
+its existing SDK verification field. The raw success reports `verified: 1`.
+A cancellation before writing RUN sends no press. Anything short of a valid
+verified receipt after that boundary is unknown. The session retires the
+worker and never retries or falls back. No foreground input, global events,
+capture, discovery, shell routing or arbitrary predicates are offered by
+this backend. Control programs remain trusted code, outside any OS sandbox.
+
+The ordinary Control runtime tests include the cold denial paths. For an
+isolated end-to-end test, set `CU_SOURCE` to the exact-binding worker sources
+with the synthetic `MD_FAKE_EXACT` adapter, use a private scratch folder and
+an assigned free `MAKO_THREAD_PORT`. Run from the Mako root with Node 24 and
+Clang. The adapter wrapper audits sends and can deliberately lose a receipt.
+Never substitute a native adapter.
+
+```sh
+set -eu
+out=$(mktemp -d "${MAKO_THREAD_SCRATCH_DIR:?}/cu-XXXXXX")
+trap 'rm -rf "$out"' EXIT
+sh "${CU_SOURCE:?}/engine/build.sh" "$out" release --with-fake
+case "$(uname -s)" in
+  Darwin) mode=-dynamiclib ;;
+  Linux) mode=-shared ;;
+  *) exit 2 ;;
+esac
+clang -std=c11 -Wall -Wextra -Werror -O3 "$mode" -fPIC -DMD_FAKE_EXACT \
+  -I"$CU_SOURCE/engine" packages/control-runtime/test/cu-local-fake.c -o "$out/md_local.so"
+npm run build -w @mako/control-runtime
+node packages/control-runtime/test/cu-local.mjs "$out"
+```
+
+The 30 timing samples cover fresh worker startup through Control observation
+and a verified press, including the loopback drive checks. They exclude
+packaging, inference and desktop work. Compare only successful tasks with
+matched independent verification. The comparable CUA release for this study
+is `0.86.1-nightly.20261225.51723782266`.
+
 ### Testing the Mako CU v1 worker without a desktop
 
 The optional benchmark uses a private test daemon behind the real driver broker.
