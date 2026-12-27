@@ -6,7 +6,8 @@ import { chmod, mkdir, mkdtemp, readdir, readFile, readlink, rm, stat, symlink, 
 import { tmpdir } from "node:os"
 import { join, relative } from "node:path"
 import { Git } from "@mako/git"
-import { applyMoveCheckpoint, captureMoveCheckpoint, prepareMoveCheckpoint, verifyMoveCheckpoint } from "@mako/host/workspaces/move-checkpoint"
+import { applyMoveCheckpoint, captureMoveCheckpoint, createMoveWorktree, prepareMoveCheckpoint, verifyMoveCheckpoint } from "@mako/host/workspaces/move-checkpoint"
+import { eachEntry } from "@mako/host/workspaces/shared-names"
 
 /**
  * A checkout carried to another computer (`move-checkpoint.ts`), on real repositories: a Mac's checkout with commits
@@ -319,6 +320,7 @@ try {
       sh(root, "clone", "--quiet", remote, machine)
       const blob = execFileSync("git", ["hash-object", "-w", "--stdin"], { cwd: machine, input: "one\n", encoding: "utf8" }).trim()
       const commit = (paths: readonly string[]) => {
+        sh(machine, "read-tree", main)
         for (const path of paths) sh(machine, "-c", "core.protectNTFS=false", "-c", "core.ignorecase=false", "update-index", "--add", "--cacheinfo", `100644,${blob},${path}`)
         return sh(machine, "commit-tree", sh(machine, "write-tree"), "-p", main, "-m", "x")
       }
@@ -415,6 +417,14 @@ try {
       const again = await captureMoveCheckpoint(git, dest, await mkdtemp(join(root, "shared-again-")), undefined, back)
       assert.equal(again.trees.work, after, `${name}: reads as the cloud left it`)
     }))
+    // A worktree made for a Thread is taken away again while it's as Git laid it, though Git calls one of the two changed.
+    const fresh = join(root, "shared-fresh")
+    const created = await createMoveWorktree(git, shared, fresh)
+    const laid = { head: created.head, index: created.head, work: created.head }
+    assert.notEqual(sh(fresh, "status", "--porcelain"), "")
+    await verifyMoveCheckpoint(git, fresh, laid, created)
+    await writeFile(join(fresh, "a.txt"), "someone's")
+    await assert.rejects(verifyMoveCheckpoint(git, fresh, laid, created), { kind: "mismatch", message: /local files/ })
   }
 
   // A tree of any size is read to its end: this one's list is longer than Git's output is ever kept.
@@ -425,7 +435,11 @@ try {
     const long = "n".repeat(200)
     execFileSync("git", ["update-index", "--add", "--index-info"], { cwd: from, input: Array.from({ length: 36_000 }, (_, at) => `100644 ${blob}\t${at % 300}-${long}/${at}-${long}\n`).join("") })
     sh(from, "commit", "--quiet", "-m", "large")
-    assert.ok(execFileSync("git", ["ls-tree", "-rtz", "HEAD"], { cwd: from, maxBuffer: 1 << 26 }).length > 16 * 1024 * 1024)
+    const list = execFileSync("git", ["ls-tree", "-rtz", "HEAD"], { cwd: from, maxBuffer: 1 << 26 })
+    assert.ok(list.length > 16 * 1024 * 1024)
+    const paths: string[] = []
+    await eachEntry(git, from, "HEAD", undefined, ({ path }) => paths.push(path))
+    assert.deepEqual(paths, list.toString("utf8").split("\0").filter(Boolean).map((row) => row.slice(row.indexOf("\t") + 1)), "each file once, by its whole name")
     const few = (checkout: string) => sh(checkout, "sparse-checkout", "set", "--no-cone", "/a.txt")
     few(from)
     const windows = await mkdtemp(join(root, "large-windows-"))
