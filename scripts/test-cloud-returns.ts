@@ -665,8 +665,8 @@ try {
     // Open in editor and Reveal, asked in a window whose folder is the machine's, open the copy here.
     const opened: string[] = []
     const window = { workspace: `${there}/web`, elsewhere: { conversation: s.conversation, where: "a cloud machine", call: () => assert.fail("only this device opens it") } }
-    // SAFETY: opening a path reads these alone; any other part the router reached for would throw here.
-    const parts = { staged: s.folder, workspaceClients: { opened: () => ({ active: window }) }, cloudConversations: { cloudThreadOf: async () => s.cloudThread, route: async () => ({ handled: false }) }, late: { cloudFollow: follow }, opened: { route: async () => ({ handled: false }) } } as unknown as Parameters<typeof hostRoute>[0]
+    // Opening a path reads these parts alone; any other the router reached for would throw here.
+    const parts: Parameters<typeof hostRoute>[0] = Object.assign(Object.create(null), { staged: s.folder, workspaceClients: { opened: () => ({ active: window }) }, cloudConversations: { cloudThreadOf: async () => s.cloudThread, route: async () => ({ handled: false }) }, late: { cloudFollow: follow }, opened: { route: async () => ({ handled: false }) } })
     const methods = new HostMethods({ fixtureDesk: false, route: hostRoute(parts), presentHistory: (value) => value, breadcrumb: () => {}, declaring: async () => {}, work: unwatchedWork })
     methods.handle("mako:open-in-editor", (path, editor) => void opened.push(path, editor ?? "none"))
     methods.handle("mako:reveal", (path, place) => void opened.push(path, place ?? "none"))

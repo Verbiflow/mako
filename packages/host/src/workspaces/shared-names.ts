@@ -53,11 +53,13 @@ type TreeNames = {
   reserved: readonly TreeEntry[]
 }
 
-/** By tree, whose object never changes: a capture asks again of the same few. */
-const known = new Map<string, Promise<TreeNames>>()
+/** By tree, whose object never changes: a capture asks again of the same few (`KNOWN` at most), of the same Git. */
+const readings = new WeakMap<Git, Map<string, Promise<TreeNames>>>()
 const KNOWN = 64
 
 function namesOf(git: Git, cwd: string, tree: string, env?: RunOptions["env"]): Promise<TreeNames> {
+  const known = readings.get(git) ?? new Map<string, Promise<TreeNames>>()
+  readings.set(git, known)
   const held = known.get(tree)
   if (held) return held
   const reading = (async () => {
