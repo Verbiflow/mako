@@ -181,10 +181,10 @@ const OPENS_STRING = /(?:[,[{]|(?<!\w \w{1,60}|^\w{0,60}error):)\s*(?![^])/im
 const OPENS_WORDS = /(?:^|[\s=(+]|\s-\w+)$/
 
 /**
- * After a quote that closes: a space, a mark, another quote or the end. So the second `'` of `tr '[' ']'` closes its
+ * After a quote that closes: a space, a mark or another quote. So the second `'` of `tr '[' ']'` closes its
  * words, and the first `"` of `["C:/app"]` opens a string even where a stray `"` came before it.
  */
-const ENDS = /$|[\s,;:.)\]}|&+"']/y
+const ENDS = /[\s,;:.)\]}|&+"']/y
 
 /** What Node prints in backticks, up to the one that closes it: only a string that holds both other quotes. */
 const BACKTICKED = /`(?=[^`\n]*')(?=[^`\n]*")[^`\n]*`/y
@@ -219,7 +219,7 @@ function printedStrings(text: string): (index: number) => boolean {
         const opens = said === "`" ? at(BACKTICKED, text, mark.index) : !within || !at(ENDS, text, mark.index + 1)
         if (opens && OPENS_STRING.test(before)) string = said
         else if (within) left(said)
-        else if (said !== "`" && OPENS_WORDS.test(before)) words.push(said)
+        else if (OPENS_WORDS.test(before)) words.push(said)
       }
     }
     return string !== undefined

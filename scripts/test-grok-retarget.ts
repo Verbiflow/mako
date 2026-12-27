@@ -346,6 +346,12 @@ for (const [text, want] of [
   [String.raw`print(','.join(a), C:/work/app\tsconfig.json)`, `print(','.join(a), ${work}/tsconfig.json)`],
   [String.raw`echo '{"a":'"$A" C:/work/app\tsconfig.json`, `echo '{"a":'"$A" ${work}/tsconfig.json`],
   [`oops "\n${String.raw`["C:/work/app\npackage.json"] and`}`, `oops "\n${String.raw`["/work/acme/app\npackage.json"] and`}`],
+  ...[...",;:.)]}|&+\"'"].map((mark) => [`f '['${mark} C:/work/app\\tsconfig.json`, `f '['${mark} ${work}/tsconfig.json`] as const),
+  // Words end at their own quote, with what's in them, and at the line's end. An escape is no quote.
+  [String.raw`sed 's' of: ['.git C:/work/app\npackage.json']`, String.raw`sed 's' of: ['.git /work/acme/app\npackage.json']`],
+  [String.raw`echo "it 's" | cut -d',' -f1 C:/work/app\tsconfig.json`, `echo "it 's" | cut -d',' -f1 ${work}/tsconfig.json`],
+  [`oops '\n${String.raw`cut -d',' -f1 C:/work/app\tsconfig.json`}`, `oops '\ncut -d',' -f1 ${work}/tsconfig.json`],
+  [String.raw`grep [\d] C:/work/app\tsconfig.json`, `grep [\\d] ${work}/tsconfig.json`],
   // A line before that ends as a key or a list does opens nothing on the next, where only an apostrophe follows.
   ...["Files:", "one,", "a [", "b {", "Files:\nthree"].map((before) => [`${before}\nit's ${String.raw`C:/work/app\tsconfig.json`}`, `${before}\nit's ${work}/tsconfig.json`] as const),
   [String.raw`Files:` + "\n" + String.raw`it's { stdout: 'C:/work/app\npackage.json' }`, String.raw`Files:` + "\n" + String.raw`it's { stdout: '/work/acme/app\npackage.json' }`],
@@ -357,6 +363,7 @@ for (const [text, want] of [
   ["{ stdout: `it's \"x\"` } C:/work/app\\tsconfig.json", `{ stdout: \`it's "x"\` } ${work}/tsconfig.json`],
   ["Files: `C:/work/app\\tsconfig.json`, `it's C:/work/app\\tsconfig.json`, `\"x\" C:/work/app\\tsconfig.json`", `Files: \`${work}/tsconfig.json\`, \`it's ${work}/tsconfig.json\`, \`"x" ${work}/tsconfig.json\``],
   ["it's \"x\", ` C:/work/app\\tsconfig.json", `it's "x", \` ${work}/tsconfig.json`],
+  ["one, `it's \"x\" C:/work/app\\tsconfig.json", `one, \`it's "x" ${work}/tsconfig.json`],
   ["run `it's \"x\" C:/work/app\\tsconfig.json`", `run \`it's "x" ${work}/tsconfig.json\``],
 ] as const) assert.equal(await said(`quotes-${rowsRun++}`, pc, text, work), want, text)
 // A crash cut a line short: the lines after it still move.
