@@ -144,6 +144,7 @@ export function openCodeLiveDeclared(dependencies: OpenCodeDriverDependencies & 
       elsewhere: {
         via: "OpenCode's `session.move` to the new folder as the session resumes there; it keeps the folder on the session and runs its tools in it.",
         verified: "scripts/test-opencode-relocate-live.ts against opencode v2.0.1 with its free hosted model: remembered its turns and ran `pwd` in the new folder, and in the old one without the move.",
+        fromWindows: "scripts/prove-windows-records.ts against OpenCode 2.6.7 with the scripted model: its store respelled as Windows writes it, it loaded in a new folder with its turns, told the model that folder and ran its command there.",
       },
     },
     nativeSource: (path, nativeId) => {

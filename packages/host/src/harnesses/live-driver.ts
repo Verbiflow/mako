@@ -140,6 +140,8 @@ export type NativeResume =
 interface ResumeElsewhere {
   via: string
   verified: string
+  /** The run that showed it going on, outside Windows, with a session recorded in a Windows folder. Left out, it's unmeasured. */
+  fromWindows?: string
 }
 
 /** A session measured to keep its first folder when resumed in another: a move forks it with its history. */

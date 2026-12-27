@@ -49,6 +49,7 @@ export function createCodexLiveDriver(probe: ProviderProcessProbe, context: Pick
       elsewhere: {
         via: "`thread/resume` names the new folder as its `cwd`; Codex keeps rollouts by thread, and tells the model the new folder.",
         verified: "scripts/test-codex-resume-elsewhere-live.mjs against codex-cli 0.159.3 with a stand-in model.",
+        fromWindows: "scripts/prove-windows-records.ts against codex-cli 0.180.0 with the scripted model: its store respelled as Windows writes it, it loaded in a new folder with its turns, told the model that folder and ran its command there.",
       },
     },
     fork: { kind: "native", point: "run", via: "`thread/fork` at a turn." },

@@ -151,7 +151,7 @@ export const HARNESS_CONTRACT = {
     declared: "`live.resume.elsewhere`, or `live.resume.staysPut` where it was measured not to",
     proof: "a `test-<harness>-relocate-live.ts` run, named in `elsewhere.verified` or `staysPut.verified`",
     read: ({ definition: { live } }) => live.resume.kind !== "native" ? driverAbsent(live.resume)
-      : live.resume.elsewhere ? implemented(`${live.resume.elsewhere.via} Verified: ${live.resume.elsewhere.verified}`)
+      : live.resume.elsewhere ? implemented(`${live.resume.elsewhere.via} Verified: ${live.resume.elsewhere.verified}${live.resume.elsewhere.fromWindows ? ` From a Windows folder: ${live.resume.elsewhere.fromWindows}` : ""}`)
         : live.resume.staysPut ? harnessLacks(`${live.resume.staysPut.reason} A move into another folder forks the conversation with its history. Verified: ${live.resume.staysPut.verified}`)
           : byDefault("Not verified against the harness, so a move into another folder forks the conversation with its history."),
   },

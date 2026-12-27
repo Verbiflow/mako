@@ -82,3 +82,8 @@ export function resumes(driver: ProviderLiveDriver | undefined): boolean {
 export function resumesElsewhere(driver: ProviderLiveDriver | undefined): boolean {
   return driver?.resume.kind === "native" && driver.resume.elsewhere !== undefined
 }
+
+/** Whether, outside Windows, it goes on with a session recorded in a Windows folder (`resume.elsewhere.fromWindows`). */
+export function resumesFromWindows(driver: ProviderLiveDriver): boolean {
+  return driver.resume.kind === "native" && driver.resume.elsewhere?.fromWindows !== undefined
+}
