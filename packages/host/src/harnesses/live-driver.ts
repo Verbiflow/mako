@@ -120,8 +120,6 @@ export type NativeResume =
       readTurn?: NativeTurnReader
       locate?(binding: ProviderBinding, cwd: string, env: NodeJS.ProcessEnv): Promise<string | undefined>
       elsewhere?: ResumeElsewhere
-      /** Measured not to go on in another folder: why, and the run that showed it. Left out with `elsewhere`, it's unmeasured. */
-      staysPut?: ResumeStaysPut
       /**
        * How the harness itself refuses to open a session another of its processes writes, raised as `SessionBusyError`,
        * and the run that showed it. With it, a wake after Mako closed the session itself skips the ownership probe
@@ -142,12 +140,6 @@ interface ResumeElsewhere {
   verified: string
   /** The run that showed it going on, outside Windows, with a session recorded in a Windows folder. Left out, it's unmeasured. */
   fromWindows?: string
-}
-
-/** A session measured to keep its first folder when resumed in another: a move forks it with its history. */
-interface ResumeStaysPut {
-  reason: string
-  verified: string
 }
 
 /**
