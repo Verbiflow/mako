@@ -162,6 +162,7 @@ function parseClaudeLogin(contents: string): Pick<HarnessAccount, "email" | "ide
 }
 
 interface ClaudeCredential {
+  renewable?: boolean
   accessToken?: string
   /** "pro", "max", "team" — Claude writes the plan beside the token. */
   plan?: string
@@ -169,7 +170,7 @@ interface ClaudeCredential {
 
 function parseCredential(contents: string): ClaudeCredential {
   const oauth = valueFields(jsonFields(contents).get("claudeAiOauth"))
-  const credential: ClaudeCredential = {}
+  const credential: ClaudeCredential = { renewable: Boolean(stringValue(oauth?.get("refreshToken"))) }
   const accessToken = stringValue(oauth?.get("accessToken"))
   const plan = stringValue(oauth?.get("subscriptionType"))
   if (accessToken !== undefined) credential.accessToken = accessToken
@@ -613,21 +614,46 @@ async function accountEnv(
   return env
 }
 
-/** `probe`: an expired stored token is asked through a short-lived Agent SDK process, which a background read never starts. */
-async function usageForEnv(env: NodeJS.ProcessEnv, probe = true): Promise<AccountUsage> {
+async function usageCredential(env: NodeJS.ProcessEnv): Promise<ClaudeCredential> {
   const raw = await readCredentials(env)
-  let credential: ClaudeCredential = {}
   try {
-    if (raw) credential = parseCredential(raw)
+    return raw ? parseCredential(raw) : {}
   } catch {
-    // A corrupt credentials file reads as no credentials, not a crash.
+    return {}
   }
+}
+
+// Claude takes its own refresh lock. A device export, a reset and a look at usage can all want the same start.
+const probes = new Map<string, Promise<AccountUsage | null>>()
+
+function probeUsage(env: NodeJS.ProcessEnv, rejected?: string): Promise<AccountUsage | null> {
+  const { dir } = credentialScope(env)
+  const pending = probes.get(dir)
+  if (pending) return pending
+  const probe = (async () => {
+    const current = await usageCredential(env)
+    if (!current.renewable || (rejected && current.accessToken !== rejected)) return null
+    return claudeProbeUsage(childProcessEnv(env), parseClaudeUsage).catch(() => null)
+  })().finally(() => probes.delete(dir))
+  probes.set(dir, probe)
+  return probe
+}
+
+/** Background reads never start Claude. Only a direct refusal warrants a probe on demand. */
+async function usageForEnv(env: NodeJS.ProcessEnv, probe = true): Promise<AccountUsage> {
+  let credential = await usageCredential(env)
   const token = credential.accessToken
   if (!token) return { status: "missing-credentials" }
   let usage = await claudeOAuthUsage(token, "Claude Code")
-  // The stored token expired since Claude last ran; Claude refreshes its own.
-  if (usage.status === "stale-token" && probe)
-    usage = (await claudeProbeUsage(childProcessEnv(env), parseClaudeUsage)) ?? usage
+  if (usage.status === "stale-token" && probe) {
+    const reading = credential.renewable ? await probeUsage(env, token) : null
+    // Startup can rotate the pair even when the experimental control request fails or reports no limits.
+    credential = await usageCredential(env)
+    if (!credential.accessToken) return { status: "missing-credentials" }
+    if (reading?.status === "ok") usage = reading
+    else if (credential.accessToken !== token) usage = await claudeOAuthUsage(credential.accessToken, "Claude Code")
+    if (usage.status === "stale-token") return { status: "missing-credentials" }
+  }
   return usage.plan === undefined && credential.plan !== undefined
     ? { ...usage, plan: credential.plan }
     : usage
@@ -688,7 +714,7 @@ async function useResetCredit(root: AccountRoot, name: string, attempt: string, 
   } catch (error) {
     if (!(error instanceof ClaudeResetSignedOut)) throw error
     // Claude rotates its token itself: a short start refreshes the stored one, and the claim goes again.
-    await claudeProbeUsage(childProcessEnv(env), parseClaudeUsage)
+    await probeUsage(env)
     try {
       return await claimClaudeReset(await token(), organization, grant, attempt)
     } catch (again) {
@@ -837,6 +863,7 @@ export function claudeAccountCapability(root: AccountRoot): SelectableAccountCap
     selectedAccount: (selection, env) =>
       ({ name: selection ?? "default", dir: defaultHome(env) }),
     accountUsage: async (name) => usageForEnv(await usageEnv(root, name)),
+    refreshForExport: async (name) => { await probeUsage(accountBase(root, name)) },
     useResetCredit: (name, attempt, credit) => useResetCredit(root, name, attempt, credit),
     usedElsewhere: {
       everyMs: 5 * 60_000,

@@ -35,6 +35,8 @@ interface AccountCapabilityBase
   credentialRevision(name: string, env?: NodeJS.ProcessEnv, hold?: CredentialHold): Promise<string>
   /** Reads the account's usage from its provider. Starting the harness to do it refreshes a sign-in that lapsed, as running it would. */
   accountUsage(name: string): Promise<AccountUsage>
+  /** Give the harness a chance to renew a local sign-in near expiry before another device takes its access token. */
+  refreshForExport?(name: string): Promise<void>
   /** The sign-in a cloud machine runs this harness under: read here, written there. */
   cloudSignIn?: CloudSignInCapability
   /**
