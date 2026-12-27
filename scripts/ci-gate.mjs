@@ -674,6 +674,7 @@ export const STEPS = [
   [7, "tsx scripts/test-acp-turn-recovery.ts"],
   [1, "tsx scripts/test-answer-pace.ts"],
   [1, "tsx scripts/test-antigravity-failures.ts"],
+  [1, "tsx scripts/test-antigravity-move-folder.ts"],
   [1, "tsx scripts/test-antigravity-own-turns.ts"],
   [1, "tsx scripts/test-antigravity-run-directories.ts"],
   [1, "tsx scripts/test-antigravity-subagents.ts"],
