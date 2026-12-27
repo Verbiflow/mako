@@ -220,9 +220,9 @@ async function edited(git: Git, checkout: string, env: RunOptions["env"], edits:
 
 /**
  * `tree`, what `checkout`'s files were staged as in the index `env` names, with each shared name read as Git has it: the
- * disk holds one file for several, so while that's still what `like`, then the checkout's index, has under one of them,
- * nobody changed any. Between the two goes what the last lay kept beside that index, which is `at` its path and `tree` as
- * Git's. A tree this repository no longer has says nothing. The index `env` names is left holding the answer.
+ * disk holds one file for several. What the last lay kept beside the checkout's index says which first (`index`: its path,
+ * and what it holds as a tree). Else, while the disk still holds what `like`, then that index, has under one of them,
+ * nobody changed any. A tree this repository no longer has says nothing. The index `env` names is left holding the answer.
  */
 export async function readShared(git: Git, checkout: string, env: RunOptions["env"], tree: string, { like, index }: { like?: string; index: { at: string; tree: string } }): Promise<string> {
   const kept = await readLaid(index.at)
@@ -231,17 +231,11 @@ export async function readShared(git: Git, checkout: string, env: RunOptions["en
   const as: string[] = []
   for (const each of references)
     if (each === tree || !(await git.run({ cwd: checkout, env: { ...env, GIT_NO_LAZY_FETCH: "1" }, args: ["cat-file", "-e", `${each}^{tree}`], codes: [0, 1, 128], timeoutMs: TIMEOUT_MS })).code) as.push(each)
-  let open = await sharedNames(git, checkout, as, env)
-  const edits: IndexEdit[] = []
-  /** What the last lay kept, of the names `like` didn't settle. */
-  const lately = async () => {
-    const read = await asLaid(git, checkout, env, kept.files.filter((shared) => !shared.names.some(({ path }) => edits.some((edit) => edit.path === path))), index.tree)
-    edits.push(...read)
-    open = open.filter(({ paths }) => !paths.some((path) => read.some((edit) => edit.path === path)))
-  }
+  const edits = await asLaid(git, checkout, env, kept.files, index.tree)
+  const laid = new Set(edits.map(({ path }) => path))
+  let open = (await sharedNames(git, checkout, as, env)).filter(({ paths }) => !paths.some((path) => laid.has(path)))
   for (const each of as) {
-    if (each === index.tree) await lately()
-    if (!open.length) continue
+    if (!open.length) break
     const files = await filesAt(git, checkout, each, open.flatMap((name) => name.paths), env)
     const settled = open.filter(({ paths, held }) => paths.some((path) => files.get(path)?.object === held))
     for (const path of settled.flatMap(({ paths }) => paths)) edits.push(files.get(path) ?? goneFrom(path, tree))

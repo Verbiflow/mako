@@ -394,6 +394,7 @@ try {
     /** `committed`: what the cloud committed of it before the rest, and `staged` staged after. `held`: `a.txt` on disk after, or what's to be committed there first. */
     const changes: Array<[string, Change, "edited" | "staged" | "committed", held: string | undefined | string[] | { rename: string[] }, committed?: Change, staged?: Change]> = [
       ["a file beside them", { "b.txt": "x" }, "edited", "lower"],
+      ["a file beside them, committed", { "b.txt": "x" }, "committed", "lower"],
       ["the one the disk doesn't hold", { "A.txt": "new upper" }, "edited", "new upper"],
       ["the one it holds", { "a.txt": "new lower" }, "edited", "new lower"],
       ["one, staged", { "A.txt": "new upper" }, "staged", "new upper"],
@@ -426,10 +427,13 @@ try {
       ["a third name, committed, then deleted in no commit", { "a.TXT": null }, "edited", { rename: ["A.txt", "a.TXT", "a.txt"] }, { "a.TXT": "third" }],
       ["a third name, in no commit", { "a.TXT": "third" }, "edited", "third"],
       ["a third name and another of the three, in no commit", { "a.TXT": "third", "A.txt": "new upper" }, "edited", { rename: ["A.txt", "a.TXT", "a.txt"] }],
+      ["a third name in the commit, no longer staged", { "b.txt": "x" }, "edited", { rename: ["A.txt", "a.TXT", "a.txt"] }, { "a.TXT": "third" }, { "a.TXT": null }],
+      ["one of two alike deleted", { "a.txt": null }, "edited", "alike", { "A.txt": "alike", "a.txt": "alike" }],
       ["a second name for one, in no commit", { "B.txt": "new" }, "edited", "lower"],
     ]
     /** Where what's typed in the one file on disk goes afterwards: the name whose text it holds. */
     const typed = new Map(Object.entries({
+      "a file beside them, committed": ["a.txt"],
       "the one the disk doesn't hold": ["A.txt"], "the one it holds": ["a.txt"], "one, staged": ["A.txt"], "one, committed": ["a.txt"], "both, committed": ["a.txt"],
       "both, only the first in no commit": ["A.txt"], "both, only the last in no commit": ["a.txt"], "both, the same text in no commit": ["A.txt", "a.txt"],
       "one deleted, the other in no commit": ["A.txt"], "one deleted": ["A.txt"], "a third name, in no commit": ["a.TXT"],
@@ -481,6 +485,11 @@ try {
       // So does a later move out, which is weighed against nothing.
       const leaves = async () => (await captureMoveCheckpoint(git, dest, await mkdtemp(join(root, "shared-leaves-")))).trees.work
       assert.equal(await leaves(), after, `${name}: leaves as the cloud left it`)
+      if (name === "one renamed, which ends it") {
+        // Laid again with no name shared any more, nothing is kept.
+        await applyMoveCheckpoint(git, dest, bundle, back, { replace: true })
+        assert.ok(!(await readdir(join(dest, ".git"))).includes("mako-shared-names.json"), name)
+      }
       const types = typed.get(name)
       if (types) {
         await writeFile(join(dest, "a.txt"), "typed here")

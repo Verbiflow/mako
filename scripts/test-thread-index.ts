@@ -207,6 +207,16 @@ try {
   }
   await until(async () => pathOf() === back.path, "its session file's row")
   assert.equal(await folderOf(), worksIn, "still the folder here")
+  // A conversation that moves to a worktree takes its Thread's folder with it.
+  {
+    const store = new ThreadIndexStore(join(root, "folders.sqlite"))
+    const row = { thread: oldThread, origin: "local" as const }
+    store.upsert([{ ...row, conversation: old, label: "Moved about", folder: "/Users/someone/project" }])
+    store.upsert([{ ...row, path: back.path, folder: back.cwd }])
+    store.upsert([{ ...row, conversation: old, folder: "/Users/someone/worktree" }])
+    assert.equal(store.search({ query: "Moved about" }).hits[0]?.folder, "/Users/someone/worktree")
+    store.close()
+  }
 
   // A Thread the person filed under another, then took back out (Undo): the event every window hears of it reads its
   // row's parent again at once, both ways, with no restart and no wait for the store's slow resync.
