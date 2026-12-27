@@ -67,6 +67,7 @@ const ReturnSessionSchema = z.lazy(() => z.object({
   generation: z.number().int().positive(),
   /** Begun in the cloud (a `+` tab, a fork): no journal here until the return makes one from its records, at `path`. */
   begun: z.boolean().optional(),
+  /** Where its harness keeps its records here, once they came. */
   path: z.string().optional(),
   /**
    * The build here may not read what wrote its records in the cloud: they stay kept in Mako's record store, and it goes
@@ -225,6 +226,11 @@ export type CloudReturnsOptions = {
    * of the person's own machines) names that machine's folder in its records: it goes on here in the Thread's.
    */
   capture(conversationId: string, path: string, within: string): Promise<void>
+  /**
+   * Files a session's records, which came back at `path`, under the folder its conversation goes on in here, `within` for
+   * one with none yet (`NativeResume.refile`); returns where they are then.
+   */
+  refile?(session: { conversationId: string; harness: string; nativeId: string; path: string }, within: string): Promise<string>
   step(conversationId: string, move: string, step: ThreadReturnStep): void
   /** Where a Thread's files outside its worktree wait, when the person changed them here meanwhile: `<data root>/cloud/outside`. */
   outside?: string
@@ -747,6 +753,7 @@ export class CloudReturns {
       }
       if (plan.phase === "applied") {
         await this.#verifyProject(plan)
+        await this.#refile(plan)
         // Each session goes on here in the mode it ran in there, which the person may have changed meanwhile.
         for (const session of plan.sessions) if (session.modeId) this.#options.rememberMode?.(session.harness, session.nativeId, session.modeId)
         this.#claim(plan)
@@ -1041,7 +1048,7 @@ export class CloudReturns {
         }
         if (restored.kind === "forked") throw new Error(`${each.harness} here holds a copy of this session that went on without the cloud's turns.`)
         if (restored.kind === "refused") throw new Error(restored.reason)
-        for (const session of plan.sessions) if (session.begun && session.harness === each.harness && session.nativeId === each.nativeId) session.path = restored.path
+        for (const session of plan.sessions) if (session.harness === each.harness && session.nativeId === each.nativeId) session.path = restored.path
       }
       this.#everyConversationCarried(plan)
       // Nothing can refuse the return from here: what came back from outside the worktree goes in place, weighed against
@@ -1399,6 +1406,21 @@ export class CloudReturns {
     const sessions = plan.sessions.filter((session) => session.begun)
     const pathless = sessions.find((session) => !session.path)
     if (pathless) throw new Error(`${pathless.harness}'s session ${pathless.nativeId}, begun in the cloud, didn't come back.`)
+  }
+
+  /**
+   * Files each session under the folder it goes on in here, before this Mac runs it: one whose machine held the folder at
+   * another path came back filed under that one. Its next open files it again, so a harness that can't now fails nothing.
+   */
+  async #refile(plan: ReturnPlan): Promise<void> {
+    for (const session of plan.sessions) {
+      if (!session.path || session.transcript) continue
+      try {
+        session.path = await this.#options.refile?.({ ...session, path: session.path }, plan.take?.here ?? plan.folder) ?? session.path
+      } catch (error) {
+        hostWarn("returns", "a returned session couldn't be filed under its folder here yet", { move: plan.move, harness: session.harness, nativeId: session.nativeId, error: errorMessage({ error }) })
+      }
+    }
   }
 
   /**

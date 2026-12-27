@@ -185,6 +185,10 @@ function setup(name: string, options: { worktree?: boolean; branch?: string; ign
   const released: string[] = []
   const captured: Array<[string, string]> = []
   const capturedWithin: string[] = []
+  /** Each session filed under its folder here: which, whose, where it came, the folder, and whose it was as it was asked. */
+  const refiled: string[][] = []
+  /** What filing one answers; a harness that files none by folder leaves it where it is. */
+  let refile = (path: string) => path
   const histories: Array<{ history: ThreadFileHistory; map: PathMap | undefined }> = []
   /** The cloud Thread's conversations, as this Mac follows them: the one that moved, and any begun there. */
   // The conversation that moved runs in the mode the person switched it to there.
@@ -291,6 +295,10 @@ function setup(name: string, options: { worktree?: boolean; branch?: string; ign
       captured.push([conversationId, path])
       capturedWithin.push(within)
     },
+    refile: async (session, within) => {
+      refiled.push([session.conversationId, session.harness, session.nativeId, session.path, within, state()?.state ?? "none"])
+      return refile(session.path)
+    },
     step: (_conversationId, _move, step) => steps.push(step),
     rememberMode: (harness, nativeId, modeId) => void remembered.push([harness, nativeId, modeId]),
     worktrees: owner,
@@ -344,9 +352,10 @@ function setup(name: string, options: { worktree?: boolean; branch?: string; ign
     step: (step) => archiveSteps.push(step),
   })
   return {
-    returns: make(), fresh: make, archives, archiveSteps, account, there, remembered, cloud, conversation, checkout, project, remote, folder, steps, released, captured, capturedWithin, histories, state, files, device, cloudThread, threads, thread: placed.thread, session: placed.session, tab, fork, handoff,
+    returns: make(), fresh: make, archives, archiveSteps, account, there, remembered, cloud, conversation, checkout, project, remote, folder, steps, released, captured, capturedWithin, refiled, histories, state, files, device, cloudThread, threads, thread: placed.thread, session: placed.session, tab, fork, handoff,
     owner, machine, callThread, forward, sentNow,
     setRestored: (next: ReceivedRecords["restored"]) => (restored = next),
+    setRefile: (next: typeof refile) => (refile = next),
     failReceive: (error: Error) => (receiveFails = error),
     hangReceive: (asked: (() => void) | undefined) => (receiveHangs = asked),
     failClaim: (times: number) => (claimFails = times),
@@ -961,6 +970,7 @@ try {
     assert.ok(!s.cloud.calls.some((call) => call.channel === "mako:move-stay"), "the machine isn't told to keep it")
     assert.equal(s.cloud.records.get(id)?.phase, "returned")
     const plan = JSON.parse(readFileSync(join(s.folder, "returns", `${id}.json`), "utf8"))
+    assert.deepEqual(s.refiled, [], "nothing here to file: neither was written into its harness")
     assert.deepEqual(plan.sessions.map((each: { nativeId: string; transcript?: true; path?: string }) => [each.nativeId, each.transcript, each.path]), [["n-1", true, undefined], ["n-2", true, "/kept/claude/n-2.jsonl"]], "each goes on from the transcript; the one that moved keeps its binding")
     assert.equal(plan.outdated, undefined, "nothing to update first")
   }
@@ -1098,6 +1108,25 @@ try {
     const group = s.threads.thread(s.thread)
     assert.deepEqual(group?.sessions, [s.session, tab.session, forked.session, empty.session, unsent.session], "in the same Thread, in tab order")
     assert.deepEqual(s.steps.at(-1), { kind: "back", conversations: [s.conversation, tab.conversationId, forked.conversationId] })
+  }
+
+  // A harness files a session by the folder it runs in (Grok), and the machine's folder isn't one here: each session is
+  // filed under the Thread's folder before this Mac runs it, so nothing of it stays under the machine's. One it can't
+  // file yet holds nothing up: its next open files it.
+  for (const works of [true, false]) {
+    const s = setup(`refiled-${works}`)
+    const tab = s.tab("grok", "n-2")
+    s.setRefile((path) => {
+      if (!works) throw new Error("the disk is full")
+      return `/here${path}`
+    })
+    assert.deepEqual(await s.returns.bringBack(s.conversation, move()), { kind: "back" })
+    assert.deepEqual(s.refiled, [
+      [s.conversation, "codex", "n-1", "/codex/n-1.jsonl", s.checkout, "elsewhere"],
+      [tab.conversationId, "grok", "n-2", "/grok/n-2.jsonl", s.checkout, "elsewhere"],
+    ], "the one that moved and the one begun there, before either can run here")
+    assert.deepEqual(s.captured, [[tab.conversationId, works ? "/here/grok/n-2.jsonl" : "/grok/n-2.jsonl"]], "a journal is made from where its records are now")
+    assert.equal(s.state()?.state, "here")
   }
 
   // The account the Thread was this Mac's for as it left is the account of what it begun in the cloud: the machine is

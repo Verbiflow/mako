@@ -1,17 +1,21 @@
 import assert from "node:assert/strict"
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs"
+import { cpSync, mkdirSync, mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { Agent, Cursor } from "@cursor/sdk"
 import { SqliteLocalAgentStore } from "@cursor/sdk/sqlite"
+import { NativeStores } from "@mako/sessions/read-only-sqlite"
 import { relocateCursorAgent } from "@mako/host/harnesses/cursor/sdk/import"
+import { CursorProvider } from "../packages/sessions/src/providers/cursor.ts"
 import { realModelsFor, shellApiKey } from "./lib/real-models.mjs"
+import { returnTrip } from "./lib/return-trip.ts"
 
 /**
  * A Cursor agent goes on in the folder it resumes in, against the real SDK
  * store: saved under one folder, the SDK refuses to resume it from another
  * until Mako files it there, and then resumes it under the same id with its
- * checkpoint, from the new folder only.
+ * checkpoint, from the new folder only. One a cloud machine ran in a folder
+ * of its own comes back to this device's, its turns with it.
  */
 
 const root = mkdtempSync(join(tmpdir(), "mako-fixture-cursor-relocate-"))
@@ -23,11 +27,11 @@ mkdirSync(worktree)
 const agentId = "agent-relocate-0000-4000-8000-000000000001"
 const checkpoint = { schemaVersion: 1 as const, rootBlobId: "root-blob" }
 
-async function resume(cwd: string) {
-  const store = await SqliteLocalAgentStore.open({ workspaceRef: cwd, stateRoot })
+async function resume(cwd: string, agent = agentId, root = stateRoot) {
+  const store = await SqliteLocalAgentStore.open({ workspaceRef: cwd, stateRoot: root })
   Cursor.configure({ local: { store } })
   try {
-    const handle = await Agent.resume(agentId, { apiKey: "test-key", local: { cwd, store } })
+    const handle = await Agent.resume(agent, { apiKey: "test-key", local: { cwd, store } })
     await handle[Symbol.asyncDispose]?.()
     return store
   } catch (error) {
@@ -71,6 +75,32 @@ try {
   await here.dispose()
   await (await resume(worktree)).dispose()
   console.log("cursor relocate: resumed in the new folder under the same id, with its checkpoint, and from a Windows folder the same")
+
+  // There and back, as a move to a cloud machine and its return carry an agent the SDK wrote: the machine holds the
+  // folder at its own path, and each open files the agent where it runs.
+  const native = "f9db5323-48e2-4558-b0f8-dd5cf949a611"
+  const trip = returnTrip(join(root, "trip"), (stores, home) => new CursorProvider(stores, home))
+  cpSync(new URL("fixtures/native-decoding/cursor/pairs/stopped-shell/home", import.meta.url), trip.device.home, { recursive: true })
+  const there = "/home/mako/repos/acme/app"
+  const file = async (home: string, cwd: string) => {
+    const state = join(home, ".mako", "cursor-sdk")
+    const kept = await SqliteLocalAgentStore.open({ workspaceRef: cwd, stateRoot: state })
+    assert.equal(await relocateCursorAgent(kept.agents, native, cwd), true)
+    const agent = await kept.agents.get({ agentId: native })
+    await kept.dispose()
+    return agent?.latestCheckpoint
+  }
+  const reading = async (home: string, path: string) => (await new CursorProvider(new NativeStores(false), home).read(path))?.entries
+  const path = await trip.carry("cursor", native, trip.device, trip.machine)
+  const turns = await reading(trip.machine.home, path)
+  assert.ok(turns?.length)
+  const made = await file(trip.machine.home, there)
+  const back = await trip.carry("cursor", native, trip.machine, trip.device)
+  assert.deepEqual(await file(trip.device.home, "/Volumes/work/app"), made, "with its checkpoint")
+  assert.deepEqual((await reading(trip.device.home, back))?.length, turns.length, "and its turns")
+  await (await resume("/Volumes/work/app", native, join(trip.device.home, ".mako", "cursor-sdk"))).dispose()
+  await trip.stop()
+  console.log("cursor relocate: an agent a machine ran in its own folder comes back and resumes in this device's")
 
   if (realModelsFor("cursor relocate: real turns", "two turns to Cursor's model on this shell's CURSOR_API_KEY")) {
     const apiKey = shellApiKey("CURSOR_API_KEY", "two turns to Cursor's model")

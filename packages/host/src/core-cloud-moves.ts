@@ -278,6 +278,11 @@ export function openCloudMoves({ cloudConversations, late, harnesses, environmen
     },
     cloud: cloudConversations,
     capture: async (conversationId, path, within) => void (await live.capture(conversationId, path, within)),
+    refile: async ({ conversationId, harness, nativeId, path }, within) => {
+      const resume = providerHost.liveDrivers.get(harness)?.resume
+      if (resume?.kind !== "native" || !resume.refile) return path
+      return resume.refile({ nativeId, path, cwd: live.snapshot(conversationId)?.session.cwd || within })
+    },
     step: (conversationId, move, step) => emit({ type: "thread-return-step", conversationId, move, step }),
     rememberMode: (harness, nativeId, modeId) => threads.memory?.remember(harness, nativeId, { modeId }),
     outside: join(environment.dataRoot, "cloud", "outside"),

@@ -1,7 +1,13 @@
 import assert from "node:assert/strict"
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs"
-import { join } from "node:path"
-import { retargetGrokSession } from "@mako/host/harnesses/grok/session-source"
+import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs"
+import { dirname, join } from "node:path"
+import { NativeStores } from "@mako/sessions/read-only-sqlite"
+import { createGrokAcpSource } from "@mako/host/harnesses/grok/acp"
+import { relocateGrokSession, retargetGrokSession } from "@mako/host/harnesses/grok/session-source"
+import { emitGrokSession } from "../packages/sessions/src/emit.ts"
+import { GrokProvider } from "../packages/sessions/src/providers/grok.ts"
+import { returnTrip } from "./lib/return-trip.ts"
+import { seedThread } from "./lib/seed-readback.ts"
 import { testScratch } from "./lib/test-scratch.mjs"
 
 /**
@@ -10,6 +16,9 @@ import { testScratch } from "./lib/test-scratch.mjs"
  * (`chat_history.jsonl`'s `<user_info>` and the results that name paths) and in `summary.json`'s own folder. Its
  * transcript (`updates.jsonl`) keeps what happened, a sibling sharing the folder's start is left alone, both of macOS's
  * spellings of a temporary folder are taken, and paths are matched and written as JSON spells them.
+ *
+ * One that ran on a machine holding the folder at another path comes back into this device's folder, with its turns,
+ * though the folder it was in here is still there (`prove-cloud-return.ts` has the real Grok open it).
  *
  *   npx tsx scripts/test-grok-retarget.ts
  */
@@ -218,4 +227,48 @@ for (const torn of ['{"type":"assistant","content":"half', '{"type":"assistant",
   assert.equal(await linesMoved(`torn-${torn.length}`, "/w/app", `${torn}\n${line({ type: "user", content: "Workspace Path: /w/app" })}`, "/w/tree"),
     `${torn}\n${line({ type: "user", content: "Workspace Path: /w/tree" })}`, `after ${torn}`)
 
-console.log("PASS: a moved Grok session's replayed context and summary name the new folder once, whatever the move, rerun or way back; only a path standing on its own, or a file:// link to it, moves; from Windows and back a path is whole in the new folder's style; its transcript, siblings and other fields stay")
+// There and back, as a move to a cloud machine and its return carry it: the machine holds the folder at its own path.
+const grok = createGrokAcpSource().resume
+assert.ok(grok.kind === "native" && grok.refile)
+for (const [name, here] of [["outside-home", "/Volumes/work/app"], ["from-windows", pc]] as const) {
+  const there = "/home/mako/repos/acme/app"
+  const trip = returnTrip(join(root, `trip-${name}`), (_stores, home) => new GrokProvider(home))
+  const { device, machine } = trip
+  const sessions = join(device.home, ".grok", "sessions")
+  const thread = seedThread(here)
+  const { sessionId, path } = await emitGrokSession(new NativeStores(false), { ...thread, entries: [...thread.entries, { type: "text", id: "a3", text: `It is ${here}.` }] }, { cwd: here, home: device.home })
+  const arrived = await trip.carry("grok", sessionId, device, machine)
+  const ran = await relocateGrokSession({ nativeId: sessionId, to: there, root: dirname(dirname(dirname(arrived))) })
+  assert.ok(ran)
+  // The machine's turn, as Grok adds one: to the transcript, and to what the model reads again.
+  const lines = readFileSync(ran, "utf8").trimEnd().split("\n")
+  appendFileSync(ran, `${lines.find((each) => each.includes("word second"))?.replaceAll("second", "third")}\n`)
+  appendFileSync(join(dirname(ran), "chat_history.jsonl"), line({ type: "user", content: `Workspace Path: ${there}, word third` }))
+  const came = await trip.carry("grok", sessionId, machine, device)
+  assert.deepEqual(readdirSync(dirname(path)), [], "the folder it was in here is left, empty")
+  assert.equal(await grok.refile({ nativeId: sessionId, path: came, cwd: here }), path, "it's back where it was")
+  const again = createGrokAcpSource().resume
+  assert.ok(again.kind === "native" && again.beforeLoad)
+  await again.beforeLoad({ nativeId: sessionId, cwd: here, env: { GROK_HOME: join(device.home, ".grok") } })
+  assert.deepEqual(readdirSync(sessions).filter((each) => existsSync(join(sessions, each, sessionId))), [encodeURIComponent(here)], "and nowhere else")
+  const read = await new GrokProvider(device.home).read(path)
+  assert.equal(read?.ref.cwd, here)
+  const said = read?.entries.map((entry) => "text" in entry ? entry.text : "").join("\n") ?? ""
+  for (const word of ["first", "second", "third"]) assert.ok(said.includes(`Remember the word ${word}`), `with its ${word} turn`)
+  for (const file of ["chat_history.jsonl", "summary.json"]) assert.ok(!readFileSync(join(dirname(path), file), "utf8").includes(there), `${file} names the machine's folder nowhere`)
+  await trip.stop()
+}
+// A leftover that isn't empty: the session takes its place, and what was in it goes along.
+{
+  const sessions = join(root, "leftover")
+  const [from, into] = ["/home/mako/repos/acme/app", "/Volumes/work/app"].map((folder) => join(sessions, encodeURIComponent(folder), "s1"))
+  for (const folder of [from!, into!]) mkdirSync(folder, { recursive: true })
+  writeFileSync(join(from!, "updates.jsonl"), "{}\n")
+  writeFileSync(join(into!, "notes.txt"), "kept\n")
+  assert.equal(await relocateGrokSession({ nativeId: "s1", to: "/Volumes/work/app", root: sessions }), join(into!, "updates.jsonl"))
+  const [aside] = readdirSync(into!).filter((each) => each !== "updates.jsonl")
+  assert.equal(readFileSync(join(into!, aside!, "notes.txt"), "utf8"), "kept\n")
+  assert.ok(!existsSync(from!))
+}
+
+console.log("PASS: a moved Grok session's replayed context and summary name the new folder once, whatever the move, rerun or way back; only a path standing on its own, or a file:// link to it, moves; from Windows and back a path is whole in the new folder's style; its transcript, siblings and other fields stay; one a machine ran under another path comes back where it was, with every turn")

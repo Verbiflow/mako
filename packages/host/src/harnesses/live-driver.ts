@@ -107,6 +107,11 @@ export type DriverAbsent =
  *   when the process ended inside its first turn. `cwd` is the folder the
  *   session ran in and `env` the environment of its account; undefined when
  *   no record exists yet.
+ * - `refile`: for a harness that files a session by the folder it runs in
+ *   and opens it only from there: files one another computer sent back under
+ *   `cwd`, the folder it goes on in here, and returns where it is then. The
+ *   next open does the same, but until then the session, and Mako's list of
+ *   it, were in a folder this computer doesn't have.
  */
 export type NativeResume =
   | {
@@ -119,6 +124,7 @@ export type NativeResume =
       /** Exact native turn outcome, before a crash continuation opens or sends anything. Missing support proves no outcome. */
       readTurn?: NativeTurnReader
       locate?(binding: ProviderBinding, cwd: string, env: NodeJS.ProcessEnv): Promise<string | undefined>
+      refile?(session: { nativeId: string; path: string; cwd: string }): Promise<string>
       elsewhere?: ResumeElsewhere
       /**
        * How the harness itself refuses to open a session another of its processes writes, raised as `SessionBusyError`,
