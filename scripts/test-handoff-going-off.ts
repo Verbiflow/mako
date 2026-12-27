@@ -645,6 +645,7 @@ try {
     if (took) assert.deepEqual(h.joined, [session], "the continued one is joined")
     else await until("the Thread goes on here", () => h.world.prompts.slice(before).some((prompt) => prompt.conversation === id))
     await until("nothing is held any more", () => h.awayNotes.held().length === 0)
+    await h.cloudMoves.unpark()
     await h.close()
   }
 

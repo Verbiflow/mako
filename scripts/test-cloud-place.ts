@@ -114,7 +114,7 @@ test("each Session is named by where the machine opens it, as this disk spells i
   assert.deepEqual(sessionFoldersThere(own, at(join(root, "elsewhere-2"), trees)), { 1: there }, "one outside the checkout has no place there, and the rest are named")
   // On a Windows disk that isn't here, nothing resolves a `..`: it's read by its name, and never sent.
   const away = place("Q:\\web")
-  assert.deepEqual(sessionFoldersThere(away, at("Q:\\web\\src\\..\\lib", "Q:\\web\\..\\..\\Users", "Q:\\web\\..", "q:/web/./src")), { 0: "/home/mako/repos/acme/web.app/lib", 3: "/home/mako/repos/acme/web.app/src" })
+  assert.deepEqual(sessionFoldersThere(away, at("Q:\\web\\src\\..\\lib", "Q:\\web\\..\\..\\Users", "Q:\\web\\..", "q:/web/./src"), (path) => path), { 0: "/home/mako/repos/acme/web.app/lib", 3: "/home/mako/repos/acme/web.app/src" })
   assert.equal(sessionThere(away, ["Q:\\web"], "Q:\\web\\src\\..\\lib"), "/home/mako/repos/acme/web.app/lib")
   assert.throws(() => sessionThere(away, ["Q:\\web"], "Q:\\web\\..\\..\\Users"), /outside this Thread's folder/)
   assert.deepEqual(sessionFoldersThere({ ...own, cloudRoot: undefined }, at(trees)), {}, "a folder both places share is named by its row")
