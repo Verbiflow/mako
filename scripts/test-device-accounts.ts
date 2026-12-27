@@ -19,6 +19,8 @@ import { createCursorAccountCapability } from "@mako/host/harnesses/cursor/accou
 import { CursorSdkAuth } from "@mako/host/harnesses/cursor/sdk/auth"
 import { CursorCredentialStore, CursorAccountKeys } from "@mako/host/harnesses/cursor/sdk/credentials"
 import { createDevinAccountCapability } from "@mako/host/harnesses/devin/accounts"
+import { DeviceSignInSync } from "@mako/host/harnesses/device-sign-in-sync"
+import { DeviceSignInsReadSchema } from "@mako/protocol/device-sign-ins"
 import { deviceAccounts } from "@mako/host/harnesses/device-accounts"
 import { DiscoveryProcesses } from "@mako/host/harnesses/discovery-process"
 import { grokAccountCapability, grokKeyEnvironment } from "@mako/host/harnesses/grok/accounts"
@@ -86,7 +88,14 @@ else process.exit(1)
   await destination.credentials.save({ ...saved, apiKey: key() })
   const localKey = (await destination.credentials.load())?.apiKey
   for (const provider of ["antigravity", "claude", "grok"]) await source.accounts.addApiKey(provider, key())
-  for (const [name, auth] of [[first, { tokens: { account_id: "workspace", access_token: key(), refresh_token: "source-only" } }], [apiKeyAccountName(), { OPENAI_API_KEY: key() }]] as const) {
+  const token = (sub: string) => "test." + Buffer.from(JSON.stringify({ sub, chatgpt_account_id: "workspace" })).toString("base64url") + ".example"
+  const login = (sub: string) => ({ tokens: { account_id: "workspace", access_token: token(sub), refresh_token: "source-only" } })
+  for (const [name, auth] of [
+    [first, login("alice")], [second, login("bob")], [apiKeyAccountName(), { OPENAI_API_KEY: key() }],
+    ["account-33333333", { tokens: { account_id: "workspace", access_token: key() } }],
+    ["account-44444444", { OPENAI_API_KEY: key(), tokens: { refresh_token: key() } }],
+    ["account-55555555", { tokens: { access_token: token("alice"), id_token: token("bob") } }],
+  ] as const) {
     const dir = source.root.dir("codex", name)
     await mkdir(dir, { recursive: true })
     await writeFile(join(dir, "auth.json"), JSON.stringify(auth))
@@ -113,7 +122,33 @@ else process.exit(1)
   process.env.GEMINI_HOME = sourceGemini
   runAs("win32")
   const entries = await source.sync().list()
-  assert.equal(entries.length, 13)
+  assert.equal(entries.length, 14)
+  const team = entries.filter(entry => entry.harness === "codex" && entry.kind === "chain")
+  assert.deepEqual(team.map(entry => entry.account).sort(), [first, second])
+  assert.equal(new Set(team.map(entry => entry.id)).size, 2)
+  const receiver = device("malformed")
+  await receiver.credentials.save(saved)
+  assert.ok(await receiver.sync().apply(team))
+  await receiver.root.writeSelection("codex", first)
+  const revision = randomUUID()
+  const peers = entries.map(({ account, id, kind, signIn }) => ({ account, id, kind, signIn })).map(entry => {
+    if (entry.signIn.harness === "codex" && entry.account === first) return entry
+    if (entry.signIn.harness === "cursor") return { ...entry, signIn: { ...entry.signIn, payload: { apiKey: "short" } } }
+    return { ...entry, signIn: { ...entry.signIn, payload: { ...entry.signIn.payload, unexpected: true } } }
+  })
+  let sent = 0
+  const check = new DeviceSignInSync(receiver.sync(), {
+    deviceSignIns: async known => DeviceSignInsReadSchema.parse({ mine: null, revision, peers: known === revision ? undefined : peers }),
+    publishDeviceSignIns: async write => { sent += write.entries.length },
+  }, () => {})
+  await check.check(() => false)
+  await check.check(() => false)
+  assert.equal(sent, 2, "bad peer entries cannot prevent publication even at the same revision")
+  assert.equal(await receiver.sync().isImported("codex", second), false)
+  assert.equal(await receiver.sync().isImported("codex", first), true)
+  assert.equal(await receiver.root.readSelection("codex"), first)
+  assert.ok((await readFile(join(receiver.root.dir("codex", first), "auth.json"), "utf8")).includes(token("alice")))
+  for (const name of ["claude", "devin", "cursor", "antigravity", "grok"]) assert.equal(await receiver.sync().isImported(name, first), false)
   assert.ok(!JSON.stringify(entries).includes("source-only"))
   assert.ok(entries.every(entry => entry.account !== "default"))
   process.env.GEMINI_HOME = targetGemini
@@ -160,7 +195,10 @@ else process.exit(1)
   assert.ok(await pending.apply(claudeOnly))
   assert.equal(await pending.clearForeign?.(), false)
   await isolated.root.writeSelection("claude", first)
-  const offline = claudeOnly.map(entry => ({ ...entry, signIn: { ...entry.signIn, expiresAt: new Date(0).toISOString() } }))
+  const offline = claudeOnly.map(entry => ({ ...entry, signIn: {
+    ...entry.signIn, expiresAt: new Date(1).toISOString(),
+    payload: { account: entry.signIn.payload.account, oauth: { accessToken: key(), expiresAt: 1 } },
+  } }))
   assert.ok(await pending.apply(offline))
   assert.equal(await isolated.accounts.deviceAccountReady("claude", first), false, "a peer cannot renew expired access offline")
   assert.equal(await isolated.sync("one").apply(offline), false)

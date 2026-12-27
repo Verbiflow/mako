@@ -480,6 +480,8 @@ export function parseUsageReset(value: JsonValue | undefined): number | null {
 }
 
 export interface JwtClaims {
+  subject?: string
+  userId?: string
   email?: string
   accountId?: string
   /** Unix ms from `exp`. */
@@ -508,6 +510,10 @@ export function jwtClaims(token: string | undefined): JwtClaims {
       stringValue(firstOrganization?.get("id"))
     const expiry = numberValue(fields.get("exp"))
     const claims: JwtClaims = {}
+    const subject = stringValue(fields.get("sub"))
+    const userId = stringValue(nested?.get("chatgpt_user_id")) ?? stringValue(fields.get("chatgpt_user_id"))
+    if (subject) claims.subject = subject
+    if (userId) claims.userId = userId
     if (email !== undefined) claims.email = email
     if (accountId !== undefined) claims.accountId = accountId
     if (expiry !== undefined) claims.expiresAt = expiry * 1000

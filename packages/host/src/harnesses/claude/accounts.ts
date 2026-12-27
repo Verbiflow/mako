@@ -738,6 +738,21 @@ const ClaudeOauthSchema = z.lazy(() => z.object({ accessToken: z.string().min(1)
 const ClaudeAccountSchema = z.lazy(() => z.object({ emailAddress: z.string().optional() }).catchall(z.json()))
 const ClaudeCredentialsSchema = z.lazy(() => z.object({ claudeAiOauth: ClaudeOauthSchema }))
 const ClaudeStateSchema = z.lazy(() => z.object({ oauthAccount: ClaudeAccountSchema }))
+const DeviceAccess = z.lazy(() => z.object({
+  oauth: z.object({
+    accessToken: z.string().regex(/^[^\s\0]+$/),
+    expiresAt: z.number().positive().optional(),
+    scopes: z.array(z.string()).optional(),
+    subscriptionType: z.string().nullish(),
+    rateLimitTier: z.string().nullish(),
+  }),
+  account: z.object({
+    accountUuid: z.string().min(1).optional(),
+    emailAddress: z.string().min(1).optional(),
+    organizationUuid: z.string().min(1).optional(),
+  }),
+}))
+
 const ClaudeSignInSchema = z.lazy(() => z.object({ oauth: ClaudeOauthSchema, account: ClaudeAccountSchema.nullish() }))
 
 /**
@@ -875,11 +890,11 @@ export function claudeAccountCapability(root: AccountRoot): SelectableAccountCap
     deviceAccounts: {
       read: name => claudeCloudSignIn.export(accountBase(root, name)),
       identity(payload) {
-        const signIn = ClaudeSignInSchema.safeParse(payload)
+        const signIn = DeviceAccess.safeParse(payload)
         const principal = claudeMirror.principal(payload)
         if (!signIn.success || !principal || claudeRefreshToken(payload)) return null
         const organization = stringValue(signIn.data.account?.organizationUuid)
-        return { kind: "chain", principal: JSON.stringify([organization, principal]) }
+        return { kind: "chain", principal: JSON.stringify([organization, principal]), payload: signIn.data, expiresAt: instant(signIn.data.oauth.expiresAt) }
       },
       create: (name, signIn) => root.imported("claude", name, async dir => {
         const env = accountBase(root, name)
@@ -889,6 +904,7 @@ export function claudeAccountCapability(root: AccountRoot): SelectableAccountCap
         await replaceFile(join(dir, ".claude.json"), JSON.stringify({ hasCompletedOnboarding: true, oauthAccount: signIn.payload.account }))
         await writeDeviceAccess(env, signIn.payload.oauth)
       }),
+      access: payload => payload.oauth,
       update: (name, signIn) => writeDeviceAccess(accountBase(root, name), signIn.payload.oauth),
     },
     cloudSignIn: claudeCloudSignIn,

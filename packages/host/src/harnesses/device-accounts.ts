@@ -34,7 +34,9 @@ export interface DeviceAccountAdapter {
   /** Use local metadata where the Settings list would start a process or ask a server. */
   list?(): Promise<HarnessAccount[]>
   read(name: string): Promise<CloudSignInExport | null>
-  identity(payload: CloudSignInPayload): { kind: DeviceAccount["kind"]; principal: string } | null
+  identity(payload: CloudSignInPayload): { kind: DeviceAccount["kind"]; principal: string; payload: CloudSignInPayload; expiresAt: string | null } | null
+  /** Fields a renewal actually replaces when profile metadata lives separately. */
+  access?(payload: CloudSignInPayload): JsonValue
   create(name: string, signIn: CloudSignInExport): Promise<void>
   update?(name: string, signIn: CloudSignInExport): Promise<void>
 }
@@ -91,12 +93,17 @@ function savedKey(payload: CloudSignInPayload): string | null {
 function identify(capability: SelectableAccountCapability, account: string, signIn: CloudSignIn): DeviceAccount | null {
   const { payload } = signIn
   const key = capability.cloudSignIn?.keySignIn && savedKey(payload)
-  const identity = key ? { kind: "key" as const, principal: key } : capability.deviceAccounts?.identity(payload)
-  if (!identity?.principal) return null
+  const identity = key ? { kind: "key" as const, principal: key, payload, expiresAt: null } : capability.deviceAccounts?.identity(payload)
+  if (!identity?.principal || identity.expiresAt !== signIn.expiresAt) return null
   const harness = capability.provider
   const { kind, principal } = identity
   const id = digest([harness, kind, principal])
-  return { harness, account, id, kind, signIn }
+  return { harness, account, id, kind, signIn: { ...signIn, payload: identity.payload } }
+}
+
+function stampOf(capability: SelectableAccountCapability, entry: DeviceAccount): string {
+  const { payload } = entry.signIn
+  return digest(capability.deviceAccounts?.access?.(payload) ?? payload)
 }
 
 async function read(capability: SelectableAccountCapability, row: HarnessAccount): Promise<DeviceAccount | null> {
@@ -213,14 +220,14 @@ export function deviceAccounts(
         if (offline) continue
         if (next) returning.set(origin.id, name)
       }
-      const stamp = here && digest(here.signIn.payload)
+      const stamp = here && stampOf(capability, here)
       if (here && here.id === origin.id && (origin.written === stamp || origin.previous === stamp)) {
         if (next) {
           wanted.delete(origin.id)
-          if (!adapter?.update || stamp === digest(next.signIn.payload)) continue
+          if (!adapter?.update || stamp === stampOf(capability, next)) continue
           if (next.signIn.expiresAt && here.signIn.expiresAt && Date.parse(next.signIn.expiresAt) < Date.parse(here.signIn.expiresAt)) continue
           origin.previous = stamp
-          origin.written = digest(next.signIn.payload)
+          origin.written = stampOf(capability, next)
           await save()
           ensureCurrent()
           await adapter.update(name, next.signIn)
@@ -247,7 +254,7 @@ export function deviceAccounts(
       const name = preferred && free(preferred, entry.id) ? preferred : entry.kind === "key" ? apiKeyAccountName() : "account-" + randomUUID().slice(0, 8)
       if (!free(name, entry.id)) throw new Error("A device account name was taken.")
       // Record ownership before creating a visible profile, including across a crash between these writes.
-      owned.push({ scope, account: name, id: entry.id, written: digest(entry.signIn.payload) })
+      owned.push({ scope, account: name, id: entry.id, written: stampOf(capability, entry) })
       await save()
       ensureCurrent()
       const key = savedKey(entry.signIn.payload)
@@ -277,16 +284,21 @@ export function deviceAccounts(
       ensureCurrent()
       if (scope === "signed-out" && entries.length) throw new Error("This device has signed out.")
       const providers = selectable()
+      const valid: DeviceAccount[] = []
       for (const entry of entries) {
         const capability = providers.find(provider => provider.provider === entry.harness)
-        if (!capability) continue
-        const verified = identify(capability, entry.account, CloudSignInSchema.parse(entry.signIn))
-        if (entry.harness !== entry.signIn.harness || !verified || verified.id !== entry.id || verified.kind !== entry.kind)
-          throw new Error("A device account has an invalid sign-in.")
+        if (!capability || entry.harness !== entry.signIn.harness) continue
+        try {
+          const verified = identify(capability, entry.account, CloudSignInSchema.parse(entry.signIn))
+          if (verified?.id === entry.id && verified.kind === entry.kind && digest(verified.signIn.payload) === digest(entry.signIn.payload))
+            valid.push(verified)
+        } catch {
+          // A peer's malformed credential must neither block withdrawals nor reach the logs.
+        }
       }
       let changed = false
       for (const capability of providers) {
-        const incoming = entries.filter(entry => entry.harness === capability.provider)
+        const incoming = valid.filter(entry => entry.harness === capability.provider)
         if (!incoming.length && !(await origins(capability.provider)).length) continue
         if (await accounts.changing(capability.provider, null, () => reconcile(capability, incoming))) changed = true
       }

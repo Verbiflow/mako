@@ -593,6 +593,18 @@ const CodexPrincipal = z.lazy(() => z.object({
   tokens: z.object({ account_id: z.string().optional() }).nullable().optional(),
 }))
 
+const DeviceAuth = z.lazy(() => z.object({
+  auth_mode: z.literal("chatgpt").optional(),
+  OPENAI_API_KEY: z.null().optional(),
+  tokens: z.object({
+    access_token: z.string().regex(/^[^\s\0]+$/),
+    id_token: z.string().min(1).optional(),
+    account_id: z.string().min(1).optional(),
+    refresh_token: z.literal(WITHHELD).default(WITHHELD),
+  }),
+  last_refresh: z.iso.datetime({ offset: true }).optional(),
+}))
+
 /** What the export reads of Codex's tokens; the payload keeps them all, the refresh token withheld. */
 const CodexTokenFields = z.lazy(() => z.object({
   access_token: z.string().optional().catch(undefined),
@@ -730,11 +742,24 @@ export function codexAccountCapability(root: AccountRoot, processes: DiscoveryPr
       read: name => codexCloudSignIn.export({ CODEX_HOME: name === "default" ? join(homedir(), HOME) : root.dir("codex", name) }),
       identity(payload) {
         const auth = objectValue(payload.auth)
-        const key = stringValue(auth?.OPENAI_API_KEY)
-        const login = parseCodexAuthValue(auth)
-        if (key) return !login.accessToken && !/\s/.test(key) ? { kind: "key", principal: key } : null
-        const principal = login.accountId ?? jwtClaims(login.idToken).accountId
-        return login.accessToken && principal && !codexRefreshToken(payload) ? { kind: "chain", principal } : null
+        if (!auth) return null
+        if (auth.OPENAI_API_KEY != null) {
+          const key = stringValue(auth.OPENAI_API_KEY)
+          if (!key || /[\s\0]/.test(key) || auth.tokens != null || (auth.auth_mode && auth.auth_mode !== "apikey")) return null
+          return { kind: "key", principal: key, payload: { auth: { OPENAI_API_KEY: key } }, expiresAt: null }
+        }
+        const parsed = DeviceAuth.safeParse(auth)
+        if (!parsed.success) return null
+        const { tokens } = parsed.data
+        const access = jwtClaims(tokens.access_token)
+        const id = jwtClaims(tokens.id_token)
+        // A team has many users. A workspace alone can never identify a pinned login.
+        const workspace = tokens.account_id ?? id.accountId ?? access.accountId
+        const user = access.userId ?? id.userId ?? access.subject ?? id.subject
+        if (!workspace || !user || [access.accountId, id.accountId].some(value => value && value !== workspace)
+          || (access.userId && id.userId && access.userId !== id.userId)
+          || (access.subject && id.subject && access.subject !== id.subject)) return null
+        return { kind: "chain", principal: JSON.stringify([workspace, user]), payload: { auth: parsed.data }, expiresAt: jwtExpiry(tokens.access_token) }
       },
       create: (name, signIn) => root.imported("codex", name, async dir => {
         const home = join(homedir(), HOME)
