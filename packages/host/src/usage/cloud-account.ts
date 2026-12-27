@@ -96,7 +96,6 @@ import {
   QUIET_PROJECT_LINK_VERSION,
   QUIET_OTHERS_LINK_VERSION,
   QUIET_PROJECT_FROM_LINK_VERSION,
-  CLOUD_PLACE_LINK_VERSION,
   TREE_NOTICES_LINK_VERSION,
   APEX_MAIL_LINK_VERSION,
   APEX_TREE_MOVE_LINK_VERSION,
@@ -676,6 +675,8 @@ export class CloudAccounts {
    * often has none by then); none before its first enrolment, and again once signed out.
    */
   #agreed: number | undefined
+  /** Whether the gateway of that link continues a Thread at a machine's folders (`takesCloudPlace`). */
+  #cloudPlace = false
   /** The runtime link this Mac serves on now, and what serves there: where its Sessions are reported. */
   #served: { link: RuntimeLink; served: ServedRuntime } | undefined
   readonly #sessions = new Set<ClientSessionOverSockets>()
@@ -2257,7 +2258,7 @@ export class CloudAccounts {
    * `unserved`, and nothing is continued. A Thread's `project` goes only to a gateway whose link last agreed
    * `QUIET_PROJECT_LINK_VERSION`, and its `others` and `projectFrom` only to one that agreed 26: one before refuses the
    * whole note, so to any other the Thread goes without them. One whose folder no machine can make names its places only
-   * to one that agreed `CLOUD_PLACE_LINK_VERSION`: to any other it goes with no checkpoint either, so it waits for this
+   * to one that said it continues from them (`takesCloudPlace`): to any other it goes with no checkpoint either, so it waits for this
    * Mac rather than go on in a folder this Mac's isn't. `record` is handed the very note that's about to go, as it
    * goes, before it does: what a going-away records (`CloudReadiness.noted`) is exactly what was sent, whatever version
    * the link agreed meanwhile. One that fails sends nothing.
@@ -2342,9 +2343,9 @@ export class CloudAccounts {
     return (this.#agreed ?? 0) >= APEX_TREE_MOVE_LINK_VERSION
   }
 
-  /** Whether the account continues a Thread at the folders its device names on the machine, as far as this Mac knows: its runtime's link last agreed `CLOUD_PLACE_LINK_VERSION`. */
+  /** Whether the account continues a Thread at the folders its device names on the machine, as its gateway said when this Mac's runtime last linked (`enrolled`'s `cloudPlace`). */
   takesCloudPlace(): boolean {
-    return (this.#agreed ?? 0) >= CLOUD_PLACE_LINK_VERSION
+    return this.#cloudPlace
   }
 
   /** Whether the account holds mail between Apexes, as far as this Mac knows: its runtime's link last agreed `APEX_MAIL_LINK_VERSION`. */
@@ -3440,6 +3441,7 @@ export class CloudAccounts {
           served = started
           if (closed) return started.close()
           this.#agreed = started.version
+          this.#cloudPlace = started.cloudPlace
           this.#served = { link, served: started }
           this.#options.sessions?.linked(this.#served)
           const advertisement = this.#options.lending?.advertisement()
@@ -3504,6 +3506,7 @@ export class CloudAccounts {
     this.#runtimeLink = undefined
     this.#threads = this.#runtimeThreads()
     this.#agreed = undefined
+    this.#cloudPlace = false
     for (const session of this.#sessions) session.close()
     this.#sessions.clear()
     this.#routed.clear()

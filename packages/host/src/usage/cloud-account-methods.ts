@@ -291,7 +291,7 @@ export interface CloudAccount {
   postTreeNotice?(notice: JsonValue): Promise<{ answer: TreeNoticeAnswer; retryAfterMs?: number } | "unserved">
   /** Whether a move to the cloud carries an Apex's tree, as this Mac's runtime link last agreed (`CloudAccounts.carriesTree`). */
   carriesTree?(control?: boolean): boolean
-  /** Whether the account continues a Thread at the folders its device names on the machine, as this Mac's runtime link last agreed (`CloudAccounts.takesCloudPlace`). */
+  /** Whether the account continues a Thread at the folders its device names on the machine, as its gateway last said (`CloudAccounts.takesCloudPlace`). */
   takesCloudPlace?(): boolean
   /** Whether the account holds mail between Apexes, as this Mac's runtime link last agreed (`CloudAccounts.holdsApexMail`). */
   holdsApexMail?(): boolean
