@@ -6,7 +6,8 @@ import os from "node:os"
 import { join } from "node:path"
 import { fileURLToPath } from "node:url"
 import { mock } from "node:test"
-import { claudeAccountCapability } from "@mako/host/harnesses/claude/accounts"
+import { claudeProbeUsage } from "@mako/host/harnesses/claude/usage-probe"
+import { claudeAccountCapability, parseClaudeUsage } from "@mako/host/harnesses/claude/accounts"
 import { AccountRoot } from "@mako/host/harnesses/accounts-common"
 
 const securityStandIn = fileURLToPath(new URL("./fixtures/security-stand-in.cjs", import.meta.url))
@@ -125,6 +126,13 @@ input.on("line", line => {
     await claude.refreshForExport?.("saved")
     assert.equal((await claude.accountUsage("saved")).status, "missing-credentials")
     assert.equal(await readFile(calls, "utf8"), "initialize\nget_usage\n")
+    // A sealed development host can run the same control request only against a loopback stand-in.
+    process.env.MAKO_SEALED = "1"
+    const sealed = { PATH: process.env.PATH, HOME: root, CLAUDE_CONFIG_DIR: saved, CLAUDE_CODE_EXECUTABLE: executable }
+    await assert.rejects(claudeProbeUsage(sealed, parseClaudeUsage), /sealed host/)
+    await claudeProbeUsage({ ...sealed, ANTHROPIC_BASE_URL: "http://127.0.0.1" }, parseClaudeUsage)
+    assert.equal(await readFile(calls, "utf8"), "initialize\nget_usage\n".repeat(2))
+    delete process.env.MAKO_SEALED
     globalThis.fetch = successfulFetch
 
     // When Keychain has no entry, native plaintext fallback still works.
@@ -138,7 +146,7 @@ input.on("line", line => {
     console.log("Claude credential source: native Keychain precedence, the default ignores shell config homes, capture, account isolation, and file fallback pass")
   } finally {
     globalThis.fetch = originalFetch
-    for (const key of ["PATH", "CLAUDE_CONFIG_DIR", "CLAUDE_SECURESTORAGE_CONFIG_DIR", "HOME", "CLAUDE_CODE_EXECUTABLE"]) {
+    for (const key of ["PATH", "CLAUDE_CONFIG_DIR", "CLAUDE_SECURESTORAGE_CONFIG_DIR", "HOME", "CLAUDE_CODE_EXECUTABLE", "MAKO_SEALED"]) {
       if (originalEnv[key] === undefined) delete process.env[key]
       else process.env[key] = originalEnv[key]
     }

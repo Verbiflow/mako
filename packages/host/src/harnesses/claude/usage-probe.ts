@@ -4,6 +4,7 @@ import type { AccountUsage } from "../../contracts/accounts.js"
 import { claudeRuntime } from "./runtime.js"
 import { assertSealedLaunch } from "../sealed-launch.js"
 import { claudeModelEndpoint } from "./model-endpoint.js"
+import { hostWarn } from "../../base/host-log.js"
 import { heavy } from "../../base/heavy-packages.js"
 
 const PROBE_TIMEOUT_MS = 20_000
@@ -22,7 +23,10 @@ export async function claudeProbeUsage(
   // A probe signs in and refreshes the account's token: a sealed host holds it as it does a session.
   assertSealedLaunch("claude", claudeModelEndpoint, { env, cwd: tmpdir() })
   const runtime = claudeRuntime(env)
-  if (!runtime) return null
+  if (!runtime) {
+    hostWarn("claude", "Claude Code was unavailable to renew the login")
+    return null
+  }
   let release: () => void = () => {}
   const idle = new Promise<void>((resolve) => { release = resolve })
   // A prompt stream that never sends: Claude starts and waits, answering control requests.
@@ -54,7 +58,9 @@ export async function claudeProbeUsage(
     const usage = parse(JSON.stringify(response.rate_limits))
     if (response.subscription_type && usage.plan === undefined) usage.plan = response.subscription_type
     return usage
-  } catch {
+  } catch (error) {
+    const timedOut = error instanceof Error && error.message === "Claude did not report usage in time"
+    hostWarn("claude", "Claude Code did not answer the usage control request", { timedOut })
     return null
   } finally {
     clearTimeout(timer)

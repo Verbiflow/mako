@@ -5,6 +5,7 @@ import { HostFailureError } from "../../contracts/provider-failure.js"
 import { hostFetch } from "../../base/host-fetch.js"
 import { z } from "zod"
 import type { SDKRateLimitInfo } from "@anthropic-ai/claude-agent-sdk"
+import { UsageProbes } from "../usage-probes.js"
 import { claudeProbeUsage } from "./usage-probe.js"
 import { claimClaudeReset, ClaudeResetSignedOut, parseCedarEmber } from "./reset-credits.js"
 import { createHash } from "node:crypto"
@@ -162,7 +163,7 @@ function parseClaudeLogin(contents: string): Pick<HarnessAccount, "email" | "ide
 }
 
 interface ClaudeCredential {
-  renewable?: boolean
+  revision?: string
   accessToken?: string
   /** "pro", "max", "team" — Claude writes the plan beside the token. */
   plan?: string
@@ -170,9 +171,11 @@ interface ClaudeCredential {
 
 function parseCredential(contents: string): ClaudeCredential {
   const oauth = valueFields(jsonFields(contents).get("claudeAiOauth"))
-  const credential: ClaudeCredential = { renewable: Boolean(stringValue(oauth?.get("refreshToken"))) }
+  const credential: ClaudeCredential = {}
+  const refresh = stringValue(oauth?.get("refreshToken"))
   const accessToken = stringValue(oauth?.get("accessToken"))
   const plan = stringValue(oauth?.get("subscriptionType"))
+  if (accessToken && refresh) credential.revision = credentialFingerprint([accessToken, refresh])
   if (accessToken !== undefined) credential.accessToken = accessToken
   if (plan !== undefined) credential.plan = plan
   return credential
@@ -624,19 +627,12 @@ async function usageCredential(env: NodeJS.ProcessEnv): Promise<ClaudeCredential
 }
 
 // Claude takes its own refresh lock. A device export, a reset and a look at usage can all want the same start.
-const probes = new Map<string, Promise<AccountUsage | null>>()
+const probes = new UsageProbes("claude")
 
-function probeUsage(env: NodeJS.ProcessEnv, rejected?: string): Promise<AccountUsage | null> {
-  const { dir } = credentialScope(env)
-  const pending = probes.get(dir)
-  if (pending) return pending
-  const probe = (async () => {
-    const current = await usageCredential(env)
-    if (!current.renewable || (rejected && current.accessToken !== rejected)) return null
-    return claudeProbeUsage(childProcessEnv(env), parseClaudeUsage).catch(() => null)
-  })().finally(() => probes.delete(dir))
-  probes.set(dir, probe)
-  return probe
+async function probeUsage(env: NodeJS.ProcessEnv, rejected?: string): Promise<AccountUsage | null> {
+  const current = await usageCredential(env)
+  if (!current.revision || (rejected && current.accessToken !== rejected)) return null
+  return probes.read(credentialScope(env).dir, current.revision, () => claudeProbeUsage(childProcessEnv(env), parseClaudeUsage))
 }
 
 /** Background reads never start Claude. Only a direct refusal warrants a probe on demand. */
@@ -646,7 +642,7 @@ async function usageForEnv(env: NodeJS.ProcessEnv, probe = true): Promise<Accoun
   if (!token) return { status: "missing-credentials" }
   let usage = await claudeOAuthUsage(token, "Claude Code")
   if (usage.status === "stale-token" && probe) {
-    const reading = credential.renewable ? await probeUsage(env, token) : null
+    const reading = credential.revision ? await probeUsage(env, token) : null
     // Startup can rotate the pair even when the experimental control request fails or reports no limits.
     credential = await usageCredential(env)
     if (!credential.accessToken) return { status: "missing-credentials" }
