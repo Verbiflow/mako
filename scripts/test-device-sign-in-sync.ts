@@ -57,7 +57,7 @@ function device(id: string, local: Accounts) {
     },
     cloudSignIn: {
       ...claudeCloudSignIn,
-      chain: async env => env.PROFILE === "other" ? { label: "other", payload: { oauth: {} } } : { label: null, payload: { oauth: { refreshToken: env.PROFILE ?? "" } } },
+      chain: async env => ({ label: null, payload: { oauth: { refreshToken: env.PROFILE === "other" ? "" : env.PROFILE ?? "" } } }),
       export: async () => ({ label: null, expiresAt: new Date(Date.now() + 30_000).toISOString(), payload: { generation: 1 } }),
     },
   })
