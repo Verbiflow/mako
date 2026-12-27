@@ -343,7 +343,7 @@ try {
     ] as const) {
       const joined = await joinAt(at, cwd, folder, opens)
       assert.deepEqual([joined.state, joined.plan && places(joined.plan)], ["elsewhere", { ...nowhere, unplaced: true, here: folder, ...opens !== folder && { cwd, cwdThere: opens } }], what)
-      await assert.rejects(joined.moves.placed(joined.move), expected ? /can't find the Thread's project folder|the disk is away/ : /another folder than this project has/, what)
+      await assert.rejects(joined.moves.placed(joined.move), expected ? /can't find the Thread's project folder|the disk is away/ : /The cloud has work in ana\/api, which isn.t in/, what)
       if (!expected) continue
       // The next host, with the disk back.
       const next = harness(() => undefined, () => undefined, [], [], [], undefined, { ...planned({ folder: windows }), folder: joined.folder }).moves

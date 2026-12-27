@@ -1,21 +1,25 @@
 import { createReadStream, existsSync } from "node:fs"
-import { lstat, mkdir, mkdtemp, readFile, rm } from "node:fs/promises"
-import { join } from "node:path"
+import { lstat, mkdir, mkdtemp, readFile, readdir, rm, stat } from "node:fs/promises"
+import { homedir } from "node:os"
+import { dirname, join } from "node:path"
 import { heavy } from "../base/heavy-packages.js"
 import { z } from "zod"
 import type { Git } from "@mako/git"
 import type { ThreadFileHistory } from "@mako/protocol"
-import { MoveCarrySchema, ReturnDepartureSchema, type MoveTree, type MoveCarryRef, type MoveCarryRepository, type ReturnDeparture } from "@mako/protocol/moves"
+import { MoveCarrySchema, ReturnDepartureSchema, type MoveCarry, type MoveTree, type MoveCarryRef, type MoveCarryRepository, type ReturnDeparture } from "@mako/protocol/moves"
 import { withFreshLink, type RecordsLink, type SentRecords } from "@mako/sessions/record-sync"
 import { errorMessage } from "../base/error-message.js"
 import { hostLog, hostWarn } from "../base/host-log.js"
 import { DeviceIdSchema, MoveIdSchema, type ExecutionOwner, type Handoff, type MoveId, type Refusal } from "../contracts/thread-execution.js"
+import { githubRepositoryUrl } from "../contracts/cloud-threads.js"
 import type { Actor, ThreadId } from "../contracts/thread-identity.js"
 import type { MoveBegan } from "../threads/index.js"
-import { captureCarry, captureMoveCheckpoint, readOutside, type CarriedNotes, type OutsideCandidate } from "../workspaces/index.js"
+import { within } from "../base/path-style.js"
+import { projectRepositories } from "../git/index.js"
+import { captureCarry, captureMoveCheckpoint, readOutside, verifyMoveCheckpoint, type CarriedNotes, type OutsideCandidate } from "../workspaces/index.js"
 import { namedUuid } from "./cloud-moves.js"
 import { MoveNotQuietError } from "./live-moves.js"
-import { ARRIVED_CARRY } from "./move-arrival.js"
+import { ARRIVED_CARRY, ArrivedMarkSchema } from "./move-arrival.js"
 
 /**
  * A Thread leaving a cloud machine for the device it came from. Once none of its conversations works, the machine
@@ -70,6 +74,8 @@ export type MoveDepartureDeps = {
   /** The Thread's notes files on this machine (`Apexes.carriedNotes`), carried back with it. */
   tree?(thread: ThreadId): MoveTree | undefined
   notes?(thread: ThreadId): CarriedNotes | undefined
+  /** The folders this machine's conversations work in: where a project whose list wasn't kept is looked for. */
+  worksIn?(): string[]
 }
 
 /** What a departure reads of the machine's Thread store. */
@@ -127,19 +133,17 @@ type MoveFollow = { repositories: Array<{ path: string; checkpoint: ReturnDepart
  * each repository's checkpoint (the first's, then any other the carry it arrived with names), sent up unless the cloud
  * has it. Only reads: nothing of the Thread is released or changed, so it can be asked at any turn's end.
  */
-export async function followMove(deps: Pick<MoveDepartureDeps, "git" | "records" | "workspace" | "workspaceProblem" | "scratch">, input: MoveFollowInput): Promise<MoveFollow> {
+export async function followMove(deps: Pick<MoveDepartureDeps, "git" | "records" | "workspace" | "workspaceProblem" | "scratch" | "worksIn">, input: MoveFollowInput): Promise<MoveFollow> {
   const link = deps.records()
   if (!link) throw new Error("This host isn't a cloud machine's: no Thread's records are linked here.")
   const workspace = deps.workspace()
   if (workspace !== input.folder) throw new Error(`This machine's folder is ${workspace ?? `not made${deps.workspaceProblem() ? ` (${deps.workspaceProblem()})` : ""}`}, not ${input.folder}.`)
-  const gitDir = (await deps.git.output(input.folder, ["rev-parse", "--path-format=absolute", "--git-dir"])).trim()
-  const marked = join(gitDir, ARRIVED_CARRY)
-  const arrived = existsSync(marked) ? MoveCarrySchema.safeParse(JSON.parse(await readFile(marked, "utf8"))).data : undefined
+  const { others } = await arrivedWith(deps, input.folder)
   await mkdir(deps.scratch, { recursive: true })
   const scratch = await mkdtemp(join(deps.scratch, "follow-"))
   try {
     const repositories: MoveFollow["repositories"] = []
-    for (const path of [input.folder, ...(arrived?.repositories.slice(1) ?? []).map((repository) => repository.path)]) {
+    for (const path of [input.folder, ...others.map((repository) => repository.path)]) {
       const captured = await captureMoveCheckpoint(deps.git, path, await mkdtemp(join(scratch, "checkout-")))
       await sendBundle(link, captured.checkpoint, captured.file, `The checkout of ${path}`)
       repositories.push({ path, checkpoint: captured.checkpoint })
@@ -147,6 +151,76 @@ export async function followMove(deps: Pick<MoveDepartureDeps, "git" | "records"
     return { repositories }
   } finally {
     await rm(scratch, { recursive: true, force: true })
+  }
+}
+
+/** One of the Thread's repositories on this machine besides the first; `checkpoint` is what arrived in it, where that's known. */
+type ArrivedOther = Omit<MoveCarryRepository, "checkpoint"> & { checkpoint?: MoveCarryRepository["checkpoint"] }
+/** What a Thread arrived with: the folder its checkout is in, its other repositories, and the carry that named them. */
+type ArrivedWith = { folder: string; others: ArrivedOther[]; carry?: MoveCarry }
+
+/**
+ * What the Thread arrived here with, by the list its arrival kept (`ARRIVED_CARRY`). An arrival by a Mako that kept
+ * none for a project of several repositories still marked that it brought them, so they're found where they are.
+ */
+async function arrivedWith(deps: Pick<MoveDepartureDeps, "git" | "worksIn">, folder: string): Promise<ArrivedWith> {
+  const gitDir = (await deps.git.output(folder, ["rev-parse", "--path-format=absolute", "--git-dir"])).trim()
+  const marked = join(gitDir, ARRIVED_CARRY)
+  const carry = existsSync(marked) ? MoveCarrySchema.safeParse(JSON.parse(await readFile(marked, "utf8"))).data : undefined
+  if (carry) return { folder: carry.folder, others: carry.repositories.slice(1), carry }
+  const at = await projectArrivedAt(gitDir)
+  return (at !== undefined && await projectAround(deps, folder, at)) || { folder, others: [] }
+}
+
+/** When a project of several repositories last arrived beside this checkout, by the marks its arrivals left. */
+async function projectArrivedAt(gitDir: string): Promise<number | undefined> {
+  let at: number | undefined
+  for (const name of await readdir(gitDir)) {
+    if (!/^mako-move-.+\.json$/.test(name)) continue
+    const mark = ArrivedMarkSchema.safeParse(JSON.parse(await readFile(join(gitDir, name), "utf8"))).data
+    if (mark?.project !== undefined && mark.at > (at ?? 0)) at = mark.at
+  }
+  return at
+}
+
+/**
+ * The project a checkout arrived in, found on this machine: the repositories in the folder its conversations work in,
+ * else in the nearest folder above the checkout that holds another. One cloned here after the arrival is the agent's
+ * own, not the Thread's.
+ */
+async function projectAround(deps: Pick<MoveDepartureDeps, "git" | "worksIn">, folder: string, at: number): Promise<ArrivedWith | undefined> {
+  const above = (deps.worksIn?.() ?? []).filter((cwd) => cwd !== folder && within(cwd, folder)).sort((a, b) => a.length - b.length)[0]
+  for (let project = above ?? dirname(folder); project !== dirname(project) && project !== homedir(); project = dirname(project)) {
+    const found = await projectRepositories(deps.git, project)
+    if ("refusal" in found) break
+    const others: ArrivedOther[] = []
+    for (const path of found.roots) {
+      if (path === folder || await clonedAfter(path, at)) continue
+      const url = githubRepositoryUrl(await deps.git.output(path, ["remote", "get-url", "origin"]).catch(() => ""))
+      others.push({ path, ...url && { url } })
+    }
+    if (!others.length) continue
+    hostLog("moves", "a project that arrived before its repositories were listed was found where it is", { folder: project, repositories: others.length + 1 })
+    return { folder: project, others }
+  }
+  hostWarn("moves", "a project's other repositories arrived here and can't be found", { folder })
+  return undefined
+}
+
+/** Whether a repository was cloned after `at`: Git writes its description once, as it makes the repository. */
+async function clonedAfter(path: string, at: number): Promise<boolean> {
+  const made = await stat(join(path, ".git", "description")).catch(() => undefined)
+  return made !== undefined && made.mtimeMs > at
+}
+
+/**
+ * A device that asks for no carry takes back the first repository alone, and its return ends this machine. The others
+ * may hold work of the cloud's that is nowhere else, so the Thread stays until a Mako that takes them asks.
+ */
+async function checkNothingLeft(deps: Pick<MoveDepartureDeps, "git" | "worksIn">, folder: string): Promise<void> {
+  for (const { path, checkpoint } of (await arrivedWith(deps, folder)).others) {
+    if (checkpoint && await verifyMoveCheckpoint(deps.git, path, checkpoint).then(() => true, () => false)) continue
+    throw new Error("This Thread changed more than one repository in the cloud, and the Mako on your device takes back only the first. Update Mako there, then bring the Thread back.")
   }
 }
 
@@ -188,6 +262,7 @@ export async function departMove(deps: MoveDepartureDeps, input: MoveDepartureIn
     if (!native) throw new Error(`The conversation ${conversation} hasn't started here, so it has no records to send back.`)
     return native
   })
+  if (!input.carry) await checkNothingLeft(deps, input.folder)
   await releaseHere(deps, input, thread)
   try {
     return await packUp(deps, input, link, natives, began, thread)
@@ -242,7 +317,7 @@ async function sendBundle(link: RecordsLink, ref: MoveCarryRef, file: string, wh
  * what this machine's journal ties to it.
  */
 /** What a carry of the Thread on this machine reads: Git, a scratch folder, and the journal's outside files and file history. */
-export type ThreadCarryDeps = Pick<MoveDepartureDeps, "git" | "scratch" | "outside" | "history" | "notes" | "tree">
+export type ThreadCarryDeps = Pick<MoveDepartureDeps, "git" | "scratch" | "outside" | "history" | "notes" | "tree" | "worksIn">
 
 /**
  * The Thread's carry as it stands on this machine, sent up beside its records unless the cloud has it: each other
@@ -252,15 +327,12 @@ export type ThreadCarryDeps = Pick<MoveDepartureDeps, "git" | "scratch" | "outsi
  */
 export async function sendThreadCarry(deps: ThreadCarryDeps, at: { folder: string; thread: ThreadId; checkpoint: ReturnDeparture["checkpoint"] }, link: RecordsLink, why: string): Promise<MoveCarryRef> {
   const { thread, checkpoint } = at
-  const gitDir = (await deps.git.output(at.folder, ["rev-parse", "--path-format=absolute", "--git-dir"])).trim()
-  const marked = join(gitDir, ARRIVED_CARRY)
-  const arrived = existsSync(marked) ? MoveCarrySchema.safeParse(JSON.parse(await readFile(marked, "utf8"))).data : undefined
-  const folder = arrived?.folder ?? at.folder
+  const { folder, others, carry: arrived } = await arrivedWith(deps, at.folder)
   await mkdir(deps.scratch, { recursive: true })
   const scratch = await mkdtemp(join(deps.scratch, "carry-"))
   try {
     const repositories: MoveCarryRepository[] = [{ path: at.folder, checkpoint }]
-    for (const other of arrived?.repositories.slice(1) ?? []) {
+    for (const other of others) {
       const captured = await captureMoveCheckpoint(deps.git, other.path, await mkdtemp(join(scratch, "checkout-")))
       await sendBundle(link, captured.checkpoint, captured.file, `The checkout of ${other.path}`)
       repositories.push({ ...other, checkpoint: captured.checkpoint })

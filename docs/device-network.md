@@ -663,15 +663,37 @@ Keep both devices online until the destination answers. The owner carries the mo
 
 This device sent nothing for a continue, so as it joins one it works out what a move of its own would have written
 down (`continued-checkout.ts`): every repository the Thread works in here, and the checkpoint the cloud began each
-from, which the account names (`applied`, in the order of their folders; `start` for a clone) and whose bundle it
-reads. From then each repository follows the cloud's and comes back merged from that checkpoint. One the cloud never
-had, since a clone brings the first repository alone, stays as it is here (`apart`). Where the account can't say, the
-machine's own list on the way back does, and the person's changes are weighed from the last commit both sides have.
+from, which the account names (`applied`; `start` for a clone) and whose bundle it reads. From then each repository
+follows the cloud's and comes back merged from that checkpoint. One the cloud never had, since a clone brings the first
+repository alone, stays as it is here (`apart`).
+
+A checkpoint is matched to its repository by what it is, never by its place in the list, since the person may have
+added or taken away a repository meanwhile. This device's record of the going-away note says which repository each was
+of (`CloudReadiness.gave`), else the commits the bundle builds on do. What the Thread works in here is worked out again
+until all of it is known, so a repository put back, a disk connected again or a folder the person chose for a project
+that moved counts the next time. While one the cloud has is missing here, the Thread stays there and the reason names it.
+
+Where the account can't say what the cloud began from, that same record does: a machine handed checkpoints applies
+every one of them or takes nothing. With no record either, the machine says which repositories it has, and the two
+sides are weighed from the last commit they share. That base is a guess, so a file one side deleted may be back. What
+was here is then kept whole on a branch beside the Thread's, and the person and the agent are told to check
+(`ReturnLanded.guessed`).
 
 A Thread continued from the main checkout has no worktree here until it comes back. Then its worktrees are made on its
-own branch, reading as the cloud began them, before the machine is asked for anything (`CloudMoves.home`); the cloud's
-work is laid there, and its conversations go on there. None of this writes the main checkout's files. If its folder or branch was
-taken meanwhile it gets the next free name, and worktrees that can't all be made are taken away again.
+own branch, reading as the cloud began them, before the machine is asked to let it go (`CloudMoves.home`); the cloud's
+work is laid there, and its conversations go on there. None of this writes the main checkout's files. If its folder or
+branch was taken meanwhile it gets the next free name. A conversation that can't go on in another folder stays in the
+main checkout, and it and the person are told where its work is (`ReturnLanded.apart`).
+
+The plan says where those worktrees will be before the first is made (`making`), and Git keeps each locked under words
+that name the return. So a try that failed, or a host that stopped, leaves nothing stray: the next one keeps them if
+they were whole, and takes them away otherwise. Taking one away never trusts an earlier check. It's checked, moved
+aside, checked again and only then removed, and one that something wrote in is kept and named (`discardWorktree`).
+
+The machine keeps a list of the repositories a continue brought (`mako-carry.json`), which a follow, a save and the way
+back read. One that arrived by an older Mako has none, so its host finds them around the first repository, leaving out
+any cloned since. A device whose Mako takes back only the first repository is refused while another holds work of the
+cloud's, because the return ends the machine.
 
 ### A folder with another path in the cloud
 

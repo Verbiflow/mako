@@ -5,6 +5,7 @@ import { z } from "zod"
 import { writeFileAtomically } from "@mako/lazy/atomic-file"
 import type { ListedContinue } from "@mako/protocol/continues"
 import type { OwnerAnswer, OwnerAsk } from "@mako/protocol/handoff"
+import type { ThreadMoveOutcome } from "../contracts/cloud-threads.js"
 import { errorMessage } from "../base/error-message.js"
 import { hostLog, hostWarn } from "../base/host-log.js"
 
@@ -25,8 +26,8 @@ type AwayNotesOptions = {
   /** Asks the account who owns each Session (`CloudAccount.owner`); undefined while signed out. */
   owner(): ((ask: OwnerAsk) => Promise<OwnerAnswer | "unserved">) | undefined
   deviceId(): Promise<string | undefined>
-  /** A continue took the Session: this Mac joins it and runs none of it here (`CloudMoves.joinContinue`). */
-  join(session: string, listed: ListedContinue): void
+  /** A continue took the Session: this Mac joins it and runs none of it here (`CloudMoves.joinContinue`). Answers how that went. */
+  join(session: string, listed: ListedContinue): Promise<ThreadMoveOutcome>
   /** Sessions let go here: each parked turn of theirs goes on here (`CloudMoves.unpark`). */
   released(): void
   /**
@@ -46,8 +47,10 @@ type AwayNotesOptions = {
  * owner check's other holds, these never give up by a timer: an offline Mac back from sleep waits, and only the
  * person runs one here anyway (`runHere`). Kept on disk, so a Mac that shut down holds them from its first moment.
  *
- * `departed`: a continue took it; this Mac joins that continue, which holds the Session while it runs. `yours` or
- * `unknown`: it's this Mac's to run, and its parked turns go on here.
+ * `departed`: a continue took it; this Mac joins that continue, and holds the Session until the join says where it is
+ * (moved, or kept here). A join that couldn't be settled leaves it held, and the next ask joins it again: let go, its
+ * parked turns and waiting messages would run here while the cloud runs the Thread. `yours` or `unknown`: it's this
+ * Mac's to run, and its parked turns go on here.
  */
 export class AwayNotes {
   readonly #options: AwayNotesOptions
@@ -144,7 +147,8 @@ export class AwayNotes {
   }
 
   /**
-   * Asks the account whose each held Session is, once at a time: a continue's are joined, the rest let go. Asked again
+   * Asks the account whose each held Session is, once at a time: a continue's are joined, and let go once they are; the
+   * rest are let go. Asked again
    * (on the next link, the next owner check, the job) while it can't be answered; nothing is let go meanwhile.
    */
   ask(): Promise<void> {
@@ -184,15 +188,26 @@ export class AwayNotes {
     }
     const deviceId = (await this.#options.deviceId()) ?? ""
     const at = new Date((this.#options.now ?? Date.now)()).toISOString()
-    let joined = 0
+    const here: string[] = []
     for (const word of answer.sessions) {
-      if (word.answer !== "departed" || this.#claimedSince(word.session, word.generation)) continue
-      joined += 1
-      this.#options.join(word.session, { op: word.op, phase: word.phase, from: deviceId, by: deviceId, cloudThread: word.cloudThread, at })
+      if (word.answer !== "departed" || this.#claimedSince(word.session, word.generation)) here.push(word.session)
+      else void this.#join(word.session, { op: word.op, phase: word.phase, from: deviceId, by: deviceId, cloudThread: word.cloudThread, at })
     }
-    await this.#release(answer.sessions.map((word) => word.session))
-    hostLog("away", "the account said whose the Sessions held as this Mac went away are", { sessions: answer.sessions.length, joined, here: answer.sessions.length - joined })
+    await this.#release(here)
+    hostLog("away", "the account said whose the Sessions held as this Mac went away are", { sessions: answer.sessions.length, joined: answer.sessions.length - here.length, here: here.length })
     this.#options.released()
+  }
+
+  /** Joins the continue that took `session`, which stays held until that says where the Session is. */
+  async #join(session: string, listed: ListedContinue): Promise<void> {
+    try {
+      const outcome = await this.#options.join(session, listed)
+      if (outcome.kind === "unsettled") return
+      await this.#release([session])
+      this.#options.released()
+    } catch (error) {
+      hostWarn("away", "a Session the cloud took couldn't be let go yet; it waits, and is asked about again", { session, error: errorMessage({ error }) })
+    }
   }
 
   /** Whether this Mac claimed `session` here at a generation past `generation` (`claimed`). */

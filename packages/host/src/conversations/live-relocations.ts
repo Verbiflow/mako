@@ -26,16 +26,18 @@ export class LiveRelocations {
    * there where its harness goes on in another folder (`resume.elsewhere`),
    * and otherwise starts there from its transcript. Returns the folder it
    * left, or undefined, with nothing changed, when it can't; the caller forks
-   * instead. `resumeMoved` proves the move.
+   * instead. `resumeMoved` proves the move. `closed`: one the person closed goes too, for when they open it again.
    */
-  async relocate(id: string, cwd: string): Promise<string | undefined> {
+  async relocate(id: string, cwd: string, { closed = false }: { closed?: boolean } = {}): Promise<string | undefined> {
     const resident = this.access.load(id)
-    if (!resident || this.relocates(resident).kind !== "now") return undefined
+    if (!resident) return undefined
+    const shut = closed && resident.snapshot.session.status === "closed" && this.goesElsewhere(activeBinding(resident))
+    if (!shut && this.relocates(resident).kind !== "now") return undefined
     const from = resident.snapshot.session.cwd
     if (from === cwd) return from
     if (resident.driver) await this.access.hibernate(resident, "workspace-move")
     const native = launched(activeBinding(resident))
-    if (resident.driver || resident.waking || resident.opening || resident.closing || (native && !this.access.reopens(resident))) return undefined
+    if (resident.driver || resident.waking || resident.opening || resident.closing || (native && !shut && !this.access.reopens(resident))) return undefined
     const { control } = resident.snapshot
     const ancestry = control?.ancestry
     const dropsFork = !native && control && ancestry?.nativeFork && !resumesElsewhere(this.access.dependencies.driver(ancestry.nativeFork.provider))
@@ -150,6 +152,11 @@ export class LiveRelocations {
     return relocation
   }
 
+  /** Whether nothing of it is stored against its folder yet, or its harness resumes a session in another. */
+  private goesElsewhere(binding: ReturnType<typeof activeBinding>): boolean {
+    return !launched(binding) || resumesElsewhere(this.access.dependencies.driver(binding.provider))
+  }
+
   private relocates(resident: Resident): Relocation {
     const { session } = resident.snapshot
     const binding = activeBinding(resident)
@@ -158,7 +165,7 @@ export class LiveRelocations {
       // Nothing of it is stored against its folder yet, so it starts wherever it is at its first launch.
       if (resident.driver) return { kind: "never", reason: "is starting its native session" }
     } else {
-      if (!resumesElsewhere(this.access.dependencies.driver(binding.provider)))
+      if (!this.goesElsewhere(binding))
         return { kind: "never", reason: `runs on ${binding.provider}, which doesn't resume a session in another folder` }
     }
     // A Fin owns another Thread and provider; pausing this one leaves it running in its own checkout.

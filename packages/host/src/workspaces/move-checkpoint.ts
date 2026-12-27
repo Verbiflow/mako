@@ -403,8 +403,10 @@ async function directoryIdentity(gitDir: string): Promise<string> {
 }
 
 /** Reserve a new path and name the exact commit before Git writes any files.
- * Never adopt a folder that appeared after the destination chose its name. */
-export async function createMoveWorktree(git: Git, repoRoot: string, path: string, peer = false): Promise<CreatedCheckout> {
+ * Never adopt a folder that appeared after the destination chose its name.
+ * `mark`: Git records the worktree locked under these words before it writes a file of it, so one left by a host that
+ * stopped, or by a hook that failed, is known for Mako's own (`markedWorktrees`) until the caller unlocks it. */
+export async function createMoveWorktree(git: Git, repoRoot: string, path: string, { peer = false, mark }: { peer?: boolean; mark?: string } = {}): Promise<CreatedCheckout> {
   await mkdir(dirname(path), { recursive: true, mode: 0o700 })
   await mkdir(path, { mode: 0o700 })
   let head = await run(git, { cwd: repoRoot, args: ["rev-parse", "--verify", "--quiet", "HEAD"], codes: [0, 1] })
@@ -415,7 +417,7 @@ export async function createMoveWorktree(git: Git, repoRoot: string, path: strin
     head = await run(git, { cwd: repoRoot, args: ["commit-tree", tree, "-m", "Empty device checkout"], env: FIXED })
   }
   if (!head) throw new MoveCheckpointError("no-commits", "Choose a checkout with a commit before moving.")
-  await git.output(repoRoot, ["worktree", "add", "--quiet", "--detach", path, head])
+  await git.output(repoRoot, ["worktree", "add", "--quiet", ...mark === undefined ? [] : ["--lock", "--reason", mark], "--detach", path, head])
   const gitDir = await git.output(path, ["rev-parse", "--absolute-git-dir"])
   return { gitDir, head, identity: await directoryIdentity(gitDir) }
 }
@@ -716,6 +718,38 @@ async function verifyFresh(git: Git, cwd: string, expected: CheckoutState, creat
     const changed = await git.run({ cwd, args: ["-c", "core.fsmonitor=false", "diff", "--quiet", "--no-ext-diff", expected.work, "--", ".", ...await withoutShared(git, cwd, expected.work)], env, codes: [0, 1], timeoutMs: TIMEOUT_MS })
     if (changed.code || !await holdsShared(git, cwd, env, { work: expected.work, committed: [expected.head, expected.index] })) throw unexpectedFiles()
     await protectLocalFiles((...args) => run(git, { cwd, args, env }), expected.work, expected, discard ? "discard" : "verify")
+  } finally {
+    await rm(scratch, { recursive: true, force: true })
+  }
+}
+
+/**
+ * Whether a worktree Mako was still making holds nothing but what Mako was putting there: its commit and staging area
+ * are one of `states`', and so is every file, whichever of them it was on its way from or to. A file not written yet
+ * takes nothing away from that. Throws for anything else, ignored files included.
+ */
+export async function verifyOnlyFrom(git: Git, cwd: string, states: readonly CheckoutState[]): Promise<void> {
+  const [index, head] = (await run(git, { cwd, args: ["rev-parse", "--path-format=absolute", "--git-path", "index", "HEAD"] })).split("\n")
+  if (!index || !states.some((state) => state.head === head)) throw new MoveCheckpointError("mismatch", "The worktree or branch changed.")
+  // One whose objects never came down was never being laid.
+  const known: CheckoutState[] = []
+  for (const state of states) if (await git.succeeds(cwd, ["cat-file", "-e", `${state.work}^{tree}`])) known.push(state)
+  const staged = await present(index)
+    ? await Promise.all(known.map((state) => git.run({ cwd, args: ["diff-index", "--cached", "--quiet", state.index, "--"], codes: [0, 1] })))
+    : []
+  if (staged.length && staged.every((each) => each.code !== 0)) throw new MoveCheckpointError("mismatch", "The staging area changed.")
+  const scratch = await mkdtemp(join(tmpdir(), "mako-verify-"))
+  try {
+    let foreign: Set<string> | undefined
+    for (const [at, state] of known.entries()) {
+      const env = { GIT_INDEX_FILE: join(scratch, `index-${at}`), GIT_OPTIONAL_LOCKS: "0" }
+      await run(git, { cwd, args: ["read-tree", state.work], env })
+      const changed = await run(git, { cwd, args: ["-c", "diff.autoRefreshIndex=true", "diff", "--name-only", "-z", "--no-renames", "--no-ext-diff", "--diff-filter=d", state.work, "--", "."], env })
+      const others = await run(git, { cwd, args: ["ls-files", "--others", "-z"], env })
+      const differs = new Set([...changed.split("\0"), ...others.split("\0")].filter(Boolean))
+      foreign = foreign ? new Set([...foreign].filter((path) => differs.has(path))) : differs
+    }
+    if (!foreign || foreign.size) throw unexpectedFiles()
   } finally {
     await rm(scratch, { recursive: true, force: true })
   }

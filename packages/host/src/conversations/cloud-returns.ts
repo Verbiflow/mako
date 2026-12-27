@@ -19,9 +19,9 @@ import { HandoffSchema, MoveIdSchema, RuntimeIdSchema, type ClaimReceipt, type E
 import { SessionIdSchema, ThreadIdSchema, type Actor, type SessionId, type ThreadId } from "../contracts/thread-identity.js"
 import type { CloudAccount } from "../usage/index.js"
 import type { PathMap, ThreadFileHistory } from "@mako/protocol"
-import { createMoveWorktree, CreatedCheckoutSchema, initialCheckout, type CreatedCheckout, verifyReturningWorktree, verifyMoveCheckpoint, prepareProjectCheckpoints, type ProjectCheckpoint, captureMoveCheckpoint, openCarry, planOutsideReturn, MoveCheckpointError, ProjectMissingError, returnOutside, sameCheckout, type CarriedNotes, type OpenedCarry, type OutsideReturned } from "../workspaces/index.js"
+import { discardWorktree, createMoveWorktree, CreatedCheckoutSchema, initialCheckout, type CreatedCheckout, verifyReturningWorktree, verifyMoveCheckpoint, prepareProjectCheckpoints, type ProjectCheckpoint, captureMoveCheckpoint, openCarry, planOutsideReturn, MoveCheckpointError, ProjectMissingError, returnOutside, sameCheckout, type CarriedNotes, type OpenedCarry, type OutsideReturned } from "../workspaces/index.js"
 import { cloudRuntimeOf, MovePlanSchema, namedUuid, onBranchHere, repositoriesHere, unplaced } from "./cloud-moves.js"
-import { bundled } from "./continued-checkout.js"
+import { bundled, withoutOne } from "./continued-checkout.js"
 import type { cloudRootOf } from "../contracts/cloud-folder.js"
 import { mapHere, placedInCloud, placesHere, thereOf } from "./cloud-place.js"
 import type { CloudWorktrees } from "./cloud-worktrees.js"
@@ -90,7 +90,7 @@ const KeptCheckoutSchema = z.object({ checkpoint: MoveCheckpointSchema, file: z.
 const ReplacementSchema = z.lazy(() => z.object({
   path: z.string(),
   checkpoint: MoveCheckpointSchema.optional(),
-  merge: z.object({ tree: z.string().regex(/^[0-9a-f]{40,64}$/), merged: z.array(z.string()), conflicts: z.array(z.string()), mine: z.string().optional() }).optional(),
+  merge: z.object({ tree: z.string().regex(/^[0-9a-f]{40,64}$/), merged: z.array(z.string()), conflicts: z.array(z.string()), mine: z.string().optional(), guessed: z.literal(true).optional() }).optional(),
 }))
 
 /** The checkout the write must yield, including the exact tree Git computed for a merge. */
@@ -135,6 +135,8 @@ const ReturnPlanSchema = z.lazy(() => z.object({
     merged: z.array(z.string()),
     conflicts: z.array(z.string()),
     mine: z.string().optional(),
+    guessed: z.literal(true).optional(),
+    apart: z.object({ folder: z.string(), conversations: z.array(z.string()) }).optional(),
     outside: z.object({
       placed: z.array(z.string()),
       removed: z.array(z.string()),
@@ -245,10 +247,16 @@ export type CloudReturnsOptions = {
    * project being in `project` now; throws while they can't be.
    */
   placed?(move: string, project?: string): Promise<z.infer<typeof MovePlanSchema>>
-  /** The worktree of a joined continue that was in the main checkout, made if it isn't (`CloudMoves.home`); its plan then. */
-  home?(move: string): Promise<z.infer<typeof MovePlanSchema>>
-  /** A conversation that worked in `from`, or inside it, goes on at the same place in `to`. */
-  goOn?(conversationId: string, from: string, to: string): Promise<void>
+  /**
+   * The worktree of a joined continue that was in the main checkout, made if it isn't (`CloudMoves.home`), its project
+   * being in `project` now; its plan then.
+   */
+  home?(move: string, project?: string): Promise<z.infer<typeof MovePlanSchema>>
+  /**
+   * A conversation that worked in `from`, or inside it, goes on at the same place in `to`. Answers false when it can't at
+   * all, so it stays where it was; throws while it only can't yet.
+   */
+  goOn?(conversationId: string, from: string, to: string): Promise<boolean>
   step(conversationId: string, move: string, step: ThreadReturnStep): void
   /** Where a Thread's files outside its worktree wait, when the person changed them here meanwhile: `<data root>/cloud/outside`. */
   outside?: string
@@ -628,49 +636,24 @@ export class CloudReturns {
     const git = this.#options.git
     for (const { path, repoRoot, created, origin } of project?.members ?? [{ path: take.here, origin: take.repository.url, ...take }]) {
       if (!existsSync(path)) continue
-      let location = path
-      try {
-        await verifyReturningWorktree(git, path, repoRoot, origin, created)
-        const repository = await git.openRepository(path)
-        if (!created || !repository || normalize(repository.gitDir) !== normalize(created.gitDir)) throw new Error("The worktree identity could not be verified.")
-        const entry = plan.laying?.find((each) => each.path === path)
-        const expected = entry ? expectedCheckout(entry) : initialCheckout(created).checkpoint
-        const privateFolder = await mkdtemp(join(dirname(path), ".mako-discard-"))
-        const isolated = join(privateFolder, "checkout")
-        try {
-          await repository.withLockedIndex(async () => {
-            await verifyMoveCheckpoint(git, path, expected, created, { discard: true })
-            // Git considers the machine's own unstaged edits dirty. Isolate the
-            // checkout first so no recursive delete can race a writer at its public path.
-            // A restart never repeats a removal. Keep both possible locations
-            // discoverable if the process stops between the move and its answer.
-            if (plan.phase === "staying") {
-              await this.#write({ ...plan, take: { ...take, retained: [...take.retained ?? [], path, isolated] } })
-            }
-            try {
-              await git.output(repoRoot, ["worktree", "move", path, isolated])
-            } finally {
-              if (existsSync(isolated)) location = isolated
-            }
-            try {
-              await verifyReturningWorktree(git, isolated, repoRoot, origin, created)
-              await verifyMoveCheckpoint(git, isolated, expected, created, { discard: true })
-            } catch (error) {
-              if (!existsSync(path)) {
-                await git.output(repoRoot, ["worktree", "move", isolated, path])
-                location = path
-              }
-              throw error
-            }
-            await git.output(repoRoot, ["worktree", "remove", "--force", isolated])
-          })
-        } finally {
-          await rmdir(privateFolder).catch(() => undefined)
-        }
-      } catch (error) {
-        hostWarn("returns", "a worktree was kept after a refused take", { move: plan.move, folder: location, error: errorMessage({ error }) })
-        take.retained = [...take.retained ?? [], location]
-      }
+      const entry = plan.laying?.find((each) => each.path === path)
+      const kept = await discardWorktree(git, {
+        path, repoRoot,
+        check: async (folder) => {
+          const repository = await git.openRepository(folder)
+          if (!created || !repository || normalize(repository.gitDir) !== normalize(created.gitDir)) throw new Error("The worktree identity could not be verified.")
+          await verifyReturningWorktree(git, folder, repoRoot, origin, created)
+          await verifyMoveCheckpoint(git, folder, entry ? expectedCheckout(entry) : initialCheckout(created).checkpoint, created, { discard: true })
+        },
+        // Git considers the machine's own unstaged edits dirty. A restart never repeats a removal. Keep both possible
+        // locations discoverable if the process stops between the move and its answer.
+        moving: async (isolated) => {
+          if (plan.phase === "staying") await this.#write({ ...plan, take: { ...take, retained: [...take.retained ?? [], path, isolated] } })
+        },
+      })
+      if (!kept) continue
+      hostWarn("returns", "a worktree was kept after a refused take", { move: plan.move, folder: kept.kept, error: errorMessage({ error: kept.error }) })
+      take.retained = [...take.retained ?? [], kept.kept]
     }
     if (project) await rmdir(project.folder).catch(() => undefined)
   }
@@ -718,7 +701,7 @@ export class CloudReturns {
 
   /** The Thread's worktree made ready to take it, by what the move that took it there recorded (`ready`); that move as it stands then. */
   async #ready(thread: ThreadId, before: z.infer<typeof MovePlanSchema>, project?: string): Promise<z.infer<typeof MovePlanSchema>> {
-    const forward = before.continued?.home && this.#options.home ? await this.#options.home(before.move) : before
+    const forward = before.continued?.home && this.#options.home ? await this.#options.home(before.move, project) : before
     this.#options.worktrees.roots(thread, repositoriesHere(forward))
     const primary = { path: forward.folder, url: forward.repository.url, branch: forward.branch, checkpoint: forward.checkpoint }
     const others = forward.others.map((other) => ({ ...other, branch: other.branch ?? (other.checkpoint && onBranchHere(other.checkpoint, forward, other).branch) }))
@@ -781,7 +764,11 @@ export class CloudReturns {
         await this.#verifyProject(plan)
         // Before its records are filed, and before anything can start here: its conversations work where its files are now.
         const home = plan.continued?.home
-        if (home) for (const { conversationId, begun } of plan.sessions) if (!begun) await this.#options.goOn?.(conversationId, home.from, home.to)
+        if (home) {
+          const stayed: string[] = []
+          for (const { conversationId, begun } of plan.sessions) if (!begun && await this.#options.goOn?.(conversationId, home.from, home.to) === false) stayed.push(conversationId)
+          if (stayed.length) this.#toldApart(plan, home.to, stayed)
+        }
         await this.#refile(plan)
         // Each session goes on here in the mode it ran in there, which the person may have changed meanwhile.
         for (const session of plan.sessions) if (session.modeId) this.#options.rememberMode?.(session.harness, session.nativeId, session.modeId)
@@ -823,6 +810,14 @@ export class CloudReturns {
     }
     step({ kind: "back", conversations: plan.sessions.map((session) => session.conversationId), ...plan.landed && { landed: plan.landed } })
     return { kind: "back", ...plan.landed && { landed: plan.landed } }
+  }
+
+  /** Its files came back to `folder`, where these conversations of it can't go on: the person and its agents are told. */
+  #toldApart(plan: ReturnPlan, folder: string, conversations: string[]): void {
+    const nothing: ReturnLanded = { merged: [], conflicts: [], outside: { placed: [], removed: [], waiting: [] } }
+    plan.landed = { ...plan.landed ?? nothing, apart: { folder, conversations } }
+    const note = `Your work from the cloud is in the worktree ${folder}, on its own branch. This conversation still works in the project's own folder, which doesn't have it: go on in the worktree.`
+    if (!plan.note?.includes(note)) plan.note = plan.note ? `${plan.note} ${note}` : note
   }
 
   /**
@@ -998,7 +993,7 @@ export class CloudReturns {
       let ahead: StagedRecords[] = []
       // How the work landed, repository by repository, and what came back from outside the worktree, read while the
       // carry was open.
-      const landed: Array<Pick<ReturnLanded, "merged" | "conflicts" | "mine">> = []
+      const landed: Array<Pick<ReturnLanded, "merged" | "conflicts" | "mine" | "guessed">> = []
       let carried: OpenedCarry | undefined
       const outsideBytes = new Map<string, Buffer>()
       try {
@@ -1026,6 +1021,8 @@ export class CloudReturns {
             // The account said the cloud began without it, so nothing here knows how to put the two together.
             if (forward.continued?.apart?.includes(repository.path)) throw new Error("The cloud has a repository of this project it wasn't given. Keep the Thread in the cloud.")
             if (!sent.has(repository.path)) {
+              // Its work there is nowhere else, and the return ends the machine.
+              if (forward.continued) throw withoutOne(repository.path, forward.project ?? forward.folder)
               hostWarn("returns", "the cloud's carry named a repository this Mac never sent; it isn't written", { move: plan.move, path: repository.path })
               continue
             }
@@ -1041,7 +1038,10 @@ export class CloudReturns {
         }
         // One the account couldn't say the cloud had, and it hadn't, stays as it is here.
         const brought = new Set(others.map(({ repository }) => repository.path))
-        if (forward.others.some((other) => !brought.has(other.path) && !(forward.continued && !(other.checkpoint && bundled(other.checkpoint))))) throw new Error("The return is missing part of the project. Keep the Thread in the cloud.")
+        if (forward.others.some((other) => !brought.has(other.path) && !(forward.continued && !(other.checkpoint && bundled(other.checkpoint)))))
+          throw new Error(forward.continued
+            ? "The cloud's machine started this Thread with an older Mako, which can send back only the first of its project's repositories. The Thread goes on there, with all of them. Bring it back once the machine has started again."
+            : "The return is missing part of the project. Keep the Thread in the cloud.")
         await worktrees.returnWrite(plan.cloudThread, async () => {
           const kept = plan.laying?.length ? plan.kept : await timed("kept", () => this.#keepAgain(plan))
           if (!kept) throw new Error("The original worktree copy is missing. Keep this Thread in the cloud.")
@@ -1053,9 +1053,9 @@ export class CloudReturns {
           canRestore = true
           for (const entry of plan.laying ?? []) {
             if (!entry.merge) continue
-            const { merged, conflicts, mine } = entry.merge
+            const { merged, conflicts, mine, guessed } = entry.merge
             const prefix = entry.path === plan.folder ? "" : entry.path + ": "
-            landed.push({ merged: merged.map((path) => prefix + path), conflicts: conflicts.map((path) => prefix + path), mine })
+            landed.push({ merged: merged.map((path) => prefix + path), conflicts: conflicts.map((path) => prefix + path), mine, guessed })
           }
         })
       } finally {
@@ -1114,7 +1114,7 @@ export class CloudReturns {
         placed: done.placed, removed: done.removed, waiting: done.waiting,
         ...done.unsent.length && { unsent: done.unsent }, ...done.failed.length && { failed: done.failed }, ...apart && { kept: waiting },
       }
-      const result: ReturnLanded = { merged: landed.flatMap((each) => each.merged), conflicts: landed.flatMap((each) => each.conflicts), ...mine && { mine }, outside }
+      const result: ReturnLanded = { merged: landed.flatMap((each) => each.merged), conflicts: landed.flatMap((each) => each.conflicts), ...mine && { mine }, ...landed.some((each) => each.guessed) && { guessed: true as const }, outside }
       // Said only when it wasn't simply laid down: the person's changes merged in, or anything from outside the worktree.
       if (result.merged.length || result.mine || done.placed.length || done.removed.length || done.waiting.length || done.unsent.length || done.failed.length) plan.landed = result
       const note = landedNote(result, waiting)
@@ -1568,7 +1568,8 @@ export function landedNote(landed: ReturnLanded, waiting: string): string | unde
   const clean = landed.merged.filter((path) => !conflicts.has(path))
   if (clean.length) lines.push(localWords(`While you worked in the cloud, the user changed ${clean.length === 1 ? "a file" : `${clean.length} files`} in this worktree on their Mac; Mako kept their changes beside yours: ${named(clean)}.`))
   if (conflicts.size) lines.push(`You and the user both changed ${named([...conflicts])}: ${conflicts.size === 1 ? "it holds" : "they hold"} Git's conflict markers, theirs as \`mako/merge/this-mac\` and yours as \`mako/merge/cloud\`. Resolve them before building on ${conflicts.size === 1 ? "it" : "them"}.`)
-  if (landed.mine) lines.push(`The user's own commits on this branch meanwhile are on \`${landed.mine}\`.`)
+  if (landed.guessed && landed.mine) lines.push(`Mako couldn't tell what you began from in the cloud, so something you or the user had removed since may be back. The user's worktree as it was before is on \`${landed.mine}\`: compare it with this one, and put right what differs by mistake.`)
+  else if (landed.mine) lines.push(`The user's own commits on this branch meanwhile are on \`${landed.mine}\`.`)
   if (landed.outside.waiting.length) lines.push(`Files outside the worktree that you changed in the cloud, and the user changed here meanwhile, kept the user's version; yours wait under ${waiting}: ${named(landed.outside.waiting)}.`)
   if (landed.outside.unsent?.length) lines.push(localWords(`Files you wrote outside the worktree in the cloud that never came from this Mac weren't put in place; they wait under ${waiting}: ${named(landed.outside.unsent)}.`))
   if (landed.outside.failed?.length) lines.push(`Files outside the worktree that couldn't be written back on the user's Mac: ${named(landed.outside.failed.map((each) => `${each.path} (${each.why})`))}.`)

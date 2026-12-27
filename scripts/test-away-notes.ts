@@ -4,6 +4,7 @@ import { join } from "node:path"
 import { test } from "node:test"
 import type { ListedContinue } from "@mako/protocol/continues"
 import type { OwnerAnswer, OwnerAsk } from "@mako/protocol/handoff"
+import type { ThreadMoveOutcome } from "@mako/host/contracts/cloud-threads"
 import { AwayNotes, GOING_LAPSES_MS } from "@mako/host/conversations/away-notes"
 import { ownerHold } from "@mako/host/conversations/owner-check"
 import { CloudHandOffs } from "@mako/host/conversations/cloud-handoffs"
@@ -18,7 +19,7 @@ import { testScratch } from "./lib/test-scratch.mjs"
 
 const sessions = { a: randomUUID(), b: randomUUID(), c: randomUUID() }
 
-function notes(answer: () => Promise<OwnerAnswer | "unserved">, file = join(testScratch("mako-away-"), "away.json")) {
+function notes(answer: () => Promise<OwnerAnswer | "unserved">, file = join(testScratch("mako-away-"), "away.json"), joins: () => Promise<ThreadMoveOutcome> = async () => ({ kind: "moved", cloudThread: "t-cloud" })) {
   const joined: Array<{ session: string; listed: ListedContinue }> = []
   const asked: OwnerAsk[] = []
   let released = 0
@@ -29,11 +30,17 @@ function notes(answer: () => Promise<OwnerAnswer | "unserved">, file = join(test
       return answer()
     },
     deviceId: async () => "8f1c1a52-6c2e-4d8e-9d1e-1b2b3c4d5e6f",
-    join: (session, listed) => void joined.push({ session, listed }),
+    join: async (session, listed) => {
+      joined.push({ session, listed })
+      return joins()
+    },
     released: () => void (released += 1),
   })
   return { away, joined, asked, file, released: () => released }
 }
+
+/** A join under way says where its Session is, and what waits on that has run. */
+const joined = () => new Promise((resolve) => setTimeout(resolve, 20))
 
 test("held with no timer, through a restart, while the account can't answer", async () => {
   let reachable = false
@@ -48,7 +55,7 @@ test("held with no timer, through a restart, while the account can't answer", as
   assert.ok(n.away.holds(sessions.a) !== undefined, "offline: still held, never given up")
   assert.equal(n.released(), 0)
   // A Mac that shut down and starts again holds it from its first moment.
-  const again = new AwayNotes({ file: n.file, owner: () => undefined, deviceId: async () => undefined, join: () => {}, released: () => {} })
+  const again = new AwayNotes({ file: n.file, owner: () => undefined, deviceId: async () => undefined, join: async () => ({ kind: "moved", cloudThread: "t-cloud" }), released: () => {} })
   assert.ok(again.holds(sessions.a) !== undefined, "read back from disk")
   reachable = true
   await n.away.ask()
@@ -68,8 +75,31 @@ test("departed joins the continue that took it; yours goes on here", async () =>
   await n.away.noted(randomUUID(), [{ session: sessions.a, generation: 3 }, { session: sessions.b, generation: 2 }])
   await n.away.ask()
   assert.deepEqual(n.joined.map((each) => ({ session: each.session, op: each.listed.op, cloudThread: each.listed.cloudThread, phase: each.listed.phase })), [{ session: sessions.a, op, cloudThread: "t-cloud", phase: "continued" }])
+  await joined()
   assert.equal(n.away.any(), false)
-  assert.equal(n.released(), 1)
+  assert.equal(n.released(), 2, "told once for the one that's here, and once the other is joined")
+})
+
+test("a Session the cloud took waits until its join says where it is, and is asked about again", async () => {
+  const outcomes: Array<() => Promise<ThreadMoveOutcome>> = [
+    async () => { throw new Error("the Thread's disk is away") },
+    async () => ({ kind: "unsettled", reason: "the account can't be reached" }),
+    async () => ({ kind: "moved", cloudThread: "t-cloud" }),
+  ]
+  const n = notes(async () => ({ sessions: [{ session: sessions.a, answer: "departed", generation: 4, cloudThread: "t-cloud", op: randomUUID(), phase: "continued" }] }), undefined, () => outcomes.shift()!())
+  await n.away.noted(randomUUID(), [{ session: sessions.a, generation: 3 }])
+  for (const what of ["it failed", "it isn't settled"]) {
+    const released = n.released()
+    await n.away.ask()
+    await joined()
+    assert.ok(n.away.holds(sessions.a) !== undefined, `${what}: held, so nothing of it runs here beside the cloud`)
+    assert.equal(n.released(), released + 1, `${what}: nothing more is let go`)
+    assert.ok(new AwayNotes({ file: n.file, owner: () => undefined, deviceId: async () => undefined, join: outcomes[0]!, released: () => {} }).holds(sessions.a) !== undefined, `${what}: through a restart too`)
+  }
+  await n.away.ask()
+  await joined()
+  assert.equal(n.away.holds(sessions.a), undefined, "joined: let go")
+  assert.equal(n.joined.length, 3)
 })
 
 test("a gateway with no owner answer took no note either: all let go", async () => {
@@ -105,7 +135,7 @@ test("going away, nothing asks the account until this Mac is back: it would say 
   const m = notes(async () => { throw new Error("offline") })
   m.away.going()
   await m.away.noted(randomUUID(), [{ session: sessions.b, generation: 1 }])
-  const again = new AwayNotes({ file: m.file, owner: () => async () => "unserved", deviceId: async () => undefined, join: () => {}, released: () => {} })
+  const again = new AwayNotes({ file: m.file, owner: () => async () => "unserved", deviceId: async () => undefined, join: async () => ({ kind: "moved", cloudThread: "t-cloud" }), released: () => {} })
   await again.ask()
   assert.equal(again.any(), false, "a new host asks, and a gateway with no owner answer lets it go")
 })
@@ -133,7 +163,7 @@ test("a going-away that didn't happen lapses two minutes after its note settled,
       return { sessions: [{ session: sessions.c, answer: "yours", generation: 1 }] }
     },
     deviceId: async () => undefined,
-    join: () => {},
+    join: async () => ({ kind: "moved", cloudThread: "t-cloud" }),
     released: () => {},
     now: () => now,
   })
@@ -168,7 +198,7 @@ test("a going-away cut short after parking (its flush throws) still settles: two
       return { sessions: [{ session: sessions.a, answer: "yours", generation: 1 }] }
     },
     deviceId: async () => undefined,
-    join: () => {},
+    join: async () => ({ kind: "moved", cloudThread: "t-cloud" }),
     released: () => {},
     now: () => now,
   })
