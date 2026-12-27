@@ -186,6 +186,7 @@ function SignedInView({ state, cloud }: { state: SignedIn; cloud: string | null 
   const identity = useDeskIdentity()
   const { account } = state
   const invited = account.entitlements.includes("cloud")
+  const desktop = state.device.kind === "desktop" && state.kept !== "fixture"
   return (
     <>
       <div className="flex flex-col gap-4 bg-raised/40 p-5">
@@ -229,14 +230,14 @@ function SignedInView({ state, cloud }: { state: SignedIn; cloud: string | null 
       <TurnOnCard />
 
       {invited ? <SyncSection /> : null}
-      {cloud && state.device.kind === "desktop" && state.kept !== "fixture" ? (
+      {cloud && desktop ? (
         <LocalSessions key={JSON.stringify([cloud, account.id, account.email, state.device.id, state.device.createdAt, state.connection, account.entitlements])}
           account={account.id} device={state.device.id} email={account.email} cloud={cloud} connected={state.connection === "connected"} />
       ) : null}
-      {cloud && state.device.kind === "desktop" && state.kept !== "fixture" && state.connection === "connected" ? (
+      {cloud && desktop && state.connection === "connected" ? (
         <RecentReading key={JSON.stringify([cloud, account.id, state.device.id, state.device.createdAt])} account={account.id} device={state.device.id} />
       ) : null}
-      {invited ? <CloudSignIns account={state.account.id} /> : null}
+      {desktop ? <AgentSignIns account={account.id} invited={invited} /> : null}
       {invited ? <HandOffSettings /> : null}
 
       <Browsers connection={state.connection} account={state.account.id} />
@@ -249,34 +250,31 @@ function SignedInView({ state, cloud }: { state: SignedIn; cloud: string | null 
   )
 }
 
-/**
- * Each agent's sign-in for the account's cloud machines: the one it has on this Mac. One that rotates is a single
- * sign-in for this Mac and the cloud, which keeps it fresh for both, so cloud Threads keep working while this Mac
- * sleeps; the rest are sent as they are. Nothing here signs in twice.
- */
-function CloudSignIns({ account }: { account: string }) {
+function AgentSignIns({ account, invited }: { account: string; invited: boolean }) {
   const signIns = useCloudAccount((store) => store.signIns)
   const busy = useCloudAccount((store) => store.busy === "share-sign-ins")
   const failure = useCloudAccount((store) => (store.failure?.action === "share-sign-ins" ? store.failure.message : undefined))
   useEffect(() => watchAccountDetail("sign-ins", account), [account])
-  const sharing = signIns?.sharing ?? true
-  const rows = sharing ? (signIns?.harnesses ?? []) : []
+  const sharing = signIns?.sharing ?? false
+  const rows = invited && sharing ? (signIns?.harnesses ?? []) : []
   const lapsing = rows.some((row) => !row.rotates && row.status === "sent" && hoursLeft(row.expiresAt) < 24)
   return (
     <div className="flex flex-col gap-2">
-      <Eyebrow>Agents in the cloud</Eyebrow>
+      <Eyebrow>Agent sign-ins</Eyebrow>
       <ListCard>
         <ListCardRow className="flex items-center justify-between gap-6">
           <div className="min-w-0">
-            <div className="text-ui font-medium">{localWords("Use this Mac's sign-ins")}</div>
+            <div className="text-ui font-medium">Share agent accounts</div>
             <p className="mt-0.5 max-w-[30rem] text-label leading-relaxed text-pretty text-muted-foreground">
-              {localWords("Cloud Threads run each agent as it's signed in here, and your other Macs sign in with the same sign-ins by themselves. Mako Cloud keeps them fresh everywhere, so cloud Threads keep working while this Mac sleeps.")}
+              Share all agent accounts you add here, including OAuth sign-ins and saved API keys, with your other devices.
+              Each device keeps its own account selection. To renew an expiring sign-in, the device that added it may need to be online.
+              {invited ? " Turning this on also shares sign-ins with cloud Threads." : null}
             </p>
           </div>
           <div className="flex shrink-0 items-center gap-2">
             {busy ? <Spinner className="size-3.5 text-faint" /> : null}
             <Toggle
-              label={localWords("Use this Mac's sign-ins in the cloud")}
+              label="Share agent accounts"
               on={sharing}
               disabled={!signIns || busy}
               onChange={() => void cloudAccount.shareSignIns(!sharing)}
