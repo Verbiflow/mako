@@ -6,7 +6,7 @@ import { chmod, mkdir, mkdtemp, readdir, readFile, readlink, rm, stat, symlink, 
 import { tmpdir } from "node:os"
 import { join, relative } from "node:path"
 import { Git } from "@mako/git"
-import { applyMoveCheckpoint, captureMoveCheckpoint, createMoveWorktree, prepareMoveCheckpoint, verifyMoveCheckpoint } from "@mako/host/workspaces/move-checkpoint"
+import { applyMoveCheckpoint, captureMoveCheckpoint, MoveCheckpointError, createMoveWorktree, prepareMoveCheckpoint, verifyMoveCheckpoint } from "@mako/host/workspaces/move-checkpoint"
 import { eachEntry } from "@mako/host/workspaces/shared-names"
 
 /**
@@ -345,7 +345,7 @@ try {
       [["n".repeat(256)], /can't hold a file/],
     ] as const) for (const [staged, work] of [[[], names], [names, names], [names, []]] as const) {
       const { file, checkpoint } = await incoming(staged, work)
-      await assert.rejects(prepareMoveCheckpoint(git, dest, file, checkpoint, { replace: true }), { kind: "mismatch", message: words, names: paths ?? names }, `${names.join(", ")}: refused wherever it's held, staged or on disk`)
+      await assert.rejects(prepareMoveCheckpoint(git, dest, file, checkpoint, { replace: true }), { kind: "mismatch", message: words, fix: { kind: "rename", there: paths ?? names } }, `${names.join(", ")}: refused wherever it's held, staged or on disk`)
       assert.deepEqual(await reading(dest), before, "nothing written")
     }
     // What Windows does hold: a long name of its own letters, one that only starts as a reserved one does, a submodule.
@@ -370,19 +370,31 @@ try {
     const input = (cwd: string, args: readonly string[], text: string, env: NodeJS.ProcessEnv = {}) =>
       execFileSync("git", [...args], { cwd, input: text, encoding: "utf8", env: { ...process.env, ...env } }).trim()
     const row = (cwd: string, path: string, text: string | null) =>
-      text === null ? `0 ${"0".repeat(40)}\t${path}\n` : `100644 ${input(cwd, ["hash-object", "-w", "--stdin"], text)}\t${path}\n`
+      text === null ? `0 ${"0".repeat(40)}\t${path}\n` : `${text.startsWith("-> ") ? "120000" : "100644"} ${input(cwd, ["hash-object", "-w", "--stdin"], text)}\t${path}\n`
     const both = { "A.txt": "upper", "a.txt": "lower", "b.txt": "beside", "Src/one": "1", "src/two": "2" }
     const enter = ["-c", "core.ignorecase=false", "update-index", "--add", "--index-info"]
     input(shared, enter, Object.entries(both).map(([path, text]) => row(shared, path, text)).join(""))
     sh(shared, "commit", "--quiet", "-m", "base")
     type Change = { [path: string]: string | null }
-    const changes: Array<[string, Change, "edited" | "staged" | "committed", held: string | undefined]> = [
+    /** `committed`: what the cloud committed of it before the rest. `held`: `a.txt` on disk after, or what's to be committed there first. */
+    const changes: Array<[string, Change, "edited" | "staged" | "committed", held: string | undefined | { commit: string[] }, committed?: Change]> = [
       ["a file beside them", { "b.txt": "x" }, "edited", "lower"],
       ["the one the disk doesn't hold", { "A.txt": "new upper" }, "edited", "new upper"],
       ["the one it holds", { "a.txt": "new lower" }, "edited", "new lower"],
       ["one, staged", { "A.txt": "new upper" }, "staged", "new upper"],
       ["one, committed", { "a.txt": "new lower" }, "committed", "new lower"],
       ["both, committed", { "A.txt": "new upper", "a.txt": "new lower" }, "committed", "new lower"],
+      ["both, staged", { "A.txt": "new upper", "a.txt": "new lower" }, "staged", "new lower"],
+      // One text fits on the disk: the one that's nowhere else, and with two such none is written.
+      ["both, in no commit", { "A.txt": "new upper", "a.txt": "new lower" }, "edited", { commit: ["A.txt", "a.txt"] }],
+      ["both, only the first in no commit", { "A.txt": "new upper" }, "edited", "new upper", { "a.txt": "new lower" }],
+      ["both, only the last in no commit", { "a.txt": "new lower" }, "edited", "new lower", { "A.txt": "new upper" }],
+      ["one again after its commit, the other committed", { "A.txt": "newer upper" }, "edited", "newer upper", { "A.txt": "new upper", "a.txt": "new lower" }],
+      ["one deleted, the other in no commit", { "a.txt": null, "A.txt": "new upper" }, "edited", "new upper"],
+      ["a new pair, in no commit", { "New.txt": "one", "new.txt": "two" }, "edited", { commit: ["New.txt", "new.txt"] }],
+      ["a new pair, one in no commit", { "New.txt": "one" }, "edited", "lower", { "new.txt": "two" }],
+      ["a link beside a file, in no commit", { "New.txt": "one", "new.txt": "-> a.txt" }, "edited", { commit: ["New.txt", "new.txt"] }],
+      ["a link in place of one, in no commit", { "A.txt": "-> b.txt" }, "edited", { commit: ["A.txt"] }],
       ["one renamed, which ends it", { "A.txt": null, "upper.txt": "upper" }, "committed", "lower"],
       ["one deleted", { "a.txt": null }, "edited", "upper"],
       ["both deleted", { "a.txt": null, "A.txt": null }, "committed", undefined],
@@ -391,7 +403,7 @@ try {
       ["one in each, committed", { "src/new": "n", "Src/other": "o" }, "committed", "lower"],
       ["an edit there", { "src/two": "22" }, "edited", "lower"],
     ]
-    await Promise.all(changes.map(async ([name, change, how, held], at) => {
+    await Promise.all(changes.map(async ([name, change, how, held, committed], at) => {
       const dest = join(root, `shared-${at}`)
       execFileSync("git", ["clone", "--quiet", shared, dest], { stdio: "ignore" })
       const scratch = await mkdtemp(join(root, "shared-out-"))
@@ -399,8 +411,12 @@ try {
       assert.equal(out.trees.work, sh(dest, "rev-parse", "HEAD^{tree}"), `${name}: nothing was changed here`)
       // What the machine's disk, which holds both, made of it.
       const index = { GIT_INDEX_FILE: join(scratch, "machine.index") }
-      const base = sh(dest, "rev-parse", "HEAD")
+      let base = sh(dest, "rev-parse", "HEAD")
       input(dest, ["read-tree", base], "", index)
+      if (committed) {
+        input(dest, enter, Object.entries(committed).map(([path, text]) => row(dest, path, text)).join(""), index)
+        base = sh(dest, "commit-tree", input(dest, ["write-tree"], "", index), "-p", base, "-m", "there first")
+      }
       const before = input(dest, ["write-tree"], "", index)
       input(dest, enter, Object.entries(change).map(([path, text]) => row(dest, path, text)).join(""), index)
       const after = input(dest, ["write-tree"], "", index)
@@ -411,11 +427,28 @@ try {
       sh(dest, "bundle", "create", "--quiet", bundle, "refs/mako/head", "refs/mako/index", "refs/mako/work")
       const bytes = await readFile(bundle)
       const back = { version: 1 as const, sha256: createHash("sha256").update(bytes).digest("hex"), bytes: bytes.length, ...made, branch: "main" }
+      if (typeof held === "object") {
+        const found = async () => [sh(dest, "rev-parse", "HEAD"), sh(dest, "status", "--porcelain"), await readFile(join(dest, "a.txt"), "utf8"), await readdir(dest)]
+        const was = await found()
+        await assert.rejects(applyMoveCheckpoint(git, dest, bundle, back, { replace: true }), (error: Error) => {
+          assert.ok(error instanceof MoveCheckpointError, `${name}: ${error.message}`)
+          assert.deepEqual(error.fix, { kind: "commit", there: held.commit }, name)
+          assert.match(error.message, /as one file, and more than one of them has changes in no commit/)
+          return true
+        })
+        assert.deepEqual(await found(), was, `${name}: nothing was written`)
+        return
+      }
       await applyMoveCheckpoint(git, dest, bundle, back, { replace: true })
       assert.equal(await readFile(join(dest, "a.txt"), "utf8").catch(() => undefined), held, `${name}: the file on disk`)
       await verifyMoveCheckpoint(git, dest, back)
       const again = await captureMoveCheckpoint(git, dest, await mkdtemp(join(root, "shared-again-")), undefined, back)
       assert.equal(again.trees.work, after, `${name}: reads as the cloud left it`)
+      // Someone's lay of the other one since would leave this one's text nowhere: that's no longer the checkpoint.
+      if (committed && change["A.txt"]) {
+        await writeFile(join(dest, "a.txt"), "new lower")
+        await assert.rejects(verifyMoveCheckpoint(git, dest, back), { kind: "mismatch", message: /the files differ/ })
+      }
     }))
     // A worktree made for a Thread is taken away again while it's as Git laid it, though Git calls one of the two changed.
     const fresh = join(root, "shared-fresh")

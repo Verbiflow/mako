@@ -1,5 +1,5 @@
 import { toast } from "sonner"
-import type { CloudGroupTarget, MoveAccess, MoveCarried, MoveTarget, ReturnLanded, ReturnProjectMissing, ThreadMoveOutcome, ThreadMoveStep, ThreadReturnOptions, ThreadReturnOutcome, ThreadReturnStep } from "@mako/host/contracts/cloud-threads"
+import type { CloudGroupTarget, MoveAccess, MoveCarried, MoveTarget, ReturnFix, ReturnLanded, ReturnProjectMissing, ThreadMoveOutcome, ThreadMoveStep, ThreadReturnOptions, ThreadReturnOutcome, ThreadReturnStep } from "@mako/host/contracts/cloud-threads"
 import type { ThreadHarnessCheck } from "@mako/host/contracts/cloud-harnesses"
 import { getMako, hasBridge } from "@/lib/bridge"
 import { acpStore, updateAcpConversation } from "@/state/acp-state"
@@ -52,7 +52,7 @@ interface CloudMovesState {
    * A way back refused because the cloud added files under names this computer can't hold, by the conversation it was
    * asked from: shown above the composer until its agent is `asked` to rename one and it's brought back, or put away.
    */
-  renames: Record<string, { paths: string[]; reason: string; asked?: true }>
+  fixes: Record<string, { fix: ReturnFix; reason: string; asked?: true }>
   /**
    * What keeps each Thread here before it moves to the cloud, by the conversation it was weighed for
    * (`mako:thread-harness-check`): its tree of agents, or a harness the cloud doesn't run, never a version. Read as its
@@ -66,7 +66,7 @@ interface CloudMovesState {
   followStopped: Record<string, { folders: string[]; at: number }>
 }
 
-export const cloudMovesStore = createStore<CloudMovesState>({ moves: {}, moving: {}, awayHeld: {}, checkoutStayed: {}, failedMoves: {}, returning: {}, missing: {}, renames: {}, harnesses: {}, followStopped: {} })
+export const cloudMovesStore = createStore<CloudMovesState>({ moves: {}, moving: {}, awayHeld: {}, checkoutStayed: {}, failedMoves: {}, returning: {}, missing: {}, fixes: {}, harnesses: {}, followStopped: {} })
 export const useCloudMoves = createHook(cloudMovesStore)
 
 /** Where a moved conversation's folder is, as the cloud router names a cloud Thread's (`CLOUD_FOLDER_WHERE`). */
@@ -485,7 +485,7 @@ export async function bringBack(conversationId: string, options?: ThreadReturnOp
 
 /** The host asked for a return, new or one it left unsettled: the window shows it packing until the host says more. */
 async function askReturn(conversationId: string, move: string, options?: ThreadReturnOptions): Promise<ThreadReturnOutcome> {
-  dismissRename(conversationId)
+  dismissFix(conversationId)
   threadReturnStepped(conversationId, move, { kind: "packing" })
   try {
     const outcome = await getMako().threadReturn(conversationId, move, options)
@@ -537,24 +537,28 @@ export function dismissMissingProject(conversationId: string): void {
   cloudMovesStore.set((state) => ({ ...state, missing: without(state.missing, conversationId) }))
 }
 
-/** What to ask the Thread's agent, in the cloud, so it renames one of the files that kept it there; asked once. */
-export function renameAsk(conversationId: string): string | undefined {
-  const entry = cloudMovesStore.get().renames[conversationId]
+/** What to ask the Thread's agent, in the cloud, so its files can come here; asked once. */
+export function fixAsk(conversationId: string): string | undefined {
+  const entry = cloudMovesStore.get().fixes[conversationId]
   if (!entry || entry.asked) return undefined
-  cloudMovesStore.set((state) => ({ ...state, renames: { ...state.renames, [conversationId]: { ...entry, asked: true } } }))
-  return renamePrompt(entry.paths)
+  cloudMovesStore.set((state) => ({ ...state, fixes: { ...state.fixes, [conversationId]: { ...entry, asked: true } } }))
+  return fixPrompt(entry.fix)
 }
 
 /** The person keeps the Thread in the cloud, or brings it back again. */
-export function dismissRename(conversationId: string): void {
-  cloudMovesStore.set((state) => ({ ...state, renames: without(state.renames, conversationId) }))
+export function dismissFix(conversationId: string): void {
+  cloudMovesStore.set((state) => ({ ...state, fixes: without(state.fixes, conversationId) }))
 }
 
-function renamePrompt(paths: readonly string[]): string {
-  const named = paths.map((path) => `\`${path}\``).join(" and ")
-  return paths.length > 1
-    ? `This work goes back to a Windows computer, which takes ${named} for one file. Rename all but one of them so no two differ only by case, and update what refers to them.`
-    : `This work goes back to a Windows computer, which can't hold a file named ${named}. Rename it, and update what refers to it.`
+/** Says what its agent can see and do there: its machine tells such names apart, and has none of the person's own files. */
+function fixPrompt(fix: ReturnFix): string {
+  const said = (paths: readonly string[]) => paths.map((path) => `\`${path}\``).join(" and ")
+  const goes = "This work goes back to a computer"
+  if (fix.kind === "commit") return `${goes} that keeps files whose names differ only by case as one file, so only one of their texts fits on its disk. Commit your changes to ${said(fix.there)}, so none is lost.`
+  if (fix.here?.length) return `${goes} that has a file you don't have, ${said(fix.here)}, and takes ${said(fix.there)} for the same file. Rename ${said(fix.there)} so the name differs by more than case, and update what refers to it.`
+  return fix.there.length > 1
+    ? `${goes} that takes ${said(fix.there)} for one file. Rename all but one of them so no two differ only by case, and update what refers to them.`
+    : `${goes} that can't hold a file named ${said(fix.there)}. Rename it, and update what refers to it.`
 }
 
 /** A step of a return, from the host. Back or stayed is said once, then the strip goes; unsettled stays shown. */
@@ -580,9 +584,9 @@ export function threadReturnStepped(conversationId: string, move: string, step: 
       // Said above the composer, where choosing the project's folder is, not in a toast that goes.
       const entry = { missing: step.missing, reason: step.reason }
       cloudMovesStore.set((state) => ({ ...state, missing: { ...state.missing, [conversationId]: entry } }))
-    } else if (step.rename) {
-      const entry = { paths: step.rename, reason: step.reason }
-      cloudMovesStore.set((state) => ({ ...state, renames: { ...state.renames, [conversationId]: entry } }))
+    } else if (step.fix) {
+      const entry = { fix: step.fix, reason: step.reason }
+      cloudMovesStore.set((state) => ({ ...state, fixes: { ...state.fixes, [conversationId]: entry } }))
     } else toast.message("It stayed in the cloud", { id: `return:${move}`, description: step.reason })
     return
   }

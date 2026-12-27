@@ -600,19 +600,25 @@ async function checkMoveState() {
     await w.api.moveToCloud("fork")
     assert.equal(w.calls.length, 2, "a confirmed return does not leave an obsolete outbound lock")
   })
-  await check("a name this computer can't hold keeps it in the cloud until its agent is asked, once, to rename it", async (make) => {
-    for (const [rename, words] of [[["docs/README", "docs/Readme"], /takes `docs\/README` and `docs\/Readme` for one file\. Rename all but one/], [["src/aux.ts"], /can't hold a file named `src\/aux\.ts`\. Rename it/]]) {
-      const w = make(() => ({ kind: "moved", cloudThread: "fixture-cloud" }), members(), () => ({ kind: "stayed", reason: "Windows can't hold it.", rename }))
+  await check("files this computer can't hold keep it in the cloud until its agent is asked, once, to rename or commit them", async (make) => {
+    for (const [fix, words] of [
+      [{ kind: "rename", there: ["docs/README", "docs/Readme"] }, /takes `docs\/README` and `docs\/Readme` for one file\. Rename all but one/],
+      [{ kind: "rename", there: ["src/aux.ts"] }, /can't hold a file named `src\/aux\.ts`\. Rename it/],
+      // Its machine has only `B.txt`: it hears which file is the person's, and which is its to rename.
+      [{ kind: "rename", there: ["B.txt"], here: ["b.txt"] }, /has a file you don't have, `b\.txt`, and takes `B\.txt` for the same file\. Rename `B\.txt`/],
+      [{ kind: "commit", there: ["A.txt", "a.txt"] }, /Commit your changes to `A\.txt` and `a\.txt`, so none is lost/],
+    ]) {
+      const w = make(() => ({ kind: "moved", cloudThread: "fixture-cloud" }), members(), () => ({ kind: "stayed", reason: "This Mac can't hold it.", fix }))
       await w.api.moveToCloud("c")
       const before = w.effects.length
       await w.api.bringBack("c")
-      assert.deepEqual(JSON.parse(JSON.stringify(w.state().renames.c)), { paths: rename, reason: "Windows can't hold it." })
+      assert.deepEqual(JSON.parse(JSON.stringify(w.state().fixes.c)), { fix, reason: "This Mac can't hold it." })
       assert.equal(w.effects.slice(before).some(([kind]) => kind === "message"), false, "said above the composer alone, not in a toast that goes")
-      assert.match(w.api.renameAsk("c"), words)
-      assert.equal(w.api.renameAsk("c"), undefined, "asked once")
-      assert.equal(w.state().renames.c.asked, true)
+      assert.match(w.api.fixAsk("c"), words)
+      assert.equal(w.api.fixAsk("c"), undefined, "asked once")
+      assert.equal(w.state().fixes.c.asked, true)
       void w.api.bringBack("c")
-      assert.equal(w.state().renames.c?.asked, undefined, "bringing it back asks the host afresh")
+      assert.equal(w.state().fixes.c?.asked, undefined, "bringing it back asks the host afresh")
     }
   })
   await check("mismatched return ID or address cannot acquire local ownership", async (make) => {
@@ -1323,30 +1329,36 @@ async function checkWindow() {
   await clickText('[data-thread-return="missing-project"]', "Locate project")
   await until(`document.querySelector('[data-run-place="local"]') !== null && !document.querySelector('[data-thread-return]')`, "back into the chosen project")
 
-  // 13b. The cloud added a name this computer can't hold: the strip says which and asks the agent there to rename it,
-  // then offers the way back, which comes.
-  await startThread("&return=names")
-  await until(`document.body.innerText.includes('Finished:')`, "the first turn ended")
-  await click('[data-run-place="local"]')
-  await until(`document.querySelector('[data-thread-move-offer]') !== null`, "the move offer")
-  await click('[data-thread-move-offer]')
-  await until(`document.querySelector('[data-run-place="cloud"]') !== null && !document.querySelector('[data-thread-move]')`, "moved")
-  await click('[data-run-place="cloud"]')
-  await until(`document.querySelector('[data-thread-return-offer]') !== null`, "the return offer")
-  await click('[data-thread-return-offer]')
-  await until(`document.querySelector('[data-thread-return="rename"]') !== null`, "the file name notice")
-  assert.match(await text('[data-thread-return="rename"]'), /A file name keeps it in the cloud[\s\S]*Still in the cloud[\s\S]*Ask the agent to rename one/)
-  await both("return-rename", ['[data-thread-return]', '[data-run-place]'])
-  await click('[data-thread-return="rename"] button[aria-label="More about this"]')
-  await until(`document.querySelector(${JSON.stringify(popover)})?.innerText.includes('docs/README.md and docs/Readme.md')`, "which names")
-  await both("return-rename-detail", [popover, '[data-thread-return]'])
-  await escape()
-  await clickText('[data-thread-return="rename"]', "Ask the agent to rename one")
-  await until(`document.body.innerText.includes('for one file. Rename all but one of them')`, "the agent is asked")
-  await until(`document.querySelector('[data-thread-return="renaming"]') !== null`, "the way back offered once it's renamed")
-  await both("return-renaming", ['[data-thread-return]', '[data-run-place]'])
-  await clickText('[data-thread-return="renaming"]', "Bring back")
-  await until(`document.querySelector('[data-run-place="local"]') !== null && !document.querySelector('[data-thread-return]')`, "back once renamed")
+  // 13b. The cloud's files have names this computer can't hold, or are one file here with changes in no commit: the
+  // strip says which and asks the agent there to rename or commit them, then offers the way back, which comes.
+  for (const [scene, kind, title, ask, prompt] of [
+    ["names", "rename", "A file name keeps it in the cloud", "Ask the agent to rename one", "for one file. Rename all but one of them"],
+    ["uncommitted", "commit", "Changes in no commit keep it in the cloud", "Ask the agent to commit", "Commit your changes to"],
+  ]) {
+    const strip = `[data-thread-return="${kind}"]`
+    await startThread(`&return=${scene}`)
+    await until(`document.body.innerText.includes('Finished:')`, "the first turn ended")
+    await click('[data-run-place="local"]')
+    await until(`document.querySelector('[data-thread-move-offer]') !== null`, "the move offer")
+    await click('[data-thread-move-offer]')
+    await until(`document.querySelector('[data-run-place="cloud"]') !== null && !document.querySelector('[data-thread-move]')`, "moved")
+    await click('[data-run-place="cloud"]')
+    await until(`document.querySelector('[data-thread-return-offer]') !== null`, "the return offer")
+    await click('[data-thread-return-offer]')
+    await until(`document.querySelector(${JSON.stringify(strip)}) !== null`, `the ${kind} notice`)
+    assert.match(await text(strip), new RegExp(`${title}[\\s\\S]*Still in the cloud[\\s\\S]*${ask}`))
+    await both(`return-${kind}`, ['[data-thread-return]', '[data-run-place]'])
+    await click(`${strip} button[aria-label="More about this"]`)
+    await until(`document.querySelector(${JSON.stringify(popover)})?.innerText.includes('docs/README.md and docs/Readme.md')`, "which names")
+    await both(`return-${kind}-detail`, [popover, '[data-thread-return]'])
+    await escape()
+    await clickText(strip, ask)
+    await until(`document.body.innerText.includes(${JSON.stringify(prompt)})`, "the agent is asked")
+    await until(`document.querySelector('[data-thread-return="fixing"]') !== null`, "the way back offered once it's done")
+    await both(`return-${kind}-asked`, ['[data-thread-return]', '[data-run-place]'])
+    await clickText('[data-thread-return="fixing"]', "Bring back")
+    await until(`document.querySelector('[data-run-place="local"]') !== null && !document.querySelector('[data-thread-return]')`, "back once it's done")
+  }
 
   // 14. A way back left unsettled says who it waits on, the cloud or this Mac, and asking again settles it.
   for (const waitsOn of ["cloud", "here"]) {
