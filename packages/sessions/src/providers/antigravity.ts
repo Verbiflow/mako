@@ -3,7 +3,6 @@ import { readdir, readFile, stat } from "node:fs/promises"
 import { homedir } from "node:os"
 import { basename, dirname, join, relative } from "node:path"
 import { onWindows } from "../platform.js"
-import { fileURLToPath } from "node:url"
 import { z } from "zod"
 import { withoutMakoFraming, type Entry, type ThreadRef } from "../format.js"
 import { WIRE, WireReader } from "../proto-wire.js"
@@ -13,6 +12,7 @@ import { agyArtifact, agyCommandOutput, agyMcpName, agyPlanEntries, agyProxiedCa
 import { tokenSum, type HarnessTokens } from "../harnesses/tokens.js"
 import type { NativeStores } from "../read-only-sqlite.js"
 import { carryOnEvent, compactionEvent, retriesEvent, TURN_FAILED, turnFailedEvent, usageLimitEvent, type TranscriptEvent } from "../events.js"
+import { agyFolder } from "./antigravity-workspace.js"
 import type { NativeFile, SessionProvider } from "./types.js"
 import { CHILD_LIMIT, type ChildTranscript } from "../children.js"
 import { backgroundCommandTurn, causeBody, subagentTurn, type ProviderTurnCause } from "../provider-turn.js"
@@ -926,7 +926,7 @@ export class AntigravityProvider implements SessionProvider {
       const childOf = parent?.parent_conversation_id ? { nativeId: parent.parent_conversation_id, path: join(dirname(file.path), parent.parent_conversation_id + ".db") }
         : workflow ? { nativeId: workflow.parent, path: join(dirname(file.path), workflow.parent + ".db"), ...workflow.toolId && { toolId: workflow.toolId } } : undefined
       return { harness: this.harness, nativeId, path: file.path, title: row.title || row.preview.slice(0, 120) || (childOf && parent?.agent_name) || "",
-        cwd: uri?.startsWith("file:") ? fileURLToPath(uri) : undefined, updatedAt: row.last_modified_time, bytes: file.bytes, ...(childOf && { childOf }) }
+        cwd: uri && agyFolder(uri), updatedAt: row.last_modified_time, bytes: file.bytes, ...(childOf && { childOf }) }
     } finally { db.close() }
   }
   /**
