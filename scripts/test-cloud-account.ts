@@ -3373,7 +3373,7 @@ test("a quiet note names where a machine holds a folder it can't make only to a 
     // This device's own folder, its user being `mako`: one path for both places, whatever it looks like.
     { thread: "t-mako", checkpoint: { ...checkpoint, standby: "t-d" }, project: "/home/mako/projects/acme/api", projectFrom: "/home/mako/projects/acme/api", sessions: sessions() },
   ] })
-  const says: { cloudPlace?: boolean } = {}
+  const says = { cloudPlace: false }
   const cloud = await fakeCloud({ says })
   let max = CLOUD_PLACE_LINK_VERSION - 1
   const rolling: CloudRuntime = {
