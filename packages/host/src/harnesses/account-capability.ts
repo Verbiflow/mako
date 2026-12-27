@@ -8,6 +8,7 @@ import type {
   ResetCreditOutcome,
   SelectedAccount,
 } from "../contracts/accounts.js"
+import type { DeviceAccountAdapter } from "./device-accounts.js"
 import type { CloudSignInCapability } from "./cloud-sign-in.js"
 import type { ProviderCapability } from "./registry.js"
 import type { CredentialHold } from "./credential-revisions.js"
@@ -63,6 +64,7 @@ interface AccountCapabilityBase
 
 interface SelectableAccounts extends AccountCapabilityBase {
   mode: "selectable"
+  deviceAccounts?: DeviceAccountAdapter
   addApiKey?(name: string, key: string): Promise<void>
   /** What its provider calls the key `addApiKey` takes, "Gemini API key": a key's account is named by it (`apiKeyLabel`). */
   keyName?: string

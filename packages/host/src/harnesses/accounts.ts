@@ -225,7 +225,7 @@ export class HarnessAccounts {
   private route: ((provider: string, env: NodeJS.ProcessEnv, launching?: LaunchingThread) => Promise<RoutedEnv>) | undefined
   private runtime: ((provider: string, env: NodeJS.ProcessEnv, starting: boolean) => Promise<NodeJS.ProcessEnv>) | undefined
   private login: Pick<LoginPath, "fresh" | "merge"> | undefined
-  private readonly capabilities: ProviderRegistry<ProviderAccountCapability>
+  readonly capabilities: ProviderRegistry<ProviderAccountCapability>
 
   constructor(capabilities: ProviderRegistry<ProviderAccountCapability>, root: AccountRoot, revisions = new CredentialRevisions()) {
     this.capabilities = capabilities
@@ -1034,7 +1034,7 @@ export class HarnessAccounts {
    * between the change and the forgetting. `account` is the account it changes, or null for the selection: input for
    * that account, or for whichever is selected, isn't admitted until it is over.
    */
-  private changing<T>(provider: string, account: string | null, run: () => Promise<T>): Promise<T> {
+  changing<T>(provider: string, account: string | null, run: () => Promise<T>): Promise<T> {
     const task = this.mutate(provider, async () => {
       this.revisions.forget(provider)
       try {

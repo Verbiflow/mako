@@ -174,7 +174,19 @@ export class AccountRoot {
    * `prepare`d. A failure on the way removes it, so a sign-in that never started leaves no account behind.
    */
   async started<T>(provider: string, name: string, prepare: (dir: string) => Promise<T>): Promise<T> {
-    const dir = this.dir(provider, cleanAccountName(name))
+    return this.stage(provider, cleanAccountName(name), prepare)
+  }
+
+  /** Imports may also have a key account's name. Only publish the row once the whole profile is readable. */
+  async imported(provider: string, name: string, prepare: (dir: string) => Promise<void>): Promise<void> {
+    await this.stage(provider, name, async dir => {
+      await prepare(dir)
+      await clearLoginPending(dir)
+    })
+  }
+
+  private async stage<T>(provider: string, name: string, prepare: (dir: string) => Promise<T>): Promise<T> {
+    const dir = this.dir(provider, name)
     await mkdir(this.provider(provider), { recursive: true, mode: 0o700 })
     await mkdir(dir, { mode: 0o700 })
     try {
