@@ -2,7 +2,7 @@ import type { ChildProcessWithoutNullStreams } from "node:child_process"
 import { z } from "zod"
 
 const limit = 1024 * 1024
-const tree = z.array(z.strictObject({ role: z.string().min(1), name: z.string(), value: z.string().optional() }))
+const tree = z.lazy(() => z.array(z.strictObject({ role: z.string().min(1), name: z.string(), value: z.string().optional() })))
 
 function words(...values: number[]) {
   const bytes = Buffer.alloc(values.length * 4)

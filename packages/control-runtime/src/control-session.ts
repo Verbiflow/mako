@@ -1,3 +1,4 @@
+import { CuLease } from "./cu-lease.js"
 import { controlReplDocumentation, deviceHelp, recordingMotionHelp } from "./control-agent-docs.js"
 import type { JsonObject, JsonValue } from "./json.js"
 import {
@@ -862,12 +863,14 @@ export interface PageRoute {
 }
 
 export function createControlSession(
-  backend?: ComputerBackend,
+  backend?: ComputerBackend | CuLease,
   taskId = process.env.MAKO_TASK_ID ?? randomUUID(),
   connectDriver: ComputerDriverConnector = connectMcpComputerDriver,
   options: ControlSessionOptions = {}
 ) {
   const unified = options.surface !== "driver"
+  if (backend instanceof CuLease && !unified)
+    throw new ControlFault("cu-unavailable", "CU requires a unified Control session.", "not-dispatched")
   const namespace = unified ? "control" : "computer"
   const observations = new ComputerObservationClient(options.previewEnvironment)
   const nativePointerGeometry = new NativePointerGeometry()
@@ -881,7 +884,7 @@ export function createControlSession(
   let closed = false
   let starting: Promise<Tool[]> | undefined
   /** The driver this session reaches: the one it started with, or the one its first computer use was granted. */
-  let driverGrant = backend
+  let driverGrant = backend instanceof CuLease ? backend.claim(taskId, options.previewEnvironment) : backend
   /** What the session's next program output says first: that a desktop started for it. */
   let desktopNote: string | undefined
   let runtime: ControlProgramRuntime | undefined
@@ -1221,7 +1224,7 @@ export function createControlSession(
       if (!driver) return []
       let connection: ComputerDriverClient
       try {
-        connection = "broker" in driver ? await connectBrokeredDriver(driver) : await connectDriver(driver)
+        connection = driver instanceof CuLease ? driver : "broker" in driver ? await connectBrokeredDriver(driver) : await connectDriver(driver)
       } catch (error) {
         throw new ControlFault(
           "driver-unavailable",
@@ -3283,6 +3286,13 @@ export function createControlSession(
     let outcome = "unknown"
     let fault: string | null = null
     try {
+      if (driverGrant instanceof CuLease) {
+        const allowed = action === "status" || action === "help" ||
+          (action === "native" && (command.name === "get_window_state" || command.name === "click")) ||
+          ((action === "observe" || action === "dispatch") && target.data?.kind === "window")
+        if (!allowed)
+          throw new ControlFault("cu-unavailable", "This local CU session only observes its window and activates approved controls.", "not-dispatched")
+      }
       const value = await dispatchControl(action, command, signal)
       outcome = "completed"
       return value
@@ -3676,6 +3686,7 @@ export function createControlSession(
     close(): Promise<void> {
       return (finishing ??= (async () => {
         closed = true
+        if (backend instanceof CuLease) backend.stop()
         stopped.abort()
         const pendingConnection = starting
         observations.close()
