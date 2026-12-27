@@ -2,7 +2,7 @@ import type { ThreadStore } from "../threads/index.js"
 import { callDigest, type CarriedAuth } from "@mako/protocol/device-trust"
 import { captureLeaving, checkoutWork, SecretScan, unpushedSecret } from "./cloud-checkpoints.js"
 import { mapThere, placedInCloud, sessionThere, thereOf } from "./cloud-place.js"
-import { cloudRootOf } from "../contracts/cloud-folder.js"
+import { cloudHolds, cloudRootOf } from "../contracts/cloud-folder.js"
 import { historyFor } from "../attribution/index.js"
 import { memberPath, projectMembers } from "./placed-checkouts.js"
 import { checkProjectSlots } from "./device-project.js"
@@ -484,6 +484,8 @@ export type CloudMovesOptions = {
    * (`ThreadWorktreeMoves.planned`): its folder, and the repository there it's a worktree of.
    */
   planned?(conversationId: string): Promise<PlannedCheckout | undefined>
+  /** The folder every worktree made here goes in (`ThreadWorktreeService.root`), for one `planned` can't name. */
+  worktreesIn?(): string | undefined
   /** Where a cloud machine holds a Thread's folder: `cloudRootOf`, which a test whose checkouts are temporary ones replaces. */
   cloudRoot?: typeof cloudRootOf
   /** The Thread's paths outside its folder that its journal ties to it (`Attribution.changes`' footprint, with evidence). */
@@ -1401,11 +1403,9 @@ export class CloudMoves {
 
   /**
    * Refuses a Thread whose sessions the cloud can't go on with, its folder having another path there: read from what the
-   * cloud makes machines from, before the Thread goes onto its own branch and before a machine starts. `at` is its
-   * worktree, the one its own branch would get when it's in the main checkout.
+   * cloud makes machines from, before the Thread goes onto its own branch and before a machine starts.
    */
-  async #opensThere(at: { folder: string; project?: string; url: string }, sessions: readonly PlanSession[]): Promise<void> {
-    if (this.#cloudRoot(at.folder, at.project, at.url).cloudRoot === undefined) return
+  async #opensThere(sessions: readonly PlanSession[]): Promise<void> {
     const opens = await this.#options.foreignFolder?.() ?? []
     const harness = sessions.find((session) => !opens.includes(session.harness))?.harness
     if (harness === undefined) return
@@ -1507,8 +1507,13 @@ export class CloudMoves {
     if (repository && !to) await checkMoveAccess({ isPublic: this.#options.repositoryIsPublic ?? ((url) => publicOnGitHub(url)), ...account.githubAccess && { access: (url) => account.githubAccess!(url) } }, [repository.url, ...others.map((other) => other.url)])
     const onto = own || to ? undefined : await this.#options.planned?.(conversationId)
     const first = onto?.repositories[0]
-    if (onto && first) await this.#opensThere({ folder: first.folder, project: onto.project, url: (await this.#options.repositoryOf(first.root)).url }, sessions)
-    else if (own && repository && !to) await this.#opensThere({ folder, project, url: repository.url }, sessions)
+    // Another path there is its worktree's, or the one its own branch would get: when no name can be told for that one
+    // yet (every plain one is taken), the folder it goes in says enough.
+    const madeIn = own || to ? undefined : this.#options.worktreesIn?.()
+    const apart = onto && first ? this.#cloudRoot(first.folder, onto.project, (await this.#options.repositoryOf(first.root)).url).cloudRoot !== undefined
+      : own ? !to && repository !== undefined && this.#cloudRoot(folder, project, repository.url).cloudRoot !== undefined
+      : madeIn !== undefined && !cloudHolds(madeIn)
+    if (apart) await this.#opensThere(sessions)
     if (checkout === "later") return { thread: placed.thread, sessions, folder, ...repository && { repository }, ...onto && { onto } }
     if (!repository) throw new Error(`A Thread moves to ${to ? "another device" : "the cloud"} from its own worktree. Move it into one first; the main checkout stays here.`)
     const plan: Plan = { move, thread: placed.thread, asked: conversationId, cloudThread: this.#options.newCloudThread(), folder, repository, others, sessions, phase: "preparing", began: Date.now(), timings: {} }
