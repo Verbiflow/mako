@@ -118,6 +118,8 @@ const REPOSITORY = "https://github.com/octocat/Hello-World"
  */
 const OWNER = JSON.stringify(["https://example.com", "account"])
 const OTHER = JSON.stringify(["https://example.com", "other"])
+/** Where the cloud holds a folder a person's Mac has: its own path. */
+const samePath = ({ folder, project }: { folder: string; project?: string }) => project ?? folder
 /** A journal's owner row, or none. */
 const OwnerRowSchema = z.lazy(() => z.object({ owner: z.string() }).optional())
 
@@ -270,6 +272,8 @@ function setup(name: string, options: { worktree?: boolean; branch?: string; ign
     folder: join(folder, "returns"),
     moves: join(folder, "moves"),
     git,
+    // The checkouts here are in the temporary folder, which stands in for a person's, unless a case says where (`at`).
+    ...!options.at && { cloudRoot: samePath },
     account: () => account,
     threads: () => threads,
     claim: (input) => {
@@ -572,6 +576,8 @@ try {
   for (const [name, project, added, refusal, rename] of [
     ["place-volume", join(root, "volume", "shop"), "b.txt", undefined, undefined],
     ["place-windows", "C:\\work\\shop", "b.txt", undefined, undefined],
+    // A Mako from before `cloudRoot` wrote the move's record back without it.
+    ["place-lost", "C:\\work\\lost", "b.txt", undefined, undefined],
     ["place-case", "C:\\work\\case", "A.txt", /Windows can't hold both A\.txt and a\.txt/, ["A.txt", "a.txt"]],
     ["place-reserved", "C:\\work\\reserved", "src/aux.ts", /Windows can't hold a file named "aux\.ts" \(src\/aux\.ts\)/, ["src/aux.ts"]],
     // Neither side holds both names: the person's file and the cloud's meet only once they're merged.
@@ -587,7 +593,7 @@ try {
     await s.sentNow()
     const base = await captureMoveCheckpoint(git, lib, mkdtempSync(join(s.folder, "base-")))
     s.cloud.checkpoints.set(base.checkpoint.sha256, base.file)
-    s.forward((plan) => ({ ...plan, takesCarry: true, project, cloudRoot: there, others: [{ path: lib, url: REPOSITORY, checkpoint: base.checkpoint }] }))
+    s.forward((plan) => ({ ...plan, takesCarry: true, project, ...name !== "place-lost" && { cloudRoot: there }, others: [{ path: lib, url: REPOSITORY, checkpoint: base.checkpoint }] }))
     // Both of the machine's clones went on; the second gained a file by its name in the index alone, which any disk holds.
     const second = join(s.folder, "machine", "lib")
     sh(root, "clone", "--quiet", s.remote, second)
@@ -777,6 +783,7 @@ try {
       folder: join(s.folder, "follow"),
       moves: join(s.folder, "moves"),
       git,
+      cloudRoot: samePath,
       readCheckpoint: async (_cloudThread, sha256, file) => {
         heard()
         await released
@@ -1311,6 +1318,7 @@ try {
       const before = s.files()
       const follow = new CloudFollow({
         folder: join(s.folder, "follow"), moves: join(s.folder, "moves"), git, worktrees: s.owner,
+        cloudRoot: samePath,
         readCheckpoint: async () => assert.fail("no download for a different checkout"),
         callThread: async () => assert.fail("no follow request for a different checkout"),
         returning: () => false, stopped: () => assert.fail("identity changed"),

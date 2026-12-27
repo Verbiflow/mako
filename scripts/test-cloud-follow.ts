@@ -85,6 +85,8 @@ try {
 
   const follow = new CloudFollow({
     folder: join(root, "follow"),
+    // The checkouts here are in the temporary folder, which stands in for a person's.
+    cloudRoot: ({ folder, project }) => project ?? folder,
     moves,
     git,
     readCheckpoint: async (_cloudThread, sha256, file) => copyFileSync(bundles.get(sha256) ?? "/missing", file),

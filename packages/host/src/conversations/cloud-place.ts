@@ -2,6 +2,7 @@ import { drivePath } from "@mako/protocol/local-folder"
 import type { PathMap } from "@mako/protocol/attribution"
 import { kept, movedPath, within } from "../base/path-style.js"
 import { realPath } from "../base/real-folders.js"
+import { cloudRootOf } from "../contracts/cloud-folder.js"
 
 /**
  * A moved Thread's checkout in its two places: here, and on its cloud machine. They share one path unless the cloud
@@ -15,6 +16,23 @@ export type CloudPlace = {
   project?: string
   /** Where the machine holds `project`, or `folder` without one; absent when it's the same path. */
   cloudRoot?: string
+}
+
+/**
+ * A saved move of a Thread to the cloud with its `cloudRoot`: as it was recorded, or worked out again (`rootOf`) for a
+ * record a Mako from before it wrote back without it. The recorded one goes first: a repository can be renamed since.
+ */
+export function placedInCloud<Plan extends CloudPlace & { repository: { url: string }; to?: unknown }>(plan: Plan, rootOf = cloudRootOf): Plan {
+  if (plan.to !== undefined || plan.cloudRoot !== undefined) return plan
+  const { folder, project, repository } = plan
+  let cloudRoot: string
+  try {
+    cloudRoot = rootOf({ folder, ...project !== undefined && { project }, repository: repository.url })
+  } catch {
+    // No cloud machine was ever made for it: it isn't on GitHub.
+    return plan
+  }
+  return cloudRoot === (project ?? folder) ? plan : { ...plan, cloudRoot }
 }
 
 /** One spelling of a folder here: a Windows drive's without its extended prefix, with `\` and a capital letter. */

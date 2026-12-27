@@ -9,7 +9,8 @@ import { hostLog, hostWarn } from "../base/host-log.js"
 import { decodeRuntimeValue, type EncodedValue } from "../contracts/runtime-value.js"
 import { verifyReturningWorktree, prepareProjectCheckpoints, captureMoveCheckpoint, sameCheckout, type ProjectCheckpoint, MoveCheckpointError } from "../workspaces/index.js"
 import { MovePlanSchema, onBranchHere } from "./cloud-moves.js"
-import { placesHere, thereOf } from "./cloud-place.js"
+import type { cloudRootOf } from "../contracts/cloud-folder.js"
+import { placedInCloud, placesHere, thereOf } from "./cloud-place.js"
 import type { CloudWorktrees } from "./cloud-worktrees.js"
 
 /**
@@ -49,6 +50,8 @@ type CloudFollowOptions = {
   returning(cloudThread: string): boolean
   /** The owner of the worktrees' writes, which the way back writes through too. */
   worktrees: CloudWorktrees
+  /** Where a cloud machine holds a Thread's folder: `cloudRootOf`, which a test whose checkouts are temporary ones replaces. */
+  cloudRoot?: typeof cloudRootOf
   /** Following stopped: the person changed the worktree here (`edited`), said to the windows. */
   stopped(cloudThread: string, state: FollowState): void
 }
@@ -210,7 +213,7 @@ export class CloudFollow {
     for (const name of await readdir(this.#options.moves).catch(() => [])) {
       if (!name.endsWith(".json")) continue
       const plan = MovePlanSchema.safeParse(JSON.parse(await readFile(join(this.#options.moves, name), "utf8").catch(() => "null"))).data
-      if (plan?.phase === "started" && plan.cloudThread === cloudThread) return plan
+      if (plan?.phase === "started" && plan.cloudThread === cloudThread) return placedInCloud(plan, this.#options.cloudRoot)
     }
     return undefined
   }

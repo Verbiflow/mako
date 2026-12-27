@@ -1496,7 +1496,22 @@ try {
     s.gateway.calls.length = 0
     s.gateway.made.length = 0
     const id = move()
-    assert.equal((await s.moves.move(s.conversation, id)).kind, "moved")
+    if (project) {
+      // Its host stopped before the hand-over was heard, and a Mako from before a Thread had two places wrote its record
+      // back without the cloud's: the next one works it out again, and the Session's folder in it.
+      s.gateway.handOverDown = new Error("the host stopped")
+      s.gateway.unreachable = 1
+      await s.moves.move(s.conversation, id)
+      s.gateway.handOverDown = undefined
+      const file = join(s.folder, "moves", `${id}.json`)
+      const saved = plan(s, id)
+      assert.equal(saved.phase, "released")
+      delete saved.cloudRoot
+      for (const session of saved.sessions) delete session.cwdThere
+      writeFileSync(file, JSON.stringify(saved))
+      await s.fresh().settle()
+      assert.equal(plan(s, id).phase, "started")
+    } else assert.equal((await s.moves.move(s.conversation, id)).kind, "moved")
     assert.deepEqual(s.gateway.made.map((made) => made.folder), [there])
     assert.deepEqual(taken.at(-1), [s.thread, checkout, { url: "https://github.com/octocat/Hello-World" }, there], "a cloud Thread kept ready is taken by both places")
     const args = (channel: string) => ArgsSchema.parse(s.gateway.calls.find((call) => call.channel === channel)?.args)

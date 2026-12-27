@@ -21,7 +21,8 @@ import type { CloudAccount } from "../usage/index.js"
 import type { PathMap, ThreadFileHistory } from "@mako/protocol"
 import { createMoveWorktree, CreatedCheckoutSchema, initialCheckout, type CreatedCheckout, verifyReturningWorktree, verifyMoveCheckpoint, prepareProjectCheckpoints, type ProjectCheckpoint, captureMoveCheckpoint, openCarry, planOutsideReturn, MoveCheckpointError, ProjectMissingError, returnOutside, sameCheckout, type CarriedNotes, type OpenedCarry, type OutsideReturned } from "../workspaces/index.js"
 import { cloudRuntimeOf, MovePlanSchema, namedUuid, onBranchHere } from "./cloud-moves.js"
-import { mapHere, placesHere, thereOf } from "./cloud-place.js"
+import type { cloudRootOf } from "../contracts/cloud-folder.js"
+import { mapHere, placedInCloud, placesHere, thereOf } from "./cloud-place.js"
 import type { CloudWorktrees } from "./cloud-worktrees.js"
 import { localWords } from "@mako/protocol/computer-words"
 
@@ -246,6 +247,8 @@ export type CloudReturnsOptions = {
   carryTree?(thread: ThreadId, tree: MoveTree): void
   /** This Mac takes the Thread's notes files as the cloud kept them (`Apexes.adoptNotes`): its plan and rules came back with it. */
   carryNotes?(thread: string, notes: CarriedNotes): void
+  /** Where a cloud machine holds a Thread's folder: `cloudRootOf`, which a test whose checkouts are temporary ones replaces. */
+  cloudRoot?: typeof cloudRootOf
   /** The owner of the Thread's worktree writes, which the follow writes through too: every write here is one of its. */
   worktrees: CloudWorktrees
   /**
@@ -713,7 +716,7 @@ export class CloudReturns {
     for (const name of await readdir(this.#options.moves).catch(() => [])) {
       if (!name.endsWith(".json")) continue
       const plan = MovePlanSchema.safeParse(JSON.parse(await readFile(join(this.#options.moves, name), "utf8").catch(() => "null"))).data
-      if (plan?.phase === "started" && plan.thread === thread && cloudRuntimeOf(plan.cloudThread) === runtime) return plan
+      if (plan?.phase === "started" && plan.thread === thread && cloudRuntimeOf(plan.cloudThread) === runtime) return placedInCloud(plan, this.#options.cloudRoot)
     }
     throw new Error(localWords("This Mac has no record of the move that took this Thread to the cloud."))
   }
@@ -1208,7 +1211,8 @@ export class CloudReturns {
           },
         }, await planOutsideReturn(opened.carry, new Map()), waiting)
         : { placed: [], removed: [], waiting: [], unsent: [], failed: [] }
-      if (carried?.history) await this.#options.carryHistory?.(carried.history)
+      // Its files named where they are here, not where the machine, or the device that moved it there, had them.
+      if (carried?.history) await this.#options.carryHistory?.(carried.history, [{ from: carried.carry.folder, to: take.project?.folder ?? take.here }])
       if (carried?.tree) plan.tree = carried.tree
       if (carried?.notes) this.#options.carryNotes?.(plan.thread, { files: carried.notes.files, ...(carried.notes.apiRun !== undefined && { apiRun: carried.notes.apiRun }) })
       if (done.unsent.length || done.waiting.length || done.failed.length) {

@@ -1,7 +1,7 @@
 import type { ThreadStore } from "../threads/index.js"
 import { callDigest, type CarriedAuth } from "@mako/protocol/device-trust"
 import { captureLeaving, checkoutWork, SecretScan, unpushedSecret } from "./cloud-checkpoints.js"
-import { mapThere, sessionThere, thereOf } from "./cloud-place.js"
+import { mapThere, placedInCloud, sessionThere, thereOf } from "./cloud-place.js"
 import { cloudRootOf } from "../contracts/cloud-folder.js"
 import { historyFor } from "../attribution/index.js"
 import { memberPath, projectMembers } from "./placed-checkouts.js"
@@ -1392,6 +1392,13 @@ export class CloudMoves {
     return cloudRoot === (project ?? folder) ? {} : { cloudRoot }
   }
 
+  /** Says where the machine holds each Session's own folder, for a Thread whose folder has another path there. */
+  #placeSessions(plan: Plan): void {
+    if (plan.cloudRoot === undefined) return
+    const members = [plan.folder, ...plan.others.map((other) => other.path)]
+    for (const session of plan.sessions) if (session.cwd !== undefined) session.cwdThere ??= sessionThere(plan, members, session.cwd)
+  }
+
   /**
    * Refuses a Thread whose sessions the cloud can't go on with, its folder having another path there: read from what the
    * cloud makes machines from, before the Thread goes onto its own branch and before a machine starts. `at` is its
@@ -1512,8 +1519,7 @@ export class CloudMoves {
     }
     if (!to) {
       Object.assign(plan, this.#cloudRoot(folder, project, repository.url))
-      const members = [folder, ...others.map((other) => other.path)]
-      if (plan.cloudRoot !== undefined) for (const session of sessions) if (session.cwd !== undefined) session.cwdThere = sessionThere(plan, members, session.cwd)
+      this.#placeSessions(plan)
     }
     if (handOff) plan.handingOff = { why: handOff.why, ...handOff.releaseBy !== undefined && { releaseBy: handOff.releaseBy }, paused: [] }
     return plan
@@ -2823,7 +2829,9 @@ export class CloudMoves {
   }
 
   async #read(move: MoveId): Promise<Plan> {
-    return PlanSchema.parse(JSON.parse(await readFile(join(this.#options.folder, `${move}.json`), "utf8")))
+    const plan = placedInCloud(PlanSchema.parse(JSON.parse(await readFile(join(this.#options.folder, `${move}.json`), "utf8"))), this.#options.cloudRoot)
+    this.#placeSessions(plan)
+    return plan
   }
 
   /** The plan, written whole before the step it says is next: a rename, so a stop leaves the last one or this one. */
