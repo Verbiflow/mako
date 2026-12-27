@@ -84,6 +84,7 @@ test("a path moved to another folder is whole there, in that folder's style", ()
   assert.equal(movedPath(win, "D:\\site", `${win}\\src\\a.ts`), "D:\\site\\src\\a.ts")
   assert.equal(movedPath("C:\\", "/x/site", "C:\\src\\a.ts"), "/x/site/src/a.ts")
   assert.equal(movedPath("C:\\", "/x/site", "C:\\"), "/x/site")
+  assert.equal(movedPath("/x/site", "D:\\", "/x/site/src/a.ts"), "D:\\src\\a.ts", "a whole drive ends in its own separator already")
 })
 
 test("a Thread's file history carried from Windows names whole paths where it lands, and back", () => {

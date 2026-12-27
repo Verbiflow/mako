@@ -301,6 +301,11 @@ try {
   const resuming = sealedDrivers()
   const windows = await readyForMove({ workspaceSettled: async () => ({ path: folder }), warm: async () => {}, fromWindows: () => [...resuming.values()].filter(resumesFromWindows).map((driver) => driver.provider) }, { folder })
   assert.deepEqual([...windows.foreignFolder ?? []].sort(), ["claude", "codex", "cursor", "devin", "grok", "opencode"], "each harness measured from a Windows folder")
+  assert.equal("foreignFolder" in await readyForMove({ workspaceSettled: async () => ({ path: folder }), warm: async () => {}, fromWindows: () => [] }, { folder }), false, "a machine with none says nothing")
+  const claude = resuming.get("claude")!
+  assert.ok(claude.resume.kind === "native" && claude.resume.elsewhere)
+  const { fromWindows: _measured, ...elsewhere } = claude.resume.elsewhere
+  assert.equal(resumesFromWindows({ ...claude, resume: { ...claude.resume, elsewhere } }), false, "going on in another folder isn't going on from Windows until it's measured")
   // A session's own settings are what its start resolves: those are read ahead, then any harness named without them.
   const tuned: Array<[string, string | undefined]> = []
   await readyForMove({ workspaceSettled: async () => ({ path: folder }), warm: async (harness, _folder, tuning) => void tuned.push([harness, tuning?.model]) }, { folder, harnesses: ["opencode", "codex"], launches: [{ harness: "opencode", tuning: { model: "opencode/big-pickle" } }] })
