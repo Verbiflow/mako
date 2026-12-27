@@ -191,6 +191,23 @@ try {
   assert.ok(restarted.complete && has(restarted, oldThread), "after a restart, before any journal is read again")
   assert.ok(has(await find("Post-quantum"), oldThread), "with the name it was given")
 
+  // A Thread back from the cloud: its session file still names the machine's folder until its harness opens it here. The
+  // conversation's own folder is where the Thread works, and what a search shows.
+  const folderOf = async () => (await find("Pushed backend")).hits.find((hit) => hit.thread === oldThread)?.folder
+  const worksIn = await folderOf()
+  assert.ok(worksIn, "a Thread's folder, as its journal has it")
+  const back: ThreadRef = { path: "/Users/someone/.codex/sessions/back.jsonl", harness: "codex", nativeId: "back", threadId: oldThread, title: "Back from the cloud", cwd: "/home/mako/repos/octocat/hello-world", updatedAt: new Date(now + DAY).toISOString() }
+  refs = [nativeRef, back]
+  index.catalogChanged()
+  const pathOf = () => {
+    const db = new DatabaseSync(indexPath, { readOnly: true })
+    const row = db.prepare("SELECT path FROM threads WHERE thread = ?").get(oldThread)
+    db.close()
+    return row?.path
+  }
+  await until(async () => pathOf() === back.path, "its session file's row")
+  assert.equal(await folderOf(), worksIn, "still the folder here")
+
   // A Thread the person filed under another, then took back out (Undo): the event every window hears of it reads its
   // row's parent again at once, both ways, with no restart and no wait for the store's slow resync.
   const parentOf = () => {

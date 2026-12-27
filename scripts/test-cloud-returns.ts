@@ -768,13 +768,15 @@ try {
   // One disk file for `A.txt` and `a.txt`, and more of the cloud's texts than it can hold in no commit: the Thread stays
   // there with nothing written here, its agent is asked to commit them, and then it comes with every text kept.
   if (existsSync(join(root, "place-volume".toUpperCase()))) {
-    const cases: Array<[string, committed: Record<string, string>, edited: Record<string, string>, mine: string | undefined, there: string[] | undefined]> = [
+    const cases: Array<[string, committed: Record<string, string>, edited: Record<string, string>, mine: string | undefined, there: string[] | undefined, renamed?: Record<string, string | null>]> = [
       ["both", {}, { "A.txt": "cloud upper\n", "a.txt": "cloud lower\n" }, undefined, ["A.txt", "a.txt"]],
       // The one in no commit takes the disk, and the other is the commit's.
       ["committed", { "a.txt": "cloud lower\n" }, { "A.txt": "cloud upper\n" }, undefined, undefined],
       ["mine", {}, { "A.txt": "cloud upper\n" }, "the person's\n", ["A.txt"]],
+      // Git here can't read three names for one file, so nothing is written until the cloud renames all but one.
+      ["three", { "A.txt": "cloud upper\n", "a.TXT": "cloud third\n" }, {}, "the person's\n", ["A.txt", "a.TXT", "a.txt"], { "A.txt": null, "upper.txt": "cloud upper\n", "a.TXT": null, "third.txt": "cloud third\n" }],
     ]
-    for (const windows of [true, false]) for (const [label, committed, edited, mine, there] of cases) {
+    for (const windows of [true, false]) for (const [label, committed, edited, mine, there, renamed] of cases) {
       const name = `lost-${label}-${windows ? "windows" : "home"}`
       const s = setup(name, { ...windows && { at: `C:\\work\\${name}` }, twin: "A.txt" })
       writeFileSync(join(s.checkout, "a.txt"), "one\n")
@@ -783,13 +785,13 @@ try {
       // The machine's disk holds both names. This one doesn't, so its side is made in Git's index alone.
       const env = { ...process.env, GIT_INDEX_FILE: join(s.folder, "machine.index") }
       const at = (args: string[], input = "") => execFileSync("git", args, { cwd: s.machine, input, encoding: "utf8", env }).trim()
-      const enter = (files: Record<string, string>) => {
-        at(["-c", "core.ignorecase=false", "update-index", "--add", "--index-info"], Object.entries(files).map(([path, text]) => `100644 ${at(["hash-object", "-w", "--stdin"], text)}\t${path}\n`).join(""))
+      const enter = (files: Record<string, string | null>) => {
+        at(["-c", "core.ignorecase=false", "update-index", "--add", "--index-info"], Object.entries(files).map(([path, text]) => text === null ? `0 ${"0".repeat(40)}\t${path}\n` : `100644 ${at(["hash-object", "-w", "--stdin"], text)}\t${path}\n`).join(""))
         return at(["write-tree"])
       }
       let head = sh(s.machine, "rev-parse", "origin/main")
       at(["read-tree", head])
-      const commit = (files: Record<string, string>) => { head = sh(s.machine, "commit-tree", enter(files), "-p", head, "-m", "there") }
+      const commit = (files: Record<string, string | null>) => { head = sh(s.machine, "commit-tree", enter(files), "-p", head, "-m", "there") }
       if (Object.keys(committed).length) commit(committed)
       const kept = `${head}^{tree}`
       let tree = [kept, enter(edited)]
@@ -806,26 +808,31 @@ try {
       }
       if (mine) writeFileSync(join(s.checkout, "a.txt"), mine)
       /** Every text on this disk or in this checkout's commit or index. */
-      const texts = () => new Set([readFileSync(join(s.checkout, "a.txt"), "utf8"), ...["HEAD:A.txt", "HEAD:a.txt", ":A.txt", ":a.txt"].map((each) => execFileSync("git", ["cat-file", "-p", each], { cwd: s.checkout, encoding: "utf8" }))])
+      const texts = () => new Set([readFileSync(join(s.checkout, "a.txt"), "utf8"), ...["HEAD:A.txt", "HEAD:a.txt", ":A.txt", ":a.txt", ...renamed ? ["HEAD:upper.txt", "HEAD:third.txt"] : []].flatMap((each) => execFileSync("git", ["ls-files", "--with-tree=HEAD", "--", each.slice(each.indexOf(":") + 1)], { cwd: s.checkout, encoding: "utf8" }) ? [execFileSync("git", ["cat-file", "-p", each], { cwd: s.checkout, encoding: "utf8" })] : [])])
       const cloud = [...Object.values(committed), ...Object.values(edited)]
       if (there) {
         const before = [...texts(), sh(s.checkout, "rev-parse", "HEAD"), sh(s.checkout, "status", "--short")]
         const id = move()
         const outcome = await s.returns.bringBack(s.conversation, id)
         assert.ok(outcome.kind === "stayed", `${name}: ${JSON.stringify(outcome)}`)
-        assert.deepEqual(outcome.fix, { kind: "commit", there }, name)
-        assert.match(outcome.reason, /keeps A\.txt and a\.txt as one file/)
+        assert.deepEqual(outcome.fix, { kind: renamed ? "rename" : "commit", there }, name)
+        assert.match(outcome.reason, !renamed ? /keeps A\.txt and a\.txt as one file/ : windows ? /Windows can't hold both/ : /keeps A\.txt, a\.TXT and a\.txt as one file/)
         assert.equal(s.cloud.records.get(id)?.phase, "given-back", `${name}: the Thread goes on in the cloud`)
         assert.deepEqual([...texts(), sh(s.checkout, "rev-parse", "HEAD"), sh(s.checkout, "status", "--short")], before, `${name}: nothing written here`)
         // Its agent does what it was asked.
-        commit(edited)
+        commit(renamed ?? edited)
         tree = [`${head}^{tree}`, `${head}^{tree}`]
       }
       const outcome = await s.returns.bringBack(s.conversation, move())
       assert.equal(outcome.kind, "back", `${name}: ${JSON.stringify(outcome)}`)
       const here = [...texts()]
       for (const text of [...cloud, ...mine ? [mine] : []]) assert.ok(here.some((each) => each.includes(text)), `${name}: ${JSON.stringify(text)} is kept, on disk or in a commit`)
-      if (!there) assert.equal(readFileSync(join(s.checkout, "a.txt"), "utf8"), "cloud upper\n", `${name}: the text in no commit has the disk`)
+      if (!there) {
+        assert.equal(readFileSync(join(s.checkout, "a.txt"), "utf8"), "cloud upper\n", `${name}: the text in no commit has the disk`)
+        // Moved out again, it's still `A.txt`'s, though Git's index has both names and the disk one file.
+        const { trees } = await captureMoveCheckpoint(git, s.checkout, mkdtempSync(join(s.folder, "out-again-")))
+        assert.equal(trees.work, tree[1], `${name}: it leaves as the cloud had it`)
+      }
     }
   }
 

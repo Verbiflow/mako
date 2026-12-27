@@ -745,6 +745,12 @@ Opening or revealing one of its files opens the copy here (`CloudFollow.here`).
   and a lay writes the one that changed: the one in no commit or index when there is one, since Git keeps the others.
   With two such texts, uncommitted there or left by the merge with the person's own changes, nothing is written
   (`sharedLays`). The Thread stays in the cloud, and the window offers to ask the agent there to commit its changes.
+- What the disk's one file is can't be read from the index once its text is in no commit, so a lay keeps it beside the
+  worktree's index (`mako-shared-names.json`, `keepLaid`): each shared name as it was laid, and whose the file is. A
+  capture reads it, so a later move out carries the cloud's uncommitted edit, and what's typed over it here, under the
+  name the cloud used. It says nothing of a name once the index has changed it.
+- Three names for one file are refused even on a Mac's disk (`checkShared`): `git add --all` fails in a checkout that
+  tracks them. Nothing is written, and the window offers to ask the agent there to rename all but one.
 
 An older host writes such a plan back without its other root. The next one works it out again (`placedInCloud`); a root
 that is recorded goes first, since a repository can be renamed.
