@@ -2011,7 +2011,7 @@ export class CloudMoves {
         // A session's records name the folder it was made in. A machine that can't go on with them elsewhere is told now,
         // while the Thread still runs here.
         if (plan.cloudRoot !== undefined && !moving.every((harness) => ready?.foreignFolder?.includes(harness)))
-          throw new Error(localWords("Update Mako Cloud before moving this Thread. Its machines can’t open this folder’s sessions yet, so it stays on this Mac."))
+          throw new Error("Update Mako Cloud before moving this Thread. This version can’t open this folder’s sessions.")
         if (!plan.to && plan.groupAccount) {
           if (!ready?.nativeGroup || ready.folder !== folder || !plan.takesTree || !plan.takesAccount || !plan.takesPromptActor || !plan.takesPromptHold)
             throw new Error("Update Mako Cloud before moving Fins with this Thread.")

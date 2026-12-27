@@ -12,9 +12,9 @@ import { finAdmissionFailure } from "./lib/fin-admission-failure.ts"
 import { AgentsWorld } from "./lib/agents-world.ts"
 import { execFileSync } from "node:child_process"
 import { randomUUID } from "node:crypto"
-import { copyFileSync, existsSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, truncateSync, writeFileSync } from "node:fs"
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, truncateSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
-import { join } from "node:path"
+import { dirname, join } from "node:path"
 import { z } from "zod"
 import { Git } from "@mako/git"
 import { decodeOperation, ThreadFileHistorySchema } from "@mako/protocol"
@@ -34,6 +34,7 @@ import { memberPath, projectMembers } from "@mako/host/conversations/placed-chec
 import type { TakenReady } from "@mako/host/conversations/cloud-readiness"
 import { HarnessSkewLog, skewText } from "@mako/host/conversations/harness-skew"
 import { captureMoveCheckpoint } from "@mako/host/workspaces/move-checkpoint"
+import { openCarry } from "@mako/host/workspaces/move-carry"
 import { MoveNotQuietError } from "@mako/host/conversations/live-moves"
 import type { ThreadMoveStep } from "@mako/host/contracts/cloud-threads"
 import type { LiveSnapshot } from "@mako/host/contracts/live-conversations"
@@ -92,7 +93,7 @@ class Gateway {
   readonly handOvers = new Map<string, Promise<void>>()
   unreachable = 0
   /** What the machine answers when it's ready: one that takes a carry says so (`{ folder, carry: true }`). */
-  readyAnswer: { folder: string; carry: true; tree?: true; promptActor?: true; promptHold?: true; account?: true; missingSignIns?: string[] } | undefined
+  readyAnswer: { folder: string; carry: true; tree?: true; promptActor?: true; promptHold?: true; account?: true; missingSignIns?: string[]; foreignFolder?: string[] } | undefined
   answered(move: string, answer: MoveAnswer): MoveAnswer {
     const first = this.answers.get(move) ?? answer
     this.answers.set(move, first)
@@ -1358,40 +1359,110 @@ try {
     assert.equal(await s.moves.refusal(s.conversation), words, "a quit or a sleep wouldn't hand it off either")
   }
 
-  // A folder a cloud machine can't make (a Windows one, or outside a person's folder): one clear answer before the cloud
-  // is asked for anything, the same from the window's check and a handoff's. Its checkpoints' plan stands, and so does a
-  // move to another device.
-  for (const [name, folder, words] of [
-    ["windows", "C:\\Users\\ada\\worktrees\\fix", "Mako Cloud can't take a Thread that works in a Windows folder, so this one stays on this Mac."],
-    ["root", "/root/worktrees/fix", "Mako Cloud takes only a Thread that works in a folder under /Users/<name> or /home/<name>, so this one stays on this Mac."],
+  // A folder no cloud machine can make (a Windows one, or outside a person's folder): its machine holds it where its
+  // repository's name says, and everything sent names that, never this device's folder. A Windows path is a relative one
+  // here, which stands in for a Windows disk's.
+  for (const [name, checkout, project] of [
+    ["windows", "C:\\work\\Größe 1\\web", undefined],
+    ["windows-project", join("C:\\work\\shop", "web"), "C:\\work\\shop"],
+    ["volume", join(root, "volume", "web"), undefined],
+    ["volume-project", join(root, "volume", "shop", "web"), join(root, "volume", "shop")],
   ] as const) {
-    const at = (base: CloudMovesOptions): CloudMovesOptions => {
-      const { folderRefusal: _anywhere, ...rest } = base
+    const windows = checkout.startsWith("C:")
+    const at = (folder: string, ...names: string[]) => [folder, ...names].join(windows ? "\\" : "/")
+    const bundles = new Map<string, string>()
+    const lib = project && join(project, "worker")
+    const members = [checkout, ...lib ? [lib] : []]
+    const outside = join(root, `${name}-notes.txt`)
+    const left = windows ? ["C:\\Users\\ada\\notes.txt"] : [outside]
+    const taken: unknown[][] = []
+    const history = ThreadFileHistorySchema.parse({ format: 1, thread: randomUUID(), from: randomUUID(), choices: [], parts: [{
+      journal: randomUUID(), device: "pc", through: 1, at: 1, roots: [{ path: checkout, repository: true }], names: [], writes: [{ seq: 1, at: 1, path: at(checkout, "a.txt") }],
+      activity: [{ session: "s", kind: "call", id: "c", start: 1, end: 2, checkout, cwd: at(checkout, "Src"), named: [at(checkout, "a.txt"), ...left] }],
+    }] })
+    const s = setup(`place-${name}`, { make: (base) => {
+      const { cloudRoot: _anywhere, ...rest } = base
       return {
         ...rest,
-        checkout: () => ({ path: folder, worktrees: [{ path: folder }] }),
-        session: (id) => { const session = base.session(id); return session && { ...session, cwd: folder } },
+        account: () => ({ ...base.account()!, sendCheckpoint: async (thread, checkpoint, file) => {
+          const kept = join(root, `${checkpoint.sha256}.bundle`)
+          copyFileSync(file, kept)
+          bundles.set(checkpoint.sha256, kept)
+          return base.account()!.sendCheckpoint(thread, checkpoint, file)
+        } }),
+        checkout: () => ({ path: project ?? checkout, worktrees: members.map((path) => ({ path, repoRoot: path })), ...project && { project } }),
+        // A folder inside a repository, in another case where this disk takes one.
+        session: (id) => { const session = base.session(id); return session && { ...session, cwd: join(checkout, existsSync(join(checkout, "sRC")) ? "sRC" : "Src") } },
+        outside: () => left.map((path) => ({ path, access: "write" as const })),
+        history: async () => history,
+        ready: { take: async (...asked) => { taken.push(asked); return undefined } },
       }
-    }
-    const reason = localWords(words)
-    const s = setup(`folder-${name}`, { make: at })
-    assert.deepEqual(await s.moves.move(s.conversation, move()), { kind: "kept-here", reason })
-    assert.deepEqual(s.steps, [{ kind: "kept-here", reason }], "said once")
-    assert.deepEqual([s.gateway.made.length, s.gateway.sentRecords.length, s.gateway.checkpoints.size], [0, 0, 0], "the cloud is asked for nothing")
-    assert.deepEqual(state(s), { state: "here", owner: s.threads.self, generation: 1 }, "nothing begun")
-    assert.equal(await s.moves.refusal(s.conversation), reason, "a quit wouldn't hand it off, and an agent hears it before asking")
-    await assert.rejects(s.moves.harnessCheck(s.conversation), { message: reason }, "the popover's check says it")
-    assert.equal((await s.moves.readyPlan(s.conversation)).folder, folder, "its checkpoints are still planned")
-    const elsewhere = setup(`folder-${name}-device`, { make: (base) => ({ ...at(base), git: Object.assign(new Git(), { succeeds: async () => true }), devices: { call: async () => null, adopt: async () => {} } }) })
-    assert.equal(await elsewhere.moves.refusal(elsewhere.conversation, { device: randomUUID() }), undefined, "another device takes it")
-    // From the project folder: kept before it's given a worktree of its own for nothing.
-    let branched = 0
-    const project = setup(`folder-${name}-project`, { worktree: false, make: (base) => {
-      const { folderRefusal: _anywhere, ...rest } = base
-      return { ...rest, ownBranch: async (id) => { branched += 1; return id }, planned: async () => ({ folder, repository: folder, branch: "mako/fix", repositories: [{ root: folder, folder }] }) }
     } })
-    assert.deepEqual(await project.moves.move(project.conversation, move()), { kind: "kept-here", reason })
-    assert.equal(branched, 0, "no worktree made")
+    process.chdir(root)
+    mkdirSync(dirname(checkout), { recursive: true })
+    renameSync(s.checkout, checkout)
+    mkdirSync(join(checkout, "Src"))
+    writeFileSync(join(checkout, "Src", "b.txt"), "in a folder\n")
+    if (lib) sh(root, "clone", "--quiet", join(s.folder, "remote.git"), lib)
+    writeFileSync(outside, "outside\n")
+    const top = `/home/mako/${project ? "projects" : "repos"}/octocat/hello-world`
+    const there = project ? `${top}/web` : top
+    const devicePaths = (value: unknown) => {
+      const text = JSON.stringify(value)
+      return text.includes("\\\\") || text.includes(root) || /[a-z]:[\\/]w/i.test(text)
+    }
+    const refused = (kept: Awaited<ReturnType<CloudMoves["move"]>>) => {
+      assert.deepEqual(kept, { kind: "kept-here", reason: "Its cloud machine didn't get ready: Update Mako Cloud before moving this Thread. This version can’t open this folder’s sessions." })
+      assert.deepEqual(state(s), { state: "here", owner: s.threads.self, generation: 1 }, "never released")
+    }
+    assert.equal(await s.moves.refusal(s.conversation), undefined, "a quit would hand it off, and an agent hears nothing against it")
+    // A machine from before, and one that can't go on with this harness's sessions from elsewhere.
+    s.gateway.readyAnswer = { folder: there, carry: true }
+    refused(await s.moves.move(s.conversation, move()))
+    s.gateway.readyAnswer = { folder: there, carry: true, foreignFolder: ["claude"] }
+    refused(await s.moves.move(s.conversation, move()))
+
+    s.gateway.readyAnswer = { folder: there, carry: true, foreignFolder: ["claude", "codex"] }
+    s.gateway.calls.length = 0
+    s.gateway.made.length = 0
+    const id = move()
+    assert.equal((await s.moves.move(s.conversation, id)).kind, "moved")
+    assert.deepEqual(s.gateway.made.map((made) => made.folder), [there])
+    assert.deepEqual(taken.at(-1), [s.thread, checkout, { url: "https://github.com/octocat/Hello-World" }, there], "a cloud Thread kept ready is taken by both places")
+    const args = (channel: string) => ArgsSchema.parse(s.gateway.calls.find((call) => call.channel === channel)?.args)
+    const ready = ReadyFolderSchema.extend({ repositories: z.array(z.object({ path: z.string() })).optional() }).parse(args("mako:move-ready")[0])
+    assert.deepEqual([ready.folder, ready.repositories?.map((each) => each.path)], [there, lib ? [`${top}/worker`] : undefined])
+    assert.equal(ReadyFolderSchema.parse(args("mako:move-stage")[0]).folder, there)
+    const arrival = ReadyFolderSchema.extend({ sessions: z.array(z.object({ open: z.object({ cwd: z.string() }) })) }).parse(args("mako:move-arrive")[0])
+    assert.deepEqual([arrival.folder, arrival.sessions[0]?.open.cwd, args("mako:live-start")[1]], [there, `${there}/Src`, `${there}/Src`], "a Session's folder as the disk spells it")
+    for (const call of s.gateway.calls) assert.ok(!devicePaths(call.args), `${call.channel} names this device's folder: ${JSON.stringify(call.args)}`)
+    const kept = plan(s, id)
+    const opened = await openCarry(git, bundles.get(kept.carry!.ref.sha256)!, kept.carry!.ref, mkdtempSync(join(root, "opened-")))
+    assert.equal(opened.carry.folder, top)
+    assert.deepEqual(opened.carry.repositories.map((each) => each.path), [there, ...lib ? [`${top}/worker`] : []])
+    assert.deepEqual(opened.history?.parts[0]?.activity[0], { session: "s", kind: "call", id: "c", start: 1, end: 2, checkout: there, cwd: `${there}/Src`, named: [`${there}/a.txt`, ...windows ? [] : left] })
+    if (windows) assert.ok(!devicePaths([opened.carry, opened.history]), "nor does anything its carry holds")
+    // What stayed is said to the person here, by its path here.
+    const moved = s.steps.at(-1)
+    assert.deepEqual(moved?.kind === "moved" && moved.carried?.left, left.map((path) => ({ path, why: "elsewhere" })))
+    // The way back and the follow read this device's folders from the plan.
+    assert.deepEqual([kept.folder, kept.project, kept.cloudRoot, kept.others.map((each) => each.path)], [checkout, project, top, lib ? [lib] : []])
+    assert.ok(MovePlanSchema.safeParse(JSON.parse(readFileSync(join(s.folder, "moves", `${id}.json`), "utf8"))).success)
+
+    // From the project's own folder, a Thread is kept ready at the worktree it would move from, in both places.
+    const again = setup(`place-${name}-ready`, { worktree: false, make: (base) => {
+      const { cloudRoot: _anywhere, ...rest } = base
+      return { ...rest, ownBranch: async (each) => each, planned: async () => ({ folder: checkout, repository: checkout, branch: "mako/fix", repositories: members.map((folder) => ({ root: folder, folder })), ...project && { project, projectFrom: project } }) }
+    } })
+    // A going-away's note names a project's folder only as `/` paths, so a project on Windows isn't kept ready yet.
+    if (windows && project) await assert.rejects(again.moves.readyPlan(again.conversation), /cannot be restored from a cloud checkpoint/)
+    else {
+      const planned = await again.moves.readyPlan(again.conversation)
+      assert.deepEqual([planned.folder, planned.cloudRoot], [checkout, top])
+    }
+    // To another device: this device's folder is told as before, and it gets no place in the cloud.
+    const device = setup(`place-${name}-device`, { make: (base) => ({ ...base, cloudRoot: () => assert.fail("no cloud holds it"), git: Object.assign(new Git(), { succeeds: async () => true }), checkout: () => ({ path: checkout, worktrees: [{ path: checkout }] }), session: (each) => { const session = base.session(each); return session && { ...session, cwd: checkout } }, devices: { call: async () => null, adopt: async () => {} } }) })
+    assert.equal(await device.moves.refusal(device.conversation, { device: randomUUID() }), undefined, "another device takes it")
   }
 
   // Busy only by the release (a turn started after the move asked): the release refuses, nothing released, the Thread runs here.

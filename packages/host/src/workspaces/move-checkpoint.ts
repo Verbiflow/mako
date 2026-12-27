@@ -6,7 +6,7 @@ import { z } from "zod"
 import { locate, type Git, type RunOptions } from "@mako/git"
 import { mapLimit } from "@mako/protocol/map-limit"
 import { MOVE_CHECKPOINT_MAX_BYTES, MoveCheckpointSchema, type MoveCheckpoint } from "@mako/protocol/moves"
-import { checkName, nameKey, reservedOnWindows } from "../base/portable-names.js"
+import { checkName, nameKey, reservedOnWindows, windowsKey } from "../base/portable-names.js"
 import { windowsStyle } from "../base/path-style.js"
 import { sameFolder } from "../base/real-folders.js"
 import { planReturnMerge, type MergeInput, type ReturnMerge } from "./move-merge.js"
@@ -256,7 +256,7 @@ async function windowsTree(git: Git, cwd: string, tree: string, env?: Record<str
   const names = new Map<string, string>()
   for (const { name, path } of await treeEntries(git, cwd, tree, env)) {
     if (reservedOnWindows(name)) throw new MoveCheckpointError("mismatch", `Windows can't hold a file named ${JSON.stringify(name)} (${path}). Rename it, then try again.`)
-    const key = path.toUpperCase()
+    const key = windowsKey(path)
     const other = names.get(key)
     if (other !== undefined) throw new MoveCheckpointError("mismatch", `Windows can't hold both ${other} and ${path}, whose names differ only by case. Rename one, then try again.`)
     names.set(key, path)

@@ -1,6 +1,7 @@
 import "./lib/scratch-git.mjs"
 import assert from "node:assert/strict"
 import { execFileSync, spawnSync } from "node:child_process"
+import { createHash } from "node:crypto"
 import { chmod, mkdir, mkdtemp, readdir, readFile, readlink, rm, stat, symlink, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join, relative } from "node:path"
@@ -300,6 +301,61 @@ try {
     await assert.rejects(apply(), { kind: "mismatch", message: /checkout changed/ })
     assert.equal(await readFile(join(dest, "local.txt"), "utf8"), "independent")
     assert.equal(sh(dest, "rev-parse", "--abbrev-ref", "HEAD"), "main")
+  }
+
+  // A checkout in a Windows folder refuses a tree its disk can't hold, naming the file, before anything is written. A
+  // folder of that name stands in for one: Git and Node take it as any other here.
+  {
+    const windows = await mkdtemp(join(root, "windows-"))
+    process.chdir(windows)
+    const dest = "C:\\app"
+    sh(windows, "clone", "--quiet", remote, dest)
+    const before = await reading(dest)
+    const main = sh(dest, "rev-parse", "HEAD")
+    /** `work` with these files more, as a machine's checkpoint brings them: made in the index alone, which any disk holds. */
+    const incoming = async (staged: readonly string[], names: readonly string[]) => {
+      const machine = join(await mkdtemp(join(root, "machine-")), "app")
+      sh(root, "clone", "--quiet", remote, machine)
+      const blob = execFileSync("git", ["hash-object", "-w", "--stdin"], { cwd: machine, input: "one\n", encoding: "utf8" }).trim()
+      const commit = (paths: readonly string[]) => {
+        for (const path of paths) sh(machine, "-c", "core.protectNTFS=false", "-c", "core.ignorecase=false", "update-index", "--add", "--cacheinfo", `100644,${blob},${path}`)
+        return sh(machine, "commit-tree", sh(machine, "write-tree"), "-p", main, "-m", "x")
+      }
+      const index = commit(staged)
+      const work = commit(names)
+      sh(machine, "update-ref", "refs/mako/index", index)
+      sh(machine, "update-ref", "refs/mako/work", work)
+      const bundle = join(machine, "..", "incoming.bundle")
+      sh(machine, "bundle", "create", "--quiet", bundle, "refs/mako/index", "refs/mako/work", `^${main}`)
+      const bytes = await readFile(bundle)
+      return { file: bundle, checkpoint: { version: 1 as const, sha256: createHash("sha256").update(bytes).digest("hex"), bytes: bytes.length, head: main, index, work, branch: "main" } }
+    }
+    for (const [names, words] of [
+      [["docs/README", "docs/Readme"], /both docs\/README and docs\/Readme.*differ only by case/],
+      [["Größe/a", "größe/b"], /both Größe and größe/],
+      [["src/aux.ts"], /"aux\.ts" \(src\/aux\.ts\)/],
+      [["NUL"], /"NUL"/],
+      [["dir./a"], /"dir\." \(dir\.\)/],
+      [["end "], /"end "/],
+      [["a:b"], /"a:b"/],
+      [["back\\slash"], /back/],
+      [["n".repeat(256)], /can't hold a file/],
+    ] as const) for (const staged of [false, true]) {
+      const { file, checkpoint } = await incoming(staged ? names : [], names)
+      await assert.rejects(prepareMoveCheckpoint(git, dest, file, checkpoint, { replace: true }), { kind: "mismatch", message: words }, names.join(", "))
+      assert.deepEqual(await reading(dest), before, "nothing written")
+    }
+    // What Windows does hold: a long name of its own letters, one that only starts as a reserved one does, a submodule.
+    const { file, checkpoint } = await incoming([], ["名".repeat(120), "auxiliary.ts", ".hidden"])
+    // Two files on Windows, though not on a Mac, so it's only prepared.
+    const letters = await incoming([], ["Straße", "STRASSE", "ı", "I"])
+    await prepareMoveCheckpoint(git, dest, letters.file, letters.checkpoint, { replace: true })
+    // Off Windows this folder's name reads as a relative one, which Git takes from the checkout it's in.
+    git.before = async ({ env }) => { if (env?.GIT_WORK_TREE === dest) env.GIT_WORK_TREE = join(windows, dest) }
+    await applyMoveCheckpoint(git, dest, file, checkpoint, { replace: true })
+    git.before = undefined
+    assert.equal(await readFile(join(dest, "auxiliary.ts"), "utf8"), "one\n")
+    process.chdir(root)
   }
 
   // A detached HEAD arrives detached.

@@ -10,6 +10,7 @@ import { syncBuiltinESMExports } from "node:module"
 import { mock } from "node:test"
 import { DatabaseSync } from "node:sqlite"
 import { Git } from "@mako/git"
+import { ThreadFileHistorySchema, type PathMap, type ThreadFileHistory } from "@mako/protocol/attribution"
 import type { ReturnDeparture, ReturnState } from "@mako/protocol/moves"
 import type { ReceivedRecords } from "@mako/sessions/record-sync"
 import { CloudReturns, type CloudReturnsOptions } from "@mako/host/conversations/cloud-returns"
@@ -48,7 +49,8 @@ import { z } from "zod"
  * made sure of before the cloud lets go: a worktree whose project is gone is refused with nothing asked of the cloud,
  * one whose folder went or whose project moved is made ready again, and one that can't be kept cancels the return.
  * The races: an edit made while the checkout comes down is merged in, and a follow the way back overtook lays nothing.
- * A forged carry writes nothing this Mac never sent; a file it can't write back is named and the rest still come.
+ * A folder with another path in the cloud is followed and laid where it left from, and one on Windows takes nothing its
+ * disk can't hold. A forged carry writes nothing this Mac never sent; a file it can't write back is named and the rest still come.
  */
 /** What the machine is asked to pack: the conversations going back. */
 const DepartAskSchema = z.object({ conversations: z.array(z.string()) }).loose()
@@ -57,7 +59,9 @@ const git = new class extends Git {
   before?: (path: string, args: readonly string[]) => void
   override run(options: Parameters<Git["run"]>[0]) {
     this.before?.(options.cwd, options.args)
-    return super.run(options)
+    // Off Windows a Windows folder's name reads as a relative one, which Git takes from the checkout it's in.
+    const windows = options.env?.GIT_WORK_TREE?.startsWith("C:\\") ? { ...options.env, GIT_WORK_TREE: join(root, options.cwd) } : undefined
+    return super.run(windows ? { ...options, env: windows } : options)
   }
 }()
 const sh = (cwd: string, ...args: string[]) => execFileSync("git", ["-c", "user.name=T", "-c", "user.email=t@t", "-c", "init.defaultBranch=main", ...args], { cwd, encoding: "utf8" }).trim()
@@ -118,14 +122,15 @@ const OTHER = JSON.stringify(["https://example.com", "other"])
 const OwnerRowSchema = z.lazy(() => z.object({ owner: z.string() }).optional())
 
 /**
+ * `at`: where the worktree is instead, a path no cloud machine can make.
  * `owner`: the account the Thread's conversation was launched for on this Mac before it left (`journal_accounts`);
  * `signedIn`: the account this Mac is signed in to as it claims it back, `owner` unless given.
  */
-function setup(name: string, options: { worktree?: boolean; branch?: string; ignoreLocal?: boolean; owner?: string; signedIn?: string } = {}) {
+function setup(name: string, options: { worktree?: boolean; branch?: string; ignoreLocal?: boolean; owner?: string; signedIn?: string; at?: string } = {}) {
   const folder = join(root, name)
   const remote = join(folder, "remote.git")
   const project = join(folder, "Users", "ada", "project")
-  const checkout = join(folder, "Users", "ada", "worktrees", "fix")
+  const checkout = options.at ?? join(folder, "Users", "ada", "worktrees", "fix")
   const machine = join(folder, "machine", "fix")
   sh(root, "init", "--bare", "--quiet", remote)
   const main = options.worktree ? project : checkout
@@ -180,6 +185,7 @@ function setup(name: string, options: { worktree?: boolean; branch?: string; ign
   const released: string[] = []
   const captured: Array<[string, string]> = []
   const capturedWithin: string[] = []
+  const histories: Array<{ history: ThreadFileHistory; map: PathMap | undefined }> = []
   /** The cloud Thread's conversations, as this Mac follows them: the one that moved, and any begun there. */
   // The conversation that moved runs in the mode the person switched it to there.
   const there: Array<{ conversationId: string; harness: string; nativeId: string | undefined; mode?: string }> = [{ conversationId: conversation, harness: "codex", nativeId: "n-1", mode: "access:full" }]
@@ -288,6 +294,7 @@ function setup(name: string, options: { worktree?: boolean; branch?: string; ign
     step: (_conversationId, _move, step) => steps.push(step),
     rememberMode: (harness, nativeId, modeId) => void remembered.push([harness, nativeId, modeId]),
     worktrees: owner,
+    carryHistory: async (history, map) => (histories.push({ history, map }), true),
   })
   const state = () => threads.execution(placed.session)
   /** The forward move's plan, as this Mac keeps it, changed by `change`. */
@@ -337,7 +344,7 @@ function setup(name: string, options: { worktree?: boolean; branch?: string; ign
     step: (step) => archiveSteps.push(step),
   })
   return {
-    returns: make(), fresh: make, archives, archiveSteps, account, there, remembered, cloud, conversation, checkout, project, remote, folder, steps, released, captured, capturedWithin, state, files, device, cloudThread, threads, thread: placed.thread, session: placed.session, tab, fork, handoff,
+    returns: make(), fresh: make, archives, archiveSteps, account, there, remembered, cloud, conversation, checkout, project, remote, folder, steps, released, captured, capturedWithin, histories, state, files, device, cloudThread, threads, thread: placed.thread, session: placed.session, tab, fork, handoff,
     owner, machine, callThread, forward, sentNow,
     setRestored: (next: ReceivedRecords["restored"]) => (restored = next),
     failReceive: (error: Error) => (receiveFails = error),
@@ -541,6 +548,104 @@ try {
     }
     assert.equal(readFileSync(join(lib, "new.txt"), "utf8"), "local edit")
     assert.equal(existsSync(join(lib, "b.txt")), false)
+  }
+
+  // A Thread whose folder has another path in the cloud, a project of two repositories: its machine is asked for its
+  // own folder, its checkouts are followed and laid in the worktrees they left, and its file history names those. A
+  // Windows folder is a relative one here, which stands in for one; its disk can't hold every name a machine can.
+  process.chdir(root)
+  for (const [name, project, added, refusal] of [
+    ["place-volume", join(root, "volume", "shop"), "b.txt", undefined],
+    ["place-windows", "C:\\work\\shop", "b.txt", undefined],
+    ["place-case", "C:\\work\\case", "A.txt", /Windows can't hold both A\.txt and a\.txt/],
+    ["place-reserved", "C:\\work\\reserved", "src/aux.ts", /Windows can't hold a file named "aux\.ts" \(src\/aux\.ts\)/],
+    // Neither side holds both names: the person's file and the cloud's meet only once they're merged.
+    ["place-merge", "C:\\work\\merge", "B.txt", /Windows can't hold both B\.txt and b\.txt/],
+  ] as const) {
+    const at = (inside: string) => project.includes("\\") ? `${project}\\${inside}` : join(project, inside)
+    const s = setup(name, { at: at("web") })
+    const lib = at("lib")
+    const there = "/home/mako/projects/octocat/hello-world"
+    sh(root, "clone", "--quiet", s.remote, lib)
+    sh(lib, "remote", "set-url", "origin", REPOSITORY)
+    sh(lib, "config", `url.${s.remote}.insteadOf`, REPOSITORY)
+    await s.sentNow()
+    const base = await captureMoveCheckpoint(git, lib, mkdtempSync(join(s.folder, "base-")))
+    s.cloud.checkpoints.set(base.checkpoint.sha256, base.file)
+    s.forward((plan) => ({ ...plan, takesCarry: true, project, cloudRoot: there, others: [{ path: lib, url: REPOSITORY, checkpoint: base.checkpoint }] }))
+    // Both of the machine's clones went on; the second gained a file by its name in the index alone, which any disk holds.
+    const second = join(s.folder, "machine", "lib")
+    sh(root, "clone", "--quiet", s.remote, second)
+    const blob = execFileSync("git", ["hash-object", "-w", "--stdin"], { cwd: second, input: "in the cloud\n", encoding: "utf8" }).trim()
+    sh(second, "-c", "core.protectNTFS=false", "-c", "core.ignorecase=false", "update-index", "--add", "--cacheinfo", `100644,${blob},${added}`)
+    const tree = sh(second, "write-tree")
+    const machineSide = async () => {
+      const web = await captureMoveCheckpoint(git, s.machine, mkdtempSync(join(s.folder, "there-")))
+      const [index, work] = [sh(second, "commit-tree", tree, "-p", "HEAD", "-m", "index"), sh(second, "commit-tree", tree, "-p", "HEAD", "-m", "work")]
+      const head = sh(second, "rev-parse", "HEAD")
+      sh(second, "update-ref", "refs/mako/index", index)
+      sh(second, "update-ref", "refs/mako/work", work)
+      const file = join(mkdtempSync(join(s.folder, "there-")), "checkpoint.bundle")
+      sh(second, "bundle", "create", "--quiet", file, "refs/mako/index", "refs/mako/work", `^${head}`)
+      const bytes = readFileSync(file)
+      const checkpoint: MoveCheckpoint = { version: 1, sha256: createHash("sha256").update(bytes).digest("hex"), bytes: bytes.length, head, index, work, branch: "main" }
+      for (const each of [web, { checkpoint, file }]) s.cloud.checkpoints.set(each.checkpoint.sha256, each.file)
+      return [{ path: `${there}/web`, checkpoint: web.checkpoint }, { path: `${there}/lib`, url: REPOSITORY, checkpoint }]
+    }
+    const packs = s.cloud.depart
+    const thread = s.thread
+    s.cloud.depart = async () => {
+      const [departure, [web, other]] = [await packs(), await machineSide()]
+      const carry = await captureCarry(git, {
+        folder: there, repositories: [{ ...web, checkpoint: departure.checkpoint }, other], outside: [], left: [], gone: [],
+        history: ThreadFileHistorySchema.parse({ format: 1, thread, from: randomUUID(), parts: [], choices: [{ spelling: "a.txt", path: `${there}/web/a.txt`, at: 1 }] }),
+      }, mkdtempSync(join(s.folder, "carry-")))
+      s.cloud.checkpoints.set(carry.ref.sha256, carry.file)
+      return { ...departure, carry: carry.ref }
+    }
+    const asked: Array<readonly unknown[]> = []
+    const follow = new CloudFollow({
+      folder: join(s.folder, "follow"), moves: join(s.folder, "moves"), git, worktrees: s.owner,
+      readCheckpoint: async (_cloudThread, sha256, file) => copyFileSync(s.cloud.checkpoints.get(sha256) ?? "/missing", file),
+      callThread: async (_cloudThread, channel, args) => {
+        asked.push([channel, ...args])
+        return encodeRuntimeValue({ repositories: (await machineSide()).map(({ path, checkpoint }) => ({ path, checkpoint })) })
+      },
+      returning: () => false, stopped: () => assert.fail("the person changed nothing"),
+    })
+    const before = [s.files(), sh(lib, "status", "--short"), sh(lib, "ls-files")]
+    const id = move()
+    if (refusal) {
+      if (name === "place-merge") {
+        writeFileSync(join(lib, "b.txt"), "the person's\n")
+        before[1] = "?? b.txt"
+      } else {
+        await assert.rejects(follow.follow(s.cloudThread), refusal)
+        assert.deepEqual([s.files(), sh(lib, "status", "--short"), sh(lib, "ls-files")], before, "nothing followed of either repository")
+      }
+      const outcome = await s.returns.bringBack(s.conversation, id)
+      assert.equal(outcome.kind, "stayed")
+      assert.match(outcome.kind === "stayed" ? outcome.reason : "", refusal)
+      assert.equal(s.cloud.records.get(id)?.phase, "given-back", "the Thread goes on in the cloud")
+      assert.equal(s.state()?.state, "elsewhere")
+      assert.deepEqual([s.files(), sh(lib, "status", "--short"), sh(lib, "ls-files")], before, "nothing written in either repository")
+      continue
+    }
+    assert.equal(await follow.follow(s.cloudThread), "followed")
+    assert.deepEqual(asked, [["mako:move-follow", { folder: `${there}/web` }]])
+    assert.equal(s.files()[0], "one, changed in the cloud\n", "followed into the worktree here")
+    assert.equal(readFileSync(join(lib, added), "utf8"), "in the cloud\n")
+    assert.ok(await follow.laid(s.cloudThread, lib), "kept by this device's folder, which the way back merges from")
+    writeFileSync(join(s.machine, "a.txt"), "one, the cloud's last turn\n")
+    rmSync(join(s.folder, "follow"), { recursive: true })
+    s.forward((plan) => ({ ...plan, checkpoint: undefined, others: [{ path: lib, url: REPOSITORY }] }))
+    assert.deepEqual(await s.returns.bringBack(s.conversation, id), { kind: "back" })
+    const depart = s.cloud.calls.find((call) => call.channel === "mako:move-depart")
+    assert.deepEqual(depart?.args, [{ move: id, folder: `${there}/web`, conversations: [s.conversation], device: s.device, carry: true }])
+    assert.equal(s.files()[0], "one, the cloud's last turn\n", "laid in the worktree it left")
+    assert.equal(readFileSync(join(lib, added), "utf8"), "in the cloud\n", "and the other in its own")
+    assert.deepEqual(s.histories.map((each) => each.map), [[{ from: there, to: project }]], "its history is read into this device's folders")
+    assert.deepEqual([s.state()?.state, s.state()?.generation], ["here", 5])
   }
 
   // The checkout can finish with an unrelated new file present. Neither verification
