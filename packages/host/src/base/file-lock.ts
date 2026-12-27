@@ -44,9 +44,13 @@ const busy = (cause: unknown) => cause instanceof Error && "errcode" in cause &&
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))
 
 /**
- * Empties the file at `path` and says whether it did. Only a file with no other name is emptied, through the handle it
- * was checked by: where the system can't refuse to follow a link as it opens (Windows), the file opened must be the
- * one that was there, and no link.
+ * Empties the file at `path` and says whether it did. Only a file that reads as having no other name is emptied, through
+ * the handle it was checked by: where the system can't refuse to follow a link as it opens (Windows), the file opened
+ * must be the one that was there, and no link.
+ *
+ * On Linux a program on this machine that swaps hard links here as fast as it can may still win: for a moment, a file
+ * whose link is being replaced opens by the old name with its count already at one. That gains it nothing. Git carries
+ * no hard links, so no repository can do it, and a program that can make the link could already empty the file.
  */
 function emptied(path: string): boolean {
   const own = (info: BigIntStats) => info.isFile() && info.nlink === 1n
