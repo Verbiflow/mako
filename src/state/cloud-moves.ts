@@ -49,8 +49,8 @@ interface CloudMovesState {
    */
   missing: Record<string, { missing: ReturnProjectMissing; reason: string }>
   /**
-   * A way back refused because the cloud added files under names this computer can't hold, by the conversation it was
-   * asked from: shown above the composer until its agent is `asked` to rename one and it's brought back, or put away.
+   * A way back refused because of files this computer can't hold as they are in the cloud, by the conversation it was
+   * asked from: shown above the composer until its agent is `asked` to rename or commit them and it's brought back, or put away.
    */
   fixes: Record<string, { fix: ReturnFix; reason: string; asked?: true }>
   /**
@@ -368,8 +368,8 @@ function completeMove(conversationId: string, move: string, step: Extract<Thread
       ...completed.whileAway.finsLeft && { action: { label: "Bring it back", onClick: () => void bringBack(conversationId) } },
     })
     else if (machine) toast.success(`Moved to ${machine}`, { id: `move:${move}`, description: [`It goes on on ${machine}, in a folder of its own there. Its worktree here follows each turn there.`, carried].filter(Boolean).join(" ") })
-    else if (completed.continued) toast.success("Handed off to the cloud", { id: `move:${move}`, description: ["Its turn goes on in a cloud machine, at the same folder, where it left off.", carried].filter(Boolean).join(" ") })
-    else toast.success("Moved to the cloud", { id: `move:${move}`, description: ["It goes on in a cloud machine, at the same folder. Its worktree here follows each turn there.", carried].filter(Boolean).join(" ") })
+    else if (completed.continued) toast.success("Handed off to the cloud", { id: `move:${move}`, description: ["Its turn goes on in a cloud machine, where it left off.", carried].filter(Boolean).join(" ") })
+    else toast.success("Moved to the cloud", { id: `move:${move}`, description: ["It goes on in a cloud machine. Its worktree here follows each turn there.", carried].filter(Boolean).join(" ") })
   }
   for (const id of new Set([...locations, ...refreshes])) {
     if (locations.includes(id)) receiveLive(id, { from: "said" }, () => updateAcpConversation(id, (conversation) => (conversation.kind === "live" ? { ...conversation, elsewhere: CLOUD_WHERE, ...machine && { placedOn: machine } } : conversation)))

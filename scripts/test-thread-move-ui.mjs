@@ -1005,7 +1005,7 @@ async function checkWindow() {
   await click('[data-run-place="local"]')
   await until(`document.querySelector('[data-thread-move-offer]') !== null`, "the move offer")
   assert.equal(await evaluate(`document.querySelector('[data-thread-move-offer]').disabled`), false, "a quiet Thread in its own worktree can move")
-  assert.match(await evaluate(`document.querySelector('[data-thread-move-offer]').innerText`), /Move to the cloud[\s\S]*same folder/)
+  assert.match(await evaluate(`document.querySelector('[data-thread-move-offer]').innerText`), /Move to the cloud[\s\S]*every session go to a cloud machine/)
   await both("move-offer", ['[data-thread-move-offer]', '[data-run-place]'])
 
   // 2. Moving: the strip above the composer says each step, and the chip says Moving.

@@ -266,7 +266,7 @@ function ThreadRunPlace({ thread }: { thread: string }) {
     return (
       <Popover open={open} onOpenChange={(next) => setOpen(next)}>
         <PopoverTrigger asChild>
-          <button type="button" data-run-place={machine ? "machine" : "cloud"} disabled={returning} aria-label={returning ? localWords("Coming back to this Mac") : localWords(`${runsOn}. Bring it back to this Mac`)} title={returning ? localWords("Coming back to this Mac") : machine ? runsOn : `Runs on a cloud machine, at the same folder${via ? `, ${via}` : ""}`} className={cn(triggerClass, "text-foreground")}>
+          <button type="button" data-run-place={machine ? "machine" : "cloud"} disabled={returning} aria-label={returning ? localWords("Coming back to this Mac") : localWords(`${runsOn}. Bring it back to this Mac`)} title={returning ? localWords("Coming back to this Mac") : machine ? runsOn : `Runs on a cloud machine${via ? `, ${via}` : ""}`} className={cn(triggerClass, "text-foreground")}>
             {returning ? <Spinner className="size-3 shrink-0" /> : machine ? <ServerIcon className="size-3 shrink-0" /> : <CloudIcon className="size-3 shrink-0" />}
             <span data-collapse="1" className="truncate">
               {returning ? "Coming back…" : (machine ?? "Cloud")}
@@ -397,12 +397,12 @@ function ThreadRunPlace({ thread }: { thread: string }) {
             (check?.kind === "moves" && check.fins && place.fins?.some((fin) => fin.state.kind !== "ended")
               ? localWords("The Thread and its worktree move to the cloud. Fin reports follow the Thread. Wait for confirmation before closing this Mac.")
               : !inWorktree
-              ? localWords("It goes onto its own branch first, taking only its own changes; the project folder keeps yours. Then its worktree and every session go to a cloud machine, at the same folder. Wait for confirmation before closing this Mac.")
+              ? localWords("It goes onto its own branch first, taking only its own changes; the project folder keeps yours. Then its worktree and every session go to a cloud machine. Wait for confirmation before closing this Mac.")
               : live.running
               ? localWords("The turn pauses after setup. It goes on there automatically. Keep this Mac awake until the move is confirmed.")
               : handOff
-              ? localWords("What it left running in the background stops, and its worktree and every session go to a cloud machine at the same folder, where it's told what stopped. Wait for confirmation before closing this Mac.")
-              : localWords("Its worktree and every session go to a cloud machine, at the same folder, and pick up where they left off. Wait for confirmation before closing this Mac.")))}
+              ? localWords("What it left running in the background stops, and its worktree and every session go to a cloud machine, where it's told what stopped. Wait for confirmation before closing this Mac.")
+              : localWords("Its worktree and every session go to a cloud machine and pick up where they left off. Wait for confirmation before closing this Mac.")))}
           disabled={blocked !== undefined || !setup || (taking && !group)}
           onClick={start}
         />
