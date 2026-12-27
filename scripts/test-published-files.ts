@@ -17,11 +17,11 @@
 //   scheduled meanwhile runs first, and the write ends after the holder lets go.
 import assert from "node:assert/strict"
 import { spawn, spawnSync } from "node:child_process"
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import path, { join } from "node:path"
 import { fileURLToPath } from "node:url"
-import { FileLockBusyError, FileLocks, withFileLock, withFileLockSync } from "@mako/host/base/file-lock"
+import { FileLockBusyError, FileLocks, withFileLock, withFileLockBriefly, withFileLockSync } from "@mako/host/base/file-lock"
 import { publishFile, publishFileSync, publisherFile } from "@mako/host/base/published-files"
 import { FinDefaultsStore } from "@mako/host/harnesses/fin-defaults"
 import { ranOut } from "./lib/ran-out.ts"
@@ -137,6 +137,41 @@ try {
     await holder
     publishFileSync(file, "two")
     assert.equal(readFileSync(file, "utf8"), "two")
+  }
+
+  // A lock file holds nothing, so one with bytes in it is damaged: it's emptied in place and locked, however it's taken,
+  // and never while another holds it. A whole-file lock is another program's file, and keeps what's in it.
+  {
+    const locks = new FileLocks()
+    const damaged = "not a database, though it's as long as one's header is".repeat(100)
+    const take = {
+      "waiting": (path: string) => withFileLock(path, async () => undefined, { waitMs: 100 }),
+      "briefly": (path: string) => withFileLockBriefly(path, () => undefined, { waitMs: 100 }),
+      "at once": async (path: string) => { withFileLockSync(path, () => undefined, { waitMs: 100 }) },
+      "on its thread": (path: string) => locks.with(path, async () => undefined, { waitMs: 100 }),
+    }
+    try {
+      for (const [how, lock] of Object.entries(take)) {
+        const path = join(root, "damaged", `${how}.lock`)
+        mkdirSync(join(root, "damaged"), { recursive: true })
+        writeFileSync(path, damaged)
+        const { ino } = statSync(path)
+        await lock(path)
+        assert.deepEqual([statSync(path).ino, readFileSync(path, "utf8")], [ino, ""], `the same file, empty, taken ${how}`)
+        await withFileLock(path, async () => {
+          writeFileSync(path, damaged)
+          await assert.rejects(lock(path), FileLockBusyError, `held, taken ${how}`)
+          assert.equal(readFileSync(path, "utf8"), damaged)
+        })
+        await lock(path)
+      }
+      const theirs = join(root, "damaged", "theirs")
+      writeFileSync(theirs, damaged)
+      await assert.rejects(withFileLock(theirs, async () => undefined, { waitMs: 100, wholeFileLock: true }), /not a database/)
+      assert.equal(readFileSync(theirs, "utf8"), damaged)
+    } finally {
+      await locks.stop()
+    }
   }
 
   // The same lock taken on a thread of its own (`FileLocks`): it keeps out a synchronous writer here and `withFileLock`,
