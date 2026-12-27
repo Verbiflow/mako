@@ -1,3 +1,6 @@
+import { readFile, rm, writeFile } from "node:fs/promises"
+import { dirname, join } from "node:path"
+import { z } from "zod"
 import type { Git, RunOptions } from "@mako/git"
 import { reservedOnWindows, windowsKey } from "../base/portable-names.js"
 import { windowsStyle } from "../base/path-style.js"
@@ -127,9 +130,66 @@ async function sharedNames(git: Git, checkout: string, trees: readonly string[],
     if (paths.some((path) => path.includes("\n"))) continue
     if (await diskFiles.lstat(`${checkout}/${paths[0]!}`).then((entry) => entry.isFile(), () => false)) found.push(paths)
   }
-  if (!found.length) return []
-  const held = (await output(git, { cwd: checkout, env, args: ["hash-object", ...keep ? ["-w"] : [], "--stdin-paths"], input: found.map((paths) => `${paths[0]!}\n`).join("") })).split("\n")
+  const held = await heldAt(git, checkout, env, found.map((paths) => paths[0]!), keep)
   return found.map((paths, at) => ({ paths, held: held[at]! }))
+}
+
+/** What the disk holds at each of `paths`, as Git would keep it; `keep` has Git keep it. */
+async function heldAt(git: Git, checkout: string, env: RunOptions["env"], paths: readonly string[], keep = false): Promise<string[]> {
+  if (!paths.length) return []
+  return (await output(git, { cwd: checkout, env, args: ["hash-object", ...keep ? ["-w"] : [], "--stdin-paths"], input: paths.map((path) => `${path}\n`).join("") })).split("\n")
+}
+
+/**
+ * What a lay left of the names it found shared, kept beside the checkout's index: Git's index has an entry for each and
+ * the disk one file, and nothing else says whose text that is once it's in no commit. `text` is what the disk held. A
+ * name says what it was laid as, what the index had of it, and whether the disk's file is its own (`holds`), so what's
+ * written there later is its too. It says nothing once the index has changed any of them. `added`: the files the index
+ * didn't have, in one of two folders the disk holds as one.
+ */
+const LaidNamesSchema = z.lazy(() => z.object({
+  files: z.array(z.object({
+    text: z.string(),
+    names: z.array(z.object({ path: z.string(), laid: z.object({ mode: z.string(), object: z.string() }).optional(), index: z.string().optional(), holds: z.literal(true).optional() })),
+  })),
+  added: z.array(z.string()),
+}))
+export type LaidNames = z.infer<typeof LaidNamesSchema>
+const laidFile = (index: string) => join(dirname(index), "mako-shared-names.json")
+
+/** Keeps `names` beside `index`, in place of what an earlier lay kept. */
+export async function keepLaid(index: string, names: LaidNames): Promise<void> {
+  if (names.files.length || names.added.length) await writeFile(laidFile(index), JSON.stringify(names), { mode: 0o600 })
+  else await rm(laidFile(index), { force: true })
+}
+
+/** What was kept beside `index`; one that's gone or can't be read says nothing. */
+async function readLaid(index: string): Promise<LaidNames> {
+  const text = await readFile(laidFile(index), "utf8").catch(() => undefined)
+  if (text === undefined) return { files: [], added: [] }
+  try {
+    return LaidNamesSchema.parse(JSON.parse(text))
+  } catch {
+    return { files: [], added: [] }
+  }
+}
+
+/** Each shared name of `names` that still stands, as it reads now (`LaidNamesSchema`). `index`: the checkout's index, as a tree. */
+async function asLaid(git: Git, checkout: string, env: RunOptions["env"], names: LaidNames["files"], index: string): Promise<IndexEdit[]> {
+  if (!names.length) return []
+  const staged = await filesAt(git, checkout, index, names.flatMap((shared) => shared.names.map(({ path }) => path)), env)
+  const standing: LaidNames["files"] = []
+  for (const shared of names) {
+    if (shared.names.some(({ path, index: was }) => staged.get(path)?.object !== was)) continue
+    if (await diskFiles.lstat(`${checkout}/${shared.names[0]!.path}`).then((entry) => entry.isFile(), () => false)) standing.push(shared)
+  }
+  const held = await heldAt(git, checkout, env, standing.map((shared) => shared.names[0]!.path))
+  return standing.flatMap((shared, at) => {
+    const now = held[at]!
+    // Someone put back what the index has: that's what it reads as.
+    if (now !== shared.text && shared.names.some(({ index: was }) => was === now)) return []
+    return shared.names.map(({ path, laid, holds }) => laid ? { path, mode: laid.mode, object: holds && now !== shared.text ? now : laid.object } : goneFrom(path, index))
+  })
 }
 
 const PATHS_AT_ONCE = 64
@@ -160,61 +220,93 @@ async function edited(git: Git, checkout: string, env: RunOptions["env"], edits:
 
 /**
  * `tree`, what `checkout`'s files were staged as in the index `env` names, with each shared name read as Git has it: the
- * disk holds one file for several, so while that's still what the first of `references` to have it has under one of them, nobody
- * changed any. One this repository no longer has says nothing. The index is left holding the answer.
+ * disk holds one file for several, so while that's still what `like`, then the checkout's index, has under one of them,
+ * nobody changed any. Between the two goes what the last lay kept beside that index, which is `at` its path and `tree` as
+ * Git's. A tree this repository no longer has says nothing. The index `env` names is left holding the answer.
  */
-export async function readShared(git: Git, checkout: string, env: RunOptions["env"], tree: string, references: readonly string[]): Promise<string> {
-  if (references.every((each) => each === tree) || !await ignoresCase(git, checkout)) return tree
+export async function readShared(git: Git, checkout: string, env: RunOptions["env"], tree: string, { like, index }: { like?: string; index: { at: string; tree: string } }): Promise<string> {
+  const kept = await readLaid(index.at)
+  const references = [...like !== undefined ? [like] : [], index.tree]
+  if (!kept.files.length && !kept.added.length && references.every((each) => each === tree) || !await ignoresCase(git, checkout)) return tree
   const as: string[] = []
   for (const each of references)
     if (each === tree || !(await git.run({ cwd: checkout, env: { ...env, GIT_NO_LAZY_FETCH: "1" }, args: ["cat-file", "-e", `${each}^{tree}`], codes: [0, 1, 128], timeoutMs: TIMEOUT_MS })).code) as.push(each)
   let open = await sharedNames(git, checkout, as, env)
   const edits: IndexEdit[] = []
-  for (const each of open.length ? as : []) {
+  /** What the last lay kept, of the names `like` didn't settle. */
+  const lately = async () => {
+    const read = await asLaid(git, checkout, env, kept.files.filter((shared) => !shared.names.some(({ path }) => edits.some((edit) => edit.path === path))), index.tree)
+    edits.push(...read)
+    open = open.filter(({ paths }) => !paths.some((path) => read.some((edit) => edit.path === path)))
+  }
+  for (const each of as) {
+    if (each === index.tree) await lately()
+    if (!open.length) continue
     const files = await filesAt(git, checkout, each, open.flatMap((name) => name.paths), env)
     const settled = open.filter(({ paths, held }) => paths.some((path) => files.get(path)?.object === held))
     for (const path of settled.flatMap(({ paths }) => paths)) edits.push(files.get(path) ?? goneFrom(path, tree))
     open = open.filter((name) => !settled.includes(name))
-    if (!open.length) break
   }
-  edits.push(...await respelled(git, checkout, env, tree, as))
+  edits.unshift(...await respelled(git, checkout, env, tree, as.find((each) => each !== index.tree), index.tree, kept.added))
   return edits.length ? edited(git, checkout, env, edits) : tree
 }
 
-/**
- * Untracked files Git staged under the other of two folders this disk holds as one (`Src` and `src`), named as the first
- * of `as` names them; the last of `as` is the checkout's index, whose names stay as they are.
- */
-async function respelled(git: Git, checkout: string, env: RunOptions["env"], tree: string, as: readonly string[]): Promise<IndexEdit[]> {
-  const [laid, index] = [as[0], as.at(-1)]
-  if (laid === undefined || index === undefined || laid === index) return []
-  if (![...(await namesOf(git, checkout, laid, env)).clashes.values()].some((entries) => entries.filter(({ mode }) => mode === "040000").length > 1)) return []
-  const fields = (await output(git, { cwd: checkout, env, args: ["diff-tree", "-r", "-z", "--no-renames", "--diff-filter=AD", tree, laid] })).split("\0")
-  const here: IndexEdit[] = [], there = new Map<string, string>()
+/** The files `to` has and `from` doesn't. */
+async function addedTo(git: Git, checkout: string, env: RunOptions["env"], from: string, to: string): Promise<IndexEdit[]> {
+  const fields = (await output(git, { cwd: checkout, env, args: ["diff-tree", "-r", "-z", "--no-renames", "--diff-filter=A", from, to] })).split("\0")
+  const added: IndexEdit[] = []
   for (let at = 0; at + 1 < fields.length; at += 2) {
-    const [mode = "", , object = "", , status] = fields[at]!.slice(1).split(" ")
-    const path = fields[at + 1]!
-    if (status === "D") here.push({ path, mode, object })
-    else there.set(windowsKey(path), path)
+    const [, mode = "", , object = ""] = fields[at]!.slice(1).split(" ")
+    added.push({ path: fields[at + 1]!, mode, object })
   }
-  const other = here.filter(({ path }) => there.has(windowsKey(path)))
-  if (!other.length) return []
-  const tracked = await filesAt(git, checkout, index, other.map(({ path }) => path), env)
-  return other.filter(({ path }) => !tracked.has(path)).flatMap((file) => [goneFrom(file.path, tree), { ...file, path: there.get(windowsKey(file.path))! }])
+  return added
+}
+
+/** The files of `tree` that `index` doesn't have, in one of two folders this disk holds as one (`Src` and `src`). */
+async function addedUnderShared(git: Git, checkout: string, env: RunOptions["env"], index: string, tree: string): Promise<string[]> {
+  const folders = new Set([...(await namesOf(git, checkout, tree, env)).clashes].flatMap(([key, entries]) => entries.filter(({ mode }) => mode === "040000").length > 1 ? [`${key}/`] : []))
+  if (!folders.size) return []
+  const within = (key: string) => [...folders].some((folder) => key.startsWith(folder))
+  return (await addedTo(git, checkout, env, index, tree)).flatMap(({ path }) => within(windowsKey(path)) ? [path] : [])
+}
+
+/**
+ * Untracked files Git staged under the other of two folders this disk holds as one, named as `like` names them, else as
+ * the last lay did (`added`). What the checkout's index has stays as it names it.
+ */
+async function respelled(git: Git, checkout: string, env: RunOptions["env"], tree: string, like: string | undefined, index: string, added: readonly string[]): Promise<IndexEdit[]> {
+  const named = new Map([...added, ...like === undefined || like === index ? [] : await addedUnderShared(git, checkout, env, index, like)].map((path) => [windowsKey(path), path]))
+  if (!named.size) return []
+  return (await addedTo(git, checkout, env, index, tree)).flatMap((file) => {
+    const path = named.get(windowsKey(file.path))
+    return path === undefined || path === file.path ? [] : [goneFrom(file.path, tree), { ...file, path }]
+  })
 }
 
 /** The texts of `committed` stay in Git whatever is on disk: the commit a checkout stands on, and its index. */
 type LaidTree = { work: string; committed: readonly string[] }
 
-/** A name several files have on this disk: what each is `now` and `next`, what the disk holds, and whose text it's to hold. */
-type SharedLay = { paths: readonly string[]; now: ReadonlyMap<string, IndexEdit>; next: ReadonlyMap<string, IndexEdit>; held?: string; writes?: string }
+/** A name several files have on this disk: what each is `now` and `next`, what the disk holds, and whose text it's to hold; `only`, those whose text is nowhere else. */
+type SharedLay = { paths: readonly string[]; now: ReadonlyMap<string, IndexEdit>; next: ReadonlyMap<string, IndexEdit>; only: readonly string[]; held?: string; writes?: string }
+
+const listed = (paths: readonly string[]) => paths.length > 2 ? `${paths.slice(0, -1).join(", ")} and ${paths.at(-1)!}` : paths.join(" and ")
 
 /** Several files of a checkout have one name on this disk, and more of their texts are in no commit than it can hold. */
 export class SharedTextsError extends Error {
   readonly paths: readonly string[]
   constructor(paths: readonly string[]) {
-    super(`${localWords("This Mac")} keeps ${paths.join(" and ")} as one file, and more than one of them has changes in no commit. Only one would be kept.`)
+    super(`${localWords("This Mac")} keeps ${listed(paths)} as one file, and more than one of them has changes in no commit. Only one would be kept.`)
     this.name = "SharedTextsError"
+    this.paths = paths
+  }
+}
+
+/** More than two files of a checkout have one name on this disk, which Git here lives with only for two. */
+export class SharedNamesError extends Error {
+  readonly paths: readonly string[]
+  constructor(paths: readonly string[]) {
+    super(`${localWords("This Mac")} keeps ${listed(paths)} as one file, and Git here can't read more than two names for one. Rename all but one, then try again.`)
+    this.name = "SharedNamesError"
     this.paths = paths
   }
 }
@@ -248,19 +340,29 @@ async function sharedLays(git: Git, checkout: string, env: RunOptions["env"], fr
     const texts = new Set(only.map((path) => next!.get(path)!.object))
     const onDisk = held.get(paths[0]!)
     // Untouched, a name this can't steer is as it was found; any other must have its one uncommitted text on disk.
+    if (texts.size > 1 && there.length > 2) throw new SharedNamesError(there)
     if (texts.size > 1 || whole.has(key) && changed.length && texts.size && there.length > 1) throw new SharedTextsError(there)
     if (whole.has(key)) continue
     const kept = only[0]
     const stands = kept !== undefined ? next!.get(kept)!.object === onDisk : !changed.length
     const writes = stands && there.length === paths.length ? undefined : kept ?? there.filter((path) => changed.includes(path)).at(-1) ?? there.at(-1)
-    lays.push({ paths, now: now!, next: next!, ...onDisk !== undefined && { held: onDisk }, ...writes !== undefined && { writes } })
+    lays.push({ paths, now: now!, next: next!, only, ...onDisk !== undefined && { held: onDisk }, ...writes !== undefined && { writes } })
   }
   return lays
 }
 
-/** Refuses, with nothing written, a lay that would leave the only copy of a text nowhere (`sharedLays`). */
+/**
+ * Refuses, with nothing written, a lay that would leave the only copy of a text nowhere (`sharedLays`), and one whose
+ * commit or index has three names for one file: Git's `add --all` refuses such a checkout, so Mako couldn't read it again.
+ */
 export async function checkShared(git: Git, checkout: string, env: RunOptions["env"], from: string, to: LaidTree): Promise<void> {
-  if (await ignoresCase(git, checkout)) await sharedLays(git, checkout, env, from, to)
+  if (!await ignoresCase(git, checkout)) return
+  for (const tree of to.committed)
+    for (const entries of (await namesOf(git, checkout, tree, env)).clashes.values()) {
+      const files = entries.filter(({ mode }) => mode !== "040000")
+      if (files.length > 2) throw new SharedNamesError(files.map(({ path }) => path))
+    }
+  await sharedLays(git, checkout, env, from, to)
 }
 
 /** Whether the disk holds, of each name several files of `tree` share, the text that's in no commit or index, if one is. */
@@ -273,11 +375,21 @@ export async function holdsShared(git: Git, checkout: string, env: RunOptions["e
  * the index `env` names, and `to`, what they become. Git compares each name with the one file on disk, so to it the
  * others hold local changes, and it refuses to write over them: here each is what the disk holds, and only the name
  * whose text it's to hold is written. When one goes and another stays, the disk's file passes from the one to the other.
+ * `laid`: what to keep beside the checkout's index once it's written (`keepLaid`), absent on a disk that holds both.
  */
-export async function layShared(git: Git, checkout: string, env: RunOptions["env"], scratchIndex: string, from: string, to: LaidTree): Promise<{ from: string; to: string }> {
+export async function layShared(git: Git, checkout: string, env: RunOptions["env"], scratchIndex: string, from: string, to: LaidTree & { index: string }): Promise<{ from: string; to: string; laid?: LaidNames }> {
   if (!await ignoresCase(git, checkout)) return { from, to: to.work }
   const before: IndexEdit[] = [], after: IndexEdit[] = []
-  for (const { paths, now, next, held, writes } of await sharedLays(git, checkout, env, from, to, true)) {
+  const laid: LaidNames = { files: [], added: await addedUnderShared(git, checkout, env, to.index, to.work) }
+  const lays = await sharedLays(git, checkout, env, from, to, true)
+  const staged = await filesAt(git, checkout, to.index, lays.flatMap(({ paths }) => paths), env)
+  for (const { paths, now, next, only, held, writes } of lays) {
+    const text = writes === undefined ? held : next.get(writes)!.object
+    const own = only.length ? only : [writes ?? paths.find((path) => next.get(path)?.object === held)]
+    if (text !== undefined) laid.files.push({ text, names: paths.map((path) => {
+      const will = next.get(path), index = staged.get(path)
+      return { path, ...will && { laid: { mode: will.mode, object: will.object } }, ...index && { index: index.object }, ...own.includes(path) && { holds: true as const } }
+    }) })
     const passes = writes !== undefined && paths.some((path) => !next.has(path))
     for (const path of paths) {
       const will = next.get(path)
@@ -286,10 +398,10 @@ export async function layShared(git: Git, checkout: string, env: RunOptions["env
       if (will && path !== writes) after.push(stands)
     }
   }
-  if (!before.length) return { from, to: to.work }
+  if (!before.length) return { from, to: to.work, laid }
   const at = { ...env, GIT_INDEX_FILE: scratchIndex }
   await output(git, { cwd: checkout, env: at, args: ["read-tree", to.work] })
-  return { from: await edited(git, checkout, env, before), to: after.length ? await edited(git, checkout, at, after) : to.work }
+  return { from: await edited(git, checkout, env, before), to: after.length ? await edited(git, checkout, at, after) : to.work, laid }
 }
 
 /** Pathspecs that leave out of a comparison with `tree` each shared name whose file on disk is one of `tree`'s. */

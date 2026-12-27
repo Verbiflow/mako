@@ -203,7 +203,9 @@ export class ThreadIndexStore {
       thread: patch.thread,
       title: pick(patch.title, held?.title ?? null),
       label: pick(patch.label, held?.label ?? null),
-      folder: pick(patch.folder, held?.folder ?? null),
+      // A session file can name another folder than its conversation's: one back from the cloud still names the machine's
+      // until its harness opens it here. The conversation's own is where the Thread works.
+      folder: patch.path !== undefined && held?.conversation && held.folder ? held.folder : pick(patch.folder, held?.folder ?? null),
       project: pick(patch.project, held?.project ?? null),
       device: pick(patch.device, held?.device ?? null),
       harness: pick(patch.harness, held?.harness ?? null),

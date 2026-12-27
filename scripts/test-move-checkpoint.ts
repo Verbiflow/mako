@@ -392,7 +392,7 @@ try {
     const pairs = (upper: string): Change => Object.fromEntries(Array.from({ length: 70 }, (_, at) => [`N${at}.txt`, `${upper} ${at}`]))
     const many = { ...pairs("upper"), ...Object.fromEntries(Array.from({ length: 70 }, (_, at) => [`n${at}.txt`, `lower ${at}`])) }
     /** `committed`: what the cloud committed of it before the rest, and `staged` staged after. `held`: `a.txt` on disk after, or what's to be committed there first. */
-    const changes: Array<[string, Change, "edited" | "staged" | "committed", held: string | undefined | string[], committed?: Change, staged?: Change]> = [
+    const changes: Array<[string, Change, "edited" | "staged" | "committed", held: string | undefined | string[] | { rename: string[] }, committed?: Change, staged?: Change]> = [
       ["a file beside them", { "b.txt": "x" }, "edited", "lower"],
       ["the one the disk doesn't hold", { "A.txt": "new upper" }, "edited", "new upper"],
       ["the one it holds", { "a.txt": "new lower" }, "edited", "new lower"],
@@ -420,7 +420,20 @@ try {
       ["one staged there", { "Src/new": "n" }, "staged", "lower"],
       ["one in each, committed", { "src/new": "n", "Src/other": "o" }, "committed", "lower"],
       ["an edit there", { "src/two": "22" }, "edited", "lower"],
+      // Git here can't read a checkout that tracks three names for one file, so it's never written.
+      ["a third name, committed", { "a.TXT": "third" }, "committed", { rename: ["A.txt", "a.TXT", "a.txt"] }],
+      ["a third name, staged", { "a.TXT": "third" }, "staged", { rename: ["A.txt", "a.TXT", "a.txt"] }],
+      ["a third name, committed, then deleted in no commit", { "a.TXT": null }, "edited", { rename: ["A.txt", "a.TXT", "a.txt"] }, { "a.TXT": "third" }],
+      ["a third name, in no commit", { "a.TXT": "third" }, "edited", "third"],
+      ["a third name and another of the three, in no commit", { "a.TXT": "third", "A.txt": "new upper" }, "edited", { rename: ["A.txt", "a.TXT", "a.txt"] }],
+      ["a second name for one, in no commit", { "B.txt": "new" }, "edited", "lower"],
     ]
+    /** Where what's typed in the one file on disk goes afterwards: the name whose text it holds. */
+    const typed = new Map(Object.entries({
+      "the one the disk doesn't hold": ["A.txt"], "the one it holds": ["a.txt"], "one, staged": ["A.txt"], "one, committed": ["a.txt"], "both, committed": ["a.txt"],
+      "both, only the first in no commit": ["A.txt"], "both, only the last in no commit": ["a.txt"], "both, the same text in no commit": ["A.txt", "a.txt"],
+      "one deleted, the other in no commit": ["A.txt"], "one deleted": ["A.txt"], "a third name, in no commit": ["a.TXT"],
+    }))
     await Promise.all(changes.map(async ([name, change, how, held, committed, staged], at) => {
       const dest = join(root, `shared-${at}`)
       execFileSync("git", ["clone", "--quiet", shared, dest], { stdio: "ignore" })
@@ -446,14 +459,15 @@ try {
       sh(dest, "bundle", "create", "--quiet", bundle, "refs/mako/head", "refs/mako/index", "refs/mako/work")
       const bytes = await readFile(bundle)
       const back = { version: 1 as const, sha256: createHash("sha256").update(bytes).digest("hex"), bytes: bytes.length, ...made, branch: "main" }
-      if (Array.isArray(held)) {
+      if (typeof held === "object") {
+        const fix = Array.isArray(held) ? { kind: "commit", there: held } : { kind: "rename", there: held.rename }
         const found = async () => [sh(dest, "rev-parse", "HEAD"), sh(dest, "status", "--porcelain"), await readFile(join(dest, "a.txt"), "utf8"), await readdir(dest)]
         const was = await found()
         // Said as it's prepared: a project's other repositories aren't written first.
         await assert.rejects(prepareMoveCheckpoint(git, dest, bundle, back, { replace: true }), (error: Error) => {
           assert.ok(error instanceof MoveCheckpointError, `${name}: ${error.message}`)
-          assert.deepEqual(error.fix, { kind: "commit", there: held }, name)
-          assert.match(error.message, /as one file, and more than one of them has changes in no commit/)
+          assert.deepEqual(error.fix, fix, name)
+          assert.match(error.message, Array.isArray(held) ? /as one file, and more than one of them has changes in no commit/ : /keeps A\.txt, a\.TXT and a\.txt as one file, and Git here can't read more than two/)
           return true
         })
         assert.deepEqual(await found(), was, `${name}: nothing was written`)
@@ -464,6 +478,26 @@ try {
       await verifyMoveCheckpoint(git, dest, back)
       const again = await captureMoveCheckpoint(git, dest, await mkdtemp(join(root, "shared-again-")), undefined, back)
       assert.equal(again.trees.work, after, `${name}: reads as the cloud left it`)
+      // So does a later move out, which is weighed against nothing.
+      const leaves = async () => (await captureMoveCheckpoint(git, dest, await mkdtemp(join(root, "shared-leaves-")))).trees.work
+      assert.equal(await leaves(), after, `${name}: leaves as the cloud left it`)
+      const types = typed.get(name)
+      if (types) {
+        await writeFile(join(dest, "a.txt"), "typed here")
+        input(dest, enter, types.map((path) => row(dest, path, "typed here")).join(""), index)
+        const expected = input(dest, ["write-tree"], "", index)
+        assert.equal(await leaves(), expected, `${name}: what's typed since is under the name the disk holds`)
+        assert.equal((await captureMoveCheckpoint(git, dest, await mkdtemp(join(root, "shared-typed-")), undefined, back)).trees.work, expected, `${name}: weighed against the cloud's too`)
+        // The index's own text put back is the index's, and a name staged since is read by Git alone.
+        const staged = sh(dest, "write-tree")
+        execFileSync("git", ["checkout-index", "--force", "--", "A.txt"], { cwd: dest, stdio: "ignore" })
+        if (sh(dest, "ls-files", "--", "A.txt")) assert.equal(await leaves(), name === "one deleted" ? after : staged, `${name}: put back as the index has it`)
+        await writeFile(join(dest, "a.txt"), "committed here")
+        sh(dest, "add", "a.txt")
+        const own = sh(dest, "write-tree")
+        assert.equal(await leaves(), own, `${name}: read by Git once it's staged here`)
+        await writeFile(join(dest, "a.txt"), held ?? "")
+      }
       // Someone's lay of the other one since would leave this one's text nowhere: that's no longer the checkpoint.
       if (committed && change["A.txt"]) {
         await writeFile(join(dest, "a.txt"), "new lower")
