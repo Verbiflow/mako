@@ -77,7 +77,7 @@ async function world(name: string, { repositories, own, began, unsaid, lost, unr
   const folder = join(root, name)
   const project = join(folder, "Users", "ada", "shop")
   const several = repositories.length > 1
-  const inside = (base: string, repository: string) => several ? join(base, repository) : base
+  const inside = (base: string, repository: string) => several || repository.startsWith("..") ? join(base, repository) : base
   const cloned = (repository: string) => {
     const remote = join(folder, `${repository.replace("/", "-")}.git`)
     sh(root, "init", "--bare", "--quiet", remote)
@@ -623,19 +623,20 @@ check("a deleted worktree follows again once a try made it", async () => {
 
 // The index a deleted worktree left has what was staged as the cloud began: the cloud's later version of it is laid. What
 // the person staged since is still theirs.
-for (const mine of [false, true]) check(`a deleted worktree with ${mine ? "a file the person staged since" : "a file staged as it left"}`, async () => {
-  const w = await world(`deleted-staged-${mine}`, { repositories: ["shop"], own: true, began: "checkpoints", staged: true })
+for (const since of ["", "another staged", "unstaged"]) check(`a deleted worktree with a file staged as it left${since && `, ${since} since`}`, async () => {
+  const w = await world(`deleted-staged-${since.length}`, { repositories: ["shop"], own: true, began: "checkpoints", staged: true })
   await w.join()
   writeFileSync(join(w.there("shop"), "staged.txt"), "staged, then changed in the cloud\n")
-  if (mine) {
+  if (since === "another staged") {
     writeFileSync(join(w.at("shop"), "theirs.txt"), "the person's\n")
     sh(w.at("shop"), "add", "theirs.txt")
   }
+  if (since === "unstaged") sh(w.at("shop"), "reset", "--quiet", "staged.txt")
   rmSync(w.at("shop"), { recursive: true })
   const outcome = await w.back()
   assert.equal(outcome.kind, "back")
   assert.equal(text(w.at("shop"), "draft.txt"), "a draft\n")
-  if (mine) assert.equal(text(w.at("shop"), "theirs.txt"), "the person's\n")
+  if (since === "another staged") assert.equal(text(w.at("shop"), "theirs.txt"), "the person's\n")
   else {
     assert.deepEqual(outcome, { kind: "back" })
     assert.equal(text(w.at("shop"), "staged.txt"), "staged, then changed in the cloud\n")
