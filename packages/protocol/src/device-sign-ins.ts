@@ -6,6 +6,8 @@ export function deviceSignInsPath(account: string): string {
 }
 
 const Entry = z.strictObject({
+  id: z.string().min(1).max(256),
+  kind: z.enum(["chain", "key", "native"]),
   account: z.string().regex(/^[a-z0-9][a-z0-9@._+-]{0,159}$/).refine((name) => name !== "default"),
   signIn: z.strictObject({
     harness: z.string().regex(/^[a-z0-9][a-z0-9-]{0,31}$/),
