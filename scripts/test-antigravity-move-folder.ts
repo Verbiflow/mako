@@ -8,7 +8,7 @@ import assert from "node:assert/strict"
 import { randomUUID } from "node:crypto"
 import { copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
-import { basename, join } from "node:path"
+import { join } from "node:path"
 import { setTimeout as delay } from "node:timers/promises"
 import { DatabaseSync } from "node:sqlite"
 import { pathToFileURL } from "node:url"
@@ -29,8 +29,10 @@ const WORKFLOW = "758a1d6b-5577-459e-9100-47d592ec3318", AGENT = "c841993e-31bc-
 /** The folder agy recorded each pair in, which macOS names twice. */
 const RECORDED = "/tmp/agy-pscratch-all/work", RECORDED_WORKFLOW = "/tmp/agy-pscratch-wf/work"
 const Row = z.object({ data: z.instanceof(Uint8Array) })
-const resume = antigravityAcp.resume
-assert.ok(resume.kind === "native" && resume.beforeLoad && resume.elsewhere)
+assert.ok(antigravityAcp.resume.kind === "native")
+const { elsewhere, beforeLoad: loads } = antigravityAcp.resume
+assert.ok(elsewhere && loads)
+const beforeLoad = loads
 const root = realpathSync(mkdtempSync(join(tmpdir(), "mako-agy-move-")))
 
 /** The fields agy writes: a folder's entry holds its URI, its Git root's, its repository and its branch. */
@@ -42,7 +44,7 @@ const field = (number: number, value: string | Buffer) => {
   }
   return Buffer.concat([Buffer.from(head), bytes])
 }
-const nested = (path: readonly number[], value: string | Buffer) => path.reduceRight<string | Buffer>((inner, number) => field(number, inner), value)
+const nested = ([number = 0, ...rest]: readonly number[], value: string | Buffer): Buffer => field(number, rest.length ? nested(rest, value) : value)
 const entry = (folder: string, gitRoot?: string, branch = true) => field(1, Buffer.concat([field(1, folder), ...gitRoot ? [field(2, gitRoot), field(3, field(1, "acme/app")), ...branch ? [field(4, "main")] : []] : [field(3, "")]]))
 const ID = field(3, randomUUID())
 /** A conversation's metadata listing `folders`, the first with what `first` says of it. */
@@ -68,7 +70,7 @@ function world(fixture: "subagents" | "workflow" = "subagents") {
       db.close()
     }
   }
-  const move = async (cwd: string, id = fixture === "workflow" ? WORKFLOW : PARENT, homeNow = home) => { await resume.beforeLoad!({ nativeId: id, cwd, env: { HOME: homeNow } }) }
+  const move = async (cwd: string, id = fixture === "workflow" ? WORKFLOW : PARENT, homeNow = home) => { await beforeLoad({ nativeId: id, cwd, env: { HOME: homeNow } }) }
   /** A subagent `parent` starts, as the fixture's child, with `now` for its metadata. */
   const started = (parent: string, now: Uint8Array): string => {
     const id = randomUUID(), records = agySubagentsFolder(data, parent)
@@ -97,7 +99,7 @@ async function longestStop(work: () => Promise<void>): Promise<number> {
   return longest
 }
 
-const cases: Record<string, () => Promise<void>> = {
+const cases = {
   async "a conversation and its subagent move, both spellings of their folder and what the subagent may read there"() {
     const { at, one, metadata, move } = world()
     assert.ok(metadata(PARENT).includes(`file://${RECORDED}`) && metadata(CHILD).includes(`read_file(${RECORDED})`), "agy recorded both in one folder")
@@ -322,7 +324,7 @@ const cases: Record<string, () => Promise<void>> = {
     writeFileSync(now.path(CHILD), "")
     await intoWorktree(now, false)
   },
-}
+} satisfies Record<string, () => Promise<void>>
 
 /** The folders agy is told of: its entries', as it reads them, each also in field 7. */
 function listed(metadata: Buffer): string[] {
@@ -354,14 +356,14 @@ async function intoWorktree(now: World, goesOn: boolean): Promise<void> {
   const driver: ProviderLiveDriver = {
     ...noCapabilities, provider: "antigravity", available: () => true,
     // What Antigravity itself declares; the rest stands in for its process.
-    resume: fixtureResume({ elsewhere: resume.elsewhere }), fork: antigravityAcp.fork.kind === "native" ? noCapabilities.fork : antigravityAcp.fork,
+    resume: fixtureResume({ elsewhere }), fork: antigravityAcp.fork.kind === "native" ? noCapabilities.fork : antigravityAcp.fork,
     approvalEvidence: { kind: "submission-only", reason: "Injected driver fixture" }, launchEnvironment: unavailable, nativeIdentity: unavailable,
     nativeExclusion: NO_NATIVE_EXCLUSION, nativePromptIdentity: NO_NATIVE_PROMPT_IDENTITY,
     planning: { via: "setting", option: "plan", proposal: "Injected driver fixture", feedback: { kind: "next-message", reason: "Injected driver fixture" } },
     backgroundStop: { kind: "ends-with-turn", evidence: "Injected driver fixture" }, turnRecovery: { kind: "manual", reason: "Injected driver fixture" },
     start: async (cwd, options) => {
       // As `acp.ts` does, before it asks agy to load the session.
-      if (options.resume) await resume.beforeLoad!({ nativeId: options.resume, cwd, env: { HOME: home } })
+      if (options.resume) await beforeLoad({ nativeId: options.resume, cwd, env: { HOME: home } })
       starts.push({ cwd, resume: options.resume })
       return state(cwd, options.conversationId)
     },
