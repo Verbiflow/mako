@@ -71,6 +71,8 @@ export class AwayNotes {
   readonly #joins = new Set<string>()
   /** The continue the person ran each Session here in spite of (`runHere`): its list saying it again holds nothing. */
   readonly #passed = new Map<string, string>()
+  /** The Sessions held for the last note alone, which said again without one (the account didn't take it) lets it go. */
+  #ofNote: { note: string; sessions: ReadonlySet<string> } | undefined
 
   constructor(options: AwayNotesOptions) {
     this.#options = options
@@ -159,10 +161,17 @@ export class AwayNotes {
     void this.#join(session, listed)
   }
 
-  /** The account took a going-away's note: these Sessions wait for its word from now, beside any that wait already. */
+  /**
+   * A going-away's note names these Sessions: they wait for the account's word from now, beside any that wait already.
+   * Said as the note goes, with every Session paused for it, and again with those the account took: the others go on
+   * here, unless something else holds them too (an earlier note, the account's list).
+   */
   async noted(note: string, sessions: OwnerAsk["sessions"]): Promise<void> {
     const named = new Set(sessions.map((each) => each.session))
-    const waiting = this.#held?.sessions.filter((each) => !named.has(each.session)) ?? []
+    const before = this.#held?.sessions ?? []
+    const own = this.#ofNote?.note === note ? this.#ofNote.sessions : new Set(sessions.flatMap(({ session }) => (before.some((each) => each.session === session) ? [] : [session])))
+    this.#ofNote = { note, sessions: own }
+    const waiting = before.filter(({ session }) => !named.has(session) && (!own.has(session) || this.#listed.has(session)))
     const held = [...sessions, ...waiting]
     this.#held = held.length ? { version: 1, note, at: (this.#options.now ?? Date.now)(), sessions: held } : undefined
     await this.#save()

@@ -300,3 +300,23 @@ test("the owner check holds a conversation of a held Session, and nothing else",
   assert.ok(hold("held", Date.now(), true) !== undefined, "held")
   assert.equal(hold("free", Date.now(), true), undefined, "another Session runs")
 })
+
+test("a Session the account didn't take from a note goes on here, unless something else holds it", async () => {
+  const d = randomUUID()
+  const listed: ListedContinue = { op: randomUUID(), phase: "continued", from: "8f1c1a52-6c2e-4d8e-9d1e-1b2b3c4d5e6f", by: "8f1c1a52-6c2e-4d8e-9d1e-1b2b3c4d5e6f", cloudThread: "t-cloud", at: new Date().toISOString() }
+  const n = notes(async () => { throw new Error("offline") }, undefined, async () => ({ kind: "unsettled", reason: "offline" }))
+  await n.away.noted(randomUUID(), [{ session: sessions.a, generation: 1 }])
+  // The next going-away: held as its note goes, then said again with what the account took of it.
+  const note = randomUUID()
+  await n.away.noted(note, [sessions.a, sessions.b, sessions.c, d].map((session) => ({ session, generation: 2 })))
+  assert.deepEqual(new Set(n.away.held()), new Set([sessions.a, sessions.b, sessions.c, d]), "all wait while the note is out")
+  n.away.continued(sessions.c, 2, listed)
+  await n.away.noted(note, [{ session: d, generation: 2 }])
+  assert.equal(n.away.holds(sessions.b), undefined, "not taken: it goes on here")
+  assert.deepEqual(new Set(n.away.held()), new Set([d, sessions.a, sessions.c]), "the one taken, the earlier note's and the listed one still wait")
+  // A note of which nothing was taken: only what it held goes.
+  const none = randomUUID()
+  await n.away.noted(none, [{ session: sessions.b, generation: 3 }])
+  await n.away.noted(none, [])
+  assert.deepEqual(new Set(n.away.held()), new Set([d, sessions.a, sessions.c]), "an untaken note lets go of its own alone")
+})
