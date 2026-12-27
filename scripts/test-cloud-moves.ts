@@ -1407,8 +1407,7 @@ try {
     writeFileSync(outside, "outside\n")
     const top = `/home/mako/${project ? "projects" : "repos"}/octocat/hello-world`
     const there = project ? `${top}/web` : top
-    const devicePaths = (value: unknown) => {
-      const text = JSON.stringify(value)
+    const devicePaths = (text: string) => {
       return text.includes("\\\\") || text.includes(root) || /[a-z]:[\\/]w/i.test(text)
     }
     const refused = (kept: Awaited<ReturnType<CloudMoves["move"]>>) => {
@@ -1435,13 +1434,13 @@ try {
     assert.equal(ReadyFolderSchema.parse(args("mako:move-stage")[0]).folder, there)
     const arrival = ReadyFolderSchema.extend({ sessions: z.array(z.object({ open: z.object({ cwd: z.string() }) })) }).parse(args("mako:move-arrive")[0])
     assert.deepEqual([arrival.folder, arrival.sessions[0]?.open.cwd, args("mako:live-start")[1]], [there, `${there}/Src`, `${there}/Src`], "a Session's folder as the disk spells it")
-    for (const call of s.gateway.calls) assert.ok(!devicePaths(call.args), `${call.channel} names this device's folder: ${JSON.stringify(call.args)}`)
+    for (const call of s.gateway.calls) assert.ok(!devicePaths(JSON.stringify(call.args)), `${call.channel} names this device's folder: ${JSON.stringify(call.args)}`)
     const kept = plan(s, id)
     const opened = await openCarry(git, bundles.get(kept.carry!.ref.sha256)!, kept.carry!.ref, mkdtempSync(join(root, "opened-")))
     assert.equal(opened.carry.folder, top)
     assert.deepEqual(opened.carry.repositories.map((each) => each.path), [there, ...lib ? [`${top}/worker`] : []])
     assert.deepEqual(opened.history?.parts[0]?.activity[0], { session: "s", kind: "call", id: "c", start: 1, end: 2, checkout: there, cwd: `${there}/Src`, named: [`${there}/a.txt`, ...windows ? [] : left] })
-    if (windows) assert.ok(!devicePaths([opened.carry, opened.history]), "nor does anything its carry holds")
+    if (windows) assert.ok(!devicePaths(JSON.stringify([opened.carry, opened.history])), "nor does anything its carry holds")
     // What stayed is said to the person here, by its path here.
     const moved = s.steps.at(-1)
     assert.deepEqual(moved?.kind === "moved" && moved.carried?.left, left.map((path) => ({ path, why: "elsewhere" })))
