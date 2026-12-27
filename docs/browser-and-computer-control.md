@@ -971,6 +971,11 @@ through duplicate titles and window replacement. Never label a native adapter
 as synthetic. The host supplies both the pin and scope independently of the
 worker reply.
 
+The [synthetic ownership fixture](cu-synthetic-ownership.md) adds a shared
+approval ledger and per-window lock across host processes. Before granting
+ownership, a supervisor must confirm that no prior worker can still act.
+A released lock alone cannot establish that a worker stopped.
+
 The host supplies all of the following for an isolated fixture.
 
 - `target` identifies an approved local window by PID, exact title, positive

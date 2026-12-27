@@ -9,11 +9,11 @@ import type { JsonObject } from "./json.js"
 
 const text = z.string().min(1).max(4096).refine(value => !value.includes("\0") && Buffer.from(value).toString() === value)
 const stamp = z.bigint().positive().max(0xffffffffffffffffn)
-const binding = z.lazy(() => z.strictObject({
+export const cuBinding = z.lazy(() => z.strictObject({
   pid: z.int().positive().max(0x7fffffff), windowId: z.int().positive(), title: text,
   birthTicks: stamp, lifetime: stamp,
 }))
-const press = z.lazy(() => z.strictObject({ button: text, label: text, before: text, after: text }).refine(value => value.before !== value.after))
+export const cuPress = z.lazy(() => z.strictObject({ button: text, label: text, before: text, after: text }).refine(value => value.before !== value.after))
 const target = { pid: z.int().positive(), window_id: z.int().positive() }
 const read = z.lazy(() => z.strictObject({ ...target, max_elements: z.int().positive().optional(), include_screenshot: z.literal(false).optional() }))
 const click = z.lazy(() => z.strictObject({ ...target, element_token: z.string() }))
@@ -30,7 +30,12 @@ export interface CuGrant {
   /** Synchronously check current approval, device ownership, target lifetime and pause/stop state. */
   active: (this: void, task: string, target: Readonly<CuWindow>, action?: Readonly<CuPress>) => boolean
   /** Atomically and durably consume the one approval before delivery. Never clear it on transport loss. */
-  input?: { action: CuPress; consume: (this: void) => boolean }
+  input?: {
+    action: CuPress
+    consume: (this: void) => boolean
+    /** Resolve the durable reservation only after the worker and live authority agree. */
+    verified?: (this: void) => void
+  }
 }
 
 function refuse(): never {
@@ -44,6 +49,7 @@ export class CuLease implements ComputerDriverClient {
   private readonly launch
   private readonly active
   private readonly consume
+  private readonly verified
   private readonly stopped = new AbortController()
   private worker?: CuWorker
   private claimed = false
@@ -56,12 +62,13 @@ export class CuLease implements ComputerDriverClient {
     // OPEN_EXACT_V1 can validate a native ID while the accessibility provider resolves
     // another window. No desktop adapter is admitted until it proves that mapping at use.
     if (grant.scope !== "synthetic") refuse()
-    this.target = Object.freeze(binding.parse(grant.target))
+    this.target = Object.freeze(cuBinding.parse(grant.target))
     this.launch = grant.launchPinnedWorker.bind(undefined)
     this.active = grant.active.bind(undefined)
     const input = grant.input
-    this.action = input && Object.freeze(press.parse(input.action))
+    this.action = input && Object.freeze(cuPress.parse(input.action))
     this.consume = input?.consume.bind(undefined)
+    this.verified = input?.verified?.bind(undefined)
   }
 
   claim(task: string, environment?: NodeJS.ProcessEnv) {
@@ -137,6 +144,7 @@ export class CuLease implements ComputerDriverClient {
       sent = true
       await this.worker.press(observed.generation, this.action, signal)
       this.check(signal, this.action)
+      this.verified?.()
       return { content: [], structuredContent: { verified: 1 } }
     } catch {
       this.stop()
