@@ -4,7 +4,7 @@
       "PROTOCOL_VERSION": 1,
       "LINK_VERSION": 45
     },
-    "sha256": "e7667770e4cb15413dc178cef0a7ee3ef5ff111adb39f07db0714407ecd2b86a",
+    "sha256": "a3cdf0a38ec97cd897ba7d26ea8999469df051a883840a945d2a10e95118fd5b",
     "keys": {
       "access-choices:ACCESS_CHOICES_MAX": "e29c9c180c6279b0",
       "access-choices:ACCESS_CHOICES_PATH": "6760ec130fb00f9a",
@@ -459,6 +459,8 @@
       "device-runs:ApiRunHandedSchema": "520c9d20d4bc65c2",
       "device-runs:ApiRunStartSchema": "9684fb3e26dffa82",
       "device-runs:ApiRunStartedSchema": "676f72a0fd4aa2cc",
+      "device-sign-ins:DeviceSignInsReadSchema": "5cacbac520480a2f",
+      "device-sign-ins:DeviceSignInsWriteSchema": "b59420b1be9d38f3",
       "device-trust:CarriedAuthSchema": "b4f763765a7952ff",
       "device-trust:DEVICE_CAPABILITIES[0]": "5e87f618bd8837e8",
       "device-trust:DEVICE_CAPABILITIES[1]": "5227e558b8d53535",
