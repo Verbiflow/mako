@@ -576,15 +576,15 @@ try {
   // own folder, its checkouts are followed and laid in the worktrees they left, and its file history names those. A
   // Windows folder is a relative one here, which stands in for one; its disk can't hold every name a machine can.
   process.chdir(root)
-  for (const [name, project, added, refusal, rename] of [
+  for (const [name, project, added, refusal, names] of [
     ["place-volume", join(root, "volume", "shop"), "b.txt", undefined, undefined],
     ["place-windows", "C:\\work\\shop", "b.txt", undefined, undefined],
     // A Mako from before `cloudRoot` wrote the move's record back without it.
     ["place-lost", "C:\\work\\lost", "b.txt", undefined, undefined],
-    ["place-case", "C:\\work\\case", "A.txt", /Windows can't hold both A\.txt and a\.txt/, ["A.txt", "a.txt"]],
-    ["place-reserved", "C:\\work\\reserved", "src/aux.ts", /Windows can't hold a file named "aux\.ts" \(src\/aux\.ts\)/, ["src/aux.ts"]],
+    ["place-case", "C:\\work\\case", "A.txt", /Windows can't hold both A\.txt and a\.txt/, { there: ["A.txt", "a.txt"] }],
+    ["place-reserved", "C:\\work\\reserved", "src/aux.ts", /Windows can't hold a file named "aux\.ts" \(src\/aux\.ts\)/, { there: ["src/aux.ts"] }],
     // Neither side holds both names: the person's file and the cloud's meet only once they're merged.
-    ["place-merge", "C:\\work\\merge", "B.txt", /Windows can't hold both B\.txt and b\.txt/, ["B.txt", "b.txt"]],
+    ["place-merge", "C:\\work\\merge", "B.txt", /Windows can't hold both B\.txt from the cloud and your own b\.txt/, { there: ["B.txt"], here: ["b.txt"] }],
   ] as const) {
     const at = (inside: string) => project.includes("\\") ? `${project}\\${inside}` : join(project, inside)
     const s = setup(name, { at: at("web") })
@@ -650,7 +650,7 @@ try {
       const outcome = await s.returns.bringBack(s.conversation, id)
       assert.equal(outcome.kind, "stayed")
       assert.match(outcome.kind === "stayed" ? outcome.reason : "", refusal)
-      assert.deepEqual(outcome.kind === "stayed" && outcome.rename, rename, "the files whose renaming there lets it come")
+      assert.deepEqual(outcome.kind === "stayed" && outcome.fix, { kind: "rename", ...names }, "the files whose renaming there lets it come")
       assert.deepEqual(s.steps.at(-1), outcome, "and its step says so")
       assert.equal(s.cloud.records.get(id)?.phase, "given-back", "the Thread goes on in the cloud")
       assert.equal(s.state()?.state, "elsewhere")
@@ -718,6 +718,70 @@ try {
     assert.equal(readFileSync(join(s.checkout, "a.txt"), "utf8"), "one, changed in the cloud\n")
     assert.deepEqual(sh(s.checkout, "ls-files").split("\n"), ["A.txt", "a.txt"], "both names are still the repository's")
     assert.equal(s.state()?.state, "here")
+  }
+
+  // One disk file for `A.txt` and `a.txt`, and more of the cloud's texts than it can hold in no commit: the Thread stays
+  // there with nothing written here, its agent is asked to commit them, and then it comes with every text kept.
+  if (existsSync(join(root, "place-volume".toUpperCase()))) {
+    const cases: Array<[string, committed: Record<string, string>, edited: Record<string, string>, mine: string | undefined, there: string[] | undefined]> = [
+      ["both", {}, { "A.txt": "cloud upper\n", "a.txt": "cloud lower\n" }, undefined, ["A.txt", "a.txt"]],
+      // The one in no commit takes the disk, and the other is the commit's.
+      ["committed", { "a.txt": "cloud lower\n" }, { "A.txt": "cloud upper\n" }, undefined, undefined],
+      ["mine", {}, { "A.txt": "cloud upper\n" }, "the person's\n", ["A.txt"]],
+    ]
+    for (const windows of [true, false]) for (const [label, committed, edited, mine, there] of cases) {
+      const name = `lost-${label}-${windows ? "windows" : "home"}`
+      const s = setup(name, { ...windows && { at: `C:\\work\\${name}` }, twin: "A.txt" })
+      writeFileSync(join(s.checkout, "a.txt"), "one\n")
+      await s.sentNow()
+      if (windows) s.forward((plan) => ({ ...plan, cloudRoot: "/home/mako/repos/octocat/hello-world" }))
+      // The machine's disk holds both names. This one doesn't, so its side is made in Git's index alone.
+      const env = { ...process.env, GIT_INDEX_FILE: join(s.folder, "machine.index") }
+      const at = (args: string[], input = "") => execFileSync("git", args, { cwd: s.machine, input, encoding: "utf8", env }).trim()
+      const enter = (files: Record<string, string>) => {
+        at(["-c", "core.ignorecase=false", "update-index", "--add", "--index-info"], Object.entries(files).map(([path, text]) => `100644 ${at(["hash-object", "-w", "--stdin"], text)}\t${path}\n`).join(""))
+        return at(["write-tree"])
+      }
+      let head = sh(s.machine, "rev-parse", "origin/main")
+      at(["read-tree", head])
+      const commit = (files: Record<string, string>) => { head = sh(s.machine, "commit-tree", enter(files), "-p", head, "-m", "there") }
+      if (Object.keys(committed).length) commit(committed)
+      const kept = `${head}^{tree}`
+      let tree = [kept, enter(edited)]
+      s.cloud.depart = async () => {
+        const [index, work] = tree.map((each) => sh(s.machine, "commit-tree", each, "-p", head, "-m", "x"))
+        const made = { head, index: index!, work: work! }
+        for (const [ref, at] of Object.entries(made)) sh(s.machine, "update-ref", `refs/mako/${ref}`, at)
+        const file = join(mkdtempSync(join(s.folder, "out-")), "checkpoint.bundle")
+        sh(s.machine, "bundle", "create", "--quiet", file, "refs/mako/head", "refs/mako/index", "refs/mako/work")
+        const bytes = readFileSync(file)
+        const checkpoint: MoveCheckpoint = { version: 1, sha256: createHash("sha256").update(bytes).digest("hex"), bytes: bytes.length, ...made, branch: "main" }
+        s.cloud.checkpoints.set(checkpoint.sha256, file)
+        return { checkpoint, sessions: [{ harness: "codex", nativeId: "n-1", holdings: { "codex:n-1.jsonl": 5 } }] }
+      }
+      if (mine) writeFileSync(join(s.checkout, "a.txt"), mine)
+      /** Every text on this disk or in this checkout's commit or index. */
+      const texts = () => new Set([readFileSync(join(s.checkout, "a.txt"), "utf8"), ...["HEAD:A.txt", "HEAD:a.txt", ":A.txt", ":a.txt"].map((each) => execFileSync("git", ["cat-file", "-p", each], { cwd: s.checkout, encoding: "utf8" }))])
+      const cloud = [...Object.values(committed), ...Object.values(edited)]
+      if (there) {
+        const before = [...texts(), sh(s.checkout, "rev-parse", "HEAD"), sh(s.checkout, "status", "--short")]
+        const id = move()
+        const outcome = await s.returns.bringBack(s.conversation, id)
+        assert.ok(outcome.kind === "stayed", `${name}: ${JSON.stringify(outcome)}`)
+        assert.deepEqual(outcome.fix, { kind: "commit", there }, name)
+        assert.match(outcome.reason, /keeps A\.txt and a\.txt as one file/)
+        assert.equal(s.cloud.records.get(id)?.phase, "given-back", `${name}: the Thread goes on in the cloud`)
+        assert.deepEqual([...texts(), sh(s.checkout, "rev-parse", "HEAD"), sh(s.checkout, "status", "--short")], before, `${name}: nothing written here`)
+        // Its agent does what it was asked.
+        commit(edited)
+        tree = [`${head}^{tree}`, `${head}^{tree}`]
+      }
+      const outcome = await s.returns.bringBack(s.conversation, move())
+      assert.equal(outcome.kind, "back", `${name}: ${JSON.stringify(outcome)}`)
+      const here = [...texts()]
+      for (const text of [...cloud, ...mine ? [mine] : []]) assert.ok(here.some((each) => each.includes(text)), `${name}: ${JSON.stringify(text)} is kept, on disk or in a commit`)
+      if (!there) assert.equal(readFileSync(join(s.checkout, "a.txt"), "utf8"), "cloud upper\n", `${name}: the text in no commit has the disk`)
+    }
   }
 
   // The checkout can finish with an unrelated new file present. Neither verification

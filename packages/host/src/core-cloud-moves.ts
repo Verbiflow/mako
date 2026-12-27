@@ -166,6 +166,7 @@ export function openCloudMoves({ cloudConversations, late, harnesses, environmen
     },
     // Where that branch's worktree would be now, made nothing of: a Thread at work there is kept ready at it.
     planned: async (id) => late.movers?.worktreeMoves?.planned(id),
+    worktreesIn: () => workspaces.worktrees?.root,
     // What it carries besides its checkout: the paths outside it the journal ties to it, and its file history.
     outside: (thread) => late.attribution?.outside(thread).filter((entry) => entry.evidence === "strong").map(({ path, access, secret }) => ({ path, access, secret })) ?? [],
     history: (thread) => late.attribution?.threadHistory(thread),

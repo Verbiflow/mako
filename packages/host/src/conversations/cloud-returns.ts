@@ -12,7 +12,7 @@ import { describeGatewayFailure } from "@mako/protocol/gateway-http"
 import { describeSync, withFreshLink, type ReceivedRecords, type ReceivingSession, type RecordsLink, type StagedRecords } from "@mako/sessions/record-sync"
 import { errorMessage } from "../base/error-message.js"
 import { hostLog, hostWarn } from "../base/host-log.js"
-import { ReturnProjectMissingSchema, type ReturnLanded, type ReturnWaitsOn, type ThreadReturnOptions, type ThreadReturnOutcome, type ThreadReturnStep } from "../contracts/cloud-threads.js"
+import { ReturnFixSchema, ReturnProjectMissingSchema, type ReturnLanded, type ReturnWaitsOn, type ThreadReturnOptions, type ThreadReturnOutcome, type ThreadReturnStep } from "../contracts/cloud-threads.js"
 import { OutdatedRestoreSchema } from "../contracts/restore-plan.js"
 import { decodeRuntimeValue, type EncodedValue } from "../contracts/runtime-value.js"
 import { HandoffSchema, MoveIdSchema, RuntimeIdSchema, type ClaimReceipt, type ExecutionOwner, type Handoff, type MoveId, type SessionExecution } from "../contracts/thread-execution.js"
@@ -151,8 +151,8 @@ const ReturnPlanSchema = z.lazy(() => z.object({
   outdated: OutdatedRestoreSchema.optional(),
   /** Why it stayed, when its project wasn't on this Mac: where its worktree is, and the project it was made from. */
   missing: ReturnProjectMissingSchema.optional(),
-  /** Why it stayed, when the cloud added files under names this computer can't hold: which (`ThreadReturnStep`'s `rename`). */
-  rename: z.array(z.string()).optional(),
+  /** What its agent does there so it can come (`ThreadReturnStep`'s `fix`), when that's why it stayed. */
+  fix: ReturnFixSchema.optional(),
   began: z.number(),
   timings: z.record(z.string(), z.number()).default({}),
   /**
@@ -1099,7 +1099,7 @@ export class CloudReturns {
       const cause = error instanceof Error && error.cause !== undefined ? errorMessage({ error: error.cause }) : undefined
       hostWarn("returns", "a return could not be completed here", { move: plan.move, reason, ...cause !== undefined && { cause } })
       if (error instanceof ProjectMissingError) plan.missing = error.missing
-      if (error instanceof MoveCheckpointError && error.names) plan.rename = [...error.names]
+      if (error instanceof MoveCheckpointError && error.fix) plan.fix = error.fix
       // This write also ends checkout recovery. A host interrupted during
       // rollback must already have warned about the copies it leaves behind.
       plan.reason = failureReason(plan, reason)
@@ -1564,10 +1564,10 @@ function failureReason(plan: ReturnPlan, reason: string): string {
 
 /** How a return that stayed answers, from its plan: why, and what lets it come (the project's folder). */
 function stayedOutcome(plan: ReturnPlan): Extract<ThreadReturnOutcome, { kind: "stayed" }> {
-  const { missing, rename } = plan
+  const { missing, fix } = plan
   const reason = plan.reason ?? "It stayed in the cloud."
   const retained = plan.take?.retained?.filter((path) => existsSync(path))
-  return { kind: "stayed", reason: retained?.length ? reason + " Review the files kept in " + retained.join(", ") + "." : reason, ...missing && { missing }, ...rename && { rename } }
+  return { kind: "stayed", reason: retained?.length ? reason + " Review the files kept in " + retained.join(", ") + "." : reason, ...missing && { missing }, ...fix && { fix } }
 }
 
 /** Where the folders of the machine's checkout are in a take's: `folder` the first repository's, `root` the one around them all. */

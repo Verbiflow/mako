@@ -1386,16 +1386,19 @@ try {
 
   // A Thread in the main checkout whose own branch's worktree the cloud can't open sessions from is refused before it
   // goes onto that branch: moved, or handed off, it's left exactly where it was, its turn unpaused.
-  for (const why of ["asked", "sleep"] as const) {
+  // Every plain name for that worktree taken, the folder it would go in says so.
+  for (const [why, named] of [["asked", true], ["sleep", true], ["asked", false], ["sleep", false]] as const) {
     const branched: string[] = []
     let opens: string[] = []
-    const s = setup(`place-main-${why}`, { make: (base) => {
+    let worktrees = "C:\\mako"
+    const s = setup(`place-main-${why}${named ? "" : "-unnamed"}`, { make: (base) => {
       const { cloudRoot: _anywhere, ...rest } = base
       return {
         ...rest,
         checkout: () => branched.length ? base.checkout(s.conversation) : undefined,
         session: (id) => { const session = base.session(id); return session && { ...session, cwd: s.checkout } },
-        planned: async () => ({ repository: s.checkout, folder: "C:\\mako\\web", branch: "mako/web", repositories: [{ root: s.checkout, folder: "C:\\mako\\web" }] }),
+        planned: async () => named ? { repository: s.checkout, folder: "C:\\mako\\web", branch: "mako/web", repositories: [{ root: s.checkout, folder: "C:\\mako\\web" }] } : undefined,
+        worktreesIn: () => worktrees,
         ownBranch: async (id) => (branched.push(id), id),
         foreignFolder: async () => opens,
       }
@@ -1410,6 +1413,12 @@ try {
     assert.deepEqual(state(s), { state: "here", owner: s.threads.self, generation: 1 })
     assert.deepEqual([sh(s.checkout, "status", "--short", "--branch"), sh(s.checkout, "branch", "--list"), sh(s.checkout, "worktree", "list"), sh(s.checkout, "for-each-ref")], before)
     await assert.rejects(s.moves.readyPlan(s.conversation), { message: words })
+    if (!named) {
+      // Worktrees that go where the cloud makes the same folder ask nothing of its image.
+      worktrees = "/Users/someone/.mako/worktrees"
+      await assert.rejects(s.moves.readyPlan(s.conversation), /can't be named now/)
+      continue
+    }
     opens = ["codex"]
     assert.equal((await s.moves.readyPlan(s.conversation)).cloudRoot, "/home/mako/repos/octocat/hello-world", "and it's kept ready once the cloud can open it")
   }

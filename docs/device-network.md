@@ -694,11 +694,13 @@ Opening or revealing one of its files opens the copy here (`CloudFollow.here`).
   from another, a reserved one (`aux.ts`), one ending in a dot or space, or one with a character Windows refuses
   (`newNames` in `workspaces/shared-names.ts`). It's read before anything is written, the merge with the person's own
   changes too, so a follow lays nothing and a return gives the Thread back to the cloud. The window then offers to ask
-  the agent there to rename the file, and to bring the Thread back.
+  the agent there to rename the file, and to bring the Thread back. When the other file is the person's own, the agent
+  hears so: its machine has only one of the two.
 - A name the checkout had already stops nothing. Git on Windows, and on a Mac's usual disk, keeps both `A.txt` and
   `a.txt` in its index and one of them on disk. A capture reads such a pair as Git has it while the disk holds either,
-  and a lay writes the one that changed. When both changed and neither is committed, the disk keeps only the last, as
-  after any checkout of Git's.
+  and a lay writes the one that changed: the one in no commit or index when there is one, since Git keeps the others.
+  With two such texts, uncommitted there or left by the merge with the person's own changes, nothing is written
+  (`sharedLays`). The Thread stays in the cloud, and the window offers to ask the agent there to commit its changes.
 
 An older host writes such a plan back without its other root. The next one works it out again (`placedInCloud`); a root
 that is recorded goes first, since a repository can be renamed.
