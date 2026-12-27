@@ -35,6 +35,7 @@ import { LiveConversations } from "@mako/host/conversations/live-conversations"
 import { MoveIdSchema } from "@mako/host/contracts/thread-execution"
 import { SessionIdSchema } from "@mako/host/contracts/thread-identity"
 import { ownerHold } from "@mako/host/conversations/owner-check"
+import { CloudAccountError } from "@mako/host/usage/cloud-failure"
 import { AwayNotes } from "@mako/host/conversations/away-notes"
 import type { ProviderLiveDriver } from "@mako/host/harnesses/live-driver"
 import { ThreadStore } from "@mako/host/threads/store"
@@ -150,7 +151,7 @@ function gate<Value>() {
  * A Mac with one Session at rest, its first turn done, whose account list was heard; then the Mac is away and wakes,
  * its list read waiting on `list`.
  */
-async function world(name: string, ownerCheckMs = { check: 10_000, most: 30_000 }, options: { away?: AwayNotes; gaveUp?: () => void; conversation?: string; receive?: (args: readonly unknown[]) => Promise<void>; saysContinue?: () => boolean } = {}) {
+async function world(name: string, ownerCheckMs = { check: 10_000, most: 30_000 }, options: { away?: AwayNotes; gaveUp?: () => void; conversation?: string; receive?: (args: readonly unknown[]) => Promise<void>; continued?: (state: ContinueState) => ContinueState } = {}) {
   const folder = join(root, name)
   const threads = new ThreadStore(join(folder, "threads.sqlite"))
   let owner: LiveConversations | undefined
@@ -217,10 +218,7 @@ async function world(name: string, ownerCheckMs = { check: 10_000, most: 30_000 
       listeners.add(listener)
       return () => listeners.delete(listener)
     },
-    continueState: async () => {
-      if (options.saysContinue?.() === false) throw new Error("The Mako cloud didn't answer")
-      return state
-    },
+    continueState: async () => options.continued?.(state) ?? state,
     moveAnswer: async () => claimed,
     createThread: unasked("makes a cloud Thread"),
     askBases: unasked("asks for a base"),
@@ -860,18 +858,23 @@ scenario("offline past the owner check, a Thread with a cloud checkpoint runs no
   assert.equal(w.request(continuation)?.status, "canceled", "it went no further")
 })
 
-// The account says the cloud took the Session, then can't answer what the join asks next. The Mac lets go of nothing: its
-// own continuation and a message typed since wait, and the next ask joins it.
-scenario("a Session the cloud took stays held while its join can't be finished, and nothing of it runs here", async () => {
+// The account says the cloud took the Session, then the join fails: its request, a continue held for recovery, or one
+// that released another generation than this Mac has. The Mac lets go of nothing: its own continuation and a message
+// typed since wait, however often it's asked, and once the join goes through they go to the cloud with the Thread.
+for (const [why, fails] of [
+  ["its request fails", () => { throw new Error("The Mako cloud didn't answer") }],
+  ["it's held for recovery (409)", () => { throw new CloudAccountError("This continue is held for recovery.", "refused", undefined, 409) }],
+  ["its generation isn't this Mac's", (state) => ({ ...state, sessions: state.sessions.map((each) => ({ ...each, generation: each.generation + 1 })) })],
+] satisfies Array<[string, (state: ContinueState) => ContinueState]>) scenario(`a Session the cloud took stays held while ${why}, and nothing of it runs here`, async () => {
   let says = false
   const away: AwayNotes = new AwayNotes({
-    file: join(root, "away-unjoined.json"),
+    file: join(root, `away-unjoined-${why.length}.json`),
     owner: () => async () => ({ sessions: [{ session: w.placed.session, answer: "departed", generation: w.generation + 2, cloudThread: w.cloudThread, op: w.op, phase: "continued" }] }),
     deviceId: async () => mac,
     join: (session, listed) => w.moves.joinContinue(session, listed),
     released: () => w.owner.moves.ownerChecked(),
   })
-  const w = await world("unjoined", { check: 200, most: 1_000 }, { away, saysContinue: () => says })
+  const w = await world(`unjoined-${why.length}`, { check: 200, most: 1_000 }, { away, continued: (state) => says ? state : fails(state) })
   const done = randomUUID()
   w.owner.submit(w.id, done, "the turn before the network went", [])
   await until(() => w.request(done)?.status === "completed", "a turn runs")
@@ -884,13 +887,17 @@ scenario("a Session the cloud took stays held while its join can't be finished, 
   const typed = randomUUID()
   w.owner.submit(w.id, typed, "typed as it came back", [])
   await until(() => w.router.ownerCheck() === undefined, "the owner check gave up")
-  await away.ask()
-  await until(() => w.ended.has(w.op), "the join ended")
-  w.owner.moves.ownerChecked()
-  await delay(200)
-  assert.deepEqual(away.held(), [w.placed.session], "it waits still: the cloud has it")
-  assert.equal(w.fx.prompts.length, prompts, "so nothing of it runs here")
-  assert.deepEqual([w.request(continuation)?.status, w.request(typed)?.status], ["queued", "queued"])
+  // Asked again as its job does, twice over.
+  for (const tries of [1, 2]) {
+    w.ended.clear()
+    await away.ask()
+    await until(() => w.ended.has(w.op), "the join ended")
+    w.owner.moves.ownerChecked()
+    await delay(200)
+    assert.deepEqual(away.held(), [w.placed.session], `it waits still, asked ${tries}: the cloud has it`)
+    assert.equal(w.fx.prompts.length, prompts, "so nothing of it runs here")
+    assert.deepEqual([w.request(continuation)?.status, w.request(typed)?.status], ["queued", "queued"])
+  }
   says = true
   w.ended.clear()
   await away.ask()
