@@ -4,6 +4,7 @@ import { syncBuiltinESMExports } from "node:module"
 import os from "node:os"
 import { join } from "node:path"
 import { mock } from "node:test"
+import { deviceAccounts } from "@mako/host/harnesses/device-accounts"
 import { memorySecrets } from "@mako/host/base/secrets"
 import { antigravityAccounts } from "@mako/host/harnesses/antigravity/accounts"
 import { devinCloudSignIn } from "@mako/host/harnesses/devin/accounts"
@@ -89,6 +90,43 @@ function cloud() {
 
 const row = (state: CloudSignInsState, harness: string) => state.harnesses.find((entry) => entry.harness === harness)
 const said = (state: CloudSignInsState) => JSON.stringify(state)
+
+/** A peer's key cannot leak to a machine through selection, fallback or a pin. */
+async function deviceOnlyKey() {
+  const source = harnessesOn(new AccountRoot(join(root, "source")))
+  const recipient = harnessesOn(new AccountRoot(join(root, "recipient")))
+  await source.accounts.addApiKey("antigravity", AGY_KEY)
+  const local = deviceAccounts(source.accounts, source.registry, "source", () => true)
+  const peers = (await local.list()).map(({ account, kind, id, signIn }) => ({ account, kind, id, signIn }))
+  const name = peers.find(entry => entry.signIn.harness === "antigravity")?.account
+  assert.ok(name)
+  const remote = cloud()
+  const pin = { harness: "antigravity", account: name }
+  remote.wanted.push(pin)
+  remote.pinned.push(pin)
+  let republished = false
+  const sync = new CloudSignInSync({
+    accounts: recipient.accounts, capabilities: recipient.registry, dataRoot: join(root, "peer-data"), onChange: () => {},
+    store: {
+      ...remote.store,
+      deviceSignIns: async () => ({ mine: null, revision: null, peers }),
+      publishDeviceSignIns: async () => { republished = true },
+    },
+  })
+  try {
+    await sync.check()
+    assert.ok(await deviceAccounts(recipient.accounts, recipient.registry, "recipient", () => true).isImported("antigravity", name))
+    assert.equal(remote.put.size, 0, "unselected key fallback")
+    await recipient.accounts.select("antigravity", name)
+    await sync.check()
+    assert.equal(remote.put.size, 0, "selected key")
+    assert.equal(remote.accounts.size, 0, "machine pin")
+    assert.equal(republished, false)
+    console.log("ok  an imported key stays out of machine fallback, selection, pins and device re-export")
+  } finally {
+    sync.stop()
+  }
+}
 
 /** Two enrollments with the same named slot. Only the first one opted out. */
 async function withdrawals() {
@@ -202,6 +240,7 @@ async function withdrawals() {
 
 try {
   await withdrawals()
+  await deviceOnlyKey()
   // The Mac: each harness's key account, saved as Settings saves a pasted key.
   const macRoot = new AccountRoot(join(mac, ".mako"))
   const { registry, accounts } = harnessesOn(macRoot)
