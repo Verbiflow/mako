@@ -567,4 +567,14 @@ retry the old device's request.
 After a lost reply, the next check reads the list again before removing
 anything. A restart or reconnect resumes unfinished work for the same
 enrollment once it has permission. Re-enabling sharing cancels the pending
-withdrawal. No timer runs while sharing is off.
+withdrawal. The timer stops once device cleanup finishes.
+
+### Device publications
+
+Sharing added accounts requires enrollment on the same Mako account. It works without a compute plan.
+Each computer publishes its own additions as a complete set. A write names the revision it read and
+proposes a new one. After a lost reply the next read shows whether that revision landed. A missing
+endpoint on an older gateway leaves imports alone. An empty set withdraws the sender’s copies.
+
+If the source stays offline past expiry, a rotating login becomes unavailable on the other computers
+until renewed access arrives. Cloud Threads still use their own sign-in and pin rules.
