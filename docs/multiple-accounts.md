@@ -32,7 +32,8 @@ gone; how that is migrated is under [Migrations](#migrations).
 On an enrolled desktop, turn on **Share agent accounts** under Settings › Devices & sync › Agent sign-ins
 to share the accounts you add here, including OAuth sign-ins and saved API keys, with your other devices.
 This works without cloud compute. If your account has cloud compute, the same switch also controls sharing
-sign-ins with cloud Threads.
+sign-ins with cloud Threads. Each enrollment starts with device sharing off. Existing cloud sharing alone
+doesn’t authorize sharing with devices. You can stop cloud sharing without turning device sharing on.
 
 An enrolled device keeps a separate profile for each shared login it receives. The local selection stays as it was,
 even when an imported login goes away. A name collision gets a fresh local name. The provider's account and

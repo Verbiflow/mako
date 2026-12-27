@@ -40,7 +40,7 @@ interface CloudAccountState {
   /** Which device holds each harness's sign-in or key: what each device's row says it holds. */
   holders?: SignInHolders
   browsers?: CloudBrowserSession[]
-  /** Whether this Mac's harness sign-ins are shared with the cloud; the host pushes `cloud-sign-ins` as each is sent. */
+  /** Device consent and cloud sign-in status for the current enrollment. */
   signIns?: CloudSignInsState
   /** The device that last joined the account from elsewhere, as its stream said it: what Add a machine waits for. */
   joined?: JoinedDevice
@@ -203,9 +203,10 @@ export const cloudAccount = {
     }
   },
 
-  shareSignIns: (sharing: boolean) =>
+  shareSignIns: (sharing: boolean, enrollment: string) =>
     run("share-sign-ins", async () => {
-      cloudAccountStore.set({ signIns: await getMako().cloudSignInsShare(sharing) })
+      const signIns = await getMako().cloudSignInsShare(sharing, enrollment)
+      if (cloudAccountStore.get().signIns?.enrollment === enrollment) cloudAccountStore.set({ signIns })
     }),
 
   /** Signs this Mac's harness in with the sign-in the account has from another device. */

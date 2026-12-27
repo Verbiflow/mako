@@ -207,7 +207,13 @@ export function mockCloudAccount(emit: (event: HostEvent) => void, titleOf: (con
       key("devin", null, null),
     ]
   }
-  let signIns: CloudSignInsState = { sharing: !params.has("unshared"), checkedAt: minutesAgo(0), harnesses: rows(!params.has("unshared")) }
+  let signIns: CloudSignInsState = {
+    enrollment: thisMac.id,
+    sharing: !params.has("unshared"),
+    deviceSharing: params.has("sharing") && !params.has("unshared"),
+    checkedAt: minutesAgo(0),
+    harnesses: rows(!params.has("unshared")),
+  }
   const changed = () => {
     signIns = { ...signIns, checkedAt: new Date().toISOString(), harnesses: rows(signIns.sharing) }
     emit({ type: "cloud-sign-ins", signIns })
@@ -258,9 +264,10 @@ export function mockCloudAccount(emit: (event: HostEvent) => void, titleOf: (con
       return sync.readAgain()
     },
     cloudSignIns: async () => signIns,
-    cloudSignInsShare: async (sharing: boolean) => {
+    cloudSignInsShare: async (sharing: boolean, enrollment?: string) => {
+      if (enrollment !== signIns.enrollment) return signIns
       await new Promise((resolve) => setTimeout(resolve, 500))
-      signIns = { ...signIns, sharing }
+      signIns = { ...signIns, sharing, deviceSharing: sharing }
       return changed()
     },
     cloudSignInsTake: async (harness: string) => {

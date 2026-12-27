@@ -480,7 +480,7 @@ assert.match(text(renderToStaticMarkup(<SignedOutView state={{ status: "signed-o
 }
 
 // A cloud report may still be in memory when compute access changes.
-function accountPane(entitlements: string[], kind: "desktop" | "browser" = "desktop", kept: "keychain" | "fixture" = "keychain") {
+function accountPane(entitlements: string[], kind: "desktop" | "browser" = "desktop", kept: "keychain" | "fixture" = "keychain", deviceSharing = true) {
   cloudAccountStore.set({
     account: {
       cloud: "cloud.example.com",
@@ -490,7 +490,7 @@ function accountPane(entitlements: string[], kind: "desktop" | "browser" = "desk
         device: { id: MAC, kind, name: "Studio", platform: "macOS", appVersion: null, enrolledBy: "browser", createdAt: minutesAgo(10), lastSeenAt: minutesAgo(1) },
       },
     },
-    signIns: { sharing: true, harnesses: [{ harness: "cursor", status: "sent", label: "Shared sign-in", expiresAt: null }] },
+    signIns: { sharing: true, enrollment: MAC, deviceSharing, harnesses: [{ harness: "cursor", status: "sent", label: "Shared sign-in", expiresAt: null }] },
   })
   return renderToStaticMarkup(<TooltipProvider><AccountSection /></TooltipProvider>)
 }
@@ -500,9 +500,12 @@ for (const entitlements of [[], ["cloud"]]) {
   assert.match(text(pane), /including OAuth sign-ins and saved API keys, with your other devices/)
   assert.match(text(pane), /Each device keeps its own account selection/)
   assert.match(text(pane), /may need to be online/)
-  for (const detail of ["also shares sign-ins with cloud Threads", "Shared sign-in", "Handing off"]) {
+  for (const detail of ["also controls sharing with cloud Threads", "Shared sign-in", "Handing off"]) {
     assert.equal(text(pane).includes(detail), entitlements.includes("cloud"), detail)
   }
+  const legacy = accountPane(entitlements, "desktop", "keychain", false)
+  assert.match(legacy, /aria-label="Share agent accounts" aria-checked="false"/)
+  assert.equal(text(legacy).includes("Stop sharing with cloud Threads"), entitlements.includes("cloud"))
   assert.doesNotMatch(accountPane(entitlements, "browser"), /Share agent accounts/)
   assert.doesNotMatch(accountPane(entitlements, "desktop", "fixture"), /Share agent accounts/)
 }

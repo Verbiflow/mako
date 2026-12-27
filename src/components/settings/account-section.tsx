@@ -255,8 +255,13 @@ function AgentSignIns({ account, invited }: { account: string; invited: boolean 
   const busy = useCloudAccount((store) => store.busy === "share-sign-ins")
   const failure = useCloudAccount((store) => (store.failure?.action === "share-sign-ins" ? store.failure.message : undefined))
   useEffect(() => watchAccountDetail("sign-ins", account), [account])
-  const sharing = signIns?.sharing ?? false
-  const rows = invited && sharing ? (signIns?.harnesses ?? []) : []
+  const sharing = signIns?.deviceSharing ?? false
+  const enrollment = signIns?.enrollment
+  const cloudSharing = invited && signIns?.sharing
+  const change = (enabled: boolean) => {
+    if (enrollment) void cloudAccount.shareSignIns(enabled, enrollment)
+  }
+  const rows = cloudSharing ? (signIns?.harnesses ?? []) : []
   const lapsing = rows.some((row) => !row.rotates && row.status === "sent" && hoursLeft(row.expiresAt) < 24)
   return (
     <div className="flex flex-col gap-2">
@@ -268,7 +273,7 @@ function AgentSignIns({ account, invited }: { account: string; invited: boolean 
             <p className="mt-0.5 max-w-[30rem] text-label leading-relaxed text-pretty text-muted-foreground">
               Share all agent accounts you add here, including OAuth sign-ins and saved API keys, with your other devices.
               Each device keeps its own account selection. To renew an expiring sign-in, the device that added it may need to be online.
-              {invited ? " Turning this on also shares sign-ins with cloud Threads." : null}
+              {invited && (!cloudSharing || sharing) ? " This also controls sharing with cloud Threads." : null}
             </p>
           </div>
           <div className="flex shrink-0 items-center gap-2">
@@ -276,11 +281,19 @@ function AgentSignIns({ account, invited }: { account: string; invited: boolean 
             <Toggle
               label="Share agent accounts"
               on={sharing}
-              disabled={!signIns || busy}
-              onChange={() => void cloudAccount.shareSignIns(!sharing)}
+              disabled={!enrollment || busy}
+              onChange={() => change(!sharing)}
             />
           </div>
         </ListCardRow>
+        {cloudSharing && !sharing ? (
+          <ListCardRow className="flex items-center justify-between gap-6">
+            <p className="text-label text-muted-foreground">You’re sharing sign-ins with cloud Threads only.</p>
+            <Action tone="tonal" size="xs" disabled={!enrollment || busy} onClick={() => change(false)}>
+              Stop sharing with cloud Threads
+            </Action>
+          </ListCardRow>
+        ) : null}
         <InstallAccountAgents rows={rows} />
         {rows.map((row) => (
           <CloudSignInRowView key={row.harness} row={row} />
