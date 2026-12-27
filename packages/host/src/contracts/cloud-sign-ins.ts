@@ -176,6 +176,9 @@ export type CloudSignInRow = {
 
 /** Whether this Mac shares its sign-ins with Mako Cloud, and how each harness stands. */
 export type CloudSignInsState = {
+  /** Settings echoes this enrollment when approving device sharing. */
+  enrollment?: string
+  deviceSharing?: boolean
   /** The person's choice, kept on this Mac. */
   sharing: boolean
   /** Why nothing is sent while sharing is on. */

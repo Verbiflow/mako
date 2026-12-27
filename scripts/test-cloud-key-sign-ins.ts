@@ -114,7 +114,7 @@ async function deviceOnlyKey() {
     },
   })
   try {
-    await sync.check()
+    await sync.share(true, (await sync.check()).enrollment)
     assert.ok(await deviceAccounts(recipient.accounts, recipient.registry, "recipient", () => true).isImported("antigravity", name))
     assert.equal(remote.put.size, 0, "unselected key fallback")
     await recipient.accounts.select("antigravity", name)
@@ -193,7 +193,7 @@ async function withdrawals() {
       continue
     }
     if (interrupt === "checking") {
-      const checking = sync.check()
+      const checking = sync.share(true)
       await entered.promise
       const off = sync.share(false)
       scope = "b"
@@ -238,7 +238,53 @@ async function withdrawals() {
   console.log("ok  withdrawals survive restart, recheck ownership and stop at a changed enrollment or later choice")
 }
 
+async function enrollmentConsent() {
+  const { registry, accounts } = harnessesOn(new AccountRoot(join(root, "consent")))
+  await accounts.addApiKey("antigravity", AGY_KEY)
+  const dataRoot = join(root, "consent-data")
+  let owner = "account-a/device-1"
+  const published: string[] = []
+  const remote = cloud()
+  let compute = false
+  const store: CloudSignInStore = {
+    ...remote.store,
+    enrollment: () => owner,
+    blocked: async () => compute ? undefined : "no-cloud",
+    deviceSignIns: async () => ({ mine: null, revision: null, peers: [] }),
+    publishDeviceSignIns: async write => { if (write.entries.length) published.push(owner) },
+  }
+  const open = () => new CloudSignInSync({ accounts, capabilities: registry, dataRoot, store, onChange: () => {} })
+  let sync = open()
+  const initial = await sync.check()
+  assert.equal(initial.deviceSharing, false)
+  assert.ok(initial.enrollment)
+  await sync.share(true)
+  assert.equal(published.length, 0, "cloud setup cannot enable device sharing")
+  await sync.share(true, initial.enrollment)
+  assert.deepEqual(published, [owner], "approved without compute")
+  sync.stop()
+  sync = open()
+  assert.equal((await sync.check()).deviceSharing, true)
+  assert.equal(published.length, 2)
+  compute = true
+  for (owner of ["account-b/device-1", "account-a/device-2"]) {
+    assert.equal((await sync.check()).sharing, false)
+    assert.equal((await sync.share(true, initial.enrollment)).deviceSharing, false)
+    assert.equal(remote.put.size, 0)
+    assert.equal(published.length, 2)
+  }
+  owner = "account-a/device-1"
+  await sync.share(false, initial.enrollment)
+  sync.stop()
+  sync = open()
+  assert.equal((await sync.check()).deviceSharing, false)
+  assert.equal(published.length, 2)
+  sync.stop()
+  console.log("ok  sharing requires approval for this account and enrollment, including after a restart")
+}
+
 try {
+  await enrollmentConsent()
   await withdrawals()
   await deviceOnlyKey()
   // The Mac: each harness's key account, saved as Settings saves a pasted key.
@@ -256,7 +302,8 @@ try {
   }, dataRoot: join(root, "data"), onChange: () => {} })
 
   // Signed in to Antigravity with Google alone (no key): nothing goes, and Settings says why in one quiet line.
-  let state = await sync.check()
+  await sync.check()
+  let state = await sync.share(true)
   assert.ok((await sync.current()).harnesses.length)
   scope = "another/device"
   assert.equal((await sync.current()).harnesses.length, 0)
@@ -523,7 +570,7 @@ try {
     const open = () => new CloudSignInSync({ accounts, capabilities: registry, store, dataRoot, onChange: () => {} })
     const puts = () => calls.filter((call) => call === "put antigravity").length
     const first = open()
-    await first.check()
+    await first.share(true)
     await first.check()
     assert.equal(puts(), 1)
     first.stop()

@@ -167,6 +167,8 @@ const ChoiceSchema = z.lazy(() => z.union([
   z.object({
     version: z.literal(2),
     sharing: z.boolean().optional(),
+    machineEnrollment: z.string().optional(),
+    deviceEnrollment: z.string().optional(),
     /** Enrollments still owed a fresh ownership check after sharing was turned off. */
     withdrawing: z.array(z.string()).optional(),
     /**
@@ -194,8 +196,8 @@ const ChoiceSchema = z.lazy(() => z.union([
       since: z.record(z.string(), z.object({ fingerprint: z.string(), at: z.string() })).default({}),
     }).optional(),
   }),
-  // Version 1 shared access only; a choice of "off" then was a choice about that, so it isn't carried over.
-  z.object({ version: z.literal(1), sharing: z.boolean() }).transform(({ sharing }) => ({ version: 2 as const, sharing: sharing ? true : undefined, inStep: {} })),
+  // Earlier choices never authorize sending additional accounts.
+  z.object({ version: z.literal(1), sharing: z.boolean() }).transform(({ sharing }) => ({ version: 2 as const, sharing, inStep: {} })),
 ]))
 type InStep = { token: string; at: string }
 
@@ -203,7 +205,7 @@ type Sent = { fingerprint: string; at: string }
 type Shared = { enrollment: string; sent: Record<string, Sent>; since: Record<string, Sent> }
 
 /**
- * Enrolled devices share added accounts unless the person turns sharing off. For accounts with compute,
+ * An enrollment shares added accounts only after the person opts in. For accounts with compute,
  * a separate path keeps the sign-in each harness uses on a machine up to date:
  *
  * - A sign-in that rotates (Claude Code, Codex, Grok) is one sign-in for this Mac and the cloud, which refreshes it
@@ -233,6 +235,9 @@ export class CloudSignInSync {
   #checkedChoice = 0
   #saving = Promise.resolve()
   #sharing: boolean | undefined
+  #machineEnrollment?: string
+  #deviceEnrollment?: string
+  readonly #localStore: boolean
   #accessOnly = false
   #inStep: Record<string, InStep> = {}
   #declined = new Set<string>()
@@ -315,6 +320,7 @@ export class CloudSignInSync {
     this.#accounts = options.accounts
     this.#capabilities = options.capabilities
     const store = options.store
+    this.#localStore = !store.scope && !store.enrollment && !store.deviceSignIns
     this.#currentScope = () => store.scope?.()
     this.#enrollment = () => {
       const owner = store.enrollment ? store.enrollment() : store.scope ? store.scope() : "local"
@@ -366,6 +372,9 @@ export class CloudSignInSync {
       (text) => {
         const choice = ChoiceSchema.parse(JSON.parse(text))
         this.#sharing = choice.sharing
+        if ("machineEnrollment" in choice) this.#machineEnrollment = choice.machineEnrollment
+        if ("deviceEnrollment" in choice) this.#deviceEnrollment = choice.deviceEnrollment
+        if ("shared" in choice) this.#machineEnrollment ??= choice.shared?.enrollment
         if ("withdrawing" in choice) this.#withdrawing = new Set(choice.withdrawing)
         this.#accessOnly = "accessOnly" in choice && choice.accessOnly === true
         this.#inStep = choice.inStep
@@ -381,9 +390,15 @@ export class CloudSignInSync {
     return this.#checkedChoice === this.#choice && this.#checkedScope === this.#currentScope() && this.#checkedEnrollment === this.#enrollment()
   }
 
-  /** On unless the person turned it off. */
+  /** A legacy receipt proves machine sharing only for the enrollment that sent it. */
   get #shares(): boolean {
-    return this.#sharing ?? true
+    return this.#sharing !== false && (this.#localStore || (!!this.#machineEnrollment && this.#machineEnrollment === this.#enrollment()))
+  }
+
+  #consent(): Pick<CloudSignInsState, "sharing" | "deviceSharing" | "enrollment"> {
+    const enrollment = this.#enrollment()
+    const sharing = this.#shares
+    return this.#localStore || !enrollment ? { sharing } : { sharing, enrollment, deviceSharing: sharing && this.#deviceEnrollment === enrollment }
   }
 
   /**
@@ -510,8 +525,8 @@ export class CloudSignInSync {
    */
   async current(): Promise<CloudSignInsState> {
     await this.#loaded
-    if (!this.#shares) return { sharing: false, harnesses: [] }
-    return this.#sameCheck() ? this.#state : { sharing: true, harnesses: [] }
+    if (!this.#shares) return { ...this.#consent(), harnesses: [] }
+    return this.#sameCheck() ? this.#state : { ...this.#consent(), harnesses: [] }
   }
 
   /** The last check, or a new one when there's none or it's stale: for Settings, which a person opened to see them. */
@@ -523,15 +538,21 @@ export class CloudSignInSync {
   }
 
   /** The person's choice. Turning it off takes back from Mako Cloud every sign-in this Mac gave it. */
-  async share(sharing: boolean): Promise<CloudSignInsState> {
+  async share(sharing: boolean, approvedEnrollment?: string): Promise<CloudSignInsState> {
     const enrollment = this.#enrollment()
     await this.#loaded
-    if (sharing && enrollment !== this.#enrollment()) return this.current()
+    if (approvedEnrollment !== undefined && (!enrollment || approvedEnrollment !== enrollment || enrollment !== this.#enrollment())) return this.current()
+    if (sharing && (!enrollment || enrollment !== this.#enrollment())) return this.current()
     const choice = ++this.#choice
     this.#sharing = sharing
     this.#deviceWithdrawal = undefined
-    if (sharing) this.#withdrawing.clear()
-    else {
+    if (sharing && enrollment) {
+      this.#machineEnrollment = enrollment
+      if (this.#deviceEnrollment !== enrollment) this.#deviceEnrollment = approvedEnrollment
+      this.#withdrawing.delete(enrollment)
+    } else {
+      this.#machineEnrollment = undefined
+      this.#deviceEnrollment = undefined
       this.#rest()
       if (enrollment) this.#withdrawing.add(enrollment)
       this.#inStep = {}
@@ -626,6 +647,8 @@ export class CloudSignInSync {
   async #save(): Promise<void> {
     const choice: z.input<typeof ChoiceSchema> = { version: 2, inStep: this.#inStep }
     if (this.#sharing !== undefined) choice.sharing = this.#sharing
+    if (this.#machineEnrollment) choice.machineEnrollment = this.#machineEnrollment
+    if (this.#deviceEnrollment) choice.deviceEnrollment = this.#deviceEnrollment
     if (this.#withdrawing.size) choice.withdrawing = [...this.#withdrawing]
     if (this.#accessOnly) choice.accessOnly = true
     if (this.#declined.size) choice.declined = [...this.#declined].sort()
@@ -655,7 +678,7 @@ export class CloudSignInSync {
       this.#devices = undefined
       this.#checkedEnrollment = enrollment
       this.#checkedScope = scope
-      this.#state = { sharing: this.#shares, harnesses: [] }
+      this.#state = { ...this.#consent(), harnesses: [] }
       this.#listedHeld = undefined
       this.#listedNow = undefined
       this.#sent.clear()
@@ -676,15 +699,23 @@ export class CloudSignInSync {
       this.#accountsSent.clear()
       this.#renewedAt.clear()
     }
+    // Older rotating-only installs saved no enrollment. A matching pair still held for
+    // this device proves the earlier machine relationship without sending anything.
+    const legacy = !blocked && enrollment && !this.#machineEnrollment && this.#sharing !== false && Object.keys(this.#inStep).length > 0
+    const listed = !blocked && (this.#shares || legacy) ? await this.#listed() : undefined
+    if (!this.#sameCheck()) return this.current()
+    if (legacy && listed?.kept.some(row => row.mine && row.source === "shared" && row.token && this.#inStep[row.harness]?.token === row.token)) {
+      this.#machineEnrollment = enrollment
+      await this.#save()
+    }
     const send = this.#shares && !blocked
-    const listed = send ? await this.#listed() : undefined
     if (!this.#sameCheck()) return this.current()
     const connected = enrollment && blocked !== "signed-out"
     const devices = this.#devices ??= this.#makeDevices?.(enrollment ?? "signed-out")
     let retry = false
     if (devices) {
       try {
-        if (!connected || !this.#shares) await devices.clear()
+        if (!connected || !this.#shares || this.#deviceEnrollment !== enrollment) await devices.clear()
         else {
           // A shared pair already has one refresher. Never wake the harness on that same pair or under its wake lock.
           const mirrored = new Map<string, string | null>()
@@ -707,13 +738,13 @@ export class CloudSignInSync {
     }
     // The timer runs only while there's somewhere to send; what unblocks it is the account's change, which checks.
     const withdrawing = enrollment && this.#withdrawing.has(enrollment) && this.#deviceWithdrawal !== enrollment
-    if (send || retry || (devices && connected && (this.#shares || withdrawing))) this.#schedule()
+    if (send || retry || (devices && connected && ((this.#shares && this.#deviceEnrollment === enrollment) || withdrawing))) this.#schedule()
     else this.#rest()
     if (!send && !asked) {
       // No machine sign-ins to send. Keep the previous report until someone asks for another.
       this.#reached = true
       const same = this.#state.blocked === blocked && this.#state.sharing === this.#shares
-      const state: CloudSignInsState = { sharing: this.#shares, checkedAt: new Date().toISOString(), harnesses: same ? this.#state.harnesses : [] }
+      const state: CloudSignInsState = { ...this.#consent(), checkedAt: new Date().toISOString(), harnesses: same ? this.#state.harnesses : [] }
       if (blocked) state.blocked = blocked
       this.#state = state
       this.#onChange(this.#state)
@@ -755,7 +786,7 @@ export class CloudSignInSync {
       }, HURRY_MS).unref()
     } else if (!this.#behind) this.#hurried = 0
     if (!this.#sameCheck()) return this.current()
-    const state: CloudSignInsState = { sharing: this.#shares, checkedAt: new Date().toISOString(), harnesses }
+    const state: CloudSignInsState = { ...this.#consent(), checkedAt: new Date().toISOString(), harnesses }
     if (blocked) state.blocked = blocked
     this.#state = state
     this.#onChange(this.#state)
