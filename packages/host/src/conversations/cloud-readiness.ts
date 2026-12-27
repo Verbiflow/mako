@@ -13,7 +13,7 @@ import { hostLog, hostWarn } from "../base/host-log.js"
 import { CloudRepositorySchema, type CloudRepository } from "../contracts/cloud-threads.js"
 import { malformedForCloud, type CloudAccount } from "../usage/index.js"
 import { captureMoveCheckpoint, captureThreadCheckpoint, type ThreadCheckpointInput } from "../workspaces/index.js"
-import { thereOf } from "./cloud-place.js"
+import { mirroredFolder, thereOf } from "./cloud-place.js"
 import type { WorkingThread } from "./cloud-handoffs.js"
 import { mapLimit } from "@mako/protocol/map-limit"
 
@@ -87,9 +87,11 @@ const ReadyEntrySchema = z.lazy(() => z.object({
    * kept the latest alone, without its Sessions; no continue can be matched to that, so it counts as none.
    */
   noted: z.union([z.array(NotedSchema), z.object({ note: z.string(), sha256: z.array(z.string()) })]).optional(),
-  /** A project folder's Thread: its project worktree, where its Sessions open on the machine (`noteProject`). */
+  /** Where that machine holds the Thread's folder: `project`, or `folder` without one (`ReadyPlan.cloudRoot`). With `cloudFolder`. */
+  cloudRoot: z.string().optional(),
+  /** A project folder's Thread: its project worktree here, where its Sessions open on the machine (`noteProject`). */
   project: z.string().optional(),
-  /** With `project`: the folder of this Mac's it mirrors (`noteProject`). */
+  /** With `project` or `cloudRoot`: the folder of this Mac's it mirrors (`noteProjectFrom`). */
   projectFrom: z.string().optional(),
   at: z.number(),
 }))
@@ -361,8 +363,6 @@ export class CloudReadiness {
   /**
    * The checkpoint a going-away names for `thread`: the last the cloud acknowledged, on the cloud Thread standing by
    * where it went. A Thread in the main checkout names its first repository's, which its cloud Thread is made for.
-   * None for one whose folder has another path in the cloud: a continue names one folder for both places, so a Thread
-   * continued from the note would be followed here in a folder this device doesn't have.
    */
   async noteCheckpoint(thread: string): Promise<(MoveCheckpoint & { standby: string }) | undefined> {
     const entry = await this.#noteEntry(thread)
@@ -383,27 +383,30 @@ export class CloudReadiness {
   async noteOthers(thread: string): Promise<QuietRepository[]> {
     const entry = await this.#noteEntry(thread)
     return (entry?.acknowledged ?? []).slice(1).map(each =>
-      QuietRepositorySchema.parse({ path: each.folder, url: each.url, checkpoint: each.checkpoint }))
+      QuietRepositorySchema.parse({ path: entry && each.folder && thereOf(entry, each.folder), url: each.url, checkpoint: each.checkpoint }))
   }
 
   /**
    * Where a going-away says `thread`'s Sessions open on the machine, when that isn't its standby's folder: a project
-   * folder's project worktree, around the first repository's worktree its standby holds. Only beside a standby.
+   * folder's project worktree, around the first repository's worktree its standby holds; or where the machine holds the
+   * Thread's folder, when it can't make this device's. Only beside a standby.
    */
   async noteProject(thread: string): Promise<string | undefined> {
-    return (await this.#noteEntry(thread))?.project
+    const entry = await this.#noteEntry(thread)
+    return entry?.cloudRoot ?? entry?.project
   }
 
   /** `thread`'s entry as a going-away may name it (`noteCheckpoint`). */
   async #noteEntry(thread: string): Promise<ReadyEntry | undefined> {
     const entry = (await this.#load())[thread]
-    return entry?.cloudFolder === undefined ? entry : undefined
+    // One kept before both places were: the round after it says where the machine holds the Thread's folder.
+    return entry?.cloudFolder !== undefined && entry.cloudRoot === undefined ? undefined : entry
   }
 
-  /** The folder of this Mac's `thread`'s project worktree mirrors (`noteProject`): each Session goes by its path from there. */
+  /** The folder of this Mac's `noteProject`'s mirrors: each Session goes by its path from there. */
   async noteProjectFrom(thread: string): Promise<string | undefined> {
     const entry = await this.#noteEntry(thread)
-    return entry?.project ? entry.projectFrom : undefined
+    return entry?.project || entry?.cloudRoot !== undefined ? entry.projectFrom : undefined
   }
 
   /**
@@ -588,7 +591,9 @@ export class CloudReadiness {
       ready.at = Date.now()
       if (plan.project) ready.project = plan.project
       else delete ready.project
-      if (plan.project && plan.projectFrom) ready.projectFrom = plan.projectFrom
+      if (plan.cloudRoot !== undefined) ready.cloudRoot = plan.cloudRoot
+      else delete ready.cloudRoot
+      if (plan.cloudRoot !== undefined || (plan.project && plan.projectFrom)) ready.projectFrom = mirroredFolder(plan)
       else delete ready.projectFrom
       if (checkpoint) ready.checkpoint = checkpoint
       await this.#save()
