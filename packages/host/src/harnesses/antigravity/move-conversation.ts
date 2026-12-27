@@ -6,7 +6,7 @@ import { pathToFileURL } from "node:url"
 import { AGY_RUNS, agyFolder, agyMadeIn, agyMovedMetadata, agySubagentsFolder, agyWorkflowAgentsIn, type AgyListed, type AgyMove } from "@mako/sessions"
 import { NativeStores } from "@mako/sessions/read-only-sqlite"
 import { z } from "zod"
-import { errorMessage } from "../../base/error-message.js"
+import { errorMessage, type FailureBoundary } from "../../base/error-message.js"
 import { withFileLock } from "../../base/file-lock.js"
 import { hostLog, hostWarn } from "../../base/host-log.js"
 import { absolutePath, insideOf, movedPath, windowsStyle, within } from "../../base/path-style.js"
@@ -28,7 +28,7 @@ const BUSY_LOOK_MS = 50
 class DamagedError extends Error {}
 
 /** Whether `error` says the saved session is damaged, which no later try gets past, unlike a lock or a full disk. */
-const damaged = (error: unknown) => error instanceof DamagedError || Damaged.safeParse(error).success
+const damaged = ({ error }: FailureBoundary) => error instanceof DamagedError || Damaged.safeParse(error).success
 
 /** What `read` makes of what a database or a file holds, which is damaged when it can't be read as what it was written as. */
 function decoded<Value>(read: () => Value): Value {
@@ -82,7 +82,7 @@ export async function moveAgyConversation(path: string, cwd: string): Promise<vo
       hostLog("antigravity", "a conversation goes on in another folder", { path, conversations: rewrites.length })
     })
   } catch (error) {
-    const lost = damaged(error)
+    const lost = damaged({ error })
     hostWarn("antigravity", "a conversation stays in the folder it was made in", { path, damaged: lost, error: errorMessage({ error }) })
     const words = `Antigravity's saved session couldn't be moved to ${cwd}: ${errorMessage({ error })}`
     throw lost ? new ProviderFailureError(words, { kind: "session-lost", source: "native-error" }, { cause: error }) : new Error(words, { cause: error })
@@ -242,7 +242,7 @@ async function putBack(path: string): Promise<void> {
       await replace(written, Buffer.from(now, "base64"), Buffer.from(was, "base64"))
     } catch (error) {
       // One damaged since holds nothing to put back, and mustn't keep the others from opening.
-      if (!damaged(error)) throw error
+      if (!damaged({ error })) throw error
       hostWarn("antigravity", "a conversation a move wrote is damaged", { path: written, error: errorMessage({ error }) })
     }
   }

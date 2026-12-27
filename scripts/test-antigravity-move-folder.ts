@@ -15,6 +15,7 @@ import { DatabaseSync } from "node:sqlite"
 import { pathToFileURL } from "node:url"
 import { z } from "zod"
 import { LiveConversations } from "@mako/host/conversations/live-conversations"
+import type { FailureBoundary } from "@mako/host/contracts/error-message"
 import { ProviderFailureError } from "@mako/host/contracts/provider-failure"
 import type { LiveSessionState } from "@mako/host/contracts/providers-acp"
 import { NO_NATIVE_EXCLUSION } from "@mako/host/contracts/execution-context"
@@ -93,7 +94,7 @@ function held(path: string, how: "IMMEDIATE" | "EXCLUSIVE") {
   return () => { db.exec("ROLLBACK"); db.close() }
 }
 /** Whether a move was refused as of a session agy no longer has, which goes on in a new one. */
-const lost = (error: unknown) => error instanceof ProviderFailureError && error.failureEvidence.kind === "session-lost" && error.message.includes("couldn't be moved")
+const lost = ({ error }: FailureBoundary) => error instanceof ProviderFailureError && error.failureEvidence.kind === "session-lost" && error.message.includes("couldn't be moved")
 /** What a move of the conversation at `path` writes beside it before it writes any. */
 const note = (path: string, writes: { id: string; was: Uint8Array; now: Uint8Array }[]) =>
   writeFileSync(`${path}.mako-move`, JSON.stringify(writes.map(({ id, was, now }) => ({ name: `${id}.db`, was: Buffer.from(was).toString("base64"), now: Buffer.from(now).toString("base64") }))))
@@ -276,7 +277,7 @@ const cases = {
       const other = now.started(PARENT, now.metadata(PARENT))
       breaks(now)
       const before = files(now)
-      await assert.rejects(now.move(now.one), lost, why)
+      await assert.rejects(now.move(now.one), (error) => lost({ error }), why)
       assert.deepEqual(files(now), before, why)
       assert.ok(now.metadata(other).includes(RECORDED))
     }
@@ -515,7 +516,7 @@ async function intoWorktree(now: World, goesOn: boolean): Promise<void> {
 /** Sends a Thread that slept in `one`, its worktree gone since, two messages; what became of each, and of its session. */
 async function worktreeGone(now: World, between = () => {}): Promise<{ statuses: string[]; starts: { cwd: string; resume?: string }[]; lost: boolean }> {
   const statuses: string[] = []
-  let found = { statuses, starts: [] as { cwd: string; resume?: string }[], lost: false }
+  let found: Awaited<ReturnType<typeof worktreeGone>> = { statuses, starts: [], lost: false }
   await withThread(now, async (owner, conversation, _answer, starts) => {
     assert.equal(owner.hibernateIfIdle(conversation), true)
     for (let left = 200; left && owner.session(conversation)?.connection !== "hibernated"; left--) await delay(10)
