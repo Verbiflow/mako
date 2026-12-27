@@ -4,7 +4,7 @@
       "PROTOCOL_VERSION": 1,
       "LINK_VERSION": 46
     },
-    "sha256": "8f465a0e98b5bd0f29a5ce40521e25e80dc01734658b33702008f0b5e877d0f1",
+    "sha256": "5703241cab5c181daeacaa83b10ce6fa6602ffe4d377e8f01545c1dc41d9d589",
     "keys": {
       "access-choices:ACCESS_CHOICES_MAX": "e29c9c180c6279b0",
       "access-choices:ACCESS_CHOICES_PATH": "6760ec130fb00f9a",
@@ -414,8 +414,8 @@
       "device-checkpoints:DEVICE_CHECKPOINT_PROTECTED_MS": "e4ee343ddea0000d",
       "device-checkpoints:DeviceCheckpointAnswerSchema": "8ff345f81420e407",
       "device-checkpoints:DeviceCheckpointListSchema": "a110032133e384b9",
-      "device-checkpoints:DeviceCheckpointSchema": "5fd9fcdf85cbf8d0",
-      "device-checkpoints:KeptDeviceCheckpointSchema": "a2b65110c5c29f7a",
+      "device-checkpoints:DeviceCheckpointSchema": "e827bfc0ab99e6e6",
+      "device-checkpoints:KeptDeviceCheckpointSchema": "61e33efff72df14a",
       "device-checkpoints:ListedDeviceCheckpointSchema": "353713dcec816a32",
       "device-control:DEVICE_CALLER_TIERS[0]": "dbf9868785714c25",
       "device-control:DEVICE_CALLER_TIERS[1]": "dff0bd1de0982319",
@@ -590,12 +590,13 @@
       "handoff:QUIET_PROJECT_MAX": "8b926d75599a618e",
       "handoff:QUIET_THREADS_MAX": "e29c9c180c6279b0",
       "handoff:QuietAnswerSchema": "559c235d35c3d621",
-      "handoff:QuietNoteSchema": "c5b80cda774361e8",
+      "handoff:QuietNoteSchema": "47793b073286c3bb",
       "handoff:QuietProjectFromSchema": "44100b240bb316ac",
       "handoff:QuietProjectSchema": "ee8b15c19fd3878b",
       "handoff:QuietRefusalSchema": "083d535a6c635b93",
       "handoff:QuietRepositorySchema": "1cdbc8095ede1438",
-      "handoff:QuietThreadSchema": "3a903375bc95a5ff",
+      "handoff:QuietSessionSchema": "2faaa1304fc9fd5a",
+      "handoff:QuietThreadSchema": "32a9c4dd47edf923",
       "heartbeat:PING": "d4585f2cb7124bde",
       "heartbeat:PONG": "09c5b919d1b2b99e",
       "ids:CorrelationIdSchema": "ef7752a0151a509a",
@@ -1079,7 +1080,12 @@
       "wake:WakeMediumSchema": "b4ebf49c01dad4a1",
       "wake:WakeSendAnswerSchema": "e147887a7baf014e"
     },
-    "compatibleChanges": []
+    "compatibleChanges": [
+      {
+        "sha256": "5703241cab5c181daeacaa83b10ce6fa6602ffe4d377e8f01545c1dc41d9d589",
+        "reason": "A Session in a quiet note or a cloud checkpoint may name the folder it opens in on the machine. A device sends it only to a gateway whose enrolled frame says cloudPlace, which none has said yet, so no gateway that can't read it is sent one; a gateway that says it reads this package's schemas. A record without it still reads. Proved by test:protocol's 'a Session of a note or a cloud checkpoint may name its folder on the machine, and nowhere else', and test-cloud-account's 'a quiet note names where a machine holds a folder it can't make only to a gateway that says it continues from there', which also covers a gateway at 46 that doesn't say it."
+      }
+    ]
   },
   "public-api": {
     "versions": {

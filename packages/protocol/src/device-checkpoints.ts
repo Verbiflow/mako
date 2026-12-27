@@ -1,6 +1,6 @@
 import { z } from "zod"
 import { ContinueRepositorySchema, type ContinueCheckpoint } from "./continue-rows.js"
-import { QuietProjectFromSchema, QuietProjectSchema, QuietRepositorySchema, QUIET_OTHERS_MAX } from "./handoff.js"
+import { QuietProjectFromSchema, QuietProjectSchema, QuietRepositorySchema, QuietSessionSchema, QUIET_OTHERS_MAX } from "./handoff.js"
 import { ThreadIdSchema } from "./ids.js"
 import { MoveCheckpointSchema, MoveLeftSchema } from "./moves.js"
 
@@ -61,8 +61,8 @@ export const DeviceCheckpointSchema = z.lazy(() => z.object({
    */
   project: QuietProjectSchema.optional(),
   projectFrom: QuietProjectFromSchema.optional(),
-  /** Each of its Sessions at the generation it held as the checkout was read. */
-  sessions: z.array(z.object({ session: z.uuid(), generation: z.number().int().nonnegative() }).strict()).min(1).max(256),
+  /** Each of its Sessions at the generation it held as the checkout was read, and where it opens on a machine that can't make its folder. */
+  sessions: z.array(QuietSessionSchema).min(1).max(256),
   /** Turns running as it was taken, which a continue goes on with, uncertain. */
   running: z.array(CheckpointTurnSchema).max(64).optional(),
   /** How many files it changed and commits the remote lacks, for the words a continue says. */

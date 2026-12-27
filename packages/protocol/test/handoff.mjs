@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto"
 import { test } from "node:test"
 import { OwnerAnswerSchema, OwnerAskSchema, ParkedTurnSchema, QuietAnswerSchema, QuietNoteSchema, autoContinueOp } from "../dist/handoff.js"
 import { continueCloudThread } from "../dist/continues.js"
+import { DeviceCheckpointSchema } from "../dist/device-checkpoints.js"
 import { CLOUD_PLACE_LINK_VERSION, QUIET_OTHERS_LINK_VERSION, QUIET_PROJECT_FROM_LINK_VERSION, QUIET_PROJECT_LINK_VERSION } from "../dist/version.js"
 
 const session = randomUUID()
@@ -122,4 +123,21 @@ test("a project folder's Thread names its project worktree, absolute and at most
   for (const folder of ["", "C:", "C:shop", "\\shop", "shop\\api", "~/shop", `C:\\${"a".repeat(4_094)}`]) assert.equal(reads({ projectFrom: folder }), false, folder.slice(0, 12))
   assert.equal(reads({ project: "C:\\Users\\ada\\shop" }), false, "a machine has no such folder")
   assert.equal(QUIET_PROJECT_FROM_LINK_VERSION, 26)
+})
+
+test("a Session of a note or a cloud checkpoint may name its folder on the machine, and nowhere else", () => {
+  const { checkpoint: { standby: _standby, ...checkpoint } } = note().threads[0]
+  const record = { version: 1, thread: "t-device", at: 1, folder: "/home/mako/repos/acme/api", repository: { url: "https://github.com/acme/api" }, checkpoint, changed: 1, unpushed: 0 }
+  const reads = (given) => {
+    const sessions = [{ session, generation: 4, ...given }, { session: randomUUID(), generation: 4 }]
+    const said = note()
+    said.threads[0].sessions = sessions
+    const both = [QuietNoteSchema.safeParse(said).success, DeviceCheckpointSchema.safeParse({ ...record, sessions }).success]
+    assert.equal(both[0], both[1], "a note and a record read the same")
+    return both[0]
+  }
+  assert.equal(reads({}), true, "a device before it names none")
+  for (const folder of ["/home/mako/repos/acme/api", "/home/mako/repos/acme/api/packages/Größe 1", `/${"a".repeat(4_095)}`]) assert.equal(reads({ folder }), true, folder.slice(0, 60))
+  for (const folder of ["", "packages/api", "C:\\work\\api", `/${"a".repeat(4_096)}`]) assert.equal(reads({ folder }), false, folder.slice(0, 20))
+  assert.equal(OwnerAskSchema.safeParse({ sessions: [{ session, generation: 4, folder: "/home/mako/repos/acme/api" }] }).success, false, "asking whose it is needs no folder")
 })
