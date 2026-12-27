@@ -55,7 +55,7 @@ export { LiveActivity, reportedEffect } from "./live-activity.js"
 export { writtenPaths } from "./written-paths.js"
 export { gitRepository, nodeFileSystem, watcherEvents, type TreeWatcher } from "./ports.js"
 export { attributionStatus, type AttributionStatus } from "./status.js"
-export { carryHistory, threadHistory, type CarryResult } from "./thread-history.js"
+export { carryHistory, historyFor, threadHistory, type CarryResult } from "./thread-history.js"
 
 /** How long after a change the journal may still give it another author: a turn is counted for good once this has passed since it ended. */
 export const ATTRIBUTION_SETTLE_MS = SETTLE_MS

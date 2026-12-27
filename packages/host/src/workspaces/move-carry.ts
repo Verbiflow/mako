@@ -217,8 +217,11 @@ type CapturedCarry = { ref: MoveCarryRef; file: string; carry: MoveCarry }
 /** A file outside the folder, read for the carry: its manifest entry and its bytes (a symlink's are its target). */
 type ReadOutside = { entry: MoveOutsideFile; bytes: Buffer }
 
-/** Reads each candidate that can go, deciding what's left and why; at most the per-file and whole limits. */
-export async function readOutside(candidates: readonly OutsideCandidate[], folder: string, projectOnly = false): Promise<{ read: ReadOutside[]; left: MoveLeft[] }> {
+/**
+ * Reads each candidate that can go, deciding what's left and why; at most the per-file and whole limits. `there`: the
+ * Thread's folder where it lands, when it has another path there. A file goes only where both ends keep it at one path.
+ */
+export async function readOutside(candidates: readonly OutsideCandidate[], folder: string, projectOnly = false, there = folder): Promise<{ read: ReadOutside[]; left: MoveLeft[] }> {
   const read: ReadOutside[] = []
   const left: MoveLeft[] = []
   const seen = new Map<string, OutsideCandidate>()
@@ -234,7 +237,7 @@ export async function readOutside(candidates: readonly OutsideCandidate[], folde
       left.push({ path: candidate.path, why: "secret" })
       continue
     }
-    const why = carriable(candidate.path, folder) ?? (projectOnly ? "elsewhere" : undefined)
+    const why = carriable(candidate.path, folder) ?? (there === folder ? undefined : carriable(candidate.path, there)) ?? (projectOnly ? "elsewhere" : undefined)
     if (why) {
       // Its own checkout's files are the checkpoint's, not left behind.
       if (why !== "folder") left.push({ path: candidate.path, why })

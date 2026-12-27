@@ -206,7 +206,7 @@ export function openCloudMoves({ cloudConversations, late, harnesses, environmen
       live.workspaceSettled()
     },
     newCloudThread: () => `t-${randomBytes(8).toString("hex")}`,
-    ready: { take: (thread, folder, repository) => late.readiness?.take(thread, folder, repository) ?? Promise.resolve(undefined) },
+    ready: { take: (...asked) => late.readiness?.take(...asked) ?? Promise.resolve(undefined) },
     carried: async (folder, why, repository) => {
       await carriedFiles?.revision(folder, why, repository)
     },
@@ -285,10 +285,10 @@ export function openCloudMoves({ cloudConversations, late, harnesses, environmen
       laid: async (cloudThread, path) => late.cloudFollow?.laid(cloudThread, path),
       forget: async (cloudThread) => late.cloudFollow?.forget(cloudThread),
     },
-    carryHistory: async (history) => {
+    carryHistory: async (history, map) => {
       const attribution = late.attribution
       if (!attribution) return false
-      await attribution.carryThreadHistory(history)
+      await attribution.carryThreadHistory(history, map)
       return true
     },
     carryTree: (thread, tree) => {

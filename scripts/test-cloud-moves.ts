@@ -224,7 +224,7 @@ function setup(name: string, options: { threads?: ThreadStore; worktree?: boolea
     checkout: () => (options.worktree === false ? undefined : { path: checkout, worktrees: [{ path: checkout }] }),
     repositoryOf: async () => repository,
     // The checkouts here are in the temporary folder, which stands in for a person's.
-    folderRefusal: () => undefined,
+    cloudRoot: ({ folder, project }) => project ?? folder,
     sendRecords: async (_link, paths) => {
       gateway.sentRecords.push(paths)
       // Each send holds a newer head, as a Session that went on between the send ahead and the one after the release.

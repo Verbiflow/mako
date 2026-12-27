@@ -13,7 +13,7 @@ import { hostLog, hostWarn } from "../base/host-log.js"
 import { CloudRepositorySchema, type CloudRepository } from "../contracts/cloud-threads.js"
 import { malformedForCloud, type CloudAccount } from "../usage/index.js"
 import { captureMoveCheckpoint, captureThreadCheckpoint, type ThreadCheckpointInput } from "../workspaces/index.js"
-import { cloudFolderRefusal } from "./cloud-folders.js"
+import { thereOf } from "./cloud-place.js"
 import type { WorkingThread } from "./cloud-handoffs.js"
 import { mapLimit } from "@mako/protocol/map-limit"
 
@@ -71,6 +71,8 @@ const NOTES_KEPT = 8
 const ReadyEntrySchema = z.lazy(() => z.object({
   cloudThread: z.string(),
   folder: z.string(),
+  /** Where the cloud Thread's machine holds `folder`, when it has another path there (`cloudRootOf`). */
+  cloudFolder: z.string().optional(),
   repository: CloudRepositorySchema,
   /** The checkout as last sent, by its checkpoint's hash: sent again only when it changed. */
   checkpoint: z.string().optional(),
@@ -111,6 +113,10 @@ async function continuedFrom(thread: string, notes: readonly Noted[], op: string
 /** As the cloud weighs them: a cloud Thread is made for one repository and one branch, and refuses any other. */
 const sameRepository = (left: CloudRepository, right: CloudRepository) => left.url === right.url && left.branch === right.branch
 
+/** Whether a cloud Thread standing by does for `folder` here, held at `cloudFolder` there. */
+const standsAt = (entry: ReadyEntry, folder: string, cloudFolder: string) =>
+  sameFolder(entry.folder, folder) && entry.cloudFolder === (cloudFolder === folder ? undefined : cloudFolder)
+
 /** A cloud Thread kept ready, as a move takes it: and the checkpoint the cloud keeps for it, by its hash. */
 export type TakenReady = { cloudThread: string; checkpoint?: string }
 
@@ -141,6 +147,8 @@ export type ReadyPlan = {
   project?: string
   /** With `project`: the folder of this Mac's it mirrors, where the Thread's Sessions work now (the project folder, or that very worktree). */
   projectFrom?: string
+  /** Where the cloud's machine holds `project`, or `folder` without one, when it's another path there (`cloudRootOf`). */
+  cloudRoot?: string
 }
 
 /**
@@ -196,8 +204,6 @@ type CloudReadinessOptions = {
   ledger?(): ReadinessLedger | undefined
   /** A Thread's checkpoint in one repository: `captureThreadCheckpoint`, which a test replaces. */
   capture?(input: ThreadCheckpointInput): ReturnType<typeof captureThreadCheckpoint>
-  /** Why the cloud can't hold a folder: `cloudFolderRefusal`, which a test whose checkout is a temporary one replaces. */
-  folderRefusal?(folder: string): string | undefined
   /** `CAPTURE_AFTER_WRITE_MS` and `CAPTURE_EVERY_MS`, shorter in a test. */
   timing?: { afterWriteMs: number; everyMs: number; retryMs?: number }
 }
@@ -219,8 +225,7 @@ type CloudReadinessOptions = {
  * skipped, and one whose checkpoint the cloud acknowledged already isn't sent again. What the cloud acknowledged is kept
  * (`acknowledged`); a failed send leaves the last acknowledged one, and the next write or end tries again.
  *
- * What the cloud can never accept isn't asked for: a Thread in a folder no cloud machine can hold (`cloudFolderRefusal`,
- * a Windows one) sends nothing, and a plan the cloud refused as malformed is asked again only once it changes.
+ * What the cloud can never accept isn't asked for again: a plan it refused as malformed is asked only once it changes.
  */
 export class CloudReadiness {
   readonly #options: CloudReadinessOptions
@@ -274,17 +279,18 @@ export class CloudReadiness {
   }
 
   /**
-   * The cloud Thread standing by for `thread`, for a move of it to take, when it stands by for the same folder and
-   * repository: once taken, it's this move's alone, with the hash of the checkpoint last sent for it, which the cloud
+   * The cloud Thread standing by for `thread`, for a move of it to take, when it stands by for the same folder, here and
+   * in the cloud (`cloudFolder`), and repository: once taken, it's this move's alone, with the hash of the checkpoint last sent for it, which the cloud
    * keeps already. Waits for a round still sending to it.
    */
-  async take(thread: string, folder: string, repository: CloudRepository): Promise<TakenReady | undefined> {
+  async take(thread: string, folder: string, repository: CloudRepository, cloudFolder = folder): Promise<TakenReady | undefined> {
     await this.#rounds.get(thread)?.catch(() => undefined)
     const entries = await this.#load()
     const entry = entries[thread]
     if (!entry) return undefined
-    if (!sameFolder(entry.folder, folder) || !sameRepository(entry.repository, repository)) {
-      hostLog("readiness", "a move didn't take a cloud Thread standing by for another folder or branch", { thread, cloudThread: entry.cloudThread, folderMoved: !sameFolder(entry.folder, folder), stoodBy: entry.repository.branch ?? "its default", moves: repository.branch ?? "its default" })
+    const moved = !standsAt(entry, folder, cloudFolder)
+    if (moved || !sameRepository(entry.repository, repository)) {
+      hostLog("readiness", "a move didn't take a cloud Thread standing by for another folder or branch", { thread, cloudThread: entry.cloudThread, folderMoved: moved, stoodBy: entry.repository.branch ?? "its default", moves: repository.branch ?? "its default" })
       return undefined
     }
     if (Date.now() - entry.at > READY_FRESH_MS) {
@@ -355,9 +361,11 @@ export class CloudReadiness {
   /**
    * The checkpoint a going-away names for `thread`: the last the cloud acknowledged, on the cloud Thread standing by
    * where it went. A Thread in the main checkout names its first repository's, which its cloud Thread is made for.
+   * None for one whose folder has another path in the cloud: a continue names one folder for both places, so a Thread
+   * continued from the note would be followed here in a folder this device doesn't have.
    */
   async noteCheckpoint(thread: string): Promise<(MoveCheckpoint & { standby: string }) | undefined> {
-    const entry = (await this.#load())[thread]
+    const entry = await this.#noteEntry(thread)
     if (!entry) return undefined
     // A worktree's whole checkout, or a Thread in the main checkout's own changes in its first repository.
     // Only ever one the cloud acknowledged: each is kept the moment its send answered, never before.
@@ -373,7 +381,7 @@ export class CloudReadiness {
    * as it does the first's, and lays the checkpoint on the Thread's branch, which the checkpoint names.
    */
   async noteOthers(thread: string): Promise<QuietRepository[]> {
-    const entry = (await this.#load())[thread]
+    const entry = await this.#noteEntry(thread)
     return (entry?.acknowledged ?? []).slice(1).map(each =>
       QuietRepositorySchema.parse({ path: each.folder, url: each.url, checkpoint: each.checkpoint }))
   }
@@ -383,12 +391,18 @@ export class CloudReadiness {
    * folder's project worktree, around the first repository's worktree its standby holds. Only beside a standby.
    */
   async noteProject(thread: string): Promise<string | undefined> {
-    return (await this.#load())[thread]?.project
+    return (await this.#noteEntry(thread))?.project
+  }
+
+  /** `thread`'s entry as a going-away may name it (`noteCheckpoint`). */
+  async #noteEntry(thread: string): Promise<ReadyEntry | undefined> {
+    const entry = (await this.#load())[thread]
+    return entry?.cloudFolder === undefined ? entry : undefined
   }
 
   /** The folder of this Mac's `thread`'s project worktree mirrors (`noteProject`): each Session goes by its path from there. */
   async noteProjectFrom(thread: string): Promise<string | undefined> {
-    const entry = (await this.#load())[thread]
+    const entry = await this.#noteEntry(thread)
     return entry?.project ? entry.projectFrom : undefined
   }
 
@@ -539,22 +553,19 @@ export class CloudReadiness {
     }
     // Standby sends a single whole checkout. It cannot stand in for a project checkpoint.
     if (plan.worktrees) return
-    const unkept = (this.#options.folderRefusal ?? cloudFolderRefusal)(plan.folder)
-    if (unkept) {
-      this.#sayOnce(plan.thread, "a Thread at work isn't kept ready to move", unkept)
-      return
-    }
-    const asked = JSON.stringify([plan.folder, plan.repository.url, plan.repository.branch, plan.harness])
+    const cloudFolder = thereOf(plan, plan.folder)
+    const standing = (): ReadyEntry => ({ cloudThread: this.#options.newCloudThread(), folder: plan.folder, ...cloudFolder !== plan.folder && { cloudFolder }, repository: plan.repository, at: Date.now() })
+    const asked = JSON.stringify([cloudFolder, plan.repository.url, plan.repository.branch, plan.harness])
     if (this.#malformed.get(plan.thread) === asked) return
     const entries = await this.#load()
     let entry = entries[plan.thread]
-    if (!entry || !sameFolder(entry.folder, plan.folder) || !sameRepository(entry.repository, plan.repository)) {
-      entry = { cloudThread: this.#options.newCloudThread(), folder: plan.folder, repository: plan.repository, at: Date.now() }
+    if (!entry || !standsAt(entry, plan.folder, cloudFolder) || !sameRepository(entry.repository, plan.repository)) {
+      entry = standing()
       entries[plan.thread] = entry
       await this.#save()
     }
     let ready = entry
-    const standBy = () => account.createThread(ready.cloudThread, ready.repository, { folder: ready.folder, harness: plan.harness, standby: true, standsByFor: plan.thread }).catch((error) => {
+    const standBy = () => account.createThread(ready.cloudThread, ready.repository, { folder: ready.cloudFolder ?? ready.folder, harness: plan.harness, standby: true, standsByFor: plan.thread }).catch((error) => {
       if (malformedForCloud({ error })) this.#malformed.set(plan.thread, asked)
       throw error
     })
@@ -564,7 +575,7 @@ export class CloudReadiness {
       if (made.ended) {
         // The cloud ended it unused (nothing kept it ready for a while): a new one stands by in its place.
         hostLog("readiness", "a cloud Thread standing by had ended; standing by with a new one", { thread: plan.thread, ended: ready.cloudThread })
-        ready = { cloudThread: this.#options.newCloudThread(), folder: plan.folder, repository: plan.repository, at: Date.now() }
+        ready = standing()
         entries[plan.thread] = ready
         await this.#save()
         await standBy()

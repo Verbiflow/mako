@@ -9,6 +9,7 @@ import { hostLog, hostWarn } from "../base/host-log.js"
 import { decodeRuntimeValue, type EncodedValue } from "../contracts/runtime-value.js"
 import { verifyReturningWorktree, prepareProjectCheckpoints, captureMoveCheckpoint, sameCheckout, type ProjectCheckpoint, MoveCheckpointError } from "../workspaces/index.js"
 import { MovePlanSchema, onBranchHere } from "./cloud-moves.js"
+import { placesHere, thereOf } from "./cloud-place.js"
 import type { CloudWorktrees } from "./cloud-worktrees.js"
 
 /**
@@ -133,12 +134,15 @@ export class CloudFollow {
       // The person's worktree first: one they changed since the last lay stops following before the cloud is asked.
       const first = await worktrees.write(cloudThread, () => this.#asLaid(plan, bases, scratch))
       if (first === "stopped") return "stopped"
-      const answer = FollowAnswerSchema.parse(decodeRuntimeValue(await this.#options.callThread(cloudThread, "mako:move-follow", [{ folder: plan.folder }])))
-      const paths = new Set(answer.repositories.map(row => row.path))
-      if (paths.size !== answer.repositories.length || paths.size !== bases.size || [...bases.keys()].some(path => !paths.has(path)))
+      const answer = FollowAnswerSchema.parse(decodeRuntimeValue(await this.#options.callThread(cloudThread, "mako:move-follow", [{ folder: thereOf(plan, plan.folder) }])))
+      // The machine names its own folders; each repository is laid in this device's.
+      const here = placesHere(plan, [...bases.keys()])
+      const repositories = answer.repositories.map(({ path, checkpoint }) => ({ path: here.get(path) ?? path, checkpoint }))
+      const paths = new Set(repositories.map(row => row.path))
+      if (paths.size !== repositories.length || paths.size !== bases.size || [...bases.keys()].some(path => !paths.has(path)))
         throw new Error("The cloud project changed. Check its repositories before following it.")
       const due: Array<{ path: string; checkpoint: MoveCheckpoint; file: string }> = []
-      for (const { path, checkpoint } of answer.repositories) {
+      for (const { path, checkpoint } of repositories) {
         const was = first.snapshots.get(path)?.like
         if (!was || was.sha256 === checkpoint.sha256) continue
         const file = join(scratch, `${checkpoint.sha256}.bundle`)

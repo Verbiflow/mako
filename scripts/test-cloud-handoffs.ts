@@ -23,8 +23,6 @@ import { SleepHandOff } from "@mako/host/conversations/sleep-handoff"
  * answers or its deadline, and only what changed sent ahead, to a cloud Thread a move then takes once.
  */
 const root = mkdtempSync(join(tmpdir(), "mako-handoffs-"))
-/** A readiness whose checkout is in the temporary folder, which stands in for a person's. */
-const readinessOf = (options: ConstructorParameters<typeof CloudReadiness>[0]) => new CloudReadiness({ ...options, folderRefusal: () => undefined })
 const git = new Git()
 const sh = (cwd: string, ...args: string[]) => execFileSync("git", ["-c", "user.name=T", "-c", "user.email=t@t", "-c", "init.defaultBranch=main", ...args], { cwd, encoding: "utf8" }).trim()
 
@@ -310,7 +308,7 @@ try {
     let enabled = true
     const repository = { url: "https://github.com/octocat/Hello-World" }
     const moving = new Set<string>()
-    const readiness = readinessOf({
+    const readiness = new CloudReadiness({
       file: join(root, "ready.json"),
       git,
       scratch: join(root, "ready-scratch"),
@@ -358,14 +356,14 @@ try {
     const standing = made.at(-1)?.threadId
     // One not kept ready lately (the Mac slept) may have ended in the cloud: a move doesn't take it.
     const kept = JSON.parse(readFileSync(join(root, "ready.json"), "utf8"))
-    const stale = readinessOf({ file: join(root, "stale.json"), git, scratch: join(root, "stale-scratch"), account: () => account, enabled: async () => true, working: () => [], leaving: () => false, plan: async () => ({ thread: "local-1", folder, repository, paths: [], harness: "codex" }), sendRecords: async () => [], newCloudThread: () => "t-stale" })
+    const stale = new CloudReadiness({ file: join(root, "stale.json"), git, scratch: join(root, "stale-scratch"), account: () => account, enabled: async () => true, working: () => [], leaving: () => false, plan: async () => ({ thread: "local-1", folder, repository, paths: [], harness: "codex" }), sendRecords: async () => [], newCloudThread: () => "t-stale" })
     writeFileSync(join(root, "stale.json"), JSON.stringify({ version: 1, threads: { "local-1": { ...kept.threads["local-1"], at: Date.now() - 25 * 60_000 } } }))
     assert.equal(await stale.take("local-1", folder, repository), undefined, "not taken: the move makes its own")
     assert.equal(JSON.parse(readFileSync(join(root, "stale.json"), "utf8")).threads["local-1"], undefined, "and forgotten here")
     // A cloud Thread a build before `standsByFor` made stands by unnamed: the next round, a host's first included, names
     // that same one, rather than making another in its place.
     writeFileSync(join(root, "unnamed.json"), JSON.stringify({ version: 1, threads: { "local-1": { ...kept.threads["local-1"], cloudThread: "t-unnamed", at: Date.now() } } }))
-    const unnamed = readinessOf({ file: join(root, "unnamed.json"), git, scratch: join(root, "unnamed-scratch"), account: () => account, enabled: async () => true, working: () => [{ conversationId: "c-1", thread: "local-1", harness: "codex" }], leaving: () => false, plan: async () => ({ thread: "local-1", folder, repository, paths: [], harness: "codex" }), sendRecords: async () => [], newCloudThread: () => "t-minted" })
+    const unnamed = new CloudReadiness({ file: join(root, "unnamed.json"), git, scratch: join(root, "unnamed-scratch"), account: () => account, enabled: async () => true, working: () => [{ conversationId: "c-1", thread: "local-1", harness: "codex" }], leaving: () => false, plan: async () => ({ thread: "local-1", folder, repository, paths: [], harness: "codex" }), sendRecords: async () => [], newCloudThread: () => "t-minted" })
     const asked = made.length
     await unnamed.refresh()
     assert.deepEqual(made.slice(asked), [{ threadId: "t-unnamed", standby: true, standsByFor: "local-1" }], "the standby there is named, and no other made")
@@ -374,7 +372,7 @@ try {
     // A project folder's Thread: kept ready at its first repository's worktree, its Sessions in the project worktree around
     // it, which a going-away names; once its plan names none, neither does the note.
     let projectFolder: string | undefined = join(root, "worktrees", "shop", "both-sides")
-    const inProject = readinessOf({ file: join(root, "project.json"), git, scratch: join(root, "project-scratch"), account: () => account, enabled: async () => true, working: () => [{ conversationId: "c-2", thread: "local-2", harness: "codex" }], leaving: () => false, plan: async () => ({ thread: "local-2", folder, repository, paths: [], harness: "codex", ...projectFolder && { project: projectFolder, projectFrom: join(root, "shop") } }), sendRecords: async () => [], newCloudThread: () => "t-project" })
+    const inProject = new CloudReadiness({ file: join(root, "project.json"), git, scratch: join(root, "project-scratch"), account: () => account, enabled: async () => true, working: () => [{ conversationId: "c-2", thread: "local-2", harness: "codex" }], leaving: () => false, plan: async () => ({ thread: "local-2", folder, repository, paths: [], harness: "codex", ...projectFolder && { project: projectFolder, projectFrom: join(root, "shop") } }), sendRecords: async () => [], newCloudThread: () => "t-project" })
     await inProject.refresh()
     assert.equal(await inProject.noteProject("local-2"), projectFolder)
     assert.equal(await inProject.noteProjectFrom("local-2"), join(root, "shop"), "and the folder of this Mac's it mirrors")
@@ -390,13 +388,13 @@ try {
     assert.equal(made.length, before, "taken, it rests: nothing stands by for it again yet")
     assert.ok(JSON.parse(readFileSync(join(root, "ready.json"), "utf8")).threads["local-1"] === undefined)
     enabled = false
-    const quiet = readinessOf({ file: join(root, "quiet.json"), git, scratch: join(root, "quiet-scratch"), account: () => account, enabled: async () => enabled, working: () => [{ conversationId: "c-9", thread: "local-9", harness: "codex" }], leaving: () => false, plan: async () => ({ thread: "local-9", folder, repository, paths: [], harness: "codex" }), sendRecords: async () => [], newCloudThread: () => "t-quiet" })
+    const quiet = new CloudReadiness({ file: join(root, "quiet.json"), git, scratch: join(root, "quiet-scratch"), account: () => account, enabled: async () => enabled, working: () => [{ conversationId: "c-9", thread: "local-9", harness: "codex" }], leaving: () => false, plan: async () => ({ thread: "local-9", folder, repository, paths: [], harness: "codex" }), sendRecords: async () => [], newCloudThread: () => "t-quiet" })
     await quiet.refresh()
     assert.ok(!made.some((each) => each.threadId === "t-quiet"), "with handing off on sleep off, nothing of a Thread goes to the cloud")
     // A Thread whose conversation hasn't moved since its last round is passed over: no capture, no renewal, no send.
     let revision = 1
     let rounds = 0
-    const still = readinessOf({ file: join(root, "still.json"), git, scratch: join(root, "still-scratch"), account: () => account, enabled: async () => true,
+    const still = new CloudReadiness({ file: join(root, "still.json"), git, scratch: join(root, "still-scratch"), account: () => account, enabled: async () => true,
       working: () => [{ conversationId: "c-7", thread: "local-7", harness: "codex" }], revision: () => revision, leaving: () => false,
       plan: async () => { rounds += 1; return { thread: "local-7", folder, repository, paths: [], harness: "codex" } }, sendRecords: async () => [], newCloudThread: () => "t-still" })
     await still.refresh()
@@ -413,7 +411,7 @@ try {
     let planned = 0
     let refuse = false
     const steadyWork = { conversationId: "c-8", thread: "local-8", harness: "codex" }
-    const steady = readinessOf({ file: join(root, "steady.json"), git, scratch: join(root, "steady-scratch"), account: () => account, enabled: async () => true,
+    const steady = new CloudReadiness({ file: join(root, "steady.json"), git, scratch: join(root, "steady-scratch"), account: () => account, enabled: async () => true,
       working: () => [steadyWork], revision: () => revision, places: () => places, leaving: () => false,
       plan: async () => {
         planned += 1

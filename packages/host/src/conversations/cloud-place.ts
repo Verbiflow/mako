@@ -1,0 +1,61 @@
+import { drivePath } from "@mako/protocol/local-folder"
+import type { PathMap } from "@mako/protocol/attribution"
+import { kept, movedPath, within } from "../base/path-style.js"
+import { realPath } from "../base/real-folders.js"
+
+/**
+ * A moved Thread's checkout in its two places: here, and on its cloud machine. They share one path unless the cloud
+ * can't make this device's (`cloudRootOf`), and then only this device knows both. What it sends names the machine's
+ * folders, and what comes back is read into its own.
+ */
+export type CloudPlace = {
+  /** The first repository's folder here. */
+  folder: string
+  /** The folder here around a project's repositories, when the Thread works in several. */
+  project?: string
+  /** Where the machine holds `project`, or `folder` without one; absent when it's the same path. */
+  cloudRoot?: string
+}
+
+/** One spelling of a folder here: a Windows drive's without its extended prefix, with `\` and a capital letter. */
+const plain = (path: string) => kept(drivePath(path))
+
+/** Where the machine holds `path`, a folder of the checkout here. */
+export function thereOf(place: CloudPlace, path: string): string {
+  if (place.cloudRoot === undefined) return path
+  const root = plain(place.project ?? place.folder)
+  if (!within(root, plain(path))) throw new Error(`${path} is outside this Thread's folder, so its cloud machine has no place for it.`)
+  return movedPath(root, place.cloudRoot, plain(path))
+}
+
+/**
+ * Where the machine holds `cwd`, a folder a Session works in here. `members`: the checkout's repositories. Windows and
+ * most Macs open a folder in any case and through a link, and the machine only by its name as Git has it, so what's
+ * inside a repository goes as the disk spells it.
+ */
+export function sessionThere(place: CloudPlace, members: readonly string[], cwd: string): string {
+  if (place.cloudRoot === undefined) return cwd
+  const at = plain(realPath(cwd))
+  for (const folder of [...members, place.project ?? place.folder]) {
+    const real = plain(realPath(folder))
+    if (within(real, at)) return movedPath(real, thereOf(place, folder), at)
+  }
+  return thereOf(place, cwd)
+}
+
+/** The folders of the checkout here, by where the machine holds each. */
+export function placesHere(place: CloudPlace, folders: readonly string[]): Map<string, string> {
+  return new Map(folders.map((folder) => [thereOf(place, folder), folder]))
+}
+
+/** Where a path of the checkout here is there; the folder's own spelling and the disk's both count. */
+export function mapThere(place: CloudPlace): PathMap {
+  if (place.cloudRoot === undefined) return []
+  const root = plain(place.project ?? place.folder)
+  return [...new Set([root, plain(realPath(root))])].map((from) => ({ from, to: place.cloudRoot! }))
+}
+
+/** Where a path of the machine's checkout is here. */
+export function mapHere(place: CloudPlace): PathMap {
+  return place.cloudRoot === undefined ? [] : [{ from: place.cloudRoot, to: plain(place.project ?? place.folder) }]
+}

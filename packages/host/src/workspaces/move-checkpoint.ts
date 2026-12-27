@@ -6,7 +6,8 @@ import { z } from "zod"
 import { locate, type Git, type RunOptions } from "@mako/git"
 import { mapLimit } from "@mako/protocol/map-limit"
 import { MOVE_CHECKPOINT_MAX_BYTES, MoveCheckpointSchema, type MoveCheckpoint } from "@mako/protocol/moves"
-import { checkName, nameKey } from "../base/portable-names.js"
+import { checkName, nameKey, reservedOnWindows } from "../base/portable-names.js"
+import { windowsStyle } from "../base/path-style.js"
 import { sameFolder } from "../base/real-folders.js"
 import { planReturnMerge, type MergeInput, type ReturnMerge } from "./move-merge.js"
 import { githubRepositoryUrl } from "../contracts/cloud-threads.js"
@@ -247,19 +248,39 @@ export async function* readBlobs(git: Git, cwd: string, env: Record<string, stri
   }
 }
 
+/**
+ * Refuse a tree Windows can't hold, before anything of it is written in a checkout there. Git would keep one of two
+ * names that differ only by case, and fail part-way at a name Windows reserves. A submodule's folder is only a name here.
+ */
+async function windowsTree(git: Git, cwd: string, tree: string, env?: Record<string, string>) {
+  const names = new Map<string, string>()
+  for (const { name, path } of await treeEntries(git, cwd, tree, env)) {
+    if (reservedOnWindows(name)) throw new MoveCheckpointError("mismatch", `Windows can't hold a file named ${JSON.stringify(name)} (${path}). Rename it, then try again.`)
+    const key = path.toUpperCase()
+    const other = names.get(key)
+    if (other !== undefined) throw new MoveCheckpointError("mismatch", `Windows can't hold both ${other} and ${path}, whose names differ only by case. Rename one, then try again.`)
+    names.set(key, path)
+  }
+}
+
+/** Every file and folder of `tree`, each folder before what it holds. */
+async function treeEntries(git: Git, cwd: string, tree: string, env?: Record<string, string>) {
+  const entries = (await run(git, { cwd, args: ["ls-tree", "-rtz", tree], env })).split("\0").filter(Boolean)
+  return entries.map((row) => {
+    const path = row.slice(row.indexOf("\t") + 1)
+    return { path, name: path.slice(path.lastIndexOf("/") + 1), submodule: row.startsWith("160000 ") }
+  })
+}
+
 /** Check directories as well as leaves so two differently spelled parents cannot collapse on Windows. */
 async function portableTree(git: Git, cwd: string, tree: string, env?: Record<string, string>) {
-  const entries = await run(git, { cwd, args: ["ls-tree", "-rtz", tree], env })
   const names = new Set<string>()
-  for (const row of entries.split("\0")) {
-    if (!row) continue
-    const path = row.slice(row.indexOf("\t") + 1)
-    const name = path.slice(path.lastIndexOf("/") + 1)
+  for (const { name, path, submodule } of await treeEntries(git, cwd, tree, env)) {
     checkName(name)
     const key = nameKey(path)
     if (names.has(key) || nameKey(name) === ".GIT" || path.includes("\uFFFD"))
       throw new Error("The checkout includes names that another device cannot distinguish. Rename them before moving.")
-    if (row.startsWith("160000 ")) throw new Error("A submodule needs its own checkout. Keep this Thread here or use a project with separate repositories.")
+    if (submodule) throw new Error("A submodule needs its own checkout. Keep this Thread here or use a project with separate repositories.")
     names.add(key)
   }
 }
@@ -478,6 +499,7 @@ export async function prepareMoveCheckpoint(git: Git, checkout: string, file: st
   if (checkpoint.branch && await run(git, { cwd: checkout, args: ["check-ref-format", "--branch", checkpoint.branch] }) !== checkpoint.branch)
     throw new MoveCheckpointError("mismatch", "The checkpoint must name its branch directly.")
   if (options.peer) for (const tree of [checkpoint.index, checkpoint.work]) await portableTree(git, checkout, tree)
+  if (windowsStyle(checkout)) for (const tree of new Set([checkpoint.index, checkpoint.work])) await windowsTree(git, checkout, tree)
   const trees = before && (before.trees ?? await checkpointTrees(git, checkout, before.checkpoint))
   const like = before?.like ?? (before?.trees ? undefined : before?.checkpoint)
   let merge: ReturnMerge | undefined
@@ -520,7 +542,10 @@ export async function prepareMoveCheckpoint(git: Git, checkout: string, file: st
       if (before?.origin && ref && branch !== ref && tip && tip !== checkpoint.head)
         throw new MoveCheckpointError("mismatch", "The incoming branch already exists here. Rename it before trying again.")
       expected = identity
-      if (options.merge && !merge) merge = await planReturnMerge(git, checkout, store, { ...options.merge, theirs: checkpoint })
+      if (options.merge && !merge) {
+        merge = await planReturnMerge(git, checkout, store, { ...options.merge, theirs: checkpoint })
+        if (windowsStyle(checkout)) await windowsTree(git, checkout, merge.tree)
+      }
       const target = merge ? { ...checkpoint, work: merge.tree } : checkpoint
       await protectLocalFiles(read, work, target)
       if (!apply) return

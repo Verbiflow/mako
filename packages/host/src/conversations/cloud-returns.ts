@@ -18,9 +18,10 @@ import { decodeRuntimeValue, type EncodedValue } from "../contracts/runtime-valu
 import { HandoffSchema, MoveIdSchema, RuntimeIdSchema, type ClaimReceipt, type ExecutionOwner, type Handoff, type MoveId, type SessionExecution } from "../contracts/thread-execution.js"
 import { SessionIdSchema, ThreadIdSchema, type Actor, type SessionId, type ThreadId } from "../contracts/thread-identity.js"
 import type { CloudAccount } from "../usage/index.js"
-import type { ThreadFileHistory } from "@mako/protocol"
+import type { PathMap, ThreadFileHistory } from "@mako/protocol"
 import { createMoveWorktree, CreatedCheckoutSchema, initialCheckout, type CreatedCheckout, verifyReturningWorktree, verifyMoveCheckpoint, prepareProjectCheckpoints, type ProjectCheckpoint, captureMoveCheckpoint, openCarry, planOutsideReturn, ProjectMissingError, returnOutside, sameCheckout, type CarriedNotes, type OpenedCarry, type OutsideReturned } from "../workspaces/index.js"
 import { cloudRuntimeOf, MovePlanSchema, namedUuid, onBranchHere } from "./cloud-moves.js"
+import { mapHere, placesHere, thereOf } from "./cloud-place.js"
 import type { CloudWorktrees } from "./cloud-worktrees.js"
 import { localWords } from "@mako/protocol/computer-words"
 
@@ -101,6 +102,8 @@ const ReturnPlanSchema = z.lazy(() => z.object({
   asked: z.string(),
   cloudThread: z.string(),
   folder: z.string(),
+  /** Where the machine holds `folder`, when it has another path there (the forward move's `cloudRoot`). */
+  folderThere: z.string().optional(),
   /** The forward move's handoff: the Thread and its Sessions as this Mac released them, which the way back mirrors. */
   forward: HandoffSchema,
   sessions: z.array(ReturnSessionSchema).min(1),
@@ -230,8 +233,8 @@ export type CloudReturnsOptions = {
    * a way back merges the person's changes from in place of what the move sent; forgotten once the Thread is back.
    */
   followed?: { laid(cloudThread: string, path: string): Promise<MoveCheckpoint | undefined>; forget(cloudThread: string): Promise<void> }
-  /** This Mac's journal takes the Thread's file history from the cloud (`Attribution.carryThreadHistory`); false while it isn't open. */
-  carryHistory?(history: ThreadFileHistory): Promise<boolean>
+  /** This Mac's journal takes the Thread's file history from the cloud, its paths put where `map` says (`Attribution.carryThreadHistory`); false while it isn't open. */
+  carryHistory?(history: ThreadFileHistory, map?: PathMap): Promise<boolean>
   carryTree?(thread: ThreadId, tree: MoveTree): void
   /** This Mac takes the Thread's notes files as the cloud kept them (`Apexes.adoptNotes`): its plan and rules came back with it. */
   carryNotes?(thread: string, notes: CarriedNotes): void
@@ -458,7 +461,8 @@ export class CloudReturns {
     // Last, as it may change this Mac: its worktree made a checkout Git reads, of a project that's here. A write of the
     // worktree's, so a follow under way finishes first and none lays anything after.
     await this.#options.worktrees.returnWrite(forward.cloudThread, () => this.#ready(placed.thread, forward, options.project))
-    return { move, thread: placed.thread, asked: conversationId, cloudThread: forward.cloudThread, folder: forward.folder, forward: forward.handoff, sessions, left, phase: "preparing", device, began: Date.now(), timings: {} }
+    const folderThere = thereOf(forward, forward.folder)
+    return { move, thread: placed.thread, asked: conversationId, cloudThread: forward.cloudThread, folder: forward.folder, ...folderThere !== forward.folder && { folderThere }, forward: forward.handoff, sessions, left, phase: "preparing", device, began: Date.now(), timings: {} }
   }
 
   /**
@@ -815,7 +819,7 @@ export class CloudReturns {
       // Both settled before the cloud is told anything: a stay must never reach a machine still packing.
       const [kept, packed] = await Promise.all([
         keeping,
-        this.#options.cloud.callThread(plan.cloudThread, "mako:move-depart", [{ move: plan.move, folder: plan.folder, conversations: plan.sessions.map((session) => session.conversationId), device: plan.device, ...carry && { carry: true } }], plan.asked)
+        this.#options.cloud.callThread(plan.cloudThread, "mako:move-depart", [{ move: plan.move, folder: plan.folderThere ?? plan.folder, conversations: plan.sessions.map((session) => session.conversationId), device: plan.device, ...carry && { carry: true } }], plan.asked)
           .then((value) => ({ departure: ReturnDepartureSchema.parse(decodeRuntimeValue(value)) }), (error: Error) => ({ error })),
       ])
       if ("error" in packed) return this.#cancel(plan, errorMessage({ error: packed.error }))
@@ -978,8 +982,11 @@ export class CloudReturns {
           await timed("carryRead", () => account.readCheckpoint(plan.cloudThread, departure.carry?.sha256 ?? "", carryFile))
           carried = await openCarry(this.#options.git, carryFile, departure.carry, scratch)
           const sent = new Map(forward.others.map(other => [other.path, other.url]))
-          if (carried.carry.repositories[0]?.path !== plan.folder) throw new Error("The returning checkout does not match the Thread’s original folder.")
-          for (const repository of carried.carry.repositories.slice(1)) {
+          // The machine names its own folders; each repository comes back to the one this device sent it from.
+          const here = placesHere(forward, [forward.folder, ...sent.keys()])
+          const repositories = carried.carry.repositories.map(repository => ({ ...repository, path: here.get(repository.path) ?? repository.path }))
+          if (repositories[0]?.path !== plan.folder) throw new Error("The returning checkout does not match the Thread’s original folder.")
+          for (const repository of repositories.slice(1)) {
             if (!sent.has(repository.path)) {
               hostWarn("returns", "the cloud's carry named a repository this Mac never sent; it isn't written", { move: plan.move, path: repository.path })
               continue
@@ -1057,7 +1064,7 @@ export class CloudReturns {
         })
         : { placed: [], removed: [], waiting: [], unsent: [], failed: [] }
       if (done.failed.length) hostWarn("returns", "files outside the worktree didn't come back to their places", { move: plan.move, failed: done.failed.map((each) => `${each.path}: ${each.why}`).join("; ").slice(0, 2_000) })
-      const history = carried?.history ? (await this.#options.carryHistory?.(carried.history)) ?? false : undefined
+      const history = carried?.history ? (await this.#options.carryHistory?.(carried.history, mapHere(forward))) ?? false : undefined
       // Its plan and rules as the cloud left them; a machine from before carries none, and those here stand.
       if (carried?.tree) plan.tree = carried.tree
       if (carried?.notes) this.#options.carryNotes?.(plan.thread, { files: carried.notes.files, ...(carried.notes.apiRun !== undefined && { apiRun: carried.notes.apiRun }) })
