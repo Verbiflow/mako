@@ -5,6 +5,7 @@ import "./lib/harness-launch-guard.mjs"
 // and a move that can't be made forks the Thread. A Thread moving into its worktree goes on as the same conversation,
 // where it forked before. The model's side of it is `test-antigravity-relocate-live.ts`, against the real agy.
 import assert from "node:assert/strict"
+import { spawnSync } from "node:child_process"
 import { randomUUID } from "node:crypto"
 import { copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
@@ -14,6 +15,8 @@ import { DatabaseSync } from "node:sqlite"
 import { pathToFileURL } from "node:url"
 import { z } from "zod"
 import { LiveConversations } from "@mako/host/conversations/live-conversations"
+import type { FailureBoundary } from "@mako/host/contracts/error-message"
+import { ProviderFailureError } from "@mako/host/contracts/provider-failure"
 import type { LiveSessionState } from "@mako/host/contracts/providers-acp"
 import { NO_NATIVE_EXCLUSION } from "@mako/host/contracts/execution-context"
 import { NO_NATIVE_PROMPT_IDENTITY } from "@mako/host/contracts/native-prompt-identity"
@@ -90,6 +93,11 @@ function held(path: string, how: "IMMEDIATE" | "EXCLUSIVE") {
   db.exec(`BEGIN ${how}`)
   return () => { db.exec("ROLLBACK"); db.close() }
 }
+/** Whether a move was refused as of a session agy no longer has, which goes on in a new one. */
+const lost = ({ error }: FailureBoundary) => error instanceof ProviderFailureError && error.failureEvidence.kind === "session-lost" && error.message.includes("couldn't be moved")
+/** What a move of the conversation at `path` writes beside it before it writes any. */
+const note = (path: string, writes: { id: string; was: Uint8Array; now: Uint8Array }[]) =>
+  writeFileSync(`${path}.mako-move`, JSON.stringify(writes.map(({ id, was, now }) => ({ name: `${id}.db`, was: Buffer.from(was).toString("base64"), now: Buffer.from(now).toString("base64") }))))
 /** The longest this process's event loop stood still during `work`. */
 async function longestStop(work: () => Promise<void>): Promise<number> {
   let longest = 0, last = performance.now()
@@ -269,7 +277,7 @@ const cases = {
       const other = now.started(PARENT, now.metadata(PARENT))
       breaks(now)
       const before = files(now)
-      await assert.rejects(now.move(now.one), /couldn't be moved/, why)
+      await assert.rejects(now.move(now.one), (error) => lost({ error }), why)
       assert.deepEqual(files(now), before, why)
       assert.ok(now.metadata(other).includes(RECORDED))
     }
@@ -285,7 +293,7 @@ const cases = {
       for (const id of [PARENT, CHILD]) assert.equal(made(id), one)
       const before = [PARENT, CHILD].map((id) => metadata(id))
       release = held(path(PARENT), how)
-      const refused = await longestStop(() => assert.rejects(move(two), /couldn't be moved/))
+      const refused = await longestStop(() => assert.rejects(move(two), (error) => /couldn't be moved/.test(String(error)) && !(error instanceof ProviderFailureError)))
       release()
       assert.deepEqual([PARENT, CHILD].map((id) => metadata(id)), before, "the subagent, written first, is put back")
       assert.ok(Math.max(waited, refused) < 1_000, `the event loop stood still for ${Math.round(Math.max(waited, refused))} ms`)
@@ -318,6 +326,94 @@ const cases = {
     for (const home of left) assert.deepEqual(readdirSync(join(home, ".gemini", "antigravity-cli", "conversations")).filter((name) => !name.endsWith(".db")), [], "nothing of the move is left")
   },
 
+  async "a lock met between two reads of one conversation is waited out too"() {
+    const { one, path, made, move } = world()
+    const real = DatabaseSync.prototype.prepare
+    let locked = 0
+    DatabaseSync.prototype.prepare = function (sql, ...rest) {
+      if (!locked && sql.includes("FROM steps") && this.location() === path(PARENT)) {
+        locked++
+        throw Object.assign(new Error("database is locked"), { errcode: 5 })
+      }
+      return real.call(this, sql, ...rest)
+    }
+    try { await move(one) } finally { DatabaseSync.prototype.prepare = real }
+    assert.deepEqual([locked, made(PARENT), made(CHILD)], [1, one, one])
+  },
+
+  async "what a move left behind changes nothing in a conversation that has gone on since"() {
+    const { one, two, three, path, metadata, move } = world()
+    await move(one)
+    const before = [PARENT, CHILD].map((id) => metadata(id))
+    note(path(PARENT), [PARENT, CHILD].map((id) => ({ id, was: workspace([uri(three)]), now: workspace([uri(two)]) })))
+    await move(one)
+    assert.deepEqual([PARENT, CHILD].map((id) => metadata(id)), before)
+    assert.ok(!existsSync(`${path(PARENT)}.mako-move`))
+  },
+
+  async "a move cut short is put back though one it wrote was damaged or deleted since"() {
+    for (const breaks of [(path: string) => writeFileSync(path, "not a database, though as long as one's header is"), (path: string) => writeFileSync(path, ""), (path: string) => rmSync(path)]) {
+      const { one, two, path, metadata, move } = world()
+      await move(one)
+      const was = metadata(PARENT), cut = workspace([uri(two)])
+      note(path(PARENT), [{ id: CHILD, was: metadata(CHILD), now: cut }, { id: PARENT, was, now: cut }])
+      metadata(PARENT, cut)
+      breaks(path(CHILD))
+      const left = existsSync(path(CHILD))
+      await move(one)
+      assert.deepEqual([metadata(PARENT), existsSync(path(CHILD))], [was, left])
+      assert.ok(!existsSync(`${path(PARENT)}.mako-move`))
+    }
+  },
+
+  async "what a host that ended had half written of its note goes as the conversation next opens, and a live one's stays"() {
+    const { one, path, move } = world()
+    await move(one)
+    const half = (pid: number, id = PARENT) => `${path(id)}.mako-move.mako-${pid}-0123abcd.tmp`
+    const gone = spawnSync(process.execPath, ["-e", ""]).pid
+    for (const file of [half(gone), half(process.ppid), half(gone, CHILD)]) writeFileSync(file, "[")
+    await move(one)
+    assert.deepEqual([half(gone), half(process.ppid), half(gone, CHILD)].map((file) => existsSync(file)), [false, true, true])
+  },
+
+  async "two hosts that open a conversation at once leave it whole in one folder"() {
+    for (const second of ["three", "one"] as const) {
+      const now = world()
+      await now.move(now.one)
+      const release = held(now.path(PARENT), "IMMEDIATE")
+      const first = now.move(now.two)
+      for (let left = 100; left && now.made(CHILD) !== now.two; left--) await delay(10)
+      const other = now.move(now[second])
+      setTimeout(release, 300)
+      await Promise.all([first, other])
+      assert.deepEqual([PARENT, CHILD].map((id) => now.made(id)), [now[second], now[second]], `the second in ${second}`)
+      assert.deepEqual(readdirSync(join(now.data, "conversations")).filter((name) => !name.endsWith(".db")), [], "with nothing left among agy's files")
+    }
+  },
+
+  async "a Thread whose worktree is gone goes on in its session, and in a new one when the saved one is damaged"() {
+    const whole = world()
+    assert.deepEqual(await worktreeGone(whole), { statuses: ["completed", "completed"], starts: [{ cwd: whole.two, resume: PARENT }], lost: false })
+    const damages: [string, (world: World) => void][] = [
+      ["a subagent's database is empty", ({ path }) => writeFileSync(path(CHILD), "")],
+      ["the note of a move is torn", ({ path }) => writeFileSync(`${path(PARENT)}.mako-move`, '[{"name":"')],
+      ["the note of a move is empty", ({ path }) => writeFileSync(`${path(PARENT)}.mako-move`, "")],
+      ["the note of a move is a later Mako's", ({ path }) => writeFileSync(`${path(PARENT)}.mako-move`, '{"version":2}')],
+    ]
+    for (const [why, breaks] of damages) {
+      const now = world()
+      breaks(now)
+      assert.deepEqual(await worktreeGone(now), { statuses: ["completed", "completed"], starts: [{ cwd: now.two, resume: undefined }], lost: true }, why)
+    }
+  },
+
+  async "a Thread whose worktree is gone keeps its session when another writer holds it"() {
+    const now = world()
+    const release = held(now.path(CHILD), "EXCLUSIVE")
+    const { statuses, starts, lost } = await worktreeGone(now, release)
+    assert.deepEqual({ first: statuses[0] !== "completed", starts, lost }, { first: true, starts: [{ cwd: now.two, resume: PARENT }], lost: false })
+  },
+
   "a Thread moving into its worktree goes on as the same conversation": () => intoWorktree(world(), true),
   async "one whose subagent can't be moved forks there, and its session isn't opened"() {
     const now = world()
@@ -346,11 +442,10 @@ function listed(metadata: Buffer): string[] {
 /** Each conversation's database as it is on disk, and nothing else beside them. */
 const files = ({ data }: World) => Object.fromEntries(readdirSync(join(data, "conversations")).map((name) => [name, readFileSync(join(data, "conversations", name)).toString("base64")]))
 
-/** Moves a Thread on the conversation from `one` to `two`: the same conversation and the same session, or a fork. */
-async function intoWorktree(now: World, goesOn: boolean): Promise<void> {
+/** A Thread on the conversation in `one`, one turn in, with what Mako does before agy loads a session; `work` goes on from there. */
+async function withThread(now: World, work: (owner: LiveConversations, conversation: string, answer: string, starts: { cwd: string; resume?: string }[]) => Promise<void>): Promise<void> {
   const { one, two, home, at } = now
   const starts: { cwd: string; resume?: string }[] = []
-  const warned: string[] = []
   const state = (cwd: string, session: string): LiveSessionState => ({ id: session, nativeId: PARENT, nativePath: now.path(PARENT), harness: "antigravity", cwd, status: "ready", connection: "connected", modes: [], currentMode: null, configOptions: [] })
   const unavailable = { kind: "unavailable", reason: "Injected driver fixture" } as const
   const driver: ProviderLiveDriver = {
@@ -369,13 +464,15 @@ async function intoWorktree(now: World, goesOn: boolean): Promise<void> {
     },
     prompt: async (session, _text, _attachments, _settings, dispatch) => {
       dispatch.report({ kind: "submitted", source: "transport-call" })
-      for (const status of ["running", "ready"] as const) owner.observe({ type: "live-session", session: { ...state(one, session), status } })
+      for (const status of ["running", "ready"] as const) owner.observe({ type: "live-session", session: { ...state(starts.at(-1)!.cwd, session), status } })
     },
     permission: async () => {}, cancel: async () => {}, setMode: async () => {}, close: async () => {},
   }
   const owner: LiveConversations = new LiveConversations({
     root: join(at, "journals"), appPath: at, driver: () => driver, history: async () => null, emit() {},
-    providerIdleMs: 60_000, providerWarmLimit: 10, checkpoint: async () => "checkpoint", resumeVerdict: async () => ({ kind: "resumable", record: "same" }),
+    providerIdleMs: 60_000, providerWarmLimit: 10, checkpoint: async () => "checkpoint",
+    resumeVerdict: async ({ lost }) => lost ? { kind: "unavailable", reason: "agy no longer has it", lost } : { kind: "resumable", record: "same" },
+    projectFolderOfRemoved: (cwd) => cwd === one && !existsSync(cwd) ? two : undefined,
   })
   try {
     const conversation = randomUUID()
@@ -383,6 +480,17 @@ async function intoWorktree(now: World, goesOn: boolean): Promise<void> {
     const answer = randomUUID()
     owner.submit(conversation, answer, "a turn to go on from")
     for (let left = 500; left && !(owner.snapshot(conversation)?.requests[0]?.status === "completed" && !owner.lifecycleWork().length); left--) await delay(10)
+    await work(owner, conversation, answer, starts)
+  } finally {
+    await owner.stop()
+  }
+}
+
+/** Moves a Thread on the conversation from `one` to `two`: the same conversation and the same session, or a fork. */
+async function intoWorktree(now: World, goesOn: boolean): Promise<void> {
+  const { one, two } = now
+  const warned: string[] = []
+  await withThread(now, async (owner, conversation, answer, starts) => {
     const moved = await moveIntoWorktree({
       conversations: owner,
       worktrees: {
@@ -402,9 +510,28 @@ async function intoWorktree(now: World, goesOn: boolean): Promise<void> {
       assert.ok(starts.every((start) => start.resume === undefined), "agy never opens the session with the folder it left in place")
       assert.ok(now.metadata(PARENT).includes(RECORDED), "and the conversation is as it was, where it was")
     }
-  } finally {
-    await owner.stop()
-  }
+  })
+}
+
+/** Sends a Thread that slept in `one`, its worktree gone since, two messages; what became of each, and of its session. */
+async function worktreeGone(now: World, between = () => {}): Promise<{ statuses: string[]; starts: { cwd: string; resume?: string }[]; lost: boolean }> {
+  const statuses: string[] = []
+  let found: Awaited<ReturnType<typeof worktreeGone>> = { statuses, starts: [], lost: false }
+  await withThread(now, async (owner, conversation, _answer, starts) => {
+    assert.equal(owner.hibernateIfIdle(conversation), true)
+    for (let left = 200; left && owner.session(conversation)?.connection !== "hibernated"; left--) await delay(10)
+    rmSync(now.one, { recursive: true })
+    starts.length = 0
+    for (const text of ["the first message after", "the next"]) {
+      owner.submit(conversation, randomUUID(), text)
+      const status = () => owner.snapshot(conversation)!.requests.at(-1)!.status
+      for (let left = 600; left && !["failed", "completed", "held"].includes(status()); left--) await delay(10)
+      statuses.push(status())
+      if (statuses.length === 1) between()
+    }
+    found = { statuses, starts, lost: owner.snapshot(conversation)!.control!.bindings.some(({ lost }) => lost) }
+  })
+  return found
 }
 
 const failed: string[] = []

@@ -3143,8 +3143,14 @@ by URI: agy writes `(`, `!` and `~` in one as Node doesn't.
 All of them move or none does. Each is read before any is written, what is
 being written is kept beside the conversation until all of it is
 (`<id>.db.mako-move`), and a failure, or the next opening after a crash, puts
-it back. A conversation that can't be moved isn't loaded, so the Thread's
-move forks instead of going on with the folder it left still listed.
+it back. One host does so at a time, under a lock in Mako's folder beside
+agy's (`mako-antigravity-runs/.moves`), since a second would take the first
+one's move for one cut short. A conversation that can't be moved isn't
+loaded, so the Thread's move forks instead of going on with the folder it
+left still listed. A damaged one, a subagent's or what a cut move left
+included, is reported as a session agy no longer has (`session-lost`): a
+Thread that has to open elsewhere, as its worktree is gone, goes on in a new
+session with the whole conversation. A locked one isn't, and goes again.
 
 A folder added to the session is listed while it exists on this machine. agy
 tells its model of a listed folder that isn't there, so Mako sets one aside in

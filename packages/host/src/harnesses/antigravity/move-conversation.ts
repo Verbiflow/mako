@@ -3,22 +3,43 @@ import { readFile, rm } from "node:fs/promises"
 import { basename, dirname, join, sep } from "node:path"
 import { setTimeout as delay } from "node:timers/promises"
 import { pathToFileURL } from "node:url"
-import { agyFolder, agyMadeIn, agyMovedMetadata, agySubagentsFolder, agyWorkflowAgentsIn, type AgyListed, type AgyMove } from "@mako/sessions"
+import { AGY_RUNS, agyFolder, agyMadeIn, agyMovedMetadata, agySubagentsFolder, agyWorkflowAgentsIn, type AgyListed, type AgyMove } from "@mako/sessions"
 import { NativeStores } from "@mako/sessions/read-only-sqlite"
 import { z } from "zod"
-import { errorMessage } from "../../base/error-message.js"
+import { errorMessage, type FailureBoundary } from "../../base/error-message.js"
+import { withFileLock } from "../../base/file-lock.js"
 import { hostLog, hostWarn } from "../../base/host-log.js"
 import { absolutePath, insideOf, movedPath, windowsStyle, within } from "../../base/path-style.js"
-import { publishFile } from "../../base/published-files.js"
+import { clearStaged, publishFile } from "../../base/published-files.js"
 import { realPath, sameFolder } from "../../base/real-folders.js"
+import { ProviderFailureError } from "../../contracts/provider-failure.js"
+import { privateDirectory } from "./links.js"
 
 const Metadata = z.lazy(() => z.object({ data: z.instanceof(Uint8Array) }))
 const Busy = z.lazy(() => z.object({ errcode: z.int().refine((code) => (code & 255) === 5) }))
+const DatabaseError = z.lazy(() => z.object({ errcode: z.int() }))
 /** No such table, a damaged database, and a file that isn't one. */
 const Damaged = z.lazy(() => z.object({ errcode: z.int().refine((code) => [1, 11, 26].includes(code & 255)) }))
 /** How long this waits for whoever else writes the conversation, such as a reader's checkpoint, and how often it looks. */
 const BUSY_MS = 2_000
 const BUSY_LOOK_MS = 50
+
+/** A conversation, or what a move was writing in one, that reads as nothing agy or Mako wrote. */
+class DamagedError extends Error {}
+
+/** Whether `error` says the saved session is damaged, which no later try gets past, unlike a lock or a full disk. */
+const damaged = ({ error }: FailureBoundary) => error instanceof DamagedError || Damaged.safeParse(error).success
+
+/** What `read` makes of what a database or a file holds, which is damaged when it can't be read as what it was written as. */
+function decoded<Value>(read: () => Value): Value {
+  try {
+    return read()
+  } catch (error) {
+    // The database's own error, such as a lock, says for itself what it is.
+    if (DatabaseError.safeParse(error).success) throw error
+    throw new DamagedError(errorMessage({ error }), { cause: error })
+  }
+}
 
 type Database = ReturnType<NativeStores["open"]>
 /** What a move writes in one conversation: its database, and its metadata before and after. */
@@ -37,26 +58,51 @@ type Rewrite = { path: string; was: Uint8Array; now: Uint8Array }
  *
  * All of them move or none does. Every one is read before any is written, one that can't be read or written throws, and
  * what was written is put back, so the caller forks the conversation and agy never opens one that is half moved.
- * A move cut short by this process's end is put back as the conversation is next opened (`journalOf`).
+ * A move cut short by this process's end is put back as the conversation is next opened (`journalOf`). One host moves or
+ * puts back at a time, whichever hosts share this home: a second would take the first one's move for one cut short.
+ *
+ * A damaged one is thrown as a session agy no longer has, since no later try gets past it: a Thread that must open in
+ * `cwd`, as its worktree is gone, then goes on in a new session handed the whole conversation.
  *
  * A conversation already in `cwd` is only read, and so is one that names no folder: agy tells its model `cwd` for it.
  */
 export async function moveAgyConversation(path: string, cwd: string): Promise<void> {
   try {
-    await putBack(path)
-    const metadata = await reading(path, metadataIn)
-    const made = metadata && agyMadeIn(metadata)
-    const first = made && agyFolder(made)
-    if (!metadata || !first || sameFolder(first, cwd)) return
-    const move = moving(first, cwd)
-    const rewrites = [...await subagentsOf(path), { path, metadata }].map(({ path: each, metadata: was }): Rewrite => ({ path: each, was, now: agyMovedMetadata(was, move) }))
-      .filter(({ was, now }) => !Buffer.from(was).equals(now))
-    await writeAll(path, rewrites)
-    hostLog("antigravity", "a conversation goes on in another folder", { path, conversations: rewrites.length })
+    await clearStaged(journalOf(path))
+    if (!existsSync(journalOf(path)) && !await toMove(path, cwd)) return
+    await withFileLock(await lockOf(path), async () => {
+      await putBack(path)
+      const found = await toMove(path, cwd)
+      if (!found) return
+      const move = moving(found.first, cwd)
+      const rewrites = [...await subagentsOf(path), { path, metadata: found.metadata }]
+        .map(({ path: each, metadata: was }): Rewrite => ({ path: each, was, now: decoded(() => agyMovedMetadata(was, move)) }))
+        .filter(({ was, now }) => !Buffer.from(was).equals(now))
+      await writeAll(path, rewrites)
+      hostLog("antigravity", "a conversation goes on in another folder", { path, conversations: rewrites.length })
+    })
   } catch (error) {
-    hostWarn("antigravity", "a conversation stays in the folder it was made in", { path, error: errorMessage({ error }) })
-    throw new Error(`Antigravity's saved session couldn't be moved to ${cwd}: ${errorMessage({ error })}`, { cause: error })
+    const lost = damaged({ error })
+    hostWarn("antigravity", "a conversation stays in the folder it was made in", { path, damaged: lost, error: errorMessage({ error }) })
+    const words = `Antigravity's saved session couldn't be moved to ${cwd}: ${errorMessage({ error })}`
+    throw lost ? new ProviderFailureError(words, { kind: "session-lost", source: "native-error" }, { cause: error }) : new Error(words, { cause: error })
   }
+}
+
+/** The conversation's metadata and the folder it was made in, when that isn't `cwd`; undefined when there's nothing to move. */
+async function toMove(path: string, cwd: string): Promise<{ metadata: Uint8Array; first: string } | undefined> {
+  const metadata = await reading(path, metadataIn)
+  const made = metadata && decoded(() => agyMadeIn(metadata))
+  const first = made && agyFolder(made)
+  return !metadata || !first || sameFolder(first, cwd) ? undefined : { metadata, first }
+}
+
+/** The lock a move is made under, in Mako's own folder beside agy's, so none is left among agy's files. */
+async function lockOf(path: string): Promise<string> {
+  const runs = join(dirname(dirname(dirname(path))), AGY_RUNS)
+  await privateDirectory(runs)
+  await privateDirectory(join(runs, ".moves"))
+  return join(runs, ".moves", "lock")
 }
 
 /** `path` without the `/private` macOS may write a temporary folder with, whichever machine reads it. */
@@ -124,7 +170,7 @@ async function subagentsOf(path: string, seen = new Set([path])): Promise<Starte
   const records = agySubagentsFolder(dirname(dirname(path)), basename(path, ".db"))
   const started = [
     ...(existsSync(records) ? readdirSync(records) : []).filter((name) => name.endsWith(".json")).map((name) => basename(name, ".json")),
-    ...(await reading(path, agyWorkflowAgentsIn)).map(({ nativeId }) => nativeId),
+    ...(await reading(path, (db) => decoded(() => agyWorkflowAgentsIn(db)))).map(({ nativeId }) => nativeId),
   ]
   const found: Started[] = []
   for (const id of started) {
@@ -132,7 +178,7 @@ async function subagentsOf(path: string, seen = new Set([path])): Promise<Starte
     if (seen.has(child) || !existsSync(child)) continue
     seen.add(child)
     const metadata = await reading(child, metadataIn)
-    if (!metadata) throw new Error(`The subagent ${id} doesn't say which folder it works in.`)
+    if (!metadata) throw new DamagedError(`The subagent ${id} doesn't say which folder it works in.`)
     found.push({ path: child, metadata }, ...await subagentsOf(child, seen))
   }
   return found
@@ -188,14 +234,15 @@ async function writeAll(path: string, rewrites: readonly Rewrite[]): Promise<voi
 async function putBack(path: string): Promise<void> {
   const journal = journalOf(path)
   if (!existsSync(journal)) return
-  for (const { name, was, now } of Journal.parse(JSON.parse(await readFile(journal, "utf8")))) {
+  const text = await readFile(journal, "utf8")
+  for (const { name, was, now } of decoded(() => Journal.parse(JSON.parse(text)))) {
     const written = join(dirname(path), basename(name))
     if (!existsSync(written)) continue
     try {
       await replace(written, Buffer.from(now, "base64"), Buffer.from(was, "base64"))
     } catch (error) {
       // One damaged since holds nothing to put back, and mustn't keep the others from opening.
-      if (!Damaged.safeParse(error).success) throw error
+      if (!damaged({ error })) throw error
       hostWarn("antigravity", "a conversation a move wrote is damaged", { path: written, error: errorMessage({ error }) })
     }
   }
