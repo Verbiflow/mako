@@ -76,15 +76,24 @@ async function keptBranch(git: Git, checkout: string, name: string, head: string
   throw new Error(localWords(`No branch beside ${name} was free to keep this Mac's commits on.`))
 }
 
-export type MergeInput = { base: MoveCheckpoint; mine: MoveCheckpoint; bundles: { base: string; mine: string } }
+/** `base` absent: nothing here knows the checkout the cloud began from, so both sides are weighed from the last commit they share. */
+export type MergeInput = { base?: MoveCheckpoint; mine: MoveCheckpoint; bundles: { base?: string; mine: string } }
+
+/** The last commit the checkout here and the machine's share, as a checkout of it. */
+async function sharedCheckout(git: Git, checkout: string, mine: MoveCheckpoint, theirs: MoveCheckpoint): Promise<Pick<MoveCheckpoint, "head" | "work" | "branch">> {
+  const shared = (await run(git, { cwd: checkout, args: ["merge-base", mine.head, theirs.head], codes: [0, 1] })).trim()
+  if (!shared) throw new Error(localWords("This Mac's branch and the cloud's share no commit, so Mako can't merge them."))
+  return { head: shared, work: shared }
+}
 
 /** Only compute the result. A forced second checkout here could discard changes made during the return. */
 export async function planReturnMerge(git: Git, checkout: string, store: PrivateStore, input: MergeInput & { theirs: MoveCheckpoint }): Promise<ReturnMerge> {
-  const { base, mine, theirs } = input
+  const { mine, theirs } = input
   // Keep the merge tree in this repository for checkout and restart, but isolate the
   // labels so a second Thread returning into another worktree cannot change them.
   for (const file of [input.bundles.base, input.bundles.mine])
-    await run(git, { cwd: checkout, args: ["bundle", "unbundle", file] })
+    if (file) await run(git, { cwd: checkout, args: ["bundle", "unbundle", file] })
+  const base = input.base ?? await sharedCheckout(git, checkout, mine, theirs)
   const env = { GIT_DIR: store.carry, GIT_OBJECT_DIRECTORY: store.env.GIT_ALTERNATE_OBJECT_DIRECTORIES }
   await run(git, { cwd: checkout, env, args: ["update-ref", "--stdin"], input: Buffer.from(
     `create ${REFS}/this-mac ${mine.work}\ncreate ${REFS}/cloud ${theirs.work}\n`,

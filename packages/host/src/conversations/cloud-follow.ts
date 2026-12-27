@@ -8,7 +8,7 @@ import { errorMessage } from "../base/error-message.js"
 import { hostLog, hostWarn } from "../base/host-log.js"
 import { decodeRuntimeValue, type EncodedValue } from "../contracts/runtime-value.js"
 import { verifyReturningWorktree, prepareProjectCheckpoints, captureMoveCheckpoint, sameCheckout, type ProjectCheckpoint, MoveCheckpointError } from "../workspaces/index.js"
-import { MovePlanSchema, onBranchHere } from "./cloud-moves.js"
+import { MovePlanSchema, onBranchHere, repositoriesHere, unplaced } from "./cloud-moves.js"
 import type { cloudRootOf } from "../contracts/cloud-folder.js"
 import { hereOf, placedInCloud, placesHere, thereOf } from "./cloud-place.js"
 import type { CloudWorktrees } from "./cloud-worktrees.js"
@@ -45,7 +45,7 @@ type CloudFollowOptions = {
   moves: string
   git: Git
   readCheckpoint(cloudThread: string, sha256: string, file: string): Promise<void>
-  /** The move's plan with its folder here named, when it couldn't be before (`CloudMoves.placed`); throws while it can't. */
+  /** The plan of a continue joined here with its folder and what the cloud began from known (`CloudMoves.placed`); throws while they can't be. */
   placed?(move: string): Promise<z.infer<typeof MovePlanSchema>>
   callThread(cloudThread: string, channel: string, args: readonly unknown[]): Promise<EncodedValue>
   /** Whether a return of this cloud Thread is under way: nothing follows a Thread coming back. */
@@ -132,14 +132,16 @@ export class CloudFollow {
     if (this.#options.returning(cloudThread)) return "not-followed"
     const found = await this.#forward(cloudThread)
     // While its folder here can't be named this throws, so the log says why; it follows once it can be.
-    const plan = found?.unplaced ? await this.#options.placed?.(found.move) : found
-    if (!plan?.checkpoint) return "not-followed"
+    const plan = found && unplaced(found) && this.#options.placed ? await this.#options.placed(found.move) : found
+    if (!plan?.checkpoint || plan.unplaced) return "not-followed"
     const worktrees = this.#options.worktrees
+    // A Thread that was in the main checkout has no worktree to follow in until it first comes back.
+    if (plan.continued?.home && !worktrees.has(plan.thread)) return "not-followed"
     const began = worktrees.returnWrites(cloudThread)
     const bases = new Map([[plan.folder, { checkpoint: onBranchHere(plan.checkpoint, plan), origin: plan.repository.url }]])
     for (const other of plan.others) {
       if (!other.checkpoint || bases.has(other.path)) return "not-followed"
-      bases.set(other.path, { checkpoint: other.checkpoint, origin: other.url })
+      bases.set(other.path, { checkpoint: onBranchHere(other.checkpoint, plan, other), origin: other.url })
     }
     await mkdir(this.#options.folder, { recursive: true })
     const scratch = await mkdtemp(join(this.#options.folder, "follow-"))
@@ -160,7 +162,7 @@ export class CloudFollow {
         if (!was || was.sha256 === checkpoint.sha256) continue
         const file = join(scratch, `${checkpoint.sha256}.bundle`)
         await this.#options.readCheckpoint(cloudThread, checkpoint.sha256, file)
-        due.push({ path, checkpoint: path === plan.folder ? onBranchHere(checkpoint, plan) : checkpoint, file })
+        due.push({ path, checkpoint: onBranchHere(checkpoint, plan, plan.others.find((other) => other.path === path)), file })
       }
       if (!due.length) return "unchanged"
       return await worktrees.write(cloudThread, async () => {
@@ -197,7 +199,7 @@ export class CloudFollow {
    */
   async #asLaid(plan: z.infer<typeof MovePlanSchema>, bases: ReadonlyMap<string, { checkpoint: MoveCheckpoint; origin: string }>, scratch: string): Promise<"stopped" | { state: FollowState; snapshots: Map<string, ProjectCheckpoint["before"]> }> {
     const { cloudThread } = plan
-    const roots = this.#options.worktrees.roots(plan.thread, [...bases.keys()])
+    const roots = this.#options.worktrees.roots(plan.thread, repositoriesHere(plan))
     const state = (await this.state(cloudThread)) ?? { cloudThread, laid: {} }
     if (state.edited) return "stopped"
     const snapshots = new Map<string, ProjectCheckpoint["before"]>()

@@ -20,7 +20,8 @@ import { SessionIdSchema, ThreadIdSchema, type Actor, type SessionId, type Threa
 import type { CloudAccount } from "../usage/index.js"
 import type { PathMap, ThreadFileHistory } from "@mako/protocol"
 import { createMoveWorktree, CreatedCheckoutSchema, initialCheckout, type CreatedCheckout, verifyReturningWorktree, verifyMoveCheckpoint, prepareProjectCheckpoints, type ProjectCheckpoint, captureMoveCheckpoint, openCarry, planOutsideReturn, MoveCheckpointError, ProjectMissingError, returnOutside, sameCheckout, type CarriedNotes, type OpenedCarry, type OutsideReturned } from "../workspaces/index.js"
-import { cloudRuntimeOf, MovePlanSchema, namedUuid, onBranchHere } from "./cloud-moves.js"
+import { cloudRuntimeOf, MovePlanSchema, namedUuid, onBranchHere, repositoriesHere, unplaced } from "./cloud-moves.js"
+import { bundled } from "./continued-checkout.js"
 import type { cloudRootOf } from "../contracts/cloud-folder.js"
 import { mapHere, placedInCloud, placesHere, thereOf } from "./cloud-place.js"
 import type { CloudWorktrees } from "./cloud-worktrees.js"
@@ -106,6 +107,11 @@ const ReturnPlanSchema = z.lazy(() => z.object({
   folder: z.string(),
   /** Where the machine holds `folder`, when it has another path there (the forward move's `cloudRoot`). */
   folderThere: z.string().optional(),
+  /**
+   * A continue this Mac joined (`MovePlanSchema`'s `continued`): the repositories here the cloud never had, which stay as
+   * they are, and, for a Thread that was in the main checkout, the folder its conversations go on in, from the one it left.
+   */
+  continued: z.object({ apart: z.array(z.string()), home: z.object({ from: z.string(), to: z.string() }).optional() }).optional(),
   /** The forward move's handoff: the Thread and its Sessions as this Mac released them, which the way back mirrors. */
   forward: HandoffSchema,
   sessions: z.array(ReturnSessionSchema).min(1),
@@ -234,8 +240,15 @@ export type CloudReturnsOptions = {
    * one with none yet (`NativeResume.refile`); returns where they are then.
    */
   refile?(session: { conversationId: string; harness: string; nativeId: string; path: string }, within: string): Promise<string>
-  /** The move's plan with its folder here named, when it couldn't be before (`CloudMoves.placed`); throws while it can't. */
-  placed?(move: string): Promise<z.infer<typeof MovePlanSchema>>
+  /**
+   * The plan of a continue joined here with its folder and what the cloud began from known (`CloudMoves.placed`), its
+   * project being in `project` now; throws while they can't be.
+   */
+  placed?(move: string, project?: string): Promise<z.infer<typeof MovePlanSchema>>
+  /** The worktree of a joined continue that was in the main checkout, made if it isn't (`CloudMoves.home`); its plan then. */
+  home?(move: string): Promise<z.infer<typeof MovePlanSchema>>
+  /** A conversation that worked in `from`, or inside it, goes on at the same place in `to`. */
+  goOn?(conversationId: string, from: string, to: string): Promise<void>
   step(conversationId: string, move: string, step: ThreadReturnStep): void
   /** Where a Thread's files outside its worktree wait, when the person changed them here meanwhile: `<data root>/cloud/outside`. */
   outside?: string
@@ -445,16 +458,17 @@ export class CloudReturns {
     if (owners.size !== 1) throw new Error("This Thread's Sessions run in more than one place, so it can't come back as one.")
     const [runtime] = owners
     const found = await this.#forward(placed.thread, RuntimeIdSchema.parse(runtime))
-    const forward = found.unplaced && this.#options.placed ? await this.#options.placed(found.move) : found
-    if (!forward.handoff) throw new Error("The move that took this Thread to the cloud kept no record of what it released.")
+    const asked = unplaced(found) && this.#options.placed ? await this.#options.placed(found.move, options.project) : found
+    const { handoff } = asked
+    if (!handoff) throw new Error("The move that took this Thread to the cloud kept no record of what it released.")
     // Each Session's conversation in the cloud: the one that moved there, or one begun there (a `+` tab, a fork),
     // whose records come back to make its journal here. A tab that never sent there brings nothing but its Session.
-    const begunThere = this.#options.cloud.threadConversations(forward.cloudThread)
+    const begunThere = this.#options.cloud.threadConversations(asked.cloudThread)
     const sessions: z.infer<typeof ReturnSessionSchema>[] = []
     const left: string[] = []
     for (const { session, journals } of members) {
       const generation = threads.execution(session)?.generation ?? 1
-      const moved = forward.sessions.find((each) => each.session === session)
+      const moved = asked.sessions.find((each) => each.session === session)
       if (moved) {
         const modeId = begunThere.find((each) => each.conversationId === moved.conversationId)?.mode
         sessions.push({ session, conversationId: moved.conversationId, harness: moved.harness, nativeId: moved.nativeId, generation, ...modeId && { modeId } })
@@ -464,7 +478,7 @@ export class CloudReturns {
         // What this Mac heard can trail the machine (a fork names its native session only once its first turn runs
         // there): the machine, which runs it, says.
         // An archived Thread's machine is gone: the archive says what each ran.
-        const nativeId = begun.nativeId ?? (archived ? archived.sessions.find((row) => row.conversation === begun.conversationId)?.nativeId : await this.#nativeThere(forward.cloudThread, begun.conversationId))
+        const nativeId = begun.nativeId ?? (archived ? archived.sessions.find((row) => row.conversation === begun.conversationId)?.nativeId : await this.#nativeThere(asked.cloudThread, begun.conversationId))
         if (nativeId) sessions.push({ session, conversationId: begun.conversationId, harness: begun.harness, nativeId, generation, begun: true, ...begun.mode && { modeId: begun.mode } })
         else left.push(begun.conversationId)
       }
@@ -474,9 +488,11 @@ export class CloudReturns {
     if (!device) throw new Error(localWords("This Mac isn't one of the account's devices, so nothing can be sent back to it."))
     // Last, as it may change this Mac: its worktree made a checkout Git reads, of a project that's here. A write of the
     // worktree's, so a follow under way finishes first and none lays anything after.
-    await this.#options.worktrees.returnWrite(forward.cloudThread, () => this.#ready(placed.thread, forward, options.project))
+    const forward = await this.#options.worktrees.returnWrite(asked.cloudThread, () => this.#ready(placed.thread, asked, options.project))
+    const home = forward.continued?.home
+    const continued = forward.continued && { apart: forward.continued.apart ?? [], ...home && { home: { from: home.from, to: forward.project ?? forward.folder } } }
     const folderThere = thereOf(forward, forward.folder)
-    return { move, thread: placed.thread, asked: conversationId, cloudThread: forward.cloudThread, folder: forward.folder, ...folderThere !== forward.folder && { folderThere }, forward: forward.handoff, sessions, left, phase: "preparing", device, began: Date.now(), timings: {} }
+    return { move, thread: placed.thread, asked: conversationId, cloudThread: forward.cloudThread, folder: forward.folder, ...folderThere !== forward.folder && { folderThere }, ...continued && { continued }, forward: handoff, sessions, left, phase: "preparing", device, began: Date.now(), timings: {} }
   }
 
   /**
@@ -700,18 +716,20 @@ export class CloudReturns {
     return z.object({ session: z.object({ nativeId: z.string().nullish() }).loose() }).loose().nullable().parse(decodeRuntimeValue(value))?.session.nativeId || undefined
   }
 
-  /** The Thread's worktree made ready to take it, by what the move that took it there recorded (`ready`). */
-  async #ready(thread: ThreadId, forward: z.infer<typeof MovePlanSchema>, project?: string): Promise<void> {
-    const paths = [forward.folder, ...forward.others.map(other => other.path)]
-    this.#options.worktrees.roots(thread, paths)
+  /** The Thread's worktree made ready to take it, by what the move that took it there recorded (`ready`); that move as it stands then. */
+  async #ready(thread: ThreadId, before: z.infer<typeof MovePlanSchema>, project?: string): Promise<z.infer<typeof MovePlanSchema>> {
+    const forward = before.continued?.home && this.#options.home ? await this.#options.home(before.move) : before
+    this.#options.worktrees.roots(thread, repositoriesHere(forward))
     const primary = { path: forward.folder, url: forward.repository.url, branch: forward.branch, checkpoint: forward.checkpoint }
-    for (const member of [primary, ...forward.others]) {
+    const others = forward.others.map((other) => ({ ...other, branch: other.branch ?? (other.checkpoint && onBranchHere(other.checkpoint, forward, other).branch) }))
+    for (const member of [primary, ...others]) {
       const laid = await this.#options.followed?.laid(forward.cloudThread, member.path)
       await this.#options.ready({
         thread, folder: member.path, repository: member.url, head: laid?.head ?? member.checkpoint?.head,
         branch: laid?.branch ?? member.branch ?? member.checkpoint?.branch, project: member === primary ? project : undefined,
       })
     }
+    return forward
   }
 
   /** The move that took the Thread to the cloud runtime `runtime`, as its plan stands done. */
@@ -761,6 +779,9 @@ export class CloudReturns {
       }
       if (plan.phase === "applied") {
         await this.#verifyProject(plan)
+        // Before its records are filed, and before anything can start here: its conversations work where its files are now.
+        const home = plan.continued?.home
+        if (home) for (const { conversationId, begun } of plan.sessions) if (!begun) await this.#options.goOn?.(conversationId, home.from, home.to)
         await this.#refile(plan)
         // Each session goes on here in the mode it ran in there, which the person may have changed meanwhile.
         for (const session of plan.sessions) if (session.modeId) this.#options.rememberMode?.(session.harness, session.nativeId, session.modeId)
@@ -874,7 +895,7 @@ export class CloudReturns {
       scratch = into
       const forward = await this.#departurePlan(plan)
       // Weighed against what was laid here last (or sent), so files laid here that this Mac ignores read as untouched.
-      const roots = this.#options.worktrees.roots(plan.thread, [plan.folder, ...forward.others.map(other => other.path)])
+      const roots = this.#options.worktrees.roots(plan.thread, repositoriesHere(forward))
       const copy = async (path: string, at: number): Promise<z.infer<typeof KeptCheckoutSchema>> => {
         // The copy kept as the return began, if nothing changed since: it stands, and no bundle is written again.
         const was = at === 0 ? plan.kept : plan.kept?.others?.find((other) => other.path === path)
@@ -998,10 +1019,12 @@ export class CloudReturns {
           carried = await openCarry(this.#options.git, carryFile, departure.carry, scratch)
           const sent = new Map(forward.others.map(other => [other.path, other.url]))
           // The machine names its own folders; each repository comes back to the one this device sent it from.
-          const here = placesHere(forward, [forward.folder, ...sent.keys()])
+          const here = placesHere(forward, repositoriesHere(forward))
           const repositories = carried.carry.repositories.map(repository => ({ ...repository, path: here.get(repository.path) ?? repository.path }))
           if (repositories[0]?.path !== plan.folder) throw new Error("The returning checkout does not match the Thread’s original folder.")
           for (const repository of repositories.slice(1)) {
+            // The account said the cloud began without it, so nothing here knows how to put the two together.
+            if (forward.continued?.apart?.includes(repository.path)) throw new Error("The cloud has a repository of this project it wasn't given. Keep the Thread in the cloud.")
             if (!sent.has(repository.path)) {
               hostWarn("returns", "the cloud's carry named a repository this Mac never sent; it isn't written", { move: plan.move, path: repository.path })
               continue
@@ -1016,13 +1039,15 @@ export class CloudReturns {
           // read now, while the carry is open.
           for (const entry of carried.carry.outside) outsideBytes.set(entry.path, await carried.bytes(entry.path))
         }
-        if (others.length !== forward.others.length) throw new Error("The return is missing part of the project. Keep the Thread in the cloud.")
+        // One the account couldn't say the cloud had, and it hadn't, stays as it is here.
+        const brought = new Set(others.map(({ repository }) => repository.path))
+        if (forward.others.some((other) => !brought.has(other.path) && !(forward.continued && !other.checkpoint))) throw new Error("The return is missing part of the project. Keep the Thread in the cloud.")
         await worktrees.returnWrite(plan.cloudThread, async () => {
           const kept = plan.laying?.length ? plan.kept : await timed("kept", () => this.#keepAgain(plan))
           if (!kept) throw new Error("The original worktree copy is missing. Keep this Thread in the cloud.")
           const members = [
             { path: plan.folder, file, checkpoint: onBranchHere(departure.checkpoint, forward) },
-            ...others.map(({ repository, file }) => ({ ...repository, file })),
+            ...others.map(({ repository, file }) => ({ ...repository, file, checkpoint: onBranchHere(repository.checkpoint, forward, forward.others.find((other) => other.path === repository.path)) })),
           ]
           await timed("checkpointApplied", () => this.#replaceProject(plan, kept, members, scratch))
           canRestore = true
@@ -1269,7 +1294,7 @@ export class CloudReturns {
     const earlier = plan.laying ?? []
     const take = plan.take
     const paths = members.map(member => member.path)
-    const roots = this.#options.worktrees.roots(plan.thread, paths)
+    const roots = this.#options.worktrees.roots(plan.thread, [...new Set([...paths, ...(kept?.others ?? []).map((other) => other.path), ...plan.continued?.apart ?? []])])
     if (take?.project && take.project.members.length !== paths.length) throw new Error("A repository is missing from the arriving project.")
     const fresh = (path: string) => take?.project ? take.project.members.find(each => each.path === path)
       : take && { created: take.created, repoRoot: take.repoRoot, origin: take.repository.url }
@@ -1293,9 +1318,12 @@ export class CloudReturns {
       const base = copy.like
       const item: ProjectCheckpoint = { ...member, before: copy }
       if (base && !await sameCheckout(git, path, base, copy)) {
-        const file = join(scratch, base.sha256 + ".base.bundle")
-        await this.#account().readCheckpoint(plan.cloudThread, base.sha256, file)
+        const file = bundled(base) ? join(scratch, base.sha256 + ".base.bundle") : undefined
+        if (file) await this.#account().readCheckpoint(plan.cloudThread, base.sha256, file)
         item.merge = { base, mine: copy.checkpoint, bundles: { base: file, mine: copy.file } }
+      } else if (!base && plan.continued) {
+        // The account couldn't say what the cloud began from, and this checkout may hold the person's changes.
+        item.merge = { mine: copy.checkpoint, bundles: { mine: copy.file } }
       }
       remaining.push(item)
     }
@@ -1322,7 +1350,7 @@ export class CloudReturns {
     const members = take ? take.project?.members ?? [{ path: take.here, repoRoot: take.repoRoot, origin: take.repository.url, created: take.created }]
       : kept && [{ path: plan.folder, ...kept }, ...kept.others ?? []]
     if (!members) throw new Error("The original checkout could not be verified.")
-    const roots = this.#options.worktrees.roots(plan.thread, members.map(member => member.path))
+    const roots = this.#options.worktrees.roots(plan.thread, [...members.map(member => member.path), ...plan.continued?.apart ?? []])
     for (const member of members) {
       const { path, repoRoot, origin } = member
       // Older hosts recorded no roots in applied plans. Finishing their claim

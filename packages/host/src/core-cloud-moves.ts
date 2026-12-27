@@ -4,6 +4,7 @@ import type { ThreadReturnOutcome } from "./contracts/cloud-threads.js"
 import { join } from "node:path"
 import { redactHeld, VariableValues } from "./base/variable-values.js"
 import { SessionIdSchema } from "./contracts/thread-identity.js"
+import { movedPath, within } from "./base/path-style.js"
 import { hostLog, hostWarn } from "./base/host-log.js"
 import { errorMessage } from "./base/error-message.js"
 import { declareDeviceHarnessMethods } from "./harnesses/index.js"
@@ -279,7 +280,13 @@ export function openCloudMoves({ cloudConversations, late, harnesses, environmen
       if (!worktrees) throw new Error("Mako's worktrees didn't open, so a Thread can't come back into one.")
       await worktrees.readyForReturn(input)
     },
-    ...cloudMoves && { placed: (move: string) => cloudMoves.placed(move) },
+    ...cloudMoves && { placed: (move: string, project?: string) => cloudMoves.placed(move, project), home: (move: string) => cloudMoves.home(move) },
+    goOn: async (conversationId, from, to) => {
+      const cwd = live.session(conversationId)?.cwd
+      if (!cwd || !within(from, cwd)) return
+      if (await live.relocate(conversationId, movedPath(from, to, cwd)) === undefined)
+        hostWarn("returns", "a conversation the cloud continued from the main checkout stays there", { conversation: conversationId, why: live.relocation(conversationId).kind })
+    },
     cloud: cloudConversations,
     capture: async (conversationId, path, within) => void (await live.capture(conversationId, path, within)),
     refile: async ({ conversationId, harness, nativeId, path }, within) => {

@@ -477,7 +477,7 @@ export async function applyMoveCheckpoint(git: Git, checkout: string, file: stri
 }
 
 /** Verify the complete private bundle before a device releases its owner. */
-export async function checkMoveBundle(git: Git, checkout: string, file: string, checkpoint: MoveCheckpoint, fetchMissing = false): Promise<void> {
+export async function checkMoveBundle(git: Git, checkout: string, file: string, checkpoint: Pick<MoveCheckpoint, "sha256">, fetchMissing = false): Promise<void> {
   if ((await fileSha256(file)) !== checkpoint.sha256) throw new MoveCheckpointError("mismatch", "The checkpoint's bytes aren't the ones it names.")
   const verify = () => git.run({ cwd: checkout, args: ["bundle", "verify", "--quiet", file], codes: [0, 1], timeoutMs: TIMEOUT_MS })
   let verified = await verify()
@@ -487,6 +487,22 @@ export async function checkMoveBundle(git: Git, checkout: string, file: string, 
     verified = await verify()
   }
   if (verified.code !== 0) throw new MoveCheckpointError("missing-base", `This clone lacks a commit the checkpoint builds on: ${verified.stderr.trim().split("\n").at(-1) ?? "Git refused the bundle"}`)
+}
+
+/**
+ * The checkpoint a bundle holds, for a caller that knows it only by its hash. Its objects are kept in `checkout`'s
+ * repository, whose clone must have what the bundle builds on; no file, index or ref changes. A bundle names no branch.
+ */
+export async function bundledCheckpoint(git: Git, checkout: string, file: string, sha256: string): Promise<MoveCheckpoint> {
+  await checkMoveBundle(git, checkout, file, { sha256 }, true)
+  const refs = new Map((await run(git, { cwd: checkout, args: ["bundle", "unbundle", file] })).split("\n").map((line): [string, string] => {
+    const [commit = "", ref = ""] = line.split(" ")
+    return [ref, commit]
+  }))
+  const [index, work] = [refs.get(REFS.index), refs.get(REFS.work)]
+  if (!index || !work) throw new MoveCheckpointError("mismatch", "The bundle doesn't name the checkpoint's index and files.")
+  const head = await run(git, { cwd: checkout, args: ["rev-parse", `${index}^`] })
+  return MoveCheckpointSchema.parse({ version: 1, sha256, bytes: (await stat(file)).size, head, index, work })
 }
 
 /**

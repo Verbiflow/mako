@@ -312,7 +312,11 @@ function setup(name: string, options: { worktree?: boolean; branch?: string; ign
       refiled.push([session.conversationId, session.harness, session.nativeId, session.path, within, state()?.state ?? "none"])
       return refile(session.path)
     },
-    placed: async (move) => placing ? placing(move) : assert.fail("its folder is known"),
+    placed: async (move) => {
+      if (placing) return placing(move)
+      const plan = MovePlanSchema.parse(JSON.parse(readFileSync(forwardFile, "utf8")))
+      return plan.continued ? plan : assert.fail("its folder is known")
+    },
     step: (_conversationId, _move, step) => steps.push(step),
     rememberMode: (harness, nativeId, modeId) => void remembered.push([harness, nativeId, modeId]),
     worktrees: owner,

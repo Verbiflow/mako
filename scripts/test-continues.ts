@@ -324,12 +324,12 @@ try {
       ["a project's worktree on Windows", { ...own(windows, web, api), planned: async () => assert.fail("it has its own") }, web, `${projects}/packages/api`, `${projects}/packages/web`,
         { here: api, project: windows, cloudRoot: projects, cwd: web, cwdThere: `${projects}/packages/web` }],
       ["the main checkout, by the worktree its branch would have", planned({ folder: windows }), "C:\\Users\\ada\\shop\\src", repos, `${repos}/src`,
-        { here: windows, cloudRoot: repos, cwd: "C:\\Users\\ada\\shop\\src", cwdThere: `${repos}/src` }],
+        { here: windows, cloudRoot: repos, branch: "webhooks", cwd: "C:\\Users\\ada\\shop\\src", cwdThere: `${repos}/src` }],
       ["a project's main checkout", planned({ folder: api, project: windows }), windows, `${projects}/packages/api`, projects,
-        { here: api, project: windows, cloudRoot: projects, cwd: windows, cwdThere: projects }],
+        { here: api, project: windows, cloudRoot: projects, branch: "webhooks", cwd: windows, cwdThere: projects }],
       // A device whose own user is `mako`: the same path in both places, as for any other.
       ["a real folder of that name", own(repos, repos), repos, repos, `${repos}/src`, { here: repos, cwd: `${repos}/src` }],
-      ["a real project of that name", own(projects, `${projects}/web`, `${projects}/api`), projects, `${projects}/api`, projects, { here: `${projects}/api`, cwd: projects }],
+      ["a real project of that name", own(projects, `${projects}/web`, `${projects}/api`), projects, `${projects}/api`, projects, { here: `${projects}/api`, project: projects, cwd: projects }],
     ] as const) {
       const { state, plan } = await joinAt(at, cwd, folder, opens)
       assert.deepEqual([state, plan && places(plan)], ["elsewhere", { ...nowhere, unplaced: undefined, ...expected }], what)
@@ -337,8 +337,8 @@ try {
     // The cloud has it, so it's given up here even while its folder can't be named (its disk is away, or the names its
     // branch could have can't be read), and named once it can be. Another project's never is.
     for (const [what, at, cwd, folder, opens, expected] of [
-      ["no folder named", { checkout: () => undefined }, windows, repos, `${repos}/src`, { here: windows, cloudRoot: repos, cwd: windows, cwdThere: `${repos}/src` }],
-      ["its names unread", { checkout: () => undefined, planned: async () => { throw new Error("the disk is away") } }, windows, repos, repos, { here: windows, cloudRoot: repos }],
+      ["no folder named", { checkout: () => undefined }, windows, repos, `${repos}/src`, { here: windows, cloudRoot: repos, branch: "webhooks", cwd: windows, cwdThere: `${repos}/src` }],
+      ["its names unread", { checkout: () => undefined, planned: async () => { throw new Error("the disk is away") } }, windows, repos, repos, { here: windows, cloudRoot: repos, branch: "webhooks" }],
       ["another project's first repository", own(windows, web, api), web, `${projects}/api`, `${projects}/web`, undefined],
     ] as const) {
       const joined = await joinAt(at, cwd, folder, opens)
