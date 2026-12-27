@@ -26,11 +26,13 @@ export class LiveRelocations {
    * there where its harness goes on in another folder (`resume.elsewhere`),
    * and otherwise starts there from its transcript. Returns the folder it
    * left, or undefined, with nothing changed, when it can't; the caller forks
-   * instead. `resumeMoved` proves the move.
+   * instead. `resumeMoved` proves the move. `closed`: one the person closed goes too, for when they open it again.
    */
-  async relocate(id: string, cwd: string): Promise<string | undefined> {
+  async relocate(id: string, cwd: string, { closed = false }: { closed?: boolean } = {}): Promise<string | undefined> {
     const resident = this.access.load(id)
-    if (!resident || this.relocates(resident).kind !== "now") return undefined
+    if (!resident) return undefined
+    const shut = closed && resident.snapshot.session.status === "closed"
+    if (!shut && this.relocates(resident).kind !== "now") return undefined
     const from = resident.snapshot.session.cwd
     if (from === cwd) return from
     if (resident.driver) await this.access.hibernate(resident, "workspace-move")

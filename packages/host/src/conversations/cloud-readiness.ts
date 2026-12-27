@@ -14,6 +14,7 @@ import { CloudRepositorySchema, type CloudRepository } from "../contracts/cloud-
 import { malformedForCloud, type CloudAccount } from "../usage/index.js"
 import { captureMoveCheckpoint, captureThreadCheckpoint, type ThreadCheckpointInput } from "../workspaces/index.js"
 import { mirroredFolder, thereOf } from "./cloud-place.js"
+import type { ContinuedGave } from "./continued-checkout.js"
 import type { WorkingThread } from "./cloud-handoffs.js"
 import { mapLimit } from "@mako/protocol/map-limit"
 
@@ -420,6 +421,29 @@ export class CloudReadiness {
     if (!entry?.acknowledged?.length) return undefined
     const from = op === undefined ? undefined : await continuedFrom(thread, notesOf(entry), op)
     return { cloudThread: entry.cloudThread, acknowledged: entry.acknowledged, ...from && { noted: from.sha256 } }
+  }
+
+  /**
+   * What the note a continue (`op`) of `thread` came from carried, for its way back to match each checkpoint to its
+   * repository (`settleContinued`): the hashes in the note's order, each with the repository here it's of while this
+   * still holds that very checkpoint. Undefined when no note recorded here names the continue, or it carried none.
+   */
+  async gave(thread: string, op: string): Promise<ContinuedGave | undefined> {
+    await this.#rounds.get(thread)?.catch(() => undefined)
+    const entry = (await this.#load())[thread]
+    const note = entry && await continuedFrom(thread, notesOf(entry), op)
+    if (!entry || !note?.sha256.length) return undefined
+    const branch = entry.acknowledged?.[0]?.checkpoint.branch
+    return {
+      ...entry.project !== undefined && { project: entry.project },
+      ...entry.projectFrom !== undefined && { from: entry.projectFrom },
+      ...branch !== undefined && { branch },
+      repositories: note.sha256.map((sha256) => {
+        const known = entry.acknowledged?.find((each) => each.checkpoint.sha256 === sha256)
+        if (known) return { sha256, path: known.folder ?? entry.folder, root: known.root, ...known.url !== undefined && { url: known.url } }
+        return { sha256, ...entry.sent?.sha256 === sha256 && { path: entry.folder } }
+      }),
+    }
   }
 
   /**
