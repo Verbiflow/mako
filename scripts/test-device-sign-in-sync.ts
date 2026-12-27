@@ -29,6 +29,7 @@ function device(id: string, local: Accounts) {
   const capabilities = new ProviderRegistry<ProviderAccountCapability>()
   const dataRoot = join(root, id)
   let compute = false
+  let now = Date.now()
   let cleaned = false
   let due: string[] = []
   const accounts = new HarnessAccounts(capabilities, new AccountRoot(dataRoot))
@@ -45,7 +46,7 @@ function device(id: string, local: Accounts) {
       },
       apply: async (incoming) => {
         assert.ok(current())
-        imports = incoming.filter(entry => !entry.signIn.expiresAt || Date.parse(entry.signIn.expiresAt) > Date.now())
+        imports = incoming.filter(entry => !entry.signIn.expiresAt || Date.parse(entry.signIn.expiresAt) > now)
         return true
       },
       isImported: async (harness, account) => imports.some(row => row.harness === harness && row.account === account),
@@ -76,7 +77,7 @@ function device(id: string, local: Accounts) {
       },
     },
   })
-  return { sync, due: () => due, grant: async (name: string) => {
+  return { sync, advance: (ms: number) => { now += ms }, due: () => due, grant: async (name: string) => {
     await accounts.root.writeSelection("claude", name)
     compute = true
   }, imports: () => imports, leave: () => { enrolled = undefined } }
@@ -108,16 +109,26 @@ try {
   compatible = true
   await b.sync.check()
   assert.deepEqual(b.imports(), local)
-  second.signIn.expiresAt = new Date(0).toISOString()
+  second.signIn.expiresAt = new Date(Date.now() + 60_000).toISOString()
   await a.sync.check()
   await b.sync.check()
-  assert.deepEqual(b.imports(), local.slice(1))
+  assert.deepEqual(b.imports(), local)
+  const beforeSleep = published
+  b.advance(120_000)
+  await b.sync.check()
+  assert.deepEqual(b.imports(), local.slice(1), "the key still works when the offline owner's OAuth access expires")
+  assert.equal(published, beforeSleep, "the receiver cannot renew the owner's session")
+  second.signIn.expiresAt = new Date(Date.now() + 3600_000).toISOString()
+  second.signIn.payload.generation = 3
+  await a.sync.check()
+  await b.sync.check()
+  assert.deepEqual(b.imports(), local, "the owner's renewed access arrives after reconnect")
   await a.sync.share(false)
   await b.sync.check()
   assert.deepEqual(b.imports(), [])
   await a.sync.share(true)
   await b.sync.check()
-  assert.equal(b.imports().length, 1)
+  assert.equal(b.imports().length, 2)
   await a.grant(second.account)
   await a.sync.check()
   assert.ok(!a.due().includes(second.account), "only the existing refresh owner may rotate a shared pair")
