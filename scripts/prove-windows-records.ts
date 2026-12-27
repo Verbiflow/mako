@@ -4,11 +4,14 @@ import "./lib/scratch-git.mjs"
 // (no account; nothing leaves this machine). One process records a session in a folder, with a file read there; its
 // store is then respelled as Windows writes it (`C:\Users\ana\…`), its folder removed; another process resumes it in a
 // new folder, as a machine that took the Thread does. The model must hear both sides of the first turn, be told the
-// new folder, and have its command run there. The line also says how often a request still names the Windows folder,
-// which is what the first turn said and did.
+// new folder, and have its command run there. The line also says how often a request still names the Windows folder:
+// what the first turn said and did, but for a harness whose kept context Mako rewrites (`REWRITTEN`), which must name it
+// nowhere.
 //
 // Respelled, not recorded on Windows: what a harness writes there beyond its paths isn't seen here.
 // Cursor's model has no stand-in: `test-cursor-relocate.ts` files an agent of its store saved under a Windows folder.
+//
+// It runs the built host, so build that first (`npx tsgo -b packages/host`).
 //
 //   MAKO_HARNESS_BUILDS=<Mako's own copies> npx tsx --tsconfig tsconfig.app.json scripts/prove-windows-records.ts [<harness>...]
 import { execFile } from "node:child_process"
@@ -31,6 +34,8 @@ import { scriptedWindsurf } from "./scripted-windsurf.ts"
 const WINDOWS = "C:\\Users\\ana\\Größe 1\\app"
 const WORD = "CODEWORD-HERON", ANSWER = "ANSWERWORD-AMBER"
 const HARNESSES = ["claude", "codex", "opencode", "grok", "devin", "antigravity"]
+/** Each whose model reads its kept context again with every path in the new folder (`movedFolder`). */
+const REWRITTEN = new Set(["grok"])
 /** The mode each runs its command in without asking (`probe-steer-semantics.ts`). */
 const MODES = new Map([["claude", "bypassPermissions"], ["codex", "access:full"], ["grok", "access:full"], ["devin", "bypass"]])
 
@@ -153,8 +158,8 @@ function respellStore(home: string, folder: string): (path: string) => string {
     for (const entry of readdirSync(at, { withFileTypes: true })) {
       const path = join(at, entry.name)
       if (entry.isDirectory()) walk(path)
-      // A database's log goes into it as it is opened here, and goes away.
-      else if (entry.isFile() && !/-(wal|shm)$/.test(entry.name) && statSync(path).size < 50_000_000) {
+      // A database's log goes into it as it is opened here, and goes away; so may a lock its harness is letting go of.
+      else if (entry.isFile() && !/-(wal|shm)$/.test(entry.name) && (statSync(path, { throwIfNoEntry: false })?.size ?? Infinity) < 50_000_000) {
         const bytes = readFileSync(path)
         if (bytes.subarray(0, 15).toString() === "SQLite format 3") respellDatabase(path, folder)
         else if (entry.name.endsWith(".json")) writeFileSync(path, respelled(bytes.toString("utf8"), folder))
@@ -227,6 +232,7 @@ async function prove(harness: string): Promise<{ ok: boolean; says: string }> {
     if (process.env.EVIDENCE) writeFileSync(join(process.env.EVIDENCE, `${harness}.json`), sandbox.scrub(JSON.stringify({ first, second }, null, 1)))
     const bare = there.replace(/^\/private/, "")
     const ran = answered.split(bare).length - asked.split(bare).length
+    const left = [...asked.matchAll(/[Cc]:(?:\\+|\/)Users(?:\\+|\/)ana[^"\n]{0,60}/g)].map(([each]) => each)
     const checks = {
       "same session": second.nativeId === first.nativeId,
       "heard the first turn": asked.includes(WORD) && asked.includes(ANSWER),
@@ -235,9 +241,9 @@ async function prove(harness: string): Promise<{ ok: boolean; says: string }> {
       "never names the folder it was really in": !asked.includes(sandbox.project),
       // agy lists the folders to write files in, and kept the first beside the new one.
       "listed the new folder alone": !/Workspaces:(?:(?!Command Working Directory)[^])*[Cc]:/.test(asked),
+      "never names the Windows folder": !REWRITTEN.has(harness) || !left.length,
     }
     const failed = Object.entries(checks).filter(([, ok]) => !ok).map(([name]) => name)
-    const left = [...asked.matchAll(/[Cc]:(?:\\+|\/)Users(?:\\+|\/)ana[^"\n]{0,60}/g)].map(([each]) => each)
     result = { ok: !failed.length, says: `${failed.length ? `NOT ${failed.join(", ")}${second.error ? ` (${sandbox.scrub(second.error)})` : ""}` : "goes on in the new folder with its turns"}; its next request names the Windows folder ${left.length} times` }
   })
   return result

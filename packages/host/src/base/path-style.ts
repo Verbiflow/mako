@@ -54,7 +54,7 @@ export function movedPath(from: string, to: string, path: string): string {
   const rest = path.slice(bare(from).length)
   // A whole drive (`C:\`) is the one folder that ends in its separator.
   if (!rest || (rest === "\\" && windowsStyle(from))) return to
-  return bare(to) + (separatorOf(from) === separatorOf(to) ? rest : rest.replaceAll(separatorOf(from), separatorOf(to)))
+  return bare(to) + rest.replaceAll(separatorOf(from), separatorOf(to))
 }
 
 /** The separator `path` is written with. */

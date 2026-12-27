@@ -612,6 +612,8 @@ export const STEPS = [
   // Every script that runs a harness gives it a scratch or sealed home; red on main until 2026-11-17.
   // A moved Grok session's replayed context and summary name its new folder (relocateGrokSession).
   [1, "tsx scripts/test-grok-retarget.ts"],
+  // A real machine host says which harnesses go on there with a session a Windows folder recorded.
+  [3, "tsx scripts/test-machine-move-ready.ts"],
   [6, "tsx scripts/test-scratch-home.ts"],
   // Nothing reaches a real model or the person's accounts without MAKO_REAL_MODELS=1, and chains skip their real parts.
   [2, "tsx scripts/test-real-model-guard.ts"],
