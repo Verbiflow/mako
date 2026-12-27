@@ -3365,11 +3365,13 @@ test("a quiet note names where a machine holds a folder it can't make only to a 
   const checkpoint = { version: 1 as const, sha256: "e".repeat(64), bytes: 300, head: "f".repeat(40), branch: "mako/both-sides", index: "1".repeat(40), work: "2".repeat(40) }
   const there = "/home/mako/projects/acme/api"
   const sessions = () => [{ session: randomUUID(), generation: 1 }]
-  // Threads of one note: a Windows project of two, a repository outside home, and one whose folder both places share.
+  // Threads of one note: a Windows project of two, a repository outside home, and two whose folder both places share.
   const note = (): QuietNote => ({ note: randomUUID(), reason: "sleep", at: 1, threads: [
     { thread: "t-windows", checkpoint: { ...checkpoint, standby: "t-a" }, project: there, projectFrom: "C:\\Users\\ada\\shop", others: [{ path: `${there}/web`, url: "https://github.com/acme/web", checkpoint }], sessions: sessions() },
     { thread: "t-volume", checkpoint: { ...checkpoint, standby: "t-b" }, project: "/home/mako/repos/acme/api", projectFrom: "/Volumes/work/api", sessions: sessions() },
     { thread: "t-same", checkpoint: { ...checkpoint, standby: "t-c" }, project: "/Users/ada/trees/shop", projectFrom: "/Users/ada/shop", sessions: sessions() },
+    // This device's own folder, its user being `mako`: one path for both places, whatever it looks like.
+    { thread: "t-mako", checkpoint: { ...checkpoint, standby: "t-d" }, project: "/home/mako/projects/acme/api", projectFrom: "/home/mako/projects/acme/api", sessions: sessions() },
   ] })
   const says: { cloudPlace?: boolean } = {}
   const cloud = await fakeCloud({ says })
@@ -3388,13 +3390,13 @@ test("a quiet note names where a machine holds a folder it can't make only to a 
     mac.accounts.wake()
     await waitFor(() => linked === next && cloud.runtimes().length === 1, `enrolled again, at ${version}`)
   }
-  /** Any other gateway gets the two with nothing to continue from, so they wait for this device; the third whole. */
+  /** Any other gateway gets the two with nothing to continue from, so they wait for this device; the others whole. */
   const without = async () => {
     assert.equal(mac.accounts.takesCloudPlace(), false)
     const sent = note()
     const recorded: QuietNote[] = []
     await mac.accounts.quiet(sent, async (each) => void recorded.push(each))
-    assert.deepEqual(cloud.notes.at(-1), { ...sent, threads: [...sent.threads.slice(0, 2).map(({ thread, sessions }) => ({ thread, sessions })), sent.threads[2]] })
+    assert.deepEqual(cloud.notes.at(-1), { ...sent, threads: [...sent.threads.slice(0, 2).map(({ thread, sessions }) => ({ thread, sessions })), ...sent.threads.slice(2)] })
     assert.deepEqual(recorded, [cloud.notes.at(-1)], "what a going-away records is the note as it went")
   }
   assert.equal(mac.accounts.takesCloudPlace(), false, "no link has agreed one yet")

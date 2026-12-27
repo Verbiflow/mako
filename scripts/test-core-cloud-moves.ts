@@ -1,7 +1,8 @@
 /**
  * Moves to the cloud and back as the core wires them (`openCloudMoves`), where the other suites give their own: a
  * Thread whose folder the cloud makes at another path moves only once the account says the image opens its harness from
- * there, said before it leaves the project folder, and a Session that came back is filed by its own harness under the folder it goes on in here.
+ * there, said before it leaves the project folder; one that went before its folder could be named is asked for it as it
+ * comes back or follows; and a Session that came back is filed by its own harness under the folder it goes on in here.
  *
  *   npx tsx scripts/test-core-cloud-moves.ts
  */
@@ -54,6 +55,7 @@ try {
     // Whether the repository can be cloned is another suite's, and would ask GitHub.
     githubAccess: undefined,
     cloudHarnesses: async () => ({ revision: "1".repeat(40), image: "image", harnesses: {}, ...foreignFolder && { foreignFolder } }),
+    deviceId: async () => randomUUID(),
     finishReturn: async (_thread, move) => {
       finished.push(move)
       return { move, phase: "returning", at: clock++ }
@@ -111,6 +113,23 @@ try {
   store.beginMove({ move: there, thread: placed.thread, target: runtime, actor: store.person() })
   const forward = store.release({ operationId: randomUUID(), move: there, actor: store.person() })
   store.confirm({ operationId: randomUUID(), receipt: { move: there, owner: runtime, sessions: forward.sessions.map(({ id, generation }) => ({ id, generation: generation + 1 })) }, actor: store.person() })
+  // A continue took it while its folder here couldn't be named: the way back and the follow both ask the move for it.
+  const moved = join(dataRoot, "cloud", "moves", `${there}.json`)
+  const machine = "/home/mako/repos/octocat/hello-world"
+  mkdirSync(join(moved, ".."), { recursive: true })
+  writeFileSync(moved, JSON.stringify({
+    move: there, thread: placed.thread, asked: conversation, cloudThread, folder: machine, unplaced: true, repository: { url: REPOSITORY }, phase: "started", handoff: forward, began: 1,
+    sessions: [{ session: placed.session, conversationId: conversation, harness: "grok", nativeId: "g-1", path: "/grok/there/g-1" }],
+  }))
+  inMain = true
+  const back = await cloudReturns.bringBack(conversation, randomUUID())
+  assert.ok(back.kind === "stayed", JSON.stringify(back))
+  assert.match(back.reason, /can't find the Thread's project folder/)
+  await assert.rejects(async () => late.cloudFollow!.follow(cloudThread), /can't find the Thread's project folder/)
+  inMain = false
+  const named = await cloudMoves.placed(there)
+  assert.deepEqual([named.folder, named.cloudRoot, named.unplaced], [checkout, machine, undefined])
+
   const move = MoveIdSchema.parse(randomUUID())
   const { file, checkpoint } = await captureMoveCheckpoint(git, checkout, root)
   const plan = join(dataRoot, "cloud", "returns", `${move}.json`)
