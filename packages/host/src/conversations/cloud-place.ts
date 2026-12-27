@@ -1,6 +1,6 @@
 import { drivePath } from "@mako/protocol/local-folder"
 import type { PathMap } from "@mako/protocol/attribution"
-import { kept, movedPath, within } from "../base/path-style.js"
+import { kept, movedPath, normalizedPath, within } from "../base/path-style.js"
 import { realPath } from "../base/real-folders.js"
 import { cloudRootOf } from "../contracts/cloud-folder.js"
 
@@ -35,8 +35,8 @@ export function placedInCloud<Plan extends CloudPlace & { repository: { url: str
   return cloudRoot === (project ?? folder) ? plan : { ...plan, cloudRoot }
 }
 
-/** One spelling of a folder here: a Windows drive's without its extended prefix, with `\` and a capital letter. */
-const plain = (path: string) => kept(drivePath(path))
+/** One spelling of a folder here, with no `..` in it: a Windows drive's without its extended prefix, with `\` and a capital letter. */
+const plain = (path: string) => normalizedPath(kept(drivePath(path)))
 
 /** Where the machine holds `path`, a folder of the checkout here. */
 export function thereOf(place: CloudPlace, path: string): string {

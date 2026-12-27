@@ -22,7 +22,7 @@ import { ownerHold } from "@mako/host/conversations/owner-check"
 import { CloudHandOffs, machineLeaving, workingThreads } from "@mako/host/conversations/cloud-handoffs"
 import { CloudMoves, parkedContinuation, type CloudMovesOptions } from "@mako/host/conversations/cloud-moves"
 import { CloudReadiness } from "@mako/host/conversations/cloud-readiness"
-import { autoContinueOp, QuietNoteSchema, type OwnerAnswer, type OwnerAsk, type QuietNote } from "@mako/protocol/handoff"
+import { autoContinueOp, OwnerAskSchema, QuietNoteSchema, type OwnerAnswer, type OwnerAsk, type QuietNote } from "@mako/protocol/handoff"
 import { SleepHandOff } from "@mako/host/conversations/sleep-handoff"
 import { WorkspaceMoves } from "@mako/host/workspaces/moves"
 import { moveSource, ThreadWorktreeMoves } from "@mako/host/workspaces/thread-worktree-moves"
@@ -303,7 +303,8 @@ async function host(name: string, options: { readyNever?: boolean; unserved?: bo
     owner: () => async (ask) => {
       ownerAsks += 1
       if (!ownerSays) throw new Error("this Mac can't reach its account")
-      return ownerSays(ask)
+      // Strictly, as the account's own client does before it asks.
+      return ownerSays(OwnerAskSchema.parse(ask))
     },
     deviceId: async () => randomUUID(),
     join: async (session) => {
@@ -623,8 +624,8 @@ try {
   }
 
   // One whose folder no machine can make: the note names where the machine opens its Session too, for the account to use.
-  for (const elsewhere of [undefined, "/home/mako/projects/acme/api"]) {
-    const h = await host(`opens-${elsewhere ? "elsewhere" : "there"}`, { repositories: ["api", "web"], ...elsewhere && { elsewhere } })
+  for (const [elsewhere, took] of [[undefined, false], ["/home/mako/projects/acme/api", false], ["/home/mako/projects/acme/api", true]] as const) {
+    const h = await host(`opens-${elsewhere ? "elsewhere" : "there"}-${took}`, { repositories: ["api", "web"], ...elsewhere && { elsewhere } })
     const id = await h.thread("codex", "Both sides")
     const turn = await h.working(id)
     for (const repository of h.roots) await h.agentWrites(id, turn, join(repository, "own.ts"), "export const own = 1\n")
@@ -636,6 +637,14 @@ try {
     assert.ok(named?.checkpoint && named.project)
     assert.deepEqual(named.sessions.map((each) => [each.session, each.folder]), [[session, elsewhere]])
     if (elsewhere) assert.equal(named.project, elsewhere)
+    // Back: the account is asked whose it is, and the Thread goes on, or the continue that took it is joined.
+    const before = h.world.prompts.length
+    h.owner((ask) => ({ sessions: ask.sessions.map((each) => took ? { session: each.session, answer: "departed" as const, generation: each.generation + 1, cloudThread: "t-cloud", op: randomUUID(), phase: "continued" as const } : { session: each.session, answer: "yours" as const, generation: each.generation }) }))
+    h.awayNotes.back("wake")
+    await h.awayNotes.ask()
+    if (took) assert.deepEqual(h.joined, [session], "the continued one is joined")
+    else await until("the Thread goes on here", () => h.world.prompts.slice(before).some((prompt) => prompt.conversation === id))
+    await until("nothing is held any more", () => h.awayNotes.held().length === 0)
     await h.close()
   }
 
