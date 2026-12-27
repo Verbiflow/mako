@@ -227,7 +227,7 @@ try {
   assert.equal(row(state, "antigravity")?.status, "signed-out")
   assert.match(row(state, "antigravity")?.note ?? "", /Gemini API key\. Cloud machines cannot use Google, Gemini Enterprise or Agent Platform sign-ins/)
   assert.ok(!fake.put.has("antigravity"))
-  console.log("ok  Antigravity without a key sends nothing, and says its Google sign-in stays on this Mac")
+  console.log("ok  Antigravity without a key sends nothing to a cloud machine")
 
   await accounts.addApiKey("antigravity", AGY_KEY)
   await accounts.addApiKey("claude", CLAUDE_KEY)

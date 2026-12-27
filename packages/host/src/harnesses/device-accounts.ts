@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from "node:crypto"
 import { existsSync } from "node:fs"
+import { readdir } from "node:fs/promises"
 import { join } from "node:path"
 import { z } from "zod"
 import { publishFile } from "../base/published-files.js"
@@ -112,10 +113,6 @@ async function read(capability: SelectableAccountCapability, row: HarnessAccount
   }
 }
 
-async function rows(capability: SelectableAccountCapability): Promise<HarnessAccount[]> {
-  return capability.deviceAccounts?.list?.() ?? capability.listAccounts(null)
-}
-
 export function deviceAccounts(
   accounts: HarnessAccounts, capabilities: ProviderRegistry<ProviderAccountCapability>, scope: string, current: () => boolean,
 ): DeviceAccounts {
@@ -132,7 +129,16 @@ export function deviceAccounts(
     if (!current()) throw new Error("The device enrollment changed.")
   }
 
+  async function rows(capability: SelectableAccountCapability): Promise<HarnessAccount[]> {
+    // Settings can tolerate an unreadable directory by showing fewer rows. A full replacement cannot.
+    await readdir(root.provider(capability.provider)).catch(error => {
+      if (!(error instanceof Error && "code" in error && error.code === "ENOENT")) throw new Error("The device account folder is unavailable.")
+    })
+    return capability.deviceAccounts?.list?.() ?? capability.listAccounts(null)
+  }
+
   async function list(mayRefresh?: (entry: DeviceAccount) => boolean): Promise<DeviceAccount[]> {
+    if (scope === "signed-out") return []
     const result: DeviceAccount[] = []
     for (const capability of selectable()) {
       const harness = capability.provider
@@ -181,7 +187,10 @@ export function deviceAccounts(
     const selected = await root.readSelection(harness)
     const free = (name: string) => name !== selected && !listed.some(row => row.name === name)
       && !owned.some(origin => origin.account === name) && !existsSync(root.dir(harness, name)) && !removing(harness, name)
-    const save = () => publishFile(path(harness), JSON.stringify(owned), { mode: 0o600, dirMode: 0o700 })
+    const save = () => {
+      ensureCurrent()
+      return publishFile(path(harness), JSON.stringify(owned), { mode: 0o600, dirMode: 0o700 })
+    }
     let changed = false
     const local = new Map<string, DeviceAccount>()
     for (const row of listed) {
@@ -256,6 +265,7 @@ export function deviceAccounts(
     },
     async apply(entries) {
       ensureCurrent()
+      if (scope === "signed-out" && entries.length) throw new Error("This device has signed out.")
       const providers = selectable()
       for (const entry of entries) {
         const capability = providers.find(provider => provider.provider === entry.harness)
