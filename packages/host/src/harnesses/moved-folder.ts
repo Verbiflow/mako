@@ -130,8 +130,11 @@ function separatorAt({ text, start, run }: Found, index: number, name: string): 
   return spelled && FILE.test(name) ? 0 : length
 }
 
-/** The rest of a path below its folder, each separator as `separator` writes it, and where it ends in the text. */
-function below(found: Found, separator: string): { text: string; end: number } {
+/** What follows a folder in a text, rewritten, and where it ended there. */
+type Below = { text: string; end: number }
+
+/** The rest of a path below its folder, each separator as `separator` writes it. */
+function below(found: Found, separator: string): Below {
   const { text } = found
   const close = enclosed(found)
   let written = ""
