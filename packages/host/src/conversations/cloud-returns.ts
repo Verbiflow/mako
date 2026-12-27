@@ -234,6 +234,8 @@ export type CloudReturnsOptions = {
    * one with none yet (`NativeResume.refile`); returns where they are then.
    */
   refile?(session: { conversationId: string; harness: string; nativeId: string; path: string }, within: string): Promise<string>
+  /** The move's plan with its folder here named, when it couldn't be before (`CloudMoves.placed`); throws while it can't. */
+  placed?(move: string): Promise<z.infer<typeof MovePlanSchema>>
   step(conversationId: string, move: string, step: ThreadReturnStep): void
   /** Where a Thread's files outside its worktree wait, when the person changed them here meanwhile: `<data root>/cloud/outside`. */
   outside?: string
@@ -442,7 +444,8 @@ export class CloudReturns {
     }
     if (owners.size !== 1) throw new Error("This Thread's Sessions run in more than one place, so it can't come back as one.")
     const [runtime] = owners
-    const forward = await this.#forward(placed.thread, RuntimeIdSchema.parse(runtime))
+    const found = await this.#forward(placed.thread, RuntimeIdSchema.parse(runtime))
+    const forward = found.unplaced && this.#options.placed ? await this.#options.placed(found.move) : found
     if (!forward.handoff) throw new Error("The move that took this Thread to the cloud kept no record of what it released.")
     // Each Session's conversation in the cloud: the one that moved there, or one begun there (a `+` tab, a fork),
     // whose records come back to make its journal here. A tab that never sent there brings nothing but its Session.

@@ -279,6 +279,7 @@ export function openCloudMoves({ cloudConversations, late, harnesses, environmen
       if (!worktrees) throw new Error("Mako's worktrees didn't open, so a Thread can't come back into one.")
       await worktrees.readyForReturn(input)
     },
+    ...cloudMoves && { placed: (move: string) => cloudMoves.placed(move) },
     cloud: cloudConversations,
     capture: async (conversationId, path, within) => void (await live.capture(conversationId, path, within)),
     refile: async ({ conversationId, harness, nativeId, path }, within) => {
@@ -373,6 +374,7 @@ export function openCloudMoves({ cloudConversations, late, harnesses, environmen
     },
     callThread: (cloudThread, channel, args) => cloudConversations.callThread(cloudThread, channel, args),
     returning: (cloudThread) => late.cloudReturns?.returning(cloudThread) !== undefined,
+    ...cloudMoves && { placed: (move: string) => cloudMoves.placed(move) },
     worktrees: cloudWorktrees,
     stopped: (cloudThread, state) => emit({ type: "thread-follow-stopped", conversations: cloudConversations.threadConversations(cloudThread).map((each) => each.conversationId), folders: state.edited?.folders ?? [], at: state.edited?.at ?? Date.now() }),
   })
