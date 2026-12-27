@@ -351,7 +351,7 @@ try {
     const letters = await incoming([], ["Straße", "STRASSE", "ı", "I"])
     await prepareMoveCheckpoint(git, dest, letters.file, letters.checkpoint, { replace: true })
     // Off Windows this folder's name reads as a relative one, which Git takes from the checkout it's in.
-    git.before = async ({ env }) => { if (env?.GIT_WORK_TREE === dest) env.GIT_WORK_TREE = join(windows, dest) }
+    git.before = async ({ env }) => { if (env?.GIT_WORK_TREE === dest) Object.assign(env, { GIT_WORK_TREE: join(windows, dest) }) }
     await applyMoveCheckpoint(git, dest, file, checkpoint, { replace: true })
     git.before = undefined
     assert.equal(await readFile(join(dest, "auxiliary.ts"), "utf8"), "one\n")

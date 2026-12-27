@@ -58,7 +58,7 @@ test("a project's repositories keep their places in it, both ways", () => {
 })
 
 test("a Session's folder goes as the disk spells it, inside a repository as the Thread names that", () => {
-  const root = realpathSync(testScratch("mako-cloud-place-"))
+  const root = realpathSync(testScratch("mako-place-"))
   const project = join(root, "Shop")
   const web = join(project, "Web")
   mkdirSync(join(web, "Src", "Größe 1"), { recursive: true })
