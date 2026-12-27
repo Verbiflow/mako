@@ -1002,7 +1002,11 @@ returned ref, or raw `get_window_state` and `click` with its element token.
 Supply the exact PID and window ID on every raw call. Control checks the
 target and a fresh random token before asking the drive gate. Neither tokens
 nor SDK aliases carry over between leases. The lease retains the original
-host callbacks even if the host later replaces fields on its grant object.
+host callbacks and invokes them with an undefined receiver. Supply strict
+functions that close over fixed synthetic fixture configuration. Keep live
+approval, pause and ownership state separate so the original callbacks see
+revocation without reading a mutable grant or input object. Never pass methods
+already bound to mutable configuration.
 The tree is flat and bounded to 1 MiB. A read replaces the previous generation.
 Only the approved button can receive a token. Only one press can be consumed.
 The worker checks the generation and both predicates, sends an accessibility

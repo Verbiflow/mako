@@ -18,16 +18,19 @@ const target = { pid: z.int().positive(), window_id: z.int().positive() }
 const read = z.lazy(() => z.strictObject({ ...target, max_elements: z.int().positive().optional(), include_screenshot: z.literal(false).optional() }))
 const click = z.lazy(() => z.strictObject({ ...target, element_token: z.string() }))
 
-/** Host capabilities only. The caller owns the trusted distribution and local device authority. */
+/**
+ * Host capabilities only. Close over fixed synthetic fixture configuration and consult
+ * separate live authority state. Callbacks must never depend on a receiver.
+ */
 export interface CuGrant {
   /** The trusted launcher may only supply a synthetic adapter with no desktop access. */
   scope: "synthetic"
   target: CuWindow
-  launchPinnedWorker: () => ChildProcessWithoutNullStreams
+  launchPinnedWorker: (this: void) => ChildProcessWithoutNullStreams
   /** Synchronously check current approval, device ownership, target lifetime and pause/stop state. */
-  active: (task: string, target: Readonly<CuWindow>, action?: Readonly<CuPress>) => boolean
+  active: (this: void, task: string, target: Readonly<CuWindow>, action?: Readonly<CuPress>) => boolean
   /** Atomically and durably consume the one approval before delivery. Never clear it on transport loss. */
-  input?: { action: CuPress; consume: () => boolean }
+  input?: { action: CuPress; consume: (this: void) => boolean }
 }
 
 function refuse(): never {
@@ -54,11 +57,11 @@ export class CuLease implements ComputerDriverClient {
     // another window. No desktop adapter is admitted until it proves that mapping at use.
     if (grant.scope !== "synthetic") refuse()
     this.target = Object.freeze(binding.parse(grant.target))
-    this.launch = grant.launchPinnedWorker.bind(grant)
-    this.active = grant.active.bind(grant)
+    this.launch = grant.launchPinnedWorker.bind(undefined)
+    this.active = grant.active.bind(undefined)
     const input = grant.input
     this.action = input && Object.freeze(press.parse(input.action))
-    this.consume = input?.consume.bind(input)
+    this.consume = input?.consume.bind(undefined)
   }
 
   claim(task: string, environment?: NodeJS.ProcessEnv) {

@@ -48,14 +48,26 @@ function fixture(t, mode = "ok", windowId = 7) {
     const receipt = reply(id, 1)
     child.stdout.write(mode === "trailing" ? Buffer.concat([receipt, Buffer.from("!")]) : receipt)
   })
+  const authority = { active: mode !== "inactive" }
+  const receivers = new Set()
   const grant = {
     scope: "synthetic",
     target: { pid: 42, windowId, title: "Fixture", birthTicks: 1n, lifetime: 2n },
-    active: () => mode !== "inactive",
-    launchPinnedWorker: () => child,
+    active() {
+      if (this !== undefined) receivers.add("active")
+      return authority.active
+    },
+    launchPinnedWorker() {
+      if (this !== undefined) receivers.add("launch")
+      return child
+    },
     input: {
       action: { button: "Go", label: "count", before: "0", after: "1" },
-      consume() { stats.consumes++; return mode !== "denied" },
+      consume() {
+        if (this !== undefined) receivers.add("consume")
+        stats.consumes++
+        return mode !== "denied"
+      },
     },
   }
   const session = createControlSession(broker.grantCu(task, grant), task, undefined, { previewEnvironment })
@@ -70,7 +82,7 @@ function fixture(t, mode = "ok", windowId = 7) {
   const read = async () => (await call("get_window_state", target)).elements[0].element_token
   const click = (element_token, args = target) => call("click", { ...args, element_token })
   const observe = () => session.call({ action: "observe", target: { kind: "window", ...target } }, new AbortController().signal)
-  return { read, click, observe, stats, revoke, grant, child, running: running.promise }
+  return { read, click, observe, stats, revoke, grant, child, receivers, authority, running: running.promise }
 }
 const denied = error => controlFaultData(error)?.outcome === "not-dispatched"
 const unknown = error => controlFaultData(error)?.outcome === "unknown"
@@ -100,6 +112,26 @@ test("CU aliases cannot cross sessions", async t => {
   assert.notEqual(first, second)
   await assert.rejects(b.click(first), denied)
   assert.equal(b.stats.gates, 0)
+})
+
+test("CU calls strict host functions without a grant, input or lease receiver", async t => {
+  const f = fixture(t)
+  f.grant.scope = "native"
+  f.grant.target.windowId = 99
+  f.grant.input.action.button = "Other"
+  assert.equal((await f.click(await f.read())).verified, 1)
+  assert.deepEqual([...f.receivers], [])
+  assert.equal(f.stats.consumes, 1)
+})
+
+test("CU checks live authority independently of later grant edits", async t => {
+  const f = fixture(t)
+  const ref = await f.read()
+  f.grant.active = () => true
+  f.authority.active = false
+  await assert.rejects(f.click(ref), denied)
+  assert.equal(f.stats.consumes, 0)
+  assert.equal(f.stats.runs, 0)
 })
 
 test("CU binds the original host callbacks", async t => {
