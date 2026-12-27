@@ -177,21 +177,31 @@ function below(found: Found, separator: string): Below {
  */
 const OPENS_STRING = /(?:[,[{]|(?<!\w \w{1,60}|^\w{0,60}error):)\s*$/im
 
-/** Whether a printed string (`OPENS_STRING`) holds each place asked about, in order. */
+/** Before a quote that opens a string of a shell line or a sentence: a space, `=`, `(`, `+`, or an option (`-d','`). After a letter it's an apostrophe. */
+const OPENS_WORDS = /(?:^|[\s=(+]|\s-\w+)$/
+
+/**
+ * Whether a printed string (`OPENS_STRING`) holds each place asked about, in order. A printed string ends at its own
+ * quote and nowhere else: the other kind in it (`don't`, `['a', 'b']`) is what it says. Quoted words end at theirs too,
+ * so the `'` that closes `','` opens nothing, but a printed string may start in them (`say '{"stdout":"…"}'`).
+ */
 function printedStrings(text: string): (index: number) => boolean {
   const marks = /\\.|["'\n]/g
   let mark = marks.exec(text)
-  /** The quote of the string it's in, if any: another kind in it (`don't`) says nothing. */
-  let quote: string | undefined
+  /** The string it's in, if any. */
+  let open: { quote: string; printed: boolean } | undefined
   return (index) => {
     for (; mark && mark.index < index; mark = marks.exec(text)) {
       const [said] = mark
-      if (said === "\n") quote = undefined
-      else if (said.length > 1) continue
-      else if (OPENS_STRING.test(text.slice(Math.max(0, mark.index - 80), mark.index))) quote = said
-      else if (said === quote) quote = undefined
+      if (said === "\n" || said === open?.quote) open = undefined
+      else if (said.length > 1 || open?.printed) continue
+      else {
+        const before = text.slice(Math.max(0, mark.index - 80), mark.index)
+        if (OPENS_STRING.test(before)) open = { quote: said, printed: true }
+        else if (!open && OPENS_WORDS.test(before)) open = { quote: said, printed: false }
+      }
     }
-    return quote !== undefined
+    return open?.printed ?? false
   }
 }
 

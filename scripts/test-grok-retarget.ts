@@ -166,7 +166,7 @@ await both([
   [`"${work}/page?a.b-c=/a/b" "${work}/my page?q&next=/a/b"`, `"${pc}\\page?a.b-c=/a/b" "${pc}\\my page?q&next=/a/b"`],
   [`${work}/page?next=/a/b ${work}/page?q&next=/a/b "${work}/page?next=/a/b" '${work}/[id]?ids[]=a/b'`, `${pc}\\page?next=/a/b ${pc}\\page?q&next=/a/b "${pc}\\page?next=/a/b" '${pc}\\[id]?ids[]=a/b'`],
   // Each thing no one path holds ends it in quotes of either kind.
-  ...[..."\"|\`<>:\t\u001b"].filter((mark) => mark !== '"').map((mark) => [`'${work}/my run${mark}a/b'`, `'${pc}\\my run${mark}a/b'`] as const),
+  ...[..."\"|`<>:\t\u001b"].filter((mark) => mark !== '"').map((mark) => [`'${work}/my run${mark}a/b'`, `'${pc}\\my run${mark}a/b'`] as const),
   [`'${work}/my run "a/b"' '${work}/my run -o a/b' '${work}/my run --out a/b' '${work}/my run /a/b' '${work}/my/ run a/b'`, `'${pc}\\my run "a/b"' '${pc}\\my run -o a/b' '${pc}\\my run --out a/b' '${pc}\\my run /a/b' '${pc}\\my\\ run a/b'`],
   [`"${work}/a.ts, src/b" "${work}/a.ts; src/b" "${work}/a.ts src/b"`, `"${pc}\\a.ts, src/b" "${pc}\\a.ts; src/b" "${pc}\\a.ts src/b"`],
   // The shells that take a command, however it's written.
@@ -302,9 +302,33 @@ for (const [text, want] of [
   [String.raw`done","stdout":"C:/work/app\npackage.json"} ["", ''] C:/work/app\tsconfig.json`, String.raw`done","stdout":"/work/acme/app\npackage.json"} ["", ''] /work/acme/app/tsconfig.json`],
   // What an error says before a path is no key.
   [String.raw`Error: "C:/work/app\tsconfig.json" not found, does not exist: 'C:/work/app\next.config.js'`, `Error: "${work}/tsconfig.json" not found, does not exist: '${work}/next.config.js'`],
+  [String.raw`TypeError: 'C:/work/app\tsconfig.json' is no folder, nothing at its configurationDirectory: 'C:/work/app\next.config.js'`, `TypeError: '${work}/tsconfig.json' is no folder, nothing at its configurationDirectory: '${work}/next.config.js'`],
+  // A comma in a shell's quotes: the one that closes it opens no string.
+  [`cut -d',' -f1 C:/work/app\\tsconfig.json`, `cut -d',' -f1 ${work}/tsconfig.json`],
+  [`IFS=',' read a < C:/work/app\\tsconfig.json`, `IFS=',' read a < ${work}/tsconfig.json`],
+  // An apostrophe opens nothing, and a printed string may start inside a shell's quotes.
+  [`it's 2, Ana's: C:/work/app\\tsconfig.json`, `it's 2, Ana's: ${work}/tsconfig.json`],
+  [String.raw`echo '{"stdout":"C:/work/app\npackage.json"}' C:/work/app\tsconfig.json`, String.raw`echo '{"stdout":"/work/acme/app\npackage.json"}' /work/acme/app/tsconfig.json`],
   // Lines between brackets that aren't JSON are text, whichever way they were indented.
   ["{\n  cd C:/work/app/src\\lib\n}\n\t{\n\t\t\"p\": \"C:/work/app\\npackage.json\"\n\t}", `{\n  cd ${work}/src/lib\n}\n\t{\n\t\t"p": "${work}\\npackage.json"\n\t}`],
 ] as const) assert.equal(await linesMoved(`beside-${rowsRun++}`, pc, ran(text), work), ran(want), text)
+// Wherever a shell or a sentence opens a quote, the one that closes it after a comma opens no string.
+for (const words of ["cut -d ',' in", "split(',') in", "'a'+',' in", `echo 'a " b,' in`, "',' in"])
+  assert.equal(await said(`words-${rowsRun++}`, pc, `${words} C:/work/app\\tsconfig.json`, work), `${words} ${work}/tsconfig.json`, words)
+// Quotes of the other kind inside a printed string are what it says, whatever they follow: only its own ends it.
+for (const text of [
+  String.raw`Result: {"stdout":"args: ['build', 'x']\nC:/work/app\npackage.json"}`,
+  String.raw`Result: {"stdout":"mode: 'dev'\nC:/work/app\ttsconfig.json 12"}`,
+  String.raw`Result: {"stdout":"import a, 'b'\nC:/work/app/src\nindex.ts: 3"}`,
+  String.raw`Result: {"stdout":"tr '[' ']'\nC:/work/app\npackage.json"}`,
+  String.raw`Result: {'stdout': 'args: ["build", "x"]\nC:/work/app\npackage.json'}`,
+  String.raw`Result: {'stdout': '{"mode": "dev"}\nC:/work/app\ttsconfig.json 12'}`,
+  String.raw`{ code: 0, stdout: "['a', '['] don't\nC:/work/app\npackage.json", stderr: 'C:/work/app\nnext.config.js' }`,
+]) {
+  const there = text.replaceAll("C:/work/app", work)
+  assert.equal(await linesMoved(`nested-${rowsRun++}`, pc, ran(text), work), ran(there), text)
+  assert.equal(await linesMoved(`nested-${rowsRun++}`, pc, ran(text), work, pc), ran(text.replaceAll("C:/work/app/src", `${pc}\\src`).replaceAll("C:/work/app", pc)), `${text}, there and back`)
+}
 // A crash cut a line short: the lines after it still move.
 for (const torn of ['{"type":"assistant","content":"half', '{"type":"assistant","content":"half\\', '{"type":"assistant","con'])
   assert.equal(await linesMoved(`torn-${torn.length}`, "/w/app", `${torn}\n${line({ type: "user", content: "Workspace Path: /w/app" })}`, "/w/tree"),
