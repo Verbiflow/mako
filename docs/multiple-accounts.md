@@ -29,6 +29,11 @@ gone; how that is migrated is under [Migrations](#migrations).
 
 ## Accounts from another device
 
+On an enrolled desktop, turn on **Share agent accounts** under Settings › Devices & sync › Agent sign-ins
+to share the accounts you add here, including OAuth sign-ins and saved API keys, with your other devices.
+This works without cloud compute. If your account has cloud compute, the same switch also controls sharing
+sign-ins with cloud Threads.
+
 An enrolled device keeps a separate profile for each shared login it receives. The local selection stays as it was,
 even when an imported login goes away. A name collision gets a fresh local name. The provider's account and
 organization or workspace identify a login across renewals. Two different saved keys remain distinct, even when
