@@ -738,7 +738,7 @@ try {
     let connected = false
     const placed = async () => {
       if (!connected) throw new Error("connect its disk")
-      s.forward(({ unplaced: _, ...plan }) => ({ ...plan, folder: s.checkout, cloudRoot: there }))
+      s.forward((plan) => ({ ...plan, unplaced: undefined, folder: s.checkout, cloudRoot: there }))
       return s.plan()
     }
     s.placedBy(placed)

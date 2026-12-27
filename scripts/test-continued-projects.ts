@@ -137,7 +137,7 @@ async function world(name: string, { repositories, own, began, unsaid, there }: 
   const mac = randomUUID()
   const first = inside(thereRoot, ordered[0]!)
   /** What the account answers of the continue once it's joined, which a case may hold back. */
-  const said: { down: boolean; unread: Set<string>; working?: boolean; arriving?: boolean } = { down: false, unread: new Set() }
+  const said = { down: false, unread: new Set<string>(), working: false, arriving: false }
   const state = (): ContinueState => ({
     op, thread: placed.thread, from: mac, by: randomUUID(), cloudThread, folder: first, repository: { url: url(ordered[0]!), ...began === "clone" && { branch: "main" } },
     sessions: [{ session: placed.session, conversation, harness: "codex", nativeId: "n-1", generation, folder: thereRoot }],
@@ -156,8 +156,7 @@ async function world(name: string, { repositories, own, began, unsaid, there }: 
     moveAnswer: async () => ({ kind: "claimed", move: op, at: clock, sessions: [{ id: placed.session, generation: generation + 2 }] }),
     continueState: async (_session, _op, how) => {
       if (said.down && !how?.carryOn) throw new Error("the account is out of reach")
-      const { applied: _, start: __, ...unheard } = state()
-      return said.arriving ? { ...unheard, phase: "arriving" } : state()
+      return said.arriving ? { ...state(), applied: undefined, start: undefined, phase: "arriving" } : state()
     },
     threadRecords: async (id) => ({ id, base: "https://gateway.test", authorization: "Bearer made-up" }), deviceRecords: unasked, deviceOriginals: unasked,
     readCheckpoint: async (_thread, sha256, file) => {
@@ -407,8 +406,7 @@ check("what it began from out of reach, then not", async () => {
   w.said.down = true
   await w.join()
   const file = join(w.folder, "moves", `${w.plan().move}.json`)
-  const { members: _, home: __, ...continued } = w.plan().continued!
-  writeFileSync(file, JSON.stringify({ ...w.plan(), project: undefined, continued }))
+  writeFileSync(file, JSON.stringify({ ...w.plan(), project: undefined, continued: { ...w.plan().continued, members: undefined, home: undefined } }))
   const reason = async () => { const outcome = await w.back(); return outcome.kind === "stayed" ? outcome.reason : outcome.kind }
   assert.match(await reason(), /out of reach/)
   w.said.down = false

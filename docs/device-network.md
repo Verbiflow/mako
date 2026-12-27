@@ -670,7 +670,7 @@ machine's own list on the way back does, and the person's changes are weighed fr
 
 A Thread continued from the main checkout has no worktree here until it comes back. Then its worktrees are made on its
 own branch, reading as the cloud began them, before the machine is asked for anything (`CloudMoves.home`); the cloud's
-work is laid there, and its conversations go on there. The main checkout isn't written. If its folder or branch was
+work is laid there, and its conversations go on there. None of this writes the main checkout's files. If its folder or branch was
 taken meanwhile it gets the next free name, and worktrees that can't all be made are taken away again.
 
 ### A folder with another path in the cloud
