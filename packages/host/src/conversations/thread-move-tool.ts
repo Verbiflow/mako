@@ -27,7 +27,7 @@ export interface HostMoves {
   /** `to`: another of the person's devices, as `mako:thread-move` takes it; the cloud without it. */
   move(conversationId: string, move: string, handOff?: ThreadHandOff, to?: MoveTarget): Promise<ThreadMoveOutcome>
   /** Why a handoff of the Thread couldn't go now, read without changing anything; undefined when it could. */
-  refusal(conversationId: string): Promise<string | undefined>
+  refusal(conversationId: string, to?: MoveTarget): Promise<string | undefined>
   /**
    * Why the tree of agents the Thread is part of keeps it here, once the records of Fins it just started elsewhere
    * settled (`CloudMoves.treeKeepsSettled`); undefined when none does.
@@ -185,7 +185,7 @@ export class ThreadMoveTool {
     if (!own) return moved(await moves.move(conversationId, key, this.#deps.busy(conversationId) ? { why: "asked" } : undefined, to))
     const handsOff = this.#deps.ownWorktree(conversationId)
     if (handsOff) {
-      const refusal = await moves.refusal(conversationId)
+      const refusal = await moves.refusal(conversationId, to)
       if (refusal) return refused("kept-here", refusal)
     }
     if (this.#deps.tier(conversationId) !== "full") return this.#ask(conversationId, key, handsOff, to)

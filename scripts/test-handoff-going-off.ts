@@ -266,6 +266,8 @@ async function host(name: string, options: { readyNever?: boolean; unserved?: bo
     checkout: (id) => worktrees.threadCheckout(id),
     ownBranch,
     planned: (id) => threadMoves.planned(id),
+    // The checkouts here are in the temporary folder, which stands in for a person's.
+    folderRefusal: () => undefined,
     ready: { take: (thread, folder, repository) => readiness.take(thread, folder, repository) },
     archived: (id) => archived.has(id),
     // As the host's `folderRepository` reads one: the origin's repository, and the branch there its branch tracks.
