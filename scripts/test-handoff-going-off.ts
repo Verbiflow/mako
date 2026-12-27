@@ -305,7 +305,10 @@ async function host(name: string, options: { readyNever?: boolean; unserved?: bo
       return ownerSays(ask)
     },
     deviceId: async () => randomUUID(),
-    join: (session) => void joined.push(session),
+    join: async (session) => {
+      joined.push(session)
+      return { kind: "moved", cloudThread: "t-cloud" }
+    },
     released: () => void cloudMoves.unpark(),
   })
   const awayNotes = away
