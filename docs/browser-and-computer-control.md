@@ -999,6 +999,10 @@ The host supplies all of the following for an isolated fixture.
 
 Use `observe` on the exact window and `dispatch` an `activate` with the
 returned ref, or raw `get_window_state` and `click` with its element token.
+Supply the exact PID and window ID on every raw call. Control checks the
+target and a fresh random token before asking the drive gate. Neither tokens
+nor SDK aliases carry over between leases. The lease retains the original
+host callbacks even if the host later replaces fields on its grant object.
 The tree is flat and bounded to 1 MiB. A read replaces the previous generation.
 Only the approved button can receive a token. Only one press can be consumed.
 The worker checks the generation and both predicates, sends an accessibility
@@ -1006,7 +1010,10 @@ press and verifies the changed label. The standard dispatch receipt keeps
 its existing SDK verification field. The raw success reports `verified: 1`.
 A cancellation before writing RUN sends no press. Anything short of a valid
 verified receipt after that boundary is unknown. The session retires the
-worker and never retries or falls back. No foreground input, global events,
+worker and never retries or falls back. A reply must contain exactly one
+frame. Extra buffered data retires the worker. Cancellation and timeout close
+the private pipes and settle the call even if another process holds stdout
+open. No foreground input, global events,
 capture, discovery, shell routing or arbitrary predicates are offered by
 this backend. Control programs remain trusted code, outside any OS sandbox.
 

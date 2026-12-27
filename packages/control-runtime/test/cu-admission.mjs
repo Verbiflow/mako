@@ -118,3 +118,42 @@ test("CU cannot replace denied device authority with a new callback", async t =>
   await assert.rejects(f.read(), denied)
   assert.equal(f.child.killed, false)
 })
+
+test("CU refuses a future receipt bundled with a tree", async t => {
+  const f = fixture(t, "future")
+  await assert.rejects(f.read(), denied)
+  assert.equal(f.child.killed, true)
+  assert.equal(f.stats.runs, 0)
+})
+
+test("CU refuses unsolicited bytes between exchanges before spending approval", async t => {
+  const f = fixture(t)
+  const ref = await f.read()
+  f.child.stdout.write(reply(3, 1))
+  await assert.rejects(f.click(ref), denied)
+  assert.equal(f.child.killed, true)
+  assert.equal(f.stats.consumes, 0)
+  assert.equal(f.stats.runs, 0)
+})
+
+test("CU reports unknown for a receipt followed by garbage", async t => {
+  const f = fixture(t, "trailing")
+  await assert.rejects(f.click(await f.read()), unknown)
+  assert.equal(f.child.killed, true)
+  assert.equal(f.stats.runs, 1)
+})
+
+for (const trigger of ["revoke", "timeout"]) {
+  test("CU settles on " + trigger + " without waiting for worker EOF", async t => {
+    const f = fixture(t, "hold")
+    t.mock.timers.enable({ apis: ["setTimeout"] })
+    const result = assert.rejects(f.click(await f.read()), unknown)
+    await f.running
+    if (trigger === "revoke") f.revoke()
+    else t.mock.timers.tick(5000)
+    assert.equal(f.child.killed, true)
+    assert.equal(f.child.stdout.destroyed, true)
+    await result
+    assert.equal(f.stats.runs, 1)
+  })
+}

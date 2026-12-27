@@ -126,6 +126,7 @@ export class CuLease implements ComputerDriverClient {
         } }
       }
       if (name !== "click" || !this.worker || !this.action || !observed) refuse()
+      this.worker.assertBoundary()
       this.check(signal, this.action)
       this.consumed = true
       if (this.consume?.() !== true) refuse()

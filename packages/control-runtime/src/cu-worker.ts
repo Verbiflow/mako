@@ -41,16 +41,26 @@ export class CuWorker {
   private id = 0
   private readonly output
   private pending = Buffer.alloc(0)
+  private closed = false
+  private interrupt?: (reason: Error) => void
 
   constructor(private readonly child: ChildProcessWithoutNullStreams) {
     this.output = child.stdout[Symbol.asyncIterator]()
     child.stderr.resume()
     child.on("error", () => this.close())
     child.stdin.on("error", () => this.close())
+    child.stdout.on("error", () => this.close())
     child.stderr.on("error", () => this.close())
   }
 
   close() {
+    if (this.closed) return
+    this.closed = true
+    // A descendant can still hold stdout open. Release the caller independently of EOF and exit.
+    this.interrupt?.(new Error("CU worker stopped"))
+    this.child.stdin.destroy()
+    this.child.stdout.destroy()
+    this.child.stderr.destroy()
     if (!this.child.killed) this.child.kill("SIGKILL")
   }
 
@@ -70,6 +80,25 @@ export class CuWorker {
     return data
   }
 
+  // One outstanding request, exactly one frame. Never carry bytes into the next request.
+  assertBoundary() {
+    if (this.closed || this.child.killed || this.pending.length || this.child.stdout.readableLength)
+      throw new Error("CU worker stream is out of sync")
+  }
+
+  private async request(frame: Buffer, command: number, id: number) {
+    this.child.stdin.write(frame)
+    const header = await this.read(36)
+    const generation = header.readBigUInt64LE(16)
+    const size = header.readUInt32LE(24)
+    if (header.readUInt32LE() !== id || header.readInt32LE(4) !== 1 || header.readInt32LE(8) !== 0 ||
+        header.readUInt32LE(12) !== Number(command === 6) || !generation || header.readBigUInt64LE(28) !== 0n ||
+        (command === 3 ? size < 2 || size > limit : size !== 0))
+      throw new Error("CU worker did not verify the request")
+    const elements = size ? tree.parse(JSON.parse(new TextDecoder("utf8", { fatal: true }).decode(await this.read(size)))) : []
+    return { generation, elements }
+  }
+
   private async exchange(command: 8 | 3 | 6, fields: Buffer[], signal: AbortSignal) {
     const body = Buffer.concat([words(command, 1000, command === 8 ? 0 : 1), ...fields])
     const id = ++this.id
@@ -79,22 +108,17 @@ export class CuWorker {
     signal.addEventListener("abort", stop, { once: true })
     try {
       signal.throwIfAborted()
-      this.child.stdin.write(frame)
-      const header = await this.read(36)
-      const generation = header.readBigUInt64LE(16)
-      const size = header.readUInt32LE(24)
-      if (header.readUInt32LE() !== id || header.readInt32LE(4) !== 1 || header.readInt32LE(8) !== 0 ||
-          header.readUInt32LE(12) !== Number(command === 6) || !generation || header.readBigUInt64LE(28) !== 0n ||
-          (command === 3 ? size < 2 || size > limit : size !== 0))
-        throw new Error("CU worker did not verify the request")
-      const elements = size ? tree.parse(JSON.parse(new TextDecoder("utf8", { fatal: true }).decode(await this.read(size)))) : []
+      this.assertBoundary()
+      const interrupted = new Promise<never>((_, reject) => { this.interrupt = reject })
+      const result = await Promise.race([this.request(frame, command, id), interrupted])
+      this.assertBoundary()
       signal.throwIfAborted()
-      if (this.child.killed) throw new Error("CU worker stopped")
-      return { generation, elements }
+      return result
     } catch (error) {
       this.close()
       throw error
     } finally {
+      this.interrupt = undefined
       clearTimeout(timer)
       signal.removeEventListener("abort", stop)
     }
