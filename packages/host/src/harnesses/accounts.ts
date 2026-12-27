@@ -66,6 +66,7 @@ import type {
 } from "./account-capability.js"
 import type { ProviderRegistry } from "./registry.js"
 import { hostLog, hostWarn } from "../base/host-log.js"
+import { deviceCredentialMatches } from "./device-accounts.js"
 import { AccountHolds, type AccountHold, type AccountHolder } from "./account-holds.js"
 import { AccountUsageReadings } from "./account-usage-readings.js"
 import type { UsageViewers } from "./usage-viewers.js"
@@ -162,6 +163,13 @@ function removalMarker(root: AccountRoot, provider: string, name: string): strin
   return join(root.removing(provider), `${name}.json`)
 }
 
+const Removal = z.lazy(() => z.object({ withdrawal: z.string().optional() }))
+
+async function withdrawalAt(marker: string): Promise<string | undefined> {
+  const raw = await readOptionalFile(marker)
+  return raw === null ? undefined : Removal.parse(JSON.parse(raw)).withdrawal
+}
+
 /** Names whose removal waits; a marker is the whole record, read the same by every host. */
 async function removingNames(root: AccountRoot, provider: string): Promise<ReadonlySet<string>> {
   const files = await readdir(root.removing(provider)).catch(() => [])
@@ -208,7 +216,7 @@ export class HarnessAccounts {
   /** Credential revisions held a few seconds; every account change made here ends what it holds (`changing`). */
   private readonly revisions: CredentialRevisions
   /** The account changes asked for here and not yet over, by harness: the account each changes, null for the selection. */
-  private readonly underWay = new Map<string, Set<{ account: string | null; done: Promise<void> }>>()
+  private readonly underWay = new Map<string, Set<{ account: string | null; all: boolean; done: Promise<void> }>>()
   /** Serializes identity mutations per provider so selecting and deleting cannot race. */
   private readonly mutations = new Map<string, Promise<unknown>>()
   private readonly removalListeners = new Set<(harness: string, name: string, event: AccountRemovalEvent) => void>()
@@ -354,6 +362,7 @@ export class HarnessAccounts {
   async remove(harness: AccountHarness, name: string): Promise<AccountRemovalOutcome> {
     const outcome = await this.changing(harness, name, async (): Promise<AccountRemovalOutcome> => {
       const capability = this.selectable(harness)
+      if (await withdrawalAt(removalMarker(this.root, harness, name))) return { status: "pending" }
       // Removing credentials must never choose a different paying identity.
       // The user first selects another saved account or explicitly selects the
       // CLI login. Refusing also preserves selection if native deletion fails.
@@ -373,6 +382,18 @@ export class HarnessAccounts {
     return outcome
   }
 
+  /** Called under the provider lease. A withdrawal also applies to the selected name, without changing selection. */
+  async withdrawImport(capability: SelectableAccountCapability, name: string, withdrawal: string): Promise<boolean> {
+    const provider = capability.provider
+    const marker = removalMarker(this.root, provider, name)
+    const pending = await withdrawalAt(marker)
+    if (!pending) await publishFile(marker, JSON.stringify({ version: 1, withdrawal }), { mode: 0o600, dirMode: 0o700 })
+    if (await this.held(provider, name)) return !pending
+    if (pending && pending !== withdrawal) return false
+    await this.finishRemoval(capability, name, true)
+    return true
+  }
+
   /** Removals a quit left waiting finish now if nothing else holds them. */
   async completePendingRemovals(): Promise<void> {
     const providers = await readdir(this.root.removing()).catch(() => [])
@@ -385,7 +406,7 @@ export class HarnessAccounts {
   async keep(harness: AccountHarness, name: string): Promise<boolean> {
     const kept = await this.changing(harness, name, async () => {
       const marker = removalMarker(this.root, harness, name)
-      if (!existsSync(marker)) return false
+      if (!existsSync(marker) || await withdrawalAt(marker)) return false
       await rm(marker, { force: true })
       return true
     })
@@ -684,8 +705,8 @@ export class HarnessAccounts {
     // and taking the hold that keeps the account from being removed. Reading the credentials under it held every
     // other launch of the harness behind two Keychain reads.
     const select = async () => {
-      if (pinned) this.refuseRemoving(provider, pinned)
       const selection = pinned !== undefined ? pinned : await capabilitySelection(this.root, capability)
+      if (selection) this.refuseRemoving(provider, selection)
       // The CLI's own login is never Mako's to remove; only kept accounts are held.
       const hold = options.holder && capability.mode === "selectable" && selection !== null ? this.holds.hold(provider, selection, options.holder) : undefined
       return { selection, hold }
@@ -740,7 +761,7 @@ export class HarnessAccounts {
     // A change Mako is making to this account, or to the selection this launch follows, is decided before the input
     // is: asked for and not yet finished, it would otherwise be read half made, and the input let out under the
     // account being switched away from. Nothing is decided on a read such a change began under.
-    const changing = () => [...this.underWay.get(provider) ?? []].filter((change) => change.account === account || (change.account === null && wanted === undefined)).map((change) => change.done)
+    const changing = () => [...this.underWay.get(provider) ?? []].filter((change) => change.all || change.account === account || (change.account === null && wanted === undefined)).map((change) => change.done)
     for (;;) {
       const changes = changing()
       if (changes.length) {
@@ -756,6 +777,7 @@ export class HarnessAccounts {
     // Read again last: a switch another Mako on this root made while the revision was read must not let this input
     // out under the account switched away from.
     if (!await selected()) throw new ExecutionAccountChanged("selection")
+    if (launch.selection.kind === "selectable" && account !== "default" && this.removalPending(provider, account)) throw new ExecutionAccountChanged("credentials")
     if (capability) this.machine?.confirm(provider, wanted ?? null, capability.label)
   }
 
@@ -1032,9 +1054,10 @@ export class HarnessAccounts {
    * `run` as a change to `provider`'s accounts (a sign-in, a switch, a removal): no credential read held before it,
    * or while it runs, answers a prompt afterwards. Forgotten as it begins and as it ends, with nothing awaited
    * between the change and the forgetting. `account` is the account it changes, or null for the selection: input for
-   * that account, or for whichever is selected, isn't admitted until it is over.
+   * that account, or for whichever is selected, isn't admitted until it is over. An import batch can touch
+   * every pin, so it sets `all` before it reads the profiles under the lease.
    */
-  private changing<T>(provider: string, account: string | null, run: () => Promise<T>): Promise<T> {
+  changing<T>(provider: string, account: string | null, run: () => Promise<T>, all = false): Promise<T> {
     const task = this.mutate(provider, async () => {
       this.revisions.forget(provider)
       try {
@@ -1044,7 +1067,7 @@ export class HarnessAccounts {
       }
     })
     // Under way from the moment it is asked for, before its turn at the lease comes (`assertLaunch`).
-    const change = { account, done: task.then(() => undefined, () => undefined) }
+    const change = { account, all, done: task.then(() => undefined, () => undefined) }
     const changes = this.underWay.get(provider) ?? new Set()
     this.underWay.set(provider, changes)
     changes.add(change)
@@ -1077,17 +1100,19 @@ export class HarnessAccounts {
 
   private refuseRemoving(provider: string, name: string): void {
     if (this.removalPending(provider, name))
-      throw new Error("This account is being removed. Choose Keep to use it again.")
+      throw new Error("This account is being removed. Choose another account.")
   }
 
-  /** Delete the credentials and the marker. A failure leaves the account listed as it was. */
-  private async finishRemoval(capability: SelectableAccountCapability, name: string): Promise<Extract<AccountRemovalOutcome, { status: "removed" }>> {
+  /** Delete the credentials and the marker. A failed withdrawal stays fenced for a retry. */
+  private async finishRemoval(capability: SelectableAccountCapability, name: string, withdrawal = false): Promise<Extract<AccountRemovalOutcome, { status: "removed" }>> {
+    let removed = false
     try {
       const removal = await capability.removeAccount(name)
+      removed = true
       this.usage.forget(capability.provider, name)
       return { status: "removed", ...removal }
     } finally {
-      await rm(removalMarker(this.root, capability.provider, name), { force: true })
+      if (removed || !withdrawal) await rm(removalMarker(this.root, capability.provider, name), { force: true })
     }
   }
 
@@ -1100,8 +1125,11 @@ export class HarnessAccounts {
         if (!existsSync(marker)) return undefined
         const capability = this.capabilities.get(provider)
         if (capability?.mode !== "selectable" || await this.held(provider, name)) return undefined
+        const withdrawal = await withdrawalAt(marker)
+        if (withdrawal && await deviceCredentialMatches(capability, name, withdrawal))
+          return this.finishRemoval(capability, name, true)
         // Selected meanwhile by a Mako that doesn't refuse it: that choice keeps it.
-        if ((await this.root.readSelection(provider)) === name) {
+        if (withdrawal || (await this.root.readSelection(provider)) === name) {
           await rm(marker, { force: true })
           return { status: "kept" } satisfies AccountRemovalEvent
         }

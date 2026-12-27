@@ -4,6 +4,7 @@ import type { AccountUsage } from "../../contracts/accounts.js"
 import { claudeRuntime } from "./runtime.js"
 import { assertSealedLaunch } from "../sealed-launch.js"
 import { claudeModelEndpoint } from "./model-endpoint.js"
+import { hostWarn } from "../../base/host-log.js"
 import { heavy } from "../../base/heavy-packages.js"
 
 const PROBE_TIMEOUT_MS = 20_000
@@ -13,8 +14,7 @@ const PROBE_TIMEOUT_MS = 20_000
  * and stops without a prompt or a saved session. It refreshes the account's
  * sign-in the way Claude always does, so a token that expired since Claude
  * last ran reads again here, and the next direct read finds the new one.
- * The SDK marks the request experimental; a failure falls back to waiting
- * for the account's next run.
+ * A failed control request can still leave a new token in the store.
  */
 export async function claudeProbeUsage(
   env: NodeJS.ProcessEnv,
@@ -23,6 +23,10 @@ export async function claudeProbeUsage(
   // A probe signs in and refreshes the account's token: a sealed host holds it as it does a session.
   assertSealedLaunch("claude", claudeModelEndpoint, { env, cwd: tmpdir() })
   const runtime = claudeRuntime(env)
+  if (!runtime) {
+    hostWarn("claude", "Claude Code was unavailable to renew the login")
+    return null
+  }
   let release: () => void = () => {}
   const idle = new Promise<void>((resolve) => { release = resolve })
   // A prompt stream that never sends: Claude starts and waits, answering control requests.
@@ -37,7 +41,8 @@ export async function claudeProbeUsage(
       env,
       persistSession: false,
       settingSources: [],
-      pathToClaudeCodeExecutable: runtime && runtime.kind !== "bundled" ? runtime.executable : undefined,
+      // The bundled executable lives outside the packaged app archive.
+      pathToClaudeCodeExecutable: runtime.executable,
     },
   })
   let timer: ReturnType<typeof setTimeout> | undefined
@@ -53,7 +58,9 @@ export async function claudeProbeUsage(
     const usage = parse(JSON.stringify(response.rate_limits))
     if (response.subscription_type && usage.plan === undefined) usage.plan = response.subscription_type
     return usage
-  } catch {
+  } catch (error) {
+    const timedOut = error instanceof Error && error.message === "Claude did not report usage in time"
+    hostWarn("claude", "Claude Code did not answer the usage control request", { timedOut })
     return null
   } finally {
     clearTimeout(timer)

@@ -3790,7 +3790,7 @@ test("a grant or a revoke while signed in reads the sign-ins again, with nothing
       },
       fixture: false,
       jobs: new HostJobs(),
-      // Sharing is on by default; with no harnesses here, there's nothing of this Mac's to read.
+      // No harnesses here, so there is nothing of this Mac’s to read.
       harnessSignIns: (options) => new CloudSignInSync({ ...options, accounts: new HarnessAccounts(registry, new AccountRoot(join(scratch, "user"))), capabilities: registry }),
     }
   )
@@ -3806,7 +3806,7 @@ test("a grant or a revoke while signed in reads the sign-ins again, with nothing
   await cloud.approve(opened[0] ?? "")
   while (!(await account.deviceId())) await sleep(10)
   // As Settings reads it: an account without the cloud can't keep sign-ins there.
-  const read = z.object({ sharing: z.literal(true), blocked: z.string().optional() }).loose()
+  const read = z.object({ sharing: z.literal(false), blocked: z.string().optional() }).loose()
   assert.equal(read.parse(JSON.parse(z.string().parse(await methods.invoke("mako:cloud-sign-ins", [], "web", true)))).blocked, "no-cloud")
   shown.length = 0
   cloud.account.entitlements = ["cloud"]

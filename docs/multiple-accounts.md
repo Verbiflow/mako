@@ -27,6 +27,34 @@ Settings › Models' "When a model runs out" keeps two choices: **Ask me** (the 
 hold the work and show the one-click line. Only Ask me also raises the notice in Needs you. "Continue with the next" is
 gone; how that is migrated is under [Migrations](#migrations).
 
+## Accounts from another device
+
+On an enrolled desktop, turn on **Share agent accounts** under Settings › Devices & sync › Agent sign-ins
+to share the accounts you add here, including OAuth sign-ins and saved API keys, with your other devices.
+This works without cloud compute. If your account has cloud compute, the same switch also controls sharing
+sign-ins with cloud Threads. Each enrollment starts with device sharing off. Existing cloud sharing alone
+doesn’t authorize sharing with devices. You can stop cloud sharing without turning device sharing on.
+
+An enrolled device keeps a separate profile for each shared login it receives. The local selection stays as it was,
+even when an imported login goes away. A name collision gets a fresh local name. The provider's account and
+organization or workspace identify a login across renewals. Codex requires both a user ID and a workspace ID.
+Two different saved keys remain distinct, even when they belong to the same email address.
+
+The source shares access and keeps its refresh token. It checks expiring access even while Settings is closed.
+If the source is offline when access expires, that copy stops working until the source renews and shares access
+again. The receiving device reserves the pin after expiry. Only the same identity from the same enrollment
+can reclaim it.
+
+A device records which copies it imported and the enrollment they came from. It never publishes those copies back.
+When the device receives a withdrawal, it immediately blocks new launches with that login. Active work keeps
+its files until it releases them. Mako then removes unchanged copies and leaves any login the person replaced
+here alone.
+
+Cursor's saved default key arrives as a named account. A shell variable, the terminal's own login, OpenCode's
+observed provider database and Google Cloud Application Default Credentials stay outside this set. Antigravity's
+named Google and Gemini Enterprise logins share only access from their own token files. A cloud machine still
+requires a Gemini API key for Antigravity.
+
 ## Words
 
 - **Account**: one of the person's logins or keys for a harness, named in Settings › Accounts (`personal`,
@@ -567,4 +595,14 @@ retry the old device's request.
 After a lost reply, the next check reads the list again before removing
 anything. A restart or reconnect resumes unfinished work for the same
 enrollment once it has permission. Re-enabling sharing cancels the pending
-withdrawal. No timer runs while sharing is off.
+withdrawal. The timer stops once device cleanup finishes.
+
+### Device publications
+
+Sharing added accounts requires enrollment on the same Mako account. It works without a compute plan.
+Each computer publishes its own additions as a complete set. A write names the revision it read and
+proposes a new one. After a lost reply the next read shows whether that revision landed. A missing
+endpoint on an older gateway leaves imports alone. An empty set withdraws the sender’s copies.
+
+If the source stays offline past expiry, a rotating login becomes unavailable on the other computers
+until renewed access arrives. Cloud Threads still use their own sign-in and pin rules.

@@ -304,6 +304,15 @@ const XaiEntrySchema = z.lazy(() => z.object({
   user_id: z.string().min(1).optional(),
   email: z.string().min(1).optional(),
 }).catchall(z.json()))
+const DeviceEntry = z.lazy(() => z.object({
+  oidc_issuer: z.literal(XAI_ISSUER),
+  key: z.string().regex(/^[^\s\0]+$/),
+  email: z.string().min(1),
+  user_id: z.string().min(1).optional(),
+  principal_id: z.string().min(1).optional(),
+  team_id: z.string().min(1).optional(),
+  expires_at: z.union([z.number(), z.string()]).optional(),
+}))
 type XaiEntry = { id: string; entry: z.infer<typeof XaiEntrySchema> }
 
 /** The auth file's x.ai entries: the one the cloud can share, when there's exactly one. */
@@ -417,6 +426,23 @@ export function grokAccountCapability(root: AccountRoot, processes: DiscoveryPro
       principalFingerprint(await readOptionalFile(name === "default" ? grokAuthPath(env) : accountAuthPath(root, name)), GrokPrincipal),
     accountUsage: (name) => accountUsage(root, processes, name),
     shownReads: { everyMs: 5 * 60_000, reason: "Each read of its billing starts a Grok agent and opens a session on it." },
+    deviceAccounts: {
+      read: name => grokCloudSignIn.export(name === "default" ? process.env : { GROK_AUTH_PATH: accountAuthPath(root, name) }),
+      identity(payload) {
+        const [login] = xaiEntries(objectValue(payload.auth) ?? {})
+        if (!login?.entry.email || !GrokEntrySchema.safeParse(login.entry).success || grokRefreshToken(payload) || Object.keys(objectValue(payload.auth) ?? {}).length !== 1) return null
+        const entry = DeviceEntry.safeParse(login.entry).data
+        if (!entry || !login.id || login.id === "__proto__") return null
+        const expiresAt = instant(entry.expires_at)
+        if (entry.expires_at !== undefined && !expiresAt) return null
+        const principal = JSON.stringify([entry.user_id ?? entry.principal_id ?? entry.email, entry.team_id])
+        return { kind: "chain", principal, payload: { auth: { [login.id]: entry } }, expiresAt }
+      },
+      create: (name, signIn) => root.imported("grok", name, async () => {
+        await replaceFile(accountAuthPath(root, name), JSON.stringify(signIn.payload.auth))
+      }),
+      update: (name, signIn) => replaceFile(accountAuthPath(root, name), JSON.stringify(signIn.payload.auth)),
+    },
     cloudSignIn: grokCloudSignIn,
   }
 }

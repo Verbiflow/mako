@@ -7,7 +7,7 @@ import type { DeviceAccessView } from "@mako/host/contracts/device-access"
 import type { DeviceTrustView } from "@mako/host/contracts/device-trust"
 import type { MachineSetup } from "@mako/host/contracts/machine-setups"
 import { wakeTrouble, type WakeDevice } from "@mako/protocol/wake"
-import { BrowserRow, Browsers, SignedOutView } from "@/components/settings/account-section"
+import { AccountSection, BrowserRow, Browsers, SignedOutView } from "@/components/settings/account-section"
 import { DeviceAccessPanel } from "@/components/settings/device-access"
 import { DeviceGrantsPanel } from "@/components/settings/device-grants"
 import { Devices, MachineJoined, MachineSteps, MachineWaiting, type DevicesProps, type MachineSheetProps } from "@/components/settings/devices"
@@ -479,4 +479,35 @@ assert.match(text(renderToStaticMarkup(<SignedOutView state={{ status: "signed-o
   assert.equal(toasts().length, 1, "this device's own join isn't said to it")
 }
 
-console.log("Account devices pane: every device with its kind, health, runs and joining, Remove's and Add a machine's words and lines, the machine that joined, Wake as it goes, use from elsewhere, trusted devices, browsers, a reused sign-out and a join's toast")
+// A cloud report may still be in memory when compute access changes.
+function accountPane(entitlements: string[], kind: "desktop" | "browser" = "desktop", kept: "keychain" | "fixture" = "keychain", deviceSharing = true) {
+  cloudAccountStore.set({
+    account: {
+      cloud: "cloud.example.com",
+      state: {
+        status: "signed-in", kept, connection: "connected",
+        account: { id: "ada", name: "Ada", email: "ada@example.com", image: null, entitlements },
+        device: { id: MAC, kind, name: "Studio", platform: "macOS", appVersion: null, enrolledBy: "browser", createdAt: minutesAgo(10), lastSeenAt: minutesAgo(1) },
+      },
+    },
+    signIns: { sharing: true, enrollment: MAC, deviceSharing, harnesses: [{ harness: "cursor", status: "sent", label: "Shared sign-in", expiresAt: null }] },
+  })
+  return renderToStaticMarkup(<TooltipProvider><AccountSection /></TooltipProvider>)
+}
+for (const entitlements of [[], ["cloud"]]) {
+  const pane = accountPane(entitlements)
+  assert.match(pane, /aria-label="Share agent accounts"/)
+  assert.match(text(pane), /including OAuth sign-ins and saved API keys, with your other devices/)
+  assert.match(text(pane), /Each device keeps its own account selection/)
+  assert.match(text(pane), /may need to be online/)
+  for (const detail of ["also controls sharing with cloud Threads", "Shared sign-in", "Handing off"]) {
+    assert.equal(text(pane).includes(detail), entitlements.includes("cloud"), detail)
+  }
+  const legacy = accountPane(entitlements, "desktop", "keychain", false)
+  assert.match(legacy, /aria-label="Share agent accounts" aria-checked="false"/)
+  assert.equal(text(legacy).includes("Stop sharing with cloud Threads"), entitlements.includes("cloud"))
+  assert.doesNotMatch(accountPane(entitlements, "browser"), /Share agent accounts/)
+  assert.doesNotMatch(accountPane(entitlements, "desktop", "fixture"), /Share agent accounts/)
+}
+
+console.log("Account devices pane: every device with its kind, health, runs and joining, Remove's and Add a machine's words and lines, the machine that joined, Wake as it goes, use from elsewhere, trusted devices, account sharing, browsers, a reused sign-out and a join's toast")

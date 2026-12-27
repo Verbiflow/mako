@@ -363,7 +363,7 @@ else process.exit(1);
     },
   }
   const choicePath = join(root, "data", "cloud", "sign-ins.json")
-  // An older build's "off" was about sharing access alone; it isn't carried over.
+  // An older build's opt-out stays off until the person agrees.
   await write(choicePath, JSON.stringify({ version: 1, sharing: false }))
   const sync = new CloudSignInSync({ accounts: new HarnessAccounts(registry, accountRoot), capabilities: registry, store, dataRoot: join(root, "data"), onChange: () => {} })
   const row = (of: Awaited<ReturnType<typeof sync.check>>, harness: CloudSignInHarness) => of.harnesses.find((entry) => entry.harness === harness)
@@ -377,8 +377,10 @@ else process.exit(1);
     }
   }
 
-  let synced = await sync.check()
-  assert.equal(synced.sharing, true, "sharing is on unless the person turns it off")
+  assert.equal((await sync.check()).sharing, false)
+  assert.equal(calls.length, 0)
+  let synced = await sync.share(true)
+  assert.equal(synced.sharing, true)
   assert.deepEqual(calls.sort(), ["put cursor", "put devin", "share claude", "share codex", "share grok", "share opencode"], "keys go as they are; a rotating sign-in is shared whole")
   for (const harness of ["claude", "codex", "grok", "opencode"] as const) {
     assert.equal(row(synced, harness)?.rotates, true)
@@ -390,12 +392,12 @@ else process.exit(1);
   assert.deepEqual(Object.keys(JsonObject.parse(cloud.get("grok")?.payload.auth)), ["https://auth.x.ai::client"], "another issuer's Grok sign-in stays here")
   const saved = JSON.parse(await readFile(choicePath, "utf8"))
   assert.equal(saved.version, 2)
-  assert.equal(saved.sharing, undefined, "no choice was made, so none is written")
+  assert.equal(saved.sharing, true)
   assert.equal(saved.inStep.codex.token, chainFingerprint("codex-refresh-secret"))
   calls.length = 0
   await sync.check()
   assert.deepEqual([...calls], [], "nothing changed, nothing sent")
-  console.log("ok  this Mac's sign-ins seed the cloud: rotating ones whole, keys as they are, with sharing on by default")
+  console.log("ok  this Mac's sign-ins seed the cloud: rotating ones whole, keys as they are, after opt-in")
 
   // The cloud refreshes all four while this Mac is away: each pair is written where its harness reads it.
   const cloudTokens = { claude: refresh("claude"), codex: refresh("codex"), grok: refresh("grok"), opencode: refresh("opencode") }

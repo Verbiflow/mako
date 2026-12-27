@@ -174,7 +174,19 @@ export class AccountRoot {
    * `prepare`d. A failure on the way removes it, so a sign-in that never started leaves no account behind.
    */
   async started<T>(provider: string, name: string, prepare: (dir: string) => Promise<T>): Promise<T> {
-    const dir = this.dir(provider, cleanAccountName(name))
+    return this.stage(provider, cleanAccountName(name), prepare)
+  }
+
+  /** Imports may also have a key account's name. Only publish the row once the whole profile is readable. */
+  async imported(provider: string, name: string, prepare: (dir: string) => Promise<void>): Promise<void> {
+    await this.stage(provider, name, async dir => {
+      await prepare(dir)
+      await clearLoginPending(dir)
+    })
+  }
+
+  private async stage<T>(provider: string, name: string, prepare: (dir: string) => Promise<T>): Promise<T> {
+    const dir = this.dir(provider, name)
     await mkdir(this.provider(provider), { recursive: true, mode: 0o700 })
     await mkdir(dir, { mode: 0o700 })
     try {
@@ -468,6 +480,10 @@ export function parseUsageReset(value: JsonValue | undefined): number | null {
 }
 
 export interface JwtClaims {
+  workspace?: string
+  ambiguous?: true
+  subject?: string
+  userId?: string
   email?: string
   accountId?: string
   /** Unix ms from `exp`. */
@@ -490,12 +506,19 @@ export function jwtClaims(token: string | undefined): JwtClaims {
       : null
     const email =
       stringValue(fields.get("email")) ?? stringValue(profile?.get("email"))
-    const accountId =
-      stringValue(fields.get("chatgpt_account_id")) ??
-      stringValue(nested?.get("chatgpt_account_id")) ??
-      stringValue(firstOrganization?.get("id"))
+    const outerWorkspace = stringValue(fields.get("chatgpt_account_id"))
+    const nestedWorkspace = stringValue(nested?.get("chatgpt_account_id"))
+    const workspace = outerWorkspace ?? nestedWorkspace
+    const accountId = workspace ?? stringValue(firstOrganization?.get("id"))
     const expiry = numberValue(fields.get("exp"))
     const claims: JwtClaims = {}
+    const subject = stringValue(fields.get("sub"))
+    const outerUser = stringValue(fields.get("chatgpt_user_id"))
+    const userId = stringValue(nested?.get("chatgpt_user_id")) ?? outerUser
+    if (workspace) claims.workspace = workspace
+    if ((nestedWorkspace && workspace !== nestedWorkspace) || (outerUser && userId !== outerUser)) claims.ambiguous = true
+    if (subject) claims.subject = subject
+    if (userId) claims.userId = userId
     if (email !== undefined) claims.email = email
     if (accountId !== undefined) claims.accountId = accountId
     if (expiry !== undefined) claims.expiresAt = expiry * 1000

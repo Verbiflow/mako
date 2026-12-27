@@ -5,6 +5,7 @@ import { HostFailureError } from "../../contracts/provider-failure.js"
 import { hostFetch } from "../../base/host-fetch.js"
 import { z } from "zod"
 import type { SDKRateLimitInfo } from "@anthropic-ai/claude-agent-sdk"
+import { UsageProbes } from "../usage-probes.js"
 import { claudeProbeUsage } from "./usage-probe.js"
 import { claimClaudeReset, ClaudeResetSignedOut, parseCedarEmber } from "./reset-credits.js"
 import { createHash } from "node:crypto"
@@ -162,6 +163,8 @@ function parseClaudeLogin(contents: string): Pick<HarnessAccount, "email" | "ide
 }
 
 interface ClaudeCredential {
+  revision?: string
+  fingerprint?: string
   accessToken?: string
   /** "pro", "max", "team" — Claude writes the plan beside the token. */
   plan?: string
@@ -170,8 +173,13 @@ interface ClaudeCredential {
 function parseCredential(contents: string): ClaudeCredential {
   const oauth = valueFields(jsonFields(contents).get("claudeAiOauth"))
   const credential: ClaudeCredential = {}
+  const refresh = stringValue(oauth?.get("refreshToken"))
   const accessToken = stringValue(oauth?.get("accessToken"))
   const plan = stringValue(oauth?.get("subscriptionType"))
+  if (accessToken && refresh) {
+    credential.revision = credentialFingerprint([accessToken, refresh])
+    credential.fingerprint = chainFingerprint(refresh)
+  }
   if (accessToken !== undefined) credential.accessToken = accessToken
   if (plan !== undefined) credential.plan = plan
   return credential
@@ -613,21 +621,37 @@ async function accountEnv(
   return env
 }
 
-/** `probe`: an expired stored token is asked through a short-lived Agent SDK process, which a background read never starts. */
-async function usageForEnv(env: NodeJS.ProcessEnv, probe = true): Promise<AccountUsage> {
+async function usageCredential(env: NodeJS.ProcessEnv): Promise<ClaudeCredential> {
   const raw = await readCredentials(env)
-  let credential: ClaudeCredential = {}
   try {
-    if (raw) credential = parseCredential(raw)
+    return raw ? parseCredential(raw) : {}
   } catch {
-    // A corrupt credentials file reads as no credentials, not a crash.
+    return {}
   }
+}
+
+// Claude takes its own refresh lock. A device export, a reset and a look at usage can all want the same start.
+async function probeUsage(probes: UsageProbes, env: NodeJS.ProcessEnv, rejected?: string): Promise<AccountUsage | null> {
+  const current = await usageCredential(env)
+  if (!current.revision || !current.fingerprint || (rejected && current.accessToken !== rejected)) return null
+  return probes.read(credentialScope(env).dir, current.revision, current.fingerprint, () => claudeProbeUsage(childProcessEnv(env), parseClaudeUsage))
+}
+
+/** Background reads never start Claude. Only a direct refusal warrants a probe on demand. */
+async function usageForEnv(env: NodeJS.ProcessEnv, probes?: UsageProbes): Promise<AccountUsage> {
+  let credential = await usageCredential(env)
   const token = credential.accessToken
   if (!token) return { status: "missing-credentials" }
   let usage = await claudeOAuthUsage(token, "Claude Code")
-  // The stored token expired since Claude last ran; Claude refreshes its own.
-  if (usage.status === "stale-token" && probe)
-    usage = (await claudeProbeUsage(childProcessEnv(env), parseClaudeUsage)) ?? usage
+  if (usage.status === "stale-token" && probes) {
+    const reading = credential.revision ? await probeUsage(probes, env, token) : null
+    // Startup can rotate the pair even when the experimental control request fails or reports no limits.
+    credential = await usageCredential(env)
+    if (!credential.accessToken) return { status: "missing-credentials" }
+    if (reading?.status === "ok") usage = reading
+    else if (credential.accessToken !== token) usage = await claudeOAuthUsage(credential.accessToken, "Claude Code")
+    if (usage.status === "stale-token") return { status: "missing-credentials" }
+  }
   return usage.plan === undefined && credential.plan !== undefined
     ? { ...usage, plan: credential.plan }
     : usage
@@ -671,11 +695,11 @@ export async function claudeOAuthUsage(
  * Claude stores is used as its usage read uses it; one Claude has let lapse is refreshed by a short Claude start, as
  * that read does, and the claim is sent once more with the same attempt.
  */
-async function useResetCredit(root: AccountRoot, name: string, attempt: string, credit?: string): Promise<ResetCreditOutcome> {
-  const env = await usageEnv(root, name)
+async function useResetCredit(root: AccountRoot, probes: UsageProbes, name: string, attempt: string, credit?: string): Promise<ResetCreditOutcome> {
+  const env = accountBase(root, name)
   const organization = stringValue(valueFields(jsonFields(await readOptionalFile(claudeState(env)) ?? "{}").get("oauthAccount"))?.get("organizationUuid"))
   if (!organization) throw new Error("Claude Code's sign-in names no organization. Sign in to this account again in Settings → Agents.")
-  const grant = credit ?? await firstGrant(env)
+  const grant = credit ?? await firstGrant(env, probes)
   if (!grant) return "no-credit"
   const token = async () => {
     const raw = await readCredentials(env)
@@ -688,7 +712,7 @@ async function useResetCredit(root: AccountRoot, name: string, attempt: string, 
   } catch (error) {
     if (!(error instanceof ClaudeResetSignedOut)) throw error
     // Claude rotates its token itself: a short start refreshes the stored one, and the claim goes again.
-    await claudeProbeUsage(childProcessEnv(env), parseClaudeUsage)
+    await probeUsage(probes, env)
     try {
       return await claimClaudeReset(await token(), organization, grant, attempt)
     } catch (again) {
@@ -699,8 +723,8 @@ async function useResetCredit(root: AccountRoot, name: string, attempt: string, 
 }
 
 /** The reset a claim with none chosen spends: the first kind the account's reading offers. */
-async function firstGrant(env: NodeJS.ProcessEnv): Promise<string | undefined> {
-  const usage = await usageForEnv(env)
+async function firstGrant(env: NodeJS.ProcessEnv, probes: UsageProbes): Promise<string | undefined> {
+  const usage = await usageForEnv(env, probes)
   return usage.status === "ok" ? usage.resetCredits?.options?.[0]?.id : undefined
 }
 
@@ -708,10 +732,6 @@ function accountBase(root: AccountRoot, name: string, base: NodeJS.ProcessEnv = 
   const env = nativeEnv(base)
   if (name !== "default") env.CLAUDE_CONFIG_DIR = root.dir("claude", name)
   return env
-}
-
-async function usageEnv(root: AccountRoot, name: string, base: NodeJS.ProcessEnv = process.env): Promise<NodeJS.ProcessEnv> {
-  return accountBase(root, name, base)
 }
 
 function claudeState(env: NodeJS.ProcessEnv): string {
@@ -722,6 +742,21 @@ const ClaudeOauthSchema = z.lazy(() => z.object({ accessToken: z.string().min(1)
 const ClaudeAccountSchema = z.lazy(() => z.object({ emailAddress: z.string().optional() }).catchall(z.json()))
 const ClaudeCredentialsSchema = z.lazy(() => z.object({ claudeAiOauth: ClaudeOauthSchema }))
 const ClaudeStateSchema = z.lazy(() => z.object({ oauthAccount: ClaudeAccountSchema }))
+const DeviceAccess = z.lazy(() => z.object({
+  oauth: z.object({
+    accessToken: z.string().regex(/^[^\s\0]+$/),
+    expiresAt: z.number().positive().optional(),
+    scopes: z.array(z.string()).optional(),
+    subscriptionType: z.string().nullish(),
+    rateLimitTier: z.string().nullish(),
+  }),
+  account: z.object({
+    accountUuid: z.string().min(1).optional(),
+    emailAddress: z.string().min(1).optional(),
+    organizationUuid: z.string().min(1).optional(),
+  }),
+}))
+
 const ClaudeSignInSchema = z.lazy(() => z.object({ oauth: ClaudeOauthSchema, account: ClaudeAccountSchema.nullish() }))
 
 /**
@@ -788,6 +823,17 @@ const claudeMirror: CloudSignInMirror = {
   },
 }
 
+/** A device copy can run Claude, but only its source renews the login. Preserve unrelated Keychain entries. */
+async function writeDeviceAccess(env: NodeJS.ProcessEnv, oauth: JsonValue | undefined): Promise<void> {
+  const scope = credentialScope(env)
+  const source = await readCredentialSource(scope)
+  const existing = source ? objectValue(JSON.parse(source.contents)) : {}
+  if (!existing || claudeRefreshToken({ oauth: existing.claudeAiOauth ?? null })) throw new Error("Claude's sign-in changed.")
+  const next = JSON.stringify({ ...existing, claudeAiOauth: oauth })
+  if (onMac() && source?.store !== "file") await writeKeychain(scope.service, next, scope.account)
+  else await replaceFile(join(scope.dir, ".credentials.json"), next)
+}
+
 export const claudeCloudSignIn: CloudSignInCapability = {
   mirror: claudeMirror,
   async export(env) {
@@ -821,6 +867,7 @@ export const claudeCloudSignIn: CloudSignInCapability = {
 
 /** Claude Code's accounts: its own login, and those Mako keeps in `root`. */
 export function claudeAccountCapability(root: AccountRoot): SelectableAccountCapability {
+  const probes = new UsageProbes("claude")
   return {
     provider: "claude",
     mode: "selectable",
@@ -836,12 +883,34 @@ export function claudeAccountCapability(root: AccountRoot): SelectableAccountCap
     accountEnv: (selection, base) => accountEnv(root, selection, base),
     selectedAccount: (selection, env) =>
       ({ name: selection ?? "default", dir: defaultHome(env) }),
-    accountUsage: async (name) => usageForEnv(await usageEnv(root, name)),
-    useResetCredit: (name, attempt, credit) => useResetCredit(root, name, attempt, credit),
+    accountUsage: (name) => usageForEnv(accountBase(root, name), probes),
+    usageProbes: probes,
+    refreshForExport: async (name) => { await probeUsage(probes, accountBase(root, name)) },
+    useResetCredit: (name, attempt, credit) => useResetCredit(root, probes, name, attempt, credit),
     usedElsewhere: {
       everyMs: 5 * 60_000,
       reason: localWords("Claude on the web, the desktop app and the phone spend the same plan limits and leave nothing on this Mac."),
-      read: async (name) => usageForEnv(await usageEnv(root, name), false),
+      read: (name) => usageForEnv(accountBase(root, name)),
+    },
+    deviceAccounts: {
+      read: name => claudeCloudSignIn.export(accountBase(root, name)),
+      identity(payload) {
+        const signIn = DeviceAccess.safeParse(payload)
+        const principal = claudeMirror.principal(payload)
+        if (!signIn.success || !principal || claudeRefreshToken(payload)) return null
+        const organization = stringValue(signIn.data.account?.organizationUuid)
+        return { kind: "chain", principal: JSON.stringify([organization, principal]), payload: signIn.data, expiresAt: instant(signIn.data.oauth.expiresAt) }
+      },
+      create: (name, signIn) => root.imported("claude", name, async dir => {
+        const env = accountBase(root, name)
+        // A scoped Keychain item can outlive its folder. Never take it over.
+        if (await readCredentials(env) !== null) throw new Error("Claude already has a sign-in here.")
+        await recordAccountHome(dir, join(homedir(), HOME))
+        await replaceFile(join(dir, ".claude.json"), JSON.stringify({ hasCompletedOnboarding: true, oauthAccount: signIn.payload.account }))
+        await writeDeviceAccess(env, signIn.payload.oauth)
+      }),
+      access: payload => payload.oauth,
+      update: (name, signIn) => writeDeviceAccess(accountBase(root, name), signIn.payload.oauth),
     },
     cloudSignIn: claudeCloudSignIn,
     credentialRevision: async (name, base = process.env, hold = unheld) => {

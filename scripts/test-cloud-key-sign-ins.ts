@@ -4,6 +4,7 @@ import { syncBuiltinESMExports } from "node:module"
 import os from "node:os"
 import { join } from "node:path"
 import { mock } from "node:test"
+import { deviceAccounts } from "@mako/host/harnesses/device-accounts"
 import { memorySecrets } from "@mako/host/base/secrets"
 import { antigravityAccounts } from "@mako/host/harnesses/antigravity/accounts"
 import { devinCloudSignIn } from "@mako/host/harnesses/devin/accounts"
@@ -90,6 +91,43 @@ function cloud() {
 const row = (state: CloudSignInsState, harness: string) => state.harnesses.find((entry) => entry.harness === harness)
 const said = (state: CloudSignInsState) => JSON.stringify(state)
 
+/** A peer's key cannot leak to a machine through selection, fallback or a pin. */
+async function deviceOnlyKey() {
+  const source = harnessesOn(new AccountRoot(join(root, "source")))
+  const recipient = harnessesOn(new AccountRoot(join(root, "recipient")))
+  await source.accounts.addApiKey("antigravity", AGY_KEY)
+  const local = deviceAccounts(source.accounts, source.registry, "source", () => true)
+  const peers = (await local.list()).map(({ account, kind, id, signIn }) => ({ account, kind, id, signIn }))
+  const name = peers.find(entry => entry.signIn.harness === "antigravity")?.account
+  assert.ok(name)
+  const remote = cloud()
+  const pin = { harness: "antigravity", account: name }
+  remote.wanted.push(pin)
+  remote.pinned.push(pin)
+  let republished = false
+  const sync = new CloudSignInSync({
+    accounts: recipient.accounts, capabilities: recipient.registry, dataRoot: join(root, "peer-data"), onChange: () => {},
+    store: {
+      ...remote.store,
+      deviceSignIns: async () => ({ mine: null, revision: null, peers }),
+      publishDeviceSignIns: async () => { republished = true },
+    },
+  })
+  try {
+    await sync.share(true, (await sync.check()).enrollment)
+    assert.ok(await deviceAccounts(recipient.accounts, recipient.registry, "recipient", () => true).isImported("antigravity", name))
+    assert.equal(remote.put.size, 0, "unselected key fallback")
+    await recipient.accounts.select("antigravity", name)
+    await sync.check()
+    assert.equal(remote.put.size, 0, "selected key")
+    assert.equal(remote.accounts.size, 0, "machine pin")
+    assert.equal(republished, false)
+    console.log("ok  an imported key stays out of machine fallback, selection, pins and device re-export")
+  } finally {
+    sync.stop()
+  }
+}
+
 /** Two enrollments with the same named slot. Only the first one opted out. */
 async function withdrawals() {
   const capabilities = new ProviderRegistry<ProviderAccountCapability>()
@@ -155,7 +193,7 @@ async function withdrawals() {
       continue
     }
     if (interrupt === "checking") {
-      const checking = sync.check()
+      const checking = sync.share(true)
       await entered.promise
       const off = sync.share(false)
       scope = "b"
@@ -200,8 +238,66 @@ async function withdrawals() {
   console.log("ok  withdrawals survive restart, recheck ownership and stop at a changed enrollment or later choice")
 }
 
+async function enrollmentConsent() {
+  const { registry, accounts } = harnessesOn(new AccountRoot(join(root, "consent")))
+  await accounts.addApiKey("antigravity", AGY_KEY)
+  const dataRoot = join(root, "consent-data")
+  let owner = "account-a/device-1"
+  const published: string[] = []
+  const remote = cloud()
+  let compute = false
+  const store: CloudSignInStore = {
+    ...remote.store,
+    enrollment: () => owner,
+    blocked: async () => compute ? undefined : "no-cloud",
+    deviceSignIns: async () => ({ mine: null, revision: null, peers: [] }),
+    publishDeviceSignIns: async write => { if (write.entries.length) published.push(owner) },
+  }
+  const open = () => new CloudSignInSync({ accounts, capabilities: registry, dataRoot, store, onChange: () => {} })
+  let sync = open()
+  const initial = await sync.check()
+  assert.equal(initial.deviceSharing, false)
+  assert.ok(initial.enrollment)
+  await sync.share(true)
+  assert.equal(published.length, 0, "cloud setup cannot enable device sharing")
+  await sync.share(true, initial.enrollment)
+  assert.deepEqual(published, [owner], "approved without compute")
+  sync.stop()
+  sync = open()
+  assert.equal((await sync.check()).deviceSharing, true)
+  assert.equal(published.length, 2)
+  compute = true
+  for (owner of ["account-b/device-1", "account-a/device-2"]) {
+    assert.equal((await sync.check()).sharing, false)
+    assert.equal((await sync.share(true, initial.enrollment)).deviceSharing, false)
+    assert.equal(remote.put.size, 0)
+    assert.equal(published.length, 2)
+  }
+  owner = "account-a/device-1"
+  await sync.share(false, initial.enrollment)
+  sync.stop()
+  sync = open()
+  assert.equal((await sync.check()).deviceSharing, false)
+  assert.equal(published.length, 2)
+  sync.stop()
+  const path = join(dataRoot, "cloud", "sign-ins.json")
+  const shared = { enrollment: initial.enrollment, sent: {}, since: {} }
+  for (const sharing of [true, false]) {
+    await writeFile(path, JSON.stringify({ version: 2, sharing, shared }))
+    sync = open()
+    const migrated = await sync.check()
+    assert.equal(migrated.sharing, sharing, "the legacy machine choice survives for this enrollment")
+    assert.equal(migrated.deviceSharing, false, "legacy approval never includes device accounts")
+    assert.equal(published.length, 2)
+    sync.stop()
+  }
+  console.log("ok  sharing requires approval for this account and enrollment, including after a restart")
+}
+
 try {
+  await enrollmentConsent()
   await withdrawals()
+  await deviceOnlyKey()
   // The Mac: each harness's key account, saved as Settings saves a pasted key.
   const macRoot = new AccountRoot(join(mac, ".mako"))
   const { registry, accounts } = harnessesOn(macRoot)
@@ -217,7 +313,8 @@ try {
   }, dataRoot: join(root, "data"), onChange: () => {} })
 
   // Signed in to Antigravity with Google alone (no key): nothing goes, and Settings says why in one quiet line.
-  let state = await sync.check()
+  await sync.check()
+  let state = await sync.share(true)
   assert.ok((await sync.current()).harnesses.length)
   scope = "another/device"
   assert.equal((await sync.current()).harnesses.length, 0)
@@ -225,9 +322,9 @@ try {
   assert.equal((await sync.current()).harnesses.length, 0)
   scope = "account/device"
   assert.equal(row(state, "antigravity")?.status, "signed-out")
-  assert.match(row(state, "antigravity")?.note ?? "", /Gemini API key; a Google, Gemini Enterprise or Agent Platform sign-in stays on this (Mac|computer)/)
+  assert.match(row(state, "antigravity")?.note ?? "", /Gemini API key\. Cloud machines cannot use Google, Gemini Enterprise or Agent Platform sign-ins/)
   assert.ok(!fake.put.has("antigravity"))
-  console.log("ok  Antigravity without a key sends nothing, and says its Google sign-in stays on this Mac")
+  console.log("ok  Antigravity without a key sends nothing to a cloud machine")
 
   await accounts.addApiKey("antigravity", AGY_KEY)
   await accounts.addApiKey("claude", CLAUDE_KEY)
@@ -484,7 +581,7 @@ try {
     const open = () => new CloudSignInSync({ accounts, capabilities: registry, store, dataRoot, onChange: () => {} })
     const puts = () => calls.filter((call) => call === "put antigravity").length
     const first = open()
-    await first.check()
+    await first.share(true)
     await first.check()
     assert.equal(puts(), 1)
     first.stop()

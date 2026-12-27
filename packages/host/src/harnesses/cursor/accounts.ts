@@ -26,7 +26,7 @@ import type { JsonValue } from "../../contracts/json.js"
 import type { SelectableAccountCapability } from "../account-capability.js"
 import { placeSecret, removeSecret, type CloudSignInCapability, type CloudSignInPayload } from "../cloud-sign-in.js"
 import { CURSOR_ACCOUNT_ENV, type CursorSdkAuth } from "./sdk/auth.js"
-import type { CursorAccountKeys, StoredCursorCredential } from "./sdk/credentials.js"
+import { parseCursorApiKey, type CursorAccountKeys, type StoredCursorCredential } from "./sdk/credentials.js"
 import { CURSOR_SDK_AUTH_FILE } from "./sdk/models.js"
 import { CURSOR_API_KEY_URL } from "./connection.js"
 
@@ -414,6 +414,35 @@ export function createCursorAccountCapability(
       return { stillValid }
     },
     selectedAccount: (selection) => ({ name: selection ?? "default" }),
+    deviceAccounts: {
+      async list() {
+        return ["default", ...await keys.names()].map(name => ({ name, harness: "cursor", dir: "", active: false, source: "mako" }))
+      },
+      async read(name) {
+        const credential = name === "default" ? await keys.defaultCredential() : await keys.store(name).load()
+        if (!credential) return null
+        const { apiKey, expiresAt, email } = credential
+        const payload: CloudSignInPayload = { apiKey }
+        if (expiresAt) payload.expiresAt = expiresAt
+        if (email) payload.email = email
+        return { label: email ?? null, expiresAt: expiresAt ?? null, payload }
+      },
+      identity(payload) {
+        const parsed = CursorSignInSchema.safeParse(payload)
+        if (!parsed.success) return null
+        const { apiKey, expiresAt } = parsed.data
+        if (expiresAt !== undefined && !Number.isFinite(Date.parse(expiresAt))) return null
+        if (!parsed.data.email && parsed.data.email !== undefined) return null
+        const principal = parseCursorApiKey(apiKey)
+        return { kind: "native", principal, payload: { ...parsed.data, apiKey: principal }, expiresAt: expiresAt ?? null }
+      },
+      async create(name, signIn) {
+        const store = keys.store(name)
+        if (await store.load()) throw new Error("Cursor already has a key here.")
+        // Only the device that minted a browser key may revoke it on removal.
+        await store.save({ version: 1, method: "pasted", savedAt: new Date().toISOString(), ...CursorSignInSchema.parse(signIn.payload) })
+      },
+    },
     cloudSignIn: cursorCloudSignIn(auth, keys),
     credentialRevision: async (name, env) => {
       if (name !== "default") {

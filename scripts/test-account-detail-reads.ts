@@ -18,7 +18,7 @@ mock.method(performance, "now", () => Date.now())
 const device: CloudDevice = { id: "00000000-0000-4000-8000-000000000001", kind: "desktop", name: "Fixture", platform: "test", appVersion: "0.0.0", enrolledBy: "browser", createdAt: "2026-11-01T00:00:00Z", lastSeenAt: "2026-11-01T00:00:00Z" }
 const account = (id: string): CloudAccount => ({ cloud: "https://fixture.invalid", state: { status: "signed-in", account: { id, name: "Fixture", email: "person@example.com", image: null, entitlements: ["cloud"] }, device, connection: "connected", kept: "fixture" } })
 const browser: CloudBrowserSession = { id: "browser", method: "local", browser: "Fixture", os: "test", signedInAt: "2026-11-01T00:00:00Z", signedInFrom: null, lastSeenAt: "2026-11-01T00:00:00Z", lastSeenFrom: null, expiresAt: "2026-12-01T00:00:00Z" }
-const signIns: CloudSignInsState = { sharing: true, harnesses: [] }
+const signIns: CloudSignInsState = { sharing: true, deviceSharing: true, enrollment: device.id, harnesses: [] }
 const calls = { devices: 0, browsers: 0, signIns: 0, share: 0 }
 let deviceReply: Promise<{ devices: CloudDevice[]; current: string }> | undefined
 let browserFault: Error | false | undefined
@@ -26,7 +26,11 @@ const bridge = {
   cloudDevices: async () => { calls.devices++; return deviceReply ?? { devices: [device], current: device.id } },
   cloudBrowserSessions: async () => { calls.browsers++; if (browserFault !== undefined) throw browserFault; return [browser] },
   cloudSignIns: async () => { calls.signIns++; return signIns },
-  cloudSignInsShare: async (sharing: boolean) => { calls.share++; return { ...signIns, sharing } },
+  cloudSignInsShare: async (sharing: boolean, enrollment?: string) => {
+    assert.equal(enrollment, device.id)
+    calls.share++
+    return { ...signIns, sharing, deviceSharing: sharing }
+  },
 } satisfies Pick<MakoBridge, "cloudDevices" | "cloudBrowserSessions" | "cloudSignIns" | "cloudSignInsShare">
 Object.assign(page, { mako: bridge })
 const { cloudAccount, cloudAccountStore, heardAccountEvent, watchAccountDetail } = await import("../src/state/cloud-account")
@@ -62,9 +66,10 @@ try {
   }
   assert.equal(cloudAccountStore.get().joined?.id, device.id, "the device join is admitted while hidden")
   assert.equal(total(), hiddenAt, "neither periodic nor device-event detail reads run hidden")
-  await cloudAccount.shareSignIns(false)
+  await cloudAccount.shareSignIns(false, device.id)
   assert.equal(calls.share, 1, "an explicit action remains immediate while hidden")
   assert.equal(cloudAccountStore.get().signIns?.sharing, false)
+  assert.equal(cloudAccountStore.get().signIns?.deviceSharing, false)
   visible(true); page.dispatchEvent(new Event("focus")); page.dispatchEvent(new Event("pageshow")); page.dispatchEvent(new Event("focus"))
   await tick(0)
   assert.equal(total(), hiddenAt + 3, "one return catch-up per active key, not per signal or duplicate consumer")
@@ -127,6 +132,12 @@ try {
   assert.deepEqual(candidate, { total: 6, hidden: 0 })
   assert.equal(pageRefetch().readings().pending, 0)
   assert.equal(pageRefetch().readings().activeKeys, 0)
+  cloudAccountStore.set({ signIns })
+  const pending = cloudAccount.shareSignIns(true, device.id)
+  cloudAccountStore.set({ signIns: { enrollment: "replacement", sharing: false, deviceSharing: false, harnesses: [] } })
+  await pending
+  assert.equal(cloudAccountStore.get().signIns?.deviceSharing, false, "an older enrollment’s reply cannot turn sharing on")
+
   console.log(JSON.stringify({ baseline, candidate, proof: "controlled five-minute hidden schedule across three actual account detail loaders, not measured host CPU/latency or simultaneous Settings tabs" }))
   console.log("account detail reads: shared keys, hidden timers/events, return, explicit action, account change and teardown pass")
 } finally {

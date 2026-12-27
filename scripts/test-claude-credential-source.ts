@@ -6,7 +6,8 @@ import os from "node:os"
 import { join } from "node:path"
 import { fileURLToPath } from "node:url"
 import { mock } from "node:test"
-import { claudeAccountCapability } from "@mako/host/harnesses/claude/accounts"
+import { claudeProbeUsage } from "@mako/host/harnesses/claude/usage-probe"
+import { claudeAccountCapability, parseClaudeUsage } from "@mako/host/harnesses/claude/accounts"
 import { AccountRoot } from "@mako/host/harnesses/accounts-common"
 
 const securityStandIn = fileURLToPath(new URL("./fixtures/security-stand-in.cjs", import.meta.url))
@@ -91,6 +92,49 @@ if (args[0] === 'find-generic-password') {
     await claude.accountUsage("saved")
     assert.equal(bearer, "Bearer captured-current")
 
+    // A prompt-free SDK start can rotate the named login even if its usage request fails.
+    const executable = join(bin, "claude-stand-in")
+    const calls = join(root, "calls")
+    await writeFile(executable, String.raw`#!${process.execPath}
+const fs = require('node:fs');
+const input = require('node:readline').createInterface({ input: process.stdin });
+input.on("line", line => {
+  const { type, request_id, request } = JSON.parse(line);
+  fs.appendFileSync(${JSON.stringify(calls)}, (request?.subtype ?? type) + "\n");
+  if (type !== "control_request" || process.env.CLAUDE_CONFIG_DIR !== ${JSON.stringify(saved)}) process.exit(1);
+  if (request.subtype === "get_usage") {
+    const file = ${JSON.stringify(keychain)};
+    const stores = JSON.parse(fs.readFileSync(file, "utf8"));
+    stores[${JSON.stringify(service(saved))}] = ${JSON.stringify(credentials("renewed"))};
+    fs.writeFileSync(file, JSON.stringify(stores));
+    process.exit(1);
+  }
+  console.log(JSON.stringify({type:"control_response", response:{subtype:"success", request_id, response:{commands:[],models:[],account:{}}}}));
+});
+`, { mode: 0o700 })
+    process.env.CLAUDE_CODE_EXECUTABLE = executable
+    process.env.HOME = root
+    const successfulFetch = globalThis.fetch
+    globalThis.fetch = async (_input, init) => new Headers(init?.headers).get("Authorization") === "Bearer renewed"
+      ? new Response(JSON.stringify({ five_hour: { utilization: 28 } }))
+      : new Response(null, { status: 401 })
+    assert.equal((await claude.usedElsewhere?.read("saved"))?.status, "stale-token")
+    const recovered = await claude.accountUsage("saved")
+    assert.equal(recovered.status === "ok" && recovered.windows[0]?.usedPercent, 28)
+    stores[service(saved)] = JSON.stringify({ claudeAiOauth: { accessToken: "access-only" } })
+    await writeFile(keychain, JSON.stringify(stores))
+    await claude.refreshForExport?.("saved")
+    assert.equal((await claude.accountUsage("saved")).status, "missing-credentials")
+    assert.equal(await readFile(calls, "utf8"), "initialize\nget_usage\n")
+    // A sealed development host can run the same control request only against a loopback stand-in.
+    process.env.MAKO_SEALED = "1"
+    const sealed = { PATH: process.env.PATH, HOME: root, CLAUDE_CONFIG_DIR: saved, CLAUDE_CODE_EXECUTABLE: executable }
+    await assert.rejects(claudeProbeUsage(sealed, parseClaudeUsage), /sealed host/)
+    await claudeProbeUsage({ ...sealed, ANTHROPIC_BASE_URL: "http://127.0.0.1" }, parseClaudeUsage)
+    assert.equal(await readFile(calls, "utf8"), "initialize\nget_usage\n".repeat(2))
+    delete process.env.MAKO_SEALED
+    globalThis.fetch = successfulFetch
+
     // When Keychain has no entry, native plaintext fallback still works.
     delete stores["Claude Code-credentials"]
     await writeFile(keychain, JSON.stringify(stores))
@@ -102,7 +146,7 @@ if (args[0] === 'find-generic-password') {
     console.log("Claude credential source: native Keychain precedence, the default ignores shell config homes, capture, account isolation, and file fallback pass")
   } finally {
     globalThis.fetch = originalFetch
-    for (const key of ["PATH", "CLAUDE_CONFIG_DIR", "CLAUDE_SECURESTORAGE_CONFIG_DIR"]) {
+    for (const key of ["PATH", "CLAUDE_CONFIG_DIR", "CLAUDE_SECURESTORAGE_CONFIG_DIR", "HOME", "CLAUDE_CODE_EXECUTABLE", "MAKO_SEALED"]) {
       if (originalEnv[key] === undefined) delete process.env[key]
       else process.env[key] = originalEnv[key]
     }

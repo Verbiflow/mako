@@ -1,3 +1,4 @@
+import type { DeviceSignInsRead, DeviceSignInsWrite } from "@mako/protocol/device-sign-ins"
 import { declareDevicePermissions, type PermissionTrust } from "./device-permissions.js"
 import type { ThreadIndexQuery, ThreadIndexReceipt, ThreadIndexResults, ThreadIndexWrite } from "@mako/protocol/thread-index"
 import { SlotsSettingSchema } from "./device-slots.js"
@@ -388,6 +389,8 @@ export interface CloudAccount {
 
 /** The account's store of shared sign-ins in Mako Cloud, through this Mac's device sign-in. */
 interface HarnessSignInStore {
+  deviceSignIns(known?: string): Promise<DeviceSignInsRead | undefined>
+  publishDeviceSignIns(write: DeviceSignInsWrite): Promise<void>
   scope?(): string | undefined
   enrollment?(): string | undefined
   /** Why nothing can be sent now, or undefined when it can. */
@@ -414,7 +417,7 @@ interface HarnessSignInSharing {
   /** The last check as it stands; never checks. */
   current(): Promise<CloudSignInsState>
   state(): Promise<CloudSignInsState>
-  share(sharing: boolean): Promise<CloudSignInsState>
+  share(sharing: boolean, enrollment?: string): Promise<CloudSignInsState>
   /** Takes the account's sign-in of `harness` on this Mac, which the person had signed out of here. */
   take(harness: CloudSignInHarness): Promise<CloudSignInsState>
   /** The machine woke: take what the cloud refreshed meanwhile, before anything runs on the old. */
@@ -555,6 +558,8 @@ export function declareCloudAccountMethods(methods: MethodTable & Pick<HostMetho
       enrollment: () => cloud.signInEnrollment(),
       blocked: () => cloud.signInsBlocked(),
       list: () => cloud.signIns(),
+      deviceSignIns: (known) => cloud.deviceSignIns(known),
+      publishDeviceSignIns: (write) => cloud.publishDeviceSignIns(write),
       put: (signIn) => cloud.saveSignIn(signIn),
       remove: (harness) => cloud.removeSignIn(harness),
       putAccount: (harness, account, signIn) => cloud.saveAccountSignIn(harness, account, signIn),
@@ -856,7 +861,7 @@ export function declareCloudAccountMethods(methods: MethodTable & Pick<HostMetho
   const unsharable = () => Promise.reject(new Error(localWords("This Mac can't share sign-ins with Mako Cloud.")))
   // A move picker only reads the last report. Opening it must never trigger a sign-in sync or adoption.
   methods.handle("mako:cloud-sign-ins", (mode?: "current") => sync ? mode === "current" ? sync.current() : sync.state() : unsharable())
-  methods.handle("mako:cloud-sign-ins-share", (sharing: boolean) => sync?.share(sharing) ?? unsharable())
+  methods.handle("mako:cloud-sign-ins-share", (sharing: boolean, enrollment?: string) => sync?.share(sharing, enrollment) ?? unsharable())
   methods.handle("mako:cloud-sign-ins-take", (harness: string) => sync?.take(CloudSignInHarnessSchema.parse(harness)) ?? unsharable())
   return {
     skills: {

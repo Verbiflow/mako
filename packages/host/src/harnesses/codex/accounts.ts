@@ -1,3 +1,4 @@
+import { UsageProbes } from "../usage-probes.js"
 import { isApiKeyAccount } from "../api-key-accounts.js"
 import { HostFailureError } from "../../contracts/provider-failure.js"
 import { z } from "zod"
@@ -45,8 +46,8 @@ import { publishFile, publisherFile } from "../../base/published-files.js"
 import type { JsonValue } from "../../contracts/json.js"
 import type { AccountLoginLaunch, AccountLoginTarget, SelectableAccountCapability } from "../account-capability.js"
 import { chatGptUsage, CODE_REVIEW_SCOPE } from "../chatgpt-usage.js"
-import { chainFingerprint, jwtExpiry, objectValue, placeSecret, removeSecret, replaceFile, WITHHELD, type CloudSignInCapability, type CloudSignInMirror } from "../cloud-sign-in.js"
-import { rpcRequest, runDiscovery, withDiscoveryRpc } from "../profile-transport.js"
+import { chainFingerprint, jwtExpiry, objectValue, placeSecret, removeSecret, replaceFile, withFolderLock, WITHHELD, type CloudSignInCapability, type CloudSignInMirror } from "../cloud-sign-in.js"
+import { runDiscovery, withDiscoveryRpc } from "../profile-transport.js"
 import type { DiscoveryProcesses } from "../discovery-process.js"
 import { resolveCodexExecutable, type CodexExecutables } from "./executable.js"
 import { parseCodexRateLimits, parseResetOutcome } from "./rate-limits.js"
@@ -218,6 +219,8 @@ async function mergeNames(own: string, shared: string): Promise<void> {
 }
 
 interface CodexAuth {
+  revision?: string
+  fingerprint?: string
   idToken?: string
   accessToken?: string
   accountId?: string
@@ -230,6 +233,11 @@ function parseCodexAuthValue(value: JsonValue | undefined): CodexAuth {
   const accessToken = stringValue(tokens.get("access_token"))
   const accountId = stringValue(tokens.get("account_id"))
   const auth: CodexAuth = {}
+  const refresh = stringValue(tokens.get("refresh_token"))
+  if (refresh && accessToken) {
+    auth.revision = credentialFingerprint([accessToken, refresh])
+    auth.fingerprint = chainFingerprint(refresh)
+  }
   if (idToken !== undefined) auth.idToken = idToken
   if (accessToken !== undefined) auth.accessToken = accessToken
   if (accountId !== undefined) auth.accountId = accountId
@@ -257,11 +265,13 @@ async function accountLogin(dir: string): Promise<Pick<HarnessAccount, "email" |
     if (credentials === null && (await codexModelProvider(dir)) === "openai") return { signedOut: true }
     const auth = credentials ? parseCodexAuth(credentials) : {}
     const claims = jwtClaims(auth.idToken)
-    const workspace = auth.accountId ?? claims.accountId
+    const access = jwtClaims(auth.accessToken)
+    const workspace = auth.accountId ?? claims.workspace ?? access.workspace ?? claims.accountId
+    const user = access.userId ?? claims.userId ?? access.subject ?? claims.subject
     const key = credentials && !auth.accessToken ? stringValue(jsonFields(credentials).get("OPENAI_API_KEY")) : undefined
     return {
       ...(claims.email !== undefined && { email: claims.email }),
-      ...(workspace !== undefined && { identity: `chatgpt:${workspace}` }),
+      ...(workspace !== undefined && { identity: user ? "chatgpt:" + JSON.stringify([workspace, user]) : `chatgpt:${workspace}` }),
       ...(key && { label: apiKeyLabel(CODEX_KEY_NAME, key) }),
     }
   } catch {
@@ -471,15 +481,30 @@ async function usageForDir(dir: string): Promise<AccountUsage> {
   return chatGptUsage(auth.accessToken, auth.accountId, "Codex")
 }
 
-/**
- * Codex answers for itself: its app-server reads the limits and reset
- * credits under the account's own home and refreshes the sign-in to do it.
- * The usage endpoint with the stored token covers a Codex that can't start.
- */
-async function accountUsage(root: AccountRoot, processes: DiscoveryProcesses, name: string, executables?: CodexExecutables): Promise<AccountUsage> {
-  const fromCodex = await codexAppServerUsage(root, processes, name, executables).catch(() => null)
-  if (fromCodex?.status === "ok") return fromCodex
-  return usageForDir(name === "default" ? join(homedir(), HOME) : root.dir("codex", name))
+/** Codex has no native refresh lock. Serialize the usage processes of profiles sharing a home and
+ * recheck the pair inside the lock. Access-only imports stay on the HTTP path. */
+async function accountUsage(root: AccountRoot, processes: DiscoveryProcesses, probes: UsageProbes, name: string, executables?: CodexExecutables): Promise<AccountUsage> {
+  const dir = name === "default" ? join(homedir(), HOME) : root.dir("codex", name)
+  const raw = await readCodexCredentials(dir)
+  if (!raw || !hasCredentials(raw)) return { status: "missing-credentials" }
+  const auth = parseCodexAuth(raw)
+  const revision = auth.revision
+  if (revision && auth.fingerprint) {
+    const limits = await probes.read(dir, revision, auth.fingerprint, async () => {
+      const result = await withFolderLock(join(dir, "auth.json.mako-usage.lock"), 60_000, async () => {
+        const current = await readCodexCredentials(dir)
+        if (!current || parseCodexAuth(current).revision !== revision) return null
+        const expiry = jwtExpiry(auth.accessToken)
+        const renew = expiry !== null && Date.parse(expiry) <= Date.now() + 10 * 60_000
+        return codexAppServerUsage(root, processes, name, renew, executables)
+      })
+      return result ?? null
+    })
+    if (limits?.status === "ok") return limits
+  }
+  // Codex can save a new pair before failing to report the limits.
+  const usage = await usageForDir(dir)
+  return usage.status === "stale-token" ? { status: "missing-credentials" } : usage
 }
 
 /**
@@ -493,11 +518,15 @@ async function usageElsewhere(root: AccountRoot, name: string): Promise<AccountU
   return usage.status === "ok" ? { ...usage, windows: usage.windows.filter((window) => window.scope !== CODE_REVIEW_SCOPE) } : usage
 }
 
-async function codexAppServerUsage(root: AccountRoot, processes: DiscoveryProcesses, name: string, executables?: CodexExecutables): Promise<AccountUsage | null> {
+async function codexAppServerUsage(root: AccountRoot, processes: DiscoveryProcesses, name: string, renew: boolean, executables?: CodexExecutables): Promise<AccountUsage | null> {
   const env = await accountEnv(root, name === "default" ? null : name, childProcessEnv(process.env))
   const executable = await resolveCodexExecutable(env, executables)
   if (!executable) return null
-  return parseCodexRateLimits(await rpcRequest(processes, executable, ["app-server"], "account/rateLimits/read", env, false))
+  return withDiscoveryRpc(processes, { command: executable, args: ["app-server"], env, jsonrpc: false, deadline: "started" }, async (rpc) => {
+    // The limits request alone can use an expired cached token. Ask the same server to renew before it reads.
+    if (renew) await rpc.request("account/read", { refreshToken: true })
+    return parseCodexRateLimits(await rpc.request("account/rateLimits/read"))
+  })
 }
 
 /**
@@ -568,6 +597,18 @@ const CodexPrincipal = z.lazy(() => z.object({
   auth_mode: z.string().optional(),
   OPENAI_API_KEY: z.string().nullable().optional(),
   tokens: z.object({ account_id: z.string().optional() }).nullable().optional(),
+}))
+
+const DeviceAuth = z.lazy(() => z.object({
+  auth_mode: z.literal("chatgpt").optional(),
+  OPENAI_API_KEY: z.null().optional(),
+  tokens: z.object({
+    access_token: z.string().regex(/^[^\s\0]+$/),
+    id_token: z.string().min(1).optional(),
+    account_id: z.string().min(1).optional(),
+    refresh_token: z.literal(WITHHELD).default(WITHHELD),
+  }),
+  last_refresh: z.iso.datetime({ offset: true }).optional(),
 }))
 
 /** What the export reads of Codex's tokens; the payload keeps them all, the refresh token withheld. */
@@ -651,6 +692,10 @@ export const codexCloudSignIn: CloudSignInCapability = {
 /** Codex's accounts: its own login, and those Mako keeps in `root`. */
 export function codexAccountCapability(root: AccountRoot, processes: DiscoveryProcesses, executables?: CodexExecutables): SelectableAccountCapability {
   const keyTokens = new KeyTokens()
+  const probes = new UsageProbes("codex")
+  const read = (name: string): Promise<AccountUsage> => isApiKeyAccount(name)
+    ? Promise.resolve({ status: "unavailable", detail: "Usage is billed to your API key." })
+    : accountUsage(root, processes, probes, name, executables)
   return {
     provider: "codex",
     mode: "selectable",
@@ -692,11 +737,45 @@ export function codexAccountCapability(root: AccountRoot, processes: DiscoveryPr
     accountEnv: (selection, base) => accountEnv(root, selection, base),
     selectedAccount: (selection, env) =>
       ({ name: selection ?? "default", dir: codexHome(env) }),
-    accountUsage: (name) => isApiKeyAccount(name) ? Promise.resolve({ status: "unavailable", detail: "Usage is billed to your API key." }) : accountUsage(root, processes, name, executables),
+    accountUsage: read,
+    usageProbes: probes,
+    refreshForExport: async (name) => { await read(name) },
     usedElsewhere: {
       everyMs: 5 * 60_000,
       reason: "ChatGPT, the Codex CLI and Codex in an editor spend the same plan limits, on this computer or any other.",
       read: (name) => usageElsewhere(root, name),
+    },
+    deviceAccounts: {
+      read: name => codexCloudSignIn.export({ CODEX_HOME: name === "default" ? join(homedir(), HOME) : root.dir("codex", name) }),
+      identity(payload) {
+        const auth = objectValue(payload.auth)
+        if (!auth) return null
+        if (auth.OPENAI_API_KEY != null) {
+          const key = stringValue(auth.OPENAI_API_KEY)
+          if (!key || /[\s\0]/.test(key) || auth.tokens != null || (auth.auth_mode && auth.auth_mode !== "apikey")) return null
+          return { kind: "key", principal: key, payload: { auth: { OPENAI_API_KEY: key } }, expiresAt: null }
+        }
+        const parsed = DeviceAuth.safeParse(auth)
+        if (!parsed.success) return null
+        const { tokens } = parsed.data
+        const access = jwtClaims(tokens.access_token)
+        const id = jwtClaims(tokens.id_token)
+        // A team has many users. A workspace alone can never identify a pinned login.
+        const workspace = tokens.account_id ?? id.workspace ?? access.workspace
+        const user = access.userId ?? id.userId ?? access.subject ?? id.subject
+        if (!workspace?.trim() || !user?.trim() || id.ambiguous || access.ambiguous
+          || [access.workspace, id.workspace].some(value => value && value !== workspace)
+          || (access.userId && id.userId && access.userId !== id.userId)
+          || (access.subject && id.subject && access.subject !== id.subject)) return null
+        return { kind: "chain", principal: JSON.stringify([workspace, user]), payload: { auth: parsed.data }, expiresAt: jwtExpiry(tokens.access_token) }
+      },
+      create: (name, signIn) => root.imported("codex", name, async dir => {
+        const home = join(homedir(), HOME)
+        await recordAccountHome(dir, home)
+        await managedCodexConfig(home, dir, isApiKeyAccount(name) ? "openai-key" : true)
+        await replaceFile(join(dir, "auth.json"), JSON.stringify(signIn.payload.auth))
+      }),
+      update: (name, signIn) => replaceFile(join(root.dir("codex", name), "auth.json"), JSON.stringify(signIn.payload.auth)),
     },
     cloudSignIn: codexCloudSignIn,
     credentialRevision: async (name, _env, hold = unheld) => {
