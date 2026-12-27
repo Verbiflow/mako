@@ -23,6 +23,11 @@ export type ReturnMerge = {
   conflicts: string[]
   /** The branch the person's own commits here were kept on, when there were any. */
   mine?: string
+  /**
+   * What the cloud began from isn't known, so which side left something out is a guess: `mine` then holds the worktree as
+   * it was here, its files in no commit too, for whoever checks what came of it.
+   */
+  guessed?: true
 }
 
 const TIMEOUT_MS = 5 * 60_000
@@ -76,7 +81,11 @@ async function keptBranch(git: Git, checkout: string, name: string, head: string
   throw new Error(localWords(`No branch beside ${name} was free to keep this Mac's commits on.`))
 }
 
-/** `base` absent: nothing here knows the checkout the cloud began from, so both sides are weighed from the last commit they share. */
+/**
+ * `base` absent: nothing here knows the checkout the cloud began from, so both sides are weighed from the last commit they
+ * share. Work in no commit that both began from then reads as each side's own, and one side's undoing of it as the other
+ * side's addition: nothing written is lost, but something undone may be back (`ReturnMerge.guessed`).
+ */
 export type MergeInput = { base?: MoveCheckpoint; mine: MoveCheckpoint; bundles: { base?: string; mine: string } }
 
 /** The last commit the checkout here and the machine's share, as a checkout of it. */
@@ -99,9 +108,12 @@ export async function planReturnMerge(git: Git, checkout: string, store: Private
     `create ${REFS}/this-mac ${mine.work}\ncreate ${REFS}/cloud ${theirs.work}\n`,
   ) })
   let kept: string | undefined
-  if (mine.head !== base.head) {
+  const guessed = !input.base
+  if (mine.head !== base.head || guessed) {
     // The person committed (or checked out) here meanwhile: those commits stay theirs, on a branch of their own.
-    kept = await keptBranch(git, checkout, `${theirs.branch ?? base.branch ?? "mako"}-mac`, mine.head)
+    // Weighed from a guess, everything that was here does.
+    const [workTree, headTree] = (await run(git, { cwd: checkout, args: ["rev-parse", `${mine.work}^{tree}`, `${mine.head}^{tree}`] })).split("\n")
+    kept = await keptBranch(git, checkout, `${theirs.branch ?? base.branch ?? "mako"}-mac`, guessed && workTree !== headTree ? mine.work : mine.head)
   }
   const merged = await git.run({
     cwd: checkout, env,
@@ -113,5 +125,5 @@ export async function planReturnMerge(git: Git, checkout: string, store: Private
   const conflicts = merged.code === 1 ? [...new Set(rest.filter(Boolean))] : []
   const changed = (await run(git, { cwd: checkout, args: ["diff", "--name-only", "-z", "--no-renames", base.work, mine.work] })).split("\0").filter(Boolean)
   if (merged.truncated || !tree) throw new Error("Git did not return the complete merge.")
-  return { tree, merged: changed, conflicts, ...kept && { mine: kept } }
+  return { tree, merged: changed, conflicts, ...kept && { mine: kept }, ...guessed && { guessed } }
 }
