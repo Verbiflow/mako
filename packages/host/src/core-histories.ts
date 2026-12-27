@@ -85,7 +85,7 @@ export function openHistories({ arrival, threads, git, environment, shell, machi
     sendRecords: (link, paths) => catalog.sendRecords(link, paths),
     redactFin: (edge) => redactHeld(edge, variableValues.redaction()),
     arrival,
-    carry: { git, scratch: join(environment.dataRoot, "moves"), outside: threadOutside, history: threadHistory, tree: threadTree, notes: threadNotes },
+    carry: { git, scratch: join(environment.dataRoot, "moves"), outside: threadOutside, history: threadHistory, tree: threadTree, notes: threadNotes, worksIn: () => live.summaries().map((summary) => summary.session.cwd) },
   })
   // Mako's own writes to the checkout (a person's edit through Files, a Git action): saved as a tool call's are.
   late.machineTracker = machineTracker

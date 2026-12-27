@@ -191,6 +191,7 @@ export function declareCoreConversationMethods({ methods, toolRefusals, late, cl
         history: threadHistory,
         tree: threadTree,
         notes: threadNotes,
+        worksIn: () => live.summaries().map((summary) => summary.session.cwd),
       },
     }),
   })
