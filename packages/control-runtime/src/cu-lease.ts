@@ -62,13 +62,18 @@ export class CuLease implements ComputerDriverClient {
     return tools
   }
 
+  assertTarget(args: JsonObject) {
+    if (args.pid !== this.target.pid || args.window_id !== this.target.windowId) refuse()
+  }
+
   private check(signal: AbortSignal, action?: CuPress) {
     if (!this.claimed || signal.aborted || this.grant.active(this.task, this.target, action) !== true || signal.aborted) refuse()
   }
 
   async callTool(name: string, args: JsonObject, options: ComputerDriverCallOptions = {}): Promise<ComputerDriverResult> {
     const signal = options.signal ? AbortSignal.any([this.stopped.signal, options.signal]) : this.stopped.signal
-    if (this.busy || args.pid !== this.target.pid || args.window_id !== this.target.windowId) refuse()
+    this.assertTarget(args)
+    if (this.busy) refuse()
     this.busy = true
     let sent = false
     try {
@@ -111,7 +116,7 @@ export class CuLease implements ComputerDriverClient {
       this.check(signal, this.action)
       sent = true
       await this.worker.press(observed.generation, this.action, signal)
-      if (signal.aborted) throw new Error("CU stopped")
+      this.check(signal, this.action)
       return { content: [], structuredContent: { verified: 1 } }
     } catch {
       this.stop()
@@ -127,7 +132,6 @@ export class CuLease implements ComputerDriverClient {
   }
 
   stop() {
-    if (this.stopped.signal.aborted) return
     this.stopped.abort()
     this.worker?.close()
   }

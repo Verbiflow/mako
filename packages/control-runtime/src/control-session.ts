@@ -875,7 +875,7 @@ export function createControlSession(
   const observations = new ComputerObservationClient(options.previewEnvironment)
   const nativePointerGeometry = new NativePointerGeometry()
   const nativePointer = new NativePointerAnnouncer(options.previewEnvironment)
-  const nativeDrive = new NativeDriveGate(options.previewEnvironment)
+  const nativeDrive = new NativeDriveGate(backend instanceof CuLease ? { ...options.previewEnvironment } : options.previewEnvironment)
   const recordingDesktop = options.recordingDesktop
   const nativeRecordings = new NativeRecordings(recordingDesktop)
   const protocol = new ProtocolReference()
@@ -1535,7 +1535,9 @@ export function createControlSession(
       await checkPlace()
     }
     // The person sees which window Mako drives and may take it back: a paused or stopped Thread sends nothing more.
-    const driven = nativeDriveTarget(tool.name, computerArgumentsSchema.parse(args))
+    const driverArgs = computerArgumentsSchema.parse(args)
+    if (driverGrant instanceof CuLease) driverGrant.assertTarget(driverArgs)
+    const driven = nativeDriveTarget(tool.name, driverArgs)
     if (driven) {
       const refused = driveRefusal(await nativeDrive.before(driven, signal))
       if (refused) throw refused
@@ -1551,7 +1553,6 @@ export function createControlSession(
       status: "running",
       window: capturedWindow,
     })
-    const driverArgs = computerArgumentsSchema.parse(args)
     // While someone watches, the pointer glides to where this lands before it is sent (`native-pointer.ts`).
     const pointed = nativePointerGeometry.plan(tool.name, driverArgs)
     if (pointed) {
@@ -2567,6 +2568,8 @@ export function createControlSession(
       "action request",
       'Use an exact target and operation:{kind,...}; see mako-control api --topic actions for action signatures.'
     )
+    if (driverGrant instanceof CuLease && request.operation.kind !== "activate")
+      throw new ControlFault("cu-unavailable", "Only an approved activation can be dispatched here.", "not-dispatched")
     const key = request.target ? controlTargetKey(request.target) : undefined
     if (request.target && controlNeedsObservation(request.target))
       throw new ControlFault(
