@@ -14,7 +14,8 @@ import { applyMoveCheckpoint, captureMoveCheckpoint, prepareMoveCheckpoint, veri
  * file, an executable bit, a symlink and a binary file, and an ignored file that must stay behind. A partial clone of
  * the remote takes the checkpoint and reads back the same: HEAD, the branch, the index, every file and its mode.
  * Capture writes nothing into the checkout's repository and makes the same bundle twice; a detached HEAD, a clone
- * missing the base, conflicts and a bundle past the limit each say so.
+ * missing the base, conflicts and a bundle past the limit each say so. A repository whose names this disk takes for one
+ * leaves and comes back as Git has it here, and a tree of any size is read to its end.
  */
 const root = await mkdtemp(join(tmpdir(), "mako-move-checkpoint-"))
 const git = new class extends Git {
@@ -330,19 +331,19 @@ try {
       const bytes = await readFile(bundle)
       return { file: bundle, checkpoint: { version: 1 as const, sha256: createHash("sha256").update(bytes).digest("hex"), bytes: bytes.length, head: main, index, work, branch: "main" } }
     }
-    for (const [names, words] of [
+    for (const [names, words, paths] of [
       [["docs/README", "docs/Readme"], /both docs\/README and docs\/Readme.*differ only by case/],
-      [["Größe/a", "größe/b"], /both Größe and größe/],
+      [["Größe/a", "größe/b"], /both Größe and größe/, ["Größe", "größe"]],
       [["src/aux.ts"], /"aux\.ts" \(src\/aux\.ts\)/],
       [["NUL"], /"NUL"/],
-      [["dir./a"], /"dir\." \(dir\.\)/],
+      [["dir./a"], /"dir\." \(dir\.\)/, ["dir."]],
       [["end "], /"end "/],
       [["a:b"], /"a:b"/],
       [["back\\slash"], /back/],
       [["n".repeat(256)], /can't hold a file/],
-    ] as const) for (const staged of [false, true]) {
-      const { file, checkpoint } = await incoming(staged ? names : [], names)
-      await assert.rejects(prepareMoveCheckpoint(git, dest, file, checkpoint, { replace: true }), { kind: "mismatch", message: words }, names.join(", "))
+    ] as const) for (const [staged, work] of [[[], names], [names, names], [names, []]] as const) {
+      const { file, checkpoint } = await incoming(staged, work)
+      await assert.rejects(prepareMoveCheckpoint(git, dest, file, checkpoint, { replace: true }), { kind: "mismatch", message: words, names: paths ?? names }, `${names.join(", ")}: refused wherever it's held, staged or on disk`)
       assert.deepEqual(await reading(dest), before, "nothing written")
     }
     // What Windows does hold: a long name of its own letters, one that only starts as a reserved one does, a submodule.
@@ -355,6 +356,90 @@ try {
     await applyMoveCheckpoint(git, dest, file, checkpoint, { replace: true })
     git.before = undefined
     assert.equal(await readFile(join(dest, "auxiliary.ts"), "utf8"), "one\n")
+    process.chdir(root)
+  }
+
+  // A repository can hold names this disk takes for one, `A.txt` and `a.txt`: Git keeps both in its index and the last it
+  // wrote on disk, and a checkout lives with that. So it leaves as its commit has it, and takes back whatever the cloud
+  // did to either, or to a file beside them, and reads as the cloud left it. Only a disk that holds one of the two shows it.
+  if (await readdir(join(root, "MAC")).then(() => true, () => false)) {
+    const shared = join(root, "shared")
+    sh(root, "init", "--quiet", shared)
+    const input = (cwd: string, args: readonly string[], text: string, env: NodeJS.ProcessEnv = {}) =>
+      execFileSync("git", [...args], { cwd, input: text, encoding: "utf8", env: { ...process.env, ...env } }).trim()
+    const row = (cwd: string, path: string, text: string | null) =>
+      text === null ? `0 ${"0".repeat(40)}\t${path}\n` : `100644 ${input(cwd, ["hash-object", "-w", "--stdin"], text)}\t${path}\n`
+    const both = { "A.txt": "upper", "a.txt": "lower", "b.txt": "beside", "Src/one": "1", "src/two": "2" }
+    const enter = ["-c", "core.ignorecase=false", "update-index", "--add", "--index-info"]
+    input(shared, enter, Object.entries(both).map(([path, text]) => row(shared, path, text)).join(""))
+    sh(shared, "commit", "--quiet", "-m", "base")
+    type Change = { [path: string]: string | null }
+    const changes: Array<[string, Change, "edited" | "staged" | "committed", held: string | undefined]> = [
+      ["a file beside them", { "b.txt": "x" }, "edited", "lower"],
+      ["the one the disk doesn't hold", { "A.txt": "new upper" }, "edited", "new upper"],
+      ["the one it holds", { "a.txt": "new lower" }, "edited", "new lower"],
+      ["one, staged", { "A.txt": "new upper" }, "staged", "new upper"],
+      ["one, committed", { "a.txt": "new lower" }, "committed", "new lower"],
+      ["both, committed", { "A.txt": "new upper", "a.txt": "new lower" }, "committed", "new lower"],
+      ["one renamed, which ends it", { "A.txt": null, "upper.txt": "upper" }, "committed", "lower"],
+      ["one deleted", { "a.txt": null }, "edited", "upper"],
+      ["both deleted", { "a.txt": null, "A.txt": null }, "committed", undefined],
+      ["a file new in one of two folders held as one", { "src/new": "n" }, "edited", "lower"],
+      ["one staged there", { "Src/new": "n" }, "staged", "lower"],
+      ["one in each, committed", { "src/new": "n", "Src/other": "o" }, "committed", "lower"],
+      ["an edit there", { "src/two": "22" }, "edited", "lower"],
+    ]
+    await Promise.all(changes.map(async ([name, change, how, held], at) => {
+      const dest = join(root, `shared-${at}`)
+      execFileSync("git", ["clone", "--quiet", shared, dest], { stdio: "ignore" })
+      const scratch = await mkdtemp(join(root, "shared-out-"))
+      const out = await captureMoveCheckpoint(git, dest, scratch)
+      assert.equal(out.trees.work, sh(dest, "rev-parse", "HEAD^{tree}"), `${name}: nothing was changed here`)
+      // What the machine's disk, which holds both, made of it.
+      const index = { GIT_INDEX_FILE: join(scratch, "machine.index") }
+      const base = sh(dest, "rev-parse", "HEAD")
+      input(dest, ["read-tree", base], "", index)
+      const before = input(dest, ["write-tree"], "", index)
+      input(dest, enter, Object.entries(change).map(([path, text]) => row(dest, path, text)).join(""), index)
+      const after = input(dest, ["write-tree"], "", index)
+      const head = how === "committed" ? sh(dest, "commit-tree", after, "-p", base, "-m", "there") : base
+      const made = { head, index: sh(dest, "commit-tree", how === "edited" ? before : after, "-p", head, "-m", "x"), work: sh(dest, "commit-tree", after, "-p", head, "-m", "x") }
+      for (const [ref, commit] of Object.entries(made)) sh(dest, "update-ref", `refs/mako/${ref}`, commit)
+      const bundle = join(scratch, "back.bundle")
+      sh(dest, "bundle", "create", "--quiet", bundle, "refs/mako/head", "refs/mako/index", "refs/mako/work")
+      const bytes = await readFile(bundle)
+      const back = { version: 1 as const, sha256: createHash("sha256").update(bytes).digest("hex"), bytes: bytes.length, ...made, branch: "main" }
+      await applyMoveCheckpoint(git, dest, bundle, back, { replace: true })
+      assert.equal(await readFile(join(dest, "a.txt"), "utf8").catch(() => undefined), held, `${name}: the file on disk`)
+      await verifyMoveCheckpoint(git, dest, back)
+      const again = await captureMoveCheckpoint(git, dest, await mkdtemp(join(root, "shared-again-")), undefined, back)
+      assert.equal(again.trees.work, after, `${name}: reads as the cloud left it`)
+    }))
+  }
+
+  // A tree of any size is read to its end: this one's list is longer than Git's output is ever kept.
+  {
+    const from = join(root, "large")
+    sh(root, "clone", "--quiet", remote, from)
+    const blob = sh(from, "rev-parse", "HEAD:a.txt")
+    const long = "n".repeat(200)
+    execFileSync("git", ["update-index", "--add", "--index-info"], { cwd: from, input: Array.from({ length: 36_000 }, (_, at) => `100644 ${blob}\t${at % 300}-${long}/${at}-${long}\n`).join("") })
+    sh(from, "commit", "--quiet", "-m", "large")
+    assert.ok(execFileSync("git", ["ls-tree", "-rtz", "HEAD"], { cwd: from, maxBuffer: 1 << 26 }).length > 16 * 1024 * 1024)
+    const few = (checkout: string) => sh(checkout, "sparse-checkout", "set", "--no-cone", "/a.txt")
+    few(from)
+    const windows = await mkdtemp(join(root, "large-windows-"))
+    process.chdir(windows)
+    const dest = "C:\\large"
+    sh(windows, "clone", "--quiet", "--no-checkout", from, dest)
+    few(dest)
+    sh(dest, "checkout", "--quiet", "main")
+    await writeFile(join(from, "a.txt"), "changed\n")
+    const { file, checkpoint } = await captureMoveCheckpoint(git, from, await mkdtemp(join(root, "out-")))
+    git.before = async ({ env }) => { if (env?.GIT_WORK_TREE === dest) Object.assign(env, { GIT_WORK_TREE: join(windows, dest) }) }
+    await applyMoveCheckpoint(git, dest, file, checkpoint, { replace: true })
+    git.before = undefined
+    assert.equal(await readFile(join(dest, "a.txt"), "utf8"), "changed\n")
     process.chdir(root)
   }
 

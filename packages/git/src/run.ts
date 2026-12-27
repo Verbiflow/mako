@@ -66,6 +66,8 @@ export interface RunOptions {
   timeoutMs?: number
   /** Stop reading output past this many bytes and say so in `truncated`. */
   maxBytes?: number
+  /** Takes what Git writes as it arrives, for output of any size: `stdout` is then empty and `maxBytes` bounds nothing. */
+  onOutput?: (chunk: Buffer) => void
   /** Exit codes that answer rather than fail, such as 1 from `diff --quiet`. */
   codes?: readonly number[]
   /** Below foreground work, through the runtime's `background` hook. */
@@ -462,6 +464,17 @@ export class Git {
 
       child.stdout!.on("data", (chunk: Buffer) => {
         if (truncated) return
+        if (options.onOutput) {
+          bytes += chunk.length
+          try {
+            options.onOutput(chunk)
+          } catch (error) {
+            truncated = true
+            fail(error instanceof Error ? error : new Error(String(error)), "failed", null)
+            stopChild()
+          }
+          return
+        }
         const room = maxBytes - bytes
         if (chunk.length > room) {
           if (room > 0) chunks.push(chunk.subarray(0, room))
@@ -504,7 +517,7 @@ export class Git {
         const stderr = Buffer.concat(errors).toString("utf8")
         if (ended === "cancelled") return fail(options.signal?.reason ?? new DOMException("Cancelled", "AbortError"), "cancelled", code)
         if (ended === "timeout") return fail(new GitError({ kind: "timeout", message: `git ${subcommand} took too long and was stopped.`, stderr, command: subcommand, code }), "timeout", code)
-        const stdout = Buffer.concat(chunks, bytes)
+        const stdout = Buffer.concat(chunks)
         if (truncated) {
           settled = true
           finish("truncated", code)
