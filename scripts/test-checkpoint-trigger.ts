@@ -25,6 +25,8 @@ import { testScratch } from "./lib/test-scratch.mjs"
  * cloud can't accept is never asked for again and again: a folder it can't keep not once, a plan it refused only once.
  */
 
+/** What readiness keeps on disk, each entry editable as an older version left it. */
+const KeptEntriesSchema = z.object({ version: z.literal(1), threads: z.record(z.string(), z.record(z.string(), z.json())) })
 const AFTER_WRITE_MS = 40
 const EVERY_MS = 300
 
@@ -433,7 +435,7 @@ test("a cloud Thread kept ready before both places were is named once its next r
   Object.assign(w.place, { folder: "C:\\Users\\ada\\worktrees\\fix", cloudRoot: "/home/mako/repos/octocat/hello-world" })
   await works(w)
   // As the version before this one kept it.
-  const kept = z.object({ version: z.literal(1), threads: z.record(z.string(), z.record(z.string(), z.json())) }).parse(JSON.parse(readFileSync(w.file, "utf8")))
+  const kept = KeptEntriesSchema.parse(JSON.parse(readFileSync(w.file, "utf8")))
   const entry = kept.threads["local-1"]
   assert.ok(entry?.cloudRoot)
   delete entry.cloudRoot

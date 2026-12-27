@@ -1273,7 +1273,7 @@ export class CloudMoves {
   async #continuedPlace(conversationId: string, { folder: there }: ContinueState): Promise<CloudPlace> {
     const own = this.#options.checkout(conversationId)
     const members = own?.worktrees.map((worktree) => worktree.path).sort((left, right) => left.localeCompare(right)) ?? []
-    if (!cloudGiven(there) || own?.path === there || members.includes(there)) return { folder: there }
+    if (!cloudGiven(there) || members.includes(there)) return { folder: there }
     const planned = own ? undefined : await this.#options.planned?.(conversationId)
     const folder = members[0] ?? own?.path ?? planned?.folder
     if (!folder) throw new Error("The folder it would come back to can't be named now.")

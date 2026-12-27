@@ -223,13 +223,17 @@ test("a folder no machine can make is kept by where the machine holds it, once i
     const w = world()
     try {
       let takes = false
+      let read = 0
       const plan: ReadyPlan = { ...w.plan, cloudRoot: volume, ...extra(w.work) }
       const checkpoints = new CloudCheckpoints({
         git, now: () => w.clock.now, account: () => ({ ...w.account, takesCloudPlace: () => takes }), off: async () => undefined, file: join(w.dir, "place.json"), scratch: join(w.dir, "scratch"),
         threads: () => [w.thread], threadOf: () => w.thread.thread, plan: async () => plan,
         ledger: () => ({
           heard: async () => true, settled: async () => {}, track: async () => {}, head: (root) => sh(root, "rev-parse", "HEAD"), fingerprint: async () => "stable",
-          partition: (checkout, thread) => ({ checkout, thread, roots: [], files: [], whole: [], uncertain: [], unattributed: [], ms: 0 }),
+          partition: (checkout, thread) => {
+            read += 1
+            return { checkout, thread, roots: [], files: [], whole: [], uncertain: [], unattributed: [], ms: 0 }
+          },
         }),
       })
       const places = () => w.records.map(({ folder, project, projectFrom }) => ({ folder, ...project && { project, projectFrom } }))
@@ -239,6 +243,7 @@ test("a folder no machine can make is kept by where the machine holds it, once i
       await sweep()
       const before = today ? [today(w.work)] : []
       assert.deepEqual(places(), before, `${name}: an account before it gets what it can read, or nothing`)
+      if (!today) assert.equal(read, 0, "and nothing is captured for it")
       const sent = w.sent.length
       takes = true
       await sweep()
