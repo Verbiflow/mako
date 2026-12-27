@@ -518,7 +518,10 @@ export class DriverBroker {
           args: sent,
           session_id: lease.identity,
           ...(lease.generation.description.observes && { observation_origin: "mcp_proxy" as const }),
-        }, undefined, lease.generation.peer)
+        }, undefined, lease.generation.peer, () => {
+          if (lease.ended || wanted?.aborted)
+            throw new DriverNotDispatchedError("The call ended before the driver took it. Nothing was dispatched.")
+        })
         const launch = name === "launch_app" && this.options.program ? await launchable(args, () => call("list_apps", {}), this.options.program) : undefined
         const line = launch?.refusal ?? await call(name, launch?.args ?? args)
         record.bytes = line.length
@@ -526,6 +529,10 @@ export class DriverBroker {
         if (record.outcome === "ok") this.published(lease, name, args)
         return line
       } catch (error) {
+        if (error instanceof DriverNotDispatchedError) {
+          record.outcome = "cancelled"
+          throw error
+        }
         record.outcome = error instanceof DaemonUnavailableError ? "unavailable" : "closed"
         if (error instanceof DaemonUnavailableError) this.lose(lease.generation)
         throw error instanceof DaemonUnavailableError
