@@ -44,7 +44,8 @@ const FILE = /[^.\\/]\.[a-z][a-z0-9]{0,5}$/
 const SPELLED = /\\(?:u[\da-fA-F]{4}|x[\da-fA-F]{2}|0|[nrt](?![^\\/\s:"'`<>|]*\\[^\\nrt\s"'`]))/y
 /**
  * A `\` before a file in the folder a tool was given as `C:/…` (`\tsconfig.json:3`), or `node_modules`, whose letter
- * spells a character too. JSON printed there says `\nREADME.md` or goes on with another `\`, which this leaves alone.
+ * spells a character too. JSON printed there says `\nREADME.md` or goes on with another `\`, which this leaves alone,
+ * and what a string of it holds (`Found.printed`) isn't read this way at all.
  */
 const NAMED = /\\[nrt](?:(?![A-Z])[^\\/\s:"'`<>|,;()]*\.[a-z][a-z0-9]{0,5}(?![\w\\/.-])|(?<=n)ode_modules(?![\w.-]))/y
 /** How far past a folder its closing quote is looked for: longer than any path. */
@@ -103,6 +104,8 @@ interface Found {
   run: number | undefined
   /** Whether the text says nothing but this path. */
   alone: boolean
+  /** Whether a string of JSON (`{"stdout":"C:/app\npackage.json"}`) seems to hold it: there `\n` is always a line's end. */
+  printed: boolean
 }
 
 const at = (pattern: RegExp, text: string, index: number) => {
@@ -123,7 +126,7 @@ function enclosed({ text, start, end, alone }: Found): number | undefined {
 }
 
 /** The length of the separator at `index`, below a folder found at `start`; 0 when there is none. `name` is what the text says before it. */
-function separatorAt({ text, start, run }: Found, index: number, name: string): number {
+function separatorAt({ text, start, run, printed }: Found, index: number, name: string): number {
   if (text.charAt(index) === "/") return 1
   if (run === undefined) return 0
   let length = 0
@@ -134,7 +137,7 @@ function separatorAt({ text, start, run }: Found, index: number, name: string): 
   if (/["'`]/.test(next)) return run && text.charAt(start - 1) === next && text.charAt(start - 2) !== "\\" ? length : 0
   const spelled = at(SPELLED, text, index)
   // A text that writes `/` has `\` between names only where a tool went on from the folder it was given (`C:/app/src\a.ts`).
-  if (!run) return (spelled && !at(NAMED, text, index)) || /\s/.test(next) || FILE.test(name) ? 0 : length
+  if (!run) return (spelled && (printed || !at(NAMED, text, index))) || /\s/.test(next) || FILE.test(name) ? 0 : length
   return spelled && FILE.test(name) ? 0 : length
 }
 
@@ -168,6 +171,20 @@ function below(found: Found, separator: string): Below {
   return { text: written, end: name }
 }
 
+/** Whether the last quote on the line before each place asked about, in order, opens a string where JSON has one. */
+function printedStrings(text: string): (index: number) => boolean {
+  const marks = /\\.|["\n]/g
+  let mark = marks.exec(text)
+  let opens = false
+  return (index) => {
+    for (; mark && mark.index < index; mark = marks.exec(text)) {
+      if (mark[0] === "\n") opens = false
+      else if (mark[0] === '"') opens = /[:,[{]\s*$/.test(text.slice(Math.max(0, mark.index - 8), mark.index))
+    }
+    return opens
+  }
+}
+
 /** Text rewritten; `alone` when it's the value of something that names one path (a call's `target_file`). */
 export type Move = (text: string, alone?: boolean) => string
 
@@ -188,6 +205,7 @@ export function movedFolder(from: string, to: string): Move | undefined {
   return (text, alone = false) => {
     let moved = ""
     let done = 0
+    const printed = printedStrings(text)
     pattern.lastIndex = 0
     for (let match = pattern.exec(text); match; match = pattern.exec(text)) {
       const [found, ...groups] = match
@@ -209,7 +227,7 @@ export function movedFolder(from: string, to: string): Move | undefined {
       moved += target.windows ? target.path.replaceAll("\\", slash) : target.path
       done = end
       if (source.windows !== target.windows) {
-        const rest = below({ text, start: match.index, end, run, alone }, target.windows ? "\\" : "/")
+        const rest = below({ text, start: match.index, end, run, alone, printed: printed(match.index) }, target.windows ? "\\" : "/")
         moved += rest.text
         done = rest.end
       }
@@ -224,9 +242,9 @@ const NAMES_PATH = /(?:path|file|folder|directory|dir|root|cwd)s?$/i
 
 /**
  * `json`, a document or lines of them, with `move` applied to what each of its strings says; every byte outside a
- * string that changed stays. A string that is JSON itself (a call's arguments) is rewritten the same way inside, so
- * its own escapes stay right whatever the paths hold. A line a crash cut short stays as it is, and the next is read
- * from its own start.
+ * string that changed stays. A string that is JSON itself (a call's arguments), or that holds some (what a command
+ * printed), is rewritten the same way inside, so its own escapes stay right whatever the paths hold. A line a crash cut
+ * short stays as it is, and the next is read from its own start.
  */
 export function movedJson(json: string, move: Move): string {
   let moved = ""
@@ -241,7 +259,7 @@ export function movedJson(json: string, move: Move): string {
     }
     const was = said(json.slice(open, close + 1))
     if (was !== undefined) {
-      const now = holdsJson(was) ? movedJson(was, move) : move(was, NAMES_PATH.test(key))
+      const now = movedText(was, move, NAMES_PATH.test(key))
       if (now !== was) {
         moved += json.slice(done, open) + JSON.stringify(now)
         done = close + 1
@@ -251,6 +269,39 @@ export function movedJson(json: string, move: Move): string {
     open = json.indexOf('"', close + 1)
   }
   return done ? moved + json.slice(done) : json
+}
+
+/**
+ * `text` with `move` applied, each JSON object or list in it as JSON: the whole of it, a line, or lines from a bracket
+ * alone to the one that closes it, as `jq` prints them. Grok keeps a command's output after a line of its own
+ * (`exit: 0`), so what a command prints is never the whole of a text there.
+ */
+function movedText(text: string, move: Move, alone: boolean): string {
+  if (holdsJson(text)) return movedJson(text, move)
+  let moved = ""
+  let done = 0
+  /** Where the last lines read as one document ended: when they weren't one, none that starts inside them is tried. */
+  let tried = 0
+  /** Closing lines the rest of the text has none of. */
+  const missing = new Set<string>()
+  for (const { 0: line, 1: indent = "", 2: bracket, index } of text.matchAll(/^([ \t]*)([[{])[^\n]*/gm)) {
+    if (index < done) continue
+    let end = index + line.length
+    if (!holdsJson(line)) {
+      if (index < tried || !/^\s*[[{]\s*$/.test(line)) continue
+      const close = `\n${indent}${bracket === "{" ? "}" : "]"}`
+      const last = missing.has(close) ? -1 : text.indexOf(close, end)
+      if (last < 0) {
+        missing.add(close)
+        continue
+      }
+      tried = end = last + close.length
+      if (!holdsJson(text.slice(index, end))) continue
+    }
+    moved += move(text.slice(done, index)) + movedJson(text.slice(index, end), move)
+    done = end
+  }
+  return done ? moved + move(text.slice(done)) : move(text, alone)
 }
 
 /** Where the string opened at `open` closes, or the line's end (or the text's) that comes first. */

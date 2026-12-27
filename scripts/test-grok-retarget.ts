@@ -1,6 +1,7 @@
 import assert from "node:assert/strict"
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
+import type { JsonValue } from "@mako/host/contracts/json"
 import { retargetGrokSession } from "@mako/host/harnesses/grok/session-source"
 import { testScratch } from "./lib/test-scratch.mjs"
 
@@ -159,7 +160,10 @@ await both([
   [`\`${work}/.venv/bin/python scripts/run.py\` \`${work}/src and docs/a\` \`${work}/src/a.ts\``, `\`${pc}\\.venv\\bin\\python scripts/run.py\` \`${pc}\\src and docs/a\` \`${pc}\\src\\a.ts\``],
   [`"${work}/src and/or docs/readme" "${work}/run 'a/b' x" "${work}/run $HOME/x" "${work}/bin/run src/lib"`, `"${pc}\\src and/or docs/readme" "${pc}\\run 'a/b' x" "${pc}\\run $HOME/x" "${pc}\\bin\\run src/lib"`],
   [`"${work}/run * src/lib" "${work}/run *.ts src/lib" "${work}/run ? a/b"`, `"${pc}\\run * src/lib" "${pc}\\run *.ts src/lib" "${pc}\\run ? a/b"`],
+  // Only a command's own folder is `bin`, and what it runs is right inside.
+  [`"${work}/cabin/my docs/a.ts" "${work}/bin/sub/my docs/a.ts"`, `"${pc}\\cabin\\my docs\\a.ts" "${pc}\\bin\\sub\\my docs\\a.ts"`],
   // A link's query is no part of the path.
+  [`"${work}/page?a.b-c=/a/b" "${work}/my page?q&next=/a/b"`, `"${pc}\\page?a.b-c=/a/b" "${pc}\\my page?q&next=/a/b"`],
   [`${work}/page?next=/a/b ${work}/page?q&next=/a/b "${work}/page?next=/a/b" '${work}/[id]?ids[]=a/b'`, `${pc}\\page?next=/a/b ${pc}\\page?q&next=/a/b "${pc}\\page?next=/a/b" '${pc}\\[id]?ids[]=a/b'`],
   // Each thing no one path holds ends it in quotes of either kind.
   ...[..."\"|\`<>:\t\u001b"].filter((mark) => mark !== '"').map((mark) => [`'${work}/my run${mark}a/b'`, `'${pc}\\my run${mark}a/b'`] as const),
@@ -206,6 +210,10 @@ await both([
   // A file in the folder, whose first letter spells a character after a `\`; but not what printed JSON says there.
   ...["tsconfig.json", "next.config.js", "requirements.txt", "tests.ts", "rollup.config.mjs"].map((file) => [`C:/work/app\\${file}:3: x C:/work/app\\${file} "C:/work/app\\${file}" C:/work/app/web\\${file}, x`, `${work}/${file}:3: x ${work}/${file} "${work}/${file}" ${work}/web/${file}, x`] as const),
   [`C:/work/app\\node_modules C:/work/app\\node_modules\\x\\a.js C:/work/app\\node_modules_old`, `${work}/node_modules ${work}/node_modules/x/a.js ${work}\\node_modules_old`],
+  // What goes on right after such a name, or sits inside it, says it isn't one.
+  ...["-x", "/x", "\\nx", "X", "_", ".Bak"].map((after) => [`C:/work/app\\tests.ts${after}`, `${work}\\tests.ts${after}`] as const),
+  ...["/", ":", " ", ",", ";", "(", ")", "|", "'"].map((inside) => [`C:/work/app\\next${inside}x.ts`, `${work}\\next${inside}x.ts`] as const),
+  [`C:/work/app\\tests.markdown C:/work/app\\node_modules.Old`, `${work}\\tests.markdown ${work}\\node_modules.Old`],
   ...["n", "r", "t"].map((letter) => [`"C:/work/app\\${letter}ext" "C:/work/app\\${letter}README.md" "C:/work/app\\${letter}a.json\\${letter}b.json\\${letter}" "C:/work/app/a.ts\\${letter}b.ts"`, `"${work}\\${letter}ext" "${work}\\${letter}README.md" "${work}\\${letter}a.json\\${letter}b.json\\${letter}" "${work}/a.ts\\${letter}b.ts"`] as const),
   ...["n", "r", "t"].map((letter) => [`"${pc}\\a.ts\\${letter}b.ts" ${pc}\\${letter}ext.ts`, `"${work}/a.ts\\${letter}b.ts" ${work}/${letter}ext.ts`] as const),
   [`\`${pc}\\bin\\run foo\\d+\` '${pc}\\my docs\\a.ts'`, `\`${work}/bin/run foo\\d+\` '${work}/my docs/a.ts'`],
@@ -246,6 +254,37 @@ for (const [key, one] of [
   ...["path", "file", "folder", "directory", "dir", "root", "cwd", "paths", "files", "dirs", "filePath", "FILE_PATH", "Cwd", "target_directory"].map((key) => [key, true] as const),
   ...["pathway", "rooted", "file_text", "command", "filer"].map((key) => [key, false] as const),
 ]) assert.equal(await linesMoved(`key-${rowsRun++}`, work, call({ [key]: `${work}/my docs/a b.ts` }), pc), call({ [key]: one ? `${pc}\\my docs\\a b.ts` : `${pc}\\my docs/a b.ts` }), `the value of ${key}`)
+// Grok keeps what a command printed after `exit: 0`, so JSON there is never the whole text. Its `\n` is a line's end and
+// its `\t` a column whatever they come before, and it's still JSON on the way back.
+const ran = (output: string) => line({ type: "tool_result", tool_call_id: "c1", content: `exit: 0\n${output}\n` })
+const json = (value: JsonValue, indent?: number) => JSON.stringify(value, null, indent)
+for (const [name, printed] of [
+  ["the last line", (folder) => json({ stdout: `${folder}\npackage.json` })],
+  ["a middle line", (folder) => json({ stdout: `${folder}\npackage.json: ok\nREADME.md\ntests.ts passed\n` })],
+  ["a tab column", (folder) => json({ stdout: `${folder}\ttsconfig.json` })],
+  ["a list", (folder) => json([`${folder}\npackage.json`, 1])],
+  ["a line for each", (folder, slash) => `${json({ path: `${folder}${slash}x${slash}a.ts` })}\n  ${json({ path: `${folder}${slash}my docs${slash}b.ts`, stdout: `${folder}\nb.ts` })}\r\ndone in ${folder}`],
+  ["on many lines", (folder, slash) => `[INFO] in ${folder}\n${json({ paths: [`${folder}${slash}a b${slash}c.ts`], more: [{ stdout: `${folder}\npackage.json` }] }, 2)}\nand\n  [\n    ${json(`${folder}${slash}src${slash}a.ts`)}\n  ]\nok`],
+  ["a line inside many", (folder, slash) => `[\n  ${json({ path: `${folder}${slash}a.ts` })},\n  ${json({ path: `${folder}${slash}b.ts` })}\n]`],
+  ["after what isn't JSON", (folder, slash) => `{\n  run()\n  ${json({ path: `${folder}${slash}a.ts` })}\n}\n{\n[\n  ${json(`${folder}${slash}b.ts`)}\n]`],
+] as const satisfies readonly (readonly [string, (folder: string, slash: string) => string])[]) {
+  for (const [from, slash] of [["C:/work/app", "/"], [pc, "\\"]] as const)
+    assert.equal(await linesMoved(`printed-${rowsRun++}`, pc, ran(printed(from, slash)), work), ran(printed(work, "/")), `JSON a command printed, ${name}, with ${slash}`)
+  assert.equal(await linesMoved(`printed-${rowsRun++}`, work, ran(printed(work, "/")), pc), ran(printed(pc, "\\")), `JSON a command printed, ${name}, back to Windows`)
+  assert.equal(await linesMoved(`printed-${rowsRun++}`, pc, ran(printed(pc, "\\")), work, pc), ran(printed(pc, "\\")), `JSON a command printed, ${name}, there and back`)
+}
+// A call's arguments over several lines are JSON as a whole, however the first begins.
+const spread = (folder: string, slash: string) => line({ type: "assistant", arguments: `{ "path": ${json(`${folder}${slash}my docs${slash}a.ts`)},\n  "n": 1 }` })
+assert.equal(await linesMoved("spread", work, spread(work, "/"), pc), spread(pc, "\\"))
+// Beside other words on one line, a string of it still says so by what its quote follows; a search's results have none.
+for (const [text, want] of [
+  [String.raw`Output: {"stdout":"C:/work/app\npackage.json"}`, String.raw`Output: {"stdout":"/work/acme/app\npackage.json"}`],
+  [String.raw`Output: {"all": ["C:/work/app\ttsconfig.json","in C:/work/app\npackage.json: ok"], "C:/work/app\nnext.config.js": 1} (2 ms)`, String.raw`Output: {"all": ["/work/acme/app\ttsconfig.json","in /work/acme/app\npackage.json: ok"], "/work/acme/app\nnext.config.js": 1} (2 ms)`],
+  [String.raw`Output: {"C:/work/app\npackage.json":1}`, String.raw`Output: {"/work/acme/app\npackage.json":1}`],
+  [String.raw`Output: {"say":"\"hi\" C:/work/app\npackage.json"}`, String.raw`Output: {"say":"\"hi\" /work/acme/app\npackage.json"}`],
+  [`{"open":"\nC:/work/app\\package.json:3: C:/work/app\\tsconfig.json`, `{"open":"\n${work}/package.json:3: ${work}/tsconfig.json`],
+  [`C:/work/app\\tsconfig.json:3: "a": "b" C:/work/app\\next.config.js`, `${work}/tsconfig.json:3: "a": "b" ${work}/next.config.js`],
+] as const) assert.equal(await linesMoved(`beside-${rowsRun++}`, pc, ran(text), work), ran(want), text)
 // A crash cut a line short: the lines after it still move.
 for (const torn of ['{"type":"assistant","content":"half', '{"type":"assistant","content":"half\\', '{"type":"assistant","con'])
   assert.equal(await linesMoved(`torn-${torn.length}`, "/w/app", `${torn}\n${line({ type: "user", content: "Workspace Path: /w/app" })}`, "/w/tree"),
