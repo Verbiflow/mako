@@ -1,7 +1,7 @@
 import { existsSync } from "node:fs"
 import { mkdir, mkdtemp, readdir, readFile, rename, rm, rmdir } from "node:fs/promises"
 import { dirname, join, normalize } from "node:path"
-import { folderOf, nameOf, within } from "../base/path-style.js"
+import { commonFolder, nameOf } from "../base/path-style.js"
 import { projectMembers } from "./placed-checkouts.js"
 import { z } from "zod"
 import type { Git } from "@mako/git"
@@ -1505,17 +1505,6 @@ export class CloudReturns {
     // Beside it under a name of its own, so two writers never rename one half-written file.
     await writeFileAtomically(join(this.#options.folder, `${plan.move}.json`), JSON.stringify(ReturnPlanSchema.parse(plan)))
   }
-}
-
-/** The deepest folder holding every one of `paths`. */
-function commonFolder(paths: readonly string[]): string {
-  let common = folderOf(paths[0] ?? "/")
-  while (!paths.every((path) => within(common, path))) {
-    const up = folderOf(common)
-    if (up === common) break
-    common = up
-  }
-  return common
 }
 
 /** Every copy of the worktree a plan keeps: its first repository's and each other's. */

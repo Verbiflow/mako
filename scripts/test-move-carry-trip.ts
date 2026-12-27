@@ -12,7 +12,7 @@ import { Git } from "@mako/git"
 import { ThreadFileHistorySchema, type ThreadFileHistory } from "@mako/protocol"
 import type { ReceivedRecords, SentRecords } from "@mako/sessions/record-sync"
 import { ARRIVED_CARRY, arriveMove, readyForMove, type MoveArrivalDeps } from "@mako/host/conversations/move-arrival"
-import { departMove, stayMove, type MoveDepartureDeps } from "@mako/host/conversations/move-departure"
+import { departMove, followMove, stayMove, type MoveDepartureDeps } from "@mako/host/conversations/move-departure"
 import { captureMoveCheckpoint } from "@mako/host/workspaces/move-checkpoint"
 import { captureCarry, cloneRepository, openCarry, readOutside } from "@mako/host/workspaces/move-carry"
 import { MoveIdSchema, RuntimeIdSchema } from "@mako/host/contracts/thread-execution"
@@ -26,7 +26,8 @@ import { ThreadStore, type JournalFacts } from "@mako/host/threads/store"
  * opens, and keeps the carry's manifest; asked again, it does none of it twice. Then in the cloud the Thread changes
  * the second repository and an outside file and removes another it carried; its departure, asked for a carry, packs
  * both checkouts, only the outside file it changed, the one it removed, and its history. A departure not asked for one
- * packs none, as for a device from before carries.
+ * packs none, as for a device from before carries. A continue's other repositories come without a carry, and are as much
+ * the Thread's: followed, and packed for the way back.
  */
 const root = mkdtempSync(join(tmpdir(), "mako-move-carry-trip-"))
 const outsideRoot = mkdtempSync("/tmp/mako-move-carry-trip-")
@@ -217,8 +218,31 @@ try {
 
   // Taken back, then packed for a device that asked for no carry: none.
   stayMove(departure, { move: leaving, device, reason: "the test goes on" })
-  const plain = await departMove(departure, { move: randomUUID(), folder: first, conversations: [conversation], device })
+  const again = randomUUID()
+  const plain = await departMove(departure, { move: again, folder: first, conversations: [conversation], device })
   assert.equal(plain.carry, undefined, "a device that didn't ask for a carry gets none")
+
+  // A continue made while the device was off brings the other repositories' checkouts and no carry. The machine still
+  // knows them as the Thread's: what it did in each is there for a follow, and goes back.
+  rmSync(project, { recursive: true })
+  sh(root, "clone", "--quiet", `file://${remotes.app}`, first)
+  const url = "https://github.com/acme/api"
+  const quiet: MoveArrivalDeps = { ...arrival, clone: async ({ path }) => {
+    sh(root, "clone", "--quiet", `file://${remotes.api}`, path)
+    sh(path, "remote", "set-url", "origin", url)
+  } }
+  await readyForMove(quiet, { folder: first, repositories: [{ path: second, url }] })
+  await arriveMove(quiet, { move: randomUUID(), folder: first, checkpoint: app.checkpoint, others: [{ path: second, url, checkpoint: api.checkpoint }], sessions: [{ harness: "codex", nativeId: "n-1", holdings: {}, open: { conversationId: conversation } }] })
+  writeFileSync(join(second, "work.txt"), "api, continued in the cloud\n")
+  const followed = await followMove(departure, { folder: first })
+  assert.deepEqual(followed.repositories.map((repository) => repository.path), [first, second])
+  stayMove(departure, { move: again, device, reason: "the test goes on" })
+  const continued = await departMove(departure, { move: randomUUID(), folder: first, conversations: [conversation], device, carry: true })
+  const whole = await opened(continued.carry!.sha256)
+  assert.equal(whole.carry.folder, project)
+  assert.deepEqual(whole.carry.repositories.map(({ path, url: from }) => [path, from]), [[first, undefined], [second, url]])
+  assert.equal(whole.carry.repositories[1]?.checkpoint.sha256, followed.repositories[1]?.checkpoint.sha256)
+  assert.notEqual(whole.carry.repositories[1]?.checkpoint.sha256, api.checkpoint.sha256, "with what the cloud did there")
   threads.close()
   console.log("move carry, on the machine: a project's other repository cloned as it gets ready (one it can't, said), both checkouts, outside files and history arrived once before any session opened in its folder; packed back, both checkouts, only what changed outside it, what it removed, its history; none for a device that didn't ask: ok")
 } finally {
