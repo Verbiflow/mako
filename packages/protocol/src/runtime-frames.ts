@@ -196,8 +196,8 @@ export const GatewayFrameEnvelopeSchema = z.lazy(() => z.discriminatedUnion("typ
       /**
        * This gateway continues a Thread at the folders its device names on the machine (`CLOUD_PLACE_LINK_VERSION`): it
        * opens each Session at the folder its device names (`QuietSessionSchema`), or by its path from `projectFrom`, a
-       * Windows one too, and refuses a continue whose Sessions the
-       * image it makes machines from can't open from another folder (`foreignFolder` of `GET /v1/cloud/harnesses`).
+       * Windows one too, and refuses a continue whose Sessions the image it makes machines from can't open from another
+       * folder (`foreignFolder` of `GET /v1/cloud/harnesses`).
        * Said by the code that does both, never by the version: a gateway built on this package can agree the version
        * without it. Only on a link that agreed that version; one before it refuses the field.
        */

@@ -213,9 +213,10 @@ export const QUIET_PROJECT_FROM_LINK_VERSION = 26
 /**
  * The first link version whose gateway can be told of a Thread in a folder no machine can make (a Windows one, or one
  * outside a home folder), at the folders its device names on the machine: `project`, `folder` and each Session's there
- * (`QuietSessionSchema`), and `projectFrom` the device's own, which may be a Windows path (`QuietProjectFromSchema`). A gateway before it refuses a note or a cloud
- * checkpoint with a Windows one, so a device names such a Thread's places only once its link agreed this and the gateway
- * says it continues from them (`enrolled`'s `cloudPlace`): the version alone says only that it can read them.
+ * (`QuietSessionSchema`), and `projectFrom` the device's own, which may be a Windows path (`QuietProjectFromSchema`). A
+ * gateway before it refuses a note or a cloud checkpoint with a Windows one, so a device names such a Thread's places
+ * only once its link agreed this and the gateway says it continues from them (`enrolled`'s `cloudPlace`): the version
+ * alone says only that it can read them.
  */
 export const CLOUD_PLACE_LINK_VERSION = 46
 
