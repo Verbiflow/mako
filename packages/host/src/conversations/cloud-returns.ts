@@ -1038,7 +1038,10 @@ export class CloudReturns {
         }
         // One the account couldn't say the cloud had, and it hadn't, stays as it is here.
         const brought = new Set(others.map(({ repository }) => repository.path))
-        if (forward.others.some((other) => !brought.has(other.path) && !(forward.continued && !(other.checkpoint && bundled(other.checkpoint))))) throw new Error("The cloud's machine started this Thread with an older Mako, which can send back only the first of its project's repositories. The Thread goes on there, with all of them. Bring it back once the machine has started again.")
+        if (forward.others.some((other) => !brought.has(other.path) && !(forward.continued && !(other.checkpoint && bundled(other.checkpoint)))))
+          throw new Error(forward.continued
+            ? "The cloud's machine started this Thread with an older Mako, which can send back only the first of its project's repositories. The Thread goes on there, with all of them. Bring it back once the machine has started again."
+            : "The return is missing part of the project. Keep the Thread in the cloud.")
         await worktrees.returnWrite(plan.cloudThread, async () => {
           const kept = plan.laying?.length ? plan.kept : await timed("kept", () => this.#keepAgain(plan))
           if (!kept) throw new Error("The original worktree copy is missing. Keep this Thread in the cloud.")
