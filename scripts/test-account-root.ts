@@ -57,6 +57,58 @@ try {
     assert.deepEqual((await host.accounts.list()).filter((account) => account.active).map((account) => [account.harness, account.name]), [["codex", "work"], ["claude", "personal"]])
   }
 
+  if (process.platform !== "win32") {
+    const codex = codexAccountCapability(installed.accounts.root, processes)
+    const dir = join(accounts, "codex", "inactive")
+    await mkdir(dir)
+    const executable = join(home, "stand-in")
+    const calls = join(home, "calls")
+    await writeFile(executable, String.raw`#!${process.execPath}
+const fs = require("node:fs");
+if (process.env.CODEX_HOME !== ${JSON.stringify(dir)}) process.exit(1);
+require("node:readline").createInterface({ input: process.stdin }).on("line", line => {
+  const { method, params, id } = JSON.parse(line);
+  fs.appendFileSync(${JSON.stringify(calls)}, method + "\n");
+  if (method === "initialized") return;
+  if (method === "account/read" && !params.refreshToken) process.exit(1);
+  if (method === "account/read" && fs.existsSync(${JSON.stringify(join(dir, "fail"))})) process.exit(1);
+  const result = method === "account/rateLimits/read" ? { rateLimits: { primary: { usedPercent: 37 } } } : {};
+  console.log(JSON.stringify({ id, result }));
+});
+`, { mode: 0o700 })
+    const previous = process.env.CODEX_EXECUTABLE
+    const fetch = globalThis.fetch
+    process.env.CODEX_EXECUTABLE = executable
+    globalThis.fetch = async () => new Response(null, { status: 401 })
+    const save = (grant: string) => writeFile(join(dir, "auth.json"), JSON.stringify({
+      tokens: { access_token: "fixture." + Buffer.from(JSON.stringify({ exp: 1 })).toString("base64url") + ".fixture", refresh_token: grant },
+    }))
+    try {
+      await save("first")
+      const [limits] = await Promise.all([codex.accountUsage("inactive"), codex.refreshForExport?.("inactive")])
+      assert.equal(limits.status === "ok" && limits.windows[0]?.usedPercent, 37)
+      const start = "initialize\ninitialized\naccount/read\n"
+      const success = start + "account/rateLimits/read\n"
+      assert.equal(await readFile(calls, "utf8"), success, "one renewal and no turn")
+      await writeFile(join(dir, "fail"), "")
+      assert.equal((await codex.accountUsage("inactive")).status, "missing-credentials")
+      await codex.refreshForExport?.("inactive")
+      await save("")
+      assert.equal((await codex.accountUsage("inactive")).status, "missing-credentials")
+      assert.equal(await readFile(calls, "utf8"), success + start, "neither a failed pair nor an access-only import starts another process")
+      await rm(join(dir, "fail"))
+      await save("second")
+      assert.equal((await codex.accountUsage("inactive")).status, "ok")
+      assert.equal(await readFile(calls, "utf8"), success + start + success, "a replacement grant is usable at once")
+      assert.equal(await installed.accounts.root.readSelection("codex"), "work")
+    } finally {
+      if (previous === undefined) delete process.env.CODEX_EXECUTABLE
+      else process.env.CODEX_EXECUTABLE = previous
+      globalThis.fetch = fetch
+      await rm(dir, { recursive: true, force: true })
+    }
+  }
+
   // The isolated host sees none of it: every harness on its own login, and choosing writes only its own root.
   assert.equal(await installed.accounts.deviceAccountReady("codex", "work"), true)
   assert.equal(await isolated.accounts.deviceAccountReady("codex", "work"), false)

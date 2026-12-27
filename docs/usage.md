@@ -145,6 +145,14 @@ the reset's column what's left, so it gives way before an address does.
 `scripts/phone-usage.html` draws it from a fixture (`src/dev/phone-usage-fixture.ts`).
 `test-account-limits-ui.tsx` (in `test:accounts`) holds it.
 
+Opening usage can renew an inactive login without selecting it or sending a prompt. After a 401, Claude Code
+answers a usage control request under the named login. Codex's app-server checks a login near expiry before
+reading limits. Only the harness exchanges a refresh token. Concurrent requests for the same pair share one
+start, including a device export. A failed start gives that pair five minutes before another attempt. A changed
+pair can be used immediately. Mako reads the store again if the process loses its answer. An access-only copy
+uses the usage endpoint alone. If the provider still rejects the login, the account offers sign-in again.
+Background usage reads never start either harness.
+
 A reading is read on demand and kept a minute (`AccountUsageReadings`), and read
 again by itself in two cases. While a usage surface (Settings › Usage, the
 identity menu, the meter's popover) is shown in a window someone can see, the
