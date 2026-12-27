@@ -3133,11 +3133,23 @@ agy keeps the folder a conversation was made in and, opened in another,
 lists both to its model as the workspaces to write files in; builds up to
 1.5.32 also ran its commands in the first. So before `session/load` Mako
 puts the new folder in place of the first in agy's own metadata
-(`trajectory_metadata_blob`), in the conversation's and in each of its
-subagents', which work on in the first folder otherwise
-(`moveAgyConversation`, `scripts/test-antigravity-move-folder.ts`, and
-against the real agy `scripts/test-antigravity-relocate-live.ts`). A folder
-added to the session stays listed while it exists on this machine.
+(`trajectory_metadata_blob`), in the conversation's and in those of its
+subagents and its workflows' agents, which work on in the first folder
+otherwise (`moveAgyConversation`, `scripts/test-antigravity-move-folder.ts`,
+and against the real agy `scripts/test-antigravity-relocate-live.ts`). One
+started in a folder of its own keeps it. Folders are compared by path, never
+by URI: agy writes `(`, `!` and `~` in one as Node doesn't.
+
+All of them move or none does. Each is read before any is written, what is
+being written is kept beside the conversation until all of it is
+(`<id>.db.mako-move`), and a failure, or the next opening after a crash, puts
+it back. A conversation that can't be moved isn't loaded, so the Thread's
+move forks instead of going on with the folder it left still listed.
+
+A folder added to the session is listed while it exists on this machine. agy
+tells its model of a listed folder that isn't there, so Mako sets one aside in
+a field of its own, which agy skips, and lists it again where it exists: a
+Thread that goes to the cloud and back has its added folders again.
 
 A fork into another folder, as a move into a Thread's worktree makes when
 the conversation can't go there as itself, is also the harness's own fork

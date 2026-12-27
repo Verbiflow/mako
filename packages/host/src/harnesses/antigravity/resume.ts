@@ -44,7 +44,7 @@ export const antigravityProbe: ProviderProcessProbe = {
 export const antigravityResume: AcpResume = {
   kind: "native", via: "ACP session/load reopens the conversation by its ID.",
   elsewhere: {
-    via: "Before `session/load` in another folder, Mako puts that folder in place of the first in agy's own metadata of the conversation and of its subagents (`moveAgyConversation`). Without it, 1.6.4 runs commands in the new folder but still lists the first as a workspace to write files in, and builds up to 1.5.32 run them in the first, or fail once it's gone.",
+    via: "Before `session/load` in another folder, Mako puts that folder in place of the first in agy's own metadata of the conversation, its subagents and its workflows' agents (`moveAgyConversation`); when it can't, the session isn't loaded. Without it, 1.6.4 runs commands in the new folder but still lists the first as a workspace to write files in, and builds up to 1.5.32 run them in the first, or fail once it's gone.",
     verified: "agy 1.6.4, 1.5.32 and 1.5.28, `scripts/test-antigravity-relocate-live.ts` against a scripted Gemini endpoint, 2026-12-27",
     fromWindows: "agy 1.6.4, `scripts/prove-windows-records.ts` against a scripted Gemini endpoint, 2026-12-27",
   },
