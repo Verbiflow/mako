@@ -1,4 +1,5 @@
 import type { ChildProcessWithoutNullStreams } from "node:child_process"
+import { randomBytes } from "node:crypto"
 import type { Tool } from "@modelcontextprotocol/sdk/types.js"
 import { ControlFault } from "@mako/control/control"
 import { z } from "zod"
@@ -37,6 +38,9 @@ function refuse(): never {
 export class CuLease implements ComputerDriverClient {
   readonly target
   private readonly action
+  private readonly launch
+  private readonly active
+  private readonly consume
   private readonly stopped = new AbortController()
   private worker?: CuWorker
   private claimed = false
@@ -45,12 +49,16 @@ export class CuLease implements ComputerDriverClient {
   private snapshot = 0
   private observed?: { token: string; generation: bigint }
 
-  constructor(readonly task: string, private readonly grant: CuGrant) {
+  constructor(readonly task: string, grant: CuGrant) {
     // OPEN_EXACT_V1 can validate a native ID while the accessibility provider resolves
     // another window. No desktop adapter is admitted until it proves that mapping at use.
     if (grant.scope !== "synthetic") refuse()
     this.target = Object.freeze(binding.parse(grant.target))
-    this.action = grant.input && Object.freeze(press.parse(grant.input.action))
+    this.launch = grant.launchPinnedWorker.bind(grant)
+    this.active = grant.active.bind(grant)
+    const input = grant.input
+    this.action = input && Object.freeze(press.parse(input.action))
+    this.consume = input?.consume.bind(input)
   }
 
   claim(task: string, environment?: NodeJS.ProcessEnv) {
@@ -67,17 +75,20 @@ export class CuLease implements ComputerDriverClient {
     return tools
   }
 
-  assertTarget(args: JsonObject) {
-    if (args.pid !== this.target.pid || args.window_id !== this.target.windowId) refuse()
+  // Check the caller's actual target before Control fills in legacy snapshot fields or shows the drive gate.
+  admit(name: string, args: JsonObject) {
+    if (this.stopped.signal.aborted || args.pid !== this.target.pid || args.window_id !== this.target.windowId) refuse()
+    if (name === "click" && (this.consumed || !this.observed || this.observed.token !== args.element_token ||
+        !click.safeParse(args).success)) refuse()
   }
 
   private check(signal: AbortSignal, action?: CuPress) {
-    if (!this.claimed || signal.aborted || this.grant.active(this.task, this.target, action) !== true || signal.aborted) refuse()
+    if (!this.claimed || signal.aborted || this.active(this.task, this.target, action) !== true || signal.aborted) refuse()
   }
 
   async callTool(name: string, args: JsonObject, options: ComputerDriverCallOptions = {}): Promise<ComputerDriverResult> {
     const signal = options.signal ? AbortSignal.any([this.stopped.signal, options.signal]) : this.stopped.signal
-    this.assertTarget(args)
+    this.admit(name, args)
     if (this.busy) refuse()
     this.busy = true
     let sent = false
@@ -87,7 +98,7 @@ export class CuLease implements ComputerDriverClient {
       if (name === "get_window_state" && read.safeParse(args).success) {
         this.check(signal)
         if (!this.worker) {
-          this.worker = new CuWorker(this.grant.launchPinnedWorker())
+          this.worker = new CuWorker(this.launch())
           this.check(signal)
           await this.worker.open(this.target, signal)
         }
@@ -102,7 +113,8 @@ export class CuLease implements ComputerDriverClient {
           const row: JsonObject = { role, label }
           if (value !== undefined) row.value = value
           if (matches.length === 1 && matches[0] === elements[index]) {
-            const token = snapshot + ":" + index
+            // Control expects a decimal suffix. Randomize it for every observation across leases.
+            const token = snapshot + ":" + BigInt("0x" + randomBytes(16).toString("hex")).toString()
             this.observed = { token, generation }
             row.element_token = token
           }
@@ -113,11 +125,10 @@ export class CuLease implements ComputerDriverClient {
           elements: rows, total_element_count: elements.length, generation: String(generation),
         } }
       }
-      if (name !== "click" || !click.safeParse(args).success || !this.worker || !this.action || this.consumed ||
-          !observed || observed.token !== args.element_token) refuse()
+      if (name !== "click" || !this.worker || !this.action || !observed) refuse()
       this.check(signal, this.action)
       this.consumed = true
-      if (this.grant.input?.consume() !== true) refuse()
+      if (this.consume?.() !== true) refuse()
       this.check(signal, this.action)
       sent = true
       await this.worker.press(observed.generation, this.action, signal)

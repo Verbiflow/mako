@@ -1457,6 +1457,7 @@ export function createControlSession(
         `Unknown computer action "${name}". Actions: ${available.map((candidate) => candidate.name).join(", ")}.`
       )
     const input = toolInputSchema.parse(tool.inputSchema)
+    if (driverGrant instanceof CuLease) driverGrant.admit(name, inputArguments)
     const args = await resolveDriverPaths(inputArguments)
     if (tool.name === "get_window_state" && args.max_depth !== undefined && !input.properties?.max_depth)
       throw new ControlFault(
@@ -1536,7 +1537,6 @@ export function createControlSession(
     }
     // The person sees which window Mako drives and may take it back: a paused or stopped Thread sends nothing more.
     const driverArgs = computerArgumentsSchema.parse(args)
-    if (driverGrant instanceof CuLease) driverGrant.assertTarget(driverArgs)
     const driven = nativeDriveTarget(tool.name, driverArgs)
     if (driven) {
       const refused = driveRefusal(await nativeDrive.before(driven, signal))
@@ -2242,7 +2242,8 @@ export function createControlSession(
     const aliases: Array<{ ref: string; token: string }> = []
     for (const node of nodes)
       if (node.ref) {
-        aliases.push({ ref: `n${++nativeAliasCount}`, token: node.ref })
+        const ref = driverGrant instanceof CuLease ? "n" + node.ref.split(":")[1] : `n${++nativeAliasCount}`
+        aliases.push({ ref, token: node.ref })
         node.ref = aliases.at(-1)!.ref
       }
     const webRefs = new Set(

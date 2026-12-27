@@ -103,7 +103,7 @@ try {
     assert.equal((await read()).elements[0].element_token, undefined)
     await assert.rejects(click(ref), fault("cu-unavailable"))
   }, { consume: true, sent: true })
-  assert.equal(checks, 3)
+  assert.equal(checks, 2)
   for (const options of [{ legacy: true }, { target: { birthTicks: 1n } }, { target: { lifetime: 1n } }, { denied: true, cold: true }])
     await run(({ read }) => assert.rejects(read(), fault("cu-unavailable")), options)
   await run(({ call }) => assert.rejects(call("get_window_state", { window_id: 7 }), fault("cu-unavailable")), { cold: true })
