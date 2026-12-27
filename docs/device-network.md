@@ -678,9 +678,12 @@ folder and lay each repository in the worktree it left, and the history takes th
   names them.
 - The machine must say it can go on with each harness's Sessions from another folder (`foreignFolder` in
   `mako:move-ready`). One that doesn't keeps the Thread here, before anything is released.
-- A going-away's note names one folder for both places, so it names no checkpoint of such a Thread: it waits for this
-  device rather than being continued from the note. A project of several repositories on Windows isn't kept ready
-  either, and moves only when asked.
+- A going-away's note and a cloud checkpoint name both places: `project` is where the machine holds the folder the
+  Thread works in, and `projectFrom` that folder here, in this device's own spelling, by which the account places each
+  Session. A continue is made at the machine's, and this device joins it as its own move: its worktree here, or the one
+  the Thread's branch would have (`#continuedPlace` in `cloud-moves.ts`). They go only to an account whose link agreed
+  `CLOUD_PLACE_LINK_VERSION`. To one before it a note names nothing to continue such a Thread from, so it waits for
+  this device, and a project's checkpoint on Windows isn't kept.
 - A checkout in a Windows folder takes no tree its disk can't hold: two names that differ only by case, a reserved name
   (`aux.ts`), a dot or space at a name's end, or a character Windows refuses (`windowsTree`). It's read before anything
   is written, the merge with the person's own changes too, so a return gives the Thread back to the cloud and names the
