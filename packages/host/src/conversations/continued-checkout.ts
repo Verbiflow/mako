@@ -78,9 +78,9 @@ const byPath = (left: Member, right: Member) => left.path.localeCompare(right.pa
 /** The project isn't here now: said with where it was, so the person can connect its disk or choose where it is. */
 function gone(folder: string, project?: string): ProjectMissingError {
   const reason = project === undefined
-    ? "This Mac can't find the Thread's project folder. If it's on another disk, connect it, then bring the Thread back again."
-    : `Its project, ${project}, isn't on this Mac now. If it's on another disk, connect it; if it moved, choose the folder it's in. It goes on in the cloud.`
-  return new ProjectMissingError(localWords(reason), { folder, ...project !== undefined && { project } })
+    ? localWords("This Mac can't find the Thread's project folder. If it's on another disk, connect it, then bring the Thread back again.")
+    : localWords(`Its project, ${project}, isn't on this Mac now. If it's on another disk, connect it; if it moved, choose the folder it's in. It goes on in the cloud.`)
+  return new ProjectMissingError(reason, { folder, ...project !== undefined && { project } })
 }
 
 /** A project that's here without a repository the cloud has of it, which nothing but that repository can take back. */
@@ -497,6 +497,8 @@ async function clearHome(plan: Plan, { git, write }: Pick<Making, "git" | "write
   if (!joined?.home || !making) return []
   const members = joined.members ?? []
   const kept: string[] = []
+  /** Mako's own folder of worktrees, around each project's. */
+  const worktrees = dirname(dirname(making.project ?? making.folders[0]!))
   const marked = await marksOf(plan, git)
   for (const [at, { path, root }] of members.entries()) {
     const head = await git.output(root, ["rev-parse", "--verify", "--quiet", "HEAD^{commit}"]).catch(() => undefined)
@@ -506,7 +508,12 @@ async function clearHome(plan: Plan, { git, write }: Pick<Making, "git" | "write
     for (const worktree of marked.filter((each) => each.root === root)) {
       // The repository may have moved since, which the worktree's own link to it doesn't know yet.
       if (!whole) await git.output(root, ["worktree", "repair", worktree.path]).catch(() => undefined)
-      const left = await discardWorktree(git, {
+      const gone = !existsSync(worktree.path)
+      // Its whole disk may be away, with files in it.
+      if (gone && !existsSync(worktrees)) throw new Error(`${worktrees} isn't here now.`)
+      // One deleted since holds nothing: only Git's record of it is left.
+      if (gone) await git.output(root, ["worktree", "remove", "--force", "--force", worktree.path])
+      const left = gone ? undefined : await discardWorktree(git, {
         path: worktree.path, repoRoot: root, marked: true,
         check: async (folder) => {
           if (worktree.branch !== undefined && worktree.branch !== making.branch) throw new Error("It's on another branch.")

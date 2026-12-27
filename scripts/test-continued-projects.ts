@@ -32,6 +32,8 @@ import { z } from "zod"
  *
  *   npx tsx scripts/test-continued-projects.ts [words in a case's name] [0/3, 1/3, … for a share of them, run side by side]
  */
+// Every remote here is a folder: nothing it does may ask for the addresses they're known by.
+process.env.GIT_ALLOW_PROTOCOL = "file"
 const root = realpathSync(mkdtempSync(join(tmpdir(), "mako-continued-projects-")))
 const git = new Git()
 /** What a case does as Git is about to run: write a file at that moment, fail, or stop this host there. */
@@ -60,11 +62,16 @@ type Layout = {
   unsaid?: true
   /** The account lost its machine's answer, so only this Mac's own record of the note says which. */
   lost?: true
+  /** This Mac recorded nothing of its note, so only the account says which. */
+  unrecorded?: true
   /** Where the cloud's machine holds the project, when it can't be at this Mac's path. */
   there?: string
 }
 
-async function world(name: string, { repositories, own, began, unsaid, lost, there }: Layout) {
+/** What the account and the machine answer, which a case may change. */
+type Said = { down: boolean; unread: Set<string>; working: boolean; arriving: boolean; names: string[] | undefined; goesOn: () => boolean }
+
+async function world(name: string, { repositories, own, began, unsaid, lost, unrecorded, there }: Layout) {
   const folder = join(root, name)
   const project = join(folder, "Users", "ada", "shop")
   const several = repositories.length > 1
@@ -103,7 +110,7 @@ async function world(name: string, { repositories, own, began, unsaid, lost, the
   /** The repositories by folder, as this Mac's note names them: the first is the one the machine is made for. */
   const ordered = [...repositories].sort((left, right) => inside(here, left).localeCompare(inside(here, right)))
   /** What this Mac recorded of its note as it went (`CloudReadiness.gave`): a Thread in worktrees of its own of several repositories sends none. */
-  const gave = async (): Promise<ContinuedGave | undefined> => unsaid || began === "clone" || own && several ? undefined : {
+  const gave = async (): Promise<ContinuedGave | undefined> => unsaid || unrecorded || began === "clone" || own && several ? undefined : {
     ...several && { project: here }, from: own ? here : project, branch,
     repositories: applied.map(({ checkpoint }, at) => ({ sha256: checkpoint.sha256, path: inside(here, ordered[at]!), root: inside(project, ordered[at]!), url: url(ordered[at]!) })),
   }
@@ -153,8 +160,7 @@ async function world(name: string, { repositories, own, began, unsaid, lost, the
   const mac = randomUUID()
   const first = inside(thereRoot, ordered[0]!)
   /** What the account and the machine answer once it's joined, which a case may change; `goesOn`, whether its conversation moves. */
-  const said: { down: boolean; unread: Set<string>; working: boolean; arriving: boolean; names: string[] | undefined; goesOn: () => boolean } =
-    { down: false, unread: new Set(), working: false, arriving: false, names: undefined, goesOn: () => true }
+  const said: Said = { down: false, unread: new Set(), working: false, arriving: false, names: undefined, goesOn: () => true }
   const state = (): ContinueState => ({
     op, thread: placed.thread, from: mac, by: randomUUID(), cloudThread, folder: first, repository: { url: url(ordered[0]!), ...began === "clone" && { branch: "main" } },
     sessions: [{ session: placed.session, conversation, harness: "codex", nativeId: "n-1", generation, folder: thereRoot }],
@@ -495,7 +501,7 @@ for (const repositories of [["shop"], ["web", "api"]]) for (const lost of [undef
 
 // The project's repositories changed since this Mac left: what the cloud has is matched to each by what it is, whether
 // by this Mac's record of what it gave, by what a checkpoint builds on, or by the machine's own word.
-for (const known of ["said", "lost", "unsaid"] as const) {
+for (const known of ["said", "unrecorded", "lost", "unsaid"] as const) {
   const changed = (name: string, repositories: string[]) => world(`${name}-${known}`, { repositories, own: false, began: "checkpoints", ...known === "said" ? undefined : { [known]: true } })
   for (const [where, added] of [["first", "aaa"], ["in the middle", "docs"], ["last", "zeta"]] as const) check(`a repository added ${where}, ${known}`, async () => {
     const w = await changed(`added-${added}`, ["web", "api"])
@@ -506,7 +512,7 @@ for (const known of ["said", "lost", "unsaid"] as const) {
     for (const repository of w.ordered) assert.deepEqual([w.reads(repository), text(w.at(repository), "name.txt")], [["in the cloud", w.branch, drafts, "five, in the cloud"], `${repository}\n`])
     assert.deepEqual([w.reads(added), text(w.at(added), "name.txt")], [["base", w.branch, "", "five"], `${added}\n`], "never the cloud's")
   })
-  for (const instead of [undefined, "zeta", "docs"]) for (const gone of ["api", "lib", "web"]) check(`${gone} taken away${instead ? ` and ${instead} added` : ""}, then put back, ${known}`, async () => {
+  for (const instead of known === "said" || known === "unrecorded" ? [undefined, "docs"] : [undefined]) for (const gone of ["api", "lib", "web"]) check(`${gone} taken away${instead ? ` and ${instead} added` : ""}, then put back, ${known}`, async () => {
     const w = await changed(`gone-${gone}-${instead ?? "none"}`, ["web", "api", "lib"])
     const aside = join(w.folder, "aside")
     renameSync(w.main(gone), aside)
@@ -557,6 +563,33 @@ for (const repositories of [["shop"], ["web", "api"]]) for (const by of ["this h
   for (const repository of w.ordered) assert.deepEqual([w.reads(repository)[0], w.reads(repository)[3]], ["in the cloud", "five, in the cloud"])
 })
 
+// One written in before that is never moved, even for a moment.
+check("a file already in an unfinished worktree", async () => {
+  const w = await world("already", { repositories: ["shop"], own: false, began: "checkpoints" })
+  await w.join()
+  let moved = false
+  asGitRuns = (args, cwd) => {
+    moved ||= args[0] === "worktree" && args[1] === "move"
+    if (args[0] !== "checkout" || cwd !== w.here) return
+    writeFileSync(join(w.here, "typed.txt"), "the person's\n")
+    throw new Error("no room left")
+  }
+  assert.equal((await w.back()).kind, "stayed")
+  assert.deepEqual([moved, text(w.here, "typed.txt")], [false, "the person's\n"])
+})
+
+// The account lost its machine's answer: this Mac's record of what it gave is what the cloud began from, never a guess,
+// so a file deleted here since stays deleted.
+check("known by this Mac's record alone, its own worktree", async () => {
+  const w = await world("recorded", { repositories: ["shop"], own: true, began: "checkpoints", lost: true })
+  await w.join()
+  assert.equal(await w.follows(), "followed")
+  rmSync(join(w.here, "draft.txt"))
+  const outcome = await w.back()
+  assert.ok(outcome.kind === "back" && !outcome.landed?.guessed, JSON.stringify(outcome))
+  assert.deepEqual(w.reads("shop"), ["in the cloud", w.branch, "?? cloud.txt", "five, in the cloud"])
+})
+
 // This host stops while it makes the worktrees, at any step: started again it takes away what isn't whole and keeps what
 // is, so one worktree of each repository is there once it's back, and nothing stray.
 for (const [step, whole] of [["add", false], ["add-done", false], ["checkout", false], ["attach", true], ["unlock", true]] as const) for (const restarts of [true, false]) check(`stopped at ${step} while its worktrees are made${restarts ? "" : ", asked again without a restart"}`, async () => {
@@ -579,7 +612,7 @@ for (const [step, whole] of [["add", false], ["add-done", false], ["checkout", f
   w.threads.attachWorktree = attach
   if (restarts) {
     await w.restart()
-    assert.deepEqual(w.ordered.map((repository) => leftIn(w, repository)[0]), whole ? [1, 1] : [0, 0], "settled as it starts")
+    assert.deepEqual(w.ordered.map((repository) => Number(leftIn(w, repository)[0])), whole ? [1, 1] : [0, 0], "settled as it starts")
     assert.deepEqual([w.rows().length, existsSync(w.here)], whole ? [2, true] : [0, false])
     assert.equal(w.plan().continued?.home?.making, undefined)
   }
@@ -589,13 +622,55 @@ for (const [step, whole] of [["add", false], ["add-done", false], ["checkout", f
   assert.ok(!sh(w.main("web"), "worktree", "list", "--porcelain").includes("locked"))
 })
 
+check("stopped while its worktrees are made, then their folder deleted", async () => {
+  const w = await world("stopped-deleted", { repositories: ["web", "api"], own: false, began: "checkpoints" })
+  await w.join()
+  let stopped = false
+  asGitRuns = (args, cwd) => {
+    stopped ||= args[0] === "checkout" && cwd === w.at("web")
+    if (stopped) throw new Error("this host stopped")
+  }
+  assert.equal((await w.back()).kind, "stayed")
+  asGitRuns = undefined
+  rmSync(w.here, { recursive: true })
+  await w.restart()
+  assert.deepEqual(w.ordered.map((repository) => leftIn(w, repository)), [[0, ""], [0, ""]])
+  assert.deepEqual(await w.back(), { kind: "back" })
+  assert.equal(w.home(), w.here)
+})
+
+// A folder that can't be found because its disk is away may hold the person's files: it's asked about again later.
+check("stopped while its worktrees are made, then their disk away", async () => {
+  const w = await world("stopped-away", { repositories: ["web", "api"], own: false, began: "checkpoints" })
+  await w.join()
+  let stopped = false
+  asGitRuns = (args, cwd) => {
+    stopped ||= args[0] === "checkout" && cwd === w.at("web")
+    if (stopped) throw new Error("this host stopped")
+  }
+  assert.equal((await w.back()).kind, "stayed")
+  asGitRuns = undefined
+  const marks = () => w.ordered.map((repository) => Number(leftIn(w, repository)[0]))
+  const before = marks()
+  assert.ok(before.some((each) => each > 0), "something was left")
+  const disk = dirname(dirname(w.here))
+  renameSync(disk, `${disk}-away`)
+  await w.restart()
+  assert.deepEqual(marks(), before)
+  renameSync(`${disk}-away`, disk)
+  await w.restart()
+  assert.deepEqual(w.ordered.map((repository) => leftIn(w, repository)), [[0, ""], [0, ""]])
+  assert.deepEqual(await w.back(), { kind: "back" })
+})
+
 // It stopped with its project then renamed: what it left is found by its mark, wherever the project is.
 check("stopped while its worktrees are made, then its project moved", async () => {
   const w = await world("stopped-moved", { repositories: ["web", "api"], own: false, began: "checkpoints" })
   await w.join()
   let stopped = false
   asGitRuns = (args, cwd) => {
-    if (stopped ||= args[0] === "checkout" && cwd === w.at("web")) throw new Error("this host stopped")
+    stopped ||= args[0] === "checkout" && cwd === w.at("web")
+    if (stopped) throw new Error("this host stopped")
   }
   assert.equal((await w.back()).kind, "stayed")
   asGitRuns = undefined

@@ -23,7 +23,6 @@ export async function discardWorktree(git: Git, input: {
   const force = input.marked ? ["--force", "--force"] : []
   let location = path
   try {
-    await check(path)
     const repository = await git.openRepository(path)
     if (!repository) throw new Error("Git doesn't read the worktree.")
     const privateFolder = await mkdtemp(join(dirname(path), ".mako-discard-"))
