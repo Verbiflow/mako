@@ -1996,7 +1996,9 @@ continuation of a crashed turn never runs here once the cloud took it. A
 Session this Mac claimed since at a newer generation (a return) is never held,
 and an account's word older than that claim never joins it (`claimed`). A
 Session the account says the cloud took stays held until its join says where it
-is: one that failed, or isn't settled, is asked about again. A
+is: one that failed, or isn't settled, is asked about again. So does one only the
+account's list says was continued (`AwayNotes.continued`): a network that just
+dropped left no note, and a Thread continued on a clone had no checkpoint. A
 live Mac back from a network drop with a turn still running for a Session the
 account continued stops that turn as it joins (`live.handOff`, then
 `leaveContinuations`): the cloud runs it, uncertain, and what it wrote since the

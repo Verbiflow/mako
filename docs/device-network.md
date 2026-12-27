@@ -732,6 +732,19 @@ Opening or revealing one of its files opens the copy here (`CloudFollow.here`).
 - A continue took the Thread while this device was away, so the device gives it up even when it can't name the folder it
   comes back to, its disk not connected say. The move's plan keeps the machine's folder until then (`unplaced`), and
   bringing the Thread back, or following it, names this device's (`CloudMoves.placed`).
+- A project moved while its Thread was away comes back once the person chooses where it is (`workspaces/return-ready.ts`).
+  A project of several repositories moves whole: the folder chosen is the project's or one of its repositories', and every
+  worktree goes to its own repository in it, or none does and it says which isn't there. A rename undone needs no choice.
+- A worktree whose folder was deleted while its Thread was away is made again. What it held in no commit went with the
+  folder, which isn't the person deleting each of those files, so the way back and the follow weigh what's here from the
+  worktree as it's made (`CloudFollow.relaid`), and the cloud's work is laid whole. With Mako's folder of worktrees itself
+  gone, on a disk that's away say, nothing is made and it says so.
+- A worktree a host was taking away when it was killed is taken away by the next: the dead host's lock on its index is
+  taken over, by its process, and the folder it was moved into goes too. A lock nobody can say is dead is left alone. The
+  Thread then comes back under another name, and that worktree goes once a host finds it free (`ContinuedHome.busy`).
+- When neither the account nor this device's record says what the cloud began a project's repositories from, the machine
+  is asked which it has before it's asked to let the Thread go (`heldThere`). One on an older Mako names the first
+  whatever it has, and doesn't say those are `all`, so the Thread stays there until its machine starts again.
 - A checkout in a Windows folder takes no name the cloud added that its disk can't hold: one that differs only by case
   from another, a reserved one (`aux.ts`), one ending in a dot or space, or one with a character Windows refuses
   (`newNames` in `workspaces/shared-names.ts`). It's read before anything is written, the merge with the person's own

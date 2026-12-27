@@ -21,7 +21,7 @@ import type { CloudAccount } from "../usage/index.js"
 import type { PathMap, ThreadFileHistory } from "@mako/protocol"
 import { discardWorktree, createMoveWorktree, CreatedCheckoutSchema, initialCheckout, type CreatedCheckout, verifyReturningWorktree, verifyMoveCheckpoint, prepareProjectCheckpoints, type ProjectCheckpoint, captureMoveCheckpoint, openCarry, planOutsideReturn, MoveCheckpointError, ProjectMissingError, returnOutside, sameCheckout, type CarriedNotes, type OpenedCarry, type OutsideReturned, type ReadyForReturn, type RemadeWorktree } from "../workspaces/index.js"
 import { cloudRuntimeOf, MovePlanSchema, namedUuid, onBranchHere, repositoriesHere, unplaced } from "./cloud-moves.js"
-import { bundled, heldThere, onlyFirst, UNSENT, withoutOne } from "./continued-checkout.js"
+import { bundled, heldThere, onlyFirst, projectBefore, UNSENT, withoutOne } from "./continued-checkout.js"
 import type { cloudRootOf } from "../contracts/cloud-folder.js"
 import { mapHere, placedInCloud, placesHere, thereOf } from "./cloud-place.js"
 import type { CloudWorktrees } from "./cloud-worktrees.js"
@@ -209,6 +209,7 @@ export type CloudReturnsOptions = {
     execution(session: SessionId): SessionExecution | undefined
     /** The Thread and its Sessions as they stand here, for the claim: those it gained in the cloud too. */
     threadHandoff(thread: ThreadId): Pick<Handoff, "thread" | "sessions">
+    worktrees(): ReadonlyArray<{ thread: ThreadId; path: string; project: string }>
     readonly self: ExecutionOwner
     person(): Actor
   } | undefined
@@ -500,8 +501,10 @@ export class CloudReturns {
     // it has, before it's asked to let anything go.
     if (forward.continued && forward.others.some(({ checkpoint }) => !(checkpoint && bundled(checkpoint))))
       heldThere(await this.#options.cloud.callThread(asked.cloudThread, "mako:move-follow", [{ folder: thereOf(forward, forward.folder) }]), forward.others.length + 1)
-    const home = forward.continued?.home
-    const continued = forward.continued && { apart: forward.continued.apart ?? [], ...home && { home: { from: home.from, to: forward.project ?? forward.folder } } }
+    // Written over by an older Mako, the plan doesn't say the Thread left the main checkout. Its worktrees do: a
+    // conversation still working in the project they're of goes on in them, or the person is told it doesn't.
+    const from = forward.continued?.home?.from ?? this.#options.threads()?.worktrees().find(({ thread, path }) => thread === placed.thread && path === forward.folder)?.project
+    const continued = forward.continued && { apart: forward.continued.apart ?? [], ...from !== undefined && { home: { from, to: forward.project ?? forward.folder } } }
     const folderThere = thereOf(forward, forward.folder)
     return { move, thread: placed.thread, asked: conversationId, cloudThread: forward.cloudThread, folder: forward.folder, ...folderThere !== forward.folder && { folderThere }, ...continued && { continued }, forward: handoff, sessions, left, phase: "preparing", device, began: Date.now(), timings: {} }
   }
@@ -713,7 +716,7 @@ export class CloudReturns {
       return { folder: path, repository: url, last, head: last?.head, branch: (last === checkpoint ? branch : undefined) ?? last?.branch ?? branch }
     }))
     await this.#options.ready({
-      thread, members, project, before: forward.continued?.home?.from,
+      thread, members, project, before: projectBefore(forward),
       remaking: (worktree) => this.#remaking(forward.cloudThread, worktree, members.find(({ folder }) => folder === worktree.folder)?.last),
     })
     return forward

@@ -235,6 +235,7 @@ async function world(name: string, { repositories, own, began, unsaid, lost, unr
     ...parts, folder: join(folder, "returns"), account: () => account, threads: () => threads, home: (move, moved) => moves.home(move, moved),
     goOn: async (_conversation, from, to) => {
       assert.equal(threads.execution(placed.session)?.state, "elsewhere", "before anything can run here")
+      if (cwd !== from && !cwd.startsWith(`${from}/`)) return true
       if (!said.goesOn()) return false
       wentOn.push(from, to)
       cwd = to
@@ -519,8 +520,8 @@ for (const repositories of [["shop"], ["web", "api"]]) for (const own of [true, 
   })
 
 // The rename undone, before the person chose anything or after its worktrees followed it.
-for (const repositories of [["shop"], ["web", "api"]]) for (const chosen of [false, true]) check(`${repositories.join(" and ")} renamed and back${chosen ? ", its worktrees moved with it" : ""}`, async () => {
-  const w = await world(`undone-${repositories.length}-${chosen}`, { repositories, own: false, began: "checkpoints" })
+for (const repositories of [["shop"], ["web", "api"]]) for (const own of [true, false]) for (const chosen of [false, true]) check(`${own ? "its own worktrees" : "worktrees made for it"} of ${repositories.join(" and ")}, the project renamed and back${chosen ? ", its worktrees moved with it" : ""}`, async () => {
+  const w = await world(`undone-${repositories.length}-${own}-${chosen}`, { repositories, own, began: "checkpoints" })
   await w.join()
   w.said.working = true
   assert.equal((await w.back()).kind, "stayed")
@@ -533,6 +534,28 @@ for (const repositories of [["shop"], ["web", "api"]]) for (const chosen of [fal
   assert.deepEqual(await w.back(), { kind: "back" })
   for (const repository of w.ordered) assert.deepEqual(w.reads(repository), ["in the cloud", w.branch, drafts, "five, in the cloud"])
   assert.ok(w.threads.worktrees().every(({ project }) => project === w.project))
+})
+
+// Its worktrees are whole and not yet recorded as its own as this host stops, then their folder goes: deleted, it comes
+// back whole all the same; on a disk that's away, nothing is made in its place.
+for (const what of ["deleted", "away"]) for (const restarts of [true, false]) check(`stopped with its worktrees whole, then ${what}${restarts ? "" : ", asked again without a restart"}`, async () => {
+  const w = await world(`whole-${what}-${restarts}`, { repositories: ["web", "api"], own: false, began: "checkpoints" })
+  await w.join()
+  const attach = w.threads.attachWorktree.bind(w.threads)
+  w.threads.attachWorktree = () => { throw new Error("this host stopped") }
+  assert.equal((await w.back()).kind, "stayed")
+  w.threads.attachWorktree = attach
+  const disk = join(w.folder, "Users", "ada", "worktrees")
+  if (what === "deleted") rmSync(w.here, { recursive: true })
+  else renameSync(disk, `${disk}-away`)
+  if (restarts) await w.restart()
+  if (what === "away") {
+    const outcome = await w.back()
+    assert.ok(outcome.kind === "stayed" && !existsSync(disk), JSON.stringify(outcome))
+    renameSync(`${disk}-away`, disk)
+  }
+  assert.deepEqual(await w.back(), { kind: "back" })
+  for (const repository of w.ordered) assert.deepEqual(w.reads(repository), ["in the cloud", w.branch, drafts, "five, in the cloud"])
 })
 
 // A choice an earlier Mako made half of: Git's link of one worktree goes to the renamed project, the record doesn't.
@@ -1048,8 +1071,15 @@ for (const unsaid of [undefined, true] as const) check(`its plan rewritten by an
   assert.equal((await w.back()).kind, "stayed")
   w.said.working = false
   writeFileSync(join(w.folder, "moves", `${w.plan().move}.json`), JSON.stringify({ ...w.plan(), continued: { ...w.plan().continued, members: undefined, home: undefined, apart: undefined, whole: undefined, gave: undefined } }))
-  assert.equal((await w.back()).kind, "back")
+  // Its conversation still works in the main checkout, which the plan no longer says: it goes on in the worktree, or the
+  // person hears that it doesn't.
+  w.said.goesOn = () => !unsaid
+  const outcome = await w.back()
+  assert.ok(outcome.kind === "back")
   for (const repository of w.ordered) assert.deepEqual(w.reads(repository), ["in the cloud", w.branch, drafts, "five, in the cloud"])
+  if (!unsaid) return assert.deepEqual(w.wentOn, [w.project, w.home()])
+  assert.deepEqual(outcome.landed?.apart, { folder: w.home(), conversations: [w.conversation] })
+  assert.match(w.told(), /This conversation still works in the project's own folder/)
 })
 
 const failed: string[] = []

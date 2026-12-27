@@ -483,8 +483,7 @@ export async function finishHome(plan: Plan, options: Omit<Making, "read" | "scr
     if (members.every(({ path }) => marked.some((each) => sameFolder(each.path, path)))) {
       const [first] = members
       const { project } = making
-      // The project's own folder is around its first repository's, as its worktree's is.
-      const root = project === undefined ? first!.root : first!.root.slice(0, -`/${insideOf(kept(project), kept(first!.path))}`.length)
+      const root = projectRoot(first!, project)
       threads.attachWorktree({ path: project ?? plan.folder, thread: plan.thread, repoRoot: root, project: root, branch: making.branch, base: bases[0]! },
         project === undefined ? [] : members.map(({ path, root: repoRoot }, at) => ({ path, repoRoot, base: bases[at]! })))
     }
@@ -496,6 +495,16 @@ export async function finishHome(plan: Plan, options: Omit<Making, "read" | "scr
   for (const { path, root } of await marksOf(plan, git)) if (members.some((member) => sameFolder(member.path, path))) await git.output(root, ["worktree", "unlock", path])
   delete joined.home.making
   await options.write(plan)
+}
+
+/** The project's own folder, around its first repository's as `project`, its worktrees' folder, is around that one's. */
+const projectRoot = ({ path, root }: Member, project: string | undefined) =>
+  project === undefined ? root : root.slice(0, -`/${insideOf(kept(project), kept(path))}`.length)
+
+/** Where a joined continue's project was as its Thread left: the folder it worked in, or the one its worktrees were of. */
+export function projectBefore({ continued, project }: Plan): string | undefined {
+  const [first] = continued?.members ?? []
+  return continued?.home?.from ?? (first && first.root !== first.path ? projectRoot(first, project) : undefined)
 }
 
 /** The worktrees made for this return in each of its repositories, by the words they're locked under, wherever they are. */
