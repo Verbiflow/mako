@@ -98,7 +98,7 @@ for (const [name, text, want] of [
   ["long", `\\\\?\\${win}\\src\\a.ts`, `${work}/src/a.ts`],
   ["link", "see file:///C:/Users/ana/Gr%C3%B6%C3%9Fe%201/app/src/a%20b.ts and file:///c%3A/Users/ana/Gr%C3%B6%C3%9Fe%201/app", `see file://${work}/src/a%20b.ts and file://${work}`],
   ["printed", String.raw`{ "path": "C:\\Users\\ana\\Größe 1\\app\\src\\a.ts" } and "C:\\Users\\ana\\Größe 1\\app\nnext"`, String.raw`{ "path": "/work/acme/app/src/a.ts" } and "/work/acme/app\nnext"`],
-  ["spaces", `${win}\\my docs\\read me.md, then D:\\other\\x and \\\\server\\share\\y`, `${work}/my docs/read me.md, then D:\\other\\x and \\\\server\\share\\y`],
+  ["spaces", `"${win}\\my docs\\read me.md", then D:\\other\\x and \\\\server\\share\\y`, `"${work}/my docs/read me.md", then D:\\other\\x and \\\\server\\share\\y`],
   ["quoted", `Get-Content "${win}\\src\\a.ts" | Select-String "\\d+\\s"`, `Get-Content "${work}/src/a.ts" | Select-String "\\d+\\s"`],
   ["expression", `${win}\\a.ts matches \\d+`, `${work}/a.ts matches \\d+`],
   ["two", `${win}\\a.ts ${win}\\b\\c.ts`, `${work}/a.ts ${work}/b/c.ts`],
@@ -122,9 +122,99 @@ assert.deepEqual([nestedSummary.info.cwd, nestedSummary.git_root_dir], [work, `$
 
 // Back to Windows, the paths the session wrote away are whole there too; and between two Windows folders each keeps its spelling.
 assert.deepEqual(await moves("windows-round", win, `read ${win}\\src\\a.ts`, work, win), [`read ${work}/src/a.ts`, `read ${win}\\src\\a.ts`])
-assert.equal(await said("windows-back", work, `read ${work}/new dir/b.ts and file://${work}/a%20b.ts, ran ls /etc/hosts`, win), `read ${win}\\new dir\\b.ts and file:///C:/Users/ana/Gr%C3%B6%C3%9Fe%201/app/a%20b.ts, ran ls /etc/hosts`)
+assert.equal(await said("windows-back", work, `read "${work}/new dir/b.ts" and file://${work}/a%20b.ts, ran ls /etc/hosts`, win), `read "${win}\\new dir\\b.ts" and file:///C:/Users/ana/Gr%C3%B6%C3%9Fe%201/app/a%20b.ts, ran ls /etc/hosts`)
 assert.deepEqual(await moves("windows-both", "C:\\repo", "read C:\\repo\\a\\b.ts, C:/repo/c.ts and C:\\repo\\wt\\d.ts", "C:\\repo\\wt", "C:\\repo\\wt", "c:/repo"), [
   "read C:\\repo\\wt\\a\\b.ts, C:/repo/wt/c.ts and C:\\repo\\wt\\d.ts", "read C:\\repo\\wt\\a\\b.ts, C:/repo/wt/c.ts and C:\\repo\\wt\\d.ts", "read C:\\repo\\a\\b.ts, C:/repo/c.ts and C:\\repo\\d.ts",
 ], "Windows to Windows, a rerun and back")
+
+// Only the path changes: the words after it, on the same line or in the same quotes, stay as they were said.
+const pc = "C:\\work\\app"
+const both = async (rows: readonly (readonly [text: string, want: string])[], from: string, to: string) => {
+  for (const [text, want] of rows) assert.equal(await said(`row-${rowsRun++}`, from, text, to), want, `from ${from}: ${text}`)
+}
+let rowsRun = 0
+await both([
+  // What ends a path.
+  [`cat ${work}/a.ts && ls src/lib`, `cat ${pc}\\a.ts && ls src/lib`],
+  [`cat ${work}/src&&ls src/lib`, `cat ${pc}\\src&&ls src/lib`],
+  [`cat ${work}/a.ts && sed -i s/a/b/ src/x.ts`, `cat ${pc}\\a.ts && sed -i s/a/b/ src/x.ts`],
+  [`Edited ${work}/a.ts on 2026/12/27`, `Edited ${pc}\\a.ts on 2026/12/27`],
+  [`${work}/a.ts and/or docs/readme.md`, `${pc}\\a.ts and/or docs/readme.md`],
+  [`${work}/src and/or docs/readme.md`, `${pc}\\src and/or docs/readme.md`],
+  [`cat ${work}/Makefile docs/a.md; cd ${work}/src; ls a/b`, `cat ${pc}\\Makefile docs/a.md; cd ${pc}\\src; ls a/b`],
+  [`cd ${work}/src;s/a/b ${work}/src&&s/a/b ${work}#a/b`, `cd ${pc}\\src;s/a/b ${pc}\\src&&s/a/b ${pc}#a/b`],
+  [`--files=${work}/a.ts,src/b.ts`, `--files=${pc}\\a.ts,src/b.ts`],
+  [`$(cat ${work}/x)/y/z`, `$(cat ${pc}\\x)/y/z`],
+  [`run('--in=${work}/a.ts','s/a/b/')`, `run('--in=${pc}\\a.ts','s/a/b/')`],
+  [`'in ${work}/a.ts'+'/b/c'`, `'in ${pc}\\a.ts'+'/b/c'`],
+  [`grep '${work}/a\\d/x' ${work}/a\\d/x`, `grep '${pc}\\a\\d/x' ${pc}\\a\\d/x`],
+  [`'${work}/run | grep a/b' '${work}/run /tmp/x' '${work}/run; a/b'`, `'${pc}\\run | grep a/b' '${pc}\\run /tmp/x' '${pc}\\run; a/b'`],
+  [`bash -lc '${work}/bin/run src/lib'`, `bash -lc '${pc}\\bin\\run src/lib'`],
+  [`bash -c "${work}/bin/run && ls src/lib"`, `bash -c "${pc}\\bin\\run && ls src/lib"`],
+  [`echo '${work}/a.ts src/lib' '${work}/run -o a/b' '${work}/run && a/b'`, `echo '${pc}\\a.ts src/lib' '${pc}\\run -o a/b' '${pc}\\run && a/b'`],
+  [`"${work}/a.ts\\nsrc/lib"`, `"${pc}\\a.ts\\nsrc/lib"`],
+  [`${work}/Ana's/a.ts and ${work}/a.ts's a/b`, `${pc}\\Ana's\\a.ts and ${pc}\\a.ts's a/b`],
+  // What doesn't.
+  [`${work}/src/**/*.ts ${work}/packages/*/src/index.ts ${work}/a?/b.ts`, `${pc}\\src\\**\\*.ts ${pc}\\packages\\*\\src\\index.ts ${pc}\\a?\\b.ts`],
+  [`${work}/{a,b}/x.ts ${work}/app/(group)/[id]/page.tsx`, `${pc}\\{a,b}\\x.ts ${pc}\\app\\(group)\\[id]\\page.tsx`],
+  // Other folders beside it, and their copies.
+  [`${work}-old/a.ts ${work}é/a.ts ${work}+x/a.ts ${work}@2/a.ts ${work}~1/a.ts ${work}(1)/a.ts ${work}%202/a.ts`, `${work}-old/a.ts ${work}é/a.ts ${work}+x/a.ts ${work}@2/a.ts ${work}~1/a.ts ${work}(1)/a.ts ${work}%202/a.ts`],
+  [`${work} copy/a.ts ${work} copy 2/a.ts ${work} 2/a.ts`, `${work} copy/a.ts ${work} copy 2/a.ts ${work} 2/a.ts`],
+  [`在${work}目录 在 ${work}目录, run ${work} 2>&1 (${work})`, `在${work}目录 在 ${pc}目录, run ${pc} 2>&1 (${pc})`],
+  // What's already there stays as it is.
+  [`${work}/a.ts, c:/work/APP/src/b.ts`, `${pc}\\a.ts, c:/work/APP/src/b.ts`],
+], work, pc)
+await both([
+  [`${pc}\\a.ts matches foo\\d+\\w and domain\\user`, `${work}/a.ts matches foo\\d+\\w and domain\\user`],
+  [`${pc}\\src holds foo\\d+\\w`, `${work}/src holds foo\\d+\\w`],
+  // A name ends at each character Windows allows in none.
+  ...[..."\"|`<>:\t\u001b"].map((mark) => [`${pc}\\src${mark}x\\d`, `${work}/src${mark}x\\d`] as const),
+  [`${pc}\\src\\**\\*.ts ${pc}\\packages\\*\\src\\index.ts ${pc}\\a?\\b.ts`, `${work}/src/**/*.ts ${work}/packages/*/src/index.ts ${work}/a?/b.ts`],
+  // A `\` that spells a character or escapes a quote is no separator, whichever way the folder is written.
+  [`bash -c "cat \\"C:/work/app/a.ts\\" && pwd"`, `bash -c "cat \\"${work}/a.ts\\" && pwd"`],
+  [`bash -c "cat \\"${pc}\\a.ts\\" && pwd"`, `bash -c "cat \\"${work}/a.ts\\" && pwd"`],
+  [`bash -c "cat \\"${pc}\\" 'C:/work/app\\' && pwd"`, `bash -c "cat \\"${work}\\" '${work}\\' && pwd"`],
+  [`console.log("C:/work/app/a.ts\\nnext", "C:/work/app\\nnext", "C:/work/app/src\\nlib\\n", "${pc}\\a.ts\\nnext")`, `console.log("${work}/a.ts\\nnext", "${work}\\nnext", "${work}/src\\nlib\\n", "${work}/a.ts\\nnext")`],
+  [`Output: {"path":"C:/work/app/a.ts\\nnext"}`, `Output: {"path":"${work}/a.ts\\nnext"}`],
+  [`bash -c "echo \\"in ${pc}\\src\\"" && pwsh -c \\"${pc}\\src\\"`, `bash -c "echo \\"in ${work}/src\\"" && pwsh -c \\"${work}/src\\"`],
+  [`cat C:/work/app/my\\ docs/a.ts C:/work/app/src\\x1b[0m C:/work/app/src\\0`, `cat ${work}/my\\ docs/a.ts ${work}/src\\x1b[0m ${work}/src\\0`],
+  [`"C:/work/app/src\\u001b[0m" "C:/work/app/a.ts\\b"`, `"${work}/src\\u001b[0m" "${work}/a.ts\\b"`],
+  // But a tool given `C:/…` goes on with `\`, and a folder may be named like either.
+  [`C:/work/app/src\\tests\\a.ts:3 C:/work/app/Acme.Web\\lib\\b.ts ${pc}\\notes\\Acme.Web\\tests\\a.cs`, `${work}/src/tests/a.ts:3 ${work}/Acme.Web/lib/b.ts ${work}/notes/Acme.Web/tests/a.cs`],
+  [`cd "${pc}\\" && cd "${pc}\\src\\"`, `cd "${work}/" && cd "${work}/src/"`],
+  // Beside it, or inside another word.
+  [`${pc}-old\\a.ts "${pc} - Copy\\a.ts" "${pc} - Copy" ${pc} (2)\\a.ts ${pc}é\\a.ts ${pc}~1\\a.ts`, `${pc}-old\\a.ts "${pc} - Copy\\a.ts" "${pc} - Copy" ${pc} (2)\\a.ts ${pc}é\\a.ts ${pc}~1\\a.ts`],
+  [`abc:/work/app/a.ts x${pc}\\a.ts`, `abc:/work/app/a.ts x${pc}\\a.ts`],
+  [`"a\\nC:/work/app/a.ts\\nC:/work/app/b.ts"`, `"a\\n${work}/a.ts\\n${work}/b.ts"`],
+  [`"${pc}\\ src\\a.ts"`, `"${work}/ src\\a.ts"`],
+], pc, work)
+// A link to a share, and a path spelled as a link spells it but outside one.
+assert.equal(await said("share-link", "\\\\files\\team\\app", "see file://files/team/app/a%20b.ts", "/work/my tree"), "see file:///work/my%20tree/a%20b.ts")
+assert.equal(await said("encoded", win, "GET C%3A/Users/ana/Gr%C3%B6%C3%9Fe%201/app/a%20b.ts", "/work/my tree"), "GET /work/my%20tree/a%20b.ts")
+assert.equal(await said("percent", "/w/a%20b", "read /w/a%20b/c.ts", "/w/my tree"), "read /w/my tree/c.ts", "a folder whose own name holds %20")
+assert.equal(await said("drive-printed", "C:\\", String.raw`{"path":"C:\\src\\notes.md"} C:\notes.md`, work), `{"path":"${work}/src/notes.md"} ${work}/notes.md`, "a whole drive in printed JSON")
+// The folder a session saved is read as any of its spellings; the same folder in another one is no move.
+for (const [name, saved] of [["extended", `\\\\?\\${pc}`], ["ended", `${pc}\\`], ["slashed", "c:/work/app/"]] as const)
+  assert.equal(await said(`saved-${name}`, saved, `read ${pc}\\src\\a.ts in ${pc}`, work), `read ${work}/src/a.ts in ${work}`, `saved as ${saved}`)
+assert.equal(await said("same", "c:/WORK/app", `read ${pc}\\a.ts and c:/work/APP/b.ts`, pc), `read ${pc}\\a.ts and c:/work/APP/b.ts`, "one folder in another case")
+
+/** Lines as Grok kept them under `cwd`, then in each folder in turn, as they are after the last. */
+const linesMoved = async (name: string, cwd: string, lines: string, ...folders: string[]) => {
+  const at = join(root, name)
+  mkdirSync(at)
+  writeFileSync(join(at, "summary.json"), JSON.stringify({ info: { cwd } }))
+  writeFileSync(join(at, "chat_history.jsonl"), lines)
+  for (const folder of folders) await retargetGrokSession(at, folder)
+  return readFileSync(join(at, "chat_history.jsonl"), "utf8")
+}
+// A call's arguments stay valid on the way back too, and a value that is one path is read whole, its spaces with it.
+const call = (args: Record<string, string | string[]>) => line({ type: "assistant", arguments: JSON.stringify(args) })
+const asked = (folder: string, slash: string) => call({ target_file: `${folder}${slash}my docs${slash}a.ts`, command: `${folder}${slash}bin${slash}run src/lib a\\d`, path: `-f ${folder}${slash}bin${slash}run src/lib`, words: ["path", `${folder}${slash}bin${slash}run src/lib`] })
+assert.equal(await linesMoved("arguments", work, asked(work, "/"), pc), asked(pc, "\\"), "from `/` to Windows")
+assert.equal(await linesMoved("arguments-round", pc, asked(pc, "\\"), work, pc), asked(pc, "\\"), "from Windows and back")
+// A crash cut a line short: the lines after it still move.
+for (const torn of ['{"type":"assistant","content":"half', '{"type":"assistant","content":"half\\', '{"type":"assistant","con'])
+  assert.equal(await linesMoved(`torn-${torn.length}`, "/w/app", `${torn}\n${line({ type: "user", content: "Workspace Path: /w/app" })}`, "/w/tree"),
+    `${torn}\n${line({ type: "user", content: "Workspace Path: /w/tree" })}`, `after ${torn}`)
 
 console.log("PASS: a moved Grok session's replayed context and summary name the new folder once, whatever the move, rerun or way back; only a path standing on its own, or a file:// link to it, moves; from Windows and back a path is whole in the new folder's style; its transcript, siblings and other fields stay")
