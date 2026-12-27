@@ -39,7 +39,7 @@ export class DeviceSignInSync {
     if (held) await this.#publish(held.mine, [])
   }
 
-  async check(mayRefresh: (entry: DeviceAccount) => boolean): Promise<void> {
+  async check(mayRefresh: (entry: DeviceAccount) => boolean | Promise<boolean>): Promise<void> {
     if (await this.local.clearForeign?.()) this.#changed()
     const held = await this.#store.deviceSignIns(this.#known)
     if (!held) return

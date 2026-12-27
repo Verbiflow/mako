@@ -24,7 +24,7 @@ export interface DeviceAccount {
 }
 
 export interface DeviceAccounts {
-  list(mayRefresh?: (entry: DeviceAccount) => boolean): Promise<DeviceAccount[]>
+  list(mayRefresh?: (entry: DeviceAccount) => boolean | Promise<boolean>): Promise<DeviceAccount[]>
   clearForeign?(): Promise<boolean>
   apply(entries: DeviceAccount[]): Promise<boolean>
   isImported(harness: string, account: string): Promise<boolean>
@@ -138,7 +138,7 @@ export function deviceAccounts(
     return capability.deviceAccounts?.list?.() ?? capability.listAccounts(null)
   }
 
-  async function list(mayRefresh?: (entry: DeviceAccount) => boolean): Promise<DeviceAccount[]> {
+  async function list(mayRefresh?: (entry: DeviceAccount) => boolean | Promise<boolean>): Promise<DeviceAccount[]> {
     if (scope === "signed-out") return []
     const result: DeviceAccount[] = []
     for (const capability of selectable()) {
@@ -157,14 +157,16 @@ export function deviceAccounts(
         return entries
       })
       const entries = await local()
-      const due = entries.filter(entry => entry.kind === "chain" && entry.signIn.expiresAt
-        && Date.parse(entry.signIn.expiresAt) - Date.now() < 10 * 60_000 && mayRefresh?.(entry) !== false)
-      for (const entry of due) {
+      let renewed = false
+      for (const entry of entries) {
+        if (entry.kind !== "chain" || !entry.signIn.expiresAt || Date.parse(entry.signIn.expiresAt) - Date.now() >= 10 * 60_000) continue
+        if (await mayRefresh?.(entry) === false) continue
         ensureCurrent()
+        renewed = true
         await renew(accounts, capability, entry)
       }
       // The provider may have refreshed even after an ambiguous result. Publish only what its store now says.
-      const fresh = due.length ? await local() : entries
+      const fresh = renewed ? await local() : entries
       result.push(...fresh.filter(entry => !entry.signIn.expiresAt || Date.parse(entry.signIn.expiresAt) > Date.now()))
     }
     ensureCurrent()

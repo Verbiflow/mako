@@ -273,7 +273,9 @@ export class CloudSignInSync {
   readonly #writable = new Set<CloudSignInHarness>()
   /** Harnesses whose store refused a write, with why and when, so the refusal is shown and retried sparingly. */
   readonly #unwritable = new Map<CloudSignInHarness, { problem: string; at: number }>()
-  /** This check found this Mac behind the cloud with a pair it couldn't write: its harness has no live sign-in. */
+  #ownershipReady = false
+  readonly #offered = new Map<string, string>()
+  /** A failed write left the harness behind the cloud. */
   #behind = false
   #hurried = 0
   readonly #wakeRetryMs: readonly number[]
@@ -365,6 +367,9 @@ export class CloudSignInSync {
         },
       )
     }
+    for (const { provider, usageProbes } of this.#capabilities.list()) {
+      if (usageProbes) usageProbes.mayRefresh = fingerprint => this.#mayRefresh(provider, fingerprint)
+    }
     this.#choicePath = join(options.dataRoot, "cloud", "sign-ins.json")
     this.#onChange = options.onChange
     this.#arrived = options.arrived ?? (() => {})
@@ -384,6 +389,25 @@ export class CloudSignInSync {
       },
       () => undefined,
     )
+  }
+
+  #mayRefresh(harness: string, fingerprint: string): boolean {
+    if (!this.#ownershipReady || this.#held.has(harness) || this.#offered.get(harness) === fingerprint || this.#inStep[harness]?.token === fingerprint) return false
+    const kept = this.#listedNow?.kept.find(row => row.harness === harness && row.source === "shared")
+    return !kept || (!!kept.token && kept.token !== fingerprint)
+  }
+
+  /** A selection can change while the previous account is still shared or pinned. */
+  async #mayRenew(harness: string, account: string): Promise<boolean> {
+    if (!this.#ownershipReady || this.#held.has(harness)) return false
+    if (!this.#offered.has(harness) && !this.#inStep[harness] && !this.#listedNow?.kept.some(row => row.harness === harness && row.source === "shared")) return true
+    const capability = this.#capabilities.get(harness)
+    const adapter = capability?.cloudSignIn
+    if (!capability || !adapter?.chain || !adapter.mirror) return false
+    const env = await capability.accountEnv(account === "default" ? null : account, childProcessEnv(process.env))
+    const chain = await adapter.chain(env)
+    const token = chain && adapter.mirror.token(chain.payload)
+    return !!token && this.#mayRefresh(harness, chainFingerprint(token))
   }
 
   #sameCheck(): boolean {
@@ -587,6 +611,8 @@ export class CloudSignInSync {
       for (const kept of listed.kept) if (kept.source === "shared" && kept.mine) await this.#store.disconnect(kept.harness)
       if (!this.#sameCheck()) return
       this.#withdrawing.delete(enrollment)
+      this.#listedNow = undefined
+      this.#offered.clear()
       await this.#save()
     } catch {
       hostWarn("cloud", "withdrawing shared sign-ins will resume from the account’s next ownership report")
@@ -675,6 +701,7 @@ export class CloudSignInSync {
     const enrollment = this.#enrollment()
     // A new device enrollment or account has its own revisions and approvals. Never borrow the previous report.
     if (this.#checkedScope !== scope || this.#checkedEnrollment !== enrollment) {
+      this.#ownershipReady = false
       this.#devices = undefined
       this.#checkedEnrollment = enrollment
       this.#checkedScope = scope
@@ -710,6 +737,11 @@ export class CloudSignInSync {
     }
     const send = this.#shares && !blocked
     if (!this.#sameCheck()) return this.current()
+    this.#ownershipReady = !send || !!listed
+    if (listed) {
+      this.#listedNow = listed
+      this.#offered.clear()
+    }
     const connected = enrollment && blocked !== "signed-out"
     const devices = this.#devices ??= this.#makeDevices?.(enrollment ?? "signed-out")
     let retry = false
@@ -717,14 +749,7 @@ export class CloudSignInSync {
       try {
         if (!connected || !this.#shares || this.#deviceEnrollment !== enrollment) await devices.clear()
         else {
-          // A shared pair already has one refresher. Never wake the harness on that same pair or under its wake lock.
-          const mirrored = new Map<string, string | null>()
-          for (const row of listed?.kept ?? []) {
-            if (row.mine && row.source === "shared") mirrored.set(row.harness, await this.#accounts.root.readSelection(row.harness))
-          }
-          await devices.check(({ harness, account }) =>
-            (!send || !!listed) && !this.#held.has(harness) && mirrored.get(harness) !== account,
-          )
+          await devices.check(({ harness, account }) => this.#mayRenew(harness, account))
         }
       } catch {
         retry = true
@@ -750,7 +775,6 @@ export class CloudSignInSync {
       this.#onChange(this.#state)
       return this.#state
     }
-    this.#listedNow = listed
     this.#reached = blocked !== undefined || listed !== undefined
     // What this Mac sent before it last started, so a harness signed out meanwhile is removed there too.
     const mine = new Set<CloudSignInHarness>(send && !this.#sent.size ? (listed?.signIns ?? []).filter((listing) => listing.mine).map((listing) => listing.harness) : [])
@@ -980,6 +1004,9 @@ export class CloudSignInSync {
     local: CloudSignInChain,
     here: string,
   ): Promise<CloudKeptSignIn | undefined> {
+    // A lost reply can mean the cloud already owns this pair. Keep it reserved until the next list.
+    if (this.#capabilities.get(harness)?.usageProbes?.refreshing(here)) return undefined
+    this.#offered.set(harness, here)
     const shared = await this.#store.share(harness, local)
     hostLog("cloud", "shared a sign-in with Mako Cloud", { harness, outcome: shared.outcome, token: here, cloud: shared.signIn.token ?? null })
     if (shared.outcome !== "stale") {
@@ -1109,7 +1136,7 @@ export class CloudSignInSync {
       // A read that fails (a locked keychain, a file mid-write) is a problem to show, never a sign-out to pass on.
       let { name, exported } = await read()
       const lapses = exported?.expiresAt ? Date.parse(exported.expiresAt) : Infinity
-      if (send && lapses - Date.now() < RENEW_BEFORE_MS && Date.now() - (this.#renewedAt.get(harness) ?? 0) > RENEW_GAP_MS) {
+      if (send && lapses - Date.now() < RENEW_BEFORE_MS && Date.now() - (this.#renewedAt.get(harness) ?? 0) > RENEW_GAP_MS && await this.#mayRenew(harness, name)) {
         this.#renewedAt.set(harness, Date.now())
         hostLog("cloud", "asking a harness to refresh its sign-in before sharing it", { harness })
         await capability.accountUsage(name).catch(() => undefined)
@@ -1239,7 +1266,7 @@ export class CloudSignInSync {
         }
         let exported = await read()
         const lapses = exported?.expiresAt ? Date.parse(exported.expiresAt) : Infinity
-        if (lapses - Date.now() < RENEW_BEFORE_MS && Date.now() - (this.#renewedAt.get(key) ?? 0) > RENEW_GAP_MS) {
+        if (lapses - Date.now() < RENEW_BEFORE_MS && Date.now() - (this.#renewedAt.get(key) ?? 0) > RENEW_GAP_MS && await this.#mayRenew(harness, account)) {
           this.#renewedAt.set(key, Date.now())
           hostLog("cloud", "asking a harness to refresh an account's sign-in before sending it", { harness, account })
           await capability.accountUsage(account).catch(() => undefined)

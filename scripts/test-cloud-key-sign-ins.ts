@@ -280,6 +280,17 @@ async function enrollmentConsent() {
   assert.equal((await sync.check()).deviceSharing, false)
   assert.equal(published.length, 2)
   sync.stop()
+  const path = join(dataRoot, "cloud", "sign-ins.json")
+  const shared = { enrollment: initial.enrollment, sent: {}, since: {} }
+  for (const sharing of [true, false]) {
+    await writeFile(path, JSON.stringify({ version: 2, sharing, shared }))
+    sync = open()
+    const migrated = await sync.check()
+    assert.equal(migrated.sharing, sharing, "the legacy machine choice survives for this enrollment")
+    assert.equal(migrated.deviceSharing, false, "legacy approval never includes device accounts")
+    assert.equal(published.length, 2)
+    sync.stop()
+  }
   console.log("ok  sharing requires approval for this account and enrollment, including after a restart")
 }
 
