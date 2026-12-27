@@ -3,6 +3,7 @@ import { basename, relative } from "node:path"
 import { agyConversationPath } from "@mako/sessions"
 import { fileResumeEvidence, nativeCheckpoint } from "../native-continuation.js"
 import { probeOpenFiles } from "../open-files-probe.js"
+import { moveAgyConversation } from "./move-conversation.js"
 import type { AcpResume } from "../acp-source.js"
 import type { ProviderProcessProbe } from "../../threads/index.js"
 
@@ -20,7 +21,8 @@ export const antigravityProbe: ProviderProcessProbe = {
 }
 
 /**
- * An agy session doesn't go on in another folder (`staysPut`), so a move forks the conversation with its history.
+ * An agy session goes on in another folder once Mako has put that folder in place of the one it was made in
+ * (`moveAgyConversation`), so a Thread that moves keeps its session.
  *
  * Opening a conversation whose agy died while a turn or background work ran (a crash, a kill) makes agy run its model
  * by itself at once, checked 2026-12-02 on agy 1.5.22 against a scripted Gemini endpoint in a scratch home: it tells
@@ -41,9 +43,14 @@ export const antigravityProbe: ProviderProcessProbe = {
  */
 export const antigravityResume: AcpResume = {
   kind: "native", via: "ACP session/load reopens the conversation by its ID.",
-  staysPut: {
-    reason: "`session/load` with another `cwd` reopens the session with its turns, but agy keeps the folder it was made in: the next request lists both as workspaces and names the first its Command Working Directory, and its commands run there, or fail once that folder is gone.",
-    verified: "agy 1.5.15, 1.5.19 and 1.5.22, `scripts/test-antigravity-relocate-live.ts` against a scripted Gemini endpoint, 2026-12-02",
+  elsewhere: {
+    via: "Before `session/load` in another folder, Mako puts that folder in place of the first in agy's own metadata of the conversation and of its subagents (`moveAgyConversation`). Without it, 1.6.4 runs commands in the new folder but still lists the first as a workspace to write files in, and builds up to 1.5.32 run them in the first, or fail once it's gone.",
+    verified: "agy 1.6.4, 1.5.32 and 1.5.28, `scripts/test-antigravity-relocate-live.ts` against a scripted Gemini endpoint, 2026-12-27",
+    fromWindows: "agy 1.6.4, `scripts/prove-windows-records.ts` against a scripted Gemini endpoint, 2026-12-27",
+  },
+  async beforeLoad({ nativeId, cwd, env }) {
+    const path = agyConversationPath(env, nativeId)
+    if (path && existsSync(path)) moveAgyConversation(path, cwd)
   },
   wake: "The next message opens the saved Antigravity session.",
   ...fileResumeEvidence(antigravityProbe, async (path) => {

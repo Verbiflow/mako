@@ -3125,6 +3125,18 @@ folder, in each spelling Windows, Git Bash and links use, becomes the same
 path in the new folder's style. A Thread's file history moves the same way
 (`movedPath`).
 
+Antigravity goes on in another folder too, on every system: a Thread that
+moves into its worktree, to another device or to the cloud keeps its session.
+agy keeps the folder a conversation was made in and, opened in another,
+lists both to its model as the workspaces to write files in; builds up to
+1.5.32 also ran its commands in the first. So before `session/load` Mako
+puts the new folder in place of the first in agy's own metadata
+(`trajectory_metadata_blob`), in the conversation's and in each of its
+subagents', which work on in the first folder otherwise
+(`moveAgyConversation`, `scripts/test-antigravity-move-folder.ts`, and
+against the real agy `scripts/test-antigravity-relocate-live.ts`). A folder
+added to the session stays listed while it exists on this machine.
+
 A fork into another folder, as a move into a Thread's worktree makes when
 the conversation can't go there as itself, is also the harness's own fork
 where the harness goes on with a session in another folder

@@ -300,7 +300,7 @@ try {
   // A machine names the harnesses that go on with a session recorded in a Windows folder; a device sends it no other's.
   const resuming = sealedDrivers()
   const windows = await readyForMove({ workspaceSettled: async () => ({ path: folder }), warm: async () => {}, fromWindows: () => [...resuming.values()].filter(resumesFromWindows).map((driver) => driver.provider) }, { folder })
-  assert.deepEqual([...windows.foreignFolder ?? []].sort(), ["claude", "codex", "cursor", "devin", "grok", "opencode"], "each harness measured from a Windows folder")
+  assert.deepEqual([...windows.foreignFolder ?? []].sort(), ["antigravity", "claude", "codex", "cursor", "devin", "grok", "opencode"], "each harness measured from a Windows folder")
   // A session's own settings are what its start resolves: those are read ahead, then any harness named without them.
   const tuned: Array<[string, string | undefined]> = []
   await readyForMove({ workspaceSettled: async () => ({ path: folder }), warm: async (harness, _folder, tuning) => void tuned.push([harness, tuning?.model]) }, { folder, harnesses: ["opencode", "codex"], launches: [{ harness: "opencode", tuning: { model: "opencode/big-pickle" } }] })
