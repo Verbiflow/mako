@@ -480,6 +480,8 @@ export function parseUsageReset(value: JsonValue | undefined): number | null {
 }
 
 export interface JwtClaims {
+  workspace?: string
+  ambiguous?: true
   subject?: string
   userId?: string
   email?: string
@@ -504,14 +506,17 @@ export function jwtClaims(token: string | undefined): JwtClaims {
       : null
     const email =
       stringValue(fields.get("email")) ?? stringValue(profile?.get("email"))
-    const accountId =
-      stringValue(fields.get("chatgpt_account_id")) ??
-      stringValue(nested?.get("chatgpt_account_id")) ??
-      stringValue(firstOrganization?.get("id"))
+    const outerWorkspace = stringValue(fields.get("chatgpt_account_id"))
+    const nestedWorkspace = stringValue(nested?.get("chatgpt_account_id"))
+    const workspace = outerWorkspace ?? nestedWorkspace
+    const accountId = workspace ?? stringValue(firstOrganization?.get("id"))
     const expiry = numberValue(fields.get("exp"))
     const claims: JwtClaims = {}
     const subject = stringValue(fields.get("sub"))
-    const userId = stringValue(nested?.get("chatgpt_user_id")) ?? stringValue(fields.get("chatgpt_user_id"))
+    const outerUser = stringValue(fields.get("chatgpt_user_id"))
+    const userId = stringValue(nested?.get("chatgpt_user_id")) ?? outerUser
+    if (workspace) claims.workspace = workspace
+    if ((nestedWorkspace && workspace !== nestedWorkspace) || (outerUser && userId !== outerUser)) claims.ambiguous = true
     if (subject) claims.subject = subject
     if (userId) claims.userId = userId
     if (email !== undefined) claims.email = email

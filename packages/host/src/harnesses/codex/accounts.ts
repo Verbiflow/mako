@@ -261,11 +261,13 @@ async function accountLogin(dir: string): Promise<Pick<HarnessAccount, "email" |
     if (credentials === null && (await codexModelProvider(dir)) === "openai") return { signedOut: true }
     const auth = credentials ? parseCodexAuth(credentials) : {}
     const claims = jwtClaims(auth.idToken)
-    const workspace = auth.accountId ?? claims.accountId
+    const access = jwtClaims(auth.accessToken)
+    const workspace = auth.accountId ?? claims.workspace ?? access.workspace ?? claims.accountId
+    const user = access.userId ?? claims.userId ?? access.subject ?? claims.subject
     const key = credentials && !auth.accessToken ? stringValue(jsonFields(credentials).get("OPENAI_API_KEY")) : undefined
     return {
       ...(claims.email !== undefined && { email: claims.email }),
-      ...(workspace !== undefined && { identity: `chatgpt:${workspace}` }),
+      ...(workspace !== undefined && { identity: user ? "chatgpt:" + JSON.stringify([workspace, user]) : `chatgpt:${workspace}` }),
       ...(key && { label: apiKeyLabel(CODEX_KEY_NAME, key) }),
     }
   } catch {
@@ -754,9 +756,10 @@ export function codexAccountCapability(root: AccountRoot, processes: DiscoveryPr
         const access = jwtClaims(tokens.access_token)
         const id = jwtClaims(tokens.id_token)
         // A team has many users. A workspace alone can never identify a pinned login.
-        const workspace = tokens.account_id ?? id.accountId ?? access.accountId
+        const workspace = tokens.account_id ?? id.workspace ?? access.workspace
         const user = access.userId ?? id.userId ?? access.subject ?? id.subject
-        if (!workspace || !user || [access.accountId, id.accountId].some(value => value && value !== workspace)
+        if (!workspace?.trim() || !user?.trim() || id.ambiguous || access.ambiguous
+          || [access.workspace, id.workspace].some(value => value && value !== workspace)
           || (access.userId && id.userId && access.userId !== id.userId)
           || (access.subject && id.subject && access.subject !== id.subject)) return null
         return { kind: "chain", principal: JSON.stringify([workspace, user]), payload: { auth: parsed.data }, expiresAt: jwtExpiry(tokens.access_token) }
