@@ -7,7 +7,7 @@ import { CloudFinFolderSchema } from "@mako/protocol/cloud-fins"
 import { ThreadFileHistorySchema } from "@mako/protocol/attribution"
 import { historyFor } from "@mako/host/attribution/thread-history"
 import { cloudRootOf } from "@mako/host/contracts/cloud-folder"
-import { hereOf, mapHere, mapThere, placedInCloud, placesHere, sessionThere, thereOf, type CloudPlace } from "@mako/host/conversations/cloud-place"
+import { hereOf, mapHere, mapThere, placedInCloud, placesHere, sessionFoldersThere, sessionThere, thereOf, type CloudPlace } from "@mako/host/conversations/cloud-place"
 import { testScratch } from "./lib/test-scratch.mjs"
 
 /**
@@ -90,6 +90,28 @@ test("a Session's folder goes as the disk spells it, inside a repository as the 
   if (process.platform === "darwin") assert.equal(sessionThere(at, [web], join(root, "shop", "WEB", "sRC")), `${there}/Web/Src`)
   // Nothing here has a `C:\`, so this one is read by its text alone.
   assert.equal(sessionThere(place("C:\\web"), ["C:\\web"], "c:/web/src"), "/home/mako/repos/acme/web.app/src")
+})
+
+test("each Session is named by where the machine opens it, as this disk spells it", () => {
+  const root = realpathSync(testScratch("mako-place-"))
+  const [main, trees] = [join(root, "Shop"), join(root, "trees")]
+  for (const each of ["Web/Src", "Api/Größe 1"]) for (const top of [main, trees]) mkdirSync(join(top, each), { recursive: true })
+  const anyCase = process.platform === "darwin" ? [join(root, "shop", "WEB", "sRC"), "Web/Src"] as const : [join(main, "Web", "Src"), "Web/Src"] as const
+  const there = "/home/mako/projects/acme/web.app"
+  const at = (...cwds: string[]) => cwds.map((cwd, index) => ({ session: String(index), cwd }))
+  // Working in its project's folder still: read against that, whose worktrees aren't made yet.
+  const planned = { ...place(join(root, "later", "Api"), join(root, "later")), projectFrom: main, repositories: [{ root: join(main, "Api") }, { root: join(main, "Web") }] }
+  assert.deepEqual(sessionFoldersThere(planned, at(main, anyCase[0], join(main, "Api", "Größe 1"))), { 0: there, 1: `${there}/${anyCase[1]}`, 2: `${there}/Api/Größe 1` })
+  // In one repository's main checkout, the machine's folder is that repository's.
+  const one = { ...place(join(root, "later")), repositories: [{ root: join(main, "Web") }] }
+  assert.deepEqual(sessionFoldersThere(one, at(anyCase[0])), { 0: "/home/mako/repos/acme/web.app/Src" })
+  // In its own worktrees, one of them linked in from elsewhere.
+  mkdirSync(join(root, "elsewhere", "Src"), { recursive: true })
+  symlinkSync(join(root, "elsewhere"), join(trees, "Lib"))
+  const own = { ...place(join(trees, "Api"), trees), projectFrom: trees, others: [join(trees, "Web"), join(trees, "Lib")] }
+  assert.deepEqual(sessionFoldersThere(own, at(join(trees, "Web", "Src"), join(root, "elsewhere", "Src"))), { 0: `${there}/Web/Src`, 1: `${there}/Lib/Src` })
+  assert.deepEqual(sessionFoldersThere(own, at(join(root, "elsewhere-2"), trees)), { 1: there }, "one outside the checkout has no place there, and the rest are named")
+  assert.deepEqual(sessionFoldersThere({ ...own, cloudRoot: undefined }, at(trees)), {}, "a folder both places share is named by its row")
 })
 
 test("a Thread's file history leaves a Windows device with no Windows path in it", () => {

@@ -186,6 +186,7 @@ test("a going-away cut short after parking (its flush throws) still settles: two
     goingAway: {
       flush: async () => { throw new Error("the disk is full") },
       checkpoint: async () => undefined,
+      sessionFolders: async () => undefined,
       quiet: async () => "unserved",
       accepted: (note, held) => away.noted(note, held),
       going: () => away.going(),

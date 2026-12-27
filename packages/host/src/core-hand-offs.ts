@@ -96,6 +96,7 @@ export function openHandOffs({ cloudConversations, environment, late, emit, clou
       others: async (thread) => (await late.readiness?.noteOthers(thread)) ?? [],
       project: async (thread) => late.readiness?.noteProject(thread),
       projectFrom: async (thread) => late.readiness?.noteProjectFrom(thread),
+      sessionFolders: async (thread) => late.readiness?.noteSessionFolders(thread),
       going: () => late.awayNotes?.going(),
       answered: () => late.awayNotes?.answered(),
       noted: async (sent) => late.readiness?.noted(sent),

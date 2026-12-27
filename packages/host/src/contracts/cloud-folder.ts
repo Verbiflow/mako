@@ -1,4 +1,5 @@
 import { CloudFinFolderSchema } from "@mako/protocol/cloud-fins"
+import type { QuietSession, SessionAt } from "@mako/protocol/handoff"
 
 /** Whether a cloud machine can make `folder` at its own path: one under `/Users/<name>` or `/home/<name>`. */
 export const cloudHolds = (folder: string): boolean => CloudFinFolderSchema.safeParse(folder).success
@@ -33,4 +34,12 @@ export function cloudGiven(folder: string): boolean {
 /** Whether a note or a cloud checkpoint names a Thread's folders on its machine because no machine can make the device's. */
 export function namesCloudPlace({ project, projectFrom }: { project?: string; projectFrom?: string }): boolean {
   return project !== undefined && projectFrom !== undefined && cloudGiven(project) && !cloudHolds(projectFrom)
+}
+
+/** `sessions` as a note or a cloud checkpoint names them, each with the folder it opens in on the machine where one is known. */
+export function sessionsAt(sessions: readonly SessionAt[], folders: Readonly<Record<string, string | undefined>> = {}): QuietSession[] {
+  return sessions.map(({ session, generation }) => {
+    const folder = folders[session]
+    return { session, generation, ...folder !== undefined && { folder } }
+  })
 }

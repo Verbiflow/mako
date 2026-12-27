@@ -1495,6 +1495,7 @@ try {
     }
     opens = ["claude", "codex"]
     assert.equal(await s.moves.refusal(s.conversation), undefined, "a quit would hand it off, and an agent hears nothing against it")
+    assert.deepEqual((await s.moves.readyPlan(s.conversation)).sessionFolders, { [s.session]: `${there}/Src` }, "a note and a cloud checkpoint name its Session's folder there, as the disk spells it")
     // A Thread with a tab on another harness goes only where both open.
     const second = randomUUID()
     const { session: tab } = s.threads.createSession({ operationId: randomUUID(), thread: ThreadIdSchema.parse(s.thread), actor: s.threads.person() })
@@ -1562,10 +1563,11 @@ try {
     // From the project's own folder, a Thread is kept ready at the worktree it would move from, in both places.
     const again = setup(`place-${name}-ready`, { worktree: false, make: (base) => {
       const { cloudRoot: _anywhere, ...rest } = base
-      return { ...rest, foreignFolder: async () => opens, ownBranch: async (each) => each, planned: async () => ({ folder: checkout, repository: checkout, branch: "mako/fix", repositories: members.map((folder) => ({ root: folder, folder })), ...project && { project, projectFrom: project } }) }
+      return { ...rest, session: (id) => { const session = base.session(id); return session && { ...session, cwd: join(checkout, existsSync(join(checkout, "sRC")) ? "sRC" : "Src") } }, foreignFolder: async () => opens, ownBranch: async (each) => each, planned: async () => ({ folder: checkout, repository: checkout, branch: "mako/fix", repositories: members.map((folder) => ({ root: folder, folder })), ...project && { project, projectFrom: project } }) }
     } })
     const planned = await again.moves.readyPlan(again.conversation)
     assert.deepEqual([planned.folder, planned.project, planned.cloudRoot], [checkout, project, top])
+    assert.deepEqual(planned.sessionFolders, { [again.session]: `${there}/Src` }, "and each Session's folder there, as the disk spells it")
     // To another device: this device's folder is told as before, and it gets no place in the cloud.
     const device = setup(`place-${name}-device`, { make: (base) => ({ ...base, cloudRoot: () => assert.fail("no cloud holds it"), git: Object.assign(new Git(), { succeeds: async () => true }), checkout: () => ({ path: checkout, worktrees: [{ path: checkout }] }), session: (each) => { const session = base.session(each); return session && { ...session, cwd: checkout } }, devices: { call: async () => null, adopt: async () => {} } }) })
     assert.equal(await device.moves.refusal(device.conversation, { device: randomUUID() }), undefined, "another device takes it")

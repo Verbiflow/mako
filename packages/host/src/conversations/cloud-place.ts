@@ -53,12 +53,33 @@ export function thereOf(place: CloudPlace, path: string): string {
  */
 export function sessionThere(place: CloudPlace, members: readonly string[], cwd: string): string {
   if (place.cloudRoot === undefined) return cwd
+  return onDisk(place, members, cwd) ?? thereOf(place, cwd)
+}
+
+/** Where the machine holds `cwd`, as this disk spells it; undefined for a folder that isn't in the checkout. */
+function onDisk(place: CloudPlace, members: readonly string[], cwd: string): string | undefined {
   const at = plain(realPath(cwd))
   for (const folder of [...members, place.project ?? place.folder]) {
     const real = plain(realPath(folder))
     if (within(real, at)) return movedPath(real, thereOf(place, folder), at)
   }
-  return thereOf(place, cwd)
+  return undefined
+}
+
+/**
+ * Where each Session opens on the machine, by its ID, for a Thread kept ready whose folder has another path there: what a
+ * note and a cloud checkpoint name. A Thread in the main checkout works there until its own branch is made, so its
+ * Sessions are read against that. One in a folder that isn't in the checkout is left out: the machine has no place for it.
+ */
+export function sessionFoldersThere(plan: CloudPlace & { projectFrom?: string; repositories?: readonly { root: string }[]; others?: readonly string[] }, sessions: readonly { session: string; cwd: string }[]): Record<string, string> {
+  if (plan.cloudRoot === undefined) return {}
+  const roots = plan.repositories?.map((each) => each.root)
+  const place: CloudPlace = roots?.[0] === undefined ? plan : { folder: roots[0], cloudRoot: plan.cloudRoot, ...plan.project !== undefined && { project: mirroredFolder(plan) } }
+  const members = roots ?? [plan.folder, ...plan.others ?? []]
+  return Object.fromEntries(sessions.flatMap(({ session, cwd }) => {
+    const folder = onDisk(place, members, cwd)
+    return folder === undefined ? [] : [[session, folder]]
+  }))
 }
 
 /** The folder here the Thread's Sessions work in, which what the machine holds mirrors: the main checkout's until its own branch is made. */

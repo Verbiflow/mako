@@ -224,7 +224,9 @@ test("a folder no machine can make is kept by where the machine holds it, once i
     try {
       let takes = false
       let read = 0
-      const plan: ReadyPlan = { ...w.plan, cloudRoot: volume, ...extra(w.work) }
+      const [first] = w.thread.sessions
+      const plan: ReadyPlan = { ...w.plan, cloudRoot: volume, sessionFolders: { [first!.session]: `${volume}/Src` }, ...extra(w.work) }
+      const opens = () => w.records.at(-1)!.sessions
       const checkpoints = new CloudCheckpoints({
         git, now: () => w.clock.now, account: () => ({ ...w.account, takesCloudPlace: () => takes }), off: async () => undefined, file: join(w.dir, "place.json"), scratch: join(w.dir, "scratch"),
         threads: () => [w.thread], threadOf: () => w.thread.thread, plan: async () => plan,
@@ -244,18 +246,24 @@ test("a folder no machine can make is kept by where the machine holds it, once i
       const before = today ? [today(w.work)] : []
       assert.deepEqual(places(), before, `${name}: an account before it gets what it can read, or nothing`)
       if (!today) assert.equal(read, 0, "and nothing is captured for it")
+      else assert.deepEqual(opens(), w.thread.sessions, "nor is a Session's folder there said to it")
       const sent = w.sent.length
       takes = true
       await sweep()
       const there = { folder: volume, project: volume, projectFrom: w.work }
       assert.deepEqual(places(), [...before, there], name)
+      assert.deepEqual(opens(), [{ ...first, folder: `${volume}/Src` }], `${name}: each Session by where the machine opens it`)
       assert.equal(w.sent.length, Math.max(sent, 1), "said again with no bundle sent twice")
       assert.ok(DeviceCheckpointSchema.safeParse(w.records.at(-1)).success)
-      // A turn's start sends the kept record again, its places with it; to an account rolled back since, nothing.
+      // A turn's start sends the kept record again, its places with it; to an account rolled back since, nothing. A Session
+      // opened since its capture is named with no folder, which the next capture says.
+      const second = { session: randomUUID(), generation: 1 }
+      w.thread.sessions.push(second)
       w.thread.running = [{ conversation: w.thread.conversation, request: randomUUID() }]
       checkpoints.started(w.thread.conversation)
       await checkpoints.sweep()
       assert.deepEqual(places(), [...before, there, there], `${name}: a turn's start`)
+      assert.deepEqual(opens(), [{ ...first, folder: `${volume}/Src` }, second], `${name}: a turn's start keeps each Session's folder`)
       takes = false
       w.thread.running = [{ conversation: w.thread.conversation, request: randomUUID() }]
       checkpoints.started(w.thread.conversation)

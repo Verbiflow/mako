@@ -18,7 +18,7 @@ import { APEX_MAIL_PATH, ApexMailAnswerSchema, type ApexMailAnswer } from "@mako
 import { TREE_EVIDENCE_PATH, TreeEvidenceAskSchema, TreeEvidenceSchema, type TreeEvidenceAsk, TREE_EDGES_PATH, TREE_NOTICES_PATH, TreeEdgeAnswerSchema, TreeEdgeAskSchema, TreeNoticeAnswerSchema, type TreeEdgeAnswer, type TreeEdgeAsk, type TreeNoticeAnswer } from "@mako/protocol/tree-notices"
 import { SOURCE_PROJECT_PATH, SourceProjectReceiptSchema, type SourceProjectCommand } from "@mako/protocol/source-project"
 import { HistoryBases, OperationLog, type RouteCounts } from "../transport/index.js"
-import { namesCloudPlace } from "../contracts/cloud-folder.js"
+import { namesCloudPlace, sessionsAt } from "../contracts/cloud-folder.js"
 import { safeCorrelation } from "../contracts/correlation.js"
 import { hostCorrelation } from "../base/host-client.js"
 import { LogFold } from "../base/log-fold.js"
@@ -2281,7 +2281,7 @@ export class CloudAccounts {
     // The folder `project` mirrors goes only with `project`, to a gateway that places Sessions by it.
     const from = (project && agreed >= QUIET_PROJECT_FROM_LINK_VERSION) || !note.threads.some((thread) => thread.projectFrom !== undefined)
     // Where the machine holds a folder it can't make, to a gateway that continues a Thread there.
-    const places = this.takesCloudPlace() || !note.threads.some(namesCloudPlace)
+    const places = this.takesCloudPlace() || !note.threads.some((thread) => namesCloudPlace(thread) || thread.sessions.some((session) => session.folder !== undefined))
     if (project && others && from && places) return note
     this.#options.log?.("a quiet note's project folders left out: the gateway's link hasn't agreed them", { agreed: this.#agreed ?? "none", ...(!project && { project: "left out" }), ...(!others && { others: "left out" }), ...(!from && { projectFrom: "left out" }), ...(!places && { places: "left out" }) })
     return {
@@ -2291,6 +2291,7 @@ export class CloudAccounts {
         if (!project) delete without.project
         if (!others) delete without.others
         if (!from) delete without.projectFrom
+        if (!places) without.sessions = sessionsAt(thread.sessions)
         if (!places && namesCloudPlace(thread)) for (const said of ["checkpoint", "others", "project", "projectFrom"] as const) delete without[said]
         return without
       }),

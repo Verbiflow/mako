@@ -82,7 +82,7 @@ const script: Script = async (turn) => {
 /** What the stand-in cloud saw of each move: the hand-over's calls, in order, and its answer. */
 type Moved = { cloudThread: string; channels: string[]; continued: string[]; answer?: MoveAnswer }
 
-async function host(name: string, options: { readyNever?: boolean; unserved?: boolean; unanswered?: boolean; queueDuringNote?: boolean; repositories?: string[]; project?: string } = {}) {
+async function host(name: string, options: { readyNever?: boolean; unserved?: boolean; unanswered?: boolean; queueDuringNote?: boolean; repositories?: string[]; project?: string; elsewhere?: string } = {}) {
   const base = join(root, name)
   const project = join(base, "project")
   const remote = join(base, "remote.git")
@@ -267,7 +267,8 @@ async function host(name: string, options: { readyNever?: boolean; unserved?: bo
     ownBranch,
     planned: (id) => threadMoves.planned(id),
     // The checkouts here are in the temporary folder, which stands in for a person's.
-    cloudRoot: ({ folder, project }) => project ?? folder,
+    cloudRoot: ({ folder, project }) => options.elsewhere ?? project ?? folder,
+    ...options.elsewhere && { foreignFolder: async () => ["claude", "codex"] },
     ready: { take: (thread, folder, repository) => readiness.take(thread, folder, repository) },
     archived: (id) => archived.has(id),
     // As the host's `folderRepository` reads one: the origin's repository, and the branch there its branch tracks.
@@ -343,6 +344,7 @@ async function host(name: string, options: { readyNever?: boolean; unserved?: bo
       refused: (note, threads) => readiness.refused(note, threads),
       project: (thread) => readiness.noteProject(thread),
       projectFrom: (thread) => readiness.noteProjectFrom(thread),
+      sessionFolders: (thread) => readiness.noteSessionFolders(thread),
       rows: async () => {
         rowReads += 1
         order.push("rows")
@@ -614,6 +616,23 @@ try {
     h.awayNotes.back("wake")
     await h.awayNotes.ask()
     await until("the message to run once the account says the Session is this Mac's", () => h.world.prompts.some((prompt) => prompt.conversation === queued!.conversation && prompt.text.includes("Fin's report")))
+    await h.close()
+  }
+
+  // One whose folder no machine can make: the note names where the machine opens its Session too, for the account to use.
+  for (const elsewhere of [undefined, "/home/mako/projects/acme/api"]) {
+    const h = await host(`opens-${elsewhere ? "elsewhere" : "there"}`, { repositories: ["api", "web"], ...elsewhere && { elsewhere } })
+    const id = await h.thread("codex", "Both sides")
+    const turn = await h.working(id)
+    for (const repository of h.roots) await h.agentWrites(id, turn, join(repository, "own.ts"), "export const own = 1\n")
+    h.listed.add(id)
+    await h.readiness.refresh()
+    await sleeps(h, 20_000)
+    const { session, thread } = h.world.store.journalPlacement(id)!
+    const named = h.notes.at(-1)?.threads.find((each) => each.thread === thread)
+    assert.ok(named?.checkpoint && named.project)
+    assert.deepEqual(named.sessions.map((each) => [each.session, each.folder]), [[session, elsewhere]])
+    if (elsewhere) assert.equal(named.project, elsewhere)
     await h.close()
   }
 

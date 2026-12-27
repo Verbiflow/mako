@@ -23,7 +23,7 @@ import type { ReportedSession } from "@mako/protocol/thread-listing"
 import type { MoveCheckpoint, MoveLeft } from "@mako/protocol/moves"
 import { errorMessage } from "../base/error-message.js"
 import { absolutePath, under, windowsStyle } from "../base/path-style.js"
-import { namesCloudPlace } from "../contracts/cloud-folder.js"
+import { namesCloudPlace, sessionsAt } from "../contracts/cloud-folder.js"
 import { mirroredFolder, thereOf } from "./cloud-place.js"
 import { hostLog, hostWarn } from "../base/host-log.js"
 import type { NetworkCost } from "../base/network-cost.js"
@@ -500,6 +500,7 @@ export class CloudCheckpoints {
       if (there) {
         record.folder = thereOf(plan, plan.folder)
         record.project = plan.cloudRoot
+        record.sessions = sessionsAt(found.sessions, plan.sessionFolders)
         if (record.others) record.others = record.others.map((other) => ({ ...other, path: thereOf(plan, other.path) }))
       }
       if (found.running.length) record.running = found.running
@@ -583,7 +584,9 @@ export class CloudCheckpoints {
     // An account rolled back since: its places can't be said to it, and the next capture says what can be.
     if (namesCloudPlace(previous) && !account.takesCloudPlace?.()) return
     if (!last.sha256.length || (previous.others?.length && !sameSessions(previous.sessions, found.sessions))) return
-    const record: DeviceCheckpoint = { ...previous, at: this.#now(), sessions: found.sessions }
+    // Each Session's folder on the machine goes on with it, to an account that opens it there.
+    const folders = account.takesCloudPlace?.() ? Object.fromEntries(previous.sessions.map(({ session, folder }) => [session, folder])) : {}
+    const record: DeviceCheckpoint = { ...previous, at: this.#now(), sessions: sessionsAt(found.sessions, folders) }
     if (found.running.length) record.running = found.running
     else delete record.running
     const same = JSON.stringify({ ...record, at: undefined })
