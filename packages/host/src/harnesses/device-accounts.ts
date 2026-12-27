@@ -80,6 +80,7 @@ async function rows(capability: SelectableAccountCapability): Promise<HarnessAcc
 export function deviceAccounts(
   accounts: HarnessAccounts, capabilities: ProviderRegistry<ProviderAccountCapability>, scope: string, current: () => boolean,
 ): DeviceAccounts {
+  const refreshed = new Map<string, number>()
   const root = accounts.root
   const path = (harness: string) => join(root.path, ".device-imports", harness + ".json")
   const origins = async (harness: string) => {
@@ -111,10 +112,13 @@ export function deviceAccounts(
         return entries
       })
       const entries = await local()
-      const due = entries.filter(entry => entry.kind === "chain" && entry.signIn.expiresAt && Date.parse(entry.signIn.expiresAt) - Date.now() < 600_000)
+      const due = entries.filter(entry => entry.kind === "chain" && entry.signIn.expiresAt && Date.parse(entry.signIn.expiresAt) - Date.now() < 600_000
+        && Date.now() - (refreshed.get(entry.id) ?? 0) > 300_000)
       for (const entry of due) {
         ensureCurrent()
-        await accounts.usage.read(harness, entry.account)
+        refreshed.set(entry.id, Date.now())
+        if (capability.refreshForExport) await capability.refreshForExport(entry.account).catch(() => undefined)
+        else await accounts.usage.read(harness, entry.account)
       }
       result.push(...(due.length ? await local() : entries))
     }
