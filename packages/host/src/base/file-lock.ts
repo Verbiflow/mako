@@ -1,4 +1,4 @@
-import { closeSync, mkdirSync, openSync, readSync, truncateSync } from "node:fs"
+import { type BigIntStats, closeSync, constants, fstatSync, ftruncateSync, lstatSync, mkdirSync, openSync, readSync } from "node:fs"
 import { DatabaseSync } from "node:sqlite"
 import { dirname } from "node:path"
 import { z } from "zod"
@@ -17,7 +17,8 @@ import { StoppableWorker } from "./worker-stop.js"
  * processes each lock a file of their own.
  *
  * The file is always empty, so bytes in it are damage, and every lock on it would fail for as long as they were there.
- * They're cut away in place (`beginLock`), which keeps it the one file every process locks.
+ * They're cut away in place (`beginLock`), which keeps it the one file every process locks. A link there is never
+ * followed to do it: some locks are in the person's repository, which may bring one that leads to any file of theirs.
  */
 const SQLITE_BUSY = 5
 /** A damaged database, and a file that isn't one. */
@@ -43,15 +44,42 @@ const busy = (cause: unknown) => cause instanceof Error && "errcode" in cause &&
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))
 
 /**
+ * Empties the file at `path` and says whether it did. Only a file with no other name is emptied, through the handle it
+ * was checked by: where the system can't refuse to follow a link as it opens (Windows), the file opened must be the
+ * one that was there, and no link.
+ */
+function emptied(path: string): boolean {
+  const own = (info: BigIntStats) => info.isFile() && info.nlink === 1n
+  let fd: number | undefined
+  try {
+    const there = lstatSync(path, { bigint: true })
+    if (!own(there)) return false
+    fd = openSync(path, constants.O_RDWR | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0))
+    const opened = fstatSync(fd, { bigint: true })
+    if (!own(opened) || opened.dev !== there.dev || opened.ino !== there.ino) return false
+    ftruncateSync(fd)
+    return true
+  } catch {
+    // The lock stays damaged, and its own error says so.
+    return false
+  } finally {
+    if (fd !== undefined) closeSync(fd)
+  }
+}
+
+/**
  * Takes the lock on `db`, open on Mako's own lock file at `path`. A holder is met before the file is read, so one that
  * reads as damaged has none, and is emptied.
+ *
+ * On Mac and Linux, closing any handle on a file drops every lock this process has on it. So if one thread empties a
+ * file whose lock another thread of the same host holds, that lock is gone. Nothing locks one path from two threads
+ * today (`FileLocks` has its paths to itself); keep it so.
  */
 export function beginLock(db: DatabaseSync, path: string): void {
   try {
     db.exec("BEGIN EXCLUSIVE")
   } catch (cause) {
-    if (!DAMAGED.safeParse(cause).success) throw cause
-    truncateSync(path)
+    if (!DAMAGED.safeParse(cause).success || !emptied(path)) throw cause
     db.exec("BEGIN EXCLUSIVE")
   }
 }

@@ -17,13 +17,14 @@
 //   scheduled meanwhile runs first, and the write ends after the holder lets go.
 import assert from "node:assert/strict"
 import { spawn, spawnSync } from "node:child_process"
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs"
+import { existsSync, linkSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import path, { join } from "node:path"
 import { fileURLToPath } from "node:url"
 import { FileLockBusyError, FileLocks, withFileLock, withFileLockBriefly, withFileLockSync } from "@mako/host/base/file-lock"
 import { publishFile, publishFileSync, publisherFile } from "@mako/host/base/published-files"
 import { FinDefaultsStore } from "@mako/host/harnesses/fin-defaults"
+import { writeAutomationFile } from "@mako/host/workspaces/automation-file"
 import { ranOut } from "./lib/ran-out.ts"
 
 const repo = path.join(path.dirname(fileURLToPath(import.meta.url)), "..")
@@ -165,6 +166,25 @@ try {
         })
         await lock(path)
       }
+      // A repository can hold a file or a link at a lock's path. What a link leads to, and a file with another name, is
+      // someone's own: neither is emptied, and the lock stays damaged.
+      const own = join(root, "damaged", "own.txt")
+      for (const [how, lock] of Object.entries(take)) {
+        for (const [what, link] of [["symlink", symlinkSync], ["hard-link", linkSync]] as const) {
+          const path = join(root, "damaged", `${how}.${what}`)
+          writeFileSync(own, damaged)
+          link(own, path)
+          await assert.rejects(lock(path), /not a database/, `a ${what}, taken ${how}`)
+          assert.equal(readFileSync(own, "utf8"), damaged, `what a ${what} leads to is kept, taken ${how}`)
+        }
+      }
+      const project = join(root, "damaged", "project")
+      mkdirSync(join(project, ".git"), { recursive: true })
+      mkdirSync(join(project, ".mako"))
+      writeFileSync(join(project, ".git", "config"), damaged)
+      symlinkSync("../.git/config", join(project, ".mako", "automations.json.mako-place-lock"))
+      await assert.rejects(writeAutomationFile(project, [], []), /not a database/)
+      assert.equal(readFileSync(join(project, ".git", "config"), "utf8"), damaged, "a link a repository brought empties nothing when its automations change")
       const theirs = join(root, "damaged", "theirs")
       writeFileSync(theirs, damaged)
       await assert.rejects(withFileLock(theirs, async () => undefined, { waitMs: 100, wholeFileLock: true }), /not a database/)
