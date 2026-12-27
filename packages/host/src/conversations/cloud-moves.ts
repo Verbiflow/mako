@@ -1378,7 +1378,7 @@ export class CloudMoves {
     return this.#resume(plan, undefined, plan.group ? "selected" : undefined)
   }
 
-  /** `cloudRoot`, for a Thread whose folder a cloud machine holds at another path than this device's; nothing for one it doesn't. */
+  /** The plan's `cloudRoot`, when a cloud machine holds the Thread's folder at another path than this device does. */
   #cloudRoot(folder: string, project: string | undefined, repository: string): { cloudRoot?: string } {
     const cloudRoot = (this.#options.cloudRoot ?? cloudRootOf)({ folder, ...project !== undefined && { project }, repository })
     return cloudRoot === (project ?? folder) ? {} : { cloudRoot }

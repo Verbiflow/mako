@@ -280,8 +280,8 @@ export class CloudReadiness {
 
   /**
    * The cloud Thread standing by for `thread`, for a move of it to take, when it stands by for the same folder, here and
-   * in the cloud (`cloudFolder`), and repository: once taken, it's this move's alone, with the hash of the checkpoint last sent for it, which the cloud
-   * keeps already. Waits for a round still sending to it.
+   * in the cloud (`cloudFolder`), and repository: once taken, it's this move's alone, with the hash of the checkpoint
+   * last sent for it, which the cloud keeps already. Waits for a round still sending to it.
    */
   async take(thread: string, folder: string, repository: CloudRepository, cloudFolder = folder): Promise<TakenReady | undefined> {
     await this.#rounds.get(thread)?.catch(() => undefined)
