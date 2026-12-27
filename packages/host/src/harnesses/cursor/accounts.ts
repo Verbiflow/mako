@@ -420,18 +420,18 @@ export function createCursorAccountCapability(
       },
       async read(name) {
         const credential = name === "default" ? await keys.defaultCredential() : await keys.store(name).load()
-        if (!credential || expired(credential)) return null
+        if (!credential) return null
         const { apiKey, expiresAt, email } = credential
         const payload: CloudSignInPayload = { apiKey }
         if (expiresAt) payload.expiresAt = expiresAt
         if (email) payload.email = email
-        return { label: email ?? null, payload }
+        return { label: email ?? null, expiresAt: expiresAt ?? null, payload }
       },
       identity(payload) {
         const parsed = CursorSignInSchema.safeParse(payload)
         if (!parsed.success) return null
         const { apiKey, expiresAt } = parsed.data
-        if (expiresAt !== undefined && !(Date.parse(expiresAt) > Date.now())) return null
+        if (expiresAt !== undefined && !Number.isFinite(Date.parse(expiresAt))) return null
         return { kind: "native", principal: parseCursorApiKey(apiKey) }
       },
       async create(name, signIn) {

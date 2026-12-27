@@ -699,15 +699,14 @@ export function codexAccountCapability(root: AccountRoot, processes: DiscoveryPr
       read: (name) => usageElsewhere(root, name),
     },
     deviceAccounts: {
-      env: name => ({ CODEX_HOME: name === "default" ? join(homedir(), HOME) : root.dir("codex", name) }),
-      read(name) { return codexCloudSignIn.chain!(this.env!(name)) },
+      read: name => codexCloudSignIn.export({ CODEX_HOME: name === "default" ? join(homedir(), HOME) : root.dir("codex", name) }),
       identity(payload) {
         const auth = objectValue(payload.auth)
         const key = stringValue(auth?.OPENAI_API_KEY)
         const login = parseCodexAuthValue(auth)
         if (key) return !login.accessToken && !/\s/.test(key) ? { kind: "key", principal: key } : null
         const principal = login.accountId ?? jwtClaims(login.idToken).accountId
-        return login.accessToken && principal && codexRefreshToken(payload) ? { kind: "chain", principal } : null
+        return login.accessToken && principal && !codexRefreshToken(payload) ? { kind: "chain", principal } : null
       },
       create: (name, signIn) => root.imported("codex", name, async dir => {
         const home = join(homedir(), HOME)
@@ -715,6 +714,7 @@ export function codexAccountCapability(root: AccountRoot, processes: DiscoveryPr
         await managedCodexConfig(home, dir, isApiKeyAccount(name) ? "openai-key" : true)
         await replaceFile(join(dir, "auth.json"), JSON.stringify(signIn.payload.auth))
       }),
+      update: (name, signIn) => replaceFile(join(root.dir("codex", name), "auth.json"), JSON.stringify(signIn.payload.auth)),
     },
     cloudSignIn: codexCloudSignIn,
     credentialRevision: async (name, _env, hold = unheld) => {

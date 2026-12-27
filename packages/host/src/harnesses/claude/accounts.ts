@@ -788,6 +788,17 @@ const claudeMirror: CloudSignInMirror = {
   },
 }
 
+/** A device copy can run Claude, but only its source renews the login. Preserve unrelated Keychain entries. */
+async function writeDeviceAccess(env: NodeJS.ProcessEnv, oauth: JsonValue | undefined): Promise<void> {
+  const scope = credentialScope(env)
+  const source = await readCredentialSource(scope)
+  const existing = source ? objectValue(JSON.parse(source.contents)) : {}
+  if (!existing || claudeRefreshToken({ oauth: existing.claudeAiOauth ?? null })) throw new Error("Claude's sign-in changed.")
+  const next = JSON.stringify({ ...existing, claudeAiOauth: oauth })
+  if (onMac() && source?.store !== "file") await writeKeychain(scope.service, next, scope.account)
+  else await replaceFile(join(scope.dir, ".credentials.json"), next)
+}
+
 export const claudeCloudSignIn: CloudSignInCapability = {
   mirror: claudeMirror,
   async export(env) {
@@ -844,12 +855,11 @@ export function claudeAccountCapability(root: AccountRoot): SelectableAccountCap
       read: async (name) => usageForEnv(await usageEnv(root, name), false),
     },
     deviceAccounts: {
-      env: name => accountBase(root, name),
-      read: name => claudeCloudSignIn.chain!(accountBase(root, name)),
+      read: name => claudeCloudSignIn.export(accountBase(root, name)),
       identity(payload) {
         const signIn = ClaudeSignInSchema.safeParse(payload)
         const principal = claudeMirror.principal(payload)
-        if (!signIn.success || !principal || !claudeRefreshToken(payload)) return null
+        if (!signIn.success || !principal || claudeRefreshToken(payload)) return null
         const organization = stringValue(signIn.data.account?.organizationUuid)
         return { kind: "chain", principal: JSON.stringify([organization, principal]) }
       },
@@ -859,8 +869,9 @@ export function claudeAccountCapability(root: AccountRoot): SelectableAccountCap
         if (await readCredentials(env) !== null) throw new Error("Claude already has a sign-in here.")
         await recordAccountHome(dir, join(homedir(), HOME))
         await replaceFile(join(dir, ".claude.json"), JSON.stringify({ hasCompletedOnboarding: true, oauthAccount: signIn.payload.account }))
-        if (!await claudeMirror.write(env, signIn, null)) throw new Error("Claude's sign-in changed.")
+        await writeDeviceAccess(env, signIn.payload.oauth)
       }),
+      update: (name, signIn) => writeDeviceAccess(accountBase(root, name), signIn.payload.oauth),
     },
     cloudSignIn: claudeCloudSignIn,
     credentialRevision: async (name, base = process.env, hold = unheld) => {

@@ -225,7 +225,7 @@ export class HarnessAccounts {
   private route: ((provider: string, env: NodeJS.ProcessEnv, launching?: LaunchingThread) => Promise<RoutedEnv>) | undefined
   private runtime: ((provider: string, env: NodeJS.ProcessEnv, starting: boolean) => Promise<NodeJS.ProcessEnv>) | undefined
   private login: Pick<LoginPath, "fresh" | "merge"> | undefined
-  readonly capabilities: ProviderRegistry<ProviderAccountCapability>
+  private readonly capabilities: ProviderRegistry<ProviderAccountCapability>
 
   constructor(capabilities: ProviderRegistry<ProviderAccountCapability>, root: AccountRoot, revisions = new CredentialRevisions()) {
     this.capabilities = capabilities
