@@ -1,4 +1,4 @@
-import { absoluteFrom, under } from "../base/path-style.js"
+import { absoluteFrom, movedPath, under } from "../base/path-style.js"
 import {
   CarriedActivitySchema,
   ThreadFileHistorySchema,
@@ -174,13 +174,13 @@ function carriedActivity(item: StoredActivity): CarriedActivity {
   return carried
 }
 
-/** The path where `map` puts it: the longest `from` it's in, else where it was. */
+/** The path where `map` puts it, whole, in the style of where it goes: the longest `from` it's in, else where it was. */
 function rebaser(map: PathMap): (path: string) => string {
   if (!map.length) return (path) => path
   const longest = [...map].sort((a, b) => b.from.length - a.from.length)
   return (path) => {
     const rule = longest.find((one) => within(one.from, path))
-    return rule ? rule.to + path.slice(rule.from.length) : path
+    return rule ? movedPath(rule.from, rule.to, path) : path
   }
 }
 

@@ -3,9 +3,13 @@ import { join, resolve } from "node:path"
 import { test } from "node:test"
 import { relativeInFolder, strictlyInside } from "@mako/host/base/real-folders"
 import { AbsolutePathSchema, keptPath } from "@mako/protocol/attribution"
-import { absoluteFrom, absolutePath, folderOf, insideOf, joined, nameOf, normalizedPath, partsOf, under, within } from "@mako/host/base/path-style"
+import { absoluteFrom, absolutePath, folderOf, insideOf, joined, movedPath, nameOf, normalizedPath, partsOf, under, within } from "@mako/host/base/path-style"
 import { absolutePath as callPath } from "@mako/sessions/tool-effect-reading"
 import { otherAppsData } from "@mako/host/base/other-apps-data"
+import { carryHistory } from "@mako/host/attribution/thread-history"
+import { JournalStore } from "@mako/host/attribution/journal-store"
+import { ThreadFileHistorySchema } from "@mako/protocol/attribution"
+import { testScratch } from "./lib/test-scratch.mjs"
 
 // Paths in the record of changes on a Mac, Linux and Windows (`base/path-style.ts`). Each path says its own style, so
 // these run the same on every system: a Windows path is handled as Windows writes it on a Mac too, and a path from `/`
@@ -69,6 +73,44 @@ test("inside a Windows root a path is /-separated, and names are compared as Win
   assert.equal(absoluteFrom("C:\\w\\site", "src/a.ts"), "C:\\w\\site\\src\\a.ts")
   assert.equal(absoluteFrom("C:\\w\\site", "..\\other\\a.ts", "resolve"), "C:\\w\\other\\a.ts")
   assert.equal(absoluteFrom("C:\\w\\site", "d:/x/a.ts"), "D:\\x\\a.ts")
+})
+
+test("a path moved to another folder is whole there, in that folder's style", () => {
+  const win = "C:\\Users\\ana\\site"
+  assert.equal(movedPath("/w/site", "/x/site", "/w/site/a\\b/c.ts"), "/x/site/a\\b/c.ts", "between two folders from / nothing but the folder changes")
+  assert.equal(movedPath(win, "/x/site", win), "/x/site")
+  assert.equal(movedPath(win, "/x/site", "c:\\users\\Ana\\site\\src\\a.ts"), "/x/site/src/a.ts")
+  assert.equal(movedPath("/x/site", win, "/x/site/src/a.ts"), "C:\\Users\\ana\\site\\src\\a.ts")
+  assert.equal(movedPath(win, "D:\\site", `${win}\\src\\a.ts`), "D:\\site\\src\\a.ts")
+  assert.equal(movedPath("C:\\", "/x/site", "C:\\src\\a.ts"), "/x/site/src/a.ts")
+  assert.equal(movedPath("C:\\", "/x/site", "C:\\"), "/x/site")
+})
+
+test("a Thread's file history carried from Windows names whole paths where it lands, and back", () => {
+  const win = "C:\\Users\\ana\\site"
+  const thread = "0b4c7f2e-5d0a-4c55-9d0e-6a4f1f1f0001"
+  const journal = "0b4c7f2e-5d0a-4c55-9d0e-6a4f1f1f0002"
+  const store = JournalStore.open(join(testScratch("mako-carried-paths-"), "journal.sqlite"), { device: "landing" })
+  try {
+    const carried = (from: string, to: string, at: (inside: string) => string, through: number) => {
+      const history = ThreadFileHistorySchema.parse({ format: 1, thread, from: journal, choices: [{ spelling: "a.ts", path: at("src/a.ts"), at: through }], parts: [{
+        journal, device: "pc", through, at: through, roots: [{ path: at(""), repository: true }],
+        activity: [{ session: "s", kind: "call", id: "c", start: 1, end: 2, checkout: at(""), cwd: at("src"), named: [at("src/a.ts")], effects: [
+          { kind: "rename", from: at("src/a.ts"), to: at("src/b.ts") }, { kind: "command", cwd: at("src"), named: [at("src/b.ts")] }, { kind: "write", path: at("src/lib/c.ts") }] }],
+        writes: [{ seq: 1, at: 1, path: at("src/lib/c.ts") }], names: [{ seq: 2, at: 2, path: at("src/a.ts"), to: at("src/b.ts") }],
+      }] })
+      carryHistory(store, history, [{ from, to }], through)
+      return JSON.stringify([store.carriedParts(ThreadFileHistorySchema.parse(history).thread), store.choiceRows(history.thread)])
+    }
+    const there = carried(win, "/work/site", (inside) => (inside ? `${win.toLowerCase()}/${inside}` : win), 10)
+    assert.ok(!there.includes("\\"), `no part of a path keeps Windows' separator: ${there}`)
+    for (const path of ["/work/site", "/work/site/src", "/work/site/src/a.ts", "/work/site/src/b.ts", "/work/site/src/lib/c.ts"]) assert.ok(there.includes(`"${path}"`), path)
+    const back = carried("/work/site", win, (inside) => (inside ? `/work/site/${inside}` : "/work/site"), 20)
+    assert.ok(!back.includes("/"), `nor any of them / on the way back: ${back}`)
+    assert.ok(back.includes(JSON.stringify(`${win}\\src\\lib\\c.ts`)))
+  } finally {
+    store.close()
+  }
 })
 
 test("a tool call's path on Windows: a drive's path is no URL, and a name is read from the call's folder", () => {

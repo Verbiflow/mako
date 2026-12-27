@@ -45,6 +45,18 @@ export function within(folder: string, path: string): boolean {
   return inner === outer || inner.startsWith(outer.endsWith("\\") ? outer : `${outer}\\`)
 }
 
+/**
+ * `path` (absolute, in `from` or `from` itself) at the same place in `to`, in `to`'s style: a folder of a Windows
+ * device goes on under `/` elsewhere, and back.
+ */
+export function movedPath(from: string, to: string, path: string): string {
+  const [source, target] = [from, to].map((folder) => folder.replace(windowsStyle(folder) ? /\\+$/ : /\/+$/, "")) as [string, string]
+  const rest = path.slice(source.length)
+  // A whole drive (`C:\`) is the one folder that ends in its separator.
+  if (!rest || (rest === "\\" && windowsStyle(from))) return to
+  return target + (separatorOf(from) === separatorOf(to) ? rest : rest.replaceAll(separatorOf(from), separatorOf(to)))
+}
+
 /** The separator `path` is written with. */
 export function separatorOf(path: string): "/" | "\\" {
   return windowsStyle(path) ? "\\" : "/"
