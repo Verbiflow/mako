@@ -1,8 +1,9 @@
 import type { ThreadStore } from "../threads/index.js"
 import { callDigest, type CarriedAuth } from "@mako/protocol/device-trust"
 import { captureLeaving, checkoutWork, SecretScan, unpushedSecret } from "./cloud-checkpoints.js"
-import { mapThere, sessionThere, thereOf } from "./cloud-place.js"
-import { cloudRootOf } from "../contracts/cloud-folder.js"
+import { mapThere, sessionThere, thereOf, type CloudPlace } from "./cloud-place.js"
+import { cloudGiven, cloudRootOf } from "../contracts/cloud-folder.js"
+import { insideOf, kept } from "../base/path-style.js"
 import { historyFor } from "../attribution/index.js"
 import { memberPath, projectMembers } from "./placed-checkouts.js"
 import { checkProjectSlots } from "./device-project.js"
@@ -22,7 +23,7 @@ import type { Git } from "@mako/git"
 import { writeFileAtomically } from "@mako/lazy/atomic-file"
 import { mapLimit } from "@mako/protocol/map-limit"
 import { encodeOperation, type ThreadFileHistory } from "@mako/protocol"
-import { autoContinueOp, QUIET_OTHERS_MAX, QuietProjectSchema, type QuietNote } from "@mako/protocol/handoff"
+import { autoContinueOp, QUIET_OTHERS_MAX, QuietProjectFromSchema, type QuietNote } from "@mako/protocol/handoff"
 import type { ContinueState, ListedContinue } from "@mako/protocol/continues"
 import { MOVE_HANDOFF_BYTES, MOVE_CHECKPOINT_MAX_BYTES, DEVICE_MOVES_TRANSFER, DEVICE_MOVES_PROJECTS, MOVE_ANSWER_WAIT_MS, MoveAnswerSchema, MoveCarryRefSchema, MoveCarrySchema, MoveCheckpointSchema, MoveLeftSchema, treeCut, treeCutWords, type MoveAnswer, type MoveCarryRepository, type MoveCheckpoint, type MoveHandOverRequest, type MoveLeft, type MoveTree, type TreeCut, type TreePlace } from "@mako/protocol/moves"
 import { RecordHoldingsSchema, withFreshLink, type RecordsLink, type SentRecords } from "@mako/sessions/record-sync"
@@ -750,7 +751,7 @@ function checkCheckpointProject(project: string, source: string, members: { path
   checkProjectSlots(slots)
   if (members.length < 2 || members.length > QUIET_OTHERS_MAX + 1 ||
       members.some((member, at) => memberPath(source, member.repoRoot) !== slots[at]) ||
-      !QuietProjectSchema.safeParse(project).success || !QuietProjectSchema.safeParse(source).success)
+      ![project, source].every((folder) => QuietProjectFromSchema.safeParse(folder).success))
     throw new Error("This project layout cannot be restored from a cloud checkpoint.")
 }
 
@@ -1230,14 +1231,15 @@ export class CloudMoves {
     }
     const left = this.#cut(thread)
     const finsLeft = left?.kind === "open-fins" ? left.open : undefined
-    const branch = await this.#options.git.run({ cwd: state.folder, args: ["symbolic-ref", "--short", "--quiet", "HEAD"], codes: [0, 1, 128] })
+    const place = await this.#continuedPlace(state.sessions[0].conversation, state)
+    const branch = await this.#options.git.run({ cwd: place.folder, args: ["symbolic-ref", "--short", "--quiet", "HEAD"], codes: [0, 1, 128] })
       .then((read) => (read.code === 0 ? read.stdout.toString("utf8").trim() : undefined), () => undefined)
     const plan: Plan = {
-      move, thread, asked: state.sessions[0].conversation, cloudThread: state.cloudThread, folder: state.folder,
+      move, thread, asked: state.sessions[0].conversation, cloudThread: state.cloudThread, ...place,
       repository: CloudRepositorySchema.parse(state.repository), others: [], phase: "released", began: Date.now(), timings: {},
       sessions: state.sessions.map((carried) => {
         const session = this.#options.session(carried.conversation)
-        return { session: carried.session, conversationId: carried.conversation, harness: carried.harness, nativeId: carried.nativeId, path: session?.nativePath ?? "", ...carried.folder !== state.folder && { cwd: carried.folder }, ...carried.holdings && { holdings: carried.holdings } }
+        return { session: carried.session, conversationId: carried.conversation, harness: carried.harness, nativeId: carried.nativeId, path: session?.nativePath ?? "", ...carried.folder !== state.folder && (place.cloudRoot === undefined ? { cwd: carried.folder } : { ...session?.cwd && { cwd: session.cwd }, cwdThere: carried.folder }), ...carried.holdings && { holdings: carried.holdings } }
       }),
       queued,
       continued: { waiting: state.waiting, sent: [], by: state.by, at: state.at, behind: state.sessions.some((carried) => carried.freshness?.behind === true), ...finsLeft && { finsLeft } },
@@ -1261,6 +1263,26 @@ export class CloudMoves {
     })
     this.#reach(plan, "released")
     return this.#resume(plan, state)
+  }
+
+  /**
+   * The Thread's folder here, for a continue the account made at `folder`: the same path, unless it's one this device
+   * gave the cloud in place of its own (`cloudRootOf`). Then it's the Thread's worktree, or the one its own branch would
+   * have here, as a continue made at this device's path names it.
+   */
+  async #continuedPlace(conversationId: string, { folder: there }: ContinueState): Promise<CloudPlace> {
+    const own = this.#options.checkout(conversationId)
+    const members = own?.worktrees.map((worktree) => worktree.path).sort((left, right) => left.localeCompare(right)) ?? []
+    if (!cloudGiven(there) || own?.path === there || members.includes(there)) return { folder: there }
+    const planned = own ? undefined : await this.#options.planned?.(conversationId)
+    const folder = members[0] ?? own?.path ?? planned?.folder
+    if (!folder) throw new Error("The folder it would come back to can't be named now.")
+    const project = members.length > 1 ? own?.path : planned?.project
+    if (project === undefined) return { folder, cloudRoot: there }
+    // The machine holds the first repository at its place in the project, so the rest of its path is the project's.
+    const inside = `/${insideOf(kept(project), kept(folder))}`
+    if (!there.endsWith(inside)) throw new Error("The cloud continued it in another folder than this project has.")
+    return { folder, project, cloudRoot: there.slice(0, -inside.length) }
   }
 
   /** A move stopped running here: nothing of it is held, and whoever lists it hears so, however it ended. */
