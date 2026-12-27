@@ -2,9 +2,9 @@
   "link": {
     "versions": {
       "PROTOCOL_VERSION": 1,
-      "LINK_VERSION": 45
+      "LINK_VERSION": 46
     },
-    "sha256": "a3cdf0a38ec97cd897ba7d26ea8999469df051a883840a945d2a10e95118fd5b",
+    "sha256": "2eb2cdd85837c7b44eeac17f37c5ca1daa907b7d59cf1095db38c87f5b81544e",
     "keys": {
       "access-choices:ACCESS_CHOICES_MAX": "e29c9c180c6279b0",
       "access-choices:ACCESS_CHOICES_PATH": "6760ec130fb00f9a",
@@ -414,8 +414,8 @@
       "device-checkpoints:DEVICE_CHECKPOINT_PROTECTED_MS": "e4ee343ddea0000d",
       "device-checkpoints:DeviceCheckpointAnswerSchema": "8ff345f81420e407",
       "device-checkpoints:DeviceCheckpointListSchema": "a110032133e384b9",
-      "device-checkpoints:DeviceCheckpointSchema": "892b8fe49d5d51a6",
-      "device-checkpoints:KeptDeviceCheckpointSchema": "3c92c2ce07701dcc",
+      "device-checkpoints:DeviceCheckpointSchema": "5fd9fcdf85cbf8d0",
+      "device-checkpoints:KeptDeviceCheckpointSchema": "a2b65110c5c29f7a",
       "device-checkpoints:ListedDeviceCheckpointSchema": "353713dcec816a32",
       "device-control:DEVICE_CALLER_TIERS[0]": "dbf9868785714c25",
       "device-control:DEVICE_CALLER_TIERS[1]": "dff0bd1de0982319",
@@ -590,11 +590,12 @@
       "handoff:QUIET_PROJECT_MAX": "8b926d75599a618e",
       "handoff:QUIET_THREADS_MAX": "e29c9c180c6279b0",
       "handoff:QuietAnswerSchema": "559c235d35c3d621",
-      "handoff:QuietNoteSchema": "519ebb4be893dd36",
+      "handoff:QuietNoteSchema": "c5b80cda774361e8",
+      "handoff:QuietProjectFromSchema": "44100b240bb316ac",
       "handoff:QuietProjectSchema": "ee8b15c19fd3878b",
       "handoff:QuietRefusalSchema": "083d535a6c635b93",
       "handoff:QuietRepositorySchema": "1cdbc8095ede1438",
-      "handoff:QuietThreadSchema": "16b8cf5ff753d7fd",
+      "handoff:QuietThreadSchema": "3a903375bc95a5ff",
       "heartbeat:PING": "d4585f2cb7124bde",
       "heartbeat:PONG": "09c5b919d1b2b99e",
       "ids:CorrelationIdSchema": "ef7752a0151a509a",
@@ -1017,6 +1018,7 @@
       "version:APEX_TREE_MOVE_LINK_VERSION": "76a50887d8f1c2e9",
       "version:ASKING_VERSION": "4ec9599fc203d176",
       "version:BORROW_LINK_VERSION": "6f4b6612125fb3a0",
+      "version:CLOUD_PLACE_LINK_VERSION": "25fc0e7096fc6537",
       "version:COMPACT_LIVE_VERSION": "3fdba35f04dc8c46",
       "version:CONTINUE_VERSION": "b17ef6d19c7a5b1e",
       "version:DEVICE_CONTROL_LINK_VERSION": "aea92132c4cbeb26",
@@ -1029,7 +1031,7 @@
       "version:FORKS_VERSION": "4523540f1504cd17",
       "version:GRANTS_PUSH_LINK_VERSION": "c6f3ac57944a5314",
       "version:LEND_LINK_VERSION": "c2356069e9d1e79c",
-      "version:LINK_VERSION": "811786ad1ae74adf",
+      "version:LINK_VERSION": "25fc0e7096fc6537",
       "version:LOST_TURN_LINK_VERSION": "0b918943df0962bc",
       "version:MEDIA_VERSION": "4e07408562bedb8b",
       "version:MOVES_VERSION": "4fc82b26aecb47d2",
@@ -1050,7 +1052,7 @@
       "version:SESSIONS_VERSION": "ef2d127de37b942b",
       "version:SESSION_ORDER_VERSION": "785f3ec7eb32f30b",
       "version:SSH_VERSION": "e629fa6598d73276",
-      "version:SUPPORTED_VERSIONS.max": "811786ad1ae74adf",
+      "version:SUPPORTED_VERSIONS.max": "25fc0e7096fc6537",
       "version:SUPPORTED_VERSIONS.min": "6b86b273ff34fce1",
       "version:THREAD_MARKS_VERSION": "35135aaa6cc23891",
       "version:TREE_NOTICES_LINK_VERSION": "624b60c58c9d8bfb",
@@ -1077,20 +1079,7 @@
       "wake:WakeMediumSchema": "b4ebf49c01dad4a1",
       "wake:WakeSendAnswerSchema": "e147887a7baf014e"
     },
-    "compatibleChanges": [
-      {
-        "sha256": "cc7094bd07320252bcb06ba69ce764b7edac4166ab5254a147a8baa1acbf872f",
-        "reason": "An event frame and a stream notice may carry the owner's update number n, sent only on a connection whose URL says numbered=1: an older client never asks and is never sent it, an older gateway or device never sends it and a newer client reads frames without it, falling back to each route's own numbers and the direct-tail ask. Proved by test:protocol's 'a gateway says the owner's number of each update only on a connection that said it reads them' and 'a follower of a gateway or device that says no owner's numbers places itself by each route's own', and test-direct-routes' 'a direct route numbers a conversation by its owner's numbers, and says them to a watcher that reads them'."
-      },
-      {
-        "sha256": "668b64062c5e61211eb85883f001cb0b5bfabb3c8454154dff275300684c865d",
-        "reason": "NUMBERED_PARAM moved from live-form.ts to socket.ts with the same value, numbered, so Electron's main process doesn't load it at start; nothing on the wire changed. test:protocol's 'a gateway says the owner's number of each update only on a connection that said it reads them' proves the parameter still reads the same both ways"
-      },
-      {
-        "sha256": "e7667770e4cb15413dc178cef0a7ee3ef5ff111adb39f07db0714407ecd2b86a",
-        "reason": "The account's relayed-call answer gains the refusal reason fenced, and a cloud call says its host reads it with CLOUD_FIN_CALL_READS_FENCED (fenced=1) on its path, which an older gateway ignores. The account sends fenced only on a call that says so, as owner's numbers go only on a connection that says numbered=1. An older host can't parse fenced and would read it as a lost call: a message or an answer would mark its Fin at work, and a stop would be kept with nothing closed. So it is answered offline, as before, which leaves its Fin as it was. Proved by scripts/test-machine-cloud-fin-relay.ts: every cloud call says it reads a fence, a fence relayed closes its Fin's edge, and an answer it can't read is a lost call that closes nothing and marks an idle Fin it messaged at work."
-      }
-    ]
+    "compatibleChanges": []
   },
   "public-api": {
     "versions": {

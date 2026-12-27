@@ -66,10 +66,12 @@ export const PROTOCOL_VERSION = 1
  * Session row (`DISPLAY_REVISION_VERSION`). 43 carries the project's identity on a Session row's project
  * (`PROJECT_IDENTITY_VERSION`), so every device files it under the same project. 44 lets the gateway open a WebSocket
  * to a device's shared port (`port-socket`, `PORT_SOCKET_LINK_VERSION`), so a phone's page keeps its live updates.
- * 45 carries live forms 3 and 4 (`BASE_PATCH_LIVE_VERSION`, in `live-form.ts`, which a window reads without zod).
+ * 45 carries live forms 3 and 4 (`BASE_PATCH_LIVE_VERSION`, in `live-form.ts`, which a window reads without zod). 46 lets a
+ * device whose Thread's folder no machine can make name the machine's folders and its own, a Windows one too, in a quiet
+ * note and a cloud checkpoint (`CLOUD_PLACE_LINK_VERSION`).
  * Every envelope stays at `PROTOCOL_VERSION` on every link version.
  */
-export const LINK_VERSION = 45
+export const LINK_VERSION = 46
 /** The first link version a gateway may send `port-socket` and a WebSocket's messages on (`ports.ts`). */
 export const PORT_SOCKET_LINK_VERSION = 44
 export const PROJECT_IDENTITY_VERSION = 43
@@ -207,6 +209,14 @@ export const QUIET_OTHERS_LINK_VERSION = 26
  * carrying one, and places every Session outside the standby's folder at `project` itself.
  */
 export const QUIET_PROJECT_FROM_LINK_VERSION = 26
+
+/**
+ * The first link version whose gateway continues a Thread from a folder no machine can make (a Windows one, or one
+ * outside a home folder), at the folders its device names on the machine: `project` and `folder` there, and `projectFrom`
+ * the device's own, which may be a Windows path (`QuietProjectFromSchema`). A gateway before it refuses a note or a cloud
+ * checkpoint with a Windows one, so a device names such a Thread's places only once its link agreed this.
+ */
+export const CLOUD_PLACE_LINK_VERSION = 46
 
 /**
  * The first link version whose gateway takes an `ephemeral` live frame: a watched conversation's passing state (a
