@@ -5,11 +5,12 @@ import { basename, join } from "node:path"
 import { z } from "zod"
 import { AGY_CLI_DATA, AGY_RUNS, agyDataDirectory, agySignInDirectory } from "@mako/sessions"
 import { cloudKeyPayload, isApiKeyAccount, withApiKeyAccounts } from "../api-key-accounts.js"
-import { cleanAccountName, credentialFingerprint, KeyTokens, loginPending, type AccountRoot } from "../accounts-common.js"
+import { readOptionalFile, cleanAccountName, credentialFingerprint, KeyTokens, loginPending, type AccountRoot } from "../accounts-common.js"
 import type { AccountLoginLaunch, AccountLoginTarget } from "../account-capability.js"
 import type { Secrets } from "../../base/secrets.js"
-import type { CloudSignInCapability } from "../cloud-sign-in.js"
+import { instant, type CloudSignInCapability } from "../cloud-sign-in.js"
 import type { HarnessAccount } from "../../contracts/accounts.js"
+import { publishFile } from "../../base/published-files.js"
 import { HostFailureError } from "../../contracts/provider-failure.js"
 import { localWords } from "@mako/protocol/computer-words"
 import { childProcessEnv } from "../../base/child-environment.js"
@@ -24,9 +25,8 @@ import { accountKind, agyKindSignIn, ANTIGRAVITY_KINDS, kindEnv, kindPlan, kindS
 /**
  * Antigravity in the cloud runs on a Gemini API key: a key account's, through the path every key-taking harness shares
  * (`withApiKeyAccounts`), or the `GEMINI_API_KEY` this Mac's own sign-in runs under. agy keeps a Google sign-in in the
- * system keychain, or for an account Mako keeps in a file of its own on this Mac, so a Google sign-in stays here; so
- * does a Gemini Enterprise one, whose refresh token agy renews in place (two copies would spend each other's), and an
- * Agent Platform one, whose credentials are the person's Google Cloud credentials on this Mac.
+ * system keychain, or for an account Mako keeps in a file of its own. Only the person's devices can share the access
+ * in that file. Agent Platform uses this computer's Google Cloud credentials.
  */
 const antigravityCloudSignIn: CloudSignInCapability = {
   async export(env) {
@@ -37,7 +37,7 @@ const antigravityCloudSignIn: CloudSignInCapability = {
     throw new Error("Antigravity's sign-in on a machine is a Gemini API key")
   },
   remove: async () => false,
-  unshared: localWords("Cloud Threads run Antigravity on a Gemini API key; a Google, Gemini Enterprise or Agent Platform sign-in stays on this Mac."),
+  unshared: localWords("Cloud Threads run Antigravity on a Gemini API key; machines cannot use Google, Gemini Enterprise or Agent Platform sign-ins."),
 }
 
 /** What would sign agy in as someone else than an account's own sign-in: a key, Google's other credentials, a gateway. */
@@ -75,6 +75,16 @@ async function signInEnv(name: string, base: NodeJS.ProcessEnv): Promise<NodeJS.
   await ensureAgyAccountDirectory(geminiFolder(env), agySignInDirectory(name))
   return env
 }
+
+const DeviceSignIn = z.lazy(() => z.object({
+  auth_method: z.enum(["consumer", "business"]),
+  id_token_email: z.string().trim().min(1),
+  token: z.object({
+    access_token: z.string().min(1),
+    token_type: z.string().optional(),
+    expiry: z.string().optional(),
+  }),
+}))
 
 /**
  * The Google account a sign-in file is for, as agy writes it there: `{ auth_method, id_token_email, token }` (agy 1.5.24,
@@ -246,6 +256,33 @@ export function antigravityAccounts(root: AccountRoot, secrets: Secrets) {
       await rm(join(gemini, agySignInDirectory(name)), { recursive: true, force: true })
       await rm(root.dir("antigravity", name), { recursive: true, force: true })
       return {}
+    },
+    deviceAccounts: {
+      async read(name) {
+        if (name === "default" || (await readAccountKind(root.dir("antigravity", name)))?.kind === "agent-platform") return null
+        const raw = await readOptionalFile(signInFile(childProcessEnv(process.env), name))
+        if (!raw) return null
+        // Only the source has the refresh token. Application Default Credentials and service key paths stay local.
+        const payload = DeviceSignIn.parse(JSON.parse(raw))
+        return { payload, label: payload.id_token_email, expiresAt: instant(payload.token.expiry) }
+      },
+      identity(payload) {
+        const parsed = DeviceSignIn.safeParse(payload)
+        if (!parsed.success) return null
+        return { kind: "chain", principal: parsed.data.auth_method + ":" + parsed.data.id_token_email.toLowerCase() }
+      },
+      create: (name, signIn) => root.imported("antigravity", name, async dir => {
+        const base = childProcessEnv(process.env)
+        const appData = join(geminiFolder(base), agySignInDirectory(name))
+        if (await entryAt(appData)) throw new Error("Antigravity already has a profile here.")
+        const payload = DeviceSignIn.parse(signIn.payload)
+        if (payload.auth_method === "business") {
+          await writeAccountKind(dir, { kind: "enterprise" })
+          await writeAgySettings(appData, { kind: "enterprise" })
+        }
+        await publishFile(signInFile(base, name), JSON.stringify(payload), { mode: 0o600, dirMode: 0o700, exclusive: true })
+      }),
+      update: (name, signIn) => publishFile(signInFile(childProcessEnv(process.env), name), JSON.stringify(DeviceSignIn.parse(signIn.payload)), { mode: 0o600 }),
     },
     cloudSignIn: antigravityCloudSignIn,
   }, root, secrets, async (key, env, dir) => {

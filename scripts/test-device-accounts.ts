@@ -6,6 +6,7 @@ import os from "node:os"
 import { join } from "node:path"
 import { mock } from "node:test"
 import { fileURLToPath } from "node:url"
+import { agySignInDirectory } from "@mako/sessions"
 import { memorySecrets } from "@mako/host/base/secrets"
 import type { ProviderAccountCapability } from "@mako/host/harnesses/account-capability"
 import { HarnessAccounts } from "@mako/host/harnesses/accounts"
@@ -97,11 +98,25 @@ else process.exit(1)
   await mkdir(grok, { recursive: true })
   await writeFile(join(grok, "auth.json"), JSON.stringify({ login: { oidc_issuer: "https://auth.x.ai", key: key(), refresh_token: "source-only", email: "work@example.com" } }))
 
+  const sourceGemini = join(home, "gemini-source")
+  const targetGemini = join(home, "gemini-target")
+  for (const [name, method] of [[first, "consumer"], [second, "business"]]) {
+    const folder = join(sourceGemini, agySignInDirectory(name))
+    const profile = source.root.dir("antigravity", name)
+    await mkdir(profile, { recursive: true })
+    if (method === "business") await writeFile(join(profile, "kind.json"), JSON.stringify({ kind: "enterprise" }))
+    await mkdir(folder, { recursive: true })
+    await writeFile(join(folder, "antigravity-oauth-token"), JSON.stringify({
+      auth_method: method, id_token_email: "work@example.com", token: { access_token: key(), refresh_token: "source-only" },
+    }))
+  }
+  process.env.GEMINI_HOME = sourceGemini
   runAs("win32")
   const entries = await source.sync().list()
-  assert.equal(entries.length, 11)
+  assert.equal(entries.length, 13)
   assert.ok(!JSON.stringify(entries).includes("source-only"))
   assert.ok(entries.every(entry => entry.account !== "default"))
+  process.env.GEMINI_HOME = targetGemini
   runAs("darwin")
   const target = destination.sync()
   assert.ok(await target.apply(entries))
@@ -122,7 +137,9 @@ else process.exit(1)
   assert.equal(launched.CLAUDE_CONFIG_DIR, destination.root.dir("claude", second))
   const before = await claude.cloudSignIn?.export(launched)
   await profile(source.root.dir("claude", second), "work")
+  process.env.GEMINI_HOME = sourceGemini
   const renewed = await source.sync().list()
+  process.env.GEMINI_HOME = targetGemini
   assert.ok(await target.apply(renewed))
   assert.ok(JSON.stringify(before) !== JSON.stringify(await claude.cloudSignIn?.export(launched)))
   assert.equal(await target.apply(renewed), false)
