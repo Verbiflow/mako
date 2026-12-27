@@ -22,7 +22,8 @@ export interface DeviceAccount {
 }
 
 export interface DeviceAccounts {
-  list(): Promise<DeviceAccount[]>
+  list(mayRefresh?: (entry: DeviceAccount) => boolean): Promise<DeviceAccount[]>
+  clearForeign?(): Promise<boolean>
   apply(entries: DeviceAccount[]): Promise<boolean>
   isImported(harness: string, account: string): Promise<boolean>
 }
@@ -45,7 +46,37 @@ const Origin = z.object({
   written: z.string(),
   previous: z.string().optional(),
 })
-type Origin = z.infer<typeof Origin>
+/** A wake, a timer and a settings change can all ask this host for the same account at once. */
+interface Renewal {
+  credential: string
+  retryAt: number
+  delay: number
+  pending?: Promise<void>
+}
+const renewals = new WeakMap<HarnessAccounts, Map<string, Renewal>>()
+
+async function renew(accounts: HarnessAccounts, capability: SelectableAccountCapability, entry: DeviceAccount): Promise<void> {
+  const attempts = renewals.get(accounts) ?? new Map<string, Renewal>()
+  renewals.set(accounts, attempts)
+  const key = entry.harness + ":" + entry.account
+  const last = attempts.get(key)
+  if (last?.pending) return last.pending
+  const credential = digest(entry.signIn.payload)
+  const same = last?.credential === credential
+  if (same && Date.now() < last.retryAt) return
+  // A provider can decline an early renewal. Back off on the same access, and start fresh on new credentials.
+  const delay = same ? Math.min(last.delay * 2, 30 * 60_000) : 2 * 60_000
+  const attempt: Renewal = { credential, delay, retryAt: Date.now() + delay }
+  attempts.set(key, attempt)
+  const work = capability.refreshForExport
+    ? capability.refreshForExport(entry.account)
+    : accounts.usage.read(entry.harness, entry.account)
+  attempt.pending = work.then(() => undefined, () => undefined).finally(() => {
+    delete attempt.pending
+    attempt.retryAt = Date.now() + delay
+  })
+  return attempt.pending
+}
 
 function savedKey(payload: CloudSignInPayload): string | null {
   const key = payload.savedApiKey
@@ -80,7 +111,6 @@ async function rows(capability: SelectableAccountCapability): Promise<HarnessAcc
 export function deviceAccounts(
   accounts: HarnessAccounts, capabilities: ProviderRegistry<ProviderAccountCapability>, scope: string, current: () => boolean,
 ): DeviceAccounts {
-  const refreshed = new Map<string, number>()
   const root = accounts.root
   const path = (harness: string) => join(root.path, ".device-imports", harness + ".json")
   const origins = async (harness: string) => {
@@ -94,7 +124,7 @@ export function deviceAccounts(
     if (!current()) throw new Error("The device enrollment changed.")
   }
 
-  async function list(): Promise<DeviceAccount[]> {
+  async function list(mayRefresh?: (entry: DeviceAccount) => boolean): Promise<DeviceAccount[]> {
     const result: DeviceAccount[] = []
     for (const capability of selectable()) {
       const harness = capability.provider
@@ -112,25 +142,26 @@ export function deviceAccounts(
         return entries
       })
       const entries = await local()
-      const due = entries.filter(entry => entry.kind === "chain" && entry.signIn.expiresAt && Date.parse(entry.signIn.expiresAt) - Date.now() < 600_000
-        && Date.now() - (refreshed.get(entry.id) ?? 0) > 300_000)
+      const due = entries.filter(entry => entry.kind === "chain" && entry.signIn.expiresAt
+        && Date.parse(entry.signIn.expiresAt) - Date.now() < 10 * 60_000 && mayRefresh?.(entry) !== false)
       for (const entry of due) {
         ensureCurrent()
-        refreshed.set(entry.id, Date.now())
-        if (capability.refreshForExport) await capability.refreshForExport(entry.account).catch(() => undefined)
-        else await accounts.usage.read(harness, entry.account)
+        await renew(accounts, capability, entry)
       }
-      result.push(...(due.length ? await local() : entries))
+      // The provider may have refreshed even after an ambiguous result. Publish only what its store now says.
+      const fresh = due.length ? await local() : entries
+      result.push(...fresh.filter(entry => !entry.signIn.expiresAt || Date.parse(entry.signIn.expiresAt) > Date.now()))
     }
     ensureCurrent()
     return result
   }
 
-  async function reconcile(capability: SelectableAccountCapability, incoming: DeviceAccount[]): Promise<boolean> {
+  async function reconcile(capability: SelectableAccountCapability, incoming: DeviceAccount[], foreignOnly = false): Promise<boolean> {
     const harness = capability.provider
     const adapter = capability.deviceAccounts
     const owned = await origins(harness)
     if (!incoming.length && !owned.length) return false
+    ensureCurrent()
     const listed = await rows(capability)
     const wanted = new Map(incoming.map(entry => [entry.id, entry]))
     const selected = await root.readSelection(harness)
@@ -140,11 +171,13 @@ export function deviceAccounts(
     let changed = false
     const local = new Map<string, DeviceAccount>()
     for (const row of listed) {
+      if (!incoming.length && !owned.some(origin => origin.account === row.name && (!foreignOnly || origin.scope !== scope))) continue
       const entry = await read(capability, row)
       if (entry) local.set(row.name, entry)
     }
     // A row that was renewed or replaced here belongs to the person. A remote withdrawal must leave it alone.
     for (const origin of [...owned]) {
+      if (foreignOnly && origin.scope === scope) continue
       const name = origin.account
       const here = local.get(name)
       const next = origin.scope === scope ? wanted.get(origin.id) : undefined
@@ -193,6 +226,15 @@ export function deviceAccounts(
 
   return {
     list,
+    async clearForeign() {
+      ensureCurrent()
+      let changed = false
+      for (const capability of selectable()) {
+        if (!(await origins(capability.provider)).some(origin => origin.scope !== scope)) continue
+        if (await accounts.changing(capability.provider, null, () => reconcile(capability, [], true))) changed = true
+      }
+      return changed
+    },
     async isImported(harness, account) {
       return !!capabilities.get(harness) && (await origins(harness)).some(item => item.account === account)
     },

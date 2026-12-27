@@ -153,6 +153,37 @@ else process.exit(1)
   assert.ok((await readFile(join(destination.root.dir("claude", first), ".claude.json"), "utf8")).includes("existing"))
   assert.deepEqual(await destination.keys.names(), [first], "a locally replaced key survives")
   assert.equal(await destination.sync("signed-out").apply([]), false)
+  const isolated = device("isolated")
+  const pending = isolated.sync("one")
+  const claudeOnly = entries.filter(entry => entry.harness === "claude" && entry.kind === "chain")
+  assert.ok(await pending.apply(claudeOnly))
+  assert.equal(await pending.clearForeign?.(), false)
+  assert.ok(await isolated.sync("two").clearForeign?.())
+  assert.equal(await pending.isImported("claude", first), false)
+
+  // A credential owned here may need renewal even when Settings has never asked for usage.
+  const owner = source.registry.get("claude")
+  assert.ok(owner)
+  const expired = async () => writeFile(join(source.root.dir("claude", second), ".credentials.json"),
+    JSON.stringify({ claudeAiOauth: { accessToken: key(), refreshToken: "source-only", expiresAt: Date.now() - 1000 } }))
+  await expired()
+  let probes = 0
+  owner.refreshForExport = async name => {
+    assert.equal(name, second)
+    probes++
+    if (probes === 1) throw new Error("No response")
+    await profile(source.root.dir("claude", name), "work")
+  }
+  process.env.GEMINI_HOME = sourceGemini
+  const hasWork = async (mayRefresh?: () => boolean) =>
+    (await source.sync().list(mayRefresh)).some(entry => entry.harness === "claude" && entry.account === second)
+  assert.equal(await hasWork(() => false), false)
+  assert.equal(probes, 0, "the gateway already handles this login")
+  assert.deepEqual(await Promise.all([hasWork(), hasWork()]), [false, false])
+  assert.equal(probes, 1, "overlapping checks and an ambiguous result cannot immediately replay a renewal")
+  await expired()
+  assert.ok(await hasWork())
+  assert.equal(probes, 2, "a different credential has its own renewal and the new access is read back")
   console.log("Device accounts passed across isolated file and Keychain stores")
 } finally {
   runAs(platform)
