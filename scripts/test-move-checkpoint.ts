@@ -463,7 +463,7 @@ try {
       sh(dest, "bundle", "create", "--quiet", bundle, "refs/mako/head", "refs/mako/index", "refs/mako/work")
       const bytes = await readFile(bundle)
       const back = { version: 1 as const, sha256: createHash("sha256").update(bytes).digest("hex"), bytes: bytes.length, ...made, branch: "main" }
-      if (typeof held === "object") {
+      if (held instanceof Object) {
         const fix = Array.isArray(held) ? { kind: "commit", there: held } : { kind: "rename", there: held.rename }
         const found = async () => [sh(dest, "rev-parse", "HEAD"), sh(dest, "status", "--porcelain"), await readFile(join(dest, "a.txt"), "utf8"), await readdir(dest)]
         const was = await found()
