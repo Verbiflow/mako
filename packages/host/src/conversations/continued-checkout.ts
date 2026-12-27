@@ -7,11 +7,11 @@ import { localWords } from "@mako/protocol/computer-words"
 import type { ContinueState } from "@mako/protocol/continues"
 import type { MoveCheckpoint } from "@mako/protocol/moves"
 import { hostLog, hostWarn } from "../base/host-log.js"
-import { insideOf, kept, within } from "../base/path-style.js"
+import { insideOf, kept, movedPath, within } from "../base/path-style.js"
 import { sameFolder } from "../base/real-folders.js"
 import { cloudGiven } from "../contracts/cloud-folder.js"
 import type { ThreadStore } from "../threads/index.js"
-import { bundledCheckpoint, createMoveWorktree, initialCheckout, prepareProjectCheckpoints, ProjectMissingError } from "../workspaces/index.js"
+import { bundledCheckpoint, createMoveWorktree, initialCheckout, prepareProjectCheckpoints, ProjectMissingError, verifyMoveCheckpoint, type BeforeReplacement, type CreatedCheckout } from "../workspaces/index.js"
 import { onBranchHere, type CloudMovesOptions, type MovePlanSchema } from "./cloud-moves.js"
 import { thereOf, type CloudPlace } from "./cloud-place.js"
 
@@ -35,11 +35,8 @@ type Reading = { scratch: string; read(sha256: string, file: string): Promise<vo
 export const ContinuedMemberSchema = z.lazy(() => z.object({ path: z.string(), root: z.string() }))
 type Member = z.infer<typeof ContinuedMemberSchema>
 
-/**
- * A Thread in the main checkout has no worktree until it comes back: the branch it'll have, the folder it left, and the
- * branch the machine began on (`there`) when the name was taken here since.
- */
-export const ContinuedHomeSchema = z.lazy(() => z.object({ branch: z.string(), from: z.string(), there: z.string().optional() }))
+/** A Thread in the main checkout has no worktree until it comes back: the branch it'll have, and the folder it left. */
+export const ContinuedHomeSchema = z.lazy(() => z.object({ branch: z.string(), from: z.string() }))
 type Home = z.infer<typeof ContinuedHomeSchema>
 
 export type ContinuedPlace = CloudPlace & { members: Member[]; home?: Home }
@@ -92,6 +89,13 @@ function placeAt(folder: string, project: string | undefined, there: string): Cl
 
 /** Writes `place` into a joined continue's plan. */
 export function putPlace(plan: Plan, { members, home, folder, project, cloudRoot }: ContinuedPlace): void {
+  // While both held it at one path a Session's folder was named once: it's the machine's, and here at the same place in this one.
+  if (plan.cloudRoot === undefined && cloudRoot !== undefined)
+    for (const session of plan.sessions) {
+      if (session.cwd === undefined || session.cwdThere !== undefined) continue
+      session.cwdThere = session.cwd
+      session.cwd = within(cloudRoot, session.cwd) ? movedPath(cloudRoot, project ?? folder, session.cwd) : undefined
+    }
   Object.assign(plan, { folder, project, cloudRoot })
   if (!plan.continued) return
   Object.assign(plan.continued, { members, home })
@@ -116,7 +120,7 @@ export async function settleContinued(plan: Plan, state: ContinueState | undefin
     const known = repositories.get(member.path)
     if (known) return known
     // The folder chosen is the repository's, or the one around a project's.
-    const moved = project === undefined ? undefined : members.length === 1 ? project : joined.home && join(project, relative(joined.home.from, member.root))
+    const moved = project === undefined ? undefined : members.length === 1 ? project : plan.project && join(project, relative(plan.project, member.path))
     for (const folder of [member.path, member.root, moved])
       if (folder !== undefined && await readable(git, folder)) {
         if (folder === moved) member.root = moved
@@ -134,7 +138,7 @@ export async function settleContinued(plan: Plan, state: ContinueState | undefin
       const folder = await repository(member)
       const file = join(scratch, `${sha256}.bundle`)
       await options.read(sha256, file)
-      const branch = joined.home ? joined.home.there ?? joined.home.branch : await branchOf(git, member.path)
+      const branch = joined.home ? joined.home.branch : await branchOf(git, member.path)
       checkpoints.push({ ...await bundledCheckpoint(git, folder, file, sha256), ...branch && { branch } })
     }
   } finally {
@@ -151,8 +155,6 @@ export async function settleContinued(plan: Plan, state: ContinueState | undefin
   // Every machine a continue goes to takes a carry: they came later than carries did.
   plan.takesCarry = true
   joined.apart = members.slice(taken).map(({ path }) => path)
-  // The project's folder may be another by now: its worktrees are made from there.
-  if (joined.home && project !== undefined && members.some(({ root }) => root === project || within(project, root))) joined.home.from = project
   // Asked again while its machine may still say.
   if (start || state?.phase === "continued") joined.whole = true
 }
@@ -171,7 +173,7 @@ async function rehome(plan: Plan, home: Home, members: readonly Member[], option
   const place = await plannedPlace(options, plan.asked, thereOf(plan, plan.folder))
   if (!place?.home || place.members.length !== members.length) throw unnamed()
   const paths = new Map(members.map(({ path }, at) => [path, place.members[at]!.path]))
-  putPlace(plan, { ...place, home: { ...place.home, there: home.there ?? home.branch } })
+  putPlace(plan, { ...place, home: { ...place.home, from: home.from } })
   plan.others = plan.others.map((other) => ({ ...other, path: paths.get(other.path) ?? other.path }))
   if (plan.continued) plan.continued.apart = plan.continued.apart?.map((path) => paths.get(path) ?? path)
 }
@@ -186,52 +188,65 @@ export async function makeHome(plan: Plan, options: Options & Reading & { thread
   const { git, threads } = options
   const joined = plan.continued
   if (!joined?.home || !joined.members?.length || threads.worktrees().some(({ thread }) => thread === plan.thread)) return undefined
-  await rehome(plan, joined.home, joined.members, options)
-  const { members, home } = joined
-  const project = plan.project
-  const made: Member[] = []
+  const { members } = joined
   const scratch = await mkdtemp(join(options.scratch, `${plan.move}-home-`))
+  /** The worktrees made so far, each with what Mako last left in it. */
+  const made: Array<{ member: Member; created: CreatedCheckout; as: BeforeReplacement["checkpoint"] }> = []
+  let project: string | undefined
   try {
-    if (project !== undefined) {
-      await mkdir(dirname(project), { recursive: true, mode: 0o700 })
-      await mkdir(project, { mode: 0o700 })
+    // Every checkpoint comes down before anything is made.
+    const bundles: Array<string | undefined> = []
+    for (const [at, member] of members.entries()) {
+      const began = beganFrom(plan, at, member)
+      bundles.push(began && bundled(began) ? join(scratch, `${at}.bundle`) : undefined)
+      if (began && bundled(began)) await options.read(began.sha256, join(scratch, `${at}.bundle`))
+    }
+    const { branch: there } = joined.home
+    await rehome(plan, joined.home, members, options)
+    const { branch } = joined.home
+    if (plan.project !== undefined) {
+      await mkdir(dirname(plan.project), { recursive: true, mode: 0o700 })
+      await mkdir(plan.project, { mode: 0o700 })
+      project = plan.project
     }
     const repositories = []
-    for (const [at, member] of members.entries()) {
+    for (const [at, member] of joined.members.entries()) {
       const { path, root } = member
       const created = await createMoveWorktree(git, root, path)
-      made.push(member)
+      const worktree = { member, created, as: initialCheckout(created).checkpoint }
+      made.push(worktree)
+      // Its branch first: a name Git refuses is refused before any file is laid.
+      await git.output(path, ["checkout", "--quiet", "-b", branch])
+      worktree.as = { ...worktree.as, branch }
       const other = at === 0 ? undefined : plan.others.find((each) => each.path === path)
-      const said = at === 0 ? plan.checkpoint : other?.checkpoint
-      const began = said && bundled(said) ? said : undefined
-      if (began) {
-        const file = join(scratch, `${at}.bundle`)
-        await options.read(began.sha256, file)
-        const before = { ...initialCheckout(created), repoRoot: root, origin: other?.url ?? plan.repository.url }
-        for (const lay of (await prepareProjectCheckpoints(git, [{ path, file, checkpoint: onBranchHere(began, plan, other), before }])).values()) await lay()
+      const began = beganFrom(plan, at, member)
+      const file = bundles[at]
+      if (began && file) {
+        const checkpoint = onBranchHere(began, plan, other)
+        const before = { created, checkpoint: worktree.as, repoRoot: root, origin: other?.url ?? plan.repository.url }
+        for (const lay of (await prepareProjectCheckpoints(git, [{ path, file, checkpoint, before }])).values()) await lay()
+        worktree.as = checkpoint
       } else {
-        await git.output(path, ["checkout", "--quiet", "-b", home.branch])
+        // The account can't say what this one began from. What's here now is Mako's own, all of it that commit's, so the
+        // way back weighs it from there.
+        const unsaid = at === 0 ? plan : other
+        if (unsaid) unsaid.checkpoint = { version: 1, sha256: UNSENT, bytes: 1, ...worktree.as, branch: began?.branch ?? there }
       }
-      const head = await git.output(path, ["rev-parse", "HEAD"])
-      // The account can't say what this one began from. What's here now is Mako's own, all of it that commit's, so the
-      // way back weighs it from there.
-      const unsaid = began ? undefined : at === 0 ? plan : other
-      if (unsaid) unsaid.checkpoint = { version: 1, sha256: UNSENT, bytes: 1, head, index: head, work: head, branch: home.there ?? home.branch }
-      repositories.push({ path, repoRoot: root, base: head })
+      repositories.push({ path, repoRoot: root, base: worktree.as.head })
     }
-    const root = project === undefined ? members[0]!.root : home.from
+    // The project's own folder is around its first repository's, as its worktree's is.
+    const [first] = joined.members
+    const root = project === undefined ? first!.root : first!.root.slice(0, -`/${insideOf(kept(project), kept(first!.path))}`.length)
     // Named before it's kept: a host that stops between the two makes another beside this one.
     joined.whole = true
     await options.write(plan)
-    threads.attachWorktree({ path: project ?? plan.folder, thread: plan.thread, repoRoot: root, project: root, branch: home.branch, base: repositories[0]!.base }, project === undefined ? [] : repositories)
+    threads.attachWorktree({ path: project ?? plan.folder, thread: plan.thread, repoRoot: root, project: root, branch, base: repositories[0]!.base }, project === undefined ? [] : repositories)
   } catch (error) {
-    // Kept as the Thread's already: the next try goes on from it.
-    if (threads.worktrees().some(({ thread }) => thread === plan.thread)) throw error
-    for (const { path, root } of made.reverse()) {
-      const gone = await git.succeeds(root, ["worktree", "remove", path])
-      if (gone) await git.succeeds(root, ["branch", "-D", home.branch])
-      else hostWarn("returns", "a worktree that couldn't be made whole is kept, since it holds files", { move: plan.move, folder: path })
-    }
+    for (const { member: { path, root }, created, as } of made.reverse())
+      await verifyMoveCheckpoint(git, path, as, created, { discard: true })
+        .then(() => git.output(root, ["worktree", "remove", "--force", path]))
+        .then(() => as.branch && git.output(root, ["branch", "--quiet", "-D", as.branch]))
+        .catch((kept: Error) => hostWarn("returns", "a worktree that couldn't be made whole is kept, since something changed in it", { move: plan.move, folder: path, error: kept.message }))
     if (project !== undefined) await rmdir(project).catch(() => undefined)
     throw error
   } finally {
@@ -240,3 +255,6 @@ export async function makeHome(plan: Plan, options: Options & Reading & { thread
   hostLog("returns", "a Thread continued from the main checkout has its worktree here to come back to", { move: plan.move, folder: project ?? plan.folder, repositories: members.length })
   return plan
 }
+
+/** What the plan says the cloud began a member from: the first repository's checkpoint, or the other's. */
+const beganFrom = (plan: Plan, at: number, { path }: Member) => (at === 0 ? plan : plan.others.find((each) => each.path === path))?.checkpoint

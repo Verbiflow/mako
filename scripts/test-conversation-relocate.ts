@@ -229,6 +229,10 @@ try {
     assert.equal(handoff.move, joined, "a continue joined is released with the Fin still open")
     assert.equal(store.execution(store.journalPlacement(apex)!.session)?.state, "in-transit", "nothing runs it here from then")
     assert.equal(children[0]!.state.kind, "waiting", "and the Fin it left is as it was")
+    // Coming back, one that was in the main checkout goes on in its new worktree before the Thread is claimed here.
+    const beside = `${worktree}-beside`
+    assert.deepEqual([await withFins.owner.relocate(apex, beside), withFins.owner.session(apex)?.cwd], [worktree, beside], "its folder here changes while it's away, starting nothing")
+    assert.equal(await withFins.owner.relocate(apex, worktree), beside)
     withFins.owner.moves.reclaim({ operationId: randomUUID(), refusal: { move: joined, by: target, reason: "taken back for the rest of this check" }, actor })
     // The barrier reads the Fins from their engine, never the roster this conversation holds: only a Thread's newest
     // Session hears its Fins move, so a copy can keep one that ended long ago at work.

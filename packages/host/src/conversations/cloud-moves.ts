@@ -4,7 +4,7 @@ import { captureLeaving, checkoutWork, SecretScan, unpushedSecret } from "./clou
 import { mapThere, placedInCloud, sessionThere, thereOf } from "./cloud-place.js"
 import { cloudHolds, cloudRootOf } from "../contracts/cloud-folder.js"
 import { historyFor } from "../attribution/index.js"
-import { ContinuedHomeSchema, ContinuedMemberSchema, continuedPlace, makeHome, putPlace, settleContinued } from "./continued-checkout.js"
+import { bundled, ContinuedHomeSchema, ContinuedMemberSchema, continuedPlace, makeHome, putPlace, settleContinued } from "./continued-checkout.js"
 import { memberPath, projectMembers } from "./placed-checkouts.js"
 import { checkProjectSlots } from "./device-project.js"
 import { MoveBases, moveHistory, moveAccount, moveProject, temporaryMove, TransferScope } from "./move-bytes.js"
@@ -421,10 +421,12 @@ const PARKED_KEPT_MS = 7 * 24 * 60 * 60_000
  * have checked out (a project's folder on `main`); a branch the machine went onto is laid as it's named.
  */
 export function onBranchHere(checkpoint: MoveCheckpoint, plan: Pick<Plan, "branch" | "checkpoint" | "repository" | "continued">, other?: Pick<Plan["others"][number], "checkpoint">): MoveCheckpoint {
-  const began = other ? other.checkpoint?.branch : plan.checkpoint?.branch ?? plan.repository.branch
+  const from = other ? other.checkpoint : plan.checkpoint
+  // One the account can't say the beginning of was on this Mac's branch there, or on the one the machine cloned.
+  const cloned = !from?.branch || !bundled(from) ? plan.repository.branch : undefined
   // A project's others are on their own branches, but for one whose worktrees Mako makes: all on the Thread's.
   const here = other && !plan.continued?.home ? undefined : plan.branch
-  if (!here || !checkpoint.branch || checkpoint.branch !== began || checkpoint.branch === here) return checkpoint
+  if (!here || !checkpoint.branch || ![from?.branch, cloned].includes(checkpoint.branch) || checkpoint.branch === here) return checkpoint
   return { ...checkpoint, branch: here }
 }
 
