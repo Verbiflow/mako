@@ -347,6 +347,7 @@ for (const [text, want] of [
   [String.raw`echo '{"a":'"$A" C:/work/app\tsconfig.json`, `echo '{"a":'"$A" ${work}/tsconfig.json`],
   [`oops "\n${String.raw`["C:/work/app\npackage.json"] and`}`, `oops "\n${String.raw`["/work/acme/app\npackage.json"] and`}`],
   ...[...",;:.)]}|&+\"'"].map((mark) => [`f '['${mark} C:/work/app\\tsconfig.json`, `f '['${mark} ${work}/tsconfig.json`] as const),
+  [String.raw`echo "["'x' C:/work/app\tsconfig.json`, `echo "["'x' ${work}/tsconfig.json`],
   // Words end at their own quote, with what's in them, and at the line's end. An escape is no quote.
   [String.raw`sed 's' of: ['.git C:/work/app\npackage.json']`, String.raw`sed 's' of: ['.git /work/acme/app\npackage.json']`],
   [String.raw`echo "it 's" | cut -d',' -f1 C:/work/app\tsconfig.json`, `echo "it 's" | cut -d',' -f1 ${work}/tsconfig.json`],
