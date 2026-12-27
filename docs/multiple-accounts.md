@@ -35,6 +35,8 @@ organization or workspace identify a login across renewals. Two different saved 
 they belong to the same email address.
 
 The source shares access and keeps its refresh token. It checks expiring access even while Settings is closed.
+If the source is offline when access expires, that copy stops working until the source renews and shares access
+again. The receiving device keeps the pin for that identity while it waits.
 A device records which copies it imported and the enrollment they came from. It never publishes those copies back.
 When sharing ends, Mako removes unchanged copies and leaves any login the person replaced here alone.
 

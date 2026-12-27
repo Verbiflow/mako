@@ -67,8 +67,9 @@ async function renew(accounts: HarnessAccounts, capability: SelectableAccountCap
   const credential = digest(entry.signIn.payload)
   const same = last?.credential === credential
   if (same && Date.now() < last.retryAt) return
-  // A provider can decline an early renewal. Back off on the same access, and start fresh on new credentials.
-  const delay = same ? Math.min(last.delay * 2, 30 * 60_000) : 2 * 60_000
+  // UsageProbes owns failed native starts. A successful start can still leave the same access unchanged.
+  // Space out those checks too, without retrying inside the provider's five-minute failed-start hold.
+  const delay = same ? Math.min(last.delay * 2, 30 * 60_000) : 5 * 60_000
   const attempt: Renewal = { credential, delay, retryAt: Date.now() + delay }
   attempts.set(key, attempt)
   const work = Promise.resolve().then(async () => {
@@ -185,7 +186,8 @@ export function deviceAccounts(
       wanted.set(entry.id, entry)
     }
     const selected = await root.readSelection(harness)
-    const free = (name: string) => name !== selected && !listed.some(row => row.name === name)
+    const returning = new Map<string, string>()
+    const free = (name: string, id: string) => (name !== selected || returning.get(id) === name) && !listed.some(row => row.name === name)
       && !owned.some(origin => origin.account === name) && !existsSync(root.dir(harness, name)) && !removing(harness, name)
     const save = () => {
       ensureCurrent()
@@ -205,6 +207,12 @@ export function deviceAccounts(
       const name = origin.account
       const here = local.get(name)
       const next = origin.scope === scope ? wanted.get(origin.id) : undefined
+      // While the owner is offline, remove expired access but remember which local pin belongs to this identity.
+      const offline = origin.scope === scope && !next && incoming.some(entry => entry.id === origin.id)
+      if (!here && !listed.some(row => row.name === name)) {
+        if (offline) continue
+        if (next) returning.set(origin.id, name)
+      }
       const stamp = here && digest(here.signIn.payload)
       if (here && here.id === origin.id && (origin.written === stamp || origin.previous === stamp)) {
         if (next) {
@@ -227,6 +235,7 @@ export function deviceAccounts(
         accounts.usage.forget(harness, name)
         local.delete(name)
         changed = true
+        if (offline) continue
       }
       owned.splice(index, 1)
       await save()
@@ -234,8 +243,9 @@ export function deviceAccounts(
     for (const entry of wanted.values()) {
       if ([...local.values()].some(other => other.id === entry.id)) continue
       const safe = entry.kind === "key" ? isApiKeyAccount(entry.account) : accountName.test(entry.account)
-      const name = safe && free(entry.account) ? entry.account : entry.kind === "key" ? apiKeyAccountName() : "account-" + randomUUID().slice(0, 8)
-      if (!free(name)) throw new Error("A device account name was taken.")
+      const preferred = returning.get(entry.id) ?? (safe ? entry.account : undefined)
+      const name = preferred && free(preferred, entry.id) ? preferred : entry.kind === "key" ? apiKeyAccountName() : "account-" + randomUUID().slice(0, 8)
+      if (!free(name, entry.id)) throw new Error("A device account name was taken.")
       // Record ownership before creating a visible profile, including across a crash between these writes.
       owned.push({ scope, account: name, id: entry.id, written: digest(entry.signIn.payload) })
       await save()
