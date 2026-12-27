@@ -155,11 +155,29 @@ await both([
   [`"${work}/a.ts\\nsrc/lib"`, `"${pc}\\a.ts\\nsrc/lib"`],
   [`${work}/Ana's/a.ts and ${work}/a.ts's a/b`, `${pc}\\Ana's\\a.ts and ${pc}\\a.ts's a/b`],
   [`${work}/a.ts，b/c ${work}/a.ts→b/c`, `${pc}\\a.ts，b/c ${pc}\\a.ts→b/c`],
+  // In backticks is mostly a command, and a quoted sentence or command says so by more than its options.
+  [`\`${work}/.venv/bin/python scripts/run.py\` \`${work}/src and docs/a\` \`${work}/src/a.ts\``, `\`${pc}\\.venv\\bin\\python scripts/run.py\` \`${pc}\\src and docs/a\` \`${pc}\\src\\a.ts\``],
+  [`"${work}/src and/or docs/readme" "${work}/run 'a/b' x" "${work}/run $HOME/x" "${work}/bin/run src/lib"`, `"${pc}\\src and/or docs/readme" "${pc}\\run 'a/b' x" "${pc}\\run $HOME/x" "${pc}\\bin\\run src/lib"`],
+  [`"${work}/run * src/lib" "${work}/run *.ts src/lib" "${work}/run ? a/b"`, `"${pc}\\run * src/lib" "${pc}\\run *.ts src/lib" "${pc}\\run ? a/b"`],
+  // A link's query is no part of the path.
+  [`${work}/page?next=/a/b ${work}/page?q&next=/a/b "${work}/page?next=/a/b" '${work}/[id]?ids[]=a/b'`, `${pc}\\page?next=/a/b ${pc}\\page?q&next=/a/b "${pc}\\page?next=/a/b" '${pc}\\[id]?ids[]=a/b'`],
+  // Each thing no one path holds ends it in quotes of either kind.
+  ...[..."\"|\`<>:\t\u001b"].filter((mark) => mark !== '"').map((mark) => [`'${work}/my run${mark}a/b'`, `'${pc}\\my run${mark}a/b'`] as const),
+  [`'${work}/my run "a/b"' '${work}/my run -o a/b' '${work}/my run --out a/b' '${work}/my run /a/b' '${work}/my/ run a/b'`, `'${pc}\\my run "a/b"' '${pc}\\my run -o a/b' '${pc}\\my run --out a/b' '${pc}\\my run /a/b' '${pc}\\my\\ run a/b'`],
+  [`"${work}/a.ts, src/b" "${work}/a.ts; src/b" "${work}/a.ts src/b"`, `"${pc}\\a.ts, src/b" "${pc}\\a.ts; src/b" "${pc}\\a.ts src/b"`],
+  // The shells that take a command, however it's written.
+  ...["cmd /c", "CMD /C", "cmd.exe /s /c", "pwsh -Command", "powershell -NoProfile -COMMAND", "sh -c", "bash -lc"].map((shell) => [`${shell} "${work}/tools/run src/lib"`, `${shell} "${pc}\\tools\\run src/lib"`] as const),
+  [`run-c "${work}/my docs/a.ts"`, `run-c "${pc}\\my docs\\a.ts"`],
+  // One path in quotes is whole, spaces and all, whichever quotes and however far they close.
+  [`'${work}/my docs/a b/c.ts' "${work}/my docs/$id/c.ts" "${work}/my docs/*.ts" \\"${work}/my docs/a.ts\\"`, `'${pc}\\my docs\\a b\\c.ts' "${pc}\\my docs\\$id\\c.ts" "${pc}\\my docs\\*.ts" \\"${pc}\\my docs\\a.ts\\"`],
+  [`"${work}/my ${"long ".repeat(40)}docs/a.ts"`, `"${pc}\\my ${"long ".repeat(40)}docs\\a.ts"`],
+  [`"${work}/my docs/a\\" b/c"`, `"${pc}\\my docs\\a\\" b/c"`],
   // What doesn't.
   [`${work}/src/**/*.ts ${work}/packages/*/src/index.ts ${work}/a?/b.ts`, `${pc}\\src\\**\\*.ts ${pc}\\packages\\*\\src\\index.ts ${pc}\\a?\\b.ts`],
   [`${work}/{a,b}/x.ts ${work}/app/(group)/[id]/page.tsx`, `${pc}\\{a,b}\\x.ts ${pc}\\app\\(group)\\[id]\\page.tsx`],
   // Other folders beside it, and their copies.
   [`${work}-old/a.ts ${work}é/a.ts ${work}+x/a.ts ${work}@2/a.ts ${work}~1/a.ts ${work}(1)/a.ts ${work}%202/a.ts`, `${work}-old/a.ts ${work}é/a.ts ${work}+x/a.ts ${work}@2/a.ts ${work}~1/a.ts ${work}(1)/a.ts ${work}%202/a.ts`],
+  ...["λ", "ж", "\u0301"].map((letter) => [`${work}${letter}/a.ts`, `${work}${letter}/a.ts`] as const),
   [`${work} copy/a.ts ${work} copy 2/a.ts ${work} 2/a.ts`, `${work} copy/a.ts ${work} copy 2/a.ts ${work} 2/a.ts`],
   [`在${work}目录 在 ${work}目录, run ${work} 2>&1 (${work})`, `在${work}目录 在 ${pc}目录, run ${pc} 2>&1 (${pc})`],
   // What's already there stays as it is.
@@ -183,6 +201,12 @@ await both([
   // But a tool given `C:/…` goes on with `\`, and a folder may be named like either.
   [`C:/work/app/src\\tests\\a.ts:3 C:/work/app/Acme.Web\\lib\\b.ts ${pc}\\notes\\Acme.Web\\tests\\a.cs`, `${work}/src/tests/a.ts:3 ${work}/Acme.Web/lib/b.ts ${work}/notes/Acme.Web/tests/a.cs`],
   [`cd "${pc}\\" && cd "${pc}\\src\\"`, `cd "${work}/" && cd "${work}/src/"`],
+  // A file in the folder, whose first letter spells a character after a `\`; but not what printed JSON says there.
+  ...["tsconfig.json", "next.config.js", "requirements.txt", "tests.ts", "rollup.config.mjs"].map((file) => [`C:/work/app\\${file}:3: x C:/work/app\\${file} "C:/work/app\\${file}" C:/work/app/web\\${file}, x`, `${work}/${file}:3: x ${work}/${file} "${work}/${file}" ${work}/web/${file}, x`] as const),
+  [`C:/work/app\\node_modules C:/work/app\\node_modules\\x\\a.js C:/work/app\\node_modules_old`, `${work}/node_modules ${work}/node_modules/x/a.js ${work}\\node_modules_old`],
+  ...["n", "r", "t"].map((letter) => [`"C:/work/app\\${letter}ext" "C:/work/app\\${letter}README.md" "C:/work/app\\${letter}a.json\\${letter}b.json\\${letter}" "C:/work/app/a.ts\\${letter}b.ts"`, `"${work}\\${letter}ext" "${work}\\${letter}README.md" "${work}\\${letter}a.json\\${letter}b.json\\${letter}" "${work}/a.ts\\${letter}b.ts"`] as const),
+  ...["n", "r", "t"].map((letter) => [`"${pc}\\a.ts\\${letter}b.ts" ${pc}\\${letter}ext.ts`, `"${work}/a.ts\\${letter}b.ts" ${work}/${letter}ext.ts`] as const),
+  [`\`${pc}\\bin\\run foo\\d+\` '${pc}\\my docs\\a.ts'`, `\`${work}/bin/run foo\\d+\` '${work}/my docs/a.ts'`],
   // Beside it, or inside another word.
   [`${pc}-old\\a.ts "${pc} - Copy\\a.ts" "${pc} - Copy" ${pc} (2)\\a.ts ${pc}é\\a.ts ${pc}~1\\a.ts`, `${pc}-old\\a.ts "${pc} - Copy\\a.ts" "${pc} - Copy" ${pc} (2)\\a.ts ${pc}é\\a.ts ${pc}~1\\a.ts`],
   [`abc:/work/app/a.ts x${pc}\\a.ts`, `abc:/work/app/a.ts x${pc}\\a.ts`],
@@ -192,6 +216,7 @@ await both([
 // A link to a share, and a path spelled as a link spells it but outside one.
 assert.equal(await said("share-link", "\\\\files\\team\\app", "see file://files/team/app/a%20b.ts", "/work/my tree"), "see file:///work/my%20tree/a%20b.ts")
 assert.equal(await said("encoded", win, "GET C%3A/Users/ana/Gr%C3%B6%C3%9Fe%201/app/a%20b.ts", "/work/my tree"), "GET /work/my%20tree/a%20b.ts")
+assert.equal(await said("encoded-lower", win, "GET c%3a/Users/ana/Gr%C3%B6%C3%9Fe%201/app/a%20b.ts file:///c%3a/Users/ana/Gr%C3%B6%C3%9Fe%201/app", "/work/my tree"), "GET /work/my%20tree/a%20b.ts file:///work/my%20tree")
 assert.equal(await said("percent", "/w/a%20b", "read /w/a%20b/c.ts", "/w/my tree"), "read /w/my tree/c.ts", "a folder whose own name holds %20")
 assert.equal(await said("drive-printed", "C:\\", String.raw`{"path":"C:\\src\\notes.md"} C:\notes.md`, work), `{"path":"${work}/src/notes.md"} ${work}/notes.md`, "a whole drive in printed JSON")
 // The folder a session saved is read as any of its spellings; the same folder in another one is no move.
@@ -213,6 +238,11 @@ const call = (args: Record<string, string | string[]>) => line({ type: "assistan
 const asked = (folder: string, slash: string) => call({ target_file: `${folder}${slash}my docs${slash}a.ts`, command: `${folder}${slash}bin${slash}run src/lib a\\d`, path: `-f ${folder}${slash}bin${slash}run src/lib`, words: ["path", `${folder}${slash}bin${slash}run src/lib`] })
 assert.equal(await linesMoved("arguments", work, asked(work, "/"), pc), asked(pc, "\\"), "from `/` to Windows")
 assert.equal(await linesMoved("arguments-round", pc, asked(pc, "\\"), work, pc), asked(pc, "\\"), "from Windows and back")
+// What names one path says so by the end of its own name, one or many, in either case.
+for (const [key, one] of [
+  ...["path", "file", "folder", "directory", "dir", "root", "cwd", "paths", "files", "dirs", "filePath", "FILE_PATH", "Cwd", "target_directory"].map((key) => [key, true] as const),
+  ...["pathway", "rooted", "file_text", "command", "filer"].map((key) => [key, false] as const),
+]) assert.equal(await linesMoved(`key-${rowsRun++}`, work, call({ [key]: `${work}/my docs/a b.ts` }), pc), call({ [key]: one ? `${pc}\\my docs\\a b.ts` : `${pc}\\my docs/a b.ts` }), `the value of ${key}`)
 // A crash cut a line short: the lines after it still move.
 for (const torn of ['{"type":"assistant","content":"half', '{"type":"assistant","content":"half\\', '{"type":"assistant","con'])
   assert.equal(await linesMoved(`torn-${torn.length}`, "/w/app", `${torn}\n${line({ type: "user", content: "Workspace Path: /w/app" })}`, "/w/tree"),

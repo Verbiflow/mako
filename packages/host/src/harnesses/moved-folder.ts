@@ -32,16 +32,21 @@ const AFTER = String.raw`(?=$|[^\w.%${LETTER}-])(?!${SIBLING})`
 /** Between two names of a Windows path, as text has it. */
 const SEPARATOR = String.raw`(?:\\+|/)`
 const Said = z.string()
-/** What ends a path nothing encloses, besides an unopened bracket: a space, what Windows allows in no name (but `*` and `?`, a glob's), and what joins it to the next thing said. */
-const PATH_END = /[\s:"<>|`,;，。、；：→\p{Cc}]|&&|(?<!\p{L})'|'(?!\p{L})/uy
-/** What no single path holds: so what's in these quotes is a command or a sentence that starts with one. */
-const NOT_ONE_PATH = /[:"<>|`\p{Cc}]|\s[\\/]|[\\/]\s|\s--?\w|&&|;\s|\.[a-z][a-z0-9]{0,5}[,;]?\s.*[\\/]/u
+/** What ends a path nothing encloses, besides an unopened bracket: a space, what Windows allows in no name (but `*` and `?`, a glob's), a link's query, and what joins it to the next thing said. */
+const PATH_END = /[\s:"<>|`,;，。、；：→\p{Cc}]|&&|\?[\w.[\]-]*[=&]|(?<!\p{L})'|'(?!\p{L})/uy
+/** What no single path holds: so what's in these quotes is a command or a sentence that starts with one, or a link with a query. */
+const NOT_ONE_PATH = /[:"<>|`\p{Cc}]|\s[\\/*$'?]|[\\/]\s|\s--?\w|&&|;\s|\?[\w.[\]-]*[=&]|\sand\/or\s|[\\/]bin[\\/][^\\/\s]+\s|\.[a-z][a-z0-9]{0,5}[,;]?\s.*[\\/]/u
 /** Before a quote that holds a command: `bash -lc`, `cmd /c`, `pwsh -Command`. */
 const COMMAND = /\s[-/]\w*c(?:ommand)?\s+$/i
 /** The end of a file's name. A capital isn't one: `Acme.Web` is a folder. */
 const FILE = /[^.\\/]\.[a-z][a-z0-9]{0,5}$/
 /** A `\` that spells a character (`\n`, `\u001b`), not one before a name on the way to another (`\tests\a.ts`). */
 const SPELLED = /\\(?:u[\da-fA-F]{4}|x[\da-fA-F]{2}|0|[nrt](?![^\\/\s:"'`<>|]*\\[^\\nrt\s"'`]))/y
+/**
+ * A `\` before a file in the folder a tool was given as `C:/…` (`\tsconfig.json:3`), or `node_modules`, whose letter
+ * spells a character too. JSON printed there says `\nREADME.md` or goes on with another `\`, which this leaves alone.
+ */
+const NAMED = /\\[nrt](?:(?![A-Z])[^\\/\s:"'`<>|,;()]*\.[a-z][a-z0-9]{0,5}(?![\w\\/.-])|(?<=n)ode_modules(?![\w.-]))/y
 /** How far past a folder its closing quote is looked for: longer than any path. */
 const LONGEST = 1024
 
@@ -105,10 +110,13 @@ const at = (pattern: RegExp, text: string, index: number) => {
   return pattern.test(text)
 }
 
-/** Where what encloses the path ends, when all of it is one path: its names may then hold spaces. */
+/**
+ * Where what encloses the path ends, when all of it is one path: its names may then hold spaces. Backticks don't say
+ * so: what they hold is mostly a command, whose arguments are its own.
+ */
 function enclosed({ text, start, end, alone }: Found): number | undefined {
   const near = text.slice(end, end + LONGEST)
-  const quote = /(\\*)["'`]$/.exec(text.slice(Math.max(0, start - 16), start))?.[0]
+  const quote = /\\*["']$/.exec(text.slice(Math.max(0, start - 16), start))?.[0]
   if (quote && COMMAND.test(text.slice(Math.max(0, start - quote.length - 24), start - quote.length))) return undefined
   const length = quote ? near.indexOf(quote) : alone && start === 0 && end + near.length === text.length ? near.length : -1
   return length < 0 || NOT_ONE_PATH.test(near.slice(0, length)) ? undefined : end + length
@@ -126,7 +134,7 @@ function separatorAt({ text, start, run }: Found, index: number, name: string): 
   if (/["'`]/.test(next)) return run && text.charAt(start - 1) === next && text.charAt(start - 2) !== "\\" ? length : 0
   const spelled = at(SPELLED, text, index)
   // A text that writes `/` has `\` between names only where a tool went on from the folder it was given (`C:/app/src\a.ts`).
-  if (!run) return spelled || /\s/.test(next) || FILE.test(name) ? 0 : length
+  if (!run) return (spelled && !at(NAMED, text, index)) || /\s/.test(next) || FILE.test(name) ? 0 : length
   return spelled && FILE.test(name) ? 0 : length
 }
 
