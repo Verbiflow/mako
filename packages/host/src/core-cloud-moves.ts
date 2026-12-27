@@ -318,6 +318,7 @@ export function openCloudMoves({ cloudConversations, late, harnesses, environmen
     outside: join(environment.dataRoot, "cloud", "outside"),
     followed: {
       laid: async (cloudThread, path) => late.cloudFollow?.laid(cloudThread, path),
+      relaid: async (cloudThread, path, now) => late.cloudFollow?.relaid(cloudThread, path, now),
       forget: async (cloudThread) => late.cloudFollow?.forget(cloudThread),
     },
     carryHistory: async (history, map) => {

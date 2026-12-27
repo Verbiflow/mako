@@ -70,7 +70,7 @@ export const HeldAnswerSchema = z.lazy(() => z.object({ repositories: z.array(z.
 export type ContinuedPlace = CloudPlace & { members: Member[]; home?: Home }
 
 /** The hash of a checkpoint that's a commit of this repository alone, as it was checked out: no bundle holds one. */
-const UNSENT = "0".repeat(64)
+export const UNSENT = "0".repeat(64)
 export const bundled = (checkpoint: MoveCheckpoint) => checkpoint.sha256 !== UNSENT
 
 const byPath = (left: Member, right: Member) => left.path.localeCompare(right.path)

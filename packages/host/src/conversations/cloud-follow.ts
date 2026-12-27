@@ -100,6 +100,16 @@ export class CloudFollow {
     return (await this.state(cloudThread))?.laid[path]
   }
 
+  /**
+   * `path` was deleted here and is made again as `now`: what's there is weighed from that, by the next follow or the way
+   * back, and an edit that stopped the following in it went with the folder.
+   */
+  async relaid(cloudThread: string, path: string, now: MoveCheckpoint): Promise<void> {
+    const state = (await this.state(cloudThread)) ?? { cloudThread, laid: {} }
+    const folders = state.edited?.folders.filter((folder) => folder !== path) ?? []
+    await this.#write({ ...state, laid: { ...state.laid, [path]: now }, edited: folders.length && state.edited ? { ...state.edited, folders } : undefined })
+  }
+
   /** Where `path` of `cloudThread`'s machine is in the copy kept here; undefined without one (a Thread not moved from here). */
   async here(cloudThread: string, path: string): Promise<string | undefined> {
     const [state, plan] = await Promise.all([this.state(cloudThread), this.#forward(cloudThread)])
@@ -159,7 +169,8 @@ export class CloudFollow {
       const due: Array<{ path: string; checkpoint: MoveCheckpoint; file: string }> = []
       for (const { path, checkpoint } of repositories) {
         const was = first.snapshots.get(path)?.like
-        if (!was || was.sha256 === checkpoint.sha256) continue
+        // One made again here has the same checkpoint's index, but not its files.
+        if (!was || was.sha256 === checkpoint.sha256 && was.work === checkpoint.work) continue
         const file = join(scratch, `${checkpoint.sha256}.bundle`)
         await this.#options.readCheckpoint(cloudThread, checkpoint.sha256, file)
         due.push({ path, checkpoint: onBranchHere(checkpoint, plan, plan.others.find((other) => other.path === path)), file })

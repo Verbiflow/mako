@@ -19,9 +19,9 @@ import { HandoffSchema, MoveIdSchema, RuntimeIdSchema, type ClaimReceipt, type E
 import { SessionIdSchema, ThreadIdSchema, type Actor, type SessionId, type ThreadId } from "../contracts/thread-identity.js"
 import type { CloudAccount } from "../usage/index.js"
 import type { PathMap, ThreadFileHistory } from "@mako/protocol"
-import { discardWorktree, createMoveWorktree, CreatedCheckoutSchema, initialCheckout, type CreatedCheckout, verifyReturningWorktree, verifyMoveCheckpoint, prepareProjectCheckpoints, type ProjectCheckpoint, captureMoveCheckpoint, openCarry, planOutsideReturn, MoveCheckpointError, ProjectMissingError, returnOutside, sameCheckout, type CarriedNotes, type OpenedCarry, type OutsideReturned } from "../workspaces/index.js"
+import { discardWorktree, createMoveWorktree, CreatedCheckoutSchema, initialCheckout, type CreatedCheckout, verifyReturningWorktree, verifyMoveCheckpoint, prepareProjectCheckpoints, type ProjectCheckpoint, captureMoveCheckpoint, openCarry, planOutsideReturn, MoveCheckpointError, ProjectMissingError, returnOutside, sameCheckout, type CarriedNotes, type OpenedCarry, type OutsideReturned, type ReadyForReturn, type RemadeWorktree } from "../workspaces/index.js"
 import { cloudRuntimeOf, MovePlanSchema, namedUuid, onBranchHere, repositoriesHere, unplaced } from "./cloud-moves.js"
-import { bundled, withoutOne } from "./continued-checkout.js"
+import { bundled, UNSENT, withoutOne } from "./continued-checkout.js"
 import type { cloudRootOf } from "../contracts/cloud-folder.js"
 import { mapHere, placedInCloud, placesHere, thereOf } from "./cloud-place.js"
 import type { CloudWorktrees } from "./cloud-worktrees.js"
@@ -217,11 +217,10 @@ export type CloudReturnsOptions = {
   /** Each session's records into its harness's store here; one the build here may not read stays kept (`keepOutdated`). */
   receiveRecords(link: RecordsLink, sessions: ReceivingSession[]): Promise<ReceivedRecords[]>
   /**
-   * Makes the Thread's worktree here ready to take it back, before the cloud is asked (`ThreadWorktreeService.
-   * readyForReturn`): `repository`, the GitHub repository it works in; `project`, the folder the person chose as its
-   * project's now. Throws `ProjectMissingError` when its project isn't here.
+   * Makes the Thread's worktrees here ready to take it back, before the cloud is asked (`ThreadWorktreeService.
+   * readyForReturn`), every repository of it at once. Throws `ProjectMissingError` when its project isn't here.
    */
-  ready(input: { thread: ThreadId; folder: string; head?: string; branch?: string; repository: string; project?: string }): Promise<void>
+  ready(input: ReadyForReturn): Promise<void>
   /** Pulls each session's records into this Mac's record store, writing none into its harness (`SessionCatalog.stageRecords`). */
   stageRecords(link: RecordsLink, sessions: ReceivingSession[]): Promise<StagedRecords[]>
   cloud: {
@@ -264,7 +263,7 @@ export type CloudReturnsOptions = {
    * The worktree here following the Thread in the cloud (`CloudFollow`): the checkout last laid in each repository, which
    * a way back merges the person's changes from in place of what the move sent; forgotten once the Thread is back.
    */
-  followed?: { laid(cloudThread: string, path: string): Promise<MoveCheckpoint | undefined>; forget(cloudThread: string): Promise<void> }
+  followed?: { laid(cloudThread: string, path: string): Promise<MoveCheckpoint | undefined>; relaid(cloudThread: string, path: string, now: MoveCheckpoint): Promise<void>; forget(cloudThread: string): Promise<void> }
   /** This Mac's journal takes the Thread's file history from the cloud, its paths put where `map` says (`Attribution.carryThreadHistory`); false while it isn't open. */
   carryHistory?(history: ThreadFileHistory, map?: PathMap): Promise<boolean>
   carryTree?(thread: ThreadId, tree: MoveTree): void
@@ -705,14 +704,26 @@ export class CloudReturns {
     this.#options.worktrees.roots(thread, repositoriesHere(forward))
     const primary = { path: forward.folder, url: forward.repository.url, branch: forward.branch, checkpoint: forward.checkpoint }
     const others = forward.others.map((other) => ({ ...other, branch: other.branch ?? (other.checkpoint && onBranchHere(other.checkpoint, forward, other).branch) }))
-    for (const member of [primary, ...others]) {
-      const laid = await this.#options.followed?.laid(forward.cloudThread, member.path)
-      await this.#options.ready({
-        thread, folder: member.path, repository: member.url, head: laid?.head ?? member.checkpoint?.head,
-        branch: laid?.branch ?? member.branch ?? member.checkpoint?.branch, project: member === primary ? project : undefined,
-      })
-    }
+    const members = await Promise.all([primary, ...others].map(async ({ path, url, branch, checkpoint }) => {
+      const last = await this.#options.followed?.laid(forward.cloudThread, path) ?? checkpoint
+      return { folder: path, repository: url, last, head: last?.head, branch: (last === checkpoint ? branch : undefined) ?? last?.branch ?? branch }
+    }))
+    await this.#options.ready({
+      thread, members, project, before: forward.continued?.home?.from,
+      remaking: (worktree) => this.#remaking(forward.cloudThread, worktree, members.find(({ folder }) => folder === worktree.folder)?.last),
+    })
     return forward
+  }
+
+  /**
+   * A worktree whose folder was deleted while the Thread was away, about to be made again: what it had in no commit went
+   * with the folder, which is no choice of the person's to delete each of those files, so what's here is weighed from the
+   * worktree as it's made. `last`: the checkpoint that was here, whose index may be the one the worktree gets back.
+   */
+  async #remaking(cloudThread: string, { folder, repoRoot, head, branch, index }: RemadeWorktree, last: MoveCheckpoint | undefined): Promise<void> {
+    const indexed = last && await this.#options.git.run({ cwd: repoRoot, args: ["rev-parse", "--verify", "--quiet", `${last.index}^{tree}`], codes: [0, 1, 128] })
+    const asIndexed = last && index !== undefined && indexed?.code === 0 && indexed.stdout.toString("utf8").trim() === index
+    await this.#options.followed?.relaid(cloudThread, folder, asIndexed ? { ...last, branch, work: last.index } : { version: 1, sha256: UNSENT, bytes: 1, head, index: head, work: head, branch })
   }
 
   /** The move that took the Thread to the cloud runtime `runtime`, as its plan stands done. */
