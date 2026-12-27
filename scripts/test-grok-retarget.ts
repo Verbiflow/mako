@@ -172,6 +172,8 @@ await both([
   [`'${work}/my docs/a b/c.ts' "${work}/my docs/$id/c.ts" "${work}/my docs/*.ts" \\"${work}/my docs/a.ts\\"`, `'${pc}\\my docs\\a b\\c.ts' "${pc}\\my docs\\$id\\c.ts" "${pc}\\my docs\\*.ts" \\"${pc}\\my docs\\a.ts\\"`],
   [`"${work}/my ${"long ".repeat(40)}docs/a.ts"`, `"${pc}\\my ${"long ".repeat(40)}docs\\a.ts"`],
   [`"${work}/my docs/a\\" b/c"`, `"${pc}\\my docs\\a\\" b/c"`],
+  // An escaped quote is closed by another, not by the quote around it.
+  [`"in \\"${work}/my docs/a"`, `"in \\"${pc}\\my docs/a"`],
   // What doesn't.
   [`${work}/src/**/*.ts ${work}/packages/*/src/index.ts ${work}/a?/b.ts`, `${pc}\\src\\**\\*.ts ${pc}\\packages\\*\\src\\index.ts ${pc}\\a?\\b.ts`],
   [`${work}/{a,b}/x.ts ${work}/app/(group)/[id]/page.tsx`, `${pc}\\{a,b}\\x.ts ${pc}\\app\\(group)\\[id]\\page.tsx`],
@@ -217,6 +219,7 @@ await both([
 assert.equal(await said("share-link", "\\\\files\\team\\app", "see file://files/team/app/a%20b.ts", "/work/my tree"), "see file:///work/my%20tree/a%20b.ts")
 assert.equal(await said("encoded", win, "GET C%3A/Users/ana/Gr%C3%B6%C3%9Fe%201/app/a%20b.ts", "/work/my tree"), "GET /work/my%20tree/a%20b.ts")
 assert.equal(await said("encoded-lower", win, "GET c%3a/Users/ana/Gr%C3%B6%C3%9Fe%201/app/a%20b.ts file:///c%3a/Users/ana/Gr%C3%B6%C3%9Fe%201/app", "/work/my tree"), "GET /work/my%20tree/a%20b.ts file:///work/my%20tree")
+assert.equal(await said("encoded-letters", "C:\\Größe\\app", "GET C:/Gr%c3%b6%c3%9fe/app/a%20b.ts", "/work/my tree"), "GET /work/my%20tree/a%20b.ts")
 assert.equal(await said("percent", "/w/a%20b", "read /w/a%20b/c.ts", "/w/my tree"), "read /w/my tree/c.ts", "a folder whose own name holds %20")
 assert.equal(await said("drive-printed", "C:\\", String.raw`{"path":"C:\\src\\notes.md"} C:\notes.md`, work), `{"path":"${work}/src/notes.md"} ${work}/notes.md`, "a whole drive in printed JSON")
 // The folder a session saved is read as any of its spellings; the same folder in another one is no move.

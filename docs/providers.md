@@ -3124,7 +3124,8 @@ replays (`harnesses/moved-folder.ts`): every whole path under the first
 folder, in each spelling Windows, Git Bash and links use, becomes the same
 path in the new folder's style, and what a line says after a path stays as it
 was. A name with a space in it is part of the path only where quotes, or a
-call's argument that is one path, say where the path ends. A Thread's file history moves the same way
+call's argument that is one path, say where the path ends; backticks don't,
+since they mostly hold a command. A Thread's file history moves the same way
 (`movedPath`).
 
 A fork into another folder, as a move into a Thread's worktree makes when
