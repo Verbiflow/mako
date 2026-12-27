@@ -77,3 +77,9 @@ export function mapThere(place: CloudPlace): PathMap {
 export function mapHere(place: CloudPlace): PathMap {
   return place.cloudRoot === undefined ? [] : [{ from: place.cloudRoot, to: plain(place.project ?? place.folder) }]
 }
+
+/** Where `path`, one of the machine's, is here: in the checkout here when it's in the machine's, else as it is. */
+export function hereOf(place: CloudPlace, path: string): string {
+  const [checkout] = mapHere(place)
+  return checkout && within(checkout.from, path) ? movedPath(checkout.from, checkout.to, path) : path
+}

@@ -1212,7 +1212,7 @@ export class CloudReturns {
         }, await planOutsideReturn(opened.carry, new Map()), waiting)
         : { placed: [], removed: [], waiting: [], unsent: [], failed: [] }
       // Its files named where they are here, not where the machine, or the device that moved it there, had them.
-      if (carried?.history) await this.#options.carryHistory?.(carried.history, [{ from: carried.carry.folder, to: take.project?.folder ?? take.here }])
+      if (carried?.history) await this.#options.carryHistory?.(carried.history, takenPlaces(plan.folder, carried.carry.folder, take))
       if (carried?.tree) plan.tree = carried.tree
       if (carried?.notes) this.#options.carryNotes?.(plan.thread, { files: carried.notes.files, ...(carried.notes.apiRun !== undefined && { apiRun: carried.notes.apiRun }) })
       if (done.unsent.length || done.waiting.length || done.failed.length) {
@@ -1568,6 +1568,13 @@ function stayedOutcome(plan: ReturnPlan): Extract<ThreadReturnOutcome, { kind: "
   const reason = plan.reason ?? "It stayed in the cloud."
   const retained = plan.take?.retained?.filter((path) => existsSync(path))
   return { kind: "stayed", reason: retained?.length ? reason + " Review the files kept in " + retained.join(", ") + "." : reason, ...missing && { missing }, ...rename && { rename } }
+}
+
+/** Where the folders of the machine's checkout are in a take's: `folder` the first repository's, `root` the one around them all. */
+function takenPlaces(folder: string, root: string, take: NonNullable<ReturnPlan["take"]>): PathMap {
+  if (!take.project) return [{ from: folder, to: take.here }]
+  // An early machine's carry names its first repository as the root (`#makeTakeProject`).
+  return [...root !== folder ? [{ from: root, to: take.project.folder }] : [], ...take.project.members.map(({ from, path }) => ({ from, to: path }))]
 }
 
 /** A cloud call whose answer this Mac didn't get: what's unsettled waits on the cloud, not on anything here. */

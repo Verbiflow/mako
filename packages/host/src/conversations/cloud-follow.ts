@@ -10,7 +10,7 @@ import { decodeRuntimeValue, type EncodedValue } from "../contracts/runtime-valu
 import { verifyReturningWorktree, prepareProjectCheckpoints, captureMoveCheckpoint, sameCheckout, type ProjectCheckpoint, MoveCheckpointError } from "../workspaces/index.js"
 import { MovePlanSchema, onBranchHere } from "./cloud-moves.js"
 import type { cloudRootOf } from "../contracts/cloud-folder.js"
-import { placedInCloud, placesHere, thereOf } from "./cloud-place.js"
+import { hereOf, placedInCloud, placesHere, thereOf } from "./cloud-place.js"
 import type { CloudWorktrees } from "./cloud-worktrees.js"
 
 /**
@@ -96,6 +96,12 @@ export class CloudFollow {
   /** The checkout last laid in `path` for `cloudThread`, which a way back merges from; undefined before any was. */
   async laid(cloudThread: string, path: string): Promise<MoveCheckpoint | undefined> {
     return (await this.state(cloudThread))?.laid[path]
+  }
+
+  /** Where `path` of `cloudThread`'s machine is in the copy kept here; undefined without one (a Thread not moved from here). */
+  async here(cloudThread: string, path: string): Promise<string | undefined> {
+    const [state, plan] = await Promise.all([this.state(cloudThread), this.#forward(cloudThread)])
+    return state && plan && hereOf(plan, path)
   }
 
   /** Every cloud Thread whose following the person's edit stopped. */

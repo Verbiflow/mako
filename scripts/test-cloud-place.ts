@@ -7,7 +7,7 @@ import { CloudFinFolderSchema } from "@mako/protocol/cloud-fins"
 import { ThreadFileHistorySchema } from "@mako/protocol/attribution"
 import { historyFor } from "@mako/host/attribution/thread-history"
 import { cloudRootOf } from "@mako/host/contracts/cloud-folder"
-import { mapHere, mapThere, placedInCloud, placesHere, sessionThere, thereOf, type CloudPlace } from "@mako/host/conversations/cloud-place"
+import { hereOf, mapHere, mapThere, placedInCloud, placesHere, sessionThere, thereOf, type CloudPlace } from "@mako/host/conversations/cloud-place"
 import { testScratch } from "./lib/test-scratch.mjs"
 
 /**
@@ -63,6 +63,9 @@ test("a project's repositories keep their places in it, both ways", () => {
     assert.equal(thereOf(at, project), "/home/mako/projects/acme/web.app")
     const here = placesHere(at, members)
     for (const member of members) assert.equal(here.get(thereOf(at, member)), member, "back as this device spells it")
+    const inside = there[1] + "/src/a.ts"
+    assert.equal(hereOf(at, `/home/mako/projects/acme/web.app/${inside}`), project.startsWith("/") ? `${project}/${inside}` : `C:\\shop\\${inside.replaceAll("/", "\\")}`, "the copy here of a file there")
+    for (const path of ["/home/mako/projects/acme/web.app-2/a", "/etc/hosts", "relative.ts"]) assert.equal(hereOf(at, path), path)
   }
   assert.throws(() => thereOf(place("C:\\shop\\web", "C:\\shop"), "C:\\shopping"), /outside this Thread's folder/)
 })
