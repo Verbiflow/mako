@@ -154,6 +154,7 @@ await both([
   [`echo '${work}/a.ts src/lib' '${work}/run -o a/b' '${work}/run && a/b'`, `echo '${pc}\\a.ts src/lib' '${pc}\\run -o a/b' '${pc}\\run && a/b'`],
   [`"${work}/a.ts\\nsrc/lib"`, `"${pc}\\a.ts\\nsrc/lib"`],
   [`${work}/Ana's/a.ts and ${work}/a.ts's a/b`, `${pc}\\Ana's\\a.ts and ${pc}\\a.ts's a/b`],
+  [`${work}/a.ts，b/c ${work}/a.ts→b/c`, `${pc}\\a.ts，b/c ${pc}\\a.ts→b/c`],
   // What doesn't.
   [`${work}/src/**/*.ts ${work}/packages/*/src/index.ts ${work}/a?/b.ts`, `${pc}\\src\\**\\*.ts ${pc}\\packages\\*\\src\\index.ts ${pc}\\a?\\b.ts`],
   [`${work}/{a,b}/x.ts ${work}/app/(group)/[id]/page.tsx`, `${pc}\\{a,b}\\x.ts ${pc}\\app\\(group)\\[id]\\page.tsx`],

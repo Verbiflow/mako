@@ -33,7 +33,7 @@ const AFTER = String.raw`(?=$|[^\w.%${LETTER}-])(?!${SIBLING})`
 const SEPARATOR = String.raw`(?:\\+|/)`
 const Said = z.string()
 /** What ends a path nothing encloses, besides an unopened bracket: a space, what Windows allows in no name (but `*` and `?`, a glob's), and what joins it to the next thing said. */
-const PATH_END = /[\s:"<>|`,;\p{Cc}]|&&|(?<!\p{L})'|'(?!\p{L})/uy
+const PATH_END = /[\s:"<>|`,;，。、；：→\p{Cc}]|&&|(?<!\p{L})'|'(?!\p{L})/uy
 /** What no single path holds: so what's in these quotes is a command or a sentence that starts with one. */
 const NOT_ONE_PATH = /[:"<>|`\p{Cc}]|\s[\\/]|[\\/]\s|\s--?\w|&&|;\s|\.[a-z][a-z0-9]{0,5}[,;]?\s.*[\\/]/u
 /** Before a quote that holds a command: `bash -lc`, `cmd /c`, `pwsh -Command`. */
