@@ -45,6 +45,8 @@ type CloudFollowOptions = {
   moves: string
   git: Git
   readCheckpoint(cloudThread: string, sha256: string, file: string): Promise<void>
+  /** The move's plan with its folder here named, when it couldn't be before (`CloudMoves.placed`); throws while it can't. */
+  placed?(move: string): Promise<z.infer<typeof MovePlanSchema>>
   callThread(cloudThread: string, channel: string, args: readonly unknown[]): Promise<EncodedValue>
   /** Whether a return of this cloud Thread is under way: nothing follows a Thread coming back. */
   returning(cloudThread: string): boolean
@@ -128,7 +130,9 @@ export class CloudFollow {
    */
   async follow(cloudThread: string): Promise<"followed" | "unchanged" | "stopped" | "not-followed"> {
     if (this.#options.returning(cloudThread)) return "not-followed"
-    const plan = await this.#forward(cloudThread)
+    const found = await this.#forward(cloudThread)
+    // While its folder here can't be named this throws, so the log says why; it follows once it can be.
+    const plan = found?.unplaced ? await this.#options.placed?.(found.move) : found
     if (!plan?.checkpoint) return "not-followed"
     const worktrees = this.#options.worktrees
     const began = worktrees.returnWrites(cloudThread)

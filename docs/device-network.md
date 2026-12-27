@@ -687,18 +687,26 @@ Opening or revealing one of its files opens the copy here (`CloudFollow.here`).
 - A going-away's note and a cloud checkpoint name both places: `project` is where the machine holds the folder the
   Thread works in, and `projectFrom` that folder here, in this device's own spelling, by which the account places each
   Session. A continue is made at the machine's, and this device joins it as its own move: its worktree here, or the one
-  the Thread's branch would have (`#continuedPlace` in `cloud-moves.ts`). They go only to an account whose link agreed
-  `CLOUD_PLACE_LINK_VERSION`. To one before it a note names nothing to continue such a Thread from, so it waits for
-  this device, and a project's checkpoint on Windows isn't kept.
+  the Thread's branch would have (`#continuedPlace` in `cloud-moves.ts`). They go only to an account whose gateway
+  says it continues from them as this device's runtime links (`cloudPlace` in `enrolled`, on a link that agreed
+  `CLOUD_PLACE_LINK_VERSION`). The version alone isn't enough: a gateway built on the newer package agrees it without
+  the code, and would open a Session in the wrong folder. To any other a note names nothing to continue such a Thread
+  from, so it waits for this device, and a project's checkpoint on Windows isn't kept. Nor is any kept for a Thread with
+  a harness the image can't open from there.
+- A continue took the Thread while this device was away, so the device gives it up even when it can't name the folder it
+  comes back to, its disk not connected say. The move's plan keeps the machine's folder until then (`unplaced`), and
+  bringing the Thread back, or following it, names this device's (`CloudMoves.placed`).
 - A checkout in a Windows folder takes no name the cloud added that its disk can't hold: one that differs only by case
   from another, a reserved one (`aux.ts`), one ending in a dot or space, or one with a character Windows refuses
   (`newNames` in `workspaces/shared-names.ts`). It's read before anything is written, the merge with the person's own
   changes too, so a follow lays nothing and a return gives the Thread back to the cloud. The window then offers to ask
-  the agent there to rename the file, and to bring the Thread back.
+  the agent there to rename the file, and to bring the Thread back. When the other file is the person's own, the agent
+  hears so: its machine has only one of the two.
 - A name the checkout had already stops nothing. Git on Windows, and on a Mac's usual disk, keeps both `A.txt` and
   `a.txt` in its index and one of them on disk. A capture reads such a pair as Git has it while the disk holds either,
-  and a lay writes the one that changed. When both changed and neither is committed, the disk keeps only the last, as
-  after any checkout of Git's.
+  and a lay writes the one that changed: the one in no commit or index when there is one, since Git keeps the others.
+  With two such texts, uncommitted there or left by the merge with the person's own changes, nothing is written
+  (`sharedLays`). The Thread stays in the cloud, and the window offers to ask the agent there to commit its changes.
 
 An older host writes such a plan back without its other root. The next one works it out again (`placedInCloud`); a root
 that is recorded goes first, since a repository can be renamed.

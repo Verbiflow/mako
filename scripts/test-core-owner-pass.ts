@@ -20,44 +20,9 @@ import { JOURNAL_OWNERS_KEY } from "../packages/host/src/threads/journal-owners.
 import { ThreadStore } from "../packages/host/src/threads/store.ts"
 import { HostMethods } from "../packages/host/src/transport/methods.ts"
 import type { CloudAccount } from "../packages/host/src/usage/index.ts"
+import { partOf, partsOf } from "./lib/stand-in-parts.ts"
 
 type Parts = Parameters<typeof openSessions>[0]
-
-/** A part the pass never reads, as `openSessions` reads it: each read of it, and each call, another such part. */
-interface StandInPart {
-  (): StandInPart
-  readonly [key: string]: StandInPart
-}
-
-/** A stand-in for such a part: any read of it answers with itself, and a call with another. */
-function standInPart(): StandInPart {
-  // SAFETY: the proxy answers every read with itself and every call with another stand-in, as `StandInPart` says.
-  return new Proxy(function standIn() {}, {
-    get: (_target, key, self) => {
-      if (key === "then") return undefined
-      if (key === Symbol.toPrimitive) return () => "stand-in"
-      if (key === Symbol.iterator || key === Symbol.asyncIterator) return function* none() {}
-      if (key === "toJSON") return () => null
-      return self
-    },
-    apply: () => standInPart(),
-    construct: () => ({}),
-  }) as StandInPart
-}
-const standIn = standInPart()
-
-/** `given` as the part it names, and a stand-in for whatever else of it is read. */
-function partOf<T extends object>(given: Partial<T>): T {
-  const known = new Map(Object.entries(given))
-  // SAFETY: what the pass reads of the part is given; anything else read of it is a stand-in, as `standInPart` says.
-  return new Proxy(given, {
-    get: (_target, key) => (known.has(String(key)) ? known.get(String(key)) : standIn),
-    set: (_target, key, value) => {
-      known.set(String(key), value)
-      return true
-    },
-  }) as T
-}
 
 const root = mkdtempSync(join(tmpdir(), "mako-core-owner-pass-"))
 let clock = Date.parse("2026-12-01T09:00:00.000Z")
@@ -137,10 +102,7 @@ try {
         reportMachineSessions: undefined,
       }),
     }
-    const given = new Map(Object.entries(real))
-    // SAFETY: every part the pass doesn't read is a stand-in that answers whatever `openSessions` reads of it as it starts.
-    const parts = new Proxy(real, { get: (_target, key) => (given.has(String(key)) ? given.get(String(key)) : standIn), has: () => true }) as Parts
-    return { publication: openSessions(parts).publication, idled }
+    return { publication: openSessions(partsOf<Parts>(real)).publication, idled }
   }
   /** A signed-in start on `store`, up to the end of its first idle pass. */
   const startOn = async (store: ThreadStore) => {

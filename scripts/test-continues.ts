@@ -34,6 +34,7 @@ const root = mkdtempSync(join(tmpdir(), "mako-continues-"))
 const git = new Git()
 const sh = (cwd: string, ...args: string[]) => execFileSync("git", ["-c", "user.name=T", "-c", "user.email=t@t", "-c", "init.defaultBranch=main", ...args], { cwd, encoding: "utf8" }).trim()
 let clock = 1_000
+type MovePlan = z.infer<typeof MovePlanSchema>
 const ParkedIdsSchema = z.object({ turns: z.array(z.object({ requestId: z.string() })) })
 const RequestIdSchema = z.string()
 const ContinuationSchema = z.object({ continues: z.string() })
@@ -309,10 +310,11 @@ try {
       given.moves.joinContinue(source.session, { ...listed, op: move })
       await settle(given, move)
       const file = join(given.folder, `${move}.json`)
-      if (!existsSync(file)) return { state: threads.execution(source.session)?.state }
-      const { folder: here, project, cloudRoot, branch, sessions } = MovePlanSchema.parse(JSON.parse(readFileSync(file, "utf8")))
-      return { state: threads.execution(source.session)?.state, here, project, cloudRoot, branch, cwd: sessions[0]?.cwd, cwdThere: sessions[0]?.cwdThere }
+      const plan = existsSync(file) ? MovePlanSchema.parse(JSON.parse(readFileSync(file, "utf8"))) : undefined
+      return { state: threads.execution(source.session)?.state, plan, move, moves: given.moves, folder: given.folder }
     }
+    /** What a plan says of a Thread's places. */
+    const places = ({ folder: here, project, cloudRoot, branch, unplaced, sessions }: MovePlan) => ({ here, project, cloudRoot, branch, unplaced, cwd: sessions[0]?.cwd, cwdThere: sessions[0]?.cwdThere })
     const web = `${windows}\\packages\\web`, api = `${windows}\\packages\\api`
     const nowhere = { project: undefined, cloudRoot: undefined, branch: undefined, cwd: undefined, cwdThere: undefined }
     for (const [what, at, cwd, folder, opens, expected] of [
@@ -328,10 +330,26 @@ try {
       // A device whose own user is `mako`: the same path in both places, as for any other.
       ["a real folder of that name", own(repos, repos), repos, repos, `${repos}/src`, { here: repos, cwd: `${repos}/src` }],
       ["a real project of that name", own(projects, `${projects}/web`, `${projects}/api`), projects, `${projects}/api`, projects, { here: `${projects}/api`, cwd: projects }],
-    ] as const) assert.deepEqual(await joinAt(at, cwd, folder, opens), { state: "elsewhere", ...nowhere, ...expected }, what)
-    // Nothing is given up for a folder that can't be named here, or another project's.
-    assert.deepEqual(await joinAt({ checkout: () => undefined }, windows, repos, repos), { state: "here" })
-    assert.deepEqual(await joinAt(own(windows, web, api), web, `${projects}/api`, `${projects}/web`), { state: "here" })
+    ] as const) {
+      const { state, plan } = await joinAt(at, cwd, folder, opens)
+      assert.deepEqual([state, plan && places(plan)], ["elsewhere", { ...nowhere, unplaced: undefined, ...expected }], what)
+    }
+    // The cloud has it, so it's given up here even while its folder can't be named (its disk is away, or the names its
+    // branch could have can't be read), and named once it can be. Another project's never is.
+    for (const [what, at, cwd, folder, opens, expected] of [
+      ["no folder named", { checkout: () => undefined }, windows, repos, `${repos}/src`, { here: windows, cloudRoot: repos, cwd: windows, cwdThere: `${repos}/src` }],
+      ["its names unread", { checkout: () => undefined, planned: async () => { throw new Error("the disk is away") } }, windows, repos, repos, { here: windows, cloudRoot: repos }],
+      ["another project's first repository", own(windows, web, api), web, `${projects}/api`, `${projects}/web`, undefined],
+    ] as const) {
+      const joined = await joinAt(at, cwd, folder, opens)
+      assert.deepEqual([joined.state, joined.plan && places(joined.plan)], ["elsewhere", { ...nowhere, unplaced: true, here: folder, ...opens !== folder && { cwd, cwdThere: opens } }], what)
+      await assert.rejects(joined.moves.placed(joined.move), expected ? /can't find the Thread's project folder|the disk is away/ : /another folder than this project has/, what)
+      if (!expected) continue
+      // The next host, with the disk back.
+      const next = harness(() => undefined, () => undefined, [], [], [], undefined, { ...planned({ folder: windows }), folder: joined.folder }).moves
+      const named = { ...nowhere, unplaced: undefined, ...expected }
+      assert.deepEqual([places(await next.placed(joined.move)), places(await joined.moves.placed(joined.move))], [named, named], `${what}: named once, and kept`)
+    }
   }
 
   // Interrupt two batches after their first receipt. Reopen from disk each time, including with an older journal.

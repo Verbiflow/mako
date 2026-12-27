@@ -4091,9 +4091,16 @@ export function installMockBridge() {
       if (mockReturnScene.value === "names") {
         mockReturnScene.value = ""
         const reason = "Windows can't hold both docs/README.md and docs/Readme.md, whose names differ only by case. Rename one, then try again."
-        const rename = ["docs/README.md", "docs/Readme.md"]
-        step({ kind: "stayed", reason, rename })
-        return { kind: "stayed" as const, reason, rename }
+        const fix = { kind: "rename" as const, there: ["docs/README.md", "docs/Readme.md"] }
+        step({ kind: "stayed", reason, fix })
+        return { kind: "stayed" as const, reason, fix }
+      }
+      if (mockReturnScene.value === "uncommitted") {
+        mockReturnScene.value = ""
+        const reason = "This Mac keeps docs/README.md and docs/Readme.md as one file, and more than one of them has changes in no commit. Only one would be kept."
+        const fix = { kind: "commit" as const, there: ["docs/README.md", "docs/Readme.md"] }
+        step({ kind: "stayed", reason, fix })
+        return { kind: "stayed" as const, reason, fix }
       }
       if (mockReturnScene.value === "unsettled-cloud" || mockReturnScene.value === "unsettled-here") {
         const waitsOn = mockReturnScene.value === "unsettled-cloud" ? "cloud" as const : "here" as const

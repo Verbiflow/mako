@@ -65,7 +65,7 @@ function stepDetail(move: ShownMove, here: string): string {
       case "moving":
         return `${mac} let go of it; nothing runs it until a cloud machine takes it.`
       case "resuming":
-        return move.handOff ? "A cloud machine took it. Its turn goes on there from where it paused, at the same folder." : "A cloud machine took it. Its sessions pick up where they left off, at the same folder."
+        return move.handOff ? "A cloud machine took it. Its turn goes on there from where it paused." : "A cloud machine took it. Its sessions pick up where they left off."
       default:
         return ""
     }
@@ -189,7 +189,7 @@ export function MoveStrip({ thread, move, onRetry }: { thread: string; move: Sho
   const title = moveStripTitle(move)
   const words = unconfirmed
     ? `Not confirmed · asking ${move.continued ? "your account" : move.mac.name} again`
-    : done ? (move.continued ? continuedWords(move.mac.name) : up ? (there ? `It goes on on ${there}, in a folder of its own there.` : "It goes on in a cloud machine, at the same folder.") : `It goes on on ${move.mac.name}.`)
+    : done ? (move.continued ? continuedWords(move.mac.name) : up ? (there ? `It goes on on ${there}, in a folder of its own there.` : "It goes on in a cloud machine.") : `It goes on on ${move.mac.name}.`)
     : move.continued && move.step === "asking" ? continueStepWords("asking")
     : there && move.step === "resuming" ? `Resuming on ${there}`
     : stepWords(move.way, move.step, move.mac.name, move.handOff)
@@ -356,7 +356,7 @@ export function MoveSheet({ open, way, working, from, kept, conversation, cloud 
         : `It goes on on ${to.name}, in a folder of its own there, with its worktree and sessions. ${name} can close once it's there.`
       : working
         ? `Its turn is working now. It pauses on ${name}, goes up with its worktree and sessions, and carries on in a cloud machine where it left off.`
-        : `It goes on in a cloud machine, at the same folder, with its worktree and sessions. Its worktree on ${name} follows each turn there.`
+        : `It goes on in a cloud machine, with its worktree and sessions. Its worktree on ${name} follows each turn there.`
     : working
       ? `Its turn is working in the cloud. It comes back between turns: if that turn is still going, the cloud says so and nothing moves.`
       : `Its cloud machine stops taking work and packs up. It comes back into its worktree on ${name}, with what it did in the cloud, and the machine is gone.`)

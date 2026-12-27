@@ -107,7 +107,7 @@ export type CheckpointAccount = {
   keepCloudCheckpoint(record: DeviceCheckpoint): Promise<DeviceCheckpointAnswer>
   dropCloudCheckpoint(thread: string): Promise<void>
   listCloudCheckpoints?(): Promise<DeviceCheckpointList>
-  /** Whether the account continues a Thread at the folders its device names on the machine (`CLOUD_PLACE_LINK_VERSION`); absent, no. */
+  /** Whether the account continues a Thread at the folders its device names on the machine (`enrolled`'s `cloudPlace`); absent, no. */
   takesCloudPlace?(): boolean
 }
 

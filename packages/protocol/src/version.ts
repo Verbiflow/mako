@@ -68,7 +68,7 @@ export const PROTOCOL_VERSION = 1
  * to a device's shared port (`port-socket`, `PORT_SOCKET_LINK_VERSION`), so a phone's page keeps its live updates.
  * 45 carries live forms 3 and 4 (`BASE_PATCH_LIVE_VERSION`, in `live-form.ts`, which a window reads without zod). 46 lets a
  * device whose Thread's folder no machine can make name the machine's folders and its own, a Windows one too, in a quiet
- * note and a cloud checkpoint (`CLOUD_PLACE_LINK_VERSION`).
+ * note and a cloud checkpoint (`CLOUD_PLACE_LINK_VERSION`), to a gateway that says it continues from them (`cloudPlace`).
  * Every envelope stays at `PROTOCOL_VERSION` on every link version.
  */
 export const LINK_VERSION = 46
@@ -211,10 +211,11 @@ export const QUIET_OTHERS_LINK_VERSION = 26
 export const QUIET_PROJECT_FROM_LINK_VERSION = 26
 
 /**
- * The first link version whose gateway continues a Thread from a folder no machine can make (a Windows one, or one
+ * The first link version whose gateway can be told of a Thread in a folder no machine can make (a Windows one, or one
  * outside a home folder), at the folders its device names on the machine: `project` and `folder` there, and `projectFrom`
  * the device's own, which may be a Windows path (`QuietProjectFromSchema`). A gateway before it refuses a note or a cloud
- * checkpoint with a Windows one, so a device names such a Thread's places only once its link agreed this.
+ * checkpoint with a Windows one, so a device names such a Thread's places only once its link agreed this and the gateway
+ * says it continues from them (`enrolled`'s `cloudPlace`): the version alone says only that it can read them.
  */
 export const CLOUD_PLACE_LINK_VERSION = 46
 
