@@ -7,7 +7,7 @@ import { CloudFinFolderSchema } from "@mako/protocol/cloud-fins"
 import { ThreadFileHistorySchema } from "@mako/protocol/attribution"
 import { historyFor } from "@mako/host/attribution/thread-history"
 import { cloudRootOf } from "@mako/host/contracts/cloud-folder"
-import { mapHere, mapThere, placesHere, sessionThere, thereOf, type CloudPlace } from "@mako/host/conversations/cloud-place"
+import { hereOf, mapHere, mapThere, placedInCloud, placesHere, sessionThere, thereOf, type CloudPlace } from "@mako/host/conversations/cloud-place"
 import { testScratch } from "./lib/test-scratch.mjs"
 
 /**
@@ -40,6 +40,16 @@ test("any other folder goes where its repository's name says, however this devic
   }
   assert.equal(cloudRootOf({ folder: "C:\\web", repository: "https://github.com/acme/web.app" }), cloudRootOf({ folder: "/srv/other", repository }), "two devices, one place")
   assert.throws(() => cloudRootOf({ folder: "C:\\web", repository: "https://example.com/acme/web" }), /GitHub/)
+  for (const name of ["../web", "acme/..", "./web"]) assert.throws(() => cloudRootOf({ folder: "C:\\web", repository: `https://github.com/${name}` }), /GitHub/, "no way out of the folder")
+})
+
+test("a saved move without its place in the cloud gets it again, and one with it keeps it", () => {
+  const saved: CloudPlace & { repository: { url: string } } = { folder: "C:\\web", repository: { url: repository } }
+  assert.equal(placedInCloud(saved).cloudRoot, "/home/mako/repos/acme/web.app")
+  assert.equal(placedInCloud({ ...saved, folder: "C:\\shop\\web", project: "C:\\shop" }).cloudRoot, "/home/mako/projects/acme/web.app")
+  assert.equal(placedInCloud({ ...saved, cloudRoot: "/home/mako/repos/acme/before-its-rename" }).cloudRoot, "/home/mako/repos/acme/before-its-rename")
+  for (const own of [{ ...saved, folder: "/Users/ana/web" }, { ...saved, to: { device: "pc" } }, { ...saved, repository: { url: "https://example.com/acme/web" } }])
+    assert.equal(placedInCloud(own), own)
 })
 
 test("a project's repositories keep their places in it, both ways", () => {
@@ -53,6 +63,9 @@ test("a project's repositories keep their places in it, both ways", () => {
     assert.equal(thereOf(at, project), "/home/mako/projects/acme/web.app")
     const here = placesHere(at, members)
     for (const member of members) assert.equal(here.get(thereOf(at, member)), member, "back as this device spells it")
+    const inside = there[1] + "/src/a.ts"
+    assert.equal(hereOf(at, `/home/mako/projects/acme/web.app/${inside}`), project.startsWith("/") ? `${project}/${inside}` : `C:\\shop\\${inside.replaceAll("/", "\\")}`, "the copy here of a file there")
+    for (const path of ["/home/mako/projects/acme/web.app-2/a", "/etc/hosts", "relative.ts"]) assert.equal(hereOf(at, path), path)
   }
   assert.throws(() => thereOf(place("C:\\shop\\web", "C:\\shop"), "C:\\shopping"), /outside this Thread's folder/)
 })
@@ -68,6 +81,10 @@ test("a Session's folder goes as the disk spells it, inside a repository as the 
   assert.equal(sessionThere(at, [web], join(web, "Src", "Größe 1")), `${there}/Web/Src/Größe 1`)
   assert.equal(sessionThere(at, [web], join(root, "link", "Web", "Src")), `${there}/Web/Src`, "through a link")
   assert.equal(sessionThere(at, [web], project), there)
+  mkdirSync(join(root, "elsewhere", "Src"), { recursive: true })
+  symlinkSync(join(root, "elsewhere"), join(project, "Api"))
+  assert.equal(sessionThere(at, [web, join(project, "Api")], join(root, "elsewhere", "Src")), `${there}/Api/Src`, "in a repository the project links to")
+  assert.deepEqual(mapThere(place(join(root, "link"))).map((each) => each.from), [join(root, "link"), project], "what was written under either of its names")
   assert.equal(sessionThere(at, [web], join(web, "gone")), `${there}/Web/gone`, "a folder deleted since keeps its name")
   // A Windows disk, and most Macs', opens a folder in any case. The machine's clone has only the one Git named.
   if (process.platform === "darwin") assert.equal(sessionThere(at, [web], join(root, "shop", "WEB", "sRC")), `${there}/Web/Src`)

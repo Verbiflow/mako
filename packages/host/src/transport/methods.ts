@@ -21,7 +21,8 @@ import { z } from "zod"
  * Whether another host answered a call, and its answer as that host encoded it. `elsewhere`: a call to be answered here
  * alone (`invokeHere`) is about a conversation another host owns now, and went nowhere.
  */
-export type RoutedCall = { handled: false; elsewhere?: true } | { handled: true; value: EncodedValue }
+/** `args`: what the method here is called with instead, when the router read this host's own name for something of the call's. */
+export type RoutedCall = { handled: false; elsewhere?: true; args?: unknown[] } | { handled: true; value: EncodedValue }
 
 /** A call made to be answered here (`invokeHere`) whose conversation another host owns now. */
 class CalledElsewhereError extends Error {}
@@ -117,7 +118,8 @@ export class HostMethods implements MethodTable {
           if (changes) noteCall(channel, caller, "done", hostCorrelation())
           return encoded(owner.value)
         }
-        value = await listener(...parsed)
+        // SAFETY: as `parsed` above.
+        value = await listener(...(owner.args ? schema.parse(owner.args) as HostArguments<Channel> : parsed))
       } catch (error) {
         if (error instanceof CalledElsewhereError) throw error
         this.failed.note(channel, { error })

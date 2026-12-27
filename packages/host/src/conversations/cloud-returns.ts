@@ -19,9 +19,10 @@ import { HandoffSchema, MoveIdSchema, RuntimeIdSchema, type ClaimReceipt, type E
 import { SessionIdSchema, ThreadIdSchema, type Actor, type SessionId, type ThreadId } from "../contracts/thread-identity.js"
 import type { CloudAccount } from "../usage/index.js"
 import type { PathMap, ThreadFileHistory } from "@mako/protocol"
-import { createMoveWorktree, CreatedCheckoutSchema, initialCheckout, type CreatedCheckout, verifyReturningWorktree, verifyMoveCheckpoint, prepareProjectCheckpoints, type ProjectCheckpoint, captureMoveCheckpoint, openCarry, planOutsideReturn, ProjectMissingError, returnOutside, sameCheckout, type CarriedNotes, type OpenedCarry, type OutsideReturned } from "../workspaces/index.js"
+import { createMoveWorktree, CreatedCheckoutSchema, initialCheckout, type CreatedCheckout, verifyReturningWorktree, verifyMoveCheckpoint, prepareProjectCheckpoints, type ProjectCheckpoint, captureMoveCheckpoint, openCarry, planOutsideReturn, MoveCheckpointError, ProjectMissingError, returnOutside, sameCheckout, type CarriedNotes, type OpenedCarry, type OutsideReturned } from "../workspaces/index.js"
 import { cloudRuntimeOf, MovePlanSchema, namedUuid, onBranchHere } from "./cloud-moves.js"
-import { mapHere, placesHere, thereOf } from "./cloud-place.js"
+import type { cloudRootOf } from "../contracts/cloud-folder.js"
+import { mapHere, placedInCloud, placesHere, thereOf } from "./cloud-place.js"
 import type { CloudWorktrees } from "./cloud-worktrees.js"
 import { localWords } from "@mako/protocol/computer-words"
 
@@ -67,6 +68,7 @@ const ReturnSessionSchema = z.lazy(() => z.object({
   generation: z.number().int().positive(),
   /** Begun in the cloud (a `+` tab, a fork): no journal here until the return makes one from its records, at `path`. */
   begun: z.boolean().optional(),
+  /** Where its harness keeps its records here, once they came. */
   path: z.string().optional(),
   /**
    * The build here may not read what wrote its records in the cloud: they stay kept in Mako's record store, and it goes
@@ -149,6 +151,8 @@ const ReturnPlanSchema = z.lazy(() => z.object({
   outdated: OutdatedRestoreSchema.optional(),
   /** Why it stayed, when its project wasn't on this Mac: where its worktree is, and the project it was made from. */
   missing: ReturnProjectMissingSchema.optional(),
+  /** Why it stayed, when the cloud added files under names this computer can't hold: which (`ThreadReturnStep`'s `rename`). */
+  rename: z.array(z.string()).optional(),
   began: z.number(),
   timings: z.record(z.string(), z.number()).default({}),
   /**
@@ -225,6 +229,11 @@ export type CloudReturnsOptions = {
    * of the person's own machines) names that machine's folder in its records: it goes on here in the Thread's.
    */
   capture(conversationId: string, path: string, within: string): Promise<void>
+  /**
+   * Files a session's records, which came back at `path`, under the folder its conversation goes on in here, `within` for
+   * one with none yet (`NativeResume.refile`); returns where they are then.
+   */
+  refile?(session: { conversationId: string; harness: string; nativeId: string; path: string }, within: string): Promise<string>
   step(conversationId: string, move: string, step: ThreadReturnStep): void
   /** Where a Thread's files outside its worktree wait, when the person changed them here meanwhile: `<data root>/cloud/outside`. */
   outside?: string
@@ -238,6 +247,8 @@ export type CloudReturnsOptions = {
   carryTree?(thread: ThreadId, tree: MoveTree): void
   /** This Mac takes the Thread's notes files as the cloud kept them (`Apexes.adoptNotes`): its plan and rules came back with it. */
   carryNotes?(thread: string, notes: CarriedNotes): void
+  /** Where a cloud machine holds a Thread's folder: `cloudRootOf`, which a test whose checkouts are temporary ones replaces. */
+  cloudRoot?: typeof cloudRootOf
   /** The owner of the Thread's worktree writes, which the follow writes through too: every write here is one of its. */
   worktrees: CloudWorktrees
   /**
@@ -705,7 +716,7 @@ export class CloudReturns {
     for (const name of await readdir(this.#options.moves).catch(() => [])) {
       if (!name.endsWith(".json")) continue
       const plan = MovePlanSchema.safeParse(JSON.parse(await readFile(join(this.#options.moves, name), "utf8").catch(() => "null"))).data
-      if (plan?.phase === "started" && plan.thread === thread && cloudRuntimeOf(plan.cloudThread) === runtime) return plan
+      if (plan?.phase === "started" && plan.thread === thread && cloudRuntimeOf(plan.cloudThread) === runtime) return placedInCloud(plan, this.#options.cloudRoot)
     }
     throw new Error(localWords("This Mac has no record of the move that took this Thread to the cloud."))
   }
@@ -747,6 +758,7 @@ export class CloudReturns {
       }
       if (plan.phase === "applied") {
         await this.#verifyProject(plan)
+        await this.#refile(plan)
         // Each session goes on here in the mode it ran in there, which the person may have changed meanwhile.
         for (const session of plan.sessions) if (session.modeId) this.#options.rememberMode?.(session.harness, session.nativeId, session.modeId)
         this.#claim(plan)
@@ -1041,7 +1053,7 @@ export class CloudReturns {
         }
         if (restored.kind === "forked") throw new Error(`${each.harness} here holds a copy of this session that went on without the cloud's turns.`)
         if (restored.kind === "refused") throw new Error(restored.reason)
-        for (const session of plan.sessions) if (session.begun && session.harness === each.harness && session.nativeId === each.nativeId) session.path = restored.path
+        for (const session of plan.sessions) if (session.harness === each.harness && session.nativeId === each.nativeId) session.path = restored.path
       }
       this.#everyConversationCarried(plan)
       // Nothing can refuse the return from here: what came back from outside the worktree goes in place, weighed against
@@ -1087,6 +1099,7 @@ export class CloudReturns {
       const cause = error instanceof Error && error.cause !== undefined ? errorMessage({ error: error.cause }) : undefined
       hostWarn("returns", "a return could not be completed here", { move: plan.move, reason, ...cause !== undefined && { cause } })
       if (error instanceof ProjectMissingError) plan.missing = error.missing
+      if (error instanceof MoveCheckpointError && error.names) plan.rename = [...error.names]
       // This write also ends checkout recovery. A host interrupted during
       // rollback must already have warned about the copies it leaves behind.
       plan.reason = failureReason(plan, reason)
@@ -1198,7 +1211,8 @@ export class CloudReturns {
           },
         }, await planOutsideReturn(opened.carry, new Map()), waiting)
         : { placed: [], removed: [], waiting: [], unsent: [], failed: [] }
-      if (carried?.history) await this.#options.carryHistory?.(carried.history)
+      // Its files named where they are here, not where the machine, or the device that moved it there, had them.
+      if (carried?.history) await this.#options.carryHistory?.(carried.history, takenPlaces(plan.folder, carried.carry.folder, take))
       if (carried?.tree) plan.tree = carried.tree
       if (carried?.notes) this.#options.carryNotes?.(plan.thread, { files: carried.notes.files, ...(carried.notes.apiRun !== undefined && { apiRun: carried.notes.apiRun }) })
       if (done.unsent.length || done.waiting.length || done.failed.length) {
@@ -1402,6 +1416,21 @@ export class CloudReturns {
   }
 
   /**
+   * Files each session under the folder it goes on in here, before this Mac runs it: one whose machine held the folder at
+   * another path came back filed under that one. Its next open files it again, so a harness that can't now fails nothing.
+   */
+  async #refile(plan: ReturnPlan): Promise<void> {
+    for (const session of plan.sessions) {
+      if (!session.path || session.transcript) continue
+      try {
+        session.path = await this.#options.refile?.({ ...session, path: session.path }, plan.take?.here ?? plan.folder) ?? session.path
+      } catch (error) {
+        hostWarn("returns", "a returned session couldn't be filed under its folder here yet", { move: plan.move, harness: session.harness, nativeId: session.nativeId, error: errorMessage({ error }) })
+      }
+    }
+  }
+
+  /**
    * Step 5's claim: the Thread and every Session it has as this Mac's store records them now, each one past its
    * generation here, those it gained in the cloud included, so none is left owned by a machine that ends.
    */
@@ -1535,10 +1564,17 @@ function failureReason(plan: ReturnPlan, reason: string): string {
 
 /** How a return that stayed answers, from its plan: why, and what lets it come (the project's folder). */
 function stayedOutcome(plan: ReturnPlan): Extract<ThreadReturnOutcome, { kind: "stayed" }> {
-  const { missing } = plan
+  const { missing, rename } = plan
   const reason = plan.reason ?? "It stayed in the cloud."
   const retained = plan.take?.retained?.filter((path) => existsSync(path))
-  return { kind: "stayed", reason: retained?.length ? reason + " Review the files kept in " + retained.join(", ") + "." : reason, ...missing && { missing } }
+  return { kind: "stayed", reason: retained?.length ? reason + " Review the files kept in " + retained.join(", ") + "." : reason, ...missing && { missing }, ...rename && { rename } }
+}
+
+/** Where the folders of the machine's checkout are in a take's: `folder` the first repository's, `root` the one around them all. */
+function takenPlaces(folder: string, root: string, take: NonNullable<ReturnPlan["take"]>): PathMap {
+  if (!take.project) return [{ from: folder, to: take.here }]
+  // An early machine's carry names its first repository as the root (`#makeTakeProject`).
+  return [...root !== folder ? [{ from: root, to: take.project.folder }] : [], ...take.project.members.map(({ from, path }) => ({ from, to: path }))]
 }
 
 /** A cloud call whose answer this Mac didn't get: what's unsettled waits on the cloud, not on anything here. */

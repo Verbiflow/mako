@@ -4,7 +4,7 @@ import { execFileSync } from "node:child_process"
 import { randomUUID } from "node:crypto"
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
-import { join } from "node:path"
+import { dirname, join } from "node:path"
 import { Git } from "@mako/git"
 import type { ReturnDeparture, ReturnState } from "@mako/protocol/moves"
 import type { ThreadTaking } from "@mako/protocol/thread-taking"
@@ -18,6 +18,7 @@ import { encodeRuntimeValue, type EncodedValue } from "@mako/host/contracts/runt
 import { DeviceIdSchema, MoveIdSchema, type MoveId } from "@mako/host/contracts/thread-execution"
 import { ThreadStore } from "@mako/host/threads/store"
 import { captureMoveCheckpoint } from "@mako/host/workspaces/index"
+import { ThreadFileHistorySchema, type PathMap, type ThreadFileHistory } from "@mako/protocol/attribution"
 import { captureCarry } from "@mako/host/workspaces/move-carry"
 import { worktreeCheckout } from "@mako/host/contracts/thread-worktrees"
 import { ThreadWorktreeService } from "@mako/host/workspaces/thread-worktrees"
@@ -44,8 +45,8 @@ let clock = 1_000
 const REPOSITORY = "https://github.com/octocat/Hello-World"
 
 /** `bornThere`: the Thread began in the cloud, so the cloud kept no device's handoff of it and says nothing of a move. */
-/** `project`: the Thread works in a project folder of two repositories, the second of which the carry brings. */
-function setup(name: string, options: { bornThere?: boolean; oldCloud?: boolean; project?: boolean; nested?: boolean; collision?: boolean } = {}) {
+/** `project`: the Thread works in a project folder of two repositories, the second of which the carry brings. `history`: its file history comes too, as a project's does. */
+function setup(name: string, options: { bornThere?: boolean; oldCloud?: boolean; project?: boolean; nested?: boolean; collision?: boolean; history?: boolean } = {}) {
   const folder = join(root, name)
   const remote = join(folder, "remote.git")
   const seed = join(folder, "seed")
@@ -128,14 +129,21 @@ function setup(name: string, options: { bornThere?: boolean; oldCloud?: boolean;
     const { checkpoint, file } = await captureMoveCheckpoint(git, machine, mkdtempSync(join(folder, "pack-")))
     checkpoints.set(checkpoint.sha256, file)
     const sessions = [{ harness: "codex", nativeId: "n-1", holdings: { "codex:n-1.jsonl": 5 } }]
-    if (!options.project) return { checkpoint, sessions }
+    // What the machine's journal kept of its files, at its own paths.
+    const history = ThreadFileHistorySchema.parse({ format: 1, thread: placed.thread, from: randomUUID(), parts: [], choices: [{ spelling: "a.txt", path: join(aFolder, "a.txt"), at: 1 }] })
+    if (!options.project) {
+      if (!options.history) return { checkpoint, sessions }
+      const carry = await captureCarry(git, { folder: aFolder, repositories: [{ path: aFolder, checkpoint }], outside: [], left: [], gone: [], history }, mkdtempSync(join(folder, "carry-")))
+      checkpoints.set(carry.ref.sha256, carry.file)
+      return { checkpoint, sessions, carry: carry.ref }
+    }
     // The project's other repository rides in the carry, by its own checkpoint, at the machine's path for it.
     const web = await captureMoveCheckpoint(git, webMachine, mkdtempSync(join(folder, "pack-web-")))
     checkpoints.set(web.checkpoint.sha256, web.file)
     const carry = await captureCarry(git, {
       folder: options.nested ? project : aFolder,
       repositories: [{ path: aFolder, checkpoint }, { path: services + "/web", url: WEB, checkpoint: web.checkpoint }],
-      outside: [], left: [], gone: [],
+      outside: [], left: [], gone: [], history,
     }, mkdtempSync(join(folder, "carry-")))
     checkpoints.set(carry.ref.sha256, carry.file)
     return { checkpoint, sessions, carry: carry.ref }
@@ -177,6 +185,8 @@ function setup(name: string, options: { bornThere?: boolean; oldCloud?: boolean;
   const worktrees = new ThreadWorktreeService({ git, root: join(folder, "b-home", "mako-worktrees"), threads: b })
   const clones: string[] = []
   const captured: Array<[string, string, string]> = []
+  const refiled: Array<[string, string, string]> = []
+  const histories: Array<{ history: ThreadFileHistory; map: PathMap | undefined }> = []
   const arrived: string[][] = []
   const steps: ThreadReturnStep[] = []
   let restored: ReceivedRecords["restored"] | undefined
@@ -196,6 +206,11 @@ function setup(name: string, options: { bornThere?: boolean; oldCloud?: boolean;
     },
     cloud: { callThread, releaseThread: async () => [], threadConversations: () => [] },
     capture: async (conversationId, path, within) => void captured.push([conversationId, path, within]),
+    refile: async (session, within) => {
+      refiled.push([session.conversationId, session.path, within])
+      return session.path
+    },
+    carryHistory: async (history, map) => (histories.push({ history, map }), true),
     step: (_conversationId, _move, next) => steps.push(next),
     worktrees: new CloudWorktrees(() => b.worktrees()),
     take: {
@@ -237,7 +252,7 @@ function setup(name: string, options: { bornThere?: boolean; oldCloud?: boolean;
       },
     },
   })
-  return { a, b, returns: fresh(), fresh, account, onReceive: (action: () => void) => { receiving = action }, row, rows, records, calls, captured, arrived, steps, clones, conversation, placed, cloudThread, runtime, deviceA, deviceB, aFolder, handoff, setRestored: (next: ReceivedRecords["restored"]) => (restored = next) }
+  return { a, b, returns: fresh(), fresh, account, onReceive: (action: () => void) => { receiving = action }, row, rows, records, calls, captured, refiled, histories, arrived, steps, clones, conversation, placed, cloudThread, runtime, deviceA, deviceB, aFolder, handoff, setRestored: (next: ReceivedRecords["restored"]) => (restored = next) }
 }
 
 const move = (): MoveId => MoveIdSchema.parse(randomUUID())
@@ -245,7 +260,7 @@ const move = (): MoveId => MoveIdSchema.parse(randomUUID())
 try {
   // Device A's Thread in the cloud, taken by device B with A's host absent; A then lists it as B's.
   {
-    const s = setup("taken")
+    const s = setup("taken", { history: true })
     const id = move()
     assert.equal(s.b.journalPlacement(s.conversation), undefined, "B never held it")
     const outcome = await s.returns.bringBack(s.conversation, id)
@@ -267,6 +282,8 @@ try {
     assert.equal(readFileSync(join(kept.path, "b.txt"), "utf8"), "left by the agent\n")
     assert.equal(kept.branch, "mako/fix-greeting", "on the machine's branch")
     assert.deepEqual(s.captured, [[s.conversation, `/b/codex/n-1.jsonl`, kept.path]], "its journal made here from its records, in B's folder")
+    assert.deepEqual(s.refiled, s.captured, "and filed under it, for a harness that finds a session by its folder")
+    assert.deepEqual(s.histories.map((each) => [each.history.choices[0]?.path, each.map]), [[join(s.aFolder, "a.txt"), [{ from: s.aFolder, to: kept.path }]]], "its file history names B's folder")
     assert.deepEqual(s.arrived, [[s.conversation]], "answered on B from now")
     assert.deepEqual(await s.returns.bringBack(s.conversation, id), { kind: "back" }, "asked again, the same")
 
@@ -395,6 +412,8 @@ try {
     assert.equal(readFileSync(join(services, "api", "b.txt"), "utf8"), "left by the agent\n")
     assert.equal(readFileSync(join(services, "web", "index.html"), "utf8"), "<p>hi, from the cloud</p>\n", "the second repository came too")
     assert.deepEqual(s.captured.map(each => each[2]), [join(services, "api")], "its journal goes on in the first repository's worktree")
+    const there = dirname(s.aFolder)
+    assert.deepEqual(s.histories.map((each) => each.map), [[...nested ? [{ from: dirname(there), to: checkout }] : [], ...["api", "web"].map((name) => ({ from: join(there, name), to: join(services, name) }))]], "each repository's file history names its folder here")
     assert.equal(s.b.execution(s.placed.session)?.state, "here")
     assert.equal(s.clones.filter((path) => path.includes(join("code", "Hello-World"))).length, 1, "the one worktree planned before the carry was read goes")
     assert.equal(sh(s.clones[0]!, "worktree", "list").split("\n").length, 1, "and its worktree with it")

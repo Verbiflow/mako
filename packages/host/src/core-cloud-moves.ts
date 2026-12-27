@@ -10,7 +10,7 @@ import { declareDeviceHarnessMethods } from "./harnesses/index.js"
 import { CheckoutLeave, cloudHasAll, CloudCarriedFiles, CloudGlobalInstructions } from "./workspaces/index.js"
 import { harnessCloud, harnessLabel } from "./harnesses/index.js"
 import type { HostEvent } from "./contracts/host-events-boot.js"
-import { CloudContinues, CloudConversations, CloudFollow, CloudWorktrees, CloudMoves, AwayNotes, CloudReturns, HarnessSkewLog, skewText, folderRepository, MovesUnderWay, installedReading, type Conversations, placeLink, deviceCallArgs, keptSessions, deviceNamed } from "./conversations/index.js"
+import { CloudContinues, CloudConversations, CloudFollow, CloudImage, CloudWorktrees, CloudMoves, AwayNotes, CloudReturns, HarnessSkewLog, skewText, folderRepository, MovesUnderWay, installedReading, type Conversations, placeLink, deviceCallArgs, keptSessions, deviceNamed } from "./conversations/index.js"
 import { localWords } from "@mako/protocol/computer-words"
 import type { CoreShell, LateParts } from "./core-parts.js"
 import type { DeviceTrustParts } from "./control/load.js"
@@ -65,8 +65,9 @@ export function openCloudMoves({ cloudConversations, late, harnesses, environmen
   // What the cloud's machines run, beside this Mac's builds of a Thread's harnesses as it moves: logged, never weighed.
   // Pinned builds are the same on the Mac and in the cloud only while both are on one Mako; the image follows main, so
   // a difference is said here by name rather than left to surface as a session that goes on from the transcript there.
+  const cloudImage = new CloudImage(() => late.cloud)
   const harnessSkewLog = cloudConversations && new HarnessSkewLog({
-    account: () => late.cloud,
+    image: () => cloudImage.read(),
     installed: (harness) => harnesses.updates.restoreRuntime(harness),
     skewed: (skew, cloud) => hostWarn("moves", "this Mako's harness builds aren't the ones the cloud's machines run: a session one side's build can't read goes on there from Mako's transcript", {
       image: cloud.image, revision: cloud.revision.slice(0, 12), skew: skewText(skew),
@@ -124,6 +125,7 @@ export function openCloudMoves({ cloudConversations, late, harnesses, environmen
       label: (harness) => harnessLabel(providerHost, harness),
       order: () => providerHost.harnesses.list().map((harness) => harness.provider),
     },
+    foreignFolder: async () => (await cloudImage.read())?.foreignFolder ?? [],
     awayHeld: (session) => late.awayNotes?.holds(session),
     joinedAway: (session, op) => void leaveProjectFolder(session, op).catch((error: Error) => hostWarn("leaving", "a Thread the cloud took couldn't leave the project folder; its changes stay", { session, error: error.message })),
     folder: join(environment.dataRoot, "cloud", "moves"),
@@ -278,6 +280,11 @@ export function openCloudMoves({ cloudConversations, late, harnesses, environmen
     },
     cloud: cloudConversations,
     capture: async (conversationId, path, within) => void (await live.capture(conversationId, path, within)),
+    refile: async ({ conversationId, harness, nativeId, path }, within) => {
+      const resume = providerHost.liveDrivers.get(harness)?.resume
+      if (resume?.kind !== "native" || !resume.refile) return path
+      return resume.refile({ nativeId, path, cwd: live.snapshot(conversationId)?.session.cwd || within })
+    },
     step: (conversationId, move, step) => emit({ type: "thread-return-step", conversationId, move, step }),
     rememberMode: (harness, nativeId, modeId) => threads.memory?.remember(harness, nativeId, { modeId }),
     outside: join(environment.dataRoot, "cloud", "outside"),

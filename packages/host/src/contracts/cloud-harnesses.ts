@@ -6,7 +6,7 @@ import type { TreeCut } from "@mako/protocol/moves"
  * machines start from one image, built from one Mako revision, which installs exactly the versions that revision
  * tested. The cloud serves the record of the image it makes machines from now: which harnesses a cloud Fin can run on,
  * and, as a Mac moves a Thread, the builds its log names beside its own (`HarnessSkewLog`), since this Mako's `tested`
- * can be older or newer than the image's. It decides no move.
+ * can be older or newer than the image's. Only `foreignFolder` decides a move.
  */
 export const CloudHarnessesSchema = z.lazy(() => z.object({
   /** The image new machines start from. */
@@ -15,6 +15,12 @@ export const CloudHarnessesSchema = z.lazy(() => z.object({
   revision: z.string(),
   /** Each harness's version there: the version its sessions are written with, and the one a restore there weighs. */
   harnesses: z.record(z.string(), z.string()),
+  /**
+   * The harnesses that go on there with a session recorded in a folder of another path, or a Windows one, as the image's
+   * machines answer a move themselves (`mako:move-ready`). None from an image older than saying it: a Thread whose folder
+   * has another path in the cloud stays where it is, told before anything of it is changed.
+   */
+  foreignFolder: z.array(z.string()).optional(),
   /**
    * The harnesses whose device's own build an older image's machines installed for a Thread: accepted from an older
    * cloud, read by nothing. A machine runs Mako's own pinned builds (`PinnedBuilds`), the versions in `harnesses`.

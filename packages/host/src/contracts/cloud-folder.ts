@@ -13,8 +13,10 @@ import { CloudFinFolderSchema } from "@mako/protocol/cloud-fins"
 export function cloudRootOf({ folder, project, repository }: { folder: string; project?: string; repository: string }): string {
   if (CloudFinFolderSchema.safeParse(folder).success) return project ?? folder
   const name = /^https:\/\/github\.com\/([\w.-]+)\/([\w.-]+)$/.exec(repository)
-  if (!name) throw new Error("A cloud Thread works in a GitHub repository, and this folder's origin isn't one.")
-  return `/home/mako/${project === undefined ? "repos" : "projects"}/${name[1]}/${name[2]}`.toLowerCase()
+  const root = name && `/home/mako/${project === undefined ? "repos" : "projects"}/${name[1]}/${name[2]}`.toLowerCase()
+  // An owner or repository called `..` is no folder's name.
+  if (!root || !CloudFinFolderSchema.safeParse(root).success) throw new Error("A cloud Thread works in a GitHub repository, and this folder's origin isn't one.")
+  return root
 }
 
 /**

@@ -22,6 +22,9 @@ import type { LiveSessionState } from "@mako/host/contracts/providers-acp"
 import { NO_NATIVE_EXCLUSION } from "@mako/host/contracts/execution-context"
 import { NO_NATIVE_PROMPT_IDENTITY } from "@mako/host/contracts/native-prompt-identity"
 import { noCapabilities } from "./fixtures/driver-capabilities.ts"
+import { unwatchedWork } from "@mako/host/base/event-loop"
+import { hostRoute } from "@mako/host/core-route"
+import { HostMethods } from "@mako/host/transport/methods"
 import { CloudFollow } from "@mako/host/conversations/cloud-follow"
 import { CloudWorktrees } from "@mako/host/conversations/cloud-worktrees"
 import { CloudArchives } from "@mako/host/conversations/cloud-archives"
@@ -118,15 +121,18 @@ const REPOSITORY = "https://github.com/octocat/Hello-World"
  */
 const OWNER = JSON.stringify(["https://example.com", "account"])
 const OTHER = JSON.stringify(["https://example.com", "other"])
+/** Where the cloud holds a folder a person's Mac has: its own path. */
+const samePath = ({ folder, project }: { folder: string; project?: string }) => project ?? folder
 /** A journal's owner row, or none. */
 const OwnerRowSchema = z.lazy(() => z.object({ owner: z.string() }).optional())
 
 /**
  * `at`: where the worktree is instead, a path no cloud machine can make.
+ * `twin`: a file the base commit has besides, whose name this disk may take for `a.txt`.
  * `owner`: the account the Thread's conversation was launched for on this Mac before it left (`journal_accounts`);
  * `signedIn`: the account this Mac is signed in to as it claims it back, `owner` unless given.
  */
-function setup(name: string, options: { worktree?: boolean; branch?: string; ignoreLocal?: boolean; owner?: string; signedIn?: string; at?: string } = {}) {
+function setup(name: string, options: { worktree?: boolean; branch?: string; ignoreLocal?: boolean; owner?: string; signedIn?: string; at?: string; twin?: string } = {}) {
   const folder = join(root, name)
   const remote = join(folder, "remote.git")
   const project = join(folder, "Users", "ada", "project")
@@ -138,6 +144,7 @@ function setup(name: string, options: { worktree?: boolean; branch?: string; ign
   writeFileSync(join(main, "a.txt"), "one\n")
   if (options.ignoreLocal) writeFileSync(join(main, ".gitignore"), "local.txt\n")
   sh(main, "add", ".")
+  if (options.twin) sh(main, "-c", "core.ignorecase=false", "update-index", "--add", "--cacheinfo", `100644,${sh(main, "hash-object", "-w", "a.txt")},${options.twin}`)
   sh(main, "commit", "--quiet", "-m", "base")
   sh(main, "push", "--quiet", "origin", "main")
   sh(main, "remote", "set-url", "origin", REPOSITORY)
@@ -185,6 +192,10 @@ function setup(name: string, options: { worktree?: boolean; branch?: string; ign
   const released: string[] = []
   const captured: Array<[string, string]> = []
   const capturedWithin: string[] = []
+  /** Each session filed under its folder here: which, whose, where it came, the folder, and whose it was as it was asked. */
+  const refiled: string[][] = []
+  /** What filing one answers; a harness that files none by folder leaves it where it is. */
+  let refile = (path: string) => path
   const histories: Array<{ history: ThreadFileHistory; map: PathMap | undefined }> = []
   /** The cloud Thread's conversations, as this Mac follows them: the one that moved, and any begun there. */
   // The conversation that moved runs in the mode the person switched it to there.
@@ -258,10 +269,14 @@ function setup(name: string, options: { worktree?: boolean; branch?: string; ign
     returnState: async (_threadId, move) => cloud.records.get(move),
     wake: () => undefined, stop: () => undefined,
   }
+  /** The follow whose last checkout the way back merges from, once a case sets one. */
+  let following: CloudFollow | undefined
   const make = () => new CloudReturns({
     folder: join(folder, "returns"),
     moves: join(folder, "moves"),
     git,
+    // The checkouts here are in the temporary folder, which stands in for a person's, unless a case says where (`at`).
+    ...!options.at && { cloudRoot: samePath },
     account: () => account,
     threads: () => threads,
     claim: (input) => {
@@ -291,9 +306,14 @@ function setup(name: string, options: { worktree?: boolean; branch?: string; ign
       captured.push([conversationId, path])
       capturedWithin.push(within)
     },
+    refile: async (session, within) => {
+      refiled.push([session.conversationId, session.harness, session.nativeId, session.path, within, state()?.state ?? "none"])
+      return refile(session.path)
+    },
     step: (_conversationId, _move, step) => steps.push(step),
     rememberMode: (harness, nativeId, modeId) => void remembered.push([harness, nativeId, modeId]),
     worktrees: owner,
+    followed: { laid: async (cloudThread, path) => following?.laid(cloudThread, path), forget: async (cloudThread) => following?.forget(cloudThread) },
     carryHistory: async (history, map) => (histories.push({ history, map }), true),
   })
   const state = () => threads.execution(placed.session)
@@ -344,9 +364,11 @@ function setup(name: string, options: { worktree?: boolean; branch?: string; ign
     step: (step) => archiveSteps.push(step),
   })
   return {
-    returns: make(), fresh: make, archives, archiveSteps, account, there, remembered, cloud, conversation, checkout, project, remote, folder, steps, released, captured, capturedWithin, histories, state, files, device, cloudThread, threads, thread: placed.thread, session: placed.session, tab, fork, handoff,
+    returns: make(), fresh: make, archives, archiveSteps, account, there, remembered, cloud, conversation, checkout, project, remote, folder, steps, released, captured, capturedWithin, refiled, histories, state, files, device, cloudThread, threads, thread: placed.thread, session: placed.session, tab, fork, handoff,
     owner, machine, callThread, forward, sentNow,
+    followedBy: (follow: CloudFollow) => (following = follow),
     setRestored: (next: ReceivedRecords["restored"]) => (restored = next),
+    setRefile: (next: typeof refile) => (refile = next),
     failReceive: (error: Error) => (receiveFails = error),
     hangReceive: (asked: (() => void) | undefined) => (receiveHangs = asked),
     failClaim: (times: number) => (claimFails = times),
@@ -554,13 +576,15 @@ try {
   // own folder, its checkouts are followed and laid in the worktrees they left, and its file history names those. A
   // Windows folder is a relative one here, which stands in for one; its disk can't hold every name a machine can.
   process.chdir(root)
-  for (const [name, project, added, refusal] of [
-    ["place-volume", join(root, "volume", "shop"), "b.txt", undefined],
-    ["place-windows", "C:\\work\\shop", "b.txt", undefined],
-    ["place-case", "C:\\work\\case", "A.txt", /Windows can't hold both A\.txt and a\.txt/],
-    ["place-reserved", "C:\\work\\reserved", "src/aux.ts", /Windows can't hold a file named "aux\.ts" \(src\/aux\.ts\)/],
+  for (const [name, project, added, refusal, rename] of [
+    ["place-volume", join(root, "volume", "shop"), "b.txt", undefined, undefined],
+    ["place-windows", "C:\\work\\shop", "b.txt", undefined, undefined],
+    // A Mako from before `cloudRoot` wrote the move's record back without it.
+    ["place-lost", "C:\\work\\lost", "b.txt", undefined, undefined],
+    ["place-case", "C:\\work\\case", "A.txt", /Windows can't hold both A\.txt and a\.txt/, ["A.txt", "a.txt"]],
+    ["place-reserved", "C:\\work\\reserved", "src/aux.ts", /Windows can't hold a file named "aux\.ts" \(src\/aux\.ts\)/, ["src/aux.ts"]],
     // Neither side holds both names: the person's file and the cloud's meet only once they're merged.
-    ["place-merge", "C:\\work\\merge", "B.txt", /Windows can't hold both B\.txt and b\.txt/],
+    ["place-merge", "C:\\work\\merge", "B.txt", /Windows can't hold both B\.txt and b\.txt/, ["B.txt", "b.txt"]],
   ] as const) {
     const at = (inside: string) => project.includes("\\") ? `${project}\\${inside}` : join(project, inside)
     const s = setup(name, { at: at("web") })
@@ -572,7 +596,7 @@ try {
     await s.sentNow()
     const base = await captureMoveCheckpoint(git, lib, mkdtempSync(join(s.folder, "base-")))
     s.cloud.checkpoints.set(base.checkpoint.sha256, base.file)
-    s.forward((plan) => ({ ...plan, takesCarry: true, project, cloudRoot: there, others: [{ path: lib, url: REPOSITORY, checkpoint: base.checkpoint }] }))
+    s.forward((plan) => ({ ...plan, takesCarry: true, project, ...name !== "place-lost" && { cloudRoot: there }, others: [{ path: lib, url: REPOSITORY, checkpoint: base.checkpoint }] }))
     // Both of the machine's clones went on; the second gained a file by its name in the index alone, which any disk holds.
     const second = join(s.folder, "machine", "lib")
     sh(root, "clone", "--quiet", s.remote, second)
@@ -626,6 +650,8 @@ try {
       const outcome = await s.returns.bringBack(s.conversation, id)
       assert.equal(outcome.kind, "stayed")
       assert.match(outcome.kind === "stayed" ? outcome.reason : "", refusal)
+      assert.deepEqual(outcome.kind === "stayed" && outcome.rename, rename, "the files whose renaming there lets it come")
+      assert.deepEqual(s.steps.at(-1), outcome, "and its step says so")
       assert.equal(s.cloud.records.get(id)?.phase, "given-back", "the Thread goes on in the cloud")
       assert.equal(s.state()?.state, "elsewhere")
       assert.deepEqual([s.files(), sh(lib, "status", "--short"), sh(lib, "ls-files")], before, "nothing written in either repository")
@@ -636,6 +662,20 @@ try {
     assert.equal(s.files()[0], "one, changed in the cloud\n", "followed into the worktree here")
     assert.equal(readFileSync(join(lib, added), "utf8"), "in the cloud\n")
     assert.ok(await follow.laid(s.cloudThread, lib), "kept by this device's folder, which the way back merges from")
+    // Open in editor and Reveal, asked in a window whose folder is the machine's, open the copy here.
+    const opened: string[] = []
+    const window = { workspace: `${there}/web`, elsewhere: { conversation: s.conversation, where: "a cloud machine", call: () => assert.fail("only this device opens it") } }
+    // Opening a path reads these parts alone; any other the router reached for would throw here.
+    const parts: Parameters<typeof hostRoute>[0] = Object.assign(Object.create(null), { staged: s.folder, workspaceClients: { opened: () => ({ active: window }) }, cloudConversations: { cloudThreadOf: async () => s.cloudThread, route: async () => ({ handled: false }) }, late: { cloudFollow: follow }, opened: { route: async () => ({ handled: false }) } })
+    const methods = new HostMethods({ fixtureDesk: false, route: hostRoute(parts), presentHistory: (value) => value, breadcrumb: () => {}, declaring: async () => {}, work: unwatchedWork })
+    methods.handle("mako:open-in-editor", (path, editor) => void opened.push(path, editor ?? "none"))
+    methods.handle("mako:reveal", (path, place) => void opened.push(path, place ?? "none"))
+    await methods.invoke("mako:open-in-editor", [`${there}/web/a.txt`, "zed"])
+    await methods.invoke("mako:reveal", [`${there}/web`, "folder"])
+    await methods.invoke("mako:reveal", ["/tmp/elsewhere.txt"])
+    assert.deepEqual(opened, [`${s.checkout}${project.includes("\\") ? "\\" : "/"}a.txt`, "zed", s.checkout, "folder", "/tmp/elsewhere.txt", "none"])
+    parts.late.cloudFollow = undefined
+    await assert.rejects(methods.invoke("mako:reveal", [`${there}/web`]), /no copy of it to open/)
     writeFileSync(join(s.machine, "a.txt"), "one, the cloud's last turn\n")
     rmSync(join(s.folder, "follow"), { recursive: true })
     s.forward((plan) => ({ ...plan, checkpoint: undefined, others: [{ path: lib, url: REPOSITORY }] }))
@@ -646,6 +686,38 @@ try {
     assert.equal(readFileSync(join(lib, added), "utf8"), "in the cloud\n", "and the other in its own")
     assert.deepEqual(s.histories.map((each) => each.map), [[{ from: there, to: project }]], "its history is read into this device's folders")
     assert.deepEqual([s.state()?.state, s.state()?.generation], ["here", 5])
+  }
+
+  // The repository had two names this disk takes for one before the Thread left, as a Windows checkout of it lives with:
+  // it's followed and comes back as one without them does.
+  if (existsSync(join(root, "place-volume".toUpperCase()))) {
+    const s = setup("twins", { at: "C:\\work\\twins", twin: "A.txt" })
+    const there = "/home/mako/repos/octocat/hello-world"
+    assert.deepEqual(sh(s.checkout, "ls-files").split("\n"), ["A.txt", "a.txt"])
+    await s.sentNow()
+    s.forward((plan) => ({ ...plan, cloudRoot: there }))
+    const follow = new CloudFollow({
+      folder: join(s.folder, "follow"), moves: join(s.folder, "moves"), git, worktrees: s.owner,
+      readCheckpoint: async (_cloudThread, sha256, file) => copyFileSync(s.cloud.checkpoints.get(sha256) ?? "/missing", file),
+      callThread: async () => {
+        const { checkpoint, file } = await captureMoveCheckpoint(git, s.machine, mkdtempSync(join(s.folder, "there-")))
+        s.cloud.checkpoints.set(checkpoint.sha256, file)
+        return encodeRuntimeValue({ repositories: [{ path: there, checkpoint }] })
+      },
+      returning: () => false, stopped: () => assert.fail("the person changed nothing"),
+    })
+    s.followedBy(follow)
+    for (const text of ["one, changed again there\n", "and once more\n"]) {
+      writeFileSync(join(s.machine, "b.txt"), text)
+      assert.equal(await follow.follow(s.cloudThread), "followed")
+      assert.equal(readFileSync(join(s.checkout, "b.txt"), "utf8"), text)
+    }
+    writeFileSync(join(s.machine, "b.txt"), "the cloud's last turn\n")
+    assert.deepEqual(await s.returns.bringBack(s.conversation, move()), { kind: "back" })
+    assert.equal(readFileSync(join(s.checkout, "b.txt"), "utf8"), "the cloud's last turn\n")
+    assert.equal(readFileSync(join(s.checkout, "a.txt"), "utf8"), "one, changed in the cloud\n")
+    assert.deepEqual(sh(s.checkout, "ls-files").split("\n"), ["A.txt", "a.txt"], "both names are still the repository's")
+    assert.equal(s.state()?.state, "here")
   }
 
   // The checkout can finish with an unrelated new file present. Neither verification
@@ -728,6 +800,7 @@ try {
       folder: join(s.folder, "follow"),
       moves: join(s.folder, "moves"),
       git,
+      cloudRoot: samePath,
       readCheckpoint: async (_cloudThread, sha256, file) => {
         heard()
         await released
@@ -961,6 +1034,7 @@ try {
     assert.ok(!s.cloud.calls.some((call) => call.channel === "mako:move-stay"), "the machine isn't told to keep it")
     assert.equal(s.cloud.records.get(id)?.phase, "returned")
     const plan = JSON.parse(readFileSync(join(s.folder, "returns", `${id}.json`), "utf8"))
+    assert.deepEqual(s.refiled, [], "nothing here to file: neither was written into its harness")
     assert.deepEqual(plan.sessions.map((each: { nativeId: string; transcript?: true; path?: string }) => [each.nativeId, each.transcript, each.path]), [["n-1", true, undefined], ["n-2", true, "/kept/claude/n-2.jsonl"]], "each goes on from the transcript; the one that moved keeps its binding")
     assert.equal(plan.outdated, undefined, "nothing to update first")
   }
@@ -1098,6 +1172,25 @@ try {
     const group = s.threads.thread(s.thread)
     assert.deepEqual(group?.sessions, [s.session, tab.session, forked.session, empty.session, unsent.session], "in the same Thread, in tab order")
     assert.deepEqual(s.steps.at(-1), { kind: "back", conversations: [s.conversation, tab.conversationId, forked.conversationId] })
+  }
+
+  // A harness files a session by the folder it runs in (Grok), and the machine's folder isn't one here: each session is
+  // filed under the Thread's folder before this Mac runs it, so nothing of it stays under the machine's. One it can't
+  // file yet holds nothing up: its next open files it.
+  for (const works of [true, false]) {
+    const s = setup(`refiled-${works}`)
+    const tab = s.tab("grok", "n-2")
+    s.setRefile((path) => {
+      if (!works) throw new Error("the disk is full")
+      return `/here${path}`
+    })
+    assert.deepEqual(await s.returns.bringBack(s.conversation, move()), { kind: "back" })
+    assert.deepEqual(s.refiled, [
+      [s.conversation, "codex", "n-1", "/codex/n-1.jsonl", s.checkout, "elsewhere"],
+      [tab.conversationId, "grok", "n-2", "/grok/n-2.jsonl", s.checkout, "elsewhere"],
+    ], "the one that moved and the one begun there, before either can run here")
+    assert.deepEqual(s.captured, [[tab.conversationId, works ? "/here/grok/n-2.jsonl" : "/grok/n-2.jsonl"]], "a journal is made from where its records are now")
+    assert.equal(s.state()?.state, "here")
   }
 
   // The account the Thread was this Mac's for as it left is the account of what it begun in the cloud: the machine is
@@ -1242,6 +1335,7 @@ try {
       const before = s.files()
       const follow = new CloudFollow({
         folder: join(s.folder, "follow"), moves: join(s.folder, "moves"), git, worktrees: s.owner,
+        cloudRoot: samePath,
         readCheckpoint: async () => assert.fail("no download for a different checkout"),
         callThread: async () => assert.fail("no follow request for a different checkout"),
         returning: () => false, stopped: () => assert.fail("identity changed"),
