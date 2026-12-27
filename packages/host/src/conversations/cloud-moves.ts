@@ -1,6 +1,7 @@
 import type { ThreadStore } from "../threads/index.js"
 import { callDigest, type CarriedAuth } from "@mako/protocol/device-trust"
 import { captureLeaving, checkoutWork, SecretScan, unpushedSecret } from "./cloud-checkpoints.js"
+import { cloudFolderRefusal } from "./cloud-folders.js"
 import { memberPath, projectMembers } from "./placed-checkouts.js"
 import { checkProjectSlots } from "./device-project.js"
 import { MoveBases, moveHistory, moveAccount, moveProject, temporaryMove, TransferScope } from "./move-bytes.js"
@@ -460,6 +461,8 @@ export type CloudMovesOptions = {
    * (`ThreadWorktreeMoves.planned`): its folder, and the repository there it's a worktree of.
    */
   planned?(conversationId: string): Promise<PlannedCheckout | undefined>
+  /** Why the cloud can't hold a folder: `cloudFolderRefusal`, which a test whose checkouts are temporary ones replaces. */
+  folderRefusal?(folder: string): string | undefined
   /** The Thread's paths outside its folder that its journal ties to it (`Attribution.changes`' footprint, with evidence). */
   outside?(thread: ThreadId): OutsideCandidate[]
   /** The Thread's file history (`Attribution.threadHistory`), carried so the side it lands on resolves its files alike. */
@@ -851,12 +854,13 @@ export class CloudMoves {
   }
 
   /**
-   * Why the Thread of `conversationId` couldn't be handed to the cloud now, or undefined when it could: what a move's
-   * plan would refuse, read without making or changing anything, its agents' work aside (a handoff pauses it).
+   * Why the Thread of `conversationId` couldn't be handed to the cloud (or to the device `to`) now, or undefined when it
+   * could: what a move's plan would refuse, read without making or changing anything, its agents' work aside (a handoff
+   * pauses it).
    */
-  async refusal(conversationId: string): Promise<string | undefined> {
+  async refusal(conversationId: string, to?: MoveTarget): Promise<string | undefined> {
     try {
-      await this.#plan(conversationId, MoveIdSchema.parse(randomUUID()), { why: "asked" })
+      await this.#movePlan(conversationId, MoveIdSchema.parse(randomUUID()), { why: "asked" }, to)
       return undefined
     } catch (error) {
       return errorMessage({ error })
@@ -908,7 +912,7 @@ export class CloudMoves {
     const cut = thread && await this.#settledCut(thread)
     if (cut) return { kind: "kept", tree: cut, refusal: treeCutWords(cut) }
     try {
-      await this.#plan(conversationId, MoveIdSchema.parse(randomUUID()), { why: "asked" })
+      await this.#movePlan(conversationId, MoveIdSchema.parse(randomUUID()), { why: "asked" })
     } catch (error) {
       if (error instanceof HarnessKeepsError) return { kind: "harness", harness: error.harness, refusal: error.message, ...(error.instead && { instead: error.instead }) }
       throw error
@@ -1287,11 +1291,14 @@ export class CloudMoves {
         throw new Error("Move a Thread with its Fins explicitly from its own worktree.")
       if (this.#options.ownBranch && !this.#options.checkout(conversationId)) {
         const weighed = await this.#plan(conversationId, move, handOff, "later", to)
+        // The worktree it would go onto: one the cloud can't hold is never made for this move.
+        const onto = to ? undefined : await this.#options.planned?.(conversationId)
+        if (onto) this.#checkCloudFolder(onto.folder)
         const thread = this.#options.threads()?.journalPlacement(conversationId)?.thread
         if (handOff && thread) {
           // This path pauses before making the worktree. Check here too, while the turn can still run.
           if (!to && this.#options.carried) {
-            const folder = weighed.repository ? weighed.folder : (await this.#options.planned?.(conversationId))?.repository
+            const folder = weighed.repository ? weighed.folder : onto?.repository
             if (folder) await this.#carried(folder, weighed.repository ?? await this.#options.repositoryOf(folder))
           }
           if (this.#cut(thread)) throw new Error("Move this Thread onto its own branch before handing it off with running Fins.")
@@ -1313,7 +1320,7 @@ export class CloudMoves {
           throw new Error("It's on its own branch now, as a conversation forked from this one, which starts with its next message. Send it one, then move it to the cloud.")
       }
       stage = conversationId === from ? "plan" : "plan-on-branch"
-      plan = await this.#plan(conversationId, move, handOff, "now", to)
+      plan = await this.#movePlan(conversationId, move, handOff, to)
       if (to) {
         // Another of the account's devices: it clones the Thread's repositories, as a placed Fin's start does, a
         // project of several into a folder of its own that holds each at its place inside.
@@ -1357,6 +1364,21 @@ export class CloudMoves {
     }
     await this.#write(plan)
     return this.#resume(plan, undefined, plan.group ? "selected" : undefined)
+  }
+
+  /**
+   * `#plan`, for a move that goes: to the cloud, its folder is one a cloud machine can hold. A Thread's checkpoints read
+   * the plan alone (`readyPlan`): they're kept from any folder.
+   */
+  async #movePlan(conversationId: string, move: MoveId, handOff: ThreadHandOff | undefined, to?: MoveTarget): Promise<Plan> {
+    const plan = await this.#plan(conversationId, move, handOff, "now", to)
+    if (!to) this.#checkCloudFolder(plan.folder)
+    return plan
+  }
+
+  #checkCloudFolder(folder: string): void {
+    const refusal = (this.#options.folderRefusal ?? cloudFolderRefusal)(folder)
+    if (refusal) throw new Error(refusal)
   }
 
   /**

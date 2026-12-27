@@ -223,6 +223,8 @@ function setup(name: string, options: { threads?: ThreadStore; worktree?: boolea
     session: (id) => (id === conversation ? { harness: "codex", nativeId: "n-1", nativePath: "/codex/n-1.jsonl", cwd: checkout, currentMode: "access:auto" } : undefined),
     checkout: () => (options.worktree === false ? undefined : { path: checkout, worktrees: [{ path: checkout }] }),
     repositoryOf: async () => repository,
+    // The checkouts here are in the temporary folder, which stands in for a person's.
+    folderRefusal: () => undefined,
     sendRecords: async (_link, paths) => {
       gateway.sentRecords.push(paths)
       // Each send holds a newer head, as a Session that went on between the send ahead and the one after the release.
@@ -1354,6 +1356,42 @@ try {
     assert.deepEqual([s.gateway.made.length, s.gateway.sentRecords.length], [0, 0], "no cloud Thread made, nothing sent")
     assert.deepEqual(await s.moves.harnessCheck(s.conversation), { kind: "harness", harness: "codex", refusal: words, instead: "claude" }, "the popover's check says it, with the switch")
     assert.equal(await s.moves.refusal(s.conversation), words, "a quit or a sleep wouldn't hand it off either")
+  }
+
+  // A folder a cloud machine can't make (a Windows one, or outside a person's folder): one clear answer before the cloud
+  // is asked for anything, the same from the window's check and a handoff's. Its checkpoints' plan stands, and so does a
+  // move to another device.
+  for (const [name, folder, words] of [
+    ["windows", "C:\\Users\\ada\\worktrees\\fix", "Mako Cloud can't take a Thread that works in a Windows folder, so this one stays on this Mac."],
+    ["root", "/root/worktrees/fix", "Mako Cloud takes only a Thread that works in a folder under /Users/<name> or /home/<name>, so this one stays on this Mac."],
+  ] as const) {
+    const at = (base: CloudMovesOptions): CloudMovesOptions => {
+      const { folderRefusal: _anywhere, ...rest } = base
+      return {
+        ...rest,
+        checkout: () => ({ path: folder, worktrees: [{ path: folder }] }),
+        session: (id) => { const session = base.session(id); return session && { ...session, cwd: folder } },
+      }
+    }
+    const reason = localWords(words)
+    const s = setup(`folder-${name}`, { make: at })
+    assert.deepEqual(await s.moves.move(s.conversation, move()), { kind: "kept-here", reason })
+    assert.deepEqual(s.steps, [{ kind: "kept-here", reason }], "said once")
+    assert.deepEqual([s.gateway.made.length, s.gateway.sentRecords.length, s.gateway.checkpoints.size], [0, 0, 0], "the cloud is asked for nothing")
+    assert.deepEqual(state(s), { state: "here", owner: s.threads.self, generation: 1 }, "nothing begun")
+    assert.equal(await s.moves.refusal(s.conversation), reason, "a quit wouldn't hand it off, and an agent hears it before asking")
+    await assert.rejects(s.moves.harnessCheck(s.conversation), { message: reason }, "the popover's check says it")
+    assert.equal((await s.moves.readyPlan(s.conversation)).folder, folder, "its checkpoints are still planned")
+    const elsewhere = setup(`folder-${name}-device`, { make: (base) => ({ ...at(base), git: Object.assign(new Git(), { succeeds: async () => true }), devices: { call: async () => null, adopt: async () => {} } }) })
+    assert.equal(await elsewhere.moves.refusal(elsewhere.conversation, { device: randomUUID() }), undefined, "another device takes it")
+    // From the project folder: kept before it's given a worktree of its own for nothing.
+    let branched = 0
+    const project = setup(`folder-${name}-project`, { worktree: false, make: (base) => {
+      const { folderRefusal: _anywhere, ...rest } = base
+      return { ...rest, ownBranch: async (id) => { branched += 1; return id }, planned: async () => ({ folder, repository: folder, branch: "mako/fix", repositories: [{ root: folder, folder }] }) }
+    } })
+    assert.deepEqual(await project.moves.move(project.conversation, move()), { kind: "kept-here", reason })
+    assert.equal(branched, 0, "no worktree made")
   }
 
   // Busy only by the release (a turn started after the move asked): the release refuses, nothing released, the Thread runs here.

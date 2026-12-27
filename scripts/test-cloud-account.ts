@@ -80,7 +80,7 @@ import { GrantedSecrets } from "@mako/host/base/secret-grants"
 import { memorySecrets, secretGrantId } from "@mako/host/base/secrets"
 import { ANSWER_CUT, CloudAccounts, sessionUrls, type CloudAccountOptions, type CloudRuntime } from "@mako/host/usage/cloud-account"
 import { declareCloudAccountMethods } from "@mako/host/usage/cloud-account-methods"
-import { CloudAccountError, cloudFailure, retryAfterMs, SignedOut } from "@mako/host/usage/cloud-failure"
+import { CloudAccountError, cloudFailure, malformedForCloud, retryAfterMs, SignedOut } from "@mako/host/usage/cloud-failure"
 import { ACCOUNT_USAGE_PATH } from "@mako/protocol/account-usage"
 import { RequestTraces } from "@mako/host/usage/request-trace"
 import { HostMethods } from "@mako/host/transport/methods"
@@ -196,6 +196,7 @@ async function fakeCloud({ runtimeEnrolled, finLimits, preferences, tree = true,
   let authorshipUnreadable = false
   /** What the account's list is answered with instead of an empty list: a server error, a refusal, a body this build can't read. */
   let listAnswer: ListAnswer | undefined
+  let threadsRefused: number | undefined
   /** An answer for one path, held as a list answer may be: what a call elsewhere meets. */
   const pathAnswers = new Map<string, ListAnswer>()
   /** The body of each ask for the heads of a Mac's history, as the cloud read it. */
@@ -426,6 +427,7 @@ async function fakeCloud({ runtimeEnrolled, finLimits, preferences, tree = true,
     }
     if (request.method === "POST" && url.pathname === "/v1/threads") {
       const body = await json(request)
+      if (threadsRefused) return send(threadsRefused, JSON.stringify({ title: "Not a Thread this cloud makes" }))
       threads.push(body)
       // A Thread made ahead is ready once it has been asked for before: its machine came up meanwhile.
       const ready = body.prepare === true && threads.filter((made) => made.threadId === body.threadId).length > 1
@@ -589,6 +591,8 @@ async function fakeCloud({ runtimeEnrolled, finLimits, preferences, tree = true,
     offerDeviceLink: (enabled: boolean | null) => { deviceLink = enabled },
     answerAuthorship: (status: number) => { authorshipAnswers = status },
     answerListings: (answer: ListAnswer | undefined) => { listAnswer = answer },
+    /** Every new cloud Thread refused with this status. */
+    refuseThreads: (status: number) => { threadsRefused = status },
     answerPath: (path: string, answer: ListAnswer | undefined) => void (answer ? pathAnswers.set(path, answer) : pathAnswers.delete(path)),
     askedHeads,
     loseAuthorshipAnswers: (lost: boolean) => { authorshipUnreadable = lost },
@@ -2885,6 +2889,14 @@ test("a cloud Thread made ahead is asked for as one, reported apart from a start
   // Never on a Thread that doesn't stand by.
   await mac.accounts.createThread("t-99887766aabbccdd", repository, { standsByFor: thread })
   assert.equal(cloud.threads.at(-1)?.standsByFor, undefined)
+  // A request the cloud can't take as written is told from a refusal something else may cure: only the first is never
+  // asked again as it is.
+  for (const [status, malformed] of [[400, true], [401, false], [403, false], [409, false], [429, false], [500, false]] as const) {
+    cloud.refuseThreads(status)
+    const error = await mac.accounts.createThread("t-0011223344556677", repository, { standby: true }).then(() => undefined, (error: Error) => error)
+    assert.ok(error, `${status} fails the call`)
+    assert.equal(malformedForCloud({ error }), malformed, `${status}`)
+  }
 })
 
 test("a move's checkpoint is sent again after a store's passing failure, and kept once by its hash", async () => {

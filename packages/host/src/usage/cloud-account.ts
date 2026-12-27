@@ -3120,7 +3120,7 @@ export class CloudAccounts {
       const failure = answeredFailure(response.status)
       // A busy cloud's own time to ask again is kept for whoever waits on it: an event, not a guess.
       const after = failure === "busy" ? retryAfterMs(response.headers.get("retry-after")) : undefined
-      throw new CloudAccountError(problemWords(ProblemSchema.safeParse(document).data, FAILURE_WORDS[failure]), failure, after)
+      throw new CloudAccountError(problemWords(ProblemSchema.safeParse(document).data, FAILURE_WORDS[failure]), failure, after, response.status)
     }
     return response
   }

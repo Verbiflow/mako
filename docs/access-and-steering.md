@@ -1816,7 +1816,13 @@ project folder works, it's kept ready like one in its own worktree
 (`CloudReadiness`): its cloud Thread stands by at the worktree its move would
 make, named ahead from the same names a move tries and with nothing made
 (`ThreadWorktreeService.plannedCheckout`), so a handoff takes a machine
-already up rather than one it boots.
+already up rather than one it boots. A cloud machine makes the Thread's folder at
+this device's own path, which must be under `/Users/<name>` or `/home/<name>`
+(`CloudFinFolderSchema`, the gateway's rule too). A Thread in any other, a Windows
+one among them, is never kept ready or moved to the cloud: `cloudFolderRefusal`
+says so before anything is asked, once in the log and in the move's own answer. It
+can still move to another device, and its checkpoints are kept. A plan the cloud
+answers with a 400 isn't asked for again until it changes.
 Each round reuses its Thread's last plan while its conversation's revision
 and this device's worktrees (`ThreadStore.worktreesRevision`) stand. A plan
 checks the Thread's place against every worktree row (`assertMovePlace`),

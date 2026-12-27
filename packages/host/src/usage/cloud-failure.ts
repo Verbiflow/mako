@@ -15,12 +15,15 @@ export class CloudAccountError extends Error {
   readonly failure: CloudFailure
   /** A busy cloud's own word on when to ask again (`Retry-After`), in ms from when it answered. */
   readonly retryAfterMs: number | undefined
+  /** The answer's status, for a call the cloud answered. */
+  readonly status: number | undefined
 
-  constructor(message: string, failure: CloudFailure = "refused", retryAfterMs?: number) {
+  constructor(message: string, failure: CloudFailure = "refused", retryAfterMs?: number, status?: number) {
     super(message)
     this.name = "CloudAccountError"
     this.failure = failure
     this.retryAfterMs = retryAfterMs
+    this.status = status
   }
 }
 
@@ -76,4 +79,12 @@ export function cloudFailure({ error }: FailureBoundary): CloudFailure | undefin
 /** When a failure's own answer said to ask again, in ms from when it answered; undefined when it didn't say. */
 export function failureRetryAfterMs({ error }: FailureBoundary): number | undefined {
   return error instanceof CloudAccountError ? error.retryAfterMs : undefined
+}
+
+/**
+ * Whether the cloud can't take the request as it's written (a 400), so asking the same again gets the same answer. Any
+ * other refusal may be cured from outside it: a sign-in, a plan, a repository's access.
+ */
+export function malformedForCloud({ error }: FailureBoundary): boolean {
+  return error instanceof CloudAccountError && error.status === 400
 }

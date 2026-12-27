@@ -266,6 +266,8 @@ async function host(name: string, options: { readyNever?: boolean; unserved?: bo
     checkout: (id) => worktrees.threadCheckout(id),
     ownBranch,
     planned: (id) => threadMoves.planned(id),
+    // The checkouts here are in the temporary folder, which stands in for a person's.
+    folderRefusal: () => undefined,
     ready: { take: (thread, folder, repository) => readiness.take(thread, folder, repository) },
     archived: (id) => archived.has(id),
     // As the host's `folderRepository` reads one: the origin's repository, and the branch there its branch tracks.
@@ -324,6 +326,7 @@ async function host(name: string, options: { readyNever?: boolean; unserved?: bo
     },
     sendRecords: async (_link, paths) => paths.map(() => ({ harness: "claude", nativeId: "n", versions: 1, held: 0, chunks: 1, bytes: 1, requests: 1, ms: 1, holdings: {} })),
     newCloudThread: () => `t-${randomBytes(8).toString("hex")}`,
+    folderRefusal: () => undefined,
     // As the host's: the journal heard, never its full settle; the partition read as the journal holds it.
     ledger: () => ({ heard: () => tracker.settled(), settled: () => tracker.settled(), track: async () => {}, head: ledger.head, fingerprint: async (checkout, thread) => threadFingerprint(ledger.head(checkout), partition(view, checkout, thread), checkout), partition: (checkout, thread) => partition(view, checkout, thread) }),
   })

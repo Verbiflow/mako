@@ -11,8 +11,9 @@ import { withFreshLink, type RecordsLink, type SentRecords } from "@mako/session
 import { errorMessage } from "../base/error-message.js"
 import { hostLog, hostWarn } from "../base/host-log.js"
 import { CloudRepositorySchema, type CloudRepository } from "../contracts/cloud-threads.js"
-import type { CloudAccount } from "../usage/index.js"
+import { malformedForCloud, type CloudAccount } from "../usage/index.js"
 import { captureMoveCheckpoint, captureThreadCheckpoint, type ThreadCheckpointInput } from "../workspaces/index.js"
+import { cloudFolderRefusal } from "./cloud-folders.js"
 import type { WorkingThread } from "./cloud-handoffs.js"
 import { mapLimit } from "@mako/protocol/map-limit"
 
@@ -195,6 +196,8 @@ type CloudReadinessOptions = {
   ledger?(): ReadinessLedger | undefined
   /** A Thread's checkpoint in one repository: `captureThreadCheckpoint`, which a test replaces. */
   capture?(input: ThreadCheckpointInput): ReturnType<typeof captureThreadCheckpoint>
+  /** Why the cloud can't hold a folder: `cloudFolderRefusal`, which a test whose checkout is a temporary one replaces. */
+  folderRefusal?(folder: string): string | undefined
   /** `CAPTURE_AFTER_WRITE_MS` and `CAPTURE_EVERY_MS`, shorter in a test. */
   timing?: { afterWriteMs: number; everyMs: number; retryMs?: number }
 }
@@ -215,6 +218,9 @@ type CloudReadinessOptions = {
  * Thread, and a change while it runs makes one more after it. A capture whose `threadFingerprint` matches the last is
  * skipped, and one whose checkpoint the cloud acknowledged already isn't sent again. What the cloud acknowledged is kept
  * (`acknowledged`); a failed send leaves the last acknowledged one, and the next write or end tries again.
+ *
+ * What the cloud can never accept isn't asked for: a Thread in a folder no cloud machine can hold (`cloudFolderRefusal`,
+ * a Windows one) sends nothing, and a plan the cloud refused as malformed is asked again only once it changes.
  */
 export class CloudReadiness {
   readonly #options: CloudReadinessOptions
@@ -225,6 +231,8 @@ export class CloudReadiness {
   readonly #rounds = new Map<string, Promise<void>>()
   /** By local Thread: why it couldn't be kept ready, said once until it changes. */
   readonly #said = new Map<string, string>()
+  /** By local Thread: what was asked of the cloud when it answered that it can't take such a request (`malformedForCloud`). */
+  readonly #malformed = new Map<string, string>()
   /** By local Thread: when a move took its cloud Thread. */
   readonly #taken = new Map<string, number>()
   /** By local Thread: the conversation and its revision its last round brought up, and when. */
@@ -531,6 +539,13 @@ export class CloudReadiness {
     }
     // Standby sends a single whole checkout. It cannot stand in for a project checkpoint.
     if (plan.worktrees) return
+    const unkept = (this.#options.folderRefusal ?? cloudFolderRefusal)(plan.folder)
+    if (unkept) {
+      this.#sayOnce(plan.thread, "a Thread at work isn't kept ready to move", unkept)
+      return
+    }
+    const asked = JSON.stringify([plan.folder, plan.repository.url, plan.repository.branch, plan.harness])
+    if (this.#malformed.get(plan.thread) === asked) return
     const entries = await this.#load()
     let entry = entries[plan.thread]
     if (!entry || !sameFolder(entry.folder, plan.folder) || !sameRepository(entry.repository, plan.repository)) {
@@ -539,16 +554,20 @@ export class CloudReadiness {
       await this.#save()
     }
     let ready = entry
+    const standBy = () => account.createThread(ready.cloudThread, ready.repository, { folder: ready.folder, harness: plan.harness, standby: true, standsByFor: plan.thread }).catch((error) => {
+      if (malformedForCloud({ error })) this.#malformed.set(plan.thread, asked)
+      throw error
+    })
     const began = performance.now()
     try {
-      const made = await account.createThread(ready.cloudThread, ready.repository, { folder: ready.folder, harness: plan.harness, standby: true, standsByFor: plan.thread })
+      const made = await standBy()
       if (made.ended) {
         // The cloud ended it unused (nothing kept it ready for a while): a new one stands by in its place.
         hostLog("readiness", "a cloud Thread standing by had ended; standing by with a new one", { thread: plan.thread, ended: ready.cloudThread })
         ready = { cloudThread: this.#options.newCloudThread(), folder: plan.folder, repository: plan.repository, at: Date.now() }
         entries[plan.thread] = ready
         await this.#save()
-        await account.createThread(ready.cloudThread, ready.repository, { folder: ready.folder, harness: plan.harness, standby: true, standsByFor: plan.thread })
+        await standBy()
       }
       const [checkpoint, sent] = await Promise.all([
         // A Thread in the main checkout sends its own changes, when a write or its turn's end asks; a worktree Thread its checkout.
@@ -570,7 +589,7 @@ export class CloudReadiness {
       this.#retried(working.thread)
     } catch (error) {
       this.#sayOnce(plan.thread, "a Thread at work couldn't be brought up to date in the cloud", errorMessage({ error }))
-      if (cause !== "refresh") this.#retryLater(working, cause)
+      if (cause !== "refresh" && this.#malformed.get(plan.thread) !== asked) this.#retryLater(working, cause)
     }
   }
 

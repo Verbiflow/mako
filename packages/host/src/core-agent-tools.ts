@@ -137,7 +137,7 @@ export function openAgentTools({ late, live, projectVariables, config, fixtureDe
     },
     moves: () => cloudMoves && cloudReturns && cloudContinues ? {
       move: (id, move, handOff, to) => cloudMoves.move(id, move, handOff, to ? { to } : {}),
-      refusal: (id) => cloudMoves.refusal(id),
+      refusal: (id, to) => cloudMoves.refusal(id, to),
       treeKeeps: (id) => cloudMoves.treeKeepsSettled(id),
       check: (id, to) => cloudMoves.check(id, to),
       bringBack: (id, move) => cloudReturns.bringBack(id, move),
