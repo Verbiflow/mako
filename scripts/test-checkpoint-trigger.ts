@@ -7,7 +7,9 @@ import { Git } from "@mako/git"
 import type { MoveCheckpoint } from "@mako/protocol/moves"
 import type { Partition } from "@mako/host/attribution/queries"
 import type { CloudRepository } from "@mako/host/contracts/cloud-threads"
-import { CloudReadiness, type ReadinessAccount, type ReadinessLedger } from "@mako/host/conversations/cloud-readiness"
+import { followHostLog } from "@mako/host/base/host-log"
+import { CloudAccountError } from "@mako/host/usage/cloud-failure"
+import { CloudReadiness, type ReadinessAccount, type ReadinessLedger, type ReadyPlan } from "@mako/host/conversations/cloud-readiness"
 import type { WorkingThread } from "@mako/host/conversations/cloud-handoffs"
 import type { ThreadCheckpoint, ThreadCheckpointInput } from "@mako/host/workspaces/thread-checkpoint"
 import { testScratch } from "./lib/test-scratch.mjs"
@@ -17,7 +19,8 @@ import { testScratch } from "./lib/test-scratch.mjs"
  * a moment after a tool call that wrote, one per burst; at most one per interval while its turn runs; one at once at
  * its turn's end; none when the record of changes reads as it did; none sent the cloud has already; one at a time,
  * with a change during it making one more after; a failed send leaving the last acknowledged checkpoint, which the
- * next try replaces; every repository of a project folder; and nothing while handing off on sleep is off.
+ * next try replaces; every repository of a project folder; and nothing while handing off on sleep is off. And what the
+ * cloud can't accept is never asked for again and again: a folder it can't keep not once, a plan it refused only once.
  */
 
 const AFTER_WRITE_MS = 40
@@ -65,6 +68,11 @@ function world(options: { roots?: string[]; captureMs?: number; deaf?: boolean; 
   const working: WorkingThread[] = [{ conversationId: "c-1", thread: "local-1", harness: "codex" }]
   const captures: { root: string; at: number; content: string }[] = []
   const sent: { cloudThread: string; sha256: string }[] = []
+  /** Each time the cloud is asked for a Thread standing by, and what it answers instead of making one. */
+  const asks: { folder: string | undefined; branch: string | undefined }[] = []
+  let refusal: Error | undefined
+  /** Where the Thread's move would put it, and its branch: the test moves it. */
+  const place: Pick<ReadyPlan, "folder" | "repository"> = { folder: "/home/ada/worktrees/fix", repository }
   let failSends = 0
   let enabled = true
   const hear = async () => {
@@ -93,7 +101,11 @@ function world(options: { roots?: string[]; captureMs?: number; deaf?: boolean; 
     return { checkpoint, file, took: ["a.ts"], versions: [{ path: "a.ts", ref: `sha256:${sha256}` }], left: [], unpushed: 2, ms: 1 }
   }
   const account: ReadinessAccount = {
-    createThread: async () => ({ ready: false }),
+    createThread: async (_cloudThread, asked, making) => {
+      asks.push({ folder: making?.folder, branch: asked.branch })
+      if (refusal) throw refusal
+      return { ready: false }
+    },
     sendCheckpoint: async (cloudThread: string, checkpoint: Pick<MoveCheckpoint, "sha256">) => {
       if (failSends > 0) {
         failSends -= 1
@@ -113,7 +125,7 @@ function world(options: { roots?: string[]; captureMs?: number; deaf?: boolean; 
     enabled: async () => enabled,
     working: () => working,
     leaving: () => false,
-    plan: async () => ({ thread: "local-1", folder: "/worktrees/fix", repository, paths: [], harness: "codex", planned: true, repositories: roots.map((root) => ({ root, branch: "mako/fix" })) }),
+    plan: async () => ({ thread: "local-1", ...place, paths: [], harness: "codex", planned: true, repositories: roots.map((root) => ({ root, branch: "mako/fix" })) }),
     sendRecords: async () => [],
     newCloudThread: () => "t-standby",
     ledger: () => ledger,
@@ -128,7 +140,9 @@ function world(options: { roots?: string[]; captureMs?: number; deaf?: boolean; 
     else unheard.set(root, content)
   }
   return {
-    readiness, journal, working, captures, sent, dir, write,
+    readiness, journal, working, captures, sent, asks, place, dir, write,
+    /** The cloud answers `error` to every ask for a Thread standing by, or makes one again. */
+    refuse: (error?: Error) => (refusal = error),
     heardCalls: () => heardCalls,
     failNext: (count: number) => (failSends = count),
     disable: () => (enabled = false),
@@ -336,3 +350,71 @@ test("going away cut short mid-send names the last checkpoint the cloud holds, n
   assert.equal((await settling(w.readiness.noteCheckpoint("local-1")))?.sha256, w.sent.at(-1)!.sha256, "once its send answers, v-late")
 })
 
+/** What readiness logs while `work` runs. */
+async function logged(work: () => Promise<void>): Promise<string[]> {
+  const lines: string[] = []
+  const stop = followHostLog((line) => { if (line.scope === "readiness") lines.push(`${line.message}: ${String(line.fields?.reason)}`) })
+  try {
+    await work()
+  } finally {
+    stop()
+  }
+  return lines
+}
+
+/** A Thread at work as its host drives it: refreshes, a write, then its turn's end, with time for every retry. */
+async function works(w: ReturnType<typeof world>): Promise<void> {
+  for (let i = 0; i < 3; i += 1) await settling(w.readiness.refresh())
+  w.write("/project/api", `written at ${Date.now()}`)
+  w.readiness.wrote("c-1")
+  await pass(EVERY_MS + AFTER_WRITE_MS)
+  const [working] = w.working
+  assert.ok(working)
+  w.end()
+  await pass(400)
+  w.working.push(working)
+}
+
+test("a folder the cloud can't keep is never asked about, and said once", async () => {
+  const w = world()
+  for (const folder of ["C:\\Users\\ada\\worktrees\\fix", "C:/Users/ada/worktrees/fix", "/root/worktrees/fix"]) {
+    w.place.folder = folder
+    const lines = await logged(() => works(w))
+    assert.deepEqual(w.asks, [], `${folder}: no request, whatever asks for a round`)
+    assert.ok(lines.length <= 1, `said once at most: ${lines.join("; ")}`)
+    assert.ok(lines.every((line) => !line.includes(folder)), "without the folder's own path")
+  }
+  assert.deepEqual([w.captures.length, w.sent.length], [0, 0], "nothing captured or sent for it")
+  // Once it works where the cloud can keep it, it stands by as any Thread.
+  w.place.folder = "/home/ada/worktrees/fix"
+  await settling(w.readiness.refresh())
+  assert.deepEqual(w.asks, [{ folder: "/home/ada/worktrees/fix", branch: undefined }])
+})
+
+test("a plan the cloud refuses as asked is asked once, and again only when the plan changes", async () => {
+  const w = world()
+  w.refuse(new CloudAccountError("It isn't a request this cloud takes.", "refused", undefined, 400))
+  const lines = await logged(() => works(w))
+  assert.equal(w.asks.length, 1, "one ask over refreshes, a write, a turn's end and their retries")
+  assert.deepEqual(lines, ["a Thread at work couldn't be brought up to date in the cloud: It isn't a request this cloud takes."], "one line")
+  // Another branch is another request, refused in its turn once.
+  w.place.repository = { ...repository, branch: "mako/other" }
+  await works(w)
+  assert.deepEqual(w.asks.slice(1), [{ folder: "/home/ada/worktrees/fix", branch: "mako/other" }])
+  // One the cloud takes stands by, and is kept up to date as before.
+  w.refuse()
+  w.place.folder = "/home/ada/worktrees/moved"
+  await settling(w.readiness.refresh())
+  await settling(w.readiness.refresh())
+  assert.deepEqual(w.asks.slice(2).map((each) => each.folder), ["/home/ada/worktrees/moved", "/home/ada/worktrees/moved"])
+})
+
+test("a refusal something else may cure, or a cloud that can't answer, is still asked again", async () => {
+  for (const error of [new CloudAccountError("Sign in again.", "refused", undefined, 401), new CloudAccountError("Busy.", "busy", undefined, 503), new Error("the network is down")]) {
+    const w = world()
+    w.refuse(error)
+    await settling(w.readiness.refresh())
+    await settling(w.readiness.refresh())
+    assert.equal(w.asks.length, 2, error.message)
+  }
+})

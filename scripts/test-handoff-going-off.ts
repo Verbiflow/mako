@@ -324,6 +324,7 @@ async function host(name: string, options: { readyNever?: boolean; unserved?: bo
     },
     sendRecords: async (_link, paths) => paths.map(() => ({ harness: "claude", nativeId: "n", versions: 1, held: 0, chunks: 1, bytes: 1, requests: 1, ms: 1, holdings: {} })),
     newCloudThread: () => `t-${randomBytes(8).toString("hex")}`,
+    folderRefusal: () => undefined,
     // As the host's: the journal heard, never its full settle; the partition read as the journal holds it.
     ledger: () => ({ heard: () => tracker.settled(), settled: () => tracker.settled(), track: async () => {}, head: ledger.head, fingerprint: async (checkout, thread) => threadFingerprint(ledger.head(checkout), partition(view, checkout, thread), checkout), partition: (checkout, thread) => partition(view, checkout, thread) }),
   })
