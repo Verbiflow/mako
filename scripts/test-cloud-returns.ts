@@ -320,7 +320,7 @@ function setup(name: string, options: { worktree?: boolean; branch?: string; ign
     step: (_conversationId, _move, step) => steps.push(step),
     rememberMode: (harness, nativeId, modeId) => void remembered.push([harness, nativeId, modeId]),
     worktrees: owner,
-    followed: { laid: async (cloudThread, path) => following?.laid(cloudThread, path), forget: async (cloudThread) => following?.forget(cloudThread) },
+    followed: { laid: async (cloudThread, path) => following?.laid(cloudThread, path), relaid: async (cloudThread, path, now) => following?.relaid(cloudThread, path, now), forget: async (cloudThread) => following?.forget(cloudThread) },
     carryHistory: async (history, map) => (histories.push({ history, map }), true),
   })
   const state = () => threads.execution(placed.session)

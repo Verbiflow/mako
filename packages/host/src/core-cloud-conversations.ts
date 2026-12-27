@@ -122,9 +122,7 @@ export function openCloudConversations({ git, late, environment, fixtureDesk, co
         peerHistory: () => late.peerHistory?.(),
         hasJournal: id => !!late.conversations?.live.session(id),
         keepsNative: (harness, nativeId, folder) => catalog.keepsNative(harness, nativeId, folder),
-        // A message that waited in the account for one of this Mac's Sessions while it was off: sent here now, under
-        // its own ID, through the same call a window's send makes, so it runs once however often it's heard.
-        continued: (session, listed) => late.cloudMoves?.joinContinue(session, listed),
+        continued: (session, generation, listed) => late.awayNotes?.continued(session, generation, listed),
         ownerChecked: (outcome) => {
           // Not heard: this Mac may have been quiet to its account all the while, which may have continued any Thread it
           // keeps a cloud checkpoint of. Those Sessions wait for its word with no timer, as after a crash, before what
@@ -139,6 +137,8 @@ export function openCloudConversations({ git, late, environment, fixtureDesk, co
           // Turns paused as this Mac went off, for a Thread still here, go on now (`CloudMoves.unpark`).
           void late.cloudMoves?.unpark().catch((error: Error) => hostWarn("moves", "turns paused as this Mac went off couldn't go on yet", { error: error.message }))
         },
+        // A message that waited in the account for one of this Mac's Sessions while it was off: sent here now, under
+        // its own ID, through the same call a window's send makes, so it runs once however often it's heard.
         takeWaiting: async (message, claim, guard) => {
           const store = threads.store
           const live = late.conversations?.live
