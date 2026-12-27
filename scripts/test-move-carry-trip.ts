@@ -6,7 +6,7 @@ import { createServer } from "node:http"
 import { existsSync, mkdtempSync, readFileSync, renameSync, rmSync, utimesSync, writeFileSync } from "node:fs"
 import { mkdtemp } from "node:fs/promises"
 import { tmpdir } from "node:os"
-import { join } from "node:path"
+import { dirname, join } from "node:path"
 import { z } from "zod"
 import { Git } from "@mako/git"
 import { ThreadFileHistorySchema, type ThreadFileHistory } from "@mako/protocol"
@@ -241,7 +241,7 @@ try {
   await arriveMove(quiet, { move: randomUUID(), folder: first, checkpoint: app.checkpoint, others: [{ path: second, url, checkpoint: api.checkpoint }], sessions: [{ harness: "codex", nativeId: "n-1", holdings: {}, open: { conversationId: conversation } }] })
   writeFileSync(join(second, "work.txt"), "api, continued in the cloud\n")
   const followed = await followMove(departure, { folder: first })
-  assert.deepEqual(followed.repositories.map((repository) => repository.path), [first, second])
+  assert.deepEqual([followed.repositories.map((repository) => repository.path), followed.all], [[first, second], true])
   stayMove(departure, { move: again, device, reason: "the test goes on" })
 
   // One that arrived by a Mako that kept no list, as machines still running had it, is followed and goes back the same:
@@ -265,6 +265,14 @@ try {
     stayMove(unlisted, { move: leaves, device, reason: "the test goes on" })
   }
   rmSync(own, { recursive: true })
+  // It brought another, which isn't where it was: what's named isn't all of it, and the device is told so by its silence.
+  const home = process.env.HOME
+  process.env.HOME = dirname(project)
+  renameSync(second, join(root, "second-away"))
+  const partly = await followMove(departure, { folder: first })
+  assert.deepEqual([partly.repositories.map((repository) => repository.path), partly.all], [[first], undefined])
+  renameSync(join(root, "second-away"), second)
+  process.env.HOME = home
   writeFileSync(list, kept)
 
   const continued = await departMove(departure, { move: randomUUID(), folder: first, conversations: [conversation], device, carry: true })

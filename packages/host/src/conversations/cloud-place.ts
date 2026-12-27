@@ -1,6 +1,6 @@
 import { drivePath } from "@mako/protocol/local-folder"
 import type { PathMap } from "@mako/protocol/attribution"
-import { kept, movedPath, within } from "../base/path-style.js"
+import { kept, movedPath, normalizedPath, within } from "../base/path-style.js"
 import { realPath } from "../base/real-folders.js"
 import { cloudRootOf } from "../contracts/cloud-folder.js"
 
@@ -35,8 +35,8 @@ export function placedInCloud<Plan extends CloudPlace & { repository: { url: str
   return cloudRoot === (project ?? folder) ? plan : { ...plan, cloudRoot }
 }
 
-/** One spelling of a folder here: a Windows drive's without its extended prefix, with `\` and a capital letter. */
-const plain = (path: string) => kept(drivePath(path))
+/** One spelling of a folder here, with no `..` in it: a Windows drive's without its extended prefix, with `\` and a capital letter. */
+const plain = (path: string) => normalizedPath(kept(drivePath(path)))
 
 /** Where the machine holds `path`, a folder of the checkout here. */
 export function thereOf(place: CloudPlace, path: string): string {
@@ -57,10 +57,10 @@ export function sessionThere(place: CloudPlace, members: readonly string[], cwd:
 }
 
 /** Where the machine holds `cwd`, as this disk spells it; undefined for a folder that isn't in the checkout. */
-function onDisk(place: CloudPlace, members: readonly string[], cwd: string): string | undefined {
-  const at = plain(realPath(cwd))
+function onDisk(place: CloudPlace, members: readonly string[], cwd: string, onThisDisk = realPath): string | undefined {
+  const at = plain(onThisDisk(cwd))
   for (const folder of [...members, place.project ?? place.folder]) {
-    const real = plain(realPath(folder))
+    const real = plain(onThisDisk(folder))
     if (within(real, at)) return movedPath(real, thereOf(place, folder), at)
   }
   return undefined
@@ -71,13 +71,13 @@ function onDisk(place: CloudPlace, members: readonly string[], cwd: string): str
  * note and a cloud checkpoint name. A Thread in the main checkout works there until its own branch is made, so its
  * Sessions are read against that. One in a folder that isn't in the checkout is left out: the machine has no place for it.
  */
-export function sessionFoldersThere(plan: CloudPlace & { projectFrom?: string; repositories?: readonly { root: string }[]; others?: readonly string[] }, sessions: readonly { session: string; cwd: string }[]): Record<string, string> {
+export function sessionFoldersThere(plan: CloudPlace & { projectFrom?: string; repositories?: readonly { root: string }[]; others?: readonly string[] }, sessions: readonly { session: string; cwd: string }[], onThisDisk = realPath): Record<string, string> {
   if (plan.cloudRoot === undefined) return {}
   const roots = plan.repositories?.map((each) => each.root)
   const place: CloudPlace = roots?.[0] === undefined ? plan : { folder: roots[0], cloudRoot: plan.cloudRoot, ...plan.project !== undefined && { project: mirroredFolder(plan) } }
   const members = roots ?? [plan.folder, ...plan.others ?? []]
   return Object.fromEntries(sessions.flatMap(({ session, cwd }) => {
-    const folder = onDisk(place, members, cwd)
+    const folder = onDisk(place, members, cwd, onThisDisk)
     return folder === undefined ? [] : [[session, folder]]
   }))
 }

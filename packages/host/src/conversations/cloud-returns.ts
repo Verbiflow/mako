@@ -19,9 +19,9 @@ import { HandoffSchema, MoveIdSchema, RuntimeIdSchema, type ClaimReceipt, type E
 import { SessionIdSchema, ThreadIdSchema, type Actor, type SessionId, type ThreadId } from "../contracts/thread-identity.js"
 import type { CloudAccount } from "../usage/index.js"
 import type { PathMap, ThreadFileHistory } from "@mako/protocol"
-import { discardWorktree, createMoveWorktree, CreatedCheckoutSchema, initialCheckout, type CreatedCheckout, verifyReturningWorktree, verifyMoveCheckpoint, prepareProjectCheckpoints, type ProjectCheckpoint, captureMoveCheckpoint, openCarry, planOutsideReturn, MoveCheckpointError, ProjectMissingError, returnOutside, sameCheckout, type CarriedNotes, type OpenedCarry, type OutsideReturned } from "../workspaces/index.js"
+import { discardWorktree, createMoveWorktree, CreatedCheckoutSchema, initialCheckout, type CreatedCheckout, verifyReturningWorktree, verifyMoveCheckpoint, prepareProjectCheckpoints, type ProjectCheckpoint, captureMoveCheckpoint, openCarry, planOutsideReturn, MoveCheckpointError, ProjectMissingError, returnOutside, sameCheckout, type CarriedNotes, type OpenedCarry, type OutsideReturned, type ReadyForReturn, type RemadeWorktree } from "../workspaces/index.js"
 import { cloudRuntimeOf, MovePlanSchema, namedUuid, onBranchHere, repositoriesHere, unplaced } from "./cloud-moves.js"
-import { bundled, withoutOne } from "./continued-checkout.js"
+import { bundled, heldThere, onlyFirst, projectBefore, UNSENT, withoutOne } from "./continued-checkout.js"
 import type { cloudRootOf } from "../contracts/cloud-folder.js"
 import { mapHere, placedInCloud, placesHere, thereOf } from "./cloud-place.js"
 import type { CloudWorktrees } from "./cloud-worktrees.js"
@@ -209,6 +209,7 @@ export type CloudReturnsOptions = {
     execution(session: SessionId): SessionExecution | undefined
     /** The Thread and its Sessions as they stand here, for the claim: those it gained in the cloud too. */
     threadHandoff(thread: ThreadId): Pick<Handoff, "thread" | "sessions">
+    worktrees(): ReadonlyArray<{ thread: ThreadId; path: string; project: string }>
     readonly self: ExecutionOwner
     person(): Actor
   } | undefined
@@ -217,11 +218,10 @@ export type CloudReturnsOptions = {
   /** Each session's records into its harness's store here; one the build here may not read stays kept (`keepOutdated`). */
   receiveRecords(link: RecordsLink, sessions: ReceivingSession[]): Promise<ReceivedRecords[]>
   /**
-   * Makes the Thread's worktree here ready to take it back, before the cloud is asked (`ThreadWorktreeService.
-   * readyForReturn`): `repository`, the GitHub repository it works in; `project`, the folder the person chose as its
-   * project's now. Throws `ProjectMissingError` when its project isn't here.
+   * Makes the Thread's worktrees here ready to take it back, before the cloud is asked (`ThreadWorktreeService.
+   * readyForReturn`), every repository of it at once. Throws `ProjectMissingError` when its project isn't here.
    */
-  ready(input: { thread: ThreadId; folder: string; head?: string; branch?: string; repository: string; project?: string }): Promise<void>
+  ready(input: ReadyForReturn): Promise<void>
   /** Pulls each session's records into this Mac's record store, writing none into its harness (`SessionCatalog.stageRecords`). */
   stageRecords(link: RecordsLink, sessions: ReceivingSession[]): Promise<StagedRecords[]>
   cloud: {
@@ -264,7 +264,7 @@ export type CloudReturnsOptions = {
    * The worktree here following the Thread in the cloud (`CloudFollow`): the checkout last laid in each repository, which
    * a way back merges the person's changes from in place of what the move sent; forgotten once the Thread is back.
    */
-  followed?: { laid(cloudThread: string, path: string): Promise<MoveCheckpoint | undefined>; forget(cloudThread: string): Promise<void> }
+  followed?: { laid(cloudThread: string, path: string): Promise<MoveCheckpoint | undefined>; relaid(cloudThread: string, path: string, now: MoveCheckpoint): Promise<void>; forget(cloudThread: string): Promise<void> }
   /** This Mac's journal takes the Thread's file history from the cloud, its paths put where `map` says (`Attribution.carryThreadHistory`); false while it isn't open. */
   carryHistory?(history: ThreadFileHistory, map?: PathMap): Promise<boolean>
   carryTree?(thread: ThreadId, tree: MoveTree): void
@@ -497,8 +497,14 @@ export class CloudReturns {
     // Last, as it may change this Mac: its worktree made a checkout Git reads, of a project that's here. A write of the
     // worktree's, so a follow under way finishes first and none lays anything after.
     const forward = await this.#options.worktrees.returnWrite(asked.cloudThread, () => this.#ready(placed.thread, asked, options.project))
-    const home = forward.continued?.home
-    const continued = forward.continued && { apart: forward.continued.apart ?? [], ...home && { home: { from: home.from, to: forward.project ?? forward.folder } } }
+    // Neither the account nor this Mac's record says what the cloud began the others from, so its machine must say which
+    // it has, before it's asked to let anything go.
+    if (forward.continued && forward.others.some(({ checkpoint }) => !(checkpoint && bundled(checkpoint))))
+      heldThere(await this.#options.cloud.callThread(asked.cloudThread, "mako:move-follow", [{ folder: thereOf(forward, forward.folder) }]), forward.others.length + 1)
+    // Written over by an older Mako, the plan doesn't say the Thread left the main checkout. Its worktrees do: a
+    // conversation still working in the project they're of goes on in them, or the person is told it doesn't.
+    const from = forward.continued?.home?.from ?? this.#options.threads()?.worktrees().find(({ thread, path }) => thread === placed.thread && path === forward.folder)?.project
+    const continued = forward.continued && { apart: forward.continued.apart ?? [], ...from !== undefined && { home: { from, to: forward.project ?? forward.folder } } }
     const folderThere = thereOf(forward, forward.folder)
     return { move, thread: placed.thread, asked: conversationId, cloudThread: forward.cloudThread, folder: forward.folder, ...folderThere !== forward.folder && { folderThere }, ...continued && { continued }, forward: handoff, sessions, left, phase: "preparing", device, began: Date.now(), timings: {} }
   }
@@ -705,14 +711,26 @@ export class CloudReturns {
     this.#options.worktrees.roots(thread, repositoriesHere(forward))
     const primary = { path: forward.folder, url: forward.repository.url, branch: forward.branch, checkpoint: forward.checkpoint }
     const others = forward.others.map((other) => ({ ...other, branch: other.branch ?? (other.checkpoint && onBranchHere(other.checkpoint, forward, other).branch) }))
-    for (const member of [primary, ...others]) {
-      const laid = await this.#options.followed?.laid(forward.cloudThread, member.path)
-      await this.#options.ready({
-        thread, folder: member.path, repository: member.url, head: laid?.head ?? member.checkpoint?.head,
-        branch: laid?.branch ?? member.branch ?? member.checkpoint?.branch, project: member === primary ? project : undefined,
-      })
-    }
+    const members = await Promise.all([primary, ...others].map(async ({ path, url, branch, checkpoint }) => {
+      const last = await this.#options.followed?.laid(forward.cloudThread, path) ?? checkpoint
+      return { folder: path, repository: url, last, head: last?.head, branch: (last === checkpoint ? branch : undefined) ?? last?.branch ?? branch }
+    }))
+    await this.#options.ready({
+      thread, members, project, before: projectBefore(forward),
+      remaking: (worktree) => this.#remaking(forward.cloudThread, worktree, members.find(({ folder }) => folder === worktree.folder)?.last),
+    })
     return forward
+  }
+
+  /**
+   * A worktree whose folder was deleted while the Thread was away, about to be made again: what it had in no commit went
+   * with the folder, which is no choice of the person's to delete each of those files, so what's here is weighed from the
+   * worktree as it's made. `last`: the checkpoint that was here, whose index may be the one the worktree gets back.
+   */
+  async #remaking(cloudThread: string, { folder, repoRoot, head, branch, index }: RemadeWorktree, last: MoveCheckpoint | undefined): Promise<void> {
+    const indexed = last && await this.#options.git.run({ cwd: repoRoot, args: ["rev-parse", "--verify", "--quiet", `${last.index}^{tree}`], codes: [0, 1, 128] })
+    const asIndexed = last && index !== undefined && indexed?.code === 0 && indexed.stdout.toString("utf8").trim() === index
+    await this.#options.followed?.relaid(cloudThread, folder, asIndexed ? { ...last, branch, work: last.index } : { version: 1, sha256: UNSENT, bytes: 1, head, index: head, work: head, branch })
   }
 
   /** The move that took the Thread to the cloud runtime `runtime`, as its plan stands done. */
@@ -1039,9 +1057,7 @@ export class CloudReturns {
         // One the account couldn't say the cloud had, and it hadn't, stays as it is here.
         const brought = new Set(others.map(({ repository }) => repository.path))
         if (forward.others.some((other) => !brought.has(other.path) && !(forward.continued && !(other.checkpoint && bundled(other.checkpoint)))))
-          throw new Error(forward.continued
-            ? "The cloud's machine started this Thread with an older Mako, which can send back only the first of its project's repositories. The Thread goes on there, with all of them. Bring it back once the machine has started again."
-            : "The return is missing part of the project. Keep the Thread in the cloud.")
+          throw forward.continued ? onlyFirst() : new Error("The return is missing part of the project. Keep the Thread in the cloud.")
         await worktrees.returnWrite(plan.cloudThread, async () => {
           const kept = plan.laying?.length ? plan.kept : await timed("kept", () => this.#keepAgain(plan))
           if (!kept) throw new Error("The original worktree copy is missing. Keep this Thread in the cloud.")

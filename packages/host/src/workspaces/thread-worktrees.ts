@@ -16,7 +16,7 @@ import { SessionIdSchema, type ThreadId } from "../contracts/thread-identity.js"
 import { WORKTREE_BRANCH_PREFIX as BRANCH_PREFIX, PROJECT_CHECKOUT_FILE, projectCheckoutText, retiredRef, worktreeCheckout, worktreeSlug, type RetiredRepository, type RetiredWork } from "../contracts/thread-worktrees.js"
 import { liveSource, sourcePresent, verifySource, WorktreeSources } from "./worktree-sources.js"
 import { keptIgnored } from "./worktree-rebuildable.js"
-import { applyMoveCheckpoint, verifyReturningWorktree } from "./move-checkpoint.js"
+import { applyMoveCheckpoint } from "./move-checkpoint.js"
 import { coldHolding, removeCold, retirementPending } from "./cold-removal.js"
 import { captureColdRepository, coveredCheckout, verifyColdRepository, type ColdCapture } from "./cold-worktree-checkpoint.js"
 import { isDeepStrictEqual } from "node:util"
@@ -41,8 +41,8 @@ import { pruneBackups, pruneEmpty, type StayedPaths, type Adjuster, type MoveLed
 import type { MoveHaste, MoveOutcome, MoveShares } from "../contracts/workspace-moves.js"
 import { hostLog, hostWarn, traceOp } from "../base/host-log.js"
 import { mapLimit } from "@mako/protocol/map-limit"
-import { githubRepositoryUrl } from "../contracts/cloud-threads.js"
-import { fillWorktree, ProjectMissingError, reattachWorktree, restoredFilesMatch, workingCheckout } from "./worktree-reattach.js"
+import { fillWorktree, restoredFilesMatch, workingCheckout } from "./worktree-reattach.js"
+import { readyForReturn, type ReadyForReturn } from "./return-ready.js"
 import { childBackend, type WatchBackend } from "./watch-backend.js"
 import { HEAD_MARKER, REF_MARKERS, INDEX_MARKER, watchGitMarkers, type GitDirWatch } from "./git-dir-watch.js"
 import { localWords } from "@mako/protocol/computer-words"
@@ -1039,55 +1039,9 @@ export class ThreadWorktreeService {
     return undefined
   }
 
-  /**
-   * Makes `folder`, a Thread's worktree here, ready to take the Thread back from the cloud, before the cloud is asked
-   * to let it go: as it is when Git reads it; told where its project is now when the project moved; made again from
-   * its project, on `branch`, when the folder itself is gone. `project`: the folder the person chose as the project's
-   * now, which must be a clone of `repository`. Throws `ProjectMissingError` when there's no project here to come
-   * back into, having changed nothing.
-   */
-  async readyForReturn(input: { thread: ThreadId; folder: string; head?: string; branch?: string; repository: string; project?: string }): Promise<void> {
-    const { folder, project } = input
-    const row = this.threads.worktrees().find(worktree => worktree.thread === input.thread && sameFolder(worktree.path, folder))
-    if (await workingCheckout(this.git, folder)) {
-      await verifyReturningWorktree(this.git, folder, row?.repoRoot ?? folder, input.repository)
-      return
-    }
-    const receipt = row ? undefined : (await this.receipts.list()).find(({ receipt }) =>
-      this.threads.journalPlacement(receipt.conversation)?.thread === input.thread && membersOf(receipt).some(member => member.path === folder))?.receipt
-    const made = row ?? (receipt && membersOf(receipt).find(member => member.path === folder))
-    const recorded = made?.repoRoot
-    let repoRoot = recorded
-    if (project !== undefined) {
-      // The folder as the person named it, or the repository it's inside.
-      const up = await this.git.output(project, ["rev-parse", "--show-cdup"]).catch(() => undefined)
-      repoRoot = up === undefined ? undefined : up ? resolve(project, up) : project
-      const named = repoRoot ? githubRepositoryUrl(await this.git.output(repoRoot, ["remote", "get-url", "origin"]).catch(() => "")) : undefined
-      if (!repoRoot || named !== input.repository)
-        throw new ProjectMissingError(`${project} isn't a clone of ${input.repository.replace(/^https:\/\//, "")}, the repository this Thread works in. Choose the folder its project is in now.`, { folder, ...recorded && { project: recorded } })
-    }
-    if (!repoRoot) throw new ProjectMissingError(`Mako has no record of the project ${folder} was made from, so it has nowhere to come back to. It goes on in the cloud.`, { folder })
-    if (!(await this.git.succeeds(repoRoot, ["rev-parse", "--verify", "--quiet", "HEAD^{commit}"])))
-      throw new ProjectMissingError(localWords(`Its project, ${repoRoot}, isn't on this Mac anymore: it was moved or deleted. It goes on in the cloud.`), { folder, project: repoRoot })
-    await verifyReturningWorktree(this.git, repoRoot, repoRoot, input.repository)
-    const branch = input.branch ?? row?.branch ?? receipt?.branch
-    if (!(await present(folder))) {
-      const head = input.head ?? made?.base
-      if (!recorded || !branch || !head || await this.git.output(repoRoot, ["rev-parse", "--verify", "refs/heads/" + branch]).catch(() => "") !== head)
-        throw new Error("Restore the Thread’s original branch and worktree before bringing it back.")
-    } else if (!project || !recorded || await present(recorded)) {
-      throw new Error("Restore the Thread’s original worktree before bringing it back.")
-    }
-    await reattachWorktree(this.git, repoRoot, folder, branch)
-    await verifyReturningWorktree(this.git, folder, repoRoot, input.repository)
-    if (row && row.repoRoot !== repoRoot) {
-      const inside = relative(row.repoRoot, row.project)
-      this.threads.rehomeWorktree(folder, repoRoot, inside && !inside.startsWith("..") ? join(repoRoot, inside) : repoRoot)
-    } else if (!row) {
-      const base = await this.git.output(folder, ["rev-parse", "HEAD"])
-      this.threads.attachWorktree({ path: folder, thread: input.thread, repoRoot, project: repoRoot, branch: input.branch ?? (await this.git.output(folder, ["symbolic-ref", "-q", "--short", "HEAD"]).catch(() => "")), base })
-    }
-    hostLog("worktrees", "a Thread's worktree was made ready to come back into", { folder, repoRoot, ...recorded !== repoRoot && { was: recorded ?? "unrecorded" } })
+  /** Makes a Thread's worktrees here ready to take it back from the cloud (`return-ready.ts`). */
+  readyForReturn(input: ReadyForReturn): Promise<void> {
+    return readyForReturn({ git: this.git, threads: this.threads, receipts: this.receipts, root: this.root }, input)
   }
 
   /**
@@ -2682,7 +2636,11 @@ export class ThreadWorktreeService {
     }
     const made = await this.restore(rehomed)
     // A row its list kept while the folder was gone still names the old project; it names the new one now.
-    if (made?.kind === "restored") for (const row of this.threads.worktrees()) if (row.path === record.path) this.threads.rehomeWorktree(row.path, moved(row.repoRoot), moved(row.project))
+    if (made?.kind === "restored") {
+      const rows = this.threads.worktrees().filter((row) => worktreeCheckout(row) === record.path)
+      const [row] = rows
+      if (row) this.threads.reanchorWorktree(record.path, moved(row.path === record.path ? row.repoRoot : row.project), moved(row.project), new Map(rows.map(({ path, repoRoot }) => [path, moved(repoRoot)])))
+    }
     hostLog("worktrees", "a Thread's worktree was made again from its moved project", { path: record.path, from: old, to: chosen, made: made?.kind ?? "there" })
     return made
   }

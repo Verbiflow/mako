@@ -22,7 +22,7 @@ import { ownerHold } from "@mako/host/conversations/owner-check"
 import { CloudHandOffs, machineLeaving, workingThreads } from "@mako/host/conversations/cloud-handoffs"
 import { CloudMoves, parkedContinuation, type CloudMovesOptions } from "@mako/host/conversations/cloud-moves"
 import { CloudReadiness } from "@mako/host/conversations/cloud-readiness"
-import { autoContinueOp, QuietNoteSchema, type OwnerAnswer, type OwnerAsk, type QuietNote } from "@mako/protocol/handoff"
+import { autoContinueOp, OwnerAskSchema, QuietNoteSchema, type OwnerAnswer, type OwnerAsk, type QuietNote } from "@mako/protocol/handoff"
 import { SleepHandOff } from "@mako/host/conversations/sleep-handoff"
 import { WorkspaceMoves } from "@mako/host/workspaces/moves"
 import { moveSource, ThreadWorktreeMoves } from "@mako/host/workspaces/thread-worktree-moves"
@@ -298,21 +298,31 @@ async function host(name: string, options: { readyNever?: boolean; unserved?: bo
   })
   /** How many times this Mac asked its account whose its held Sessions are. */
   let ownerAsks = 0
+  let leftParked = false
   away = new AwayNotes({
     file: join(base, "cloud", "away.json"),
     owner: () => async (ask) => {
       ownerAsks += 1
       if (!ownerSays) throw new Error("this Mac can't reach its account")
-      return ownerSays(ask)
+      // Strictly, as the account's own client does before it asks.
+      return ownerSays(OwnerAskSchema.parse(ask))
     },
     deviceId: async () => randomUUID(),
     join: async (session) => {
       joined.push(session)
       return { kind: "moved", cloudThread: "t-cloud" }
     },
-    released: () => void cloudMoves.unpark(),
+    released: () => {
+      if (!leftParked) void cloudMoves.unpark()
+    },
   })
   const awayNotes = away
+  /** Ends every hold with the parked turns left parked, as on the host a Thread goes on at, which never held them. */
+  const unheld = async () => {
+    leftParked = true
+    await awayNotes.runHere("all")
+    leftParked = false
+  }
   // Threads at work kept ready, as the host keeps them while handing off on sleep is on: a round runs when a test asks.
   const working = () => workingThreads({ live: world.live, threads: world.store, cloud: () => false })
   const readiness: CloudReadiness = new CloudReadiness({
@@ -402,7 +412,7 @@ async function host(name: string, options: { readyNever?: boolean; unserved?: bo
     await tracker.close?.()
   }
   const owner = (says: (ask: OwnerAsk) => OwnerAnswer) => (ownerSays = says)
-  return { ownerAsks: () => ownerAsks, roots, listed, rowReads: () => rowReads, duringNote: () => ({ queued: queuedDuringNote, ran: ranDuringNote }), base, project, world, worktrees, threadMoves, ownBranch, cloudMoves, readiness, handOffs, awayNotes, owner, joined, moved, made, checkpoints, acknowledged, notes, order, steps, personWrites, agentWrites, thread, working: startWork, close }
+  return { ownerAsks: () => ownerAsks, roots, listed, rowReads: () => rowReads, duringNote: () => ({ queued: queuedDuringNote, ran: ranDuringNote }), base, project, world, worktrees, threadMoves, ownBranch, cloudMoves, readiness, handOffs, awayNotes, unheld, owner, joined, moved, made, checkpoints, acknowledged, notes, order, steps, personWrites, agentWrites, thread, working: startWork, close }
 }
 
 type Host = Awaited<ReturnType<typeof host>>
@@ -591,7 +601,7 @@ try {
     const turn = h.notes[0]!.threads.find((each) => each.thread === placed.thread)!.parked![0]!
     // Both sends land on the host the Thread runs on, the cloud Thread's, which holds nothing for this Mac's going away:
     // here, the same host with that hold cleared, its parked turns left parked.
-    await h.awayNotes.noted(randomUUID(), [])
+    await h.unheld()
     const send = () => h.world.live.continueTurn(id, { requestId: turn.continuation, reason: "handed-off", continues: turn.request, actor: { kind: "service", name: "handoff" } })
     const before = h.world.prompts.length
     send() // the account's continue, from the note
@@ -623,8 +633,8 @@ try {
   }
 
   // One whose folder no machine can make: the note names where the machine opens its Session too, for the account to use.
-  for (const elsewhere of [undefined, "/home/mako/projects/acme/api"]) {
-    const h = await host(`opens-${elsewhere ? "elsewhere" : "there"}`, { repositories: ["api", "web"], ...elsewhere && { elsewhere } })
+  for (const [elsewhere, took] of [[undefined, false], ["/home/mako/projects/acme/api", false], ["/home/mako/projects/acme/api", true]] as const) {
+    const h = await host(`opens-${elsewhere ? "elsewhere" : "there"}-${took}`, { repositories: ["api", "web"], ...elsewhere && { elsewhere } })
     const id = await h.thread("codex", "Both sides")
     const turn = await h.working(id)
     for (const repository of h.roots) await h.agentWrites(id, turn, join(repository, "own.ts"), "export const own = 1\n")
@@ -636,6 +646,15 @@ try {
     assert.ok(named?.checkpoint && named.project)
     assert.deepEqual(named.sessions.map((each) => [each.session, each.folder]), [[session, elsewhere]])
     if (elsewhere) assert.equal(named.project, elsewhere)
+    // Back: the account is asked whose it is, and the Thread goes on, or the continue that took it is joined.
+    const before = h.world.prompts.length
+    h.owner((ask) => ({ sessions: ask.sessions.map((each) => took ? { session: each.session, answer: "departed" as const, generation: each.generation + 1, cloudThread: "t-cloud", op: randomUUID(), phase: "continued" as const } : { session: each.session, answer: "yours" as const, generation: each.generation }) }))
+    h.awayNotes.back("wake")
+    await h.awayNotes.ask()
+    if (took) assert.deepEqual(h.joined, [session], "the continued one is joined")
+    else await until("the Thread goes on here", () => h.world.prompts.slice(before).some((prompt) => prompt.conversation === id))
+    await until("nothing is held any more", () => h.awayNotes.held().length === 0)
+    await h.cloudMoves.unpark()
     await h.close()
   }
 

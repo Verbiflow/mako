@@ -275,6 +275,31 @@ test("a folder no machine can make is kept by where the machine holds it, once i
   }
 })
 
+test("a turn's start says no Session's folder on the machine to an account that stopped taking them", async () => {
+  const w = world()
+  try {
+    // From a checkout a machine can make, whose worktree would be on another disk: only the Session's folder is a place of the machine's.
+    const [first] = w.thread.sessions
+    const root = "/home/ada/api"
+    let takes = true
+    const checkpoints = new CloudCheckpoints({
+      git, now: () => w.clock.now, account: () => ({ ...w.account, takesCloudPlace: () => takes }), off: async () => undefined, file: join(w.dir, "place.json"), scratch: join(w.dir, "scratch"),
+      threads: () => [w.thread], threadOf: () => w.thread.thread, plan: async () => ({ ...w.plan, cloudRoot: root, sessionFolders: { [first!.session]: `${root}/Src` } }),
+    })
+    writeFileSync(join(w.work, "new.txt"), "local\n")
+    await checkpoints.sweep()
+    assert.deepEqual(w.records.at(-1)?.sessions, [{ ...first, folder: `${root}/Src` }])
+    takes = false
+    w.thread.running = [{ conversation: w.thread.conversation, request: randomUUID() }]
+    checkpoints.started(w.thread.conversation)
+    await checkpoints.sweep()
+    assert.equal(w.records.length, 2, "the turn's start is said")
+    assert.deepEqual(w.records.at(-1)?.sessions, [first], "with no folder")
+  } finally {
+    w.done()
+  }
+})
+
 test("a relay passes on whether the account takes a folder's place on a machine", () => {
   const w = world()
   try {

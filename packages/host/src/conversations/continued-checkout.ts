@@ -11,6 +11,7 @@ import { hostLog, hostWarn } from "../base/host-log.js"
 import { insideOf, kept, movedPath, within } from "../base/path-style.js"
 import { sameFolder } from "../base/real-folders.js"
 import { cloudGiven } from "../contracts/cloud-folder.js"
+import { decodeRuntimeValue, type EncodedValue } from "../contracts/runtime-value.js"
 import type { ThreadStore } from "../threads/index.js"
 import { CloudAccountError } from "../usage/index.js"
 import { bundledCheckpoint, createMoveWorktree, discardWorktree, initialCheckout, markedWorktrees, prepareProjectCheckpoints, ProjectMissingError, verifyMoveCheckpoint, verifyOnlyFrom, type BeforeReplacement, type CreatedCheckout } from "../workspaces/index.js"
@@ -42,12 +43,15 @@ type Member = z.infer<typeof ContinuedMemberSchema>
  * `there`: the branch the machine has it on, which something here may have taken since, so it comes back to another.
  * `making`: its worktrees while they're made, written before the first is, so one a stopped host left is found again:
  * their folders, a project's own first, and their branch. `bases`, once every one of them is whole: each one's commit.
+ * `aside`, the folders each was moved into to be taken away. `busy`: one that couldn't be looked at then, since something
+ * else held it, still has its mark, and is taken away once it can be.
  */
 export const ContinuedHomeSchema = z.lazy(() => z.object({
   branch: z.string(),
   from: z.string(),
   there: z.string().optional(),
-  making: z.object({ project: z.string().optional(), folders: z.array(z.string()), branch: z.string(), bases: z.array(z.string()).optional() }).optional(),
+  making: z.object({ project: z.string().optional(), folders: z.array(z.string()), branch: z.string(), bases: z.array(z.string()).optional(), aside: z.array(z.string()).optional() }).optional(),
+  busy: z.literal(true).optional(),
 }))
 type Home = z.infer<typeof ContinuedHomeSchema>
 
@@ -65,12 +69,27 @@ export const ContinuedGaveSchema = z.lazy(() => z.object({
 export type ContinuedGave = z.infer<typeof ContinuedGaveSchema>
 
 /** The repositories the cloud's machine has, as its answer to a follow (`mako:move-follow`) names them. */
-export const HeldAnswerSchema = z.lazy(() => z.object({ repositories: z.array(z.object({ path: z.string() })) }))
+const HeldAnswerSchema = z.lazy(() => z.object({ repositories: z.array(z.object({ path: z.string() })), all: z.literal(true).optional() }))
+
+/** A machine that can send back, or name, only the first of its project's repositories; its next start is on a newer Mako. */
+export const onlyFirst = () =>
+  new Error("The cloud's machine started this Thread with an older Mako, which can send back only the first of its project's repositories. The Thread goes on there, with all of them. Bring it back once the machine has started again.")
+
+/**
+ * The repositories the cloud's machine has, by their folders there, by its answer to a follow. `may`: how many it may
+ * have. One that names fewer must say those are `all`: an older machine names the first whatever it has, and what's in
+ * the others would go with the machine as the return ends it.
+ */
+export function heldThere(answer: EncodedValue, may: number): string[] {
+  const { repositories, all } = HeldAnswerSchema.parse(decodeRuntimeValue(answer))
+  if (!all && repositories.length < may) throw onlyFirst()
+  return repositories.map(({ path }) => path)
+}
 
 export type ContinuedPlace = CloudPlace & { members: Member[]; home?: Home }
 
 /** The hash of a checkpoint that's a commit of this repository alone, as it was checked out: no bundle holds one. */
-const UNSENT = "0".repeat(64)
+export const UNSENT = "0".repeat(64)
 export const bundled = (checkpoint: MoveCheckpoint) => checkpoint.sha256 !== UNSENT
 
 const byPath = (left: Member, right: Member) => left.path.localeCompare(right.path)
@@ -189,7 +208,7 @@ export function putPlace(plan: Plan, { members, home, folder, project, cloudRoot
   if (!plan.continued) return
   const { home: was, gave } = plan.continued
   const there = gave?.branch ?? was?.there ?? was?.branch ?? home?.branch
-  Object.assign(plan.continued, { members, home: home && { ...home, ...there !== undefined && { there }, ...was?.making && { making: was.making } } })
+  Object.assign(plan.continued, { members, home: home && { ...home, ...there !== undefined && { there }, ...was?.making && { making: was.making }, ...was?.busy && { busy: was.busy } } })
   if (home) plan.branch = home.branch
 }
 
@@ -452,6 +471,7 @@ export async function finishHome(plan: Plan, options: Omit<Making, "read" | "scr
   const { git, threads } = options
   const joined = plan.continued
   const making = joined?.home?.making
+  if (joined?.home?.busy && !making) await clearBusy(plan, options)
   if (!joined?.home || !making) return
   const members = joined.members ?? []
   const known = () => threads.worktrees().some(({ thread }) => thread === plan.thread)
@@ -463,8 +483,7 @@ export async function finishHome(plan: Plan, options: Omit<Making, "read" | "scr
     if (members.every(({ path }) => marked.some((each) => sameFolder(each.path, path)))) {
       const [first] = members
       const { project } = making
-      // The project's own folder is around its first repository's, as its worktree's is.
-      const root = project === undefined ? first!.root : first!.root.slice(0, -`/${insideOf(kept(project), kept(first!.path))}`.length)
+      const root = projectRoot(first!, project)
       threads.attachWorktree({ path: project ?? plan.folder, thread: plan.thread, repoRoot: root, project: root, branch: making.branch, base: bases[0]! },
         project === undefined ? [] : members.map(({ path, root: repoRoot }, at) => ({ path, repoRoot, base: bases[at]! })))
     }
@@ -473,9 +492,19 @@ export async function finishHome(plan: Plan, options: Omit<Making, "read" | "scr
     await clearHome(plan, options)
     return
   }
-  for (const { path, root } of await marksOf(plan, git)) await git.output(root, ["worktree", "unlock", path])
+  for (const { path, root } of await marksOf(plan, git)) if (members.some((member) => sameFolder(member.path, path))) await git.output(root, ["worktree", "unlock", path])
   delete joined.home.making
   await options.write(plan)
+}
+
+/** The project's own folder, around its first repository's as `project`, its worktrees' folder, is around that one's. */
+const projectRoot = ({ path, root }: Member, project: string | undefined) =>
+  project === undefined ? root : root.slice(0, -`/${insideOf(kept(project), kept(path))}`.length)
+
+/** Where a joined continue's project was as its Thread left: the folder it worked in, or the one its worktrees were of. */
+export function projectBefore({ continued, project }: Plan): string | undefined {
+  const [first] = continued?.members ?? []
+  return continued?.home?.from ?? (first && first.root !== first.path ? projectRoot(first, project) : undefined)
 }
 
 /** The worktrees made for this return in each of its repositories, by the words they're locked under, wherever they are. */
@@ -500,44 +529,79 @@ async function clearHome(plan: Plan, { git, write }: Pick<Making, "git" | "write
   /** Mako's own folder of worktrees, around each project's. */
   const worktrees = dirname(dirname(making.project ?? making.folders[0]!))
   const marked = await marksOf(plan, git)
-  for (const [at, { path, root }] of members.entries()) {
-    const head = await git.output(root, ["rev-parse", "--verify", "--quiet", "HEAD^{commit}"]).catch(() => undefined)
-    const began = beganFrom(plan, at, { path, root })
-    const states = [...head ? [{ head, index: head, work: head }] : [], ...began && bundled(began) ? [began] : []]
-    const whole = made.get(path)
-    for (const worktree of marked.filter((each) => each.root === root)) {
-      // The repository may have moved since, which the worktree's own link to it doesn't know yet.
-      if (!whole) await git.output(root, ["worktree", "repair", worktree.path]).catch(() => undefined)
-      const gone = !existsSync(worktree.path)
+  for (const [at, member] of members.entries())
+    for (const worktree of marked.filter((each) => each.root === member.root)) {
       // Its whole disk may be away, with files in it.
-      if (gone && !existsSync(worktrees)) throw new Error(`${worktrees} isn't here now.`)
-      // One deleted since holds nothing: only Git's record of it is left.
-      if (gone) await git.output(root, ["worktree", "remove", "--force", "--force", worktree.path])
-      const left = gone ? undefined : await discardWorktree(git, {
-        path: worktree.path, repoRoot: root, marked: true,
-        check: async (folder) => {
-          if (worktree.branch !== undefined && worktree.branch !== making.branch) throw new Error("It's on another branch.")
-          await (whole ? verifyMoveCheckpoint(git, folder, whole.as, whole.created, { discard: true }) : verifyOnlyFrom(git, folder, states))
-        },
+      if (!existsSync(worktree.path) && !existsSync(worktrees)) throw new Error(`${worktrees} isn't here now.`)
+      const left = await takeAway(plan, git, at, member, worktree, making.branch, made.get(member.path), async (isolated) => {
+        making.aside = [...making.aside ?? [], dirname(isolated)]
+        await write(plan)
       })
-      if (!left) {
-        // Only from where Mako put it: a branch that moved since has someone's commits.
-        if (worktree.branch !== undefined) for (const { head: tip } of states) {
-          if (!await git.succeeds(root, ["update-ref", "-d", `refs/heads/${worktree.branch}`, tip])) continue
-          await git.output(root, ["config", "--remove-section", `branch.${worktree.branch}`]).catch(() => undefined)
-          break
-        }
-        continue
-      }
+      if (!left) continue
       kept.push(left.kept)
-      await git.output(root, ["worktree", "unlock", left.kept]).catch(() => undefined)
-      hostWarn("returns", "a worktree that couldn't be made whole is kept, since something changed in it", { move: plan.move, folder: left.kept, error: left.error.message })
+      if (left.busy) joined.home.busy = true
     }
-  }
+  for (const folder of making.aside ?? []) await rmdir(folder).catch(() => undefined)
   for (const folder of making.folders) await dropEmpty(folder, making.project)
   delete joined.home.making
   await write(plan)
   return kept
+}
+
+/**
+ * Takes away one of this return's marked worktrees and its branch, unless there's anything in it that isn't Mako's: that
+ * one is answered, where it is, and its mark goes. One that something else holds keeps its mark (`busy`). `whole`: how
+ * this host left it, checked exactly.
+ */
+async function takeAway(
+  plan: Plan, git: Git, at: number, { path, root }: Member, worktree: { path: string; branch?: string }, branch: string | undefined,
+  whole?: { created: CreatedCheckout; as: BeforeReplacement["checkpoint"] }, moving?: (isolated: string) => Promise<void>,
+): Promise<{ kept: string; busy?: true } | undefined> {
+  const head = await git.output(root, ["rev-parse", "--verify", "--quiet", "HEAD^{commit}"]).catch(() => undefined)
+  const began = beganFrom(plan, at, { path, root })
+  const states = [...head ? [{ head, index: head, work: head }] : [], ...began && bundled(began) ? [began] : []]
+  // The repository may have moved since, which the worktree's own link to it doesn't know yet.
+  if (!whole) await git.output(root, ["worktree", "repair", worktree.path]).catch(() => undefined)
+  const gone = !existsSync(worktree.path)
+  // One deleted since holds nothing: only Git's record of it is left.
+  if (gone) await git.output(root, ["worktree", "remove", "--force", "--force", worktree.path])
+  const left = gone ? undefined : await discardWorktree(git, {
+    path: worktree.path, repoRoot: root, marked: true, moving,
+    check: async (folder) => {
+      if (worktree.branch !== undefined && worktree.branch !== branch) throw new Error("It's on another branch.")
+      await (whole ? verifyMoveCheckpoint(git, folder, whole.as, whole.created, { discard: true }) : verifyOnlyFrom(git, folder, states))
+    },
+  })
+  if (left) {
+    if (!left.busy) await git.output(root, ["worktree", "unlock", left.kept]).catch(() => undefined)
+    hostWarn("returns", left.busy ? "a worktree that couldn't be made whole is held by something else; it's taken away later" : "a worktree that couldn't be made whole is kept, since something changed in it", { move: plan.move, folder: left.kept, error: left.error.message })
+    return left
+  }
+  // Only from where Mako put it: a branch that moved since has someone's commits.
+  if (worktree.branch !== undefined) for (const { head: tip } of states) {
+    if (!await git.succeeds(root, ["update-ref", "-d", `refs/heads/${worktree.branch}`, tip])) continue
+    await git.output(root, ["config", "--remove-section", `branch.${worktree.branch}`]).catch(() => undefined)
+    break
+  }
+  return undefined
+}
+
+/** Takes away the worktrees something held as they were to be (`busy`), which have their mark still; tried again while any is held. */
+async function clearBusy(plan: Plan, { git, threads, write }: Pick<Making, "git" | "threads" | "write">): Promise<void> {
+  const home = plan.continued?.home
+  if (!home) return
+  const own = threads.worktrees().map(({ path }) => path)
+  let busy = false
+  for (const [at, member] of (plan.continued?.members ?? []).entries())
+    for (const worktree of await marksOf(plan, git)) {
+      if (worktree.root !== member.root || own.some((path) => sameFolder(path, worktree.path)) || !existsSync(worktree.path)) continue
+      const left = await takeAway(plan, git, at, member, worktree, worktree.branch)
+      if (left?.busy) busy = true
+      if (!left) for (const folder of [dirname(worktree.path), dirname(dirname(worktree.path))]) await rmdir(folder).catch(() => undefined)
+    }
+  if (busy) return
+  delete home.busy
+  await write(plan)
 }
 
 /** Removes `folder` and each one around it up to `project`, while they're empty. */
