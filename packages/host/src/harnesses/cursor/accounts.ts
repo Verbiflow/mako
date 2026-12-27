@@ -432,7 +432,9 @@ export function createCursorAccountCapability(
         if (!parsed.success) return null
         const { apiKey, expiresAt } = parsed.data
         if (expiresAt !== undefined && !Number.isFinite(Date.parse(expiresAt))) return null
-        return { kind: "native", principal: parseCursorApiKey(apiKey) }
+        if (!parsed.data.email && parsed.data.email !== undefined) return null
+        const principal = parseCursorApiKey(apiKey)
+        return { kind: "native", principal, payload: { ...parsed.data, apiKey: principal }, expiresAt: expiresAt ?? null }
       },
       async create(name, signIn) {
         const store = keys.store(name)

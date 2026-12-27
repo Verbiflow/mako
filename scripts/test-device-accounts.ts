@@ -6,7 +6,7 @@ import os from "node:os"
 import { join } from "node:path"
 import { mock } from "node:test"
 import { fileURLToPath } from "node:url"
-import { agySignInDirectory } from "@mako/sessions"
+import { AGY_RUNS, agySignInDirectory } from "@mako/sessions"
 import { memorySecrets } from "@mako/host/base/secrets"
 import type { ProviderAccountCapability } from "@mako/host/harnesses/account-capability"
 import { HarnessAccounts } from "@mako/host/harnesses/accounts"
@@ -19,6 +19,8 @@ import { createCursorAccountCapability } from "@mako/host/harnesses/cursor/accou
 import { CursorSdkAuth } from "@mako/host/harnesses/cursor/sdk/auth"
 import { CursorCredentialStore, CursorAccountKeys } from "@mako/host/harnesses/cursor/sdk/credentials"
 import { createDevinAccountCapability } from "@mako/host/harnesses/devin/accounts"
+import { DeviceSignInSync } from "@mako/host/harnesses/device-sign-in-sync"
+import { DeviceSignInsReadSchema } from "@mako/protocol/device-sign-ins"
 import { deviceAccounts } from "@mako/host/harnesses/device-accounts"
 import { DiscoveryProcesses } from "@mako/host/harnesses/discovery-process"
 import { grokAccountCapability, grokKeyEnvironment } from "@mako/host/harnesses/grok/accounts"
@@ -86,7 +88,14 @@ else process.exit(1)
   await destination.credentials.save({ ...saved, apiKey: key() })
   const localKey = (await destination.credentials.load())?.apiKey
   for (const provider of ["antigravity", "claude", "grok"]) await source.accounts.addApiKey(provider, key())
-  for (const [name, auth] of [[first, { tokens: { account_id: "workspace", access_token: key(), refresh_token: "source-only" } }], [apiKeyAccountName(), { OPENAI_API_KEY: key() }]] as const) {
+  const token = (sub: string) => "test." + Buffer.from(JSON.stringify({ sub, chatgpt_account_id: "workspace" })).toString("base64url") + ".example"
+  const login = (sub: string) => ({ tokens: { account_id: "workspace", access_token: token(sub), refresh_token: "source-only" } })
+  for (const [name, auth] of [
+    [first, login("alice")], [second, login("bob")], [apiKeyAccountName(), { OPENAI_API_KEY: key() }],
+    ["account-33333333", { tokens: { account_id: "workspace", access_token: key() } }],
+    ["account-44444444", { OPENAI_API_KEY: key(), tokens: { refresh_token: key() } }],
+    ["account-55555555", { tokens: { access_token: token("alice"), id_token: token("bob") } }],
+  ] as const) {
     const dir = source.root.dir("codex", name)
     await mkdir(dir, { recursive: true })
     await writeFile(join(dir, "auth.json"), JSON.stringify(auth))
@@ -113,7 +122,37 @@ else process.exit(1)
   process.env.GEMINI_HOME = sourceGemini
   runAs("win32")
   const entries = await source.sync().list()
-  assert.equal(entries.length, 13)
+  assert.equal(entries.length, 14)
+  const team = entries.filter(entry => entry.harness === "codex" && entry.kind === "chain")
+  assert.deepEqual(team.map(entry => entry.account).sort(), [first, second])
+  assert.equal(new Set(team.map(entry => entry.id)).size, 2)
+  const codex = source.registry.get("codex")
+  assert.ok(codex)
+  const profiles = (await codex.listAccounts(null)).filter(row => row.name === first || row.name === second)
+  assert.equal(new Set(profiles.map(row => row.identity)).size, 2)
+  const receiver = device("malformed")
+  await receiver.credentials.save(saved)
+  assert.ok(await receiver.sync().apply(team))
+  await receiver.root.writeSelection("codex", first)
+  const revision = randomUUID()
+  const peers = entries.map(({ account, id, kind, signIn }) => ({ account, id, kind, signIn })).map(entry => {
+    if (entry.signIn.harness === "codex" && entry.account === first) return entry
+    if (entry.signIn.harness === "cursor") return { ...entry, signIn: { ...entry.signIn, payload: { apiKey: "short" } } }
+    return { ...entry, signIn: { ...entry.signIn, payload: { ...entry.signIn.payload, unexpected: true } } }
+  })
+  let sent = 0
+  const check = new DeviceSignInSync(receiver.sync(), {
+    deviceSignIns: async known => DeviceSignInsReadSchema.parse({ mine: null, revision, peers: known === revision ? undefined : peers }),
+    publishDeviceSignIns: async write => { sent += write.entries.length },
+  }, () => {})
+  await check.check(() => false)
+  await check.check(() => false)
+  assert.equal(sent, 2, "bad peer entries cannot prevent publication even at the same revision")
+  assert.equal(await receiver.sync().isImported("codex", second), false)
+  assert.equal(await receiver.sync().isImported("codex", first), true)
+  assert.equal(await receiver.root.readSelection("codex"), first)
+  assert.ok((await readFile(join(receiver.root.dir("codex", first), "auth.json"), "utf8")).includes(token("alice")))
+  for (const name of ["claude", "devin", "cursor", "antigravity", "grok"]) assert.equal(await receiver.sync().isImported(name, first), false)
   assert.ok(!JSON.stringify(entries).includes("source-only"))
   assert.ok(entries.every(entry => entry.account !== "default"))
   process.env.GEMINI_HOME = targetGemini
@@ -148,7 +187,25 @@ else process.exit(1)
   await destination.keys.store(first).save({ ...saved, apiKey: key() })
   await destination.root.writeSelection("claude", second)
   await assert.rejects(destination.sync("signed-out").apply(entries))
-  assert.ok(await destination.sync("signed-out").apply([]))
+  const run = join(targetGemini, AGY_RUNS, agySignInDirectory(first), "active")
+  await mkdir(run, { recursive: true })
+  await writeFile(join(run, "state"), "active")
+  await destination.root.writeSelection("antigravity", first)
+  const active = await destination.accounts.launch("antigravity", process.env, { holder: { kind: "run" }, account: first })
+  assert.ok(active.hold)
+  const withdrawal = destination.sync("signed-out").apply([])
+  assert.ok(await withdrawal)
+  assert.equal(await destination.sync("signed-out").clearForeign?.(), false)
+  await destination.accounts.completePendingRemovals()
+  assert.equal(await destination.accounts.keep("antigravity", first), false)
+  await assert.rejects(destination.accounts.assertLaunch("antigravity", active, first))
+  await assert.rejects(destination.accounts.launch("antigravity", process.env, { account: first }), /being removed/)
+  await assert.rejects(destination.accounts.launch("antigravity", process.env), /being removed/)
+  assert.equal(await readFile(join(run, "state"), "utf8"), "active")
+  active.hold.release()
+  await destination.accounts.completePendingRemovals()
+  await assert.rejects(readFile(join(run, "state")), { code: "ENOENT" })
+  assert.equal(await destination.root.readSelection("antigravity"), first)
   assert.equal(await destination.root.readSelection("claude"), second, "a withdrawal never switches the selection")
   assert.equal(await target.isImported("claude", second), false)
   assert.ok((await readFile(join(destination.root.dir("claude", first), ".claude.json"), "utf8")).includes("existing"))
@@ -160,7 +217,10 @@ else process.exit(1)
   assert.ok(await pending.apply(claudeOnly))
   assert.equal(await pending.clearForeign?.(), false)
   await isolated.root.writeSelection("claude", first)
-  const offline = claudeOnly.map(entry => ({ ...entry, signIn: { ...entry.signIn, expiresAt: new Date(0).toISOString() } }))
+  const offline = claudeOnly.map(entry => ({ ...entry, signIn: {
+    ...entry.signIn, expiresAt: new Date(1).toISOString(),
+    payload: { account: entry.signIn.payload.account, oauth: { accessToken: key(), expiresAt: 1 } },
+  } }))
   assert.ok(await pending.apply(offline))
   assert.equal(await isolated.accounts.deviceAccountReady("claude", first), false, "a peer cannot renew expired access offline")
   assert.equal(await isolated.sync("one").apply(offline), false)
@@ -170,11 +230,34 @@ else process.exit(1)
   assert.ok(await isolated.sync("two").clearForeign?.())
   assert.equal(await pending.isImported("claude", first), false)
 
+  // A holder on another host exits before its release callback can finish removal.
+  const crashed = device("restart")
+  assert.ok(await crashed.sync().apply(team))
+  await crashed.root.writeSelection("codex", first)
+  const otherHost = mock.method(crashed.accounts.holds, "heldElsewhere", async () => true)
+  assert.ok(await crashed.sync().apply([]))
+  assert.equal(await crashed.sync().apply([]), false)
+  otherHost.mock.restore()
+  const replaced = join(crashed.root.dir("codex", second), "auth.json")
+  await writeFile(replaced, JSON.stringify(login("replacement")))
+  const restarted = device("restart")
+  await restarted.accounts.completePendingRemovals()
+  await assert.rejects(readFile(join(restarted.root.dir("codex", first), "auth.json")), { code: "ENOENT" })
+  assert.ok((await readFile(replaced, "utf8")).includes(token("replacement")))
+  assert.equal(await restarted.root.readSelection("codex"), first)
+  assert.equal(await restarted.sync().apply([]), false)
+  assert.ok(await restarted.sync().apply(team))
+  assert.ok((await readFile(join(restarted.root.dir("codex", first), "auth.json"), "utf8")).includes(token("alice")))
+
   // A credential owned here may need renewal even when Settings has never asked for usage.
   const owner = source.registry.get("claude")
   assert.ok(owner)
   const expired = async () => writeFile(join(source.root.dir("claude", second), ".credentials.json"),
     JSON.stringify({ claudeAiOauth: { accessToken: key(), refreshToken: "source-only", expiresAt: Date.now() - 1000 } }))
+  const reconnect = device("reconnect")
+  await reconnect.sync().apply(claudeOnly)
+  await reconnect.root.writeSelection("claude", second)
+  const held = reconnect.accounts.holds.hold("claude", second, { kind: "run" })
   await expired()
   let probes = 0
   owner.refreshForExport = async name => {
@@ -187,11 +270,22 @@ else process.exit(1)
   const hasWork = async (mayRefresh?: () => boolean) =>
     (await source.sync().list(mayRefresh)).some(entry => entry.harness === "claude" && entry.account === second)
   assert.equal(await hasWork(() => false), false)
+  const published = async () => (await source.sync().list(() => false)).filter(entry => entry.harness === "claude")
+  assert.ok(await reconnect.sync().apply(await published()))
+  assert.equal(await reconnect.accounts.deviceAccountReady("claude", second), false)
+  assert.equal(await reconnect.sync().apply(await published()), false)
+  held.release()
+  await reconnect.accounts.completePendingRemovals()
+  assert.equal(await reconnect.sync().apply(await published()), false)
+  assert.equal(await reconnect.accounts.deviceAccountReady("claude", second), false)
   assert.equal(probes, 0, "the gateway already handles this login")
   assert.deepEqual(await Promise.all([hasWork(), hasWork()]), [false, false])
   assert.equal(probes, 1, "overlapping checks and an ambiguous result cannot immediately replay a renewal")
   await expired()
   assert.ok(await hasWork())
+  assert.ok(await reconnect.sync().apply(await published()))
+  assert.equal(await reconnect.root.readSelection("claude"), second)
+  assert.ok(await reconnect.accounts.deviceAccountReady("claude", second))
   assert.equal(probes, 2, "a different credential has its own renewal and the new access is read back")
   await writeFile(join(source.root.dir("claude", second), ".credentials.json"), "{broken")
   await assert.rejects(source.sync().list(), { message: "A device sign-in could not be read." })

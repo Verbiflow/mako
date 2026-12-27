@@ -268,7 +268,9 @@ export function antigravityAccounts(root: AccountRoot, secrets: Secrets) {
       identity(payload) {
         const parsed = DeviceSignIn.safeParse(payload)
         if (!parsed.success) return null
-        return { kind: "chain", principal: parsed.data.auth_method + ":" + parsed.data.id_token_email.toLowerCase() }
+        const expiresAt = instant(parsed.data.token.expiry)
+        if (parsed.data.token.expiry !== undefined && !expiresAt) return null
+        return { kind: "chain", principal: parsed.data.auth_method + ":" + parsed.data.id_token_email.toLowerCase(), payload: parsed.data, expiresAt }
       },
       create: (name, signIn) => root.imported("antigravity", name, async dir => {
         const base = childProcessEnv(process.env)

@@ -34,7 +34,9 @@ export interface DeviceAccountAdapter {
   /** Use local metadata where the Settings list would start a process or ask a server. */
   list?(): Promise<HarnessAccount[]>
   read(name: string): Promise<CloudSignInExport | null>
-  identity(payload: CloudSignInPayload): { kind: DeviceAccount["kind"]; principal: string } | null
+  identity(payload: CloudSignInPayload): { kind: DeviceAccount["kind"]; principal: string; payload: CloudSignInPayload; expiresAt: string | null } | null
+  /** Fields a renewal actually replaces when profile metadata lives separately. */
+  access?(payload: CloudSignInPayload): JsonValue
   create(name: string, signIn: CloudSignInExport): Promise<void>
   update?(name: string, signIn: CloudSignInExport): Promise<void>
 }
@@ -45,7 +47,7 @@ const Origins = z.lazy(() => z.array(z.object({
   account: z.string().refine(name => accountName.test(name) || isApiKeyAccount(name)),
   scope: z.string(),
   id: z.string(),
-  written: z.string(),
+  written: z.string().optional(),
   previous: z.string().optional(),
 })))
 
@@ -91,15 +93,26 @@ function savedKey(payload: CloudSignInPayload): string | null {
 function identify(capability: SelectableAccountCapability, account: string, signIn: CloudSignIn): DeviceAccount | null {
   const { payload } = signIn
   const key = capability.cloudSignIn?.keySignIn && savedKey(payload)
-  const identity = key ? { kind: "key" as const, principal: key } : capability.deviceAccounts?.identity(payload)
-  if (!identity?.principal) return null
+  const identity = key ? { kind: "key" as const, principal: key, payload, expiresAt: null } : capability.deviceAccounts?.identity(payload)
+  if (!identity?.principal || identity.expiresAt !== signIn.expiresAt) return null
   const harness = capability.provider
   const { kind, principal } = identity
   const id = digest([harness, kind, principal])
-  return { harness, account, id, kind, signIn }
+  return { harness, account, id, kind, signIn: { ...signIn, payload: identity.payload } }
 }
 
-async function read(capability: SelectableAccountCapability, row: HarnessAccount): Promise<DeviceAccount | null> {
+function stampOf(capability: SelectableAccountCapability, entry: DeviceAccount): string {
+  const { payload } = entry.signIn
+  return digest(capability.deviceAccounts?.access?.(payload) ?? payload)
+}
+
+/** A delayed deletion must still be for the same access, even after a host restart. */
+export async function deviceCredentialMatches(capability: SelectableAccountCapability, name: string, expected: string): Promise<boolean> {
+  const entry = await read(capability, { name })
+  return !!entry && digest([entry.id, stampOf(capability, entry)]) === expected
+}
+
+async function read(capability: SelectableAccountCapability, row: Pick<HarnessAccount, "name" | "email">): Promise<DeviceAccount | null> {
   try {
     const { name } = row
     const value = isApiKeyAccount(name) && capability.cloudSignIn?.keySignIn
@@ -148,7 +161,7 @@ export function deviceAccounts(
         const imports = await origins(harness)
         const entries: DeviceAccount[] = []
         for (const row of await rows(capability)) {
-          if (row.source !== "mako" || row.signedOut || row.missing || removing(harness, row.name) || imports.some(item => item.account === row.name)) continue
+          if (row.source !== "mako" || row.signedOut || row.missing || removing(harness, row.name) || imports.some(item => item.account === row.name && item.written)) continue
           const entry = await read(capability, row)
           if (!entry || entries.some(other => other.id === entry.id)) continue
           if (entry.account === "default") entry.account = "saved-" + entry.id.slice(0, 16)
@@ -188,9 +201,9 @@ export function deviceAccounts(
       wanted.set(entry.id, entry)
     }
     const selected = await root.readSelection(harness)
-    const returning = new Map<string, string>()
-    const free = (name: string, id: string) => (name !== selected || returning.get(id) === name) && !listed.some(row => row.name === name)
-      && !owned.some(origin => origin.account === name) && !existsSync(root.dir(harness, name)) && !removing(harness, name)
+    const free = (name: string, reservation?: typeof owned[number]) => (name !== selected || reservation?.account === name)
+      && !listed.some(row => row.name === name) && !owned.some(origin => origin.account === name && origin !== reservation)
+      && !existsSync(root.dir(harness, name)) && !removing(harness, name)
     const save = () => {
       ensureCurrent()
       return publishFile(path(harness), JSON.stringify(owned), { mode: 0o600, dirMode: 0o700 })
@@ -209,20 +222,15 @@ export function deviceAccounts(
       const name = origin.account
       const here = local.get(name)
       const next = origin.scope === scope ? wanted.get(origin.id) : undefined
-      // While the owner is offline, remove expired access but remember which local pin belongs to this identity.
-      const offline = origin.scope === scope && !next && incoming.some(entry => entry.id === origin.id)
-      if (!here && !listed.some(row => row.name === name)) {
-        if (offline) continue
-        if (next) returning.set(origin.id, name)
-      }
-      const stamp = here && digest(here.signIn.payload)
-      if (here && here.id === origin.id && (origin.written === stamp || origin.previous === stamp)) {
-        if (next) {
+      const absent = !here && !listed.some(row => row.name === name)
+      const stamp = here && stampOf(capability, here)
+      if (here && stamp && here.id === origin.id && (origin.written === stamp || origin.previous === stamp)) {
+        if (next && !removing(harness, name)) {
           wanted.delete(origin.id)
-          if (!adapter?.update || stamp === digest(next.signIn.payload)) continue
+          if (!adapter?.update || stamp === stampOf(capability, next)) continue
           if (next.signIn.expiresAt && here.signIn.expiresAt && Date.parse(next.signIn.expiresAt) < Date.parse(here.signIn.expiresAt)) continue
           origin.previous = stamp
-          origin.written = digest(next.signIn.payload)
+          origin.written = stampOf(capability, next)
           await save()
           ensureCurrent()
           await adapter.update(name, next.signIn)
@@ -233,11 +241,25 @@ export function deviceAccounts(
           continue
         }
         ensureCurrent()
-        await capability.removeAccount(name)
-        accounts.usage.forget(harness, name)
+        if (await accounts.withdrawImport(capability, name, digest([here.id, stamp]))) changed = true
+        if (removing(harness, name)) {
+          wanted.delete(origin.id)
+          continue
+        }
         local.delete(name)
-        changed = true
-        if (offline) continue
+      } else if (!absent) {
+        owned.splice(index, 1)
+        await save()
+        continue
+      }
+      // The owner omits expired grants. Reserve only the identity and name for a fresh grant in this enrollment.
+      if (origin.scope === scope) {
+        if (origin.written) {
+          delete origin.written
+          delete origin.previous
+          await save()
+        }
+        continue
       }
       owned.splice(index, 1)
       await save()
@@ -245,11 +267,13 @@ export function deviceAccounts(
     for (const entry of wanted.values()) {
       if ([...local.values()].some(other => other.id === entry.id)) continue
       const safe = entry.kind === "key" ? isApiKeyAccount(entry.account) : accountName.test(entry.account)
-      const preferred = returning.get(entry.id) ?? (safe ? entry.account : undefined)
-      const name = preferred && free(preferred, entry.id) ? preferred : entry.kind === "key" ? apiKeyAccountName() : "account-" + randomUUID().slice(0, 8)
-      if (!free(name, entry.id)) throw new Error("A device account name was taken.")
+      const reservation = owned.find(item => item.id === entry.id && item.scope === scope && !item.written)
+      const preferred = reservation?.account ?? (safe ? entry.account : undefined)
+      const name = preferred && free(preferred, reservation) ? preferred : entry.kind === "key" ? apiKeyAccountName() : "account-" + randomUUID().slice(0, 8)
+      if (!free(name, reservation)) throw new Error("A device account name was taken.")
       // Record ownership before creating a visible profile, including across a crash between these writes.
-      owned.push({ scope, account: name, id: entry.id, written: digest(entry.signIn.payload) })
+      if (reservation) owned.splice(owned.indexOf(reservation), 1)
+      owned.push({ scope, account: name, id: entry.id, written: stampOf(capability, entry) })
       await save()
       ensureCurrent()
       const key = savedKey(entry.signIn.payload)
@@ -268,29 +292,34 @@ export function deviceAccounts(
       let changed = false
       for (const capability of selectable()) {
         if (!(await origins(capability.provider)).some(origin => origin.scope !== scope)) continue
-        if (await accounts.changing(capability.provider, null, () => reconcile(capability, [], true))) changed = true
+        if (await accounts.changing(capability.provider, null, () => reconcile(capability, [], true), true)) changed = true
       }
       return changed
     },
     async isImported(harness, account) {
-      return !!capabilities.get(harness) && (await origins(harness)).some(item => item.account === account)
+      return !!capabilities.get(harness) && (await origins(harness)).some(item => item.account === account && item.written)
     },
     async apply(entries) {
       ensureCurrent()
       if (scope === "signed-out" && entries.length) throw new Error("This device has signed out.")
       const providers = selectable()
+      const valid: DeviceAccount[] = []
       for (const entry of entries) {
         const capability = providers.find(provider => provider.provider === entry.harness)
-        if (!capability) continue
-        const verified = identify(capability, entry.account, CloudSignInSchema.parse(entry.signIn))
-        if (entry.harness !== entry.signIn.harness || !verified || verified.id !== entry.id || verified.kind !== entry.kind)
-          throw new Error("A device account has an invalid sign-in.")
+        if (!capability || entry.harness !== entry.signIn.harness) continue
+        try {
+          const verified = identify(capability, entry.account, CloudSignInSchema.parse(entry.signIn))
+          if (verified?.id === entry.id && verified.kind === entry.kind && digest(verified.signIn.payload) === digest(entry.signIn.payload))
+            valid.push(verified)
+        } catch {
+          // A peer's malformed credential must neither block withdrawals nor reach the logs.
+        }
       }
       let changed = false
       for (const capability of providers) {
-        const incoming = entries.filter(entry => entry.harness === capability.provider)
+        const incoming = valid.filter(entry => entry.harness === capability.provider)
         if (!incoming.length && !(await origins(capability.provider)).length) continue
-        if (await accounts.changing(capability.provider, null, () => reconcile(capability, incoming))) changed = true
+        if (await accounts.changing(capability.provider, null, () => reconcile(capability, incoming), true)) changed = true
       }
       ensureCurrent()
       return changed

@@ -425,7 +425,11 @@ export function createDevinAccountCapability(root: AccountRoot): SelectableAccou
       identity(payload) {
         const parsed = DevinSignInSchema.safeParse(payload)
         const key = parsed.success && devinCredential(parsed.data.credentials, "windsurf_api_key")
-        return key ? { kind: "native", principal: key } : null
+        if (!key || /[\s\0]/.test(key)) return null
+        // Never install a peer-controlled endpoint for credentialed requests.
+        const server = devinCredential(parsed.data.credentials, "api_server_url")
+        if (server && server !== "https://server.codeium.com") return null
+        return { kind: "native", principal: key, payload: { credentials: "windsurf_api_key = " + JSON.stringify(key) }, expiresAt: null }
       },
       create: (name, signIn) => root.imported("devin", name, async dir => {
         if (!await devinCloudSignIn.adopt!(signIn.payload, { XDG_DATA_HOME: join(dir, "data") })) throw new Error("Devin's sign-in changed.")
