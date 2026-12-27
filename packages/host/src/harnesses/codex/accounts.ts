@@ -698,6 +698,24 @@ export function codexAccountCapability(root: AccountRoot, processes: DiscoveryPr
       reason: "ChatGPT, the Codex CLI and Codex in an editor spend the same plan limits, on this computer or any other.",
       read: (name) => usageElsewhere(root, name),
     },
+    deviceAccounts: {
+      env: name => ({ CODEX_HOME: name === "default" ? join(homedir(), HOME) : root.dir("codex", name) }),
+      read(name) { return codexCloudSignIn.chain!(this.env!(name)) },
+      identity(payload) {
+        const auth = objectValue(payload.auth)
+        const key = stringValue(auth?.OPENAI_API_KEY)
+        const login = parseCodexAuthValue(auth)
+        if (key) return !login.accessToken && !/\s/.test(key) ? { kind: "key", principal: key } : null
+        const principal = login.accountId ?? jwtClaims(login.idToken).accountId
+        return login.accessToken && principal && codexRefreshToken(payload) ? { kind: "chain", principal } : null
+      },
+      create: (name, signIn) => root.imported("codex", name, async dir => {
+        const home = join(homedir(), HOME)
+        await recordAccountHome(dir, home)
+        await managedCodexConfig(home, dir, isApiKeyAccount(name) ? "openai-key" : true)
+        await replaceFile(join(dir, "auth.json"), JSON.stringify(signIn.payload.auth))
+      }),
+    },
     cloudSignIn: codexCloudSignIn,
     credentialRevision: async (name, _env, hold = unheld) => {
       const home = name === "default" ? join(homedir(), HOME) : null

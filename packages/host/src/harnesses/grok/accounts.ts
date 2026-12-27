@@ -417,6 +417,18 @@ export function grokAccountCapability(root: AccountRoot, processes: DiscoveryPro
       principalFingerprint(await readOptionalFile(name === "default" ? grokAuthPath(env) : accountAuthPath(root, name)), GrokPrincipal),
     accountUsage: (name) => accountUsage(root, processes, name),
     shownReads: { everyMs: 5 * 60_000, reason: "Each read of its billing starts a Grok agent and opens a session on it." },
+    deviceAccounts: {
+      env: name => name === "default" ? process.env : { GROK_AUTH_PATH: accountAuthPath(root, name) },
+      read(name) { return grokCloudSignIn.chain!(this.env!(name)) },
+      identity(payload) {
+        const [login] = xaiEntries(objectValue(payload.auth) ?? {})
+        if (!login?.entry.email || !GrokEntrySchema.safeParse(login.entry).success || !grokRefreshToken(payload)) return null
+        return { kind: "chain", principal: JSON.stringify([login.entry.user_id ?? login.entry.email, login.entry.team_id]) }
+      },
+      create: (name, signIn) => root.imported("grok", name, async () => {
+        if (!await grokMirror.write({ GROK_AUTH_PATH: accountAuthPath(root, name) }, signIn, null)) throw new Error("Grok's sign-in changed.")
+      }),
+    },
     cloudSignIn: grokCloudSignIn,
   }
 }

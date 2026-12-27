@@ -843,6 +843,25 @@ export function claudeAccountCapability(root: AccountRoot): SelectableAccountCap
       reason: localWords("Claude on the web, the desktop app and the phone spend the same plan limits and leave nothing on this Mac."),
       read: async (name) => usageForEnv(await usageEnv(root, name), false),
     },
+    deviceAccounts: {
+      env: name => accountBase(root, name),
+      read: name => claudeCloudSignIn.chain!(accountBase(root, name)),
+      identity(payload) {
+        const signIn = ClaudeSignInSchema.safeParse(payload)
+        const principal = claudeMirror.principal(payload)
+        if (!signIn.success || !principal || !claudeRefreshToken(payload)) return null
+        const organization = stringValue(signIn.data.account?.organizationUuid)
+        return { kind: "chain", principal: JSON.stringify([organization, principal]) }
+      },
+      create: (name, signIn) => root.imported("claude", name, async dir => {
+        const env = accountBase(root, name)
+        // A scoped Keychain item can outlive its folder. Never take it over.
+        if (await readCredentials(env) !== null) throw new Error("Claude already has a sign-in here.")
+        await recordAccountHome(dir, join(homedir(), HOME))
+        await replaceFile(join(dir, ".claude.json"), JSON.stringify({ hasCompletedOnboarding: true, oauthAccount: signIn.payload.account }))
+        if (!await claudeMirror.write(env, signIn, null)) throw new Error("Claude's sign-in changed.")
+      }),
+    },
     cloudSignIn: claudeCloudSignIn,
     credentialRevision: async (name, base = process.env, hold = unheld) => {
       const env = accountBase(root, name, base)

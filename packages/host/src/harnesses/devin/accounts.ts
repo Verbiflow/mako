@@ -416,6 +416,22 @@ export function createDevinAccountCapability(root: AccountRoot): SelectableAccou
     credentialRevision: (name, env = process.env) =>
       credentialFileFingerprint(name === "default" ? devinCredentialsPath(env) : accountCredentials(root, name)),
     accountUsage: (name) => usageFor(readings, name === "default" ? devinCredentialsPath(process.env) : accountCredentials(root, name)),
+    deviceAccounts: {
+      list: async () => [
+        { harness: "devin", name: "default", source: "cli", active: false, dir: devinCredentialsPath(process.env) },
+        ...await managedAccounts(root, null),
+      ],
+      read: name => devinCloudSignIn.export(name === "default" ? process.env : { XDG_DATA_HOME: join(accountRoot(root, name), "data") }),
+      identity(payload) {
+        const parsed = DevinSignInSchema.safeParse(payload)
+        const key = parsed.success && devinCredential(parsed.data.credentials, "windsurf_api_key")
+        return key ? { kind: "native", principal: key } : null
+      },
+      create: (name, signIn) => root.imported("devin", name, async dir => {
+        if (!await devinCloudSignIn.adopt!(signIn.payload, { XDG_DATA_HOME: join(dir, "data") })) throw new Error("Devin's sign-in changed.")
+        if (signIn.label) await publishFile(identityPath(root, name), JSON.stringify({ email: signIn.label }), { mode: 0o600 })
+      }),
+    },
     cloudSignIn: devinCloudSignIn,
   }
 }
