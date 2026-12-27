@@ -37,14 +37,18 @@ doesn’t authorize sharing with devices. You can stop cloud sharing without tur
 
 An enrolled device keeps a separate profile for each shared login it receives. The local selection stays as it was,
 even when an imported login goes away. A name collision gets a fresh local name. The provider's account and
-organization or workspace identify a login across renewals. Two different saved keys remain distinct, even when
-they belong to the same email address.
+organization or workspace identify a login across renewals. Codex requires both a user ID and a workspace ID.
+Two different saved keys remain distinct, even when they belong to the same email address.
 
 The source shares access and keeps its refresh token. It checks expiring access even while Settings is closed.
 If the source is offline when access expires, that copy stops working until the source renews and shares access
-again. The receiving device keeps the pin for that identity while it waits.
+again. The receiving device reserves the pin after expiry. Only the same identity from the same enrollment
+can reclaim it.
+
 A device records which copies it imported and the enrollment they came from. It never publishes those copies back.
-When sharing ends, Mako removes unchanged copies and leaves any login the person replaced here alone.
+When the device receives a withdrawal, it immediately blocks new launches with that login. Active work keeps
+its files until it releases them. Mako then removes unchanged copies and leaves any login the person replaced
+here alone.
 
 Cursor's saved default key arrives as a named account. A shell variable, the terminal's own login, OpenCode's
 observed provider database and Google Cloud Application Default Credentials stay outside this set. Antigravity's
