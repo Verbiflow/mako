@@ -175,33 +175,54 @@ function below(found: Found, separator: string): Below {
  * Before a quote that opens a string of JSON, or of an object as Python and Node print it: `{`, `[`, `,`, or a key's `:`.
  * What an error says before a path isn't a key (`Error: "C:/app\tsconfig.json"`, `does not exist: '…'`).
  */
-const OPENS_STRING = /(?:[,[{]|(?<!\w \w{1,60}|^\w{0,60}error):)\s*$/im
+const OPENS_STRING = /(?:[,[{]|(?<!\w \w{1,60}|^\w{0,60}error):)\s*(?![^])/im
 
 /** Before a quote that opens a string of a shell line or a sentence: a space, `=`, `(`, `+`, or an option (`-d','`). After a letter it's an apostrophe. */
 const OPENS_WORDS = /(?:^|[\s=(+]|\s-\w+)$/
 
 /**
+ * After a quote that closes: a space, a mark, another quote or the end. So the second `'` of `tr '[' ']'` closes its
+ * words, and the first `"` of `["C:/app"]` opens a string even where a stray `"` came before it.
+ */
+const ENDS = /$|[\s,;:.)\]}|&+"']/y
+
+/** What Node prints in backticks, up to the one that closes it: only a string that holds both other quotes. */
+const BACKTICKED = /`(?=[^`\n]*')(?=[^`\n]*")[^`\n]*`/y
+
+/**
  * Whether a printed string (`OPENS_STRING`) holds each place asked about, in order. A printed string ends at its own
- * quote and nowhere else: the other kind in it (`don't`, `['a', 'b']`) is what it says. Quoted words end at theirs too,
- * so the `'` that closes `','` opens nothing, but a printed string may start in them (`say '{"stdout":"…"}'`).
+ * quote and nowhere else: the other kinds in it (`don't`, `['a', 'b']`) are what it says. Quoted words end at theirs too,
+ * so the `'` that closes `','` opens nothing, but a printed string may start in them (`say '{"stdout":"…"}'`), and they
+ * go on after it.
  */
 function printedStrings(text: string): (index: number) => boolean {
-  const marks = /\\.|["'\n]/g
+  const marks = /\\.|["'`\n]/g
   let mark = marks.exec(text)
-  /** The string it's in, if any. */
-  let open: { quote: string; printed: boolean } | undefined
+  /** The quote of the printed string it's in, and those of the words around it, the outer first (`bash -c "cut -d',' a"`). */
+  let string: string | undefined
+  let words: string[] = []
+  const left = (quote: string) => (words = words.slice(0, words.indexOf(quote)))
   return (index) => {
     for (; mark && mark.index < index; mark = marks.exec(text)) {
       const [said] = mark
-      if (said === "\n" || said === open?.quote) open = undefined
-      else if (said.length > 1 || open?.printed) continue
+      if (said === "\n") {
+        string = undefined
+        words = []
+      } else if (said === string) {
+        // A string of the words' own quote can't be in them: theirs was a stray one.
+        if (words.includes(said)) left(said)
+        string = undefined
+      } else if (string || said.length > 1) continue
       else {
         const before = text.slice(Math.max(0, mark.index - 80), mark.index)
-        if (OPENS_STRING.test(before)) open = { quote: said, printed: true }
-        else if (!open && OPENS_WORDS.test(before)) open = { quote: said, printed: false }
+        const within = words.includes(said)
+        const opens = said === "`" ? at(BACKTICKED, text, mark.index) : !within || !at(ENDS, text, mark.index + 1)
+        if (opens && OPENS_STRING.test(before)) string = said
+        else if (within) left(said)
+        else if (said !== "`" && OPENS_WORDS.test(before)) words.push(said)
       }
     }
-    return open?.printed ?? false
+    return string !== undefined
   }
 }
 
