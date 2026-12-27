@@ -4,7 +4,7 @@ import { captureLeaving, checkoutWork, SecretScan, unpushedSecret } from "./clou
 import { mapThere, placedInCloud, sessionThere, thereOf } from "./cloud-place.js"
 import { cloudHolds, cloudRootOf } from "../contracts/cloud-folder.js"
 import { historyFor } from "../attribution/index.js"
-import { askingOf, bundled, ContinuedGaveSchema, ContinuedHomeSchema, ContinuedMemberSchema, continuedPlace, finishHome, HeldAnswerSchema, makeHome, putPlace, settleContinued, type ContinuedGave } from "./continued-checkout.js"
+import { askingOf, bundled, ContinuedGaveSchema, ContinuedHomeSchema, ContinuedMemberSchema, continuedPlace, finishHome, heldThere, makeHome, putPlace, settleContinued, type ContinuedGave } from "./continued-checkout.js"
 import { memberPath, projectMembers } from "./placed-checkouts.js"
 import { checkProjectSlots } from "./device-project.js"
 import { MoveBases, moveHistory, moveAccount, moveProject, temporaryMove, TransferScope } from "./move-bytes.js"
@@ -1351,7 +1351,7 @@ export class CloudMoves {
       const threads = this.#options.threads()
       if (!threads) throw new Error("The Thread store isn't open.")
       const holds = async (at: Plan) =>
-        HeldAnswerSchema.parse(decodeRuntimeValue(await this.#options.cloud.callThread(at.cloudThread, "mako:move-follow", [{ folder: thereOf(at, at.folder) }]))).repositories.map(({ path }) => path)
+        heldThere(await this.#options.cloud.callThread(at.cloudThread, "mako:move-follow", [{ folder: thereOf(at, at.folder) }]), at.continued?.members?.length ?? 1)
       return await makeHome(plan, { ...this.#reading(plan), threads, write: (next) => this.#write(next), holds }, project) ?? plan
     })
   }

@@ -201,7 +201,7 @@ async function world(name: string, { repositories, own, began, unsaid, lost, unr
   }
   const ask = async (_thread: string, channel: string, args: readonly unknown[]): Promise<EncodedValue> => {
     const each = await Promise.all((said.names ?? taken).map(async (repository) => ({ path: inside(thereRoot, repository), url: url(repository), checkpoint: await capture(repository) })))
-    if (channel === "mako:move-follow") return encodeRuntimeValue({ repositories: each.map(({ path, checkpoint }) => ({ path, checkpoint })) })
+    if (channel === "mako:move-follow") return encodeRuntimeValue({ repositories: each.map(({ path, checkpoint }) => ({ path, checkpoint })), ...!said.names && { all: true } })
     if (channel === "mako:move-stay") return encodeRuntimeValue({ stayed: true })
     if (said.working) throw new Error("a turn runs there")
     assert.equal(channel, "mako:move-depart")
@@ -272,6 +272,8 @@ async function world(name: string, { repositories, own, began, unsaid, lost, unr
     back: (options?: ThreadReturnOptions) => returns.bringBack(conversation, MoveIdSchema.parse(randomUUID()), options),
     follows: () => follow.follow(cloudThread),
     isHere: () => threads.execution(placed.session)?.state === "here",
+    /** How many returns the cloud was asked to begin. */
+    asked: () => records.size,
     rows: () => threads.worktrees().filter((row) => row.thread === placed.thread).map(({ path, repoRoot, branch }) => ({ path, repoRoot, branch })),
     /** A repository of the Thread's here: its last commit's words, its branch, what's in no commit, and its two files. */
     reads: (repository: string) => {
@@ -1001,6 +1003,24 @@ check("a machine that sends only the first repository", async () => {
   assert.ok(!w.isHere())
   w.said.names = undefined
   assert.deepEqual(await w.back(), { kind: "back" })
+})
+// Nothing says what the cloud began from, and its machine names the first repository only, as an older Mako's does
+// whatever it has: its work in the other would go with it. It isn't asked to let anything go, and here nothing is made.
+for (const own of [true, false]) for (const extra of [{ unsaid: true }, { lost: true, unrecorded: true }] as const) check(`an older machine, nothing said of its beginning, ${own ? "its own worktrees" : "the main checkout"}${"lost" in extra ? ", its answer lost" : ""}`, async () => {
+  const w = await world(`older-${own}-${"lost" in extra}`, { repositories: ["web", "api"], own, began: "checkpoints", ...extra })
+  await w.join()
+  w.said.names = ["api"]
+  const before = own ? w.ordered.map(w.reads) : []
+  const outcome = await w.back()
+  assert.ok(outcome.kind === "stayed" && /older Mako, which can send back only the first/.test(outcome.reason), JSON.stringify(outcome))
+  assert.equal(w.asked(), 0, "the cloud was asked to begin no return")
+  assert.ok(!w.isHere())
+  if (own) assert.deepEqual(w.ordered.map(w.reads), before)
+  else assert.ok(!existsSync(dirname(w.here)), "nothing is made for it")
+  // Started again on a Mako that says every one it has.
+  w.said.names = undefined
+  assert.equal((await w.back()).kind, "back")
+  for (const repository of w.ordered) assert.deepEqual(w.reads(repository), ["in the cloud", w.branch, drafts, "five, in the cloud"])
 })
 check("a machine with a repository it wasn't given", async () => {
   const w = await world("not-given", { repositories: ["web", "api"], own: true, began: "clone" })

@@ -21,7 +21,7 @@ import type { CloudAccount } from "../usage/index.js"
 import type { PathMap, ThreadFileHistory } from "@mako/protocol"
 import { discardWorktree, createMoveWorktree, CreatedCheckoutSchema, initialCheckout, type CreatedCheckout, verifyReturningWorktree, verifyMoveCheckpoint, prepareProjectCheckpoints, type ProjectCheckpoint, captureMoveCheckpoint, openCarry, planOutsideReturn, MoveCheckpointError, ProjectMissingError, returnOutside, sameCheckout, type CarriedNotes, type OpenedCarry, type OutsideReturned, type ReadyForReturn, type RemadeWorktree } from "../workspaces/index.js"
 import { cloudRuntimeOf, MovePlanSchema, namedUuid, onBranchHere, repositoriesHere, unplaced } from "./cloud-moves.js"
-import { bundled, UNSENT, withoutOne } from "./continued-checkout.js"
+import { bundled, heldThere, onlyFirst, UNSENT, withoutOne } from "./continued-checkout.js"
 import type { cloudRootOf } from "../contracts/cloud-folder.js"
 import { mapHere, placedInCloud, placesHere, thereOf } from "./cloud-place.js"
 import type { CloudWorktrees } from "./cloud-worktrees.js"
@@ -496,6 +496,10 @@ export class CloudReturns {
     // Last, as it may change this Mac: its worktree made a checkout Git reads, of a project that's here. A write of the
     // worktree's, so a follow under way finishes first and none lays anything after.
     const forward = await this.#options.worktrees.returnWrite(asked.cloudThread, () => this.#ready(placed.thread, asked, options.project))
+    // Neither the account nor this Mac's record says what the cloud began the others from, so its machine must say which
+    // it has, before it's asked to let anything go.
+    if (forward.continued && forward.others.some(({ checkpoint }) => !(checkpoint && bundled(checkpoint))))
+      heldThere(await this.#options.cloud.callThread(asked.cloudThread, "mako:move-follow", [{ folder: thereOf(forward, forward.folder) }]), forward.others.length + 1)
     const home = forward.continued?.home
     const continued = forward.continued && { apart: forward.continued.apart ?? [], ...home && { home: { from: home.from, to: forward.project ?? forward.folder } } }
     const folderThere = thereOf(forward, forward.folder)
@@ -1050,9 +1054,7 @@ export class CloudReturns {
         // One the account couldn't say the cloud had, and it hadn't, stays as it is here.
         const brought = new Set(others.map(({ repository }) => repository.path))
         if (forward.others.some((other) => !brought.has(other.path) && !(forward.continued && !(other.checkpoint && bundled(other.checkpoint)))))
-          throw new Error(forward.continued
-            ? "The cloud's machine started this Thread with an older Mako, which can send back only the first of its project's repositories. The Thread goes on there, with all of them. Bring it back once the machine has started again."
-            : "The return is missing part of the project. Keep the Thread in the cloud.")
+          throw forward.continued ? onlyFirst() : new Error("The return is missing part of the project. Keep the Thread in the cloud.")
         await worktrees.returnWrite(plan.cloudThread, async () => {
           const kept = plan.laying?.length ? plan.kept : await timed("kept", () => this.#keepAgain(plan))
           if (!kept) throw new Error("The original worktree copy is missing. Keep this Thread in the cloud.")

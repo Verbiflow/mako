@@ -125,8 +125,11 @@ async function releaseHere(deps: MoveDepartureDeps, input: MoveDepartureInput, t
 
 export const MoveFollowInputSchema = z.lazy(() => z.object({ folder: z.string().min(1) }).strict())
 export type MoveFollowInput = z.infer<typeof MoveFollowInputSchema>
-/** Each repository of the Thread's checkout on this machine as it stands, its checkpoint kept beside the Thread's records. */
-type MoveFollow = { repositories: Array<{ path: string; checkpoint: ReturnDeparture["checkpoint"] }> }
+/**
+ * Each repository of the Thread's checkout on this machine as it stands, its checkpoint kept beside the Thread's records.
+ * `all`: these are every one it has. A Mako from before it named the others says nothing, so its device can't tell.
+ */
+type MoveFollow = { repositories: Array<{ path: string; checkpoint: ReturnDeparture["checkpoint"] }>; all?: true }
 
 /**
  * The Thread's checkout on this machine as it stands, for its device's worktree to follow while the Thread runs here:
@@ -138,7 +141,7 @@ export async function followMove(deps: Pick<MoveDepartureDeps, "git" | "records"
   if (!link) throw new Error("This host isn't a cloud machine's: no Thread's records are linked here.")
   const workspace = deps.workspace()
   if (workspace !== input.folder) throw new Error(`This machine's folder is ${workspace ?? `not made${deps.workspaceProblem() ? ` (${deps.workspaceProblem()})` : ""}`}, not ${input.folder}.`)
-  const { others } = await arrivedWith(deps, input.folder)
+  const { others, unfound } = await arrivedWith(deps, input.folder)
   await mkdir(deps.scratch, { recursive: true })
   const scratch = await mkdtemp(join(deps.scratch, "follow-"))
   try {
@@ -148,7 +151,7 @@ export async function followMove(deps: Pick<MoveDepartureDeps, "git" | "records"
       await sendBundle(link, captured.checkpoint, captured.file, `The checkout of ${path}`)
       repositories.push({ path, checkpoint: captured.checkpoint })
     }
-    return { repositories }
+    return { repositories, ...!unfound && { all: true } }
   } finally {
     await rm(scratch, { recursive: true, force: true })
   }
@@ -156,8 +159,11 @@ export async function followMove(deps: Pick<MoveDepartureDeps, "git" | "records"
 
 /** One of the Thread's repositories on this machine besides the first; `checkpoint` is what arrived in it, where that's known. */
 type ArrivedOther = Omit<MoveCarryRepository, "checkpoint"> & { checkpoint?: MoveCarryRepository["checkpoint"] }
-/** What a Thread arrived with: the folder its checkout is in, its other repositories, and the carry that named them. */
-type ArrivedWith = { folder: string; others: ArrivedOther[]; carry?: MoveCarry }
+/**
+ * What a Thread arrived with: the folder its checkout is in, its other repositories, and the carry that named them.
+ * `unfound`: it brought others, and they can't be found here.
+ */
+type ArrivedWith = { folder: string; others: ArrivedOther[]; carry?: MoveCarry; unfound?: true }
 
 /**
  * What the Thread arrived here with, by the list its arrival kept (`ARRIVED_CARRY`). An arrival by a Mako that kept
@@ -169,7 +175,8 @@ async function arrivedWith(deps: Pick<MoveDepartureDeps, "git" | "worksIn">, fol
   const carry = existsSync(marked) ? MoveCarrySchema.safeParse(JSON.parse(await readFile(marked, "utf8"))).data : undefined
   if (carry) return { folder: carry.folder, others: carry.repositories.slice(1), carry }
   const at = await projectArrivedAt(gitDir)
-  return (at !== undefined && await projectAround(deps, folder, at)) || { folder, others: [] }
+  if (at === undefined) return { folder, others: [] }
+  return await projectAround(deps, folder, at) ?? { folder, others: [], unfound: true }
 }
 
 /** When a project of several repositories last arrived beside this checkout, by the marks its arrivals left. */

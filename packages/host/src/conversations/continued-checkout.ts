@@ -11,6 +11,7 @@ import { hostLog, hostWarn } from "../base/host-log.js"
 import { insideOf, kept, movedPath, within } from "../base/path-style.js"
 import { sameFolder } from "../base/real-folders.js"
 import { cloudGiven } from "../contracts/cloud-folder.js"
+import { decodeRuntimeValue, type EncodedValue } from "../contracts/runtime-value.js"
 import type { ThreadStore } from "../threads/index.js"
 import { CloudAccountError } from "../usage/index.js"
 import { bundledCheckpoint, createMoveWorktree, discardWorktree, initialCheckout, markedWorktrees, prepareProjectCheckpoints, ProjectMissingError, verifyMoveCheckpoint, verifyOnlyFrom, type BeforeReplacement, type CreatedCheckout } from "../workspaces/index.js"
@@ -68,7 +69,22 @@ export const ContinuedGaveSchema = z.lazy(() => z.object({
 export type ContinuedGave = z.infer<typeof ContinuedGaveSchema>
 
 /** The repositories the cloud's machine has, as its answer to a follow (`mako:move-follow`) names them. */
-export const HeldAnswerSchema = z.lazy(() => z.object({ repositories: z.array(z.object({ path: z.string() })) }))
+const HeldAnswerSchema = z.lazy(() => z.object({ repositories: z.array(z.object({ path: z.string() })), all: z.literal(true).optional() }))
+
+/** A machine that can send back, or name, only the first of its project's repositories; its next start is on a newer Mako. */
+export const onlyFirst = () =>
+  new Error("The cloud's machine started this Thread with an older Mako, which can send back only the first of its project's repositories. The Thread goes on there, with all of them. Bring it back once the machine has started again.")
+
+/**
+ * The repositories the cloud's machine has, by their folders there, by its answer to a follow. `may`: how many it may
+ * have. One that names fewer must say those are `all`: an older machine names the first whatever it has, and what's in
+ * the others would go with the machine as the return ends it.
+ */
+export function heldThere(answer: EncodedValue, may: number): string[] {
+  const { repositories, all } = HeldAnswerSchema.parse(decodeRuntimeValue(answer))
+  if (!all && repositories.length < may) throw onlyFirst()
+  return repositories.map(({ path }) => path)
+}
 
 export type ContinuedPlace = CloudPlace & { members: Member[]; home?: Home }
 
