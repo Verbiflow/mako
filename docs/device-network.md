@@ -659,6 +659,36 @@ Each ready device names where the worktree and sessions go and whether the devic
 During the move the location button names the destination, including for screen readers.
 Keep both devices online until the destination answers. The owner carries the move through.
 
+### A folder with another path in the cloud
+
+A cloud machine makes the Thread's folder at this device's own path when that is under `/Users/<name>` or
+`/home/<name>` (`CloudFinFolderSchema`). It can't make a Windows folder, or one on another disk of a Mac's or outside
+home on Linux, so such a checkout goes where its repository's name says: `/home/mako/repos/<owner>/<repository>`, or
+`/home/mako/projects/<owner>/<first repository>` around a project's repositories, each at its place in the project
+(`cloudRootOf` in `contracts/cloud-folder.ts`).
+
+Only the device knows both places. A move's plan names this device's folders and keeps the other root beside them
+(`MovePlan.cloudRoot`); `conversations/cloud-place.ts` goes between the two. What's sent names the machine's folders: the
+cloud Thread kept ready or made, every call of the move, the carry and the file history in it (`historyFor`). A Session
+in a folder inside goes by that folder's name as the disk spells it, since Windows and most Macs open `SRC` for `src`
+and the machine doesn't. What comes back is read into this device's: a follow and a return ask the machine for its
+folder and lay each repository in the worktree it left, and the history takes the paths here.
+
+- Files outside the folder go only where both ends keep them at one path, so a Windows device's all stay. The move
+  names them.
+- The machine must say it can go on with each harness's Sessions from another folder (`foreignFolder` in
+  `mako:move-ready`). One that doesn't keeps the Thread here, before anything is released.
+- A going-away's note names one folder for both places, so it names no checkpoint of such a Thread: it waits for this
+  device rather than being continued from the note. A project of several repositories on Windows isn't kept ready
+  either, and moves only when asked.
+- A checkout in a Windows folder takes no tree its disk can't hold: two names that differ only by case, a reserved name
+  (`aux.ts`), a dot or space at a name's end, or a character Windows refuses (`windowsTree`). It's read before anything
+  is written, the merge with the person's own changes too, so a return gives the Thread back to the cloud and names the
+  file, and a follow lays nothing.
+
+A host from before this reads such a plan without its other root. Bring these Threads back before installing an older
+Mako.
+
 ### Moving selected Fins
 
 Choose individual local Fins in the Thread’s picker. The selection names exact child IDs in
