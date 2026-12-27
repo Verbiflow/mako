@@ -1,7 +1,7 @@
 import { homedir } from "node:os"
 import type { GlobalInstructionFile } from "./contracts/cloud-global-instructions.js"
 import { join } from "node:path"
-import { readPlaceHarnesses } from "./harnesses/index.js"
+import { readPlaceHarnesses, resumesFromWindows } from "./harnesses/index.js"
 import { cloneRepository, WorkspaceClients, RecipeApprovals } from "./workspaces/index.js"
 import { type MachineGatewayLink, MachineWorkspace } from "./usage/index.js"
 import { PreferenceStore } from "./harnesses/index.js"
@@ -83,6 +83,7 @@ export function openArrivals({ config, git, machineLink, workspaceClients, machi
         throw new Error("The moving Fin conflicts with a Thread already on this machine.")
     },
     signedIn: (harness) => late.machineSignIns?.some((install) => install.harness === harness && install.status === "installed"),
+    fromWindows: () => harnesses.host.liveDrivers.list().filter(resumesFromWindows).map((driver) => driver.provider),
     refreshCarried: async () => shell.refreshMachineCarried?.(),
     label: (harness) => opened.harnessLabel(harness),
     scratch: join(environment.dataRoot, "moves"),

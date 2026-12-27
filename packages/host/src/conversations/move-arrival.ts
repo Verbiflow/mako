@@ -206,6 +206,8 @@ export type MoveArrivalDeps = {
   warm(harness: string, folder: string, tuning?: SessionSettings): Promise<void>
   /** Whether the account gave this machine a sign-in for the harness; undefined before it gave any set. */
   signedIn(harness: string): boolean | undefined
+  /** The harnesses that go on here with a session recorded in a Windows folder (`resumesFromWindows`). */
+  fromWindows?(): string[]
   /** The harness's name, as people read it. */
   label(harness: string): string
   /** Where the Thread arrives, as a failure says it: "in the cloud" when absent, "on build-box" on a device. */
@@ -299,9 +301,9 @@ export type MoveReadyWire = z.input<typeof MoveReadyInputSchema>
  * Waits for the clone, which the machine makes as it boots. `carry`: this machine takes a move's carry.
  */
 export async function readyForMove(
-  deps: Pick<MoveArrivalDeps, "workspaceSettled" | "warm" | "refreshMcp" | "preparedProject"> & Partial<Pick<MoveArrivalDeps, "carryTree" | "records" | "stage" | "ahead" | "clone" | "launching" | "signedIn" | "takeFin" | "installed">>,
+  deps: Pick<MoveArrivalDeps, "workspaceSettled" | "warm" | "refreshMcp" | "preparedProject"> & Partial<Pick<MoveArrivalDeps, "carryTree" | "records" | "stage" | "ahead" | "clone" | "launching" | "signedIn" | "takeFin" | "installed" | "fromWindows">>,
   input: MoveReadyInput
-): Promise<{ folder: string; carry?: true; tree?: true; promptActor: true; promptHold: true; account: true; nativeGroup?: Record<string, string>; missingSignIns?: string[] }> {
+): Promise<{ folder: string; carry?: true; tree?: true; promptActor: true; promptHold: true; account: true; nativeGroup?: Record<string, string>; missingSignIns?: string[]; foreignFolder?: string[] }> {
   // Fetch beside the checkout. Only a successful refresh may start a harness against the local definitions.
   const definitions = deps.refreshMcp?.().then(() => true, () => false)
   const settled = await deps.workspaceSettled()
@@ -345,8 +347,11 @@ export async function readyForMove(
   // session's open here takes the account it's pinned to, so it runs on that account's sign-in, asked for by name.
   const nativeGroup = deps.takeFin && deps.installed && launches.every(({ harness }) => deps.signedIn?.(harness) === true)
     ? Object.fromEntries(launches.map(({ harness }) => [harness, deps.installed?.(harness)?.version ?? ""])) : undefined
+  // `foreignFolder`: the harnesses that go on here with a session recorded in a Windows folder. A device sends none of
+  // another's, nor any to a machine that doesn't say, so a session never arrives where it can't be opened.
+  const foreignFolder = deps.fromWindows?.()
   if (others.length) deps.preparedProject = { folder: settled.path, repositories: structuredClone(others) }
-  return { folder: settled.path, carry: true, ...nativeGroup && { nativeGroup }, promptActor: true, promptHold: true, account: true, ...missingSignIns.length && { missingSignIns }, ...deps.carryTree && { tree: true as const } }
+  return { folder: settled.path, carry: true, ...nativeGroup && { nativeGroup }, promptActor: true, promptHold: true, account: true, ...missingSignIns.length && { missingSignIns }, ...foreignFolder?.length && { foreignFolder }, ...deps.carryTree && { tree: true as const } }
 }
 
 /**
