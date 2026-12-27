@@ -1159,7 +1159,7 @@ export class CloudMoves {
       if (!plan || this.#running.has(plan.move) || this.#heldMoves.has(plan.move) || (plan.following && this.#running.has(plan.following.groupMove))) continue
       if (plan.group?.some((fin) => fin.at === "unconfirmed")) groups.push(plan)
       if (plan.phase === "started" || plan.phase === "kept-here") {
-        if (plan.continued?.home?.making) await this.#finishHome(plan.move)
+        if (plan.continued?.home?.making || plan.continued?.home?.busy) await this.#finishHome(plan.move)
         await this.#cancelUnused(plan)
         if (plan.cleanupPending) await this.#cleanupPending(plan)
         else await this.#clearTemporary(plan)

@@ -1,6 +1,6 @@
 import "./lib/scratch-git.mjs"
 import assert from "node:assert/strict"
-import { execFileSync } from "node:child_process"
+import { execFileSync, spawnSync } from "node:child_process"
 import { randomUUID } from "node:crypto"
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
@@ -814,6 +814,79 @@ check("stopped while its worktrees are made, then their disk away", async () => 
   await w.restart()
   assert.deepEqual(w.ordered.map((repository) => leftIn(w, repository)), [[0, ""], [0, ""]])
   assert.deepEqual(await w.back(), { kind: "back" })
+})
+
+/** A host that takes a worktree away and is killed as Git is about to run `step` of it, or once it has: a process of its own, so its locks are a dead one's. Answers the folder it said it was moving it into. */
+function killedDiscarding(path: string, repoRoot: string, step: "move" | "remove", when: "before" | "after"): string {
+  const run = spawnSync(process.execPath, ["--import", "tsx", "--input-type=module", "-e", `
+    import { Git } from "@mako/git"
+    import { discardWorktree } from "@mako/host/workspaces/index"
+    import { writeSync } from "node:fs"
+    const git = new Git()
+    const output = git.output.bind(git)
+    git.output = async (cwd, args, ...rest) => {
+      const now = args[0] === "worktree" && args[1] === ${JSON.stringify(step)}
+      if (now && ${when === "before"}) process.kill(process.pid, "SIGKILL")
+      const answer = await output(cwd, args, ...rest)
+      if (now) process.kill(process.pid, "SIGKILL")
+      return answer
+    }
+    await discardWorktree(git, { path: ${JSON.stringify(path)}, repoRoot: ${JSON.stringify(repoRoot)}, marked: true, check: async () => {}, moving: async (to) => void writeSync(1, to) })
+  `], { cwd: process.cwd(), encoding: "utf8" })
+  assert.equal(run.signal, "SIGKILL", run.stderr)
+  return dirname(run.stdout)
+}
+
+// The host is killed as it takes away what it couldn't finish, holding the worktree's index: the lock is a dead host's, so
+// the next one takes it and nothing of the try is left.
+for (const [step, when] of [["move", "before"], ["move", "after"], ["remove", "before"]] as const) check(`killed ${when} the ${step} as its unfinished worktrees are taken away`, async () => {
+  const w = await world(`killed-${step}-${when}`, { repositories: ["web", "api"], own: false, began: "checkpoints" })
+  await w.join()
+  let stopped = false
+  asGitRuns = (args, cwd) => {
+    stopped ||= args[0] === "checkout" && cwd === w.at("web")
+    if (stopped) throw new Error("this host stopped")
+  }
+  assert.equal((await w.back()).kind, "stayed")
+  asGitRuns = undefined
+  const { making } = w.plan().continued!.home!
+  const aside = killedDiscarding(w.at("api"), w.main("api"), step, when)
+  const plan = w.plan()
+  writeFileSync(join(w.folder, "moves", `${plan.move}.json`), JSON.stringify({ ...plan, continued: { ...plan.continued, home: { ...plan.continued!.home, making: { ...making, aside: [aside] } } } }))
+  assert.ok(existsSync(join(w.main("api"), ".git", "worktrees", "api", "index.lock")), "it was holding the index")
+  await w.restart()
+  assert.deepEqual(readdirSync(dirname(w.here)), [], "nothing of it is left")
+  for (const repository of w.ordered) assert.deepEqual([sh(w.main(repository), "branch", "--list", "mako/*"), sh(w.main(repository), "worktree", "list", "--porcelain").match(/^worktree /gm)?.length], ["", 1], repository)
+  assert.equal(w.plan().continued?.home?.making, undefined)
+  assert.deepEqual(await w.back(), { kind: "back" })
+  assert.deepEqual([w.home(), w.reads("api")], [w.here, ["in the cloud", w.branch, drafts, "five, in the cloud"]], "under its own name")
+})
+
+// Something else holds a worktree's index as it's taken away, and nothing can say it's dead: the lock is left alone, the
+// Thread comes back under another name, and the next host that finds it free takes it away.
+check("an unfinished worktree something else holds", async () => {
+  const w = await world("held", { repositories: ["web", "api"], own: false, began: "checkpoints" })
+  await w.join()
+  const lock = join(w.main("api"), ".git", "worktrees", "api", "index.lock")
+  let stopped = false
+  asGitRuns = (args, cwd) => {
+    stopped ||= args[0] === "checkout" && cwd === w.at("web")
+    if (stopped) throw new Error("this host stopped")
+  }
+  assert.equal((await w.back()).kind, "stayed")
+  asGitRuns = undefined
+  const project = w.plan().project!
+  writeFileSync(lock, "")
+  await w.restart()
+  assert.equal(text(lock), "", "the lock is left alone")
+  assert.ok(existsSync(join(project, "api", "draft.txt")))
+  assert.deepEqual(await w.back(), { kind: "back" })
+  assert.deepEqual(w.reads("api"), ["in the cloud", w.plan().branch, drafts, "five, in the cloud"])
+  assert.notEqual(w.home(), project, "beside it")
+  rmSync(lock)
+  await w.restart()
+  assert.deepEqual(readdirSync(dirname(project)), [basename(w.home())], "what was held is gone, and what came back stays")
+  assert.deepEqual([sh(w.main("api"), "branch", "--list", "mako/*", "--format=%(refname:short)"), w.plan().continued?.home?.busy], [w.plan().branch, undefined])
 })
 
 // It stopped with its project then renamed: what it left is found by its mark, wherever the project is.
