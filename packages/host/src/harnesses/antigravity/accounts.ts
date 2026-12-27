@@ -12,7 +12,6 @@ import { instant, type CloudSignInCapability } from "../cloud-sign-in.js"
 import type { HarnessAccount } from "../../contracts/accounts.js"
 import { publishFile } from "../../base/published-files.js"
 import { HostFailureError } from "../../contracts/provider-failure.js"
-import { localWords } from "@mako/protocol/computer-words"
 import { childProcessEnv } from "../../base/child-environment.js"
 import { hostWarn } from "../../base/host-log.js"
 import { entryAt } from "../../base/links.js"
@@ -37,7 +36,7 @@ const antigravityCloudSignIn: CloudSignInCapability = {
     throw new Error("Antigravity's sign-in on a machine is a Gemini API key")
   },
   remove: async () => false,
-  unshared: localWords("Cloud Threads run Antigravity on a Gemini API key; machines cannot use Google, Gemini Enterprise or Agent Platform sign-ins."),
+  unshared: "Cloud Threads run Antigravity on a Gemini API key. Cloud machines cannot use Google, Gemini Enterprise or Agent Platform sign-ins.",
 }
 
 /** What would sign agy in as someone else than an account's own sign-in: a key, Google's other credentials, a gateway. */

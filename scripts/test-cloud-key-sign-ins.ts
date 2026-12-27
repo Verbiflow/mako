@@ -225,7 +225,7 @@ try {
   assert.equal((await sync.current()).harnesses.length, 0)
   scope = "account/device"
   assert.equal(row(state, "antigravity")?.status, "signed-out")
-  assert.match(row(state, "antigravity")?.note ?? "", /Gemini API key; a Google, Gemini Enterprise or Agent Platform sign-in stays on this (Mac|computer)/)
+  assert.match(row(state, "antigravity")?.note ?? "", /Gemini API key\. Cloud machines cannot use Google, Gemini Enterprise or Agent Platform sign-ins/)
   assert.ok(!fake.put.has("antigravity"))
   console.log("ok  Antigravity without a key sends nothing, and says its Google sign-in stays on this Mac")
 
