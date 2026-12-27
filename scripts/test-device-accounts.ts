@@ -1,0 +1,146 @@
+import assert from "node:assert/strict"
+import { randomUUID } from "node:crypto"
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
+import { syncBuiltinESMExports } from "node:module"
+import os from "node:os"
+import { join } from "node:path"
+import { mock } from "node:test"
+import { fileURLToPath } from "node:url"
+import { memorySecrets } from "@mako/host/base/secrets"
+import type { ProviderAccountCapability } from "@mako/host/harnesses/account-capability"
+import { HarnessAccounts } from "@mako/host/harnesses/accounts"
+import { AccountRoot } from "@mako/host/harnesses/accounts-common"
+import { antigravityAccounts } from "@mako/host/harnesses/antigravity/accounts"
+import { apiKeyAccountName, withApiKeyAccounts } from "@mako/host/harnesses/api-key-accounts"
+import { claudeAccountCapability, claudeKeyEnvironment } from "@mako/host/harnesses/claude/accounts"
+import { codexAccountCapability } from "@mako/host/harnesses/codex/accounts"
+import { createCursorAccountCapability } from "@mako/host/harnesses/cursor/accounts"
+import { CursorSdkAuth } from "@mako/host/harnesses/cursor/sdk/auth"
+import { CursorCredentialStore, CursorAccountKeys } from "@mako/host/harnesses/cursor/sdk/credentials"
+import { createDevinAccountCapability } from "@mako/host/harnesses/devin/accounts"
+import { deviceAccounts } from "@mako/host/harnesses/device-accounts"
+import { DiscoveryProcesses } from "@mako/host/harnesses/discovery-process"
+import { grokAccountCapability, grokKeyEnvironment } from "@mako/host/harnesses/grok/accounts"
+import { ProviderRegistry } from "@mako/host/harnesses/registry"
+
+const home = await mkdtemp(join(os.tmpdir(), "mako-device-accounts-"))
+const original = { ...process.env }
+const platform = process.platform
+const runAs = (system: NodeJS.Platform) => Object.defineProperty(process, "platform", { value: system, configurable: true })
+mock.method(os, "homedir", () => home)
+syncBuiltinESMExports()
+
+function device(dir: string) {
+  const root = new AccountRoot(join(home, dir))
+  const registry = new ProviderRegistry<ProviderAccountCapability>()
+  const secrets = memorySecrets()
+  const credentials = new CursorCredentialStore(secrets)
+  const keys = new CursorAccountKeys(secrets)
+  const auth = new CursorSdkAuth({ credentials, env: async () => ({}), openUrl: async () => {}, cliKey: async () => null })
+  const processes = new DiscoveryProcesses()
+  registry.register(withApiKeyAccounts(claudeAccountCapability(root), root, secrets, claudeKeyEnvironment))
+  registry.register(codexAccountCapability(root, processes))
+  registry.register(createCursorAccountCapability(auth, keys))
+  registry.register(antigravityAccounts(root, secrets))
+  registry.register(createDevinAccountCapability(root))
+  registry.register(withApiKeyAccounts(grokAccountCapability(root, processes), root, secrets, grokKeyEnvironment))
+  const accounts = new HarnessAccounts(registry, root)
+  const sync = (scope = "first", current = () => true) => deviceAccounts(accounts, registry, scope, current)
+  return { root, registry, keys, credentials, accounts, sync }
+}
+
+const first = "account-11111111"
+const second = "account-22222222"
+const profile = async (dir: string, user: string, accessToken = randomUUID()) => {
+  await mkdir(dir, { recursive: true })
+  await writeFile(join(dir, ".claude.json"), JSON.stringify({ oauthAccount: { accountUuid: user, emailAddress: user + "@example.com" } }))
+  await writeFile(join(dir, ".credentials.json"), JSON.stringify({ claudeAiOauth: { accessToken, refreshToken: "source-only" } }))
+}
+const key = () => randomUUID()
+try {
+  // No access to this machine's stores, even when testing Claude's macOS Keychain path.
+  const standIn = fileURLToPath(new URL("./fixtures/security-stand-in.cjs", import.meta.url))
+  await writeFile(join(home, "security"), `#!${process.execPath}
+const fs = require("node:fs"), security = require(${JSON.stringify(standIn)}), args = security.command()
+const file = require("node:path").join(__dirname, args[args.indexOf("-s")+1])
+if (args[0] === "find-generic-password") {
+  if (!fs.existsSync(file)) process.exit(44)
+  process.stderr.write(security.report(fs.readFileSync(file,"utf8")))
+} else if (args[0] === "add-generic-password") fs.writeFileSync(file, security.value(args))
+else if (args[0] === "delete-generic-password") fs.rmSync(file, {force:true})
+else process.exit(1)
+`, { mode: 0o700 })
+  process.env.PATH = home + ":" + original.PATH
+  process.env.HOME = home
+  for (const name of ["CODEX_HOME", "CLAUDE_CONFIG_DIR", "GROK_AUTH_PATH", "GROK_HOME", "XDG_DATA_HOME", "GEMINI_HOME", "CURSOR_API_KEY"]) delete process.env[name]
+  const source = device("source")
+  const destination = device("destination")
+  await profile(source.root.dir("claude", first), "personal")
+  await profile(source.root.dir("claude", second), "work")
+  await profile(destination.root.dir("claude", first), "existing")
+  await destination.root.writeSelection("claude", first)
+  const saved = { version: 1 as const, method: "pasted" as const, savedAt: new Date().toISOString(), apiKey: key() }
+  await source.credentials.save(saved)
+  await source.keys.store(first).save({ ...saved, method: "browser", apiKey: key() })
+  await destination.credentials.save({ ...saved, apiKey: key() })
+  const localKey = (await destination.credentials.load())?.apiKey
+  for (const provider of ["antigravity", "claude", "grok"]) await source.accounts.addApiKey(provider, key())
+  for (const [name, auth] of [[first, { tokens: { account_id: "workspace", access_token: key(), refresh_token: "source-only" } }], [apiKeyAccountName(), { OPENAI_API_KEY: key() }]] as const) {
+    const dir = source.root.dir("codex", name)
+    await mkdir(dir, { recursive: true })
+    await writeFile(join(dir, "auth.json"), JSON.stringify(auth))
+  }
+  const devin = join(source.root.dir("devin", first), "data", "devin")
+  await mkdir(devin, { recursive: true })
+  await writeFile(join(devin, "credentials.toml"), 'windsurf_api_key = "' + key() + '"')
+  const grok = source.root.dir("grok", first)
+  await mkdir(grok, { recursive: true })
+  await writeFile(join(grok, "auth.json"), JSON.stringify({ login: { oidc_issuer: "https://auth.x.ai", key: key(), refresh_token: "source-only", email: "work@example.com" } }))
+
+  runAs("win32")
+  const entries = await source.sync().list()
+  assert.equal(entries.length, 11)
+  assert.ok(!JSON.stringify(entries).includes("source-only"))
+  assert.ok(entries.every(entry => entry.account !== "default"))
+  runAs("darwin")
+  const target = destination.sync()
+  assert.ok(await target.apply(entries))
+  assert.equal(await destination.root.readSelection("claude"), first)
+  assert.equal(await destination.root.readSelection("cursor"), null)
+  assert.ok(localKey === (await destination.credentials.load())?.apiKey)
+  assert.equal((await destination.keys.names()).length, 2)
+  assert.ok((await destination.keys.store(first).load())?.method === "pasted")
+  assert.equal((await destination.sync().list()).length, 2, "only local accounts can be sent back")
+  assert.equal(await destination.sync().apply(entries), false)
+  assert.ok(await target.isImported("claude", second))
+  const claude = destination.registry.get("claude")
+  assert.ok(claude)
+  const listed = await claude.listAccounts(first)
+  assert.equal(listed.find(row => row.active)?.email, "existing@example.com")
+  assert.equal(listed.find(row => row.name === second)?.email, "work@example.com")
+  const launched = await claude.accountEnv(second, {})
+  assert.equal(launched.CLAUDE_CONFIG_DIR, destination.root.dir("claude", second))
+  const before = await claude.cloudSignIn?.export(launched)
+  await profile(source.root.dir("claude", second), "work")
+  const renewed = await source.sync().list()
+  assert.ok(await target.apply(renewed))
+  assert.ok(JSON.stringify(before) !== JSON.stringify(await claude.cloudSignIn?.export(launched)))
+  assert.equal(await target.apply(renewed), false)
+  await assert.rejects(destination.sync("first", () => false).apply([]))
+  assert.ok(await target.isImported("claude", second))
+  await destination.keys.store(first).save({ ...saved, apiKey: key() })
+  await destination.root.writeSelection("claude", second)
+  assert.ok(await destination.sync("signed-out").apply([]))
+  assert.equal(await destination.root.readSelection("claude"), second, "a withdrawal never switches the selection")
+  assert.equal(await target.isImported("claude", second), false)
+  assert.ok((await readFile(join(destination.root.dir("claude", first), ".claude.json"), "utf8")).includes("existing"))
+  assert.deepEqual(await destination.keys.names(), [first], "a locally replaced key survives")
+  assert.equal(await destination.sync("signed-out").apply([]), false)
+  console.log("Device accounts passed across isolated file and Keychain stores")
+} finally {
+  runAs(platform)
+  process.env = original
+  mock.restoreAll()
+  syncBuiltinESMExports()
+  await rm(home, { recursive: true, force: true })
+}
