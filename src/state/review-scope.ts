@@ -1,5 +1,5 @@
 import { acpStore } from "@/state/acp-state"
-import { inboxView } from "@/state/inbox-view"
+import type { Origin } from "@/state/screen-origin"
 import { createHook, createStore } from "@/state/store"
 import { stage } from "@/state/stage"
 import { reviewOpener } from "@/state/review-opener"
@@ -41,8 +41,7 @@ export function reviewTurn(workspace: string, turn: Omit<TurnScope, "kind">): vo
 }
 
 /** Opens Changes on the Thread a conversation is in, wherever the person is by then. */
-export async function reviewThread(conversationId: string): Promise<void> {
-  const by = inboxView.beginOpen()
+export async function reviewThread(by: Origin, conversationId: string): Promise<void> {
   const { acp } = await import("@/state/acp")
   if (!by.mine() || !acpStore.get().conversations[conversationId]) return
   if (acpStore.get().activeKey !== conversationId) acp.open(by, conversationId)

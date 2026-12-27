@@ -117,6 +117,8 @@ async function checkMoveState() {
         if (conversations[id]) conversations[id] = apply(conversations[id])
         effects.push(["location", id])
       } },
+      // Only a notice's button opens anything, and none is pressed here.
+      "@/state/inbox-view": { inboxView: {} },
       "@/state/live-door": { receiveLive: (_id, _source, apply) => apply() },
       "@/state/live-recovery": { hydrateLive: async (id) => effects.push(["hydrate", id]) },
       "@/state/store": store,

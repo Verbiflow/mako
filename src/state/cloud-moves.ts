@@ -3,6 +3,7 @@ import type { CloudGroupTarget, MoveAccess, MoveCarried, MoveTarget, ReturnFix, 
 import type { ThreadHarnessCheck } from "@mako/host/contracts/cloud-harnesses"
 import { getMako, hasBridge } from "@/lib/bridge"
 import { acpStore, updateAcpConversation } from "@/state/acp-state"
+import { inboxView } from "@/state/inbox-view"
 import { receiveLive } from "@/state/live-door"
 import { hydrateLive } from "@/state/live-recovery"
 import { createHook, createStore } from "@/state/store"
@@ -627,7 +628,11 @@ function completeReturn(conversationId: string, move: string, step: Extract<Thre
     const kept = returned.landed?.outside.kept
     const compare = kept && waiting.length ? { label: waiting.length === 1 ? "Open the cloud's copy" : "Show the cloud's copies", onClick: () => void getMako().revealPath(waiting.length === 1 ? `${kept}${waiting[0]}` : kept).catch(() => undefined) } : undefined
     // A guess is the person's to check, in the changes it made; the copies kept apart are said and stay where they are.
-    const action = returned.landed?.guessed ? { label: "Review changes", onClick: () => void import("@/state/review-scope").then(({ reviewThread }) => reviewThread(conversationId)) } : compare
+    const review = () => {
+      const by = inboxView.beginOpen()
+      void import("@/state/review-scope").then(({ reviewThread }) => reviewThread(by, conversationId))
+    }
+    const action = returned.landed?.guessed ? { label: "Review changes", onClick: review } : compare
     say(localWords("Back on this Mac"), { id: `return:${move}`, description: landed ?? "It goes on here, with what it did in the cloud in its worktree. The cloud machine is gone.", ...landed && { duration: 12_000 }, ...action && { action } })
   }
   for (const id of new Set([...locations, ...refreshes])) {
