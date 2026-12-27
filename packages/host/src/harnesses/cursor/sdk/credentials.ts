@@ -143,6 +143,11 @@ export class CursorAccountKeys {
     this.secrets = secrets
   }
 
+  /** Only a key Mako keeps is portable. A shell key or the SDK's own login stays on this device. */
+  defaultCredential(): Promise<StoredCursorCredential | null> {
+    return new CursorCredentialStore(this.secrets).load()
+  }
+
   store(name: string): CursorCredentialStore {
     if (!ACCOUNT_NAME.test(name)) throw new Error("Invalid account name")
     let store = this.stores.get(name)
