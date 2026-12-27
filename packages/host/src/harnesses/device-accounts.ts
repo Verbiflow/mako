@@ -5,11 +5,12 @@ import { z } from "zod"
 import { publishFile } from "../base/published-files.js"
 import { stableJsonText } from "../contracts/automations.js"
 import { CloudSignInSchema, type CloudSignIn } from "../contracts/cloud-sign-ins.js"
+import type { JsonValue } from "../contracts/json.js"
 import type { HarnessAccount } from "../contracts/accounts.js"
 import type { ProviderAccountCapability, SelectableAccountCapability } from "./account-capability.js"
 import type { HarnessAccounts } from "./accounts.js"
 import { readOptionalFile } from "./accounts-common.js"
-import { apiKeyAccountName, isApiKeyAccount } from "./api-key-accounts.js"
+import { CloudKeyPayloadSchema, apiKeyAccountName, isApiKeyAccount } from "./api-key-accounts.js"
 import type { CloudSignInExport, CloudSignInPayload } from "./cloud-sign-in.js"
 import type { ProviderRegistry } from "./registry.js"
 
@@ -37,15 +38,16 @@ export interface DeviceAccountAdapter {
   update?(name: string, signIn: CloudSignInExport): Promise<void>
 }
 
-const digest = (value: unknown) => createHash("sha256").update(stableJsonText(value)).digest("hex")
+const digest = (value: JsonValue) => createHash("sha256").update(stableJsonText(value)).digest("hex")
 const accountName = /^account-[a-f0-9]{8}$/
-const Origin = z.object({
+const Origins = z.lazy(() => z.array(z.object({
   account: z.string().refine(name => accountName.test(name) || isApiKeyAccount(name)),
   scope: z.string(),
   id: z.string(),
   written: z.string(),
   previous: z.string().optional(),
-})
+})))
+
 /** A wake, a timer and a settings change can all ask this host for the same account at once. */
 interface Renewal {
   credential: string
@@ -68,9 +70,10 @@ async function renew(accounts: HarnessAccounts, capability: SelectableAccountCap
   const delay = same ? Math.min(last.delay * 2, 30 * 60_000) : 2 * 60_000
   const attempt: Renewal = { credential, delay, retryAt: Date.now() + delay }
   attempts.set(key, attempt)
-  const work = capability.refreshForExport
-    ? capability.refreshForExport(entry.account)
-    : accounts.usage.read(entry.harness, entry.account)
+  const work = Promise.resolve().then(async () => {
+    if (capability.refreshForExport) await capability.refreshForExport(entry.account)
+    else await accounts.usage.read(entry.harness, entry.account)
+  })
   attempt.pending = work.then(() => undefined, () => undefined).finally(() => {
     delete attempt.pending
     attempt.retryAt = Date.now() + delay
@@ -79,8 +82,8 @@ async function renew(accounts: HarnessAccounts, capability: SelectableAccountCap
 }
 
 function savedKey(payload: CloudSignInPayload): string | null {
-  const key = payload.savedApiKey
-  return typeof key === "string" && key.length <= 4096 && /^[^\s\0]+$/.test(key) ? key : null
+  const key = CloudKeyPayloadSchema.safeParse(payload).data?.savedApiKey
+  return key && !/[\s\0]/.test(key) ? key : null
 }
 
 function identify(capability: SelectableAccountCapability, account: string, signIn: CloudSignIn): DeviceAccount | null {
@@ -95,13 +98,18 @@ function identify(capability: SelectableAccountCapability, account: string, sign
 }
 
 async function read(capability: SelectableAccountCapability, row: HarnessAccount): Promise<DeviceAccount | null> {
-  const { name } = row
-  const value = isApiKeyAccount(name) && capability.cloudSignIn?.keySignIn
-    ? await capability.cloudSignIn.keySignIn(name)
-    : await capability.deviceAccounts?.read(name)
-  if (!value) return null
-  const signIn = CloudSignInSchema.parse({ ...value, harness: capability.provider, label: value.label ?? row.email ?? null })
-  return identify(capability, name, signIn)
+  try {
+    const { name } = row
+    const value = isApiKeyAccount(name) && capability.cloudSignIn?.keySignIn
+      ? await capability.cloudSignIn.keySignIn(name)
+      : await capability.deviceAccounts?.read(name)
+    if (!value) return null
+    const signIn = CloudSignInSchema.parse({ ...value, harness: capability.provider, label: value.label ?? row.email ?? null })
+    return identify(capability, name, signIn)
+  } catch {
+    // An invalid credential file can appear verbatim in a parser error.
+    throw new Error("A device sign-in could not be read.")
+  }
 }
 
 async function rows(capability: SelectableAccountCapability): Promise<HarnessAccount[]> {
@@ -115,11 +123,11 @@ export function deviceAccounts(
   const path = (harness: string) => join(root.path, ".device-imports", harness + ".json")
   const origins = async (harness: string) => {
     const raw = await readOptionalFile(path(harness))
-    return raw === null ? [] : Origin.array().parse(JSON.parse(raw))
+    return raw === null ? [] : Origins.parse(JSON.parse(raw))
   }
   const removing = (harness: string, name: string) => existsSync(join(root.removing(harness), name + ".json"))
-  const selectable = () => capabilities.list().filter((c): c is SelectableAccountCapability =>
-    c.mode === "selectable" && !!(c.deviceAccounts || c.cloudSignIn?.keySignIn))
+  const selectable = () => capabilities.list().flatMap(c =>
+    c.mode === "selectable" && (c.deviceAccounts || c.cloudSignIn?.keySignIn) ? [c] : [])
   const ensureCurrent = () => {
     if (!current()) throw new Error("The device enrollment changed.")
   }
@@ -163,7 +171,13 @@ export function deviceAccounts(
     if (!incoming.length && !owned.length) return false
     ensureCurrent()
     const listed = await rows(capability)
-    const wanted = new Map(incoming.map(entry => [entry.id, entry]))
+    const wanted = new Map<string, DeviceAccount>()
+    for (const entry of incoming) {
+      const prior = wanted.get(entry.id)
+      const expiry = entry.signIn.expiresAt ? Date.parse(entry.signIn.expiresAt) : Infinity
+      if (expiry <= Date.now() || (prior && (!prior.signIn.expiresAt || Date.parse(prior.signIn.expiresAt) >= expiry))) continue
+      wanted.set(entry.id, entry)
+    }
     const selected = await root.readSelection(harness)
     const free = (name: string) => name !== selected && !listed.some(row => row.name === name)
       && !owned.some(origin => origin.account === name) && !existsSync(root.dir(harness, name)) && !removing(harness, name)
@@ -176,7 +190,8 @@ export function deviceAccounts(
       if (entry) local.set(row.name, entry)
     }
     // A row that was renewed or replaced here belongs to the person. A remote withdrawal must leave it alone.
-    for (const origin of [...owned]) {
+    for (let index = owned.length - 1; index >= 0; index--) {
+      const origin = owned[index]
       if (foreignOnly && origin.scope === scope) continue
       const name = origin.account
       const here = local.get(name)
@@ -186,6 +201,7 @@ export function deviceAccounts(
         if (next) {
           wanted.delete(origin.id)
           if (!adapter?.update || stamp === digest(next.signIn.payload)) continue
+          if (next.signIn.expiresAt && here.signIn.expiresAt && Date.parse(next.signIn.expiresAt) < Date.parse(here.signIn.expiresAt)) continue
           origin.previous = stamp
           origin.written = digest(next.signIn.payload)
           await save()
@@ -203,7 +219,7 @@ export function deviceAccounts(
         local.delete(name)
         changed = true
       }
-      owned.splice(owned.indexOf(origin), 1)
+      owned.splice(index, 1)
       await save()
     }
     for (const entry of wanted.values()) {
