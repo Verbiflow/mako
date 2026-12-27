@@ -123,10 +123,11 @@ const OwnerRowSchema = z.lazy(() => z.object({ owner: z.string() }).optional())
 
 /**
  * `at`: where the worktree is instead, a path no cloud machine can make.
+ * `twin`: a file the base commit has besides, whose name this disk may take for `a.txt`.
  * `owner`: the account the Thread's conversation was launched for on this Mac before it left (`journal_accounts`);
  * `signedIn`: the account this Mac is signed in to as it claims it back, `owner` unless given.
  */
-function setup(name: string, options: { worktree?: boolean; branch?: string; ignoreLocal?: boolean; owner?: string; signedIn?: string; at?: string } = {}) {
+function setup(name: string, options: { worktree?: boolean; branch?: string; ignoreLocal?: boolean; owner?: string; signedIn?: string; at?: string; twin?: string } = {}) {
   const folder = join(root, name)
   const remote = join(folder, "remote.git")
   const project = join(folder, "Users", "ada", "project")
@@ -138,6 +139,7 @@ function setup(name: string, options: { worktree?: boolean; branch?: string; ign
   writeFileSync(join(main, "a.txt"), "one\n")
   if (options.ignoreLocal) writeFileSync(join(main, ".gitignore"), "local.txt\n")
   sh(main, "add", ".")
+  if (options.twin) sh(main, "-c", "core.ignorecase=false", "update-index", "--add", "--cacheinfo", `100644,${sh(main, "hash-object", "-w", "a.txt")},${options.twin}`)
   sh(main, "commit", "--quiet", "-m", "base")
   sh(main, "push", "--quiet", "origin", "main")
   sh(main, "remote", "set-url", "origin", REPOSITORY)
@@ -262,6 +264,8 @@ function setup(name: string, options: { worktree?: boolean; branch?: string; ign
     returnState: async (_threadId, move) => cloud.records.get(move),
     wake: () => undefined, stop: () => undefined,
   }
+  /** The follow whose last checkout the way back merges from, once a case sets one. */
+  let following: CloudFollow | undefined
   const make = () => new CloudReturns({
     folder: join(folder, "returns"),
     moves: join(folder, "moves"),
@@ -302,6 +306,7 @@ function setup(name: string, options: { worktree?: boolean; branch?: string; ign
     step: (_conversationId, _move, step) => steps.push(step),
     rememberMode: (harness, nativeId, modeId) => void remembered.push([harness, nativeId, modeId]),
     worktrees: owner,
+    followed: { laid: async (cloudThread, path) => following?.laid(cloudThread, path), forget: async (cloudThread) => following?.forget(cloudThread) },
     carryHistory: async (history, map) => (histories.push({ history, map }), true),
   })
   const state = () => threads.execution(placed.session)
@@ -354,6 +359,7 @@ function setup(name: string, options: { worktree?: boolean; branch?: string; ign
   return {
     returns: make(), fresh: make, archives, archiveSteps, account, there, remembered, cloud, conversation, checkout, project, remote, folder, steps, released, captured, capturedWithin, refiled, histories, state, files, device, cloudThread, threads, thread: placed.thread, session: placed.session, tab, fork, handoff,
     owner, machine, callThread, forward, sentNow,
+    followedBy: (follow: CloudFollow) => (following = follow),
     setRestored: (next: ReceivedRecords["restored"]) => (restored = next),
     setRefile: (next: typeof refile) => (refile = next),
     failReceive: (error: Error) => (receiveFails = error),
@@ -563,13 +569,13 @@ try {
   // own folder, its checkouts are followed and laid in the worktrees they left, and its file history names those. A
   // Windows folder is a relative one here, which stands in for one; its disk can't hold every name a machine can.
   process.chdir(root)
-  for (const [name, project, added, refusal] of [
-    ["place-volume", join(root, "volume", "shop"), "b.txt", undefined],
-    ["place-windows", "C:\\work\\shop", "b.txt", undefined],
-    ["place-case", "C:\\work\\case", "A.txt", /Windows can't hold both A\.txt and a\.txt/],
-    ["place-reserved", "C:\\work\\reserved", "src/aux.ts", /Windows can't hold a file named "aux\.ts" \(src\/aux\.ts\)/],
+  for (const [name, project, added, refusal, rename] of [
+    ["place-volume", join(root, "volume", "shop"), "b.txt", undefined, undefined],
+    ["place-windows", "C:\\work\\shop", "b.txt", undefined, undefined],
+    ["place-case", "C:\\work\\case", "A.txt", /Windows can't hold both A\.txt and a\.txt/, ["A.txt", "a.txt"]],
+    ["place-reserved", "C:\\work\\reserved", "src/aux.ts", /Windows can't hold a file named "aux\.ts" \(src\/aux\.ts\)/, ["src/aux.ts"]],
     // Neither side holds both names: the person's file and the cloud's meet only once they're merged.
-    ["place-merge", "C:\\work\\merge", "B.txt", /Windows can't hold both B\.txt and b\.txt/],
+    ["place-merge", "C:\\work\\merge", "B.txt", /Windows can't hold both B\.txt and b\.txt/, ["B.txt", "b.txt"]],
   ] as const) {
     const at = (inside: string) => project.includes("\\") ? `${project}\\${inside}` : join(project, inside)
     const s = setup(name, { at: at("web") })
@@ -635,6 +641,8 @@ try {
       const outcome = await s.returns.bringBack(s.conversation, id)
       assert.equal(outcome.kind, "stayed")
       assert.match(outcome.kind === "stayed" ? outcome.reason : "", refusal)
+      assert.deepEqual(outcome.kind === "stayed" && outcome.rename, rename, "the files whose renaming there lets it come")
+      assert.deepEqual(s.steps.at(-1), outcome, "and its step says so")
       assert.equal(s.cloud.records.get(id)?.phase, "given-back", "the Thread goes on in the cloud")
       assert.equal(s.state()?.state, "elsewhere")
       assert.deepEqual([s.files(), sh(lib, "status", "--short"), sh(lib, "ls-files")], before, "nothing written in either repository")
@@ -655,6 +663,38 @@ try {
     assert.equal(readFileSync(join(lib, added), "utf8"), "in the cloud\n", "and the other in its own")
     assert.deepEqual(s.histories.map((each) => each.map), [[{ from: there, to: project }]], "its history is read into this device's folders")
     assert.deepEqual([s.state()?.state, s.state()?.generation], ["here", 5])
+  }
+
+  // The repository had two names this disk takes for one before the Thread left, as a Windows checkout of it lives with:
+  // it's followed and comes back as one without them does.
+  if (existsSync(join(root, "place-volume".toUpperCase()))) {
+    const s = setup("twins", { at: "C:\\work\\twins", twin: "A.txt" })
+    const there = "/home/mako/repos/octocat/hello-world"
+    assert.deepEqual(sh(s.checkout, "ls-files").split("\n"), ["A.txt", "a.txt"])
+    await s.sentNow()
+    s.forward((plan) => ({ ...plan, cloudRoot: there }))
+    const follow = new CloudFollow({
+      folder: join(s.folder, "follow"), moves: join(s.folder, "moves"), git, worktrees: s.owner,
+      readCheckpoint: async (_cloudThread, sha256, file) => copyFileSync(s.cloud.checkpoints.get(sha256) ?? "/missing", file),
+      callThread: async () => {
+        const { checkpoint, file } = await captureMoveCheckpoint(git, s.machine, mkdtempSync(join(s.folder, "there-")))
+        s.cloud.checkpoints.set(checkpoint.sha256, file)
+        return encodeRuntimeValue({ repositories: [{ path: there, checkpoint }] })
+      },
+      returning: () => false, stopped: () => assert.fail("the person changed nothing"),
+    })
+    s.followedBy(follow)
+    for (const text of ["one, changed again there\n", "and once more\n"]) {
+      writeFileSync(join(s.machine, "b.txt"), text)
+      assert.equal(await follow.follow(s.cloudThread), "followed")
+      assert.equal(readFileSync(join(s.checkout, "b.txt"), "utf8"), text)
+    }
+    writeFileSync(join(s.machine, "b.txt"), "the cloud's last turn\n")
+    assert.deepEqual(await s.returns.bringBack(s.conversation, move()), { kind: "back" })
+    assert.equal(readFileSync(join(s.checkout, "b.txt"), "utf8"), "the cloud's last turn\n")
+    assert.equal(readFileSync(join(s.checkout, "a.txt"), "utf8"), "one, changed in the cloud\n")
+    assert.deepEqual(sh(s.checkout, "ls-files").split("\n"), ["A.txt", "a.txt"], "both names are still the repository's")
+    assert.equal(s.state()?.state, "here")
   }
 
   // The checkout can finish with an unrelated new file present. Neither verification

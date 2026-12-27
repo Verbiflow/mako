@@ -16,7 +16,8 @@ import { atSize, capturedPage, navigate, press, withMotion } from "./lib/test-wi
  * and bringing it here until the chip says Local again. A busy Thread stays
  * here and says why. One press moves it and one brings it back: no harness
  * version adds a step either way. A way back whose project isn't on this Mac
- * stays in the cloud and offers the folder the project moved to; one left
+ * stays in the cloud and offers the folder the project moved to; one whose
+ * files this computer can't hold has the agent rename them; one left
  * unsettled says whether it waits on the cloud or this Mac, and asks again.
  * Screenshots of each, dark and light, stay in the printed directory.
  */
@@ -598,6 +599,21 @@ async function checkMoveState() {
     assert.equal(w.state().moving.fork, undefined)
     await w.api.moveToCloud("fork")
     assert.equal(w.calls.length, 2, "a confirmed return does not leave an obsolete outbound lock")
+  })
+  await check("a name this computer can't hold keeps it in the cloud until its agent is asked, once, to rename it", async (make) => {
+    for (const [rename, words] of [[["docs/README", "docs/Readme"], /takes `docs\/README` and `docs\/Readme` for one file\. Rename all but one/], [["src/aux.ts"], /can't hold a file named `src\/aux\.ts`\. Rename it/]]) {
+      const w = make(() => ({ kind: "moved", cloudThread: "fixture-cloud" }), members(), () => ({ kind: "stayed", reason: "Windows can't hold it.", rename }))
+      await w.api.moveToCloud("c")
+      const before = w.effects.length
+      await w.api.bringBack("c")
+      assert.deepEqual(JSON.parse(JSON.stringify(w.state().renames.c)), { paths: rename, reason: "Windows can't hold it." })
+      assert.equal(w.effects.slice(before).some(([kind]) => kind === "message"), false, "said above the composer alone, not in a toast that goes")
+      assert.match(w.api.renameAsk("c"), words)
+      assert.equal(w.api.renameAsk("c"), undefined, "asked once")
+      assert.equal(w.state().renames.c.asked, true)
+      void w.api.bringBack("c")
+      assert.equal(w.state().renames.c?.asked, undefined, "bringing it back asks the host afresh")
+    }
   })
   await check("mismatched return ID or address cannot acquire local ownership", async (make) => {
     const w = make(() => ({ kind: "moved", cloudThread: "fixture-cloud" }), members())
@@ -1306,6 +1322,31 @@ async function checkWindow() {
   await escape()
   await clickText('[data-thread-return="missing-project"]', "Locate project")
   await until(`document.querySelector('[data-run-place="local"]') !== null && !document.querySelector('[data-thread-return]')`, "back into the chosen project")
+
+  // 13b. The cloud added a name this computer can't hold: the strip says which and asks the agent there to rename it,
+  // then offers the way back, which comes.
+  await startThread("&return=names")
+  await until(`document.body.innerText.includes('Finished:')`, "the first turn ended")
+  await click('[data-run-place="local"]')
+  await until(`document.querySelector('[data-thread-move-offer]') !== null`, "the move offer")
+  await click('[data-thread-move-offer]')
+  await until(`document.querySelector('[data-run-place="cloud"]') !== null && !document.querySelector('[data-thread-move]')`, "moved")
+  await click('[data-run-place="cloud"]')
+  await until(`document.querySelector('[data-thread-return-offer]') !== null`, "the return offer")
+  await click('[data-thread-return-offer]')
+  await until(`document.querySelector('[data-thread-return="rename"]') !== null`, "the file name notice")
+  assert.match(await text('[data-thread-return="rename"]'), /A file name keeps it in the cloud[\s\S]*Still in the cloud[\s\S]*Ask the agent to rename one/)
+  await both("return-rename", ['[data-thread-return]', '[data-run-place]'])
+  await click('[data-thread-return="rename"] button[aria-label="More about this"]')
+  await until(`document.querySelector(${JSON.stringify(popover)})?.innerText.includes('docs/README.md and docs/Readme.md')`, "which names")
+  await both("return-rename-detail", [popover, '[data-thread-return]'])
+  await escape()
+  await clickText('[data-thread-return="rename"]', "Ask the agent to rename one")
+  await until(`document.body.innerText.includes('for one file. Rename all but one of them')`, "the agent is asked")
+  await until(`document.querySelector('[data-thread-return="renaming"]') !== null`, "the way back offered once it's renamed")
+  await both("return-renaming", ['[data-thread-return]', '[data-run-place]'])
+  await clickText('[data-thread-return="renaming"]', "Bring back")
+  await until(`document.querySelector('[data-run-place="local"]') !== null && !document.querySelector('[data-thread-return]')`, "back once renamed")
 
   // 14. A way back left unsettled says who it waits on, the cloud or this Mac, and asking again settles it.
   for (const waitsOn of ["cloud", "here"]) {

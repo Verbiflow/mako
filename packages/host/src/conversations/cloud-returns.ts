@@ -19,7 +19,7 @@ import { HandoffSchema, MoveIdSchema, RuntimeIdSchema, type ClaimReceipt, type E
 import { SessionIdSchema, ThreadIdSchema, type Actor, type SessionId, type ThreadId } from "../contracts/thread-identity.js"
 import type { CloudAccount } from "../usage/index.js"
 import type { PathMap, ThreadFileHistory } from "@mako/protocol"
-import { createMoveWorktree, CreatedCheckoutSchema, initialCheckout, type CreatedCheckout, verifyReturningWorktree, verifyMoveCheckpoint, prepareProjectCheckpoints, type ProjectCheckpoint, captureMoveCheckpoint, openCarry, planOutsideReturn, ProjectMissingError, returnOutside, sameCheckout, type CarriedNotes, type OpenedCarry, type OutsideReturned } from "../workspaces/index.js"
+import { createMoveWorktree, CreatedCheckoutSchema, initialCheckout, type CreatedCheckout, verifyReturningWorktree, verifyMoveCheckpoint, prepareProjectCheckpoints, type ProjectCheckpoint, captureMoveCheckpoint, openCarry, planOutsideReturn, MoveCheckpointError, ProjectMissingError, returnOutside, sameCheckout, type CarriedNotes, type OpenedCarry, type OutsideReturned } from "../workspaces/index.js"
 import { cloudRuntimeOf, MovePlanSchema, namedUuid, onBranchHere } from "./cloud-moves.js"
 import { mapHere, placesHere, thereOf } from "./cloud-place.js"
 import type { CloudWorktrees } from "./cloud-worktrees.js"
@@ -150,6 +150,8 @@ const ReturnPlanSchema = z.lazy(() => z.object({
   outdated: OutdatedRestoreSchema.optional(),
   /** Why it stayed, when its project wasn't on this Mac: where its worktree is, and the project it was made from. */
   missing: ReturnProjectMissingSchema.optional(),
+  /** Why it stayed, when the cloud added files under names this computer can't hold: which (`ThreadReturnStep`'s `rename`). */
+  rename: z.array(z.string()).optional(),
   began: z.number(),
   timings: z.record(z.string(), z.number()).default({}),
   /**
@@ -1094,6 +1096,7 @@ export class CloudReturns {
       const cause = error instanceof Error && error.cause !== undefined ? errorMessage({ error: error.cause }) : undefined
       hostWarn("returns", "a return could not be completed here", { move: plan.move, reason, ...cause !== undefined && { cause } })
       if (error instanceof ProjectMissingError) plan.missing = error.missing
+      if (error instanceof MoveCheckpointError && error.names) plan.rename = [...error.names]
       // This write also ends checkout recovery. A host interrupted during
       // rollback must already have warned about the copies it leaves behind.
       plan.reason = failureReason(plan, reason)
@@ -1557,10 +1560,10 @@ function failureReason(plan: ReturnPlan, reason: string): string {
 
 /** How a return that stayed answers, from its plan: why, and what lets it come (the project's folder). */
 function stayedOutcome(plan: ReturnPlan): Extract<ThreadReturnOutcome, { kind: "stayed" }> {
-  const { missing } = plan
+  const { missing, rename } = plan
   const reason = plan.reason ?? "It stayed in the cloud."
   const retained = plan.take?.retained?.filter((path) => existsSync(path))
-  return { kind: "stayed", reason: retained?.length ? reason + " Review the files kept in " + retained.join(", ") + "." : reason, ...missing && { missing } }
+  return { kind: "stayed", reason: retained?.length ? reason + " Review the files kept in " + retained.join(", ") + "." : reason, ...missing && { missing }, ...rename && { rename } }
 }
 
 /** A cloud call whose answer this Mac didn't get: what's unsettled waits on the cloud, not on anything here. */

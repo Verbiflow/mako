@@ -268,8 +268,9 @@ const mockConversationSettings: MockConversationSettings = { value: { continueAf
 /**
  * `?return=project-gone`: the way back is refused before
  * the cloud is asked, the project the worktree was made from gone from this Mac, until the folder it moved to is
- * chosen (the folder chooser answers `MOCK_MOVED_PROJECT`). `?return=unsettled-cloud` and `?return=unsettled-here`: the
- * first way back is left unsettled, waiting on the cloud's answer or on this Mac's own work; asked again, it comes.
+ * chosen (the folder chooser answers `MOCK_MOVED_PROJECT`). `?return=names`: the cloud added a file whose name differs
+ * only by case from another's, which a Windows computer can't hold; brought back once more, it comes.
+ * `?return=unsettled-cloud` and `?return=unsettled-here`: the first way back is left unsettled, waiting on the cloud's answer or on this Mac's own work; asked again, it comes.
  * `?return=merged`: the person changed its worktree here meanwhile, so it comes back merged, one file in conflict and
  * one outside the worktree the person changed meanwhile, whose cloud copy is kept for them to compare.
  */
@@ -4086,6 +4087,13 @@ export function installMockBridge() {
       for (const next of [{ kind: "packing" }, { kind: "bringing" }] as const) {
         step(next)
         await waitMovePhase()
+      }
+      if (mockReturnScene.value === "names") {
+        mockReturnScene.value = ""
+        const reason = "Windows can't hold both docs/README.md and docs/Readme.md, whose names differ only by case. Rename one, then try again."
+        const rename = ["docs/README.md", "docs/Readme.md"]
+        step({ kind: "stayed", reason, rename })
+        return { kind: "stayed" as const, reason, rename }
       }
       if (mockReturnScene.value === "unsettled-cloud" || mockReturnScene.value === "unsettled-here") {
         const waitsOn = mockReturnScene.value === "unsettled-cloud" ? "cloud" as const : "here" as const

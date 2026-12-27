@@ -263,9 +263,10 @@ export type ThreadReturnStep =
   | { kind: "back"; conversations: string[]; landed?: ReturnLanded }
   /**
    * `missing`: its project isn't on this Mac; choosing where it is now lets it come. A harness's version never keeps
-   * it: a session the build here can't read goes on from Mako's transcript.
+   * it: a session the build here can't read goes on from Mako's transcript. `rename`: files the cloud added under names
+   * this computer can't hold, or holds as one; renaming one there lets it come.
    */
-  | { kind: "stayed"; reason: string; missing?: ReturnProjectMissing }
+  | { kind: "stayed"; reason: string; missing?: ReturnProjectMissing; rename?: string[] }
   | { kind: "unsettled"; reason: string; waitsOn: ReturnWaitsOn }
 
 /**
@@ -293,7 +294,7 @@ export type ReturnLanded = {
 /** What `mako:thread-return` came to: the Thread runs here again, or it stayed in the cloud, and why. */
 export type ThreadReturnOutcome =
   | { kind: "back"; landed?: ReturnLanded }
-  | { kind: "stayed"; reason: string; missing?: ReturnProjectMissing }
+  | { kind: "stayed"; reason: string; missing?: ReturnProjectMissing; rename?: string[] }
   | { kind: "unsettled"; reason: string; waitsOn: ReturnWaitsOn }
 
 /** What a start reads of the cloud host's boot: the folder of its tab in front, which is the clone. */
