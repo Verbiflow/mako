@@ -3401,6 +3401,10 @@ test("a quiet note names where a machine holds a folder it can't make only to a 
     await mac.accounts.quiet(sent, async (each) => void recorded.push(each))
     assert.deepEqual(cloud.notes.at(-1), { ...sent, threads: [...sent.threads.slice(0, 2).map(({ thread, sessions }) => ({ thread, sessions: unnamed(sessions) })), ...sent.threads.slice(2).map((each) => ({ ...each, sessions: unnamed(each.sessions) }))] })
     assert.deepEqual(recorded, [cloud.notes.at(-1)], "what a going-away records is the note as it went")
+    // Alone in its note, a Thread whose other folders any gateway reads still says no Session's.
+    const alone = { ...sent, note: randomUUID(), threads: sent.threads.slice(-1) }
+    await mac.accounts.quiet(alone)
+    assert.deepEqual(cloud.notes.at(-1), { ...alone, threads: alone.threads.map((each) => ({ ...each, sessions: unnamed(each.sessions) })) })
   }
   assert.equal(mac.accounts.takesCloudPlace(), false, "no link has agreed one yet")
   await waitFor(() => linked === 1, "the older link enrolled")

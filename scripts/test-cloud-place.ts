@@ -99,15 +99,16 @@ test("each Session is named by where the machine opens it, as this disk spells i
   const anyCase = process.platform === "darwin" ? [join(root, "shop", "WEB", "sRC"), "Web/Src"] as const : [join(main, "Web", "Src"), "Web/Src"] as const
   const there = "/home/mako/projects/acme/web.app"
   const at = (...cwds: string[]) => cwds.map((cwd, index) => ({ session: String(index), cwd }))
+  // A repository linked in from elsewhere, in both checkouts.
+  mkdirSync(join(root, "elsewhere", "Src"), { recursive: true })
+  for (const top of [main, trees]) symlinkSync(join(root, "elsewhere"), join(top, "Lib"))
   // Working in its project's folder still: read against that, whose worktrees aren't made yet.
-  const planned = { ...place(join(root, "later", "Api"), join(root, "later")), projectFrom: main, repositories: [{ root: join(main, "Api") }, { root: join(main, "Web") }] }
-  assert.deepEqual(sessionFoldersThere(planned, at(main, anyCase[0], join(main, "Api", "Größe 1"))), { 0: there, 1: `${there}/${anyCase[1]}`, 2: `${there}/Api/Größe 1` })
+  const planned = { ...place(join(root, "later", "Api"), join(root, "later")), projectFrom: main, repositories: [{ root: join(main, "Api") }, { root: join(main, "Lib") }, { root: join(main, "Web") }] }
+  assert.deepEqual(sessionFoldersThere(planned, at(main, anyCase[0], join(main, "Api", "Größe 1"), join(root, "elsewhere", "Src"))), { 0: there, 1: `${there}/${anyCase[1]}`, 2: `${there}/Api/Größe 1`, 3: `${there}/Lib/Src` })
   // In one repository's main checkout, the machine's folder is that repository's.
   const one = { ...place(join(root, "later")), repositories: [{ root: join(main, "Web") }] }
   assert.deepEqual(sessionFoldersThere(one, at(anyCase[0])), { 0: "/home/mako/repos/acme/web.app/Src" })
-  // In its own worktrees, one of them linked in from elsewhere.
-  mkdirSync(join(root, "elsewhere", "Src"), { recursive: true })
-  symlinkSync(join(root, "elsewhere"), join(trees, "Lib"))
+  // In its own worktrees.
   const own = { ...place(join(trees, "Api"), trees), projectFrom: trees, others: [join(trees, "Web"), join(trees, "Lib")] }
   assert.deepEqual(sessionFoldersThere(own, at(join(trees, "Web", "Src"), join(root, "elsewhere", "Src"))), { 0: `${there}/Web/Src`, 1: `${there}/Lib/Src` })
   assert.deepEqual(sessionFoldersThere(own, at(join(root, "elsewhere-2"), trees)), { 1: there }, "one outside the checkout has no place there, and the rest are named")
