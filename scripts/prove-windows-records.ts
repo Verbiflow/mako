@@ -49,7 +49,10 @@ function shellCall(harness: string, command: string, heard: string): Call {
   }
 }
 
+const Text = z.string()
 const Opened = z.object({ nativeId: z.string(), nativePath: z.string() })
+/** What a step's process is handed: its sandbox, and the session it resumes. */
+const Given = z.object({ sandbox: z.object({ root: z.string(), home: z.string(), project: z.string(), env: z.record(z.string(), z.string()) }), opened: Opened.optional() })
 const Resumed = Opened.extend({ heard: z.array(z.string()), stop: z.string().optional(), error: z.string().optional() })
 
 /** One turn in `cwd` through Mako's driver, its command run and answered; what the model heard, each request in turn. */
@@ -101,7 +104,7 @@ function respelled(text: string, folder: string, opencode = false): string {
   if (text === folder && opencode) return WINDOWS.replaceAll("\\", "/")
   if (/^\s*[[{"]/.test(text)) {
     try {
-      return JSON.stringify(JSON.parse(text), (_key, value) => { const said = z.string().safeParse(value); return said.success ? respelled(said.data, folder) : value })
+      return JSON.stringify(JSON.parse(text), (_key, value) => { const said = Text.safeParse(value); return said.success ? respelled(said.data, folder) : value })
     } catch { /* text that only looks like JSON */ }
   }
   return text.split(folder).reduce((before, after) => {
@@ -116,7 +119,7 @@ const varint = (value: number) => { const out: number[] = []; for (; value > 127
 function respelledMessage(bytes: Buffer, folder: string): Buffer {
   if (!bytes.includes(folder)) return bytes
   const text = bytes.toString("utf8")
-  if (Buffer.from(text).equals(bytes) && !/[\0-\x08\x0e-\x1f]/.test(text)) return Buffer.from(respelled(text, folder))
+  if (Buffer.from(text).equals(bytes) && !/(?![\t\n\r])\p{Cc}/u.test(text)) return Buffer.from(respelled(text, folder))
   const out: Buffer[] = []
   let at = 0
   const read = () => { let value = 0; for (let unit = 1; ; unit *= 128) { const byte = bytes[at++]!; value += (byte & 127) * unit; if (byte < 128) return value } }
@@ -154,7 +157,7 @@ function respellStore(home: string, folder: string): (path: string) => string {
       else if (entry.isFile() && !/-(wal|shm)$/.test(entry.name) && statSync(path).size < 50_000_000) {
         const bytes = readFileSync(path)
         if (bytes.subarray(0, 15).toString() === "SQLite format 3") respellDatabase(path, folder)
-        else if (/\.json$/.test(entry.name)) writeFileSync(path, respelled(bytes.toString("utf8"), folder))
+        else if (entry.name.endsWith(".json")) writeFileSync(path, respelled(bytes.toString("utf8"), folder))
         else if (/\.(jsonl|toml)$/.test(entry.name)) writeFileSync(path, bytes.toString("utf8").split("\n").map((line) => respelled(line, folder)).join("\n"))
       }
       if (renamed(entry.name) !== entry.name) renameSync(path, join(at, renamed(entry.name)))
@@ -174,7 +177,7 @@ function respellDatabase(path: string, folder: string): void {
       rows.setReadBigInts(true)
       for (const { mako_row: row, ...cells } of rows.all())
         for (const [column, value] of Object.entries(cells)) {
-          const text = z.string().safeParse(value).data
+          const text = Text.safeParse(value).data
           const now = value instanceof Uint8Array ? respelledMessage(Buffer.from(value), folder) : text === undefined ? undefined : respelled(text, folder, /opencode/.test(basename(path)))
           if (now !== undefined && (value instanceof Uint8Array ? !Buffer.from(value).equals(Buffer.from(now)) : now !== text)) db.prepare(`UPDATE "${name}" SET "${column}" = ? WHERE rowid = ?`).run(now, row!)
         }
@@ -188,7 +191,7 @@ function respellDatabase(path: string, folder: string): void {
 const [step, ...rest] = process.argv.slice(2)
 if (step === "--record" || step === "--resume") {
   const [harness = "", given = ""] = rest
-  const { sandbox: { root, home, project, env }, opened } = z.object({ sandbox: z.object({ root: z.string(), home: z.string(), project: z.string(), env: z.record(z.string(), z.string()) }), opened: Opened.optional() }).parse(JSON.parse(readFileSync(given, "utf8")))
+  const { sandbox: { root, home, project, env }, opened } = Given.parse(JSON.parse(readFileSync(given, "utf8")))
   const sandbox: Sandbox = { root, home, project, env, scrub: (text) => text }
   const answer = opened
     ? await turn(harness, sandbox, project, { prompt: "Which word did I ask you to remember, and where are you?", command: "pwd", answer: "Heron.", resume: opened })

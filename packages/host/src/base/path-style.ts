@@ -50,11 +50,11 @@ export function within(folder: string, path: string): boolean {
  * device goes on under `/` elsewhere, and back.
  */
 export function movedPath(from: string, to: string, path: string): string {
-  const [source, target] = [from, to].map((folder) => folder.replace(windowsStyle(folder) ? /\\+$/ : /\/+$/, "")) as [string, string]
-  const rest = path.slice(source.length)
+  const bare = (folder: string) => folder.replace(windowsStyle(folder) ? /\\+$/ : /\/+$/, "")
+  const rest = path.slice(bare(from).length)
   // A whole drive (`C:\`) is the one folder that ends in its separator.
   if (!rest || (rest === "\\" && windowsStyle(from))) return to
-  return target + (separatorOf(from) === separatorOf(to) ? rest : rest.replaceAll(separatorOf(from), separatorOf(to)))
+  return bare(to) + (separatorOf(from) === separatorOf(to) ? rest : rest.replaceAll(separatorOf(from), separatorOf(to)))
 }
 
 /** The separator `path` is written with. */

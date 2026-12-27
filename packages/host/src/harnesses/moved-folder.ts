@@ -24,6 +24,7 @@ const BEFORE_DRIVE = String.raw`(?:(?<![A-Za-z0-9_\\])|(?<=\\[nrt]))`
 const AFTER = String.raw`(?=$|[^\w.%-])`
 /** Between two names of a Windows path, as text has it. */
 const SEPARATOR = String.raw`(?:\\+|/)`
+const Said = z.string()
 /** What ends a name in a Windows path: what Windows allows in none, and the backtick text quotes code with. */
 const NAME_END = /[\\/:*?"<>|`\p{Cc}]/u
 
@@ -70,8 +71,11 @@ function patternsOf({ path: folder, windows }: Folder): string[] {
   ]
 }
 
+/** What follows a folder in a text, rewritten, and where it ended there. */
+type Below = { text: string; end: number }
+
 /** The separators and names that follow a folder in `text` at `at`, each separator as `separator` writes it, up to the last one. */
-function below(text: string, at: number, reads: (at: number) => number, separator: string): { text: string; end: number } {
+function below(text: string, at: number, reads: (at: number) => number, separator: string): Below {
   let written = ""
   let end = at
   for (let start = at; ;) {
@@ -170,7 +174,7 @@ export function movedJson(json: string, move: (text: string) => string): string 
 /** A string of JSON as it reads; undefined when it isn't one. */
 function said(literal: string): string | undefined {
   try {
-    return z.string().safeParse(JSON.parse(literal)).data
+    return Said.safeParse(JSON.parse(literal)).data
   } catch {
     return undefined
   }
