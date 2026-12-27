@@ -27,6 +27,22 @@ Settings › Models' "When a model runs out" keeps two choices: **Ask me** (the 
 hold the work and show the one-click line. Only Ask me also raises the notice in Needs you. "Continue with the next" is
 gone; how that is migrated is under [Migrations](#migrations).
 
+## Accounts from another device
+
+An enrolled device keeps a separate profile for each shared login it receives. The local selection stays as it was,
+even when an imported login goes away. A name collision gets a fresh local name. The provider's account and
+organization or workspace identify a login across renewals. Two different saved keys remain distinct, even when
+they belong to the same email address.
+
+The source shares access and keeps its refresh token. It checks expiring access even while Settings is closed.
+A device records which copies it imported and the enrollment they came from. It never publishes those copies back.
+When sharing ends, Mako removes unchanged copies and leaves any login the person replaced here alone.
+
+Cursor's saved default key arrives as a named account. A shell variable, the terminal's own login, OpenCode's
+observed provider database and Google Cloud Application Default Credentials stay outside this set. Antigravity's
+named Google and Gemini Enterprise logins share only access from their own token files. A cloud machine still
+requires a Gemini API key for Antigravity.
+
 ## Words
 
 - **Account**: one of the person's logins or keys for a harness, named in Settings › Accounts (`personal`,
