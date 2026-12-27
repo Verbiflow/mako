@@ -65,6 +65,12 @@ export class AwayNotes {
    */
   #going: { since: number; answeredAt?: number } | undefined
   #writing: Promise<void> = Promise.resolve()
+  /** The continue each held Session was listed with (`continued`), joined again when the account has no answer to an ask. */
+  readonly #listed = new Map<string, ListedContinue>()
+  /** The Sessions whose join is under way: one listed or asked about again meanwhile starts no other. */
+  readonly #joins = new Set<string>()
+  /** The continue the person ran each Session here in spite of (`runHere`): its list saying it again holds nothing. */
+  readonly #passed = new Map<string, string>()
 
   constructor(options: AwayNotesOptions) {
     this.#options = options
@@ -136,13 +142,29 @@ export class AwayNotes {
     const added = sessions.filter((each) => !known.has(each.session) && !this.#claimedSince(each.session, each.generation))
     if (!added.length) return
     this.#held = { version: 1, note: held?.note ?? "", at: held?.at ?? this.#now(), sessions: [...(held?.sessions ?? []), ...added] }
-    hostLog("away", "Sessions with a cloud checkpoint wait for the account to say whose they are", { sessions: added.length })
-    void this.#save().catch((error: Error) => hostWarn("away", "the Sessions held for their cloud checkpoints weren't written; they're held in memory", { error: error.message }))
+    hostLog("away", "Sessions the account may have continued wait for it to say whose they are", { sessions: added.length })
+    void this.#save().catch((error: Error) => hostWarn("away", "the Sessions held for the account's word weren't written; they're held in memory", { error: error.message }))
   }
 
-  /** The account took a going-away's note: these Sessions wait for its word from now. */
+  /**
+   * The account's list says a continue took `session`, held here at `generation`: it's held before the join starts, and
+   * until the join says where it is, whatever put this Mac away. No note named it when the network just dropped, and one
+   * continued on a clone never had a checkpoint; a join that fails would otherwise run what waits here as it ends.
+   */
+  continued(session: string, generation: number, listed: ListedContinue): void {
+    if (this.#passed.get(session) !== listed.op) {
+      this.hold([{ session, generation }])
+      this.#listed.set(session, listed)
+    }
+    void this.#join(session, listed)
+  }
+
+  /** The account took a going-away's note: these Sessions wait for its word from now, beside any that wait already. */
   async noted(note: string, sessions: OwnerAsk["sessions"]): Promise<void> {
-    this.#held = sessions.length ? { version: 1, note, at: (this.#options.now ?? Date.now)(), sessions: [...sessions] } : undefined
+    const named = new Set(sessions.map((each) => each.session))
+    const waiting = this.#held?.sessions.filter((each) => !named.has(each.session)) ?? []
+    const held = [...sessions, ...waiting]
+    this.#held = held.length ? { version: 1, note, at: (this.#options.now ?? Date.now)(), sessions: held } : undefined
     await this.#save()
   }
 
@@ -163,6 +185,10 @@ export class AwayNotes {
     if (!held) return 0
     const going = sessions === "all" ? held.sessions : held.sessions.filter((each) => sessions.includes(each.session))
     if (!going.length) return 0
+    for (const { session } of going) {
+      const listed = this.#listed.get(session)
+      if (listed) this.#passed.set(session, listed.op)
+    }
     await this.#release(going.map((each) => each.session))
     hostLog("away", "the person runs Sessions here before the account said whose they are", { sessions: going.length })
     this.#options.released()
@@ -173,6 +199,7 @@ export class AwayNotes {
     const held = this.#held
     const owner = this.#options.owner()
     if (!held || !owner) return
+    const listed = new Map(this.#listed)
     let answer: OwnerAnswer | "unserved"
     try {
       answer = await owner({ sessions: held.sessions })
@@ -181,8 +208,10 @@ export class AwayNotes {
       return
     }
     if (answer === "unserved") {
-      // A gateway that can't answer took no note either: nothing of these was continued by it.
-      await this.#release(held.sessions.map((each) => each.session))
+      // A gateway that can't answer took no note either: nothing of these was continued by it, but for those its list
+      // said were.
+      await this.#release(held.sessions.flatMap((each) => (this.#listed.has(each.session) ? [] : [each.session])))
+      for (const [session, listed] of this.#listed) void this.#join(session, listed)
       this.#options.released()
       return
     }
@@ -190,6 +219,8 @@ export class AwayNotes {
     const at = new Date((this.#options.now ?? Date.now)()).toISOString()
     const here: string[] = []
     for (const word of answer.sessions) {
+      // Its list said a continue took it after this was asked: the answer is older, and it's asked about again.
+      if (word.answer !== "departed" && this.#listed.get(word.session)?.op !== listed.get(word.session)?.op) continue
       if (word.answer !== "departed" || this.#claimedSince(word.session, word.generation)) here.push(word.session)
       else void this.#join(word.session, { op: word.op, phase: word.phase, from: deviceId, by: deviceId, cloudThread: word.cloudThread, at })
     }
@@ -200,6 +231,8 @@ export class AwayNotes {
 
   /** Joins the continue that took `session`, which stays held until that says where the Session is. */
   async #join(session: string, listed: ListedContinue): Promise<void> {
+    if (this.#joins.has(session)) return
+    this.#joins.add(session)
     try {
       const outcome = await this.#options.join(session, listed)
       if (outcome.kind === "unsettled") return
@@ -207,6 +240,8 @@ export class AwayNotes {
       this.#options.released()
     } catch (error) {
       hostWarn("away", "a Session the cloud took couldn't be let go yet; it waits, and is asked about again", { session, error: errorMessage({ error }) })
+    } finally {
+      this.#joins.delete(session)
     }
   }
 
@@ -217,6 +252,7 @@ export class AwayNotes {
   }
 
   async #release(sessions: readonly string[]): Promise<void> {
+    for (const session of sessions) this.#listed.delete(session)
     const held = this.#held
     if (!held) return
     const left = held.sessions.filter((each) => !sessions.includes(each.session))

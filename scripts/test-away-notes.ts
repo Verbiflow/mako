@@ -102,6 +102,63 @@ test("a Session the cloud took waits until its join says where it is, and is ask
   assert.equal(n.joined.length, 3)
 })
 
+/** The continue of a Session as the account's list says it. */
+const listing = (): ListedContinue => ({ op: randomUUID(), phase: "continued", from: randomUUID(), by: randomUUID(), cloudThread: "t-cloud", at: new Date().toISOString() })
+
+test("a Session the list says was continued is held before its join starts, and until the join settles", async () => {
+  let settled = false
+  let held: number | undefined
+  const n = notes(async () => "unserved", undefined, async () => {
+    held = n.away.holds(sessions.a)
+    return settled ? { kind: "moved", cloudThread: "t-cloud" } : { kind: "unsettled", reason: "the cloud didn't answer" }
+  })
+  const listed = listing()
+  n.away.continued(sessions.a, 3, listed)
+  assert.ok(held !== undefined, "held as the join starts")
+  n.away.continued(sessions.a, 3, listed)
+  assert.equal(n.joined.length, 1, "listed again while it's joined, nothing more starts")
+  await joined()
+  assert.ok(n.away.holds(sessions.a) !== undefined, "the join didn't settle: it waits")
+  // Kept on disk, as one a note named is.
+  const again = new AwayNotes({ file: n.file, owner: () => undefined, deviceId: async () => undefined, join: async () => ({ kind: "moved", cloudThread: "t-cloud" }), released: () => {} })
+  assert.ok(again.holds(sessions.a) !== undefined)
+  // This Mac goes away again, naming another Session: the first still waits.
+  await n.away.noted(randomUUID(), [{ session: sessions.b, generation: 1 }])
+  assert.deepEqual(n.away.held().sort(), [sessions.a, sessions.b].sort())
+  // An account that can't say whose a Session is took no note, but its list said this one was continued.
+  await n.away.ask()
+  await joined()
+  assert.deepEqual([n.away.held(), n.joined.length], [[sessions.a], 2], "it's joined again, not let go")
+  settled = true
+  await n.away.ask()
+  await joined()
+  assert.deepEqual([n.away.held(), n.joined.length], [[], 3])
+})
+
+test("an answer asked before the list said a Session was continued doesn't let it go", async () => {
+  let answer: (word: OwnerAnswer) => void = () => {}
+  const n = notes(() => new Promise((resolve) => { answer = resolve }), undefined, async () => ({ kind: "unsettled", reason: "the cloud didn't answer" }))
+  n.away.hold([{ session: sessions.a, generation: 3 }])
+  const asking = n.away.ask()
+  n.away.continued(sessions.a, 3, listing())
+  answer({ sessions: [{ session: sessions.a, answer: "yours", generation: 3 }] })
+  await asking
+  assert.ok(n.away.holds(sessions.a) !== undefined)
+})
+
+test("a Session the person runs here anyway isn't held again by the same continue, but is by the next", async () => {
+  const n = notes(async () => "unserved", undefined, async () => ({ kind: "unsettled", reason: "the cloud didn't answer" }))
+  const listed = listing()
+  n.away.continued(sessions.a, 3, listed)
+  await joined()
+  assert.equal(await n.away.runHere("all"), 1)
+  n.away.continued(sessions.a, 3, listed)
+  await joined()
+  assert.equal(n.away.holds(sessions.a), undefined, "the person said so")
+  n.away.continued(sessions.a, 3, listing())
+  assert.ok(n.away.holds(sessions.a) !== undefined)
+})
+
 test("a gateway with no owner answer took no note either: all let go", async () => {
   const n = notes(async () => "unserved")
   await n.away.noted(randomUUID(), [{ session: sessions.a, generation: 1 }])
