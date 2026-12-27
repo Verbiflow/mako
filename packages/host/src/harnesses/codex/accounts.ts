@@ -475,11 +475,9 @@ async function usageForDir(dir: string): Promise<AccountUsage> {
   return chatGptUsage(auth.accessToken, auth.accountId, "Codex")
 }
 
-const probes = new UsageProbes("codex")
-
 /** Codex has no native refresh lock. Serialize the usage processes of profiles sharing a home and
  * recheck the pair inside the lock. Access-only imports stay on the HTTP path. */
-async function accountUsage(root: AccountRoot, processes: DiscoveryProcesses, name: string, executables?: CodexExecutables): Promise<AccountUsage> {
+async function accountUsage(root: AccountRoot, processes: DiscoveryProcesses, probes: UsageProbes, name: string, executables?: CodexExecutables): Promise<AccountUsage> {
   const dir = name === "default" ? join(homedir(), HOME) : root.dir("codex", name)
   const raw = await readCodexCredentials(dir)
   if (!raw || !hasCredentials(raw)) return { status: "missing-credentials" }
@@ -676,9 +674,10 @@ export const codexCloudSignIn: CloudSignInCapability = {
 /** Codex's accounts: its own login, and those Mako keeps in `root`. */
 export function codexAccountCapability(root: AccountRoot, processes: DiscoveryProcesses, executables?: CodexExecutables): SelectableAccountCapability {
   const keyTokens = new KeyTokens()
+  const probes = new UsageProbes("codex")
   const read = (name: string): Promise<AccountUsage> => isApiKeyAccount(name)
     ? Promise.resolve({ status: "unavailable", detail: "Usage is billed to your API key." })
-    : accountUsage(root, processes, name, executables)
+    : accountUsage(root, processes, probes, name, executables)
   return {
     provider: "codex",
     mode: "selectable",
