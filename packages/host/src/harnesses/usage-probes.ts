@@ -2,6 +2,7 @@ import { hostWarn } from "../base/host-log.js"
 import type { AccountUsage } from "../contracts/accounts.js"
 
 interface Probe {
+  fingerprint: string
   revision: string
   reading: Promise<AccountUsage | null>
   retryAt: number
@@ -21,7 +22,15 @@ export class UsageProbes {
     this.provider = provider
   }
 
-  async read(dir: string, revision: string, start: () => Promise<AccountUsage | null>): Promise<AccountUsage | null> {
+  /** A native start may rotate the pair even when only reading usage. */
+  mayRefresh?: (fingerprint: string) => boolean
+
+  refreshing(fingerprint: string): boolean {
+    return [...this.probes.values()].some(probe => probe.fingerprint === fingerprint && probe.retryAt === Infinity)
+  }
+
+  async read(dir: string, revision: string, fingerprint: string, start: () => Promise<AccountUsage | null>): Promise<AccountUsage | null> {
+    if (this.mayRefresh && !this.mayRefresh(fingerprint)) return null
     const current = this.probes.get(dir)
     if (current) {
       if (current.revision === revision && current.retryAt > Date.now()) return current.reading
@@ -37,7 +46,7 @@ export class UsageProbes {
       hostWarn(this.provider, "Could not read limits through the harness", { reason })
       return null
     })
-    const probe = { revision, reading, retryAt: Infinity }
+    const probe = { fingerprint, revision, reading, retryAt: Infinity }
     this.probes.set(dir, probe)
     const result = await reading
     if (result?.status === "ok") this.probes.delete(dir)

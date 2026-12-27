@@ -220,6 +220,7 @@ async function mergeNames(own: string, shared: string): Promise<void> {
 
 interface CodexAuth {
   revision?: string
+  fingerprint?: string
   idToken?: string
   accessToken?: string
   accountId?: string
@@ -233,7 +234,10 @@ function parseCodexAuthValue(value: JsonValue | undefined): CodexAuth {
   const accountId = stringValue(tokens.get("account_id"))
   const auth: CodexAuth = {}
   const refresh = stringValue(tokens.get("refresh_token"))
-  if (refresh && accessToken) auth.revision = credentialFingerprint([accessToken, refresh])
+  if (refresh && accessToken) {
+    auth.revision = credentialFingerprint([accessToken, refresh])
+    auth.fingerprint = chainFingerprint(refresh)
+  }
   if (idToken !== undefined) auth.idToken = idToken
   if (accessToken !== undefined) auth.accessToken = accessToken
   if (accountId !== undefined) auth.accountId = accountId
@@ -483,8 +487,8 @@ async function accountUsage(root: AccountRoot, processes: DiscoveryProcesses, pr
   if (!raw || !hasCredentials(raw)) return { status: "missing-credentials" }
   const auth = parseCodexAuth(raw)
   const revision = auth.revision
-  if (revision) {
-    const limits = await probes.read(dir, revision, async () => {
+  if (revision && auth.fingerprint) {
+    const limits = await probes.read(dir, revision, auth.fingerprint, async () => {
       const result = await withFolderLock(join(dir, "auth.json.mako-usage.lock"), 60_000, async () => {
         const current = await readCodexCredentials(dir)
         if (!current || parseCodexAuth(current).revision !== revision) return null
@@ -720,6 +724,7 @@ export function codexAccountCapability(root: AccountRoot, processes: DiscoveryPr
     selectedAccount: (selection, env) =>
       ({ name: selection ?? "default", dir: codexHome(env) }),
     accountUsage: read,
+    usageProbes: probes,
     refreshForExport: async (name) => { await read(name) },
     usedElsewhere: {
       everyMs: 5 * 60_000,

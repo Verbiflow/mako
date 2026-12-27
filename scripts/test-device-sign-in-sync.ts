@@ -4,6 +4,8 @@ import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import type { DeviceSignInsWrite } from "@mako/protocol/device-sign-ins"
+import { claudeAccountCapability, claudeCloudSignIn } from "@mako/host/harnesses/claude/accounts"
+import { chainFingerprint } from "@mako/host/harnesses/cloud-sign-in"
 import { HarnessAccounts } from "@mako/host/harnesses/accounts"
 import { AccountRoot } from "@mako/host/harnesses/accounts-common"
 import type { ProviderAccountCapability } from "@mako/host/harnesses/account-capability"
@@ -33,6 +35,32 @@ function device(id: string, local: Accounts) {
   let cleaned = false
   let due: string[] = []
   const accounts = new HarnessAccounts(capabilities, new AccountRoot(dataRoot))
+  const starts: string[] = []
+  const pins: string[] = []
+  const shared = local[1]?.account
+  const capability = claudeAccountCapability(accounts.root)
+  const probes = capability.usageProbes
+  const probe = async (name: string) => {
+    await probes?.read(name, name, chainFingerprint(name), async () => {
+      starts.push(name)
+      return null
+    })
+  }
+  if (shared) capabilities.register({
+    ...capability,
+    accountEnv: async name => ({ PROFILE: name ?? "default" }),
+    listAccounts: async () => [{ name: shared, dir: dataRoot, harness: "claude", active: false }],
+    credentialRevision: async name => name,
+    accountUsage: async name => {
+      await probe(name)
+      return { status: "stale-token" }
+    },
+    cloudSignIn: {
+      ...claudeCloudSignIn,
+      chain: async env => env.PROFILE === "other" ? { label: "other", payload: { oauth: {} } } : { label: null, payload: { oauth: { refreshToken: env.PROFILE ?? "" } } },
+      export: async () => ({ label: null, expiresAt: new Date(Date.now() + 30_000).toISOString(), payload: { generation: 1 } }),
+    },
+  })
   const sync = new CloudSignInSync({
     dataRoot, capabilities, accounts, onChange: () => {},
     deviceAccounts: (_scope, current) => ({
@@ -41,7 +69,8 @@ function device(id: string, local: Accounts) {
         return false
       },
       list: async (mayRefresh) => {
-        due = local.filter(entry => mayRefresh?.(entry)).map(entry => entry.account)
+        due = []
+        for (const entry of local) if (await mayRefresh?.(entry)) due.push(entry.account)
         return local
       },
       apply: async (incoming) => {
@@ -54,11 +83,17 @@ function device(id: string, local: Accounts) {
     store: {
       enrollment: () => enrolled,
       blocked: async () => enrolled ? (compute ? undefined : "no-cloud") : "signed-out",
-      list: async () => ({ signIns: [], kept: [{
-        harness: "claude", source: "shared", mine: true, label: null, state: "connected", expiresAt: null,
-        connectedAt: "", refreshedAt: null, problem: null,
-      }] }),
-      put: forbidden, remove: forbidden, putAccount: forbidden, removeAccount: forbidden, share: forbidden,
+      list: async () => ({
+        wanted: shared ? [{ harness: "claude", account: shared }] : [],
+        pinned: shared ? [{ harness: "claude", account: shared }] : [],
+        signIns: [],
+        kept: [{
+          token: chainFingerprint(shared ?? ""),
+          harness: "claude", source: "shared", mine: true, label: null, state: "connected", expiresAt: null,
+          connectedAt: "", refreshedAt: null, problem: null,
+        }],
+      }),
+      put: forbidden, remove: forbidden, putAccount: async (_, name) => { pins.push(name) }, removeAccount: forbidden, share: forbidden,
       pull: forbidden, refresh: forbidden, join: forbidden, takeKey: forbidden, disconnect: forbidden,
       deviceSignIns: async (known) => {
         if (known !== "mine") assert.ok(cleaned, "previous enrollment cleaned before reading")
@@ -77,7 +112,7 @@ function device(id: string, local: Accounts) {
       },
     },
   })
-  return { sync, advance: (ms: number) => { now += ms }, due: () => due, grant: async (name: string) => {
+  return { sync, accounts, starts, pins, advance: (ms: number) => { now += ms }, due: () => due, grant: async (name: string) => {
     await accounts.root.writeSelection("claude", name)
     compute = true
   }, imports: () => imports, leave: () => { enrolled = undefined } }
@@ -92,8 +127,11 @@ const local = [entry("claude", "chain"), second, entry("cursor", "key")]
 const a = device("a", local)
 const b = device("b", [])
 try {
+  const consent = (await a.sync.check()).enrollment
+  assert.ok(consent)
+  await b.sync.share(true, (await b.sync.check()).enrollment)
   lost = true
-  await a.sync.check()
+  await a.sync.share(true, consent)
   lost = false
   await a.sync.check()
   await b.sync.check()
@@ -126,12 +164,16 @@ try {
   await a.sync.share(false)
   await b.sync.check()
   assert.deepEqual(b.imports(), [])
-  await a.sync.share(true)
+  await a.sync.share(true, consent)
   await b.sync.check()
   assert.equal(b.imports().length, 2)
-  await a.grant(second.account)
-  await a.sync.check()
+  await a.grant("other")
+  assert.equal((await a.sync.check()).harnesses[0]?.status, "waiting")
   assert.ok(!a.due().includes(second.account), "only the existing refresh owner may rotate a shared pair")
+  assert.deepEqual(a.pins, [second.account], "the inactive pin received access without rotating")
+  await a.accounts.usage.read("claude", second.account)
+  await a.accounts.usage.read("claude", "other")
+  assert.deepEqual(a.starts, ["other"], "inactive shared account stays cloud-owned after selection changes")
   changed = b.leave
   await b.sync.check()
   await b.sync.check()

@@ -8,6 +8,7 @@ import type {
   ResetCreditOutcome,
   SelectedAccount,
 } from "../contracts/accounts.js"
+import type { UsageProbes } from "./usage-probes.js"
 import type { DeviceAccountAdapter } from "./device-accounts.js"
 import type { CloudSignInCapability } from "./cloud-sign-in.js"
 import type { ProviderCapability } from "./registry.js"
@@ -36,6 +37,8 @@ interface AccountCapabilityBase
   credentialRevision(name: string, env?: NodeJS.ProcessEnv, hold?: CredentialHold): Promise<string>
   /** Reads the account's usage from its provider. Starting the harness to do it refreshes a sign-in that lapsed, as running it would. */
   accountUsage(name: string): Promise<AccountUsage>
+  /** All native usage starts that could rotate a cloud-owned pair go through this gate. */
+  usageProbes?: UsageProbes
   /** Give the harness a chance to renew a local sign-in near expiry before another device takes its access token. */
   refreshForExport?(name: string): Promise<void>
   /** The sign-in a cloud machine runs this harness under: read here, written there. */

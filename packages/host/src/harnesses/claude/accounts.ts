@@ -164,6 +164,7 @@ function parseClaudeLogin(contents: string): Pick<HarnessAccount, "email" | "ide
 
 interface ClaudeCredential {
   revision?: string
+  fingerprint?: string
   accessToken?: string
   /** "pro", "max", "team" — Claude writes the plan beside the token. */
   plan?: string
@@ -175,7 +176,10 @@ function parseCredential(contents: string): ClaudeCredential {
   const refresh = stringValue(oauth?.get("refreshToken"))
   const accessToken = stringValue(oauth?.get("accessToken"))
   const plan = stringValue(oauth?.get("subscriptionType"))
-  if (accessToken && refresh) credential.revision = credentialFingerprint([accessToken, refresh])
+  if (accessToken && refresh) {
+    credential.revision = credentialFingerprint([accessToken, refresh])
+    credential.fingerprint = chainFingerprint(refresh)
+  }
   if (accessToken !== undefined) credential.accessToken = accessToken
   if (plan !== undefined) credential.plan = plan
   return credential
@@ -629,8 +633,8 @@ async function usageCredential(env: NodeJS.ProcessEnv): Promise<ClaudeCredential
 // Claude takes its own refresh lock. A device export, a reset and a look at usage can all want the same start.
 async function probeUsage(probes: UsageProbes, env: NodeJS.ProcessEnv, rejected?: string): Promise<AccountUsage | null> {
   const current = await usageCredential(env)
-  if (!current.revision || (rejected && current.accessToken !== rejected)) return null
-  return probes.read(credentialScope(env).dir, current.revision, () => claudeProbeUsage(childProcessEnv(env), parseClaudeUsage))
+  if (!current.revision || !current.fingerprint || (rejected && current.accessToken !== rejected)) return null
+  return probes.read(credentialScope(env).dir, current.revision, current.fingerprint, () => claudeProbeUsage(childProcessEnv(env), parseClaudeUsage))
 }
 
 /** Background reads never start Claude. Only a direct refusal warrants a probe on demand. */
@@ -865,6 +869,7 @@ export function claudeAccountCapability(root: AccountRoot): SelectableAccountCap
     selectedAccount: (selection, env) =>
       ({ name: selection ?? "default", dir: defaultHome(env) }),
     accountUsage: (name) => usageForEnv(accountBase(root, name), probes),
+    usageProbes: probes,
     refreshForExport: async (name) => { await probeUsage(probes, accountBase(root, name)) },
     useResetCredit: (name, attempt, credit) => useResetCredit(root, probes, name, attempt, credit),
     usedElsewhere: {
