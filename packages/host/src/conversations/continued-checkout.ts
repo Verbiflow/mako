@@ -89,13 +89,10 @@ function placeAt(folder: string, project: string | undefined, there: string): Cl
 
 /** Writes `place` into a joined continue's plan. */
 export function putPlace(plan: Plan, { members, home, folder, project, cloudRoot }: ContinuedPlace): void {
-  // While both held it at one path a Session's folder was named once: it's the machine's, and here at the same place in this one.
+  // A Session's folder was named as the machine's while both were one path: it's at the same place in this one here.
   if (plan.cloudRoot === undefined && cloudRoot !== undefined)
-    for (const session of plan.sessions) {
-      if (session.cwd === undefined || session.cwdThere !== undefined) continue
-      session.cwdThere = session.cwd
-      session.cwd = within(cloudRoot, session.cwd) ? movedPath(cloudRoot, project ?? folder, session.cwd) : undefined
-    }
+    for (const session of plan.sessions)
+      if (session.cwd !== undefined && session.cwdThere === undefined) session.cwd = within(cloudRoot, session.cwd) ? movedPath(cloudRoot, project ?? folder, session.cwd) : undefined
   Object.assign(plan, { folder, project, cloudRoot })
   if (!plan.continued) return
   Object.assign(plan.continued, { members, home })

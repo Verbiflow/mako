@@ -659,6 +659,20 @@ Each ready device names where the worktree and sessions go and whether the devic
 During the move the location button names the destination, including for screen readers.
 Keep both devices online until the destination answers. The owner carries the move through.
 
+### A continue joined on the way back
+
+This device sent nothing for a continue, so as it joins one it works out what a move of its own would have written
+down (`continued-checkout.ts`): every repository the Thread works in here, and the checkpoint the cloud began each
+from, which the account names (`applied`, in the order of their folders; `start` for a clone) and whose bundle it
+reads. From then each repository follows the cloud's and comes back merged from that checkpoint. One the cloud never
+had, since a clone brings the first repository alone, stays as it is here (`apart`). Where the account can't say, the
+machine's own list on the way back does, and the person's changes are weighed from the last commit both sides have.
+
+A Thread continued from the main checkout has no worktree here until it comes back. Then its worktrees are made on its
+own branch, reading as the cloud began them, before the machine is asked for anything (`CloudMoves.home`); the cloud's
+work is laid there, and its conversations go on there. The main checkout isn't written. If its folder or branch was
+taken meanwhile it gets the next free name, and worktrees that can't all be made are taken away again.
+
 ### A folder with another path in the cloud
 
 A cloud machine makes the Thread's folder at this device's own path when that is under `/Users/<name>` or
@@ -687,7 +701,7 @@ Opening or revealing one of its files opens the copy here (`CloudFollow.here`).
 - A going-away's note and a cloud checkpoint name both places: `project` is where the machine holds the folder the
   Thread works in, and `projectFrom` that folder here, in this device's own spelling, by which the account places each
   Session. A continue is made at the machine's, and this device joins it as its own move: its worktree here, or the one
-  the Thread's branch would have (`#continuedPlace` in `cloud-moves.ts`). They go only to an account whose gateway
+  the Thread's branch would have (`continuedPlace` in `continued-checkout.ts`). They go only to an account whose gateway
   says it continues from them as this device's runtime links (`cloudPlace` in `enrolled`, on a link that agreed
   `CLOUD_PLACE_LINK_VERSION`). The version alone isn't enough: a gateway built on the newer package agrees it without
   the code, and would open a Session in the wrong folder. To any other a note names nothing to continue such a Thread
