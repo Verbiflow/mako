@@ -145,7 +145,7 @@ try {
   cloudMoves.home = async (...given) => (asks.push(given), Promise.reject(new Error("no room for its worktree")))
   writeFileSync(moved, JSON.stringify({ ...named, unplaced: true }))
   assert.deepEqual(await cloudReturns.bringBack(conversation, randomUUID(), { project: "/moved" }), { kind: "stayed", reason: "no room for its worktree" })
-  assert.deepEqual(asks, [[there, "/moved"], [there]])
+  assert.deepEqual(asks, [[there, "/moved"], [there, "/moved"]])
   Object.assign(cloudMoves, { placed: place, home })
   writeFileSync(moved, JSON.stringify(named))
 

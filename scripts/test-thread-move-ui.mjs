@@ -1382,6 +1382,26 @@ async function checkWindow() {
     await until(`document.querySelector('[data-run-place="local"]') !== null && !document.querySelector('[data-thread-return]')`, "back once asked again")
   }
 
+  // Back, with something for the person to know: Mako had to guess what the cloud began from, which the toast's one
+  // action opens Changes for; or its work is in a worktree this conversation can't go on in.
+  for (const [scene, words] of [["guessed", /couldn't tell what the cloud began from, so something you or it deleted may be back\. Your files as they were are on mako\/fix-webhooks-mac\.[\s\S]*Review changes/], ["apart", /can't move to fix-webhooks, the worktree its work from the cloud is in, so it still works in the project folder\. The agent knows\./]]) {
+    await startThread(`&return=${scene}`)
+    await until(`document.body.innerText.includes('Finished:')`, "the first turn ended")
+    await click('[data-run-place="local"]')
+    await until(`document.querySelector('[data-thread-move-offer]') !== null`, "the move offer")
+    await click('[data-thread-move-offer]')
+    await until(`document.querySelector('[data-run-place="cloud"]') !== null && !document.querySelector('[data-thread-move]')`, "moved")
+    await click('[data-run-place="cloud"]')
+    await until(`document.querySelector('[data-thread-return-offer]') !== null`, "the return offer")
+    await click('[data-thread-return-offer]')
+    await until(`document.querySelector('[data-run-place="local"]') !== null && !document.querySelector('[data-thread-return]')`, "back")
+    await toastShot(`return-${scene}`, "Back on this Mac")
+    assert.match(await evaluate(`[...document.querySelectorAll('[data-sonner-toast]')].map((node) => node.innerText).join('\\n')`), words)
+    if (scene !== "guessed") continue
+    await clickText('[data-sonner-toast]', "Review changes")
+    await until(`document.querySelector('[data-surface-id="changes"][aria-selected="true"]') !== null`, "Changes opened")
+  }
+
   // 15. A Thread in the project folder moves in one step: its chip offers it, saying it goes onto its own branch first;
   // the strip's first step says so; moved, it says what came along (two repositories, files from outside its folder)
   // and what stayed (a secret). The person changes its worktree here: following stops, and the strip offers to bring

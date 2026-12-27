@@ -428,7 +428,11 @@ export async function makeHome(plan: Plan, options: Making, project?: string): P
     joined.home.making.bases = bases
     await options.write(plan)
   } catch (error) {
-    const kept = await clearHome(plan, options, made)
+    // What can't be taken away now is still written down (`making`), for the next try.
+    const kept = await clearHome(plan, options, made).catch((left: Error) => {
+      hostWarn("returns", "a worktree that couldn't be made whole isn't taken away yet; the way back tries again", { move: plan.move, error: left.message })
+      return []
+    })
     if (!kept.length) throw error
     throw new Error(`${errorMessage({ error })} Files changed meanwhile are kept in ${kept.join(", ")}.`, { cause: error })
   } finally {
@@ -477,7 +481,7 @@ export async function finishHome(plan: Plan, options: Omit<Making, "read" | "scr
 /** The worktrees made for this return in each of its repositories, by the words they're locked under, wherever they are. */
 async function marksOf(plan: Plan, git: Git): Promise<Array<{ path: string; root: string; branch?: string }>> {
   const found = await Promise.all((plan.continued?.members ?? []).map(async ({ root }) =>
-    (await markedWorktrees(git, root, markOf(plan)).catch(() => [])).map((each) => ({ ...each, root }))))
+    (await markedWorktrees(git, root, markOf(plan))).map((each) => ({ ...each, root }))))
   return found.flat()
 }
 

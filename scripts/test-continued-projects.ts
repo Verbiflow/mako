@@ -2,7 +2,7 @@ import "./lib/scratch-git.mjs"
 import assert from "node:assert/strict"
 import { execFileSync } from "node:child_process"
 import { randomUUID } from "node:crypto"
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs"
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { basename, dirname, join } from "node:path"
 import { Git } from "@mako/git"
@@ -239,6 +239,9 @@ async function world(name: string, { repositories, own, began, unsaid, lost, the
   const landed = () => !own && threads.worktrees().some((row) => row.thread === placed.thread) ? plan().project ?? plan().folder : here
   return {
     folder, project, here, fix, branch, ordered, machine, said, works, plan, follow, returns, cloned, moves: () => moves, stopped, wentOn, threads, applied, start, cloudThread,
+    conversation,
+    /** The words its agent is told as it's back (`ReturnPlan.note`). */
+    told: () => readdirSync(join(folder, "returns")).filter((name) => name.endsWith(".json")).map((name) => text(folder, "returns", name)).join("\n"),
     /** This host stops, whatever it was at, and starts again: it settles what it left. */
     restart: async () => {
       moves = opened()
@@ -519,12 +522,221 @@ for (const known of ["said", "lost", "unsaid"] as const) {
   })
 }
 
+/** The worktrees of `repository`'s main checkout besides itself, and the branches of the Thread's name there. */
+const leftIn = (w: Awaited<ReturnType<typeof world>>, repository: string) =>
+  [sh(w.main(repository), "worktree", "list", "--porcelain").match(/^worktree .*/gm)!.length - 1, sh(w.main(repository), "branch", "--list", `${w.branch}*`)]
+
+// Something writes in a worktree as it's being taken away again, after Mako checked it: it's kept, never deleted.
+for (const repositories of [["shop"], ["web", "api"]]) for (const by of ["this host", "the next"]) check(`a file written as ${by} takes an unfinished worktree away, ${repositories.length}`, async () => {
+  const w = await world(`written-${repositories.length}-${by.length}`, { repositories, own: false, began: "checkpoints" })
+  await w.join()
+  const [first] = w.ordered
+  const at = w.at(first!)
+  const last = w.at(w.ordered.at(-1)!)
+  let stopped = false
+  let wrote = false
+  asGitRuns = (args, cwd) => {
+    if (args[0] === "checkout" && cwd === last && !wrote || stopped) {
+      stopped = by === "the next"
+      throw new Error("no room left")
+    }
+    if (args[0] !== "worktree" || !["move", "remove"].includes(args[1]!) || !args.includes(at) || wrote) return
+    wrote = true
+    writeFileSync(join(at, "typed.txt"), "the person's\n")
+  }
+  const outcome = await w.back()
+  assert.equal(outcome.kind, "stayed")
+  if (stopped) {
+    stopped = false
+    await w.restart()
+  } else assert.ok(outcome.kind === "stayed" && outcome.reason.includes(`kept in ${at}`), `it's said where: ${JSON.stringify(outcome)}`)
+  asGitRuns = undefined
+  assert.deepEqual([wrote, text(at, "typed.txt")], [true, "the person's\n"])
+  assert.equal((await w.back()).kind, "back")
+  assert.equal(text(at, "typed.txt"), "the person's\n", "still there")
+  for (const repository of w.ordered) assert.deepEqual([w.reads(repository)[0], w.reads(repository)[3]], ["in the cloud", "five, in the cloud"])
+})
+
+// This host stops while it makes the worktrees, at any step: started again it takes away what isn't whole and keeps what
+// is, so one worktree of each repository is there once it's back, and nothing stray.
+for (const [step, whole] of [["add", false], ["add-done", false], ["checkout", false], ["attach", true], ["unlock", true]] as const) for (const restarts of [true, false]) check(`stopped at ${step} while its worktrees are made${restarts ? "" : ", asked again without a restart"}`, async () => {
+  const w = await world(`stopped-${step}-${restarts}`, { repositories: ["web", "api"], own: false, began: "checkpoints" })
+  await w.join()
+  let stopped = false
+  const attach = w.threads.attachWorktree.bind(w.threads)
+  asGitRuns = (args, cwd) => {
+    const second = args.includes(w.at("web")) || cwd === w.at("web")
+    if (step === "add" && args[0] === "worktree" && args[1] === "add" && second) stopped = true
+    if (step === "add-done" && args[0] === "rev-parse" && args[1] === "--absolute-git-dir" && second) stopped = true
+    if (step === "checkout" && args[0] === "checkout" && second) stopped = true
+    if (step === "unlock" && args[1] === "unlock") stopped = true
+    if (stopped) throw new Error("this host stopped")
+  }
+  if (step === "attach") w.threads.attachWorktree = () => { stopped = true; throw new Error("this host stopped") }
+  assert.equal((await w.back()).kind, "stayed")
+  assert.ok(stopped)
+  asGitRuns = undefined
+  w.threads.attachWorktree = attach
+  if (restarts) {
+    await w.restart()
+    assert.deepEqual(w.ordered.map((repository) => leftIn(w, repository)[0]), whole ? [1, 1] : [0, 0], "settled as it starts")
+    assert.deepEqual([w.rows().length, existsSync(w.here)], whole ? [2, true] : [0, false])
+    assert.equal(w.plan().continued?.home?.making, undefined)
+  }
+  assert.deepEqual(await w.back(), { kind: "back" })
+  assert.equal(w.home(), w.here, "at the name it was to have")
+  for (const repository of w.ordered) assert.deepEqual([w.reads(repository), leftIn(w, repository)], [["in the cloud", w.branch, drafts, "five, in the cloud"], [1, `+ ${w.branch}`]])
+  assert.ok(!sh(w.main("web"), "worktree", "list", "--porcelain").includes("locked"))
+})
+
+// It stopped with its project then renamed: what it left is found by its mark, wherever the project is.
+check("stopped while its worktrees are made, then its project moved", async () => {
+  const w = await world("stopped-moved", { repositories: ["web", "api"], own: false, began: "checkpoints" })
+  await w.join()
+  let stopped = false
+  asGitRuns = (args, cwd) => {
+    if (stopped ||= args[0] === "checkout" && cwd === w.at("web")) throw new Error("this host stopped")
+  }
+  assert.equal((await w.back()).kind, "stayed")
+  asGitRuns = undefined
+  const now = join(dirname(w.project), "renamed")
+  renameSync(w.project, now)
+  await w.restart()
+  const outcome = await w.back()
+  assert.ok(outcome.kind === "stayed" && outcome.missing, JSON.stringify(outcome))
+  assert.deepEqual(await w.back({ project: now }), { kind: "back" })
+  for (const repository of w.ordered) {
+    assert.deepEqual(w.reads(repository), ["in the cloud", w.branch, drafts, "five, in the cloud"])
+    assert.equal(sh(join(now, repository), "worktree", "list", "--porcelain").match(/^worktree /gm)?.length, 2)
+  }
+  assert.ok(!existsSync(w.here), "nothing of the first try is left")
+})
+
+// A hook of the repository's fails each `git worktree add`, which leaves its worktree made: each try takes it away.
+check("a hook that fails as each worktree is made", async () => {
+  const w = await world("hook", { repositories: ["web", "api"], own: false, began: "checkpoints" })
+  await w.join()
+  const hook = join(w.main("web"), ".git", "hooks", "post-checkout")
+  mkdirSync(dirname(hook), { recursive: true })
+  writeFileSync(hook, "#!/bin/sh\nexit 1\n", { mode: 0o755 })
+  for (let tries = 0; tries < 2; tries += 1) {
+    assert.equal((await w.back()).kind, "stayed")
+    assert.deepEqual([w.ordered.map((repository) => leftIn(w, repository)), readdirSync(dirname(w.here))], [[[0, ""], [0, ""]], []])
+  }
+  rmSync(hook)
+  assert.deepEqual(await w.back(), { kind: "back" })
+  assert.equal(w.home(), w.here)
+})
+
+// Only its folder, or only its branch, was taken meanwhile: what took it stays, and the Thread comes back beside it.
+for (const took of ["folder", "branch"] as const) check(`its ${took} alone taken meanwhile`, async () => {
+  const w = await world(`taken-${took}`, { repositories: ["web", "api"], own: false, began: "checkpoints" })
+  await w.join()
+  if (took === "folder") {
+    mkdirSync(w.here, { recursive: true })
+    writeFileSync(join(w.here, "theirs.txt"), "another's\n")
+  } else sh(w.main("web"), "branch", w.branch)
+  const was = took === "branch" && sh(w.main("web"), "rev-parse", w.branch)
+  assert.deepEqual(await w.back(), { kind: "back" })
+  const { branch } = w.plan()
+  assert.ok(w.home() !== w.here && branch)
+  for (const repository of w.ordered) assert.deepEqual(w.reads(repository), ["in the cloud", branch, drafts, "five, in the cloud"])
+  if (took === "folder") assert.deepEqual(readdirSync(w.here), ["theirs.txt"])
+  else assert.deepEqual([branch !== w.branch, sh(w.main("web"), "rev-parse", w.branch)], [true, was])
+})
+
+// Nothing says what the cloud began from, so which side deleted a file can't be told: nothing written is lost, what was
+// here is kept whole on a branch, and the person is told to check. The person's own commit here since counts as theirs.
+for (const change of ["deleted in the cloud", "deleted here", "committed here"] as const) check(`a guess at its beginning, ${change}`, async () => {
+  const w = await world(`guess-${change.replaceAll(" ", "-")}`, { repositories: ["web", "api"], own: true, began: "checkpoints", unsaid: true })
+  await w.join()
+  const at = w.at("web")
+  if (change === "deleted in the cloud") rmSync(join(w.there("web"), "draft.txt"))
+  if (change === "deleted here") rmSync(join(at, "draft.txt"))
+  if (change === "committed here") {
+    writeFileSync(join(at, "a.txt"), "one, the person's\ntwo\nthree\nfour\nfive\n")
+    sh(at, "commit", "--quiet", "-am", "the person's commit")
+  }
+  const head = sh(at, "rev-parse", "HEAD")
+  const outcome = await w.back()
+  assert.ok(outcome.kind === "back" && outcome.landed?.guessed && outcome.landed.mine, JSON.stringify(outcome))
+  assert.equal(text(at, "a.txt"), `one${change === "committed here" ? ", the person's" : ""}\ntwo\nthree\nfour\nfive, in the cloud\n`)
+  assert.equal(text(at, "draft.txt"), "a draft\n")
+  const kept = outcome.landed.mine
+  sh(at, "merge-base", "--is-ancestor", head, kept)
+  assert.equal(sh(at, "ls-tree", "--name-only", kept).split("\n").includes("draft.txt"), change !== "deleted here", "as it was here, uncommitted files too")
+})
+
+// The conversation can't go on in the worktree its work came back to: it's told, never left there without a word. Only
+// busy, the return waits for it.
+check("a conversation that can't move to its worktree", async () => {
+  const w = await world("apart", { repositories: ["web", "api"], own: false, began: "checkpoints" })
+  await w.join()
+  w.said.goesOn = () => false
+  const outcome = await w.back()
+  assert.deepEqual(outcome.kind === "back" && outcome.landed?.apart, { folder: w.here, conversations: [w.conversation] })
+  assert.match(w.told(), /Your work from the cloud is in the worktree .*fix-shop, on its own branch\. This conversation still works in the project's own folder/)
+})
+check("a conversation too busy to move to its worktree yet", async () => {
+  const w = await world("busy-here", { repositories: ["web", "api"], own: false, began: "checkpoints" })
+  await w.join()
+  w.said.goesOn = () => { throw new Error("One of its conversations is still busy here.") }
+  const outcome = await w.back()
+  assert.ok(outcome.kind === "unsettled" && /still busy here/.test(outcome.reason), JSON.stringify(outcome))
+  assert.ok(!w.isHere())
+  w.said.goesOn = () => true
+  await w.returns.settle()
+  assert.ok(w.isHere())
+  assert.deepEqual(w.wentOn, [w.project, w.here])
+})
+
+// What the machine sends isn't what this Mac can put together: the Thread stays there, with all of it.
+check("a machine that sends only the first repository", async () => {
+  const w = await world("only-first", { repositories: ["web", "api"], own: true, began: "checkpoints" })
+  await w.join()
+  w.said.names = ["api"]
+  const outcome = await w.back()
+  assert.ok(outcome.kind === "stayed" && /older Mako, which can send back only the first/.test(outcome.reason), JSON.stringify(outcome))
+  assert.ok(!w.isHere())
+  w.said.names = undefined
+  assert.deepEqual(await w.back(), { kind: "back" })
+})
+check("a machine with a repository it wasn't given", async () => {
+  const w = await world("not-given", { repositories: ["web", "api"], own: true, began: "clone" })
+  await w.join()
+  w.said.names = ["api", "web"]
+  const outcome = await w.back()
+  assert.ok(outcome.kind === "stayed" && /wasn't given/.test(outcome.reason), JSON.stringify(outcome))
+  assert.deepEqual(w.reads("web"), ["base", w.branch, "", "five"], "nothing of it is written here")
+})
+check("a machine with a repository this project hasn't, once its worktrees are made", async () => {
+  const w = await world("unknown", { repositories: ["web", "api"], own: true, began: "checkpoints", unsaid: true })
+  const lib = w.there("lib")
+  sh(root, "clone", "--quiet", w.there("web"), lib)
+  await w.join()
+  w.said.names = ["api", "web", "lib"]
+  const outcome = await w.back()
+  assert.ok(outcome.kind === "stayed" && /The cloud has work in .*lib, which isn't in/.test(outcome.reason), JSON.stringify(outcome))
+})
+
+// An older Mako rewrote the move's plan once its worktrees were made, and dropped what it doesn't know.
+for (const unsaid of [undefined, true] as const) check(`its plan rewritten by an older Mako${unsaid ? ", nothing said of its beginning" : ""}`, async () => {
+  const w = await world(`rewritten-${!!unsaid}`, { repositories: ["web", "api"], own: false, began: "checkpoints", ...unsaid && { unsaid } })
+  await w.join()
+  w.said.working = true
+  assert.equal((await w.back()).kind, "stayed")
+  w.said.working = false
+  writeFileSync(join(w.folder, "moves", `${w.plan().move}.json`), JSON.stringify({ ...w.plan(), continued: { ...w.plan().continued, members: undefined, home: undefined, apart: undefined, whole: undefined, gave: undefined } }))
+  assert.equal((await w.back()).kind, "back")
+  for (const repository of w.ordered) assert.deepEqual(w.reads(repository), ["in the cloud", w.branch, drafts, "five, in the cloud"])
+})
+
 const failed: string[] = []
 const [only, share] = process.argv.slice(2)
 const [part = 0, parts = 1] = share?.split("/").map(Number) ?? []
 for (const [at, [name, run]] of cases.entries()) {
   if (only && !name.includes(only) || at % parts !== part) continue
-  await run().then(() => console.log(`ok ${name}`), (error: Error) => {
+  await run().finally(() => { asGitRuns = undefined }).then(() => console.log(`ok ${name}`), (error: Error) => {
     failed.push(name)
     console.error(`not ok ${name}\n${error.stack}`)
   })

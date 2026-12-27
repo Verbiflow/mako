@@ -150,7 +150,7 @@ function gate<Value>() {
  * A Mac with one Session at rest, its first turn done, whose account list was heard; then the Mac is away and wakes,
  * its list read waiting on `list`.
  */
-async function world(name: string, ownerCheckMs = { check: 10_000, most: 30_000 }, options: { away?: AwayNotes; gaveUp?: () => void; conversation?: string; receive?: (args: readonly unknown[]) => Promise<void> } = {}) {
+async function world(name: string, ownerCheckMs = { check: 10_000, most: 30_000 }, options: { away?: AwayNotes; gaveUp?: () => void; conversation?: string; receive?: (args: readonly unknown[]) => Promise<void>; saysContinue?: () => boolean } = {}) {
   const folder = join(root, name)
   const threads = new ThreadStore(join(folder, "threads.sqlite"))
   let owner: LiveConversations | undefined
@@ -217,7 +217,10 @@ async function world(name: string, ownerCheckMs = { check: 10_000, most: 30_000 
       listeners.add(listener)
       return () => listeners.delete(listener)
     },
-    continueState: async () => state,
+    continueState: async () => {
+      if (options.saysContinue?.() === false) throw new Error("The Mako cloud didn't answer")
+      return state
+    },
     moveAnswer: async () => claimed,
     createThread: unasked("makes a cloud Thread"),
     askBases: unasked("asks for a base"),
@@ -855,6 +858,47 @@ scenario("offline past the owner check, a Thread with a cloud checkpoint runs no
   await delay(100)
   assert.equal(w.fx.prompts.length, prompts, "the continuation never ran here")
   assert.equal(w.request(continuation)?.status, "canceled", "it went no further")
+})
+
+// The account says the cloud took the Session, then can't answer what the join asks next. The Mac lets go of nothing: its
+// own continuation and a message typed since wait, and the next ask joins it.
+scenario("a Session the cloud took stays held while its join can't be finished, and nothing of it runs here", async () => {
+  let says = false
+  const away: AwayNotes = new AwayNotes({
+    file: join(root, "away-unjoined.json"),
+    owner: () => async () => ({ sessions: [{ session: w.placed.session, answer: "departed", generation: w.generation + 2, cloudThread: w.cloudThread, op: w.op, phase: "continued" }] }),
+    deviceId: async () => mac,
+    join: (session, listed) => w.moves.joinContinue(session, listed),
+    released: () => w.owner.moves.ownerChecked(),
+  })
+  const w = await world("unjoined", { check: 200, most: 1_000 }, { away, saysContinue: () => says })
+  const done = randomUUID()
+  w.owner.submit(w.id, done, "the turn before the network went", [])
+  await until(() => w.request(done)?.status === "completed", "a turn runs")
+  const prompts = w.fx.prompts.length
+  away.hold([{ session: w.placed.session, generation: w.generation }])
+  w.answer(() => Promise.reject(new Error("The Mako cloud didn't answer")))
+  w.router.wake()
+  const continuation = randomUUID()
+  w.owner.continueTurn(w.id, { requestId: continuation, reason: "connection-lost", continues: done, actor: { kind: "service", name: "auto-continue" } })
+  const typed = randomUUID()
+  w.owner.submit(w.id, typed, "typed as it came back", [])
+  await until(() => w.router.ownerCheck() === undefined, "the owner check gave up")
+  await away.ask()
+  await until(() => w.ended.has(w.op), "the join ended")
+  w.owner.moves.ownerChecked()
+  await delay(200)
+  assert.deepEqual(away.held(), [w.placed.session], "it waits still: the cloud has it")
+  assert.equal(w.fx.prompts.length, prompts, "so nothing of it runs here")
+  assert.deepEqual([w.request(continuation)?.status, w.request(typed)?.status], ["queued", "queued"])
+  says = true
+  w.ended.clear()
+  await away.ask()
+  await until(() => w.ended.has(w.op) && away.held().length === 0, "asked again, it's joined and let go")
+  assert.equal(w.threads.execution(w.placed.session)?.state, "elsewhere")
+  await delay(100)
+  assert.equal(w.fx.prompts.length, prompts, "nothing ran here")
+  assert.deepEqual(w.machine.filter((call) => call.channel === "mako:live-prompt").map((call) => call.args[1]), [typed], "the message went to the cloud, once")
 })
 
 // Back from the cloud: a Thread the cloud continued while this Mac was off comes back by a return, which claims its

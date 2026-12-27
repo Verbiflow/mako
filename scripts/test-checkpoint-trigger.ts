@@ -5,7 +5,7 @@ import { join } from "node:path"
 import { afterEach, beforeEach, mock, test } from "node:test"
 import { z } from "zod"
 import { Git } from "@mako/git"
-import { QuietThreadSchema } from "@mako/protocol/handoff"
+import { autoContinueOp, QuietThreadSchema } from "@mako/protocol/handoff"
 import type { MoveCheckpoint } from "@mako/protocol/moves"
 import type { Partition } from "@mako/host/attribution/queries"
 import type { CloudRepository } from "@mako/host/contracts/cloud-threads"
@@ -299,6 +299,29 @@ test("a project folder: each repository's own checkpoint, only the one that chan
   assert.deepEqual(w.captures.map((each) => each.root), ["/project/api", "/project/web", "/project/api", "/project/web"], "the end captures each repository")
   assert.equal(w.sent.length, 3, "only web's changed, so only web's went again")
   assert.deepEqual((await settling(w.readiness.acknowledged("local-1")))?.acknowledged.map((each) => each.root), ["/project/api", "/project/web"])
+})
+
+test("what a continue's note carried, each checkpoint with its repository while it's still the one acknowledged", async () => {
+  const roots = ["/project/api", "/project/web"]
+  const w = world({ roots })
+  Object.assign(w.place, { folder: "/worktrees/fix/api", project: "/worktrees/fix", projectFrom: "/project" })
+  Object.assign(w.folders, ["/worktrees/fix/api", "/worktrees/fix/web"])
+  w.readiness.wrote("c-1")
+  await pass(AFTER_WRITE_MS * 2)
+  const [api, web] = (await settling(w.readiness.acknowledged("local-1")))!.acknowledged.map((each) => each.checkpoint)
+  const note = randomUUID()
+  const sessions = [{ session: randomUUID(), generation: 3 }]
+  await settling(w.readiness.noted({ note, at: Date.now(), reason: "sleep", threads: [{ thread: "local-1", sessions, checkpoint: { ...api!, standby: "t-standby" }, others: [{ path: "web", url: "https://github.com/octocat/web", checkpoint: web! }] }] }))
+  const op = await settling(autoContinueOp("local-1", sessions, note))
+  const [first, second] = roots.map((root, at) => ({ sha256: [api, web][at]!.sha256, path: w.folders[at], root, url: `https://github.com/octocat/${at ? "web" : "Hello-World"}` }))
+  assert.deepEqual(await settling(w.readiness.gave("local-1", op)), { project: "/worktrees/fix", from: "/project", branch: "mako/fix", repositories: [first, second] })
+  assert.equal(await settling(w.readiness.gave("local-1", randomUUID())), undefined, "not by that note")
+  assert.equal(await settling(w.readiness.gave("local-9", op)), undefined)
+  // The next round acknowledged another checkpoint of web: the note's own is named still, its repository no longer known.
+  w.write("/project/web", "v1")
+  w.end()
+  await pass(100)
+  assert.deepEqual((await settling(w.fresh().gave("local-1", op)))?.repositories, [first, { sha256: web!.sha256 }])
 })
 
 test("a deadline between project sends never names the first repository alone", async () => {

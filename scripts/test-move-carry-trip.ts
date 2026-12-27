@@ -3,7 +3,7 @@ import assert from "node:assert/strict"
 import { execFileSync } from "node:child_process"
 import { randomUUID } from "node:crypto"
 import { createServer } from "node:http"
-import { existsSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs"
+import { existsSync, mkdtempSync, readFileSync, renameSync, rmSync, utimesSync, writeFileSync } from "node:fs"
 import { mkdtemp } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -218,9 +218,15 @@ try {
 
   // Taken back, then packed for a device that asked for no carry: none.
   stayMove(departure, { move: leaving, device, reason: "the test goes on" })
+  // It takes back the first repository alone, and its return ends this machine, so the other's work here holds it.
+  const here = () => threads.execution(threads.journalPlacement(conversation)!.session)?.state
+  assert.equal(here(), "here")
+  await assert.rejects(departMove(departure, { move: randomUUID(), folder: first, conversations: [conversation], device }), /changed more than one repository[\s\S]*Update Mako there, then bring the Thread back/)
+  assert.equal(here(), "here", "refused before anything is let go")
+  writeFileSync(join(second, "work.txt"), "api, the Thread's work on the Mac\n")
   const again = randomUUID()
   const plain = await departMove(departure, { move: again, folder: first, conversations: [conversation], device })
-  assert.equal(plain.carry, undefined, "a device that didn't ask for a carry gets none")
+  assert.equal(plain.carry, undefined, "a device that didn't ask for a carry gets none, once nothing would be left behind")
 
   // A continue made while the device was off brings the other repositories' checkouts and no carry. The machine still
   // knows them as the Thread's: what it did in each is there for a follow, and goes back.
@@ -237,6 +243,30 @@ try {
   const followed = await followMove(departure, { folder: first })
   assert.deepEqual(followed.repositories.map((repository) => repository.path), [first, second])
   stayMove(departure, { move: again, device, reason: "the test goes on" })
+
+  // One that arrived by a Mako that kept no list, as machines still running had it, is followed and goes back the same:
+  // the project's repositories are found where its conversations work, or around the first. One the agent cloned since
+  // isn't the Thread's.
+  const list = join(first, ".git", ARRIVED_CARRY)
+  const kept = readFileSync(list)
+  rmSync(list)
+  const own = join(project, "agents-own")
+  sh(root, "clone", "--quiet", `file://${remotes.api}`, own)
+  const later = new Date(Date.now() + 60_000)
+  utimesSync(join(own, ".git", "description"), later, later)
+  for (const worksIn of [() => [project, first], () => [first], undefined]) {
+    const unlisted = { ...departure, worksIn }
+    assert.deepEqual((await followMove(unlisted, { folder: first })).repositories, followed.repositories)
+    await assert.rejects(departMove(unlisted, { move: randomUUID(), folder: first, conversations: [conversation], device }), /changed more than one repository/)
+    const leaves = randomUUID()
+    const { carry } = await departMove(unlisted, { move: leaves, folder: first, conversations: [conversation], device, carry: true })
+    const found = await opened(carry!.sha256)
+    assert.deepEqual([found.carry.folder, found.carry.repositories.map(({ path, url: from }) => [path, from])], [project, [[first, undefined], [second, url]]])
+    stayMove(unlisted, { move: leaves, device, reason: "the test goes on" })
+  }
+  rmSync(own, { recursive: true })
+  writeFileSync(list, kept)
+
   const continued = await departMove(departure, { move: randomUUID(), folder: first, conversations: [conversation], device, carry: true })
   const whole = await opened(continued.carry!.sha256)
   assert.equal(whole.carry.folder, project)

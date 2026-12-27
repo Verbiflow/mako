@@ -1324,8 +1324,7 @@ export class CloudMoves {
    */
   placed(move: string, project?: string): Promise<Plan> {
     return this.#placing(move, async (plan) => {
-      const joined = plan.continued
-      if (!joined || !unplaced(plan)) return plan
+      if (!unplaced(plan)) return plan
       const threads = this.#options.threads()
       if (threads) await finishHome(plan, { ...this.#options, threads, write: (next) => this.#write(next) })
       // Worked out afresh until it's known whole: a repository added, taken away or put back since it was joined counts.

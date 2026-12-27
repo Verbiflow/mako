@@ -304,6 +304,16 @@ try {
   assert.equal(staying.owner.session(other)?.connection, "connected")
   assert.equal(staying.closes(), 0)
 
+  // One the person closed doesn't move by itself; a Thread coming back from the cloud takes it along, so it opens there.
+  for (const [host, id, goes] of [[waiting, checkLater, true], [staying, other, false]] as const) {
+    await host.owner.close(id)
+    const from = host.owner.session(id)?.cwd
+    const beside = join(root, "beside-closed")
+    assert.equal(await host.owner.relocate(id, beside), undefined)
+    assert.equal(await host.owner.relocate(id, beside, { closed: true }), goes ? from : undefined)
+    assert.deepEqual([host.owner.session(id)?.cwd, host.owner.session(id)?.status], [goes ? beside : from, "closed"])
+  }
+
   // The move is asked for as the turn ends, while Mako still checkpoints the workspace.
   const held = new HeldSnapshots(gitRunner, join(root, "held-snapshots"))
   const saving = new ThreadStore(join(root, "saving.sqlite"))
