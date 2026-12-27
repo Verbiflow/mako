@@ -104,7 +104,7 @@ interface Found {
   run: number | undefined
   /** Whether the text says nothing but this path. */
   alone: boolean
-  /** Whether a string of JSON (`{"stdout":"C:/app\npackage.json"}`) seems to hold it: there `\n` is always a line's end. */
+  /** Whether a string of a printed object (`{"stdout":"C:/app\npackage.json"}`) seems to hold it: there `\n` is a line's end. */
   printed: boolean
 }
 
@@ -171,17 +171,27 @@ function below(found: Found, separator: string): Below {
   return { text: written, end: name }
 }
 
-/** Whether the last quote on the line before each place asked about, in order, opens a string where JSON has one. */
+/**
+ * Before a quote that opens a string of JSON, or of an object as Python and Node print it: `{`, `[`, `,`, or a key's `:`.
+ * What an error says before a path isn't a key (`Error: "C:/app\tsconfig.json"`, `does not exist: '…'`).
+ */
+const OPENS_STRING = /(?:[,[{]|(?<!\w \w{1,60}|^\w{0,60}error):)\s*$/im
+
+/** Whether a printed string (`OPENS_STRING`) holds each place asked about, in order. */
 function printedStrings(text: string): (index: number) => boolean {
-  const marks = /\\.|["\n]/g
+  const marks = /\\.|["'\n]/g
   let mark = marks.exec(text)
-  let opens = false
+  /** The quote of the string it's in, if any: another kind in it (`don't`) says nothing. */
+  let quote: string | undefined
   return (index) => {
     for (; mark && mark.index < index; mark = marks.exec(text)) {
-      if (mark[0] === "\n") opens = false
-      else if (mark[0] === '"') opens = /[:,[{]\s*$/.test(text.slice(Math.max(0, mark.index - 8), mark.index))
+      const [said] = mark
+      if (said === "\n") quote = undefined
+      else if (said.length > 1) continue
+      else if (OPENS_STRING.test(text.slice(Math.max(0, mark.index - 80), mark.index))) quote = said
+      else if (said === quote) quote = undefined
     }
-    return opens
+    return quote !== undefined
   }
 }
 
@@ -282,20 +292,17 @@ function movedText(text: string, move: Move, alone: boolean): string {
   let done = 0
   /** Where the last lines read as one document ended: when they weren't one, none that starts inside them is tried. */
   let tried = 0
-  /** Closing lines the rest of the text has none of. */
-  const missing = new Set<string>()
+  /** Where the last line that starts with each closing bracket is, by its indent and bracket. */
+  let closings: Map<string, number> | undefined
   for (const { 0: line, 1: indent = "", 2: bracket, index } of text.matchAll(/^([ \t]*)([[{])[^\n]*/gm)) {
     if (index < done) continue
     let end = index + line.length
     if (!holdsJson(line)) {
       if (index < tried || !/^\s*[[{]\s*$/.test(line)) continue
       const close = `\n${indent}${bracket === "{" ? "}" : "]"}`
-      const last = missing.has(close) ? -1 : text.indexOf(close, end)
-      if (last < 0) {
-        missing.add(close)
-        continue
-      }
-      tried = end = last + close.length
+      closings ??= new Map(Array.from(text.matchAll(/\n[ \t]*[\]}]/g), (each) => [each[0], each.index]))
+      if ((closings.get(close) ?? 0) < end) continue
+      tried = end = text.indexOf(close, end) + close.length
       if (!holdsJson(text.slice(index, end))) continue
     }
     moved += move(text.slice(done, index)) + movedJson(text.slice(index, end), move)

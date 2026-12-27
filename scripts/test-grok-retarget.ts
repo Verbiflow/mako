@@ -265,6 +265,7 @@ for (const [name, printed] of [
   ["a list", (folder) => json([`${folder}\npackage.json`, 1])],
   ["a line for each", (folder, slash) => `${json({ path: `${folder}${slash}x${slash}a.ts` })}\n  ${json({ path: `${folder}${slash}my docs${slash}b.ts`, stdout: `${folder}\nb.ts` })}\r\ndone in ${folder}`],
   ["on many lines", (folder, slash) => `[INFO] in ${folder}\n${json({ paths: [`${folder}${slash}a b${slash}c.ts`], more: [{ stdout: `${folder}\npackage.json` }] }, 2)}\nand\n  [\n    ${json(`${folder}${slash}src${slash}a.ts`)}\n  ]\nok`],
+  ["indented by tabs", (folder, slash) => `\t{\n\t\t"path": ${json(`${folder}${slash}a.ts`)},\n\t\t"stdout": ${json(`${folder}\npackage.json`)}\n\t}`],
   ["a line inside many", (folder, slash) => `[\n  ${json({ path: `${folder}${slash}a.ts` })},\n  ${json({ path: `${folder}${slash}b.ts` })}\n]`],
   ["after what isn't JSON", (folder, slash) => `{\n  run()\n  ${json({ path: `${folder}${slash}a.ts` })}\n}\n{\n[\n  ${json(`${folder}${slash}b.ts`)}\n]`],
 ] as const satisfies readonly (readonly [string, (folder: string, slash: string) => string])[]) {
@@ -276,6 +277,14 @@ for (const [name, printed] of [
 // A call's arguments over several lines are JSON as a whole, however the first begins.
 const spread = (folder: string, slash: string) => line({ type: "assistant", arguments: `{ "path": ${json(`${folder}${slash}my docs${slash}a.ts`)},\n  "n": 1 }` })
 assert.equal(await linesMoved("spread", work, spread(work, "/"), pc), spread(pc, "\\"))
+// A bracket that nothing closes at its indent hides none at another.
+const inside = (folder: string, slash: string) => `{\n  [\n  {\n    "path": ${json(`${folder}${slash}src${slash}a.ts`)}\n  }`
+assert.equal(await linesMoved("unclosed", work, ran(inside(work, "/")), pc), ran(inside(pc, "\\")))
+// Reading them takes time in step with the text, however many there are and however each is indented.
+const indents = Array.from({ length: 70_000 }, (_, index) => `${index.toString(2).replaceAll("0", " ").replaceAll("1", "\t")}{\n`).join("")
+const began = performance.now()
+assert.equal(await linesMoved("indents", pc, ran(`${indents}C:/work/app/a.ts`), work), ran(`${indents}${work}/a.ts`))
+assert.ok(performance.now() - began < 5_000, `70,000 open brackets took ${Math.round(performance.now() - began)} ms`)
 // Beside other words on one line, a string of it still says so by what its quote follows; a search's results have none.
 for (const [text, want] of [
   [String.raw`Output: {"stdout":"C:/work/app\npackage.json"}`, String.raw`Output: {"stdout":"/work/acme/app\npackage.json"}`],
@@ -284,6 +293,17 @@ for (const [text, want] of [
   [String.raw`Output: {"say":"\"hi\" C:/work/app\npackage.json"}`, String.raw`Output: {"say":"\"hi\" /work/acme/app\npackage.json"}`],
   [`{"open":"\nC:/work/app\\package.json:3: C:/work/app\\tsconfig.json`, `{"open":"\n${work}/package.json:3: ${work}/tsconfig.json`],
   [`C:/work/app\\tsconfig.json:3: "a": "b" C:/work/app\\next.config.js`, `${work}/tsconfig.json:3: "a": "b" ${work}/next.config.js`],
+  // Python prints a dict with single quotes, and Node an object, whose keys may have none.
+  [String.raw`{'stdout': 'C:/work/app\npackage.json', 'files': ['C:/work/app\ttsconfig.json']}`, String.raw`{'stdout': '/work/acme/app\npackage.json', 'files': ['/work/acme/app\ttsconfig.json']}`],
+  [String.raw`{ code: 0, stdout: 'C:/work/app\npackage.json', stderr: "don't: C:/work/app\nnext.config.js" }`, String.raw`{ code: 0, stdout: '/work/acme/app\npackage.json', stderr: "don't: /work/acme/app\nnext.config.js" }`],
+  ["{\n  stdout: 'C:/work/app\\npackage.json',\n  path: C:/work/app\\tsconfig.json\n}", `{\n  stdout: '${work}\\npackage.json',\n  path: ${work}/tsconfig.json\n}`],
+  [String.raw`{ error: 'C:/work/app\npackage.json' }`, String.raw`{ error: '/work/acme/app\npackage.json' }`],
+  // The start of the output cut off, and a string closed before the path.
+  [String.raw`done","stdout":"C:/work/app\npackage.json"} ["", ''] C:/work/app\tsconfig.json`, String.raw`done","stdout":"/work/acme/app\npackage.json"} ["", ''] /work/acme/app/tsconfig.json`],
+  // What an error says before a path is no key.
+  [String.raw`Error: "C:/work/app\tsconfig.json" not found, does not exist: 'C:/work/app\next.config.js'`, `Error: "${work}/tsconfig.json" not found, does not exist: '${work}/next.config.js'`],
+  // Lines between brackets that aren't JSON are text, whichever way they were indented.
+  ["{\n  cd C:/work/app/src\\lib\n}\n\t{\n\t\t\"p\": \"C:/work/app\\npackage.json\"\n\t}", `{\n  cd ${work}/src/lib\n}\n\t{\n\t\t"p": "${work}\\npackage.json"\n\t}`],
 ] as const) assert.equal(await linesMoved(`beside-${rowsRun++}`, pc, ran(text), work), ran(want), text)
 // A crash cut a line short: the lines after it still move.
 for (const torn of ['{"type":"assistant","content":"half', '{"type":"assistant","content":"half\\', '{"type":"assistant","con'])
