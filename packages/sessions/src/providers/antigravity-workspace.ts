@@ -1,11 +1,13 @@
 import { fileURLToPath } from "node:url"
+import { keptPath } from "@mako/protocol/attribution"
 import { WIRE, WireReader } from "../proto-wire.js"
 
 /*
  * The folders agy keeps a conversation's workspace as, in its own metadata (`trajectory_metadata_blob`, agy 1.5.22 to
  * 1.6.4): each folder an entry of field 1, its URI (1.1), its Git root's (1.2), its repository (1.3) and its branch
  * (1.4), and each URI again in field 7. The folder the conversation was made in is the first of each; the rest are
- * folders added to it (`--add-dir`). agy lists them all to its model as the workspaces to write files in.
+ * folders added to it (`--add-dir`). agy lists them all to its model as the workspaces to write files in, whether or not
+ * they are on this machine. It writes this once, as the conversation is made, and only reads it after (1.5.28 to 1.6.4).
  */
 const WORKSPACE = 1
 const FOLDER = 7
@@ -20,12 +22,20 @@ const BRANCH = 4
 const CONFIGURATION = [[4, 7], [10]]
 const RUN_FOLDER = CONFIGURATION.map((at) => [...at, 18, 3, 12])
 const RUN_READS = CONFIGURATION.flatMap((at) => [[11], [18, 3]].flatMap((run) => [2, 3].map((list) => [...at, ...run, 1, 13, 42, list, 1])))
+/**
+ * Mako's own field, which agy skips: around a folder's field, where it stood, while the folder isn't one to list on this
+ * machine. A Thread that goes to the cloud and back so finds the folders added to it where they are.
+ */
+const SET_ASIDE = 27_719
 
-/** A folder's path from agy's URI for it, as the system that wrote it spells it; undefined when it names none. */
+/**
+ * A folder's path from agy's URI for it, as the system that wrote it spells it (`keptPath`); undefined when it names
+ * none. Two folders are compared by this, never by their URIs: agy writes `(`, `!` and `~` in one as Node doesn't.
+ */
 export function agyFolder(uri: string): string | undefined {
   try {
     const { hostname, pathname } = new URL(uri)
-    return fileURLToPath(uri, { windows: hostname !== "" || /^\/[a-z](?::|%3a)/i.test(pathname) })
+    return keptPath(fileURLToPath(uri, { windows: hostname !== "" || /^\/[a-z](?::|%3a)/i.test(pathname) }))
   } catch {
     return undefined
   }
@@ -60,18 +70,6 @@ function delimited(number: number, value: Uint8Array): Uint8Array {
 const words = (bytes: Uint8Array | undefined) => new TextDecoder().decode(bytes)
 const uriOf = (entry: Uint8Array) => words(fieldsOf(entry).find(({ number }) => number === URI)?.value)
 
-/** `entry`, a folder's, for `to`: its Git root the folder as far above `to` as it was above `from`, and no branch, which may be another there. */
-function movedEntry(entry: Uint8Array, from: string, to: string): Uint8Array {
-  return Buffer.concat(fieldsOf(entry).flatMap(({ number, raw, value }) => {
-    if (number === URI) return [delimited(URI, Buffer.from(to))]
-    if (number === BRANCH) return []
-    if (number !== GIT_ROOT) return [raw]
-    const root = words(value)
-    const below = from.startsWith(root) ? from.slice(root.length) : undefined
-    return below !== undefined && to.endsWith(below) ? [delimited(GIT_ROOT, Buffer.from(to.slice(0, to.length - below.length)))] : []
-  }))
-}
-
 /** The URI a field of the metadata names a folder by, if it names one. */
 function folderIn({ number, value }: Field): string | undefined {
   if (value === undefined) return undefined
@@ -83,26 +81,63 @@ export function agyMadeIn(metadata: Uint8Array): string | undefined {
   return fieldsOf(metadata).map(folderIn).find(Boolean)
 }
 
-/** `bytes` with each value at one of `paths`, field by field, as `change` gives it, or gone where that gives none. */
-function changedAt(bytes: Uint8Array, paths: readonly (readonly number[])[], change: (value: Uint8Array) => Uint8Array | undefined): Uint8Array {
-  return Buffer.concat(fieldsOf(bytes).flatMap(({ number, raw, value }) => {
-    const below = paths.filter((path) => path[0] === number).map((path) => path.slice(1))
+/** A folder a message lists, by its URI, and whether it's set aside. */
+export interface AgyListed { uri: string; aside: boolean }
+
+/** What a move makes of the folders a conversation's metadata names. */
+export interface AgyMove {
+  /** What each folder of one list goes on as, in its order; undefined for one the list has already. */
+  folders(listed: readonly AgyListed[]): readonly (AgyListed | undefined)[]
+  /** The Git root of a folder that was `from` and is now `to`, each a URI; undefined where it can't be told. */
+  gitRoot(root: string, from: string, to: string): string | undefined
+  /** A permission to read, such as `read_file(/work/app)`. */
+  read(permission: string): string
+}
+
+/** A value of a list, and whether it's set aside. */
+type Listed = { value: Uint8Array; aside: boolean }
+/** A list's values after a change, in its order; undefined for one that goes. */
+type Change = (values: readonly Listed[]) => readonly (Listed | undefined)[]
+
+/** `bytes` with the values at each of `paths`, one message's at a time, as `change` gives them. */
+function changedAt(bytes: Uint8Array, paths: readonly (readonly number[])[], change: Change): Uint8Array {
+  const fields = fieldsOf(bytes).map((field) => {
+    const inside = field.number === SET_ASIDE && field.value ? fieldsOf(field.value)[0] : undefined
+    const { number, value } = inside ?? field
+    return { number, value, raw: field.raw, aside: inside !== undefined, below: paths.filter((path) => path[0] === number).map((path) => path.slice(1)) }
+  })
+  const listed = fields.flatMap(({ value, aside, below }, index) => value && below.some((path) => !path.length) ? [{ value, aside, index }] : [])
+  const changed = new Map(change(listed).map((value, each) => [listed[each]!.index, value]))
+  return Buffer.concat(fields.flatMap(({ number, value, raw, below }, index) => {
     if (!value || !below.length) return [raw]
-    const changed = below.some((path) => !path.length) ? change(value) : changedAt(value, below, change)
-    return changed ? [delimited(number, changed)] : []
+    if (!changed.has(index)) return [delimited(number, changedAt(value, below, change))]
+    const now = changed.get(index)
+    if (!now) return []
+    const field = delimited(number, now.value)
+    return [now.aside ? delimited(SET_ASIDE, field) : field]
   }))
 }
 
-/**
- * A conversation's metadata with the folder `to` in place of `from`, both URIs, and each path its configuration names
- * as `moved` gives it. Of the other folders it lists, those `keeps` accepts stay as agy wrote them.
- */
-export function agyMovedMetadata(metadata: Uint8Array, from: string, to: string, { keeps, moved }: { keeps(uri: string): boolean; moved(text: string): string }): Uint8Array {
-  const place = (uri: string) => uri === from ? to : keeps(uri) ? uri : undefined
-  const folder = (value: Uint8Array) => { const uri = place(words(value)); return uri === undefined ? undefined : Buffer.from(uri) }
-  const listed = changedAt(changedAt(metadata, [[FOLDER]], folder), [[WORKSPACE]], (entry) => {
-    const uri = uriOf(entry)
-    return uri === from ? movedEntry(entry, from, to) : place(uri) === undefined ? undefined : entry
-  })
-  return changedAt(changedAt(listed, RUN_FOLDER, folder), RUN_READS, (value) => Buffer.from(moved(words(value))))
+/** `entry`, a folder's, now `to`: its Git root as the move has it, and no branch, which may be another there. */
+function movedEntry(entry: Uint8Array, to: string, gitRoot: AgyMove["gitRoot"]): Uint8Array {
+  const from = uriOf(entry)
+  if (from === to) return entry
+  return Buffer.concat(fieldsOf(entry).flatMap(({ number, raw, value }) => {
+    if (number === URI) return [delimited(URI, Buffer.from(to))]
+    if (number === BRANCH) return []
+    if (number !== GIT_ROOT) return [raw]
+    const root = gitRoot(words(value), from, to)
+    return root === undefined ? [] : [delimited(GIT_ROOT, Buffer.from(root))]
+  }))
+}
+
+/** A conversation's metadata with each folder it names as `move` has it; every other byte as agy wrote it. */
+export function agyMovedMetadata(metadata: Uint8Array, move: AgyMove): Uint8Array {
+  const listed = (uriIn: (value: Uint8Array) => string, write: (value: Uint8Array, uri: string) => Uint8Array): Change => (values) => {
+    const places = move.folders(values.map(({ value, aside }) => ({ uri: uriIn(value), aside })))
+    return values.map(({ value }, index) => { const place = places[index]; return place && { value: write(value, place.uri), aside: place.aside } })
+  }
+  const uris = listed(words, (_value, uri) => Buffer.from(uri))
+  return changedAt(changedAt(changedAt(metadata, [[WORKSPACE]], listed(uriOf, (entry, uri) => movedEntry(entry, uri, move.gitRoot))),
+    [[FOLDER], ...RUN_FOLDER], uris), RUN_READS, (values) => values.map(({ value, aside }) => ({ value: Buffer.from(move.read(words(value))), aside })))
 }

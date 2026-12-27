@@ -1,13 +1,14 @@
 import "./lib/harness-launch-guard.mjs"
-// What Mako does to an Antigravity conversation that goes on in another folder. Its own store, as agy 1.5.22 wrote it
-// (scripts/fixtures/native-decoding/antigravity/subagents), names the new folder in place of the first, its subagent's
-// too, on whichever system either folder was. And a Thread moving into its worktree goes on as the same conversation,
+// What Mako does to an Antigravity conversation that goes on in another folder. Its own stores, as agy 1.5.22 wrote
+// them (scripts/fixtures/native-decoding/antigravity/{subagents,workflow}), name the new folder in place of the first,
+// its subagents' and its workflow's agents' too, on whichever system either folder was. All of them move or none does,
+// and a move that can't be made forks the Thread. A Thread moving into its worktree goes on as the same conversation,
 // where it forked before. The model's side of it is `test-antigravity-relocate-live.ts`, against the real agy.
 import assert from "node:assert/strict"
 import { randomUUID } from "node:crypto"
-import { cpSync, mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, symlinkSync } from "node:fs"
+import { copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
-import { join } from "node:path"
+import { basename, join } from "node:path"
 import { setTimeout as delay } from "node:timers/promises"
 import { DatabaseSync } from "node:sqlite"
 import { pathToFileURL } from "node:url"
@@ -19,25 +20,47 @@ import { NO_NATIVE_PROMPT_IDENTITY } from "@mako/host/contracts/native-prompt-id
 import { antigravityAcp } from "@mako/host/harnesses/antigravity/acp"
 import type { ProviderLiveDriver } from "@mako/host/harnesses/live-driver"
 import { moveIntoWorktree } from "@mako/host/workspaces/conversation-move"
-import { agyFolder, agyMadeIn, agyMovedMetadata } from "@mako/sessions"
+import { agyFolder, agyMadeIn, agySubagentsFolder, AntigravityProvider } from "@mako/sessions"
+import { NativeStores } from "@mako/sessions/read-only-sqlite"
 import { fixtureResume, noCapabilities } from "./fixtures/driver-capabilities.ts"
 
 const PARENT = "6b97e514-d43d-4ca7-9ad8-b03c4d898f18", CHILD = "cc31372c-7c10-44d1-b2cb-5f52efa2c59b"
-/** The folder agy recorded the two in, which macOS names twice. */
-const RECORDED = "/tmp/agy-pscratch-all/work"
+const WORKFLOW = "758a1d6b-5577-459e-9100-47d592ec3318", AGENT = "c841993e-31bc-4a86-aac8-7d9b6e972bd7"
+/** The folder agy recorded each pair in, which macOS names twice. */
+const RECORDED = "/tmp/agy-pscratch-all/work", RECORDED_WORKFLOW = "/tmp/agy-pscratch-wf/work"
 const Row = z.object({ data: z.instanceof(Uint8Array) })
 const resume = antigravityAcp.resume
 assert.ok(resume.kind === "native" && resume.beforeLoad && resume.elsewhere)
-
 const root = realpathSync(mkdtempSync(join(tmpdir(), "mako-agy-move-")))
-try {
-  const home = join(root, "home"), data = join(home, ".gemini", "antigravity-cli")
-  cpSync(join(import.meta.dirname, "fixtures/native-decoding/antigravity/subagents/home"), home, { recursive: true })
-  renameSync(join(home, ".gemini", "antigravity-acp"), data)
-  const env = { HOME: home }
 
+/** The fields agy writes: a folder's entry holds its URI, its Git root's, its repository and its branch. */
+const field = (number: number, value: string | Buffer) => {
+  const bytes = Buffer.from(value), head: number[] = []
+  for (let each of [(number << 3) | 2, bytes.length]) {
+    for (; each > 127; each >>>= 7) head.push((each & 127) | 128)
+    head.push(each)
+  }
+  return Buffer.concat([Buffer.from(head), bytes])
+}
+const nested = (path: readonly number[], value: string | Buffer) => path.reduceRight<string | Buffer>((inner, number) => field(number, inner), value)
+const entry = (folder: string, gitRoot?: string, branch = true) => field(1, Buffer.concat([field(1, folder), ...gitRoot ? [field(2, gitRoot), field(3, field(1, "acme/app")), ...branch ? [field(4, "main")] : []] : [field(3, "")]]))
+const ID = field(3, randomUUID())
+/** A conversation's metadata listing `folders`, the first with what `first` says of it. */
+const workspace = (folders: string[], first = entry(folders[0]!)) => Buffer.concat([first, ...folders.slice(1).map((each) => entry(each)), ID, ...folders.map((each) => field(7, each))])
+const uri = (path: string) => pathToFileURL(path).href
+/** A folder's URI as agy writes it, which leaves `~` and encodes `! ' ( ) *`, where Node does the opposite. */
+const agyUri = (path: string) => uri(path).replaceAll("%7E", "~").replace(/[!'()*]/g, (each) => `%${each.charCodeAt(0).toString(16).toUpperCase()}`)
+
+/** agy's own store of a conversation and what it started, on a machine of its own, and three folders there. */
+function world(fixture: "subagents" | "workflow" = "subagents") {
+  const at = mkdtempSync(join(root, "world-")), home = join(at, "home"), data = join(home, ".gemini", "antigravity-cli")
+  cpSync(join(import.meta.dirname, "fixtures/native-decoding/antigravity", fixture, "home"), home, { recursive: true })
+  if (existsSync(join(home, ".gemini", "antigravity-acp"))) renameSync(join(home, ".gemini", "antigravity-acp"), data)
+  const [one, two, three] = [join(at, "Größe 1", "app"), join(at, "two"), join(at, "three")]
+  for (const folder of [one, two, three]) mkdirSync(folder, { recursive: true })
+  const path = (id: string) => join(data, "conversations", `${id}.db`)
   const metadata = (id: string, now?: Uint8Array): Buffer => {
-    const db = new DatabaseSync(join(data, "conversations", `${id}.db`))
+    const db = new DatabaseSync(path(id))
     try {
       if (now) db.prepare("UPDATE trajectory_metadata_blob SET data = ? WHERE id = 'main'").run(now)
       return Buffer.from(Row.parse(db.prepare("SELECT data FROM trajectory_metadata_blob WHERE id = 'main'").get()).data)
@@ -45,66 +68,288 @@ try {
       db.close()
     }
   }
-  const move = (cwd: string) => resume.beforeLoad!({ nativeId: PARENT, cwd, env })
-  const uri = (path: string) => pathToFileURL(path).href
-  const one = join(root, "Größe 1", "app"), two = join(root, "two"), added = join(root, "added")
-  for (const folder of [join(one, "inside"), two, added]) mkdirSync(folder, { recursive: true })
-
-  // The conversation and its subagent, both spellings of the folder they shared, and what the subagent may read there.
-  assert.ok(metadata(PARENT).includes(`file://${RECORDED}`) && metadata(CHILD).includes(`read_file(${RECORDED})`), "agy recorded both in one folder")
-  await move(one)
-  for (const id of [PARENT, CHILD]) {
-    assert.equal(agyMadeIn(metadata(id)), uri(one))
-    assert.ok(!metadata(id).includes(RECORDED), `${id} names the folder it left nowhere`)
+  const move = async (cwd: string, id = fixture === "workflow" ? WORKFLOW : PARENT, homeNow = home) => { await resume.beforeLoad!({ nativeId: id, cwd, env: { HOME: homeNow } }) }
+  /** A subagent `parent` starts, as the fixture's child, with `now` for its metadata. */
+  const started = (parent: string, now: Uint8Array): string => {
+    const id = randomUUID(), records = agySubagentsFolder(data, parent)
+    mkdirSync(records, { recursive: true })
+    copyFileSync(path(CHILD), path(id))
+    writeFileSync(join(records, `${id}.json`), "{}")
+    metadata(id, now)
+    return id
   }
-  assert.ok(metadata(CHILD).includes(`read_file(${one})`), "the subagent reads in the new folder unasked, as it did in the first")
+  return { at, home, data, one, two, three, path, metadata, move, started, made: (id: string) => agyFolder(agyMadeIn(metadata(id))!) }
+}
+type World = ReturnType<typeof world>
 
-  // Opened again where it is, however that's spelled, it is only read.
-  const settled = metadata(PARENT)
-  const linked = join(root, "linked")
-  symlinkSync(one, linked, process.platform === "win32" ? "junction" : "dir")
-  for (const same of [one, linked]) await move(same)
-  assert.deepEqual(metadata(PARENT), settled)
+/** Holds the database at `path` as another writer does, until what it gives is called. */
+function held(path: string, how: "IMMEDIATE" | "EXCLUSIVE") {
+  const db = new DatabaseSync(path)
+  db.exec(`BEGIN ${how}`)
+  return () => { db.exec("ROLLBACK"); db.close() }
+}
+/** The longest this process's event loop stood still during `work`. */
+async function longestStop(work: () => Promise<void>): Promise<number> {
+  let longest = 0, last = performance.now()
+  const beat = () => { const now = performance.now(); longest = Math.max(longest, now - last); last = now }
+  const timer = setInterval(beat, 5)
+  try { await work() } finally { beat(); clearInterval(timer) }
+  return longest
+}
 
-  // A subagent given a folder of its own keeps it.
-  metadata(CHILD, agyMovedMetadata(metadata(CHILD), uri(one), uri(added), { keeps: () => false, moved: (text) => text }))
-  const own = metadata(CHILD)
-  await move(two)
-  assert.equal(agyMadeIn(metadata(PARENT)), uri(two))
-  assert.deepEqual(metadata(CHILD), own)
+const cases: Record<string, () => Promise<void>> = {
+  async "a conversation and its subagent move, both spellings of their folder and what the subagent may read there"() {
+    const { at, one, metadata, move } = world()
+    assert.ok(metadata(PARENT).includes(`file://${RECORDED}`) && metadata(CHILD).includes(`read_file(${RECORDED})`), "agy recorded both in one folder")
+    await move(one)
+    for (const id of [PARENT, CHILD]) {
+      assert.equal(agyMadeIn(metadata(id)), uri(one))
+      assert.ok(!metadata(id).includes(RECORDED), `${id} names the folder it left nowhere`)
+    }
+    assert.ok(metadata(CHILD).includes(`read_file(${one})`), "the subagent reads in the new folder unasked, as it did in the first")
+    // Opened again where it is, however that's spelled, it is only read.
+    const settled = metadata(PARENT), linked = join(at, "linked")
+    symlinkSync(one, linked, process.platform === "win32" ? "junction" : "dir")
+    for (const same of [one, linked]) await move(same)
+    assert.deepEqual(metadata(PARENT), settled)
+  },
 
-  // The fields agy writes: a folder's entry holds its URI, its Git root's, its repository and its branch, and a
-  // workspace may list more folders than the first.
-  const field = (number: number, value: string | Buffer) => { const bytes = Buffer.from(value); assert.ok(bytes.length < 16_384); return Buffer.concat([Buffer.from([(number << 3) | 2, ...bytes.length < 128 ? [bytes.length] : [(bytes.length & 127) | 128, bytes.length >> 7]]), bytes]) }
-  const entry = (folder: string, gitRoot?: string) => field(1, Buffer.concat([field(1, folder), ...gitRoot ? [field(2, gitRoot), field(3, field(1, "acme/app")), field(4, "main")] : [field(3, "")]]))
-  const id = field(3, randomUUID())
-  const workspace = (first: Buffer, folders: string[]) => Buffer.concat([first, ...folders.slice(1).map((each) => entry(each)), id, ...folders.map((each) => field(7, each))])
-
-  const listed = [join(one, "inside"), added, "/Users/someone/.mako/hooks"].map(uri)
-  metadata(PARENT, workspace(entry(uri(one), uri(join(one, ".."))), [uri(one), ...listed]))
-  await move(join(two, "app"))
-  assert.deepEqual(metadata(PARENT), workspace(
-    field(1, Buffer.concat([field(1, uri(join(two, "app"))), field(2, uri(two)), field(3, field(1, "acme/app"))])), [uri(join(two, "app")), uri(added)]),
-  "an added folder stays; one inside the first, or on another machine, goes; the Git root moves with the folder, and the branch isn't guessed")
-
-  // From a Windows folder, as agy may write it, to one here, and the other way.
-  for (const windows of ["file:///c:/Users/ana/app", "file:///C:/Users/ana/app", "file:///c%3A/Users/ana/app"]) {
-    assert.match(agyFolder(windows)!, /^c:\\Users\\ana\\app$/i)
-    metadata(PARENT, workspace(entry(windows, windows), [windows, "file:///C:/Users/ana/AppData/hooks"]))
+  async "the new folder is listed once, whether the first was listed twice or the new one was added before"() {
+    const { one, two, metadata, move } = world()
+    metadata(PARENT, workspace(["file:///private/tmp/mako-gone/app", "file:///tmp/mako-gone/app"]))
+    await move(one)
+    assert.deepEqual(metadata(PARENT), workspace([uri(one)]))
+    metadata(PARENT, workspace([one, two].map(uri)))
     await move(two)
-    assert.deepEqual(metadata(PARENT), workspace(field(1, Buffer.concat([field(1, uri(two)), field(2, uri(two)), field(3, field(1, "acme/app"))])), [uri(two)]))
+    assert.deepEqual(listed(metadata(PARENT)), [two], "agy is told the new folder once")
+    await move(one)
+    assert.deepEqual(metadata(PARENT), workspace([one, two].map(uri)), "and going back lists the one added again")
+  },
+
+  async "a subagent made after a move goes with the next one, as agy spells its folder"() {
+    for (const name of ["Dropbox (Acme)", "app's !x", "[x]*~$", "ünï #1 100%"]) {
+      const { at, one, two, metadata, move, started, made } = world()
+      const folder = join(at, name, "app")
+      mkdirSync(folder, { recursive: true })
+      for (const cwd of [folder, two, folder]) await move(cwd)
+      const later = started(PARENT, workspace([agyUri(folder)]))
+      await move(one)
+      for (const id of [PARENT, CHILD, later]) assert.equal(made(id), one, `from ${name}`)
+      assert.deepEqual(metadata(later), workspace([uri(one)]))
+    }
+  },
+
+  async "one Windows folder is one, however its drive is written"() {
+    const spelled = ["file:///c:/Users/ana/app", "file:///C:/Users/ana/app", "file:///c%3A/Users/ana/app", "file:///C:/Users/Ana/App"]
+    for (const windows of spelled) {
+      assert.match(agyFolder(windows)!, /^C:\\Users\\ana\\app$/i, "its drive a capital, as Mako writes it")
+      const { two, metadata, move, started } = world()
+      metadata(PARENT, workspace([windows], entry(windows, windows)))
+      const children = spelled.map((each) => started(PARENT, workspace([each])))
+      await move(two)
+      assert.deepEqual(metadata(PARENT), workspace([uri(two)], entry(uri(two), uri(two), false)))
+      for (const child of children) assert.deepEqual(metadata(child), workspace([uri(two)]))
+    }
+    assert.equal(agyFolder("file:///home/mako/repos/acme/app"), "/home/mako/repos/acme/app", "a Linux folder reads the same on Windows")
+    assert.equal(agyFolder("file://server/share/app"), "\\\\server\\share\\app")
+  },
+
+  async "saved history lists a conversation from Windows in its Windows folder"() {
+    const { home, data, path } = world()
+    const summaries = new DatabaseSync(join(data, "conversation_summaries.db"))
+    summaries.prepare("UPDATE conversation_summaries SET workspace_uris = ? WHERE conversation_id = ?").run(JSON.stringify(["file:///c%3A/Users/ana/my%20app"]), PARENT)
+    summaries.close()
+    const provider = new AntigravityProvider(new NativeStores(false), join(home, ".gemini"))
+    const file = (await provider.discover()).find((each) => each.path === path(PARENT))
+    assert.equal((await provider.peek(file!))?.cwd, "C:\\Users\\ana\\my app")
+  },
+
+  async "a subagent with a folder of its own keeps it, here or not"() {
+    const { at, one, two, metadata, move, started } = world()
+    await move(one)
+    const own = join(at, "own")
+    mkdirSync(own)
+    const kept = [[own], [two], [two, own], ["/Users/someone/elsewhere"], [`${one}@2`]].map((folders) => workspace(folders.map(uri)))
+    const children = kept.map((each) => started(PARENT, each))
+    await move(two)
+    for (const [index, child] of children.entries()) assert.deepEqual(metadata(child), kept[index])
+  },
+
+  async "a subagent's subagent moves, and records that go round end"() {
+    const { one, metadata, move, started, data, made } = world()
+    const second = started(CHILD, metadata(CHILD)), third = started(second, metadata(CHILD))
+    writeFileSync(join(agySubagentsFolder(data, third).replace(third, second), `${CHILD}.json`), "{}")
+    await move(one)
+    for (const id of [PARENT, CHILD, second, third]) assert.equal(made(id), one)
+  },
+
+  async "a workflow's agent moves, though agy keeps no record of it"() {
+    const { one, metadata, move } = world("workflow")
+    assert.ok(metadata(AGENT).includes(RECORDED_WORKFLOW))
+    await move(one)
+    for (const id of [WORKFLOW, AGENT]) assert.ok(!metadata(id).includes(RECORDED_WORKFLOW) && metadata(id).includes(uri(one)), `${id} names the new folder alone`)
+  },
+
+  async "the folders of a subagent's run, and what it may read there, each at its place"() {
+    const { at, one, two, metadata, move, started } = world()
+    const run = (folder: string, places: readonly string[]) => Buffer.concat([
+      workspace([uri(folder)]),
+      ...[[4, 7], [10]].flatMap((start) => [
+        nested([...start, 18, 3, 12], uri(folder)),
+        ...[[11], [18, 3]].flatMap((list) => [2, 3].map((kind) => nested([...start, ...list, 1, 13, 42, kind], Buffer.concat(places.map((place) => field(1, place)))))),
+      ]),
+    ])
+    const beside = [`read_file(${one}@2)`, `read_file(${one} copy)`, `read_file(${one}+x/a)`, `read_file(${at})`, "command(npm test)", "read_file(app)"]
+    const reads = (folder: string) => [`read_file(${folder})`, `read_file(${folder}/a (b).ts)`, ...beside]
+    await move(one)
+    const child = started(PARENT, run(one, reads(one)))
+    await move(two)
+    assert.deepEqual(metadata(child), run(two, reads(two)))
+  },
+
+  async "an added folder stays; one inside the first is at the same place in the new; the Git root moves, and the branch isn't guessed"() {
+    const { at, one, two, metadata, move } = world()
+    const added = join(at, "added"), beside = `${one}-2`, app = join(two, "app")
+    for (const folder of [added, beside, join(one, "inside"), join(one, "gone"), join(app, "inside")]) mkdirSync(folder, { recursive: true })
+    const before = workspace([one, join(one, "inside"), added, beside].map(uri), entry(uri(one), uri(join(one, ".."))))
+    metadata(PARENT, before)
+    await move(app)
+    assert.deepEqual(metadata(PARENT), workspace([app, join(app, "inside"), added, beside].map(uri), entry(uri(app), uri(two), false)))
+    // One the new folder doesn't have isn't listed there, nor is the one in the folder it left.
+    metadata(PARENT, workspace([one, join(one, "gone")].map(uri)))
+    for (const cwd of [two, app]) {
+      await move(cwd)
+      assert.deepEqual(listed(metadata(PARENT)), [cwd])
+    }
+    await move(one)
+    assert.deepEqual(metadata(PARENT), workspace([one, join(one, "gone")].map(uri)))
+  },
+
+  async "an added folder comes back after a trip to a machine without it"() {
+    const { at, one, two, three, metadata, move, started } = world()
+    const added = join(at, "added"), away = join(at, "away")
+    mkdirSync(added)
+    const before = workspace([one, added, "/Users/someone/never-here"].map(uri))
+    metadata(PARENT, before)
+    const child = started(PARENT, before)
+    renameSync(added, away)
+    await move(two)
+    for (const id of [PARENT, child]) assert.deepEqual(listed(metadata(id)), [two], "agy isn't told of a folder that isn't there")
+    renameSync(away, added)
+    await move(one)
+    for (const id of [PARENT, child]) assert.deepEqual(listed(metadata(id)), [one, added], "in its place again")
+    mkdirSync(join(at, "never"))
+    metadata(PARENT, workspace([one, join(at, "never"), added].map(uri)))
+    const settled = metadata(PARENT)
+    renameSync(added, away)
+    for (const cwd of [two, three]) await move(cwd)
+    renameSync(away, added)
+    await move(one)
+    assert.deepEqual(metadata(PARENT), settled, "byte for byte")
+  },
+
+  async "a conversation that names no folder opens as it is"() {
+    const { one, metadata, move } = world()
+    metadata(PARENT, ID)
+    await move(one)
+    assert.deepEqual(metadata(PARENT), ID)
+  },
+
+  async "one that can't be read refuses the move, and nothing is written"() {
+    const broken: [string, (world: World) => void][] = [
+      ["the conversation's metadata is damaged", ({ metadata }) => metadata(PARENT, Buffer.from([0xff, 0xff]))],
+      ["a subagent's metadata is damaged", ({ metadata }) => metadata(CHILD, Buffer.from([0xff, 0xff]))],
+      ["a subagent's database is empty", ({ path }) => writeFileSync(path(CHILD), "")],
+      ["a subagent has no metadata", ({ path }) => { const db = new DatabaseSync(path(CHILD)); db.exec("DELETE FROM trajectory_metadata_blob"); db.close() }],
+    ]
+    for (const [why, breaks] of broken) {
+      const now = world()
+      const other = now.started(PARENT, now.metadata(PARENT))
+      breaks(now)
+      const before = files(now)
+      await assert.rejects(now.move(now.one), /couldn't be moved/, why)
+      assert.deepEqual(files(now), before, why)
+      assert.ok(now.metadata(other).includes(RECORDED))
+    }
+  },
+
+  async "a conversation locked for a moment moves, and one locked for longer refuses, with the event loop never held"() {
+    for (const how of ["IMMEDIATE", "EXCLUSIVE"] as const) {
+      const { one, two, path, move, metadata, made } = world()
+      let release = held(path(PARENT), how)
+      const timer = setTimeout(() => release(), 300)
+      const waited = await longestStop(() => move(one))
+      clearTimeout(timer)
+      for (const id of [PARENT, CHILD]) assert.equal(made(id), one)
+      const before = [PARENT, CHILD].map((id) => metadata(id))
+      release = held(path(PARENT), how)
+      const refused = await longestStop(() => assert.rejects(move(two), /couldn't be moved/))
+      release()
+      assert.deepEqual([PARENT, CHILD].map((id) => metadata(id)), before, "the subagent, written first, is put back")
+      assert.ok(Math.max(waited, refused) < 1_000, `the event loop stood still for ${Math.round(Math.max(waited, refused))} ms`)
+      await move(two)
+      for (const id of [PARENT, CHILD]) assert.equal(made(id), two)
+    }
+  },
+
+  async "a move cut short is put back as the conversation next opens, in either folder"() {
+    const now = world()
+    await now.move(now.one)
+    const before = [PARENT, CHILD].map((id) => now.metadata(id))
+    const release = held(now.path(PARENT), "IMMEDIATE")
+    const cut = now.move(now.two).then(() => "moved", () => "refused")
+    // The subagent is written and the conversation waits: what a host that ends here leaves.
+    for (let left = 100; left && now.made(CHILD) !== now.two; left--) await delay(10)
+    assert.equal(now.made(CHILD), now.two)
+    const left = ["back", "on"].map((name) => { const home = join(now.at, name); cpSync(now.home, home, { recursive: true }); return home })
+    await cut
+    release()
+    const metadata = (home: string, id: string) => {
+      const db = new DatabaseSync(join(home, ".gemini", "antigravity-cli", "conversations", `${id}.db`))
+      try { return Buffer.from(Row.parse(db.prepare("SELECT data FROM trajectory_metadata_blob WHERE id = 'main'").get()).data) } finally { db.close() }
+    }
+    for (const home of left) for (const suffix of ["-journal", "-wal", "-shm"]) rmSync(join(home, ".gemini", "antigravity-cli", "conversations", `${PARENT}.db${suffix}`), { force: true })
+    await now.move(now.one, PARENT, left[0])
+    assert.deepEqual([PARENT, CHILD].map((id) => metadata(left[0]!, id)), before)
+    await now.move(now.two, PARENT, left[1])
+    for (const id of [PARENT, CHILD]) assert.equal(agyFolder(agyMadeIn(metadata(left[1]!, id))!), now.two)
+    for (const home of left) assert.deepEqual(readdirSync(join(home, ".gemini", "antigravity-cli", "conversations")).filter((name) => !name.endsWith(".db")), [], "nothing of the move is left")
+  },
+
+  "a Thread moving into its worktree goes on as the same conversation": () => intoWorktree(world(), true),
+  async "one whose subagent can't be moved forks there, and its session isn't opened"() {
+    const now = world()
+    writeFileSync(now.path(CHILD), "")
+    await intoWorktree(now, false)
+  },
+}
+
+/** The folders agy is told of: its entries', as it reads them, each also in field 7. */
+function listed(metadata: Buffer): string[] {
+  const read = (number: number) => {
+    const found: Buffer[] = []
+    for (let at = 0; at < metadata.length;) {
+      const varint = () => { let value = 0; for (let shift = 0; ; shift += 7) { const byte = metadata[at++]!; value |= (byte & 127) << shift; if (byte < 128) return value } }
+      const tag = varint(), length = varint()
+      if (tag >> 3 === number) found.push(metadata.subarray(at, at + length))
+      at += length
+    }
+    return found
   }
-  assert.equal(agyFolder("file:///home/mako/repos/acme/app"), "/home/mako/repos/acme/app", "a Linux folder reads the same on Windows")
-  assert.equal(agyFolder("file://server/share/app"), "\\\\server\\share\\app")
+  const again = read(7).map((each) => agyFolder(each.toString())!)
+  assert.deepEqual(read(1).map((each) => agyFolder(each.subarray(2, 2 + each[1]!).toString())!), again)
+  return again
+}
 
-  // Metadata this can't read leaves the conversation to open as it is.
-  metadata(PARENT, Buffer.from([0xff, 0xff]))
-  await move(one)
-  assert.deepEqual(metadata(PARENT), Buffer.from([0xff, 0xff]))
+/** Each conversation's database as it is on disk, and nothing else beside them. */
+const files = ({ data }: World) => Object.fromEntries(readdirSync(join(data, "conversations")).map((name) => [name, readFileSync(join(data, "conversations", name)).toString("base64")]))
 
-  // A Thread moving into its worktree: the same conversation and the same native session, never a fork.
+/** Moves a Thread on the conversation from `one` to `two`: the same conversation and the same session, or a fork. */
+async function intoWorktree(now: World, goesOn: boolean): Promise<void> {
+  const { one, two, home, at } = now
   const starts: { cwd: string; resume?: string }[] = []
-  const state = (cwd: string, session: string): LiveSessionState => ({ id: session, nativeId: PARENT, nativePath: join(data, "conversations", `${PARENT}.db`), harness: "antigravity", cwd, status: "ready", connection: "connected", modes: [], currentMode: null, configOptions: [] })
+  const warned: string[] = []
+  const state = (cwd: string, session: string): LiveSessionState => ({ id: session, nativeId: PARENT, nativePath: now.path(PARENT), harness: "antigravity", cwd, status: "ready", connection: "connected", modes: [], currentMode: null, configOptions: [] })
   const unavailable = { kind: "unavailable", reason: "Injected driver fixture" } as const
   const driver: ProviderLiveDriver = {
     ...noCapabilities, provider: "antigravity", available: () => true,
@@ -114,7 +359,12 @@ try {
     nativeExclusion: NO_NATIVE_EXCLUSION, nativePromptIdentity: NO_NATIVE_PROMPT_IDENTITY,
     planning: { via: "setting", option: "plan", proposal: "Injected driver fixture", feedback: { kind: "next-message", reason: "Injected driver fixture" } },
     backgroundStop: { kind: "ends-with-turn", evidence: "Injected driver fixture" }, turnRecovery: { kind: "manual", reason: "Injected driver fixture" },
-    start: async (cwd, options) => { starts.push({ cwd, resume: options.resume }); return state(cwd, options.conversationId) },
+    start: async (cwd, options) => {
+      // As `acp.ts` does, before it asks agy to load the session.
+      if (options.resume) await resume.beforeLoad!({ nativeId: options.resume, cwd, env: { HOME: home } })
+      starts.push({ cwd, resume: options.resume })
+      return state(cwd, options.conversationId)
+    },
     prompt: async (session, _text, _attachments, _settings, dispatch) => {
       dispatch.report({ kind: "submitted", source: "transport-call" })
       for (const status of ["running", "ready"] as const) owner.observe({ type: "live-session", session: { ...state(one, session), status } })
@@ -122,7 +372,7 @@ try {
     permission: async () => {}, cancel: async () => {}, setMode: async () => {}, close: async () => {},
   }
   const owner: LiveConversations = new LiveConversations({
-    root: join(root, "journals"), appPath: root, driver: () => driver, history: async () => null, emit() {},
+    root: join(at, "journals"), appPath: at, driver: () => driver, history: async () => null, emit() {},
     providerIdleMs: 60_000, providerWarmLimit: 10, checkpoint: async () => "checkpoint", resumeVerdict: async () => ({ kind: "resumable", record: "same" }),
   })
   try {
@@ -139,15 +389,39 @@ try {
         moveChanges: async () => { const none = { files: 0, lines: 0, paths: [] }; return { came: none, stayed: { others: none, person: none, uncertain: none, unattributed: none }, split: [], brought: false, unstaged: [] } },
         attach: async () => {}, abandon: async () => {},
       },
-      warn: (message, facts) => assert.fail(`${message}: ${facts.reason}`),
+      warn: (message, facts) => { warned.push(`${message}: ${facts.reason}`) },
     }, conversation, { id: randomUUID(), provider: "antigravity", point: { kind: "run", requestId: answer }, thread: "parent", worktree: true, move: true }, one)
-    assert.equal(moved.relocated, true, "the Thread goes on rather than forking")
-    assert.equal(moved.conversation.session.id, conversation)
-    assert.deepEqual(starts, [{ cwd: one, resume: undefined }, { cwd: two, resume: PARENT }], "its session reopens in the worktree")
+    assert.equal(moved.relocated, goesOn)
+    assert.equal(moved.conversation.session.id === conversation, goesOn)
+    assert.equal(moved.conversation.session.cwd, two)
+    if (goesOn) assert.deepEqual([warned, starts], [[], [{ cwd: one, resume: undefined }, { cwd: two, resume: PARENT }]], "its session reopens in the worktree")
+    else {
+      assert.match(moved.refused ?? "", /couldn't be moved/)
+      assert.ok(starts.every((start) => start.resume === undefined), "agy never opens the session with the folder it left in place")
+      assert.ok(now.metadata(PARENT).includes(RECORDED), "and the conversation is as it was, where it was")
+    }
   } finally {
     await owner.stop()
   }
-  console.log("PASS: an Antigravity conversation and its subagents move to another folder, and a Thread moving into its worktree keeps its session")
+}
+
+const failed: string[] = []
+const check = async ([name, run]: [string, () => Promise<void>]) => {
+  try {
+    await run()
+    console.log(`ok: ${name}`)
+  } catch (error) {
+    failed.push(name)
+    console.error(`FAILED: ${name}\n${error instanceof Error ? error.stack : String(error)}`)
+  }
+}
+try {
+  // Each has a machine of its own, so they run together; the one that times this process's event loop runs alone.
+  const timed = ([name]: [string, unknown]) => name.includes("event loop")
+  await Promise.all(Object.entries(cases).filter((each) => !timed(each)).map(check))
+  for (const each of Object.entries(cases).filter(timed)) await check(each)
 } finally {
   rmSync(root, { recursive: true, force: true })
 }
+assert.deepEqual(failed, [], `${failed.length} of ${Object.keys(cases).length} cases failed`)
+console.log("PASS: an Antigravity conversation moves to another folder with all it started, or not at all")

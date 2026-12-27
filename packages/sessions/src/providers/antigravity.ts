@@ -767,22 +767,31 @@ async function agySubagentRecord(dataDirectory: string, parent: string, child: s
 /** A workflow agent's line in its `run_workflow` result: `[agent:self] Helper: done (<conversation>)`. */
 const WORKFLOW_AGENT = /^- \[agent:[^\]]*\] ([^:\n]*): [^\n]*\(([0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12})\)/gm
 
-/** The agents a conversation's workflows ran, each by the `run_workflow` call that ran it. */
-function agyWorkflowAgents(stores: Pick<NativeStores, "open">, path: string): { toolId: string; nativeId: string; role?: string }[] {
-  const found: { toolId: string; nativeId: string; role?: string }[] = []
+/** An agent a conversation's workflow ran, and the `run_workflow` call that ran it. */
+interface AgyWorkflowAgent { toolId: string; nativeId: string; role?: string }
+
+/** The agents the workflows of the conversation in `db` ran. */
+export function agyWorkflowAgentsIn(db: ReturnType<NativeStores["open"]>): AgyWorkflowAgent[] {
+  const found: AgyWorkflowAgent[] = []
+  for (const raw of db.prepare("SELECT idx, step_type, step_payload FROM steps WHERE step_type = ? ORDER BY idx").iterate(AGY_STEP.generic)) {
+    const row = step.parse(raw)
+    for (const entry of agyStepEntries(row.idx, row.step_type, row.step_payload)) {
+      if (entry.type !== "tool" || entry.name !== "run_workflow" || !entry.output || !entry.id) continue
+      for (const [, role, nativeId] of entry.output.matchAll(WORKFLOW_AGENT)) found.push({ toolId: entry.id, nativeId: nativeId!, ...role?.trim() && { role: role.trim() } })
+    }
+  }
+  return found
+}
+
+function agyWorkflowAgents(stores: Pick<NativeStores, "open">, path: string): AgyWorkflowAgent[] {
   try {
     const db = stores.open(path)
-    try {
-      for (const raw of db.prepare("SELECT idx, step_type, step_payload FROM steps WHERE step_type = ? ORDER BY idx").iterate(AGY_STEP.generic)) {
-        const row = step.parse(raw)
-        for (const entry of agyStepEntries(row.idx, row.step_type, row.step_payload)) {
-          if (entry.type !== "tool" || entry.name !== "run_workflow" || !entry.output || !entry.id) continue
-          for (const [, role, nativeId] of entry.output.matchAll(WORKFLOW_AGENT)) found.push({ toolId: entry.id, nativeId: nativeId!, ...role?.trim() && { role: role.trim() } })
-        }
-      }
-    } finally { db.close() }
-  } catch { /* A conversation that can't be read names no workflow agents. */ }
-  return found
+    try { return agyWorkflowAgentsIn(db) }
+    finally { db.close() }
+  } catch {
+    // A conversation that can't be read names no workflow agents.
+    return []
+  }
 }
 
 /** Where a workflow agent came from (`agyWorkflowOrigin`). */

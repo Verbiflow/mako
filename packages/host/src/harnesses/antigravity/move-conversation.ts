@@ -1,17 +1,28 @@
 import { existsSync, readdirSync } from "node:fs"
-import { basename, dirname, join } from "node:path"
+import { readFile, rm } from "node:fs/promises"
+import { basename, dirname, join, sep } from "node:path"
+import { setTimeout as delay } from "node:timers/promises"
 import { pathToFileURL } from "node:url"
-import { z } from "zod"
-import { agyFolder, agyMadeIn, agyMovedMetadata, agySubagentsFolder } from "@mako/sessions"
+import { agyFolder, agyMadeIn, agyMovedMetadata, agySubagentsFolder, agyWorkflowAgentsIn, type AgyListed, type AgyMove } from "@mako/sessions"
 import { NativeStores } from "@mako/sessions/read-only-sqlite"
+import { z } from "zod"
 import { errorMessage } from "../../base/error-message.js"
-import { hostWarn } from "../../base/host-log.js"
-import { sameFolder, withinFolder } from "../../base/real-folders.js"
-import { movedFolder } from "../moved-folder.js"
+import { hostLog, hostWarn } from "../../base/host-log.js"
+import { absolutePath, insideOf, movedPath, windowsStyle, within } from "../../base/path-style.js"
+import { publishFile } from "../../base/published-files.js"
+import { realPath, sameFolder } from "../../base/real-folders.js"
 
 const Metadata = z.lazy(() => z.object({ data: z.instanceof(Uint8Array) }))
-/** How long this waits for whoever else writes the conversation, such as a reader's checkpoint. */
+const Busy = z.lazy(() => z.object({ errcode: z.int().refine((code) => (code & 255) === 5) }))
+/** No such table, a damaged database, and a file that isn't one. */
+const Damaged = z.lazy(() => z.object({ errcode: z.int().refine((code) => [1, 11, 26].includes(code & 255)) }))
+/** How long this waits for whoever else writes the conversation, such as a reader's checkpoint, and how often it looks. */
 const BUSY_MS = 2_000
+const BUSY_LOOK_MS = 50
+
+type Database = ReturnType<NativeStores["open"]>
+/** What a move writes in one conversation: its database, and its metadata before and after. */
+type Rewrite = { path: string; was: Uint8Array; now: Uint8Array }
 
 /**
  * Points the conversation at `path` at `cwd`, before agy opens it there. agy keeps the folder a conversation was made in
@@ -21,59 +32,172 @@ const BUSY_MS = 2_000
  * replaced in agy's own metadata (`agyMovedMetadata`), the model is told `cwd` alone, and agy's list of conversations,
  * which Mako's rail reads, has it under `cwd`. What the turns said and did stays as it happened.
  *
- * Its subagents are conversations of their own with that folder in their own metadata: one the moved conversation sent
- * a message worked on in the first folder. So each that shared the folder moves with it. The conversation itself is
- * written last, so a move cut short is finished by the next opening.
+ * Its subagents and its workflows' agents are conversations of their own with that folder in their own metadata: one
+ * the moved conversation sent a message worked on in the first folder. So each is moved with it.
  *
- * A conversation already in `cwd` is only read. One whose metadata can't be read or written opens as it is: agy still
- * loads it, and the next opening tries again.
+ * All of them move or none does. Every one is read before any is written, one that can't be read or written throws, and
+ * what was written is put back, so the caller forks the conversation and agy never opens one that is half moved.
+ * A move cut short by this process's end is put back as the conversation is next opened (`journalOf`).
+ *
+ * A conversation already in `cwd` is only read, and so is one that names no folder: agy tells its model `cwd` for it.
  */
-export function moveAgyConversation(path: string, cwd: string): void {
+export async function moveAgyConversation(path: string, cwd: string): Promise<void> {
   try {
-    const from = agyMadeIn(metadataOf(path) ?? new Uint8Array())
-    if (!from || sameFolder(agyFolder(from), cwd)) return
-    for (const each of [...subagentsOf(path), path]) moveFolder(each, from, cwd)
+    await putBack(path)
+    const metadata = await reading(path, metadataIn)
+    const made = metadata && agyMadeIn(metadata)
+    const first = made && agyFolder(made)
+    if (!metadata || !first || sameFolder(first, cwd)) return
+    const move = moving(first, cwd)
+    const rewrites = [...await subagentsOf(path), { path, metadata }].map(({ path: each, metadata: was }): Rewrite => ({ path: each, was, now: agyMovedMetadata(was, move) }))
+      .filter(({ was, now }) => !Buffer.from(was).equals(now))
+    await writeAll(path, rewrites)
+    hostLog("antigravity", "a conversation goes on in another folder", { path, conversations: rewrites.length })
   } catch (error) {
-    hostWarn("antigravity", "a conversation keeps the folder it was made in", { path, error: errorMessage({ error }) })
+    hostWarn("antigravity", "a conversation stays in the folder it was made in", { path, error: errorMessage({ error }) })
+    throw new Error(`Antigravity's saved session couldn't be moved to ${cwd}: ${errorMessage({ error })}`, { cause: error })
   }
 }
 
-/** The conversations `path`'s subagents ran in, those they started included, from the records agy keeps beside them. */
-function subagentsOf(path: string, seen = new Set([path])): string[] {
+/** `path` without the `/private` macOS may write a temporary folder with, whichever machine reads it. */
+const plain = (path: string) => path.replace(/^\/private(?=\/(?:var|tmp|etc)(?:\/|$))/, "")
+
+/** Where `path` is once `first` has become `cwd`; undefined when it's neither `first` nor in it, however either is spelled. */
+function movedTo(path: string, first: string, cwd: string): string | undefined {
+  // Only a path of this system's is one its file system can resolve.
+  const resolves = [first, path].every((each) => windowsStyle(each) === (sep === "\\"))
+  for (const spelled of resolves ? [plain, realPath] : [plain])
+    if (within(spelled(first), spelled(path))) return movedPath(spelled(first), cwd, spelled(path))
+  return undefined
+}
+
+/** What moving from `first` to `cwd` makes of each folder and permission a conversation names (`AgyMove`). */
+function moving(first: string, cwd: string): AgyMove {
+  return {
+    folders(listed) {
+      const each = listed.map(({ uri, aside }) => {
+        const folder = agyFolder(uri)
+        return { uri, aside, folder, moved: folder && movedTo(folder, first, cwd) }
+      })
+      const moves = each.some(({ aside, moved }) => !aside && moved === cwd)
+      const all = each.map(({ uri, aside, folder, moved }): AgyListed => {
+        if (!folder) return { uri, aside }
+        if (moved === cwd && !aside) return { uri: pathToFileURL(cwd).href, aside: false }
+        // One inside the first folder is at the same place in `cwd`.
+        if (moved !== undefined && moved !== cwd) return { uri: pathToFileURL(moved).href, aside: !existsSync(moved) }
+        // An added folder stays as it is. `cwd`, added before, is listed in the first folder's place until the next move.
+        return { uri, aside: !existsSync(folder) || (moves && sameFolder(folder, cwd)) }
+      })
+      // With none of its folders here a subagent has nowhere to work: one whose folder the move left keeps it.
+      const places = all.some(({ aside }) => !aside) ? all : all.map((moved, index): AgyListed => {
+        const { uri, aside, folder } = each[index]!
+        return { uri: folder && existsSync(folder) ? uri : moved.uri, aside }
+      })
+      // The first folder's other spelling (`/tmp` beside `/private/tmp`) is the same one: the new folder is listed once.
+      return places.map((place, index) => place.uri !== listed[index]!.uri && places.findIndex(({ uri }) => uri === place.uri) < index ? undefined : place)
+    },
+    gitRoot(root, from, to) {
+      const [rootFolder, fromFolder, toFolder] = [root, from, to].map(agyFolder)
+      if (!rootFolder || !fromFolder || !toFolder || !within(rootFolder, fromFolder)) return undefined
+      const below = insideOf(rootFolder, fromFolder)
+      const tail = below && (windowsStyle(toFolder) ? `\\${below.replaceAll("/", "\\")}` : `/${below}`)
+      return toFolder.endsWith(tail) ? pathToFileURL(toFolder.slice(0, toFolder.length - tail.length)).href : undefined
+    },
+    read(permission) {
+      const [, call = "", path = "", end = ""] = /^(\w+\()(.*)(\))$/s.exec(permission) ?? []
+      const moved = absolutePath(path) ? movedTo(path, first, cwd) : undefined
+      // What the move left where it was is read there.
+      return moved === undefined || (existsSync(path) && !existsSync(moved)) ? permission : call + moved + end
+    },
+  }
+}
+
+/** A conversation another started, and its metadata. */
+type Started = { path: string; metadata: Uint8Array }
+
+/**
+ * The conversations the one at `path` started, and those they did: its subagents, from the records agy keeps beside
+ * them, and its workflows' agents, from what each `run_workflow` answered. One agy no longer has is left out; one whose
+ * folder can't be read throws, since where it would work isn't known.
+ */
+async function subagentsOf(path: string, seen = new Set([path])): Promise<Started[]> {
   const records = agySubagentsFolder(dirname(dirname(path)), basename(path, ".db"))
-  const children = (existsSync(records) ? readdirSync(records) : [])
-    .filter((name) => name.endsWith(".json")).map((name) => join(dirname(path), `${basename(name, ".json")}.db`))
-    .filter((child) => existsSync(child) && !seen.has(child))
-  for (const child of children) seen.add(child)
-  return children.flatMap((child) => [...subagentsOf(child, seen), child])
+  const started = [
+    ...(existsSync(records) ? readdirSync(records) : []).filter((name) => name.endsWith(".json")).map((name) => basename(name, ".json")),
+    ...(await reading(path, agyWorkflowAgentsIn)).map(({ nativeId }) => nativeId),
+  ]
+  const found: Started[] = []
+  for (const id of started) {
+    const child = join(dirname(path), `${id}.db`)
+    if (seen.has(child) || !existsSync(child)) continue
+    seen.add(child)
+    const metadata = await reading(child, metadataIn)
+    if (!metadata) throw new Error(`The subagent ${id} doesn't say which folder it works in.`)
+    found.push({ path: child, metadata }, ...await subagentsOf(child, seen))
+  }
+  return found
 }
 
-function metadataOf(path: string): Uint8Array | undefined {
-  const db = new NativeStores(false).open(path, { timeout: BUSY_MS })
-  try {
-    return Metadata.safeParse(db.prepare("SELECT data FROM trajectory_metadata_blob WHERE id = 'main'").get()).data?.data
-  } finally {
-    db.close()
+/** A conversation's metadata; undefined when it has none. */
+function metadataIn(db: Database): Uint8Array | undefined {
+  return Metadata.safeParse(db.prepare("SELECT data FROM trajectory_metadata_blob WHERE id = 'main'").get()).data?.data
+}
+
+/** What `read` finds in the database at `path`. */
+const reading = <Value>(path: string, read: (db: Database) => Value) => once(() => new NativeStores(false).open(path), read)
+
+/** `use` of the database `open` gives, asked again while another writer has it, never holding the host's event loop. */
+async function once<Value>(open: () => Database, use: (db: Database) => Value): Promise<Value> {
+  for (const until = Date.now() + BUSY_MS; ; await delay(BUSY_LOOK_MS)) {
+    let db: Database | undefined
+    try {
+      db = open()
+      return use(db)
+    } catch (error) {
+      if (!Busy.safeParse(error).success || Date.now() > until) throw error
+    } finally {
+      db?.close()
+    }
   }
 }
 
-/** Puts `cwd` in place of `from` in one conversation's metadata; one made in a folder of its own keeps it. */
-function moveFolder(path: string, from: string, cwd: string): void {
-  const metadata = metadataOf(path)
-  if (!metadata || agyMadeIn(metadata) !== from) return
-  const first = agyFolder(from)
-  const moved = (first !== undefined && movedFolder(first, cwd)) || ((text: string) => text)
-  // An added folder stays while it's on this machine. The first one's other spelling (`/tmp` beside `/private/tmp`), and
-  // what lies inside it, go with it.
-  const keeps = (uri: string) => {
-    const folder = agyFolder(uri)
-    return folder !== undefined && existsSync(folder) && !withinFolder(folder, first) && !sameFolder(folder, cwd)
-  }
-  const db = new NativeStores(false).openForWriting(path)
+/** Puts `to` in the conversation at `path` in place of `from`; false when it holds something else. */
+const replace = (path: string, from: Uint8Array, to: Uint8Array) => once(() => new NativeStores(false).openForWriting(path),
+  (db) => db.prepare("UPDATE trajectory_metadata_blob SET data = ? WHERE id = 'main' AND data = ?").run(to, from).changes === 1)
+
+/**
+ * What a move of the conversation at `path` is writing, kept beside it until every one is written: each database's name,
+ * and its metadata before and after. What finds one there finds a move cut short, and puts it back.
+ */
+const journalOf = (path: string) => `${path}.mako-move`
+const Journal = z.lazy(() => z.array(z.object({ name: z.string(), was: z.base64(), now: z.base64() })))
+
+async function writeAll(path: string, rewrites: readonly Rewrite[]): Promise<void> {
+  await publishFile(journalOf(path), JSON.stringify(rewrites.map((each) => ({ name: basename(each.path), was: Buffer.from(each.was).toString("base64"), now: Buffer.from(each.now).toString("base64") }))), { mode: 0o600, foreignFolder: true })
   try {
-    db.exec(`PRAGMA busy_timeout=${BUSY_MS}`)
-    db.prepare("UPDATE trajectory_metadata_blob SET data = ? WHERE id = 'main'").run(agyMovedMetadata(metadata, from, pathToFileURL(cwd).href, { keeps, moved }))
-  } finally {
-    db.close()
+    for (const { path: each, was, now } of rewrites)
+      if (!await replace(each, was, now)) throw new Error(`${basename(each)} changed while it was moved.`)
+  } catch (error) {
+    await putBack(path)
+    throw error
   }
+  await rm(journalOf(path), { force: true })
+}
+
+/** Puts back what a move of the conversation at `path` wrote, if one was cut short. */
+async function putBack(path: string): Promise<void> {
+  const journal = journalOf(path)
+  if (!existsSync(journal)) return
+  for (const { name, was, now } of Journal.parse(JSON.parse(await readFile(journal, "utf8")))) {
+    const written = join(dirname(path), basename(name))
+    if (!existsSync(written)) continue
+    try {
+      await replace(written, Buffer.from(now, "base64"), Buffer.from(was, "base64"))
+    } catch (error) {
+      // One damaged since holds nothing to put back, and mustn't keep the others from opening.
+      if (!Damaged.safeParse(error).success) throw error
+      hostWarn("antigravity", "a conversation a move wrote is damaged", { path: written, error: errorMessage({ error }) })
+    }
+  }
+  await rm(journal, { force: true })
 }

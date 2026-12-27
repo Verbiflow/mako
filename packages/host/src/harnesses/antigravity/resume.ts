@@ -50,7 +50,7 @@ export const antigravityResume: AcpResume = {
   },
   async beforeLoad({ nativeId, cwd, env }) {
     const path = agyConversationPath(env, nativeId)
-    if (path && existsSync(path)) moveAgyConversation(path, cwd)
+    if (path && existsSync(path)) await moveAgyConversation(path, cwd)
   },
   wake: "The next message opens the saved Antigravity session.",
   ...fileResumeEvidence(antigravityProbe, async (path) => {
