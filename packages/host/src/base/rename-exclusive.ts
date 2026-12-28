@@ -50,8 +50,14 @@ export async function renameExclusive(from: string, to: string): Promise<void> {
   } else if (onWindows()) {
     const result = await windowsMove(toNamespacedPath(resolve(from)), toNamespacedPath(resolve(to)))
     if (result === "0") return
-    const errors: Record<string, string> = { 80: "EEXIST", 183: "EEXIST", 17: "EXDEV", 5: "EACCES", 32: "EBUSY" }
-    code = errors[result ?? ""] ?? "EIO"
+    switch (result) {
+      case "80":
+      case "183": code = "EEXIST"; break
+      case "17": code = "EXDEV"; break
+      case "5": code = "EACCES"; break
+      case "32": code = "EBUSY"; break
+      default: code = "EIO"
+    }
   }
   throw Object.assign(new Error(`Cannot publish ${to} (${code}).`), { code })
 }

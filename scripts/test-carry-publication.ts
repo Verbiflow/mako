@@ -1,4 +1,5 @@
 import assert from "node:assert/strict"
+import { subscribe, unsubscribe } from "node:diagnostics_channel"
 import { mock } from "node:test"
 import { promises as files } from "node:fs"
 import { join } from "node:path"
@@ -41,6 +42,31 @@ try {
   const leftovers = await files.readdir(staging)
   assert.equal(leftovers.length, 1)
   assert.equal(await files.readFile(join(staging, leftovers[0]), "utf8"), "another writer")
+  // One move per linked output, independent of how many packages it contains.
+  const packages = join(main, "node_modules")
+  await files.mkdir(packages)
+  for (let i = 0; i < 100; i++) await files.mkdir(join(packages, `package-${i}`))
+  const entries = Array.from({ length: 100 }, (_, index) => `file-${index}`)
+  for (const name of entries) await files.writeFile(join(main, name), "regular")
+  const outputs = ["node_modules", "second", "third"]
+  for (const name of outputs.slice(1)) await files.mkdir(join(main, name))
+  let children = 0
+  const count = () => { children++ }
+  subscribe("child_process", count)
+  try {
+    const copied = await carryFiles(git, main, checkout, entries.map(path => ({ path, link: false })), undefined, Promise.resolve(entries))
+    assert.equal(copied.length, entries.length)
+    assert.equal(children, 0)
+    const placed = await carryFiles(git, main, checkout, outputs.map(path => ({ path, link: true })), async (path, _stage, land) => {
+      if (path === "second") await files.mkdir(join(checkout, path))
+      return land()
+    }, Promise.resolve(outputs))
+    assert.deepEqual(placed, ["node_modules", "third"])
+    assert.deepEqual(await files.readdir(join(checkout, "second")), [])
+    assert.equal(children, outputs.length)
+  } finally {
+    unsubscribe("child_process", count)
+  }
 } finally {
   await files.rm(root, { recursive: true, force: true })
 }
