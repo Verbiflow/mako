@@ -47,6 +47,11 @@ a command. Use `job` to follow one already running. The optional `clientKey`
 identifies one request. End the turn on `armed` or `asked` and continue on
 `already-done`. A short `hold` answers in the same call.
 
+For new work, `agents_start` chooses a destination automatically when
+`place` is absent. Pin execution with `"here"` for this host, `"device:<name>"`
+for a named device or `"cloud"` for the cloud. These choices appear in the
+tool description even when a harness omits field guidance.
+
 Both `wait` and `thread_move` reject unknown arguments before calling the host,
 including extra fields in individual wait events. This prevents a misspelled
 destination from running a command locally. For a Thread handoff, supply

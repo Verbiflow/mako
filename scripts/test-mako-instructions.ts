@@ -49,7 +49,7 @@ assert.ok(ORCHESTRATION_INSTRUCTIONS.length <= CLAUDE_INSTRUCTIONS_CUT, "mako mc
 // What must survive the cut, wherever it sits in the text.
 for (const rule of [
   "MAKO_NATIVE=1",
-  "After starting, end your turn: reports wake you.",
+  "After background starts, end your turn unless wake is never.",
   "`forward: true`",
   "`agents_move`",
   "call `agents_report`",
@@ -58,7 +58,7 @@ for (const rule of [
   "`scope: apexes`",
   "thread_move: ",
   "That's this Thread going on elsewhere, not new work for a Fin",
-  "end your turn: Mako wakes you",
+  "End your turn if armed.",
   "`decides`",
   // #827's reporting rules: what's ready for review or waits on someone is a result, and a turn ending on progress is one.
   "Ready for review, or waiting on your lead or the person, is done with an `action`, never progress",
@@ -266,6 +266,9 @@ try {
   const leanKeys = lean.flatMap((tool) => KeyedSchema.parse(tool.inputSchema).properties?.clientKey ? [tool.name] : [])
   assert.ok(leanKeys.includes("agents_send") && leanKeys.includes("agents_start"), "the lean listing says what clientKey is")
   assert.ok(lean.some((tool) => tool.name === "memory_save" && RuledSchema.parse(tool.inputSchema).properties?.rule), "and what memory_save's rule is")
+  const startWords = lean.find((tool) => tool.name === "agents_start")?.description ?? ""
+  assert.match(startWords, /Omit place for automatic placement.*place: "here" for this host.*"device:<name>" for a named device.*"cloud" for cloud/)
+  assert.match(startWords, /Continue on an inline result/)
   assert.match(lean.find((tool) => tool.name === "wait")?.description ?? "", /requires a description/i)
   assert.match(lean.find((tool) => tool.name === "mcp")?.description ?? "", /secret names only/i)
   assert.match(JSON.stringify(lean.find((tool) => tool.name === "settings")?.inputSchema), /hot-days/)
