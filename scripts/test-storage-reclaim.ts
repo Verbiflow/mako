@@ -181,6 +181,32 @@ test("old app data: an archived Thread's goes, its registered scratch and anythi
   assert.equal(await exists(join(data, fresh, "t3bench", "new")), true, "so does a write from today")
 })
 
+test("old app data: archive cannot waive an unknown owner, even after an earlier clean preview", async () => {
+  const data = join(root, "archived-unknown")
+  const folder = join(data, thread(), "build")
+  const old = new Date(Date.now() - 10 * DAY)
+  await mkdir(folder, { recursive: true })
+  await writeFile(join(folder, "payload"), "sole copy")
+  await utimes(join(folder, "payload"), old, old)
+  await utimes(folder, old, old)
+  let settled = true
+  const retention = new AppDataRetention({
+    root: data, title: () => undefined, known: () => true, owner: () => settled ? { quietAt: 1 } : undefined,
+    archived: () => true, fin: () => false, ancestorsClosed: () => true, whose: () => undefined,
+    runningApps: async () => [], using: async () => [], idleDays: async () => 3, openFiles: async () => [],
+  })
+  const items = await retention.items()
+  assert.equal(items[0]?.class, "now")
+  settled = false
+  const [held] = await retention.items()
+  assert.equal(held?.class, "keep")
+  assert.match(held!.reason, /unknown/)
+  assert.equal((await retention.run()).removed, 0)
+  for (const consent of ["now", "approve"] as const)
+    assert.equal((await retention.reclaim(items, consent)).get(items[0]!.id), held!.reason)
+  assert.equal(await readFile(join(folder, "payload"), "utf8"), "sole copy")
+})
+
 test("old app data: replacing a part or opening its moved folder cancels removal", async () => {
   const data = join(root, "app-race")
   const folder = join(data, thread()), part = join(folder, "build")
