@@ -176,16 +176,13 @@ export class AwayStarts {
     const cloud = place === "cloud" ? this.deps.cloudFins : undefined
     if (place === "cloud" && !cloud)
       return refuse(op, "place-unavailable", `A ${FIN_WORD} can't be placed in the cloud yet: name one of the person's devices with device:<name>, or leave place out to start it here.`)
-    if (this.handoffs.handedOn(apex, input).threads.length)
-      return refuse(op, "conflict", `A Thread can't be attached to a ${FIN_WORD} on another device yet, unless it's a ${FIN_WORD} of yours: its transcript is on this one. Put what it needs in the brief, or leave place out.`)
     // A cloud Fin's Thread is fixed by its op, so every repeat of the start reaches the one Thread.
     const resolved: ResolvedPlace = cloud ? { kind: "away", target: { kind: "cloud", thread: await cloudFinThread(op) }, where: "cloud" } : await places.resolve(place)
     if ("refused" in resolved) return refuse(op, resolved.refused, resolved.why)
-    if (resolved.kind === "here") {
-      const here = { ...input }
-      delete here.place
-      return this.engine.admit(apex, here, start)
-    }
+    // Omitting place would let the scheduler send this explicit start elsewhere when this host is full.
+    if (resolved.kind === "here") return this.engine.admit(apex, { ...input, place: "here" }, start)
+    if (this.handoffs.handedOn(apex, input).threads.length)
+      return refuse(op, "conflict", `A Thread can't be attached to a ${FIN_WORD} on another device yet, unless it's a ${FIN_WORD} of yours: its transcript is on this one. Put what it needs in the brief, or leave place out.`)
     const { target, where } = resolved
     // An API run's tree goes only where its key allows, and to a device only while it accepts API runs.
     const unreachable = await this.callers.apiRunRefusalFor(store.apiRun(placingKey(op)) ?? this.callers.bindingOf(apex), target)

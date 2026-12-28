@@ -20,7 +20,10 @@ import { gatewayHostCalls, sendWithRepeats } from "@mako/host/contracts/gateway-
 import { RuntimeDisconnectedError, ThreadFencedError } from "@mako/host/contracts/host-connection"
 import { decodeRuntimeValue } from "@mako/host/contracts/runtime-value"
 import { OUTBOX_JOB, type PlaceDevice, type PlaceLink } from "@mako/host/conversations/agent-places"
-import { declareAgentMethods, type AgentCallTrust } from "@mako/host/conversations/agent-tools"
+import { Client } from "@modelcontextprotocol/sdk/client/index.js"
+import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js"
+import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
+import { registerAgentTools, AgentAnswerSchema, declareAgentMethods, type AgentCallTrust } from "@mako/host/conversations/agent-tools"
 import { hostAgentCallTrust, machineAgentCallTrust } from "@mako/host/control/machine-agent-calls"
 import { MachineRunner } from "@mako/host/control/machine-runner"
 import { machineDevicesPath } from "@mako/protocol/device-control"
@@ -631,6 +634,58 @@ async function refusals(): Promise<void> {
   } finally {
     await mac.close()
     await studio.close()
+  }
+}
+
+/** With another host idle, only omission lets the scheduler choose it. Exercise the MCP and host parsers together. */
+async function pinnedStart(): Promise<void> {
+  const cloud = account()
+  const slot = Promise.withResolvers<void>()
+  const local = await device(cloud, "Laptop", async (turn) => {
+    if (isBrief(turn.text) && turn.text.includes("Hold this slot")) await slot.promise
+    return "Done."
+  }, { finLimit: () => 1 })
+  const other = await device(cloud, "Studio", () => "Done.")
+  const server = new McpServer({ name: "mako", version: "1" })
+  const client = new Client({ name: "placement", version: "1" })
+  try {
+    const apex = await local.world.apex("claude")
+    registerAgentTools(server, {
+      caller: () => apex.caller,
+      filled: () => ({ cwd: local.world.root }),
+      invoke: async (channel, args) => AgentAnswerSchema.parse(decodeRuntimeValue(await local.methods.invoke(channel, args))),
+    })
+    const [host, peer] = InMemoryTransport.createLinkedPair()
+    await server.connect(host)
+    await client.connect(peer)
+    const answer = z.object({ error: z.string().optional(), state: z.string().optional(), child: z.string().optional(), place: z.string().optional(), deduped: z.boolean().optional() })
+    const ask = async (name: string, options: Record<string, unknown>) => {
+      const args = { brief: { objective: name === "first" ? "Hold this slot." : "Check " + name }, name, clientKey: name, harness: "codex", ...options }
+      const result = await client.callTool({ name: "agents_start", arguments: args })
+      const text = z.array(z.object({ text: z.string() })).parse(result.content)[0]!.text
+      return answer.parse(result.isError ? { error: text } : JSON.parse(text))
+    }
+    const first = await ask("first", { place: "here" })
+    assert.ok(first.child)
+    await until("local slot taken", () => local.world.prompts.some((prompt) => isBrief(prompt.text)))
+    const pin = { place: "device:laPTop" }
+    assert.match((await ask("second", { ...pin, queue: false })).error ?? "", /budget/)
+    const queued = await ask("second", pin)
+    assert.equal(queued.state, "queued")
+    assert.equal((await ask("second", pin)).deduped, true)
+    assert.equal(local.world.store.queuedSpawns().length, 1)
+    assert.equal(other.world.store.edges().all.length, 0)
+    assert.equal((await ask("auto", {})).place, "device:Studio")
+    assert.equal((await ask("named", { place: "device:Studio" })).place, "device:Studio")
+    slot.resolve()
+    await until("queued start stays local", () => local.world.store.edges().all.some(edge => edge.op.endsWith(":second") && !edge.placed))
+    console.log("MCP placement keeps a named local start here through refusal, retry and queue drain. Automatic and named remote starts reach Studio.")
+  } finally {
+    slot.resolve()
+    await client.close()
+    await server.close()
+    await local.close()
+    await other.close()
   }
 }
 
@@ -2503,6 +2558,7 @@ const CASES = {
   "apex-offline": apexOfflineThenBack,
   notices: dedupeAndStaleOwners,
   refusals,
+  "pinned": pinnedStart,
   "full-place": fullPlaceQueues,
   access: accessIsCapped,
   wait: waitsForAPlacedResult,
