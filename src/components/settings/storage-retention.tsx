@@ -16,13 +16,49 @@ interface Settings {
 
 const whole = (value: number, min: number, max: number) => Number.isInteger(value) && value >= min && value <= max
 
+const DAYS = [3, 7, 14, 30] as const
+
+export function LocalRetention({ days, onDays }: { days: number; onDays: (days: number) => void }) {
+  const [custom, setCustom] = useState(false)
+  return (
+    <SettingRow
+      title="Quiet period on this device"
+      description="After this many quiet days, Mako can save worktrees and remove Session records it can restore from your account. Active work and unsynced history stay here. Other devices keep their own settings."
+    >
+      {custom ? (
+        <form className="flex flex-wrap items-center gap-2" onSubmit={(event) => {
+          event.preventDefault()
+          const value = Number(new FormData(event.currentTarget).get("days"))
+          if (whole(value, 0, 3650)) {
+            setCustom(false)
+            onDays(value)
+          }
+        }}>
+          <Field autoFocus required name="days" aria-label="Custom quiet days" className="w-16" type="number" min={0} max={3650} defaultValue={days} />
+          <span className="text-label text-faint">days</span>
+          <Action type="submit" size="xs" tone="tonal">Save</Action>
+          <Action type="button" size="xs" onClick={() => setCustom(false)}>Cancel</Action>
+        </form>
+      ) : (
+        <Select className="min-w-44" aria-label="Quiet period on this device" value={String(days)} onChange={(event) => {
+          if (event.target.value === "custom") setCustom(true)
+          else onDays(Number(event.target.value))
+        }}>
+          {DAYS.map(choice => <option key={choice} value={choice}>{choice} days{choice === 7 ? " (default)" : ""}</option>)}
+          {DAYS.some(choice => choice === days) ? null : <option value={days}>{days} {days === 1 ? "day" : "days"}</option>}
+          <option value="custom">Custom…</option>
+        </Select>
+      )}
+    </SettingRow>
+  )
+}
+
 /** How long each store keeps what it holds, and whether Mako frees space by itself when the disk runs low. */
-export function StorageRetention({ budget, lowBytes, onBudget, worktrees, onWorktrees, onBringBack, worktreeFailure }: {
+export function StorageRetention({ budget, lowBytes, onBudget, worktrees, onWorktrees, onBringBack }: {
   budget: StorageBudgetSettings
   lowBytes: number
   onBudget: (next: StorageBudgetSettings) => void
   worktrees: WorktreeRetentionReport | null
-  worktreeFailure: Mend | null
   onWorktrees: (next: WorktreeRetentionSettings) => void
   onBringBack: (path: string) => Promise<void>
 }) {
@@ -78,9 +114,8 @@ export function StorageRetention({ budget, lowBytes, onBudget, worktrees, onWork
           </SettingRow>
         ) : null}
         {worktrees ? <WorktreeRetention report={worktrees} onSave={onWorktrees} onBringBack={onBringBack} /> : (
-          <SettingRow title="Worktrees when work is done" anchor="worktrees-when-done" description={worktreeFailure ? undefined : "Checking finished worktrees…"} />
+          <SettingRow title="Worktrees when work is done" anchor="worktrees-when-done" description="Checking finished worktrees…" />
         )}
-        {worktreeFailure ? <MendLine mend={worktreeFailure} /> : null}
         {rewind ? (
           <SettingRow
             title="Rewind checkpoints"
@@ -126,9 +161,9 @@ function scratchChoice(scratch: ThreadScratchSettings): (typeof SCRATCH_CHOICES)
  */
 const WORKTREE_CHOICES = [
   { value: "keep", label: "Keep all", mode: "preview", finishedFins: false, description: "Nothing is removed by itself; What can go lists what could be." },
-  { value: "retire", label: "Retire Fins' and archived", mode: "preview", finishedFins: true, description: "Finished Fins' and archived Threads' go once clean, pushed and quiet these days; a message to the Thread makes the worktree again on its branch." },
+  { value: "retire", label: "Retire Fins' and archived", mode: "preview", finishedFins: true, description: "After the quiet period above, Mako can remove clean, pushed worktrees of finished Fins and archived Threads. The next message restores the checkout." },
   { value: "packages", label: "Also remove packages", mode: "packages", finishedFins: true, description: "As well, a finished Thread's installed packages go once nothing has its folder open. They come back on the next app start or check." },
-  { value: "checkout", label: "Also remove checkouts", mode: "checkout", finishedFins: true, description: "As well, a finished Thread's checkout goes once it's clean, its commits are pushed and it's been quiet these days. Its branch keeps every commit." },
+  { value: "checkout", label: "Also remove checkouts", mode: "checkout", finishedFins: true, description: "After the quiet period above, Mako can also remove clean, pushed checkouts of finished Threads. Their branches keep every commit." },
 ] as const satisfies ReadonlyArray<{ value: string; label: string; mode: WorktreeRetentionSettings["mode"]; finishedFins: boolean; description: string }>
 
 function worktreeChoice(settings: WorktreeRetentionSettings): (typeof WORKTREE_CHOICES)[number]["value"] {
@@ -159,11 +194,6 @@ function WorktreeRetention({ report, onSave, onBringBack }: { report: WorktreeRe
           }}>
             {WORKTREE_CHOICES.map((choice) => <option key={choice.value} value={choice.value}>{choice.label}</option>)}
           </Select>
-          <Field aria-label="Quiet days before a checkout goes" className="w-14" type="number" min={0} max={3650} value={settings.days} onChange={(event) => {
-            const days = event.target.valueAsNumber
-            if (whole(days, 0, 3650)) onSave({ ...settings, days })
-          }} />
-          <span className="text-label text-faint">days</span>
         </div>
       </SettingRow>
       {settings.mode === "preview" ? null : report.checkouts.map((row) => (

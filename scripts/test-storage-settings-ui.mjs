@@ -73,7 +73,7 @@ async function check() {
       await open("appearance")
       await until('!document.querySelector("[data-settings-part=storage]")')
     }
-    const retention = '!!document.querySelector("[data-setting-row=worktrees-when-done] input")'
+    const retention = '!!document.querySelector("[data-setting-row=worktrees-when-done] select")'
     await open("updates")
     await until('!!document.querySelector("[data-settings-part=updates]")')
     await expectCalls("Updates", [])
@@ -91,18 +91,33 @@ async function check() {
     await evaluate("gate.resolve()")
     await until(retention)
     await expectCalls("Review storage", reads)
+    const period = `document.querySelector('[aria-label="Quiet period on this device"]')`
+    assert.equal(await evaluate(`${period}.value`), "7")
+    assert.equal(await evaluate(`document.querySelectorAll('[data-setting-row="quiet-period-on-this-device"]').length`), 1)
     await evaluate(`{
-      const days = document.querySelector('[aria-label="Days Threads stay whole"]')
+      const days = ${period}
       days.value = "14"
       days.dispatchEvent(new Event("change", { bubbles: true }))
     }`)
-    await until(`document.querySelector('[aria-label="Quiet days before a checkout goes"]').value === "14"`)
+    await until(`${period}.value === "14"`)
     await expectCalls("Change days", ["setWorktreeRetention", "planStorage"])
-    for (const link of ["storage", "maintenance#storage", "maintenance#worktrees-when-done"]) {
+    await evaluate(`{
+      const days = ${period}
+      days.value = "custom"
+      days.dispatchEvent(new Event("change", { bubbles: true }))
+    }`)
+    await until('!!document.querySelector("[name=days]")')
+    await evaluate('document.querySelector("[name=days]").value = "21"')
+    await expectCalls("Editing custom days", [])
+    await press(page, "#storage form button", { text: "Save" })
+    await until(`${period}?.value === "21"`)
+    await expectCalls("Save custom days", ["setWorktreeRetention", "planStorage"])
+    for (const link of ["storage", "maintenance#quiet-period-on-this-device", "maintenance#storage", "maintenance#worktrees-when-done"]) {
       await leave()
       await open(link)
       await until(retention)
       await until('!!document.querySelector("#storage[data-setting-reveal], #storage [data-setting-reveal]")')
+      assert.equal(await evaluate(`${period}.value`), "21")
       await expectCalls(link, reads)
     }
     // A second visit joins a pending inspection. A failure releases it so the retry can read again.

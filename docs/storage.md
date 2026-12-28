@@ -6,7 +6,19 @@ A link to Storage or one of its settings opens the report directly. Searching fo
 such as “rewind” or choosing a matching row does the same. Visiting Updates or Diagnostics,
 or scrolling past Storage, leaves the report closed. Agents use the `settings` tool.
 
-Both day controls use the same worktree retention report. A second visit while a read is
+**Quiet period on this device** uses seven elapsed days by default. Pick 3, 7, 14 or 30 days
+or enter a custom whole number from 0 to 3650. Zero allows immediate checkout eligibility
+and disables cold Session record removal. The setting lives in `<shared>/worktree-retention.json`
+on the host, shared by its profiles. Another device has its own file. A missing file uses the
+default. Unreadable settings stop Session and worktree cleanup. The report shows the three
+largest measured folders alongside disk usage. Clones can share blocks, so folder sizes
+do not predict how much free space cleanup will return.
+
+The same quiet period governs eligible worktrees and Session records. It changes future checks.
+Increasing it does not download older history. The seven-day account sync window stays fixed.
+Journals, scratch, packages, rewind snapshots and checkpoint disposal have separate rules below.
+
+A second visit while a read is
 running shares it. A later visit reads again. The cleanup plan checks eligibility separately
 and removal still checks what is safe at the time. Run `node scripts/test-storage-settings-ui.mjs`
 to check the calls in a disposable Electron window with the fixture desk.
@@ -14,7 +26,7 @@ to check the calls in a disposable Electron window with the fixture desk.
 ## Three kinds of bytes
 
 - **Hot**: what the person is working with.
-  - Every Thread worked in within the last *N* days (7 by default; 3, 7, 14 or 30).
+  - Every Thread worked in within the last *N* days (7 by default).
   - Anything at work now.
   - An Apex whose Fins are still open, and anything with a `.keep` file.
   - Hot data stays local, whole and fast.
