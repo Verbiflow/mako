@@ -115,9 +115,11 @@ export class RecordingEncoderProcess {
 
   private readonly sprites = new HelperSprites()
   private readonly overlay: boolean
+  private readonly bufferedDecoder: boolean
 
-  constructor(directory: string, width: number, height: number, fps: number, failed: (reason: string) => void, video?: string) {
+  constructor(directory: string, width: number, height: number, fps: number, failed: (reason: string) => void, video?: { kind: "overlay"; video: string } | { kind: "composite"; baseline: boolean }) {
     this.overlay = video !== undefined
+    this.bufferedDecoder = video?.kind === "composite" && !video.baseline
     this.width = width
     this.height = height
     this.partial = join(directory, "recording.partial.mp4")
@@ -129,11 +131,11 @@ export class RecordingEncoderProcess {
       this.release()
       failed(reason)
     }
-    this.helper = new VideoHelper(recordingEncoder(), video ? { kind: "overlay", video } : { kind: "frames" }, { fps, keyint: fps, quality: RECORDING_QUALITY }, {
+    this.helper = new VideoHelper(recordingEncoder(), video ?? { kind: "frames" }, { fps, keyint: fps, quality: RECORDING_QUALITY }, {
       unit: (packet) => {
         const at = this.times.get(packet.sequence)
         if (at === undefined) return fail("The video helper returned a picture it was never given")
-        if (video && packet.sequence !== this.answered + 1) return fail("The video helper missed an overlay frame")
+        if (video && !this.awaitingBase() && packet.sequence !== this.answered + 1) return fail("The video helper missed an overlay frame")
         // Units come in order, so one before this that never came (an encoder may drop a picture) never will.
         for (const sequence of this.times.keys()) if (sequence <= packet.sequence) this.times.delete(sequence)
         this.answered = Math.max(this.answered, packet.sequence)
@@ -144,6 +146,18 @@ export class RecordingEncoderProcess {
         fail(`Video encoder ended unexpectedly: ${reason}`)
       },
     })
+  }
+
+  // OpenH264 can buffer non-Baseline input before its first decoded picture. Until then Linux consumes
+  // overlays without returning units, and blocking the next input unit would stall the decoder.
+  private awaitingBase() {
+    return this.bufferedDecoder && this.answered === 0
+  }
+
+  /** Feed the Linux decoder before submitting the overlay that uses this picture. */
+  videoUnit(data: Uint8Array, description: Uint8Array | undefined) {
+    return new Promise<void>((resolve, reject) =>
+      this.helper.video(data, description, (error) => error ? reject(error) : resolve()))
   }
 
   private release() {
@@ -201,7 +215,7 @@ export class RecordingEncoderProcess {
         // The pipe's taking a picture isn't the helper's: on Linux it's a socket whose kernel buffer holds some 200 KB,
         // which is dozens of small composed pictures ahead of a helper that can't keep up, shown late and then all at
         // once. A picture goes when the helper has answered all but a few of those before it.
-        if (sequence - this.answered > UNANSWERED) {
+        if (sequence - this.answered > UNANSWERED && !this.awaitingBase()) {
           this.wake = go
           return
         }

@@ -1,7 +1,6 @@
 import { z } from "zod"
-import { Mp4Writer, mp4KeyFrameGap, mp4Units, readMp4, retimeMp4 } from "./mp4.js"
+import { mp4KeyFrameGap, mp4Units, readMp4, retimeMp4 } from "./mp4.js"
 import { onLinux, onMac } from "./platform.js"
-import { VideoHelper } from "./video-helper.js"
 import { RecordingEncoder } from "./recording-encoder.js"
 import { RECORDING_COMPOSITE_VERSION, videoHelperFeatures } from "./video-helper-composite.js"
 import { recordingEncoder, RecordingEncoderProcess, recordingVideoEncoding } from "./recording-encoder-process.js"
@@ -231,6 +230,7 @@ export class ControlRecording {
   private captureStopped: Promise<void | string> | undefined
   private timer: ReturnType<typeof setTimeout> | undefined
   private sourceVideo: string | undefined
+  private baselineAvc = false
   private sourceFrames: number | undefined
   private video: string | undefined
   /** The longest stretch from a key frame of the finished video to the next or to its end, in seconds. */
@@ -395,6 +395,9 @@ export class ControlRecording {
       !this.pointers.length &&
       Math.max(width, height) <= this.options.maxSide &&
       video.codec?.startsWith("avc1.") === true
+    // Our Linux helper records H.264 Baseline (profile_idc 66). Other profiles can delay
+    // the first decoded picture even when the packet timestamps are in order.
+    this.baselineAvc = video.codec?.startsWith("avc1.42") === true
     this.sourceVideo = join(this.directory, "source.mp4")
     await rename(path, this.sourceVideo)
     if (this.options.idle === "trim") {
@@ -1152,8 +1155,7 @@ export class ControlRecording {
     const native = { ...frame, file: frame.file }
     // The pointer is drawn in the video helper, never by FFmpeg: on a Mac its own decoder reads the native video, on
     // Linux the video's units are handed to it (`composite`), decoded with OpenH264 and drawn under the pictures.
-    if (onMac()) await this.overlayWithHelper(this.sourceVideo, native, width, height)
-    else if (onLinux()) await this.overlayWithComposite(this.sourceVideo, output, this.renderNativeOverlayFrames(native, width, height), width, height)
+    if (onMac() || onLinux()) await this.overlayWithHelper(this.sourceVideo, native, width, height)
     else {
       // No helper draws over a video here yet: it is kept as it is and the pointer stays in the timeline.
       await rename(this.sourceVideo, output)
@@ -1169,23 +1171,39 @@ export class ControlRecording {
     this.video = output
   }
 
-  /** A Mac helper with overlay support gets placements at every timestamp, even when only the video moves.
+  /** A helper with overlay support gets placements at every timestamp, even when only the video moves.
    * The same bounded pipeline as a browser recording keeps small commands from running ahead of the decoder. */
   private async overlayWithHelper(source: string, frame: Frame & { file: string }, width: number, height: number) {
     const features = await videoHelperFeatures(recordingEncoder())
     let failure: string | undefined
-    const encoder = new RecordingEncoderProcess(this.directory, width, height, this.options.fps, (reason) => (failure ??= reason), source)
+    const video = onLinux() ? { kind: "composite" as const, baseline: this.baselineAvc } : { kind: "overlay" as const, video: source }
+    const encoder = new RecordingEncoderProcess(this.directory, width, height, this.options.fps, (reason) => (failure ??= reason), video)
     const timeout = setTimeout(() => encoder.abort("Video encoding timed out"), 120_000)
+    const units = video.kind === "composite" ? mp4Units(source) : undefined
     try {
+      let next = await units?.next()
+      let fed = false
+      const advance = async (at: number) => {
+        // Always feed the first unit, then every unit shown by this overlay's timestamp.
+        while (units && next && !next.done && (!fed || next.value.timestamp * 1000 <= at)) {
+          await encoder.videoUnit(next.value.data, next.value.description)
+          fed = true
+          next = await units.next()
+        }
+      }
       if (features.overlay === RECORDING_COMPOSITE_VERSION) {
         for (const { at, overlay } of this.nativeOverlays(frame)) {
           const layout = await this.renderer.layout(frame, at, overlay, width, height)
+          await advance(at)
           await encoder.compose(layout, undefined, at)
         }
       } else {
         let index = 0
-        for await (const sheet of this.renderNativeOverlayFrames(frame, width, height))
-          await encoder.write(sheet, (index++ * 1000) / this.options.fps)
+        for await (const sheet of this.renderNativeOverlayFrames(frame, width, height)) {
+          const at = (index++ * 1000) / this.options.fps
+          await advance(at)
+          await encoder.write(sheet, at)
+        }
       }
       const result = await encoder.finish()
       if (failure || result.error) throw new Error(failure ?? result.error)
@@ -1195,58 +1213,7 @@ export class ControlRecording {
       throw error
     } finally {
       clearTimeout(timeout)
-    }
-  }
-
-  /**
-   * The native video under the pointer pictures on Linux: its units go to the video helper's `composite` mode in time
-   * order, each picture after every unit at or before its time, and the helper encodes what it draws.
-   */
-  private async overlayWithComposite(source: string, output: string, frames: AsyncGenerator<Buffer>, width: number, height: number) {
-    const writer = new Mp4Writer(output, 1000 / this.options.fps)
-    let failure: string | undefined
-    let writing: Promise<void> = Promise.resolve()
-    const helper = new VideoHelper(recordingEncoder(), { kind: "composite" }, { fps: this.options.fps, keyint: this.options.fps, quality: 85 }, {
-      unit: (packet) => {
-        writing = writing.then(() => writer.add(packet, packet.capturedAt)).catch((error: Error) => void (failure ??= error.message))
-      },
-      ended: (reason) => void (failure ??= `Video encoding failed: ${reason}`),
-    })
-    const timeout = setTimeout(() => {
-      failure ??= "Video encoding timed out"
-      helper.close()
-    }, 120_000)
-    const sent = (send: (taken: (error?: Error) => void) => void) =>
-      new Promise<void>((resolve, reject) => send((error) => (error ? reject(error) : resolve())))
-    try {
-      const units = mp4Units(source)
-      let next = await units.next()
-      let decoded = false
-      let index = 0
-      for await (const picture of frames) {
-        if (failure) break
-        const at = (index * 1000) / this.options.fps
-        // Every unit shown by this picture's time, and the first always: the picture is drawn over the newest of them.
-        while (!next.done && (!decoded || next.value.timestamp * 1000 <= at)) {
-          const unit = next.value
-          await sent((taken) => helper.video(unit.data, unit.description, taken))
-          decoded = true
-          next = await units.next()
-        }
-        await sent((taken) => helper.picture("rgba", index++, at, picture, { width, height }, taken))
-      }
-      await units.return(undefined)
-      helper.close()
-      await helper.exited
-      await writing
-      if (failure) throw new Error(failure)
-      await writer.finish()
-    } catch (error) {
-      helper.close()
-      await writer.cancel()
-      throw error
-    } finally {
-      clearTimeout(timeout)
+      await units?.return(undefined)
     }
   }
 
