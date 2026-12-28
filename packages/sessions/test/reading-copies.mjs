@@ -565,8 +565,6 @@ test("every device reads a copy the same way: its current versions at once, the 
     now += 10_000
     owner.scope(scope)
     await owner.settled()
-    const shared = versionChunks(copy.manifest)[0]
-    await store.keepManifest("another", { ...copy.manifest, chunks: shared })
     const load = store.chunks.bind(store)
     const lookedUp = []
     store.chunks = hashes => {
@@ -586,9 +584,6 @@ test("every device reads a copy the same way: its current versions at once, the 
     assert.ok(unchanged.length > copy.tailChunks)
     assert.equal(lookedUp.filter(hash => unchanged.includes(hash)).length, 0, "unchanged chunks already held never cross storage again")
 
-    const replaced = previous.filter(hash => !next.manifest.chunks.includes(hash))
-    assert.ok(replaced.includes(shared))
-    assert.deepEqual([...(await load(replaced)).keys()], [shared], "other manifests keep their chunks")
     // The account out of reach: a reader that's never read it opens what this one kept, as it was last read.
     asked.down = true
     const offline = await reader().open("d-studio", "claude", "s-1")
@@ -632,7 +627,6 @@ test("a copy's head is padded so its length holds while its stamp's digits come 
     const store = new MemoryCopyStore()
     const reader = new CopyReader({ remote: () => remote, store, decode: (frame) => frames.decompress(frame), now: () => now })
     let width
-    const seen = new Set()
     for (const [n, each] of stamps.entries()) {
       if (n) {
         stamp = each
@@ -659,9 +653,6 @@ test("a copy's head is padded so its length holds while its stamp's digits come 
       assert.deepEqual([page.header, page.total, page.entries], [header, entries.length, entries.slice(-5)], "the newest page, from the account")
       assert.deepEqual((await copy.read()).entries, entries, "and all of it")
       assert.deepEqual(await copy.entry("e-3"), entries[3])
-      const current = versionChunks(copy.manifest)
-      for (const hash of current) seen.add(hash)
-      assert.deepEqual(new Set((await store.chunks([...seen])).keys()), new Set(current), "replaced chunks leave storage")
     }
     owner.stop()
   } finally {

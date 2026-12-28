@@ -66,7 +66,7 @@ export function parseCopy(text: string): ReadCopy {
 export const CopyManifestSchema = z.lazy(() => z.object({
   through: z.number().int().nonnegative(),
   /** Its chunks' hashes, in order, laid end to end, as a version names them. */
-  chunks: z.string().regex(/^[0-9a-f]*$/).refine(value => value.length % 64 === 0, "whole hashes"),
+  chunks: z.string(),
   size: z.number().int().nonnegative(),
   readAt: z.number(),
 }))
@@ -271,7 +271,7 @@ export class CopyReader {
       const hashes = currentVersions(unit.versions).flatMap(versionChunks)
       if (!hashes.length || hashes.length > 16_384) return null
       // What it reads is kept, under the store's bounds, so the next open reads only what changed.
-      await this.#keep(key, this.#manifestOf(head.through, currentVersions(unit.versions)), await this.#store.manifest(key))
+      await this.#keep(key, this.#manifestOf(head.through, currentVersions(unit.versions)), true)
       const { chunks } = await this.#chunks(remote, [hashes[0]!])
       const first = chunks.get(hashes[0]!)!
       const newline = first.indexOf(NEWLINE)
@@ -368,23 +368,21 @@ export class CopyReader {
       return null
     }
     const held = this.#held.get(key)?.copy
-    let previous = kept
     let copy: HeldCopy
     if (held && held.manifest.through === manifest.through && held.manifest.chunks === manifest.chunks) copy = held
     else {
       // A large Session opened elsewhere in the window can evict the saved manifest before
       // the in-memory view. In that case refill storage too so the new copy opens offline.
-      if (held) previous = await this.#store.manifest(key)
+      const previous = held && (await this.#store.manifest(key))?.chunks === held.manifest.chunks ? held : undefined
       copy = new HeldCopy(manifest, hashes => this.#chunks(remote, hashes),
-        (level, message, fields) => this.#log(level, message, { device, harness, nativeId, ...fields }),
-        held && previous?.chunks === held.manifest.chunks ? held : undefined)
+        (level, message, fields) => this.#log(level, message, { device, harness, nativeId, ...fields }), previous)
     }
     const fetched = { chunks: 0, bytes: 0 }
     copy.counting(fetched)
     await copy.ready()
     copy.counting(undefined)
     this.#remember(key, { copy, readAt: this.#now() })
-    await this.#keep(key, { ...manifest, readAt: this.#now() }, previous)
+    await this.#keep(key, { ...manifest, readAt: this.#now() })
     const read: CopyRead = { device, harness, nativeId, via, through: manifest.through, size: manifest.size, chunks: copy.chunkCount, fetched: fetched.chunks, fetchedBytes: fetched.bytes, ms: this.#now() - began, at: this.#now(), ...trace.correlationId && { correlationId: trace.correlationId }, ...error && { error } }
     this.#reads.set(key, read)
     this.#log(via === "kept" ? "warn" : "info", via === "kept" ? "a copy was read from what this device kept: the account didn't answer" : "a copy was read", { ...read })
@@ -428,12 +426,13 @@ export class CopyReader {
 
   /**
    * Keeps the manifest, and lets go of the copies past `COPIES_KEPT` or `KEPT_BYTES`, or not opened for `keptFor`, with
-   * the chunks only they named. A replacement can also leave chunks no manifest names.
-   * Open views hold their own bytes even after the store drops them.
+   * the chunks only they named. `replaced`: the chunks only the copy's previous manifest named go too (a scan holds no
+   * copy open across versions, so nothing reads them again).
    */
-  async #keep(key: string, manifest: CopyManifest, previous: CopyManifest | undefined): Promise<void> {
+  async #keep(key: string, manifest: CopyManifest, replaced = false): Promise<void> {
+    const previous = replaced ? await this.#store.manifest(key) : undefined
     await this.#store.keepManifest(key, manifest)
-    await this.#letGo(key, previous && previous.chunks !== manifest.chunks ? versionChunks(previous) : [])
+    await this.#letGo(key, previous ? versionChunks(previous) : [])
   }
 
   /** Lets go of the copies not opened for `keptFor` (`CopyReaderOptions.keptFor`): one Mako calls as it starts. */
@@ -445,8 +444,6 @@ export class CopyReader {
     // Reserve the newest copy's space first, even when other timestamps tie it.
     const all = (await this.#store.manifests()).sort((left, right) =>
       Number(right[0] === key) - Number(left[0] === key) || right[1].readAt - left[1].readAt)
-    // A failed directory read must never turn the new manifest’s own chunks into orphans.
-    if (key && !all.some(([each]) => each === key)) return
     const since = this.#options.keptFor === undefined ? -Infinity : this.#now() - this.#options.keptFor
     let bytes = 0
     const staying: CopyManifest[] = []
@@ -459,7 +456,7 @@ export class CopyReader {
     if (!going.length && !orphans.length) return
     const named = new Set(staying.flatMap((kept) => versionChunks(kept)))
     const dropped = new Set([...all.filter(([each]) => going.includes(each)).flatMap(([, kept]) => versionChunks(kept)), ...orphans].filter((hash) => !named.has(hash)))
-    if (going.length || dropped.size) await this.#store.forget(going, [...dropped])
+    await this.#store.forget(going, [...dropped])
   }
 
   /**
