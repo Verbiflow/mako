@@ -1303,9 +1303,11 @@ export class Apexes {
   }
 
   private recordWriter(file: RuleLayersFile, next: Memory, before: Memory | undefined): void {
-    if (before?.lesson === next.lesson && before.topic === next.topic) return
     const key = writerKey(next)
     const device = this.deps.memoryDevice?.()
+    // Confirmation advances the timestamp. Carry forward only a verified edit of this same lesson.
+    if (before?.lesson === next.lesson && before.topic === next.topic &&
+      (!device || writerKey(before) !== key || file.writers?.[key]?.editor !== writerKey(before, device, true))) return
     if (!device && !file.writers?.[key]) return
     file.writers ??= {}
     file.writers[key] = {

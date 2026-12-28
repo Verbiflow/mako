@@ -170,6 +170,7 @@ try {
       follow: () => sync.follow(),
       write: async (lesson: string) => {
         accepted(host.saveMemory({ scope: "you", topic: "Writer", lesson }))
+        accepted(host.saveMemory({ scope: "you", topic: "Writer", lesson }))
         await sync.follow()
       },
       devices: async () => accepted(await host.recall(caller, { query: "Writer" })).memories[0]?.devices,
