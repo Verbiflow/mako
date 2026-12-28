@@ -297,6 +297,10 @@ const command: Extract<Entry, { type: "tool" }> = {
   asFresh("stream ranges while writing", continued, after)
   asFresh("the previous projection stays intact", first, before)
 
+  overChange("first frames arrive with text", [prompt, call, lead], { ...words, text: "Framed." })
+  overChange("text loses its origin", [prompt, call, words], { ...lead, text: "Unframed." })
+  overChange("a phase changes with text", [prompt, call, words], { ...words, text: "Done.", phase: "final_answer" })
+
   const changed = { ...after, blocks: [prompt, { ...read, output: "updated" }, { ...words, text: "Done." }] }
   const recovered = projectLive(changed, continued)
   asFresh("a snapshot changes a tool and the last words together", recovered, changed)
