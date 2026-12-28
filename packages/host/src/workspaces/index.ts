@@ -429,10 +429,6 @@ export function openWorkspaces(deps: WorkspacesDeps): Workspaces {
         throw new Error("The Fin was opened again or the Thread brought back; its checkout was kept.")
       await worktrees.remove(member.path, finished ? "finished" : true)
     },
-    packagesRemoved: async (path) => {
-      await processes?.forgetPrepared(path)
-      for (const row of store.worktrees()) if (row.path !== path && pathInside(path, row.path)) await processes?.forgetPrepared(row.path)
-    },
     walks,
   }) : null
   if (!deps.readOnly && shared && store) {

@@ -89,7 +89,7 @@ Each pass checks eligibility again and leaves anything needing approval alone.
 | Store | Goes by itself | Goes with the person's OK |
 | --- | --- | --- |
 | Worktrees | A finished Fin's or archived Thread's checkout. It must be clean, quiet for the worktree days, and pushed, landed by a squash merge, or holding no commit of its own. A checkout of several repositories goes whole. | A quiet checkout whose commits are only on this Mac. A ref of Mako's (`refs/mako/retired/<thread>`) keeps those commits from branch deletion and garbage collection. |
-| Installed packages | A finished Fin's or archived Thread's checkout that stays (uncommitted work, or its quiet days not yet up) loses its `node_modules`/`.venv` once quiet a day. | |
+| Installed packages | No independent retirement, including older saved package settings. | Review local changes before removing any checkout explicitly. |
 | Build output | Done never removes files. | No bulk removal by status. |
 | Shared installs | An install in `installs/<key>` that no checkout's links reach and nothing used for three days, and what a stopped build left. Looked at every six hours (`SharedInstalls.prune`, `docs/git.md`). | |
 | Scratch | Nothing, unless the person turns it on (below). Then: registered scratch some quiet days (three unless they choose) after its Thread finishes, or once it's archived; over its budget (5% of the disk, 10–64 GiB), the roots whose Threads have been quiet longest go first, once quiet half a day, until scratch is a sixteenth under it. | Any root nothing uses and nothing keeps (a `.keep`, a live receipt): what would go by itself, and what only its quiet days keep. |
@@ -125,9 +125,7 @@ saved keeps their choice. Settings › Storage still shows scratch's size, and t
 with one click.
 
 The worktree plan checks the quiet days before asking Git. A recent Thread, checkout or file
-can already explain why a checkout stays. The default background pass leaves a recently
-finished Thread's installs alone and skips walking its folder. A preview still checks for
-installs, and the settings that remove packages can reclaim them independently.
+can already explain why a checkout stays. Installed packages keep a checkout.
 The plan shares one open-file list when needed. Each removal checks open files again,
 and checkout removal repeats the Git and quiet-day checks.
 
@@ -146,16 +144,10 @@ A retired worktree comes back by itself: the next message to its Thread makes it
 It returns on its branch, or at its commit if the branch was deleted.
 A checkout of several repositories comes back all or nothing.
 
-What an install or a build makes again is an explicit list (`workspaces/worktree-rebuildable.ts`), never a guess:
-
-- installed packages: `node_modules` anywhere in the checkout;
-- build output: `dist`, `dist-electron`, `.next`, `.nuxt`, `.svelte-kit`, `__pycache__`, `DerivedData`, `*.egg-info`,
-  `*.tsbuildinfo`, `*.pyc` and `.DS_Store`;
-- the recipe's install: the outputs its prepare steps name.
-
-Every other ignored file is someone's: `.env` files (even one carried from the main checkout and changed since), local
-databases, notes, recordings, and caches such as `.cache`, `.turbo`, `target` or `.venv` that take a long run to make
-again. A retirement without a checkpoint refuses while one is there, and a cold retirement keeps them in its checkpoint.
+A retirement without a checkpoint refuses every ignored entry. Cold retirement also refuses
+if the checkpoint would omit an ignored install, build output or recipe output. This applies
+at capture and at verification after moving a checkout aside. Names alone cannot prove
+that rebuilding would recover the same files. Older saved worktrees may still list omissions.
 
 A Thread's quiet time is when work last moved in its conversations, as their journals record it (`journalActivity`),
 never a journal file's time: hosts rewrite journals as they open, checkpoint and migrate them. On 2026-12-18, 509 of one
@@ -294,7 +286,7 @@ after each failure, up to a day (`ColdRetries`), and the sweep tries the next ma
 account can't give back neither repeats its reads every ten minutes nor holds the others. Opening the session still
 tries at once; a daemon restart tries each mark once again.
 
-A worktree retires when its Thread is quiet past *N* days, nothing has it open, and it leads no open Fins. Each repository is captured as a moves checkpoint: unpushed commits, the index, untracked files, and every ignored file not on the rebuildable list above. A repository's checkpoint holds at most 96 MB and 20,000 ignored files; a larger one keeps the checkout. Installs and build output are not captured; they're made again, and the record lists each entry left out and why.
+A worktree retires when its Thread is quiet past *N* days, nothing has it open, and it leads no open Fins. Each repository is captured as a moves checkpoint: unpushed commits, the index, untracked files, and all its ignored files. A repository's checkpoint holds at most 96 MB and 20,000 ignored files; a larger one keeps the checkout. A checkout with excluded files stays in place.
 
 Checkpoints are kept on this Mac (`workspaces/cold-checkpoint-store.ts`, `<shared>/cold-checkpoints/held/<sha256>.bundle`), written whole and renamed into place, and read back by hash before the checkout goes. On the cloud plan each is also sent to the account; a restore reads the local copy first and the account's when it's gone. When kept checkpoints pass 20 GiB, no more checkouts retire until some come back. One that no retired worktree names any more is deleted after seven days.
 
