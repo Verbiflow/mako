@@ -739,11 +739,13 @@ Opening or revealing one of its files opens the copy here (`CloudFollow.here`).
   worktree goes to its own repository in it, or none does and it says which isn't there. A rename undone needs no choice.
 - A worktree whose folder was deleted while its Thread was away is made again. What it held in no commit went with the
   folder, which isn't the person deleting each of those files, so the way back and the follow weigh what's here from the
-  worktree as it's made (`CloudFollow.relaid`), and the cloud's work is laid whole. With Mako's folder of worktrees itself
-  gone, on a disk that's away say, nothing is made and it says so.
+  worktree as it's made (`CloudFollow.relaid`), and the cloud's work is laid whole. Mako's folder of worktrees itself
+  deleted is made again too. On a disk that's away (`away` in `base/present.ts`: a link to nowhere, or nothing around
+  it), nothing is made and it says so.
 - A worktree a host was taking away when it was killed is taken away by the next: the dead host's lock on its index is
   taken over, by its process, and the folder it was moved into goes too. A lock nobody can say is dead is left alone. The
-  Thread then comes back under another name, and that worktree goes once a host finds it free (`ContinuedHome.busy`).
+  Thread then comes back under another name, and that worktree goes once a host finds it free (`ContinuedHome.busy`): no start or return waits for it, one on a disk
+  that's away is kept in mind until it's back, and one on another branch than Mako gave it is someone's, and stays.
 - When neither the account nor this device's record says what the cloud began a project's repositories from, the machine
   is asked which it has before it's asked to let the Thread go (`heldThere`). One on an older Mako names the first
   whatever it has, and doesn't say those are `all`, so the Thread stays there until its machine starts again.

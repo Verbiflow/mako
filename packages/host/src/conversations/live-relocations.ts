@@ -1,4 +1,5 @@
 import { hostLog, hostWarn } from "../base/host-log.js"
+import { present } from "../base/present.js"
 import { nativeVerificationPending } from "../contracts/native-verification.js"
 import { resumesElsewhere } from "../harnesses/index.js"
 import type { Relocation } from "../workspaces/index.js"
@@ -26,9 +27,14 @@ export class LiveRelocations {
    * there where its harness goes on in another folder (`resume.elsewhere`),
    * and otherwise starts there from its transcript. Returns the folder it
    * left, or undefined, with nothing changed, when it can't; the caller forks
-   * instead. `resumeMoved` proves the move. `closed`: one the person closed goes too, for when they open it again.
+   * instead. `resumeMoved` proves the move. `closed`: one the person closed goes too, for when they open it again. A
+   * folder that isn't there is none to go on in, unless the caller makes it once the conversation sleeps (`making`).
    */
-  async relocate(id: string, cwd: string, { closed = false }: { closed?: boolean } = {}): Promise<string | undefined> {
+  async relocate(id: string, cwd: string, { closed = false, making = false }: { closed?: boolean; making?: boolean } = {}): Promise<string | undefined> {
+    if (!making && !await present(cwd)) {
+      hostWarn("residency", "a conversation isn't moved to a folder that isn't there", { conversation: id, folder: cwd })
+      return undefined
+    }
     const resident = this.access.load(id)
     if (!resident) return undefined
     const shut = closed && resident.snapshot.session.status === "closed" && this.goesElsewhere(activeBinding(resident))

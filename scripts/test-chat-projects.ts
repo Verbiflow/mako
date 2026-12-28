@@ -22,7 +22,9 @@ function fakeLive(sessions: Session[], options: { blocked?: string; failsResume?
       // SAFETY: makeChatProject reads only `session.id`, `session.cwd` and `session.title` of a summary.
       summaries: () => sessions.map((session) => ({ session }) as never),
       relocation: (id: string) => (id === options.blocked ? { kind: "wait" as const, reason: "is mid-turn" } : { kind: "now" as const }),
-      relocate: async (id: string, cwd: string) => {
+      // As the real one: to a folder that isn't there, only for a caller that says it makes it.
+      relocate: async (id: string, cwd: string, how?: { making?: boolean }) => {
+        if (!how?.making && !existsSync(cwd)) return undefined
         const session = sessions.find((each) => each.id === id)!
         const from = session.cwd
         session.cwd = cwd

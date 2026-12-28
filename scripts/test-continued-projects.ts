@@ -2,7 +2,7 @@ import "./lib/scratch-git.mjs"
 import assert from "node:assert/strict"
 import { execFileSync, spawnSync } from "node:child_process"
 import { randomUUID } from "node:crypto"
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs"
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { basename, dirname, join } from "node:path"
 import { Git } from "@mako/git"
@@ -253,6 +253,17 @@ async function world(name: string, { repositories, own, began, unsaid, lost, unr
   return {
     folder, project, here, fix, branch, ordered, machine, said, works, plan, follow, returns, cloned, moves: () => moves, stopped, wentOn, threads, applied, start, cloudThread,
     conversation,
+    /** Runs `during` while Mako's folder of worktrees is a link to a disk that isn't connected. */
+    unplugged: async (during: () => Promise<void>) => {
+      const kept = join(folder, "Users", "ada", "worktrees")
+      const disk = join(folder, "disk")
+      renameSync(kept, `${kept}-away`)
+      symlinkSync(disk, kept)
+      await during()
+      assert.ok(!existsSync(disk), "nothing is made where it was")
+      rmSync(kept)
+      renameSync(`${kept}-away`, kept)
+    },
     /** The words its agent is told as it's back (`ReturnPlan.note`). */
     told: () => readdirSync(join(folder, "returns")).filter((name) => name.endsWith(".json")).map((name) => text(folder, "returns", name)).join("\n"),
     /** This host stops, whatever it was at, and starts again: it settles what it left. */
@@ -545,15 +556,12 @@ for (const what of ["deleted", "away"]) for (const restarts of [true, false]) ch
   w.threads.attachWorktree = () => { throw new Error("this host stopped") }
   assert.equal((await w.back()).kind, "stayed")
   w.threads.attachWorktree = attach
-  const disk = join(w.folder, "Users", "ada", "worktrees")
   if (what === "deleted") rmSync(w.here, { recursive: true })
-  else renameSync(disk, `${disk}-away`)
+  else await w.unplugged(async () => {
+    if (restarts) await w.restart()
+    assert.equal((await w.back()).kind, "stayed")
+  })
   if (restarts) await w.restart()
-  if (what === "away") {
-    const outcome = await w.back()
-    assert.ok(outcome.kind === "stayed" && !existsSync(disk), JSON.stringify(outcome))
-    renameSync(`${disk}-away`, disk)
-  }
   assert.deepEqual(await w.back(), { kind: "back" })
   for (const repository of w.ordered) assert.deepEqual(w.reads(repository), ["in the cloud", w.branch, drafts, "five, in the cloud"])
 })
@@ -643,8 +651,8 @@ for (const since of ["", "another staged", "unstaged"]) check(`a deleted worktre
   }
 })
 
-// The folder Mako keeps worktrees in is away, on another disk say: nothing is made in its place, and it comes back once
-// it's connected, with what's in it.
+// The folder Mako keeps worktrees in is on a disk that's away: nothing is made in its place, and it comes back once it's
+// connected, with what's in it.
 for (const own of [true, false]) check(`its ${own ? "own " : "made "}worktrees on a disk that's away`, async () => {
   const w = await world(`worktrees-away-${own}`, { repositories: ["web", "api"], own, began: "checkpoints" })
   await w.join()
@@ -653,12 +661,24 @@ for (const own of [true, false]) check(`its ${own ? "own " : "made "}worktrees o
     assert.equal((await w.back()).kind, "stayed")
     w.said.working = false
   }
-  const disk = join(w.folder, "Users", "ada", "worktrees")
-  renameSync(disk, `${disk}-away`)
-  const outcome = await w.back()
-  assert.ok(outcome.kind === "stayed" && /isn't on this Mac now\. If it's on another disk, connect it/.test(outcome.reason), JSON.stringify(outcome))
-  assert.ok(!existsSync(disk), "nothing is made where it was")
-  renameSync(`${disk}-away`, disk)
+  await w.unplugged(async () => {
+    const outcome = await w.back()
+    assert.ok(outcome.kind === "stayed" && /isn't on this Mac now\. Connect the disk it's on, then bring the Thread back again\./.test(outcome.reason), JSON.stringify(outcome))
+  })
+  assert.deepEqual(await w.back(), { kind: "back" })
+  for (const repository of w.ordered) assert.deepEqual(w.reads(repository), ["in the cloud", w.branch, drafts, "five, in the cloud"])
+})
+
+// That folder itself was deleted, and no disk is away: it's made again, as Mako makes it for any other work.
+for (const repositories of [["shop"], ["web", "api"]]) for (const own of [true, false]) check(`${own ? "its own" : "a made"} worktree of ${repositories.join(" and ")}, Mako's folder of worktrees deleted whole`, async () => {
+  const w = await world(`worktrees-deleted-${repositories.length}-${own}`, { repositories, own, began: "checkpoints" })
+  await w.join()
+  if (!own) {
+    w.said.working = true
+    assert.equal((await w.back()).kind, "stayed")
+    w.said.working = false
+  }
+  rmSync(join(w.folder, "Users", "ada", "worktrees"), { recursive: true })
   assert.deepEqual(await w.back(), { kind: "back" })
   for (const repository of w.ordered) assert.deepEqual(w.reads(repository), ["in the cloud", w.branch, drafts, "five, in the cloud"])
 })
@@ -801,8 +821,8 @@ for (const [step, whole] of [["add", false], ["add-done", false], ["checkout", f
   assert.ok(!sh(w.main("web"), "worktree", "list", "--porcelain").includes("locked"))
 })
 
-check("stopped while its worktrees are made, then their folder deleted", async () => {
-  const w = await world("stopped-deleted", { repositories: ["web", "api"], own: false, began: "checkpoints" })
+for (const all of [false, true]) check(`stopped while its worktrees are made, then ${all ? "Mako's folder of worktrees" : "their folder"} deleted`, async () => {
+  const w = await world(`stopped-deleted-${all}`, { repositories: ["web", "api"], own: false, began: "checkpoints" })
   await w.join()
   let stopped = false
   asGitRuns = (args, cwd) => {
@@ -811,7 +831,7 @@ check("stopped while its worktrees are made, then their folder deleted", async (
   }
   assert.equal((await w.back()).kind, "stayed")
   asGitRuns = undefined
-  rmSync(w.here, { recursive: true })
+  rmSync(all ? dirname(dirname(w.here)) : w.here, { recursive: true })
   await w.restart()
   assert.deepEqual(w.ordered.map((repository) => leftIn(w, repository)), [[0, ""], [0, ""]])
   assert.deepEqual(await w.back(), { kind: "back" })
@@ -832,22 +852,25 @@ check("stopped while its worktrees are made, then their disk away", async () => 
   const marks = () => w.ordered.map((repository) => Number(leftIn(w, repository)[0]))
   const before = marks()
   assert.ok(before.some((each) => each > 0), "something was left")
-  const disk = dirname(dirname(w.here))
-  renameSync(disk, `${disk}-away`)
-  await w.restart()
-  assert.deepEqual(marks(), before)
-  renameSync(`${disk}-away`, disk)
+  await w.unplugged(async () => {
+    await w.restart()
+    assert.deepEqual(marks(), before)
+  })
   await w.restart()
   assert.deepEqual(w.ordered.map((repository) => leftIn(w, repository)), [[0, ""], [0, ""]])
   assert.deepEqual(await w.back(), { kind: "back" })
 })
 
-/** A host that takes a worktree away and is killed as Git is about to run `step` of it, or once it has: a process of its own, so its locks are a dead one's. Answers the folder it said it was moving it into. */
-function killedDiscarding(path: string, repoRoot: string, step: "move" | "remove", when: "before" | "after"): string {
+/**
+ * A host that finishes what a stopped one left of `plan` and is killed as Git is about to run `step` of taking its first
+ * worktree away, or once it has: a process of its own, so its locks are a dead one's. What it wrote down of it by then
+ * is in `file`.
+ */
+function killedFinishing(file: string, step: "move" | "remove", when: "before" | "after"): void {
   const run = spawnSync(process.execPath, ["--import", "tsx", "--input-type=module", "-e", `
+    import { readFileSync, writeFileSync } from "node:fs"
     import { Git } from "@mako/git"
-    import { discardWorktree } from "@mako/host/workspaces/index"
-    import { writeSync } from "node:fs"
+    import { finishHome } from "@mako/host/conversations/continued-checkout"
     const git = new Git()
     const output = git.output.bind(git)
     git.output = async (cwd, args, ...rest) => {
@@ -857,10 +880,10 @@ function killedDiscarding(path: string, repoRoot: string, step: "move" | "remove
       if (now) process.kill(process.pid, "SIGKILL")
       return answer
     }
-    await discardWorktree(git, { path: ${JSON.stringify(path)}, repoRoot: ${JSON.stringify(repoRoot)}, marked: true, check: async () => {}, moving: async (to) => void writeSync(1, to) })
+    const file = ${JSON.stringify(file)}
+    await finishHome(JSON.parse(readFileSync(file, "utf8")), { git, threads: { worktrees: () => [] }, write: async (plan) => writeFileSync(file, JSON.stringify(plan)) })
   `], { cwd: process.cwd(), encoding: "utf8" })
   assert.equal(run.signal, "SIGKILL", run.stderr)
-  return dirname(run.stdout)
 }
 
 // The host is killed as it takes away what it couldn't finish, holding the worktree's index: the lock is a dead host's, so
@@ -875,10 +898,7 @@ for (const [step, when] of [["move", "before"], ["move", "after"], ["remove", "b
   }
   assert.equal((await w.back()).kind, "stayed")
   asGitRuns = undefined
-  const { making } = w.plan().continued!.home!
-  const aside = killedDiscarding(w.at("api"), w.main("api"), step, when)
-  const plan = w.plan()
-  writeFileSync(join(w.folder, "moves", `${plan.move}.json`), JSON.stringify({ ...plan, continued: { ...plan.continued, home: { ...plan.continued!.home, making: { ...making, aside: [aside] } } } }))
+  killedFinishing(join(w.folder, "moves", `${w.plan().move}.json`), step, when)
   assert.ok(existsSync(join(w.main("api"), ".git", "worktrees", "api", "index.lock")), "it was holding the index")
   await w.restart()
   assert.deepEqual(readdirSync(dirname(w.here)), [], "nothing of it is left")
@@ -913,6 +933,89 @@ check("an unfinished worktree something else holds", async () => {
   await w.restart()
   assert.deepEqual(readdirSync(dirname(project)), [basename(w.home())], "what was held is gone, and what came back stays")
   assert.deepEqual([sh(w.main("api"), "branch", "--list", "mako/*", "--format=%(refname:short)"), w.plan().continued?.home?.busy], [w.plan().branch, undefined])
+})
+
+/** A Thread whose return came back beside an unfinished worktree of it, whose index something held until a second try, if there is one, failed. Answers that worktree's folder, the lock, and why each of the `tries` before stayed. */
+async function besideHeld(w: Awaited<ReturnType<typeof world>>, tries = 1): Promise<{ held: string; lock: string; why: string[] }> {
+  await w.join()
+  const lock = join(w.main("api"), ".git", "worktrees", "api", "index.lock")
+  const held = join(w.here, "api")
+  const why: string[] = []
+  asGitRuns = (args, cwd) => {
+    if (args[0] !== "checkout" || basename(cwd) !== "web") return
+    if (why.length) rmSync(lock)
+    else writeFileSync(lock, "")
+    throw new Error("no room left")
+  }
+  for (let at = 0; at < tries; at += 1) {
+    const outcome = await w.back()
+    assert.equal(outcome.kind, "stayed")
+    if (outcome.kind === "stayed") why.push(outcome.reason)
+  }
+  asGitRuns = undefined
+  assert.deepEqual(await w.back(), { kind: "back" })
+  if (tries === 1) assert.ok(existsSync(held) && w.at("api") !== held)
+  return { held, lock, why }
+}
+
+check("an unfinished worktree something held while another try failed", async () => {
+  const w = await world("held-twice", { repositories: ["web", "api"], own: false, began: "checkpoints" })
+  const { why } = await besideHeld(w, 2)
+  assert.deepEqual(why, ["no room left", "no room left"], "nothing changed in it, and Mako takes it away")
+  assert.deepEqual([readdirSync(dirname(w.home())), sh(w.main("api"), "branch", "--list", "mako/*", "--format=%(refname:short)")], [[basename(w.home())], w.plan().branch], "one is left, the Thread's")
+})
+
+// The person made it their own before it could be taken away: another branch in it is never Mako's to delete.
+check("an unfinished worktree something held, then put on the person's branch", async () => {
+  const w = await world("held-theirs", { repositories: ["web", "api"], own: false, began: "checkpoints" })
+  const { held, lock } = await besideHeld(w)
+  rmSync(lock)
+  sh(held, "checkout", "--quiet", "-b", "theirs")
+  await w.restart()
+  assert.deepEqual([existsSync(join(held, "draft.txt")), sh(w.main("api"), "branch", "--list", "theirs", "--format=%(refname:short)"), sh(held, "branch", "--show-current")], [true, "theirs", "theirs"])
+  assert.ok(!sh(w.main("api"), "worktree", "list", "--porcelain").includes("locked"), "it's theirs now, without Mako's mark")
+  assert.equal(w.plan().continued?.home?.busy, undefined)
+})
+
+// It's remembered while it can't be found, its disk or its project's away: once it's back, it goes.
+for (const away of ["its disk", "its project"]) check(`an unfinished worktree something held, ${away} away as a host starts`, async () => {
+  const w = await world(`held-away-${away.length}`, { repositories: ["web", "api"], own: false, began: "checkpoints" })
+  const { held, lock } = await besideHeld(w)
+  rmSync(lock)
+  if (away === "its disk") await w.unplugged(w.restart)
+  else {
+    renameSync(w.project, `${w.project}-away`)
+    await w.restart()
+    renameSync(`${w.project}-away`, w.project)
+  }
+  assert.ok(existsSync(held))
+  await w.restart()
+  assert.deepEqual([existsSync(dirname(held)), sh(w.main("api"), "worktree", "list", "--porcelain").match(/^worktree /gm)?.length, w.plan().continued?.home?.busy], [false, 2, undefined])
+  assert.equal(sh(w.main("api"), "branch", "--list", "mako/*", "--format=%(refname:short)"), w.plan().branch)
+})
+
+// Deleted by the person instead, Git's record of it and its branch go all the same.
+check("an unfinished worktree something held, then deleted", async () => {
+  const w = await world("held-deleted", { repositories: ["web", "api"], own: false, began: "checkpoints" })
+  const { held } = await besideHeld(w)
+  rmSync(dirname(held), { recursive: true })
+  await w.restart()
+  assert.deepEqual([sh(w.main("api"), "worktree", "list", "--porcelain").match(/^worktree /gm)?.length, sh(w.main("api"), "branch", "--list", "mako/*", "--format=%(refname:short)"), w.plan().continued?.home?.busy], [2, w.plan().branch, undefined])
+})
+
+// What holds it is a program that runs still: no start waits for that, and a later one takes it away.
+check("an unfinished worktree a program that runs still holds", async () => {
+  const w = await world("held-live", { repositories: ["web", "api"], own: false, began: "checkpoints" })
+  const { held, lock } = await besideHeld(w)
+  const owner = JSON.stringify({ owner: "mako-git-index", pid: process.ppid, token: randomUUID() })
+  writeFileSync(lock, owner)
+  const began = performance.now()
+  await w.restart()
+  assert.ok(performance.now() - began < 20_000, "the lock's own wait is 30 seconds")
+  assert.deepEqual([text(lock), existsSync(held)], [owner, true])
+  rmSync(lock)
+  await w.restart()
+  assert.ok(!existsSync(held))
 })
 
 // It stopped with its project then renamed: what it left is found by its mark, wherever the project is.
