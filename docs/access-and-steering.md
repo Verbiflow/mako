@@ -611,7 +611,7 @@ A harness's summary keeps what was just said and loses what the summary before i
 two 65%; a pull request 96%, then 43% after three and 8% after five. Answers to questions stayed. 201 of the 204 came in
 the middle of a turn, and the agent then worked on for a median of 52 records before the next prompt.
 
-So a compaction makes the Thread's notes (`KeptNotes`, `conversations/kept-notes.ts`), and nothing is written before one:
+A compaction or harness change updates the Thread's notes (`KeptNotes`, `conversations/kept-notes.ts`).
 
 - **Kept**: what the person or its lead told it since the last one (secrets out, 400 characters each, none under 24),
   and its branches' pull requests. A Fin's report adds the ones it names to its lead's.
@@ -622,6 +622,18 @@ So a compaction makes the Thread's notes (`KeptNotes`, `conversations/kept-notes
 - **When**: once, with its next tool call that Mako's hook hears, any on Claude Code and mostly shell commands elsewhere;
   otherwise, as on Cursor, with its next message (`Agents.frontDoor`). Claude Code's hook reads `ProviderStartOptions.keptNotes`, Grok's
   goes over ACP, and the others post to the call gate.
+- **Delivery**. Beside the notes, a local file per conversation remembers the last harness, the loss reason, a revision,
+  fingerprints of eligible lines and recorded request IDs, and the dispatch attempt that offered them. A restart reads the lines from `NOTES.md`
+  again. A successful batch records even requests folded into duplicates or trimmed by the section limit.
+  A failed write leaves requests eligible for the next batch. Removing a recorded line withdraws it even on a switch. A new request may repeat it. Older files without
+  request history cannot distinguish a deletion before the upgrade from a request that was never recorded.
+  A harness change includes recent instructions and skips the message being dispatched.
+- **Receipt**. The prompt names its attempt. Hooks require a matching running turn on their binding. Where injection
+  waits for PostInvocation, only the attempt and revision marker wait, and the hook reads the file at injection.
+  A canceled or refused attempt leaves the reminder for the next prompt. Model output retires an offer only on
+  a submitted or accepted attempt with a matching native run. Missing, mismatched or reused run IDs leave it
+  eligible for retry. Output without its own turn ID that arrives during an otherwise matching new run cannot
+  be distinguished from that run's output. A hook receipt is a proxy and cannot prove the model read it.
 - **Known by** the harness's own word for it, "Context compacted". One that never says so is known by its context
   suddenly holding much less (`ContextRoom`), which misses a compaction that left a lot and a model with no known window.
 

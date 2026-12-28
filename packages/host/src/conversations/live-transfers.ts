@@ -584,7 +584,7 @@ export class LiveTransfers {
           threadEnvironment,
           nativeRouting: launchRouting(this.host.dependencies, source.session.id, conversationTools),
           finStop: launchFinStop(this.host.dependencies, source.session.id, conversationTools),
-          keptNotes: launchKeptNotes(this.host.dependencies, source.session.id),
+          keptNotes: launchKeptNotes(this.host.dependencies, source.session.id, bindingId),
           promptSuggestions: launchSuggestions(this.host.dependencies, source.session.id),
           nativeCalls: launchCalls(this.host.dependencies, source.session.id, source.session.cwd, conversationTools, threadEnvironment),
           // A hand-over to another account: the binding that will name it isn't active yet.

@@ -211,10 +211,23 @@ function namedHookCall(run: NamedHookRun): HookCall | undefined {
  */
 export class PendingNotes {
   private readonly notes = new Map<string, string[]>()
+  private readonly reminders = new Map<string, string>()
   private readonly limit: number
 
   constructor(limit = 1_024) {
     this.limit = limit
+  }
+
+  // Only the offer identity survives between events. Read the file at injection, after any edits.
+  offer(agent: string, key: string): void {
+    this.reminders.delete(agent)
+    this.reminders.set(agent, key)
+    if (this.reminders.size > this.limit) this.reminders.delete(this.reminders.keys().next().value!)
+  }
+
+  claim(agent: string, key: string): boolean {
+    if (this.reminders.get(agent) !== key) return false
+    return this.reminders.delete(agent)
   }
 
   add(agent: string, text: string): void {
@@ -242,7 +255,7 @@ interface NamedHookContext {
   /** The words that send a Fin back to report before its turn ends (`Agents.finStop`), or undefined to let it end. */
   finStop?: () => string | undefined
   /** What a Thread whose context was just compacted hears of its notes, once (`Agents.keptNotes`). */
-  keptNotes?: () => string | undefined
+  keptNotes?: { key: string; take(): string | undefined }
   /** The harness's tools that can start agents, as its `nativeRouting` declares them, each refused; without it they go. */
   spawns?: NativeSpawnTools
   /** The build lane, where builds wait for room before they run (`gateBuild`); without it they go at once. */
@@ -277,12 +290,16 @@ export async function namedHookAnswer(body: JsonValue, context: NamedHookContext
       await gateBuild(context.builds, "post", call, answer, context.conversation)
       const note = Note.safeParse(answer).data
       if (note) context.pending.add(agent, note.hookSpecificOutput.additionalContext)
-      const kept = run.rootConversationId === undefined || run.rootConversationId === run.conversationId ? context.keptNotes?.() : undefined
-      if (kept) context.pending.add(agent, kept)
+      if (context.keptNotes && (run.rootConversationId === undefined || run.rootConversationId === run.conversationId))
+        context.pending.offer(agent, context.keptNotes.key)
       return undefined
     }
     case "PostInvocation": {
       const notes = context.pending.take(agent)
+      if (context.keptNotes && context.pending.claim(agent, context.keptNotes.key)) {
+        const words = context.keptNotes.take()
+        if (words) notes.push(words)
+      }
       return notes.length ? { injectSteps: notes.map((text) => ({ systemMessage: { systemMessage: text } })) } : undefined
     }
     case "Stop": {
@@ -313,7 +330,7 @@ export async function conversationGateAnswer(event: "pre" | "post" | "before" | 
 /** The answer to a call that goes, with what the Thread has to hear of its notes: only where a hook's words reach the model. */
 function withKeptNotes(event: "pre" | "post" | "before", answer: JsonObject, keptNotes: NamedHookContext["keptNotes"]): JsonObject {
   if (event === "pre" || gateDenies(answer)) return answer
-  const kept = keptNotes?.()
+  const kept = keptNotes?.take()
   if (!kept) return answer
   const said = Note.safeParse(answer).data?.hookSpecificOutput.additionalContext
   return { ...answer, hookSpecificOutput: { hookEventName: event === "before" ? "PreToolUse" : "PostToolUse", ...HookOutput.parse(answer.hookSpecificOutput), additionalContext: said ? `${said}\n\n${kept}` : kept } }

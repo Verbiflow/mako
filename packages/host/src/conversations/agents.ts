@@ -1711,7 +1711,7 @@ export class Agents implements AgentOperations, ConversationChildren {
     return this.door.ruleLines(conversation)
   }
 
-  frontDoor(conversation: string, request: Pick<LiveRequest, "actor"> & Partial<Pick<LiveRequest, "id">>, includeGuidance?: boolean, whole?: boolean, forgot?: boolean, reminders?: ReminderCadence): string[] {
+  frontDoor(conversation: string, request: Pick<LiveRequest, "actor"> & Partial<Pick<LiveRequest, "id" | "nativeDelivery">>, includeGuidance?: boolean, whole?: boolean, forgot?: boolean, reminders?: ReminderCadence): string[] {
     return this.door.frontDoor(conversation, request, includeGuidance, whole, forgot, reminders)
   }
 
@@ -1719,8 +1719,12 @@ export class Agents implements AgentOperations, ConversationChildren {
     this.door.compacted(conversation, how)
   }
 
-  keptNotes(conversation: string): string | undefined {
-    return this.door.keptNotes(conversation)
+  keptNotes(conversation: string, binding: string) {
+    return this.door.keptNotes(conversation, binding)
+  }
+
+  keptNotesAnswered(conversation: string, attempt: string): void {
+    this.door.keptNotesAnswered(conversation, attempt)
   }
 
   // ── Reading Fins (`FinViews`) ──
