@@ -301,7 +301,7 @@ for (const { provider: harness } of fixtureHarnesses) {
   for (const race of ["retry", "new choice", "new start", "uncertain"]) {
     chooseStartAccount(harness, team)
     const heldStart = start()
-    const before = calls.length
+    const before: number = calls.length
     const answer = Promise.withResolvers<void>()
     refusal = answer
     const sending = launch(heldStart, {}, "keep this pin")
@@ -312,7 +312,7 @@ for (const { provider: harness } of fixtureHarnesses) {
     if (race === "new start") assert.ok(await launch(start(), {}, "newer"))
     answer.reject(new Error(race === "uncertain" ? HOST_RECONNECTING_MESSAGE : "refused"))
     assert.equal(await sending, race === "uncertain")
-    const choice = startAccountStore.get().chosen[harness]
+    const choice: typeof team | undefined = startAccountStore.get().chosen[harness]
     if (race === "retry") {
       assert.equal(draftsStore.get().drafts.find(draft => draft.key === projectDraftKey(cwd))?.text, "keep this pin")
       assert.deepEqual(choice, team)
