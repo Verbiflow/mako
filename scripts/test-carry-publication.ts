@@ -27,7 +27,7 @@ try {
     if (target === to) await files.mkdir(to)
     await rename(from, target)
   })
-  const { carryFiles } = await import("@mako/host/workspaces/worktree-carry")
+  const { carryFiles, bringFiles } = await import("@mako/host/workspaces/worktree-carry")
   hook.mock.restore()
   const carry = (stage: import("@mako/host/workspaces/worktree-carry").Staged) =>
     carryFiles(git, main, checkout, [{ path: "output", link: false }], stage, Promise.resolve(["output"]))
@@ -61,6 +61,22 @@ try {
     return land()
   }), /staged entry changed/)
   await assert.rejects(files.lstat(to), { code: "ENOENT" })
+  if (process.platform !== "win32") {
+    const item = join(checkout, "output", "data")
+    await files.mkdir(to)
+    await files.symlink(join(main, "output", "data"), item)
+    const ignored = new class extends Git {
+      override async output() { return "output/\0" }
+    }()
+    const report = await bringFiles(ignored, main, checkout, [{ path: "output/data" }], async (_path, _stage, land) => {
+      await files.unlink(item)
+      await files.writeFile(item, "concurrent", { flag: "wx" })
+      return land()
+    })
+    assert.equal(await files.readFile(item, "utf8"), "concurrent")
+    assert.deepEqual(report.owned, [])
+    assert.deepEqual(report.existing, ["output/data"])
+  }
   // One move per linked output, independent of how many packages it contains.
   const packages = join(main, "node_modules")
   await files.mkdir(packages)
