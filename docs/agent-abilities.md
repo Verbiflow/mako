@@ -238,7 +238,7 @@ from the account this way.
 
 A missing lesson alone is never sent as a removal. The local index records Forget, sections removed from
 Markdown and duplicate topics resolved here until the account agrees. A replaced lesson carries its own
-replacement ID. These removals use a `forget:` prefix on the existing operation ID. This fits the existing
+replacement ID. These removals use a `:forget` suffix on the existing operation ID. This fits the existing
 wire schema and older readers accept it. A rules PATCH with an unmarked memory removal can be rejected
 as a whole, even for a small account, because the older device may have edited offline.
 

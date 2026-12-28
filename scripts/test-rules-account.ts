@@ -93,7 +93,7 @@ try {
   assert.equal(first.file.you, "Answer in full.")
   assert.equal(first.file.memories.length, 0, "a lesson forgotten on one Mac is forgotten on the other")
   assert.equal(account.rules["memory:m-first"]?.value, null)
-  assert.match(account.rules["memory:m-first"]!.op, /^forget:/)
+  assert.match(account.rules["memory:m-first"]!.op, /:forget$/)
   console.log("ok  a later edit wins on every Mac, and a forgotten lesson stays forgotten")
 
   // The same topic saved apart on both Macs: one lesson stays, the one confirmed last.

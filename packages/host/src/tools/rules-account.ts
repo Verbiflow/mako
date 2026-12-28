@@ -527,7 +527,7 @@ export class RulesAccount {
       const forgetting = !here && key.startsWith("memory:")
       if (forgetting && !removed.has(key.slice("memory:".length))) continue
       const value = here ? ("trusted" in here.value ? true : "text" in here.value ? here.value.text : here.value.memory) : null
-      writes[key] = { value, at: Math.max(here?.at ?? now, (held?.at ?? 0) + 1), op: forgetting ? "forget:" + randomUUID() : randomUUID() }
+      writes[key] = { value, at: Math.max(here?.at ?? now, (held?.at ?? 0) + 1), op: randomUUID() + (forgetting ? ":forget" : "") }
     }
     return writes
   }
