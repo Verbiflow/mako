@@ -1170,7 +1170,8 @@ export class JournalStore {
       ON CONFLICT(session, kind, id) DO UPDATE SET thread=excluded.thread, turn=coalesce(excluded.turn, turn), checkout=coalesce(excluded.checkout, checkout),
       cwd=coalesce(excluded.cwd, cwd), label=coalesce(excluded.label, label), named=excluded.named, record=coalesce(excluded.record, record),
       started_at=min(started_at, excluded.started_at),
-      ended_at=CASE WHEN excluded.ended_at IS NULL AND excluded.status IS NULL AND activity.ended_at IS NOT NULL AND EXISTS (
+      ended_at=CASE WHEN excluded.ended_at IS NULL AND (excluded.status IS NULL OR excluded.status='running')
+        AND activity.ended_at IS NOT NULL AND EXISTS (
         SELECT 1 FROM activity_changes c JOIN estimated_activity_ends e ON e.seq=c.seq
         WHERE c.session=excluded.session AND c.kind=excluded.kind AND c.id=excluded.id
       ) THEN NULL ELSE coalesce(excluded.ended_at, activity.ended_at) END,

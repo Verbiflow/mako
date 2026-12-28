@@ -73,17 +73,61 @@ test("the host opens only committed read connections, even when it owns the jour
   }
 })
 
+function connectFollower(deps: AttributionDeps, label: string) {
+  return SharedJournal.open({
+    folder: sharedJournalFolder(deps.userRoot), host: { pid: process.pid, dataRoot: deps.dataRoot, label },
+    own: async () => { throw new Error("expected a worker") }, alone: async () => { throw new Error("expected a shared journal") },
+    follow() {}, log() {},
+  })
+}
+
+test("a running report and a start from different clients reopen only estimated ends in either order after restart", async () => {
+  const root = scratch()
+  const deps = dependencies(root)
+  const file = join(sharedJournalFolder(deps.userRoot), "journal.sqlite")
+  const at = Date.now() - 10_000
+  const seed = JournalStore.open(file, { device: "fixture" })
+  const ids = ["report-first", "start-first", "ended-report-first", "ended-start-first"]
+  for (const id of ids) seed.saveActivity({
+    kind: "call", thread: "thread", session: "session", id, named: [], start: at, end: id.startsWith("ended") ? at + 100 : null,
+  })
+  seed.closeOpenActivity(at + 100)
+  seed.close()
+  const owner = await openAttribution(deps)
+  const reports = await connectFollower(deps, "reports"), marks = await connectFollower(deps, "marks")
+  const reader = JournalStore.open(file, { device: "reader", readOnly: true })
+  try {
+    for (const id of ids) {
+      const report = () => {
+        reports.writes.reported({ thread: "thread", session: "session", call: id, status: "running", startedAt: at, effects: [] })
+        return reports.applied()
+      }
+      const start = () => {
+        marks.writes.activity({ kind: "call", thread: "thread", session: "session", edge: "start", at, id })
+        return marks.applied()
+      }
+      for (const send of id.endsWith("report-first") ? [report, start] : [start, report]) {
+        await send()
+        assert.equal(reader.activity("session", "call", id)?.end, id.startsWith("ended") ? at + 100 : null, id)
+      }
+    }
+    assert.equal(await owner.heard([root]), true)
+    assert.equal(reader["db"].prepare("SELECT count(*) AS n FROM estimated_activity_ends").get()?.n, 0)
+  } finally {
+    reader.close()
+    await reports.close()
+    await marks.close()
+    await owner.close()
+    removeScratch(root)
+  }
+})
+
 test("a refused start cannot supply names to another follower or certify a checkpoint", async () => {
   const root = scratch()
   const deps = dependencies(root)
   const journal = await openAttribution(deps)
   const db = new DatabaseSync(journal.sharing().path)
-  const connect = (label: string) => SharedJournal.open({
-    folder: sharedJournalFolder(deps.userRoot), host: { pid: process.pid, dataRoot: root, label },
-    own: async () => { throw new Error("expected a worker") }, alone: async () => { throw new Error("expected a shared journal") },
-    follow() {}, log() {},
-  })
-  const first = await connect("first"), other = await connect("other")
+  const first = await connectFollower(deps, "first"), other = await connectFollower(deps, "other")
   try {
     db.exec("CREATE TRIGGER refuse_start BEFORE INSERT ON activity WHEN NEW.ended_at IS NULL BEGIN SELECT RAISE(ABORT, 'refused start'); END")
     const call = { kind: "call" as const, id: "call", session: "session", thread: "thread", at: Date.now() }
@@ -103,7 +147,7 @@ test("a refused start cannot supply names to another follower or certify a check
     const row = db.prepare("SELECT ended_at - started_at AS duration, named FROM activity").get()
     assert.equal(row?.duration, 0)
     assert.equal(row?.named, "[]")
-    const late = await connect("late")
+    const late = await connectFollower(deps, "late")
     try { assert.equal(await late.writes.settled(), false) } finally { await late.close() }
   } finally {
     await first.close()
