@@ -119,6 +119,8 @@ gateway to forward them unreliably. That's the relay's work, not mako-screen's.
 
 - `npm run build:screen-native` builds both into `build/`, and `build:electron` does too where Cargo is installed
   (`--if-fresh`). The Mac and Windows packages ship the addon beside the executable where it's built. On a Mac,
+  an update launched from Finder can inherit a PATH without Cargo. If the command is missing, the screen build
+  also looks in `$CARGO_HOME/bin` (by default `~/.cargo/bin`) for rustup's proxy. With no Cargo it skips the addon.
   `Contents/MacOS/mako-screen.node` is signed with the other helpers. The host finds it through
   `MAKO_SCREEN_NATIVE`, as it finds the video helper.
 - `npm run test:screen-native`: the host's offer, answer, frames, input and both fallbacks, through a stand-in addon.
