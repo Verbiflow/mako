@@ -273,11 +273,6 @@ function outermost(folders: readonly string[]): string[] {
 /** A turn re-asks the owner to track its checkout at most this often: the owner may have let it go as idle. */
 const RETRACK_MS = 10 * 60_000
 
-/** The shared journal once it's open; what it calls while it opens reads it through this. */
-interface Sharing {
-  journal?: SharedJournal
-}
-
 export async function openAttribution(deps: AttributionDeps): Promise<Attribution> {
   const home = homedir()
   const temporary = temporaryFolders()
@@ -285,13 +280,11 @@ export async function openAttribution(deps: AttributionDeps): Promise<Attributio
   const own = outermost([deps.dataRoot, deps.userRoot, join(home, ".mako")])
   const folder = sharedJournalFolder(deps.userRoot)
   const journalFile = join(folder, "journal.sqlite")
-  const sharing: Sharing = {}
   let activeFile = journalFile
   const writer = new AttributionWriter(deps, {
     dataRoot: deps.dataRoot, userRoot: deps.userRoot, defaultDataRoot: deps.defaultDataRoot, label: deps.label, hostPid: process.pid,
     home, temporary, own, children: Boolean(deps.children), catalogued: Boolean(deps.catalogued), running: Boolean(deps.running), heads: Boolean(deps.watchGitDir), watcherPort: Boolean(deps.watcherPort),
   }, {
-    applied: () => sharing.journal?.applied() ?? Promise.resolve(),
     readBack: (result) => {
       if (result?.partial) hostLog("attribution", "a read-back pass ran out of its budget; the next reads on", { sessions: result.sessions, ms: result.ms })
     },
@@ -386,8 +379,9 @@ export async function openAttribution(deps: AttributionDeps): Promise<Attributio
     return reader.view
   }
 
+  let journal: SharedJournal
   try {
-    sharing.journal = await SharedJournal.open({
+    journal = await SharedJournal.open({
     folder,
     host: { pid: process.pid, dataRoot: deps.dataRoot, label: deps.label },
     startOwner: async (privateReason) => {
@@ -409,7 +403,6 @@ export async function openAttribution(deps: AttributionDeps): Promise<Attributio
     if (cleanup.status === "rejected") throw new AggregateError([error, cleanup.reason], "Attribution could not open or close its writer", { cause: error })
     throw error
   }
-  const journal = sharing.journal
 
   // A follower tells the owner which of the device's sessions are its Threads', so their work is read as theirs.
   let toldSessions = ""
@@ -623,13 +616,18 @@ export async function openAttribution(deps: AttributionDeps): Promise<Attributio
     restore: (root, entry) => journal.writes.restore(root, entry),
     retryFromPerson: () => journal.retryFromPerson(),
     failure: () => journal.status().failure,
-    sharing: () => ({ ...(journal.role().kind === "failed" ? journal.status() : writer.snapshot()?.sharing ?? journal.status()), unsent: journal.status().unsent, path: activeFile }),
+    sharing: () => {
+      const client = journal.status()
+      const owner = client.role === "failed" ? client : writer.snapshot()?.sharing ?? client
+      return { ...owner, unsent: client.unsent, ...(client.failure && { failure: client.failure }), path: activeFile }
+    },
     rescans: () => { void writer.command({ kind: "snapshot" }).catch(() => {}); return writer.snapshot()?.rescans ?? null },
     writerMemory: () => writer.snapshot()?.memory,
     close: () => closePromise ??= (async () => {
       closing = true
       unwatch()
       retireReader()
+      // Drain once while the socket is live. A failed receipt must still let the worker close its store.
       const acknowledged = await Promise.allSettled([journal.applied()])
       const closed = await Promise.allSettled([journal.close()])
       await Promise.all(releasingReaders)

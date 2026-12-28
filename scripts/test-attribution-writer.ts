@@ -1,6 +1,7 @@
 import "./lib/scratch-git.mjs"
 import assert from "node:assert/strict"
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs"
+import { DatabaseSync } from "node:sqlite"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { test } from "node:test"
@@ -68,6 +69,28 @@ test("the host opens only committed read connections, even when it owns the jour
   } finally {
     JournalStore.open = original
     await journal?.close()
+    removeScratch(root)
+  }
+})
+
+test("a rejected move reaches the host's readiness, diagnostics and close while later moves drain", async () => {
+  const root = scratch()
+  const journal = await openAttribution(dependencies(root))
+  const db = new DatabaseSync(journal.sharing().path)
+  try {
+    db.exec("CREATE TRIGGER refuse_move BEFORE INSERT ON moves WHEN NEW.files=2 BEGIN SELECT RAISE(ABORT, 'refused move'); END")
+    const move = (files: number) => journal.moved({ thread: "thread", kind: "move", files, guessed: 0, offered: 0 })
+    move(1)
+    move(2)
+    assert.equal(await journal.heard([root]), false)
+    assert.match(journal.failure() ?? "", /moved.*rejected/)
+    assert.equal(journal.sharing().failure, journal.failure())
+    move(3)
+    await assert.rejects(journal.close(), (error) => error instanceof AggregateError && error.errors.length === 1 && /rejected/.test(error.errors[0].message))
+    assert.deepEqual(db.prepare("SELECT files FROM moves ORDER BY files").all().map(row => row.files), [1, 3])
+  } finally {
+    await journal.close().catch(() => undefined)
+    db.close()
     removeScratch(root)
   }
 })
