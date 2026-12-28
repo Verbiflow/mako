@@ -50,7 +50,7 @@ import type { ThreadMarkChange, ThreadMarkEntry } from "./thread-marks.js"
 import type { DoneBuildsPass, DoneBuildsReport } from "./done-builds.js"
 import type { ThreadTitleEntry } from "./thread-titles.js"
 import type { ProjectAppSetup } from "./project-app.js"
-import type { WorktreeRetentionSettings, WorktreeRetentionReport, ThreadWorktrees, WorktreeBranch, WorktreeInventory, WorktreePull, WorktreeReview, WorktreeStartPoint, WorktreeSummariesHeld, WorktreeSummary, WorktreeRemoval, WorktreeRestored, WorktreeUpdate } from "./thread-worktrees.js"
+import type { WorktreeRetentionEdit, WorktreeRetentionReport, ThreadWorktrees, WorktreeBranch, WorktreeInventory, WorktreePull, WorktreeReview, WorktreeStartPoint, WorktreeSummariesHeld, WorktreeSummary, WorktreeRemoval, WorktreeRestored, WorktreeUpdate } from "./thread-worktrees.js"
 import type { MergeMethod } from "./git-actions.js"
 import type { PullRequestSearchRequest, PullRequestSearchResult } from "./pull-request-search.js"
 import type { IssueSearchRequest, IssueSearchResult } from "./issue-search.js"
@@ -312,7 +312,7 @@ export function createMakoBridge(transport: BridgeTransport) {
     threadScratch: () => invokeTrustedHost<ThreadScratchReport>("mako:thread-scratch"),
     setThreadScratch: (settings: ThreadScratchSettings) => invokeTrustedHost<ThreadScratchReport>("mako:thread-scratch-set", settings),
     worktreeRetention: () => invokeTrustedHost<WorktreeRetentionReport>("mako:worktree-retention"),
-    setWorktreeRetention: (settings: WorktreeRetentionSettings) => invokeTrustedHost<WorktreeRetentionReport>("mako:worktree-retention-set", settings),
+    setWorktreeRetention: (settings: WorktreeRetentionEdit) => invokeTrustedHost<WorktreeRetentionReport>("mako:worktree-retention-set", settings),
     worktreeInventory: () => invokeTrustedHost<WorktreeInventory>("mako:worktree-inventory"),
     storage: (measure: boolean) => invokeTrustedHost<StorageReport>("mako:storage", measure),
     freeStorage: () => invokeTrustedHost<StorageReport>("mako:storage-free"),

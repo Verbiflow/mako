@@ -6421,16 +6421,23 @@ const inputs = {
   "mako:worktree-retention": () => z.tuple([]),
   "mako:worktree-retention-set": () =>
     z.tuple([
-      z.object({
-        mode: z.union([
-          z.literal("checkout"),
-          z.literal("preview"),
-          z.literal("packages"),
-        ]),
-        days: z.number(),
-        kept: z.array(z.string()),
-        finishedFins: z.boolean().optional(),
-      }),
+      z.union([
+        z.object({ kind: z.literal("days"), days: z.number() }),
+        z.object({
+          kind: z.literal("mode"),
+          mode: z.union([
+            z.literal("checkout"),
+            z.literal("preview"),
+            z.literal("packages"),
+          ]),
+          finishedFins: z.boolean(),
+        }),
+        z.object({
+          kind: z.literal("keep"),
+          path: z.string(),
+          keep: z.boolean(),
+        }),
+      ]),
     ]),
   "mako:worktree-review": () => z.tuple([z.string()]),
   "mako:worktree-review-diffs": () => z.tuple([z.string()]),

@@ -9,11 +9,11 @@ import { formatBytes, formatRelative } from "@/lib/format"
 import { desktop } from "@/state/desktop"
 import { freeStorage, planStorage, readStorage, reclaimStorage, setStorageBudget, storageReads } from "@/state/storage"
 import { Biggest, ReclaimClasses, ReclaimHistory } from "./storage-reclaim"
-import { StorageRetention } from "./storage-retention"
+import { LocalRetention, StorageRetention } from "./storage-retention"
 import { StorageFreeUp } from "./storage-free-up"
 import { DoneBuildsLine } from "./storage-done-builds"
 import { bringBackWorktree, saveWorktreeRetention } from "@/state/worktrees"
-import type { WorktreeRetentionReport, WorktreeRetentionSettings } from "@mako/host/contracts/thread-worktrees"
+import type { WorktreeRetentionEdit, WorktreeRetentionReport } from "@mako/host/contracts/thread-worktrees"
 import { localWords } from "@mako/protocol/computer-words"
 import { syncStatus, useSyncStatus } from "@/state/sync-status"
 
@@ -73,7 +73,6 @@ export function StorageSection() {
   const [failure, setFailure] = useState<Mend | null>(null)
   const [busy, setBusy] = useState<"measuring" | "freeing" | null>("measuring")
   const follow = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
-  // The hot days are the worktrees' quiet days: one setting, shown here and with each store's below.
   const [retention, setRetention] = useState<WorktreeRetentionReport | null>(null)
   const [retentionFailure, setRetentionFailure] = useState<Mend | null>(null)
   // The whole history's upload, which the cold tier waits on: read while the section is open.
@@ -88,12 +87,22 @@ export function StorageSection() {
       (reason) => setFailure(mend(line, reason, "Try again", () => settle(line, work))),
     ).finally(() => setBusy(null))
   }, [])
-  const saveRetention = (settings: WorktreeRetentionSettings) => {
-    void saveWorktreeRetention(settings).then((next) => {
+  const readRetention = useCallback(function readRetention() {
+    setRetentionFailure(null)
+    void storageReads.worktrees().then(setRetention, (reason) => {
+      setRetentionFailure(mend("Worktree settings weren't read", reason, "Read again", readRetention))
+    })
+  }, [])
+  const saveRetention = (edit: WorktreeRetentionEdit) => {
+    void saveWorktreeRetention(edit).then((next) => {
       setRetention(next)
       setRetentionFailure(null)
-      if (next.settings.days !== retention?.settings.days) settle("What can go wasn't looked at", planStorage)
-    }, (reason) => setRetentionFailure(mend("That change wasn't saved", reason, "Try again", () => saveRetention(settings))))
+      if (edit.kind === "days") settle("What can go wasn't looked at", planStorage)
+    }, (reason) => {
+      // A failed preview may follow a successful write. Read back before accepting more edits.
+      setRetention(null)
+      setRetentionFailure(mend("Check which changes were saved", reason, "Read again", readRetention))
+    })
   }
   // A saved worktree made again now: its row goes once it's back; one that can't come back says why, with the retry.
   const bringBack = async (path: string): Promise<void> => {
@@ -107,19 +116,10 @@ export function StorageSection() {
     }
   }
   useEffect(() => {
-    let active = true
-    function readRetention() {
-      setRetentionFailure(null)
-      void storageReads.worktrees().then(
-        (next) => { if (active) setRetention(next) },
-        (reason) => { if (active) setRetentionFailure(mend("Worktree settings weren't read", reason, "Read again", readRetention)) },
-      )
-    }
     readRetention()
     settle("What can go wasn't looked at", storageReads.plan)
     settle("Mako's folders weren't measured", storageReads.measure)
-    return () => { active = false }
-  }, [settle])
+  }, [readRetention, settle])
   // A preview or a removal runs behind its answer: read the report until neither runs.
   useEffect(() => {
     if (!report?.planning && !report?.reclaiming) return undefined
@@ -143,18 +143,25 @@ export function StorageSection() {
     <div className="flex flex-col gap-6" data-storage>
       <section>
         <h3 className="text-ui font-medium">{localWords("On this Mac")}</h3>
-        <p className="mt-0.5 pb-3 text-label text-muted-foreground">
-          What Mako keeps in its folders, and what of it can go. Nothing in use, holding uncommitted or unpushed work,
-          or kept on purpose is ever removed.
-        </p>
+        {retention ? (
+          <LocalRetention days={retention.settings.days} onDays={(days) => saveRetention({ kind: "days", days })} />
+        ) : null}
+        {retentionFailure ? <MendLine mend={retentionFailure} /> : null}
 
         {disk ? (
           <div className="mb-3 bg-raised px-3 py-2.5">
             <div className="flex items-baseline gap-2">
               <span className="flex-1 text-ui text-foreground">{formatBytes(disk.freeBytes)} free of {formatBytes(disk.totalBytes)}</span>
-              {total ? <span className="text-label text-faint">Mako keeps {formatBytes(total)}</span> : null}
+              {total ? <span className="text-label text-faint">Mako uses {formatBytes(total)}</span> : null}
             </div>
             <Meter className="mt-2" tone={low ? "negative" : "neutral"} value={disk.totalBytes ? 1 - disk.freeBytes / disk.totalBytes : 0} />
+            {total ? (
+              <p className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-label text-muted-foreground">
+                {parts.slice(0, 3).map(part => (
+                  <span key={part.path}>{part.label} <span className="tabular-nums text-foreground">{formatBytes(part.bytes)}</span></span>
+                ))}
+              </p>
+            ) : null}
             {low ? (
               <p className="pt-2 text-label text-negative">
                 Under {formatBytes(report?.lowBytes ?? 0)} free. Mako frees what&apos;s safe to remove now and warns about the rest; below, you choose what else goes.
@@ -185,7 +192,7 @@ export function StorageSection() {
 
         {report ? <DoneBuildsLine onRemoved={() => settle("Mako's folders weren't measured", () => readStorage(true))} /> : null}
 
-        {report ? <StorageFreeUp parts={parts} plan={report.plan} busy={report.reclaiming || report.planning} days={retention?.settings.days ?? null} onDays={(days) => retention && saveRetention({ ...retention.settings, days })} onFree={(ids) => remove("now", ids)} history={history} /> : null}
+        {report ? <StorageFreeUp plan={report.plan} busy={report.reclaiming || report.planning} onFree={(ids) => remove("now", ids)} history={history} /> : null}
 
         {!report && !failure ? <p className="text-ui text-faint"><Shimmer text="Measuring Mako's folders…" /></p> : null}
       </section>
@@ -231,7 +238,6 @@ export function StorageSection() {
       {report ? (
         <StorageRetention
           worktrees={retention}
-          worktreeFailure={retentionFailure}
           onWorktrees={saveRetention}
           onBringBack={bringBack}
           budget={report.budget}

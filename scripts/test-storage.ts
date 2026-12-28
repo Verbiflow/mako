@@ -13,6 +13,7 @@ import { restoringResume } from "@mako/host/conversations/kept-resume"
 import type { HostEvent } from "@mako/host/contracts/host-events-boot"
 import { storageLowBytes, type StorageCollection } from "@mako/host/contracts/storage"
 import { ThreadIdSchema } from "@mako/host/contracts/thread-identity"
+import { sessionRetentionDays } from "@mako/host/workspaces/worktree-retention"
 import { CursorCheckpointCollector } from "@mako/host/harnesses/cursor/sdk/checkpoint-collector"
 import { followHostLog } from "@mako/host/base/host-log"
 import { MakoStorage, type HarnessStorage, type StorageReclaimer } from "@mako/host/usage/storage"
@@ -360,10 +361,30 @@ test("an ended Thread's Cursor agent leaves the SDK's store once Mako's records 
 
     // Every one of them ended: the records lag one (they couldn't take it), and another moves while they take it.
     const collector = new CursorCheckpointCollector({ stateRoot, stampsPath: join(scratch, "home-checkpoints.json") })
+    let readable = true
+    const hotDays = sessionRetentionDays({
+      settings: async () => {
+        if (!readable) throw new SyntaxError("Unreadable policy")
+        return { mode: "preview", days: 7, kept: [] }
+      },
+    })
+    await collector.collect("scheduled", {
+      ended: () => [agents[0]],
+      hotDays,
+      hold: async (path) => {
+        const held = await catalog.hold(path)
+        readable = false
+        return held
+      },
+    })
+    assert.equal(readable, false, "the policy became unreadable while capturing a real agent")
+    assert.ok(existsSync(endedAgent.path), "a failed policy read blocks removal even after capture")
+    readable = true
     const said: string[] = []
     const unfollow = followHostLog((line) => said.push(`${line.message} ${JSON.stringify(line.fields ?? {})}`))
     const pass = await collector.collect("scheduled", {
-      ended: async (provider) => ({ quietMs: 7 * 24 * 60 * 60_000, sessions: provider === "cursor" ? agents : [] }),
+      ended: (provider) => provider === "cursor" ? agents : [],
+      hotDays,
       hold: async (path) => {
         if (path === pathOf(lagging)) return false
         const held = await catalog.hold(path)

@@ -170,9 +170,9 @@ try {
     finished = 1; rows = [row(path, thread), row(own, person), { ...row(path, person), path: join(path, "inner") }]
     await keeps("a folder another Thread shares", /Shared/)
     rows = [row(path, thread), row(own, person)]
-    await retention.configure({ mode: "preview", days: 7, kept: [path] })
+    await retention.configure({ kind: "keep", path, keep: true })
     await keeps("a checkout the person keeps", /Explicitly kept/)
-    await retention.configure({ mode: "preview", days: 7, kept: [] })
+    await retention.configure({ kind: "keep", path, keep: false })
     // A project folder of several repositories is retired whole, kept on record so a message makes it again whole.
     const several = join(checkouts, "several")
     await mkdir(join(several, "api"), { recursive: true })
@@ -195,7 +195,7 @@ try {
     rows = [row(path, thread), row(own, person)]
 
     // The person's switch keeps them all, in a file of its own; the settings beside it stay as a build from before reads them.
-    await retention.configure({ mode: "preview", days: 7, kept: [], finishedFins: false })
+    await retention.configure({ kind: "mode", mode: "preview", finishedFins: false })
     assert.deepEqual(await retention.settings(), { mode: "preview", days: 7, kept: [], finishedFins: false })
     assert.deepEqual(WorktreeRetentionSettingsSchema.parse(JSON.parse(await readFile(file, "utf8"))), { mode: "preview", days: 7, kept: [] }, "a build from before the switch still reads the settings")
     assert.deepEqual(JSON.parse(await readFile(join(root, "pass", "settings-fins.json"), "utf8")), { keep: true })
@@ -204,7 +204,7 @@ try {
     assert.deepEqual(removed, [])
     assert.equal(reads, readsOff, "turned off, the pass reads nothing, as preview always did")
     assert.equal((await plan()).finished, undefined)
-    await retention.configure({ mode: "preview", days: 7, kept: [] })
+    await retention.configure({ kind: "mode", mode: "preview", finishedFins: true })
     assert.equal(existsSync(join(root, "pass", "settings-fins.json")), false, "turned on again, the file goes")
 
     // A Fin opened again while its retirement is checked keeps its checkout.
@@ -234,7 +234,7 @@ try {
     assert.equal(existsSync(join(path, "node_modules")), true, "the pass removes through `remove` alone")
     // Where the person chose checkout removal every finished Thread's goes, each kept on record.
     removed.length = 0
-    await retention.configure({ mode: "checkout", days: 7, kept: [] })
+    await retention.configure({ kind: "mode", mode: "checkout", finishedFins: true })
     await run()
     assert.deepEqual(paths(), [path, own])
     assert.deepEqual(recorded(), [true, true], "each is made again when it's reached, the person's own Thread's too")
