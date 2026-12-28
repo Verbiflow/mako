@@ -400,6 +400,7 @@ export function AgentThreads() {
       }
       const key = event.key.toLowerCase()
       if (key !== "u" && key !== "e") return
+      if (key === "e" && event.repeat) return
       if (picked.length) {
         event.preventDefault()
         void (key === "u" ? markPickedRead() : archivePicked())
@@ -438,10 +439,10 @@ export function AgentThreads() {
       (presence) =>
         // A Fin shows inside its Apex's Thread, as its catalog row does (`listedAsThread`).
         presence.apex === undefined &&
-        (grouping === "archived" ? archivedLive(presence, archiveKeys) : !archivedLive(presence, archiveKeys) || presence.status === "running" || presence.status === "starting" || presence.status === "needs-permission") &&
+        (grouping === "archived" ? archivedLive(presence, archiveKeys) : searchActive || !archivedLive(presence, archiveKeys) || presence.status === "background" || presence.status === "running" || presence.status === "starting" || presence.status === "needs-permission") &&
         !bound(presence)
     )
-  }, [all, liveAgents, archiveKeys, grouping])
+  }, [all, liveAgents, archiveKeys, grouping, searchActive])
   const counts = useMemo(() => {
     const byHarness = new Map<string, number>()
     for (const row of [...all, ...unbound]) byHarness.set(row.harness, (byHarness.get(row.harness) ?? 0) + 1)
@@ -456,8 +457,8 @@ export function AgentThreads() {
   // A mark changing reads only the archived Threads again, and builds the list again only when one starts or stops
   // working (`rail-listing.ts`).
   const listing = useMemo(
-    () => splitRailListing(all, inScope, (ref) => archivedThread(ref, archiveKeys), grouping === "archived"),
-    [all, inScope, archiveKeys, grouping]
+    () => splitRailListing(all, inScope, (ref) => (!searchActive || grouping === "archived") && archivedThread(ref, archiveKeys), grouping === "archived"),
+    [all, inScope, archiveKeys, grouping, searchActive]
   )
   const busyArchived = useMemo(() => {
     if (!listing.archived.length) return ""

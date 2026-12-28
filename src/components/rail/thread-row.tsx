@@ -1,3 +1,4 @@
+import { archiveBlockedBy } from "@/lib/rail-listing"
 import { personNow } from "@/state/screen-origin"
 import { useHarnessIdentity } from "@/lib/harness-label"
 import { threadName } from "@mako/host/contracts/thread-names"
@@ -326,7 +327,10 @@ export const ThreadRow = memo(function ThreadRow({
   const markHarness = foldState
     ? (foldState.sessions.find((session) => session.status.kind === status.kind)?.harness ?? (folded ? foldRowHarness(folded.members[0]!) : ref.harness))
     : (liveProvider ?? ref.harness)
+  const waiting = useRailAcp(state => Boolean(acpForThread(state, ref)?.turnWait))
+  const archiveBlocked = archiveBlockedBy(status, fins.counts, waiting)
   const menu: ThreadMenuProps = {
+    archiveBlocked,
     target,
     title,
     archived,
@@ -344,7 +348,7 @@ export const ThreadRow = memo(function ThreadRow({
   }
   // ⌘-click and ⇧-click pick the row instead of opening it (`rail-selection.ts`).
   const pickRow = useMemo(() => ({ key: ref.path, thread, target: nativeThreadTarget(ref) }), [ref, thread])
-  useEffect(() => offerPick(pickRow), [pickRow])
+  useEffect(() => offerPick({ ...pickRow, archiveBlocked, archived }), [pickRow, archiveBlocked, archived])
   const picked = useRailSelection((state) => state.picked.some((row) => row.key === ref.path))
   const quiet = status.kind === "idle" || (status.kind === "review" && !status.unread)
   // Marked to read again, a quiet row wears the unread sphere and a full title, as an answer not yet read does.
@@ -499,6 +503,7 @@ export const ThreadRow = memo(function ThreadRow({
               >
                 {title}
               </span>
+              {archived ? <span className="shrink-0 text-label text-faint">Archived</span> : null}
               {twoLines ? end : null}
             </span>
             {twoLines ? <ApexLine project={apexProject} line={fins.line} ask={ask} /> : null}

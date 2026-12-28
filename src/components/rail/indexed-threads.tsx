@@ -8,7 +8,7 @@ import { ROW_ACTIONS, ROW_SURFACE } from "@/components/rail/thread-row"
 import { HarnessIcon } from "@/components/ui/provider-icon"
 import { formatRelative, workspaceName } from "@/lib/format"
 import { cn } from "@/lib/utils"
-import { indexPage, openIndexedThread, useOlderThreads, useThreadIndexSearch } from "@/state/thread-index"
+import { restoreIndexedSession, indexPage, openIndexedThread, useOlderThreads, useThreadIndexSearch } from "@/state/thread-index"
 
 /** Rows the rail adds at a time from the index: a page, as its own lists add. */
 const PAGE = 50
@@ -39,7 +39,9 @@ function IndexedRow({ hit, archived }: { hit: ThreadIndexHit; archived?: boolean
           {hit.snippet || where ? <span className="truncate text-label text-faint">{hit.snippet ?? where}</span> : null}
         </span>
       </button>
-      {!archived && hit.state !== "remote" ? (
+      {(archived || hit.archived) && hit.state !== "remote" ? (
+        <button type="button" onClick={() => void restoreIndexedSession(hit.thread)} className="pressable px-2 text-label text-muted-foreground hover:bg-fill-hover">Restore</button>
+      ) : hit.state !== "remote" ? (
         <span className={cn("rail-row-actions", ROW_ACTIONS)}>
           <DoneButton thread={hit.thread} title={hit.title ?? "Untitled Thread"} done={done} />
         </span>
@@ -60,7 +62,7 @@ export function IndexedSearchResults({ needle, shown, archived, empty }: {
   empty?: ReactNode
 }) {
   const [limit, setLimit] = useState(PAGE)
-  const answer = useThreadIndexSearch(needle, { limit, archived: archived ? "only" : undefined })
+  const answer = useThreadIndexSearch(needle, { limit, archived: archived ? "only" : "include" })
   const { hits, more } = indexPage(answer, shown, limit)
   const marks = useThreadMarks(state => state.byThread)
   const { open, done } = archived ? { open: hits, done: [] } : splitDone(hits, marks, hit => hit.thread)

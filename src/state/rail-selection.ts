@@ -1,3 +1,5 @@
+import { toast } from "sonner"
+import { ARCHIVE_BUSY } from "@mako/host/contracts/thread-lifecycle"
 import { createHook, createStore } from "@/state/store"
 import { threadLifecycle, type ThreadTarget } from "@/state/thread-lifecycle"
 import { wholeThreadTargets } from "@/state/session-archive"
@@ -12,6 +14,8 @@ export interface PickedRow {
   /** The row's key in the rail (`data-flip-key`). */
   key: string
   thread?: string
+  archiveBlocked?: boolean
+  archived?: boolean
   target: ThreadTarget
 }
 
@@ -92,9 +96,13 @@ export async function markPickedRead(): Promise<void> {
 export async function archivePicked(): Promise<void> {
   const { picked } = railSelectionStore.get()
   if (!picked.length) return
-  clearPicked()
+  const rows = pickableRows(picked.map(row => row.key)).filter(row => !row.archived)
+  if (rows.some(row => row.archiveBlocked)) {
+    toast("Nothing archived", { description: ARCHIVE_BUSY })
+    return
+  }
   const seen = new Set<string>()
-  const targets = picked.filter(row => pickable.has(row.key)).flatMap((row) => {
+  const targets = rows.flatMap((row) => {
     const whole = (row.thread && wholeThreadTargets(row.thread)) || [row.target]
     return whole.filter((target) => {
       const key = target.kind === "live" ? `live:${target.id}` : JSON.stringify(target)
@@ -103,5 +111,5 @@ export async function archivePicked(): Promise<void> {
       return true
     })
   })
-  if (targets.length) await threadLifecycle.archive(targets, true)
+  if (targets.length && await threadLifecycle.archive(targets, true) && railSelectionStore.get().picked === picked) clearPicked()
 }

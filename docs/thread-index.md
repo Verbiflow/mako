@@ -75,7 +75,8 @@ waits for it. What it finds of other devices' Threads goes into this file, so th
 
 ## Where it's asked
 
-- **The rail.** Search adds the index's hits after the rows the window lists, with a snippet line. Below the list,
+- **The rail.** Search adds the index's hits after the rows the window lists, with a snippet line. Search includes archived
+  Threads and offers Restore. The Archived view searches only archived Threads. Below the list,
   "Older Threads N" opens a page of 50 at a time of the Threads older than the oldest listed one (no Fins, nothing
   archived).
 - **⌘K.** Typed words add the index's Threads the catalog doesn't already offer.

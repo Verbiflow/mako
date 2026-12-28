@@ -282,7 +282,7 @@ type Conversations = AcpState["conversations"]
  */
 const STREAMED: ReadonlySet<string> = new Set<keyof LiveAcpConversation>([
   "session", "blocks", "projection", "behind", "revision", "epoch", "updatedAt", "activityAt", "nativeActivity", "history",
-  "releasedTurns", "base", "baseSource", "baseCoveredBlocks", "harnessTurns", "spentThrough", "turnWait", "suggestion", "goal", "side",
+  "releasedTurns", "base", "baseSource", "baseCoveredBlocks", "harnessTurns", "spentThrough", "suggestion", "goal", "side",
   "historyFailure", "queued", "pendingPrompts", "hiddenUserPrompt", "replyBindingId", "sending", "canceling", "stop", "ahead",
 ])
 /** What a session says that no rail row reads: its context reading moves through a turn. */

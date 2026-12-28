@@ -608,7 +608,8 @@ export async function archivedWithWorktree(worktree: ThreadWorktree, restore: ()
   const offer = () => toast("Thread archived", {
     description: `Its worktree on ${worktree.branch} is still on disk. Removing it keeps the branch.`,
     duration: ACTION_TOAST_MS,
-    action: { label: "Remove worktree", onClick: () => void removeWorktree(worktree) },
+    action: { label: "Undo", onClick: restore },
+    cancel: { label: "Remove worktree", onClick: () => void removeWorktree(worktree) },
   })
   if (!prefsStore.get().removeLandedOnArchive || !hasBridge()) return void offer()
   const removal = await getMako().worktreeRemoval(worktree.path).catch(() => null)

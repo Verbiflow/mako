@@ -281,7 +281,7 @@ function indexedThreadItem(hit: ThreadIndexHit): PaletteItem {
     title,
     fields: fieldsOf(title, where, hit.snippet, hit.thread),
     primary: 1,
-    meta: [where, hit.harness ? harnessLabel(hit.harness) : undefined, hit.snippet].filter(Boolean).join(" · "),
+    meta: [hit.archived ? "Archived" : undefined, where, hit.harness ? harnessLabel(hit.harness) : undefined, hit.snippet].filter(Boolean).join(" · "),
     at: hit.activityAt,
     icon: hit.parent ? { kind: "fin", harness: hit.harness ?? "codex", state: "idle" } : { kind: "thread", harness: hit.harness ?? "codex", state: "idle" },
     queryOnly: true,
@@ -294,7 +294,7 @@ function indexedThreadItem(hit: ThreadIndexHit): PaletteItem {
  * stay the catalog's rows (`listed`), which know their status.
  */
 export function useIndexItems(open: boolean, term: string, listed: readonly PaletteItem[]): PaletteItem[] {
-  const answer = useThreadIndexSearch(open && term.length >= 2 ? term : "", { limit: 40 })
+  const answer = useThreadIndexSearch(open && term.length >= 2 ? term : "", { limit: 40, archived: "include" })
   return useMemo(() => {
     if (!answer.hits.length) return []
     const known = new Set(listed.map((item) => item.id))

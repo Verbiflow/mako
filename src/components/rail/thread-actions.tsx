@@ -35,6 +35,7 @@ export interface ThreadMenuProps {
   title: string
   archived: boolean
   running: boolean
+  archiveBlocked: boolean
   controlled: boolean
   path?: string
   thread?: string
@@ -125,7 +126,7 @@ function useArchive(props: ThreadMenuProps) {
   const cloud = inCloud(target)
   const archive = async () => {
     const restoringOne = archived && oneOfMany && !cloud
-    const targets = restoringOne ? [target] : (thread && wholeThreadTargets(thread)) || archiveTargets || [target]
+    const targets = restoringOne ? [target] : (thread && wholeThreadTargets(thread, archived)) || archiveTargets || [target]
     // Putting the whole Thread away, with nothing running in it, is when its worktree stops being needed; a cloud
     // Thread's is where restoring it brings it back to.
     const leftBehind = !archived && !running && !cloud ? worktree : undefined
@@ -162,8 +163,8 @@ export function DoneButton({ thread, title, done }: { thread: string; title: str
 /** A row's hover Archive (or Restore, in Archived). A window that routes archives from its own menu. */
 export function ArchiveButton(props: ThreadMenuProps) {
   const routed = useWindowRoutes((state) => state.routes !== null)
-  const { archive, cloud } = useArchive(props)
-  if (routed || (cloud && props.running && !props.archived)) return null
+  const { archive } = useArchive(props)
+  if (routed || (props.archiveBlocked && !props.archived)) return null
   const label = props.archived ? "Restore" : "Archive"
   return (
     <button
@@ -185,6 +186,7 @@ export function ArchiveButton(props: ThreadMenuProps) {
 function HostThreadMenuItems({ props, menu }: { props: ThreadMenuProps; menu: ReturnType<typeof useThreadMenu> }) {
   const { target, title, archived, running, path, thread, handle, cwd, pinned, onPin, onRename } = props
   const { controls, error } = menu
+  const blocked = props.archiveBlocked || controls?.archiveBlocked
   const { archive, worktree, oneOfMany, cloud } = useArchive(props)
   const uncommitted = useWorktreeSummaries((state) => (worktree ? state.byPath[worktree.path]?.changes ?? 0 : 0))
   // A record's transcript where it has one; a live conversation's, read of the host that runs it, where it hasn't.
@@ -264,9 +266,9 @@ function HostThreadMenuItems({ props, menu }: { props: ThreadMenuProps; menu: Re
           <SquareIcon className="size-3" />{controls?.external ? "Controlled by another app" : "Stop run and pause queue"}
         </MenuItem>
       ) : null}
-      <MenuItem data-thread-action="archive" disabled={cloud && running && !archived} onSelect={() => { void archive() }}>
+      <MenuItem data-thread-action="archive" disabled={blocked && !archived} onSelect={() => { void archive() }}>
         {archived ? <ArchiveRestoreIcon className="size-3.5" /> : <ArchiveIcon className="size-3.5" />}
-        {archived ? (oneOfMany && !cloud ? "Restore session" : "Restore thread") : cloud && running ? "Archive once its turn ends" : running ? "Archive when finished" : "Archive thread"}
+        {archived ? (oneOfMany && !cloud ? "Restore session" : "Restore thread") : blocked ? "Wait for work to finish" : "Archive thread"}
       </MenuItem>
       {error ? <p role="alert" className="max-w-64 px-2 py-1 text-label text-negative">{error}</p> : null}
     </>

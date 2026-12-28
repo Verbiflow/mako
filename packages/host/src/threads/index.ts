@@ -235,7 +235,7 @@ export function declareThreadMethods(methods: MethodTable, { threads, live, nati
     thread: (target) => catalog.thread(target),
     nativeToken: nativeStops.token,
     abortNative: nativeStops.abort,
-    external: (path) => Boolean(catalog.activity()[path]),
+    external: (path) => catalog.activity()[path]?.status ?? false,
     ...(archivedThread && { archivedThread }),
   })
   declareThreadLifecycleMethods(methods, lifecycle, archives, emit)

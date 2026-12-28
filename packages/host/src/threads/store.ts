@@ -2673,6 +2673,13 @@ export class ThreadStore {
     })
   }
 
+  /** Archive cancels both an armed wait and a fired note still owed to its conversation. */
+  hasPendingTurnWait(conversation: string): boolean {
+    this.syncVersion()
+    return Boolean(this.sql(`SELECT 1 FROM turn_waits WHERE conversation = ? AND
+      (state = 'armed' OR (state = 'fired' AND delivered_at IS NULL AND json_extract(record, '$.cancelled') IS NULL)) LIMIT 1`).get(conversation))
+  }
+
   /** Waits fired and not yet delivered, oldest first: what a starting host sends once, under the request each kept. */
   undeliveredTurnWaits(): TurnWait[] {
     this.syncVersion()
