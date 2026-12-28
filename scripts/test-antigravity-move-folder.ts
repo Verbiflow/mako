@@ -23,7 +23,7 @@ import { NO_NATIVE_PROMPT_IDENTITY } from "@mako/host/contracts/native-prompt-id
 import { antigravityAcp } from "@mako/host/harnesses/antigravity/acp"
 import type { ProviderLiveDriver } from "@mako/host/harnesses/live-driver"
 import { moveIntoWorktree } from "@mako/host/workspaces/conversation-move"
-import { agyFolder, agyMadeIn, agySubagentsFolder, AntigravityProvider } from "@mako/sessions"
+import { AGY_RUNS, agyFolder, agyMadeIn, agySubagentsFolder, AntigravityProvider } from "@mako/sessions"
 import { NativeStores } from "@mako/sessions/read-only-sqlite"
 import { fixtureResume, noCapabilities } from "./fixtures/driver-capabilities.ts"
 
@@ -95,6 +95,21 @@ function held(path: string, how: "IMMEDIATE" | "EXCLUSIVE") {
 }
 /** Whether a move was refused as of a session agy no longer has, which goes on in a new one. */
 const lost = ({ error }: FailureBoundary) => error instanceof ProviderFailureError && error.failureEvidence.kind === "session-lost" && error.message.includes("couldn't be moved")
+/** Whether a move was refused with the session kept, to go again. */
+const onlyRefused = ({ error }: FailureBoundary) => error instanceof Error && !(error instanceof ProviderFailureError) && error.message.includes("couldn't be moved")
+/** Runs `work` with `meets` called as each statement is prepared, with the database's path: one it throws for fails so. */
+const watching = new Set<(sql: string, path: string | null) => void>()
+const prepare = DatabaseSync.prototype.prepare
+DatabaseSync.prototype.prepare = function (sql, ...rest) {
+  for (const meets of watching) meets(sql, this.location())
+  return prepare.call(this, sql, ...rest)
+}
+async function withPrepared(meets: (sql: string, path: string | null) => void, work: () => Promise<void>): Promise<void> {
+  watching.add(meets)
+  try { await work() } finally { watching.delete(meets) }
+}
+/** The lock one move at a time is made under (`moveAgyConversation`). */
+const moveLock = ({ home }: World) => join(home, ".gemini", AGY_RUNS, ".moves", "lock")
 /** What a move of the conversation at `path` writes beside it before it writes any. */
 const note = (path: string, writes: { id: string; was: Uint8Array; now: Uint8Array }[]) =>
   writeFileSync(`${path}.mako-move`, JSON.stringify(writes.map(({ id, was, now }) => ({ name: `${id}.db`, was: Buffer.from(was).toString("base64"), now: Buffer.from(now).toString("base64") }))))
@@ -293,7 +308,7 @@ const cases = {
       for (const id of [PARENT, CHILD]) assert.equal(made(id), one)
       const before = [PARENT, CHILD].map((id) => metadata(id))
       release = held(path(PARENT), how)
-      const refused = await longestStop(() => assert.rejects(move(two), (error) => /couldn't be moved/.test(String(error)) && !(error instanceof ProviderFailureError)))
+      const refused = await longestStop(() => assert.rejects(move(two), (error) => onlyRefused({ error })))
       release()
       assert.deepEqual([PARENT, CHILD].map((id) => metadata(id)), before, "the subagent, written first, is put back")
       assert.ok(Math.max(waited, refused) < 1_000, `the event loop stood still for ${Math.round(Math.max(waited, refused))} ms`)
@@ -326,18 +341,79 @@ const cases = {
     for (const home of left) assert.deepEqual(readdirSync(join(home, ".gemini", "antigravity-cli", "conversations")).filter((name) => !name.endsWith(".db")), [], "nothing of the move is left")
   },
 
+  async "nothing that may pass is a lost session: the move is refused, all is as it was, and it goes again"() {
+    // One of each kind SQLite has, met as the subagent is read and as it's written, after which the rest is put back.
+    for (const [why, errcode] of [["out of memory", 7], ["read-only", 8], ["an I/O error", 10], ["a short read", 522], ["a full disk", 13], ["can't open", 14], ["not permitted", 23]] as const)
+      for (const at of ["SELECT data", "UPDATE"]) {
+        const now = world()
+        await now.move(now.one)
+        const before = files(now)
+        let met = false
+        await withPrepared((sql, path) => {
+          if (met || !sql.startsWith(at) || path !== now.path(CHILD)) return
+          met = true
+          throw Object.assign(new Error(why), { errcode })
+        }, () => assert.rejects(now.move(now.two), (error) => onlyRefused({ error }), `${why} at ${at}`))
+        assert.deepEqual(files(now), before, `${why} at ${at}`)
+        await now.move(now.two)
+        assert.deepEqual([PARENT, CHILD].map((id) => now.made(id)), [now.two, now.two])
+      }
+    // A folder in the database's place is a real one that can't be opened.
+    const now = world(), away = join(now.at, "away.db")
+    renameSync(now.path(CHILD), away)
+    mkdirSync(now.path(CHILD))
+    await assert.rejects(now.move(now.one), (error) => onlyRefused({ error }))
+    rmSync(now.path(CHILD), { recursive: true })
+    renameSync(away, now.path(CHILD))
+    await now.move(now.one)
+    assert.equal(now.made(CHILD), now.one)
+  },
+
+  async "a conversation another writer changed during the move isn't a lost session"() {
+    const now = world(), own = workspace([uri(now.three)])
+    await now.move(now.one)
+    const was = now.metadata(PARENT)
+    let changed = false
+    await withPrepared((sql, path) => {
+      if (changed || !sql.startsWith("UPDATE") || path !== now.path(CHILD)) return
+      changed = true
+      now.metadata(CHILD, own)
+    }, () => assert.rejects(now.move(now.two), (error) => onlyRefused({ error })))
+    assert.deepEqual([now.metadata(PARENT), now.metadata(CHILD)], [was, own])
+  },
+
+  async "a host that holds the move's lock for half a minute refuses the next, alone, and loses no session"() {
+    const now = world()
+    await now.move(now.one)
+    const release = held(moveLock(now), "EXCLUSIVE")
+    const real = Date.now
+    let ahead = 0
+    Date.now = () => real() + ahead
+    const refusal = assert.rejects(now.move(now.two), (error) => onlyRefused({ error }))
+    await delay(100)
+    ahead = 31_000
+    try { await refusal } finally { Date.now = real; release() }
+    await now.move(now.two)
+    assert.equal(now.made(PARENT), now.two)
+  },
+
+  async "a damaged lock of the move's own is mended, and costs no session"() {
+    const now = world()
+    await now.move(now.one)
+    writeFileSync(moveLock(now), "not a database, though as long as the header of one is".repeat(100))
+    await now.move(now.two)
+    for (const id of [PARENT, CHILD]) assert.equal(now.made(id), now.two)
+    assert.equal(readFileSync(moveLock(now), "utf8"), "")
+  },
+
   async "a lock met between two reads of one conversation is waited out too"() {
     const { one, path, made, move } = world()
-    const real = DatabaseSync.prototype.prepare
     let locked = 0
-    DatabaseSync.prototype.prepare = function (sql, ...rest) {
-      if (!locked && sql.includes("FROM steps") && this.location() === path(PARENT)) {
-        locked++
-        throw Object.assign(new Error("database is locked"), { errcode: 5 })
-      }
-      return real.call(this, sql, ...rest)
-    }
-    try { await move(one) } finally { DatabaseSync.prototype.prepare = real }
+    await withPrepared((sql, at) => {
+      if (locked || !sql.includes("FROM steps") || at !== path(PARENT)) return
+      locked++
+      throw Object.assign(new Error("database is locked"), { errcode: 5 })
+    }, () => move(one))
     assert.deepEqual([locked, made(PARENT), made(CHILD)], [1, one, one])
   },
 
@@ -545,8 +621,8 @@ const check = async ([name, run]: [string, () => Promise<void>]) => {
   }
 }
 try {
-  // Each has a machine of its own, so they run together; the one that times this process's event loop runs alone.
-  const timed = ([name]: [string, unknown]) => name.includes("event loop")
+  // Each has a machine of its own, so they run together; those that time this process's event loop or move its clock run alone.
+  const timed = ([name]: [string, unknown]) => /event loop|alone/.test(name)
   await Promise.all(Object.entries(cases).filter((each) => !timed(each)).map(check))
   for (const each of Object.entries(cases).filter(timed)) await check(each)
 } finally {
