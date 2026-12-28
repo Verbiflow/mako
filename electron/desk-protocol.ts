@@ -2,23 +2,20 @@ import { net, protocol } from "electron"
 import { readFile } from "node:fs/promises"
 import { resolve } from "node:path"
 import { pathToFileURL } from "node:url"
+import { z } from "zod"
 import { DESK_SCHEME, PAGE_SCHEME, deskPreviewFile } from "@mako/host/contracts/desk-url"
 import { deskFile, isDeskDocument } from "./desk-scheme.js"
 
+const DeskScriptsSchema = z.lazy(() => z.array(z.string().endsWith(".js")))
+
 // Older bundles have no list. Keep the file loader available if the build metadata is missing or unreadable.
 async function deskScripts(root: string): Promise<Set<string>> {
-  const scripts = new Set<string>()
   try {
-    const names: unknown = JSON.parse(await readFile(resolve(root, "desk-scripts.json"), "utf8"))
-    if (Array.isArray(names)) {
-      for (const name of names) {
-        if (typeof name === "string" && name.endsWith(".js")) scripts.add(resolve(root, name))
-      }
-    }
+    const names = DeskScriptsSchema.parse(JSON.parse(await readFile(resolve(root, "desk-scripts.json"), "utf8")))
+    return new Set(names.map((name) => resolve(root, name)))
   } catch {
-    // The list is an optimization only.
+    return new Set()
   }
-  return scripts
 }
 
 /**
