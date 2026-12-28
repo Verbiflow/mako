@@ -68,6 +68,7 @@ Object.assign(globalThis, {
     dispatchEvent: () => true,
     mako: {
       daemonStatus: background,
+      heldWrites: async () => [],
       unfollowThread: async () => {},
       // One subscriber at a time, as the bridge's shared events hold one; leaving stops its events, as the preload's does.
       onEvent: (callback: typeof receive) => { receive = callback; return () => { if (receive === callback) receive = () => {} } },

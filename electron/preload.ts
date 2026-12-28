@@ -12,6 +12,15 @@ import { answerCrossesEncoded, decodeRuntimeEvent, decodeRuntimeValue } from "@m
 declare const location: { readonly href: string }
 
 const clientId = process.argv.find((argument) => argument.startsWith("--mako-client="))?.slice("--mako-client=".length)
+// Only the producer's text crosses isolation. Never pass the Electron event or its sender to the page.
+function onEncodedEvent(listener: (payload: string) => void): () => void {
+  const receive = (_event: Electron.IpcRendererEvent, payload: string) => {
+    listener(payload)
+  }
+  ipcRenderer.on("mako:event", receive)
+  return () => { ipcRenderer.removeListener("mako:event", receive) }
+}
+
 const api = createMakoBridge({
   nativeWindowVideo: true,
   // Main sends each answer as the host encoded it (`answerCrossesEncoded`); this decodes it, once.
@@ -25,15 +34,8 @@ const api = createMakoBridge({
     }
     return decodeRuntimeValue(answer)
   },
-  // Events cross as their producer's JSON text too; this decodes each once.
-  onEvent: (listener) => {
-    const receive = (_event: Electron.IpcRendererEvent, payload: string) =>
-      listener(decodeRuntimeEvent<HostEvent>(payload))
-    ipcRenderer.on("mako:event", receive)
-    return () => {
-      ipcRenderer.removeListener("mako:event", receive)
-    }
-  },
+  // Older pages and direct callers still expect an object.
+  onEvent: (listener) => onEncodedEvent((payload) => listener(decodeRuntimeEvent<HostEvent>(payload))),
   resolveFileUrl: (url) => {
     return resolveDeskPreviewUrl(url, location.href, clientId)
   },
@@ -45,7 +47,7 @@ const api = createMakoBridge({
     }
   },
 })
-contextBridge.exposeInMainWorld("mako", api)
+contextBridge.exposeInMainWorld("mako", { ...api, onEncodedEvent })
 
 // Windows draws the caption buttons over the title strip (`titleBarOverlay`); they take the renderer's theme, which
 // the main process can't see, so this reports it whenever the root's `light` class changes.

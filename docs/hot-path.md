@@ -165,10 +165,13 @@ renderer side components subscribe through selectors, so a token wakes the one
 turn rendering it — not the rail, the stage strip, or the titlebar's readings.
 
 **The page subscribes to the host's events once** (`getMako().onEvent`,
-`src/lib/bridge.ts`). The preload decodes each event, and the context bridge
-copies it into the page, once for each of the preload's listeners: with the
-desk's eleven, a status push of 13,000 changed files (1.6 MB) took 118 ms to
-reach the last of them, 13 ms with one. Every listener in the page shares that
+`src/lib/bridge.ts`). On Electron the preload passes the host's JSON text
+through the context bridge on a fixed event channel. The page decodes it once,
+so Electron avoids copying every field of a large Git status between worlds.
+The page uses the original object subscription when the preload lacks
+`onEncodedEvent`. Direct callers of `window.mako.onEvent` still get objects.
+This changes only where the desktop decodes events. The host wire and call
+replies stay the same. Every listener in the page shares that
 one subscription, hears events in the order it subscribed, and a listener that
 throws is reported without keeping the event from the rest
 (`scripts/test-bridge-events.ts`).
