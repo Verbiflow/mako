@@ -8,7 +8,7 @@ const prompt = { id: "p", role: "user" as const, blocks: [{ type: "text" as cons
 const earlier: Exchange = { id: "e0", prompt, response: [], system: [] }
 const turn = (text: string, extra?: Partial<Exchange>): Exchange => ({
   id: "e1", prompt, system: [], ...extra,
-  response: [{ id: "a1", role: "assistant", blocks: [{ type: "text", text }] }],
+  response: [{ id: "a1", role: "assistant", streaming: true, blocks: [{ type: "text", text }] }],
 })
 type Turns = { exchanges: Exchange[] }
 const turns = (text: string, extra?: Partial<Exchange>): Turns => ({ exchanges: [earlier, turn(text, extra)] })
@@ -102,6 +102,18 @@ const turns = (text: string, extra?: Partial<Exchange>): Turns => ({ exchanges: 
   pacer.take(store, draw)
   assert.equal(draws.length, held + 1, "drawn at once")
   assert.ok(draws.at(-1)!.text.endsWith("Next words"))
+  // A revisit can replace a cached prefix with a complete snapshot. Settled prose has no live subscription.
+  for (const [was, now] of [[false, false], [true, false], [false, true]] as const) {
+    const prefix = "[PR](https://example.com/"
+    store = turns(prefix)
+    store.exchanges[1]!.response[0]!.streaming = was
+    pacer.take(store, draw)
+    advance(10)
+    store = turns(prefix + "pull/1)")
+    store.exchanges[1]!.response[0]!.streaming = now
+    pacer.take(store, draw)
+    assert.equal(draws.at(-1)!.text, prefix + "pull/1)", "only two streaming versions may wait")
+  }
   pacer.stop()
 }
 

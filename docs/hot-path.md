@@ -469,6 +469,10 @@ Four rules hold this together, and each has a specific failure it prevents:
   the transcript's code, not the transcript once that code is here: opened by
   the transcript, a cold Apex open asked its owner only once the code had
   arrived, 42 frames after the tap on a loaded runner (#2077's run).
+- **A snapshot can finish a link.** The turn waits for its next draw only while both versions of the
+  answer are streaming. A settled answer has no subscription to new words. A longer snapshot on reopening
+  used to leave a cached prefix on screen for up to a second, even after the full text arrived.
+  A stream ending with new words also needs its final Markdown parse at once (`test-stream-pace.ts`).
 - **Streamed prose is throttled, not debounced.** `useStreamedText`
   (`use-live-answer.ts`) paints through `StreamFrames`
   (`src/lib/stream-frames.ts`): the first token of a burst at once, then at
