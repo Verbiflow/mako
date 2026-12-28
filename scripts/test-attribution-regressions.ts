@@ -2574,3 +2574,16 @@ test("duplicate bodies need unique file identities to pair renames", async (t) =
   const moves = tracker.changes(0).filter(entry => entry.kind === "rename")
   assert.deepEqual(moves.map(entry => [entry.from, entry.path]).sort(), [["edit", "edited"], ["one", "first"], ["two", "second"]])
 })
+
+test("a failed call cannot own a nearby save by timing and a reported write cannot own a deletion", () => {
+  const evidence = new Evidence()
+  const call = { session: "S1", thread: "T1", checkout: "/w", call: "c1", startedAt: 100 }
+  const path = "/w/src/a"
+  evidence.mark({ kind: "call", id: call.call, session: call.session, thread: call.thread, checkout: call.checkout, edge: "start", at: 100 })
+  evidence.report({ ...call, status: "failed", effects: [{ kind: "write", path, content: "wanted" }] })
+  const nearby = attribute({ kind: "modify", root: "/w", path: "/w/src/b", after: "person", changedAt: 100 }, evidence)
+  assert.equal(side(nearby, call.thread), "uncertain")
+  evidence.report({ ...call, status: "completed", effects: [{ kind: "write", path, content: "wanted" }] })
+  const deleted = attribute({ kind: "delete", path, after: null, changedAt: 100 }, evidence)
+  assert.equal(side(deleted, call.thread), "uncertain")
+})

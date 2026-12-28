@@ -610,7 +610,8 @@ export function claim(effects: readonly ReportedEffect[], change: ObservedChange
     switch (effect.kind) {
       case "create":
       case "write": {
-        if (effect.path !== change.path || (change.kind !== "create" && change.kind !== "modify")) break
+        if (effect.path !== change.path) break
+        if (change.kind !== "create" && change.kind !== "modify") return { effect: effect.kind, proven: false, conflict: true }
         const proven = effect.content !== undefined && change.after === effect.content
         // A harness's add-file over a path that exists overwrites it: its whole content proves that, and nothing less does.
         if (effect.kind === "create" && change.kind !== "create") {
@@ -621,12 +622,16 @@ export function claim(effects: readonly ReportedEffect[], change: ObservedChange
         return { effect: effect.kind, proven, conflict: !proven && effect.content !== undefined }
       }
       case "modify": {
-        if (effect.path !== change.path || change.kind !== "modify") break
+        if (effect.path !== change.path) break
+        if (change.kind !== "modify") return { effect: "modify", proven: false, conflict: true }
         const proven = change.before !== undefined && change.before !== null && change.after !== undefined && provenModify(effect, change.before, change.after)
         return { effect: "modify", proven, conflict: !proven && (effect.patch !== undefined || Boolean(effect.edits?.length)) }
       }
       case "delete":
-        if (effect.path === change.path && change.kind === "delete") return { effect: "delete", proven: status === "completed", conflict: status !== "completed" }
+        if (effect.path === change.path) {
+          const proven = change.kind === "delete" && status === "completed"
+          return { effect: "delete", proven, conflict: !proven }
+        }
         break
       case "rename":
         if (change.kind === "rename" && effect.to === change.path && effect.from === change.from) return { effect: "rename", proven: status === "completed", conflict: status !== "completed" }
@@ -876,7 +881,9 @@ export function attribute(change: ObservedChange, evidence: Evidence): Attributi
   const inside = scoped.length ? scoped : holding
   if (inside.length === 1) {
     const interval = inside[0]!
-    if (change.outsider && !change.lost) return { certainty: "ambiguous", candidates: [author(interval)], reason: "outside-mako" }
+    // A failed call can reach a sibling file through its working folder. That alone cannot own the save.
+    const failed = interval.kind === "call" && evidence.reportOf(interval.session, interval.id)?.status === "failed"
+    if ((change.outsider || failed) && !change.lost) return { certainty: "ambiguous", candidates: [author(interval)], reason: "outside-mako" }
     const window: Extract<Attribution, { certainty: "window" }> = { certainty: "window", author: author(interval), during: interval.kind }
     if (interval.end !== null && to > interval.end) window.trailing = true
     if (interval.standing || (interval.kind === "call" && from - interval.start > STANDING_MS)) window.standing = true
