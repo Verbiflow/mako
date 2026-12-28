@@ -48,7 +48,7 @@ export function ThemePicker({ appearance, saved, onChoose, onSave, onUndo, sideb
   const own: Card[] = [...saved, ...(unsaved ? [unsaved] : [])].map((theme) => ({ name: theme.name, theme, builtIn: false, background, sidebar, ...(theme === unsaved && { unsaved: true as const }) }))
   const cards = [...presets, ...own]
   // The chosen card wears what's in effect, customized or not; what Reset puts back is its own.
-  const chosenCard = cards.find((card) => card.name === current)
+  const chosenCard = cards.find((card) => card.name === current && card.builtIn === !appearance?.custom)
   const customized = chosenCard?.builtIn === true && (chosenCard.background !== background || chosenCard.sidebar !== sidebar)
   const choose = (card: Card) => {
     endPreview()
@@ -59,7 +59,7 @@ export function ThemePicker({ appearance, saved, onChoose, onSave, onUndo, sideb
     endPreview()
     onSave(saved.filter((theme) => theme.name !== card.name))
     // SAFETY: Mako's own look is the first of `LOOKS`.
-    if (card.name === current) choose(presets[0]!)
+    if (card === chosenCard) choose(presets[0]!)
   }
   const glassHere = glassAllowed(appearanceTheme(appearance ?? undefined))
 
@@ -67,14 +67,15 @@ export function ThemePicker({ appearance, saved, onChoose, onSave, onUndo, sideb
     <div className="flex flex-col gap-3" data-theme-picker>
       <Tiles label="Theme">
         {cards.map((card) => {
-          const selected = card.name === current
+          const selected = card === chosenCard
+          const label = !card.builtIn && builtInTheme(card.name) ? `${card.name} (custom)` : card.name
           return (
             <Tile
-              key={card.name}
-              name={card.name}
-              title={card.unsaved ? `${card.name} (not kept)` : card.name}
+              key={`${card.builtIn}:${card.name}`}
+              name={label}
+              title={card.unsaved ? `${label} (not kept)` : label}
               selected={selected}
-              first={card.name === MAKO_THEME}
+              first={!chosenCard && card.name === MAKO_THEME}
               onPreview={() => previewAppearance({ theme: card.theme, background: card.background, sidebar: card.sidebar })}
               onChoose={() => choose(card)}
               onForget={card.builtIn || card.unsaved ? undefined : () => forget(card)}
