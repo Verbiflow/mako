@@ -348,8 +348,8 @@ function setupIssue(status: GitHubStatus): StatusIssue | undefined {
 }
 
 /** Only known signals identify a missing reference. Never quote command output in an agent's error. */
-export function statusIssue(error: unknown): StatusIssue {
-  const cause = error instanceof Error && error.cause !== undefined ? error.cause : error
+export function statusIssue(error: Error | undefined): StatusIssue {
+  const cause = error?.cause ?? error
   if (cause instanceof GitHubRateLimitError || cause instanceof GitHubRepositoryLookupError) {
     const reason = cause instanceof GitHubRateLimitError ? "rate-limited" : cause instanceof GitHubSignInLocked ? "auth" : "unavailable"
     return { github: cause.message, reason, retryAt: cause.retryAt, next: "Retry pull_request_status with the same arguments after the deadline." }
@@ -545,7 +545,7 @@ async function failedLogs(cwd: string, branch: string, commit: string): Promise<
     try {
       return { workflow, url, log: await failedRunLog(cwd, id, LOG_LINES) }
     } catch (error) {
-      const issue = statusIssue(error)
+      const issue = statusIssue(error instanceof Error ? error : undefined)
       return { workflow, url, run: id, log: issue.github, ...issue }
     }
   }))

@@ -115,6 +115,15 @@ function oneLog({ job, run }: StatusOptions): boolean {
   return job === undefined || run === undefined
 }
 
+async function readStatus<T>(target: StatusOptions, read: () => Promise<T>): Promise<T> {
+  try {
+    return await read()
+  } catch (error) {
+    const issue = statusIssue(error instanceof Error ? error : undefined)
+    throw new Error(await toolText({ ...target, ...issue }))
+  }
+}
+
 export interface PullRequestTools {
   status(conversationId: string, options?: StatusOptions): Promise<string>
   open(conversationId: string, draft: PullRequestDraft & { repository?: string }): Promise<string>
@@ -264,9 +273,7 @@ export function pullRequestTools(deps: Deps): PullRequestTools {
         }
         const named = place.repositories.length > 1 ? { repository: one.name } : {}
         const target = { ...options, repository: one.name }
-        const read = await namedStatus(one.root, { number, logs, checks, log }).catch(async (error: unknown) => {
-          throw new Error(await toolText({ ...target, ...statusIssue(error) }))
-        })
+        const read = await readStatus(target, () => namedStatus(one.root, { number, logs, checks, log }))
         if (read.reason) {
           const text = await toolText({ ...target, ...read })
           if (log) throw new Error(text)
@@ -276,9 +283,7 @@ export function pullRequestTools(deps: Deps): PullRequestTools {
         return answered(conversationId, options, { ...named, ...read })
       }
       const one = meant(place, repository)
-      const readBranch = (each: ReachableRepository) => report(each, logs, checks).catch(async (error: unknown) => {
-        throw new Error(await toolText({ ...options, repository: each.name, ...statusIssue(error) }))
-      })
+      const readBranch = (each: ReachableRepository) => readStatus({ ...options, repository: each.name }, () => report(each, logs, checks))
       if (one && place.repositories.length === 1) return answered(conversationId, options, await readBranch(one))
       if (one) {
         const others = place.repositories.filter((other) => other !== one).map((other) => other.name)
