@@ -37,9 +37,12 @@ the unindexed document to a safe private location, retry recovery and reconcile 
 after creating the first section.
 
 Each scope keeps at most one previous document named `.memory-previous-<digest>` and one
-aborted publication named `.memory-aborted-<digest>`. These may include
-a recently removed lesson. A late write through the old file descriptor changes that copy.
-Rotation stops if the contents no longer match its name. Compare and move the edited copy
+aborted publication named `.memory-aborted-<digest>`. Routine copies stay inside the private scope. When a host save removes a heading,
+recovery clears both routine slots and discards the displaced copy. Manual edits outside
+the host do not trigger this cleanup. Conflicts, including late edits, stay private until
+reviewed and may still include forgotten words. A late write through the old file descriptor changes that copy.
+Rotation checks the contents before unlink and again through the open handle
+afterward. If the digest changes, it preserves the edited bytes and stops. Compare and move the edited copy
 to safety before retrying. The protection lasts one generation. A descriptor still open
 through another rotation can outlive the last link to its file.
 

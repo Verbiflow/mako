@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto"
-import { linkSync, lstatSync, readdirSync, readFileSync, renameSync, rmSync } from "node:fs"
+import { closeSync, linkSync, lstatSync, openSync, readdirSync, readFileSync, renameSync, rmSync } from "node:fs"
 import { dirname, join, resolve } from "node:path"
 import { z } from "zod"
 import { MEMORY_SCOPES, MemorySchema, type Memory, type MemoryScope } from "../contracts/memory.js"
@@ -64,7 +64,7 @@ const PendingSchema = z.lazy(() => {
 })
 
 const exclusive = { ...privateFile, exclusive: true }
-const conflict = () => new Error("Compare MEMORY.md with memory-pending.json and the captured copies before resuming memory edits.")
+const conflict = () => new Error("Compare MEMORY.md with memory-pending.json and the captured copies. For a first save, move the unindexed document to safety before retrying.")
 
 // The index lock serializes Mako, but an editor can replace a document at any instant.
 // Move the actual entry aside before inspecting it. Only ever fill a vacant public name.
@@ -80,19 +80,37 @@ function place(target: string, staged: string, text: string) {
   syncFolderSync(dirname(target))
 }
 
-// Keep the displaced inode through the next save. An editor can finish an in-place
-// write after we commit. Only rotate a retired copy whose bytes are still ours.
+// Keep the handle through unlink. A final editor write between validation and
+// removal must survive under its old name, even if the public name has moved on.
+function discard(root: string, path: string, digest: string) {
+  const copy = readDocument(root, path)
+  if (!copy || hash(copy.text) !== digest) throw conflict()
+  const fd = openSync(path, "r")
+  let bytes: Buffer
+  try {
+    rmSync(path)
+    bytes = readFileSync(fd)
+  } finally {
+    closeSync(fd)
+  }
+  if (createHash("sha256").update(bytes).digest("hex") !== digest) {
+    publishFileSync(path, bytes, exclusive)
+    throw conflict()
+  }
+}
+
+function clearRetired(root: string, folder: string, prefix: string) {
+  for (const name of readdirSync(folder)) {
+    if (name.startsWith(prefix)) discard(root, join(folder, name), name.slice(prefix.length))
+  }
+}
+
+// Keep one generation for in-place saves that finish after publication.
 function retire(root: string, saved: string, digest: string, role: "previous" | "aborted") {
   const folder = dirname(saved)
   const prefix = ".memory-" + role + "-"
   const retired = join(folder, prefix + digest)
-  for (const name of readdirSync(folder)) {
-    if (!name.startsWith(prefix)) continue
-    const old = join(folder, name)
-    const copy = readDocument(root, old)
-    if (!copy || prefix + hash(copy.text) !== name) throw conflict()
-    rmSync(old)
-  }
+  clearRetired(root, folder, prefix)
   capture(saved, retired)
   const copy = readDocument(root, retired)
   if (!copy || hash(copy.text) !== digest) throw conflict()
@@ -162,7 +180,16 @@ function recoverDocument(root: string, target: string, item: Write, committed: b
     if (stagedCopy && hash(stagedCopy.text) !== item.digest && stagedCopy.text !== final?.text) throw conflict()
   }
   if (!committed && item.previous === undefined && final) throw conflict()
-  if (prior && lstatSync(saved, { throwIfNoEntry: false })) retire(root, saved, hash(prior.text), "previous")
+  // A successful removal must not leave the removed section in routine backup slots.
+  const headings = (text: string) => lineEndings(text).match(/^## .*$/gm) ?? []
+  const kept = new Set(headings(final?.text ?? ""))
+  if (committed && headings(item.previous ?? "").some(topic => !kept.has(topic))) {
+    clearRetired(root, dirname(target), ".memory-previous-")
+    clearRetired(root, dirname(target), ".memory-aborted-")
+    if (prior) discard(root, saved, hash(prior.text))
+  } else if (prior && lstatSync(saved, { throwIfNoEntry: false })) {
+    retire(root, saved, hash(prior.text), "previous")
+  }
   const remaining = readDocument(root, removed, peer)
   if (remaining) {
     if (!ours(remaining)) throw conflict()
