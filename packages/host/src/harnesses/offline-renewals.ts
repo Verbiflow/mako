@@ -4,6 +4,7 @@ import type { DeviceSignInsRead, DeviceSignInsWrite } from "@mako/protocol/devic
 import { childProcessEnv } from "../base/child-environment.js"
 import { stableJsonText } from "../contracts/automations.js"
 import type { CloudSignInsState } from "../contracts/cloud-sign-ins.js"
+import type { JsonValue } from "../contracts/json.js"
 import type { ProviderAccountCapability } from "./account-capability.js"
 import type { HarnessAccounts } from "./accounts.js"
 import { chainFingerprint } from "./cloud-sign-in.js"
@@ -18,7 +19,7 @@ type Receipt = z.infer<typeof Receipts>[number]
 type Rows = NonNullable<CloudSignInsState["offlineRenewals"]>
 type Entries = DeviceSignInsWrite["entries"]
 type Transfers = NonNullable<DeviceSignInsWrite["renewals"]>
-const digest = (value: unknown) => createHash("sha256").update(stableJsonText(value)).digest("hex")
+const digest = (value: JsonValue) => createHash("sha256").update(stableJsonText(value)).digest("hex")
 
 /** A choice is for exactly one local credential. Only random handles cross the renderer bridge. */
 export class OfflineRenewals {
