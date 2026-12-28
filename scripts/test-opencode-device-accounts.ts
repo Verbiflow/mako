@@ -1,10 +1,11 @@
 import assert from "node:assert/strict"
-import { randomUUID } from "node:crypto"
+import { createHash, randomUUID } from "node:crypto"
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { DatabaseSync } from "node:sqlite"
 import { NativeStores } from "@mako/sessions/read-only-sqlite"
+import { finLogin } from "@mako/host/contracts/fin-tuning"
 import { memorySecrets } from "@mako/host/base/secrets"
 import type { ProviderAccountCapability } from "@mako/host/harnesses/account-capability"
 import { HarnessAccounts } from "@mako/host/harnesses/accounts"
@@ -55,11 +56,22 @@ try {
   assert.equal(entry.kind, "key")
   assert.deepEqual(Object.keys(entry.signIn.payload), ["savedApiKey"])
   assert.ok(!JSON.stringify(await owner.capability.listAccounts(null)).includes(key))
+  const row = (await owner.accounts.list()).find(account => account.name === entry.account)
+  assert.ok(row)
+  const choice = finLogin(row)
+  assert.ok(choice)
+  const oldId = createHash("sha256").update(JSON.stringify(["opencode", "key", key])).digest("hex")
+  assert.ok(!JSON.stringify(entries).includes(oldId) && !choice.includes(oldId))
+  assert.equal(await peer.accounts.finLoginName("opencode", choice), undefined)
   const overrides: Record<string, string>[] = [{ provider: "openai" }, { path }, { server: "https://example.com" }]
   for (const extra of overrides) {
     assert.equal(await peer.sync.apply([{ ...entry, signIn: { ...entry.signIn, payload: { ...entry.signIn.payload, ...extra } } }]), false)
   }
+  // An older owner publishes a digest. It cannot authorize a saved choice until the new owner proves continuity.
+  assert.ok(await peer.sync.apply([{ ...entry, id: oldId }]))
+  assert.equal(await peer.accounts.finLoginName("opencode", choice), undefined)
   assert.ok(await peer.sync.apply(entries))
+  assert.equal(await peer.accounts.finLoginName("opencode", choice), entry.account)
   assert.equal(await peer.sync.apply(entries), false)
   assert.equal(await peer.root.readSelection("opencode"), null)
   assert.equal((await peer.sync.list()).length, 0)
@@ -82,6 +94,7 @@ try {
   managed.close()
   await assert.rejects(peer.accounts.launch("opencode", base), /own login/)
   assert.ok(await peer.sync.apply([]))
+  assert.equal(await peer.accounts.finLoginName("opencode", choice), undefined)
   await assert.rejects(peer.accounts.launch("opencode", base), /being removed/)
   live.hold.release()
   await peer.accounts.completePendingRemovals()
@@ -91,6 +104,17 @@ try {
   assert.ok((await peer.accounts.env("opencode", base)).OPENCODE_API_KEY === base.OPENCODE_API_KEY)
   assert.ok((await readFile(path)).equals(before))
   assert.ok((await readFile(legacy, "utf8")) === file)
+  // An ID cannot be reused after withdrawal, even on a fresh host with no memory of the first publication.
+  const restarted = device("peer")
+  const replacement = randomUUID()
+  assert.equal(await restarted.sync.apply([{ ...entry, signIn: { ...entry.signIn, payload: { savedApiKey: replacement } } }]), false)
+  assert.equal(await restarted.accounts.finLoginName("opencode", choice), undefined)
+  await owner.capability.addApiKey!(entry.account, replacement)
+  assert.equal(await owner.accounts.finLoginName("opencode", choice), undefined)
+  const changed = await owner.sync.list()
+  assert.ok(changed.length === 1 && changed[0]?.id !== entry.id)
+  assert.ok(await restarted.sync.apply(changed))
+  assert.equal(await restarted.accounts.finLoginName("opencode", choice), undefined)
   console.log("OpenCode device keys, terminal isolation, selection and held withdrawal passed")
 } finally {
   process.env = saved

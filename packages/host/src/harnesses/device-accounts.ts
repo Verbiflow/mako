@@ -51,11 +51,12 @@ export interface DeviceAccountAdapter {
 
 const digest = (value: JsonValue) => createHash("sha256").update(stableJsonText(value)).digest("hex")
 const accountName = /^account-[a-f0-9]{8}$/
+const LoginId = z.lazy(() => z.uuidv4())
 const Origins = z.lazy(() => z.array(z.object({
   account: z.string().refine(name => accountName.test(name) || isApiKeyAccount(name)),
   scope: z.string(),
   id: z.string(),
-  login: z.uuidv4().optional(),
+  login: LoginId.optional(),
   written: z.string().optional(),
   previous: z.string().optional(),
 })))
@@ -112,7 +113,7 @@ async function bound(root: AccountRoot, login: string, id: string) {
 
 async function sourceLogin(root: AccountRoot, entry: LocalEntry) {
   const binding = entry.kind === "chain" ? digest([entry.id, entry.renewalFingerprint ?? entry.signIn.payload]) : entry.id
-  const login = z.uuidv4().parse(await bindOnce(join(root.path, ".device-logins", binding), randomUUID()))
+  const login = LoginId.parse(await bindOnce(join(root.path, ".device-logins", binding), randomUUID()))
   if (!await bound(root, login, entry.id)) throw new Error("The shared login changed.")
   return login
 }
@@ -372,7 +373,7 @@ export function deviceAccounts(
           continue
         }
         // A storage error must abort the snapshot instead of withdrawing a valid import.
-        if (opaque(capability, verified) && z.uuidv4().safeParse(entry.id).success) {
+        if (opaque(capability, verified) && LoginId.safeParse(entry.id).success) {
           if (await bound(root, entry.id, verified.id)) valid.push({ ...verified, login: entry.id })
         } else if (verified.id === entry.id) valid.push(verified)
       }

@@ -347,6 +347,8 @@ process.stdin.on("data", (chunk) => {
     await accounts.confirmAccountLogin!({ name: "platform", renew: false })
     await clearLoginPending(root.dir("antigravity", "platform"))
     const platform = (await accounts.listAccounts(null)).find((account) => account.name === "platform")
+    assert.equal(platform?.portableIdentity, undefined)
+    assert.ok(!JSON.stringify(platform).includes(keyFile), "a local service key path cannot be an account identifier")
     assert.deepEqual([platform?.label, platform?.plan, platform?.email, platform?.signedOut], ["my-project · us-central1", "Agent Platform", undefined, undefined])
     // agy keeps its own settings in the same file: they stay, and the sign-in's are put back at each launch.
     await writeFile(join(gemini, agySignInDirectory("platform"), "settings.json"), JSON.stringify({ auth: { type: "oauth-personal" }, ui: { theme: "dark" } }))
