@@ -143,6 +143,8 @@ test("old app data: an archived Thread's goes, its registered scratch and anythi
     await make(join(data, id, "t3bench"))
     await make(join(data, id, "scratch"))
   }
+  const recovery = join(data, archivedThread, ".dist.mako-removing-" + randomUUID())
+  await make(recovery)
   await writeFile(join(data, fresh, "t3bench", "new"), "written today")
   await writeFile(join(data, kept, ".keep"), "")
   await make(join(data, folder, "pool"))
@@ -166,6 +168,7 @@ test("old app data: an archived Thread's goes, its registered scratch and anythi
   const asked = [archivedThread, openThread, fresh, runningApp, kept].map((id) => by(join(data, id)))
   const outcome = await retention.reclaim([...asked, by(join(data, folder, "pool"))], "now")
   assert.equal(outcome.get(by(join(data, archivedThread)).id), true)
+  assert.equal(await exists(join(recovery, "payload")), true, "a previous removal is held for recovery")
   assert.equal(await exists(join(data, archivedThread, "t3bench")), false, "the archived Thread's old folder went")
   assert.equal(await exists(join(data, archivedThread, "scratch")), true, "its registered scratch is the scratch store's")
   for (const id of [openThread, fresh, runningApp, kept]) assert.equal(await exists(join(data, id, "t3bench")), true, `${id}'s stays`)

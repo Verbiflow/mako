@@ -5,7 +5,8 @@ import { ThreadIdSchema, type ThreadId } from "../contracts/thread-identity.js"
 import type { ReclaimClass, ReclaimItem } from "../contracts/storage.js"
 import { localWords } from "@mako/protocol/computer-words"
 import { hostLog } from "../base/host-log.js"
-import { diskFiles, removeTree } from "../base/physical-files.js"
+import { recoveryFolder, retirementTree, visitRetirement } from "./retirement-tree.js"
+import { diskFiles } from "../base/physical-files.js"
 import { OpenFileIndex } from "./open-file-index.js"
 import { TreeWalks, type FolderFacts } from "./tree-walks.js"
 
@@ -19,7 +20,6 @@ const RECENT_WALK_LIMIT = 20_000
 const RECENT_MS = 2 * 86_400_000
 /** A Thread's own folder in `thread-data` holds its registered scratch too, and the retirements under way of either. */
 const REGISTERED = new Set(["scratch"])
-const RETIRING = /^\.(?:scratch|data|app-data)-retiring-/
 /**
  * How old a look at open files and running apps may be when an item is removed against it. Removing many items used to
  * run lsof once for each: a person's OK for the 3,000 entries of one folder's app data was 3,000 runs.
@@ -208,7 +208,7 @@ export class AppDataRetention {
     const thread = ThreadIdSchema.safeParse(relative[0])
     let candidate: Candidate | undefined
     if (thread.success && relative.length === 1) candidate = await this.#threadCandidate(app.data, thread.data)
-    else if (!thread.success && relative.length === 2 && await lstat(item.path).then(() => true, () => false)) candidate = { app: app.data, path: item.path, parts: [item.path] }
+    else if (!thread.success && relative.length === 2 && !recoveryFolder(relative[1]!) && await lstat(item.path).then(() => true, () => false)) candidate = { app: app.data, path: item.path, parts: [item.path] }
     return candidate && this.#item(candidate, (await this.#facts([candidate], false))?.[0], look)
   }
 
@@ -218,7 +218,7 @@ export class AppDataRetention {
     if (!info.isDirectory() || info.isSymbolicLink()) return []
     const scratchRegistered = thread === undefined || (await this.#deps.registered?.(thread)) !== false
     const registered = (name: string) => REGISTERED.has(name) && scratchRegistered
-    return (await readdir(folder)).filter((name) => !registered(name) && !RETIRING.test(name) && name !== ".keep" && name !== ".DS_Store").sort().map((name) => join(folder, name))
+    return (await readdir(folder)).filter((name) => !registered(name) && !recoveryFolder(name) && name !== ".keep" && name !== ".DS_Store").sort().map((name) => join(folder, name))
   }
 
   async #threadCandidate(app: AppKey, thread: ThreadId): Promise<Candidate | undefined> {
@@ -317,12 +317,13 @@ export class AppDataRetention {
   async #remove(path: string): Promise<void> {
     const parent = path.slice(0, path.lastIndexOf(sep))
     const info = await lstat(path)
+    const tree = await retirementTree(path)
     const aside = join(parent, `.app-data-retiring-${randomUUID()}`)
     await rename(path, aside)
     const moved = await lstat(aside)
     if (moved.ino !== info.ino || moved.dev !== info.dev) throw new Kept("The folder changed as it was removed; it is kept aside for review.")
-    // Links inside are removed as links, never followed.
-    await removeTree(aside)
+    await visitRetirement(aside, tree, false)
+    await visitRetirement(aside, tree, true)
   }
 }
 

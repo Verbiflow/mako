@@ -12,7 +12,7 @@ function changed(): Error {
 }
 
 export function recoveryFolder(name: string): boolean {
-  return name.includes(".mako-removing-") || /^\.(mako|scratch|data)-retiring-/.test(name)
+  return name.includes(".mako-removing-") || name.startsWith(".retired-packages-") || /^\.(mako|scratch|data|app-data)-retiring-/.test(name)
 }
 
 // Moving the root changes its ctime. Descendants keep theirs, including a file overwritten in place
@@ -24,7 +24,7 @@ function stamp(info: BigIntStats, root: boolean): string {
 
 export async function retirementTree(path: string): Promise<Entry> {
   const root = await diskFiles.lstat(path, { bigint: true })
-  if (!root.isDirectory()) throw changed()
+  if (!root.isDirectory() && !root.isFile()) throw changed()
   // Bound the host's memory even for scratch full of tiny files.
   let remaining = 500_000
   async function read(folder: string, info: BigIntStats): Promise<Entry> {
