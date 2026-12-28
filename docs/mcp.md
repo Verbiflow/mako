@@ -43,9 +43,11 @@ in the tool description. For example, `worktree_bring` takes at most one of
 `entries`, `stayed` and `putBack`. Starting a `wait` needs a description even
 though listing and cancelling a wait do not. All three require a `clientKey`.
 
-Use `worktree_status.editsIn` to decide whether to move. A Session already
-in this Thread's worktree gets its folder and branch before `worktree_move`
-validates a requested branch or base. A Session in another Thread's worktree
+Use `worktree_status.editsIn` to decide whether to move. The default status
+uses one fresh inventory of ignored paths for the count, carried paths and
+missing files. Literal recipe paths and their descendants match directly.
+If already in this Thread's worktree, continue there. To switch branches,
+commit tracked changes and call `worktree_move` with an unused branch name. A Session in another Thread's worktree
 can still move out. For a move across several repositories omit `base` so
 each starts at its own commit.
 
