@@ -278,12 +278,12 @@ export class CopyReader {
       if (!unit) return null
       const hashes = currentVersions(unit.versions).flatMap(versionChunks)
       if (!hashes.length || hashes.length > 16_384) return null
-      // What it reads is kept, under the store's bounds, so the next open reads only what changed.
-      // A scan must still publish after any earlier restore of this Session.
-      const saving = this.#saving.get(key)
-      if (saving) await saving.catch(() => undefined)
+      // Capture priority and age at the head. Waiting for this Session's restore
+      // must not make the scan newer than another Session opened in the meantime.
       const order = ++this.#sequence
       const manifest = this.#manifestOf(head.through, currentVersions(unit.versions))
+      const saving = this.#saving.get(key)
+      if (saving) await saving.catch(() => undefined)
       await this.#publish(() => this.#keep(key, manifest, order, true))
       const { chunks } = await this.#chunks(remote, [hashes[0]!])
       const first = chunks.get(hashes[0]!)!
