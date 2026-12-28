@@ -163,6 +163,10 @@ export function openHarnesses({ host, appRoot, userRoot, catalog, live, emit, jo
   jobs.every("release-timelines", 60 * 60_000, () => releases.refresh(), { firstAfterMs: 60_000 })
   const { accounts } = host
   accounts.usage.onChange((harness, name, usage) => emit({ type: "account-usage", harness, name, usage }))
+  accounts.onCatalogChange((harness, name) => emit({ type: "account-catalog", harness, name }))
+  const cooldownChanged = (harness: string, name: string) => emit({ type: "account-cooldown", harness, name })
+  accounts.cooldowns.onRefused(cooldownChanged)
+  accounts.cooldowns.onRoom(cooldownChanged)
   accounts.watchElsewhere(jobs, [subscribed])
   const usageShown = jobs.demand("a usage surface is shown")
   const usageViewers = new UsageViewers(usageShown, windowStream)
@@ -177,7 +181,13 @@ export function openHarnesses({ host, appRoot, userRoot, catalog, live, emit, jo
     loaders: () => host.profiles.list(),
     env: (harness) => accounts.env(harness, process.env),
     installed,
-    profiles,
+    profiles: {
+      signInChanged: (harness) => {
+        accounts.catalogChanged(harness)
+        return profiles.signInChanged(harness)
+      },
+      recheck: (harness, every) => profiles.recheck(harness, every),
+    },
   })
   jobs.every("harness-sign-ins", SIGN_IN_CHECK_MS, () => signIns.check(), { needs: [subscribed] })
   return {
@@ -237,7 +247,7 @@ export function declareHarnessMethods(methods: MethodTable, { harnesses, workspa
   }
   /* Harness accounts: several logins per CLI, Orca-style isolated homes. */
   const { accounts, logins } = harnesses
-  methods.handle("mako:accounts", () => accounts.catalog())
+  methods.handle("mako:accounts", (harness?: string) => accounts.catalog(harness))
   methods.handle("mako:account-login-start", (harness: AccountHarness, renew?: string) => logins.start(harness, renew))
   methods.handle("mako:account-kind-login-start", (harness: AccountHarness, kind: AccountLoginKind) => logins.start(harness, undefined, kind))
   methods.handle("mako:account-login-wait", (id: string) => logins.wait(id))

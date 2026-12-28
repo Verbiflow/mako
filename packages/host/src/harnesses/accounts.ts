@@ -222,6 +222,7 @@ export class HarnessAccounts {
   private readonly underWay = new Map<string, Set<{ account: string | null; all: boolean; done: Promise<void> }>>()
   /** Serializes identity mutations per provider so selecting and deleting cannot race. */
   private readonly mutations = new Map<string, Promise<unknown>>()
+  private readonly catalogListeners = new Set<(harness: string, name?: string) => void>()
   private readonly removalListeners = new Set<(harness: string, name: string, event: AccountRemovalEvent) => void>()
   /** Hear each round of `watchShown` that read an account anew. */
   private readonly shownRoundListeners = new Set<() => void>()
@@ -255,6 +256,17 @@ export class HarnessAccounts {
 
   /* ------------------------------------------------------------ listing */
 
+  /** No name means the selected login or the harness's own store changed. */
+  onCatalogChange(listener: (harness: string, name?: string) => void): () => void {
+    this.catalogListeners.add(listener)
+    return () => this.catalogListeners.delete(listener)
+  }
+
+  catalogChanged(harness: string, name?: string): void {
+    if (name) this.usage.forget(harness, name)
+    for (const listener of this.catalogListeners) listener(harness, name)
+  }
+
   async list(): Promise<HarnessAccount[]> {
     const lists = await Promise.all(this.capabilities.list().map((capability) => this.capabilityAccounts(capability, "catalog")))
     const accounts = lists.flat()
@@ -283,7 +295,12 @@ export class HarnessAccounts {
     return capability?.mode === "selectable" && (await this.capabilityAccounts(capability)).some((account) => account.name === name && usableAccount(account))
   }
 
-  async catalog(): Promise<AccountCatalog> {
+  async catalog(harness?: string): Promise<AccountCatalog> {
+    if (harness !== undefined) {
+      const accounts = await this.harnessAccounts(harness)
+      this.usage.noteIdentities(accounts)
+      return { providers: [], accounts }
+    }
     return {
       providers: this.capabilities.list().map((capability) => {
         const info: AccountProviderInfo = {
@@ -342,6 +359,7 @@ export class HarnessAccounts {
       try { await this.root.writeSelection(harness, name) }
       catch (error) { await capability.removeAccount(name); throw error }
     })
+    this.catalogChanged(harness, name)
   }
 
   async capture(harness: AccountHarness, name: string): Promise<void> {
@@ -350,8 +368,8 @@ export class HarnessAccounts {
       if (!capability.captureAccount)
         throw new Error(`${capability.label} logins can't be copied. Add the account by signing in.`)
       await capability.captureAccount(name)
-      this.usage.forget(harness, name)
     })
+    this.catalogChanged(harness, name)
   }
 
   /* ------------------------------------------------------------ removal */
@@ -391,6 +409,7 @@ export class HarnessAccounts {
       hostLog("accounts", "removal waits for work on the account", { harness, holders: this.holds.holders(harness, name).length })
       this.reportRemoval(harness, name, outcome)
     }
+    if (outcome.status === "removed") this.catalogChanged(harness, name)
     return outcome
   }
 
@@ -499,6 +518,7 @@ export class HarnessAccounts {
       return { result, receipt }
     })
     // The account mutation is released before a resumed session tries to launch on it.
+    if (result.status === "added" || result.status === "renewed") this.catalogChanged(harness, result.name)
     if (receipt) this.signIns.publish(receipt)
     return result
   }
@@ -555,7 +575,7 @@ export class HarnessAccounts {
 
   /** `null` is the CLI's ordinary login, the one a terminal signs in to. */
   async select(harness: AccountHarness, name: string | null): Promise<void> {
-    return this.changing(harness, null, async () => {
+    await this.changing(harness, null, async () => {
       const capability = this.selectable(harness)
       if (name !== null) {
         this.refuseRemoving(harness, name)
@@ -563,6 +583,7 @@ export class HarnessAccounts {
       }
       await this.root.writeSelection(harness, name)
     })
+    this.catalogChanged(harness)
   }
 
   /**

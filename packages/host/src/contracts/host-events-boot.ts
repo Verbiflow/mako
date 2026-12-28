@@ -327,6 +327,9 @@ type HostEventBody =
     }
   /** A native resume (the thread's own CLI) started, finished, or failed. */
   | { type: "thread-run"; run: ThreadRunState }
+  /** The account list moved. A wake may have missed changes on any harness. */
+  | { type: "account-catalog"; harness?: string; name?: string }
+  | { type: "account-cooldown"; harness: string; name: string }
   /** A turn on this harness ended; its accounts' plan limits have moved. */
   | { type: "account-usage-spent"; harness: string; name?: string }
   | { type: "account-usage"; harness: string; name: string; usage: AccountUsage }

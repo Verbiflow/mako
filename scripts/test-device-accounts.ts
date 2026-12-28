@@ -274,6 +274,8 @@ else process.exit(1)
   await signIn("source-only")
   const renewed = await source.sync().list()
   process.env.GEMINI_HOME = targetGemini
+  const edits: string[] = []
+  const unsubscribe = destination.accounts.onCatalogChange((provider, name) => edits.push(provider + ":" + name))
   assert.ok(await target.apply(renewed))
   assert.ok(JSON.stringify(before) !== JSON.stringify(await claude.cloudSignIn?.export(launched)))
   assert.equal(await target.apply(renewed), false)
@@ -282,6 +284,8 @@ else process.exit(1)
   await signIn(key())
   assert.equal(await source.accounts.finLoginName("antigravity", choiceFor("antigravity", first)), undefined, "same email and method cannot authorize a replacement")
   process.env.GEMINI_HOME = targetGemini
+  unsubscribe()
+  assert.deepEqual(edits, ["claude:" + second], "only the changed peer login needs a fresh reading")
   await assert.rejects(destination.sync("first", () => false).apply([]))
   assert.ok(await target.isImported("claude", second))
   await destination.keys.store(first).save({ ...saved, apiKey: key() })

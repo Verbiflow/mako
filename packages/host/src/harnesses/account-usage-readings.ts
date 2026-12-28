@@ -48,7 +48,7 @@ export class AccountUsageReadings {
   /** Effective credential equality remains host-only, independent of display name/email. */
   private readonly revisions = new Map<string, string>()
   /** Who each `harness:name` was signed in as when the accounts were last listed. */
-  private readonly identities = new Map<string, string>()
+  private readonly identities = new Map<string, { label: string; principal?: string }>()
   private readonly listeners = new Set<(harness: string, name: string, usage: AccountUsage) => void>()
   /** Told every good reading as it's kept, moved or not: what ends a cooldown early (`AccountCooldowns`). */
   private readonly readers = new Set<(harness: string, name: string, usage: Extract<AccountUsage, { status: "ok" }>) => void>()
@@ -280,7 +280,7 @@ export class AccountUsageReadings {
       if (!usage.windows.length) return []
       return [{
         harness,
-        account: (this.identities.get(key) || name).slice(0, 256),
+        account: (this.identities.get(key)?.label || name).slice(0, 256),
         ...usage.plan && { plan: usage.plan.slice(0, 64) },
         readAt: Math.round(usage.readAt ?? Date.now()),
         windows: usage.windows.filter((window) => Number.isFinite(window.usedPercent)).slice(0, 16).map((window) => ({ usedPercent: Math.min(10_000, Math.max(0, window.usedPercent)), windowMinutes: Math.max(0, Math.round(window.windowMinutes)), resetsAt: window.resetsAt === null ? null : Math.max(0, Math.round(window.resetsAt)), ...window.scope && { scope: window.scope.slice(0, 64) } })),
@@ -292,7 +292,7 @@ export class AccountUsageReadings {
   heldOf(harness: string, name: string): { usage: Extract<AccountUsage, { status: "ok" }>; identity?: string } | undefined {
     const key = `${harness}:${name}`
     const usage = this.lastGood.get(key)
-    const identity = this.identities.get(key)
+    const identity = this.identities.get(key)?.label
     return usage && { usage, ...(identity && { identity }) }
   }
 
@@ -305,10 +305,11 @@ export class AccountUsageReadings {
   noteIdentities(accounts: readonly HarnessAccount[]): void {
     for (const account of accounts) {
       const key = `${account.harness}:${account.name}`
-      const identity = account.email ?? account.plan ?? ""
+      const label = account.email ?? account.plan ?? ""
+      const principal = account.portableIdentity ?? account.identity
       const known = this.identities.get(key)
-      if (known !== undefined && known !== identity) this.forgetKey(key)
-      this.identities.set(key, identity)
+      if (account.missing || (known && (known.label !== label || known.principal !== principal))) this.forgetKey(key)
+      this.identities.set(key, { label, principal })
     }
   }
 
@@ -344,9 +345,9 @@ export class AccountUsageReadings {
 
   private readNative(capability: ProviderAccountCapability | undefined, provider: string, name: string): Promise<AccountUsage> {
     if (!capability) return Promise.resolve({ status: "unavailable", detail: `Native usage is unavailable for ${provider}` })
-    return capability.accountUsage(name).catch((error) => ({
+    return capability.accountUsage(name).catch(() => ({
       status: "error" as const,
-      detail: error instanceof Error ? error.message : String(error),
+      detail: "The provider could not report usage.",
     }))
   }
 

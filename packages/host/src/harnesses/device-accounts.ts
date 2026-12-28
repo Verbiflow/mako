@@ -329,12 +329,15 @@ export function deviceAccounts(
           await adapter.update(name, next.signIn)
           delete origin.previous
           await save()
-          accounts.usage.forget(harness, name)
+          accounts.catalogChanged(harness, name)
           changed = true
           continue
         }
         ensureCurrent()
-        if (await accounts.withdrawImport(capability, name, digest([here.id, stamp]))) changed = true
+        if (await accounts.withdrawImport(capability, name, digest([here.id, stamp]))) {
+          accounts.catalogChanged(harness, name)
+          changed = true
+        }
         if (removing(harness, name)) {
           wanted.delete(origin.login ?? origin.id)
           continue
@@ -374,6 +377,7 @@ export function deviceAccounts(
       if (entry.kind === "key" && key && capability.addApiKey && capability.cloudSignIn?.keySignIn) await capability.addApiKey(name, key)
       else if (adapter) await adapter.create(name, entry.signIn)
       else throw new Error("This harness cannot import the sign-in.")
+      accounts.catalogChanged(harness, name)
       changed = true
     }
     return changed

@@ -1073,6 +1073,7 @@ export class CloudSignInSync {
   /** A sign-in from another device written here: no longer waiting on a store, and its harness's models read again. */
   #landed(harness: CloudSignInHarness): void {
     if (this.#storeless.delete(harness)) hostLog("cloud", "a sign-in that waited for its harness's store was written", { harness })
+    this.#accounts.catalogChanged(harness)
     this.#arrived(harness)
   }
 
