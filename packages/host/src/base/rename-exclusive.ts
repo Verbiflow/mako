@@ -41,7 +41,7 @@ async function windowsMove(from: string, to: string): Promise<string> {
       return (await hostCommand(helper, ["publish", from, to], { windowsHide: true })).stdout.trim()
     } catch (error) {
       if (!(error instanceof Error && "code" in error && error.code === 2 && "stderr" in error &&
-        typeof error.stderr === "string" && error.stderr.startsWith("usage: mako-windows sid | machine | holders "))) throw error
+        String(error.stderr).startsWith("usage: mako-windows sid | machine | holders "))) throw error
     }
   }
   const { stdout } = await hostCommand(windowsPowerShell(), ["-NoProfile", "-NonInteractive", "-Command", windows], {
