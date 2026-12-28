@@ -542,10 +542,24 @@ test("every device reads a copy the same way: its current versions at once, the 
     now += 10_000
     owner.scope(scope)
     await owner.settled()
+    const load = store.chunks.bind(store)
+    const lookedUp = []
+    store.chunks = hashes => {
+      lookedUp.push(...hashes)
+      return load(hashes)
+    }
     const next = await phone.open("d-studio", "claude", "s-1")
     assert.notEqual(next, copy)
     assert.equal((await next.page(undefined, 1)).entries[0].id, "e-1000")
     assert.equal(copy.total, 1000, "the version paged through stays as it was")
+    assert.equal(next.whole, false, "opening the newest page leaves earlier lines to the fill")
+    await next.fill()
+    assert.deepEqual((await next.read()).entries, entries)
+    assert.deepEqual((await copy.read()).entries, whole.entries)
+    const previous = versionChunks(copy.manifest)
+    const unchanged = versionChunks(next.manifest).filter((hash, index) => previous[index] === hash)
+    assert.ok(unchanged.length > copy.tailChunks)
+    assert.equal(lookedUp.filter(hash => unchanged.includes(hash)).length, 0, "unchanged chunks already held never cross storage again")
 
     // The account out of reach: a reader that's never read it opens what this one kept, as it was last read.
     asked.down = true

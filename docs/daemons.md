@@ -140,6 +140,11 @@ that's online is read live.
 Captures of Sessions outside the scope (the backfill's) look at nothing, and
 captures during a look are looked at together after it, one look at a time.
 
+On refresh the receiver shares unchanged chunks with the previous in-memory view of the
+same Session if its manifest is still saved. Each byte range must match the new manifest
+by position and hash. The new view reads its own header and indexes only the tail on
+open. A window paging back through the previous view keeps its original lines.
+
 When another device pages back through a saved copy, `HeldCopy` indexes line
 starts from the end. A page and a background fill can finish in either order.
 Each adds only the chunks that now connect to the ones already indexed. The

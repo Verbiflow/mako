@@ -368,7 +368,15 @@ export class CopyReader {
       return null
     }
     const held = this.#held.get(key)?.copy
-    const copy = held && held.manifest.through === manifest.through && held.manifest.chunks === manifest.chunks ? held : new HeldCopy(manifest, (hashes) => this.#chunks(remote, hashes), (level, message, fields) => this.#log(level, message, { device, harness, nativeId, ...fields }))
+    let copy: HeldCopy
+    if (held && held.manifest.through === manifest.through && held.manifest.chunks === manifest.chunks) copy = held
+    else {
+      // A large Session opened elsewhere in the window can evict the saved manifest before
+      // the in-memory view. In that case refill storage too so the new copy opens offline.
+      const previous = held && (await this.#store.manifest(key))?.chunks === held.manifest.chunks ? held : undefined
+      copy = new HeldCopy(manifest, hashes => this.#chunks(remote, hashes),
+        (level, message, fields) => this.#log(level, message, { device, harness, nativeId, ...fields }), previous)
+    }
     const fetched = { chunks: 0, bytes: 0 }
     copy.counting(fetched)
     await copy.ready()
@@ -510,11 +518,13 @@ export class HeldCopy {
   #counted: { chunks: number; bytes: number } | undefined
   #filling: Promise<void> | undefined
 
-  constructor(manifest: CopyManifest, load: CopyChunks, log: CopyLog) {
+  constructor(manifest: CopyManifest, load: CopyChunks, log: CopyLog, previous?: HeldCopy) {
     this.manifest = manifest
     this.#hashes = versionChunks(manifest)
     this.#from = this.#hashes.length
-    this.#bodies = this.#hashes.map(() => undefined)
+    // A growing Session usually changes only the header and the last few chunks. Share
+    // immutable bytes at matching hashes, never the old header, line offsets or parsed text.
+    this.#bodies = this.#hashes.map((hash, index) => previous && previous.#hashes[index] === hash ? previous.#bodies[index] : undefined)
     this.#load = load
     this.#log = log
   }
@@ -553,7 +563,8 @@ export class HeldCopy {
   async ready(): Promise<void> {
     if (this.#header) return
     const last = this.#hashes.length
-    await this.#hold([0, ...range(Math.max(0, last - this.tailChunks), last)])
+    const from = Math.max(0, last - this.tailChunks)
+    await this.#hold([0, ...range(from, last)])
     // A header longer than its first chunk (a long title): the chunks after it until its line ends.
     let through = 0
     while (!this.#bodies[through]!.includes(NEWLINE) && through + 1 < last) await this.#hold([++through])
@@ -561,7 +572,8 @@ export class HeldCopy {
     const end = head.indexOf(NEWLINE)
     this.#header = CopyHeaderSchema.parse(JSON.parse(decoder.decode(end < 0 ? head : head.subarray(0, end))))
     this.#total = this.#header.total
-    this.#indexTail()
+    // Even when the previous version was filled, only index the newest page on open.
+    this.#indexTail(from <= through + 1 ? 0 : from)
   }
 
   /** The entries ending before `before` (the newest when it isn't given), at most `limit`: chunks read back as far as it reaches. */
@@ -627,14 +639,14 @@ export class HeldCopy {
       const from = this.#from
       const to = Math.max(0, from - step)
       for (let at = to; at < from; at += RECORD_ASK_HASHES) await this.#hold(range(at, Math.min(from, at + RECORD_ASK_HASHES)))
-      this.#indexTail()
+      this.#indexTail(to === 1 ? 0 : to)
       step *= 2
     }
   }
 
   /** A fill and a page may finish in either order. Index only newly contiguous chunks, once, from the end. */
-  #indexTail(): void {
-    while (this.#from > 0 && this.#bodies[this.#from - 1]) {
+  #indexTail(until: number): void {
+    while (this.#from > until && this.#bodies[this.#from - 1]) {
       const chunk = --this.#from
       const body = this.#bodies[chunk]!
       this.#text = undefined
