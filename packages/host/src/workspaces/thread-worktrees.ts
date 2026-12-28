@@ -27,7 +27,7 @@ import { checkoutStatuses, previewDiffs, projectRepositories, type CheckoutStatu
 import { CheckoutBorrowing } from "./checkout-borrowing.js"
 import type { SharedInstalls } from "./shared-installs.js"
 import { carryOutputs, outputNames, removeBelowAgents, withInstructionFiles, type CheckoutSetup, type OutputsCarry } from "./worktree-carry.js"
-import { commonDirOf, gitFileText, GitError, NO_INDEX_REFRESH, numstatEntries, untrackedLines, type Git } from "@mako/git"
+import { commonDirOf, gitFileText, GitError, NO_INDEX_REFRESH, numstatEntries, parseStatus, untrackedLines, type Git } from "@mako/git"
 import { locateGitDir } from "../base/checkout-location.js"
 import { CommitAnswers, WorktreeSummaryCache, type HeldPoint, type HeldSummary, type SummaryMemory } from "./worktree-summary-cache.js"
 import { storedRefs, WorktreeSizes } from "./worktree-status.js"
@@ -858,46 +858,108 @@ export class ThreadWorktreeService {
     this.wanted.set(conversationId, wanted)
   }
 
+  private async switchState(checkout: string, member: ThreadWorktree) {
+    const wrong = `The checkout changed at ${member.path}. Restore the original worktree before switching.`
+    const physical = await realpath(checkout)
+    if (worktreePathKey(join(await realpath(dirname(checkout)), basename(checkout))) !== worktreePathKey(physical)) throw new Error(wrong)
+    const dir = await this.checkMember(checkout, physical, member, wrong)
+    const status = await this.git.run({
+      cwd: member.path, read: true,
+      args: ["status", "--porcelain=v2", "--branch", "--no-ahead-behind", "--untracked-files=no", "--no-renames", "-z"],
+    })
+    const { head, entries } = parseStatus(status.stdout)
+    if (status.truncated || !head.oid) throw new Error(`Cannot verify the branch and index in ${member.path}.`)
+    const changes = [
+      entries.some(entry => entry.index || entry.conflicted) && "staged or conflicted changes",
+      entries.some(entry => entry.worktree) && "unstaged changes",
+    ].filter(Boolean).join(" and ")
+    // Porcelain also spells a real branch named "(detached)" this way.
+    let branch = head.branch
+    if (branch === null) {
+      const ref = await this.git.run({ cwd: member.path, args: ["symbolic-ref", "--quiet", "HEAD"], codes: [1], read: true })
+      if (ref.code === 0) branch = ref.stdout.toString("utf8").trim().replace(/^refs\/heads\//, "")
+    }
+    const description = `${branch ?? "detached HEAD"} at ${head.oid} with ${changes || "a clean index and tracked files"}`
+    return { dir, branch, tip: head.oid, dirty: entries.length > 0, description }
+  }
+
   /**
    * Moves this conversation's Thread onto a new branch inside the worktree it already has, every repository of it at
    * once, from `base` (a ref each one resolves) or where each is now: a Thread keeps one worktree per device, so a move
    * out of it would make a second. Its repositories must have nothing uncommitted, which would otherwise ride onto the
-   * new branch. Answers what it did; throws, changing nothing, with what to do instead.
+   * new branch. A failed move reports any branches left behind for recovery.
    */
   async switchBranch(conversationId: string, wanted: { branch: string; base?: string }): Promise<string> {
     const current = this.threadCheckout(conversationId)
     if (!current) throw new Error("This Thread has no worktree of its own here to switch.")
     const { branch, base } = wanted
     if (current.branch === branch) throw new Error(`This Thread's worktree is on ${branch} already: continue here.`)
-    const members = current.worktrees.map((worktree) => ({ path: worktree.path, repoRoot: worktree.repoRoot, name: relative(current.path, worktree.path) || basename(worktree.path) }))
+    const members = current.worktrees.map((worktree) => ({ ...worktree, name: relative(current.path, worktree.path) || basename(worktree.path) }))
     await this.checkBranchName(members[0]!.path, branch)
+    const bases = new Map<string, string>()
+    type State = Awaited<ReturnType<typeof this.switchState>>
+    const plan: Array<{ member: ThreadWorktree; before: State; target: string }> = []
     for (const member of members) {
+      const before = await this.switchState(current.path, member)
+      if (before.branch !== null && before.branch !== current.branch)
+        throw new Error(`Check ${member.path} before switching. Expected ${current.branch}, found ${before.description}.`)
+      let target = before.tip
       if (await this.hasBranch(member.repoRoot, branch))
         throw new Error(`${branch} already exists in ${member.name}. worktree_move makes a new branch; name another, or start a Fin with agents_start and workspace.branch to work on that one.`)
-      if (base !== undefined && !(await this.git.succeeds(member.path, ["rev-parse", "--verify", "--quiet", "--end-of-options", `${base}^{commit}`])))
-        throw new Error(`${base} isn't a commit, branch or tag in ${member.name}${members.length > 1 ? `; a base names a ref every repository of this project has (${members.map((each) => each.name).join(", ")}), or leave base out to branch from where each is` : ""}.`)
-      if (await this.git.readOutput(member.path, ["status", "--porcelain", "--untracked-files=no"]))
-        throw new Error(`${member.name} has uncommitted changes, which would ride onto ${branch}. Commit them on ${current.branch} first, then move.`)
-    }
-    // Every repository moves or none does: one that refuses puts the ones already switched back where they were, so the
-    // worktree is never on two branches at once.
-    const bases = new Map<string, string>()
-    const switched: Array<{ path: string; was: string; at: string }> = []
-    try {
-      for (const member of members) {
-        const [was, at] = await Promise.all([this.git.output(member.path, ["rev-parse", "--abbrev-ref", "HEAD"]), this.git.output(member.path, ["rev-parse", "HEAD"])])
-        await this.git.output(member.path, ["switch", "--no-track", "-c", branch, ...(base === undefined ? [] : [base])])
-        switched.push({ path: member.path, was, at })
-        bases.set(member.path, await this.git.output(member.path, ["rev-parse", "HEAD"]))
+      if (base !== undefined) {
+        target = await this.git.output(member.path, ["rev-parse", "--verify", "--quiet", "--end-of-options", `${base}^{commit}`]).catch(() => "")
+        if (!target)
+          throw new Error(`${base} isn't a commit, branch or tag in ${member.name}${members.length > 1 ? `; a base names a ref every repository of this project has (${members.map((each) => each.name).join(", ")}), or leave base out to branch from where each is` : ""}.`)
       }
+      if (before.dirty)
+        throw new Error(`${member.name} has uncommitted changes, which would ride onto ${branch}. Commit them on ${current.branch} first, then move.`)
+      bases.set(member.path, target)
+      plan.push({ member, before, target })
+    }
+    type Step = typeof plan[number]
+    const verify = async ({ member, before, target }: Step, moved: boolean) => {
+      const state = await this.switchState(current.path, member)
+      if (state.dirty || state.dir !== before.dir || state.branch !== (moved ? branch : before.branch) || state.tip !== (moved ? target : before.tip))
+        throw new Error(`The checkout changed at ${member.path}. Found ${state.description}.`)
+    }
+    // Git can update the index before failing to create a ref, or switch successfully before a hook fails.
+    // Never try to undo a command whose outcome is uncertain.
+    const switched: Step[] = []
+    let attempted: Step | undefined
+    try {
+      for (const step of plan) {
+        await verify(step, false)
+        attempted = step
+        await this.git.output(step.member.path, ["switch", "--no-overwrite-ignore", "--no-track", "-c", branch, step.target])
+        switched.push(step)
+        attempted = undefined
+      }
+      for (const step of plan) await verify(step, true)
       this.threads.rebranchWorktree(current.path, branch, bases)
     } catch (error) {
-      for (const back of switched.reverse()) {
-        const restored = await this.git.succeeds(back.path, back.was === "HEAD" ? ["switch", "--detach", back.at] : ["switch", back.was])
-        if (restored) await this.git.succeeds(back.path, ["branch", "-D", branch])
-        else hostLog("worktrees", "a repository couldn't go back to its branch after a move failed", { checkout: back.path, branch: back.was })
+      const recovery: string[] = []
+      const inspect = async ({ member, before }: Step) => {
+        const actual = await this.switchState(current.path, member).then(state => state.description, () => "checkout could not be verified")
+        recovery.push(`Check ${member.path} before returning to ${before.branch ?? before.tip}. Originally ${before.description}. Now ${actual}.`)
       }
-      throw error
+      if (attempted) await inspect(attempted)
+      // Keep the new refs because another writer may have advanced or borrowed one before we get back to it.
+      if (switched.length) recovery.push(`Kept ${branch} in ${switched.map(({ member }) => member.path).join(", ")}.`)
+      for (const step of switched.reverse()) {
+        const { member, before } = step
+        try {
+          if (before.branch !== null && await this.git.readOutput(member.path, ["rev-parse", "--verify", `refs/heads/${before.branch}`]) !== before.tip)
+            throw new Error(`${before.branch} changed during the move.`, { cause: error })
+          await verify(step, true)
+          await this.git.output(member.path, ["switch", "--no-overwrite-ignore", ...(before.branch === null ? ["--detach", before.tip] : [before.branch])])
+          await verify(step, false)
+        } catch (failure) {
+          await inspect(step)
+          recovery.push(failure instanceof Error ? failure.message : String(failure))
+        }
+      }
+      if (!recovery.length) throw error
+      throw new Error(`${error instanceof Error ? error.message : String(error)}\n${recovery.join("\n")}`, { cause: error })
     }
     hostLog("worktrees", "a Thread's worktree moved onto a new branch where it is", { checkout: current.path, from: current.branch, to: branch, repositories: members.length })
     return `This Thread's worktree, ${current.path}, is on ${branch} now${base === undefined ? `, from where ${current.branch} was` : `, from ${base}`}${members.length > 1 ? ` in ${members.map((each) => each.name).join(" and ")}` : ""}. Continue here; ${current.branch} keeps its commits.`
@@ -993,18 +1055,20 @@ export class ThreadWorktreeService {
     const physical = await realpath(checkout)
     if (!worktreeIn(members, cwd) || !pathInside(physical, await realpath(cwd)) ||
         worktreePathKey(join(await realpath(dirname(checkout)), basename(checkout))) !== worktreePathKey(physical)) throw new Error(wrong)
-    // Read Git afresh. A folder recreated at a remembered path can now be
-    // another clone, even with the same remote and branch.
-    for (const member of members) {
-      const expected = join(physical, relative(checkout, member.path))
-      if (checkoutOf(member) !== checkout || !pathInside(physical, expected) ||
-          worktreePathKey(await realpath(member.path)) !== worktreePathKey(expected)) throw new Error(wrong)
-      const [root, common, dir] = (await this.git.readOutput(member.path,
-        ["rev-parse", "--path-format=absolute", "--show-toplevel", "--git-common-dir", "--git-dir"])).split("\n")
-      const source = await this.git.readOutput(member.repoRoot, ["rev-parse", "--path-format=absolute", "--git-common-dir"])
-      if (!dir || !sameFolder(root, member.path) || !sameFolder(common, source) || sameFolder(dir, common) ||
-          !sameFolder(resolve(dir, (await readFile(join(dir, "gitdir"), "utf8")).trim()), join(member.path, ".git"))) throw new Error(wrong)
-    }
+    for (const member of members) await this.checkMember(checkout, physical, member, wrong)
+  }
+
+  // A folder recreated at a remembered path can be another clone, even with the same remote and branch.
+  private async checkMember(checkout: string, physical: string, member: ThreadWorktree, wrong: string): Promise<string> {
+    const expected = join(physical, relative(checkout, member.path))
+    if (checkoutOf(member) !== checkout || !pathInside(physical, expected) ||
+        worktreePathKey(await realpath(member.path)) !== worktreePathKey(expected)) throw new Error(wrong)
+    const [root, common, dir] = (await this.git.readOutput(member.path,
+      ["rev-parse", "--path-format=absolute", "--show-toplevel", "--git-common-dir", "--git-dir"])).split("\n")
+    const source = await this.git.readOutput(member.repoRoot, ["rev-parse", "--path-format=absolute", "--git-common-dir"])
+    if (!dir || !sameFolder(root, member.path) || !sameFolder(common, source) || sameFolder(dir, common) ||
+        !sameFolder(resolve(dir, (await readFile(join(dir, "gitdir"), "utf8")).trim()), join(member.path, ".git"))) throw new Error(wrong)
+    return dir
   }
 
   /** The checkout of the Thread this conversation's journal joined, on this device. */
