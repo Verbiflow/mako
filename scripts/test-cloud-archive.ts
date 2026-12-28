@@ -138,6 +138,9 @@ function row(fields: Partial<ListedSession> = {}): ListedSession {
 }
 const ROWS = [row(), row({ nativeId: undefined }), row({ capture: { path: "/codex/n-9.jsonl" } }), row({ runsOn: { kind: "cloud", threadId: "t-ffffffffffffffff" } })]
 const INPUTS = listedArchiveInputs(ROWS, THREAD)
+for (const state of ["working", "waiting", "moving"] as const)
+  assert.throws(() => listedArchiveInputs([...ROWS, row({ state })], THREAD), /Wait for this Thread/)
+assert.throws(() => listedArchiveInputs([row({ background: 2 })], THREAD), /Wait for this Thread/)
 
 // The account's list says what the machine packs: the conversations whose harness started there, and their folder.
 assert.deepEqual(INPUTS, { conversations: [ROWS[0]!.conversation], folder: FOLDER }, "one never started, one Mako there never opened and another Thread's are left out")

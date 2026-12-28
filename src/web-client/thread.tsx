@@ -36,7 +36,7 @@ import { openingSession, sessionTarget, ownerOf, sessionListRows, subtitle, type
 import { Sheet, SheetScroll } from "./sheet"
 import { startingWhere } from "./started"
 import { useThread } from "./use-thread"
-import { archiveAndSay } from "./archive-thread"
+import { archiveBlocked, archiveAndSay } from "./archive-thread"
 import { useSyncing } from "./syncing"
 import { useDelayedStatus } from "./delayed-status"
 import { useBranchOpening } from "./replies"
@@ -470,7 +470,7 @@ export function ThreadActions({ thread, session, onArchived, onAdd, desk = false
               Copy diagnostics
             </MenuItem>
           ) : null}
-          <MenuItem onSelect={archive} className={item}>
+          <MenuItem disabled={archiveBlocked(thread)} onSelect={archive} className={item}>
             <ArchiveIcon className={glyph} />
             Archive
           </MenuItem>

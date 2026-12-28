@@ -1,9 +1,14 @@
 import { toast } from "sonner"
-import { archiveAnywayWords } from "@mako/host/contracts/cloud-archive"
+import { ARCHIVE_BUSY } from "@mako/host/contracts/thread-lifecycle"
+import { archiveAnywayWords, listedArchiveBlocked } from "@mako/host/contracts/cloud-archive"
 import { ACTION_TOAST_MS } from "@/lib/toast-duration"
 import { createHook, createStore } from "@/state/store"
 import type { WebClient } from "./client"
 import type { WebThread } from "./threads"
+
+export function archiveBlocked(thread: WebThread): boolean {
+  return thread.sessions.some(({ row, waiting }) => listedArchiveBlocked(row) || waiting.length > 0)
+}
 
 /** How a Thread's archive went: done, or refused in its owner's words (`anyway`: its machine couldn't start). */
 type ArchiveOutcome = { kind: "archived" } | { kind: "refused"; reason: string; anyway: boolean }
@@ -17,6 +22,8 @@ const ARCHIVE_STEP_WORDS = { packing: "Saving its work…", ending: "Ending its 
  * of them. Throws when its owner can't be reached (a Mac that's off says so).
  */
 export async function archiveThread(client: WebClient, thread: WebThread, options: { anyway?: boolean; step?: (words: string) => void } = {}): Promise<ArchiveOutcome> {
+  if (archiveBlocked(thread) || client.list.rows().some(row => row.thread === thread.id && listedArchiveBlocked(row)))
+    return { kind: "refused", reason: ARCHIVE_BUSY, anyway: false }
   const cloud = thread.sessions.find((each) => each.row.runsOn.kind === "cloud")?.row.runsOn
   if (cloud?.kind === "cloud") {
     const { archiveCloudThread } = await import("./archive")
@@ -37,6 +44,10 @@ export async function archiveThread(client: WebClient, thread: WebThread, option
  * anyway" where its owner allows it. `step` hears each step's words while it goes, then `undefined`.
  */
 export async function archiveAndSay(client: WebClient, thread: WebThread, step: (words: string | undefined) => void, onArchived: () => void, anyway = false): Promise<void> {
+  if (!thread.sessions.some(each => each.row.runsOn.kind === "cloud")) {
+    if (archiveWithUndo(client, thread)) onArchived()
+    return
+  }
   step("Archiving…")
   try {
     const outcome = await archiveThread(client, thread, { anyway, step })
@@ -79,7 +90,11 @@ let pending: { thread: WebThread; commit: () => void; timer: ReturnType<typeof s
  * for five seconds. Asked of its owner only then (or at once, if the page is put away or another is archived), so an
  * Undo never has to bring anything back; a refusal brings the row back and says why.
  */
-export function archiveWithUndo(client: WebClient, thread: WebThread): void {
+export function archiveWithUndo(client: WebClient, thread: WebThread): boolean {
+  if (archiveBlocked(thread)) {
+    toast("Nothing archived", { description: ARCHIVE_BUSY })
+    return false
+  }
   pending?.commit()
   hide(thread.id, true)
   let settled = false
@@ -110,6 +125,7 @@ export function archiveWithUndo(client: WebClient, thread: WebThread): void {
   pending = { thread, commit, timer }
   // It leaves when the five seconds are up (`commit` dismisses it); the toast's own time is only the longest it could.
   toast("Archived", { id: UNDO_TOAST, description: thread.title, action: { label: "Undo", onClick: undo }, duration: ACTION_TOAST_MS })
+  return true
 }
 
 /** Asks the Thread's owner to archive it; a refusal or a failure puts the row back and says why. */
