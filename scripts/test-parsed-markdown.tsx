@@ -4,6 +4,7 @@ import { renderToStaticMarkup } from "react-dom/server"
 import Markdown from "react-markdown"
 import { visit } from "unist-util-visit"
 import type { Root } from "hast"
+import { rehypeAssetGroups } from "../src/lib/markdown-asset-groups"
 import { markdownAnchorLine } from "../src/lib/markdown-headings"
 import { inlineFileLinks } from "../src/lib/inline-file-links"
 import { filePreviewIdentity } from "../src/lib/inline-file-links"
@@ -14,6 +15,20 @@ import {
   reuseParsedProse,
   skipMarkdownParse,
 } from "../src/lib/parsed-markdown"
+
+// Preview suppression rewrites an image element. A later render can still draw the original.
+{
+  const text = "| Asset |\n| --- |\n| ![plot](/tmp/plot.png) |\n"
+  const tree = parseProse(text)
+  const original = structuredClone(tree)
+  const render = (previewedFiles: string[]) => renderToStaticMarkup(createElement(Markdown, {
+    remarkPlugins: [skipMarkdownParse],
+    rehypePlugins: [[reuseParsedProse, tree], [rehypeAssetGroups, { previewedFiles }]],
+  }, text))
+  assert.ok(!render(["/tmp/plot.png"]).includes("<img"))
+  assert.ok(render([]).includes("<img"))
+  assert.deepEqual(tree, original)
+}
 
 const cases = [
   "Heading\n=======\n\nParagraph **bold** and _emphasis_.",
@@ -26,6 +41,7 @@ const cases = [
   "\u{1D49C} 中文 café\n\n> Quoted text\n>\n> second paragraph",
   "# Heading\n\n## Heading\n\n### Heading-1\n\n## Heading\n\n> # **Nested** `code`\n\n- ### List heading\n\n```md\n# Not a heading\n```",
   "Setext\n------\n\n## 中文 café\n\n# 中文 café",
+  "| File | Notes |\n| :--- | ---: |\n| [bad](javascript:alert(1)) | <b>raw</b> |\n| ![image](./plot.png) | `src/main.ts:12` |\n",
 ]
 /** Images as the transcript draws them: one the sanitizer emptied (a `data:` URL) is its words, never `<img src="">`. */
 const components = {
@@ -121,7 +137,6 @@ console.log(
 )
 
 // Group only adjacent asset-only paragraphs. The cached worker tree stays intact.
-const { rehypeAssetGroups } = await import("../src/lib/markdown-asset-groups")
 const { unified } = await import("unified")
 const groupedSource = "Before.\n\n![first](one.png)\n\n[two.mp4](two.mp4)\n\nMiddle explanation.\n\n[report.xlsx](report.xlsx)\n\n[review.pptx](review.pptx)\n\nAfter."
 const cachedAssets = parseProse(groupedSource)
