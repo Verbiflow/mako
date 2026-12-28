@@ -337,6 +337,9 @@ export class FinViews {
     visit(apex.thread, 0)
     const standing = this.standings()
     const held = await this.heldSpend(threads, standing, now)
+    // Keep the first match even if a queued placeholder repeats a name.
+    const firstByName = new Map<string, StatusFinFacts>()
+    for (const fin of fins) if (!firstByName.has(fin.name)) firstByName.set(fin.name, fin)
     const spent: SpendBucket[][] = []
     const roleBuckets: { role: ChildRole | "apex"; buckets: SpendBucket[] }[] = []
     let unread = 0
@@ -347,11 +350,10 @@ export class FinViews {
       else unread += 1
       spent.push(...buckets)
       const total = buckets.flat()
-      if (total.length) roleBuckets.push({ role: each.role, buckets: total })
-      if (each.name !== undefined) {
-        const fin = fins.find((candidate) => candidate.name === each.name)
-        if (fin && total.length) fin.spent = { usd: total.reduce((sum, bucket) => sum + bucket.usd, 0), tokens: total.reduce((sum, bucket) => sum + bucket.tokens, 0) }
-      }
+      if (!total.length) continue
+      roleBuckets.push({ role: each.role, buckets: total })
+      const fin = each.name === undefined ? undefined : firstByName.get(each.name)
+      if (fin) fin.spent = { usd: total.reduce((sum, bucket) => sum + bucket.usd, 0), tokens: total.reduce((sum, bucket) => sum + bucket.tokens, 0) }
     }
 
     // Each harness the Apex and its Fins run on, with how much its account has left.

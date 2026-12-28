@@ -1,5 +1,6 @@
 import assert from "node:assert/strict"
 import { mkdtempSync, readFileSync, rmSync } from "node:fs"
+import { mock } from "node:test"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { Client } from "@modelcontextprotocol/sdk/client/index.js"
@@ -18,6 +19,7 @@ import { decodeRuntimeValue } from "@mako/host/contracts/runtime-value"
 import { ThreadIdSchema } from "@mako/host/contracts/thread-identity"
 import { conversationBuckets, harnessRow, spendOf, statusAnswer, threadSpendOf, type SpendBucket, type StatusFacts, type StatusFinFacts } from "@mako/host/conversations/agent-status"
 import { AgentAnswerSchema, declareAgentMethods, registerAgentTools } from "@mako/host/conversations/agent-tools"
+import { StartQueue } from "@mako/host/conversations/start-queue"
 import { startConversationMcp } from "@mako/host/tools/conversation-mcp"
 import { HostMethods } from "@mako/host/transport/methods"
 import { z } from "zod"
@@ -535,6 +537,19 @@ try {
   const done = kept(await world.agents.status(apex.caller, { detail: true })).list.find((each) => each.name === "done")!
   assert.ok(done.prs?.[0]?.endsWith("https://github.com/acme/app/pull/41"))
   assert.ok((done.usd ?? 0) > 0, "with what each spent")
+
+  // Even if a queued placeholder repeats a name, the first row keeps its spend.
+  const heldFor = StartQueue.prototype.heldFor
+  const queued = mock.method(StartQueue.prototype, "heldFor", function (this: StartQueue, thread: string) {
+    return heldFor.call(this, thread).map(entry => ({ ...entry, placeholder: { ...entry.placeholder, name: "done" } }))
+  })
+  const repeated = kept(await world.agents.status(apex.caller, { detail: true }))
+  queued.mock.restore()
+  const matches = repeated.list.filter(each => each.name === "done")
+  assert.ok(matches.length > 1)
+  assert.equal(matches.find(each => each.prs?.length)?.usd, done.usd)
+  assert.equal(matches.filter(each => each.usd !== undefined).length, 1)
+  assert.deepEqual(repeated.spend, status.spend)
 
   const compactTokens = tokensOf(compact.text)
   const detailTokens = tokensOf(detail.text)
