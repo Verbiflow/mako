@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto"
 import { UsageProbes } from "../usage-probes.js"
 import type { AccountUsage } from "../../contracts/accounts.js"
 import { createHash } from "node:crypto"
@@ -197,6 +198,9 @@ export function antigravityAccounts(root: AccountRoot, secrets: Secrets) {
     const expires = instant(token.expiry)
     return {
       revision: credentialFingerprint([token.access_token, token.refresh_token]),
+      // The process-local revision changes on restart. Only the last confirmed
+      // access on a reusable Google grant may renew again across profiles.
+      reusableAccess: createHash("sha256").update(JSON.stringify([token.access_token, token.refresh_token])).digest("hex"),
       fingerprint: chainFingerprint(token.refresh_token),
       expiresAt: expires ? Date.parse(expires) : undefined,
     }

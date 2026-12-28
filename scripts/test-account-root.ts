@@ -158,6 +158,14 @@ require("node:readline").createInterface({ input: process.stdin }).on("line", li
       assert.equal(after.status === "ok" && after.windows[0]?.usedPercent, 37)
       assert.ok((await readFile(calls, "utf8")).endsWith("initialize\ninitialized\naccount/rateLimits/read\n".repeat(2)))
       assert.ok(!(await readdir(accounts)).some(name => name.startsWith(".codex-usage-")))
+      // The stand-in always returns the same grant. Codex never opts into reusable grants.
+      await save("new")
+      assert.equal((await codex.accountUsage("inactive")).status, "ok")
+      assert.ok(await probes.held(renewed.fingerprint))
+      const count = await readFile(calls, "utf8")
+      await save("new")
+      await profile.accounts.renewals.renew(codex, "inactive")
+      assert.equal(await readFile(calls, "utf8"), count, "an access advance alone cannot permit Codex replay")
     } finally {
       if (previous === undefined) delete process.env.CODEX_EXECUTABLE
       else process.env.CODEX_EXECUTABLE = previous

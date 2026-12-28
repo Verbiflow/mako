@@ -9,10 +9,13 @@ import { readOptionalFile, type AccountRoot } from "./accounts-common.js"
 
 type PrepareProbe = (claim: () => Promise<boolean>) => Promise<AccountUsage | null>
 
+type CheckPair = () => Promise<boolean | { advanced: string }>
+
 interface NativePair {
   revision: string
   fingerprint: string
   expiresAt?: number
+  reusableAccess?: string
 }
 
 interface Probe {
@@ -35,8 +38,15 @@ const Receipt = z.lazy(() => z.discriminatedUnion("state", [
   z.object({ state: z.literal("refused") }),
   z.object({ state: z.literal("replaced") }),
   z.object({ state: z.literal("transferred"), grant: z.uuid() }),
+  z.object({ state: z.literal("renewed"), access: z.string(), retryAt: z.number(), delay: z.number() }),
   z.object({ state: z.literal("deferred"), retryAt: z.number(), delay: z.number() }),
 ]))
+
+function blocked(last: z.infer<typeof Receipt> | null, access?: string): boolean {
+  if (!last) return false
+  if (last.state === "renewed") return last.access !== access || last.retryAt > Date.now()
+  return last.state !== "deferred" || last.retryAt > Date.now()
+}
 
 /** A usage read, an export and the host clock share a native start. A crash after dispatch
  * cannot distinguish a lost answer from a spent grant. Only a new grant clears that hold. */
@@ -57,10 +67,10 @@ export class UsageProbes {
   }
 
   /** A grant with a lost reply cannot be handed to another owner either. */
-  async held(fingerprint: string): Promise<boolean> {
+  async held(fingerprint: string, access?: string): Promise<boolean> {
     try {
       const last = await this.receipt(this.file(fingerprint))
-      return !!last && (last.state !== "deferred" || last.retryAt > Date.now())
+      return blocked(last, access)
     } catch { return true }
   }
 
@@ -98,7 +108,7 @@ export class UsageProbes {
       if (!await this.receipt(file)) return null
       return await this.exclusive(file, async () => {
         const current = await this.receipt(file)
-        if (!current || current.state === "deferred" || this.mayRefresh?.(fingerprint) === false) return null
+        if (!current || current.state === "deferred" || current.state === "renewed" || this.mayRefresh?.(fingerprint) === false) return null
         return current.state
       })
     } catch { return null }
@@ -131,16 +141,23 @@ export class UsageProbes {
   }
 
   /** Some harnesses report usage only by starting a process that can rotate the grant. */
-  async nativeUsage(dir: string, pair: NativePair, start: PrepareProbe, inspect: () => Promise<{ revision?: string } | null>): Promise<AccountUsage | null> {
-    const current = async () => (await inspect())?.revision === pair.revision
+  async nativeUsage(dir: string, pair: NativePair, start: PrepareProbe, inspect: () => Promise<Partial<NativePair> | null>): Promise<AccountUsage | null> {
+    const current: CheckPair = async () => {
+      const next = await inspect()
+      if (next?.revision === pair.revision) return true
+      if (pair.reusableAccess && next?.reusableAccess && next.reusableAccess !== pair.reusableAccess &&
+          next.fingerprint === pair.fingerprint && pair.expiresAt && next.expiresAt && next.expiresAt > Math.max(pair.expiresAt, Date.now()))
+        return { advanced: next.reusableAccess }
+      return false
+    }
     const expired = () => pair.expiresAt !== undefined && pair.expiresAt <= Date.now()
     const result = await this.prepare(dir, pair.revision, pair.fingerprint, async claim => {
       const usage = await start(claim)
-      if (expired() && (usage?.status === "ok" || usage?.status === "unavailable") && await current()) return null
+      if (expired() && (usage?.status === "ok" || usage?.status === "unavailable") && await current() === true) return null
       return usage
-    }, current)
+    }, current, pair.reusableAccess)
     if (result?.status === "ok") return result
-    if (!await current()) return null
+    if (await current() !== true) return null
     return expired() ? await this.signIn(pair.fingerprint) ?? result : result
   }
 
@@ -150,14 +167,14 @@ export class UsageProbes {
 
   /** A provider with a separate handshake can wait until just before its first
    * refresh-capable request to claim the grant. A failed handshake is safe to retry. */
-  async prepare(dir: string, revision: string, fingerprint: string, prepare: PrepareProbe, current?: () => Promise<boolean>): Promise<AccountUsage | null> {
+  async prepare(dir: string, revision: string, fingerprint: string, prepare: PrepareProbe, current?: CheckPair, access?: string): Promise<AccountUsage | null> {
     if (this.mayRefresh?.(fingerprint) === false) return null
     const active = this.probes.get(fingerprint)
     if (active) {
       const result = await active.reading
       return active.revision === revision && active.dir === dir ? result : null
     }
-    const reading = this.run(fingerprint, prepare, current).catch(() => {
+    const reading = this.run(fingerprint, prepare, current, access).catch(() => {
       hostWarn(this.provider, "Could not confirm a native renewal")
       return null
     })
@@ -166,21 +183,22 @@ export class UsageProbes {
     finally { this.probes.delete(fingerprint) }
   }
 
-  private async run(fingerprint: string, prepare: PrepareProbe, current?: () => Promise<boolean>): Promise<AccountUsage | null> {
+  private async run(fingerprint: string, prepare: PrepareProbe, current?: CheckPair, access?: string): Promise<AccountUsage | null> {
     await mkdir(this.folder, { recursive: true, mode: 0o700 })
     const file = this.file(fingerprint)
     const save = (receipt: z.infer<typeof Receipt>) => publishFile(file, JSON.stringify(receipt), { mode: 0o600 })
     return this.exclusive(file, async () => {
       const last = await this.receipt(file)
-      if (last && (last.state !== "deferred" || last.retryAt > Date.now())) return null
+      if (blocked(last, access)) return null
+      const restore = () => last?.state === "renewed" ? save({ ...last, delay: 0, retryAt: 0 }) : rm(file)
       let claimed = false
       let closed = false
       let pending: Promise<boolean> | undefined
       const claim = async () => {
         if (closed || this.mayRefresh?.(fingerprint) === false) return false
         await save({ state: "uncertain" })
-        if ((current && !await current().catch(() => false)) || closed || this.mayRefresh?.(fingerprint) === false) {
-          await rm(file)
+        if ((current && await current().catch(() => false) !== true) || closed || this.mayRefresh?.(fingerprint) === false) {
+          await restore()
           return false
         }
         claimed = true
@@ -191,17 +209,25 @@ export class UsageProbes {
         if (!claimed) return result
         // A native writer can replace the pair even when reporting usage failed.
         // A second profile or a restored backup must never spend the old grant again.
-        if (current && !await current()) await save({ state: "replaced" })
-        else if (result?.status === "missing-credentials" || result?.status === "stale-token") await save({ state: "refused" })
-        else if (result && result.status !== "error" && this.mayRefresh?.(fingerprint) !== false) await rm(file)
+        const pair = current ? await current() : true
+        // Only a provider that explicitly supports reusable grants can advance one.
+        // A saved file alone cannot prove that the native request succeeded.
+        if (pair === false) await save({ state: "replaced" })
+        else if (pair !== true) {
+          if (result?.status === "ok" && this.mayRefresh?.(fingerprint) !== false)
+            await save({ state: "renewed", access: pair.advanced, retryAt: 0, delay: 0 })
+        } else if (result?.status === "missing-credentials" || result?.status === "stale-token") await save({ state: "refused" })
+        else if (result && result.status !== "error" && this.mayRefresh?.(fingerprint) !== false) await restore()
         return result
       } catch (error) {
         // A discovery deadline can end the process while the claim is still being written.
         closed = true
         await pending
         if (!claimed || error instanceof ProbeDeferred) {
-          const delay = Math.min(last ? last.delay * 2 : 30_000, 15 * 60_000)
-          await save({ state: "deferred", delay, retryAt: Math.max(Date.now() + delay, error instanceof ProbeDeferred ? error.retryAt : 0) })
+          const prior = last && "delay" in last ? last.delay : 0
+          const delay = Math.min(prior ? prior * 2 : 30_000, 15 * 60_000)
+          const retryAt = Math.max(Date.now() + delay, error instanceof ProbeDeferred ? error.retryAt : 0)
+          await save(last?.state === "renewed" ? { ...last, delay, retryAt } : { state: "deferred", delay, retryAt })
         } else hostWarn(this.provider, "The harness did not confirm renewal. Waiting for a new sign-in.")
         return null
       }

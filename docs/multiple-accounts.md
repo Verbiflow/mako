@@ -402,6 +402,11 @@ same login can be in use on the Mac, on a cloud machine, and in the person's own
   A setup failure before the native process can renew backs off without asking the person to sign in.
   After access expires, an unresolved local renewal offers **Sign in again** on the affected login.
 
+Google can give Antigravity new access on the same grant. After a successful native usage
+response, a different access token and a later, still valid expiry allow that exact version
+to renew again. The receipt keeps a digest so an older profile cannot renew after restart.
+A changed file with an unconfirmed response stays on hold. Codex keeps its single-use rule.
+
 For a named Codex login, Mako reads ordinary limits and reset credits in a temporary Codex home
 with access only. A failed limits read cannot block the next renewal. Within ten minutes of expiry,
 Mako starts Codex on the native store, checks the grant and its owner again after initialization,
