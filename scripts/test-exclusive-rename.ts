@@ -2,6 +2,8 @@ import { execFileSync } from "node:child_process"
 import { windowsIcacls } from "@mako/host/base/system-tools"
 import assert from "node:assert/strict"
 import { chmod, lstat, mkdir, mkdtemp, readlink, rename, rm, symlink, writeFile } from "node:fs/promises"
+import { mock } from "node:test"
+import { diskFiles } from "@mako/host/base/physical-files"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { hostCommand } from "@mako/host/base/host-command"
@@ -70,6 +72,27 @@ try {
     await writeFile(from, "writer")
     await assert.rejects(renameExclusive(from, to, source), { code: "EIO" })
     await rm(from)
+  }
+  if (process.platform === "win32") {
+    // Substitute an unrelated directory between native creation and the host's identity check.
+    let replacement = ""
+    let permissions = ""
+    const inspect = () => execFileSync(windowsIcacls(), [replacement], { encoding: "utf8" })
+    const stat = diskFiles.lstat
+    const swap = mock.method(diskFiles, "lstat", async (path: string, options: { bigint: true }) => {
+      if (path.startsWith(join(root, ".carry-claim-"))) {
+        replacement = path
+        await rename(path, join(root, "original-private"))
+        await mkdir(path)
+        execFileSync(windowsIcacls(), [path, "/grant", "*S-1-1-0:R", "/q"])
+        permissions = inspect()
+      }
+      return stat(path, options)
+    }, { times: 1 })
+    try { await assert.rejects(claimFiles.create(root), /changed during creation/) }
+    finally { swap.mock.restore() }
+    assert(permissions)
+    assert.equal(inspect(), permissions)
   }
   if (process.platform === "darwin" || process.platform === "win32") {
     const shared = join(root, "shared")
