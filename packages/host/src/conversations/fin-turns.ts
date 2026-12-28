@@ -127,16 +127,20 @@ export class FinTurns {
    * else it's reported, by its reply alone, as a start asks nobody for a turn.
    */
   endUnsaid(edge: ThreadParent, conversation: string, last: Report | undefined): void {
-    const since = Math.max(last?.at ?? 0, edge.createdAt)
+    // A progress report can come after dispatch and before the host loses the work that held this turn open.
+    // Read that turn again. turnReported checks whether its wait survived and respects explicit results.
+    const since = Math.max(last?.status === "progress" && !last.implicit ? 0 : last?.at ?? 0, edge.createdAt)
     const held = this.deps.live.held(conversation)
-    // Read as the start read every Fin, and let go of since: read again only for a turn after its last report.
     const requests = (held ?? ((this.deps.live.tookWorkAt(conversation) ?? 0) > since ? this.deps.live.snapshot(conversation) : undefined))?.requests
     if (!requests || this.restarts.has(conversation) || this.deps.live.atWork(conversation) || this.deps.archived?.(conversation)) return
-    const newest = requests.filter((request) => request.status !== "canceled").at(-1)
+    // An informational turn can finish while the preceding turn's background work is still pending.
+    const newest = requests.filter(request => request.status !== "canceled" && !(request.notification && request.status === "completed")).at(-1)
     if (!newest || (newest.status !== "completed" && newest.status !== "failed") || newest.signIn || !takesWork(newest)) return
     if ((newest.dispatchedAt ?? newest.createdAt ?? 0) <= since) return
     // A later message its harness never took was refused where it was sent, and its last report still stands.
     if (last && newest.status === "failed" && newest.dispatchedAt === undefined) return
+    // Stop waiting deliberately left this turn without a result. Only a later turn can resume it.
+    if (last?.status === "progress" && this.store()?.stoppedWaitingFrom(conversation, newest.id)) return
     this.stopAsked.add(newest.id)
     this.turnEnded(edge, conversation, newest.id)
   }
@@ -180,7 +184,9 @@ export class FinTurns {
   /** Whether a message goes next, or already runs, after a turn that ended; one a Stop holds doesn't. */
   private goesOn(conversation: string, ended: string): boolean {
     const requests = this.deps.live.snapshot(conversation)?.requests ?? []
-    return requests.slice(requests.findIndex(({ id }) => id === ended) + 1).some(({ status, pause }) => (status === "queued" || status === "dispatching") && pause === undefined)
+    // A no-reply notification has no result of its own, so it cannot take over unfinished work.
+    return requests.slice(requests.findIndex(({ id }) => id === ended) + 1).some(request =>
+      !request.notification && (request.status === "queued" || request.status === "dispatching") && request.pause === undefined)
   }
 
   /** The end of a Fin's turn as its report: what `turnEnded` writes once nothing more goes on in it. */
@@ -217,7 +223,7 @@ export class FinTurns {
       if (waiting) return this.rows.childMoved(edge, false)
     }
     // A result or a question said this turn stands. So does progress on what will wake it.
-    if (said && !(ended.status === "completed" && this.progressLeftUnwatched(said, conversation))) return this.rows.childMoved(edge, false)
+    if (said && !this.progressLeftUnwatched(said, conversation)) return this.rows.childMoved(edge, false)
     const waits = ended.status === "completed" ? this.states.waitsOn(edge.child, conversation) : undefined
     if (waits) {
       const work = this.states.heldWork(conversation)
@@ -248,7 +254,7 @@ export class FinTurns {
     // A turn stopped for the message that takes its place (`agents_send` with interrupt, or the person's) is no failure,
     // and one that said what it waits on hasn't stopped short while a message waits to start it: the Fin goes on, and
     // that turn's own end is the news. Told of a failure or a stop, a lead sent the same work again and it was done twice.
-    if ((ended.status === "interrupted" || (ended.status === "completed" && word?.status === "progress")) && this.goesOn(conversation, ended.id)) return this.rows.childMoved(edge, false)
+    if ((ended.status === "interrupted" || word?.status === "progress") && this.goesOn(conversation, ended.id)) return this.rows.childMoved(edge, false)
     // Before its end is written for it, the Fin is asked once to report: its harness asked already where it asks before
     // a turn ends (`finStop`), else Mako's note does, as its next turn.
     if (ask && this.deps.reportAsks !== false && ended.status === "completed" && !asked && this.askToReport(edge, conversation, ended)) return

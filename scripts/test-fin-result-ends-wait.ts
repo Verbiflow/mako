@@ -102,6 +102,7 @@ const batch = new AgentsWorld({ root: dir, now: () => Date.now() + advance, repo
     return "Waiting for both answers."
   }
   const arm = (key: string, seconds: number) => turn.world.agents.turnWait(turn.caller, { description: "Verify the result", seconds, clientKey: key })
+  if (name === "pause") await turn.world.agents.report(turn.caller, { status: "progress", summary: "Still verifying.", clientKey: "verify" })
   const armed = await arm("first", 600)
   assert.ok("outcome" in armed && armed.outcome === "armed")
   if (name === "replace") await arm("second", 1200)
@@ -150,7 +151,7 @@ try {
       const reports = batch.store.reportsOf(fin.child)
       const first = reports[0]!
       assert.equal(first.status, immediate ? "done" : "progress", name)
-      assert.equal(Boolean(first.implicit), name !== "explicit" && name !== "progress", name)
+      assert.equal(Boolean(first.implicit), name !== "explicit" && name !== "progress" && name !== "pause", name)
       const success = immediate || (woke && name !== "no-result") || resumed
       assert.equal(launches(name), success ? 1 : 0, name)
       assert.equal(wakes.filter(each => each === name).length, woke ? 1 : 0, name)
@@ -221,6 +222,8 @@ try {
   const paused = producers.get("pause")!
   const wait = batch.store.turnWaitFrom(paused.conversation, paused.request)!
   assert.ok(batch.agents.stopWaiting(paused.conversation, wait.id))
+  await batch.restart()
+  assert.deepEqual(batch.store.reportsOf(paused.child).map(report => report.status), ["progress"], "Stop waiting remains silent after restart")
   await batch.settle(300, 10_000, "ignore")
   assert.equal(launches("pause"), 0)
   await batch.agents.report(batch.caller(paused.conversation), { status: "done", summary: "Finished separately.", clientKey: "finish" })

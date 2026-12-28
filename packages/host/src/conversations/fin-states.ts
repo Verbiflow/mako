@@ -20,7 +20,7 @@ import type { AgentWakes, Notice, ParentReady } from "./agent-wakes.js"
 import { namedUuid } from "./cloud-moves.js"
 import type { QuietWatch } from "./fin-quiet.js"
 import type { FinCollisions } from "./fin-collisions.js"
-import { turnWaitDescription } from "../contracts/turn-waits.js"
+import { turnWaitDescription, turnWaitItemKey } from "../contracts/turn-waits.js"
 import { placeName } from "./agent-places.js"
 import type { AgentsDeps } from "./agent-deps.js"
 import type { Apex } from "./queued-starts.js"
@@ -263,9 +263,15 @@ export class FinStates {
     // A turn that ended on its own Fins' work or its move is still at work, on that.
     const ownerWait = !busy && !waiting && held && nextInLine(held.requests, session.status === "failed")?.ownerCheck
       ? "your account" : undefined
-    const waits = ownerWait || resetWait || signedInWait || (!busy && !waiting && last?.status === "completed" ? this.waitsOn(edge.child, conversation) : undefined)
+    // A command Mako runs outlives the provider turn. Its parent keeps checking in until the command wakes
+    // the Fin. Read the durable wait even for a released conversation, without loading its journal.
+    const armed = !busy && !waiting && !ownerWait && !resetWait && !signedInWait && edge.closedAt === undefined && (held?.turnWait || this.index.latest.get(edge.child)?.status === "progress")
+      ? this.store()?.armedTurnWaitOf(conversation) : undefined
+    const command = armed?.items.some(item => item.kind === "process" && !armed.met[turnWaitItemKey(item)])
+      ? armed.description : undefined
+    const waits = ownerWait || resetWait || signedInWait || command || (!busy && !waiting && last?.status === "completed" ? this.waitsOn(edge.child, conversation) : undefined)
     const working = busy || waits !== undefined
-    const workSince = waits ? held?.activityAt : last && (last.dispatchedAt ?? last.createdAt)
+    const workSince = command ? armed?.createdAt : waits ? held?.activityAt : last && (last.dispatchedAt ?? last.createdAt)
     const tookWorkAt = this.workTaken(conversation, held)
     const thread = this.store()?.thread(edge.child)
     const title = thread?.title ?? session.title
@@ -291,7 +297,7 @@ export class FinStates {
       ...(working && { working }),
       ...(working && workSince !== undefined && { workSince }),
       ...(working && last && { workInputs: inputsOf(last.id, held?.control?.actions) }),
-      ...(waits ? { step: ownerWait ? "Waiting to hear from your account" : `Waiting for ${waits}`, awaiting: waits } : working && held && { step: lastStep(held.blocks.slice(-24), session.harness) }),
+      ...(waits ? { step: ownerWait ? "Waiting to hear from your account" : command ?? `Waiting for ${waits}`, awaiting: waits } : working && held && { step: lastStep(held.blocks.slice(-24), session.harness) }),
       ...(waiting && { waiting: this.waitingOf(edge, waiting.line, live.pendingAsk(conversation)) }),
       ...(!working && last?.status === "failed" && { ended: { outcome: "failed" as const, ...(last.error && { reason: last.error }), at: turnFailedAt(last, held?.activityAt, edge.createdAt) } }),
       ...(!working && last?.status === "interrupted" && last.interruption?.reason === "stopped" && { ended: { outcome: "stopped" as const, at: last.interruption.at } }),

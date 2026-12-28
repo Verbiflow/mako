@@ -2595,6 +2595,15 @@ export class ThreadStore {
     return row ? keptTurnWait(row) : undefined
   }
 
+  /** Only the last wait the turn armed matters when recovering its end after Stop waiting. */
+  stoppedWaitingFrom(conversation: string, request: string): boolean {
+    this.syncVersion()
+    const row = this.sql(`SELECT record FROM turn_waits
+      WHERE conversation = ? AND json_extract(record, '$.originRequest') = ?
+      ORDER BY rowid DESC LIMIT 1`).get(conversation, request)
+    return Boolean(row && keptTurnWait(row).cancelled?.by === "person")
+  }
+
   /** A wait can fire while its originating turn is still running. Its queued note still carries the work on. */
   turnWaitFrom(conversation: string, request: string): TurnWait | undefined {
     this.syncVersion()

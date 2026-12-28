@@ -4,7 +4,7 @@ import type { AgentToolRole, AgentOperations, AgentsLinkInput, AgentsLinkResult,
 import type { PriorityClass } from "../contracts/leases.js"
 import { MergeChecks } from "./fin-requirements.js"
 import type { MoveTree, TreePlace } from "@mako/protocol/moves"
-import { childMode, type AgentsCancelInput, type AgentsCancelled, type AgentsCapabilities, type AgentsNoticed, type AgentsNoticeCall, type ApexMailAcked, type ApexMailCall, type AgentsPlaced, type AgentsPlaceInput, type ApexFinRelayed, type ApexCloudFinRelayed, type AgentCaller, type AgentRefused, type AgentsDiagnostics, type AgentsDirected, type AgentsDirectInput, type AgentsRedirected, type AgentsRedirectInput, type ApexSentBack, type AgentsRespondInput, type FinDelivery, type FinDeparture, type ThreadParent, closedFinished, edgeStopped } from "../contracts/agents.js"
+import { childMode, quietProgress, type AgentsCancelInput, type AgentsCancelled, type AgentsCapabilities, type AgentsNoticed, type AgentsNoticeCall, type ApexMailAcked, type ApexMailCall, type AgentsPlaced, type AgentsPlaceInput, type ApexFinRelayed, type ApexCloudFinRelayed, type AgentCaller, type AgentRefused, type AgentsDiagnostics, type AgentsDirected, type AgentsDirectInput, type AgentsRedirected, type AgentsRedirectInput, type ApexSentBack, type AgentsRespondInput, type FinDelivery, type FinDeparture, type ThreadParent, closedFinished, edgeStopped } from "../contracts/agents.js"
 import { KeyedAdmission } from "../base/keyed-admission.js"
 import { FinRestarts } from "./fin-restarts.js"
 import type { RoleRuleLines } from "../contracts/fin-tuning.js"
@@ -1020,7 +1020,7 @@ export class Agents implements AgentOperations, ConversationChildren {
     this.wakes.leftOver(unheard.map(({ report }) => `notice:${report.child}:${report.id}`))
     for (const { report, wake } of unheard) {
       const edge = edges.of(report.child)
-      if (edge && report.status !== "progress") this.reports.noticeOf(edge, report, wake)
+      if (edge && !quietProgress(report)) this.reports.noticeOf(edge, report, wake)
     }
     for (const edge of edges.all) {
       if (edge.closedAt !== undefined || (edge.run && !edge.run.ended)) continue
