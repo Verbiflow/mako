@@ -50,7 +50,20 @@ try {
   assert.ok("refused" in await world.agents.answer(apex.caller, { to: "b", ask: "", answer: "Review", clientKey: "empty-id" }), "an empty ask cannot answer B's only question")
   const ambiguous = await world.agents.answer(apex.caller, { to: "a", answer: "Review", clientKey: "ambiguous" })
   assert.ok("refused" in ambiguous && ambiguous.why.includes("several"), "a delayed answer must select its own obligation")
-  const answer = kept(await world.agents.answer(apex.caller, { to: "b", ask: reports[1]!.id, answer: "Review", clientKey: "answer-b" }))
+  const decision = { to: "b", ask: reports[1]!.id, answer: "Review", clientKey: "answer-b" }
+  const checkReplay = async () => {
+    for (const change of [{ answer: "Another decision" }, { ask: aSecond.id }, { to: "a" }, { answer: undefined, person: true }, { answer: undefined, allow: false }]) {
+      const result = await world.agents.answer(apex.caller, { ...decision, ...change })
+      assert.ok("refused" in result && result.refused === "conflict", "changed decisions cannot reuse a receipt")
+      assert.doesNotMatch(result.why, /Review|Another decision/)
+    }
+    assert.equal(kept(await world.agents.answer(apex.caller, { ...decision, answer: " Review " })).deduped, true)
+  }
+  const firstAnswer = world.agents.answer(apex.caller, decision)
+  const changed = await world.agents.answer(apex.caller, { ...decision, answer: "Park" })
+  const answer = kept(await firstAnswer)
+  assert.ok("refused" in changed, "a changed decision cannot join an in-flight answer")
+  await checkReplay()
   assert.equal(answer.ask, reports[1]!.id, "the answer receipt names only B")
   assert.equal(kept(await world.agents.answer(apex.caller, { to: "b", ask: reports[1]!.id, answer: "Review", clientKey: "answer-b" })).deduped, true)
   assert.equal((await read(1)).pending, undefined)
@@ -61,6 +74,7 @@ try {
   await world.settle(100)
   assert.equal(world.live.session(apex.conversation)?.harness, "claude")
   await world.restart()
+  await checkReplay()
   assert.deepEqual((await read(0)).pending?.asks.map((ask) => ask.id), [reports[0]!.id, aSecond.id])
   assert.equal((await read(2)).pending?.asks[0]?.id, reports[2]!.id, "A/C survive B's answer and host/harness recreation")
   assert.ok(front().includes(`ask ${reports[0]!.id}`) && front().includes(`ask ${reports[2]!.id}`), "a continuation/compaction-style dispatch rebuilds pending work from the store")

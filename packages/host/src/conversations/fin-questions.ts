@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto"
 import { hostLog, hostWarn } from "../base/host-log.js"
 import type { AgentsAnswered, AgentsAnswerInput, AgentsAnswerResult } from "../contracts/agent-tools.js"
 import { isLimitAsk } from "../contracts/fin-fallback.js"
@@ -28,6 +29,13 @@ import type { FinReports } from "./fin-reports.js"
 
 /** At most this long `personAsk` answers from its kept walk of a tree, should a change reach it no other way. */
 const ASKS_KEPT_MS = 1_000
+
+/** Naming the ask matters. Only an exact label on an explicit ask can satisfy a dependency. */
+function decisionFingerprint(child: string, input: Pick<AgentsAnswerInput, "answer" | "ask" | "allow" | "person">): string {
+  return createHash("sha256").update(JSON.stringify([child, input.ask, input.answer?.trim(), input.allow, input.person])).digest("hex")
+}
+
+const changedDecision: AgentRefused = { refused: "conflict", why: "This answer key already names another decision. Check agents_read for the current ask before making a new decision with a new clientKey." }
 
 /** A wait in words: "a minute", "2 minutes", "30 seconds". */
 function waitWords(ms: number): string {
@@ -110,7 +118,7 @@ export class FinQuestions {
   /** By operation, an answer to a report's question on its way to its Fin: a repeat of it waits for it, and gets its result. */
   private readonly inflight = new Map<string, Promise<AgentsAnswered | AgentRefused>>()
   /** What each `agents_answer` key did, so a retry answers the same. */
-  private readonly answers = new Map<string, AgentsAnswered>()
+  private readonly answers = new Map<string, { result: AgentsAnswered; fingerprint?: string }>()
   readonly answerCounts = { apex: 0, passed: 0, refused: 0, person: 0 }
 
   constructor(parts: FinQuestionsParts) {
@@ -157,7 +165,8 @@ export class FinQuestions {
         (!this.leadQuestions(edge).some(report => report.id === input.ask) && this.store()!.answerOf(input.ask)?.op !== op))
         return unknownFin(input.to)
     }
-    const repeat = this.repeatOf(edge, op, input.ask)
+    const fingerprint = decisionFingerprint(edge.child, input)
+    const repeat = this.repeatOf(edge, op, input.ask, fingerprint)
     if (repeat) return repeat
     if (edge.placed && !edge.placed.routed && (input.ask !== undefined || this.pendingReports(edge).length > 1)) return { refused: "unsupported", why: "Exact report-ask selection for a placed Fin needs a verified receiver capability; this host does not negotiate it. Answer that specific ID on the Fin's owning device." }
     const asked = edge.placed ? this.pendingReports(edge).find((report) => input.ask === undefined || report.id === input.ask) : undefined
@@ -183,7 +192,7 @@ export class FinQuestions {
       const report = this.pendingReports(edge).find((item) => item.id === answered.ask)
       if (report) this.reports.setAside(edge, [report], "message", { by: "lead", after: op })
     }
-    this.answers.set(op, answered)
+    this.answers.set(op, { result: answered, fingerprint })
     if (!answered.deduped) this.answerCounts[answered.answered === "person" ? "passed" : "apex"] += 1
     hostLog("agents", "answer", { op, child: edge.child, answered: answered.answered, ...(answered.delivery && { delivery: answered.delivery }), ms })
     return answered
@@ -235,7 +244,7 @@ export class FinQuestions {
       hostLog("agents", "respond refused", { op, child: edge.child, refused: answered.refused, ms })
       return answered
     }
-    this.answers.set(op, answered)
+    this.answers.set(op, { result: answered })
     if (!answered.deduped) this.answerCounts.person += 1
     hostLog("agents", "respond", { op, child: edge.child, answered: answered.answered, ...(answered.delivery && { delivery: answered.delivery }), ms })
     return answered
@@ -474,13 +483,18 @@ export class FinQuestions {
       const text = answerText(open.question, picked?.label ?? words) + `\nQuestion reference: ${namedUuid(ask.id)}${subject ? ` · ${subject}` : ""}`
       // Kept before any await, so of two answers at once (its Apex's and the person's, or either twice) one takes the
       // question, and a host that stops before its delivery still holds it answered and sends it once on its start.
+      const fingerprint = by.kind === "apex" ? decisionFingerprint(edge.child, input) : undefined
       const claim = this.store()!.claimAnswer({
+        fingerprint,
         ask: ask.id, child: ThreadIdSchema.parse(edge.child), op, by: by.kind === "apex" ? "lead" : "person", answer: (picked?.label ?? words).slice(0, 400),
         // The desk sends an option index. The Apex selects by the exact label on a named question.
         ...(picked && (by.kind === "person" ? by.selected === picked.label : input.ask === ask.id && words === picked.label) && { choice: picked.label }),
         request: namedUuid(op), text: actor ? `${fromAgent(sender)}\n${text}` : text, ...(actor && { actor }), at: this.now(),
       })
-      if (!claim.claimed) return claim.answer.op === op ? this.keptAnswered(edge, claim.answer) : { refused: "conflict", why: `${edge.name} no longer waits on that: it was answered.` }
+      if (!claim.claimed) {
+        if (claim.answer.op !== op) return { refused: "conflict", why: `${edge.name} no longer waits on that: it was answered.` }
+        return claim.answer.fingerprint === fingerprint ? this.keptAnswered(edge, claim.answer) : changedDecision
+      }
       if (!source?.implicit) this.notes.noteAnswer(edge, open.question, picked?.label ?? words, by.kind === "apex" ? "lead" : "person")
       const settled = this.sendAnswer(edge, claim.answer, true)
       this.inflight.set(op, settled)
@@ -510,12 +524,12 @@ export class FinQuestions {
    * A repeat of an answer to a report's question, by its operation: the one still on its way waits for it, and one the
    * store kept, delivered or not, is that answer. Undefined for an operation that answered nothing yet.
    */
-  private repeatOf(edge: ThreadParent, op: string, ask?: string): Promise<AgentsAnswerResult> | AgentsAnswerResult | undefined {
+  private repeatOf(edge: ThreadParent, op: string, ask?: string, fingerprint?: string): Promise<AgentsAnswerResult> | AgentsAnswerResult | undefined {
     const receipt = this.answers.get(op)
-    const kept = receipt ?? this.store()?.answerByOp(op)
+    const kept = receipt?.result ?? this.store()?.answerByOp(op)
     if (!kept) return undefined
-    if (kept.child !== edge.child || (ask && kept.ask && ask !== kept.ask))
-      return { refused: "conflict", why: "This answer key already names another decision." }
+    if (kept.child !== edge.child || (ask && kept.ask && ask !== kept.ask) ||
+      fingerprint !== ("answered" in kept ? receipt?.fingerprint : kept.fingerprint)) return changedDecision
     return "answered" in kept ? { ...kept, deduped: true } : this.keptAnswered(edge, kept)
   }
 
