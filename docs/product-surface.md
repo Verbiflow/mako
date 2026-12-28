@@ -826,6 +826,9 @@ the owner through the existing thread-mark call. The desk and phone require a si
 Those listed marks never enter this computer’s cleanup store. Transfers carry no marks. A successful claim clears
 the old status and unread flag on the receiving computer, so an earlier Done cannot hide new work on return.
 
+The desk shows Done and settled groups 20 Threads at a time. Show more moves focus to the first new row.
+Closing a group resets its page. Reopening one Thread keeps its siblings visible.
+
 Done changes the rail and leaves files in place. The rail can show historical savings from older builds. Work that starts in a Done Thread ends its Done
 (`doneEndsAtWork`): its status clears, not back to the one before, so it reads as at work on every surface. It's heard
 at each turn's start and each steer here (`core-conversations.ts`'s `turnStarted` and `steered`), and for a Thread running on the

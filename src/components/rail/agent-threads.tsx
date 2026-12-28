@@ -4,6 +4,7 @@ import { preferenceScope, usePreferenceScope } from "@/state/preference"
 import { claimOpen } from "@/state/screen-origin"
 import { OlderProjectRows } from "@/components/search/cloud-history"
 import { useCloudProjects } from "@/state/cloud-history"
+import { PagedRows } from "@/components/rail/paged-rows"
 import { useDoneFold } from "@/components/rail/use-done-fold"
 import { DoneRows } from "@/components/rail/done-rows"
 import { IndexedSearchResults, OlderThreads } from "@/components/rail/indexed-threads"
@@ -1708,8 +1709,7 @@ const FolderSection = memo(function FolderSection({
               ) : null}
             </button>
           ) : null}
-          {/* The Done Threads it holds, under it, all of them: they're out of the project's paging. */}
-          {doneRefs.map(renderRow)}
+          {showDone ? <PagedRows rows={doneRefs} render={renderRow} /> : null}
           </> : null}
         </div>
       </div>
@@ -1835,7 +1835,7 @@ function OrganisedList({ sections, fold, times, now, finsShown, settled, showSet
             {rested.length} settled
             <ChevronRightIcon className={cn("size-3 transition-transform duration-200 ease-out", showSettled && "rotate-90")} />
           </button>
-          {showSettled ? rested.map((row) => render(row, "top")) : null}
+          {showSettled ? <PagedRows rows={rested} render={(row) => render(row, "top")} /> : null}
         </>
       ) : null}
     </div>
