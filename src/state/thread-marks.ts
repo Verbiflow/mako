@@ -75,12 +75,18 @@ function changed(entry: ThreadMarkEntry | undefined, thread: string, change: Thr
 
 /** Marks each of `threads` with `change`: shown at once, put back if the host refuses. */
 export async function markThreads(threads: readonly string[], change: ThreadMarkChange): Promise<void> {
+  await writeMarks(threads, change, true)
+}
+
+/** A bulk status action needs the owner's exact receipts, even when its broadcast arrived first. */
+export async function writeMarks(threads: readonly string[], change: ThreadMarkChange, notifyFailure: boolean): Promise<ThreadMarkEntry[]> {
   const ids = [...new Set(threads)]
-  if (!ids.length) return
+  if (!ids.length) return []
   const before = threadMarksStore.get().byThread
   const now = Date.now()
-  showMarks(ids.map((thread) => changed(before[thread], thread, change, now)))
-  if (!hasBridge()) return
+  const optimistic = ids.map((thread) => changed(before[thread], thread, change, now))
+  showMarks(optimistic)
+  if (!hasBridge()) return optimistic
   const request = Symbol()
   for (const thread of ids) {
     const held: PendingMarks = pending.get(thread) ?? {
@@ -111,10 +117,14 @@ export async function markThreads(threads: readonly string[], change: ThreadMark
   }
   if (settled.length) applyThreadMarks(settled)
   const reason = failed[0]
-  if (!reason) return
-  toast.error(failed.length === 1 ? "The thread kept its mark" : `${failed.length} threads kept their marks`, {
+  if (notifyFailure && reason) toast.error(failed.length === 1 ? "The thread kept its mark" : `${failed.length} threads kept their marks`, {
     description: reason.reason instanceof Error ? reason.reason.message : undefined,
   })
+  return results.flatMap(result => result.status === "fulfilled" ? [result.value] : [])
+}
+
+export function markPending(thread: string): boolean {
+  return pending.has(thread)
 }
 
 export function setWorkStatus(thread: string, status: WorkStatus | null): Promise<void> {
