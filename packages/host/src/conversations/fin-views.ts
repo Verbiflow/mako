@@ -766,7 +766,12 @@ export class FinViews {
    */
   private apexesOf(caller: Apex): AgentsApexes {
     const store = this.store()!
-    const here = this.reach.topThreads(caller).filter((top) => store.apex(top.thread) !== undefined).map((top) => this.otherApex(top, caller))
+    const local = this.reach.topThreads(caller).filter((top) => store.apex(top.thread) !== undefined)
+    // Resolve aliases once for both the project handles and the first branch of each Thread.
+    const worktrees = local.length ? store.worktrees() : []
+    const branches = new Map<string, string>()
+    for (const row of worktrees) if (!branches.has(row.thread)) branches.set(row.thread, row.branch)
+    const here = local.map(top => this.otherApex(top, caller, this.reach.handleOf(top.thread, undefined, worktrees), branches.get(top.thread)))
     const away = this.messages.elsewhereApexes(caller).map((apex) => this.awayApex(caller, apex))
     return { apexes: [...here, ...away] }
   }
@@ -787,7 +792,7 @@ export class FinViews {
     }
   }
 
-  private otherApex(other: OtherApexRef, caller?: Pick<Apex, "thread">): OtherApex {
+  private otherApex(other: OtherApexRef, caller: Apex, handle: string, branch?: string): OtherApex {
     const store = this.store()!
     const { thread, conversation } = other
     const session = this.deps.live.session(conversation)
@@ -795,7 +800,6 @@ export class FinViews {
     const working = ready === "steer" || ready === "queue"
     const held = working ? this.deps.live.held(conversation) : undefined
     const step = held && session ? lastStep(held.blocks.slice(-24), session.harness) : undefined
-    const branch = store.worktrees().find((worktree) => worktree.thread === thread)?.branch
     const open = store.edges().children(thread).filter((edge) => !edge.closedAt).map((edge) => ({ edge, ...this.states.snapshot(edge) }))
       .sort((a, b) => CHILD_GROUPS.indexOf(childGroup(a.state)) - CHILD_GROUPS.indexOf(childGroup(b.state)))
     const fins = open.slice(0, APEX_DIGEST_FINS).map(({ edge, state, reading }) => {
@@ -805,12 +809,12 @@ export class FinViews {
     })
     const said = this.lastReply(conversation)
     const profile = store.apex(thread)
-    const mine = caller ? store.owedApexMessages().filter((message) => message.thread === thread && message.sender.thread === caller.thread) : []
+    const mine = store.owedApexMessages().filter((message) => message.thread === thread && message.sender.thread === caller.thread)
     const unread = mine.filter((message) => message.mail?.kind === "fyi").length
     const owes = mine.filter((message) => message.mail?.kind !== "fyi" && !message.reply && !message.notification).length
     return {
       thread,
-      handle: this.reach.handleOf(thread),
+      handle,
       ...(profile && { name: profile.name, ...peerLines(apexDescription(profile)) }),
       place: "here",
       ...(unread && { held: unread }),

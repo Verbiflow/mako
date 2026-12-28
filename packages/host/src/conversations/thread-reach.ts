@@ -7,6 +7,7 @@ import { finName } from "../contracts/children.js"
 import type { PromptAttachment } from "../contracts/providers-acp.js"
 import { ThreadIdSchema, type ThreadId } from "../contracts/thread-identity.js"
 import { threadHandle } from "../contracts/thread-handles.js"
+import type { ThreadWorktree } from "../contracts/thread-worktrees.js"
 import { projectFolder } from "../contracts/worktree-paths.js"
 import type { ThreadStore } from "../threads/index.js"
 import { heldReferences, treeEdges } from "./thread-tree.js"
@@ -289,11 +290,11 @@ export class ThreadReach {
    * conversation works in or the project its worktree was made from, and as many characters of its code as name it
    * alone among the person's Threads here, so a handle copied from a list finds one Thread.
    */
-  handleOf(thread: string, length?: number): string {
+  handleOf(thread: string, length?: number, worktrees?: readonly ThreadWorktree[]): string {
     const store = this.store()!
     const conversation = this.index.conversationOf(thread)
     const cwd = conversation ? this.deps.live.session(conversation)?.cwd : undefined
-    return threadHandle(thread, projectFolder(store.worktrees(), cwd) ?? cwd, length ?? store.handleLength(thread))
+    return threadHandle(thread, projectFolder(worktrees ?? store.worktrees(), cwd) ?? cwd, length ?? store.handleLength(thread))
   }
 
   /**
