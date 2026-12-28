@@ -1,34 +1,47 @@
-import { activeLiveAcp, useAcp } from "@/state/acp"
-import { useAccounts, type ProviderAccount } from "@/state/accounts"
+import { acpForThread, useAcp } from "@/state/acp"
+import { useAccounts } from "@/state/accounts"
+import { useCloudAccount } from "@/state/cloud-account"
+import { scopedAcp, useConversationScope } from "@/state/conversation-scope"
+import { listedDesktop } from "@/state/listed-desktop"
+import { useStartAccount } from "@/state/start-account"
 import { shallowEqual } from "@/state/store"
+import { usageLimitWait } from "@/state/usage-limit-wait"
+import { useThreads } from "@/state/thread-store"
 
-/**
- * The account a harness runs on for the Thread in view (`docs/multiple-accounts.md`, Stay put): the account its
- * binding is pinned to, else the one Settings selects, which is also where a new Thread starts. `conversation` is set
- * when a live Thread of the harness is in view, so a pick moves that Thread rather than every one.
- */
-interface ThreadAccount {
-  /** The live Thread of the harness in view, whose account a pick moves. */
-  conversation?: string
-  elsewhere?: string
-  account?: ProviderAccount
-  /** The account is the Thread's pin rather than the selection. */
-  pinned: boolean
-}
-
-export function useThreadAccount(harness: string): ThreadAccount {
+/** Resolve the same pane and history row as useComposerSettings, even when another pane has focus. */
+export function useThreadAccount(requested?: string) {
+  const scope = useConversationScope()
+  const viewing = useThreads((state) => state.opening?.ref ?? state.viewing?.ref)
+  const ref = scope ? (scope.kind === "history" ? scope.ref : undefined) : viewing
+  const composer = useThreads((state) => state.composerHarness)
+  const owner = useCloudAccount((state) => state.account?.state)
   const live = useAcp((state) => {
-    const current = activeLiveAcp(state)
-    if (!current || current.harness !== harness) return null
-    if (current.copy && !current.elsewhere) return null
+    const current = ref ? acpForThread(state, ref) : scopedAcp(state, scope)
+    if (!current) return { unavailable: Boolean(ref) || scope?.kind === "missing" }
+    if (current.kind !== "live" || (requested !== undefined && current.harness !== requested) || current.copy || current.quietSince !== undefined)
+      return { unavailable: true }
     const control = current.control
-    const pinned = current.elsewhere ? undefined : control?.bindings.find((binding) => binding.id === control.activeBindingId)?.account
-    return { key: current.key, elsewhere: current.elsewhere, pinned }
+    const binding = control?.bindings.find((item) => item.id === control.activeBindingId)
+    const context = current.session.executionContext
+    const confirmed = context?.account.kind === "configured" && context.account.name === binding?.account
+    return {
+      conversation: current.key,
+      harness: current.harness,
+      waiting: Boolean(usageLimitWait(current.requests ?? [])),
+      elsewhere: current.elsewhere,
+      device: listedDesktop(current, owner)?.device,
+      pinned: binding?.account,
+      confirmation: confirmed ? context.confirmation : undefined,
+      running: current.session.status === "running" || current.session.status === "starting" || Boolean(current.permission),
+      unavailable: current.session.status === "closed" || Boolean(current.replyBindingId && current.replyBindingId !== control?.activeBindingId),
+    }
   }, shallowEqual)
+  const harness = requested ?? live.harness ?? composer
+  const chosen = useStartAccount((state) => !live.conversation && !live.unavailable ? state.chosen[harness]?.name : undefined)
+  const named = live.pinned ?? chosen
   const account = useAccounts((state) => {
-    if (live?.elsewhere) return undefined
-    const named = live?.pinned
-    return state.accounts.find((entry) => entry.harness === harness && !entry.missing && (named ? entry.name === named : entry.active))
+    if (live.elsewhere || live.unavailable) return undefined
+    return state.accounts.find((entry) => entry.harness === harness && !entry.missing && (named !== undefined ? entry.name === named : entry.active))
   })
-  return { ...(live && { conversation: live.key, elsewhere: live.elsewhere }), ...(account && { account }), pinned: Boolean(live?.pinned) }
+  return { ...live, harness, account, chosen }
 }

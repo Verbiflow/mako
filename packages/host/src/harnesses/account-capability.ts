@@ -39,6 +39,11 @@ interface AccountCapabilityBase
   accountUsage(name: string): Promise<AccountUsage>
   /** All native usage starts that could rotate a cloud-owned pair go through this gate. */
   usageProbes?: UsageProbes
+  /** Inspect only this profile's local store. No login, process launch or network request. */
+  renewal?: {
+    leadMs: number
+    inspect(name: string): Promise<{ expiresAt: number; revision: string; fingerprint: string } | null>
+  }
   /** Give the harness a chance to renew a local sign-in near expiry before another device takes its access token. */
   refreshForExport?(name: string): Promise<void>
   /** The sign-in a cloud machine runs this harness under: read here, written there. */
@@ -73,6 +78,8 @@ interface SelectableAccounts extends AccountCapabilityBase {
   addApiKey?(name: string, key: string): Promise<void>
   /** What its provider calls the key `addApiKey` takes, "Gemini API key": a key's account is named by it (`apiKeyLabel`). */
   keyName?: string
+  /** A saved key with a narrower model catalog cannot substitute for the terminal login. */
+  keyRequiresSelection?: boolean
   /**
    * Where the provider lists the models a pasted key reaches, so Settings checks a key before it's kept (Check access):
    * an OpenAI-style `/models` under `url`, asked with the key as a bearer token, or as Anthropic's API asks for it.

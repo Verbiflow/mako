@@ -11,6 +11,7 @@ import { z } from "zod"
 export interface OpenCodeModelRef { id: string; providerID: string; variant?: string }
 
 export interface OpenCodeCatalog {
+  zenOnly?: true
   models: SessionModel[]
   /** Context window per launch id, for the usage reading. */
   limits: Map<string, number>
@@ -77,7 +78,8 @@ export async function loadOpenCodeCatalog(
     client.config.get({ location }, options).catch(() => []),
     openCodeModelState(env),
   ])
-  const enabled = models.data.filter(model => model.enabled && model.status !== "deprecated")
+  const zenOnly = env.MAKO_OPENCODE_ZEN === "1"
+  const enabled = models.data.filter(model => (!zenOnly || model.providerID === "opencode") && model.enabled && model.status !== "deprecated")
   // OpenCode starts a model on the variant its interface last used for it,
   // else on its unnamed default when the model has one.
   const startingVariant = (model: (typeof enabled)[number]) => {
@@ -106,10 +108,11 @@ export async function loadOpenCodeCatalog(
   // account has credentials for but can't use.
   const configured = config.some(entry => entry.type === "document" && entry.info.model !== undefined)
   const used = configured ? undefined : state.recent.find(ref => limits.has(openCodeLaunchId(ref)))
-  const defaultRef = used ?? (fallback.data ? { id: fallback.data.id, providerID: fallback.data.providerID } : undefined)
+  const defaultRef = used ?? (fallback.data && (!zenOnly || fallback.data.providerID === "opencode") ? { id: fallback.data.id, providerID: fallback.data.providerID } : undefined)
   const defaultEntry = defaultRef && enabled.find(model => openCodeLaunchId(model) === openCodeLaunchId(defaultRef))
   const defaultVariant = defaultEntry && startingVariant(defaultEntry)
   return {
+    ...(zenOnly && { zenOnly: true }),
     models: catalog.models,
     limits,
     defaultModel: defaultRef && defaultVariant && defaultVariant !== NATIVE_DEFAULT_VARIANT
@@ -177,13 +180,20 @@ function openCodeModelRef(catalog: Pick<OpenCodeCatalog, "models">, settings: Se
   return ref
 }
 
+/** OpenCode can resolve a model outside its current list, including a different provider's paid model. */
+export function requireZenModel(model: string | undefined): void {
+  if (!model?.startsWith("opencode/") || model === "opencode/")
+    throw new Error("Choose an OpenCode Zen model or switch to the terminal account.")
+}
+
 /**
  * The model a request asks for. OpenCode resolves models when a turn runs,
  * from a catalog that refreshes after startup, so a model the current list
  * lacks is passed through for OpenCode to accept or fail natively.
  */
-export function openCodeRequestedModel(catalog: Pick<OpenCodeCatalog, "models">, settings: SessionSettings | undefined, current: OpenCodeModelRef | undefined): OpenCodeModelRef {
+export function openCodeRequestedModel(catalog: Pick<OpenCodeCatalog, "models" | "zenOnly">, settings: SessionSettings | undefined, current: OpenCodeModelRef | undefined): OpenCodeModelRef {
   const model = settings?.model ?? (current && openCodeLaunchId(current))
+  if (catalog.zenOnly) requireZenModel(model)
   if (model === undefined || catalog.models.some(candidate => candidate.id === model)) return openCodeModelRef(catalog, { ...settings, model }, current)
   const separator = model.indexOf("/")
   if (separator <= 0 || separator === model.length - 1) throw new Error(`"${model}" is not an OpenCode provider/model id`)

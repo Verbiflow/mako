@@ -450,5 +450,6 @@ function abortable<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
 export function openCodeShellEnvironment(command: string, env: NodeJS.ProcessEnv): Record<string, string> {
   const shell = environmentForExecutable(command, env)
   for (const name of ["OPENCODE_PASSWORD", "OPENCODE_SERVER_PASSWORD", "OPENCODE_CONFIG_CONTENT"]) delete shell[name]
+  if (env.MAKO_OPENCODE_ZEN === "1") delete shell.OPENCODE_API_KEY
   return Object.fromEntries(Object.entries(shell).filter((entry): entry is [string, string] => entry[1] !== undefined))
 }

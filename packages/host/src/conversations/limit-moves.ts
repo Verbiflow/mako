@@ -574,13 +574,16 @@ export class LimitMoves {
     const session = this.deps.live.session(conversation)
     const moves = this.moves
     if (!session || !moves || this.deps.inTurn(conversation)) return false
-    const accounts = await moves.accounts(session.harness, this.deps.live.pinnedAccount(conversation, session.harness))
+    const pinned = this.deps.live.pinnedAccount(conversation, session.harness, "move")
+    const accounts = await moves.accounts(session.harness, pinned)
     const to = accounts.find(each => each.name === account)
     if (!to || to.unusable) return false
-    const from = accounts.find(each => each.name === this.deps.live.pinnedAccount(conversation, session.harness)) ?? accounts.find(each => each.active)
+    // A withdrawn pin still names the source. The remaining default can be the destination.
+    const from = accounts.find(each => pinned === undefined ? each.active : each.name === pinned)
     if (from?.name === account) return false
     const mark = this.deps.live.stopMark(conversation)
-    const went = (await this.deps.continueOn(conversation, { kind: "move", move: { id, to: { harness: session.harness, account } } }, undefined, () => this.deps.live.stopMark(conversation) === mark && !this.deps.inTurn(conversation))) !== undefined
+    const went = (await this.deps.continueOn(conversation, { kind: "move", move: { id, to: { harness: session.harness, account } } }, undefined, () => this.deps.live.stopMark(conversation) === mark &&
+      this.deps.live.pinnedAccount(conversation, session.harness, "move") === pinned && !this.deps.inTurn(conversation))) !== undefined
     if (!went) return false
     const label = this.deps.harnessLabel(session.harness)
     this.deps.live.recordNote(conversation, `Running on ${to.label}`, from ? `you moved it from ${from.label}` : `you moved it from ${label}'s account`)
@@ -597,7 +600,7 @@ export class LimitMoves {
     const moves = this.moves
     if (!moves) return null
     const accounts = await moves.accounts(harness, account, true)
-    const from = (account !== undefined ? accounts.find(each => each.name === account) : undefined) ?? accounts.find(each => each.active)
+    const from = accounts.find(each => account === undefined ? each.active : each.name === account)
     if (!from?.spent) return null
     const instead = accounts.find(each => each !== from && !each.spent && !each.unread && !each.unusable)
     return { account: from.name, label: from.label, until: from.spent.until, ...(instead && { instead: { name: instead.name, label: instead.label } }) }
