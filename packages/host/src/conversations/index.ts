@@ -295,6 +295,7 @@ export interface ConversationsDeps {
   rulesRoot?(): string
   /** A signed-in device can recognize its own memory edits without naming the device to a Thread. */
   memoryDevice?(): string | undefined
+  memoryDevices?(): Promise<readonly { id: string; name: string }[] | undefined>
   /** The rules file changed here: the account's rules look runs soon. */
   rulesEdited?(): void
   /** The folders whose rules stay on this device, for Settings to say so. */
@@ -962,6 +963,7 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
       userRoot: environment.userRoot,
       rulesRoot: deps.rulesRoot,
       memoryDevice: deps.memoryDevice,
+      memoryDevices: deps.memoryDevices,
       ...(deps.rulesEdited && { rulesEdited: deps.rulesEdited }),
       ...(deps.rulesStaying && { rulesStaying: deps.rulesStaying }),
       emit,

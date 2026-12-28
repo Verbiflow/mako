@@ -1,9 +1,10 @@
+import { writerKey, type Writers } from "../base/memory-writers.js"
 import { MemoryFiles, memoryProjection, MemoryFilesSchema } from "../base/memory-files.js"
 import { createHash, randomUUID } from "node:crypto"
 import { readdir, readFile } from "node:fs/promises"
 import { basename, dirname, join } from "node:path"
 import { z } from "zod"
-import { AccountMemorySchema, ProjectKeySchema, repositoryOf, trustKey, type AccountMemory, type AccountRules, type AccountRulesAnswer, type ProjectKey } from "@mako/protocol/account-rules"
+import { sameAccountLesson, memoryOperation, AccountMemorySchema, ProjectKeySchema, repositoryOf, trustKey, type AccountMemory, type AccountRules, type AccountRulesAnswer, type ProjectKey } from "@mako/protocol/account-rules"
 import { PreferenceEntrySchema, type PreferenceEntry } from "@mako/protocol/preferences"
 import type { FailureBoundary } from "../base/error-message.js"
 import { logOutcome } from "../base/host-log.js"
@@ -39,6 +40,7 @@ interface RulesAccountStore {
 
 /** `rule-layers.json`'s person parts, as `Apexes` keeps them (`PersonRulesFile`). */
 export interface PersonRules {
+  writers?: Writers
   you?: string
   youAt?: number
   folders: Record<string, { you?: string; shared?: string; youAt?: number; sharedAt?: number }>
@@ -122,7 +124,7 @@ type State = z.infer<typeof StateSchema>
 
 /** An entry as this device reads it: a layer's words, a lesson, or a harness's trust in a repository. */
 type Value = { text: string } | { memory: AccountMemory } | { trusted: true }
-type Local = Map<string, { value: Value; at: number }>
+type Local = Map<string, { value: Value; at: number; memory?: Memory }>
 
 const TextSchema = z.string().min(1)
 
@@ -149,10 +151,10 @@ function said(value: Value | undefined): string {
 /** The account's entries a file holds: the person's layers, each project's two, and each lesson whose project is known. */
 function entriesOf(file: PersonRules, projectOf: (folder: string) => ProjectKey | undefined, removed?: Set<string>): Local {
   const local: Local = new Map()
-  const put = (key: string, value: Value, at: number) => {
+  const put = (key: string, value: Value, at: number, memory?: Memory) => {
     const held = local.get(key)
     // Two clones of one project: the layer edited last speaks for it.
-    if (!held || at > held.at) local.set(key, { value, at })
+    if (!held || at > held.at) local.set(key, { value, at, memory })
   }
   if (file.you) put("you", { text: file.you }, file.youAt ?? 0)
   for (const [folder, layers] of Object.entries(file.folders)) {
@@ -172,7 +174,7 @@ function entriesOf(file: PersonRules, projectOf: (folder: string) => ProjectKey 
     const project = memory.scope === "you" ? undefined : memory.folder ? projectOf(memory.folder) : undefined
     if (memory.scope !== "you" && !project) continue
     const lesson: AccountMemory = { scope: memory.scope, ...(project && { project }), topic: memory.topic, lesson: memory.lesson, savedAt: memory.savedAt, confirmedAt: memory.confirmedAt, ...(memory.by && { by: memory.by }) }
-    put(`memory:${memory.id}`, { memory: lesson }, Math.max(memory.savedAt, memory.confirmedAt))
+    put(`memory:${memory.id}`, { memory: lesson }, Math.max(memory.savedAt, memory.confirmedAt), memory)
   }
   return local
 }
@@ -357,7 +359,7 @@ export class RulesAccount {
       const project = projectFor(key, entry)
       if (project && previous.has(project) && !before.has(key)) delete state.agreed[key]
     }
-    const writes = this.#changes(before, state.agreed, homes, removed)
+    const writes = this.#changes(before, state.agreed, homes, removed, file.writers)
     const removals = { ...state.memoryRemovals }
     for (const [key, entry] of Object.entries(removals)) {
       if (writes[key]?.value === null) writes[key] = entry
@@ -410,6 +412,7 @@ export class RulesAccount {
     const rules = answer.rules
     this.#deps.rules.change((now) => {
       read = true
+      let attributed = false
       const fresh = withTrust(entriesOf(now, projectOf), trust)
       for (const [key, entry] of Object.entries(rules)) {
         const value = valueOf(key, entry.value)
@@ -439,15 +442,19 @@ export class RulesAccount {
         }
         delete removals[key]
         agreed[key] = entry
-        if (said(fresh.get(key)?.value) === said(value)) continue
-        apply(now, key, value, entry.at, homes)
-        outcome.taken++
+        let memory = fresh.get(key)?.memory
+        if (said(fresh.get(key)?.value) !== said(value)) {
+          memory = apply(now, key, value, entry.at, homes)
+          outcome.taken++
+        }
+        // The winning operation can change the writer even when both devices saved identical words.
+        if (memory && answer.writers && this.#deps.scope && takeWriters(now, memory, answer.writers[key])) attributed = true
       }
       const pending = now.removedMemories?.filter((id) => !removed.has(id) || agreed[`memory:${id}`]?.value != null)
       const cleared = pending?.length !== now.removedMemories?.length
       if (cleared) now.removedMemories = pending
       if (outcome.taken) settleClashes(now)
-      return outcome.taken > 0 || cleared
+      return attributed || cleared || outcome.taken > 0
     })
     // A file that couldn't be read just now keeps what was agreed, so nothing reads as removed here.
     if (!read) return fail("rules-unreadable")
@@ -543,7 +550,8 @@ export class RulesAccount {
   }
 
   /** Every entry that differs here from what this device and the account last agreed on, stamped to follow it. */
-  #changes(local: Local, agreed: Record<string, PreferenceEntry>, homes: ReadonlyMap<ProjectKey, readonly string[]>, removed: ReadonlySet<string>): AccountRules {
+  #changes(local: Local, agreed: Record<string, PreferenceEntry>, homes: ReadonlyMap<ProjectKey, readonly string[]>, removed: ReadonlySet<string>, writers?: Writers): AccountRules {
+    const device = this.#deps.scope?.()?.device
     const now = this.#deps.now?.() ?? Date.now()
     const writes: AccountRules = {}
     for (const key of new Set([...local.keys(), ...Object.keys(agreed)])) {
@@ -557,7 +565,16 @@ export class RulesAccount {
       const forgetting = !here && key.startsWith("memory:")
       if (forgetting && !removed.has(key.slice("memory:".length))) continue
       const value = here ? ("trusted" in here.value ? true : "text" in here.value ? here.value.text : here.value.memory) : null
-      writes[key] = { value, at: Math.max(here?.at ?? now, (held?.at ?? 0) + 1), op: randomUUID() + (forgetting ? ":forget" : "") }
+      const memory = here?.memory
+      const marks = memory && writers?.[writerKey(memory)]
+      const id = randomUUID()
+      let op: string = forgetting ? id + ":forget" : id
+      if (memory && device && marks?.editor === writerKey(memory, device, true)) {
+        op = memoryOperation(id, marks.original === writerKey(memory, device) ? "created" : "edited")
+      } else if (memory && sameAccountLesson(held?.value, value)) {
+        op = memoryOperation(id, "confirm")
+      }
+      writes[key] = { value, at: Math.max(here?.at ?? now, (held?.at ?? 0) + 1), op }
     }
     return writes
   }
@@ -666,8 +683,22 @@ function withTrust(local: Local, trust: ReadonlyMap<string, true>): Local {
   return local
 }
 
+/** Keep the same private comparisons for a received edit as for a local save. */
+function takeWriters(file: PersonRules, memory: Memory, writers: { original?: string; editor?: string } | undefined): boolean {
+  const key = writerKey(memory)
+  const held = file.writers?.[key]
+  const original = writers?.original && writerKey(memory, writers.original)
+  const accountEditor = writers?.editor && writerKey(memory, writers.editor)
+  const revision = writerKey(memory, undefined, true)
+  if (!held?.editor && held?.original === original && held?.accountEditor === accountEditor && (!accountEditor || held?.revision === revision)) return false
+  file.writers ??= {}
+  if (original || accountEditor) file.writers[key] = { original, accountEditor, revision }
+  else delete file.writers[key]
+  return true
+}
+
 /** One of the account's entries (undefined: removed) written into the file, at every folder of its project. */
-function apply(file: PersonRules, key: string, value: Value | undefined, at: number, homes: ReadonlyMap<ProjectKey, readonly string[]>): void {
+function apply(file: PersonRules, key: string, value: Value | undefined, at: number, homes: ReadonlyMap<ProjectKey, readonly string[]>): Memory | undefined {
   const text = value && "text" in value ? value.text : undefined
   if (key === "you") {
     file.you = text
@@ -681,10 +712,11 @@ function apply(file: PersonRules, key: string, value: Value | undefined, at: num
     const lesson = value && "memory" in value ? value.memory : undefined
     const folder = lesson?.project ? homes.get(lesson.project)?.[0] : undefined
     if (lesson && (lesson.scope === "you" || folder)) {
-      // The account keeps no provenance: this device's stays while the lesson's words are the same.
+      // Quotes and lesson kinds stay local.
       const kept = held && held.lesson === lesson.lesson ? memoryProvenance(held) : {}
       const memory: Memory = { id, scope: lesson.scope, ...(folder && { folder }), topic: lesson.topic, lesson: lesson.lesson, savedAt: lesson.savedAt, confirmedAt: lesson.confirmedAt, ...(lesson.by && { by: lesson.by }), ...kept }
-      memories.push(memory)
+      file.memories = [...memories, memory]
+      return memory
     }
     file.memories = memories
     return
