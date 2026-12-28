@@ -66,7 +66,7 @@ export async function makeChatProject(
     for (const { id, from } of moved.reverse()) await live.relocate(id, from).catch(() => undefined)
   }
   for (const session of sessions) {
-    const from = await live.relocate(session.id, `${target}${session.cwd.slice(chat.length)}`)
+    const from = await live.relocate(session.id, `${target}${session.cwd.slice(chat.length)}`, { making: true })
     if (from === undefined) {
       await putBack()
       throw new Error(`“${session.title || "Untitled conversation"}” couldn't move; nothing moved.`)

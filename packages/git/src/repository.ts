@@ -438,9 +438,9 @@ export class Repository {
   }
 
   /** Runs `action` after every write before it, alone among this repository's writes. */
-  write<T>(action: () => Promise<T>): Promise<T> {
+  write<T>(action: () => Promise<T>, timeoutMs?: number): Promise<T> {
     this.writing += 1
-    const start = () => withIndexWriteLock(this.gitDir, action)
+    const start = () => withIndexWriteLock(this.gitDir, action, timeoutMs)
     const next = this.writes.then(start, start).finally(() => {
       this.writing -= 1
     })
@@ -453,9 +453,10 @@ export class Repository {
    * rewind rewrites the workspace. External Git writers are excluded and fail
    * at once ("index.lock: File exists"), so a caller holds it for no longer
    * than the files it must read or write; work must not write the reserved index.
+   * `timeoutMs`: how long it waits for a program that holds it.
    */
-  withLockedIndex<T>(action: () => Promise<T>): Promise<T> {
-    return this.write(() => withReservedIndex(this.gitDir, action))
+  withLockedIndex<T>(action: () => Promise<T>, timeoutMs?: number): Promise<T> {
+    return this.write(() => withReservedIndex(this.gitDir, action), timeoutMs)
   }
 
   /** Resolves once every write already queued has finished. */

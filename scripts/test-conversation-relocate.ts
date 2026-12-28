@@ -123,6 +123,8 @@ try {
   await delay(10)
 
   assert.deepEqual(moving.owner.relocation(id), { kind: "now" })
+  const nowhere = join(root, "nowhere")
+  assert.deepEqual([await moving.owner.relocate(id, nowhere), moving.owner.session(id)?.cwd, moving.closes()], [undefined, main, 0], "a folder that isn't there is no place to go on in, so it stays as it is")
   assert.equal(await moving.owner.relocate(id, worktree), main, "it returns the folder it left")
   assert.equal(moving.closes(), 1, "the provider sleeps before the folder changes")
   assert.equal(moving.owner.session(id)?.cwd, worktree)
@@ -231,6 +233,7 @@ try {
     assert.equal(children[0]!.state.kind, "waiting", "and the Fin it left is as it was")
     // Coming back, one that was in the main checkout goes on in its new worktree before the Thread is claimed here.
     const beside = `${worktree}-beside`
+    mkdirSync(beside)
     assert.deepEqual([await withFins.owner.relocate(apex, beside), withFins.owner.session(apex)?.cwd], [worktree, beside], "its folder here changes while it's away, starting nothing")
     assert.equal(await withFins.owner.relocate(apex, worktree), beside)
     withFins.owner.moves.reclaim({ operationId: randomUUID(), refusal: { move: joined, by: target, reason: "taken back for the rest of this check" }, actor })
@@ -309,6 +312,7 @@ try {
     await host.owner.close(id)
     const from = host.owner.session(id)?.cwd
     const beside = join(root, "beside-closed")
+    mkdirSync(beside, { recursive: true })
     assert.equal(await host.owner.relocate(id, beside), undefined)
     assert.equal(await host.owner.relocate(id, beside, { closed: true }), goes ? from : undefined)
     assert.deepEqual([host.owner.session(id)?.cwd, host.owner.session(id)?.status], [goes ? beside : from, "closed"])

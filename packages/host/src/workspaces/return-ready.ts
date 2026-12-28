@@ -4,7 +4,7 @@ import type { Git } from "@mako/git"
 import { localWords } from "@mako/protocol/computer-words"
 import { hostLog } from "../base/host-log.js"
 import { insideOf, kept, within } from "../base/path-style.js"
-import { present } from "../base/present.js"
+import { away, present } from "../base/present.js"
 import { sameFolder } from "../base/real-folders.js"
 import { githubRepositoryUrl } from "../contracts/cloud-threads.js"
 import type { ThreadId } from "../contracts/thread-identity.js"
@@ -182,9 +182,9 @@ async function readyMember(parts: Parts, input: ReadyForReturn, member: Returnin
       await verifyReturningWorktree(git, folder, repoRoot, repository)
     }
   }
-  // Mako's worktrees may be on a disk that's away, with this one's files on it.
-  if (within(worktrees, folder) && !await present(worktrees))
-    throw new Error(localWords(`${worktrees}, where Mako keeps its worktrees, isn't on this Mac now. If it's on another disk, connect it; if it was deleted, make the folder again. Then bring the Thread back again.`))
+  // Mako's worktrees may be on a disk that's away, with this one's files on it. Deleted, their folder is made again too.
+  if (within(worktrees, folder) && await away(worktrees))
+    throw new Error(localWords(`${worktrees}, where Mako keeps its worktrees, isn't on this Mac now. Connect the disk it's on, then bring the Thread back again.`))
   const head = member.head ?? place.base
   if (!branch || !head || await git.output(repoRoot, ["rev-parse", "--verify", `refs/heads/${branch}`]).catch(() => "") !== head)
     throw new Error("Restore the Thread’s original branch and worktree before bringing it back.")
