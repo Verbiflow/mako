@@ -4,7 +4,7 @@ import { isAbsolute, join, relative } from "node:path"
 import type { Git } from "@mako/git"
 import type { BorrowAnswer, BorrowPush, Borrower, Grant, Kind, Mode, Need, Refusal, SourceAnswer, SourceAsk } from "@mako/protocol/borrow"
 import { LocalBorrowing, type LocalBorrowingOptions, type SourceFn } from "../base/local-borrowing.js"
-import { bringFiles, carryFiles, withInstructionFiles, ignoredEntries, matchedEntries, type BringEntry, type BringReport, type Staged } from "./worktree-carry.js"
+import { LINKED_MARK, bringFiles, carryFiles, withInstructionFiles, ignoredEntries, matchedEntries, type BringEntry, type BringReport, type Staged } from "./worktree-carry.js"
 import { PROJECT_CHECKOUT_FILE } from "../contracts/thread-worktrees.js"
 import { readProjectRecipe, recipeFingerprint, type CarryEntry, type RecipeApprovalCheck } from "./thread-recipe.js"
 import { diskFiles } from "../base/physical-files.js"
@@ -459,6 +459,8 @@ export class CheckoutBorrowing {
       try {
         const info = await lstat(path)
         if (info.dev !== owned.dev || info.ino !== owned.ino || (owned.born !== undefined && bornOf(info).born !== owned.born)) continue
+        // Editing a marker in place keeps its inode. The previous live lease no longer owns those bytes.
+        if (item.link && owned.path === LINKED_MARK && (!info.isFile() || await readFile(path, "utf8") !== `${join(item.root, item.entry)}\n`)) continue
         if (owned.folder) await rmdir(path)
         else await this.#remove(path, false)
       } catch (error) {
