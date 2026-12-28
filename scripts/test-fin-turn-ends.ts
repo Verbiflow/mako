@@ -607,6 +607,33 @@ async function queuedContinuation(): Promise<void> {
   await f.w.close()
 }
 
+async function earlierResult(): Promise<void> {
+  const next = Promise.withResolvers<void>()
+  const f = await world("earlier-result", async turn => {
+    if (turn.text.includes("You're fin:")) {
+      await turn.world.agents.report(turn.caller, { status: "done", summary: "First result.", clientKey: "first" })
+    } else if (turn.text.includes("Check again")) {
+      await next.promise
+      await turn.world.agents.report(turn.caller, { status: "done", summary: "Second result.", clientKey: "second" })
+    }
+    return "ok"
+  })
+  const child = await f.start("checks", "Run checks")
+  await f.w.settle()
+  const sent = await f.w.agents.send(f.apex.caller, { to: "checks", text: "Check again", clientKey: "again" })
+  assert.ok(!("refused" in sent))
+  await until("next check", () => f.w.prompts.some(prompt => prompt.text.includes("Check again")))
+  for (const view of ["report", "outcome"] as const) {
+    const read = await f.w.agents.read(f.apex.caller, { child, view })
+    assert.ok("text" in read)
+    assert.match(read.text, /^Currently working[\s\S]*First result\./)
+  }
+  next.resolve()
+  await f.w.settle()
+  assert.deepEqual(f.reports(child).map(report => report.summary), ["First result.", "Second result."])
+  await f.w.close()
+}
+
 async function askedReports(): Promise<void> {
   // A Fin that ends a turn on its reply, asked to report, reports: that's its result, and Mako writes nothing for it.
   const f = await world("asked", async (turn) => {
@@ -752,7 +779,7 @@ async function leadWaitingOn(): Promise<void> {
 try {
   const only = process.argv.slice(2)
   const cases = {
-    monitorArmed, monitorDied, monitorDropped, lateNotification, oneCeilingTimer, monitorPastCeiling, promiseAfterWake, commandCheckIn, queuedNotification, failedAfterProgress, unheardProgress, lostMonitor, unfinished, unfinishedHoldsAfter, unconfirmedReply, queuedContinuation, askedReports, askedAtStop, gatheredThread, leadWaitingOn,
+    monitorArmed, monitorDied, monitorDropped, lateNotification, oneCeilingTimer, monitorPastCeiling, promiseAfterWake, commandCheckIn, queuedNotification, failedAfterProgress, unheardProgress, lostMonitor, unfinished, unfinishedHoldsAfter, unconfirmedReply, queuedContinuation, earlierResult, askedReports, askedAtStop, gatheredThread, leadWaitingOn,
     wakeAfterEnd: async () => { for (const harness of ["claude", "cursor", "devin", "grok", "opencode"] as const) await wakeAfterEnd(harness) },
     noWakeAfterGrace: () => noWakeAfterGrace("codex"),
   }
