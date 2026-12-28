@@ -222,6 +222,8 @@ export class CopyReader {
   readonly #held = new Map<string, Held>()
   readonly #reading = new Map<string, { answer: Promise<HeldCopy | null>; minimum?: number }>()
   #writing = Promise.resolve()
+  #sequence = 0
+  readonly #order = new Map<string, number>()
   readonly #saving = new Map<string, Promise<void>>()
   readonly #restoring = new Set<Set<string>>()
   readonly #checks = new Map<string, BackgroundCheck>()
@@ -280,7 +282,7 @@ export class CopyReader {
       // A scan must still publish after any earlier restore of this Session.
       const saving = this.#saving.get(key)
       if (saving) await saving.catch(() => undefined)
-      await this.#publish(() => this.#keep(key, this.#manifestOf(head.through, currentVersions(unit.versions)), true))
+      await this.#publish(() => this.#keep(key, this.#manifestOf(head.through, currentVersions(unit.versions)), ++this.#sequence, true))
       const { chunks } = await this.#chunks(remote, [hashes[0]!])
       const first = chunks.get(hashes[0]!)!
       const newline = first.indexOf(NEWLINE)
@@ -415,7 +417,11 @@ export class CopyReader {
   }
 
   async #save(key: string, manifest: CopyManifest, copy: HeldCopy, held: HeldCopy | null | undefined): Promise<void> {
-    const keep = () => this.#keep(key, { ...manifest, readAt: this.#now() })
+    // Reserve the open's place before yielding to other Sessions. A slow
+    // restoration must not evict a later open, even if their timestamps tie.
+    const order = ++this.#sequence
+    const saved = { ...manifest, readAt: this.#now() }
+    const keep = () => this.#keep(key, saved, order)
     let dropped: Set<string> | undefined
     await this.#publish(async () => {
       // Check after downloading. Another Session could have evicted the shared prefix.
@@ -430,6 +436,7 @@ export class CopyReader {
       await copy.restore(this.#store)
       await this.#publish(async () => {
         if (dropped?.size) await copy.restore(this.#store, dropped)
+        if (dropped) this.#restoring.delete(dropped)
         await keep()
       })
     } finally {
@@ -484,10 +491,11 @@ export class CopyReader {
    * the chunks only they named. `replaced`: the chunks only the copy's previous manifest named go too (a scan holds no
    * copy open across versions, so nothing reads them again).
    */
-  async #keep(key: string, manifest: CopyManifest, replaced = false): Promise<void> {
+  async #keep(key: string, manifest: CopyManifest, order: number, replaced = false): Promise<void> {
     const previous = replaced ? await this.#store.manifest(key) : undefined
     await this.#store.keepManifest(key, manifest)
-    await this.#letGo(key, previous ? versionChunks(previous) : [])
+    this.#order.set(key, order)
+    await this.#letGo(true, previous ? versionChunks(previous) : [])
   }
 
   /** Lets go of the copies not opened for `keptFor` (`CopyReaderOptions.keptFor`): one Mako calls as it starts. */
@@ -495,17 +503,18 @@ export class CopyReader {
     await this.#publish(() => this.#letGo())
   }
 
-  async #letGo(key?: string, orphans: readonly string[] = []): Promise<void> {
+  async #letGo(reserveNewest = false, orphans: readonly string[] = []): Promise<void> {
     // Reserve the newest copy's space first, even when other timestamps tie it.
     const all = (await this.#store.manifests()).sort((left, right) =>
-      Number(right[0] === key) - Number(left[0] === key) || right[1].readAt - left[1].readAt)
+      (this.#order.get(right[0]) ?? 0) - (this.#order.get(left[0]) ?? 0) || right[1].readAt - left[1].readAt)
+    const newest = reserveNewest ? all[0]?.[0] : undefined
     const since = this.#options.keptFor === undefined ? -Infinity : this.#now() - this.#options.keptFor
     let bytes = 0
     const staying: CopyManifest[] = []
     const going: string[] = []
     for (const [each, kept] of all) {
       bytes += kept.size
-      if (each === key || (staying.length < COPIES_KEPT && bytes <= KEPT_BYTES && kept.readAt >= since)) staying.push(kept)
+      if (each === newest || (staying.length < COPIES_KEPT && bytes <= KEPT_BYTES && kept.readAt >= since)) staying.push(kept)
       else going.push(each)
     }
     if (!going.length && !orphans.length) return
@@ -513,6 +522,7 @@ export class CopyReader {
     const dropped = new Set([...all.filter(([each]) => going.includes(each)).flatMap(([, kept]) => versionChunks(kept)), ...orphans].filter((hash) => !named.has(hash)))
     for (const removed of this.#restoring) for (const hash of dropped) removed.add(hash)
     await this.#store.forget(going, [...dropped])
+    for (const key of going) this.#order.delete(key)
   }
 
   /**

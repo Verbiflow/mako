@@ -148,7 +148,9 @@ After downloading, the reader checks whether the old manifest survived. If evict
 took it, the reader writes back the bytes it holds before publishing. Other Sessions can publish
 while those writes run. The reader tracks chunks removed by intervening evictions
 and rewrites any it holds before committing the manifest, with eviction excluded
-during that final step. Scans of the same Session wait for the save. Network reads remain concurrent. A newer demand supersedes an outstanding
+during that final step. Each save takes its place before yielding to another open,
+so a slow restore finishing last cannot displace a newer open. Scans of the same
+Session wait for the save. Network reads remain concurrent. A newer demand supersedes an outstanding
 background check, including one that falls back to its old copy offline.
 Even when several opens
 share a timestamp, the reader holds at most three views in memory and keeps
