@@ -51,13 +51,13 @@ try {
       assert.equal(installed.nativeModelIds, true)
       mock.method(installed, "cacheKey", () => "fixture")
       if (installed.signIn) mock.method(installed.signIn, "stamp", async () => "fixture")
-      if (installed.runtimeStamp) mock.method(installed, "runtimeStamp", async () => "fixture")
+      delete installed.runtimeStamp
       const discover = async () => {
         discoveries++
-        return { id, label: id, available: true, transport: "sdk", models: [{ id: "listed", label: "Listed", options: [] }] }
+        return { id, label: id, available: true, transport: "sdk" as const, models: [{ id: "listed", label: "Listed", options: [] }] }
       }
       mock.method(installed, "load", discover)
-      if (installed.loadForSend) mock.method(installed, "loadForSend", discover)
+      delete installed.loadForSend
       const before = discoveries
       const current = { nativeSessionModel: model }
       const selected = { model, options: {} }
