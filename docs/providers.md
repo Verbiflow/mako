@@ -873,9 +873,9 @@ the model's speed option, or its fast sibling where the harness lists one as
 a model (Grok, Devin). The host keeps the choices and what the person used in
 `<user root>/fin-defaults.json` (`mako:fin-defaults`), so the web app reads
 them through the Mac, and a Fin's row says its model, reasoning and fast lane
-(`NativeAgent.runsOn`). When a model runs out, Mako never moves work to
-another account, model or harness by itself: the person clicks once
-(`docs/multiple-accounts.md`). A Fin whose harness's account in use is at its
+(`NativeAgent.runsOn`). When a model runs out, the person can move it with one click.
+The only automatic moves are [explicitly approved plan fallbacks](multiple-accounts.md#automatic-moves-at-a-plan-limit).
+The following describes the default behavior. A Fin whose harness's account in use is at its
 limit (`HarnessAccounts.limited`, read for at most `LIMIT_READ_MS`) starts
 there anyway and waits for the reset (`heldStart`): its answer and its row's
 note say until when, which other account of that harness has room, and that
