@@ -2,6 +2,15 @@
 
 This page holds the session tree, exchanges, and never losing a paragraph. It was a section of AGENTS.md until 2026-12-09; AGENTS.md now holds only the rules that apply everywhere. Add to this page, not to AGENTS.md, when you change what it describes.
 
+## Background calls during streaming
+
+The timeline links reads, input and stops to the earlier command or agent they belong to. A new paragraph
+can replace a message without changing those links. Each mounted timeline keeps its last turns, roster and
+links together. It skips unchanged turns by identity and checks changed messages for background calls in
+both versions. A changed call, a different message or turn count, or a new roster runs the full lookup again.
+This relies on replacing messages when they change, as the per-message cache in `background-work.ts` does.
+`npm run test:background-rows` checks the result against a fresh lookup.
+
 ## Edited prompts
 
 The owner answers a prompt version request from the fork index. Each fork made just before a prompt connects that

@@ -10,8 +10,9 @@ import {
   type TranscriptSource,
 } from "./source-context"
 import { flushSync } from "react-dom"
-import { BackgroundLinksContext, NO_LINKS, type BackgroundLinks } from "@/lib/background-links"
+import { BackgroundLinksContext, NO_LINKS } from "@/lib/background-links"
 import { backgroundWorkCode } from "@/desk/pieces"
+import type { LinkedTurns } from "./background-work"
 import { workKit } from "./work-kit"
 import { useAcpConversation } from "@/state/acp-state"
 import type { ReactNode, Ref, WheelEvent as ReactWheelEvent, PointerEvent as ReactPointerEvent, TouchEvent as ReactTouchEvent } from "react"
@@ -743,7 +744,7 @@ function Timeline({
   const sourceValue = useOwnedSource(source)
   /**
    * Which calls fold into an earlier row: a read, input or stop of a command or agent another call started, over every
-   * turn here and the roster's word for which call started what (`linksOf`), read once the background work code is
+   * turn here and the roster's word for which call started what (`linkTurns`), read once the background work code is
    * here, which a transcript asks for as it draws. The same object while the folding is, so a streamed token draws no
    * row again.
    */
@@ -753,11 +754,11 @@ function Timeline({
   useEffect(() => {
     if (!work) void backgroundWorkCode.read().catch(() => undefined)
   }, [work])
-  const linked = useRef<BackgroundLinks | undefined>(undefined)
+  const linked = useRef<LinkedTurns | undefined>(undefined)
   const links = useMemo(() => {
     if (!work) return NO_LINKS
-    linked.current = work.linksOf(turns.flatMap((turn) => turn.response), roster, linked.current, workKit())
-    return linked.current
+    linked.current = work.linkTurns(turns, roster, linked.current, workKit())
+    return linked.current.links
   }, [work, turns, roster])
   const pane = useRef<HTMLDivElement>(null)
   const viewport = useRef<HTMLDivElement>(null)
