@@ -82,9 +82,7 @@ import { settingSourceLabel, settingValueLabel } from "./settings-source"
 import { useComposerSettings, type ComposerSettingsView } from "./use-composer-settings"
 import { flipPlan, PLAN_KEYS, planDetail } from "./plan-actions"
 import { usePlanContext } from "@/state/plan-mode"
-import { ActivityMark } from "@/components/ui/activity-mark"
 import { Shimmer } from "@/components/ui/shimmer"
-import { Skeleton } from "@/components/ui/skeleton"
 import { openSettings } from "@/lib/open-settings"
 
 /**
@@ -444,17 +442,9 @@ function HarnessRow({ harness, composer }: { harness: string; composer: Composer
       </MenuItem>
     )
   }
-  if ((view.error && profileUnread(profile)) || (profile && !profile.pending && !profile.available && profile.listingFailed)) {
-    // Signed in, and its models didn't load: setting it up again wouldn't help, asking again might.
-    return (
-      <MenuItem title={view.error ?? profile?.error} data-harness-retry={harness} onSelect={() => void view.refresh().catch(() => {})}>
-        <HarnessIcon harness={harness} className="size-3.5" tinted={false} />
-        <span className="flex-1 truncate text-foreground/70">{harnessLabel(harness)}</span>
-        <span className="text-label text-caution">Couldn't load · Retry</span>
-      </MenuItem>
-    )
-  }
-  if (profile && !profile.pending && !profile.available) {
+  // Keep the submenu mounted on a failed listing so the query survives a retry.
+  const failed = view.error || profile?.listingFailed
+  if (profile && !profile.pending && !profile.available && !failed) {
     return (
       <MenuItem onSelect={() => openAccountRow(harness)}>
         <HarnessIcon harness={harness} className="size-3.5" tinted={false} />
@@ -475,8 +465,10 @@ function HarnessRow({ harness, composer }: { harness: string; composer: Composer
         <span data-harness-cloud-blocked={cloudBlocked ? harness : undefined} title={cloudBlocked} className="min-w-0 flex-1 truncate text-right text-label text-faint">
           {cloudBlocked
             ? "Not in the cloud yet"
+            : failed && !profile?.models.length
+            ? "Retry loading models"
             : profileUnread(profile)
-            ? "Checking…"
+            ? "Search models"
             : [view.modelLabel, currentEffort(view)].filter(Boolean).join(" · ")}
         </span>
       </MenuSubTrigger>
@@ -503,6 +495,7 @@ function HarnessModels({
         harness={harness}
         profile={view.profile}
         failure={view.error}
+        retry={() => void view.refresh().catch(() => {})}
         selected={active ? view.model?.id : undefined}
         effort={active ? currentEffort(view) : undefined}
         onChoose={(model) => chooseHarnessModel(composer, harness, model)}
@@ -528,6 +521,7 @@ export function ModelList({
   harness,
   profile,
   failure: loadFailure,
+  retry,
   selected,
   effort,
   named = true,
@@ -537,6 +531,7 @@ export function ModelList({
   harness: string
   profile: HarnessProfile | undefined
   failure?: string
+  retry?(): void
   selected: string | undefined
   /** The selected model's reasoning, said on its row. */
   effort?: string
@@ -552,7 +547,7 @@ export function ModelList({
   const models = useMemo(() => rankModels(profile?.models ?? [], query), [profile?.models, query])
   // Accept a query while the account is being checked. Keep it when a short list arrives.
   const [searching, setSearching] = useState(false)
-  const searchable = profileUnread(profile) || searching || Boolean(query) || (profile?.models.length ?? 0) > 8
+  const searchable = !profile?.models.length || searching || Boolean(query) || (profile?.models.length ?? 0) > 8
   const failure = loadFailure ?? profile?.configurationError ?? profile?.error
   const list = useRef<HTMLDivElement>(null)
   const search = useRef<HTMLInputElement>(null)
@@ -643,7 +638,14 @@ export function ModelList({
           </span>
         </MenuLabel>
       ) : null}
-      {failure ? <p className="px-2 pb-1.5 text-label text-caution">{failure}</p> : null}
+      {failure && retry && (loadFailure || profile?.stale || !profile?.available) ? (
+        <MenuItem title={failure} data-harness-retry={harness} onSelect={(event) => { event.preventDefault(); retry() }}>
+          <span className="flex-1 text-label text-caution">{profile?.models.length ? "Showing saved models" : "Couldn’t load models"}</span>
+          Retry
+        </MenuItem>
+      ) : failure ? <p className="px-2 pb-1.5 text-label text-caution">{failure}</p> : profile?.stale ? (
+        <p role="status" className="px-2 pb-1.5 text-label text-faint">Refreshing saved models…</p>
+      ) : null}
       <div ref={list} data-model-list="" style={floor ? { minHeight: floor } : undefined} className="max-h-[22rem] min-h-16 overflow-y-auto overscroll-contain">
         {models.map((model) => {
           const listed = listedModel(yours, harness, model.id)
@@ -661,28 +663,15 @@ export function ModelList({
             />
           )
         })}
-        {!profileUnread(profile) && models.length === 0 ? (
+        {!profileUnread(profile) && (!failure || Boolean(profile?.models.length)) && models.length === 0 ? (
           <p className="px-2 py-4 text-center text-ui text-faint">
             {query ? "No models match." : "This harness reported no models."}
           </p>
         ) : null}
         {profileUnread(profile) && !failure ? (
-          <div role="status" className="px-2 py-1.5">
-            <p className="flex h-7 items-center gap-2 text-ui">
-              <ActivityMark state="connecting" size={20} />
-              <Shimmer text={`Asking ${harnessLabel(harness)} for its models…`} />
-            </p>
-            {models.length === 0 ? (
-              <div className="skeleton-rows flex flex-col">
-                {["w-28", "w-36", "w-24", "w-32"].map((width) => (
-                  <div key={width} className="flex h-8 items-center gap-2.5 pl-7">
-                    <Skeleton className={`h-2.5 ${width}`} />
-                    <Skeleton className="ml-auto h-2 w-8 opacity-60" />
-                  </div>
-                ))}
-              </div>
-            ) : null}
-          </div>
+          <p role="status" className="px-2 py-2 text-label text-faint">
+            {query ? "Matches will appear when the models load." : "You can search while the models load."}
+          </p>
         ) : null}
       </div>
     </>

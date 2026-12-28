@@ -226,7 +226,8 @@ export function composerAccount(target: ComposerTarget): string | undefined {
   const control = conversation?.control
   const name = target.kind === "new" ? startAccountFor(target.harness, composerDraftKey(target.cwd))?.name
     : control?.bindings.find((binding) => binding.id === control.activeBindingId && binding.provider === target.harness)?.account
-  return name && accountsStore.get().accounts.some((entry) => entry.harness === target.harness && !entry.active && !entry.missing && entry.name === name) ? name : undefined
+  // An unresolved pin is still a pin. A missing account must never fall through to the default catalog.
+  return accountsStore.get().accounts.some((entry) => entry.harness === target.harness && entry.active && !entry.missing && entry.name === name) ? undefined : name
 }
 
 function composerProfileKey(target: ComposerTarget): string {

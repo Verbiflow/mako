@@ -276,9 +276,10 @@ export const providers = {
     sent.set(key, turn)
     // A disconnected bridge can leave a read unanswered. Give the harness its discovery budget, then free
     // this key for an explicit retry. A late reply to the abandoned read cannot win the race.
+    const reading = getMako().harnessTuning(provider, cwd || undefined, force, account)
     const deadline = Promise.withResolvers<HarnessProfile>()
     const timer = setTimeout(() => deadline.reject(new Error("Model discovery timed out.")), 45_000)
-    const request = Promise.race([getMako().harnessTuning(provider, cwd || undefined, force, account), deadline.promise])
+    const request = Promise.race([reading, deadline.promise])
       .then((profile) => {
         if ((generations.get(provider) ?? 0) !== generation) return
         if (turn < (admitted.get(key) ?? 0)) return
