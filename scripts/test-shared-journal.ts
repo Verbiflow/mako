@@ -463,6 +463,40 @@ if (process.argv[2] === "owner-child") {
     }
   })
 
+  for (const local of [true, false]) test(`handoff to a ${local ? "local" : "socket"} writer preserves offline ends and delivers a refused start once`, async () => {
+    const folder = mkdtempSync(join(tmpdir(), "mako-handoff-"))
+    const first = recorder(), next = recorder()
+    next.owned.writes.activity = mark => {
+      next.heard.push(mark.id)
+      throw new Error("refused")
+    }
+    const options = { folder, host: { pid: process.pid, dataRoot: folder, label: "fixture" }, own: async () => next.owned, follow: quiet, alone: async () => next.owned, log: quiet }
+    const owner = await SharedJournal.open({ ...options, own: async () => first.owned })
+    let replacement: SharedJournal | undefined
+    const client = await SharedJournal.open({ ...options, startOwner: local ? undefined : async () => {
+      replacement = await SharedJournal.open(options)
+      return ownerAddress(folder)
+    } })
+    try {
+      client.writes.makoStart("save", { kind: "editor", operation: "save", paths: [folder] }, 1)
+      await client.applied()
+      client.onRole(role => {
+        if (role.kind !== "starting") return
+        client.writes.makoEnd("save", 2)
+        client.writes.activity(mark("call", "offline", "start"))
+      })
+      await owner.close()
+      await until("new writer", () => next.heard.includes("offline"))
+      await assert.rejects(client.applied(), /rejected/)
+      assert.deepEqual(next.heard, ["mako save start", "mako save end", "offline"])
+    } finally {
+      await client.close()
+      await replacement?.close()
+      await owner.close()
+      removeScratch(folder)
+    }
+  })
+
   test("a lost receipt leaves writes uncertain and only offline writes reach the next owner", rawSocket, async () => {
     const folder = mkdtempSync(join(tmpdir(), "mako-shared-journal-folder-"))
     // An owner that welcomes and listens, but never applies anything.

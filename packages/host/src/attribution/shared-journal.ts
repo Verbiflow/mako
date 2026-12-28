@@ -401,6 +401,8 @@ export class SharedJournal {
   private readonly open = new Map<string, ActivityMark>()
   /** Writes of Mako's own begun and not ended. */
   private readonly writing = new Map<string, OneWay & { kind: "mako-start" }>()
+  // Freeze the confirmed starts at disconnect. An end queued offline still needs its start on the next owner.
+  private handoff: OneWay[] = []
   private lastSessions?: PlacedSession[]
   private readonly calls = new Map<number, Call>()
   private nextCall = 0
@@ -891,6 +893,8 @@ export class SharedJournal {
         for (const { n, m } of pending) this.failed(n, m, "uncertain")
         for (const check of this.acknowledgements) check()
         if (this.closed) return
+        this.handoff = [...this.open.values()].map(mark => ({ kind: "activity", mark }))
+        for (const write of this.writing.values()) this.handoff.push(write)
         this.setRole({ kind: "starting" })
         this.options.log("the owner of the record of changes left; finding the next", { uncertain: pending.length })
         void this.elect().catch((error: Error) => this.options.log("the record of changes' writing owner could not be found", { error: error.message }))
@@ -963,16 +967,13 @@ export class SharedJournal {
   }
 
   private replay(deliver: (message: OneWay) => void): void {
+    const starts = this.handoff
     const backlog = this.unsent
+    this.handoff = []
     this.unsent = []
     if (this.lastSessions) deliver({ kind: "sessions", sessions: this.lastSessions })
-    for (const mark of this.open.values()) deliver({ kind: "activity", mark })
-    for (const write of this.writing.values()) deliver(write)
-    for (const { m } of backlog) {
-      // Already sent above, as they stand now.
-      if (m.kind === "sessions" || (m.kind === "activity" && m.mark.edge === "start" && this.open.has(openKey(m.mark))) || (m.kind === "mako-start" && this.writing.has(m.id))) continue
-      deliver(m)
-    }
+    for (const start of starts) deliver(start)
+    for (const { m } of backlog) if (m.kind !== "sessions") deliver(m)
   }
 
   private transmit(socket: Socket | undefined, message: OneWay): void {
