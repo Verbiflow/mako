@@ -102,3 +102,53 @@ for (const fault of ["second entry", "commit", "acknowledgement"]) test(`a failu
     rmSync(home, { recursive: true, force: true })
   }
 })
+
+test("a failed settlement keeps every pending author until the next sweep", async () => {
+  const home = realpathSync(mkdtempSync(join(tmpdir(), "journal-sweep-")))
+  const folder = join(home, "files")
+  mkdirSync(folder)
+  const events = new FakeEventSource()
+  const clock = new FakeClock(Date.now())
+  const tracker = await LaptopTracker.open({ fs: nodeFileSystem(), clock, events, storage: join(home, "journal"), device: "test" })
+  try {
+    await tracker.track({ id: "root", path: folder, kind: "workspace" })
+    for (const name of ["one", "two"]) {
+      const path = join(folder, name)
+      writeFileSync(path, name)
+      events.changed(path)
+    }
+    await tracker.settled()
+    const db = tracker.store["db"]
+    db.exec("CREATE TEMP TRIGGER refuse BEFORE UPDATE ON entries WHEN NEW.seq = 2 BEGIN SELECT RAISE(ABORT, 'second'); END")
+    clock.advance(60_000)
+    assert.throws(() => tracker.sweep(), /second/)
+    db.exec("DROP TRIGGER refuse")
+    assert.equal(tracker.store.unsettled().length, 2)
+    tracker.sweep()
+    assert.equal(tracker.store.unsettled().length, 0)
+  } finally {
+    await tracker.close()
+    rmSync(home, { recursive: true, force: true })
+  }
+})
+
+test("a failed baseline is discarded before tracking the folder again", async () => {
+  const home = realpathSync(mkdtempSync(join(tmpdir(), "journal-start-")))
+  const folder = join(home, "files")
+  mkdirSync(folder)
+  writeFileSync(join(folder, "before"), "base")
+  const tracker = await LaptopTracker.open({ fs: nodeFileSystem(), clock: new FakeClock(Date.now()), events: new FakeEventSource(), storage: join(home, "journal"), device: "test" })
+  try {
+    const db = tracker.store["db"]
+    db.exec("CREATE TEMP TRIGGER refuse BEFORE INSERT ON roots BEGIN SELECT RAISE(ABORT, 'baseline'); END")
+    const track = () => tracker.track({ id: "root", path: folder, kind: "workspace" })
+    await assert.rejects(track(), /baseline/)
+    assert.equal(tracker.rootStates().size, 0)
+    db.exec("DROP TRIGGER refuse")
+    await track()
+    assert.equal(tracker.rootStates().get("root")!.stats.has("before"), true)
+  } finally {
+    await tracker.close()
+    rmSync(home, { recursive: true, force: true })
+  }
+})

@@ -546,7 +546,16 @@ export class LaptopTracker implements AttributionTracker {
     const stored: StoredRoot = { ...root, repository: Boolean(repo), head, seenAt: this.now(), trackedAt: this.now(), active: true }
     const state = this.state(stored, repo, new StatCache(), new Map())
     await this.listen(state)
-    await this.queue(state, () => this.baseline(state))
+    try {
+      await this.checkedQueue(state, () => this.baseline(state))
+    } catch (error) {
+      // A failed baseline has no durable root. A later request must start tracking from disk.
+      if (!state.missed && this.states.get(root.id) === state) {
+        this.unlisten(state)
+        this.states.delete(root.id)
+      }
+      throw error
+    }
   }
 
   async untrack(id: string): Promise<void> {
@@ -1297,8 +1306,10 @@ export class LaptopTracker implements AttributionTracker {
     } finally {
       slice.done()
     }
-    for (const [path] of batch) state.missed?.delete(path)
-    if (!state.missed?.size) state.missed = undefined
+    if (state.missed) {
+      for (const [path] of batch) state.missed.delete(path)
+      if (!state.missed.size) state.missed = undefined
+    }
     for (const path of expanded.keys()) state.adopted.delete(path)
     timing.writeMs += performance.now() - started
     timing.lagMs = this.now() - heardAt
@@ -2086,7 +2097,7 @@ export class LaptopTracker implements AttributionTracker {
           effects.set(path, [...(effects.get(path) ?? []), { call, effect }])
         }
       if (!effects.size) continue
-      await this.queue(state, async () => {
+      await this.checkedQueue(state, async () => {
         this.append((batch) => {
           for (const [path, found] of effects) {
             total.entries += this.reconcileEntries(batch, state, path, found)
@@ -2329,24 +2340,31 @@ export class LaptopTracker implements AttributionTracker {
     const live = this.evidence.liveSince(now)
     let stale = false
     let more = false
-    this.store.transaction(() => {
-      for (const pending of this.pending.values()) {
-        if (!force && (now - pending.change.changedAt < SETTLE_MS || pending.change.changedAt + TRAIL_MS >= live)) continue
-        // Only a change whose author has weighed all the evidence settles: the rest wait for their pass, not for every pass to end.
-        if (!force && this.stale(pending)) {
-          stale = true
-          continue
+    const settled: number[] = []
+    try {
+      this.store.transaction(() => {
+        for (const pending of this.pending.values()) {
+          if (!force && (now - pending.change.changedAt < SETTLE_MS || pending.change.changedAt + TRAIL_MS >= live)) continue
+          // Only a change whose author has weighed all the evidence settles: the rest wait for their pass, not for every pass to end.
+          if (!force && this.stale(pending)) {
+            stale = true
+            continue
+          }
+          this.store.updateAuthor(pending.seq, pending.author, true)
+          settled.push(pending.seq)
+          // A slice spent on the last open change leaves no backlog. Called one, the pass left where changes are settled
+          // through unsaid until a pass of its own a turn later, which a hold taken meanwhile put off to the settle timer.
+          if (!force && slice.spent && this.pending.size > settled.length) {
+            more = true
+            break
+          }
         }
-        this.store.updateAuthor(pending.seq, pending.author, true)
-        this.pending.delete(pending.seq)
-        // A slice spent on the last open change leaves no backlog. Called one, the pass left where changes are settled
-        // through unsaid until a pass of its own a turn later, which a hold taken meanwhile put off to the settle timer.
-        if (!force && slice.spent && this.pending.size) {
-          more = true
-          break
-        }
-      }
-    })
+      })
+    } catch (error) {
+      slice.done()
+      throw error
+    }
+    for (const seq of settled) this.pending.delete(seq)
     // A backlog settles a slice at a time.
     if (more) {
       this.settleSlice = slice
