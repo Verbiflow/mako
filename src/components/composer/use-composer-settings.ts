@@ -1,4 +1,5 @@
 import { useEffect } from "react"
+import { useThreadAccount } from "@/state/thread-account"
 import { usePrefs } from "@/state/prefs"
 import { acpForThread, activeAcp, useAcp } from "@/state/acp"
 import { useThreads } from "@/state/thread-store"
@@ -80,19 +81,23 @@ export function useComposerSettings(provider?: string) {
   )
   const overrides = usePrefs((prefs) => prefs.settingsOverrides[key])
   const preference = usePrefs((prefs) => prefs.providerSettings[harness])
+  const thread = useThreadAccount(harness)
+  const account = thread.account && !thread.account.active ? thread.account.name : undefined
+  const profileKey = providerProfileKey(harness, target.cwd, account)
   const profile = useProviders((state) =>
-    composerProfile(state.contexts[providerProfileKey(harness, target.cwd)], state.profiles[harness])
+    composerProfile(state.contexts[profileKey], account === undefined ? state.profiles[harness] : undefined)
   )
-  const refresh = () => providers.load(harness, true, target.cwd)
+  const refresh = () => providers.load(harness, true, target.cwd, account)
   const error = useProviders(
-    (state) => state.contextErrors[providerProfileKey(harness, target.cwd)]
+    (state) => state.contextErrors[profileKey]
   )
 
+  const missingPin = account !== undefined && !profile && !error
   // One read of what the host holds for this harness and folder. The host says what changes after it; the picker
   // opening is what asks the harness again.
   useEffect(() => {
-    if (!live.elsewhere) void providers.load(harness, false, target.cwd).catch(() => {})
-  }, [harness, target.cwd, live.elsewhere])
+    if (!live.elsewhere && (!account || missingPin)) void providers.load(harness, false, target.cwd, account).catch(() => {})
+  }, [harness, target.cwd, live.elsewhere, account, missingPin])
 
   const { resolved, model, options } = resolveComposerSettingsInput({
     target,

@@ -4426,7 +4426,21 @@ export function installMockBridge() {
       pushLive(conversation, [{ kind: "event", label: words.to, detail: words.why }])
       return true
     },
-    agentsSwitchAccount: async (conversation: string, _id: string, account: string) => { switchCalls.push({ conversation, account }); return true },
+    agentsSwitchAccount: async (conversation: string, _id: string, account: string) => {
+      const snapshot = liveSnapshots.get(conversation)
+      const control = snapshot?.control
+      if (!snapshot || !control || snapshot.session.status === "running") return false
+      switchCalls.push({ conversation, account })
+      const id = control.activeBindingId
+      const binding = control.bindings.find((item) => item.id === id)
+      const bindings = binding
+        ? control.bindings.map((item) => item.id === id ? { ...item, account } : item)
+        : [...control.bindings, { id, provider: snapshot.session.harness, account, coveredBlocks: snapshot.blocks.length, includesBase: true }]
+      const next = { ...snapshot, revision: snapshot.revision + 1, control: { ...control, bindings } }
+      liveSnapshots.set(conversation, next)
+      emit({ type: "live-batch", batch: { id: conversation, revision: next.revision, updates: [], control: next.control } })
+      return true
+    },
     agentsAccountRoom: async () => mockRoom,
     agentsBackPlace: async (conversation: string) => mockBacks.get(conversation) ?? null,
     agentsGoBack: async (conversation: string) => {

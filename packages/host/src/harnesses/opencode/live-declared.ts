@@ -92,7 +92,7 @@ export function openCodeLiveDeclared(dependencies: OpenCodeDriverDependencies & 
     nativeRouting: { kind: "per-call", via: "Mako's plugin throws on `subagent` (`task` before 2.2) before it runs, with words naming `agents_start` that the model reads as the call's error. On a launch with Mako's plugin (one routing calls).", verified: OPENCODE_ROUTING_VERIFIED, spawns: OPENCODE_SPAWNS },
     layer: opencodeLayer.capabilities,
     modelRoutes: openCodeModelRoutes,
-    accountContinuation: { kind: "unsupported", reason: "OpenCode keeps one login per model provider inside the database that holds its sessions, and Mako reads them without ever choosing one (a second login of a provider would split that database), so there is no other account of it to go on under." },
+    accountContinuation: { kind: "handoff", reason: "OpenCode stores sessions alongside logins. A switch can cross the terminal and Zen databases, so the receiving account starts with the visible history." },
     questions: { kind: "request", via: "The `question` tool's form, answered with `form.reply`." },
     attachments: {
       images: { kind: "inline", via: "A file part whose URL is the image as a `data:` URL (`openCodePrompt`)." },

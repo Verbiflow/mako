@@ -9,6 +9,8 @@ import {
   type SessionModel,
 } from "@mako/sessions/settings"
 import type { HarnessProfile, ThreadRef } from "@/lib/types"
+import { accountsStore } from "@/state/accounts"
+import { startAccountStore } from "@/state/start-account"
 import { prefsStore, setPref } from "@/state/prefs"
 import { profileUnread, providerStore, providerProfileKey, providers } from "@/state/providers"
 import { threadsStore } from "@/state/thread-store"
@@ -188,7 +190,7 @@ export function settingsSession(
   return observedSessionSettings(
     ref,
     reported,
-    providerStore.get().contexts[providerProfileKey(target.harness, target.cwd)]
+    providerStore.get().contexts[composerProfileKey(target)]
       ?.models
   )
 }
@@ -214,6 +216,20 @@ export function settingsConversation(
   return target.kind === "live"
     ? acpStore.get().conversations[target.id]
     : (acpForThread(acpStore.get(), { path: target.path }) ?? undefined)
+}
+
+/** Only a pin different from the default needs a separate catalog. */
+function composerAccount(target: ComposerTarget): string | undefined {
+  const conversation = settingsConversation(target)
+  if (conversation?.elsewhere) return undefined
+  const control = conversation?.control
+  const name = target.kind === "new" ? startAccountStore.get().chosen[target.harness]?.name
+    : control?.bindings.find((binding) => binding.id === control.activeBindingId && binding.provider === target.harness)?.account
+  return name && accountsStore.get().accounts.some((entry) => entry.harness === target.harness && !entry.active && !entry.missing && entry.name === name) ? name : undefined
+}
+
+function composerProfileKey(target: ComposerTarget): string {
+  return providerProfileKey(target.harness, target.cwd, composerAccount(target))
 }
 
 interface ComposerSettingsInput {
@@ -275,7 +291,7 @@ export function composerSettingsInput(target: ComposerTarget, profile?: HarnessP
     profile:
       profile ??
       providerStore.get().contexts[
-        providerProfileKey(target.harness, target.cwd)
+        composerProfileKey(target)
       ],
     overrides: prefs.settingsOverrides[settingsTargetKey(target)],
     preference: prefs.providerSettings[target.harness],
@@ -308,9 +324,9 @@ export async function settingsForSend(
     // Leave the owner's exact model and tuning intact unless the person explicitly edited them.
     if (!prefsStore.get().settingsOverrides[settingsTargetKey(target)]) return settingsSession(target) ?? {}
   } else {
-    const cached = providerStore.get().contexts[providerProfileKey(target.harness, target.cwd)]
+    const cached = providerStore.get().contexts[composerProfileKey(target)]
     // A catalogue kept through a failed refresh still validates the send. Its retry has its own clock.
-    if (!cached?.available || !cached.models.length) void providers.load(target.harness, false, target.cwd).catch(() => {})
+    if (!cached?.available || !cached.models.length) void providers.load(target.harness, false, target.cwd, composerAccount(target)).catch(() => {})
   }
   const { resolved } = composerSettingsInput(target)
   if (resolved.issues.length)
@@ -324,7 +340,7 @@ export async function settingsForSend(
 const MODEL_MEMORY_LIMIT = 256
 
 function modelMemoryIdentity(target: ComposerTarget, identity: string): string {
-  const models = providerStore.get().contexts[providerProfileKey(target.harness, target.cwd)]?.models ?? []
+  const models = providerStore.get().contexts[composerProfileKey(target)]?.models ?? []
   const model = modelByIdentity(models, identity)
   // Variants carry different option values and must keep separate memories.
   return model?.variants?.some((variant) => variant.id === identity) ? identity : model?.id ?? identity
@@ -447,7 +463,7 @@ export function stepComposerReasoning(target: ComposerTarget, model: string, ste
   const before = composerSettingsInput(target, profile)
   const switching = before.model?.id !== model
   if (switching) {
-    const catalog = profile ?? providerStore.get().contexts[providerProfileKey(target.harness, target.cwd)] ?? providerStore.get().profiles[target.harness]
+    const catalog = profile ?? providerStore.get().contexts[composerProfileKey(target)] ?? providerStore.get().profiles[target.harness]
     if (!reasoningLevels(modelByIdentity(catalog?.models ?? [], model))) return false
     chooseComposerModel(target, model)
   }
@@ -575,7 +591,7 @@ export function acknowledgeComposerSettings(
   if (!pending) return
   const observed = conversation.session.settings
   const models =
-    providerStore.get().contexts[providerProfileKey(target.harness, target.cwd)]
+    providerStore.get().contexts[composerProfileKey(target)]
       ?.models ?? []
   const pendingModel = modelByIdentity(models, pending.model)
   const sameModel =

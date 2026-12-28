@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { RESET_MARGIN_MS } from "@mako/host/contracts/delivery-retry"
-import { mkdtempSync, rmSync } from "node:fs"
+import { mkdtempSync, readFileSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import type { RunOut } from "@mako/host/contracts/fin-tuning"
@@ -61,6 +61,58 @@ const accountOf = (w: AgentsWorld, conversation: string) => w.launches.filter((l
 const held = (w: AgentsWorld, conversation: string, reset?: number) => w.live.snapshot(conversation)?.requests.some((request) => request.status === "held" && request.retry?.cause === "rate-limited" && (reset === undefined || request.retry.until === reset)) === true
 
 try {
+  // The composer can move just this Thread between turns, even when both accounts have room.
+  for (const kind of ["resumes", "handoff"] as const) {
+    const logins = [account("personal"), account("work")]
+    const w = new AgentsWorld({
+      root: join(root, kind), catalogs: CATALOGS,
+      accounts: { claude: logins },
+      selected: { claude: "personal" },
+      continuation: { claude: kind === "resumes" ? { kind, via: "Shared store" } : { kind, reason: "Separate stores" } },
+      script: async ({ world, conversation }) => {
+        assert.equal(await world.agents.limitMoves.switchAccount(conversation, id(), "work"), false, "busy")
+        return "Remember the blue door."
+      },
+    })
+    try {
+      const { conversation } = await w.apex("claude")
+      const other = await w.apex("claude")
+      const move = (name: string) => w.agents.limitMoves.switchAccount(conversation, id(), name)
+      w.say(conversation, "Which door?")
+      await w.settle()
+      assert.equal(accountOf(w, conversation), "personal")
+      assert.equal(await move("missing"), false)
+      assert.equal(await move("work"), true)
+      await w.settle()
+      assert.equal(w.live.pinnedAccount(conversation, "claude"), "work")
+      assert.equal(await move("work"), false)
+      assert.equal(prompts(w, conversation).length, 1, "switching sends nothing")
+      w.say(conversation, "Open it")
+      await w.settle()
+      assert.equal(prompts(w, conversation).length, 2)
+      assert.equal(accountOf(w, conversation), "work")
+      assert.equal(accountOf(w, other.conversation), "personal")
+      const launch = w.launches.filter(each => each.conversation === conversation).at(-1)
+      assert.equal(Boolean(launch?.resume), kind === "resumes")
+      if (kind === "handoff") {
+        const file = / is in (.+transcript\.md)\./.exec(w.prompts.at(-1)!.text)?.[1]
+        assert.ok(file)
+        assert.match(readFileSync(file, "utf8"), /blue door/)
+      }
+      const stopped = id()
+      w.live.submit(conversation, stopped, "Leave this paused", [], undefined, undefined, undefined, undefined, { pause: "stop" })
+      logins.pop()
+      assert.equal(await move("personal"), true, "a withdrawn pin can move to the sole remaining default")
+      await w.settle()
+      assert.equal(w.live.pinnedAccount(conversation, "claude"), "personal")
+      assert.equal(prompts(w, conversation).length, 2)
+      const kept = w.live.snapshot(conversation)?.requests.filter((row) => row.id === stopped)
+      assert.deepEqual(kept?.map((row) => [row.status, row.pause, row.text]), [["held", "stop", "Leave this paused"]])
+    } finally {
+      await w.close()
+    }
+  }
+
   // Every setting, an older build's continue included: a Thread with no Fins waits, and the person's click moves it.
   // The window personal hit, where its reading or cooldown names one, is said the same on the line and the move.
   const WINDOWS = { continue: undefined, ask: "5-hour limit", wait: "Opus limit" } as const

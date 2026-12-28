@@ -72,6 +72,10 @@ require("node:readline").createInterface({ input: process.stdin }).on("line", li
   if (method === "initialized") return;
   if (method === "account/read" && !params.refreshToken) process.exit(1);
   if (method === "account/read" && fs.existsSync(${JSON.stringify(join(dir, "fail"))})) process.exit(1);
+  if (method === "account/read" && fs.existsSync(${JSON.stringify(join(dir, "renew"))})) {
+    const access = "fixture." + Buffer.from(JSON.stringify({ exp: Math.floor(Date.now() / 1000) + 3600 })).toString("base64url") + ".fixture";
+    fs.writeFileSync(${JSON.stringify(join(dir, "auth.json"))}, JSON.stringify({ tokens: { access_token: access, refresh_token: "new" } }));
+  }
   const result = method === "account/rateLimits/read" ? { rateLimits: { primary: { usedPercent: 37 } } } : {};
   console.log(JSON.stringify({ id, result }));
 });
@@ -100,6 +104,12 @@ require("node:readline").createInterface({ input: process.stdin }).on("line", li
       await save("second")
       assert.equal((await codex.accountUsage("inactive")).status, "ok")
       assert.equal(await readFile(calls, "utf8"), success + start + success, "a replacement grant is usable at once")
+      await writeFile(join(dir, "renew"), "")
+      await installed.accounts.renewals.renew(codex, "inactive")
+      const renewed = await codex.renewal?.inspect("inactive")
+      assert.ok(renewed && renewed.expiresAt > Date.now())
+      await profile.accounts.renewals.renew(codex, "inactive")
+      assert.equal(await readFile(calls, "utf8"), success + start + success.repeat(2), "another host reads the renewed access without a prompt or another start")
       assert.equal(await installed.accounts.root.readSelection("codex"), "work")
     } finally {
       if (previous === undefined) delete process.env.CODEX_EXECUTABLE

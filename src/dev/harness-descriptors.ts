@@ -1096,9 +1096,8 @@ export const harnessDescriptors: Pick<HarnessDescriptor, "provider" | "displayNa
         "reason": "OpenCode runs on the person's provider keys and reports no balance."
       },
       "limitSwitch": {
-        "state": "absent",
-        "by": "harness",
-        "reason": "OpenCode keeps its logins in its own database, one per model provider; Mako reads them but never switches them, since a second login would split its session store."
+        "state": "implemented",
+        "via": "A refused turn can offer another saved Zen key or the terminal account."
       },
       "toolSpend": {
         "state": "absent",

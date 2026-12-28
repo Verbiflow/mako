@@ -2542,6 +2542,8 @@ const inputs = {
   "mako:cloud-sign-in-holders": () => z.tuple([]),
   "mako:cloud-sign-in-take-back": () => z.tuple([z.string(), z.string()]),
   "mako:cloud-sign-ins": () => z.tuple([z.literal("current").optional()]),
+  "mako:cloud-sign-ins-offline-renewal": () =>
+    z.tuple([z.string(), z.boolean()]),
   "mako:cloud-sign-ins-share": () =>
     z.tuple([z.boolean(), z.string().optional()]),
   "mako:cloud-sign-ins-take": () => z.tuple([z.string()]),
@@ -3248,7 +3250,12 @@ const inputs = {
   "mako:harness-order-saved": () => z.tuple([]),
   "mako:harness-profiles": () => z.tuple([z.boolean().optional()]),
   "mako:harness-tuning": () =>
-    z.tuple([z.string(), z.string().optional(), z.boolean().optional()]),
+    z.tuple([
+      z.string(),
+      z.string().optional(),
+      z.boolean().optional(),
+      z.string().optional(),
+    ]),
   "mako:harness-update": () => z.tuple([z.string()]),
   "mako:harness-updates": () => z.tuple([z.boolean().optional()]),
   "mako:harnesses-act": () =>
@@ -6630,6 +6637,7 @@ const domains = /* @__PURE__ */ new Map<HostChannel, HostMethodDomain>([
   ["mako:cloud-sign-in-holders", "usage"],
   ["mako:cloud-sign-in-take-back", "usage"],
   ["mako:cloud-sign-ins", "usage"],
+  ["mako:cloud-sign-ins-offline-renewal", "usage"],
   ["mako:cloud-sign-ins-share", "usage"],
   ["mako:cloud-sign-ins-take", "usage"],
   ["mako:cloud-sign-out", "usage"],

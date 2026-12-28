@@ -120,8 +120,15 @@ class DiscoverySuperseded extends Error {
  */
 type Mode = "display" | "asked" | "refresh" | "send" | "held"
 
+interface ProfilePin {
+  name: string
+  env: NodeJS.ProcessEnv
+}
+
 /** One folder of one account: `key` is the folder's own, `account` the prefix every folder of the account shares. */
 interface ProfileScope {
+  /** A Thread asked for its own account. Its answer must never replace the default in other windows. */
+  pinned?: true
   loader: ProviderProfileLoader
   env: NodeJS.ProcessEnv
   key: string
@@ -234,8 +241,19 @@ export class HarnessProfiles {
    * One harness in `cwd`. What is held answers and is refreshed behind the answer once it is due; only a harness
    * with nothing held waits for its discovery. `force` is a person asking: it discovers and answers with that.
    */
-  get(harness: string, force = false, cwd?: string): Promise<HarnessProfile> {
-    return this.following(() => this.loadProfile(harness, cwd, force ? "asked" : "display"))
+  get(harness: string, force = false, cwd?: string, account?: string): Promise<HarnessProfile> {
+    if (account === undefined) return this.following(() => this.loadProfile(harness, cwd, force ? "asked" : "display"))
+    return this.following(async () => {
+      this.assertDiscoveryAdmission()
+      if (!await this.host.accounts.deviceAccountReady(harness, account))
+        throw new Error("Choose a signed-in account to list its models.")
+      const launch = await this.host.accounts.launch(harness, process.env, { account, trackCredential: false })
+      try {
+        return await this.loadProfile(harness, cwd, "asked", { name: account, env: launch.env })
+      } finally {
+        await launch.lent?.release()
+      }
+    })
   }
 
   /** Every provider, resolved. Hosts that filter on availability wait for a harness with nothing held. */
@@ -259,9 +277,9 @@ export class HarnessProfiles {
   held(harness: string): HarnessProfile | undefined {
     let newest: { profile: HarnessProfile; loadedAt: number } | undefined
     for (const [key, entry] of this.cache)
-      if (key.startsWith(`${harness}:`) && entry.profile.available && entry.profile.models.length && (!newest || entry.loadedAt > newest.loadedAt)) newest = entry
-    for (const entry of this.catalogs.values())
-      if (entry.harness === harness && entry.profile.models.length && (!newest || entry.loadedAt > newest.loadedAt)) newest = entry
+      if (key.startsWith(`${harness}:`) && !key.startsWith(`${harness}:pin:`) && entry.profile.available && entry.profile.models.length && (!newest || entry.loadedAt > newest.loadedAt)) newest = entry
+    for (const [key, entry] of this.catalogs)
+      if (entry.harness === harness && !key.startsWith(`${harness}:pin:`) && entry.profile.models.length && (!newest || entry.loadedAt > newest.loadedAt)) newest = entry
     return newest?.profile
   }
 
@@ -378,14 +396,16 @@ export class HarnessProfiles {
     return drain
   }
 
-  async resolveLaunch(harness: string, cwd: string | undefined, tuning: SessionSettings | undefined, device?: { fromDevice: true; account?: string }): Promise<SessionSettings | undefined> {
-    if (device?.account !== undefined && !await this.host.accounts.deviceAccountReady(harness, device.account))
+  async resolveLaunch(harness: string, cwd: string | undefined, tuning: SessionSettings | undefined, target?: { fromDevice?: true; account?: string }): Promise<SessionSettings | undefined> {
+    if (target?.fromDevice && target.account !== undefined && !await this.host.accounts.deviceAccountReady(harness, target.account))
       throw new Error("The selected account is unavailable on this device. Choose another account and send again.")
     if (!tuning?.model) return tuning
-    if (!device && this.host.profiles.get(harness)?.nativeModelIds && !Object.keys(tuning.options ?? {}).length) return tuning
-    const profile = await this.forSend(harness, cwd)
+    if (!target?.fromDevice && this.host.profiles.get(harness)?.nativeModelIds && !Object.keys(tuning.options ?? {}).length) return tuning
+    const pin = target?.account
+    const separate = pin !== undefined && (await this.host.accounts.root.readSelection(harness) ?? "default") !== pin
+    const profile = separate ? await this.get(harness, false, cwd, pin) : await this.forSend(harness, cwd)
     // Another device picked from a published catalogue. Even a native ID has to be available here at launch.
-    if (device) {
+    if (target?.fromDevice) {
       const model = modelByIdentity(profile.models, tuning.model)
       if (!profile.available || profile.signInRequired || !model || model.unavailable)
         throw new Error("The selected model is unavailable on this device. Choose another model and send again.")
@@ -409,7 +429,7 @@ export class HarnessProfiles {
     } catch (error) {
       // The catalogue refused the selection, and it may be the catalogue that is old: the send fails now, and the
       // harness is asked again behind it so the picker and the next send read what it lists today.
-      void this.loadProfile(harness, cwd, "asked").catch(() => undefined)
+      void this.get(harness, true, cwd, separate ? pin : undefined).catch(() => undefined)
       throw error
     }
   }
@@ -453,9 +473,9 @@ export class HarnessProfiles {
     if (this.revision(harness) !== revision) throw new DiscoverySuperseded()
   }
 
-  private async scopeOf(loader: ProviderProfileLoader, cwd: string | undefined, revision: number): Promise<ProfileScope> {
+  private async scopeOf(loader: ProviderProfileLoader, cwd: string | undefined, revision: number, pin?: ProfilePin): Promise<ProfileScope> {
     const harness = loader.provider
-    const env = await this.host.accounts.env(harness, process.env)
+    const env = pin?.env ?? await this.host.accounts.env(harness, process.env)
     this.assertRevision(harness, revision)
     const accountKey = loader.cacheKey(env)
     let folder = cwd
@@ -470,20 +490,20 @@ export class HarnessProfiles {
         folder = undefined
       }
     }
-    const account = `${harness}:${accountKey}:`
+    const account = pin ? `${harness}:pin:${JSON.stringify([pin.name, accountKey])}:` : `${harness}:${accountKey}:`
     this.assertRevision(harness, revision)
-    return { loader, env, account, key: `${account}${folder ?? ""}`, folder, cwd }
+    return { loader, env, account, ...pin && { pinned: true }, key: `${account}${folder ?? ""}`, folder, cwd }
   }
 
-  private async loadProfile(harness: string, cwd: string | undefined, mode: Mode): Promise<HarnessProfile> {
+  private async loadProfile(harness: string, cwd: string | undefined, mode: Mode, pin?: ProfilePin): Promise<HarnessProfile> {
     this.assertDiscoveryAdmission()
     const loader = this.host.profiles.get(harness)
     if (!loader) return unknownProviderProfile(harness, "Unknown provider")
     const revision = this.revision(harness)
-    const scope = await this.scopeOf(loader, cwd, revision)
+    const scope = await this.scopeOf(loader, cwd, revision, pin)
     const { key } = scope
     this.scopes.set(key, cwd)
-    if (cwd && mode !== "held") this.lastFolder.set(harness, cwd)
+    if (!pin && cwd && mode !== "held") this.lastFolder.set(harness, cwd)
     if (mode === "refresh") return this.loading.get(key) ?? this.startLoad(scope, true)
     const held = await this.answer(scope)
     this.assertRevision(harness, revision)
@@ -702,7 +722,7 @@ export class HarnessProfiles {
       next = this.current(next)
       this.cache.set(key, { account: entry.account, profile: next, loadedAt: entry.loadedAt })
       this.failures.delete(key)
-      if (JSON.stringify(next) === JSON.stringify(before)) continue
+      if (scope.pinned || JSON.stringify(next) === JSON.stringify(before)) continue
       const event: HarnessProfileEvent = { profile: next }
       const cwd = this.scopes.get(key)
       if (cwd !== undefined) event.cwd = cwd
@@ -759,7 +779,7 @@ export class HarnessProfiles {
           ? { ...last, pending: false, configurationError: `${sentence(message)} Showing the last discovered settings.` }
           : unavailableProviderProfile(loader, message, await this.host.accounts.signedIn(loader.provider).catch(() => false))
       }
-      this.signInMoved.delete(loader.provider)
+      if (!scope.pinned) this.signInMoved.delete(loader.provider)
       this.assertRevision(loader.provider, revision)
       const loadedAt = Date.now()
       if (failed) {
@@ -790,6 +810,7 @@ export class HarnessProfiles {
         }
       }
       this.assertRevision(loader.provider, revision)
+      if (scope.pinned) return profile
       const event: HarnessProfileEvent = { profile }
       if (scope.cwd !== undefined) event.cwd = scope.cwd
       for (const listener of this.listeners) listener(event)

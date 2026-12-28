@@ -290,8 +290,8 @@ export function declareHarnessMethods(methods: MethodTable, { harnesses, workspa
   methods.handle("mako:harness-update", (provider: string) => harnesses.updates.update(provider))
   methods.handle("mako:harness-install", (provider: string) => harnesses.updates.install(provider))
   methods.handle("mako:harness-descriptors", () => harnesses.descriptors())
-  methods.handle("mako:harness-tuning", async (harness: string, cwd?: string, force?: boolean) =>
-    harnesses.profiles.get(harness, force, cwd ?? (await workspace()))
+  methods.handle("mako:harness-tuning", async (harness: string, cwd?: string, force?: boolean, account?: string) =>
+    harnesses.profiles.get(harness, force, cwd ?? (await workspace()), account)
   )
   // Asked by another of the person's devices before it starts a Thread here: what its harness and model chip offers.
   methods.handle("mako:place-harnesses", (): Promise<PlaceHarnesses> => readPlaceHarnesses(harnesses, !cloudMachine))
