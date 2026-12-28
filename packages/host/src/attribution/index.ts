@@ -408,9 +408,9 @@ export async function openAttribution(deps: AttributionDeps): Promise<Attributio
     const failure = journal.status().failure
     if (failure) throw new Error(failure)
   }
-  const inventory = async <T>(checkout: string, read: (reader: JournalReader) => Promise<T>): Promise<T> => {
+  const inventory = async <T>(checkout: string | undefined, read: (reader: JournalReader) => Promise<T>): Promise<T> => {
     requireEvidence()
-    wakeFor(checkout)
+    if (checkout) wakeFor(checkout)
     const result = await offLoopRead(read)
     requireEvidence()
     return result
@@ -542,7 +542,10 @@ export async function openAttribution(deps: AttributionDeps): Promise<Attributio
       return { end: () => journal.writes.makoEnd(id, Date.now()) }
     },
     rewindWriters: (paths, since) => writersSince(view(), paths, since),
-    outside: (thread) => view().store.footprint("thread", thread),
+    outside: (thread) => {
+      requireEvidence()
+      return view().store.footprint("thread", thread)
+    },
     partitionOffLoop: (checkout, thread, options) => inventory(checkout, reader => reader.partition(checkout, thread, options)),
     checkpointFingerprint: (checkout, thread) => inventory(checkout, reader => reader.checkpointFingerprint(checkout, thread)),
     sharesOffLoop: (checkout, thread) => inventory(checkout, reader => reader.shares(checkout, thread)),
@@ -574,7 +577,10 @@ export async function openAttribution(deps: AttributionDeps): Promise<Attributio
         if (releasingReaders.size) await Promise.all(releasingReaders)
         if (closing || reader !== source || source.store.closed) return undefined
         if (readerReleaseFailure) throw readerReleaseFailure.error
+        // A turn may reach its counting deadline even when the last flush reported a gap.
+        if (state === "settled" && journal.status().failure) return undefined
         const counted = await offLoopReader().countTurn(thread, turn, state)
+        if (state === "settled" && journal.status().failure) return undefined
         return closing || reader !== source || source.store.closed ? undefined : counted
       } catch (error) {
         if (closing || reader !== source || source.store.closed) return undefined
@@ -602,7 +608,7 @@ export async function openAttribution(deps: AttributionDeps): Promise<Attributio
     turnsChangedAfter: (thread, after) => view().store.turnsChangedAfter(thread, after),
     turnWriters: (thread, turn, file, shown) => offLoopRead((reader) => reader.turnWriters(thread, turn, file, shown)),
     turnOnly: (thread, turn, file) => offLoopRead((reader) => reader.turnOnly(thread, turn, file)),
-    undoPlan: (thread, scope, checkout) => offLoopRead((reader) => reader.undoPlan(thread, scope, checkout)),
+    undoPlan: (thread, scope, checkout) => inventory(undefined, (reader) => reader.undoPlan(thread, scope, checkout)),
     running: (checkout) => runningIn(view(), checkout),
     changeUsage: () => offLoopRead((reader) => reader.changeUsage(Date.now() - RETENTION_DAYS * DAY_MS)),
     async resolveFiles(source, spellings) {
@@ -614,7 +620,7 @@ export async function openAttribution(deps: AttributionDeps): Promise<Attributio
       const thread = referenceSource(source)?.thread
       if (thread) journal.writes.chose({ thread, spelling: spellingPath(spelling), path, at: Date.now() })
     },
-    threadHistory: (thread) => offLoopRead((reader) => reader.threadHistory(thread, Date.now())),
+    threadHistory: (thread) => inventory(undefined, (reader) => reader.threadHistory(thread, Date.now())),
     carryThreadHistory: (history, map = []) => journal.writes.carry(history, map),
     movedPaths: (thread, from, to) => offLoopRead((reader) => reader.movedPaths(thread, from, to)),
     moved: (move) => journal.writes.moved({ ...move, at: Date.now() }),
