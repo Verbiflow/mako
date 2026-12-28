@@ -204,13 +204,12 @@ try {
     await wait?.()
     return result
   }
-  const follower = (attempt?: (delta: AccountRules) => void) => new RulesAccount({
+  const follower = () => new RulesAccount({
     scope: () => scope,
     trusted: () => ["example"],
     store: {
       read: () => exchange(),
       write: async (delta) => {
-        attempt?.(delta)
         const answer = await exchange(delta)
         if (!answer) throw new Error("Offline")
         return answer
@@ -406,34 +405,50 @@ try {
   }
   console.log("ok  Forget during a first save survives delayed and lost replies without deleting a newer edit")
 
-  for (const received of [true, false]) {
-    scope = { ...a, account: received ? "lost-forget" : "offline-forget" }
-    const created = local.saveMemory({ scope: "you", topic: "First", lesson: "Initial." })
-    assert.ok("id" in created)
-    const key = `memory:${created.id}`
-    await follower().follow()
-    assert.ok(local.forgetMemory(created.id))
+  for (const mode of ["running", "restart", "offline"]) {
+    let time = 101
+    const key = "memory:retry"
+    const lesson = { topic: "First", lesson: "Initial.", scope: "you", savedAt: time, confirmedAt: time }
+    const file: PersonRules = { folders: {}, memories: [{ id: "retry", ...lesson }] }
     const attempts: AccountRules[] = []
-    const retry = () => follower((delta) => {
-      attempts.push(delta)
-      if (!received && attempts.length === 1) throw new Error("Offline")
-    }).follow()
-    if (received) during = async () => { throw new Error("Lost Forget reply") }
-    await retry()
-    if (received) {
-      const remote = held.get(owner())!
+    let remote: AccountRules = {}
+    const start = () => new RulesAccount({
+      now: () => time,
+      file: join(root, mode, "rules-account.json"),
+      projectOf: async () => undefined,
+      rules: { read: () => structuredClone(file), change: (change) => void change(file), folders: () => [] },
+      store: {
+        read: async () => ({ rules: remote, revision: time }),
+        write: async (delta) => {
+          attempts.push(delta)
+          if (time === 102 && mode === "offline") throw new Error("Offline")
+          remote = applyPreferenceWrites(remote, delta, time).preferences
+          if (time === 102) throw new Error("Lost Forget reply")
+          return { rules: remote, revision: time }
+        },
+      },
+    })
+    let client = start()
+    await client.follow()
+    time = 102
+    file.memories = []
+    file.removedMemories = ["retry"]
+    await client.follow()
+    if (mode !== "offline") {
       assert.equal(remote[key]?.value, null)
-      remote[key] = { op: randomUUID(), at: ++clock, value: { topic: "First", lesson: "Newer.", scope: "you", savedAt: clock, confirmedAt: clock } }
+      time = 103
+      remote = applyPreferenceWrites(remote, { [key]: { op: randomUUID(), at: time, value: { ...lesson, lesson: "Newer.", confirmedAt: time } } }, time).preferences
     }
-    await retry()
-    await retry()
-    if (received) {
-      assert.equal(attempts.length, 1, "a new remote save must survive the lost Forget reply")
-      assert.equal(layers().memories[0]?.lesson, "Newer.")
+    if (mode !== "running") client = start()
+    for (time = 104; time <= 107; time++) await client.follow()
+    if (mode === "offline") {
+      assert.equal(attempts.length, 3)
+      assert.deepEqual(attempts[2], attempts[1], "an unchanged account receives the original timestamp and operation")
+      assert.equal(remote[key]?.value, null)
     } else {
-      assert.equal(attempts.length, 2)
-      assert.deepEqual(attempts[1], attempts[0], "an unchanged account receives the original timestamp and operation")
-      assert.equal(held.get(owner())?.[key]?.value, null)
+      assert.equal(attempts.length, 2, `a new remote save must survive the lost Forget reply (${mode})`)
+      assert.equal(MemorySchema.parse(file.memories[0]).lesson, "Newer.")
+      assert.equal(remote[key]?.at, 103)
     }
   }
   console.log("ok  a lost Forget reply cannot delete a newer save")
