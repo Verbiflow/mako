@@ -6,7 +6,7 @@ import { createHook, createStore } from "@/state/store"
 
 export const QUIET_WEEK = 7 * 24 * 3600_000
 
-// A choice belongs to the activity the person saw. Zero folds it now. Unsettle gives even an
+// A choice belongs to the activity the person saw. Zero folds it now. Showing a Thread again gives even an
 // automatically folded Thread a fresh week in the list, without changing its age or order.
 const choice = z.object({ activity: z.number(), showUntil: z.number() })
 export type Choice = z.infer<typeof choice>
@@ -86,8 +86,8 @@ function save(choices: Map<string, Choice>): void {
   }
 }
 
-export const SETTLE_HINT = "Fold here now, or after 7 quiet days. Settle keeps the status and files. Done marks work complete."
-export const UNSETTLE_HINT = "Show in Threads for another 7 quiet days."
+export const SETTLE_HINT = "On this device, fold into Settled now or after 7 quiet days. Status and files stay unchanged."
+export const SHOW_THREADS_HINT = "On this device, show in Threads for another 7 quiet days. Status and files stay unchanged."
 
 export function pickedForSettle(picked: readonly { settle?: SettleRow }[], visible: RailRest["visible"]): SettleRow[] {
   const rows: SettleRow[] = []
@@ -117,7 +117,8 @@ export function settleRows(rows: readonly SettleRow[]): void {
   if (!changed.size) return
   save(next)
   const count = changed.size
-  toast(`${rows[0]?.settled ? "Unsettled" : "Settled"} ${count} Thread${count === 1 ? "" : "s"}`, {
+  const threads = `${count} Thread${count === 1 ? "" : "s"}`
+  toast(rows[0]?.settled ? `${threads} back in the list` : `${threads} folded into Settled`, {
     duration: ACTION_TOAST_MS,
     action: {
       label: "Undo",

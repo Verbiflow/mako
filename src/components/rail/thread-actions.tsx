@@ -1,4 +1,4 @@
-import { settleRows, SETTLE_HINT, UNSETTLE_HINT, useRailRest } from "@/state/rail-settle"
+import { settleRows, SETTLE_HINT, SHOW_THREADS_HINT, useRailRest } from "@/state/rail-settle"
 import { useRef, useState, type ReactElement } from "react"
 import type { TranscriptSource } from "@mako/host/contracts/transcript-document"
 import { toast } from "sonner"
@@ -295,9 +295,9 @@ function ThreadMarkItems({ thread, title, cwd }: { thread: string; title: string
         {status === "done" ? "Reopen" : "Mark as done"}
       </MenuItem>
       {rest ? (
-        <MenuItem data-thread-action={rest.settled ? "unsettle" : "settle"} title={rest.settled ? UNSETTLE_HINT : SETTLE_HINT} onSelect={() => settleRows([rest])}>
+        <MenuItem data-thread-action={rest.settled ? "show-in-threads" : "fold-away"} title={rest.settled ? SHOW_THREADS_HINT : SETTLE_HINT} onSelect={() => settleRows([rest])}>
           {rest.settled ? <Undo2Icon className="size-3.5" /> : <ChevronsDownIcon className="size-3.5" />}
-          {rest.settled ? "Unsettle" : "Settle"}
+          {rest.settled ? "Show in Threads" : "Fold away"}
         </MenuItem>
       ) : null}
       <MenuItem data-thread-action="unread" onSelect={() => void markThreads([thread], { unread: !unread })}>

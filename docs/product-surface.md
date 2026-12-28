@@ -784,16 +784,16 @@ the others, including pinned and filtered Apexes. All of it is `rail.apexes` (`c
 theme (`account-preferences.ts`); a folded folder is remembered there, and deleting one puts its Apexes back at the
 top level. `test-apex-places.ts` holds it.
 
-In Apexes & Threads and Show Fins, quiet Threads fold under “N settled” after seven days. Choose Settle
+In Apexes & Threads and Show Fins, quiet Threads fold under “N settled” after seven days. Choose Fold away
 in a Thread’s menu to fold it immediately, even a minute after work ends. For several, ⌘/Ctrl-click rows or
-Shift-click a range and choose Settle in the footer. A partial count shows how many can fold. Only visible
-Threads with a stable ID can be settled by hand. Pinned, unread, status-marked, busy and uncertain work stays
+Shift-click a range and choose Fold away in the footer. A partial count shows how many can fold. Only visible
+Threads with a stable ID can be folded by hand. Pinned, unread, status-marked, busy and uncertain work stays
 out of the fold, including work waiting in another Session or an open Fin. Apexes keep their places.
-New activity brings a Thread back. Undo reverses the batch. Expand the fold and choose Unsettle for another
+New activity brings a Thread back. Undo reverses the batch. Expand the fold and choose Show in Threads for another
 seven quiet days in the list.
 
-Settle only changes this desk’s list. It keeps up to 1,000 recent choices per account on this device,
-keyed by Thread ID and activity. Done records completion immediately. Settle never marks work Done,
+Fold away only changes this desk’s list. It keeps up to 1,000 recent choices per account on this device,
+keyed by Thread ID and activity. Done records completion immediately. Folding never marks work Done,
 archives a Thread or stops work. Disk retention is separate from these rail actions.
 
 A Thread's workflow status (Backlog, In progress, In review, Done) and Mark as unread are the Thread store's

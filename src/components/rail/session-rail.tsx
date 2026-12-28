@@ -1,4 +1,4 @@
-import { pickedForSettle, settleRows, SETTLE_HINT, UNSETTLE_HINT, useRailRest } from "@/state/rail-settle"
+import { pickedForSettle, settleRows, SETTLE_HINT, SHOW_THREADS_HINT, useRailRest } from "@/state/rail-settle"
 import { useEffect, useLayoutEffect, useState, type ReactNode } from "react"
 import { ArchiveIcon, CheckIcon, ChevronDownIcon, ListChecksIcon, MailOpenIcon, XIcon } from "lucide-react"
 import { mcpServerUnreachable } from "@mako/host/contracts/mcp-sign-ins"
@@ -135,15 +135,15 @@ function SettlePicked() {
   return (
     <button
       type="button"
-      data-selection-action={first.settled ? "unsettle" : "settle"}
-      title={first.settled ? UNSETTLE_HINT : SETTLE_HINT}
-      className="pressable h-7 shrink-0 px-1.5 text-ui text-foreground/80 hover:bg-fill-hover hover:text-foreground"
+      data-selection-action={first.settled ? "show-in-threads" : "fold-away"}
+      title={first.settled ? SHOW_THREADS_HINT : SETTLE_HINT}
+      className="pressable min-h-7 max-w-[76px] px-1 text-ui leading-4 text-balance text-foreground/80 @min-[235px]/selection:max-w-none hover:bg-fill-hover hover:text-foreground"
       onClick={() => {
         settleRows(rows)
         clearPicked()
       }}
     >
-      {first.settled ? "Unsettle" : "Settle"}{rows.length < picked.length ? ` ${rows.length}` : ""}
+      {first.settled ? "Show in Threads" : "Fold away"}{rows.length < picked.length ? ` ${rows.length}` : ""}
     </button>
   )
 }
@@ -152,13 +152,13 @@ function SettlePicked() {
 function SelectionBar({ count }: { count: number }) {
   return (
     <div data-selection-bar={count} role="toolbar" aria-label={`${count} selected`} className="@container/selection flex h-11 shrink-0 items-center gap-0.5 px-1">
-      <span className="tabular min-w-0 flex-1 truncate pl-1 text-ui whitespace-nowrap text-foreground">{count}<span className="hidden @min-[275px]/selection:inline"> selected</span></span>
+      <span className="tabular min-w-0 flex-1 truncate pl-1 text-ui whitespace-nowrap text-foreground">{count}<span className="hidden @min-[350px]/selection:inline"> selected</span></span>
       <SettlePicked />
       <button type="button" data-selection-action="read" onClick={() => void markPickedRead()} title="Mark read  U" aria-label="Mark read" className="pressable flex size-7 shrink-0 items-center justify-center text-faint hover:bg-fill-hover hover:text-foreground">
         <MailOpenIcon className="size-3.5" />
       </button>
       <button type="button" data-selection-action="archive" onClick={() => void archivePicked()} title="Archive  E" aria-label="Archive" className="pressable flex h-7 shrink-0 items-center gap-1.5 px-1.5 text-ui text-foreground/80 hover:bg-fill-hover hover:text-foreground">
-        <ArchiveIcon className="size-3.5 text-faint" /><span className="hidden @min-[240px]/selection:inline">Archive</span>
+        <ArchiveIcon className="size-3.5 text-faint" /><span className="hidden @min-[260px]/selection:inline">Archive</span>
       </button>
       <button type="button" data-selection-action="clear" aria-label="Clear selection" title="Clear  Esc" onClick={clearPicked} className="pressable flex size-7 shrink-0 items-center justify-center text-faint hover:bg-fill-hover hover:text-foreground">
         <XIcon className="size-3.5" />
