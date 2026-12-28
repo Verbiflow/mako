@@ -302,10 +302,10 @@ export class HarnessAccounts {
     const key = `${harness}\0${account}`
     await this.pendingResets.get(key)
     // A display reading may be a last good result retained after a failed refresh.
-    const started = Date.now()
+    const before = this.usage.heldOf(harness, account)?.usage
     const usage = await this.usage.readShown(harness, account, 0)
     const cooldown = await this.cooldowns.holding(harness, account, model)
-    if (usage?.status !== "ok" || !usage.readAt || usage.readAt < started) return
+    if (usage?.status !== "ok" || usage === before) return
     const windows = usage.windows.filter(window => scopeCovers(window.scope, model))
     if (!windows.length || windows.some(window => !Number.isFinite(window.usedPercent) || window.overage)) return
     if (await this.finLoginName(harness, login) !== account) return
