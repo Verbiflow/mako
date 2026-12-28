@@ -208,29 +208,59 @@ test("racing folder copies never merge or nest their trees", async (t) => {
   assert.deepEqual((await files.readdir(root)).sort(), ["dst", "first", "second"])
 })
 
-test("a competing folder survives both failed staging and failed publication", async (t) => {
+test("a competing empty or populated folder keeps its identity and a failed copy can retry", async (t) => {
   const root = await files.mkdtemp(join(tmpdir(), "mako-folder-failure-"))
   t.after(() => files.rm(root, { recursive: true, force: true }))
-  const platform = Object.getOwnPropertyDescriptor(process, "platform")
-  t.after(() => Object.defineProperty(process, "platform", platform))
-  Object.defineProperty(process, "platform", { ...platform, value: "linux" })
   const from = join(root, "tree")
   await files.mkdir(from)
   await files.writeFile(join(from, "file"), "input")
-  for (const fail of [true, false]) {
-    const dest = join(root, String(fail))
-    const disk = { ...files, async cp(...args) {
-      await files.mkdir(dest)
-      await files.writeFile(join(dest, "file"), "winner")
-      await files.writeFile(join(dest, "other"), "unrelated")
-      await files.cp(...args)
-      if (fail) throw Object.assign(new Error("full"), { code: "ENOSPC" })
+  for (const empty of [true, false]) {
+    const dest = join(root, String(empty))
+    let winner
+    const disk = { ...files, async mkdtemp(prefix) {
+      await files.mkdir(dest, { mode: 0o750 })
+      winner = await files.stat(dest)
+      if (!empty) {
+        await files.writeFile(join(dest, "file"), "winner")
+        await files.writeFile(join(dest, "other"), "unrelated")
+      }
+      return files.mkdtemp(prefix)
     } }
-    await assert.rejects(cloneFolder(from, dest, disk), { code: fail ? "ENOSPC" : "EEXIST" })
-    assert.equal(await files.readFile(join(dest, "file"), "utf8"), "winner")
-    assert.equal(await files.readFile(join(dest, "other"), "utf8"), "unrelated")
+    await assert.rejects(cloneFolder(from, dest, disk))
+    assert.equal((await files.stat(dest)).ino, winner.ino)
+    if (empty) assert.deepEqual(await files.readdir(dest), [])
+    else {
+      assert.equal(await files.readFile(join(dest, "file"), "utf8"), "winner")
+      assert.equal(await files.readFile(join(dest, "other"), "utf8"), "unrelated")
+    }
+    await files.rm(dest, { recursive: true })
+    await cloneFolder(from, dest)
+    assert.equal(await files.readFile(join(dest, "file"), "utf8"), "input")
   }
   assert.deepEqual((await files.readdir(root)).sort(), ["false", "tree", "true"])
+})
+
+test("a staging failure cleans only the private tree and permits immediate retry", async (t) => {
+  const root = await files.mkdtemp(join(tmpdir(), "mako-retry-"))
+  t.after(() => files.rm(root, { recursive: true, force: true }))
+  const platform = Object.getOwnPropertyDescriptor(process, "platform")
+  const from = join(root, "tree")
+  const dest = join(root, "dest")
+  await files.mkdir(from)
+  await files.writeFile(join(from, "file"), "input")
+  try {
+    Object.defineProperty(process, "platform", { ...platform, value: "linux" })
+    const disk = { ...files, async cp(...args) {
+      await files.cp(...args)
+      throw Object.assign(new Error("failed"), { code: "EIO" })
+    } }
+    await assert.rejects(cloneFolder(from, dest, disk), { code: "EIO" })
+  } finally {
+    Object.defineProperty(process, "platform", platform)
+  }
+  assert.deepEqual(await files.readdir(root), ["tree"])
+  await cloneFolder(from, dest)
+  assert.equal(await files.readFile(join(dest, "file"), "utf8"), "input")
 })
 
 test("Windows timestamp failures leave another writer's file alone", async (t) => {

@@ -3,8 +3,8 @@ import { type CopyOptions, constants, copyFileSync, existsSync, linkSync, lstatS
 import * as promises from "node:fs/promises"
 import { randomUUID } from "node:crypto"
 import { dirname, join, resolve } from "node:path"
-import { promisify } from "node:util"
-import { onMac, onWindows } from "./platform.js"
+import { getSystemErrorName, promisify } from "node:util"
+import { onLinux, onMac, onWindows } from "./platform.js"
 
 /**
  * How every package copies a file it doesn't want to write again: a copy-on-write clone where the volume makes one
@@ -105,6 +105,33 @@ export async function copyTree(from: string, to: string, files: Pick<typeof prom
   })
 }
 
+// Node's POSIX rename replaces an empty directory, even one made between
+// an exclusive mkdir and the rename. Ask the OS to refuse replacement in
+// the move itself. Darwin's RENAME_EXCL is 4. Save errno before returning.
+const renameExclusive = `function run(argv) {
+  ObjC.bindFunction("renamex_np", ["int", ["char *", "char *", "unsigned int"]])
+  ObjC.bindFunction("__error", ["int *", []])
+  const errno = $.__error()
+  return $.renamex_np(argv[0], argv[1], 4) === 0 ? 0 : errno[0]
+}`
+
+async function publishFolder(tree: string, to: string, files: typeof promises): Promise<void> {
+  // Windows refuses a directory rename over another directory.
+  if (onWindows()) return files.rename(tree, to)
+  if (onMac()) {
+    const { stdout } = await run("/usr/bin/osascript", ["-l", "JavaScript", "-e", renameExclusive, resolve(tree), resolve(to)])
+    if (stdout.trim() === "0") return
+    const errno = Number(stdout)
+    const code = Number.isSafeInteger(errno) && errno > 0 ? getSystemErrorName(-errno) : "EIO"
+    throw Object.assign(new Error(`Cannot publish ${to} (${code}).`), { code })
+  }
+  if (!onLinux()) throw new Error("Exclusive folder publication is unavailable on this platform.")
+  // GNU mv uses renameat2 with RENAME_NOREPLACE. -T prevents nesting.
+  // A skipped move also exits successfully, leaving our private tree.
+  await run("/bin/mv", ["-nT", "--", resolve(tree), resolve(to)])
+  if (lstatSync(tree, { throwIfNoEntry: false })) throw Object.assign(new Error(`${to} exists already.`), { code: "EEXIST" })
+}
+
 /**
  * Copies the folder at `from`, links as they are, to `to`, where nothing is yet. `files` does what `cp` can't: an
  * Electron process copying an app gives its unpatched file system, which reads an archive as the file it is.
@@ -122,11 +149,7 @@ export async function cloneFolder(from: string, to: string, files = promises): P
         await copyTree(from, tree, files)
       }
     } else await copyTree(from, tree, files)
-    // POSIX rename can replace an empty directory. Reserve the name first.
-    // Windows already refuses to rename a directory onto another directory.
-    // Never remove the final path on failure. A replacement could own it.
-    if (!onWindows()) await files.mkdir(to, { mode: 0o700 })
-    await files.rename(tree, to)
+    await publishFolder(tree, to, files)
   } finally {
     await files.rm(stage, { recursive: true, force: true })
   }
