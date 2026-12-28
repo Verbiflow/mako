@@ -1,3 +1,4 @@
+import type { CheckWatch } from "../contracts/turn-waits.js"
 import { copyRefusals } from "../contracts/copy-history.js"
 import { WorkspaceLog } from "../base/workspace-log.js"
 import { readLastSleep } from "../base/machine-sleep.js"
@@ -328,7 +329,7 @@ export interface ConversationsDeps {
   /** Git for Fins' pull requests beside their bases (built after the conversations). */
   pullBases?: AgentsDeps["pullBases"]
   /** A conversation's app check under way, heard as it ends (`EnvironmentTools.watchCheck`, built after the conversations). */
-  watchCheck?(conversation: string, tier: "quick" | "full", onEnd: (words: string) => void, signal: AbortSignal, item: { target?: string; startedAt?: number }): Promise<boolean>
+  watchCheck?(conversation: string, tier: "quick" | "full", onEnd: (words: string) => void, signal: AbortSignal, item: CheckWatch): Promise<boolean>
   /** The person's answer on a device to a conversation's call that waits for it (`RemoteControl.watchAsk`, built after the conversations). */
   watchDeviceAsk?(conversation: string, device: string, ask: string, onEnd: (words: string) => void, signal: AbortSignal): Promise<boolean>
   /** The conversation's app checks under way now (`EnvironmentTools.checksUnderWay`, built after the conversations). */

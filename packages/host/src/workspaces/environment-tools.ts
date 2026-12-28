@@ -1,3 +1,4 @@
+import type { CheckWatch } from "../contracts/turn-waits.js"
 import { holdWords, type PriorityClass } from "../contracts/leases.js"
 import type { Git } from "@mako/git"
 import { lstat, readlink, stat } from "node:fs/promises"
@@ -233,7 +234,7 @@ export interface EnvironmentTools {
    * Hears the end of the Thread's app check of `tier` that's under way or waiting for a build slot (`onEnd`, with how it
    * went), from the run's own exit; false when none is, which a wait on it could never outlast.
    */
-  watchCheck(conversationId: string, tier: CheckTier, onEnd: (words: string) => void, signal: AbortSignal, item: { target?: string; startedAt?: number }): Promise<boolean>
+  watchCheck(conversationId: string, tier: CheckTier, onEnd: (words: string) => void, signal: AbortSignal, item: CheckWatch): Promise<boolean>
   /** This Thread's app checks running or waiting for a build slot, each with when it began; none for a Thread with no app here. */
   checksUnderWay(conversationId: string): Promise<{ tier: CheckTier; since: number }[]>
   port(conversationId: string, port: number): Promise<string>

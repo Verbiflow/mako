@@ -1,3 +1,4 @@
+import type { CheckWatch } from "@mako/host/contracts/turn-waits"
 import { Git } from "@mako/git"
 import assert from "node:assert/strict"
 import { randomUUID } from "node:crypto"
@@ -145,9 +146,9 @@ try {
   for (const app of apps) await quick.save(app.conversation, RecipeSchema.parse({ values: {}, processes: {}, checks: { quick: app === one ? heldUntil("go") : "echo two fine" } }), "A check")
   await quick.check(one.conversation, "quick")
   await until(async () => (await processes.status(one.environment.app)).find((run) => run.name === "quick")?.state.kind === "running", "the first check to run")
-  const watched: { startedAt?: number } = {}
+  const watched: CheckWatch = {}
   const ended: string[] = []
-  const watch = (conversation: string, item: { startedAt?: number; target?: string }) =>
+  const watch = (conversation: string, item: CheckWatch) =>
     quick.watchCheck(conversation, "quick", words => ended.push(words), new AbortController().signal, item)
   assert.equal(await watch(one.conversation, { target: "other" }), false, "a different target cannot borrow this run")
   assert.equal(await watch(one.conversation, watched), true)

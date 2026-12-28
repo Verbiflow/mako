@@ -136,7 +136,8 @@ export class PullWatch {
     // refresh() can remove and reinsert the same PR while read is pending. A new watch needs its own read.
     const subscriptions = this.subscriptions
     const current = (wait: PullWait) => subscriptions.get(wait.key) === this.subscriptions.get(wait.key)
-    for (const [key, watched] of [...this.watched]) {
+    const batch = Array.from(this.watched)
+    for (const [key, watched] of batch) {
       if (this.watched.get(key) !== watched) continue
       if (watched.dueAt > this.deps.now()) continue
       let reading: PullReading | null

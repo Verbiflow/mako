@@ -65,6 +65,9 @@ const TurnWaitItemSchema = z.lazy(() => z.discriminatedUnion("kind", [
 ]))
 export type TurnWaitItem = z.infer<typeof TurnWaitItemSchema>
 
+/** The app fills in the start time so a restored wait can recognize its run. */
+export type CheckWatch = Pick<Extract<TurnWaitItem, { kind: "check" }>, "target" | "startedAt">
+
 /** An item's key in its wait: what `met` names it by. */
 export function turnWaitItemKey(item: TurnWaitItem): string {
   if (item.kind === "fin") return `fin:${item.fin}`
