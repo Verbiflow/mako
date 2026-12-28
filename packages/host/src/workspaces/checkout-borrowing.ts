@@ -76,7 +76,7 @@ const bornOf = (info: { birthtimeMs: number }): { born?: number } => (info.birth
 const placements = z.lazy(() => z.array(z.object({
   lease: z.string(), checkout: z.string(), root: z.string(), entry: z.string(), link: z.boolean(),
   thread: z.string(), generation: z.number(), removing: z.literal(true).optional(), placing: z.literal(true).optional(),
-  claim: z.object({ name: z.string(), folder: z.string(), link: z.string() }).optional(),
+  claim: z.object({ name: z.string(), folder: z.string(), link: z.string(), marker: z.string().optional() }).optional(),
 }).passthrough()))
 type Placed = z.infer<typeof placements>[number]
 
@@ -340,7 +340,7 @@ export class CheckoutBorrowing {
       if (!item) return land()
       const inner = relative === item.entry ? "" : relative.slice(item.entry.length + 1)
       const owned = operation === "retire" ? [] : (await survey(staged)).map((entry) => ({ ...entry, path: entry.path ? (inner ? `${inner}/${entry.path}` : entry.path) : inner }))
-      await this.#beforeLanding?.(item.checkout)
+      if (operation !== "retire") await this.#beforeLanding?.(item.checkout)
       const landed = await this.borrowing.whileLeased(item.lease, async () => {
         await this.#editHeld(async (placed) => {
           await this.#writeManifest(item.lease, [...(await this.#readManifest(item.lease)), ...owned])

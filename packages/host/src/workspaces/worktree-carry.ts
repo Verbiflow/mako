@@ -489,12 +489,21 @@ export async function ownPackages(git: Git, checkout: string, steps: readonly Pr
 }
 
 /** Only identities and the private folder name are journaled. Neither link targets nor contents cross the broker. */
-export type CarryClaim = { name: string; folder: string; link: string }
+export type CarryClaim = { name: string; folder: string; link: string; marker?: string }
 type RecordClaim = (claim: CarryClaim) => Promise<void>
 
 function claimIdentity(info: BigIntStats): string {
   if (!info.ino) throw new Error("Cannot identify this carry entry.")
   return `${info.dev}:${info.ino}:${info.birthtimeNs}`
+}
+
+function markerVersion(info: BigIntStats): string {
+  return `${info.mtimeNs}:${info.size}`
+}
+
+function matchesClaim(info: BigIntStats, claim: CarryClaim): boolean {
+  if (claimIdentity(info) !== claim.link) return false
+  return claim.marker === undefined ? info.isSymbolicLink() : info.isFile() && markerVersion(info) === claim.marker
 }
 
 /** Called under the broker lock after a stopped conversion. Leave a reused name or folder untouched. */
@@ -512,11 +521,11 @@ export async function recoverCarryClaim(checkout: string, claim: CarryClaim): Pr
     if (name !== "entry" && !name.startsWith("retiring-")) continue
     const path = join(folder, name)
     const current = await lookup(path)
-    if (!current?.isSymbolicLink() || claimIdentity(current) !== claim.link) continue
+    if (!current || !matchesClaim(current, claim)) continue
     const isolated = join(folder, `retiring-${randomUUID()}`)
     await renameExclusive(path, isolated, current, directory)
     const captured = await lookup(isolated)
-    if (captured?.isSymbolicLink() && claimIdentity(captured) === claim.link) await diskFiles.unlink(isolated)
+    if (captured && matchesClaim(captured, claim)) await diskFiles.unlink(isolated)
   }
   try {
     await diskFiles.rmdir(folder)
@@ -525,7 +534,7 @@ export async function recoverCarryClaim(checkout: string, claim: CarryClaim): Pr
     // A helper still running after its host exited may have installed the link since the listing.
     for (const name of await readdir(folder)) {
       const remaining = await lookup(join(folder, name))
-      if (remaining?.isSymbolicLink() && claimIdentity(remaining) === claim.link) throw error
+      if (remaining && matchesClaim(remaining, claim)) throw error
     }
   }
 }
@@ -538,7 +547,10 @@ async function takeLinked(checkout: string, path: string, expected: BigIntStats,
   const folder = await diskFiles.mkdtemp(join(dirname(checkout), ".carry-claim-"))
   const held = join(folder, "entry")
   try {
-    if (record) await record({ name: basename(folder), folder: claimIdentity(await lstat(folder, { bigint: true })), link: claimIdentity(expected) })
+    if (record) await record({
+      name: basename(folder), folder: claimIdentity(await lstat(folder, { bigint: true })), link: claimIdentity(expected),
+      ...(expected.isFile() && { marker: markerVersion(expected) }),
+    })
     try {
       await renameExclusive(path, held, expected)
     } catch (error) {
@@ -592,7 +604,7 @@ async function ownLinked(checkout: string, entry: string, told?: Staged): Promis
     await collect("", 0)
   }
   // A dangling link can resolve again. Journal every link under the same lease lock, even without a copy.
-  const claim = (item: typeof links[number], stage?: string, land?: () => Promise<boolean>) => {
+  const claim = (item: Pick<typeof links[number], "link" | "identity">, stage?: string, land?: () => Promise<boolean>) => {
     const take = (record?: RecordClaim) => takeLinked(checkout, item.link, item.identity, land, record)
     if (!told) return take()
     const path = relative(checkout, item.link).split(sep).join("/")
@@ -613,7 +625,7 @@ async function ownLinked(checkout: string, entry: string, told?: Staged): Promis
     // landStaged owns the cleanup of every clone that reached the grant callback.
     await Promise.all(staged.slice(next).map(({ clone }) => rm(clone, { recursive: true, force: true })))
   }
-  return marker ? takeLinked(checkout, join(to, LINKED_MARK), marker) : true
+  return marker ? claim({ link: join(to, LINKED_MARK), identity: marker }) : true
 }
 
 function inside(path: string, root: string): boolean {

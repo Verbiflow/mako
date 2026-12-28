@@ -24,7 +24,7 @@ async function convert(root: string, mode: string) {
   const unlink = files.unlink
   files.unlink = async path => {
     if (!claim(String(path))) return unlink(path)
-    if (mode === "marker") {
+    if (mode === "marker" || mode === "edited-marker") {
       if ((await files.lstat(path)).isSymbolicLink()) return unlink(path)
       process.exit(91)
     }
@@ -52,6 +52,7 @@ async function recover(root: string, mode: string) {
     await files.writeFile(join(source, "data"), "recreated")
     assert.equal(await files.readFile(join(entry, "data"), "utf8"), "recreated")
   }
+  if (mode === "edited-marker") await files.writeFile(entry, "replacement")
   if (mode === "replace") {
     await files.unlink(entry)
     await files.writeFile(entry, "replacement")
@@ -123,9 +124,9 @@ async function recover(root: string, mode: string) {
       await files.mkdir(source)
       await files.writeFile(join(source, "data"), "recreated")
     }
-    if (mode !== "marker") assert.equal(await files.readFile(join(checkout, "cache", "item"), "utf8"), "writer")
+    if (mode !== "marker" && mode !== "edited-marker") assert.equal(await files.readFile(join(checkout, "cache", "item"), "utf8"), "writer")
     assert.equal(await files.readFile(join(root, "main", "cache", "item", "data"), "utf8"), mode === "missing" || mode === "later" ? "recreated" : "original")
-    if (mode === "replace" || mode === "swap") assert.equal(await files.readFile(entry, "utf8"), "replacement")
+    if (mode === "replace" || mode === "swap" || mode === "edited-marker") assert.equal(await files.readFile(entry, "utf8"), "replacement")
     else if (mode === "folder") assert((await files.lstat(entry)).isSymbolicLink())
     else await assert.rejects(files.lstat(entry), { code: "ENOENT" })
   } finally {
@@ -134,7 +135,7 @@ async function recover(root: string, mode: string) {
 }
 
 if (process.argv[2] === "--child") await convert(process.argv[3], process.argv[4])
-else for (const mode of ["later", "marker", "read", "late", "swap", "missing", "before", "error", "after", "replace", "folder"]) {
+else for (const mode of ["later", "marker", "edited-marker", "read", "late", "swap", "missing", "before", "error", "after", "replace", "folder"]) {
   const root = await files.realpath(await files.mkdtemp(join(tmpdir(), "carry-recovery-")))
   try { await recover(root, mode) }
   finally { await files.rm(root, { recursive: true, force: true }) }
