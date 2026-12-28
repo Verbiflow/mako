@@ -258,6 +258,14 @@ async function checkWindow() {
     const effort = "[data-effort] input"
     await until(`Boolean(document.querySelector('${effort}'))`, "the inline effort slider appears")
     await send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "reduce" }] })
+    await evaluate(`(() => {
+      window.pickerChanges = []
+      const animate = Element.prototype.animate
+      Element.prototype.animate = function(...args) {
+        if (this.matches("[data-pick-sweep]")) window.pickerChanges.push(this.parentElement.getAttribute("aria-label"))
+        return animate.apply(this, args)
+      }
+    })()`)
     const initial = await evaluate(`(() => { const range = document.querySelector('${effort}'); range.focus(); return range.valueAsNumber })()`)
     await press("ArrowRight")
     await expect("keyboard effort moves one stop", `document.querySelector('${effort}').valueAsNumber === ${initial + 1}`)
@@ -272,7 +280,23 @@ async function checkWindow() {
     await touch("touchCancel")
     await frames()
     await expect("touch cancellation restores the previous stop", `document.querySelector('${effort}').valueAsNumber === ${initial}`)
-    await send("Emulation.setEmulatedMedia", { features: [] })
+    const openAccounts = async () => {
+      await until("!document.querySelector('[data-accounts-table]')", "the last account menu has closed")
+      await click("[data-account-picker]")
+      await until("Boolean(document.querySelector('[data-account-row=default]'))", "the account choices appear")
+    }
+    await openAccounts()
+    await click("[data-account-row=account-team]")
+    await until("Boolean(document.querySelector('[data-picker-account=account-team]'))", "the draft uses the chosen account")
+    await expect("reduced motion skips account feedback", "window.pickerChanges.length === 0")
+    await send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "no-preference" }] })
+    await openAccounts()
+    await press("Escape")
+    await expect("canceling the account menu stays quiet", "window.pickerChanges.length === 0")
+    await openAccounts()
+    await click("[data-account-row=default]")
+    await until("Boolean(document.querySelector('[data-picker-account=default]'))", "the draft returns to the original account")
+    await expect("only the committed account receives feedback", "window.pickerChanges.length === 1 && window.pickerChanges[0] === document.querySelector('[data-account-picker]').getAttribute('aria-label')")
     await click(PICKER)
     await until("Boolean(document.querySelector('[data-all-models]'))", "compact favorites")
     await expect("no mandatory defaults appear in favorites", "document.querySelectorAll('[data-model-choice]').length === 1")
@@ -326,6 +350,7 @@ async function checkWindow() {
       await expect("the composer's chip says the new effort", `document.querySelector('.composer-routing').textContent.includes(${JSON.stringify(down)})`)
     }
 
+    await expect("favorites, cancellation and effort edits skip picker feedback", "window.pickerChanges.length === 1")
     guard.at("another model's row")
     const otherModel = await evaluate(`(() => {
       const rows = [...document.querySelectorAll('${ROWS}:not([data-active])')]
@@ -341,6 +366,7 @@ async function checkWindow() {
       await frames()
       await expect(`→ on ${otherModel}'s row makes it the composer's model, the picker still open`, `document.querySelector('${ROWS}[data-other-model]')?.hasAttribute('data-active') === true || document.querySelector('${ROWS}[data-other-model]')?.outerHTML.slice(0, 200)`)
       await expect("its row says its effort", `${effortOf(`${ROWS}[data-other-model]`)} !== null`)
+      await expect("changing model acknowledges the chosen model once", "window.pickerChanges.length === 2 && window.pickerChanges[1] === document.querySelector('.composer-box [data-model-picker]').getAttribute('aria-label')")
       await capture("09-other-row-stepped.png")
     }
     await press("Escape")
