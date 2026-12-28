@@ -55,6 +55,7 @@ import { openAccountRow } from "@/state/account-row"
 import { accounts, usageKey, useAccounts, type ProviderAccount } from "@/state/accounts"
 import { switchThreadAccount } from "@/state/account-room"
 import { useThreadAccount } from "@/state/thread-account"
+import { useMinuteClock } from "@/lib/minute-clock"
 import { accountHealth, accountLabel, healthAction, healthLoud, healthWords, limitTime } from "@/lib/account-health"
 import { chooseStartAccount } from "@/state/start-account"
 import { readDeviceHarnesses, useDeviceHarnesses } from "@/state/device-harnesses"
@@ -771,8 +772,7 @@ function ModelReadings({ harness, model, scopedOnly = false }: {
   scopedOnly?: boolean
 }) {
   const usage = useActiveUsage(harness)
-  // Read as the menu opens; it opens afresh each time.
-  const [now] = useState(() => Date.now())
+  const now = useMinuteClock()
   const reading = modelQuota(usage, model, now)
   const quota = scopedOnly && reading?.window.scope === undefined ? undefined : reading
   const price = modelPrice(model.id)
@@ -808,7 +808,7 @@ function QuotaText({ quota, now }: { quota: ModelQuota; now: number }) {
 /** A harness's list says the room its account has once, at its head, rather than on every row. */
 function HarnessQuota({ harness }: { harness: string }) {
   const usage = useActiveUsage(harness)
-  const [now] = useState(() => Date.now())
+  const now = useMinuteClock()
   const quota = accountQuota(usage, now)
   return quota ? <span data-harness-quota className="shrink-0 text-label font-normal"><QuotaText quota={quota} now={now} /></span> : null
 }
@@ -989,7 +989,7 @@ function AccountPicker({ harness }: { harness: string }) {
   const cooldowns = useAccounts((state) => state.cooldowns)
   const warnAt = usePrefs((state) => state.accountWarnAt)
   const remote = useDeviceHarnesses((state) => device ? state.byDevice[device]?.harnesses.find((entry) => entry.harness === harness)?.accounts : undefined)
-  const [now, setNow] = useState(() => Date.now())
+  const now = useMinuteClock()
   const [moving, setMoving] = useState<string>()
   useEffect(() => {
     if (unavailable) return
@@ -998,7 +998,8 @@ function AccountPicker({ harness }: { harness: string }) {
   }, [device, elsewhere, unavailable])
   if (unavailable) return null
   const choices = elsewhere ? remote : listed
-  const withdrawn = thread.pinned !== undefined && !choices?.some((entry) => entry.name === thread.pinned)
+  const named = thread.pinned ?? thread.chosen
+  const withdrawn = named !== undefined && !choices?.some((entry) => entry.name === named)
   if (!choices || choices.length < (withdrawn ? 1 : 2)) return null
   if (elsewhere ? choices.filter((entry) => entry.active).length !== 1 : !selectable) return null
   const inUse = thread.account
@@ -1017,7 +1018,6 @@ function AccountPicker({ harness }: { harness: string }) {
   return (
     <Menu modal={false} onOpenChange={(open) => {
       if (!open) return
-      setNow(Date.now())
       if (device) void readDeviceHarnesses(device)
       else accounts.load()
     }}>

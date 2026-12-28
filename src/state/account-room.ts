@@ -1,8 +1,9 @@
-import { useEffect, useState } from "react"
+import { useEffect, useMemo, useState } from "react"
 import { toast } from "sonner"
 import type { AccountRoom } from "@mako/host/contracts/agents"
 import { getMako, hasBridge } from "@/lib/bridge"
 import { everyWhileShown } from "@/lib/window-shown"
+import { useRunPlace } from "@/state/run-place"
 import { acpStore, type LiveAcpConversation } from "@/state/acp-state"
 import { useThreadAccount } from "@/state/thread-account"
 import { readLive } from "@/state/live-recovery"
@@ -27,26 +28,41 @@ export interface AccountRoomLine extends AccountRoom {
 const READ_AGAIN_MS = 60_000
 
 export function useAccountRoom(): AccountRoomLine | null {
-  const { harness, pinned, conversation, unavailable, elsewhere, running, waiting, chosen, account } = useThreadAccount()
+  const { harness, conversation, unavailable, elsewhere, running, waiting, account } = useThreadAccount()
   const starting = !conversation
-  // The readings behind the answer: a reset or a refusal lands here, and the question is asked again.
-  const readings = useAccounts((state) => harness ? Object.entries(state.usage).filter(([name]) => name.startsWith(`${harness}:`)).map(([name, usage]) => `${name}:${usage.status}:${"readAt" in usage ? usage.readAt ?? "" : ""}`).join("|") : "")
-  const [found, setFound] = useState<{ ask: string; room: AccountRoom | null }>()
+  const device = useRunPlace((state) => starting ? state.device : undefined)
+  const name = account?.name
+  // Two readings can have the same timestamp but different credits or windows. A login can
+  // also disappear without a final reading, changing the alternatives the host can offer.
+  const readings = useAccounts((state) => {
+    const prefix = harness + ":"
+    return JSON.stringify([
+      state.accounts.filter((each) => each.harness === harness),
+      Object.entries(state.usage).filter(([key]) => key.startsWith(prefix)),
+      Object.entries(state.cooldowns).filter(([key]) => key.startsWith(prefix)),
+    ])
+  })
   const [busy, setBusy] = useState(false)
   const [tick, setTick] = useState(0)
-  const ask = JSON.stringify([conversation, harness, pinned, account?.name, readings, tick])
-  const quiet = !harness || unavailable || Boolean(elsewhere) || chosen !== undefined || running || waiting
+  const quiet = !harness || !account || account.removing || account.signedOut || unavailable || Boolean(elsewhere || device || running || waiting)
+  // Returning to A after B asks again. A reply from the earlier visit cannot stand in for it.
+  const ask = useMemo(() => ({ conversation, harness, name, readings, tick, quiet }), [conversation, harness, name, readings, tick, quiet])
+  const [found, setFound] = useState<{ ask: typeof ask; room: AccountRoom | null }>()
+  useEffect(() => {
+    if (ask.quiet || !hasBridge()) return
+    let current = true
+    void getMako().agentsAccountRoom(ask.harness, ask.name).then((room) => { if (current) setFound({ ask, room }) }, () => undefined)
+    return () => { current = false }
+  }, [ask])
   useEffect(() => {
     if (quiet || !hasBridge()) return
-    let current = true
-    void getMako().agentsAccountRoom(harness, pinned).then((room) => { if (current) setFound({ ask, room }) }, () => undefined)
-    // Asked again each minute while the window shows, and as it's shown again: a hidden one asked its host for a line
-    // nobody could see.
-    const again = everyWhileShown(READ_AGAIN_MS, () => setTick((value) => value + 1))
-    return () => { current = false; again() }
-  }, [ask, quiet, harness, pinned])
+    return everyWhileShown(READ_AGAIN_MS, () => {
+      accounts.spent(harness)
+      setTick((value) => value + 1)
+    })
+  }, [harness, quiet])
   const room = found?.ask === ask ? found.room : undefined
-  if (quiet || !room || passed(room.until)) return null
+  if (quiet || !room || room.account !== name || passed(room.until)) return null
   const instead = room.instead
   return {
     ...room,
