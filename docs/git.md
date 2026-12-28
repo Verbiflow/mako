@@ -435,11 +435,20 @@ a millisecond, and under one a minute at rest reached GitHub.
 
 For a numbered pull request, job or run, `pull_request_status` needs one
 repository. If the project folder leaves that choice open, it lists the folder
-names before contacting GitHub. A log that GitHub says is still in progress
+names before contacting GitHub. A number can accompany either a job or a run.
+Supplying both log IDs is refused before a repository is selected. A log that GitHub says is still in progress
 returns `state: running`. With a pull request number, its running checks name
 the `wait` to use until checks settle. A running check linked to the requested
 job or run already answers the question, so Mako skips that log request.
 Read the log with the same repository and ID once the job or run finishes.
+
+When GitHub cannot answer, read `reason` and `next` alongside `github` in the
+YAML report or error text. The reasons are `setup`, `auth`, `missing-reference`,
+`rate-limited` and `unavailable`. A missing reference can also be hidden by
+permissions. Check the repository and IDs before trying again. When present,
+`retryAt` is the earliest retry time in Unix milliseconds. An individual
+failed log can carry these fields while the rest of the report remains usable.
+A failed lookup never establishes that a branch has no pull request.
 
 When a base uses GitHub's merge queue, the full pull request query reads the
 node ID and head commit alongside the checks. The Git sidebar and

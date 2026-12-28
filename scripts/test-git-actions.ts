@@ -74,6 +74,8 @@ else if (a === "api" && b === "graphql") {
 }
 else if (a === "api" && b === "repos/{owner}/{repo}") out({ full_name: "o/r", html_url: "https://github.com/o/r", default_branch: "main", allow_squash_merge: db.methods.squashMergeAllowed, allow_merge_commit: db.methods.mergeCommitAllowed, allow_rebase_merge: db.methods.rebaseMergeAllowed })
 else if (a === "pr" && b === "view" && /^\\d+$/.test(args[2])) {
+  if (args[2] === "998") fail("HTTP 502: DO-NOT-SHOW-FIXTURE-DETAIL")
+  if (args[2] === "997") fail("HTTP 401: Bad credentials DO-NOT-SHOW-FIXTURE-DETAIL")
   const pull = db.pulls.find((entry) => entry.number === Number(args[2]) && entry.repo === repo())
   pull ? out(pull) : fail("GraphQL: Could not resolve to a PullRequest with the number of " + args[2] + ".")
 } else if (a === "pr" && b === "view") {
@@ -112,7 +114,9 @@ else if (a === "pr" && b === "view" && /^\\d+$/.test(args[2])) {
 else if (a === "run" && b === "rerun") { db.reruns.push(args[2] + " " + args[3]); save() }
 else if (a === "run" && b === "view" && args[2] === "--job" && args[3] === "51" && !db.jobLogs["51"]) fail("job 51 is still in progress; logs will be available when it is complete")
 else if (a === "run" && b === "view" && args[2] === "52") fail("run 52 is still in progress; logs will be available when it is complete")
-else if (a === "run" && b === "view" && args[2] === "53") fail("HTTP 404")
+else if (a === "run" && b === "view" && args[2] === "53") fail("HTTP 404: DO-NOT-SHOW-FIXTURE-DETAIL")
+else if (a === "run" && b === "view" && args[2] === "54") fail("HTTP 502: DO-NOT-SHOW-FIXTURE-DETAIL")
+else if (a === "run" && b === "view" && args[2] === "55") fail("HTTP 429: DO-NOT-SHOW-FIXTURE-DETAIL")
 else if (a === "run" && b === "view" && args[2] === "--job") out(args[4] === "--log-failed" ? db.jobLogs[args[3]]?.failed ?? "" : db.jobLogs[args[3]]?.all ?? "")
 else if (a === "run" && b === "view") out(db.logs[args[2]] ?? "")
 else fail("unknown command: " + args.join(" "))
@@ -472,9 +476,31 @@ try {
   const withJob = parseYaml(text(await agent.callTool({ name: "pull_request_status", arguments: { number: 100, job: 5512 } })))
   assert.deepEqual([withJob.pullRequest.number, withJob.log.job], [100, 5512], "a number and a job read both")
   assert.equal(github().calls.length - beforeJob, 5, "one setup, one closed pull, one job")
-  const missing = await agent.callTool({ name: "pull_request_status", arguments: { number: 999 } })
-  assert.equal(missing.isError, true)
-  assert.match(text(missing), /has no pull request #999/)
+  for (const [run, reason] of [[53, "missing-reference"], [54, "unavailable"], [55, "rate-limited"]] as const) {
+    const result = await agent.callTool({ name: "pull_request_status", arguments: { run } })
+    assert.equal(result.isError, true)
+    assert.doesNotMatch(text(result), /DO-NOT-SHOW-FIXTURE-DETAIL/)
+    const issue = parseYaml(text(result))
+    assert.equal(issue.reason, reason)
+    assert.equal(issue.run, run)
+    if (run === 55) assert.ok(issue.retryAt > Date.now())
+  }
+  setGithub(db => { db.runs.find(run => run.databaseId === 10)!.databaseId = 54 })
+  const partial = text(await agent.callTool({ name: "pull_request_status", arguments: { number: 100, logs: true } }))
+  assert.doesNotMatch(partial, /DO-NOT-SHOW-FIXTURE-DETAIL/)
+  assert.equal(parseYaml(partial).pullRequest.failedLogs[0].reason, "unavailable")
+  setGithub(db => { db.runs.find(run => run.databaseId === 54)!.databaseId = 10 })
+  for (const [number, reason] of [[999, "missing-reference"], [998, "unavailable"], [997, "auth"]] as const) {
+    for (const args of [{ number }, { number, job: 5512 }, { number, logs: true }]) {
+      const result = await agent.callTool({ name: "pull_request_status", arguments: args })
+      assert.equal(result.isError, true)
+      assert.doesNotMatch(text(result), /DO-NOT-SHOW-FIXTURE-DETAIL/)
+      const issue = parseYaml(text(result))
+      assert.equal(issue.reason, reason)
+      assert.equal(issue.number, number)
+      assert.match(issue.next, /pull_request_status/)
+    }
+  }
   const reads = github().calls.slice(writesBefore)
   assert.ok(reads.every((call) => /^(--version|api |pr view |run view |run list |repo view )/.test(call)), `reading another pull request writes nothing: ${reads.filter((call) => !/^(--version|api |pr view |run view |run list |repo view )/.test(call)).join("; ")}`)
   assert.ok(reads.includes("run view --job 5512 --log-failed"))
@@ -608,7 +634,7 @@ try {
   const runningJob = parseYaml(await project2.status("c", jobTarget))
   assert.equal(runningJob.state, "running")
   assert.equal(github().calls.length - beforeChoice, 8, "a running job never falls through to the full log")
-  await assert.rejects(project2.status("c", { repository: "api", run: 53 }), /HTTP 404/)
+  await assert.rejects(project2.status("c", { repository: "api", run: 53 }), /reason: missing-reference/)
   setGithub(db => { db.pulls[2]!.statusCheckRollup = [{ name: "build", status: "IN_PROGRESS", conclusion: "", detailsUrl: "https://github.com/o/r/actions/runs/52/job/51" }] })
   const beforePending = github().calls.length
   const pendingJob = parseYaml(await project2.status("c", { ...jobTarget, number: 102 }))
