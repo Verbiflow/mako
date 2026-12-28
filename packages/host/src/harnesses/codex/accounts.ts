@@ -1,4 +1,6 @@
-import { UsageProbes } from "../usage-probes.js"
+import { isDeepStrictEqual } from "node:util"
+import { writableSource } from "../device-accounts.js"
+import { ProbeDeferred, UsageProbes } from "../usage-probes.js"
 import { isApiKeyAccount } from "../api-key-accounts.js"
 import { HostFailureError } from "../../contracts/provider-failure.js"
 import { z } from "zod"
@@ -234,7 +236,9 @@ function parseCodexAuthValue(value: JsonValue | undefined): CodexAuth {
   const accountId = stringValue(tokens.get("account_id"))
   const auth: CodexAuth = {}
   const refresh = stringValue(tokens.get("refresh_token"))
-  if (refresh && accessToken) {
+  const fields = valueFields(value)
+  const mode = fields?.get("auth_mode")
+  if (refresh && accessToken && !fields?.get("OPENAI_API_KEY") && (!mode || mode === "chatgpt")) {
     auth.revision = credentialFingerprint([accessToken, refresh])
     auth.fingerprint = chainFingerprint(refresh)
   }
@@ -483,6 +487,7 @@ async function usageForDir(dir: string): Promise<AccountUsage> {
 
 /** Codex has no native refresh lock. Serialize the usage processes of profiles sharing a home and
  * recheck the pair inside the lock. Access-only imports stay on the HTTP path. */
+const RENEW_BEFORE_MS = 10 * 60_000
 async function accountUsage(root: AccountRoot, processes: DiscoveryProcesses, probes: UsageProbes, name: string, executables?: CodexExecutables): Promise<AccountUsage> {
   const dir = name === "default" ? join(homedir(), HOME) : root.dir("codex", name)
   const raw = await readCodexCredentials(dir)
@@ -493,12 +498,13 @@ async function accountUsage(root: AccountRoot, processes: DiscoveryProcesses, pr
     const limits = await probes.read(dir, revision, auth.fingerprint, async () => {
       const result = await withFolderLock(join(dir, "auth.json.mako-usage.lock"), 60_000, async () => {
         const current = await readCodexCredentials(dir)
-        if (!current || parseCodexAuth(current).revision !== revision) return null
+        if (!current || parseCodexAuth(current).revision !== revision) throw new ProbeDeferred()
         const expiry = jwtExpiry(auth.accessToken)
-        const renew = expiry !== null && Date.parse(expiry) <= Date.now() + 10 * 60_000
+        const renew = expiry !== null && Date.parse(expiry) <= Date.now() + RENEW_BEFORE_MS
         return codexAppServerUsage(root, processes, name, renew, executables)
       })
-      return result ?? null
+      if (result === undefined) throw new ProbeDeferred()
+      return result
     })
     if (limits?.status === "ok") return limits
   }
@@ -521,7 +527,7 @@ async function usageElsewhere(root: AccountRoot, name: string): Promise<AccountU
 async function codexAppServerUsage(root: AccountRoot, processes: DiscoveryProcesses, name: string, renew: boolean, executables?: CodexExecutables): Promise<AccountUsage | null> {
   const env = await accountEnv(root, name === "default" ? null : name, childProcessEnv(process.env))
   const executable = await resolveCodexExecutable(env, executables)
-  if (!executable) return null
+  if (!executable) throw new ProbeDeferred()
   return withDiscoveryRpc(processes, { command: executable, args: ["app-server"], env, jsonrpc: false, deadline: "started" }, async (rpc) => {
     // The limits request alone can use an expired cached token. Ask the same server to renew before it reads.
     if (renew) await rpc.request("account/read", { refreshToken: true })
@@ -692,7 +698,7 @@ export const codexCloudSignIn: CloudSignInCapability = {
 /** Codex's accounts: its own login, and those Mako keeps in `root`. */
 export function codexAccountCapability(root: AccountRoot, processes: DiscoveryProcesses, executables?: CodexExecutables): SelectableAccountCapability {
   const keyTokens = new KeyTokens()
-  const probes = new UsageProbes("codex")
+  const probes = new UsageProbes("codex", root)
   const read = (name: string): Promise<AccountUsage> => isApiKeyAccount(name)
     ? Promise.resolve({ status: "unavailable", detail: "Usage is billed to your API key." })
     : accountUsage(root, processes, probes, name, executables)
@@ -739,6 +745,16 @@ export function codexAccountCapability(root: AccountRoot, processes: DiscoveryPr
       ({ name: selection ?? "default", dir: codexHome(env) }),
     accountUsage: read,
     usageProbes: probes,
+    renewal: {
+      leadMs: RENEW_BEFORE_MS,
+      async inspect(name) {
+        const raw = await readCodexCredentials(root.dir("codex", name))
+        if (!raw) return null
+        const { accessToken, revision, fingerprint } = parseCodexAuth(raw)
+        const expires = jwtExpiry(accessToken)
+        return expires && revision && fingerprint ? { expiresAt: Date.parse(expires), revision, fingerprint } : null
+      },
+    },
     refreshForExport: async (name) => { await read(name) },
     usedElsewhere: {
       everyMs: 5 * 60_000,
@@ -768,6 +784,25 @@ export function codexAccountCapability(root: AccountRoot, processes: DiscoveryPr
           || (access.userId && id.userId && access.userId !== id.userId)
           || (access.subject && id.subject && access.subject !== id.subject)) return null
         return { kind: "chain", principal: JSON.stringify([workspace, user]), payload: { auth: parsed.data }, expiresAt: jwtExpiry(tokens.access_token) }
+      },
+      async writeAccess(name, expected, next) {
+        if (!await writableSource(root, "codex", name)) return false
+        const home = root.dir("codex", name)
+        const replacement = this.identity(next.payload)
+        if (replacement?.kind !== "chain") return false
+        return await withFolderLock(join(home, "auth.json.mako-usage.lock"), 60_000, async () => {
+          // Named Codex logins use file storage. A changed store may leave a second grant behind.
+          const store = await codexCredentialStore(home)
+          if (store?.kind !== "file") return false
+          const raw = await optionalFile(store.path)
+          const auth = raw && objectValue(JSON.parse(raw))
+          const tokens = auth && objectValue(auth.tokens)
+          if (!auth || !tokens || !isDeepStrictEqual({ auth }, expected.payload)) return false
+          const owner = this.identity({ auth: { ...auth, tokens: { ...tokens, refresh_token: WITHHELD } } })
+          if (owner?.principal !== replacement.principal) return false
+          await replaceFile(store.path, JSON.stringify(replacement.payload.auth))
+          return true
+        }) ?? false
       },
       create: (name, signIn) => root.imported("codex", name, async dir => {
         const home = join(homedir(), HOME)

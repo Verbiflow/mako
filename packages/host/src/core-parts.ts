@@ -92,6 +92,7 @@ export interface LateParts {
   /** The person's trust in a project for a harness as the account's rules keep it, once those are read here. */
   projectTrust?: Omit<ProjectTrust, "cloud">
   /** The shared sign-ins' refresh a launch waits for after a wake, once there are shared sign-ins. */
+  renewAccounts?: () => void
   signInsInStep?: () => Promise<void>
   /** The account's archived cloud Threads, as its list last said them; undefined until a list is read this run. */
   accountArchived?: { account: string; archived: ReadonlyMap<string, ArchivedThread> }

@@ -121,6 +121,40 @@ else process.exit(1)
   }
   process.env.GEMINI_HOME = sourceGemini
   runAs("win32")
+  // Transferring renewal removes only the grant that was actually offered. A late response
+  // must not overwrite a fresh login, even one for the very same principal.
+  const transfer = device("transfer")
+  const folder = transfer.root.dir("claude", first)
+  await profile(folder, "alice")
+  await mkdir(transfer.root.dir("codex", first), { recursive: true })
+  const codexFile = join(transfer.root.dir("codex", first), "auth.json")
+  await writeFile(codexFile, JSON.stringify(login("alice")))
+  for (const provider of ["claude", "codex"]) {
+    const capability = transfer.registry.get(provider)
+    assert.ok(capability?.mode === "selectable")
+    const adapter = capability.deviceAccounts
+    const chain = capability.cloudSignIn?.chain
+    assert.ok(adapter?.writeAccess && chain)
+    const env = provider === "claude" ? { CLAUDE_CONFIG_DIR: folder } : { CODEX_HOME: transfer.root.dir(provider, first) }
+    const before = await chain(env)
+    const take = await adapter.read(first)
+    const other = await source.registry.get(provider)?.cloudSignIn?.export(provider === "claude"
+      ? { CLAUDE_CONFIG_DIR: source.root.dir(provider, second) } : { CODEX_HOME: source.root.dir(provider, second) })
+    assert.ok(before && take && other)
+    assert.equal(await adapter.writeAccess(first, before, other), false)
+    if (provider === "claude") await profile(folder, "alice")
+    else await writeFile(codexFile, JSON.stringify({ tokens: { ...login("alice").tokens, refresh_token: key() } }))
+    assert.equal(await adapter.writeAccess(first, before, take), false)
+    const now = await chain(env)
+    assert.ok(now)
+    assert.ok(await adapter.writeAccess(first, now, take))
+    assert.equal(await adapter.writeAccess(first, now, take), false)
+    const accessOnly = await chain(env)
+    assert.ok(accessOnly)
+    assert.equal(capability.cloudSignIn?.mirror?.token(accessOnly.payload), null)
+    assert.ok(await adapter.writeAccess(first, accessOnly, take))
+    assert.equal(await adapter.writeAccess("default", accessOnly, take), false)
+  }
   const entries = await source.sync().list()
   assert.equal(entries.length, 14)
   const team = entries.filter(entry => entry.harness === "codex" && entry.kind === "chain")
@@ -270,6 +304,7 @@ else process.exit(1)
   const hasWork = async (mayRefresh?: () => boolean) =>
     (await source.sync().list(mayRefresh)).some(entry => entry.harness === "claude" && entry.account === second)
   assert.equal(await hasWork(() => false), false)
+  assert.ok((await source.sync().list(() => false, true)).some(entry => entry.harness === "claude" && entry.account === second))
   const published = async () => (await source.sync().list(() => false)).filter(entry => entry.harness === "claude")
   assert.ok(await reconnect.sync().apply(await published()))
   assert.equal(await reconnect.accounts.deviceAccountReady("claude", second), false)

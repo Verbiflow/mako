@@ -458,6 +458,7 @@ export async function openAccount({ config, machineLink, accountProject, late, p
               // Read behind whatever is starting, once it's idle (`HarnessProfiles.refresh`).
               arrived: (harness) => void harnesses.profiles.refresh(harness).catch(() => undefined),
             })
+            late.renewAccounts = providerHost.accounts.renewals.watch(shell.jobs)
             late.signInsInStep = () => sync.inStep()
             return sync
           },
