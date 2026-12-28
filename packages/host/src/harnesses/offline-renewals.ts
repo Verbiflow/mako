@@ -14,6 +14,7 @@ import type { ProviderRegistry } from "./registry.js"
 export const Receipts = z.lazy(() => z.array(z.object({
   enrollment: z.string(), harness: z.string(), account: z.string(), id: z.string(),
   confirmed: z.boolean().optional(), withdrawing: z.boolean().optional(), reconnect: z.boolean().optional(),
+  priorAccess: z.array(z.string()).optional(),
   grant: z.uuid(), credential: z.string(), fingerprint: z.string(), access: z.string(), previous: z.string().optional(),
 })))
 type Receipt = z.infer<typeof Receipts>[number]
@@ -144,7 +145,8 @@ export class OfflineRenewals {
       // A restored copy of the exact grant belongs to its existing service owner.
       // Never interpret its older access as a new login or an implicit withdrawal.
       const restored = token && remote && remote.state !== "staged"
-      if (!restored && access !== receipt.access && access !== receipt.previous) continue
+      const known = restored || access === receipt.access || access === receipt.previous || receipt.priorAccess?.includes(access)
+      if (!known && (token || !remote)) continue
       if (!current()) throw new Error("Sharing changed")
       if (!remote) {
         if (!token || !valid || await probes?.held(fingerprint) || probes?.refreshing(fingerprint) || !available(harness, fingerprint)) continue
@@ -155,16 +157,26 @@ export class OfflineRenewals {
         const identity = adapter.identity(next.signIn.payload)
         if (!identity || identity.kind !== kind || identity.expiresAt !== next.signIn.expiresAt || digest([harness, kind, identity.principal]) !== id) throw new Error("Renewal identity changed")
         const updated = digest(identity.payload)
-        if (updated !== access && valid && signIn.expiresAt && !(Date.parse(next.signIn.expiresAt ?? "") >= Date.parse(signIn.expiresAt)))
+        // Older receipts cannot prove every access-only backup. Keep the active
+        // owner's entry without overwriting an unrecognized local login.
+        if (!known && remote.state === "staged") throw new Error("The local credential changed")
+        if (known && updated !== access && valid && signIn.expiresAt && !(Date.parse(next.signIn.expiresAt ?? "") >= Date.parse(signIn.expiresAt)))
           throw new Error("The service returned older access")
         const move = async () => {
-          if (!token && access === updated) return
-          // Save both sides of the CAS. A crash before or after the native write can resume from either.
+          if (!known || (!token && access === updated)) return
+          // Keep the grant's proven versions across later advances, including a
+          // previous write interrupted before its receipt was cleaned up.
+          const prior = new Set(receipt.priorAccess)
+          prior.add(receipt.access)
+          if (receipt.previous) prior.add(receipt.previous)
+          prior.delete(updated)
+          receipt.priorAccess = [...prior]
           receipt.previous = access
           receipt.access = updated
           await save()
           const written = await accounts.changing(harness, account, async () => current() && write(account, chain, { ...next.signIn, payload: identity.payload }))
           if (!written) throw new Error("The local credential changed")
+          accounts.catalogChanged(harness, account)
           delete receipt.previous
           await save()
         }

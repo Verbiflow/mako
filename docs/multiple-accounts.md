@@ -679,7 +679,9 @@ the grant on the next successful publication. This can require a fresh
 sign-in because the local store no longer has a refresh token.
 Once the native store relinquishes an offline grant, a receipt shared by profiles keeps it out of
 local renewal even after withdrawal. Restoring that same grant while its service owner is active
-takes the owner's access again. A different login cannot inherit the approval.
+takes the owner's access again. The device also keeps digests of prior access for that grant, so
+an access-only backup can catch up after restart. An unrecognized access-only copy stays untouched
+and leaves the existing owner in place. A different login cannot inherit the approval.
 
 A machine grant stays reserved against local renewal throughout a pending withdrawal. If a refresh outcome is uncertain, the
 grant stays on hold. Sign in again to replace it. Older gateways continue with access-only sharing.

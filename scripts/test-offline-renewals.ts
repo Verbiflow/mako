@@ -139,6 +139,9 @@ try {
   assert.equal(renewals[0]?.state, "active")
   const current = () => readFile(file, "utf8")
   assert.ok(!(await current()).match(/"refresh_token":"[^"]+"/))
+  const backup = await current()
+  const changes: string[] = []
+  const unsubscribe = accounts.onCatalogChange((harness, name) => changes.push(harness + "/" + name))
   const next = token("second", expiry + 3600)
   const row = renewals[0]!
   row.entry.signIn.payload = { auth: { tokens: { account_id: "team", access_token: next, refresh_token: "" } } }
@@ -152,6 +155,25 @@ try {
     clock.mock.restore()
   }
   assert.ok((await current()).includes(next))
+  await writeFile(file, backup)
+  sync.stop()
+  sync = make()
+  await sync.check()
+  assert.equal(withdrawals, 0, "restoring access alone must not withdraw the active grant")
+  assert.equal(renewals.length, 1)
+  assert.ok((await current()).includes(next), "an access-only backup takes the newer service access")
+  assert.deepEqual(changes, ["codex/" + account, "codex/" + account])
+  await sync.check()
+  assert.equal(changes.length, 2, "unchanged access sends no notification")
+  const unknown = backup.replace(token("second", expiry), token("second", expiry + 30))
+  assert.ok(unknown !== backup)
+  await writeFile(file, unknown)
+  await sync.check()
+  assert.ok(await current() === unknown, "unrecognized access cannot be overwritten based only on the principal")
+  assert.equal(changes.length, 2)
+  assert.equal(withdrawals, 0)
+  assert.equal(renewals.length, 1)
+  assert.ok(JSON.stringify(renewals[0]!.entry.signIn).includes(next), "the service keeps its verified access")
   await login("second", handedOff)
   sync.stop()
   sync = make()
@@ -159,6 +181,7 @@ try {
   assert.ok((await current()).includes(next), "an old copy of a transferred grant takes the service replacement")
   assert.equal(renewals.length, 1)
   assert.equal(withdrawals, 0)
+  assert.equal(changes.length, 3, "restoring the original pair notifies once")
   const newer = structuredClone(renewals[0]!.entry.signIn)
   renewals[0]!.entry.signIn = {
     ...newer,
@@ -178,6 +201,9 @@ try {
   renewals[0]!.state = "held"
   const held = (await sync.check()).offlineRenewals?.[0]
   assert.ok(held?.reconnect)
+  assert.equal(changes.length, 3, "rejected and unchanged updates send no notifications")
+  unsubscribe()
+  console.log("ok  restored access follows the same grant, unverified access stays untouched and each native write notifies once")
   failRead = true
   const withdrawing = (await sync.setOfflineRenewal(held.approval, false)).offlineRenewals?.[0]
   assert.ok(withdrawing?.enabled && withdrawing.pending === "disable" && withdrawing.reconnect)
