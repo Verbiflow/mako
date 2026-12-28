@@ -29,7 +29,12 @@ const pickable = new Map<string, PickedRow>()
 export function offerPick(row: PickedRow): () => void {
   pickable.set(row.key, row)
   return () => {
-    if (pickable.get(row.key) === row) pickable.delete(row.key)
+    if (pickable.get(row.key) !== row) return
+    pickable.delete(row.key)
+    // A rerender can immediately offer the same key again. A folded or filtered row stays gone.
+    if (railSelectionStore.get().picked.some(each => each.key === row.key)) queueMicrotask(() => {
+      if (!pickable.has(row.key)) railSelectionStore.set(state => ({ picked: state.picked.filter(each => each.key !== row.key) }))
+    })
   }
 }
 
@@ -89,7 +94,7 @@ export async function archivePicked(): Promise<void> {
   if (!picked.length) return
   clearPicked()
   const seen = new Set<string>()
-  const targets = picked.flatMap((row) => {
+  const targets = picked.filter(row => pickable.has(row.key)).flatMap((row) => {
     const whole = (row.thread && wholeThreadTargets(row.thread)) || [row.target]
     return whole.filter((target) => {
       const key = target.kind === "live" ? `live:${target.id}` : JSON.stringify(target)
@@ -98,5 +103,5 @@ export async function archivePicked(): Promise<void> {
       return true
     })
   })
-  await threadLifecycle.archive(targets, true)
+  if (targets.length) await threadLifecycle.archive(targets, true)
 }

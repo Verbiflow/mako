@@ -105,8 +105,6 @@ const FILES_SETTLE_MS = 3_000
 const FILES_GAP_MAX_MS = 30_000
 /** A window coming to focus reads a worktree it shows that no tree watch covers, at most this often. */
 const FOCUS_GAP_MS = 60_000
-/** A worktree asked of alone (an agent's `worktree_status`) reads its status again past this, whatever was heard. */
-const STATUS_FRESH_MS = 15_000
 /**
  * When the branch the main checkout has out moves, every open branch's landing is asked again, a merge in memory
  * each. Those a window shows or a conversation works in are read first; the rest one at a time, this far apart.
@@ -1877,9 +1875,12 @@ export class ThreadWorktreeService {
             this.landingsLater.set(worktree.path, { refs, awaiting, tip, read: job })
           },
         } : undefined
-        const summary = await this.summarize(worktree, from, known, head, { fresh: false, idle: true, later })
+        const [branch, changes] = await Promise.all([
+          this.branchSummary(worktree, from, known, head, { idle: true, later }),
+          this.statusOf(worktree.path),
+        ])
         if (!putOff) this.landingsLater.delete(worktree.path)
-        this.hold(worktree.path, summary, putOff ? awaiting : refs)
+        this.hold(worktree.path, { ...branch, changes }, putOff ? awaiting : refs)
       }
       const pullMoved = (from: readonly WorktreeBranchPull[] | null) =>
         JSON.stringify(branchPull(from ?? [], worktree.branch) ?? null) !== JSON.stringify(this.heldSummaries.get(worktree.path)?.summary.pull ?? null)
@@ -1999,14 +2000,12 @@ export class ThreadWorktreeService {
 
   /**
    * How many files a worktree's `git status` lists, for its summary: read again when its index changed, when an
-   * event dropped what was held (`readListed`), or once the answer is `STATUS_BACKSTOP_MS` old; `fresh`, for a
-   * worktree asked of alone, past `STATUS_FRESH_MS`. Each read is a spawn, which holds the host's thread (hundreds of
-   * milliseconds each on a loaded Linux machine), and walks the worktree in the kernel.
+   * event dropped what was held (`readListed`), or once the answer is `STATUS_BACKSTOP_MS` old.
    */
-  private async statusOf(path: string, fresh: boolean, idle: boolean): Promise<number> {
+  private async statusOf(path: string): Promise<number> {
     const index = await this.indexTime(path)
     const known = this.statuses.get(path)
-    if (known && index !== 0 && known.index === index && Date.now() - known.at < (fresh ? STATUS_FRESH_MS : this.backstop(path))) return known.changes
+    if (known && index !== 0 && known.index === index && Date.now() - known.at < this.backstop(path)) return known.changes
     // Read because something moved or its answer aged out: whatever is held for those who only show it goes too.
     this.shared.touched(path)
     this.unseen.delete(path)
@@ -2014,7 +2013,7 @@ export class ThreadWorktreeService {
       at: Date.now(),
       index,
       // A read that failed (a timeout under load) counts nothing and isn't kept: the next look reads it again.
-      changes: this.shared.read(path, { idle, fresh }).then((status) => inSlices(summaryChanges(status)), () => {
+      changes: this.shared.read(path, { idle: true }).then((status) => inSlices(summaryChanges(status)), () => {
         if (this.statuses.get(path) === read) this.statuses.delete(path)
         return 0
       }),
@@ -2023,8 +2022,8 @@ export class ThreadWorktreeService {
     return read.changes
   }
 
-  /** One worktree's summary, with where its branch started; undefined for a folder that isn't one of Mako's worktrees. */
-  async summary(path: string, pullsOf?: PullsOf): Promise<(WorktreeSummary & { startedFrom: string | null; target?: string }) | undefined> {
+  /** An agent asks for branch facts here. Its worktree_status already read the files in the Session’s folder. */
+  async summary(path: string, pullsOf?: PullsOf): Promise<(Omit<WorktreeSummary, "changes"> & { startedFrom: string | null; target?: string }) | undefined> {
     const { worktrees } = await this.list()
     const worktree = worktrees.find(entry => entry.path === path)
     if (!worktree) return undefined
@@ -2032,7 +2031,7 @@ export class ThreadWorktreeService {
     const facts = await this.repositoryFacts(worktree.repoRoot, false, worktrees)
     const head = await worktreeHead(worktree.path, facts.tips)
     const pulls = await this.pullsIn(worktree.repoRoot, pullsOf, await this.repositoryPoints(worktree.repoRoot, worktrees, facts))
-    const summary = await this.summarize(worktree, pulls, facts, head, { fresh: true, idle: false })
+    const summary = await this.branchSummary(worktree, pulls, facts, head, { idle: false })
     const target = await this.targets.get(path)
     if (target === undefined) return { ...summary, startedFrom: worktree.start?.from ?? null }
     // Behind its target, not the start point: what Update would bring.
@@ -2152,19 +2151,15 @@ export class ThreadWorktreeService {
     return pulls
   }
 
-  /**
-   * A worktree's summary at the commits `facts` and `head` name. Its counts and its landing are kept by those commits
-   * (`CommitAnswers`), and its `status` while its index stands (`statusOf`), so only what moved is asked of Git.
-   */
-  private async summarize(worktree: ThreadWorktree, pulls: readonly WorktreeBranchPull[] | null, facts: RepositoryFacts, head: string | undefined, how: { fresh: boolean; idle: boolean; later?: LaterLanding }): Promise<WorktreeSummary> {
+  /** Counts and landing depend on the commits alone, so even a cold branch lookup needs no file walk. */
+  private async branchSummary(worktree: ThreadWorktree, pulls: readonly WorktreeBranchPull[] | null, facts: RepositoryFacts, head: string | undefined, how: { idle: boolean; later?: LaterLanding }): Promise<Omit<WorktreeSummary, "changes">> {
     const { into, point } = facts
     const { repoRoot } = worktree
     const tip = facts.tips.get(worktree.branch) ?? ""
     const from = into ? facts.tips.get(into) : worktree.base
     const count = (cwd: string, range: string) => (how.idle ? this.git.idleOutput(cwd, ["rev-list", "--count", range]) : this.git.readOutput(cwd, ["rev-list", "--count", range])).then(Number)
     const aheadRange = into ? `${into}..${worktree.branch}` : `${worktree.base}..${worktree.branch}`
-    const [changes, aheadRead, behindBy] = await Promise.all([
-      this.statusOf(worktree.path, how.fresh, how.idle),
+    const [aheadRead, behindBy] = await Promise.all([
       (tip && from ? this.counts.ask(aheadKey(repoRoot, from, tip), () => count(repoRoot, `${from}..${tip}`)) : count(repoRoot, aheadRange)).catch(() => undefined),
       point && (head ? this.counts.ask(behindKey(repoRoot, head, point.commit), () => count(repoRoot, `${head}..${point.commit}`)) : count(worktree.path, `HEAD..${point.commit}`)).catch(() => null),
     ])
@@ -2177,7 +2172,6 @@ export class ThreadWorktreeService {
       path: worktree.path,
       into: into || null,
       ahead: aheadRead ?? 0,
-      changes,
       landing: squashedThere ? { kind: "merged", into: landing.into } : landing,
       pull,
       behind: behind && { from: behind.from, commits: behind.commits },

@@ -21,6 +21,7 @@ import type { Prepared } from "@mako/host/workspaces/thread-processes"
 import { inputsDigest, mirroredProject, projectRecipe, projectRoot, readProjectRecipe, recipePath, RecipeSchema, RECIPE_PATH, type Recipe } from "@mako/host/workspaces/thread-recipe"
 import { RecipeApprovals } from "@mako/host/workspaces/recipe-approvals"
 import type { RecipeApproved } from "@mako/host/contracts/preferences"
+import { checkoutStatuses } from "@mako/host/git/checkout-status"
 import { projectRepositories } from "@mako/host/git/repository-discovery"
 import { ThreadStore } from "@mako/host/threads/store"
 import { worktreeCheckout, worktreeSlug, type WorktreeBranchPull, type WorktreeSummary } from "@mako/host/contracts/thread-worktrees"
@@ -1199,7 +1200,7 @@ await assert.rejects(worktrees.prepare(randomUUID(), empty, "x"), /no commits ye
       if (performance.now() > deadline) throw new Error(`never heard: ${what}`)
   }
   Date.now = () => now
-  // A summaries pass reads in the idle lane; a summary someone waits on, in the other.
+  // Count both the background summaries and the reads an agent waits on.
   gitRunner.readOutput = function (this: typeof gitRunner, cwd, args) {
     if (args[0] === "status" && cwd === made.path) reads++
     return real.readOutput.call(this, cwd, args)
@@ -1314,8 +1315,10 @@ await assert.rejects(worktrees.prepare(randomUUID(), empty, "x"), /no commits ye
     await passes(2)
     const before = reads
     now += 16_000
-    assert.equal((await watched.summary(made.path))?.changes, 0, "one worktree asked of alone")
-    assert.equal(reads - before, 1, "reads past the short wait whatever its quiet")
+    // worktree_status reads the files first, then asks for the branch after the file count has settled.
+    assert.equal(await checkoutStatuses(gitRunner).read(made.path, { fresh: true }), "")
+    assert.equal((await watched.summary(made.path))?.ahead, 1)
+    assert.equal(reads - before, 1, "the branch summary must not walk the same checkout again")
   } finally {
     Date.now = real.now
     gitRunner.readOutput = real.readOutput

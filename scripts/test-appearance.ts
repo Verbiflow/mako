@@ -54,7 +54,7 @@ test("every built-in reads at WCAG AA in both modes, and its stylesheet sets the
     assert.ok(ThemeSchema.safeParse(theme).success, `${theme.name} is a theme`)
     assert.deepEqual(themeProblems(theme), [], `${theme.name} reads`)
   }
-  assert.deepEqual(BUILT_IN_THEMES.map((theme) => theme.name), ["Mako", "Abyss", "Kelp", "Driftwood", "Ink", "Dusk"])
+  assert.deepEqual(BUILT_IN_THEMES.map((theme) => theme.name), ["Mako", "Abyss", "Kelp", "Driftwood", "Ink", "Dusk", "Coral", "Lagoon", "Iris", "Honey", "Fern", "Orchid"])
   const css = themeCss(abyss)
   assert.match(css, /^:root:not\(\.light\)\{--shell:oklch\(0\.175 0\.018 250\);--surface:oklch\(0\.222 0\.0126 250\);/)
   assert.match(css, /:root\.light\{--shell:oklch\(0\.938 0\.004 250\);--surface:oklch\(0\.992 0\.0024 250\);/)
@@ -66,7 +66,7 @@ test("every built-in reads at WCAG AA in both modes, and its stylesheet sets the
     Driftwood: "oklch(0.175 0.016 70) oklch(0.222 0.0112 70) oklch(0.93 0.0176 80) oklch(0.74 0.07 245) oklch(0.938 0.01 70) oklch(0.992 0.006 70) oklch(0.205 0.014 70) oklch(0.5 0.0784 245)",
     Ink: "oklch(0.175 0 0) oklch(0.222 0 0) oklch(0.93 0 10) oklch(0.74 0.08 245) oklch(0.938 0 0) oklch(0.992 0 0) oklch(0.205 0 0) oklch(0.5 0.0896 245)",
     Dusk: "oklch(0.175 0.016 300) oklch(0.222 0.0112 300) oklch(0.93 0.0176 310) oklch(0.74 0.07 232) oklch(0.938 0.004 300) oklch(0.992 0.0024 300) oklch(0.205 0.0056 300) oklch(0.5 0.0784 232)",
-  } satisfies Record<keyof typeof PALETTE_SEEDS, string>
+  } satisfies Partial<Record<keyof typeof PALETTE_SEEDS, string>>
   for (const [name, seeds] of [["Abyss", PALETTE_SEEDS.Abyss], ["Kelp", PALETTE_SEEDS.Kelp], ["Driftwood", PALETTE_SEEDS.Driftwood], ["Ink", PALETTE_SEEDS.Ink], ["Dusk", PALETTE_SEEDS.Dusk]] as const) {
     const { dark, light } = seededTheme(name, seeds)
     assert.equal([dark.background, dark.surface, dark.text, dark.accent, light.background, light.surface, light.text, light.accent].join(" "), table[name], name)
@@ -91,7 +91,20 @@ test("a theme takes colours only, and its sizes fit the account", () => {
   assert.equal(appearanceBackground(undefined), "engraving", "today's engraving is the default")
   assert.equal(appearanceBackground({ background: "a later build's" }), "engraving", "and what for one this build doesn't know")
   assert.equal(readPreference("appearance", { theme: "Ink", background: "nope" }), undefined, "a background is one of the set")
-  assert.deepEqual(BACKGROUNDS.map((background) => background.id), ["engraving", "moonlit", "tide", "still", "aurora", "swell"])
+  assert.deepEqual(BACKGROUNDS.map((background) => background.id), ["engraving", "moonlit", "tide", "still", "aurora", "swell", "golden-gate", "fjord", "isles"])
+})
+
+test("landscapes are still, fit the picker budget and leave saved backgrounds alone", () => {
+  for (const [theme, background, before] of [["Coral", "golden-gate", "swell"], ["Fern", "fjord", "still"], ["Orchid", "isles", "moonlit"]] as const) {
+    assert.equal(LOOKS.find((look) => look.theme === theme)?.background, background)
+    assert.equal(BACKGROUNDS.find((each) => each.id === background)?.moves, false)
+    for (const id of [before, background]) assert.equal(readPreference("appearance", { theme, background: id })?.background, id)
+    for (const [suffix, budget] of [["", 320], ["-small", 8]] as const) {
+      const file = readFileSync(new URL(`../public/artwork/${background}${suffix}.webp`, import.meta.url))
+      assert.equal(file.toString("ascii", 8, 12), "WEBP")
+      assert.ok(file.length <= budget * 1024)
+    }
+  }
 })
 
 test("contrast: text that doesn't read, an accent lost on its ground, or a mode the wrong way round is refused", () => {
@@ -149,6 +162,17 @@ function host() {
   }
   return { store, announced, call }
 }
+
+test("a new built-in cannot displace an older custom palette when the background changes", async () => {
+  const { store, call } = host()
+  const custom = { ...abyss, name: "Coral" }
+  await store.set("appearance", { theme: custom.name, custom })
+  assert.deepEqual(appearanceTheme(store.value("appearance")), custom)
+  await call("mako:appearance-set", { background: "still", clientKey: "background" })
+  assert.deepEqual(store.value("appearance")?.custom, custom)
+  await call("mako:appearance-set", { look: "Coral", clientKey: "look" })
+  assert.deepEqual(appearanceTheme(store.value("appearance")), builtInTheme("Coral"))
+})
 
 test("the host declares both calls, as the in-Thread server's tools project them", () => {
   const channels: string[] = []

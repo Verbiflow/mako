@@ -6,7 +6,8 @@ import { repoAvatar } from "@mako/host/git/github"
 import { finNeedsYou, moreFoldersWords, purposeWords, RAIL_GROUPING_WORDS, railIssueCount, threadRowTip, titleTone, type ThreadRowTip } from "@/lib/rail-marks"
 import { githubOwner } from "@/state/repo-avatars"
 import { orderByHand, placeProject, placedByHand, projectOrderStore, UNPLACED } from "@/state/project-order"
-import { clearPicked, pickRange, railSelectionStore, togglePicked, type PickedRow } from "@/state/rail-selection"
+import { indexPage } from "@/state/thread-index"
+import { offerPick, clearPicked, pickRange, railSelectionStore, togglePicked, type PickedRow } from "@/state/rail-selection"
 import { checklistShown, phoneLinked, putSetupChecklistAway, setupSteps, showSetupChecklist, toggleSetupChecklist } from "@/state/setup-checklist"
 import { failedAutomationRuns } from "@/state/automations"
 import { railTopRows } from "@/lib/rail-top-rows"
@@ -17,7 +18,7 @@ import { HANDLE_ALPHABET, HANDLE_LENGTH, handleCode, threadCode } from "@mako/ho
 import { codeOfThread, handleOfThread, handleSearchKey } from "@/lib/thread-handle"
 import { fuzzy } from "@/lib/fuzzy"
 import { JUMP_HINT_MS, jumpHintsStart, jumpRow } from "@/components/rail/rail-keys"
-import { applyThreadMarks, foldedAsDone, markedUnread, markThreads, readThreadMark, setWorkStatus, threadMarksStore } from "@/state/thread-marks"
+import { applyThreadMarks, loadThreadMarks, splitDone, markedUnread, markThreads, readThreadMark, setWorkStatus, threadMarksStore } from "@/state/thread-marks"
 
 /**
  * The calm rail's rules that hold without a window (project icons are `test-project-icons.ts`'s): a row's title tone, the GitHub owner a
@@ -91,6 +92,19 @@ clearPicked()
 pickRange(rows[2]!, rows)
 assert.deepEqual(railSelectionStore.get().picked.map((row) => row.key), ["r3"], "⇧ with nothing picked picks the one")
 clearPicked()
+
+const hide = offerPick(rows[0]!)
+togglePicked(rows[0]!)
+hide()
+await Promise.resolve()
+togglePicked(rows[1]!)
+assert.deepEqual(railSelectionStore.get().picked, [rows[1]], "a folded selection cannot join the next archive")
+clearPicked()
+
+const hits = Array.from({ length: 51 }, (_, index) => ({ thread: String(index) }))
+const duplicates = new Set(hits.slice(0, 50).map(hit => hit.thread))
+assert.deepEqual(indexPage({ hits: hits.slice(0, 50), total: 51 }, duplicates, 50), { hits: [], more: true })
+assert.deepEqual(indexPage({ hits, total: 51 }, duplicates, 100), { hits: [hits[50]], more: false })
 
 // Get Mako on your phone: a browser session on a phone or a tablet.
 assert.equal(phoneLinked(undefined), false)
@@ -174,7 +188,7 @@ assert.equal(jumpRow(key("Digit0", { metaKey: true })), undefined)
 assert.equal(jumpRow(key("Digit2")), undefined, "a digit alone is typing")
 
 // The Thread menu's Status and Mark as unread, kept in the Thread store and shown at once; opening reads it again;
-// the host's word that work started ends a Done; Done for three days folds into "N done".
+// the host's word that work started ends a Done; Done immediately folds into "N done".
 await setWorkStatus("t-status", "in-review")
 assert.equal(threadMarksStore.get().byThread["t-status"]?.status, "in-review", "the row's Status")
 await markThreads(["t-unread"], { unread: true })
@@ -182,12 +196,17 @@ assert.equal(markedUnread("t-unread"), true, "marked unread")
 readThreadMark("t-unread")
 await Promise.resolve()
 assert.equal(markedUnread("t-unread"), false, "opening it reads it")
-const days = (n: number) => n * 24 * 3600_000
-applyThreadMarks([{ thread: "t-done", status: "done", statusAt: Date.now() - days(4), by: "person", unreadAt: null }])
-assert.equal(foldedAsDone(threadMarksStore.get().byThread["t-done"], Date.now()), true, "Done for three days folds")
+const searchRows = ["t-status", "t-done", "t-unread"]
+const searchResults = () => splitDone(searchRows, threadMarksStore.get().byThread, id => id)
+await setWorkStatus("t-done", "done")
+assert.deepEqual(searchResults(), { open: ["t-status", "t-unread"], done: ["t-done"] })
+await setWorkStatus("t-done", null)
+assert.deepEqual(searchResults(), { open: searchRows, done: [] }, "Reopen restores search order")
+applyThreadMarks([{ thread: "t-done", status: "done", statusAt: null, by: "pull", unreadAt: null }])
+assert.deepEqual(searchResults().done, ["t-done"], "a synced Done needs no local timestamp")
 applyThreadMarks([{ thread: "t-done", status: null, statusAt: null, by: null, unreadAt: null }])
 assert.equal(threadMarksStore.get().byThread["t-done"], undefined, "work starting in it brings it back, with no Status")
-assert.equal(foldedAsDone(threadMarksStore.get().byThread["t-done"], Date.now()), false)
+assert.deepEqual(searchResults().open, searchRows)
 
 // Finish setting up: five steps from real facts, the project's done once one is open; put away, the palette brings it
 // back open.
@@ -211,6 +230,49 @@ assert.deepEqual(prefsStore.get().openApexes, ["apex-1"], "→ opens it")
 toggleApexOpen("apex-1")
 assert.deepEqual(prefsStore.get().openApexes, [], "← folds it again")
 assert.equal(finNeedsYou("Which group gets the build?"), "A Fin needs you: Which group gets the build?")
+
+const done = { thread: "boot", status: "done" as const, by: "person" as const, statusAt: 1, unreadAt: null }
+const cleared = { ...done, status: null, by: null, statusAt: null }
+const writes: Array<ReturnType<typeof Promise.withResolvers<typeof done | typeof cleared>>> = []
+Object.assign(globalThis, { window: { mako: {
+  threadMarks: async () => [],
+  markThread: () => {
+    const write = Promise.withResolvers<typeof done | typeof cleared>()
+    writes.push(write)
+    return write.promise
+  },
+} } })
+try {
+  const boot = loadThreadMarks()
+  applyThreadMarks([done])
+  applyThreadMarks([cleared])
+  await boot
+  assert.equal(threadMarksStore.get().byThread.boot, undefined, "Done then clear during initial load")
+  const first = setWorkStatus("boot", "done")
+  const second = setWorkStatus("boot", null)
+  writes[1]!.resolve(cleared)
+  await second
+  writes[0]!.resolve(done)
+  await first
+  assert.equal(threadMarksStore.get().byThread.boot, undefined, "an older reply cannot restore Done")
+  for (const reverse of [false, true]) {
+    const offset = writes.length
+    const complete = setWorkStatus("boot", "done")
+    const reopen = setWorkStatus("boot", null)
+    writes[offset + Number(reverse)]!.reject(new Error("refused"))
+    await (reverse ? reopen : complete)
+    writes[offset + Number(!reverse)]!.reject(new Error("refused"))
+    await (reverse ? complete : reopen)
+    assert.equal(threadMarksStore.get().byThread.boot, undefined, "two refusals restore the confirmed clear")
+  }
+  const failed = setWorkStatus("boot", "done")
+  applyThreadMarks([{ ...done, status: "in-review" }])
+  writes.at(-1)!.reject(new Error("refused"))
+  await failed
+  assert.equal(threadMarksStore.get().byThread.boot?.status, "in-review", "a late refusal cannot roll back an owner event")
+} finally {
+  Reflect.deleteProperty(globalThis, "window")
+}
 
 // A folder without a stable Session stays local.
 const sent: Array<[string, readonly string[]]> = []

@@ -273,8 +273,13 @@ Four rules hold this together, and each has a specific failure it prevents:
   nothing isn't one left out, `-0` isn't `0`, and the same keys in another
   order differ. Beyond plain JSON values it is neither: two Maps, Sets or
   Dates have no own keys and compare the same, and a prototype isn't read.
-  A batch
-  re-projects the tail from its last turn's start (`projectLive`), through a
+  When only the last text entry changes, `continuedReply` copies the last
+  block and updates its stream ranges for Show original. A turn can have
+  hundreds of calls before those words. Drawing them all again and comparing
+  their results on every batch takes time away from typing. The desk still
+  groups the updated messages. A changed earlier entry, a new phase, a change
+  of status or adding or removing a viewed origin takes the usual path.
+  That path re-projects the tail from its last turn's start (`projectLive`), through a
   change of requests or status too, where the prompts they name stand. It
   keeps the messages before the tail by where each message it drew starts,
   so a tail no live block opens (a saved prompt whose answer is live) keeps

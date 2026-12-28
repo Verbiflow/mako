@@ -287,6 +287,25 @@ export interface WorktreeRetentionSettings {
   finishedFins?: boolean
 }
 
+/** Each Settings window edits just one choice, even when its preview predates another window's save. */
+export type WorktreeRetentionEdit =
+  | { kind: "days"; days: number }
+  | { kind: "mode"; mode: WorktreeRetentionSettings["mode"]; finishedFins: boolean }
+  | { kind: "keep"; path: string; keep: boolean }
+
+export function editWorktreeRetention(current: WorktreeRetentionSettings, edit: WorktreeRetentionEdit): WorktreeRetentionSettings {
+  switch (edit.kind) {
+    case "days": return { ...current, days: edit.days }
+    case "mode": return { ...current, mode: edit.mode, finishedFins: edit.finishedFins }
+    case "keep": {
+      const kept = new Set(current.kept)
+      if (edit.keep) kept.add(edit.path)
+      else kept.delete(edit.path)
+      return { ...current, kept: [...kept] }
+    }
+  }
+}
+
 /**
  * A worktree retired from under a Fin closed as finished, as it stood: enough to make it again at the same path when
  * a message opens the Fin (`ThreadWorktreeService.restoreRetired`). `branch` is what it had checked out, absent for a

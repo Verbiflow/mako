@@ -1,3 +1,4 @@
+import { sameRunsOn, type ListedSession } from "@mako/protocol/thread-listing"
 import { z } from "zod"
 
 /**
@@ -19,9 +20,6 @@ export const WORK_STATUS_WORDS = {
   done: "Done",
 } as const satisfies Record<WorkStatus, string>
 
-/** A Done Thread leaves its project's rows for the project's "N done" line once it has been Done this long. */
-export const DONE_FOLDS_AFTER_MS = 3 * 24 * 60 * 60_000
-
 export interface ThreadMarkEntry {
   thread: string
   /** Where its work stands; null: no status. */
@@ -41,12 +39,19 @@ export const ThreadMarkChangeSchema = z.lazy(() => z
   .refine((change) => change.status !== undefined || change.unread !== undefined, "A mark change changes something"))
 export type ThreadMarkChange = z.infer<typeof ThreadMarkChangeSchema>
 
-/** Whether a Done Thread has been Done long enough to fold into its project's "N done" line. */
-export function foldsAsDone(entry: Pick<ThreadMarkEntry, "status" | "statusAt"> | undefined, now: number): boolean {
-  return entry?.status === "done" && entry.statusAt !== null && now - entry.statusAt >= DONE_FOLDS_AFTER_MS
-}
-
 /** Whether an entry marks nothing, so a window can drop it. */
 export function marksNothing(entry: ThreadMarkEntry): boolean {
   return entry.status === null && entry.unreadAt === null
+}
+
+/**
+ * Marks belong to the whole Thread. A transfer or conflicting owners leave nobody safe to ask.
+ * Within one owner the latest report wins, including a clear with no status timestamp.
+ */
+export function markOwner(held: ListedSession | null | undefined, row: ListedSession): ListedSession | null {
+  if (held === null || row.move || row.state === "moving" || (held && !sameRunsOn(held.runsOn, row.runsOn))) return null
+  if (!held || row.listedAt > held.listedAt) return row
+  if (held.listedAt > row.listedAt) return held
+  if (held.workStatus !== row.workStatus || held.markedUnread !== row.markedUnread) return null
+  return row.session < held.session ? row : held
 }

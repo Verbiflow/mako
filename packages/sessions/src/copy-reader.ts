@@ -495,14 +495,17 @@ export class HeldCopy {
   readonly #log: CopyLog
   #header: CopyHeader | undefined
   #total = 0
-  /** The run held to the end: the chunk it starts at, its bytes, and where each whole line in it starts. */
-  #tail: { from: number; bytes: Uint8Array; starts: number[]; text?: string } | undefined
+  /** Starting with the newest entry, each line starts just after a newline. The header never has one before it. */
+  readonly #starts: { chunk: number; offset: number }[] = []
+  #from: number
+  #text: string | undefined
   #counted: { chunks: number; bytes: number } | undefined
   #filling: Promise<void> | undefined
 
   constructor(manifest: CopyManifest, load: CopyChunks, log: CopyLog) {
     this.manifest = manifest
     this.#hashes = versionChunks(manifest)
+    this.#from = this.#hashes.length
     this.#bodies = this.#hashes.map(() => undefined)
     this.#load = load
     this.#log = log
@@ -530,7 +533,7 @@ export class HeldCopy {
 
   /** Whether every chunk is held: all paging back and reading offline need. */
   get whole(): boolean {
-    return this.#tail?.from === 0
+    return this.#from === 0
   }
 
   /** Counts what the reads from now fetch, into `into`; undefined stops. */
@@ -550,7 +553,7 @@ export class HeldCopy {
     const end = head.indexOf(NEWLINE)
     this.#header = CopyHeaderSchema.parse(JSON.parse(decoder.decode(end < 0 ? head : head.subarray(0, end))))
     this.#total = this.#header.total
-    this.#retail()
+    this.#indexTail()
   }
 
   /** The entries ending before `before` (the newest when it isn't given), at most `limit`: chunks read back as far as it reaches. */
@@ -612,67 +615,60 @@ export class HeldCopy {
 
   /** Holds chunks back from the end until entry `index` is a whole line among them, `step` more at first, twice as many each time after. */
   async #reach(index: number, step: number): Promise<void> {
-    while (this.#firstHeld() > index) {
-      const from = this.#tail!.from
+    while (!this.whole && this.#total - this.#starts.length > index) {
+      const from = this.#from
       const to = Math.max(0, from - step)
       for (let at = to; at < from; at += RECORD_ASK_HASHES) await this.#hold(range(at, Math.min(from, at + RECORD_ASK_HASHES)))
-      this.#retail()
+      this.#indexTail()
       step *= 2
     }
   }
 
-  /**
-   * The run held to the end read again: from the lowest chunk with every one after it held, whichever read held them
-   * (a page read back and the fill after an open may hold chunks at once). Its line starts found by its newlines.
-   */
-  #retail(): void {
-    let from = this.#tail?.from ?? this.#hashes.length
-    while (from > 0 && this.#bodies[from - 1]) from--
-    if (this.#tail?.from === from) return
-    const bytes = concat(this.#bodies.slice(from).map((body) => body!))
-    const starts: number[] = []
-    // From the middle of the copy the run begins inside a line: its first whole line starts after its first newline.
-    let at = from === 0 ? 0 : bytes.indexOf(NEWLINE) + 1 || bytes.length
-    while (at < bytes.length) {
-      starts.push(at)
-      const next = bytes.indexOf(NEWLINE, at)
-      if (next < 0) break
-      at = next + 1
+  /** A fill and a page may finish in either order. Index only newly contiguous chunks, once, from the end. */
+  #indexTail(): void {
+    while (this.#from > 0 && this.#bodies[this.#from - 1]) {
+      const chunk = --this.#from
+      const body = this.#bodies[chunk]!
+      this.#text = undefined
+      for (let at = body.lastIndexOf(NEWLINE); at >= 0; at = at ? body.lastIndexOf(NEWLINE, at - 1) : -1) {
+        if (at + 1 < body.length) this.#starts.push({ chunk, offset: at + 1 })
+        else if (chunk + 1 < this.#bodies.length) this.#starts.push({ chunk: chunk + 1, offset: 0 })
+      }
     }
-    this.#tail = { from, bytes, starts }
-    // From the start, the first line is the header and every other an entry, which the header counted.
-    if (from === 0 && starts.length - 1 !== this.#total) {
-      this.#log("warn", "a copy's entries aren't the number its header says; its lines are counted instead", { header: this.#total, lines: starts.length - 1 })
-      this.#total = Math.max(0, starts.length - 1)
+    if (this.whole && this.#starts.length !== this.#total) {
+      this.#log("warn", "a copy's entries aren't the number its header says; its lines are counted instead", { header: this.#total, lines: this.#starts.length })
+      this.#total = this.#starts.length
     }
-  }
-
-  /** The first entry whose whole line is held. */
-  #firstHeld(): number {
-    const tail = this.#tail!
-    return tail.from === 0 ? 0 : this.#total - tail.starts.length
   }
 
   #entryAt(index: number): Entry {
-    const tail = this.#tail!
-    const start = tail.starts[tail.from === 0 ? index + 1 : index - (this.#total - tail.starts.length)]
-    if (start === undefined) throw new Error(`The copy's entry ${index} isn't held`)
-    const end = tail.bytes.indexOf(NEWLINE, start)
-    return EntrySchema.parse(JSON.parse(decoder.decode(tail.bytes.subarray(start, end < 0 ? undefined : end))))
+    const start = this.#starts[this.#total - index - 1]
+    if (!start) throw new Error(`The copy's entry ${index} isn't held`)
+    // Join only a line split across chunks, before decoding so even a split UTF-8 character stays intact.
+    let body = this.#bodies[start.chunk]!.subarray(start.offset)
+    const parts: Uint8Array[] = []
+    for (let next = start.chunk + 1; ; next++) {
+      const end = body.indexOf(NEWLINE)
+      if (end >= 0 || next === this.#bodies.length) {
+        parts.push(end < 0 ? body : body.subarray(0, end))
+        return EntrySchema.parse(JSON.parse(decoder.decode(concat(parts))))
+      }
+      parts.push(body)
+      body = this.#bodies[next]!
+    }
   }
 
   /** The newest held entry with ID `id`: its line found by its ID's JSON, then parsed and checked. */
   #find(id: string): Entry | undefined {
-    const tail = this.#tail!
-    tail.text ??= decoder.decode(tail.bytes)
-    const text = tail.text
+    this.#text ??= decoder.decode(concat(this.#bodies.slice(this.#from).map((body) => body!)))
+    const text = this.#text
     const named = JSON.stringify(id)
     let at = text.lastIndexOf(named)
     while (at >= 0) {
       const start = text.lastIndexOf("\n", at) + 1
       const end = text.indexOf("\n", at)
       // A line cut off where the run starts isn't one to read; the header parses, but isn't an entry.
-      if (start > 0 || tail.from === 0) {
+      if (start > 0 || this.whole) {
         const parsed = EntrySchema.safeParse(JSON.parse(text.slice(start, end < 0 ? undefined : end)))
         if (parsed.success && parsed.data.id === id) return parsed.data
       }

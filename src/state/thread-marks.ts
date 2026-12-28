@@ -1,4 +1,4 @@
-import { foldsAsDone, marksNothing, type ThreadMarkChange, type ThreadMarkEntry, type WorkStatus } from "@mako/host/contracts/thread-marks"
+import { marksNothing, type ThreadMarkChange, type ThreadMarkEntry, type WorkStatus } from "@mako/host/contracts/thread-marks"
 import { toast } from "sonner"
 import { getMako, hasBridge } from "@/lib/bridge"
 import { createHook, createStore } from "@/state/store"
@@ -21,7 +21,7 @@ let told: ThreadMarkEntry[] | null = null
 function merge(byThread: Readonly<Record<string, ThreadMarkEntry>>, entries: readonly ThreadMarkEntry[]): Readonly<Record<string, ThreadMarkEntry>> {
   let next: Record<string, ThreadMarkEntry> | undefined
   for (const entry of entries) {
-    const current = byThread[entry.thread]
+    const current = (next ?? byThread)[entry.thread]
     if (marksNothing(entry)) {
       if (!current) continue
       next ??= { ...byThread }
@@ -35,7 +35,19 @@ function merge(byThread: Readonly<Record<string, ThreadMarkEntry>>, entries: rea
   return next ?? byThread
 }
 
+// Only the latest request may settle its optimistic mark, and only until the owner speaks.
+interface PendingMarks {
+  confirmed: ThreadMarkEntry
+  requests: symbol[]
+}
+const pending = new Map<string, PendingMarks>()
+
 export function applyThreadMarks(entries: readonly ThreadMarkEntry[]): void {
+  for (const entry of entries) pending.delete(entry.thread)
+  showMarks(entries)
+}
+
+function showMarks(entries: readonly ThreadMarkEntry[]): void {
   told?.push(...entries)
   threadMarksStore.set((state) => ({ byThread: merge(state.byThread, entries) }))
 }
@@ -67,17 +79,41 @@ export async function markThreads(threads: readonly string[], change: ThreadMark
   if (!ids.length) return
   const before = threadMarksStore.get().byThread
   const now = Date.now()
-  applyThreadMarks(ids.map((thread) => changed(before[thread], thread, change, now)))
+  showMarks(ids.map((thread) => changed(before[thread], thread, change, now)))
   if (!hasBridge()) return
+  const request = Symbol()
+  for (const thread of ids) {
+    const held: PendingMarks = pending.get(thread) ?? {
+      confirmed: before[thread] ?? { thread, status: null, statusAt: null, by: null, unreadAt: null },
+      requests: [],
+    }
+    held.requests.push(request)
+    pending.set(thread, held)
+  }
   const results = await Promise.allSettled(ids.map((thread) => getMako().markThread(crypto.randomUUID(), thread, change)))
-  const kept = results.flatMap((result) => (result.status === "fulfilled" ? [result.value] : []))
-  applyThreadMarks(kept)
-  const failed = ids.filter((_, index) => results[index]?.status === "rejected")
-  if (!failed.length) return
-  applyThreadMarks(failed.map((thread) => before[thread] ?? { thread, status: null, statusAt: null, by: null, unreadAt: null }))
-  const reason = results.find((result) => result.status === "rejected")
+  const failed: PromiseRejectedResult[] = []
+  const settled: ThreadMarkEntry[] = []
+  for (const [index, result] of results.entries()) {
+    const thread = ids[index]!
+    const held = pending.get(thread)
+    if (!held) continue
+    const position = held.requests.indexOf(request)
+    if (position < 0) continue
+    if (result.status === "fulfilled") {
+      // An acknowledged change supersedes all earlier requests, even if their replies arrive later.
+      held.confirmed = result.value
+      held.requests.splice(0, position + 1)
+    } else {
+      held.requests.splice(position, 1)
+      if (!held.requests.length) failed.push(result)
+    }
+    if (!held.requests.length) settled.push(held.confirmed)
+  }
+  if (settled.length) applyThreadMarks(settled)
+  const reason = failed[0]
+  if (!reason) return
   toast.error(failed.length === 1 ? "The thread kept its mark" : `${failed.length} threads kept their marks`, {
-    description: reason?.status === "rejected" && reason.reason instanceof Error ? reason.reason.message : undefined,
+    description: reason.reason instanceof Error ? reason.reason.message : undefined,
   })
 }
 
@@ -94,7 +130,14 @@ export function markedUnread(thread: string | undefined): boolean {
   return thread !== undefined && threadMarksStore.get().byThread[thread]?.unreadAt != null
 }
 
-/** Whether a Thread has been Done for three days and folds into its project's "N done" line. */
-export function foldedAsDone(entry: ThreadMarkEntry | undefined, now: number): boolean {
-  return foldsAsDone(entry, now)
+/** Split before paging, so Done never uses a visible slot. Keep the original order on both sides. */
+export function splitDone<T>(rows: readonly T[], marks: ThreadMarksState["byThread"], threadOf: (row: T) => string | undefined) {
+  const open: T[] = []
+  const done: T[] = []
+  for (const row of rows) {
+    const thread = threadOf(row)
+    if (thread && marks[thread]?.status === "done") done.push(row)
+    else open.push(row)
+  }
+  return { open, done }
 }

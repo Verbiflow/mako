@@ -2228,6 +2228,38 @@ test("build output and copies of it never reach attribution, though Git doesn't 
   await w.tracker.close()
 })
 
+test("a mark for a different path leaves a named writer alone, but a competing call can still share the file", () => {
+  const evidence = new Evidence()
+  const change = { path: "/w/src/a", kind: "modify" as const, changedAt: 1000, root: "/w" }
+  const mark = (session: string, path: string) => evidence.mark({
+    session, thread: session, id: "edit", kind: "call", edge: "start", at: 950, checkout: "/w", named: [path],
+  })
+  mark("one", change.path)
+  const author = attribute(change, evidence)
+  assert.equal(author.certainty, "named")
+  evidence.takeReaches()
+  mark("two", "/w/src/b")
+  const other = evidence.takeReaches()
+  assert.ok(!other.some((reach) => reaches(reach, change, author)))
+  assert.ok(other.some((reach) => reaches(reach, change, null)))
+  mark("two", "/w/src")
+  assert.ok(evidence.takeReaches().some((reach) => reaches(reach, change, author)))
+  assert.equal(attribute(change, evidence).certainty, "ambiguous")
+})
+
+test("a late mark can time a reported write even when the mark names another file", () => {
+  const evidence = new Evidence()
+  const change = { path: "/w/a", kind: "modify" as const, changedAt: 1000, after: "written" }
+  evidence.mark({ session: "one", thread: "one", kind: "call", id: "first", edge: "start", at: 900, named: [change.path] })
+  evidence.report({ session: "two", thread: "two", call: "second", status: "completed", effects: [{ kind: "write", path: change.path, content: "written" }] })
+  const author = attribute(change, evidence)
+  assert.equal(author.certainty, "named")
+  evidence.takeReaches()
+  evidence.mark({ session: "two", thread: "two", kind: "call", id: "second", edge: "start", at: 950, named: ["/w/b"] })
+  assert.ok(evidence.takeReaches().some((reach) => reaches(reach, change, author)))
+  assert.equal(attribute(change, evidence).certainty, "exact")
+})
+
 test("attributing again only what new evidence reaches gives every change the author attributing all of them would", () => {
   // Random sessions mark turns, calls and background work, report effects
   // (exact bounds, detached work, refusals), run scripts and Mako writes;

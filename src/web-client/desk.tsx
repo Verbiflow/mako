@@ -50,6 +50,9 @@ import { acp, acpStore, activeLiveAcp, useAcp } from "@/state/acp"
 import { prefsStore, setPref, togglePref, usePrefs } from "@/state/prefs"
 import { store } from "@/state/session"
 import { noteOpenedByScreen, useThreadTabs } from "@/state/thread-sessions"
+import type { ThreadMarkEntry } from "@mako/host/contracts/thread-marks"
+import { threadMarksStore } from "@/state/thread-marks"
+import { canMark, markOnOwner, settleAskedMarks, shownMarks, useAskedMarks } from "./thread-marks"
 import { routeWindow } from "@/state/window-routes"
 import { useAccountList } from "./account-list"
 import { AgentsLayer } from "./agents-layer"
@@ -111,7 +114,24 @@ export default function Desk({ route, navigate, back, onStarted }: { route: WebR
   const list = useAccountList((state) => state)
   // The Pull requests page's projects: each folder the account's Sessions are filed under, asked of its own computer.
   const projectFolders = useMemo(() => [...new Set(list.rows.flatMap((row) => row.project?.folder ?? row.folder ?? []))].slice(0, BOARD_MAX_FOLDERS), [list.rows])
-  const { threads } = useMemo(() => foldThreads(list), [list])
+  const client = useWebClient()
+  const folded = useMemo(() => foldThreads(list), [list])
+  const { threads } = folded
+  const asked = useAskedMarks(state => state)
+  // The wide desk renders the desktop rail. Give it the same owner reports and pending changes as the phone.
+  useEffect(() => {
+    const all = [...threads, ...folded.placed, ...folded.archived]
+    settleAskedMarks(all)
+    const byThread: Record<string, ThreadMarkEntry> = {}
+    for (const thread of all) {
+      const mark = shownMarks(thread, asked)
+      if (mark.workStatus || mark.markedUnread) byThread[thread.id] = {
+        thread: thread.id, status: mark.workStatus ?? null, statusAt: mark.workStatusAt ?? null,
+        by: null, unreadAt: mark.markedUnread ? thread.activityAt : null,
+      }
+    }
+    threadMarksStore.set({ byThread })
+  }, [folded, threads, asked])
   const starting = route.kind === "new"
   const under: ScreenRoute = route.kind === "new" ? (route.over ?? { kind: "list" }) : route
   const selected = !starting && under.kind === "thread" ? under.thread : undefined
@@ -153,6 +173,16 @@ export default function Desk({ route, navigate, back, onStarted }: { route: WebR
           revealFolder(cwd, null)
           latest.current.newThread({ place: projectPlace(latest.current.list.rows, cwd), project: cwd })
         },
+        setDone: (id, done) => {
+          const thread = threadById(foldThreads(latest.current.list), each => each.id === id)
+          if (!thread || !canMark(thread)) {
+            toast.error("Reconnect the computer running this thread to change its status")
+            return
+          }
+          void markOnOwner(client, thread, { status: done ? "done" : null }).catch(error => {
+            toast.error("The thread kept its status", { description: error instanceof Error ? error.message : String(error) })
+          })
+        },
         threadMenu: (thread, conversation) => <DeskThreadMenu thread={thread} conversation={conversation} />,
         agents: toggleAgents,
         fin: (thread, agent) => {
@@ -165,7 +195,7 @@ export default function Desk({ route, navigate, back, onStarted }: { route: WebR
           latest.current.open({ kind: "thread", thread })
         },
       }),
-    []
+    [client]
   )
   // The Inbox lies over whatever the desk shows; its address opens it, and going anywhere else puts it away.
   useEffect(() => (under.kind === "inbox" ? inboxView.open() : inboxView.close()), [route, under.kind])

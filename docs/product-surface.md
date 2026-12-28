@@ -582,7 +582,8 @@ The left rail at rest draws a row's fin, its title and its time, and nothing els
 selection, or in the row's tip (`rail-tip.tsx`). A Thread row is 28 px: the fin (`LiveMark`, 18 px, harness badge),
 the title in 14 px fading at its edge (`.rail-fade`) and a trailing slot (`RowEnd`). The title uses 80% ink,
 full ink when open, unread or waiting on the person, and muted ink once Done. The slot holds the status glyph the person set
-(`WorkGlyph`), then the time, or "Failed" in faint grey. Under the pointer the slot gives way to Archive and `⋯`.
+(`WorkGlyph`), then the time, or "Failed" in faint grey. Under the pointer the slot gives way to Done or Reopen, Archive and `⋯`.
+The scroll fade uses layout positions so a row gliding away from the edge cannot carry the fade into the list.
 A Thread whose ended turn left only a process running (a dev server) keeps its idle mark with a faint terminal glyph
 after its title, and its tip names the process (`docs/updates-and-exit.md`, "Processes agents leave running").
 The row lights up and shows its actions together, even when Windows reports no hover capability.
@@ -781,7 +782,7 @@ the rail the drag is the row's own `pressTab`). Folders stand above the Apexes i
 to the top. Equal dates break ties by Thread ID, and moving one Apex in Manual preserves the relative order of
 the others, including pinned and filtered Apexes. All of it is `rail.apexes` (`contracts/apex-places.ts`), kept in prefs and following the account like the
 theme (`account-preferences.ts`); a folded folder is remembered there, and deleting one puts its Apexes back at the
-top level. `test-apex-places.ts` holds it. In Apexes & Threads, a Thread at rest (Done for three days, or quiet for a week
+top level. `test-apex-places.ts` holds it. In Apexes & Threads, a Thread at rest (quiet for a week
 with nothing waiting, unread or given a Status, and not pinned) waits under one "N settled" line at the foot.
 
 A Thread's workflow status (Backlog, In progress, In review, Done) and Mark as unread are the Thread store's
@@ -794,7 +795,16 @@ the local catalog. Archive and withdrawal take rows out of the active list as us
 
 A merged pull request of a Thread's worktree marks it Done once per pull request (`markPullMerged`), as its linked
 issues all closing do once per closing (`issueRead`), and a Done
-Thread folds into its project's "N done" after three days. Once Done ten minutes and idle, a Thread gives back its
+Thread folds immediately under "N done" in the rail, including Recent and search results. Hover a row and click the
+check to mark it Done, or use Mark as done in its menu. Open the count to find a Thread and use Reopen to clear its
+status. The conversation stays open if selected, with its draft intact. A pin returns on reopening. Quiet Threads
+without a status stay separate under "N settled". The owner keeps the status. A native window lists another
+device’s marks at startup and hears changes even while following the open conversation. It sends a change to
+the owner through the existing thread-mark call. The desk and phone require a single owner across all listed Sessions. A transfer or conflicting owners block the change. The browser also refuses an ambiguous conversation ID before opening a terminal Session.
+Those listed marks never enter this computer’s cleanup store. Transfers carry no marks. A successful claim clears
+the old status and unread flag on the receiving computer, so an earlier Done cannot start cleanup on return.
+
+Once Done ten minutes and idle, a Thread gives back its
 tagged build caches and ignored `node_modules` (`docs/storage.md`, "Build output of Done Threads"); the "N done" line says what its Threads freed,
 faintly at its end ("60.1 GB freed"), and nothing else tells of it. Work that starts in a Done Thread ends its Done
 (`doneEndsAtWork`): its status clears, not back to the one before, so it reads as at work on every surface. It's heard
@@ -831,9 +841,10 @@ without opening them; one already open, as the list stays under its open Thread,
 again over what its stream said, so its approval and model stay while its Mac sleeps); anything more (several
 questions, typed words, a sign-in) opens the Thread. The Fins asking
 follow as the Inbox's cards, then Finished, the turns that ended unread, newest first, then everything running as one
-"Working · 2" line that names its Threads and unfolds to their rows; the projects below still list every Thread. A
-finished or failed Thread not yet read swipes left to Done beside Archive: Done marks it read here and on its owner
-(`markRead`, as the hold menu's Mark as read), so it leaves Finished and stays listed, where Archive would put it away.
+"Working · 2" line that names its Threads and unfolds to their rows; the projects below still list every Thread. An
+idle or failed Thread swipes left to Done beside Archive. Done marks it read and sets its workflow status in
+one request to its owner. Hold a row to mark it Done or reopen it. A new completion closes the Done group.
+Phone Search uses the palette. Done Threads appear only for an explicit query and carry a Done label.
 Finish setting up is one row under them that unfolds; Search and the Inbox stand in the bar, so the Threads start right
 under that. The Inbox's waiting Threads are the same cards. An ask need not be answered to go: a card swipes left to
 Dismiss (with Undo), and Clear beside Needs you dismisses those waiting over a day, or all of them

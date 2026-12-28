@@ -1,3 +1,4 @@
+import assert from "node:assert/strict"
 import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -15,9 +16,9 @@ import { MemoryRemote } from "./memory-remote.mjs"
  * newest page's time cold (nothing kept) and kept (opened from the reader's store), what each fetched, the fill after,
  * and the zstd decode of every chunk by a browser's decoder (fzstd) against a Mac's (zlib).
  *
- *   npm run bench:copy-reader -- [--entries 20000] [--mb 5] [--rtt 60] [--runs 5]
+ *   npm run bench:copy-reader -- [--entries 20000] [--mb 5] [--rtt 60] [--runs 5] [--page-back]
  */
-const { values } = parseArgs({ options: { entries: { type: "string", default: "20000" }, mb: { type: "string", default: "5" }, rtt: { type: "string", default: "60" }, runs: { type: "string", default: "5" } } })
+const { values } = parseArgs({ options: { "page-back": { type: "boolean" }, entries: { type: "string", default: "20000" }, mb: { type: "string", default: "5" }, rtt: { type: "string", default: "60" }, runs: { type: "string", default: "5" } } })
 const ENTRIES = Number(values.entries)
 const RTT = Number(values.rtt)
 const RUNS = Number(values.runs)
@@ -137,6 +138,32 @@ try {
     const ms = median(times)
     result[name].decodeAllMs = round(ms)
     result[name].decodeMBps = round(result.size / 1024 / 1024 / (ms / 1000))
+  }
+  // Isolate the reader's synchronous work when scrolling through a copy already on this device.
+  if (values["page-back"]) {
+    const store = new MemoryCopyStore()
+    await store.keepChunks(new Map(packed.map(chunk => [chunk.hash, chunk.codec === 1 ? decompress(chunk.body) : chunk.body])))
+    const totals = []
+    const peaks = []
+    for (let run = 0; run < RUNS; run++) {
+      const reader = new CopyReader({ remote: () => remote, store, decode: decoders.fzstd })
+      const copy = await reader.open("d-studio", "codex", "s-long")
+      const began = performance.now()
+      let peak = 0
+      let before = ENTRIES
+      while (before > 0) {
+        const start = performance.now()
+        const page = await copy.page(before, 100)
+        peak = Math.max(peak, performance.now() - start)
+        assert.equal(page.start, Math.max(0, before - 100))
+        assert.equal(page.entries[0].id, entries[page.start].id)
+        assert.equal(page.entries.at(-1).id, entries[before - 1].id)
+        before = page.start
+      }
+      totals.push(performance.now() - began)
+      peaks.push(peak)
+    }
+    result.keptPaging = { pages: Math.ceil(ENTRIES / 100), totalMs: round(median(totals)), longestPageMs: round(median(peaks)) }
   }
   console.log(JSON.stringify(result, null, 2))
 } finally {

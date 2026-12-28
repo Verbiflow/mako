@@ -304,3 +304,17 @@ draft (`mako:git-draft-keep`) only if nothing moved meanwhile, so its Commit com
 both). Open in editor and Reveal in Finder open this Mac's copy of a Thread moved from here (its followed worktree)
 and say so; with none they offer Bring back to edit. `scripts/test-commit-draft-elsewhere.ts` runs a draft, and
 `scripts/test-cloud-desk-ui.mjs` (`?mock&app=cloud-thread`) the desk.
+
+## Desktop composer references
+
+Opening `@` reads up to 36 root entries and reserves up to three of the nine context rows for them. Typing a path asks the Files index for up to 36 hits.
+The desk includes their parent folders and ranks the shortlist alongside other context.
+A matching folder comes before its descendants on a tie. Changing the query, workspace or
+owner retires the previous request. Reopening the menu makes a fresh request even after failure.
+Older local hosts use the Files view's compatibility index. Peer reads never fall back to listing the workspace.
+
+Two or more characters of a harness name, model name or alias can also show up to five
+**Models · Mention only** rows. Selecting one inserts plain text like `model:example/family%2Fsmall`.
+Each ID is encoded separately so a slash within an ID remains unambiguous. The reference
+survives copying and editing without a catalog lookup. It leaves the runner, account and
+recipient unchanged. Only the **Send to** groups address a Fin or Apex.

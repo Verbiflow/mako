@@ -42,8 +42,7 @@ export function declareThreadMarkMethods(methods: MethodTable, input: { store: T
  * Done: that's the same news telling the agent, not new work. A person's Done ends at any turn, as they resumed it.
  *
  * A mark that lands while a turn runs (the pull request merged as the agent lands it) stands: that turn is the work
- * that merged, and the next one ends it. Nothing is filed under "N done" until it's been Done three days
- * (`foldsAsDone`), so no Thread at work is.
+ * that merged, and the next one ends it.
  */
 export function doneEndsAtWork(input: { store: ThreadStore | null; emit(event: HostEvent): void }, thread: string | undefined, carrier: Pick<LiveRequest, "actor"> | undefined): void {
   const { store, emit } = input
