@@ -33,3 +33,20 @@ assert.equal(inlineOptions([tier], { tier: known("priority") }).fast?.next, "bas
 assert.equal(inlineOptions([{ ...tier, booleanValues: undefined }], { tier: known("base") }).fast, undefined)
 assert.equal(inlineOptions([{ ...speed, disabledReason: "Unavailable" }], { quick: known(false) }).fast, undefined)
 assert.equal(inlineOptions([], {}).fast, undefined)
+
+const multi = { ...tier, values: [...tier.values, { value: "ultrafast", label: "Ultrafast" }] }
+assert.equal(inlineOptions([multi], { tier: known("base") }).fast, undefined)
+assert.equal(inlineOptions([multi], { tier: known("ultrafast") }).speedMenu?.level, 2)
+assert.equal(inlineOptions([speed], {}).speedMenu?.level, -1)
+assert.equal(inlineOptions([effort], {}).effortMenu?.level, -1)
+const sparse = {
+  id: "family", label: "Family", options: [effort, speed],
+  variants: [
+    { id: "quick", label: "Quick", values: { mode: "quick", quick: false } },
+    { id: "deep", label: "Deep", values: { mode: "deep", quick: false } },
+    { id: "priority", label: "Priority", values: { mode: "deep", quick: true } },
+  ],
+}
+assert.equal(inlineOptions(sparse.options, { mode: known("quick"), quick: known(false) }, sparse).fast, undefined)
+assert.equal(inlineOptions(sparse.options, { mode: known("deep"), quick: known(true) }, sparse).effort, undefined)
+assert.equal(inlineOptions(sparse.options, { mode: known("deep"), quick: known(false) }, sparse).fast?.next, true)

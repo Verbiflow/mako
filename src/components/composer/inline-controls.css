@@ -37,3 +37,11 @@
   [data-effort-label] { width: 3.5rem; }
   [data-model-picker] { max-width: max(7rem, 100cqw - 14.5rem); }
 }
+
+@container composer (min-width: 47rem) and (max-width: 54rem) {
+  .composer-routing [data-account-picker] { max-width: 10.6rem; flex-shrink: 1; min-width: 2rem; }
+  .composer-routing [data-account-picker] span { display: block; }
+  .composer-routing [data-effort]::before, .composer-routing [data-effort]::after { display: none; }
+  .composer-routing [data-effort] > span:first-child { width: 4.4rem; }
+  .composer-routing :is([data-fast], [data-plan-toggle]) { padding-inline: 0.3125rem; }
+}

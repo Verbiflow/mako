@@ -1,3 +1,4 @@
+import { isSwitch } from "./inline-options"
 import { InlineControls } from "./inline-controls"
 import { matchesFavorite, type Favorite } from "@/lib/model-favorites"
 import { useModelFavorites } from "@/state/model-favorites"
@@ -999,12 +1000,8 @@ function missingRoles(choice: ModelChoice): OptionRole[] {
   )
 }
 
-/** Two-valued options read as a switch: on/off, or a provider's fast/standard pair. */
-function isSwitch(option: ModelOption) {
-  return option.kind === "boolean" || Boolean(option.booleanValues) || option.presentation === "toggle"
-}
-
 function optionName(option: ModelOption) {
+  if (option.role === "speed" && !isSwitch(option)) return "Speed"
   return option.role ? ROLE_NAMES[option.role] : option.label
 }
 

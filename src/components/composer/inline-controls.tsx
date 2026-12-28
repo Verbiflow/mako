@@ -1,6 +1,8 @@
 import { acknowledge } from "./composer-motion"
 import { useRef, useState } from "react"
-import { ZapIcon } from "lucide-react"
+import type { SettingValue } from "@mako/sessions/settings"
+import { Menu, MenuContent, MenuRadioGroup, MenuRadioItem, MenuTrigger } from "@/components/ui/menu"
+import { ChevronDownIcon, ZapIcon } from "lucide-react"
 import { chooseComposerOption, settingsTargetKey } from "@/state/composer-settings"
 import { cn } from "@/lib/utils"
 import { inlineOptions } from "./inline-options"
@@ -8,11 +10,13 @@ import type { ComposerSettingsView } from "./use-composer-settings"
 import "./inline-controls.css"
 
 export function InlineControls({ view }: { view: ComposerSettingsView }) {
-  const { effort, fast } = inlineOptions(view.options, view.resolved.options)
+  const { effort, fast, effortMenu, speedMenu } = inlineOptions(view.options, view.resolved.options, view.model)
   return (
     <>
       {effort && <Effort key={JSON.stringify([settingsTargetKey(view.target), view.model?.id, effort.id, effort.values.map((entry) => entry.value)])} {...effort}
         choose={(value) => chooseComposerOption(view.target, effort.id, value)} />}
+      {effortMenu && <OptionMenu {...effortMenu} view={view} label="Effort" />}
+      {speedMenu && <OptionMenu {...speedMenu} view={view} label="Speed" />}
       {fast && (
         <button type="button" role="switch" aria-checked={fast.on} data-fast
           className={cn("pressable flex h-8 items-center gap-1.5 px-2 text-ui hover:bg-fill-hover", fast.on && "bg-fill-selected")}
@@ -38,7 +42,28 @@ export function InlineControls({ view }: { view: ComposerSettingsView }) {
   )
 }
 
-type EffortProps = NonNullable<ReturnType<typeof inlineOptions>["effort"]> & { choose(value: string): void }
+type Steps = NonNullable<ReturnType<typeof inlineOptions>["effort"]>
+
+function OptionMenu({ id, level, values, label, view }: Steps & { label: string; view: ComposerSettingsView }) {
+  const current = values[level]
+  return (
+    <Menu modal={false}>
+      <MenuTrigger asChild>
+        <button type="button" aria-label={label + ": " + (current?.label ?? "Not reported")}
+          className="pressable flex h-8 items-center gap-1 px-2 text-ui hover:bg-fill-hover data-[state=open]:bg-fill-selected">
+          {current?.label ?? label}<ChevronDownIcon className="size-3 text-faint" />
+        </button>
+      </MenuTrigger>
+      <MenuContent side="top" align="start">
+        <MenuRadioGroup value={String(level)} onValueChange={(next) => chooseComposerOption(view.target, id, values[Number(next)].value)}>
+          {values.map((entry, index) => <MenuRadioItem key={String(entry.value)} value={String(index)}>{entry.label}</MenuRadioItem>)}
+        </MenuRadioGroup>
+      </MenuContent>
+    </Menu>
+  )
+}
+
+type EffortProps = Steps & { choose(value: SettingValue): void }
 
 function Effort({ level, values, choose }: EffortProps) {
   const [drag, setDrag] = useState<number>()
@@ -58,7 +83,7 @@ function Effort({ level, values, choose }: EffortProps) {
       <span className="relative mx-1.5 h-0.5 w-[5.5rem] bg-foreground/25">
         <span className="absolute inset-y-0 left-0 bg-foreground" style={{ width: position(index) }} />
         {values.map((entry, step) => (
-          <span key={entry.value} style={{ left: position(step) }}
+          <span key={String(entry.value)} style={{ left: position(step) }}
             className={cn("absolute -top-0.5 -ml-px h-1.5 w-0.5", step <= index ? "bg-foreground" : "bg-muted-foreground")} />
         ))}
         <span ref={thumb} data-thumb className="absolute -top-1.5 -ml-1.5 h-3.5 w-3 border-x-2 border-raised bg-foreground" style={{ left: position(index) }} />
