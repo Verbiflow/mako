@@ -397,6 +397,12 @@ only once `agents_start` itself refused the work, since an OpenCode agent asked
 to run one took the plainer offer at once (2026-11-26). A wait has no failure
 that sleeping or watching gets round.
 
+A polling loop that feeds a timed `read` from `< <(tail -f /dev/null)` also
+gets the `sleep-loop` refusal, even in the background. Each timeout can leave
+another follower running. Give `wait` the condition to check with `passes`
+and end the turn. Following a real log or opening the input once outside
+the loop does not trigger this rule.
+
 A line is read as the shell it runs in reads it, and a refusal gives the
 override as that shell writes it (`CallThread.shell`). Codex runs its lines in
 PowerShell on Windows (its driver's `windowsShell`) and Claude's Bash is Git
