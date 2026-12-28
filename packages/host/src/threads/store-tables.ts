@@ -15,7 +15,7 @@ export const HELD_BY_TABLE = new Map<string, "edges" | "threads" | "both" | "nei
   thread_parents: "edges", native_claims: "edges", sources: "edges",
   memberships: "both", threads: "both", sessions: "both",
   journals: "threads", journal_accounts: "neither", fin_launches: "neither", session_reservations: "neither", journal_natives: "neither", placed_admissions: "neither",
-  agent_answers: "neither", agent_asks_aside: "neither", agent_cancels: "neither", agent_notice_refusals: "neither", agent_placings: "neither", agent_pull_wakes: "neither", agent_report_action_ops: "neither",
+  agent_answer_ops: "neither", agent_answers: "neither", agent_asks_aside: "neither", agent_cancels: "neither", agent_notice_refusals: "neither", agent_placings: "neither", agent_pull_wakes: "neither", agent_report_action_ops: "neither",
   agent_report_actions: "neither", agent_spawns: "neither", apex_mail_out: "neither", apex_messages: "neither", apexes: "neither", fin_messages: "neither", fin_pulls: "neither", app_environments: "neither", executions: "neither", fin_moves: "neither",
   limit_notices: "neither", locators: "neither", moves: "neither", operations: "neither", placement_changes: "neither", principals: "neither",
   retired_worktrees: "neither", store_meta: "neither", store_migrations: "neither", thread_environments: "neither", thread_places: "neither",
@@ -361,6 +361,7 @@ CREATE TABLE IF NOT EXISTS agent_cancels (op TEXT PRIMARY KEY, at INTEGER NOT NU
 CREATE TABLE IF NOT EXISTS agent_notice_refusals (report TEXT PRIMARY KEY, reason TEXT NOT NULL, at INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS fin_moves (child_thread TEXT PRIMARY KEY, record TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS limit_notices (root_thread TEXT NOT NULL, id TEXT NOT NULL, record TEXT NOT NULL, PRIMARY KEY (root_thread, id));
+CREATE TABLE IF NOT EXISTS agent_answer_ops (op TEXT PRIMARY KEY, fingerprint TEXT NOT NULL, receipt TEXT);
 CREATE TABLE IF NOT EXISTS agent_answers (
   ask TEXT PRIMARY KEY, child_thread TEXT NOT NULL, op TEXT NOT NULL, record TEXT NOT NULL, at INTEGER NOT NULL, delivered_at INTEGER);
 CREATE INDEX IF NOT EXISTS agent_answers_child ON agent_answers(child_thread, at);

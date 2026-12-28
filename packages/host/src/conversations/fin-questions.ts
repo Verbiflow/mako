@@ -1,5 +1,6 @@
+import { createHash } from "node:crypto"
 import { hostLog, hostWarn } from "../base/host-log.js"
-import type { AgentsAnswered, AgentsAnswerInput, AgentsAnswerResult } from "../contracts/agent-tools.js"
+import { ANSWER_FIELDS, validDecision, type AgentsAnswered, type AgentsAnswerInput, type AgentsAnswerResult } from "../contracts/agent-tools.js"
 import { isLimitAsk } from "../contracts/fin-fallback.js"
 import { errorMessage } from "../base/error-message.js"
 import { reportAsk, reportSubject, unwrapReviewed, decisionOn, reportRoute, STARTED_IT, FIN_WORD, type AgentCaller, type AgentRefused, type AgentsRespondInput, type FinDelivery, type ChildState, type Report, type ThreadParent, closedFinished, edgeStopped } from "../contracts/agents.js"
@@ -28,6 +29,14 @@ import type { FinReports } from "./fin-reports.js"
 
 /** At most this long `personAsk` answers from its kept walk of a tree, should a change reach it no other way. */
 const ASKS_KEPT_MS = 1_000
+
+/** Naming the ask matters. Only an exact label on an explicit ask can satisfy a dependency. */
+function decisionFingerprint(child: string, input: Pick<AgentsAnswerInput, "answer" | "ask" | "allow" | "person">): string {
+  return createHash("sha256").update(JSON.stringify([child, input.ask, input.answer?.trim(), input.allow, input.person])).digest("hex")
+}
+
+const uncertainDecision: AgentRefused = { refused: "unavailable", why: "This answer is in progress or its outcome is unknown. Check agents_read before taking any further action. Do not resend it." }
+const changedDecision: AgentRefused = { refused: "conflict", why: "This answer key already names another decision. Check agents_read for the current ask before making a new decision with a new clientKey." }
 
 /** A wait in words: "a minute", "2 minutes", "30 seconds". */
 function waitWords(ms: number): string {
@@ -110,7 +119,7 @@ export class FinQuestions {
   /** By operation, an answer to a report's question on its way to its Fin: a repeat of it waits for it, and gets its result. */
   private readonly inflight = new Map<string, Promise<AgentsAnswered | AgentRefused>>()
   /** What each `agents_answer` key did, so a retry answers the same. */
-  private readonly answers = new Map<string, AgentsAnswered>()
+  private readonly answers = new Map<string, { result: AgentsAnswered; fingerprint?: string }>()
   readonly answerCounts = { apex: 0, passed: 0, refused: 0, person: 0 }
 
   constructor(parts: FinQuestionsParts) {
@@ -144,6 +153,7 @@ export class FinQuestions {
     const began = performance.now()
     const apex = this.callers.apexOf(caller)
     if ("refused" in apex) return apex
+    if (!validDecision(input)) return { refused: "conflict", why: ANSWER_FIELDS }
     // A surviving supervisor may answer only the retained, public decision it inherited. It cannot
     // approve a tool, address a helper by a possibly repeated name, or redirect its work.
     const direct = this.callers.resolve(apex, input.to, false)
@@ -157,14 +167,31 @@ export class FinQuestions {
         (!this.leadQuestions(edge).some(report => report.id === input.ask) && this.store()!.answerOf(input.ask)?.op !== op))
         return unknownFin(input.to)
     }
-    const repeat = this.repeatOf(edge, op, input.ask)
+    const fingerprint = decisionFingerprint(edge.child, input)
+    const repeat = this.repeatOf(edge, op, input.ask, fingerprint)
     if (repeat) return repeat
     if (edge.placed && !edge.placed.routed && (input.ask !== undefined || this.pendingReports(edge).length > 1)) return { refused: "unsupported", why: "Exact report-ask selection for a placed Fin needs a verified receiver capability; this host does not negotiate it. Answer that specific ID on the Fin's owning device." }
+    const store = this.store()!
+    const prior = store.decisionByOp(op)
+    if (prior) {
+      if (prior.fingerprint !== fingerprint) return changedDecision
+      return prior.receipt ? { ...prior.receipt, deduped: true } : uncertainDecision
+    }
+    let reserved = false
+    const reserve = () => {
+      reserved = store.reserveDecision(op, fingerprint)
+      return reserved
+    }
+    if (edge.placed && !reserve()) return uncertainDecision
     const asked = edge.placed ? this.pendingReports(edge).find((report) => input.ask === undefined || report.id === input.ask) : undefined
     // A Fin placed elsewhere is answered by its device, which holds its question and the claim on it.
     const touched = edge.placed ? await this.placed.touchPlaced<AgentsAnswered>(apex, edge, "mako:agents-answer", { ...input, to: edge.child }, "answer") : undefined
     if (direct && !touched && input.person !== true) this.placed.toldBy(apex, edge, true)
-    const answered = touched ? touched.answer : await this.answerOnce({ kind: "apex", apex }, edge, op, input)
+    const answered = touched ? touched.answer : await this.answerOnce({ kind: "apex", apex }, edge, op, input, { fingerprint, reserve })
+    if (reserved) {
+      if (!("refused" in answered)) store.finishDecision(op, answered)
+      else if (answered.refused !== "unavailable" && !("lost" in answered && answered.lost)) store.finishDecision(op)
+    }
     // Its answer is what its Fin goes on with. One whose outcome isn't known counts as at work until its device says.
     if (touched && ("refused" in answered ? "lost" in answered && answered.lost === true : answered.answered !== "person")) {
       const kept = this.store()!.keepPlaced(edge.child, { working: true, epoch: touched.epoch, stop: undefined })
@@ -183,7 +210,7 @@ export class FinQuestions {
       const report = this.pendingReports(edge).find((item) => item.id === answered.ask)
       if (report) this.reports.setAside(edge, [report], "message", { by: "lead", after: op })
     }
-    this.answers.set(op, answered)
+    if (!reserved) this.answers.set(op, { result: answered, fingerprint })
     if (!answered.deduped) this.answerCounts[answered.answered === "person" ? "passed" : "apex"] += 1
     hostLog("agents", "answer", { op, child: edge.child, answered: answered.answered, ...(answered.delivery && { delivery: answered.delivery }), ms })
     return answered
@@ -235,7 +262,7 @@ export class FinQuestions {
       hostLog("agents", "respond refused", { op, child: edge.child, refused: answered.refused, ms })
       return answered
     }
-    this.answers.set(op, answered)
+    this.answers.set(op, { result: answered })
     if (!answered.deduped) this.answerCounts.person += 1
     hostLog("agents", "respond", { op, child: edge.child, answered: answered.answered, ...(answered.delivery && { delivery: answered.delivery }), ms })
     return answered
@@ -441,23 +468,23 @@ export class FinQuestions {
     return carriers.length ? carriers.some(went) : !this.store()!.undeliveredReports().some((waiting) => waiting.report.id === report.id)
   }
 
-  private async answerOnce(by: Answerer, edge: ThreadParent, op: string, input: Pick<AgentsAnswerInput, "answer" | "allow" | "person" | "ask">): Promise<AgentsAnswered | AgentRefused> {
+  private async answerOnce(by: Answerer, edge: ThreadParent, op: string, input: Pick<AgentsAnswerInput, "answer" | "allow" | "person" | "ask">, decision?: { fingerprint: string; reserve: () => boolean }): Promise<AgentsAnswered | AgentRefused> {
     const open = this.openQuestion(edge, input.ask)
-    if (!input.ask && !open && this.pendingReports(edge).length > 1) return { refused: "conflict", why: `${edge.name} has several pending report questions. agents_read lists their exact IDs; pass ask to answer only one.` }
-    // An ID copied a letter wrong, or answered already: what does wait is named, so the lead's next call can answer it.
-    if (!open?.ask && input.ask) {
+    if (!open?.ask) {
       const reports = this.pendingReports(edge)
-      const waiting = reports.length ? reports.map((report) => report.id) : [this.openQuestion(edge)?.ask?.id].filter((id) => id !== undefined)
-      if (waiting.length) return { refused: "conflict", why: `${edge.name} has no open question ${input.ask}. It waits on ${waiting.join(" and ")}: answer with that exact ID as ask.` }
+      const waiting = reports.length ? reports.slice(0, 8).map(report => report.id) : [this.openQuestion(edge)?.ask?.id].filter(id => id !== undefined)
+      const why = !input.ask && reports.length > 1 ? "has several pending report questions"
+        : input.ask !== undefined ? "has no open question with that ID" : "has no open question or approval"
+      const review = `Check agents_read ${JSON.stringify({ child: edge.child })}.`
+      return { refused: "conflict", why: `${edge.name} ${why}. ${waiting.length ? `It waits on ${waiting.join(" and ")}: verify the question before using its exact ID as ask. ` : ""}${review} A message with agents_send can close other questions.` }
     }
-    if (!open?.ask)
-      return { refused: "conflict", why: `${edge.name} isn't waiting on a question, an approval or a decision: agents_send gives it a message.` }
     const { ask } = open
     const done = (answered: AgentsAnswered["answered"], delivery?: FinDelivery): AgentsAnswered => ({ child: edge.child, name: edge.name, answered, ...(ask.kind === "report" && { ask: ask.id }), ...(delivery && { delivery }) })
     const source = ask.kind === "report" ? this.store()!.reportsOf(edge.child).find((report) => report.id === ask.id) : undefined
     if (by.kind === "apex" && open.done && source?.decides === "person")
       return { refused: "conflict", why: `${edge.name} left that decision to the person, who answers it from their Inbox: don't answer it.` }
     if (input.person) {
+      if (decision && !decision.reserve()) return uncertainDecision
       this.passToPerson(edge, ask, open.question)
       return done("person")
     }
@@ -465,7 +492,10 @@ export class FinQuestions {
       const words = input.answer?.trim()
       if (!words) return { refused: "conflict", why: "Its question needs an answer: one of its options by its label, or your own words." }
       const cut = cutOf(edge.child, this.index.latest.get(edge.child)?.id === ask.id && source?.for === "person" ? this.engine.cutPassed(edge) ?? ask.id : ask.id)
-      if (cut) return this.engine.answerCut(by, edge, op, cut, words)
+      if (cut) {
+        if (decision && !decision.reserve()) return uncertainDecision
+        return this.engine.answerCut(by, edge, op, cut, words)
+      }
       const picked = ask.options?.find((option) => sameWords(option.label, words))
       const actor = by.kind === "apex" ? { kind: "agent" as const, session: SessionIdSchema.parse(by.apex.session) } : undefined
       // Echo the receipt's opaque reference. A client key or an arbitrary artifact label can contain instructions.
@@ -474,13 +504,18 @@ export class FinQuestions {
       const text = answerText(open.question, picked?.label ?? words) + `\nQuestion reference: ${namedUuid(ask.id)}${subject ? ` · ${subject}` : ""}`
       // Kept before any await, so of two answers at once (its Apex's and the person's, or either twice) one takes the
       // question, and a host that stops before its delivery still holds it answered and sends it once on its start.
+      const fingerprint = decision?.fingerprint
       const claim = this.store()!.claimAnswer({
+        fingerprint,
         ask: ask.id, child: ThreadIdSchema.parse(edge.child), op, by: by.kind === "apex" ? "lead" : "person", answer: (picked?.label ?? words).slice(0, 400),
         // The desk sends an option index. The Apex selects by the exact label on a named question.
         ...(picked && (by.kind === "person" ? by.selected === picked.label : input.ask === ask.id && words === picked.label) && { choice: picked.label }),
         request: namedUuid(op), text: actor ? `${fromAgent(sender)}\n${text}` : text, ...(actor && { actor }), at: this.now(),
       })
-      if (!claim.claimed) return claim.answer.op === op ? this.keptAnswered(edge, claim.answer) : { refused: "conflict", why: `${edge.name} no longer waits on that: it was answered.` }
+      if (!claim.claimed) {
+        if (claim.answer.op !== op) return { refused: "conflict", why: `${edge.name} no longer waits on that: it was answered.` }
+        return claim.answer.fingerprint === fingerprint ? this.keptAnswered(edge, claim.answer) : changedDecision
+      }
       if (!source?.implicit) this.notes.noteAnswer(edge, open.question, picked?.label ?? words, by.kind === "apex" ? "lead" : "person")
       const settled = this.sendAnswer(edge, claim.answer, true)
       this.inflight.set(op, settled)
@@ -498,10 +533,11 @@ export class FinQuestions {
     if (pending.gone) return { refused: "unavailable", why: `${edge.name}'s harness exited while it waited, so no answer reaches it: agents_send gives it a message to go on.` }
     const response = permissionAnswer(pending, input)
     if ("refused" in response) return response
+    if (decision && !decision.reserve()) return uncertainDecision
     try {
       await this.deps.live.permission(conversation, pending.request, response)
-    } catch (error) {
-      return { refused: "unavailable", why: `${edge.name}'s harness didn't take the answer: ${errorMessage({ error })}` }
+    } catch {
+      return uncertainDecision
     }
     return done(ask.kind)
   }
@@ -510,12 +546,12 @@ export class FinQuestions {
    * A repeat of an answer to a report's question, by its operation: the one still on its way waits for it, and one the
    * store kept, delivered or not, is that answer. Undefined for an operation that answered nothing yet.
    */
-  private repeatOf(edge: ThreadParent, op: string, ask?: string): Promise<AgentsAnswerResult> | AgentsAnswerResult | undefined {
+  private repeatOf(edge: ThreadParent, op: string, ask?: string, fingerprint?: string): Promise<AgentsAnswerResult> | AgentsAnswerResult | undefined {
     const receipt = this.answers.get(op)
-    const kept = receipt ?? this.store()?.answerByOp(op)
+    const kept = receipt?.result ?? this.store()?.answerByOp(op)
     if (!kept) return undefined
-    if (kept.child !== edge.child || (ask && kept.ask && ask !== kept.ask))
-      return { refused: "conflict", why: "This answer key already names another decision." }
+    if (kept.child !== edge.child || (ask && kept.ask && ask !== kept.ask) ||
+      fingerprint !== ("answered" in kept ? receipt?.fingerprint : kept.fingerprint)) return changedDecision
     return "answered" in kept ? { ...kept, deduped: true } : this.keptAnswered(edge, kept)
   }
 

@@ -736,6 +736,15 @@ Reading it, changing the supervisor’s harness or moving that supervisor to ano
 Only one answer wins. Person-only questions and tool approvals stay with their original recipients.
 A separate action stays with its source and keeps its target and version until explicitly settled.
 
+Give `agents_answer` exactly one of `answer` (words or an option label), `allow` (true or false for
+an approval) or `person: true`. Reuse a client key only for the same Fin, same explicit or omitted
+`ask` and same decision in that Session. The host compares a fingerprint of the full trimmed input
+before matching options or shortening text. An older report claim without that fingerprint cannot
+prove a retry. Other calls, including approvals and handoffs, reserve the key before dispatch and
+keep a receipt across restarts. An interrupted dispatch without a receipt stays uncertain.
+Read the Fin with `agents_read {child}` to check a stale question. Sending a message can close
+questions the Fin was waiting on.
+
 ### What a prompt repeats about Fin reports
 
 A wake's words say every report whole: a one-paragraph result on its heading's line, a decision with its
@@ -764,6 +773,11 @@ match says which part: a stale version names the current one, a settled action s
 that returned (`ReportActionMismatchError`, `test-report-custody.ts`). Only a clientKey reused for a different
 disposition is refused as one. A `followUp` on a report that isn't done or failed, or without `action`, says which.
 Dispatch, handoff, deferral and a custodian's result all leave the action pending.
+
+On a stale version or target, inspect `agents_read {child, report}` before deciding again. For a
+pending local action that Mako isn't landing, its source gets a settlement example in `next` with
+the current action version and exact target. Verify the work and supply evidence before resolving.
+The read leaves the action untouched.
 
 #### Landing without a turn
 

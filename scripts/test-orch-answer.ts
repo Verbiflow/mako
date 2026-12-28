@@ -281,6 +281,13 @@ try {
     assert.equal(again.deduped, true, "a repeat answers the first")
     assert.equal(world.answers.length, 1, "and its harness hears it once")
     assert.deepEqual(world.agents.diagnostics().answers, { apex: 1, passed: 0, refused: 0, person: 0 })
+    if (finHarness === HARNESSES[0]) {
+      await world.restart()
+      const changed = await world.agents.answer(apex.caller, { to: "tests", allow: false, clientKey: "allow" })
+      assert.ok("refused" in changed && changed.why.includes("key"))
+      assert.equal(answered(await world.agents.answer(apex.caller, { to: "tests", allow: true, clientKey: "allow" })).deduped, true)
+      assert.equal(world.answers.length, 1)
+    }
     await world.close()
   }
   console.log(`full access: the Apex answered an approval on each of ${HARNESSES.length} harnesses, each Fin went on, a repeat answered once`)

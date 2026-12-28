@@ -188,7 +188,7 @@ export class FinReports {
       return { refused: "conflict", why: `${why}.` }
     }
     if (input.followUp && (edge.placed || edge.remote))
-      return { refused: "unsupported", why: "Action-only follow-up requires a local parent/Fin; remote ownership capability is not negotiated. Use the existing explicit question/answer contract." }
+      return { refused: "unsupported", why: "Action-only follow-up requires a local parent/Fin; remote ownership capability is not negotiated. For a decision, omit followUp and use agents_report with status, summary and question." }
     const session = SessionIdSchema.parse(apex.session)
     const owner = this.store()!.execution(session)
     const attempt = this.states.attemptOf(edge)
@@ -207,7 +207,7 @@ export class FinReports {
     if (!store?.hasReport(id) && (!current || edgeStopped(current) ||
       execution?.state !== "here" || execution.generation !== owner?.generation || this.states.attemptOf(current) !== attempt ||
       (apex.conversation && this.index.conversationOf(edge.child) !== apex.conversation)))
-      return { refused: "stale-owner", why: "This Fin stopped or changed attempts while reporting. Read its current state before continuing." }
+      return { refused: "stale-owner", why: `This Fin stopped or changed attempts while reporting. Check agents_list {"scope":"shiver"} for the current attempt. Do not resubmit this report.` }
     const report: Report = {
       id,
       child: ThreadIdSchema.parse(edge.child),
@@ -264,7 +264,7 @@ export class FinReports {
     const target = ReportActionTargetSchema.safeParse(input.target)
     const parsed = ReportDispositionSchema.safeParse(input.disposition)
     if (!target.success || !parsed.success || !Number.isSafeInteger(input.version) || input.version < 1 || !input.clientKey?.trim() || input.clientKey.length > 200)
-      return { refused: "conflict", why: "Disposition needs an exact report, positive version, target and valid evidence/reason." }
+      return { refused: "conflict", why: `Use the report ID, positive action version and target from agents_read. For verified work use disposition {kind: "resolve", evidence: "<what shows it is done>"}.` }
     const store = this.store()!
     const op = `report-action:${apex.thread}:${input.clientKey}`
     let disposition = parsed.data
@@ -352,7 +352,7 @@ export class FinReports {
     }
     if ("stale" in kept) {
       hostLog("agents", "report refused", { op: edge.op, report: report.id, refused: "stale-owner" })
-      return { refused: "stale-owner", why: "A newer owner of this Thread already reported; this one's report is refused." }
+      return { refused: "stale-owner", why: `A newer owner of this Thread already reported. Check agents_list {"scope":"shiver"} before continuing.` }
     }
     if (kept.deduped) return kept
     hostLog("agents", "report", { op: edge.op, report: report.id, status: report.status, implicit: report.implicit ?? false })

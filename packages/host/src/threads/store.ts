@@ -1,3 +1,4 @@
+import type { AgentsAnswered } from "../contracts/agent-tools.js"
 import { TurnWaitSchema, type TurnWait, type TurnWaitCancel, type TurnWaitMet } from "../contracts/turn-waits.js"
 import { ApiRunBoundSchema, type ApiRunBound } from "@mako/protocol/device-runs"
 import { ReportActionSchema, ReportActionTargetSchema, ReportDispositionSchema, pendingReportAction, type Landing, type ReportAction, type ReportActionTarget, type ReportActionsPage, type ReportDisposition } from "../contracts/report-actions.js"
@@ -162,6 +163,13 @@ export class ThreadStoreVersionError extends NewerStoreError {
     this.name = "ThreadStoreVersionError"
   }
 }
+
+const DecisionRow = z.lazy(() => z.object({ fingerprint: z.string(), receipt: z.string().nullable() }))
+const DecisionReceipt = z.lazy(() => z.object({
+  child: z.string(), name: z.string(), ask: z.string().optional(),
+  answered: z.enum(["approval", "question", "report", "person"]),
+  delivery: z.enum(["turn", "steer", "queued", "interrupt"]).optional(),
+}))
 
 /** What a host that only reads a newer Mako's store says when asked to change it. */
 function declinedThreads(format: StoreFormat): NewerStoreReadOnlyError {
@@ -2027,11 +2035,12 @@ export class ThreadStore {
       const edge = this.edges().of(input.child)
       const mismatch = (why: string) => new ReportActionMismatchError(input.op, why)
       if (!current || current.parent !== input.parent || current.child !== input.child || edge?.parent !== input.parent)
-        throw mismatch(`${input.report} isn't a follow-up this Fin left this Thread: take report and version from its report's followUp or agents_read view actions.`)
+        throw mismatch(`${input.report} isn't a follow-up this Fin left this Thread. Check agents_read ${JSON.stringify({ child: input.child })} for pending actions.`)
       if (!pendingReportAction(current)) throw mismatch(`${input.report} is settled already (${current.disposition.kind}); nothing is left to do with it.`)
-      if (current.version !== input.version) throw mismatch(`${input.report} is at version ${current.version}, not ${input.version}: settle it again with version ${current.version}.`)
+      const review = () => `Review the current action with agents_read ${JSON.stringify({ child: input.child, report: input.report })} before deciding.`
+      if (current.version !== input.version) throw mismatch(`${input.report} is at version ${current.version}, not ${input.version}. ${review()}`)
       if (current.target.ref !== target.ref || current.target.version !== target.version)
-        throw mismatch(`${input.report}'s target is ref ${JSON.stringify(current.target.ref)} at version ${JSON.stringify(current.target.version)}; pass exactly that as target.`)
+        throw mismatch(`${input.report}'s target is ref ${JSON.stringify(current.target.ref)} at version ${JSON.stringify(current.target.version)}. ${review()}`)
       if (current.landing?.phase === "merging") throw mismatch(`Mako is merging ${current.target.ref} now: what comes of it settles this, or brings it back to you.`)
       if (disposition.kind === "supersede") {
         const next = this.reportAction(disposition.report)
@@ -2225,6 +2234,26 @@ export class ThreadStore {
         .run(answer.ask, answer.child, answer.op, JSON.stringify(answer), answer.at)
       return { answer, claimed: true }
     })
+  }
+
+  /** Native decisions, handoffs and placed calls have no local report claim. A crash during dispatch leaves the key uncertain. */
+  reserveDecision(op: string, fingerprint: string): boolean {
+    return this.write(() => this.sql("INSERT OR IGNORE INTO agent_answer_ops (op, fingerprint) VALUES (?, ?)").run(op, fingerprint).changes === 1)
+  }
+
+  finishDecision(op: string, receipt?: AgentsAnswered): void {
+    this.write(() => {
+      if (receipt) this.sql("UPDATE agent_answer_ops SET receipt = ? WHERE op = ?").run(JSON.stringify(DecisionReceipt.parse(receipt)), op)
+      else this.sql("DELETE FROM agent_answer_ops WHERE op = ? AND receipt IS NULL").run(op)
+    })
+  }
+
+  decisionByOp(op: string): { fingerprint: string; receipt?: AgentsAnswered } | undefined {
+    this.syncVersion()
+    const row = this.sql("SELECT fingerprint, receipt FROM agent_answer_ops WHERE op = ?").get(op)
+    if (!row) return undefined
+    const { fingerprint, receipt } = DecisionRow.parse(row)
+    return { fingerprint, ...(receipt && { receipt: DecisionReceipt.parse(JSON.parse(receipt)) }) }
   }
 
   /** The answer an operation claimed with, delivered or not. */
