@@ -8,8 +8,12 @@ The packaged desk loads `mako-app://desk/index.html`
 (`desk-scheme.ts`, `desk-protocol.ts`). Electron registers the scheme as
 `standard` with `codeCache`. The previous `file:` loader lacked that
 registration. Electron 43 can cache `file:` scripts with those privileges too.
-The handler serves only files under `dist/` through
-Electron's file loader, and the desk-browser policy admits only the exact
+The handler serves only files under `dist/`. Vite lists emitted JavaScript
+chunks in `desk-scripts.json`. For a whole-script GET the handler reads
+the file directly with Electron's ASAR-aware filesystem and returns
+`text/javascript`, avoiding a second request for each import. It keeps only
+the list of paths. Ranges, unlisted files and builds without a list keep
+Electron's file loader. The desk-browser policy admits only the exact
 document path. The scheme is also the storage origin: `renderer-storage.ts`
 moves the `file://` origin's localStorage (drafts, preferences, review notes)
 across once per profile through the blank `storage-bridge.html`, records a
