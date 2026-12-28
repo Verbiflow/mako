@@ -193,7 +193,7 @@ test("a capture is looked at alone and at once; captures while a look is under w
   }
 })
 
-test("copies at work share one budget: each waits its last copy's time, times the Sessions at work, over the share they take together", async () => {
+test("busy copies share the first refresh by size and later ones by measured CPU time", async () => {
   const folder = await mkdtemp(join(tmpdir(), "mako-reading-copies-share-"))
   try {
     const names = ["a", "b", "c", "d"]
@@ -201,46 +201,62 @@ test("copies at work share one budget: each waits its last copy's time, times th
     const stamps = Object.fromEntries(names.map((name) => [name, "n:1"]))
     const drawn = []
     let now = 7_000_000
-    // Each copy takes 300 ms, its view's decode most of it, as a Fin's long turn decoded whole does.
+    let cpu = 0
+    // Opening the first view costs 15 s. Each refresh takes 1 s but uses only 300 ms of CPU.
     const views = {
       view: async (path) => {
         const name = path.slice("/rail/".length, -".jsonl".length)
         drawn.push(name)
-        now += 300
+        const cold = name === "a" && stamps.a === "n:1"
+        now += cold ? 15_000 : 1_000
+        cpu += cold ? 15_000 : 300
         return sessionView(name, sessions[name])
       },
       stamp: (path) => stamps[path.slice("/rail/".length, -".jsonl".length)],
       translator: () => "t-1",
     }
     const remote = new MemoryRemote("gateway/d-1")
-    const copies = new ReadingCopies(folder, views, () => {}, { now: () => now, remote: () => remote })
+    const copies = new ReadingCopies(folder, views, () => {}, { now: () => now, cpuMs: () => cpu, remote: () => remote })
     const scope = { sessions: names.map((name) => ({ harness: "claude", nativeId: name, path: `/rail/${name}.jsonl`, thread: `t-${name}`, busy: true, tier: "now" })), paused: false }
     copies.scope(scope)
     copies.link({ id: "d-1", base: "https://cloud.test/v1/devices/d-1/records", authorization: "Bearer a" })
     await copies.settled()
     assert.deepEqual(drawn.splice(0), names)
 
-    // Every one changed 5 s later: past a second, and past what their size asks, but four at 300 ms a copy, over a
-    // twentieth of a core, is a copy each 24 s.
-    const wrote = now
-    now += 5_000
-    for (const name of names) {
-      sessions[name].push(turn(`${name}-2`))
-      stamps[name] = "n:2"
+    const changeAll = async (version) => {
+      for (const name of names) {
+        sessions[name].push(turn(`${name}-${version}`))
+        stamps[name] = `n:${version}`
+      }
+      copies.scope({ ...scope })
+      await copies.settled()
     }
+
+    // Four busy Sessions share the first refresh. Charging the cold decode again would stall "a" for 20 minutes.
+    const opened = now
+    now += 500
+    await changeAll(2)
+    assert.deepEqual(drawn, [], "even the first refresh shares the budget")
+    now = opened + 4_000
     copies.scope({ ...scope })
     await copies.settled()
-    assert.deepEqual(drawn, [], "four copies at work of 300 ms each wait longer than a second")
+    assert.deepEqual(drawn.splice(0), names, "every Session gets a first refresh")
+
+    // The four refreshes cost 300 ms each. At a twentieth of a core each waits 24 s.
+    const wrote = now
+    now += 5_000
+    await changeAll(3)
+    assert.deepEqual(drawn, [], "the measured refresh cost now governs all four")
     now = wrote + 24_500
     copies.scope({ ...scope })
     await copies.settled()
     assert.deepEqual(drawn.splice(0), names, "and go once the share allows")
 
     // Alone at work, the same copy goes after 6 s: a Session's pace is its own again once the others rest.
-    const alone = { sessions: [scope.sessions[0], ...scope.sessions.slice(1).map((session) => ({ ...session, busy: false, tier: "week" }))], paused: false }
+    const alone = { sessions: [scope.sessions[3], ...scope.sessions.slice(0, 3).map((session) => ({ ...session, busy: false, tier: "week" }))], paused: false }
     const wroteAlone = now
-    sessions.a.push(turn("a-3"))
-    stamps.a = "n:3"
+    sessions.d.push(turn("d-4"))
+    stamps.d = "n:4"
     now += 5_000
     copies.scope(alone)
     await copies.settled()
@@ -248,7 +264,7 @@ test("copies at work share one budget: each waits its last copy's time, times th
     now = wroteAlone + 6_500
     copies.scope({ ...alone })
     await copies.settled()
-    assert.deepEqual(drawn.splice(0), ["a"])
+    assert.deepEqual(drawn.splice(0), ["d"])
     copies.stop()
   } finally {
     await rm(folder, { recursive: true, force: true })
