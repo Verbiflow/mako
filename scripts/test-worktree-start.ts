@@ -2,7 +2,7 @@ import "./lib/scratch-git.mjs"
 import assert from "node:assert/strict"
 import { execFileSync } from "node:child_process"
 import { randomUUID } from "node:crypto"
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { mock } from "node:test"
@@ -419,6 +419,81 @@ const original = git(switchApi, "rev-parse", "HEAD")
 const returning = join(switchApi, "return.txt")
 writeFileSync(join(suite, "api", ".git", "info", "exclude"), "return.txt\n")
 const output = gitRunner.output.bind(gitRunner)
+// A failed switch can have moved HEAD, or changed the index without moving HEAD.
+const hooks = join(root, "hooks")
+mkdirSync(hooks)
+writeFileSync(join(hooks, "post-checkout"), "#!/bin/sh\nexit 1\n", { mode: 0o755 })
+git(switchApi, "config", "core.hooksPath", hooks)
+try {
+  await assert.rejects(collisionMove("hook-failed"), (error: Error) => {
+    assert.ok(error.message.includes(switchApi))
+    assert.ok(error.message.includes(original))
+    assert.ok(error.message.includes("hook-failed"))
+    assert.ok(error.message.includes(git(switchApi, "rev-parse", "HEAD")))
+    return true
+  })
+} finally {
+  git(switchApi, "config", "--unset", "core.hooksPath")
+}
+assert.equal(git(switchApi, "branch", "--show-current"), "hook-failed")
+assert.equal(existsSync(returning), false)
+git(switchApi, "switch", "fin/second")
+git(switchApi, "branch", "collision/sub")
+await assert.rejects(collisionMove("collision"), (error: Error) => {
+  assert.ok(error.message.includes(switchApi))
+  assert.ok(error.message.includes(original))
+  assert.match(error.message, /staged/)
+  return true
+})
+assert.equal(git(switchApi, "branch", "--show-current"), "fin/second")
+assert.equal(git(switchApi, "status", "--porcelain"), "D  return.txt")
+git(switchApi, "restore", "--source=HEAD", "--staged", "--worktree", "return.txt")
+
+git(switchApi, "switch", "-c", "other-owner")
+await assert.rejects(collisionMove("wrong-owner"), /other-owner/)
+git(switchApi, "switch", "fin/second")
+const savedApi = join(root, "saved-api")
+renameSync(switchApi, savedApi)
+try {
+  git(root, "clone", "-q", "--branch", "fin/second", join(suite, "api"), switchApi)
+  await assert.rejects(collisionMove("wrong-clone"), /checkout changed/)
+  assert.equal(git(switchApi, "branch", "--show-current"), "fin/second")
+} finally {
+  rmSync(switchApi, { recursive: true, force: true })
+  renameSync(savedApi, switchApi)
+}
+
+// Stage exactly the next switch's contents. Git alone would silently consume the staged change.
+for (const phase of ["forward", "rollback", "persist"]) {
+  const during = mock.method(gitRunner, "output", async (cwd: string, args: readonly string[], background?: boolean) => {
+    if (args[0] !== "switch" || !args.includes("-c")) return output(cwd, args, background)
+    if (cwd === switchApp && phase === "rollback") {
+      git(switchApi, "restore", "--source=fin/second", "--staged", "--worktree", "return.txt")
+      throw new Error("later member refused")
+    }
+    const result = await output(cwd, args, background)
+    if (cwd === switchApi && phase === "forward")
+      git(switchApp, "restore", "--source=fin/first", "--staged", "--worktree", "first-work.txt")
+    if (cwd === switchApp && phase === "persist")
+      git(switchApi, "restore", "--source=fin/second", "--staged", "--worktree", "return.txt")
+    return result
+  })
+  try {
+    await assert.rejects(collisionMove(phase), /staged/)
+  } finally {
+    during.mock.restore()
+  }
+  assert.equal(service.threadCheckout(switchId)?.branch, "fin/second")
+  assert.equal(git(switchApp, "branch", "--show-current"), "fin/second")
+  if (phase === "forward") {
+    assert.equal(git(switchApp, "show", ":first-work.txt"), "first-work")
+    git(switchApp, "restore", "--staged", "--worktree", "first-work.txt")
+  } else {
+    assert.equal(git(switchApi, "show", ":return.txt"), "return")
+    git(switchApi, "restore", "--staged", "--worktree", "return.txt")
+    git(switchApi, "switch", "fin/second")
+  }
+}
 for (const branch of ["attached", "detached", "advanced"]) {
   if (branch === "detached") git(switchApi, "switch", "--detach", original)
   const fail = mock.method(gitRunner, "output", async (cwd: string, args: readonly string[], background?: boolean) => {
