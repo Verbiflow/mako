@@ -85,3 +85,20 @@ function text(markup: string): string {
 }
 
 console.log("Run out: Ask me until chosen, a choice kept or put back, the phone writes the account's, and the way back offered")
+
+// A secondary login can have a different catalog even when the active account has no models.
+{
+  const { DestinationModels } = await import("../src/components/settings/automatic-moves")
+  const { DropdownMenu } = await import("radix-ui")
+  const { providerStore, providerProfileKey } = await import("../src/state/providers")
+  const { accountsStore } = await import("../src/state/accounts")
+  const portableIdentity = "b".repeat(64)
+  accountsStore.set({ accounts: [{ harness: "demo", name: "team", portableIdentity, active: false, dir: "" }] })
+  const key = providerProfileKey("demo", "", "team")
+  const profile = { id: "demo", label: "Demo", available: true, transport: "acp" as const, models: [{ id: "team", label: "Team model", options: [] }] }
+  providerStore.set({ contexts: { [key]: profile }, profiles: { demo: { ...profile, available: false, models: [] } } })
+  const picker = () => text(renderToStaticMarkup(<DropdownMenu.Root open modal={false}><DropdownMenu.Content><DestinationModels harness="demo" login={"login:" + portableIdentity} onChoose={() => {}} /></DropdownMenu.Content></DropdownMenu.Root>))
+  assert.match(picker(), /Team model/)
+  providerStore.set({ contexts: {}, contextErrors: { [key]: "Team catalog failed" } })
+  assert.match(picker(), /Try again|Retry/i)
+}
