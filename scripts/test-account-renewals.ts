@@ -72,6 +72,12 @@ try {
     await save(provider, "pending", now - 1000)
     await markLoginPending(root.dir(provider, "pending"))
   }
+  await save("antigravity", "platform", now - 1000)
+  await writeFile(join(root.dir("antigravity", "platform"), "kind.json"),
+    JSON.stringify({ kind: "agent-platform", project: "example", location: "global" }))
+  await save("codex", "removing", now - 1000)
+  await mkdir(root.removing("codex"), { recursive: true })
+  await writeFile(join(root.removing("codex"), "removing.json"), "{}")
   const clock = accounts.renewals
   const every = mock.method(jobs, "every", () => () => {})
   const soon = mock.method(jobs, "soon", () => {})

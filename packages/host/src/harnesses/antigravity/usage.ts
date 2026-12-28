@@ -169,13 +169,16 @@ export async function readAgyUsage(
   env: NodeJS.ProcessEnv,
   unread: (seen: string) => void,
   run: (executable: string, env: NodeJS.ProcessEnv) => Promise<AgyUsageRun> = runAgyUsage,
+  googleLogin = false,
 ): Promise<AccountUsage> {
   if (env.GEMINI_API_KEY?.trim()) return { status: "unavailable", detail: "Usage is billed to your Gemini API key." }
   const executable = agyExecutable(env)
   if (!executable) return { status: "unavailable", detail: "Install Antigravity to see its usage" }
   const ran = await run(executable, env)
   if ("failed" in ran) {
-    if (SIGNED_OUT.test(ran.stderr)) return { status: "unavailable", detail: "Antigravity shows quota for a Google sign-in." }
+    if (SIGNED_OUT.test(ran.stderr)) return googleLogin
+      ? { status: "missing-credentials" }
+      : { status: "unavailable", detail: "Antigravity shows quota for a Google sign-in." }
     if (NO_USAGE_COMMAND.test(ran.stderr)) return { status: "unavailable", detail: "Update Antigravity to see its usage." }
     return { status: "error", detail: ran.stderr.trim().split("\n").at(-1) || ran.failed }
   }

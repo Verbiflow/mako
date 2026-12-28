@@ -33,7 +33,6 @@ const Receipt = z.lazy(() => z.discriminatedUnion("state", [
 export class UsageProbes {
   private readonly probes = new Map<string, Probe>()
   private readonly folder: string
-
   private readonly provider: string
 
   constructor(provider: string, root: AccountRoot) {
@@ -89,7 +88,7 @@ export class UsageProbes {
       const last = await this.receipt(file)
       if (last && (last.state !== "deferred" || last.retryAt > Date.now())) return null
       await save({ state: "uncertain" })
-      if ((current && !await current()) || this.mayRefresh?.(fingerprint) === false) {
+      if ((current && !await current().catch(() => false)) || this.mayRefresh?.(fingerprint) === false) {
         await rm(file)
         return null
       }

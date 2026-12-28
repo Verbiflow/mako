@@ -450,7 +450,7 @@ export function grokAccountCapability(root: AccountRoot, processes: DiscoveryPro
     selectedAccount: (selection, env) => ({ name: selection ?? "default", dir: grokAuthPath(env) }),
     credentialRevision: async (name, env = process.env) =>
       principalFingerprint(await readOptionalFile(name === "default" ? grokAuthPath(env) : accountAuthPath(root, name)), GrokPrincipal),
-    accountUsage: name => read(name),
+    accountUsage: name => read(name).catch(() => ({ status: "error", detail: "Grok did not report billing." })),
     usageProbes: probes,
     renewal: {
       leadMs: 5 * 60_000,
