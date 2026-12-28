@@ -1,13 +1,14 @@
 import assert from "node:assert/strict"
 import { randomUUID } from "node:crypto"
-import { mkdir, mkdtemp, realpath, writeFile } from "node:fs/promises"
+import { link, lstat, mkdir, mkdtemp, realpath, symlink, truncate, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { after, test } from "node:test"
 import { ThreadIdSchema, type ThreadId } from "@mako/host/contracts/thread-identity"
 import { footprintNoticeWords, footprintStep, nextFootprintStep } from "@mako/host/contracts/thread-footprint"
 import { ThreadFootprints, type FootprintRoots } from "@mako/host/workspaces/thread-footprints"
-import { TreeWalks, type FolderFootprint } from "@mako/host/workspaces/tree-walks"
+import { TreeWalks } from "@mako/host/workspaces/tree-walks"
+import { footprintBytes, footprintWalk } from "@mako/host/workspaces/footprint-walk"
 import { removeScratch } from "./lib/remove-scratch.mjs"
 
 /**
@@ -27,11 +28,37 @@ test("the worker counts a folder's files, names its biggest entries and leaves o
   await writeFile(join(folder, "target", "debug", "big.bin"), Buffer.alloc(3 * MB, 1))
   await writeFile(join(folder, "model.glb"), Buffer.alloc(2 * MB, 1))
   await writeFile(join(folder, ".git", "pack"), Buffer.alloc(4 * MB, 1))
-  const found = await walks.footprint(folder, { skip: [".git"] })
+  const found = await walks.footprint({ worktree: folder })
   assert.ok(found.bytes >= 5 * MB && found.bytes < 6 * MB, `the checkout's own files without Git's metadata: ${found.bytes}`)
   assert.deepEqual(found.largest.map((entry) => entry.path), [join(folder, "target"), join(folder, "model.glb")], "biggest first, each by its absolute path")
   assert.ok(found.largest[0]!.bytes >= 3 * MB)
-  assert.deepEqual(await walks.footprint(join(root, "missing")), { bytes: 0, largest: [] }, "a root that isn't there holds nothing")
+  assert.equal((await walks.footprint({ scratch: join(root, "missing") })).bytes, 0, "a root that isn't there holds nothing")
+})
+
+test("one stat per name counts links across roots once, respects holes and stops at its bounds", async () => {
+  const scratch = join(root, "scratch"), worktree = join(root, "linked")
+  await mkdir(scratch)
+  await mkdir(worktree)
+  const file = join(scratch, "file"), sparse = join(worktree, "sparse")
+  await writeFile(file, Buffer.alloc(MB, 7))
+  await link(file, join(worktree, "alias"))
+  await link(file, join(root, "outside"))
+  await writeFile(sparse, "")
+  await truncate(sparse, 16 * MB)
+  await symlink(root, join(worktree, "loop"), "junction")
+  const found = await walks.footprint({ scratch, worktree })
+  const stats = await Promise.all([scratch, worktree, file, sparse].map((path) => lstat(path)))
+  assert.equal(found.logical, 18 * MB)
+  assert.equal(found.bytes, found.lengths ? 17 * MB : stats.reduce((n, info) => n + info.blocks * 512, 0))
+  assert.equal(found.partial, false)
+  assert.equal(footprintBytes(123n, 0n, false), 0)
+  assert.equal(footprintBytes(123n, 0n, true), 123)
+  const stopped = await footprintWalk({ scratch }, 1)
+  assert.equal(stopped.partial, true)
+  assert.equal(stopped.logical, 0)
+  const capped = await footprintWalk({ scratch, worktree }, 20, 0)
+  assert.equal(capped.partial, true)
+  assert.equal(capped.bytes, found.bytes - (found.lengths ? MB : stats[2]!.blocks * 512))
 })
 
 /** A world of Threads whose roots the test sizes, counting each measurement. */
@@ -47,10 +74,12 @@ function world() {
     roots: (thread) => roots.get(thread) ?? {},
     working: () => working,
     title: (thread) => `Thread ${thread.slice(0, 4)}`,
-    measure: async (path): Promise<FolderFootprint> => {
-      measured.push(path)
-      const bytes = sizes.get(path) ?? 0
-      return { bytes, largest: bytes ? [{ path: join(path, "out"), bytes }] : [] }
+    measure: async (paths) => {
+      measured.push(...Object.values(paths))
+      const size = (path?: string) => sizes.get(path ?? "") ?? 0
+      const parts = { scratch: size(paths.scratch), data: size(paths.data), worktree: size(paths.worktree) }
+      const bytes = parts.scratch + parts.data + parts.worktree
+      return { bytes, parts, largest: [], logical: bytes, partial: false, lengths: false }
     },
   })
   return {

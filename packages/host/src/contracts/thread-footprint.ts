@@ -45,6 +45,11 @@ export interface ThreadFootprint {
   parts: FootprintParts
   /** Its biggest folders, biggest first, each with its absolute path. */
   largest: { path: string; bytes: number }[]
+  /** File lengths by name, including repeated links. Older measurements have no breakdown. */
+  logical?: number
+  /** The displayed estimate uses file lengths where allocation is unavailable. */
+  lengths?: boolean
+  partial?: boolean
   measuredAt: number
   /** The step it last reached (`footprintStep`); 0 for none. */
   step: number

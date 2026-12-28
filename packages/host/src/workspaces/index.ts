@@ -503,7 +503,7 @@ export function openWorkspaces(deps: WorkspacesDeps): Workspaces {
       working: () => deps.workingThreads?.() ?? [],
       ended: (thread) => store.edges().of(thread)?.closedAt !== undefined || threadArchived(store, deps.archived, thread),
       title: (thread) => store.thread(thread)?.title,
-      measure: (path, skip) => walks.footprint(path, { skip }),
+      measure: (roots) => walks.footprint(roots),
     })
     const measuring = footprints
     // The person hears once per pass of the Threads that reached a step: one calm notice, whatever the number, with the

@@ -5,8 +5,8 @@ import { writeFileAtomically } from "@mako/lazy/atomic-file"
 import { errorMessage } from "../base/error-message.js"
 import { hostLog, hostWarn } from "../base/host-log.js"
 import { ThreadIdSchema, type ThreadId } from "../contracts/thread-identity.js"
-import { FOOTPRINT_PARTS, FOOTPRINT_REARM_SHARE, footprintAgentLine, footprintStep, type FootprintCrossing, type FootprintParts, type ThreadFootprint } from "../contracts/thread-footprint.js"
-import type { FolderFootprint } from "./tree-walks.js"
+import { FOOTPRINT_REARM_SHARE, footprintAgentLine, footprintStep, type FootprintCrossing, type FootprintParts, type ThreadFootprint } from "../contracts/thread-footprint.js"
+import type { MeasuredFootprint } from "./tree-walks.js"
 
 /** How often the pass looks: the disk watch's cadence (`DISK_EVERY_MS`). */
 export const FOOTPRINT_PASS_MS = 10 * 60_000
@@ -18,6 +18,7 @@ const LARGEST = 3
 const PartsSchema = z.lazy(() => z.object({ scratch: z.number(), data: z.number(), worktree: z.number() }).strict())
 const EntrySchema = z.lazy(() => z.object({
   thread: ThreadIdSchema, bytes: z.number(), parts: PartsSchema, largest: z.array(z.object({ path: z.string(), bytes: z.number() })).max(LARGEST),
+  partial: z.boolean().optional(), logical: z.number().optional(), lengths: z.boolean().optional(),
   measuredAt: z.number(), step: z.number().default(0),
   /** The line its agent hears on its next turn, kept until a turn takes it. */
   line: z.string().max(4_000).optional(),
@@ -41,7 +42,7 @@ interface Deps {
   /** A Fin closed or a Thread archived: its agent isn't told, only the person. */
   ended?(thread: ThreadId): boolean
   title?(thread: ThreadId): string | undefined
-  measure(path: string, skip: readonly string[]): Promise<FolderFootprint>
+  measure(roots: FootprintRoots): Promise<MeasuredFootprint>
   now?(): number
 }
 
@@ -131,7 +132,7 @@ export class ThreadFootprints {
       measured += 1
       const before = state.get(thread), reached = footprintStep(entry.bytes)
       // A Thread that cleaned up well under the step it heard of can hear of it again if it grows back.
-      let step = before && entry.bytes >= before.step * FOOTPRINT_REARM_SHARE ? before.step : Math.min(before?.step ?? 0, reached)
+      let step = before && (entry.partial || entry.bytes >= before.step * FOOTPRINT_REARM_SHARE) ? before.step : Math.min(before?.step ?? 0, reached)
       // A line not yet heard stays, unless a newer one replaces it.
       let line = before?.line
       if (reached > step) {
@@ -154,8 +155,8 @@ export class ThreadFootprints {
   /** The footprint as a reader sees it: the line is its agent's alone. */
   #footprint(entry: Entry): ThreadFootprint {
     const title = this.#deps.title?.(entry.thread)
-    const { thread, bytes, parts, largest, measuredAt, step } = entry
-    return { thread, bytes, parts, largest, measuredAt, step, ...title !== undefined && { title } }
+    const { thread, bytes, parts, largest, measuredAt, step, partial, logical, lengths } = entry
+    return { thread, bytes, parts, largest, measuredAt, step, partial, logical, lengths, ...title !== undefined && { title } }
   }
 
   /**
@@ -173,18 +174,8 @@ export class ThreadFootprints {
   }
 
   async #measure(thread: ThreadId): Promise<Omit<Entry, "step" | "line">> {
-    const roots = this.#deps.roots(thread)
-    const parts: FootprintParts = { scratch: 0, data: 0, worktree: 0 }
-    const largest: Entry["largest"] = []
-    for (const part of FOOTPRINT_PARTS) {
-      const root = roots[part]
-      if (!root) continue
-      const found = await this.#deps.measure(root, part === "worktree" ? [".git"] : [])
-      parts[part] = found.bytes
-      largest.push(...found.largest)
-    }
-    largest.sort((a, b) => b.bytes - a.bytes)
-    return { thread, bytes: parts.scratch + parts.data + parts.worktree, parts, largest: largest.slice(0, LARGEST), measuredAt: this.#now() }
+    const found = await this.#deps.measure(this.#deps.roots(thread))
+    return { thread, ...found, measuredAt: this.#now() }
   }
 
   /** Something removed some of the Thread's files: its next pass measures it again. */

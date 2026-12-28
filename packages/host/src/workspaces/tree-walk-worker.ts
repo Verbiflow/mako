@@ -1,3 +1,5 @@
+import type { MeasuredFootprint as Footprint } from "./tree-walks.js"
+import { footprintWalk } from "./footprint-walk.js"
 import { diskFiles } from "../base/physical-files.js"
 import { dirname, join, relative, sep } from "node:path"
 import { parentPort } from "node:worker_threads"
@@ -25,7 +27,7 @@ const JobSchema = z.lazy(() => z.object({
       limit: z.number(),
     }),
     z.object({ kind: z.literal("allocated"), paths: z.array(z.string()) }),
-    z.object({ kind: z.literal("footprint"), path: z.string(), skip: z.array(z.string()), largest: z.number() }),
+    z.object({ kind: z.literal("footprint"), roots: z.object({ scratch: z.string(), data: z.string(), worktree: z.string() }).partial() }),
     z.object({ kind: z.literal("checkout"), path: z.string(), members: z.array(z.string()), marker: z.string(), markerMaxBytes: z.number(), cutoff: z.number(), limit: z.number() }),
     z.object({ kind: z.literal("cache"), path: z.string(), limit: z.number(), tagged: z.boolean(), shared: z.array(z.string()).optional() }),
     z.object({ kind: z.literal("tagged"), path: z.string(), depth: z.number(), limit: z.number() }),
@@ -109,41 +111,6 @@ async function allocatedBytes(paths: readonly string[]): Promise<number> {
     if (info.isDirectory()) for (const name of await readdir(path).catch((): string[] => [])) queue.push(join(path, name))
   }
   return total
-}
-
-/** What a folder holds, as `footprint` answers it. */
-interface Footprint {
-  bytes: number
-  largest: { path: string; bytes: number }[]
-}
-
-/**
- * A folder's allocated bytes and its `largest` biggest entries, each counted whole, skipping the top-level names in
- * `skip` (a checkout's `.git`). Links are not followed. Where the disk reports no blocks for a file that has bytes
- * (some network and Windows volumes), its size stands in.
- */
-async function footprint(job: Extract<Job, { kind: "footprint" }>): Promise<Footprint> {
-  const top = await lstat(job.path).catch(() => undefined)
-  if (!top?.isDirectory()) return { bytes: 0, largest: [] }
-  const entries: { path: string; bytes: number }[] = []
-  let bytes = top.blocks * 512 || top.size
-  for (const name of await readdir(job.path).catch((): string[] => [])) {
-    if (job.skip.includes(name)) continue
-    const path = join(job.path, name)
-    let size = 0
-    const queue = [path]
-    while (queue.length) {
-      const next = queue.pop()!
-      const info = await lstat(next).catch(() => undefined)
-      if (!info) continue
-      size += info.blocks * 512 || info.size
-      if (info.isDirectory()) for (const child of await readdir(next).catch((): string[] => [])) queue.push(join(next, child))
-    }
-    bytes += size
-    entries.push({ path, bytes: size })
-  }
-  entries.sort((a, b) => b.bytes - a.bytes)
-  return { bytes, largest: entries.slice(0, job.largest) }
 }
 
 /**
@@ -306,7 +273,7 @@ function answer(job: Job): Promise<number | Found | FolderFacts[] | Footprint | 
   if (job.kind === "cache") return cacheSize(job)
   if (job.kind === "tagged") return taggedFolders(job)
   if (job.kind === "allocated") return allocatedBytes(job.paths)
-  if (job.kind === "footprint") return footprint(job)
+  if (job.kind === "footprint") return footprintWalk(job.roots)
   return checkoutWalk(job)
 }
 
