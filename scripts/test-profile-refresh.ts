@@ -205,3 +205,7 @@ console.log("Profile refresh: an account switch keeps the old list, marked stale
   assert.equal(providerStore.get().contexts[key]?.configurationError, "Choose a model for this conversation.")
 }
 console.log("Profile refresh: settings the host kept are shown with its notice alone")
+
+// The fixture leaves two failed profiles behind. Park their retries before tearing down the bridge.
+Object.assign(globalThis.document, { visibilityState: "hidden" })
+globalThis.document.dispatchEvent(new Event("visibilitychange"))

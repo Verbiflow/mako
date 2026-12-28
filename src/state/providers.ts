@@ -232,6 +232,7 @@ export const providers = {
     if (!hasBridge() || (loaded && !force)) return
     if (loading) return loading
     const accountGenerations = new Map(generations)
+    const before = providerStore.get().profiles
     loading = getMako()
       .harnessProfiles(force)
       .then((profiles) => {
@@ -242,6 +243,8 @@ export const providers = {
             (accountGenerations.get(profile.id) ?? 0)
           )
             continue
+          // A discovery or event that landed while the snapshot was in flight is newer.
+          if (next[profile.id] !== before[profile.id]) continue
           // A placeholder never replaces a discovery that already arrived.
           if (profile.pending && next[profile.id] && !next[profile.id].pending)
             continue
@@ -261,9 +264,9 @@ export const providers = {
    * The picker opened in `cwd`: every harness it lists is asked for its models now. This is the one place a person
    * asks, so a model a harness released since its last discovery appears here.
    */
-  async askShown(cwd: string): Promise<void> {
+  async askShown(cwd: string, except?: string): Promise<void> {
     await providers.loadAll()
-    await Promise.all(Object.keys(providerStore.get().profiles).map((provider) => providers.load(provider, true, cwd).catch(() => {})))
+    await Promise.all(Object.keys(providerStore.get().profiles).filter((provider) => provider !== except).map((provider) => providers.load(provider, true, cwd).catch(() => {})))
   },
 
   /**
@@ -294,14 +297,20 @@ export const providers = {
     const generation = generations.get(provider) ?? 0
     const turn = (sent.get(key) ?? 0) + 1
     sent.set(key, turn)
-    const request = getMako()
-      .harnessTuning(provider, cwd || undefined, force, account)
+    // A disconnected bridge can leave a read unanswered. Give the harness its discovery budget, then free
+    // this key for an explicit retry. A late reply to the abandoned read cannot win the race.
+    const deadline = Promise.withResolvers<HarnessProfile>()
+    const timer = setTimeout(() => deadline.reject(new Error("Model discovery timed out.")), 45_000)
+    const request = Promise.race([getMako().harnessTuning(provider, cwd || undefined, force, account), deadline.promise])
       .then((profile) => {
         if ((generations.get(provider) ?? 0) !== generation) return
         if (turn < (admitted.get(key) ?? 0)) return
         admitted.set(key, turn)
         admit(profile, cwd, account)
-        if (profile.pending) return
+        if (profile.pending) {
+          if (profileUnread(providerStore.get().contexts[key])) throw new Error("Models haven’t loaded yet.")
+          return
+        }
         if (profile.available && !profile.configurationError) {
           loadedAt.set(key, Date.now())
           clearRetry(key)
@@ -313,6 +322,8 @@ export const providers = {
       })
       .catch((error) => {
         if ((generations.get(provider) ?? 0) !== generation || turn < (admitted.get(key) ?? 0)) return
+        admitted.set(key, turn)
+        loadedAt.delete(key)
         scheduleRetry(key, provider, cwd)
         providerStore.set({
           contextErrors: {
@@ -326,6 +337,7 @@ export const providers = {
         throw error
       })
       .finally(() => {
+        clearTimeout(timer)
         if (requests.get(key)?.settled === request) requests.delete(key)
       })
     requests.set(key, { settled: request, forced: force })

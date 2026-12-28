@@ -130,7 +130,7 @@ function HereAgentModelPicker({ view }: { view: ComposerSettingsView }) {
         setOpen(next)
         if (next) {
           // Opening the picker is the person asking what each harness lists now.
-          void providers.askShown(view.target.cwd)
+          void providers.askShown(view.target.cwd, harness)
           void view.refresh().catch(() => {})
         }
       }}
