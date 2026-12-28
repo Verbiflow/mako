@@ -2,21 +2,21 @@ import { randomUUID } from "node:crypto"
 import { z } from "zod"
 import { fitsReply, RETAINED_PREVIEW, saveOutput } from "./retained-output.js"
 
-const Rows = z.lazy(() => z.array(z.record(z.string(), z.unknown())))
+const Listing = z.lazy(() => z.record(z.string(), z.unknown()))
+const Rows = z.lazy(() => z.array(z.looseObject({
+  state: z.looseObject({ kind: z.string(), decision: z.unknown().optional() }).optional(),
+})))
 type Row = z.infer<typeof Rows>[number]
 
 function priority(row: Row): number {
-  const state = row.state
-  const standing = state && typeof state === "object" && "kind" in state ? state : undefined
-  if (row.pendingQuestions || row.pendingActions || row.custodyActions || row.owes || row.held || (standing && "decision" in standing && standing.decision) || standing?.kind === "blocked") return 0
+  if (row.pendingQuestions || row.pendingActions || row.custodyActions || row.owes || row.held || row.state?.decision || row.state?.kind === "blocked") return 0
   if (row.unconfirmed) return 1
   return 2
 }
 
 /** Even a single report can exceed the preview. Identify its source and leave its words in the complete file. */
 function reference(row: Row) {
-  const state = row.state
-  const kind = state && typeof state === "object" && "kind" in state ? state.kind : undefined
+  const kind = row.state?.kind
   const { child, name, under, thread, handle, ref, pendingQuestions, pendingActions, custodyActions, owes, held } = row
   return { child, name, under, thread, handle, ref, pendingQuestions, pendingActions, custodyActions, owes, held, state: kind && { kind }, truncated: true }
 }
@@ -45,7 +45,7 @@ export class AgentListPages {
 
   async first(owner: string, text: string): Promise<string> {
     if (fitsReply(text)) return text
-    const reply = z.record(z.string(), z.unknown()).parse(JSON.parse(text))
+    const reply = Listing.parse(JSON.parse(text))
     const field = ["children", "shiver", "apexes", "threads"].find(key => Array.isArray(reply[key]))
     if (!field) return text
     const rows = Rows.safeParse(reply[field]).data

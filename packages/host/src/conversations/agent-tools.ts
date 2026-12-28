@@ -241,6 +241,7 @@ export function agentToolText(answer: AgentAnswer, tool?: string): string {
 
 /** A model's arguments to a tool, as the MCP schema let them through. */
 const AccountTargetSchema = z.lazy(() => z.object({ account: z.string().min(1), harness: z.string().optional() }))
+const ListCursor = z.lazy(() => z.strictObject({ cursor: z.string() }))
 const ToolArgumentsSchema = z.lazy(() => z.record(z.string(), z.json()))
 
 export interface AgentToolDoor {
@@ -282,8 +283,9 @@ export function registerAgentTools(server: McpServer, door: AgentToolDoor, role?
           const caller = door.caller()
           const pages = tool.verb === "list" ? door.pages : undefined
           if (tool.verb === "list" && args.cursor !== undefined) {
-            if (!pages || typeof args.cursor !== "string" || Object.keys(args).length !== 1) throw new Error("Pass the agents_list more object alone on the original grant.")
-            return { content: [{ type: "text" as const, text: pages.read(JSON.stringify([caller, role]), args.cursor) }] }
+            const page = ListCursor.safeParse(args)
+            if (!pages || !page.success) throw new Error("Pass the agents_list more object alone on the original grant.")
+            return { content: [{ type: "text" as const, text: pages.read(JSON.stringify([caller, role]), page.data.cursor) }] }
           }
           const answer = await door.invoke(tool.channel, [caller, { ...filled, ...args }])
           const text = tool.verb === "status" ? JSON.stringify(statusForModel(answer, args["detail"] === true)) : agentToolText(answer, tool.mcp.name)
