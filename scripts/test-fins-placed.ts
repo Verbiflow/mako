@@ -615,7 +615,7 @@ async function refusals(): Promise<void> {
       const shedApex = await bare.world.apex("codex")
       const noRemote = refused(await bare.world.agents.start(shedApex.caller, { brief: { objective: "Look." }, harness: "claude", place: "device:Studio", clientKey: "n", cwd: bare.world.root }))
       assert.equal(noRemote.refused, "place-unavailable")
-      assert.equal(noRemote.why, "Studio doesn't have this project yet, and its repository has no remote Studio can clone. Give it a remote Studio can clone, or leave place out to start it here.", "a project with no remote is refused with why, never as though the device were away")
+      assert.equal(noRemote.why, "Studio doesn't have this project yet, and its repository has no remote Studio can clone. Give it a remote Studio can clone, or use place: here.", "a project with no remote is refused with why, never as though the device were away")
     } finally {
       await bare.close()
     }
@@ -1261,7 +1261,7 @@ async function apiRunTreeKeepsToItsPlaces(): Promise<void> {
     assert.equal(notAccepting.refused, "place-unavailable")
     assert.match(notAccepting.why, /API run \(key "CI"\).*Studio doesn't accept API runs.*Settings › Devices/, notAccepting.why)
     const unnamed = refused(await ask("device:Spare", "spare"))
-    assert.match(unnamed.why, /its key doesn't name Spare\. Leave place out to start it here\./, unnamed.why)
+    assert.match(unnamed.why, /its key doesn't name Spare\. Use place: here to start it locally\./, unnamed.why)
     const theCloud = refused(await ask("cloud", "cloud"))
     assert.equal(theCloud.refused, "place-unavailable", theCloud.why)
     assert.equal(studio.world.store.edges().all.length + spare.world.store.edges().all.length, 0, "nothing started where the key doesn't reach")
@@ -1537,7 +1537,7 @@ async function projectFolderOnAnotherDevice(): Promise<void> {
     try {
       const shedApex = await partial.world.apex("codex")
       const half = refused(await partial.world.agents.start(shedApex.caller, { brief: { objective: "Look." }, harness: "claude", place: "device:Studio", clientKey: "p3", cwd: partial.world.root }))
-      assert.equal(half.why, "Studio doesn't have this project yet, and docs has no remote Studio can clone. Give each a remote Studio can clone, or leave place out to start it here.")
+      assert.equal(half.why, "Studio doesn't have this project yet, and docs has no remote Studio can clone. Give each a remote Studio can clone, or use place: here.")
     } finally {
       await partial.close()
     }

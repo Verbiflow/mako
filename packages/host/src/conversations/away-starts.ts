@@ -171,22 +171,22 @@ export class AwayStarts {
     if (store.queuedSpawns().some((spawn) => spawn.op === op)) return this.queue.queuedAnswer(op, apex, true)
     const places = this.places
     if (!places || apex.away)
-      return refuse(op, "place-unavailable", `This device reaches no other place of the person's now (it isn't signed in to Mako), so a ${FIN_WORD} starts here only. Leave place out.`)
+      return refuse(op, "place-unavailable", `This device reaches no other place of the person's now (it isn't signed in to Mako), so a ${FIN_WORD} starts here only. Use place: here.`)
     // The cloud is a place only once its starts are open (`AgentsDeps.cloudFins`); until then it's refused as it always was.
     const cloud = place === "cloud" ? this.deps.cloudFins : undefined
     if (place === "cloud" && !cloud)
-      return refuse(op, "place-unavailable", `A ${FIN_WORD} can't be placed in the cloud yet: name one of the person's devices with device:<name>, or leave place out to start it here.`)
+      return refuse(op, "place-unavailable", `A ${FIN_WORD} can't be placed in the cloud yet: name one of the person's devices with device:<name>, or use place: here.`)
     // A cloud Fin's Thread is fixed by its op, so every repeat of the start reaches the one Thread.
     const resolved: ResolvedPlace = cloud ? { kind: "away", target: { kind: "cloud", thread: await cloudFinThread(op) }, where: "cloud" } : await places.resolve(place)
     if ("refused" in resolved) return refuse(op, resolved.refused, resolved.why)
     // Omitting place would let the scheduler send this explicit start elsewhere when this host is full.
     if (resolved.kind === "here") return this.engine.admit(apex, { ...input, place: "here" }, start)
     if (this.handoffs.handedOn(apex, input).threads.length)
-      return refuse(op, "conflict", `A Thread can't be attached to a ${FIN_WORD} on another device yet, unless it's a ${FIN_WORD} of yours: its transcript is on this one. Put what it needs in the brief, or leave place out.`)
+      return refuse(op, "conflict", `A Thread can't be attached to a ${FIN_WORD} on another device yet, unless it's a ${FIN_WORD} of yours: its transcript is on this one. Put what it needs in the brief, or use place: here.`)
     const { target, where } = resolved
     // An API run's tree goes only where its key allows, and to a device only while it accepts API runs.
     const unreachable = await this.callers.apiRunRefusalFor(store.apiRun(placingKey(op)) ?? this.callers.bindingOf(apex), target)
-    if (unreachable) return refuse(op, "place-unavailable", `${unreachable} Leave place out to start it here.`)
+    if (unreachable) return refuse(op, "place-unavailable", `${unreachable} Use place: here to start it locally.`)
     const name = placeName(target)
     const offers = cloud ? { harnesses: await cloud.harnesses() } : await places.capabilities(target, where)
     if ("refused" in offers) return refuse(op, offers.refused, offers.why)
@@ -249,7 +249,7 @@ export class AwayStarts {
     // for the day is reached, or its limits can't be read. It waits for those only when asked to.
     const frees = !cloud || freesAsOneEnds(this.room.placeLimit(where))
     if (why && (input.queue === false || (!frees && input.queue !== true)))
-      return refuse(op, "budget", `${capitalized(full ?? `${name} has ${FIN_WORD}s waiting for room`)}.${waitingAhead(waiting)}${this.room.elsewhere(where)} ${frees ? `Leave queue out to have it start when ${name} has room` : "Pass queue: true to have it wait"}, or leave place out to start it here.`)
+      return refuse(op, "budget", `${capitalized(full ?? `${name} has ${FIN_WORD}s waiting for room`)}.${waitingAhead(waiting)}${this.room.elsewhere(where)} ${frees ? `Leave queue out to have it start when ${name} has room` : "Pass queue: true to have it wait"}, or use place: here.`)
     // Its place by the device's own name, so every start there is counted under one key.
     const ruledReasoning = ruled?.settings?.options?.effort ?? ruled?.settings?.options?.reasoning
     const reasoningWord = ruledReasoning !== undefined && ruledReasoning !== true && ruledReasoning !== false ? String(ruledReasoning) : undefined
@@ -276,16 +276,16 @@ export class AwayStarts {
     let cloudAway: CloudAway | undefined
     if (cloud && target.kind === "cloud") {
       // Its source is its folder's: an Apex with none has nothing to start from, and is told so rather than of an "undefined".
-      if (!cwd) return refuse(op, "place-unavailable", `A ${FIN_WORD} in the cloud starts from its project's committed, pushed source, and this Thread has no folder to take it from. Pass cwd, or leave place out to start it here.`)
+      if (!cwd) return refuse(op, "place-unavailable", `A ${FIN_WORD} in the cloud starts from its project's committed, pushed source, and this Thread has no folder to take it from. Pass cwd, or use place: here.`)
       const folder = cwd
       const made = await this.cloudAway(op, apex, asked, tier, harness, target.thread, folder).catch((error) => ({ refused: errorMessage({ error }) }))
       const { branch, base } = asked.workspace ?? {}
       if ("refused" in made)
         return refuse(op, "place-unavailable", branch
-          ? `A ${FIN_WORD} in the cloud on the branch ${branch} starts from that branch's pushed tip in each repository of ${folder}, and it has none: ${made.refused}. Push ${branch} in each, with anything uncommitted or unpushed on it here, or leave place out to start it here.`
+          ? `A ${FIN_WORD} in the cloud on the branch ${branch} starts from that branch's pushed tip in each repository of ${folder}, and it has none: ${made.refused}. Push ${branch} in each, with anything uncommitted or unpushed on it here, or use place: here.`
           : base
-            ? `A ${FIN_WORD} in the cloud from the base ${base} starts from the pushed tip of the branch ${baseBranch(base)} in each repository of ${folder}, and it has none: ${made.refused}. Its machine clones a branch, so a tag or a commit can't be its base: name a branch pushed in each repository, push what ${baseBranch(base)} has here, or leave place out to start it here.`
-            : `A ${FIN_WORD} in the cloud starts from this project's committed, pushed source, and ${folder} isn't one: ${made.refused}. Commit and push it, pass workspace with a branch pushed in each repository, or leave place out to start it here.`)
+            ? `A ${FIN_WORD} in the cloud from the base ${base} starts from the pushed tip of the branch ${baseBranch(base)} in each repository of ${folder}, and it has none: ${made.refused}. Its machine clones a branch, so a tag or a commit can't be its base: name a branch pushed in each repository, push what ${baseBranch(base)} has here, or use place: here.`
+            : `A ${FIN_WORD} in the cloud starts from this project's committed, pushed source, and ${folder} isn't one: ${made.refused}. Commit and push it, pass workspace with a branch pushed in each repository, or use place: here.`)
       cloudAway = made
     }
     const origin = remote ?? cloudAway?.repository.url
@@ -327,7 +327,7 @@ export class AwayStarts {
    * Thread's picker says it (`unclonableLine`), never as though the device were away.
    */
   private async awayCheckout(name: string, cwd: string | undefined, takesProjects: boolean): Promise<{ project: PlaceProject } | { refused: string }> {
-    const leave = "or leave place out to start it here."
+    const leave = "or use place: here."
     if (!cwd) return { refused: `A ${FIN_WORD} on ${name} works in its own folder of this Thread's project, and this Thread has no folder. Pass cwd, ${leave}` }
     const source: FolderSource = await this.deps.folderSource?.(cwd).catch(() => undefined) ?? { kind: "none", why: "no-remote" }
     const members = cloneableMembers(source)
@@ -368,7 +368,7 @@ export class AwayStarts {
     const account = self ? this.deps.owner?.() : undefined
     const owner = account && store.publication(account).sessions.has(apex.session) ? account : undefined
     if (account && !owner)
-      return refuse(op, "access", `This Thread isn't one this device's account holds yet (it's another account's, or the person hasn't confirmed it as theirs), so a ${FIN_WORD} it starts can't run on ${placeName(target)}. Leave place out to start it here.`)
+      return refuse(op, "access", `This Thread isn't one this device's account holds yet (it's another account's, or the person hasn't confirmed it as theirs), so a ${FIN_WORD} it starts can't run on ${placeName(target)}. Use place: here to start it locally.`)
     // A cloud start is reserved, then made into its cloud Thread on its own machine, before it's placed there.
     const cloudAway = queued.away!.cloud
     let folder: string | undefined
@@ -453,7 +453,7 @@ export class AwayStarts {
    */
   private async makeCloud(op: string, away: CloudAway, harness: string, apex: string): Promise<AgentsStartResult | { folder: string }> {
     const cloud = this.deps.cloudFins
-    if (!cloud) return refuse(op, "place-unavailable", `${capitalized(FIN_WORD)}s don't start in the cloud from this device now. Leave place out to start it here.`)
+    if (!cloud) return refuse(op, "place-unavailable", `${capitalized(FIN_WORD)}s don't start in the cloud from this device now. Use place: here to start it locally.`)
     const lost = (step: string, why: string) => {
       this.lostPlacings.add(op)
       return refuse(op, "unavailable", `The account didn't answer the cloud start's ${step}: ${why}`)

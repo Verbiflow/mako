@@ -60,7 +60,7 @@ export function cloudStartRefusal(label: string, placement: CloudUnavailable, ne
  * the person, the nearest harness that runs there or the harness elsewhere (`elsewhere`), so it neither fails
  * silently nor swaps the harness the person named on its own.
  */
-export function harnessCloudRefusal(label: string, placement: CloudUnavailable, nearest: { harness: string; label: string } | undefined, elsewhere = `${label} on this device (leave place out)`): string {
+export function harnessCloudRefusal(label: string, placement: CloudUnavailable, nearest: { harness: string; label: string } | undefined, elsewhere = `${label} on this device (place: here)`): string {
   const offer = nearest ? `${nearest.label} in the cloud (harness: ${nearest.harness}) or ${elsewhere}` : elsewhere
   return `${cloudUnavailableLine(label)}: ${placement.reason} Tell the person, and offer ${offer}.`
 }
