@@ -1176,7 +1176,7 @@ export const AGENT_TOOLS: readonly AgentToolDefinition[] = [
     filled: [],
     mcp: {
       name: "agents_report",
-      description: `Report to the Thread that started you. Put the outcome first. Your lead sees you at work: skip progress but for an answer or a handoff (including fin:<name> in the summary), which wake it, or a wait. Progress alone arms no wake. For a command use wait and end your turn. For review use done with an action. For a decision use done with a question, options and decides. Route ${APEX_WORD} messages through your lead. ${REPORT_FOLLOW_UP_INSTRUCTIONS}`,
+      description: `Report to the Thread that started you. Put the outcome first. Routine progress wakes nobody. For early review while checks run, use progress with handoff.to naming a sibling reviewer, or waitingOn for a pull request until review. Both notify your lead. For a command use wait and end your turn. For completed work needing review use done with an action. For a decision use done with a question, options and decides. Route ${APEX_WORD} messages through your lead. ${REPORT_FOLLOW_UP_INSTRUCTIONS}`,
       fields: {
         status: "done, failed, blocked, needs-input or progress.",
         summary: "What happened, first sentence first; where to read more.",
