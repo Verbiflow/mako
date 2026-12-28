@@ -235,13 +235,16 @@ try {
   for (let i = 0; i < 120; i++)
     requests.push({ ...original, id: String(i), createdAt: i * 1000, text: `Please remember instruction number ${i}` })
   restart(history).prompted("c", "claude")
+  const sizes = new Set<number>()
   for (const harness of ["codex", "claude", "codex"]) {
     restart(history).prompted("c", harness)
     const retained = parseSharedNotes(notes.read(history)!)
-    assert.equal(retained.length, 60)
+    assert.deepEqual(retained.map((note) => note.text), requests.slice(60).map((item) => item.text))
     assert.equal(retained.at(-1)?.text, requests[119]!.text, "trimmed requests stay retired after a switch")
     assert.match(restart(history).take("c", randomUUID())!, /number 119/)
+    sizes.add(readFileSync(join(dirname(notes.path(history)), state)).length - harness.length)
   }
+  assert.equal(sizes.size, 1, "repeated switches over the same history do not grow reminder state")
   requests.push({ ...original, id: "duplicate", text: "PLEASE REMEMBER INSTRUCTION NUMBER 119!" })
   restart(history).prompted("c", "claude")
   rmSync(notes.path(history))
