@@ -236,33 +236,38 @@ const { beginStart, launch } = await import("../src/state/acp-start")
 const { personNow } = await import("../src/state/screen-origin")
 const { accountsStore } = await import("../src/state/accounts")
 const { providerStore, providerProfileKey } = await import("../src/state/providers")
-const starts: [string | undefined, string | undefined][] = []
-const harness = "claude"
-const cwd = "/repo"
-const profile = (model: string) => ({ id: harness, label: harness, available: true, transport: "acp" as const,
-  models: [{ id: model, label: model, options: [] }], settings: { model } })
-providerStore.set({ contexts: { [providerProfileKey(harness, cwd)]: profile("one"), [providerProfileKey(harness, cwd, "b")]: profile("two") } })
-accountsStore.set({ accounts: [{ harness, name: "a", active: true }, { harness, name: "b", active: false }] })
-mock.method(bridge, "liveStart", async (_provider: string, _cwd: string, input: LiveStartOptions) => {
-  starts.push([input.account, input.tuning?.model])
-  const next = snapshot("ask")
-  next.session.id = input.conversationId
-  return next
-})
-for (const name of ["a", "b", "a"]) {
-  chooseStartAccount(harness, { name, label: name })
-  const start = beginStart(personNow(), { harness, cwd, settingsTarget: { kind: "new", harness, cwd }, blocks: [], hiddenUserPrompt: null })
-  assert.ok(await launch(start, {}, "first message"))
-  assert.equal(startAccountStore.get().chosen[harness], undefined)
-}
-assert.deepEqual(starts, [["a", "one"], ["b", "two"], ["a", "one"]])
+const { fixtureHarnesses } = await import("../src/dev/harness-fixtures")
+for (const { provider: harness } of fixtureHarnesses) {
+  const starts: [string | undefined, string | undefined][] = []
+  const cwd = "/repo"
+  const profile = (model: string) => ({ id: harness, label: harness, available: true, transport: "acp" as const,
+    models: [{ id: model, label: model, options: [] }], settings: { model } })
+  providerStore.set({ contexts: { [providerProfileKey(harness, cwd)]: profile("one"), [providerProfileKey(harness, cwd, "b")]: profile("two") } })
+  accountsStore.set({ accounts: [{ harness, name: "a", active: true }, { harness, name: "b", active: false }] })
+  mock.method(bridge, "liveStart", async (provider: string, _cwd: string, input: LiveStartOptions) => {
+    assert.equal(provider, harness)
+    starts.push([input.account, input.tuning?.model])
+    const next = snapshot("ask")
+    next.session.harness = provider
+    next.session.id = input.conversationId
+    return next
+  })
+  for (const name of ["a", "b", "a"]) {
+    chooseStartAccount(harness, { name, label: name })
+    const start = beginStart(personNow(), { harness, cwd, settingsTarget: { kind: "new", harness, cwd }, blocks: [], hiddenUserPrompt: null })
+    assert.ok(await launch(start, {}, "first message"))
+    assert.equal(startAccountStore.get().chosen[harness], undefined)
+  }
+  assert.deepEqual(starts, [["a", "one"], ["b", "two"], ["a", "one"]])
 
-chooseStartAccount(harness, { name: "b", label: "Team" })
-accountsStore.set({ loadedAt: Date.now(), accounts: [{ harness, name: "a", active: true }] })
-const withdrawn = beginStart(personNow(), { harness, cwd, settingsTarget: { kind: "new", harness, cwd }, blocks: [], hiddenUserPrompt: null })
-assert.equal(await launch(withdrawn, {}, "keep this"), false)
-assert.equal(starts.length, 3)
-assert.equal(startAccountStore.get().chosen[harness]?.name, "b", "withdrawing the chosen login never falls through to the default")
+  chooseStartAccount(harness, { name: "b", label: "Team" })
+  accountsStore.set({ loadedAt: Date.now(), accounts: [{ harness, name: "a", active: true }] })
+  const withdrawn = beginStart(personNow(), { harness, cwd, settingsTarget: { kind: "new", harness, cwd }, blocks: [], hiddenUserPrompt: null })
+  assert.equal(await launch(withdrawn, {}, "keep this"), false)
+  assert.equal(starts.length, 3)
+  assert.equal(startAccountStore.get().chosen[harness]?.name, "b", "withdrawing the chosen login never falls through to the default")
+  console.log("PASS: Draft account and model dispatch for", harness)
+}
 console.log("PASS: Draft account and model, pending account moves, and refused moves agree with dispatch")
 console.log("PASS: A session's access shows at once, and nothing is sent under a wider level than chosen while it changes")
 process.exit(0)
