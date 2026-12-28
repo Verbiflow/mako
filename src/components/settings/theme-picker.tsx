@@ -1,5 +1,5 @@
-import { useState, useSyncExternalStore, type KeyboardEvent, type ReactNode } from "react"
-import { ChevronRightIcon } from "lucide-react"
+import { useState, useSyncExternalStore, type CSSProperties, type KeyboardEvent, type ReactNode } from "react"
+import { CheckIcon, ChevronRightIcon } from "lucide-react"
 import { appearanceBackground, appearanceName, appearanceTheme, BACKGROUNDS, builtInTheme, LOOKS, MAKO_THEME, SAVED_THEMES_MAX, type Appearance, type BackgroundId, type SidebarLook, type Theme } from "@mako/host/contracts/appearance"
 import { Action, Segmented } from "@/components/ui/kit"
 import { chosenLook, chosenPart, endPreview, glassAllowed, previewAppearance, sidebarInEffect, THEME_PAINTED } from "@/state/appearance"
@@ -48,7 +48,7 @@ export function ThemePicker({ appearance, saved, onChoose, onSave, onUndo, sideb
   const own: Card[] = [...saved, ...(unsaved ? [unsaved] : [])].map((theme) => ({ name: theme.name, theme, builtIn: false, background, sidebar, ...(theme === unsaved && { unsaved: true as const }) }))
   const cards = [...presets, ...own]
   // The chosen card wears what's in effect, customized or not; what Reset puts back is its own.
-  const chosenCard = cards.find((card) => card.name === current)
+  const chosenCard = cards.find((card) => card.name === current && card.builtIn === !appearance?.custom)
   const customized = chosenCard?.builtIn === true && (chosenCard.background !== background || chosenCard.sidebar !== sidebar)
   const choose = (card: Card) => {
     endPreview()
@@ -59,7 +59,7 @@ export function ThemePicker({ appearance, saved, onChoose, onSave, onUndo, sideb
     endPreview()
     onSave(saved.filter((theme) => theme.name !== card.name))
     // SAFETY: Mako's own look is the first of `LOOKS`.
-    if (card.name === current) choose(presets[0]!)
+    if (card === chosenCard) choose(presets[0]!)
   }
   const glassHere = glassAllowed(appearanceTheme(appearance ?? undefined))
 
@@ -67,14 +67,15 @@ export function ThemePicker({ appearance, saved, onChoose, onSave, onUndo, sideb
     <div className="flex flex-col gap-3" data-theme-picker>
       <Tiles label="Theme">
         {cards.map((card) => {
-          const selected = card.name === current
+          const selected = card === chosenCard
+          const label = !card.builtIn && builtInTheme(card.name) ? `${card.name} (custom)` : card.name
           return (
             <Tile
-              key={card.name}
-              name={card.name}
-              title={card.unsaved ? `${card.name} (not kept)` : card.name}
+              key={`${card.builtIn}:${card.name}`}
+              name={label}
+              title={card.unsaved ? `${label} (not kept)` : label}
               selected={selected}
-              first={card.name === MAKO_THEME}
+              first={!chosenCard && card.name === MAKO_THEME}
               onPreview={() => previewAppearance({ theme: card.theme, background: card.background, sidebar: card.sidebar })}
               onChoose={() => choose(card)}
               onForget={card.builtIn || card.unsaved ? undefined : () => forget(card)}
@@ -163,7 +164,6 @@ function BackgroundPicker({ appearance, onChoose }: Pick<ThemeProps, "appearance
           name={background.name}
           title={background.moves ? `${background.name}, moving` : background.name}
           selected={background.id === current}
-          first={background.id === BACKGROUNDS[0].id}
           onPreview={() => previewAppearance({ background: background.id })}
           onChoose={() => choose(background.id)}
         >
@@ -208,7 +208,7 @@ function Tiles({ label, children }: { label: string; children: ReactNode }) {
       role="listbox"
       aria-label={label}
       aria-orientation="horizontal"
-      className="flex flex-wrap gap-2"
+      className={label === "Theme" ? "theme-grid grid gap-3" : "flex flex-wrap gap-2"}
       onKeyDown={keys}
       onPointerLeave={endPreview}
       onBlur={(event) => {
@@ -220,12 +220,12 @@ function Tiles({ label, children }: { label: string; children: ReactNode }) {
   )
 }
 
-function Tile({ name, title, selected, first, onPreview, onChoose, onForget, wide = false, children }: {
+function Tile({ name, title, selected, first = false, onPreview, onChoose, onForget, wide = false, children }: {
   name: string
   title: string
   selected: boolean
   /** Takes the row's focus when nothing in it is chosen. */
-  first: boolean
+  first?: boolean
   onPreview: () => void
   onChoose: () => void
   onForget?: () => void
@@ -241,8 +241,8 @@ function Tile({ name, title, selected, first, onPreview, onChoose, onForget, wid
       tabIndex={selected || first ? 0 : -1}
       data-theme-option={name}
       title={title}
-      onPointerEnter={onPreview}
-      onFocus={onPreview}
+      onPointerEnter={(event) => { if (event.pointerType !== "touch") onPreview() }}
+      onFocus={(event) => { if (event.currentTarget.matches(":focus-visible")) onPreview() }}
       onClick={onChoose}
       onKeyDown={(event) => {
         if (event.key === "Enter" || event.key === " ") {
@@ -253,18 +253,21 @@ function Tile({ name, title, selected, first, onPreview, onChoose, onForget, wid
           onForget()
         }
       }}
-      className={cn("group flex cursor-pointer flex-col items-center gap-1 outline-none", wide ? "w-24" : "w-16")}
+      className={cn("group flex cursor-pointer flex-col items-center gap-1 outline-none", wide ? "min-w-0" : "w-16")}
     >
       <span
         className={cn(
-          "flex overflow-hidden outline-offset-2 group-focus-visible:outline-2 group-focus-visible:outline-ring",
-          wide ? "h-14 w-24" : "size-12",
+          "flex overflow-hidden outline-offset-2 group-focus-visible:outline-2 group-focus-visible:outline-sea",
+          wide ? "h-14 w-full" : "size-12",
           selected ? "outline-2 outline-foreground" : "outline-1 outline-hairline group-hover:outline-ring"
         )}
       >
         {children}
       </span>
-      <span className={cn("max-w-full truncate text-label", selected ? "text-foreground" : "text-muted-foreground")}>{name}</span>
+      <span className={cn("flex max-w-full items-center gap-1 text-label", selected ? "font-medium text-foreground" : "text-muted-foreground")}>
+        {selected ? <CheckIcon aria-hidden className="size-3 shrink-0" /> : null}
+        <span className="truncate">{name}</span>
+      </span>
     </div>
   )
 }
@@ -274,19 +277,27 @@ function Tile({ name, title, selected, first, onPreview, onChoose, onForget, wid
  * or solid, and a pane with its background, a line of text and the accent's mark.
  */
 function Miniature({ mode, background, sidebar }: { mode: Theme["dark"]; background: BackgroundId; sidebar: SidebarLook }) {
-  const glass = sidebar === "glass"
+  // Keep the artwork independent of the palette being previewed on the rest of the page.
+  const colours: CSSProperties & Record<`--${string}`, string> = {
+    "--shell": mode.background,
+    "--surface": mode.surface,
+    "--foreground": mode.text,
+    "--sea": mode.accent,
+    "--fin-glint": mode.accent,
+  }
   return (
-    <span aria-hidden className="relative flex size-full" style={{ background: mode.background }} data-theme-miniature={sidebar}>
-      {glass ? <span className="absolute inset-0" style={{ background: `radial-gradient(90% 70% at 0% 0%, color-mix(in oklab, ${mode.accent} 45%, transparent), transparent 75%), radial-gradient(80% 50% at 10% 100%, color-mix(in oklab, ${mode.text} 22%, transparent), transparent 75%)` }} /> : null}
-      <span className="relative flex w-5 shrink-0 flex-col gap-1 p-1">
-        {[0, 1, 2].map((row) => <span key={row} className="h-0.5 w-full opacity-50" style={{ background: mode.text }} />)}
+    <span aria-hidden className="theme-miniature relative flex size-full" style={colours} data-theme-miniature={sidebar}>
+      <span className="flex w-1/4 flex-col gap-1 px-1 pt-2">
+        <span className="h-1 bg-sea" />
+        <span className="h-0.5 bg-foreground opacity-60" />
+        <span className="h-0.5 w-2/3 bg-foreground opacity-40" />
       </span>
-      <span className="relative m-1 ml-0 flex flex-1 flex-col justify-between overflow-hidden p-1" style={{ background: mode.surface }}>
-        <span className="relative z-10 flex items-center gap-1">
-          <span className="h-0.5 flex-1" style={{ background: mode.text }} />
-          <span className="size-1.5 rounded-full" style={{ background: mode.accent }} />
+      <span className="relative my-1 mr-1 flex flex-1 flex-col overflow-hidden bg-surface">
+        <span className="flex items-center gap-1 p-1.5">
+          <span className="h-0.5 w-1/2 bg-foreground" />
+          <span className="ml-auto size-2 rounded-full bg-sea" />
         </span>
-        <span className="background-tile absolute inset-x-0 bottom-0 h-1/2" data-background={background} />
+        <span className="background-tile flex-1" data-background={background} />
       </span>
     </span>
   )

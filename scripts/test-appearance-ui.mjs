@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { spawn } from "node:child_process"
-import { mkdir, writeFile } from "node:fs/promises"
+import { mkdir, realpath, writeFile } from "node:fs/promises"
 import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { manualDevUpdates } from "../electron/dev-updates.mjs"
@@ -30,7 +30,12 @@ if (process.versions.electron) {
     cacheDir: join(root, "cache"),
     define: { "import.meta.env.MAKO_MANUAL_RELOAD": "true" },
     plugins: [manualDevUpdates()],
-    server: { host: "127.0.0.1", port: 0 },
+    server: {
+      host: "127.0.0.1",
+      port: process.env.MAKO_THREAD_PORT ? Number(process.env.MAKO_THREAD_PORT) + 3 : 0,
+      // A shared install symlinks Geist outside this checkout.
+      fs: { allow: [resolve("."), await realpath("node_modules/@fontsource-variable/geist/files")] },
+    },
   })
   await server.listen()
   await writeFile(join(root, "package.json"), JSON.stringify({ name: "mako-appearance-check", main: fileURLToPath(import.meta.url) }))
@@ -77,6 +82,17 @@ async function checkWindows() {
 
   for (const window of [first, second]) {
     await navigate(window, `${base}?mock&plugins=none`)
+    // Cold Vite imports belong to startup, under the Electron guard. Start timing the render once they finish.
+    guard.at("loading the desk")
+    await evaluate(window, `new Promise((done) => {
+      const observer = new PerformanceObserver((list) => {
+        if (list.getEntriesByName("mako:desk-loaded").length) {
+          observer.disconnect()
+          done(true)
+        }
+      })
+      observer.observe({ type: "mark", buffered: true })
+    })`)
     await until(window, "document.querySelector('[data-rail-threads-heading]') !== null", "the rail draws")
   }
   first.webContents.debugger.attach("1.3")
@@ -88,6 +104,11 @@ async function checkWindows() {
   await evaluate(first, "window.dispatchEvent(new CustomEvent('mako:settings', { detail: 'appearance#palette' })), true")
   await until(first, "document.querySelector('[data-theme-option=\"Abyss\"]') !== null", "the palette picker draws")
 
+  const coral = "getComputedStyle(document.querySelector('[data-theme-option=Coral] .background-tile')).getPropertyValue('--sea').trim()"
+  const coralDark = await evaluate(first, coral)
+  assert.match(coralDark, / 26\)$/, "Coral's miniature uses its own accent")
+  assert.equal(await evaluate(first, "document.querySelectorAll('[data-theme-option]').length"), 12)
+
   // Pointed at: shown in its own window only, and put back once the pointer leaves.
   await first.webContents.debugger.sendCommand("Input.dispatchMouseEvent", { type: "mouseMoved", ...(await evaluate(first, "(() => { const box = document.querySelector('[data-theme-option=\"Kelp\"]').getBoundingClientRect(); return { x: box.x + box.width / 2, y: box.y + 10 } })()")) })
   await until(first, `getComputedStyle(document.documentElement).getPropertyValue('--shell').trim() !== ${JSON.stringify(mako)}`, "a preview on the pointer")
@@ -98,6 +119,8 @@ async function checkWindows() {
 
   await press(first.webContents, '[data-theme-option="Abyss"]')
   await until(first, "document.querySelector('[data-theme-option=\"Abyss\"]')?.getAttribute('aria-selected') === 'true'", "Abyss is chosen")
+  assert.equal(await evaluate(first, coral), coralDark, "a choice leaves other miniatures alone")
+  assert.equal(await evaluate(first, `document.querySelectorAll('[data-theme-option][tabindex="0"]').length`), 1)
   const abyss = await shell(first)
   assert.notEqual(abyss, mako, "the first window wears Abyss")
   await until(second, `getComputedStyle(document.documentElement).getPropertyValue('--shell').trim() === ${JSON.stringify(abyss)}`, "the second window wears it too")
@@ -107,17 +130,28 @@ async function checkWindows() {
   assert.equal(tokens["--mako-bg"], abyss, "a shown page's background is the palette's")
   assert.deepEqual(Object.entries(tokens).filter(([, value]) => !value).map(([name]) => name), [], "every token a page reads has a value")
   await capture(first, "appearance-dark.png")
-  await evaluate(first, "import('/src/state/prefs.ts').then(({ prefsStore }) => (prefsStore.set({ theme: 'light' }), true))")
+  await press(first.webContents, '[role=dialog] button[aria-pressed]', { text: "Light" })
   await until(first, "document.documentElement.classList.contains('light') && [...document.querySelectorAll('[role=dialog] button[aria-pressed=true]')].some((button) => button.textContent === 'Light')", "the light mode")
+  assert.notEqual(await evaluate(first, coral), coralDark, "miniatures follow mode")
   await capture(first, "appearance-light.png")
 
-  // The next account has neither a palette nor a mode. Reset the window without publishing either default.
-  await evaluate(first, "import('/src/state/account-preferences.ts').then(({ applyPreferences }) => applyPreferences({}))")
+  // Change accounts through the mock host so both windows hear each snapshot together.
+  const original = await evaluate(first, "window.mako.preferences()")
+  assert.equal(original.theme, "light")
+  assert.equal(original.appearance?.theme, "Abyss")
+  const switchAccount = (values) => evaluate(first, `(() => {
+    const host = new BroadcastChannel("mako.mock.preferences")
+    host.postMessage(${JSON.stringify(values)})
+    host.close()
+    return true
+  })()`)
+  await switchAccount({})
   await until(first, "!document.documentElement.classList.contains('light') && document.querySelector('[data-theme-option=Mako]')?.getAttribute('aria-selected') === 'true'", "an empty account uses the default look")
   assert.equal(await shell(first), mako)
   await capture(first, "appearance-empty-account.png")
-  await evaluate(first, "import('/src/state/account-preferences.ts').then(async ({ applyPreferences }) => applyPreferences(await window.mako.preferences()))")
+  await switchAccount(original)
   await until(first, "document.documentElement.classList.contains('light') && document.querySelector('[data-theme-option=Abyss]')?.getAttribute('aria-selected') === 'true'", "returning to the original account restores its look")
+  await until(second, "document.documentElement.classList.contains('light') && document.getElementById('mako-theme')?.textContent.includes('--shell:')", "both windows return to the original account")
 
   // Back to Mako's own: the palette's tokens go from both, its glass chrome stays.
   await press(first.webContents, '[data-theme-option="Mako"]')
@@ -125,6 +159,10 @@ async function checkWindows() {
   assert.equal(await evaluate(second, "document.getElementById('mako-theme')?.textContent"), "[data-chrome]{background-color:transparent}", "glass, the one rule left")
   console.log("PASS: Mako's own palette takes the palette's tokens away in both windows")
 
+  // Leave the two-window fixture before the independent glass and populated Thread checks.
+  await navigate(second, "about:blank")
+  await evaluate(first, "window.mako.setPreference('theme', 'dark')")
+  await until(first, "!document.documentElement.classList.contains('light')", "dark glass")
   // Glass: the background behind the whole window, the title bar and the sidebars clear over it.
   const transparency = (value) => first.webContents.debugger.sendCommand("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-transparency", value }] })
   const titleBar = "getComputedStyle(document.querySelector('[data-window-shell] header[data-chrome]')).backgroundColor"
@@ -134,9 +172,12 @@ async function checkWindows() {
   await until(first, "document.querySelector('[data-window-shell] > .window-backdrop[data-background=\"aurora\"]') !== null", "the background behind the whole window")
   assert.equal(await evaluate(first, titleBar), "rgba(0, 0, 0, 0)", "the title bar is clear over it")
   assert.equal(await evaluate(first, "document.getAnimations().filter((animation) => animation.effect?.target?.closest?.('.window-backdrop')).length"), 0, "and nothing in it moves")
+  const frost = "getComputedStyle(document.querySelector('[data-window-shell] header[data-chrome]')).backdropFilter"
+  assert.match(await evaluate(first, frost), /blur/)
   await capture(first, "appearance-glass-dark.png")
   // Reduce transparency sets only the default: a choice of glass stands, and none chosen is solid.
   await transparency("reduce")
+  assert.equal(await evaluate(first, frost), "none", "Reduce transparency removes the title bar filter")
   assert.ok(await evaluate(first, "document.querySelector('.window-backdrop') !== null"), "glass the person chose stays under Reduce transparency")
   await evaluate(first, "import('/src/state/prefs.ts').then(({ prefsStore }) => (prefsStore.set({ appearance: { theme: 'Dusk', background: 'aurora' } }), true))")
   await until(first, "document.querySelector('.window-backdrop') === null", "none chosen: solid under Reduce transparency")
@@ -157,13 +198,16 @@ async function checkWindows() {
   console.log("PASS: glass shows the background through the chrome, stays when chosen under Reduce transparency, and Customize's Solid and Reset work")
 
   // A populated Thread has several nested surfaces. An opaque one would hide the engraving again.
+  await navigate(first, "about:blank")
   await navigate(second, `${base}?mock&plugins=none&app=apex&turns=12`)
   await until(second, "!!document.querySelector('[data-apex-row]')", "a populated rail")
   await press(second.webContents, "[data-apex-row]")
   await until(second, "document.querySelectorAll('[data-transcript-viewport] [data-exchange]').length > 1", "a populated conversation")
-  const driftwood = (sidebar) => evaluate(second, `import('/src/state/prefs.ts').then(({ prefsStore }) => (prefsStore.set({ theme: 'dark', appearance: { theme: 'Driftwood', background: 'engraving', sidebar: '${sidebar}' } }), true))`)
+  // Each mock preference write announces a full snapshot. Change one at a time, as the controls do.
+  await evaluate(second, "window.mako.setPreference('theme', 'dark')")
+  const driftwood = (sidebar) => evaluate(second, `window.mako.setPreference('appearance', { theme: 'Driftwood', background: 'engraving', sidebar: '${sidebar}' })`)
   await driftwood("glass")
-  await until(second, "!!document.querySelector('.window-backdrop[data-background=engraving]')", "Driftwood's engraving")
+  await until(second, "document.getElementById('mako-theme')?.textContent.includes('--shell:') && !!document.querySelector('.window-backdrop[data-background=engraving]')", "Driftwood's engraving")
   const colour = (selector) => evaluate(second, `getComputedStyle(document.querySelector('${selector}')).backgroundColor`)
   const clear = "rgba(0, 0, 0, 0)"
   await capture(second, "appearance-engraving.png")

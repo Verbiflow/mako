@@ -21,7 +21,7 @@ five seeds at the same lightness, never the status, syntax, ANSI or diff hues. `
   them. `npm run lint` refuses a full `border` class outside the content edges `eslint.config.js` lists.
 - **Three elevations, and shadows only where something stands above.** Each is a shadow in the look's own ink
   (`--shadow-ink`: the shell taken toward black in the dark, the text colour faint in the light) and a 0.5px edge in
-  its text colour, so the six looks carry it with no token of their own; dark mode adds a rim light along the top.
+  its text colour, so all looks carry it with no token of their own; dark mode adds a rim light along the top.
   - `--elevation-surface` (`.card`): the workbench's pane resting on the shell, a breath of shadow and the hairline.
   - `--elevation-raised` (`.raised-panel`, on `--raised`): what stands over the conversation and belongs to it. Every
     ask over the composer (a Fin's, an approval, a question, a proposal, a setup ask, a recipe to approve), the notice
@@ -201,3 +201,19 @@ that mends it: read again, preview again, start a Git repository, close a file t
 (`MendLine` in `ui/kit.tsx`, `lib/mend.ts`). A view that showed something keeps it through a read that failed, with its
 age. The raw cause goes to the log, never on screen, and a failure nobody can act on goes only there. A failure isn't
 drawn in the diff's `--removed`; that hue is a removed line.
+
+## Theme choices
+
+Settings › Appearance offers twelve palettes. Coral pairs terracotta with waves, Lagoon puts jade over blue water,
+Iris lights violet over indigo, Honey warms the engraving with amber, Fern uses greens on a still field and Orchid
+sets rose against a silver sea. The original six palettes and the default stay the same. Each palette has light and
+dark colours. Mode switches between them or follows the system.
+
+A saved palette keeps its colours if a new built-in shares its name. The picker marks that copy as custom.
+
+The picker shows each palette in the current mode with its own artwork and accent. Point or use the arrow keys
+to preview in one window. Click or press Enter to apply the theme. The check mark identifies the saved choice.
+
+Glass keeps one still scene behind the desk. Where supported, only the title bar blurs that scene. Reduce
+transparency turns off the blur and defaults to Solid. An explicit Glass choice keeps the still scene.
+The picker adds no animation and the empty Thread respects Reduce motion.
