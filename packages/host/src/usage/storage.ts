@@ -110,6 +110,9 @@ export interface HarnessStorage {
   last(): StorageCollection | undefined
 }
 
+/** A grouped item can lose some Sessions before another one must stay. */
+export type ReclaimResult = true | string | { removedBytes: number; keptReason: string }
+
 /**
  * A store of Mako's whose folders belong to Threads, projects or turns, and which knows when each is expendable
  * (`ReclaimClass`). Its `reclaim` looks at each item again before removing it and keeps what no longer qualifies.
@@ -122,7 +125,7 @@ export interface StorageReclaimer {
    */
   owns?(item: ReclaimItem): boolean
   items(): Promise<ReclaimItem[]>
-  reclaim(items: readonly ReclaimItem[], consent: "now" | "approve"): Promise<Map<string, true | string>>
+  reclaim(items: readonly ReclaimItem[], consent: "now" | "approve"): Promise<Map<string, ReclaimResult>>
 }
 
 interface StorageDeps {
@@ -304,7 +307,12 @@ export class MakoStorage {
       for (const item of items) {
         const result = results.get(item.id) ?? "Its store is unavailable on this host."
         if (result === true) outcome.removed.push(item)
-        else outcome.kept.push({ ...item, class: "keep", reason: result })
+        else if (typeof result === "string") outcome.kept.push({ ...item, class: "keep", reason: result })
+        else {
+          // Keep the original item in the plan. Only the completed part counts toward freed space.
+          outcome.removed.push({ ...item, id: `${item.id}:removed`, bytes: result.removedBytes })
+          outcome.kept.push({ ...item, class: "keep", bytes: null, reason: result.keptReason })
+        }
       }
     }
     for (const path of outcome.removed.flatMap((item) => item.parts ?? [item.path])) this.#sizes.delete(path)

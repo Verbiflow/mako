@@ -1,3 +1,4 @@
+import type { ReclaimResult } from "./storage.js"
 import { readFileSync } from "node:fs"
 import { z } from "zod"
 import { ColdStateSchema, type ColdOutcome, type HeldQuery } from "@mako/sessions/scoped-uploads"
@@ -244,8 +245,8 @@ export class ColdRecords {
   }
 
   /** The cold Threads asked for: each looked at again, and its Sessions' records gone where the account holds them whole. */
-  async reclaim(items: readonly ReclaimItem[]): Promise<Map<string, true | string>> {
-    const outcome = new Map<string, true | string>()
+  async reclaim(items: readonly ReclaimItem[]): Promise<Map<string, ReclaimResult>> {
+    const outcome = new Map<string, ReclaimResult>()
     if (!items.length) return outcome
     const unavailable = await this.#deps.unavailable()
     const plan = unavailable ? undefined : await this.#cold(new Set(items.map(item => item.id.slice(PREFIX.length))))
@@ -258,21 +259,28 @@ export class ColdRecords {
     return outcome
   }
 
-  async #take(thread: string, sessions: ColdSession[], beforeMs: number, days: number, background: boolean): Promise<true | string> {
+  async #take(thread: string, sessions: ColdSession[], beforeMs: number, days: number, background: boolean): Promise<ReclaimResult> {
+    const results: ColdOutcome[] = []
+    let stopped: string | undefined
     try {
       // Account verification can outlast a settings change, even between siblings in a manual request.
-      const results: ColdOutcome[] = []
       for (const session of sessions) {
-        if (await this.#deps.hotDays() !== days) return "The quiet period changed. Review storage again."
+        if (await this.#deps.hotDays() !== days) {
+          stopped = "The quiet period changed. Review storage again."
+          break
+        }
         results.push(...await this.#deps.evict(this.#queries([session], beforeMs, background), true))
       }
-      const went = results.filter(each => each.state === "evicted")
-      if (!went.length) return results.find(each => each.state === "kept")?.why ?? "Its records were already in the account."
-      logOutcome({ area: "cold-records", op: "move records", outcome: "ok", ids: { thread }, fields: { sessions: went.length, bytes: went.reduce((total, each) => total + each.bytes, 0), kept: results.filter(each => each.state === "kept").length } })
-      return true
     } catch (error) {
-      return error instanceof Error ? error.message : "Its records couldn't go to the account; they stay."
+      stopped = error instanceof Error ? error.message : "The remaining records could not be verified."
     }
+    const went = results.filter(each => each.state === "evicted")
+    const why = stopped ?? results.find(each => each.state === "kept")?.why ?? "Its records were already in the account."
+    if (!went.length) return why
+    const bytes = went.reduce((total, each) => total + each.bytes, 0)
+    const kept = sessions.length - went.length
+    logOutcome({ area: "cold-records", op: "move records", outcome: "ok", ids: { thread }, fields: { sessions: went.length, bytes, kept } })
+    return kept ? { removedBytes: bytes, keptReason: why } : true
   }
 
   /** A short slice while a backlog remains, at most one new round per hour. */
@@ -354,8 +362,8 @@ export class ColdRecords {
       if (!session) continue
       attempted++
       const result = await this.#take(thread, [session], beforeMs, days, true)
-      this.#verdicts.set(key, result === true ? { thread, state: "evicted", at: this.#now() } : { thread, state: "kept", why: result, at: this.#now() })
-      if (result === true) went.add(thread)
+      this.#verdicts.set(key, typeof result !== "string" ? { thread, state: "evicted", at: this.#now() } : { thread, state: "kept", why: result, at: this.#now() })
+      if (typeof result !== "string") went.add(thread)
       else logOutcome({ area: "cold-records", op: "move records", outcome: "skipped", reason: "kept", ids: { thread, session: session.nativeId }, fields: { why: result } })
     }
     await this.#save()

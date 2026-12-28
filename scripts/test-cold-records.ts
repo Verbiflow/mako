@@ -124,10 +124,16 @@ for (const days of [0, 30, null]) {
     assert.deepEqual(background.asked.filter(call => call.evict).flatMap(call => call.sessions.map(s => s.nativeId)), ["n-1"])
 
     const manual = fixture([], [{ thread: "t-quiet", harness: "codex", nativeId: "sibling", path: "/s/sibling", updatedAt: iso(NOW - 15 * DAY) }])
-    const items = await manual.cold.items()
+    const storage = new MakoStorage({ roots: [], collectors: () => [], emit: () => {}, reclaimers: () => [manual.cold] })
+    const { items } = await storage.plan()
     assert.equal(items.length, 2)
     manual.changeAfterTake(days)
-    await manual.cold.reclaim(items)
+    const report = await storage.reclaim("now", items.map(item => item.id))
+    assert.deepEqual(report.removed.map(item => item.bytes), [1000])
+    assert.equal(report.freedBytes, 1000)
+    assert.equal(report.kept.length, 2)
+    assert.match(report.kept[0].reason, days === null ? /Unreadable policy/ : /quiet period changed/)
+
     assert.deepEqual(manual.asked.filter(call => call.evict).flatMap(call => call.sessions.map(s => s.nativeId)), ["sibling"])
   })
 }

@@ -13,6 +13,8 @@ on the host, shared by its profiles. Another device has its own file. A missing 
 default. Unreadable settings stop Session and worktree cleanup. Before each Session eviction, even
 between two Sessions of the same Thread, Mako reads the quiet period again. A change or a
 read failure blocks the next removal. A removal already handed to the catalog can finish.
+If a manual cleanup stops partway through a Thread, the report counts completed removals
+and keeps the remaining Sessions in the preview with the reason they stayed.
 The same check protects an ended agent just before its local store is retired. The report shows the three
 largest measured folders alongside disk usage. Clones can share blocks, so folder sizes
 do not predict how much free space cleanup will return.
