@@ -1,8 +1,10 @@
+import { createHash } from "node:crypto"
+import { stableJsonText } from "../contracts/automations.js"
 import { WAIT_LIMIT_MS } from "../contracts/agent-tools.js"
 import { pullKey, pullRef } from "../contracts/agents.js"
 import type { TurnWaitInput, TurnWaitOn } from "../contracts/thread-tools.js"
 import { WAIT_ITEMS_MAX } from "../contracts/wait-commands.js"
-import { turnWaitItemKey } from "../contracts/turn-waits.js"
+import { turnWaitItemKey, WAIT_EVERY_S } from "../contracts/turn-waits.js"
 
 /** Both the tool and host reject filters that could make cancelling the current wait look selective. */
 export function waitInputError(input: TurnWaitInput): string | undefined {
@@ -50,4 +52,15 @@ function selector(item: TurnWaitOn): string | undefined {
   if (item.cwd !== undefined && (!item.cwd.trim() || item.cwd.length > 4096)) return undefined
   if ("passes" in item) return `condition:${item.device ?? ""}:${item.passes}`
   return JSON.stringify([item.device, item.cwd, item.run])
+}
+
+/** Object order and alternate spellings of the same pull must not change a retry's intent. */
+export function waitDigest(input: TurnWaitInput): string {
+  const on = input.on?.map((item) => {
+    if ("pull" in item) return { ...item, pull: pullKey(pullRef(item.pull)!) }
+    if ("passes" in item) return { ...item, every: item.every ?? WAIT_EVERY_S.usual }
+    return item
+  })
+  const intent = { description: input.description?.trim(), on: on ?? [], seconds: input.seconds, at: input.at === undefined ? undefined : Date.parse(input.at), returnWhen: input.returnWhen ?? "any" }
+  return createHash("sha256").update(stableJsonText(intent)).digest("hex")
 }

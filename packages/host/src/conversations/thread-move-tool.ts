@@ -336,6 +336,7 @@ function builtThreadToolSchema(tool: ThreadToolDefinition): z.ZodType {
   }
   if (tool.channel !== "mako:turn-wait") return schema
   // A loose union accepts the first matching event and silently drops the rest, even a command's destination.
+  const wait = hostCallSchema("mako:turn-wait").def.items[1]
   const on = generated.properties?.on
   const items = on && on !== true ? on.items : undefined
   if (!items || items === true || Array.isArray(items) || !items.anyOf) throw new Error("wait needs a union of events")
@@ -344,7 +345,7 @@ function builtThreadToolSchema(tool: ThreadToolDefinition): z.ZodType {
     error: 'Use one event per object in on, e.g. {run: "npm test"}. For a remote command include device in that object. Choose fin, pull, check, device with ask, run, job or passes.',
   })
   return schema.strict().extend({ on: z.array(event).optional().describe(tool.mcp.fields.on!) }).superRefine((value, context) => {
-    const message = waitInputError(input.parse(value))
+    const message = waitInputError(wait.parse(value))
     if (message) context.addIssue({ code: "custom", message })
   })
 }

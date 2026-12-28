@@ -20,7 +20,7 @@ export const HELD_BY_TABLE = new Map<string, "edges" | "threads" | "both" | "nei
   limit_notices: "neither", locators: "neither", moves: "neither", operations: "neither", placement_changes: "neither", principals: "neither",
   retired_worktrees: "neither", store_meta: "neither", store_migrations: "neither", thread_environments: "neither", thread_places: "neither",
   thread_api_runs: "neither", thread_issues: "neither", thread_marks: "neither", thread_purposes: "neither", thread_reports: "neither", thread_splits: "neither", thread_worktree_repositories: "neither",
-  thread_worktrees: "neither", title_changes: "neither", title_exchanges: "neither", turn_waits: "neither",
+  thread_worktrees: "neither", title_changes: "neither", title_exchanges: "neither", turn_waits: "neither", wait_starts: "neither",
 }))
 
 /** The tables a Session's execution is read from (`executionsOf`): its row, its Session's merges, its move. */
@@ -372,6 +372,8 @@ CREATE TABLE IF NOT EXISTS agent_pull_wakes (
   wait TEXT PRIMARY KEY, child_thread TEXT NOT NULL, record TEXT NOT NULL, at INTEGER NOT NULL, delivered_at INTEGER);
 CREATE INDEX IF NOT EXISTS agent_pull_wakes_waiting ON agent_pull_wakes(at) WHERE delivered_at IS NULL;
 CREATE TABLE IF NOT EXISTS fin_pulls (pull TEXT PRIMARY KEY, child_thread TEXT NOT NULL, record TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS wait_starts (
+  id TEXT PRIMARY KEY, digest TEXT NOT NULL, dispatched INTEGER NOT NULL, jobs TEXT NOT NULL DEFAULT '[]', answer TEXT);
 CREATE TABLE IF NOT EXISTS turn_waits (
   id TEXT PRIMARY KEY, conversation TEXT NOT NULL, state TEXT NOT NULL, record TEXT NOT NULL, at INTEGER NOT NULL,
   request TEXT, delivered_at INTEGER);

@@ -86,28 +86,8 @@ export class WaitScripts {
   readonly #watching = new Map<string, { wait: string; conversation: string; item: ScriptItem; stop: AbortController }>()
   /** Each condition's last try, by wait and item: what a wait whose time ran out says of it. */
   readonly #lastTry = new Map<string, WaitTry>()
-  /** Starts under way or answered, by who asked and their key: a call made again never runs its command twice. */
-  readonly #started = new Map<string, Promise<TurnWaitResult>>()
-
   constructor(deps: WaitScriptsDeps) {
     this.#deps = deps
-  }
-
-  /** One start under its caller's key: a repeat gets the first one's answer. One that armed nothing is forgotten, so it can be made again. */
-  async once(key: string, start: () => Promise<TurnWaitResult>): Promise<TurnWaitResult> {
-    const known = this.#started.get(key)
-    if (known) return known
-    const starting = start()
-    this.#started.set(key, starting)
-    if (this.#started.size > 256) this.#started.delete(this.#started.keys().next().value!)
-    const forget = () => void this.#started.delete(key)
-    return starting.then((answer) => {
-      if ("refused" in answer || answer.outcome === "asked") forget()
-      return answer
-    }, (error: Error) => {
-      forget()
-      throw error
-    })
   }
 
   sameAccess(conversation: string, tier: AccessTier | undefined): boolean {
@@ -159,7 +139,7 @@ export class WaitScripts {
    * Tries each condition once and starts each command, after `check` let them go: what the wait names, and what's met
    * already. A script that can't run is refused with its error now, before any command starts.
    */
-  async prepare(conversation: string, thread: string, scripts: readonly (readonly [number, TurnWaitScript])[], options: { allowed: boolean; description: string; jobs: Map<number, ScriptItem> }): Promise<Refused | PreparedScripts> {
+  async prepare(conversation: string, thread: string, scripts: readonly (readonly [number, TurnWaitScript])[], options: { allowed: boolean; description: string; jobs: Map<number, ScriptItem>; started?(item: ProcessItem): void }): Promise<Refused | PreparedScripts> {
     const items = options.jobs
     const met: Record<string, TurnWaitMet> = {}
     const began = this.#deps.now()
@@ -191,6 +171,7 @@ export class WaitScripts {
       }
       items.set(index, item)
       started.push(item)
+      options.started?.(item)
     }
     // One quick to end is answered now, with its output, rather than with another turn.
     const quick = AbortSignal.timeout(this.#deps.quickMs ?? QUICK_MS)

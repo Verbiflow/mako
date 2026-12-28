@@ -3,17 +3,27 @@ import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import type { TurnWaitInput } from "@mako/host/contracts/thread-tools"
+import { turnWaitId } from "@mako/host/conversations/turn-waits"
+import { waitDigest } from "@mako/host/conversations/wait-admission"
 import { WaitRuns } from "@mako/host/workspaces/wait-runs"
 import { AgentsWorld } from "./lib/agents-world.ts"
 
 const root = mkdtempSync(join(tmpdir(), "wait-admission-"))
 let reads = 0
 let starts = 0
+let interrupted: "spawn" | "ack" | undefined
 class StubRuns extends WaitRuns {
-  override async start() { return { job: `job-${++starts}` } }
+  override async start() {
+    const job = `job-${++starts}`
+    if (interrupted === "spawn") throw new Error("Lost job acknowledgement")
+    return { job }
+  }
   override async syntax() { return undefined }
   override async commandOf() { return undefined }
-  override async ended() { return { code: 0, log: "log", ms: 1, output: "ok" } }
+  override async ended() {
+    if (interrupted === "ack") throw new Error("Lost job completion")
+    return { code: 0, log: "log", ms: 1, output: "ok" }
+  }
   override async stop() {}
 }
 const runs = new StubRuns({ root, environment: async () => undefined })
@@ -44,6 +54,40 @@ try {
   await wait({ description: "Keep this", seconds: 3600 })
   assert.ok("refused" in await wait({ action: "cancel", on: [run], seconds: 2 }))
   assert.ok(world.store.armedTurnWaitOf(conversation))
+
+  const input = { description: "Once", on: [run], clientKey: "once" }
+  const [done, joined, conflict] = await Promise.all([wait(input), wait({ ...input, returnWhen: "any" }), wait({ ...input, on: [{ run: "other" }] })])
+  assert.ok("refused" in conflict && /clientKey/.test(conflict.why))
+  assert.ok("outcome" in done && done.outcome === "already-done")
+  assert.deepEqual(joined, done)
+  assert.equal(starts, 1)
+  for (const changed of [{ on: [{ run: "other" }] }, { seconds: 3 }, { returnWhen: "all" as const }]) {
+    const result = await wait({ ...input, ...changed })
+    assert.ok("refused" in result && /clientKey/.test(result.why))
+  }
+  assert.equal(starts, 1)
+  assert.equal(waitDigest({ on: [pull] }), waitDigest({ on: [{ ...pull, pull: "https://example.com/Owner/Repo/pull/2" }] }))
+  const reserved = { ...input, clientKey: "reserved" }
+  const id = turnWaitId(conversation, reserved.clientKey)
+  assert.ok(world.store.reserveWaitStart(id, waitDigest(reserved), true))
+  assert.equal(world.store.reserveWaitStart(id, waitDigest(reserved), true), false)
+  const interruptedCalls = [reserved]
+  for (const phase of ["spawn", "ack"] as const) {
+    interrupted = phase
+    const call = { ...input, clientKey: phase }
+    interruptedCalls.push(call)
+    const result = await wait(call)
+    assert.ok("refused" in result && /unknown/.test(result.why), JSON.stringify(result))
+    if (phase === "ack") assert.match(result.why, /job-3/)
+  }
+  interrupted = undefined
+  await world.restart()
+  assert.deepEqual(await wait(input), done, "an inline result survives a fresh engine")
+  for (const call of interruptedCalls) {
+    const result = await wait(call)
+    assert.ok("refused" in result && /unknown/.test(result.why))
+  }
+  assert.equal(starts, 3)
 } finally {
   await world.close()
   rmSync(root, { recursive: true, force: true })
