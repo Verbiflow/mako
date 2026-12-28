@@ -1,3 +1,5 @@
+import type { BigIntStats } from "node:fs"
+import { diskFiles } from "./physical-files.js"
 import { execFile } from "node:child_process"
 import { resolve, toNamespacedPath } from "node:path"
 import { getSystemErrorName, promisify } from "node:util"
@@ -47,4 +49,29 @@ export async function renameExclusive(from: string, to: string): Promise<void> {
     code = errors[result] ?? "EIO"
   }
   throw Object.assign(new Error(`Cannot publish ${to} (${code}).`), { code })
+}
+
+/** After an interrupted move, only the original entry at its new name proves success. Never retry. */
+export async function publishStaged(
+  from: string, to: string, original: BigIntStats, move = renameExclusive,
+): Promise<boolean> {
+  const file = original.isFile()
+  try {
+    if (file) await diskFiles.link(from, to)
+    else await move(from, to)
+    return true
+  } catch (error) {
+    if (error instanceof Error && "code" in error && error.code === "EEXIST") return false
+    const destination = await diskFiles.lstat(to, { bigint: true }).catch(() => undefined)
+    if (destination && sameEntry(original, destination)) {
+      if (file) return true
+      const gone = await diskFiles.lstat(from).then(() => false, (cause: NodeJS.ErrnoException) => cause.code === "ENOENT")
+      if (gone) return true
+    }
+    throw error
+  }
+}
+
+export function sameEntry(original: BigIntStats, current: BigIntStats): boolean {
+  return original.ino !== 0n && original.dev === current.dev && original.ino === current.ino && original.birthtimeNs === current.birthtimeNs
 }

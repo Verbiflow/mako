@@ -1,3 +1,4 @@
+import { publishStaged, sameEntry } from "../base/rename-exclusive.js"
 import { hostCommand } from "../base/host-command.js"
 import { randomUUID } from "node:crypto"
 import { disk, diskFiles, removeTree } from "../base/physical-files.js"
@@ -23,7 +24,7 @@ import { linkEntry as linkTo } from "../base/links.js"
 // The disk as it is (`base/physical-files.ts`): under Electron's Node, `node:fs` opens an `.asar` it meets (every
 // `node_modules/electron` holds one) as a folder, and keeps it open.
 const { constants } = disk
-const { copyFile, link, lstat, mkdir, readdir, readFile, readlink, realpath, rename, rm, symlink, writeFile } = diskFiles
+const { copyFile, lstat, mkdir, readdir, readFile, readlink, realpath, rename, rm, symlink, writeFile } = diskFiles
 
 const execute = hostCommand
 
@@ -570,41 +571,39 @@ async function checkDestination(checkout: string, entry: string, create = false)
  */
 export type Staged = (relative: string, staged: string, land: () => Promise<boolean>) => Promise<boolean>
 
-/** An install can finish during a clone. A regular file lands only if we can create a new name for it. */
-async function landStaged(checkout: string, relative: string, temporary: string): Promise<boolean> {
-  const to = join(checkout, relative)
-  await checkDestination(checkout, relative, true)
-  const info = await lstat(temporary)
-  if (info.isFile()) {
-    try {
-      await link(temporary, to)
-    } catch (error) {
-      if (error instanceof Error && "code" in error && error.code === "EEXIST") return false
-      throw error
-    }
-    return true
+/** Capture identity before the grant callback. A stopped publication may leave the old name free for reuse. */
+async function landStaged(checkout: string, relative: string, temporary: string, staged?: Staged): Promise<boolean> {
+  const original = await lstat(temporary, { bigint: true })
+  let moved = false
+  const land = async () => {
+    await checkDestination(checkout, relative, true)
+    if (staged && !sameEntry(original, await lstat(temporary, { bigint: true }))) throw new Error("The staged entry changed before publication.")
+    const placed = await publishStaged(temporary, join(checkout, relative), original)
+    moved = placed && !original.isFile()
+    return placed
   }
-  if (await lstat(to).catch(() => undefined)) return false
-  await rename(temporary, to)
-  return true
+  try {
+    return await (staged ? staged(relative, temporary, land) : land())
+  } finally {
+    if (!moved) {
+      const current = await lstat(temporary, { bigint: true }).catch(() => undefined)
+      if (current && sameEntry(original, current)) await rm(temporary, { recursive: true, force: true })
+    }
+  }
 }
 
-/**
- * Builds a placement in the staging folder, tells `staged` of it, then lands it at `relative` without replacing
- * anything: a file by a hard link, which fails if the path exists; a folder or a link by a rename, only while the
- * path is free. Returns whether it landed.
- */
+/** Stage beside the checkout. A nested mount that can't accept a same-volume move fails closed. */
 async function placeStaged(checkout: string, relative: string, build: (temporary: string) => Promise<void>, staged?: Staged): Promise<boolean> {
   const staging = join(dirname(checkout), CARRYING)
   await mkdir(staging, { recursive: true, mode: 0o700 })
   const temporary = join(staging, randomUUID())
-  const land = () => landStaged(checkout, relative, temporary)
   try {
     await build(temporary)
-    return await (staged ? staged(relative, temporary, land) : land())
-  } finally {
+  } catch (error) {
     await rm(temporary, { recursive: true, force: true })
+    throw error
   }
+  return landStaged(checkout, relative, temporary, staged)
 }
 
 /** `entry` of the main checkout linked into `checkout`, built beside it and renamed in, so a reader sees all of it or none. */
@@ -815,12 +814,12 @@ export async function carryOutputs(git: Git, repoRoot: string, checkout: string,
         }
         try {
           await prepareClone(temporary, from, entry, stale)
-          if (await landStaged(checkout, entry, temporary)) entries.push(entry)
         } catch {
-          // The install will make any output we couldn't place.
-        } finally {
           await rm(temporary, { recursive: true, force: true })
+          continue
         }
+        // The install will make any output we couldn't place.
+        if (await landStaged(checkout, entry, temporary).catch(() => false)) entries.push(entry)
       }
       if (entries.length < staged.length) result.skipped.push(`${step.command}: ${staged.length - entries.length} of its outputs couldn't be cloned on this volume.`)
     }

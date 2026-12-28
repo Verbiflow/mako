@@ -2,7 +2,7 @@ import assert from "node:assert/strict"
 import { lstat, mkdir, mkdtemp, readlink, rm, symlink, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { renameExclusive } from "@mako/host/base/rename-exclusive"
+import { publishStaged, renameExclusive } from "@mako/host/base/rename-exclusive"
 
 const root = await mkdtemp(join(tmpdir(), "publish Ω-"))
 const from = join(root, "stage")
@@ -20,11 +20,32 @@ try {
       assert.equal((await lstat(from, { bigint: true })).ino, staged.ino)
       await rm(to, { recursive: true })
     }
-    await renameExclusive(from, to)
+    for (const code of ["EXDEV", "EPERM", "EIO"]) {
+      let attempts = 0
+      await assert.rejects(publishStaged(from, to, staged, async () => {
+        attempts++
+        throw Object.assign(new Error(code), { code })
+      }), { code })
+      assert.equal(attempts, 1)
+      assert.equal((await lstat(from, { bigint: true })).ino, staged.ino)
+      await assert.rejects(lstat(to), { code: "ENOENT" })
+    }
+    assert(await publishStaged(from, to, staged, async () => {
+      await renameExclusive(from, to)
+      throw Object.assign(new Error("lost acknowledgement"), { code: "EIO" })
+    }))
     assert.equal((await lstat(to, { bigint: true })).ino, staged.ino)
     if (source === "link") assert.equal(await readlink(to), join(root, "missing"))
     await rm(to, { recursive: true })
   }
+  await mkdir(from)
+  const original = await lstat(from, { bigint: true })
+  await assert.rejects(publishStaged(from, to, original, async () => {
+    await renameExclusive(from, join(root, "elsewhere"))
+    await mkdir(to)
+    throw Object.assign(new Error("interrupted"), { code: "EIO" })
+  }), { code: "EIO" })
+  assert((await lstat(to)).isDirectory())
 } finally {
   await rm(root, { recursive: true, force: true })
 }
