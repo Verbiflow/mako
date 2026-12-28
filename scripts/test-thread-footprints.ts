@@ -186,6 +186,31 @@ test("crossing 20 GB is said once, staying above it isn't, 40 GB is, and a resta
   assert.deepEqual(await restarted.pass(), [], "nothing more until 80 GB")
 })
 
+test("a partial pass cannot rearm a warning and the sample never stands for the entire Thread", async () => {
+  const thread = id(), file = join(root, randomUUID())
+  let partial = false
+  const make = () => new ThreadFootprints({
+    file,
+    threads: async () => [thread],
+    working: () => [thread],
+    roots: () => ({ worktree: "/checkout" }),
+    measure: async () => {
+      const bytes = partial ? GB : 22 * GB
+      return { bytes, parts: { data: 0, scratch: 0, worktree: bytes }, largest: [], partial, logical: 30 * GB, lengths: false,
+        sharing: { covered: GB, privateBytes: 0 } }
+    },
+  })
+  const first = make()
+  assert.equal((await first.pass()).length, 1)
+  assert.match((await first.notices(thread))[0]!, /Of 1\.0 GB checked for sharing, about 0\.0 GB was private file data/)
+  partial = true
+  await first.pass()
+  const again = make()
+  assert.equal((await again.list())[0]?.partial, true)
+  partial = false
+  assert.deepEqual(await again.pass(), [])
+})
+
 test("a Thread that cleans up well under its step hears of it again only when it grows back", async () => {
   const w = world()
   const thread = id()

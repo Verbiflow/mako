@@ -90,6 +90,6 @@ export async function footprintWalk(roots: FootprintRoots, limit = MAX_ENTRIES, 
     if (root) parts[part] = await visit(root, 0, part === "worktree")
   }
   const bytes = parts.scratch + parts.data + parts.worktree
-  const sharing = bytes >= FOOTPRINT_FIRST_STEP_BYTES ? sample?.measure() : undefined
+  const sharing = bytes >= FOOTPRINT_FIRST_STEP_BYTES ? await sample?.measure() : undefined
   return { bytes, parts, largest, partial, logical, lengths, sharing }
 }

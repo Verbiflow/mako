@@ -21,24 +21,24 @@ test("APFS private data excludes clones, changed identities and other names, wit
       batch.offer(path, info, Number(info.blocks * 512n))
     }
     await offer(clone)
-    assert.equal(batch.measure(join(root, "missing")), undefined)
-    assert.deepEqual(batch.measure(helper), { covered: size, privateBytes: 0 })
+    assert.equal(await batch.measure(join(root, "missing")), undefined)
+    assert.deepEqual(await batch.measure(helper), { covered: size, privateBytes: 0 })
     await truncate(clone, 0)
-    assert.equal(batch.measure(helper), undefined)
+    assert.equal(await batch.measure(helper), undefined)
     await offer(original)
-    assert.deepEqual(batch.measure(helper), { covered: size, privateBytes: size })
+    assert.deepEqual(await batch.measure(helper), { covered: size, privateBytes: size })
     await link(original, join(root, "alias"))
-    assert.equal(batch.measure(helper), undefined)
+    assert.equal(await batch.measure(helper), undefined)
     const files = new PrivateSizes()
     const info = await lstat(original, { bigint: true })
     files.offer(original, info, size)
-    assert.equal(files.measure(helper), undefined)
+    assert.equal(await files.measure(helper), undefined)
     for (let i = 0; i < 129; i++) {
       const path = join(root, String(i))
       await writeFile(path, "fixture")
       files.offer(path, await lstat(path, { bigint: true }), size)
     }
-    assert.equal(files.measure(helper)?.covered, 128 * size)
+    assert.equal((await files.measure(helper))?.covered, 128 * size)
   } finally {
     await rm(root, { recursive: true, force: true })
   }
