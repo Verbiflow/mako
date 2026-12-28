@@ -237,7 +237,7 @@ for (const suffix of [".restore", ".rollback"]) {
   }
 }
 
-for (const action of ["rotate", "forget"]) {
+for (const action of ["rotate", "forget", "partial", "divergent", "aborted rotation", "unlink error"]) {
   const root = fs.mkdtempSync(join(process.env.MAKO_THREAD_SCRATCH_DIR ?? tmpdir(), "memory-retire-"))
   const target = memoryPath(root, home)
   const index = join(root, "rule-layers.json")
@@ -250,21 +250,66 @@ for (const action of ["rotate", "forget"]) {
       writer.read(JSON.parse(raw))
       writer.write({ memories })
     }
-    update([changed])
+    const retained = { ...original, id: "retained", topic: "Palette", lesson: "Amber", quote: "Amber" }
+    const others = action === "partial" ? [retained] : []
+    update([changed, ...others])
     const copies = () => fs.readdirSync(dirname(target)).filter(name => name.startsWith(".memory-"))
     assert.equal(copies().length, 1)
-    if (action === "forget") {
-      update([])
+    const abort = () => {
+      mock.method(fs, "renameSync", (source: string, destination: string) => {
+        if (destination === index) throw new Error("Interrupt before commit")
+        renameSync(source, destination)
+      })
+      syncBuiltinESMExports()
+      assert.throws(() => update([original, ...others]))
+      mock.restoreAll()
+      syncBuiltinESMExports()
+    }
+    abort()
+    assert.equal(copies().length, 2)
+    const aborted = copies().find(name => name.startsWith(".memory-aborted-"))!
+    if (action === "forget" || action === "partial") {
+      if (action === "partial") {
+        mock.method(fs, "rmSync", (path: string, options: fs.RmOptions) => {
+          if (path.endsWith(aborted)) throw new Error("Interrupt cleanup")
+          rmSync(path, options)
+        })
+        syncBuiltinESMExports()
+        assert.throws(() => update(others))
+        mock.restoreAll()
+        syncBuiltinESMExports()
+        recoverMemoryWrite(root)
+      } else update(others)
       assert.deepEqual(copies(), [])
+      const raw = read(index)
+      assert.deepEqual(new MemoryFiles(root, raw).read(JSON.parse(raw)), others)
+      const project = { ...retained, id: "other", folder: "example", scope: "folder" as const }
+      const writer = new MemoryFiles(root, raw)
+      writer.read(JSON.parse(raw))
+      writer.write({ memories: [...others, project] })
+      assert.doesNotMatch(read(index), /Reports/)
+      assert.deepEqual(fs.readdirSync(dirname(target)), ["MEMORY.md"])
+      assert.doesNotMatch(read(target), /Reports/)
     } else {
-      const old = join(dirname(target), copies()[0]!)
+      const old = join(dirname(target), action === "rotate" ? copies().find(name => name !== aborted)! : aborted)
       mock.method(fs, "rmSync", (path: string, options: fs.RmOptions) => {
         if (path === old) fs.writeFileSync(old, editor)
         rmSync(path, options)
+        if (path === old && action === "unlink error") throw new Error("After unlink")
       })
       syncBuiltinESMExports()
-      assert.throws(() => update([original]))
+      if (action === "aborted rotation") abort()
+      else assert.throws(() => update(action === "rotate" ? [original] : []))
       assert.equal(read(old), editor)
+      assert.ok(fs.existsSync(join(root, "memory-pending.json")))
+      assert.doesNotMatch(read(target), /Editor/)
+      mock.restoreAll()
+      syncBuiltinESMExports()
+      renameSync(old, join(root, "reviewed"))
+      fs.writeFileSync(old + ".mako-place-lock", "")
+      recoverMemoryWrite(root)
+      assert.equal(fs.existsSync(join(root, "memory-pending.json")), false)
+      assert.equal(read(join(root, "reviewed")), editor)
     }
   } finally {
     mock.restoreAll()
