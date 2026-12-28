@@ -62,7 +62,7 @@ const ApprovalStateSchema = z.lazy(() => z.object({ state: z.enum(["waiting", "a
 function answeredWords(device: string, state: "allowed" | "denied" | "gone"): string {
   if (state === "allowed") return `the person on ${device} allowed it: make the same call again`
   if (state === "denied") return `the person on ${device} didn't allow it, so it didn't run`
-  return `the ask on ${device} ended without an answer: make the call again to ask once more`
+  return `the ask on ${device} is gone. Verify the outcome before taking further action.`
 }
 /** A calling Thread's session on this device closes after this long unused. */
 const REMOTE_IDLE_MS = 10 * 60_000
@@ -900,8 +900,6 @@ export class RemoteControl {
   readonly #deps: RemoteControlDeps
   readonly #forwards = new Forwards()
   readonly #transfers = new Map<string, HeldTransfer>()
-  /** The asks Threads' waits read where they stand (`watchAsk`), by Thread, device and ask. */
-  readonly #watching = new Set<string>()
   /** Commands each Thread started on a device and last heard still running (`exec`, `exec-read`), by Thread and job. */
   readonly #started = new Map<string, Map<string, StartedJob>>()
   #kept: { at: number; listed: Promise<{ devices: readonly AccountDevice[]; current: string }> } | undefined
@@ -1115,32 +1113,37 @@ export class RemoteControl {
    * A Thread's wait on the person's answer to one of its calls on device `name` (the `approval` look): read now, then
    * every few seconds until it's answered or gone, `onEnd` told how, once. False when no such ask waits there.
    */
-  async watchAsk(conversationId: string, name: string, ask: string, onEnd: (words: string) => void): Promise<boolean> {
-    const key = `${conversationId}\0${name}\0${ask}`
-    if (this.#watching.has(key)) return true
-    const read = async () => ApprovalStateSchema.parse(await this.call(conversationId, name, { action: "approval", ask }, AbortSignal.timeout(REMOTE_CONTROL_MS))).state
-    const first = await read().catch(() => undefined)
-    if (first === undefined || first === "gone") return false
+  async watchAsk(conversationId: string, name: string, ask: string, onEnd: (words: string) => void, signal?: AbortSignal): Promise<boolean> {
+    // Each subscription owns its callback. A replacement can subscribe before the previous wait retires.
+    const read = async () => {
+      const timeout = AbortSignal.timeout(REMOTE_CONTROL_MS)
+      return ApprovalStateSchema.parse(await this.call(conversationId, name, { action: "approval", ask }, signal ? AbortSignal.any([signal, timeout]) : timeout)).state
+    }
+    const first = await read()
+    if (signal?.aborted || first === "gone") return false
     if (first !== "waiting") {
-      queueMicrotask(() => onEnd(answeredWords(name, first)))
+      onEnd(answeredWords(name, first))
       return true
     }
     const ends = this.#now() + ASK_WATCH_MS
+    let reading = false
     const stop = () => {
       clearInterval(timer)
-      this.#watching.delete(key)
+      signal?.removeEventListener("abort", stop)
     }
     const timer = setInterval(() => {
-      void read().catch(() => undefined).then((read) => {
-        // Past its time an ask is gone, whatever a device that can't be reached would say.
-        const state = this.#now() > ends && (read === undefined || read === "waiting") ? "gone" : read
-        if (!this.#watching.has(key) || state === undefined || state === "waiting") return
+      if (reading) return
+      reading = true
+      void read().catch(() => undefined).then((state) => {
+        reading = false
+        if (signal?.aborted) return
+        if ((state === undefined || state === "waiting") && this.#now() <= ends) return
         stop()
-        onEnd(answeredWords(name, state))
+        onEnd(state === undefined || state === "waiting" ? `No confirmed answer from ${name}. Verify the outcome before taking further action.` : answeredWords(name, state))
       })
     }, ASK_POLL_MS)
     timer.unref()
-    this.#watching.add(key)
+    signal?.addEventListener("abort", stop, { once: true })
     return true
   }
 

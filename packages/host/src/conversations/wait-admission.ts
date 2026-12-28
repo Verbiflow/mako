@@ -26,6 +26,7 @@ export function waitInputError(input: TurnWaitInput): string | undefined {
     const key = selector(item)
     if (!key) return `Invalid event at on[${index}]. Check the target and its length. Name a pull request as owner/name#412, #412 or its URL.`
     const first = seen.get(key)
+    if (first !== undefined && "check" in item) return `on[${first}] and on[${index}] share the ${item.check} check slot. Wait on one target, then start the next.`
     if (first !== undefined) return duplicate(first, index)
     seen.set(key, index)
   }
@@ -44,7 +45,8 @@ function selector(item: TurnWaitOn): string | undefined {
   }
   if ("check" in item) {
     if (item.target !== undefined && (!item.target.trim() || item.target.length > 32)) return undefined
-    return turnWaitItemKey({ kind: "check", tier: item.check, target: item.target })
+    // Only one target can hold the app’s slot for this tier.
+    return turnWaitItemKey({ kind: "check", tier: item.check })
   }
   if (item.device !== undefined && (!item.device.trim() || item.device.length > 200)) return undefined
   if ("ask" in item) return item.ask.trim() && item.ask.length <= 200 ? turnWaitItemKey({ kind: "device", ...item }) : undefined

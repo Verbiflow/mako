@@ -656,3 +656,28 @@ Only a receipt ID, device ID, action and disposition can follow a saved turn.
 Older readers omit MCP receipts. A replacement leaves an uncertain effect
 unknown. It cannot automatically recover the old answer or repeat the call.
 Run `npx tsx scripts/test-device-mcp.ts` for the in-process proof and timings.
+
+### Waiting for checks and device answers
+
+A check or an answer can arrive while another item in the same call is still being read. The host keeps the first
+answer from each subscription during setup. With `any`, an early answer can finish the call inline. With `all`,
+the saved wait includes the answers already received, even without a deadline. Only that wait can hear subsequent
+answers. Cancelling, replacing or finishing it retires those listeners, as does leaving setup without a new wait.
+
+The host registers checks before reading device answers, regardless of the order in the request.
+Stopping the host aborts pending subscriptions and prevents further dispatch or arming from that setup.
+If a queued check had no start time saved when the host stopped, the restored wait reports its outcome
+as unknown. A later run in the same slot cannot supply its result.
+
+An app has one check slot per tier. Wait for one full target at a time. A failed device read leaves the outcome
+unknown. Retry observation of the same ask when connected and verify the outcome before repeating an action.
+
+A running check is identified by its app, tier and start time. A named target must match the one that started
+the run. A queued check follows its own build-slot request through start or failure. If a newer run has taken the
+slot before the result is read, Mako reports that the original ended without attributing the new exit code to it.
+
+A PR watch counts reviews from the start of setup. A read in flight can answer only registrations that stayed
+open on that PR. If this host has no reader, the wait is unavailable. A temporary read failure still arms the
+wait and the response explains the retry. Fifteen minutes of continuous failures yield an unknown outcome.
+Rate-limit pauses do not count. A head with no checks for fifteen minutes reports missing checks. Neither
+outcome means CI passed. These intervals are checked on the next scheduled read.

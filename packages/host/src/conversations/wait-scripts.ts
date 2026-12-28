@@ -158,11 +158,11 @@ export class WaitScripts {
    * Tries each condition once and starts each command, after `check` let them go: what the wait names, and what's met
    * already. A script that can't run is refused with its error now, before any command starts.
    */
-  async prepare(conversation: string, thread: string, checked: CheckedScripts, options: { allowed: boolean; description: string; started?(item: ProcessItem): void }): Promise<Refused | PreparedScripts> {
+  async prepare(conversation: string, thread: string, checked: CheckedScripts, options: { allowed: boolean; description: string; signal?: AbortSignal; started?(item: ProcessItem): void }): Promise<Refused | PreparedScripts> {
     const { jobs: items, commands: scripts } = checked
     const met: Record<string, TurnWaitMet> = {}
     const began = this.#deps.now()
-    const never = new AbortController().signal
+    const signal = options.signal ?? new AbortController().signal
     const tried = await Promise.all(scripts.flatMap(([index, on]) => ("passes" in on ? [(async () => {
       const item: ConditionItem = {
         kind: "condition",
@@ -173,7 +173,7 @@ export class WaitScripts {
         ...(on.cwd && { cwd: on.cwd }),
         ...(options.allowed && { allowed: true as const }),
       }
-      return { index, item, first: await this.#attempt(conversation, item, never) }
+      return { index, item, first: await this.#attempt(conversation, item, signal) }
     })()] : [])))
     for (const { index, item, first } of tried) {
       if (first.outcome === "broken") return { refused: "failed", why: `${conditionWords(item)} couldn't run, so nothing waits on it: ${first.words}.${first.output ? `\n${first.output}` : ""}` }
@@ -184,6 +184,10 @@ export class WaitScripts {
     const abandon = async () => { await Promise.all(started.map((item) => this.#stop(conversation, item, "the wait it was started for couldn't be armed"))) }
     for (const [index, on] of scripts) {
       if (!("run" in on)) continue
+      if (signal.aborted) {
+        await abandon()
+        return { refused: "unavailable", why: "The host stopped during setup. Verify any commands already started." }
+      }
       const item = await this.#process(conversation, { ...on, thread, description: options.description })
       if ("refused" in item) {
         await abandon()

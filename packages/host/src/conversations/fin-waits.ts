@@ -20,7 +20,7 @@ import { commandWords } from "../contracts/wait-commands.js"
 import { SHIVER_STEPS_MAX, SHIVER_WAIT, shiverWaitNote, shiverWaitSeconds, metLines, turnWaitItemKey, turnWaitItemWords, turnWaitDescription, turnWaitLine, turnWaitMovedNote, WAIT_CONDITION_LIFE_S, type ShiverFin, type TurnWait, type TurnWaitCancel, type TurnWaitItem, type TurnWaitLine, type TurnWaitMet } from "../contracts/turn-waits.js"
 import { AFTER_WAIT, guessesWork, type TurnWaitInput, type TurnWaitResult } from "../contracts/thread-tools.js"
 import { randomUUID } from "node:crypto"
-import { pullStandingOutcome, pullWakeNote } from "../contracts/pull-waits.js"
+import { NO_CHECKS_MS, PULL_READ_FAILED_MS, pullStandingOutcome, pullWakeNote } from "../contracts/pull-waits.js"
 import { type PollReading, turnOf } from "../base/poll-answers.js"
 import { AFTER_WAIT_TIMEOUT, FINS_WAKE, unchangedNext } from "../contracts/poll-words.js"
 import type { AgentsDeps } from "./agent-deps.js"
@@ -70,6 +70,18 @@ interface FinWaitsParts {
   engine: FinWaitsEngine
 }
 
+type WatchedItem = Extract<TurnWaitItem, { kind: "check" | "device" }>
+
+/** Until arm returns, the callbacks write directly into its initial facts. Only a fresh row takes ownership. */
+class WaitEvents {
+  readonly controller = new AbortController()
+  id?: string
+
+  [Symbol.dispose](): void {
+    if (!this.id) this.controller.abort()
+  }
+}
+
 /** `wait` and `agents_wait`: what a turn waits on, when each item is met, and the one note that wakes it. Mako's own check-in on a Shiver is one of them. */
 export class FinWaits {
   private readonly starting = new Map<string, { digest: string; result: Promise<TurnWaitResult> }>()
@@ -87,6 +99,8 @@ export class FinWaits {
   private readonly deliveries: FinDeliveries
   private readonly turns: FinTurns
   private readonly engine: FinWaitsEngine
+  private readonly shutdown = new AbortController()
+  private readonly events = new Map<string, WaitEvents>()
   private readonly waiters = new Set<() => void>()
 
   constructor(parts: FinWaitsParts) {
@@ -329,6 +343,7 @@ export class FinWaits {
   }): Promise<TurnWaitResult> {
     // A check or PR read can outlive the turn that made the call. Never lend its wait to a later turn.
     const originRequest = caller.kind === "agent" ? turnOf(this.deps.live.held(conversation)?.requests) : undefined
+    const since = this.now()
     // Resolve Fins before any reads, then check them again just before arming in case one ended meanwhile.
     const met: Record<string, TurnWaitMet> = {}
     const asked = input.on ?? []
@@ -350,29 +365,46 @@ export class FinWaits {
     if (twice && "run" in twice) return { refused: "invalid", why: `“${commandWords(twice.run)}” is running already, started in your shell, so it wasn't started again. Stop that one first and call this again, or wait with {passes: "<script>"} on what it leaves.` }
     const checked = scripts.length ? await this.waitScripts.check(conversation, scripts, allowed) : undefined
     if (checked && "refused" in checked) return checked
-    for (const [index, on] of asked.entries()) {
-      if (!("check" in on)) continue
-      const item: Extract<TurnWaitItem, { kind: "check" }> = { kind: "check", tier: on.check, ...(on.target && { target: on.target }) }
-      if (!(await this.watchCheck(conversation, item)))
-        return { refused: "never", why: `No ${on.check} check of this Thread's app is running or waiting for a build slot: run app_check with tier "${on.check}" first, then wait on it.` }
+    const stopped = { refused: "unavailable", why: "The host stopped during setup. Verify the wait and any command outcomes before continuing." } as const
+    if (this.shutdown.signal.aborted) return stopped
+    using events = new WaitEvents()
+    // Register every local check before a device read can outlive its run. Keep the caller's display order.
+    const checks = asked.flatMap((on, index) => {
+      if (!("check" in on)) return []
+      const item: WatchedItem = { kind: "check", tier: on.check, ...(on.target && { target: on.target }) }
       found.set(index, item)
+      return [this.observe(conversation, item, events, met)]
+    })
+    if (checks.length) {
+      const refusal = (await Promise.all(checks)).find(result => result !== undefined)
+      if (refusal) return refusal
+      if (this.shutdown.signal.aborted) return stopped
     }
     for (const [index, on] of asked.entries()) {
       if (!("ask" in on)) continue
-      const item: Extract<TurnWaitItem, { kind: "device" }> = { kind: "device", device: on.device, ask: on.ask }
-      if (!(await this.watchDeviceAsk(conversation, item)))
-        return { refused: "never", why: `No ask ${on.ask} of this Thread's waits on ${on.device} now: make the call again, and wait on the ask it names.` }
+      const item: WatchedItem = { kind: "device", device: on.device, ask: on.ask }
+      const refusal = await this.observe(conversation, item, events, met)
+      if (this.shutdown.signal.aborted) return stopped
+      if (refusal) return refusal
       found.set(index, item)
     }
+    const notices: string[] = []
     for (const [index, on] of asked.entries()) {
       if (!("pull" in on)) continue
       const ref = pullRef(on.pull)
       if (!ref) return { refused: "invalid", why: `${on.pull} isn't a pull request: name it as owner/name#412, #412 or its URL.` }
       const item: Extract<TurnWaitItem, { kind: "pull" }> = { kind: "pull", pull: pullKey(ref), ...(on.until && { until: on.until }) }
+      // A review during another lookup counts, even if it predates the eventual arm.
+      if (!on.until || on.until === "review") item.since = since
       const reading = await this.pullWaits.readOnce(item, conversation)
-      if (reading?.state === "closed") return { refused: "never", why: `${item.pull} was closed without merging, so nothing more will happen on it.` }
+      if (this.shutdown.signal.aborted) return stopped
+      if (reading === "unavailable") return { refused: "unavailable", why: `This host can't watch ${item.pull}. Read its state with pull_request_status and number ${ref.number}.` }
+      if (!reading) notices.push(`Couldn't read ${item.pull}. Mako retries and reports an unknown outcome after ${PULL_READ_FAILED_MS / 60_000} minutes of continuous read failures.`)
+      else if (reading.state === "open" && !reading.checks.length && (!item.until || item.until === "checks"))
+        notices.push(`No checks yet on ${item.pull}. Mako reports missing checks after ${NO_CHECKS_MS / 60_000} minutes on the same head.`)
+      if (reading?.state === "closed") return { refused: "never", why: `${item.pull} was closed without merging. Check the replacement PR before waiting again.` }
       if (reading?.state === "merged") {
-        if (item.until !== "merge") return { refused: "never", why: `${item.pull} is merged already: its checks and reviews won't change now.` }
+        if (item.until !== "merge") return { refused: "never", why: `${item.pull} is merged already. Remove it from the wait and continue.` }
         met[turnWaitItemKey(item)] = { at: this.now(), words: "merged" }
       }
       // Out of the merge queue with nothing to put it back: a wait for its merge would never end by itself, so the
@@ -392,11 +424,15 @@ export class FinWaits {
         if (!this.deps.commandAsk) return { refused: "access", why: "This Thread's access asks before a command, and this host can't ask for a wait's: run it in your shell instead." }
         return { outcome: "asked", ask: this.deps.commandAsk.raise(conversation, { kind: "command", why: description, commands: checked.ask, wait: JSON.stringify(input) }), next: AFTER_WAIT.asked }
       }
-      const running = await this.waitScripts.prepare(conversation, thread, checked, { allowed, description, started: receipt?.started })
+      const running = await this.waitScripts.prepare(conversation, thread, checked, { allowed, description, signal: this.shutdown.signal, started: receipt?.started })
       if ("refused" in running) return running
       prepared = running
       for (const [index, item] of running.items) found.set(index, item)
       Object.assign(met, running.met)
+    }
+    if (this.shutdown.signal.aborted) {
+      await prepared?.abandon()
+      return stopped
     }
     const named = this.waitNames(apex, asked, found)
     if ("refused" in named) {
@@ -435,12 +471,14 @@ export class FinWaits {
       return { outcome: "already-done", met: said, next: AFTER_WAIT.alreadyDone }
     }
     hostLog("agents", "turn wait", { conversation, wait: armed.wait.id, items: items.length, existed: armed.existed })
-    if (prepared) {
-      this.waitScripts.watch(armed.wait)
-      // A check or an ask that ended while a script was tried, before there was a wait to meet.
-      this.rewatch(armed.wait, "as this wait was armed")
+    if (!armed.existed && items.some((item) => item.kind === "device" || item.kind === "check")) {
+      events.id = armed.wait.id
+      this.events.set(conversation, events)
     }
-    return this.waitResult(armed.wait, armed.replaced, idle, !items.length && caller.kind === "agent" && guessesWork(description))
+    if (prepared) this.waitScripts.watch(armed.wait)
+    const result = this.waitResult(armed.wait, armed.replaced, idle, !items.length && caller.kind === "agent" && guessesWork(description))
+    if (!armed.existed && notices.length && "outcome" in result && result.outcome === "armed") result.next += ` ${notices.join(" ")}`
+    return result
   }
 
   private waitResult(wait: TurnWait, replaced: readonly TurnWait[], idle: readonly string[], guessed = false): TurnWaitResult {
@@ -489,24 +527,41 @@ export class FinWaits {
     return idle.length === asked.length && idle.length ? { refused: "never", why: idleWords(idle) } : { items, idle }
   }
 
-  /**
-   * Hears a conversation's app check end, and meets that conversation's waits on it. False when none runs or waits for
-   * a slot. A host that starts watches the armed waits' checks again (`resume`); one that ended while it was down meets
-   * its waits at once, saying so.
-   */
-  private async watchCheck(conversation: string, item: Extract<TurnWaitItem, { kind: "check" }>): Promise<boolean> {
-    if (!this.deps.watchCheck) return false
-    return await this.deps.watchCheck(conversation, item.tier, (words) => {
-      this.turnWaits.metWhere((each, wait) => wait.conversation === conversation && each.kind === "check" && each.tier === item.tier, words)
-    }).catch(() => false)
+  /** Each callback belongs to this registration, even when its replacement names the same tier or ask. */
+  private async observe(conversation: string, item: WatchedItem, events: WaitEvents, met: Record<string, TurnWaitMet>) {
+    const signal = AbortSignal.any([events.controller.signal, this.shutdown.signal])
+    const key = turnWaitItemKey(item)
+    let heard = false
+    const end = (words: string) => {
+      if (signal.aborted || heard) return
+      heard = true
+      if (events.id) this.turnWaits.met(events.id, item, words)
+      else met[key] = { at: this.now(), words }
+    }
+    const watching = await (item.kind === "check"
+      ? this.deps.watchCheck?.(conversation, item.tier, end, signal, item)
+      : this.deps.watchDeviceAsk?.(conversation, item.device, item.ask, end, signal))?.catch(() => undefined)
+    if (watching || heard) return
+    if (watching === undefined) return { refused: "unavailable", why: item.kind === "device"
+      ? `Can't read ask ${item.ask} on ${item.device}. Retry the wait on this ask when connected. Don't repeat the device action.`
+      : `Can't observe ${turnWaitItemWords(item)}. Check app_status and retry the wait.` } as const
+    return { refused: "never", why: item.kind === "device"
+      ? `No pending ask ${item.ask} on ${item.device}. Verify the outcome before taking further action.`
+      : `No active ${item.tier} check${item.target ? ` for ${item.target}` : ""}. Check app_status. If needed, start it with app_check ${JSON.stringify({ tier: item.tier, target: item.target })} and wait on that run.` } as const
   }
 
-  /** Reads the person's answer on a device for this conversation's waits on it. False when no such ask waits there. */
-  private async watchDeviceAsk(conversation: string, item: Extract<TurnWaitItem, { kind: "device" }>): Promise<boolean> {
-    if (!this.deps.watchDeviceAsk) return false
-    return await this.deps.watchDeviceAsk(conversation, item.device, item.ask, (words) => {
-      this.turnWaits.metWhere((each, wait) => wait.conversation === conversation && each.kind === "device" && each.device === item.device && each.ask === item.ask, words)
-    }).catch(() => false)
+  /** Also called for replacements and automatic waits, which don't go through startWait. */
+  settleEvents(conversation: string): void {
+    const events = this.events.get(conversation)
+    if (!events || this.store()?.armedTurnWaitOf(conversation)?.id === events.id) return
+    events.controller.abort()
+    this.events.delete(conversation)
+  }
+
+  stopEvents(): void {
+    this.shutdown.abort()
+    for (const events of this.events.values()) events.controller.abort()
+    this.events.clear()
   }
 
   /**
@@ -552,16 +607,26 @@ export class FinWaits {
 
   /** Watches a wait's app checks and asks on devices again; one that's gone was over `meanwhile`, which its wait hears. */
   private rewatch(wait: TurnWait, meanwhile: string): void {
-    for (const item of wait.items) {
-      if (wait.met[turnWaitItemKey(item)] !== undefined) continue
-      if (item.kind === "device")
-        void this.watchDeviceAsk(wait.conversation, item).then((watching) => {
-          if (!watching) this.turnWaits.met(wait.id, item, `the ask on ${item.device} ended ${meanwhile}: make the call again to ask once more`)
-        })
-      if (item.kind === "check")
-        void this.watchCheck(wait.conversation, item).then((watching) => {
-          if (!watching) this.turnWaits.met(wait.id, item, `the ${item.tier} check ended ${meanwhile}; app_check with tier "${item.tier}" reads how`)
-        })
+    const items = wait.items.filter((item): item is WatchedItem =>
+      (item.kind === "device" || item.kind === "check") && !wait.met[turnWaitItemKey(item)])
+    if (!items.length || this.shutdown.signal.aborted) return
+    this.events.get(wait.conversation)?.controller.abort()
+    const events = new WaitEvents()
+    events.id = wait.id
+    this.events.set(wait.conversation, events)
+    for (const item of items) {
+      if (events.controller.signal.aborted) break
+      if (item.kind === "check" && item.startedAt === undefined) {
+        this.turnWaits.met(wait.id, item, `The outcome of ${turnWaitItemWords(item)} is unknown. Verify the original run with app_status before continuing.`)
+        continue
+      }
+      void this.observe(wait.conversation, item, events, wait.met).then((failure) => {
+        if (!failure || events.controller.signal.aborted) return
+        const words = failure.refused === "never" && item.kind === "check"
+          ? `${turnWaitItemWords(item)} ended ${meanwhile}. Check app_status for its result.`
+          : failure.why
+        this.turnWaits.met(wait.id, item, words)
+      })
     }
   }
 

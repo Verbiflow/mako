@@ -69,6 +69,8 @@ interface Watched {
  */
 export class PullWatch {
   private readonly deps: PullWatchDeps
+  /** An uninterrupted registration keeps its token across refreshes, even while another wait shares its PR. */
+  private subscriptions = new Map<string, { target: string; report: string; until?: PullWaitUntil }>()
   private readonly watched = new Map<string, Watched>()
   private ticking: Promise<void> | undefined
   /** When the watch first read each wait's current head (`wait key @ head`): a later push starts a no-checks clock again. */
@@ -96,8 +98,16 @@ export class PullWatch {
     const now = this.deps.now()
     const wanted = new Map(waits.map((wait) => [wait.target.key, wait.target]))
     for (const key of this.watched.keys()) if (!wanted.has(key)) this.watched.delete(key)
-    const waiting = new Set(waits.map((wait) => wait.key))
-    for (const key of this.seenHeads.keys()) if (!waiting.has(key.slice(0, key.lastIndexOf("@")))) this.seenHeads.delete(key)
+    const waiting = new Map(waits.map(wait => {
+      const previous = this.subscriptions.get(wait.key)
+      const same = previous?.target === wait.target.key && previous.report === wait.report && previous.until === wait.until
+      return [wait.key, same ? previous : { target: wait.target.key, report: wait.report, until: wait.until }]
+    }))
+    for (const key of this.seenHeads.keys()) {
+      const id = key.slice(0, key.lastIndexOf("@"))
+      if (waiting.get(id) !== this.subscriptions.get(id)) this.seenHeads.delete(key)
+    }
+    this.subscriptions = waiting
     for (const [key, target] of wanted) if (!this.watched.has(key)) this.watched.set(key, { target, dueAt: now, everyMs: PULL_WATCH_EVERY_MS })
     this.deps.watching?.(this.watched.size > 0)
     return waits
@@ -123,7 +133,12 @@ export class PullWatch {
 
   private async run(): Promise<void> {
     const waits = this.refresh()
-    for (const [key, watched] of this.watched) {
+    // refresh() can remove and reinsert the same PR while read is pending. A new watch needs its own read.
+    const subscriptions = this.subscriptions
+    const current = (wait: PullWait) => subscriptions.get(wait.key) === this.subscriptions.get(wait.key)
+    const batch = Array.from(this.watched)
+    for (const [key, watched] of batch) {
+      if (this.watched.get(key) !== watched) continue
       if (watched.dueAt > this.deps.now()) continue
       let reading: PullReading | null
       try {
@@ -139,6 +154,7 @@ export class PullWatch {
         }
         reading = null
       }
+      if (this.watched.get(key) !== watched) continue
       // Not what GitHub says of merging it: that comes and goes each time the base moves, and the pull request hasn't changed.
       const seen = reading ? JSON.stringify({ ...reading, merge: undefined }) : undefined
       const changed = seen !== undefined && seen !== watched.seen
@@ -154,7 +170,7 @@ export class PullWatch {
           hostWarn("agents", "a watched pull request could not be read", { pull: key })
         }
         for (const wait of waits) {
-          if (wait.target.key !== key || now - Math.max(wait.since, watched.failedSince) < PULL_READ_FAILED_MS) continue
+          if (wait.target.key !== key || !current(wait) || now - Math.max(wait.since, watched.failedSince) < PULL_READ_FAILED_MS) continue
           if (wait.observed) wait.observed(null)
           else await this.fire(wait, { kind: "unreadable", minutes: PULL_READ_FAILED_MS / 60_000 }, watched.last)
         }
@@ -163,7 +179,7 @@ export class PullWatch {
       watched.failedSince = undefined
       watched.last = reading
       for (const wait of waits) {
-        if (wait.target.key !== key) continue
+        if (wait.target.key !== key || !current(wait)) continue
         if (wait.observed) {
           wait.observed(reading)
           continue
