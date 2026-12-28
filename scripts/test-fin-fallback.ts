@@ -229,14 +229,18 @@ const accounts = () => ({
 const edgeOf = (r: Run) => r.world.store.edges().of(ThreadIdSchema.parse(r.world.agents.roster(r.apex.conversation)[0]!.child!.thread))!
 const noted = (r: Run, label: string) => (r.world.live.snapshot(r.fin())?.blocks ?? []).some((block) => block.type === "event" && block.label === label)
 
+function approvedLogins(held: ReturnType<typeof accounts>) {
+  return [held.claude[0]!, held.claude[1]!, held.codex[0]!].map((row, index) => {
+    row.portableIdentity = "abc"[index]!.repeat(64)
+    const harness = index === 2 ? "codex" : "claude"
+    return { harness, login: "login:" + row.portableIdentity, model: harness + "-model" }
+  })
+}
+
 try {
   {
     const held = accounts()
-    const choices = [held.claude[0]!, held.claude[1]!, held.codex[0]!].map((row, index) => {
-      row.portableIdentity = "abc"[index]!.repeat(64)
-      const harness = index === 2 ? "codex" : "claude"
-      return { harness, login: "login:" + row.portableIdentity, model: harness + "-model" }
-    })
+    const choices = approvedLogins(held)
     const r = await run("approved", {
       accounts: held, selected: { claude: "personal" }, person: false,
       start: { harness: "claude", model: "claude-model" },
@@ -259,6 +263,40 @@ try {
     await r.world.close()
     console.log("approved logins keep the exact model, then an unattended Fin goes forward once")
   }
+  for (const scenario of ["approved", "target only", "ambiguous login", "revoked", "stop", "different model", "unsupported"] as const) {
+    const held = accounts()
+    const choices = approvedLogins(held)
+    const interchangeable = choices.slice(scenario === "target only" ? 1 : 0, 2)
+    if (scenario === "ambiguous login") held.claude.push({ ...held.claude[1]!, name: "duplicate" })
+    let revision = "approved"
+    let limited = false
+    const world = new AgentsWorld({
+      root: join(root, "top-" + scenario), now: clock, catalogs: CATALOGS, accounts: held, selected: { claude: "personal" },
+      approval: () => ({ revision, interchangeable, fins: choices.slice(0, 1).concat(choices.slice(2)) }),
+      ...(scenario === "unsupported" && { continuation: { claude: { kind: "unsupported", reason: "fixture" } } }),
+      readingAccounts: async (_harness, all) => {
+        if (!all || !limited) return
+        if (scenario === "revoked") revision = "revoked"
+        if (scenario === "stop") world.live.stopHolds(apex.conversation)
+      },
+      script: turn => {
+        if (limited) return "Finished."
+        limited = true
+        held.claude[0]!.spentUntil = RESET
+        turn.world.endWith(turn.conversation, { limit: { resetsAt: RESET }, fail: LIMIT })
+        return "Partial."
+      },
+    })
+    const apex = await world.apex("claude", "auto", { model: scenario === "different model" ? "claude-similar" : "claude-model" })
+    world.live.submit(apex.conversation, randomUUID(), "Label these.", [])
+    await until("the first turn", () => limited)
+    if (scenario === "approved") await until("the top-level Thread to continue", () => world.prompts.length === 2)
+    await world.settle(200, 20_000, "ignore")
+    assert.deepEqual(world.launches.map(launch => launch.account), scenario === "approved" ? ["personal", "work"] : ["personal"], scenario)
+    assert.equal(world.prompts.length, scenario === "approved" ? 2 : 1, scenario)
+    await world.close()
+  }
+  console.log("top-level moves require both logins, exact model, live approval and an unchanged wait")
   // At its start: the selected account is at its limit, so the Fin starts there anyway and waits, named or not, with a
   // model or not: Mako picks no other account or harness for it. Its tree's notice offers the person's click.
   for (const start of [{}, { harness: "claude" }, { harness: "claude", model: "claude-model" }]) {

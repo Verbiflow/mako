@@ -301,13 +301,18 @@ export class HarnessAccounts {
     if (await this.finLoginName(harness, login) !== account) return
     const key = `${harness}\0${account}`
     await this.pendingResets.get(key)
-    const usage = await this.usage.read(harness, account)
+    // A display reading may be a last good result retained after a failed refresh.
+    const started = Date.now()
+    const usage = await this.usage.readShown(harness, account, 0)
     const cooldown = await this.cooldowns.holding(harness, account, model)
-    if (usage.status !== "ok" || !usage.windows.some(window => scopeCovers(window.scope, model))) return
+    if (usage?.status !== "ok" || !usage.readAt || usage.readAt < started) return
+    const windows = usage.windows.filter(window => scopeCovers(window.scope, model))
+    if (!windows.length || windows.some(window => !Number.isFinite(window.usedPercent) || window.overage)) return
     if (await this.finLoginName(harness, login) !== account) return
     const valid = () => {
       if (this.pendingResets.has(key) || this.accountGeneration !== generation || this.underWay.has(harness) || this.usage.heldOf(harness, account)?.usage !== usage) return false
       const now = Date.now()
+      if (windows.some(window => window.resetsAt !== null && window.resetsAt <= now)) return false
       const spent = spentUntil(usage, now, model)
       if (!source) return !spent && !cooldown
       return !!spent && !(resets && autoResetFor(usage, now, model))

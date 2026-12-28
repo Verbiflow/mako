@@ -60,7 +60,7 @@ export class FinMoves {
 
   /**
    * The person's choice for when a plan runs out: ask, the default, raises the notice in Needs you; wait holds the work
-   * quietly. Neither moves it: only the person's click does (`docs/multiple-accounts.md`). A store that can't be read,
+   * quietly. These choices apply when there is no approved move. A store that cannot be read,
    * or an older build's continue, is ask.
    */
   runOut(): RunOutChoice {
@@ -104,28 +104,48 @@ export class FinMoves {
     if (!spent?.spent || spent.unusable || spent.unread) return
     const start = route.findIndex(item => item.harness === from.harness && item.login === source && item.model === from.model)
     const later = start < 0 ? [] : route.slice(start + 1).filter(item => item.harness !== from.harness && harnesses().includes(item.harness))
-    const steps = fallbackOrder({
+    const ordering: FallbackInput = {
       from, when: "mid-run", on: true, visited, accounts: pool.some(item => item.login === source) ? own : [],
-      continuation: continuation(from.harness), connections: [],
-      harnesses: later.map(({ harness }) => ({ harness, fits: fits(harness, tier), signedIn: true, spent: false })),
-    })
-    for (const step of steps) {
-      if (step.why === "connection") continue
-      const harness = step.harness
-      const cross = step.why === "harness"
-      const next = cross ? later.find(item => item.harness === harness) : undefined
-      const model = next?.model ?? from.model
-      for (const item of next ? [next] : pool) {
-        if (item.login === source || visited.includes(item.login)) continue
-        const account = await login(harness, item.login)
-        if (!account || (step.why === "account" && account !== step.account) || visited.includes(placeKey({ harness, account }))) continue
-        const target = (cross ? await accounts(harness, account, true, model) : own).find(entry => entry.name === account)
-        if (!target || target.unread || target.unusable || target.spent || !await exact(harness, account, model)) continue
-        const targetValid = await verify(harness, account, item.login, model, false)
-        if (!targetValid || !sourceValid()) continue
-        return { step, spent, account, model, label: target.label, visited: [source, item.login, placeKey({ harness, account })],
-          valid: () => sourceValid() && targetValid() && this.approval()?.revision === policy.revision }
-      }
+      continuation: continuation(from.harness), connections: [], harnesses: [],
+    }
+    const destination = async (step: FallbackStep, item: { login: string; model: string }, target: FallbackAccount) => {
+      if (visited.includes(item.login) || target.unread || target.unusable || target.spent) return
+      const { harness } = step
+      const account = target.name
+      const key = placeKey({ harness, account })
+      if (visited.includes(key) || !await exact(harness, account, item.model)) return
+      const targetValid = await verify(harness, account, item.login, item.model, false)
+      if (!targetValid || !sourceValid()) return
+      return { step, spent, account, model: item.model, label: target.label, visited: [source, item.login, key],
+        valid: () => sourceValid() && targetValid() && this.approval()?.revision === policy.revision }
+    }
+    const permitted = new Map<string, string>()
+    for (const item of pool) {
+      if (item.login === source || visited.includes(item.login)) continue
+      const name = await login(from.harness, item.login)
+      if (name) permitted.set(name, item.login)
+    }
+    for (const step of fallbackOrder(ordering)) {
+      if (step.why !== "account") continue
+      const id = permitted.get(step.account)
+      const target = own.find(entry => entry.name === step.account)
+      if (!id || !target) continue
+      const next = await destination(step, { login: id, model: from.model }, target)
+      if (next) return next
+    }
+    for (const item of later) {
+      const { harness, model } = item
+      if (visited.includes(harness) || visited.includes(item.login) || !fits(harness, tier)) continue
+      const account = await login(harness, item.login)
+      if (!account) continue
+      const target = (await accounts(harness, account, false, model)).find(entry => entry.name === account)
+      if (!target) continue
+      const [step] = fallbackOrder({ ...ordering, accounts: [], harnesses: [
+        { harness, fits: true, signedIn: !target.unusable, spent: !!target.spent },
+      ] })
+      if (!step) continue
+      const next = await destination(step, item, target)
+      if (next) return next
     }
   }
 
@@ -161,7 +181,6 @@ export class FinMoves {
     const ordering: FallbackInput = {
       from: { ...from, ...(account !== undefined && { account }) },
       when,
-      // Every order is read for the person's own click: Mako moves nothing by itself.
       on: true,
       accounts,
       ...(continuation && { continuation }),
