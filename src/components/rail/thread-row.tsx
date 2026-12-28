@@ -346,8 +346,8 @@ export const ThreadRow = memo(function ThreadRow({
     onRename: () => setEditing(named ?? ref.title ?? ""),
   }
   // ⌘-click and ⇧-click pick the row instead of opening it (`rail-selection.ts`).
-  const pickRow = useMemo(() => ({ key: ref.path, thread, archiveBlocked, archived, target: nativeThreadTarget(ref) }), [ref, thread, archiveBlocked, archived])
-  useEffect(() => offerPick(pickRow), [pickRow])
+  const pickRow = useMemo(() => ({ key: ref.path, thread, target: nativeThreadTarget(ref) }), [ref, thread])
+  useEffect(() => offerPick({ ...pickRow, archiveBlocked, archived }), [pickRow, archiveBlocked, archived])
   const picked = useRailSelection((state) => state.picked.some((row) => row.key === ref.path))
   const quiet = status.kind === "idle" || (status.kind === "review" && !status.unread)
   // Marked to read again, a quiet row wears the unread sphere and a full title, as an answer not yet read does.
