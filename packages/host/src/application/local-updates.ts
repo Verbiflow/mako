@@ -1,3 +1,4 @@
+import { replaceDependencies } from "./local-update-copy.js"
 import { hostCommand } from "../base/host-command.js"
 import { constants } from "node:fs"
 import { diskFiles } from "../base/physical-files.js"
@@ -964,16 +965,11 @@ export async function syncBuildCheckout(
   } else if (deps === null || manifest.deps !== deps || !checkoutModules) {
     // No sentinel means there is nothing trustworthy to diff against; pay the
     // whole copy rather than guess at npm's tree.
-    await files.rm(join(checkout, "node_modules"), {
-      recursive: true,
-      force: true,
-    })
-    await files.cp(join(source, "node_modules"), join(checkout, "node_modules"), {
-      recursive: true,
-      verbatimSymlinks: true,
-      mode: constants.COPYFILE_FICLONE,
-      filter: buildSourceFilter,
-    })
+    // A missing tree can still have matching signatures. A failed link
+    // check must never let the next build reuse an unchecked replacement.
+    if (deps !== null && manifest.deps === deps)
+      await files.rm(join(checkout, SYNC_MANIFEST), { force: true })
+    await replaceDependencies(source, checkout, buildSourceFilter)
     resyncedDependencies = true
   }
 
@@ -1068,10 +1064,6 @@ export async function copyBuildSource(
   checkout: string
 ): Promise<void> {
   const files = diskFiles
-  const filter = (path: string) => {
-    const name = basename(path)
-    return !name.startsWith(".env") && !buildCaches.has(name) && !name.endsWith(".tsbuildinfo")
-  }
   const entries = await files.readdir(source, { withFileTypes: true })
   for (const entry of entries) {
     const config = entry.name === ".npmrc" || entry.name.startsWith(".prettier")
@@ -1083,15 +1075,10 @@ export async function copyBuildSource(
       recursive: true,
       verbatimSymlinks: true,
       mode: constants.COPYFILE_FICLONE,
-      filter,
+      filter: buildSourceFilter,
     })
   }
-  await files.cp(join(source, "node_modules"), join(checkout, "node_modules"), {
-    recursive: true,
-    verbatimSymlinks: true,
-    mode: constants.COPYFILE_FICLONE,
-    filter,
-  })
+  await replaceDependencies(source, checkout, buildSourceFilter)
   const root = await files.realpath(checkout)
   const pending = [root]
   while (pending.length) {
