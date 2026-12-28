@@ -22,6 +22,8 @@ export interface WindowRoutes {
   newSession(): boolean
   /** A new Thread in this project folder. */
   newThreadIn(cwd: string): void
+  /** A browser asks the owning device to change the status. */
+  setDone?(thread: string, done: boolean): void
   /** A Thread's menu, from its row's `…` or a right-click, in place of the host's: by its Thread, or its conversation. */
   threadMenu(thread: string | undefined, conversation: string | undefined): ReactNode
   /** Agents, opened or put away, where the stage's right rail isn't drawn. */

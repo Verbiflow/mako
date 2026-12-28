@@ -22,7 +22,7 @@ export function useThreadOpener(open: (thread: WebThread) => void): void {
  * The account's Threads as the palette's rows, on every form the web draws it: the laptop's desk and the phone's and
  * iPad's list. Each is found by its title, project, agents and where it runs, and opens as `useThreadOpener` says.
  */
-export function paletteThreads(threads: readonly WebThread[]): PaletteItem[] {
+export function paletteThreads(threads: readonly WebThread[], done = (thread: WebThread) => thread.workStatus === "done"): PaletteItem[] {
   return listedThreadItems(
     threads.map((thread) => ({
       id: thread.id,
@@ -34,6 +34,7 @@ export function paletteThreads(threads: readonly WebThread[]): PaletteItem[] {
       at: thread.activityAt,
       standing: thread.standing,
       archived: Boolean(thread.archived),
+      done: done(thread),
       apex: thread.apex?.title,
       open: () => opener?.(thread),
     }))

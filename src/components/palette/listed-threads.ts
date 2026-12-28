@@ -19,6 +19,7 @@ export interface ListedThread {
   at: number
   standing: "waiting" | "failed" | "working" | "moving" | "idle"
   archived: boolean
+  done?: boolean
   apex?: string
   open: () => void
 }
@@ -37,11 +38,11 @@ export function listedThreadItem(thread: ListedThread): PaletteItem {
     title: thread.title,
     fields: fieldsOf(thread.title, thread.project, thread.agents, thread.where, thread.id, thread.sessionTitle !== thread.title ? thread.sessionTitle : undefined),
     primary: 1,
-    meta: [thread.apex ? `Fin of ${thread.apex}` : thread.project, thread.agents, thread.where, thread.offline ? "offline" : undefined, thread.archived ? "archived" : undefined].filter(Boolean).join(" · "),
+    meta: [thread.apex ? `Fin of ${thread.apex}` : thread.project, thread.agents, thread.where, thread.offline ? "offline" : undefined, thread.archived ? "archived" : thread.done ? "Done" : undefined].filter(Boolean).join(" · "),
     at: thread.at,
     icon: thread.apex ? { kind: "fin", harness: thread.harness, state } : { kind: "thread", harness: thread.harness, state },
     urgency: URGENCY[state],
-    ...(thread.archived && { queryOnly: true }),
+    ...((thread.archived || thread.done) && { queryOnly: true }),
     run: thread.open,
   }
 }

@@ -1,8 +1,10 @@
 import { useEffect } from "react"
 import { toast } from "sonner"
-import type { ThreadMarkChange, WorkStatus } from "@mako/host/contracts/thread-marks"
+import { markOwner, type ThreadMarkChange, type WorkStatus } from "@mako/host/contracts/thread-marks"
 import { createHook, createStore } from "@/state/store"
 import type { WebClient } from "./client"
+import type { ListedSession } from "@mako/protocol/thread-listing"
+import { accountListStore } from "./account-list"
 import { markSeen } from "./read-state"
 import type { WebThread } from "./threads"
 
@@ -13,7 +15,7 @@ import type { WebThread } from "./threads"
  */
 interface AskedMarks {
   /** By Thread: the Status asked for (null: none), and when. */
-  status: Readonly<Record<string, { status: WorkStatus | null; at: number }>>
+  status: Readonly<Record<string, { status: WorkStatus | null; at: number; source?: ListedSession }>>
   /** By Thread: asked to read (false) or to read again (true). */
   unread: Readonly<Record<string, boolean>>
 }
@@ -45,24 +47,33 @@ function forget(thread: string, which: "status" | "unread"): void {
   askedMarksStore.set({ ...asked, [which]: Object.fromEntries(Object.entries(asked[which]).filter(([id]) => id !== thread)) })
 }
 
+function ownerOf(thread: WebThread) {
+  return thread.sessions.reduce<ListedSession | null | undefined>((held, session) => markOwner(held, session.row), undefined)
+}
+
 /** What was asked and the rows now say is theirs to say again: a change made elsewhere later shows as it is. */
 export function settleAskedMarks(threads: readonly WebThread[]): void {
   const asked = askedMarksStore.get()
   if (!Object.keys(asked.status).length && !Object.keys(asked.unread).length) return
   const byId = new Map(threads.map((thread) => [thread.id, thread]))
-  const status = Object.fromEntries(Object.entries(asked.status).filter(([id, entry]) => byId.has(id) && (byId.get(id)!.workStatus ?? null) !== entry.status))
+  const status = Object.fromEntries(Object.entries(asked.status).filter(([id, entry]) => {
+    const thread = byId.get(id)
+    if (!thread || (thread.workStatus ?? null) === entry.status) return false
+    // The account can coalesce Done and Reopen into one newer, clear report.
+    return !entry.source || ownerOf(thread) === entry.source
+  }))
   const unread = Object.fromEntries(Object.entries(asked.unread).filter(([id, value]) => byId.has(id) && (byId.get(id)!.markedUnread === true) !== value))
   if (Object.keys(status).length !== Object.keys(asked.status).length || Object.keys(unread).length !== Object.keys(asked.unread).length) askedMarksStore.set({ status, unread })
 }
 
 /** Whether the Thread's owner can be asked: its device is heard, and it isn't archived. */
-export function canMark(thread: Pick<WebThread, "quietSince" | "archived">): boolean {
-  return !thread.quietSince && !thread.archived
+export function canMark(thread: WebThread): boolean {
+  return !thread.quietSince && !thread.archived && !!ownerOf(thread)
 }
 
 /**
  * Read: here at once, and on its owner for every device when it can be asked. The row menu's Mark as read and a
- * row's Done swipe both settle a Thread this way, so it leaves Needs you's Finished without being archived. A refusal
+ * opening a row both settle the unread mark this way. A refusal
  * leaves this device's mark and says so.
  */
 export async function markRead(client: WebClient, thread: WebThread): Promise<void> {
@@ -75,22 +86,40 @@ export async function markRead(client: WebClient, thread: WebThread): Promise<vo
   }
 }
 
+/** A Done swipe files the Thread and acknowledges the finished turn in the same owner operation. */
+export async function markDone(client: WebClient, thread: WebThread): Promise<void> {
+  try {
+    await markOnOwner(client, thread, { status: "done", unread: false })
+    markSeen(thread.id, thread.activityAt)
+  } catch (error) {
+    toast.error("The thread kept its status", { description: error instanceof Error ? error.message : String(error) })
+  }
+}
+
 /**
  * Asks the Thread's owner to set its marks, through the Session the list opens it on (`mako:thread-mark`), showing it as
  * asked meanwhile. A refusal puts the rows' word back and is thrown.
  */
 export async function markOnOwner(client: WebClient, thread: WebThread, change: ThreadMarkChange): Promise<void> {
+  const source = ownerOf(thread)
+  const account = accountListStore.get().accountId
+  if (!source || thread.archived) throw new Error("Wait for this Thread’s computer to finish updating.")
   const asked = askedMarksStore.get()
+  const entry = change.status !== undefined ? { status: change.status, at: Date.now(), source } : undefined
   askedMarksStore.set({
-    status: change.status !== undefined ? { ...asked.status, [thread.id]: { status: change.status, at: Date.now() } } : asked.status,
+    status: entry ? { ...asked.status, [thread.id]: entry } : asked.status,
     unread: change.unread !== undefined ? { ...asked.unread, [thread.id]: change.unread } : asked.unread,
   })
   try {
     const conversations = await client.conversations()
-    await conversations.call(thread.sessions[0]!.row.conversation, "mako:thread-mark", [crypto.randomUUID(), thread.id, change])
+    const list = accountListStore.get()
+    const current = list.rows.filter(row => row.thread === thread.id).reduce<ListedSession | null | undefined>(markOwner, undefined)
+    if (list.phase !== "live" || list.accountId !== account || current !== source)
+      throw new Error("This Thread changed. Open it from the current list and try again.")
+    await conversations.call(source.conversation, "mako:thread-mark", [crypto.randomUUID(), thread.id, change], source)
   } catch (error) {
-    if (change.status !== undefined) forget(thread.id, "status")
-    if (change.unread !== undefined) forget(thread.id, "unread")
+    if (entry && askedMarksStore.get().status[thread.id] === entry) forget(thread.id, "status")
+    if (change.unread !== undefined && askedMarksStore.get().unread[thread.id] === change.unread) forget(thread.id, "unread")
     throw error
   }
 }

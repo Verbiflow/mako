@@ -3,8 +3,9 @@ import { randomUUID } from "node:crypto"
 import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import { MoveIdSchema, RuntimeIdSchema } from "@mako/host/contracts/thread-execution"
 import type { Actor } from "@mako/host/contracts/thread-identity"
-import { DONE_FOLDS_AFTER_MS, ThreadMarkChangeSchema, foldsAsDone, marksNothing } from "@mako/host/contracts/thread-marks"
+import { ThreadMarkChangeSchema, marksNothing } from "@mako/host/contracts/thread-marks"
 import type { HostEvent } from "@mako/host/contracts/host-events-boot"
 import { doneEndsAtWork, turnCarrier } from "@mako/host/threads/mark-methods"
 import { ThreadOperationConflictError, ThreadStore, type JournalFacts } from "@mako/host/threads/store"
@@ -119,18 +120,36 @@ try {
 
   const reopened = new ThreadStore(path, { now })
   assert.equal(reopened.markEntry(second.thread)?.status, "done", "the marks outlive the store's closing")
+  const move = MoveIdSchema.parse(randomUUID())
+  reopened.beginMove({ move, thread: second.thread, target: { kind: "cloud", runtime: RuntimeIdSchema.parse(randomUUID()) }, actor: reopened.person() })
+  const markHere = () => reopened.markThread({ operationId: randomUUID(), thread: second.thread, change: { status: "done" }, actor: reopened.person() })
+  assert.throws(markHere, /moved/)
+  assert.ok(!reopened.marks().some(entry => entry.thread === second.thread), "a stale local Done cannot begin cleanup")
+  const outward = reopened.release({ operationId: randomUUID(), move, actor: reopened.person() })
+  assert.throws(markHere, /moved/, "even without a listing the retained journal is not the owner")
+  assert.equal(reopened.markEntry(second.thread), undefined, "the last cleanup check rejects a transferred Thread")
+  const away = new ThreadStore(join(root, "away.sqlite"), { now, self: outward.target })
+  const receipt = away.claim({ operationId: randomUUID(), handoff: outward, actor: away.person() })
+  reopened.confirm({ operationId: randomUUID(), receipt, actor: reopened.person() })
+  away.markThread({ operationId: randomUUID(), thread: second.thread, change: { status: null }, actor: away.person() })
+  const back = MoveIdSchema.parse(randomUUID())
+  away.beginMove({ move: back, thread: second.thread, target: reopened.self, actor: away.person() })
+  const handoff = away.release({ operationId: randomUUID(), move: back, actor: away.person() })
+  const claim = () => reopened.claim({ operationId: randomUUID(), handoff, actor: reopened.person() })
+  claim()
+  assert.equal(reopened.markEntry(second.thread)?.status, null, "returning idle never revives a previous owner's Done")
+  assert.ok(!reopened.marks().some(entry => entry.thread === second.thread), "a returned Thread cannot start stale cleanup")
+  markHere()
+  claim()
+  assert.equal(reopened.markEntry(second.thread)?.status, "done", "repeating a claim preserves a new mark")
+  away.close()
   reopened.close()
 
-  // The wire's change and the fold rule.
+  // The wire's change.
   assert.equal(ThreadMarkChangeSchema.safeParse({}).success, false, "a change changes something")
   assert.equal(ThreadMarkChangeSchema.safeParse({ status: "blocked" }).success, false)
   assert.equal(ThreadMarkChangeSchema.safeParse({ status: null, unread: true }).success, true)
   assert.equal(ThreadMarkChangeSchema.safeParse({ status: "done", extra: 1 }).success, false)
-  const at = 10 * DONE_FOLDS_AFTER_MS
-  assert.equal(foldsAsDone({ status: "done", statusAt: at }, at + DONE_FOLDS_AFTER_MS - 1), false, "Done for less than three days stays")
-  assert.equal(foldsAsDone({ status: "done", statusAt: at }, at + DONE_FOLDS_AFTER_MS), true, "Done for three days folds")
-  assert.equal(foldsAsDone({ status: "in-review", statusAt: 0 }, at), false)
-  assert.equal(foldsAsDone(undefined, at), false)
   console.log("Thread marks checks clean: statuses, unread, repeats, merges marking Done once, work ending Done, reports, reopening")
 } finally {
   rmSync(root, { recursive: true, force: true })

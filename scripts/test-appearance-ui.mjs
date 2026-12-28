@@ -238,6 +238,26 @@ async function checkWindows() {
   await scroll(40)
   await until(second, `${edges} === 'true,true'`, "both rail edges have rows beyond them")
   await until(second, `${faded} === 'true,true'`, "the rows at both edges fade")
+  // Reorder while a row glides from the edge. Ending a transform causes no resize or child mutation.
+  const maskAfterGlide = await evaluate(second, `(async () => {
+    const list = document.querySelector('[data-rail-scroller]')
+    const top = list.getBoundingClientRect().top
+    const row = [...list.querySelectorAll('[data-flip-key]')].find(element => {
+      const box = element.getBoundingClientRect()
+      return box.top > top + 40 && box.height === 28 && box.bottom < top + list.clientHeight - 24
+    })
+    const distance = top - row.getBoundingClientRect().top - 14
+    const glide = row.animate({ transform: ['translateY(' + distance + 'px)', 'none'] }, { duration: 220, id: 'rail-flip' })
+    glide.pause()
+    glide.currentTime = 0
+    const change = document.createComment('order changed')
+    list.append(change)
+    change.remove()
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+    glide.cancel()
+    return row.style.maskImage
+  })()`)
+  assert.equal(maskAfterGlide, "", "the top fade never follows a row into the middle of the rail")
   await scroll(10000)
   await until(second, `${edges} === 'true,false'`, "the rail ends without a lower fade")
   await until(second, `${faded} === 'true,false'`, "the rows at the top fade, and none at the bottom")

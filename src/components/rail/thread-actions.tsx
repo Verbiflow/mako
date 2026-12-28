@@ -2,7 +2,7 @@ import { useRef, useState, type ReactElement } from "react"
 import type { TranscriptSource } from "@mako/host/contracts/transcript-document"
 import { toast } from "sonner"
 import { ArchiveIcon, ArchiveRestoreIcon, ClipboardCopyIcon, RefreshCwIcon, ClipboardListIcon, CopyIcon, FolderOpenIcon, HistoryIcon, MoreHorizontalIcon, PencilLineIcon, PinIcon, PinOffIcon, ScrollTextIcon, Share2Icon, SquareIcon, Trash2Icon, WorkflowIcon } from "lucide-react"
-import { CheckIcon, CircleDashedIcon, FolderPlusIcon, MailIcon, MailOpenIcon } from "lucide-react"
+import { CheckIcon, CircleCheckIcon, Undo2Icon, CircleDashedIcon, FolderPlusIcon, MailIcon, MailOpenIcon } from "lucide-react"
 import { ContextMenuContent, ContextMenuOnDemand, MenuContent, MenuItem, MenuLabel, MenuOnDemand, MenuSeparator, MenuSub, MenuSubContent, MenuSubTrigger } from "@/components/ui/menu"
 import { WORK_STATUSES, WORK_STATUS_WORDS } from "@mako/host/contracts/thread-marks"
 import { chatFolderOf } from "@mako/host/contracts/chat-folders"
@@ -137,6 +137,28 @@ function useArchive(props: ThreadMenuProps) {
   return { archive, worktree, oneOfMany, cloud }
 }
 
+/** Changing status leaves the conversation, its draft and its checkout open. */
+export function DoneButton({ thread, title, done }: { thread: string; title: string; done: boolean }) {
+  const routes = useWindowRoutes(state => state.routes)
+  if (routes && !routes.setDone) return null
+  return (
+    <button
+      type="button"
+      data-row-done={done ? "reopen" : "done"}
+      aria-label={done ? `Reopen ${title}` : `Mark ${title} as done`}
+      title={done ? "Reopen" : "Mark as done"}
+      className="pressable flex size-6 shrink-0 items-center justify-center text-faint hover:bg-fill-hover hover:text-foreground"
+      onClick={event => {
+        event.stopPropagation()
+        if (routes) routes.setDone?.(thread, !done)
+        else void setWorkStatus(thread, done ? null : "done")
+      }}
+    >
+      {done ? <Undo2Icon className="size-3.5" /> : <CircleCheckIcon className="size-3.5" />}
+    </button>
+  )
+}
+
 /** A row's hover Archive (or Restore, in Archived). A window that routes archives from its own menu. */
 export function ArchiveButton(props: ThreadMenuProps) {
   const routed = useWindowRoutes((state) => state.routes !== null)
@@ -264,6 +286,10 @@ function ThreadMarkItems({ thread, title, cwd }: { thread: string; title: string
   })
   return (
     <>
+      <MenuItem data-thread-action="done" onSelect={() => void setWorkStatus(thread, status === "done" ? null : "done")}>
+        {status === "done" ? <Undo2Icon className="size-3.5" /> : <CircleCheckIcon className="size-3.5" />}
+        {status === "done" ? "Reopen" : "Mark as done"}
+      </MenuItem>
       <MenuItem data-thread-action="unread" onSelect={() => void markThreads([thread], { unread: !unread })}>
         {unread ? <MailOpenIcon className="size-3.5" /> : <MailIcon className="size-3.5" />}
         {unread ? "Mark as read" : "Mark as unread"}

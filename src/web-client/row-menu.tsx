@@ -1,5 +1,5 @@
 import { useState } from "react"
-import { ArchiveIcon, CheckIcon, ChevronRightIcon, CircleDashedIcon, ClipboardCopyIcon, ClipboardListIcon, LinkIcon, MailIcon, MailOpenIcon, PencilIcon, Share2Icon } from "lucide-react"
+import { ArchiveIcon, CheckIcon, CircleCheckIcon, Undo2Icon, ChevronRightIcon, CircleDashedIcon, ClipboardCopyIcon, ClipboardListIcon, LinkIcon, MailIcon, MailOpenIcon, PencilIcon, Share2Icon } from "lucide-react"
 import { toast } from "sonner"
 import { WORK_STATUSES, WORK_STATUS_WORDS, type ThreadMarkChange, type WorkStatus } from "@mako/host/contracts/thread-marks"
 import { WorkGlyph } from "@/components/rail/work-status"
@@ -119,6 +119,12 @@ export function RowMenu({ thread, open, anchor, onDismiss, onArchive, unread }: 
           </div>
         ) : (
           <>
+            {reachable ? (
+              <button type="button" data-row-action="done" className="web-choice" onClick={() => choose(status === "done" ? null : "done")}>
+                {status === "done" ? <Undo2Icon aria-hidden className="size-[18px] text-muted-foreground" /> : <CircleCheckIcon aria-hidden className="size-[18px] text-muted-foreground" />}
+                {status === "done" ? "Reopen" : "Mark as done"}
+              </button>
+            ) : null}
             <button type="button" data-row-action="unread" className="web-choice" onClick={toggleUnread}>
               {unread ? <MailOpenIcon aria-hidden className="size-[18px] text-muted-foreground" /> : <MailIcon aria-hidden className="size-[18px] text-muted-foreground" />}
               {unread ? "Mark as read" : "Mark as unread"}

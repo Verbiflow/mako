@@ -109,3 +109,8 @@ export async function openIndexedThread(hit: Pick<ThreadIndexHit, "thread">): Pr
   }
   return false
 }
+
+/** The index pages before we remove hits already in the rail. A page of duplicates can still have a next page. */
+export function indexPage<T extends { thread: string }>(answer: { hits: readonly T[]; total: number }, shown: ReadonlySet<string>, limit: number) {
+  return { hits: answer.hits.filter(hit => !shown.has(hit.thread)), more: answer.total > limit }
+}

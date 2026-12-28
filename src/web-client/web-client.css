@@ -248,7 +248,7 @@
     @apply size-5;
     font-size: 11px;
   }
-  /* A project's Done Threads past three days, as one line under its rows, opened in place. */
+  /* A project's Done Threads, as one line under its rows, opened in place. */
   .web-done-line {
     @apply flex h-10 w-full items-center gap-2 pr-4 text-left text-label text-faint;
     padding-left: 60px;
