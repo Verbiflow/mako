@@ -1048,6 +1048,8 @@ export function installMockBridge() {
   const titles = new Map<string, ThreadTitleEntry>()
   /** The person's marks on Threads (`mako:thread-marks`), as the host's store keeps them. */
   const marks = new Map<string, ThreadMarkEntry>()
+  // An indexed result must have the same identity as the rail row it can also match.
+  const indexedThreads = () => mockThreads().threads.map(ref => withThreadId(scene === "rail" ? railRef(ref) : ref))
   const doneBuildsScene = new URLSearchParams(globalThis.location?.search).has("done-builds")
   /** The first project's three oldest Threads, as `?done-builds` marks them Done. */
   const doneBuildsThreads = () => {
@@ -4150,9 +4152,9 @@ export function installMockBridge() {
       acpSessions.delete(id)
     },
     threadRun: async () => null,
-    threadIndexSearch: async (query: ThreadIndexQuery) => mockIndexSearch(mockThreads().threads.map(withThreadId), query),
+    threadIndexSearch: async (query: ThreadIndexQuery) => mockIndexSearch(indexedThreads(), query),
     threadIndexOlder: async (query: ThreadIndexOlder) => mockIndexOlder(query),
-    threadIndexOpen: async (thread: string) => mockIndexOpen(mockThreads().threads.map(withThreadId), thread),
+    threadIndexOpen: async (thread: string) => mockIndexOpen(indexedThreads(), thread),
     harnessTuning: async (harness: string, _cwd?: string, force?: boolean) => {
       // The new account's models take a discovery to list, a few seconds on a real host.
       if (force && Date.now() - (accountSwitchedAt.get(harness) ?? 0) < 5_000) await new Promise((resolve) => setTimeout(resolve, 2_500))

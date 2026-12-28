@@ -781,7 +781,7 @@ the rail the drag is the row's own `pressTab`). Folders stand above the Apexes i
 to the top. Equal dates break ties by Thread ID, and moving one Apex in Manual preserves the relative order of
 the others, including pinned and filtered Apexes. All of it is `rail.apexes` (`contracts/apex-places.ts`), kept in prefs and following the account like the
 theme (`account-preferences.ts`); a folded folder is remembered there, and deleting one puts its Apexes back at the
-top level. `test-apex-places.ts` holds it. In Apexes & Threads, a Thread at rest (Done for three days, or quiet for a week
+top level. `test-apex-places.ts` holds it. In Apexes & Threads, a Thread at rest (quiet for a week
 with nothing waiting, unread or given a Status, and not pinned) waits under one "N settled" line at the foot.
 
 A Thread's workflow status (Backlog, In progress, In review, Done) and Mark as unread are the Thread store's
@@ -794,7 +794,10 @@ the local catalog. Archive and withdrawal take rows out of the active list as us
 
 A merged pull request of a Thread's worktree marks it Done once per pull request (`markPullMerged`), as its linked
 issues all closing do once per closing (`issueRead`), and a Done
-Thread folds into its project's "N done" after three days. Once Done ten minutes and idle, a Thread gives back its
+Thread folds immediately under "N done" in the rail, including Recent and search results. Hover a row and click the
+check to mark it Done, or use Mark as done in its menu. Open the count to find a Thread and use Reopen to clear its
+status. The conversation stays open if selected, with its draft intact. A pin returns on reopening. Quiet Threads
+without a status stay separate under "N settled". The status sets the cleanup clock independently of the rail. Once Done ten minutes and idle, a Thread gives back its
 tagged build caches and ignored `node_modules` (`docs/storage.md`, "Build output of Done Threads"); the "N done" line says what its Threads freed,
 faintly at its end ("60.1 GB freed"), and nothing else tells of it. Work that starts in a Done Thread ends its Done
 (`doneEndsAtWork`): its status clears, not back to the one before, so it reads as at work on every surface. It's heard

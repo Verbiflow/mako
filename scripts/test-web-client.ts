@@ -2801,7 +2801,7 @@ test("a Thread's marks and project come from its rows: any row's Status, the new
   assert.deepEqual([chat.projectFolder, chat.workStatus, chat.markedUnread], [undefined, undefined, undefined])
 })
 
-test("the list groups by project in the list's order, the chats last, and Done past three days folds", () => {
+test("the list groups by project in the list's order, the chats last, and Done folds immediately", () => {
   const now = Date.parse(at(0))
   const day = 24 * 60 * 60_000
   const rows = [

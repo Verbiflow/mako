@@ -11,7 +11,7 @@ import { useTabDrag } from "@/state/tab-drag"
 import { MonitorOffIcon, TerminalIcon } from "lucide-react"
 import { ApexAsks } from "@/components/rail/apex-asks"
 import { harnessLabel } from "@/components/rail/harness-meta"
-import { ArchiveButton, ThreadActions, ThreadContextMenu, type ThreadMenuProps } from "@/components/rail/thread-actions"
+import { ArchiveButton, DoneButton, ThreadActions, ThreadContextMenu, type ThreadMenuProps } from "@/components/rail/thread-actions"
 import { ApexesOpen } from "@/components/rail/apexes-open"
 import { ApexFold, ApexLine, FoldChevron, ROW_ACTIONS, ROW_SURFACE, RowEnd, TWO_LINE_ACTIONS } from "@/components/rail/thread-row"
 import { purposeWords, titleTone } from "@/lib/rail-marks"
@@ -286,6 +286,7 @@ export const LiveAgentRow = memo(function LiveAgentRow({
           className={cn("rail-row-actions", ROW_ACTIONS, twoLines && TWO_LINE_ACTIONS)}
           onClick={(event) => event.stopPropagation()}
         >
+          {thread && !archived ? <DoneButton thread={thread} title={title} done={work === "done"} /> : null}
           <ArchiveButton {...menu} />
           <ThreadActions {...menu} />
         </span>

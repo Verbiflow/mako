@@ -3,7 +3,8 @@ import { ChevronRightIcon } from "lucide-react"
 import type { ThreadIndexHit } from "@mako/host/contracts/thread-index"
 import { DoneRows } from "@/components/rail/done-rows"
 import { splitDone, useThreadMarks } from "@/state/thread-marks"
-import { ROW_SURFACE } from "@/components/rail/thread-row"
+import { DoneButton } from "@/components/rail/thread-actions"
+import { ROW_ACTIONS, ROW_SURFACE } from "@/components/rail/thread-row"
 import { HarnessIcon } from "@/components/ui/provider-icon"
 import { formatRelative, workspaceName } from "@/lib/format"
 import { cn } from "@/lib/utils"
@@ -19,28 +20,31 @@ function place(hit: ThreadIndexHit): string | undefined {
 }
 
 /** One Thread from the index: its name and when it was last worked in; under it the words that matched, or where it is. */
-function IndexedRow({ hit }: { hit: ThreadIndexHit }) {
+function IndexedRow({ hit, archived }: { hit: ThreadIndexHit; archived?: boolean }) {
   const where = place(hit)
+  const done = useThreadMarks(state => state.byThread[hit.thread]?.status === "done")
   return (
-    <button
-      type="button"
-      data-thread-row
-      data-indexed-row
-      data-thread-id={hit.thread}
+    <div
       title={[hit.title, where, hit.state === "cold" ? "Its records come back as it opens" : undefined].filter(Boolean).join(" · ")}
-      onClick={() => void openIndexedThread(hit)}
       className={cn(ROW_SURFACE, "hover:bg-fill-hover", (hit.snippet || where) && "h-11 items-start py-1.5")}
     >
-      {hit.harness ? <HarnessIcon harness={hit.harness} className="mt-px size-3.5 shrink-0 opacity-70" /> : <span className="size-3.5 shrink-0" />}
-      <span className="flex min-w-0 flex-1 flex-col">
-        <span className="flex min-w-0 items-center gap-2">
-          <span className="min-w-0 flex-1 truncate text-ui text-foreground/90">{hit.title ?? "Untitled Thread"}</span>
-          <span className="tabular shrink-0 text-label text-faint">{formatRelative(hit.activityAt)}</span>
+      <button type="button" data-thread-row data-indexed-row data-thread-id={hit.thread} onClick={() => void openIndexedThread(hit)} className="flex min-w-0 flex-1 items-center gap-2 text-left hover:bg-fill-hover">
+        {hit.harness ? <HarnessIcon harness={hit.harness} className="mt-px size-3.5 shrink-0 opacity-70" /> : <span className="size-3.5 shrink-0" />}
+        <span className="flex min-w-0 flex-1 flex-col">
+          <span className="flex min-w-0 items-center gap-2">
+            <span className="min-w-0 flex-1 truncate text-ui text-foreground/90">{hit.title ?? "Untitled Thread"}</span>
+            <span className="tabular shrink-0 text-label text-faint">{formatRelative(hit.activityAt)}</span>
+          </span>
+          {/* The second line: the words that matched, else where it is, so the name keeps the row's width. */}
+          {hit.snippet || where ? <span className="truncate text-label text-faint">{hit.snippet ?? where}</span> : null}
         </span>
-        {/* The second line: the words that matched, else where it is, so the name keeps the row's width. */}
-        {hit.snippet || where ? <span className="truncate text-label text-faint">{hit.snippet ?? where}</span> : null}
-      </span>
-    </button>
+      </button>
+      {!archived && hit.state !== "remote" ? (
+        <span className={cn("rail-row-actions", ROW_ACTIONS)}>
+          <DoneButton thread={hit.thread} title={hit.title ?? "Untitled Thread"} done={done} />
+        </span>
+      ) : null}
+    </div>
   )
 }
 
@@ -67,7 +71,7 @@ export function IndexedSearchResults({ needle, shown, archived, empty }: {
         {shown.size ? "More Threads" : "Threads"}
         <span className="tabular ml-1.5 text-faint/60">{answer.total}</span>
       </p>
-      {open.map((hit) => <IndexedRow key={hit.thread} hit={hit} />)}
+      {open.map((hit) => <IndexedRow key={hit.thread} hit={hit} archived={archived} />)}
       <DoneRows key={needle} rows={done} render={hit => <IndexedRow key={hit.thread} hit={hit} />} />
       {answer.total > limit ? (
         <button type="button" onClick={() => setLimit(limit + PAGE)} className="pressable h-7 w-full px-2 text-left text-label text-faint hover:text-foreground">

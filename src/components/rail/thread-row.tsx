@@ -15,7 +15,7 @@ import { ApexesOpen } from "@/components/rail/apexes-open"
 import { ApexAvatar, ApexProjectLabel, type ApexProject } from "@/components/rail/apex-avatar"
 import { useApexProject } from "@/components/rail/apex-project"
 import { ProjectAvatar } from "@/components/rail/rail-avatars"
-import { ArchiveButton, ThreadActions, ThreadContextMenu, type ThreadMenuProps } from "@/components/rail/thread-actions"
+import { ArchiveButton, DoneButton, ThreadActions, ThreadContextMenu, type ThreadMenuProps } from "@/components/rail/thread-actions"
 import { JumpCap, WorkGlyph } from "@/components/rail/work-status"
 import type { WorkStatus } from "@mako/host/contracts/thread-marks"
 import { useThreadMarks } from "@/state/thread-marks"
@@ -515,6 +515,7 @@ export const ThreadRow = memo(function ThreadRow({
           className={cn("rail-row-actions", ROW_ACTIONS, twoLines && TWO_LINE_ACTIONS)}
           onClick={(event) => event.stopPropagation()}
         >
+          {thread && !archived ? <DoneButton thread={thread} title={title} done={work === "done"} /> : null}
           <ArchiveButton {...menu} />
           <ThreadActions {...menu} />
           <Detach path={ref.path} />
