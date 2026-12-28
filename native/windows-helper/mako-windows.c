@@ -761,7 +761,7 @@ static int create_claim(const wchar_t *path) {
   HANDLE folder = CreateFileW(path, READ_CONTROL | FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL,
     OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, NULL);
   if (folder == INVALID_HANDLE_VALUE) return 1;
-  BY_HANDLE_FILE_INFORMATION info;
+  BY_HANDLE_FILE_INFORMATION info = { 0 };
   BOOL verified = private_claim(folder) && GetFileInformationByHandle(folder, &info) &&
     (info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) && !(info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT);
   if (verified) {
