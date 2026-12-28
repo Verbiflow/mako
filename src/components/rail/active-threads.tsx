@@ -1,3 +1,4 @@
+import { archiveBlockedBy } from "@/lib/rail-listing"
 import { personNow } from "@/state/screen-origin"
 import { memo, use, useEffect, useMemo } from "react"
 import { threadName } from "@mako/host/contracts/thread-names"
@@ -109,10 +110,6 @@ export const LiveAgentRow = memo(function LiveAgentRow({
     )
   )
   const lit = draftOpen || (viewedMember ?? liveOnScreen)
-  // ⌘-click and ⇧-click pick the row instead of opening it (`rail-selection.ts`).
-  const pickRow = useMemo(() => ({ key: presence.key, thread, target: { kind: "live" as const, id: presence.key } }), [presence.key, thread])
-  useEffect(() => offerPick(pickRow), [pickRow])
-  const picked = useRailSelection((state) => state.picked.some((row) => row.key === presence.key))
   // In a browser every computer is elsewhere: the cloud and a machine of the person's own are marked, as the places
   // apart from their Macs. The row's tip names the place.
   const routed = useWindowRoutes((state) => state.routes !== null)
@@ -163,7 +160,10 @@ export const LiveAgentRow = memo(function LiveAgentRow({
     member.kind === "native" ? nativeThreadTarget(member.ref) : { kind: "live", id: member.key }
   )
   const pinned = usePrefs((prefs) => Boolean(thread && prefs.railPins.includes(thread)))
+  const waiting = useRailAcp(state => Boolean(state.conversations[presence.key]?.turnWait))
+  const archiveBlocked = archiveBlockedBy(status, fins.counts, waiting)
   const menu: ThreadMenuProps = {
+    archiveBlocked,
     target: { kind: "live", id: presence.key },
     title,
     archived,
@@ -176,6 +176,10 @@ export const LiveAgentRow = memo(function LiveAgentRow({
     cwd: presence.cwd,
     archiveTargets,
   }
+  // ⌘-click and ⇧-click pick the row instead of opening it (`rail-selection.ts`).
+  const pickRow = useMemo(() => ({ key: presence.key, thread, archiveBlocked, archived, target: { kind: "live" as const, id: presence.key } }), [presence.key, thread, archiveBlocked, archived])
+  useEffect(() => offerPick(pickRow), [pickRow])
+  const picked = useRailSelection((state) => state.picked.some((row) => row.key === presence.key))
   const markLabel = otherSession ? threadStatusLabel(status, markHarness) : label
   const projectName = presence.elsewhere ? remoteProjectName(presence) ?? "Other sessions"
     : threadFolderKey(presence) ? workspaceName(presence.workspace ?? presence.cwd) : "tmp"
@@ -276,6 +280,7 @@ export const LiveAgentRow = memo(function LiveAgentRow({
             {presence.processes && status.kind === "idle" ? (
               <TerminalIcon aria-hidden data-row-processes={presence.processes} className="size-3 shrink-0 text-faint/80" />
             ) : null}
+            {archived ? <span className="shrink-0 text-label text-faint">Archived</span> : null}
             {twoLines ? end : null}
           </span>
           {twoLines ? <ApexLine project={apexProject} line={fins.line} ask={ask} /> : null}

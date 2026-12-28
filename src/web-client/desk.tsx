@@ -75,7 +75,7 @@ import type { Started } from "./start"
 import { startedFromHere, startingWhere } from "./started"
 import { OriginCrumb } from "./thread-origin"
 import { useIsWebApex } from "./apexes"
-import { archiveWithUndo } from "./archive-thread"
+import { archiveBlocked, archiveWithUndo } from "./archive-thread"
 import { ThreadActions, ThreadBody } from "./thread"
 import { TranscriptLoading } from "./transcript-loading"
 import { foldThreads, openingSession, sessionTarget, subtitle, threadById, type WebThread } from "./threads"
@@ -485,7 +485,7 @@ function DeskThreadMenu({ thread: id, conversation }: { thread: string | undefin
         <MenuItem onSelect={() => void threadLifecycle.copyTranscript({ kind: "live", id: shared }, "full")}><ClipboardCopyIcon className="size-3.5" />Copy full transcript</MenuItem>
       </> : null}
       {reachable ? (
-        <MenuItem data-thread-action="archive" onSelect={() => archiveWithUndo(client, thread)}>
+        <MenuItem disabled={archiveBlocked(thread)} data-thread-action="archive" onSelect={() => archiveWithUndo(client, thread)}>
           <ArchiveIcon className="size-3.5" />Archive thread
         </MenuItem>
       ) : null}

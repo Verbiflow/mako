@@ -38,7 +38,8 @@ import {
   threadHasTabs,
   type SessionTab,
 } from "@/state/thread-sessions"
-import { archiveSessionTab, hasThreadUndo, threadUndoLabel, undoLastThreadChange } from "@/state/session-archive"
+import { archiveSessionTab } from "@/state/session-archive"
+import { hasThreadUndo, threadUndoLabel, undoLastThreadChange } from "@/state/archive-undo"
 import { chatPanes, engageWorkbenchPane, splitOnScreenSession } from "@/state/session-panes"
 import { search } from "@/state/search"
 import { cycleComposerRole } from "@/state/composer-settings"
@@ -263,7 +264,7 @@ const DESK_COMMANDS: DeskCommand[] = [
   },
   {
     id: "thread.undo",
-    title: "Undo archiving the session",
+    title: "Undo last archive",
     section: "Session",
     get hint() {
       return threadUndoLabel()

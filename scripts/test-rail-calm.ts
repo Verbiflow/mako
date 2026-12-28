@@ -7,7 +7,7 @@ import { finNeedsYou, moreFoldersWords, purposeWords, RAIL_GROUPING_WORDS, railI
 import { githubOwner } from "@/state/repo-avatars"
 import { orderByHand, placeProject, placedByHand, projectOrderStore, UNPLACED } from "@/state/project-order"
 import { indexPage } from "@/state/thread-index"
-import { offerPick, clearPicked, pickRange, railSelectionStore, togglePicked, type PickedRow } from "@/state/rail-selection"
+import { archivePicked, offerPick, clearPicked, pickRange, railSelectionStore, togglePicked, type PickedRow } from "@/state/rail-selection"
 import { checklistShown, phoneLinked, putSetupChecklistAway, setupSteps, showSetupChecklist, toggleSetupChecklist } from "@/state/setup-checklist"
 import { failedAutomationRuns } from "@/state/automations"
 import { railTopRows } from "@/lib/rail-top-rows"
@@ -100,6 +100,30 @@ await Promise.resolve()
 togglePicked(rows[1]!)
 assert.deepEqual(railSelectionStore.get().picked, [rows[1]], "a folded selection cannot join the next archive")
 clearPicked()
+
+// The second row looks idle. Only its owner knows a fired wait is still held.
+const inspected: string[] = []
+let archiveWrites = 0
+const unoffer = rows.slice(0, 2).map(offerPick)
+Object.assign(globalThis, { window: { mako: {
+  threadControls: async ({ id }: { id: string }) => {
+    inspected.push(id)
+    return { archiveBlocked: id === "r2" }
+  },
+  archiveThread: async () => { archiveWrites++ },
+} } })
+try {
+  togglePicked(rows[0]!)
+  togglePicked(rows[1]!)
+  await archivePicked()
+  assert.deepEqual(inspected, ["r1", "r2"])
+  assert.equal(archiveWrites, 0)
+  assert.deepEqual(railSelectionStore.get().picked, rows.slice(0, 2))
+} finally {
+  clearPicked()
+  unoffer.forEach(remove => remove())
+  Reflect.deleteProperty(globalThis, "window")
+}
 
 const hits = Array.from({ length: 51 }, (_, index) => ({ thread: String(index) }))
 const duplicates = new Set(hits.slice(0, 50).map(hit => hit.thread))

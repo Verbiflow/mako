@@ -40,7 +40,7 @@ import { InstallCard } from "./install-card"
 import { holdKeyboard } from "./keyboard"
 import { usePullToRefresh } from "./pull"
 import { PullIndicator } from "./pull-indicator"
-import { archiveWithUndo, useArchiving } from "./archive-thread"
+import { archiveBlocked, archiveWithUndo, useArchiving } from "./archive-thread"
 import { isUnread, noteListed, useReadState, type ReadState } from "./read-state"
 import { useRowGestures } from "./row-gestures"
 import { shownTitle } from "./renames"
@@ -151,7 +151,7 @@ export function ThreadList({ selected, onOpen, onNew, onSettings, onInbox, wide,
       context,
       marks,
       unread,
-      swipe: !thread.archived && !thread.quietSince,
+      swipe: !thread.archived && !thread.quietSince && !archiveBlocked(thread),
       onOpen: () => onOpen(thread),
       onHold: (anchor: HTMLElement | null) => {
         void rowMenuChunk.read()

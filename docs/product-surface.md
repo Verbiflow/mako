@@ -914,3 +914,19 @@ only place `UNUserNotificationCenter` answers from; it is listed for signing.
 `notify` resolves on `show`, `failed`, or a 1.5 s grace, never before.
 `npm run test:notifications` (`scripts/test-notifications.ts`, in CI) covers the policy, bursts, retirement,
 replays, live and external transitions, the readout, and the platform side.
+
+## Archive and restore
+
+Archive is available when a Thread and its Fins have finished working. The rail hides the hover action while
+they work. A selection containing active work stays put when the person presses E. The host checks again before
+writing archive keys, including for requests from agents and other devices. A refused archive never takes
+effect later, even if the same request arrives again. A timer still blocks archive after it fires until its
+wake is delivered. Before a bulk archive, the desk asks about each Session. If work starts after those checks,
+the host can still refuse, and Undo covers the local Sessions already archived. Stop and Stop waiting remain
+separate choices.
+
+A local archive offers Undo. The command palette keeps the last ordinary archive in that window after the toast
+goes away. The sidebar’s Archived view and rail search both offer Restore. Worktrees have their own Undo
+alongside the existing removal choices. A device that archives one of its own Sessions drops it from other
+devices’ lists, so that device is where to restore it. A browser offers Undo before sending a device archive.
+Cloud Threads keep their separate archive and restore flow.

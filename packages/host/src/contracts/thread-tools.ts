@@ -310,7 +310,7 @@ export const THREAD_ACT_TOOL: ThreadToolDefinition = {
   filled: ["conversation"],
   mcp: {
     name: "thread",
-    description: "Mark status or unread immediately. Rename, archive, restore, file under an Apex as its Fin or unfile when asked. You can also name the Thread for its work. Below full access, Mako asks before these changes. Archive only when done. It stops the turn.",
+    description: "Mark status or unread immediately. Rename, archive, restore, file under an Apex as its Fin or unfile when asked. You can also name the Thread for its work. Below full access, Mako asks before these changes. Archive is refused while this Thread or its Fins are working or waiting.",
     fields: {
       action: "rename, archive, restore, file, unfile, status or unread.",
       status: "status: backlog, in-progress, in-review, done or none. status and unread mark it in the list, at once.",
@@ -650,7 +650,7 @@ export function guessesWork(description: string): boolean {
 /** What an answer tells an agent to do next. */
 export const AFTER_ACT = {
   asked: "Asked the person: their answer is in a card above the composer. Keep working; it happens once they allow it.",
-  archived: "Archived. If your work is done, end your turn: the Thread stays archived until the person restores it.",
+  archived: "Archived. Restore brings the Thread back.",
   // This session's tools were listed as it launched, as a Thread of its own, so it has no agents_report to call.
   filed: "Filed: this Thread is now one of that Apex's Fins. The Apex reads its history and hears how each of your turns ends. Carry on answering the person here.",
   started: "It's under way and goes on without you, and it may still fail. Read harness again: its result says how it ended. Settings › Harnesses shows it too.",

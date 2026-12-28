@@ -23,7 +23,7 @@ import { hostLog, hostWarn } from "../base/host-log.js"
 import { asBackground } from "../base/interactive-gate.js"
 import type { AccountRemovalSession } from "../contracts/accounts.js"
 import type { LifecycleBackground, LifecycleWork } from "../contracts/app-lifecycle.js"
-import { backgroundProcesses, processLabel } from "../contracts/background-work.js"
+import { backgroundProcesses, backgroundWork, onlyProcesses, processLabel } from "../contracts/background-work.js"
 import type { ContextTransfer, ForkInput, ProviderBinding, TransferInput } from "../contracts/conversation-control.js"
 import type { ThreadMove } from "./continue-on.js"
 import { ASLEEP_AFTER_MS } from "../contracts/session-choice.js"
@@ -612,6 +612,14 @@ export class LiveConversations {
   workOf(id: string): LifecycleWork | undefined {
     const resident = this.records.get(id)
     return (resident && residentWork(resident)) ?? (this.launches.starting(id) ? startingWork(id) : undefined)
+  }
+
+  /** An archive ends waits even after a turn has returned. Check the stored wait even for an unloaded Session. */
+  blocksArchive(id: string): boolean {
+    if (this.atWork(id) || this.workOf(id) || this.dependencies.threads?.hasPendingTurnWait(id)) return true
+    const held = this.held(id)
+    const work = backgroundWork(held?.session, held?.nativeAgents)
+    return Boolean(work && (work.unnamed || !onlyProcesses(work)))
   }
 
   closeForExit(ids?: string[]): Promise<void> {
