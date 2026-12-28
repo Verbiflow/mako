@@ -260,10 +260,7 @@ export function ThreadList({ selected, onOpen, onNew, onSettings, onInbox, wide,
                   placedByApex={placedByApex}
                   onOpen={onOpen}
                   onNewApex={() => setNewApex(true)}
-                  rests={(thread) => {
-                    const shown = shownMarks(thread, asked)
-                    return shown.workStatus === "done"
-                  }}
+                  rests={(thread) => shownMarks(thread, asked).workStatus === "done"}
                 />
               )}
             </>
@@ -915,9 +912,8 @@ function FlatList({ view, threads, apexes, rowProps, placedByApex, onOpen, onNew
   rests: (thread: WebThread) => boolean
 }) {
   const [doneShown, setDoneShown] = useState(false)
-  const { leading, rest } = listSections(view, threads, apexes)
-  const open = rest.filter((thread) => !rests(thread))
-  const done = rest.filter(rests)
+  const { leading, rest: open } = listSections(view, threads.filter(thread => !rests(thread)), apexes)
+  const done = threads.filter(rests)
   const rows = (list: readonly WebThread[], flat: boolean) =>
     list.map((thread) => (
       <li key={thread.id} data-flip-key={thread.id}>

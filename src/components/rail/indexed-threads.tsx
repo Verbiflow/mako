@@ -90,8 +90,9 @@ export function OlderThreads({ before, listed }: { before: number | undefined; l
   const [open, setOpen] = useState(false)
   const [limit, setLimit] = useState(PAGE)
   const older = useOlderThreads(before, open ? limit : 1)
+  const marks = useThreadMarks(state => state.byThread)
   if (!older.total) return null
-  const hits = older.hits.filter((hit) => !listed.has(hit.thread))
+  const { open: hits, done } = splitDone(older.hits.filter(hit => !listed.has(hit.thread)), marks, hit => hit.thread)
   return (
     <section data-older-threads={older.total} className="pt-1">
       <button
@@ -107,6 +108,7 @@ export function OlderThreads({ before, listed }: { before: number | undefined; l
       {open ? (
         <>
           {hits.map((hit) => <IndexedRow key={hit.thread} hit={hit} />)}
+          <DoneRows rows={done} render={hit => <IndexedRow key={hit.thread} hit={hit} />} />
           {older.total > limit ? (
             <button type="button" onClick={() => setLimit(limit + PAGE)} className="pressable h-7 w-full px-2 text-left text-label text-faint hover:text-foreground">
               Show {Math.min(PAGE, older.total - limit)} more

@@ -1,7 +1,7 @@
 import { claimOpen } from "@/state/screen-origin"
 import { OlderProjectRows } from "@/components/search/cloud-history"
 import { useCloudProjects } from "@/state/cloud-history"
-import { DoneRows } from "@/components/rail/done-rows"
+import { DoneRows, useDoneFold } from "@/components/rail/done-rows"
 import { IndexedSearchResults, OlderThreads } from "@/components/rail/indexed-threads"
 import { useCloudHistory } from "@/state/cloud-account"
 import { search } from "@/state/search"
@@ -1516,8 +1516,8 @@ const FolderSection = memo(function FolderSection({
   // A Done Thread leaves the rows for one "N done" line, which opens them in place.
   const threadOf = useThreadGroups((state) => state.threadOf)
   const doneKeys = useThreadMarks((state) => folder.rows.filter((ref) => state.byThread[rowThread(ref, threadOf) ?? ""]?.status === "done").map(projectRowKey).join("\n"))
-  const [showDone, setShowDone] = useState(false)
   const folded = doneKeys ? new Set(doneKeys.split("\n")) : null
+  const { shown: showDone, toggle: toggleDone } = useDoneFold(folded?.size ?? 0)
   const refs = folded ? folder.rows.filter((row) => !folded.has(projectRowKey(row))) : folder.rows
   const doneRefs = folded && showDone ? folder.rows.filter((row) => folded.has(projectRowKey(row))) : []
   // What their build output gave back, said once on the line, faintly: no notice per Thread.
@@ -1649,7 +1649,7 @@ const FolderSection = memo(function FolderSection({
               type="button"
               aria-expanded={showDone}
               data-folder-done={folded.size}
-              onClick={() => setShowDone((current) => !current)}
+              onClick={toggleDone}
               className="flex h-7 w-full items-center gap-2 pl-2.5 text-left text-label text-faint transition-colors duration-100 hover:bg-fill-hover hover:text-muted-foreground"
             >
               <WorkGlyph status="done" className="text-faint" />
