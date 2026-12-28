@@ -66,7 +66,7 @@ import type { AccessChoices } from "./access-choices.js"
 import type { JsonValue } from "./json.js"
 import type { PreferenceName, PreferenceSnapshot, PreferenceValues } from "./preferences.js"
 import type { ProjectSettingsChange, ProjectSettingsView } from "./project-settings.js"
-import type { FinChoicesReading, FinPolicy, RoleRules, RunOut } from "./fin-tuning.js"
+import type { FinDefault, FinChoicesReading, FinPolicy, RoleRules, RunOut } from "./fin-tuning.js"
 import type { CheckoutHeads } from "./checkout-heads.js"
 import type { CloneAccepted, CloneRequest, CreateProjectRequest, FolderBrowse, FolderBrowseRequest, FoundCheckouts, FoundCheckoutsRequest } from "./projects.js"
 import type { AppActionOutcome, AppMark, AppOutputChunk, AppOutputCursor, AppOutputKey, AppProbeView, AppSamplingDemand, AppSamplingReply, RoomView, ThreadAppView } from "./thread-app.js"
@@ -420,7 +420,7 @@ export function createMakoBridge(transport: BridgeTransport) {
     /** Settings › Models by harness, and the model the person last used on each (`contracts/fin-tuning.ts`). */
     finDefaults: () => invokeTrustedHost<FinChoicesReading>("mako:fin-defaults"),
     /** Fins on `harness` run on `settings`, or with null, on what the person uses there. */
-    chooseFinDefault: (harness: string, settings: SessionSettings | null, scope?: string) => invokeTrustedHost<FinChoicesReading>("mako:fin-default-choose", harness, settings, ...scopeArgument(scope)),
+    chooseFinDefault: (harness: string, settings: FinDefault | null, scope?: string) => invokeTrustedHost<FinChoicesReading>("mako:fin-default-choose", harness, settings, ...scopeArgument(scope)),
     /** The person's rules for which work goes to which harness and model, saved whole. */
     saveFinPolicy: (policy: FinPolicy, scope?: string) => invokeTrustedHost<FinChoicesReading>("mako:fin-policy-save", policy, ...scopeArgument(scope)),
     /** The person's standing rules for every agent of one role, saved alone: everything else in the policy stays. */

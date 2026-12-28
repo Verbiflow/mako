@@ -4,7 +4,7 @@ import { publishFileSync } from "../base/published-files.js"
 import { hostLog } from "../base/host-log.js"
 import { z } from "zod"
 import { SessionSettingsSchema, type SessionSettings } from "@mako/sessions/settings"
-import { FinPolicySchema, FinRuleSchema, FinTargetSchema, ROLE_RULES_CHARS, RunOutSchema, movesOnByItself, runOutOf, type RunOut, type FinCapacityReading, type FinChoicesReading, type FinDefaults, type FinPolicy, ROLE_RULES, type RoleRules } from "../contracts/fin-tuning.js"
+import { FinDefaultSchema, type FinDefault, FinPolicySchema, FinRuleSchema, FinTargetSchema, ROLE_RULES_CHARS, RunOutSchema, movesOnByItself, runOutOf, type RunOut, type FinCapacityReading, type FinChoicesReading, type FinDefaults, type FinPolicy, ROLE_RULES, type RoleRules } from "../contracts/fin-tuning.js"
 import type { MethodTable } from "../base/methods.js"
 import type { JsonObject } from "../contracts/json.js"
 import { ROLE_PREFERENCE, type PreferenceName, type PreferenceValue } from "../contracts/preferences.js"
@@ -36,7 +36,7 @@ const Unread = z.json()
 const StoredSchema = z.lazy(() => z
   .object({
     version: z.literal(1),
-    chosen: SettingsByHarness.default({}),
+    chosen: z.record(z.string(), FinDefaultSchema.optional().catch(undefined)).default({}),
     used: SettingsByHarness.default({}),
     /** Each rule read alone: one in a shape a newer Mako wrote is left out, never the others. */
     policy: z
@@ -209,10 +209,10 @@ export class FinDefaultsStore {
   }
 
   /** Fins on `harness` run on `settings`, or with none, on what the person uses there. */
-  choose(harness: string, settings: SessionSettings | null): FinChoicesReading {
+  choose(harness: string, settings: FinDefault | null): FinChoicesReading {
     HarnessSchema.parse(harness)
-    const parsed = settings === null ? undefined : SessionSettingsSchema.parse(settings)
-    if (parsed && !parsed.model) throw new Error("A Fins default names a model.")
+    const parsed = settings === null ? undefined : FinDefaultSchema.parse(settings)
+    if (parsed && !parsed.model && !parsed.account) throw new Error("A Fins default names a model.")
     if (this.#preferences) {
       const before = this.#synced().chosen
       if (!same(before[harness], parsed)) {
@@ -329,7 +329,7 @@ export function declareFinDefaultMethods(methods: MethodTable, store: FinDefault
     return { ...reading, ...(held && { capacity: held }), ...(cloud && { cloud: cloud() }) }
   }
   methods.handle("mako:fin-defaults", () => read(store.reading()))
-  methods.handle("mako:fin-default-choose", (harness: string, settings: SessionSettings | null, scope?: string) => read(store.forScope(scope).choose(harness, settings)))
+  methods.handle("mako:fin-default-choose", (harness: string, settings: FinDefault | null, scope?: string) => read(store.forScope(scope).choose(harness, settings)))
   methods.handle("mako:fin-policy-save", (policy: FinPolicy, scope?: string) => read(store.forScope(scope).savePolicy(policy)))
   methods.handle("mako:fin-role-rules-save", (role: RoleRules, text: string, scope?: string) => read(store.forScope(scope).saveRoleRules(role, text)))
   methods.handle("mako:fin-on-run-out", (choice: RunOut, scope?: string) => read(store.forScope(scope).chooseRunOut(choice)))

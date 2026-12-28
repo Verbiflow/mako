@@ -30,8 +30,30 @@ import {
  * apply to whichever model the layers chose.
  */
 
-/** The person's choice of model and options for Fins on each harness; a harness without one runs Fins on what they use. */
-export const FinDefaultsSchema = z.lazy(() => z.record(z.string().min(1).max(64), SessionSettingsSchema))
+export const FIN_LOGIN_PREFIX = "login:"
+const PORTABLE_ID = /^[a-f0-9]{64}$/
+
+export function savedFinLogin(choice: string | undefined): string | undefined {
+  if (choice === undefined) return undefined
+  // Keep a failed choice explicit so it cannot fall through to another login.
+  return choice.startsWith(FIN_LOGIN_PREFIX) && PORTABLE_ID.test(choice.slice(FIN_LOGIN_PREFIX.length)) ? choice : FIN_LOGIN_PREFIX
+}
+
+/** Saved choices travel between devices. A local slot such as default says nothing about its owner. */
+export function finLogin(entry: { portableIdentity?: string }): string | undefined {
+  return entry.portableIdentity && PORTABLE_ID.test(entry.portableIdentity) ? FIN_LOGIN_PREFIX + entry.portableIdentity : undefined
+}
+
+export function finLoginName(entries: readonly { name: string; portableIdentity?: string }[], choice: string): string | undefined {
+  if (!choice.startsWith(FIN_LOGIN_PREFIX)) return undefined
+  const matches = entries.filter((entry) => finLogin(entry) === choice)
+  return matches.length === 1 ? matches[0]?.name : undefined
+}
+
+const FinAccountSchema = z.string().min(1).max(256).optional()
+export const FinDefaultSchema = z.lazy(() => SessionSettingsSchema.extend({ account: FinAccountSchema }))
+export type FinDefault = z.infer<typeof FinDefaultSchema>
+export const FinDefaultsSchema = z.lazy(() => z.record(z.string().min(1).max(64), FinDefaultSchema))
 export type FinDefaults = z.infer<typeof FinDefaultsSchema>
 
 /** The most rules a person keeps, and the longest one: what every Apex reads must stay short. */
@@ -39,7 +61,7 @@ export const FIN_RULES_LIMIT = 12
 export const FIN_RULE_CHARS = 280
 
 /** Where a rule sends a Fin: a harness, and the model and options to run it on there, or what the person uses there. */
-export const FinTargetSchema = z.lazy(() => z.object({ harness: z.string().min(1).max(64), settings: SessionSettingsSchema.optional() }))
+export const FinTargetSchema = z.lazy(() => z.object({ harness: z.string().min(1).max(64), account: FinAccountSchema, settings: SessionSettingsSchema.optional() }))
 export type FinTarget = z.infer<typeof FinTargetSchema>
 
 /** The roles a rule can be for: every role a Fin starts with (`ChildRole`). */

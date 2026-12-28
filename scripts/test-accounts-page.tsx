@@ -54,6 +54,10 @@ const base = { renewable: true, several: true, inUseShort: false, switching: fal
   assert.match(markup, /data-account-end="out"[\s\S]*Out until/, markup)
   assert.match(markup, /data-account-end="use"[\s\S]*bg-primary[^>]*>Use for new Threads</, "the account with room is the page's one filled button")
   assert.match(markup, /5h: 74% left/, "its meter says what's left, as every meter does")
+  accountsStore.set({ usage: { "codex:team": { status: "missing-credentials" } } })
+  const expired = renderToStaticMarkup(<AccountRows provider={provider} accounts={accountsStore.get().accounts} renewable />)
+  assert.match(expired, /team@example.com[\s\S]*Sign in again/)
+  assert.equal(expired.match(/data-account-end="sign-in-again"/g)?.length, 1)
   assert.deepEqual(selects, [], "nothing switches by itself")
 }
 
@@ -160,6 +164,31 @@ const base = { renewable: true, several: true, inUseShort: false, switching: fal
   assert.equal(accountsStore.get().accounts[0]?.name, "team")
   assert.equal(accountsStore.get().usage["codex:team"]?.status, "ok")
   assert.deepEqual(accountsStore.get().cooldowns["codex:team"], [])
+}
+
+// The spend event names only the harness. Its turn can have run on any pin.
+{
+  const listed = [account("personal", { active: true }), account("team")]
+  const read: string[] = []
+  bridge.accounts = async () => ({ providers: [], accounts: listed.map(entry => ({ ...entry, dir: "" })) })
+  bridge.accountUsage = async (_, name) => {
+    read.push(name)
+    return { status: "ok", windows: [], readAt: 2 }
+  }
+  await accounts.reload()
+  read.length = 0
+  accounts.spent("codex")
+  assert.deepEqual(read, ["personal", "team"])
+  await Promise.resolve()
+  accounts.observed("codex", "team", { status: "ok", windows: [], readAt: 1 })
+  assert.deepEqual(accountsStore.get().usage["codex:team"], { status: "ok", windows: [], readAt: 2 }, "delayed live events cannot rewind the reading")
+  listed.pop()
+  await accounts.reload()
+  assert.equal(accountsStore.get().usage["codex:team"], undefined, "a withdrawn login leaves no reading for a later import")
+  assert.equal(accountsStore.get().cooldowns["codex:team"], undefined)
+  const expired = [{ state: "out", until: now }, { state: "checking", next: now }, { state: "throttled", next: now }] as const
+  for (const reading of expired)
+    assert.equal(accountHealth({ account: account("team"), cooldowns: [{ reading }], now }).kind, "connected")
 }
 
 console.log("Accounts page: each row's one end, the header's state, Set up all's steps, ↑↓ and Return, a key's models before it's kept, the web's rows")

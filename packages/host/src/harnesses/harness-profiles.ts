@@ -249,7 +249,7 @@ export class HarnessProfiles {
         throw new Error("Choose a signed-in account to list its models.")
       const launch = await this.host.accounts.launch(harness, process.env, { account, trackCredential: false })
       try {
-        return await this.loadProfile(harness, cwd, "asked", { name: account, env: launch.env })
+        return await this.loadProfile(harness, cwd, force ? "asked" : "display", { name: account, env: launch.env })
       } finally {
         await launch.lent?.release()
       }
@@ -403,7 +403,8 @@ export class HarnessProfiles {
     if (!target?.fromDevice && this.host.profiles.get(harness)?.nativeModelIds && !Object.keys(tuning.options ?? {}).length) return tuning
     const pin = target?.account
     const separate = pin !== undefined && (await this.host.accounts.root.readSelection(harness) ?? "default") !== pin
-    const profile = separate ? await this.get(harness, false, cwd, pin) : await this.forSend(harness, cwd)
+    // A pin's display read can borrow the account's list. Launch keeps the folder check an explicit ask makes.
+    const profile = separate ? await this.get(harness, true, cwd, pin) : await this.forSend(harness, cwd)
     // Another device picked from a published catalogue. Even a native ID has to be available here at launch.
     if (target?.fromDevice) {
       const model = modelByIdentity(profile.models, tuning.model)
@@ -512,6 +513,12 @@ export class HarnessProfiles {
       return held.due ? { ...held.profile, stale: true } : held.profile
     }
     const usable = held !== undefined && held.profile.available && held.profile.models.length > 0
+    if (pin && mode === "display") {
+      // Pins publish no events and release their account environment when this read ends. Reuse this account's
+      // current list across folders, but await any discovery it needs before returning the environment.
+      if (held && !held.due && (!held.borrowed || !this.listsOwnModels(loader, scope.folder))) return held.profile
+      return this.awaited(scope)
+    }
     if (mode === "asked") {
       // Opening the picker twice in a minute reads the harness once.
       if (held && usable && !held.borrowed && !held.failed && Date.now() - held.loadedAt < ASKED_AGAIN_MS) return held.profile

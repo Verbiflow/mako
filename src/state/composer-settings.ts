@@ -10,7 +10,8 @@ import {
 } from "@mako/sessions/settings"
 import type { HarnessProfile, ThreadRef } from "@/lib/types"
 import { accountsStore } from "@/state/accounts"
-import { startAccountStore } from "@/state/start-account"
+import { composerDraftKey } from "@/state/run-place"
+import { startAccountFor } from "@/state/start-account"
 import { prefsStore, setPref } from "@/state/prefs"
 import { profileUnread, providerStore, providerProfileKey, providers } from "@/state/providers"
 import { threadsStore } from "@/state/thread-store"
@@ -219,17 +220,24 @@ export function settingsConversation(
 }
 
 /** Only a pin different from the default needs a separate catalog. */
-function composerAccount(target: ComposerTarget): string | undefined {
+export function composerAccount(target: ComposerTarget): string | undefined {
   const conversation = settingsConversation(target)
   if (conversation?.elsewhere) return undefined
   const control = conversation?.control
-  const name = target.kind === "new" ? startAccountStore.get().chosen[target.harness]?.name
+  const name = target.kind === "new" ? startAccountFor(target.harness, composerDraftKey(target.cwd))?.name
     : control?.bindings.find((binding) => binding.id === control.activeBindingId && binding.provider === target.harness)?.account
   return name && accountsStore.get().accounts.some((entry) => entry.harness === target.harness && !entry.active && !entry.missing && entry.name === name) ? name : undefined
 }
 
 function composerProfileKey(target: ComposerTarget): string {
   return providerProfileKey(target.harness, target.cwd, composerAccount(target))
+}
+
+/** Only the name and the labels for explicitly chosen values travel between accounts. The picker and send
+ * still resolve against the selected account alone, including its defaults, options and refusals. */
+export function composerModelSummary(identity: string | undefined, catalog: HarnessProfile | undefined) {
+  const model = modelByIdentity(catalog?.models ?? [], identity)
+  return { label: model?.label, options: model?.options ?? [] }
 }
 
 interface ComposerSettingsInput {

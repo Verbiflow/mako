@@ -142,6 +142,41 @@ try {
   await providers.load("switch", true, "/account", "work")
   assert.equal(providerStore.get().contexts[providerProfileKey("switch", "/account", "work")]?.settings?.model, "work-model")
   assert.equal(providerStore.get().profiles.switch?.settings?.model, "current", "other Threads keep the default")
+  const pinKey = providerProfileKey("slow", "/work", "team")
+  const slow = Promise.withResolvers<HarnessProfile>()
+  reply = slow.promise
+  const stalled = assert.rejects(providers.load("slow", true, "/work", "team"), /timed out/)
+  await tick(45_000)
+  await stalled
+  assert.match(providerStore.get().contextErrors[pinKey]!, /timed out/)
+  reply = undefined
+  await providers.load("slow", false, "/work", "team")
+  slow.resolve(profile("slow", "abandoned"))
+  await flush()
+  assert.equal(providerStore.get().contexts[pinKey]?.settings?.model, "current")
+  assert.equal(providerStore.get().contextErrors[pinKey], undefined)
+
+  const older = Promise.withResolvers<HarnessProfile>()
+  reply = older.promise
+  const reading = providers.load("race", false, "/work", "team")
+  reply = Promise.reject(new Error("offline"))
+  await assert.rejects(providers.load("race", true, "/work", "team"), /offline/)
+  older.resolve(profile("race", "obsolete"))
+  await reading
+  assert.equal(providerStore.get().contexts[providerProfileKey("race", "/work", "team")], undefined)
+  reply = undefined
+  const start = calls.length
+  await providers.askShown("/work", "one")
+  assert.ok(!calls.slice(start).some((call) => call.provider === "one"), "the composer already asks its own account")
+  const first = Promise.withResolvers<HarnessProfile>()
+  reply = first.promise
+  const oldFin = providers.load("switch", false, "", "personal")
+  reply = Promise.resolve(profile("switch", "team-model"))
+  await providers.load("switch", false, "", "team")
+  first.resolve(profile("switch", "personal-model"))
+  await oldFin
+  assert.equal(providerStore.get().contexts[providerProfileKey("switch", "", "team")]?.settings?.model, "team-model", "a late account reading cannot replace a Fin picker’s selected catalog")
+  assert.equal(providerStore.get().profiles.switch?.settings?.model, "current")
   console.log("provider readers: a window's start asks no harness, the picker asks each once, nothing reads on a clock or a focus, failed reads back off unforced, and explicit calls, reconnect and the account fence pass")
 } finally {
   reads.dispose(); mock.timers.reset(); mock.restoreAll()

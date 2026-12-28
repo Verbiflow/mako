@@ -715,8 +715,10 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
   })
   const continueOn = continuing({
     live,
-    resolveLaunch: (provider, cwd, tuning, changedModel) => harnesses.profiles.resolveLaunch(provider, cwd, tuning,
-      changedModel && !deps.unattended && hostClient().startsWith(GATEWAY_CLIENT) ? { fromDevice: true } : undefined),
+    resolveLaunch: (provider, cwd, tuning, changedModel, account) => harnesses.profiles.resolveLaunch(provider, cwd, tuning, {
+      ...(changedModel && !deps.unattended && hostClient().startsWith(GATEWAY_CLIENT) && { fromDevice: true }),
+      ...(account && { account }),
+    }),
     carried: (provider, cwd, tuning) => harnesses.profiles.carried(provider, cwd, tuning),
     resumesUnderAccount: (harness) => host.liveDrivers.get(harness)?.accountContinuation?.kind === "resumes",
     switched: (provider) => deps.telemetry.feature("harness.switched", provider),
@@ -795,10 +797,12 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
       ...(deps.movePending && { movePending: deps.movePending }),
       ...(deps.toolsListed && { toolsListed: deps.toolsListed }),
       ...(deps.archived && { archived: deps.archived }),
-      finChoices: async (harness, cwd) => {
-        const profile = await harnesses.profiles.forSend(harness, cwd)
+      finAccount: (harness) => deps.finDefaults?.reading().chosen[harness]?.account,
+      finChoices: async (harness, cwd, account) => {
+        const profile = account ? await harnesses.profiles.get(harness, false, cwd, account) : await harnesses.profiles.forSend(harness, cwd)
         const reading = deps.finDefaults?.reading()
-        const chosen = reading?.chosen[harness]
+        const saved = reading?.chosen[harness]
+        const chosen = saved?.model ? { model: saved.model, ...(saved.options && { options: saved.options }) } : undefined
         const used = reading?.used[harness]
         return {
           models: profile.available ? profile.models : [],
@@ -814,7 +818,8 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
       finPolicy: () => deps.finDefaults?.reading().policy,
       ...(deps.globalInstructions && { globalInstructions: deps.globalInstructions }),
       ...(deps.carryHome && { carryHome: deps.carryHome }),
-      accounts: (harness, on, all) => harnesses.accounts.standing(harness, on, all),
+      finLoginName: (harness, choice) => harnesses.accounts.finLoginName(harness, choice),
+      accounts: (harness, on, all, model) => harnesses.accounts.standing(harness, on, all, model),
       limitWindow: (harness, account, model, until) => harnesses.accounts.limitWindow(harness, account, model, until),
       connections: async (harness) => {
         const adapter = host.liveDrivers.get(harness)?.modelRoutes
@@ -1571,6 +1576,11 @@ export function declareConversationMethods(methods: MethodTable, deps: Conversat
   methods.handle("mako:live-prompt", async (id: string, requestId: string, text: string, attachments?: PromptAttachment[], tuning?: SessionSettings, options?: "queue" | { actor?: { kind: "service"; name: "turn-wait" } }, carried?: { displayText?: string; hold?: "stop" | { at: number; after: string; since?: number } }) => {
     const restoring = restored(id)
     if (restoring) await restoring
+    const moving = conversations.agents?.pendingAccount(id)
+    if (moving) {
+      const result = await moving
+      if ("refused" in result) throw new Error(result.why)
+    }
     const session = live.session(id)
     if (!session) throw new Error("This conversation is no longer available")
     if (options === "queue") throw new Error(copyRefusals.returned)

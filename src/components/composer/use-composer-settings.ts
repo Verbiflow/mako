@@ -7,6 +7,7 @@ import { useSession } from "@/state/session"
 import { providerProfileKey, providers, useProviders } from "@/state/providers"
 import {
   composerModelLabel,
+  composerModelSummary,
   composerProfile,
   observedSessionSettings,
   resolveComposerSettingsInput,
@@ -125,8 +126,10 @@ export function useComposerSettings(provider?: string) {
       (live.settingsTarget !== undefined ||
         live.status === "starting" ||
         live.status === "running"))
+  const labels = useProviders((state) => account && !profile?.models.length ? state.profiles[harness] : undefined)
+  const summary = composerModelSummary(resolved.settings.model, labels)
   const modelLabel =
-    model?.label ??
+    model?.label ?? summary.label ??
     (resolved.model.kind === "known" ? resolved.model.value : undefined) ??
     (live.elsewhere ? "Model not reported" : composerModelLabel({ target, profile, error, reporting }))
   return {
@@ -137,6 +140,7 @@ export function useComposerSettings(provider?: string) {
     resolved,
     model,
     modelLabel,
+    summaryOptions: model ? options : summary.options,
     options,
     error,
     refresh,

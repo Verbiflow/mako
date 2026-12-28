@@ -2594,10 +2594,11 @@ export function installMockBridge() {
         ["antigravity", "https://accounts.google.com/o/oauth2/auth?client_id=fixture"],
       ])
       let list: HarnessAccount[] = [
-        { harness: "claude", name: "default", email: "personal@example.com", dir: "~/.claude", active: true, route: "native" },
+        { harness: "claude", name: "default", portableIdentity: "a".repeat(64), email: "personal@example.com", dir: "~/.claude", active: true, route: "native" },
         {
           harness: "claude",
           name: "account-work",
+          portableIdentity: "b".repeat(64),
           email: "work@example.com",
           plan: "team",
           dir: "~/.mako/accounts/claude/account-work",
@@ -2609,6 +2610,7 @@ export function installMockBridge() {
         {
           harness: "claude",
           name: "account-team",
+          portableIdentity: "c".repeat(64),
           email: "team@example.com",
           dir: "~/.mako/accounts/claude/account-team",
           active: false,
@@ -4155,7 +4157,11 @@ export function installMockBridge() {
     threadIndexSearch: async (query: ThreadIndexQuery) => mockIndexSearch(indexedThreads(), query),
     threadIndexOlder: async (query: ThreadIndexOlder) => mockIndexOlder(query),
     threadIndexOpen: async (thread: string) => mockIndexOpen(indexedThreads(), thread),
-    harnessTuning: async (harness: string, _cwd?: string, force?: boolean) => {
+    harnessTuning: async (harness: string, _cwd?: string, force?: boolean, account?: string) => {
+      if (harness === "claude" && account === "account-team") {
+        const team = { id: "team-model", label: "Team model", options: [] }
+        return { id: harness, label: "Claude Code", available: true, transport: "acp" as const, models: [team], settings: { model: team.id } }
+      }
       // The new account's models take a discovery to list, a few seconds on a real host.
       if (force && Date.now() - (accountSwitchedAt.get(harness) ?? 0) < 5_000) await new Promise((resolve) => setTimeout(resolve, 2_500))
       return profiles().find((profile) => profile.id === harness) ?? {

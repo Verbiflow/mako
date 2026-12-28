@@ -78,7 +78,18 @@ requires a Gemini API key for Antigravity.
   surface says it with the one function in `contracts/limit-window.ts`: "personal hit its 5-hour limit". Where nothing
   names it, the composer says "personal is out of usage" and a move "personal ran out, until 5:00 PM".
 
+A draft keeps its account until the outbox saves the start. A definite refusal returns the choice with the
+original draft even after a reload, unless the person has chosen again or started a newer Thread. An explicit
+start outside the composer cannot set a draft choice. While acceptance is uncertain the pin stays
+with the original outbox command. A send that races an account change waits for the host to
+confirm this Thread's new binding. A refused move leaves the message unsent. A withdrawn draft choice stays
+visible as a choice to replace, even with only one login left.
+
 ## Account health
+
+The spend event names a harness. Any of its accounts can have run the turn, so the desk asks the host for each
+listed account's cached usage and cooldowns. A live reading supersedes an outstanding probe. Withdrawing a login
+drops its readings before another import can reuse its name. Cooldowns stop counting at their reset or retry time.
 
 Every account is in exactly one state. Each state names the one action that fixes it, and every surface uses the same
 words: the model picker's accounts table, Settings › Accounts, the composer line and the Needs you notice.
@@ -384,6 +395,17 @@ same login can be in use on the Mac, on a cloud machine, and in the person's own
   the old token may already be spent. Mako re-reads the store. If no newer pair is there, the account reads Login
   expiring with "Sign in again". Mako never resends the old token.
 
+For a named Codex login, Mako reads ordinary limits and reset credits in a temporary Codex home
+with access only. A failed limits read cannot block the next renewal. Within ten minutes of expiry,
+Mako starts Codex on the native store, checks the grant and its owner again after initialization,
+and records the claim before asking Codex to refresh. A startup failure backs off. A lost answer
+leaves that grant on hold across restarts, even if the failure happened on an older build.
+
+Mako reads the native store again after a failed request. If Codex saved fresh access, device
+sharing can publish it immediately. If access expired and the local grant is still on hold,
+choose **Sign in again** on that login in Usage or Settings. The replacement keeps the same
+account name, Thread pins and selection. Other logins keep their own credentials.
+
 What's true now:
 
 - **Claiming is already done by the cloud.** Before it calls the provider, Mako Cloud records the refresh as
@@ -471,6 +493,23 @@ and OpenCode find the home through their runtime, which reads `USERPROFILE`; Cla
 Devin's are left as they were: neither has been seen to ignore `USERPROFILE` on Windows, and naming Devin's
 `XDG_DATA_HOME` would change where every tool its agent runs keeps data. `scripts/test-codex-default-home.ts` launches
 the default Codex account under a temporary profile.
+
+## Managed Claude Code accounts on Windows
+
+Windows junctions share directories without elevation. For `settings.json` and `CLAUDE.md`, a named login gets a
+private copy on launch. Mako keeps an existing symbolic link to the same source, even if the optional file
+is removed and later recreated. A link to another path still blocks launch. Mako never needs permission to make
+a file symlink. Even a failed attempt can briefly block another reader. On Windows build 26300 with Node 24.22.3,
+concurrent reads of a missing test file returned both `EPERM` and `EBUSY` while file symlink attempts failed.
+Without the attempts all 1,000 reads returned `ENOENT`. A file already in the account, or one edited there later,
+stays the account's own.
+
+A receipt beside each copy records file identity, size and timestamps. While those still match, Mako follows
+changes to the original on the next launch, including replacement by rename and removal. Launches and sign-in
+checks take the same per-file lock. A warm sign-in check reads the source for a managed copy so a change to
+authentication or routing takes effect before another launch. Mako checks settings before copying them and
+checks the account's own settings too. A persistent open denial stops the check. Only a missing file counts as absent.
+`scripts/test-windows-claude-settings.ts` exercises these paths with ordinary file symlinks denied.
 
 ## Managed Codex accounts on Windows
 
@@ -626,3 +665,35 @@ the grant on the next successful publication. This can require a fresh
 sign-in because the local store no longer has a refresh token.
 A machine grant stays reserved against local renewal throughout a pending withdrawal. If a refresh outcome is uncertain, the
 grant stays on hold. Sign in again to replace it. Older gateways continue with access-only sharing.
+
+### Choosing an account for Fins
+
+In Settings › Models, choose an account beside a harness’s Fin model or on a rule’s target.
+Changing the model keeps the account. Changing the harness clears the rule’s account.
+A start uses the account the person named, then the matching rule’s account, then the
+Fin default for that harness. With none it uses the destination’s normal launch selection.
+These choices leave existing Threads and the harness’s own default alone.
+
+Use `agents_start` or `agents_move` with the harness and `account` only when the person
+chose that login. The CLI takes `--account` on both commands. Use the saved account name,
+never its credentials. To change only the account, move to the same harness and omit
+the model. A model change alone keeps the current pin. Open a Fin’s Thread to switch it
+directly in the composer.
+
+The host running the Fin checks the login there. An unavailable or spent choice does
+not authorize another login. Messages arriving while the host checks an account move
+wait for the result. If the move fails, the host refuses those messages too.
+A move keeps the Thread and checkout. The harness either
+resumes its session or takes the history on its next message. A stopped Fin stays stopped.
+Account-specific placements use version 2 so earlier hosts refuse them instead of dropping
+the choice. Placements without an account still use version 1.
+
+An Apex running in the cloud cannot use `agents_move` to change a Fin on a device or in another cloud Thread,
+including an account-only change. The relay supports listing, reading, messaging,
+answering and stopping those Fins. Open the Fin’s Thread to change its account there.
+
+Settings saves a digest of the provider’s user and account scope IDs. Local paths,
+cloud projects, workspace-only IDs and email labels cannot authorize saved selections. The destination must find exactly one
+matching login, even if its local name differs. A missing or ambiguous identity or
+an older name-only preference requires choosing the login again. An explicit account
+name on a start or move refers to the destination’s own named login.

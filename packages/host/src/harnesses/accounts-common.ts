@@ -1,7 +1,8 @@
 import { hostCommand } from "../base/host-command.js"
+import { windowsAccountFile } from "./windows-account-files.js"
 import { lock } from "proper-lockfile"
 import { z } from "zod"
-import { createHmac, randomBytes, randomUUID } from "node:crypto"
+import { createHash, createHmac, randomBytes, randomUUID } from "node:crypto"
 import { existsSync } from "node:fs"
 import {
   lstat,
@@ -41,6 +42,11 @@ const CredentialJsonSchema = z.string().transform((text, context) => {
 /** Host-only equality token; neither credentials nor an offline token hash crosses IPC. Never given a key: see `KeyTokens`. */
 export function credentialFingerprint(values: readonly (string | null)[]): string {
   return createHmac("sha256", credentialSalt).update(JSON.stringify(values)).digest("hex")
+}
+
+/** Only public provider IDs belong here. A local path, project or email cannot identify a login across devices. */
+export function portableIdentity(harness: string, user: string, scope: string | null): string {
+  return createHash("sha256").update(JSON.stringify([harness, user, scope])).digest("hex")
 }
 
 /**
@@ -347,6 +353,7 @@ export async function managedAccountHome(dir: string, fallback: string, store: s
 export interface SharedEntry {
   name: string
   store?: true
+  textFile?: { check?: (text: string) => void }
 }
 
 /**
@@ -382,6 +389,11 @@ export async function shareEntries(
 async function shareEntry(realHome: string, dir: string, entry: SharedEntry, declared: boolean): Promise<void> {
   const target = join(realHome, entry.name)
   const at = join(dir, entry.name)
+  if (entry.textFile && onWindows()) {
+    const text = await windowsAccountFile(target, at, entry.textFile)
+    if (text !== null) entry.textFile.check?.(text)
+    return
+  }
   try {
     if (entry.store) await mkdir(target, { recursive: true, mode: 0o700 })
     const shared = await stat(target).catch(() => null)

@@ -53,6 +53,24 @@ const APEX_FROM_ITS_DEVICE: AgentRefused = { refused: "access", why: "A Thread o
 // see an invalid place, never an ordinary start. Only unwrap it with the requirements intact.
 const REQUIRED_PLACE = "requires:v1:"
 
+/** An older host drops unknown fields. Give it a harness it cannot launch if it drops the account. */
+const ACCOUNT_HARNESS = "account:v1:"
+
+export function accountHarness(harness: string, account?: string): string {
+  return account === undefined ? harness : ACCOUNT_HARNESS + harness
+}
+
+function unpackAccount<T extends AgentsStartInput | AgentsMoveInput>(input: T): T {
+  if (input.account === undefined || !input.harness?.startsWith(ACCOUNT_HARNESS)) return input
+  const harness = input.harness.slice(ACCOUNT_HARNESS.length)
+  if (!harness && "brief" in input) {
+    const start = { ...input }
+    delete start.harness
+    return start
+  }
+  return { ...input, harness }
+}
+
 /**
  * `mako:agents-<verb>`: every door's one way in, each the engine's operation of the same name. A machine runtime's call
  * that names the person as its caller is refused before the engine hears it (`machineCall`).
@@ -92,9 +110,9 @@ export function declareAgentMethods(methods: MethodTable, agents: () => (AgentOp
     if (caller.kind === "apex") return APEX_STARTS_BY_PLACING
     const start = input.requires && input.place?.startsWith(REQUIRED_PLACE)
       ? { ...input, place: input.place.slice(REQUIRED_PLACE.length) } : input
-    return agents()?.start(caller, hidden(start)) ?? UNAVAILABLE
+    return agents()?.start(caller, hidden(unpackAccount(start))) ?? UNAVAILABLE
   })
-  methods.handle("mako:agents-move", async (caller: AgentCaller, input: AgentsMoveInput) => machineAsPerson(caller) ? MACHINE_AS_PERSON : (await held("mako:agents-move", [caller, input], caller.kind === "apex")) ?? agents()?.move(caller, hidden(input)) ?? UNAVAILABLE)
+  methods.handle("mako:agents-move", async (caller: AgentCaller, input: AgentsMoveInput) => machineAsPerson(caller) ? MACHINE_AS_PERSON : (await held("mako:agents-move", [caller, input], caller.kind === "apex")) ?? agents()?.move(caller, hidden(unpackAccount(input))) ?? UNAVAILABLE)
   // A link is a Thread's own act on a session here: a caller that says it's another device's Apex is held to no grant.
   methods.handle("mako:agents-link", (caller: AgentCaller, input: AgentsLinkInput) => machineAsPerson(caller) ? MACHINE_AS_PERSON : caller.kind === "apex" ? APEX_LINKS_NOTHING : agents()?.link(caller, hidden(input)) ?? UNAVAILABLE)
   methods.handle("mako:agents-list", async (caller: AgentCaller, input: AgentsListInput) => {
@@ -211,6 +229,7 @@ export function agentToolText(answer: AgentAnswer, tool?: string): string {
 }
 
 /** A model's arguments to a tool, as the MCP schema let them through. */
+const AccountTargetSchema = z.lazy(() => z.object({ account: z.string().min(1), harness: z.string().optional() }))
 const ToolArgumentsSchema = z.lazy(() => z.record(z.string(), z.json()))
 
 export interface AgentToolDoor {
@@ -242,6 +261,10 @@ export function registerAgentTools(server: McpServer, door: AgentToolDoor, role?
           const known = door.filled()
           const filled = Object.fromEntries(tool.filled.map((field) => [field, known[field]]))
           const args = ToolArgumentsSchema.parse(input)
+          if ((tool.verb === "start" || tool.verb === "move") && args.account !== undefined) {
+            const target = AccountTargetSchema.parse(args)
+            args.harness = accountHarness(target.harness ?? "", target.account)
+          }
           if (tool.verb === "start" && args.requires !== undefined) args.place = REQUIRED_PLACE + (args.place ?? "here")
           if (tool.mcp.fields.clientKey && args.clientKey === undefined) args.clientKey = keys.keyFor(JSON.stringify([door.caller(), tool.channel, args]))
           const answer = await door.invoke(tool.channel, [door.caller(), { ...filled, ...args }])

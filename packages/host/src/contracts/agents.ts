@@ -73,6 +73,8 @@ export function placeDevice(place: string | undefined): string | undefined {
  * back, and their Apex's operations on them. A host without it is never a place.
  */
 export const ORCHESTRATION_VERSION = 1
+/** Older hosts must refuse a placement if they would discard its account. */
+export const ACCOUNT_PLACEMENT_VERSION = 2
 
 /**
  * The rules a Fin placed on another device or a cloud machine reads there, as its Apex's device read them when it
@@ -1576,6 +1578,7 @@ export interface AgentsPlaceInput {
    * an Apex no account holds is nobody's (`ThreadStore.startFin`).
    */
   owner?: PlacementAccount
+  account?: string
   brief: Brief
   name: string
   title?: string

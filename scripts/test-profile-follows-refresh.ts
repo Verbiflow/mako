@@ -21,6 +21,7 @@ try {
   const harness = "follow-test"
   const refusal = "API key is required. Set one, or sign in."
   let loads = 0
+  let pinnedLoads = 0
   providerHost.profiles.register({
     provider: harness,
     label: "Follow test",
@@ -29,6 +30,7 @@ try {
     cacheKey: () => "signed-out",
     load: async (env) => {
       if (env.FIXTURE_ACCOUNT) {
+        pinnedLoads++
         const model = env.FIXTURE_ACCOUNT
         return { id: harness, label: "Follow test", available: true, transport: "sdk", models: [{ id: model, label: model, options: [] }], settings: { model } }
       }
@@ -63,6 +65,12 @@ try {
   const off = profiles.onProfile(({ profile }) => events.push(profile.id))
   assert.equal((await profiles.get(harness, true, folder, "work")).models[0]?.id, "work")
   assert.equal((await profiles.resolveLaunch(harness, folder, { model: "work" }, { account: "work" }))?.model, "work")
+  assert.equal((await profiles.get(harness, false, root, "work")).models[0]?.id, "work")
+  assert.equal(pinnedLoads, 1, "a mounted composer in another folder reads the same account's list immediately")
+  await profiles.resolveLaunch(harness, root, { model: "work" }, { account: "work" })
+  assert.equal(pinnedLoads, 2, "a send still checks the folder's own settings")
+  await profiles.get(harness, true, root, "work")
+  assert.equal(pinnedLoads, 2, "opening immediately after the send shares its discovery")
   assert.deepEqual(events, [], "a pin never publishes a default profile")
   assert.equal((await profiles.get(harness, false, folder)).available, false)
   await assert.rejects(profiles.get(harness, true, folder, "missing"), /signed-in account/)

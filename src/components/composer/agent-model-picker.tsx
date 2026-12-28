@@ -55,6 +55,7 @@ import { openAccountRow } from "@/state/account-row"
 import { accounts, usageKey, useAccounts, type ProviderAccount } from "@/state/accounts"
 import { switchThreadAccount } from "@/state/account-room"
 import { useThreadAccount } from "@/state/thread-account"
+import { useMinuteClock } from "@/lib/minute-clock"
 import { accountHealth, accountLabel, healthAction, healthLoud, healthWords, limitTime } from "@/lib/account-health"
 import { chooseStartAccount } from "@/state/start-account"
 import { readDeviceHarnesses, useDeviceHarnesses } from "@/state/device-harnesses"
@@ -130,7 +131,7 @@ function HereAgentModelPicker({ view }: { view: ComposerSettingsView }) {
         setOpen(next)
         if (next) {
           // Opening the picker is the person asking what each harness lists now.
-          void providers.askShown(view.target.cwd)
+          void providers.askShown(view.target.cwd, harness)
           void view.refresh().catch(() => {})
         }
       }}
@@ -150,7 +151,7 @@ function HereAgentModelPicker({ view }: { view: ComposerSettingsView }) {
           )}
         >
           <HarnessIcon harness={harness} tinted={false} className="size-3.5 text-muted-foreground" />
-          <ModelSummary choice={composerChoice(view)} label={view.modelLabel} />
+          <ModelSummary choice={{ resolved: view.resolved, options: view.summaryOptions }} label={view.modelLabel} />
           <ChevronDownIcon className="size-3 shrink-0 text-faint/70" />
         </button>
       </MenuTrigger>
@@ -207,7 +208,7 @@ function composerChoice(view: ComposerSettingsView): ModelChoice {
 }
 
 /** The picker chip's reading: the model, its reasoning, a bolt while the fast lane is on. */
-export function ModelSummary({ choice, label }: { choice: ModelChoice; label: string }) {
+export function ModelSummary({ choice, label }: { choice: Pick<ModelChoice, "resolved" | "options">; label: string }) {
   const reasoning = choice.options.find((option) => option.role === "reasoning")
   const speed = choice.options.find((option) => option.role === "speed")
   const effort = reasoning ? knownValueLabel(choice, reasoning) : undefined
@@ -290,7 +291,7 @@ function YourModelRows({ view }: { view: ComposerSettingsView }) {
           effort={row.entry.harness === harness ? currentEffort(view) : undefined}
           onStep={(model, step, profile) => stepHarnessModel(view, row.entry.harness, model, step, profile)}
           onChoose={() => {
-            const ready = readyModel(row.entry, view.target.cwd)
+            const ready = readyModel(row.entry, harnessTarget(view, row.entry.harness))
             if (!ready) return
             if (ready.model) chooseHarnessModel(view, row.entry.harness, ready.model)
             else if (row.entry.harness !== harness) setComposerHarness(row.entry.harness)
@@ -342,6 +343,7 @@ function YourModelRow({
   const { entry, slot } = row
   const profile = useProviders((state) => entry.harness === composer.target.harness ? composer.profile : state.contexts[providerProfileKey(entry.harness, cwd)] ?? state.profiles[entry.harness])
   const availability = rowAvailability(entry, profile)
+  const failed = entry.harness === composer.target.harness && composer.error && availability.kind === "loading"
   const label = availability.label
   const active = current !== undefined && availability.kind === "ready" && availability.model === current
   const model = availability.kind === "ready" ? availability.model : undefined
@@ -359,7 +361,7 @@ function YourModelRow({
         {label}
       </span>
       <span data-row-effort={(active && effort) || undefined} className="min-w-0 flex-1 truncate text-label text-faint">
-        {availability.kind === "ready" ? ((active && effort) || harnessLabel(entry.harness)) : availability.kind === "loading" ? "Checking…" : "Unavailable"}
+        {availability.kind === "ready" ? ((active && effort) || harnessLabel(entry.harness)) : availability.kind === "loading" && !failed ? "Checking…" : "Unavailable"}
       </span>
       {model !== undefined ? <ModelReadings harness={entry.harness} model={{ id: model, label }} /> : null}
       {entry.model !== undefined ? (
@@ -442,10 +444,10 @@ function HarnessRow({ harness, composer }: { harness: string; composer: Composer
       </MenuItem>
     )
   }
-  if (profile && !profile.pending && !profile.available && profile.listingFailed) {
+  if ((view.error && profileUnread(profile)) || (profile && !profile.pending && !profile.available && profile.listingFailed)) {
     // Signed in, and its models didn't load: setting it up again wouldn't help, asking again might.
     return (
-      <MenuItem title={profile.error} data-harness-retry={harness} onSelect={() => void providers.refreshAccount(harness).catch(() => {})}>
+      <MenuItem title={view.error ?? profile?.error} data-harness-retry={harness} onSelect={() => void view.refresh().catch(() => {})}>
         <HarnessIcon harness={harness} className="size-3.5" tinted={false} />
         <span className="flex-1 truncate text-foreground/70">{harnessLabel(harness)}</span>
         <span className="text-label text-caution">Couldn't load · Retry</span>
@@ -548,7 +550,9 @@ export function ModelList({
   const [query, setQuery] = useState("")
   const yours = useModelOrder()
   const models = useMemo(() => rankModels(profile?.models ?? [], query), [profile?.models, query])
-  const searchable = (profile?.models.length ?? 0) > 8
+  // Accept a query while the account is being checked. Keep it when a short list arrives.
+  const [searching, setSearching] = useState(false)
+  const searchable = profileUnread(profile) || searching || Boolean(query) || (profile?.models.length ?? 0) > 8
   const failure = loadFailure ?? profile?.configurationError ?? profile?.error
   const list = useRef<HTMLDivElement>(null)
   const search = useRef<HTMLInputElement>(null)
@@ -611,6 +615,8 @@ export function ModelList({
             ref={search}
             value={query}
             aria-label={`Search ${harnessLabel(harness)} models`}
+            onFocus={() => setSearching(true)}
+            onBlur={() => setSearching(false)}
             onChange={(event) => {
               setFloor(event.target.value ? (floor ?? list.current?.clientHeight) : undefined)
               setQuery(event.target.value)
@@ -660,7 +666,7 @@ export function ModelList({
             {query ? "No models match." : "This harness reported no models."}
           </p>
         ) : null}
-        {profileUnread(profile) ? (
+        {profileUnread(profile) && !failure ? (
           <div role="status" className="px-2 py-1.5">
             <p className="flex h-7 items-center gap-2 text-ui">
               <ActivityMark state="connecting" size={20} />
@@ -766,8 +772,7 @@ function ModelReadings({ harness, model, scopedOnly = false }: {
   scopedOnly?: boolean
 }) {
   const usage = useActiveUsage(harness)
-  // Read as the menu opens; it opens afresh each time.
-  const [now] = useState(() => Date.now())
+  const now = useMinuteClock()
   const reading = modelQuota(usage, model, now)
   const quota = scopedOnly && reading?.window.scope === undefined ? undefined : reading
   const price = modelPrice(model.id)
@@ -803,7 +808,7 @@ function QuotaText({ quota, now }: { quota: ModelQuota; now: number }) {
 /** A harness's list says the room its account has once, at its head, rather than on every row. */
 function HarnessQuota({ harness }: { harness: string }) {
   const usage = useActiveUsage(harness)
-  const [now] = useState(() => Date.now())
+  const now = useMinuteClock()
   const quota = accountQuota(usage, now)
   return quota ? <span data-harness-quota className="shrink-0 text-label font-normal"><QuotaText quota={quota} now={now} /></span> : null
 }
@@ -984,7 +989,7 @@ function AccountPicker({ harness }: { harness: string }) {
   const cooldowns = useAccounts((state) => state.cooldowns)
   const warnAt = usePrefs((state) => state.accountWarnAt)
   const remote = useDeviceHarnesses((state) => device ? state.byDevice[device]?.harnesses.find((entry) => entry.harness === harness)?.accounts : undefined)
-  const [now, setNow] = useState(() => Date.now())
+  const now = useMinuteClock()
   const [moving, setMoving] = useState<string>()
   useEffect(() => {
     if (unavailable) return
@@ -993,7 +998,8 @@ function AccountPicker({ harness }: { harness: string }) {
   }, [device, elsewhere, unavailable])
   if (unavailable) return null
   const choices = elsewhere ? remote : listed
-  const withdrawn = thread.pinned !== undefined && !choices?.some((entry) => entry.name === thread.pinned)
+  const named = thread.pinned ?? thread.chosen
+  const withdrawn = named !== undefined && !choices?.some((entry) => entry.name === named)
   if (!choices || choices.length < (withdrawn ? 1 : 2)) return null
   if (elsewhere ? choices.filter((entry) => entry.active).length !== 1 : !selectable) return null
   const inUse = thread.account
@@ -1012,7 +1018,6 @@ function AccountPicker({ harness }: { harness: string }) {
   return (
     <Menu modal={false} onOpenChange={(open) => {
       if (!open) return
-      setNow(Date.now())
       if (device) void readDeviceHarnesses(device)
       else accounts.load()
     }}>

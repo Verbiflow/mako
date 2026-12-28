@@ -1,3 +1,4 @@
+import { useMinuteClock } from "@/lib/minute-clock"
 import { useHarnessIdentity } from "@/lib/harness-label"
 import { ChevronRightIcon } from "lucide-react"
 import { useEffect, useMemo, useState, type ReactNode } from "react"
@@ -152,7 +153,7 @@ function AccountWindows({ harness }: { harness: string }) {
   const { account } = useThreadAccount(harness)
   const usage = useAccounts((state) => account ? state.usage[usageKey(account.harness, account.name)] : undefined)
   const several = useAccounts((state) => state.accounts.filter((entry) => entry.harness === harness && !entry.missing).length > 1)
-  const [now] = useState(() => Date.now())
+  const now = useMinuteClock()
   if (!account || usage?.status !== "ok" || !usage.windows.length) return null
   const windows = windowsAt(usage.windows, now)
   return (

@@ -14,7 +14,7 @@ import type { AccountContinuation, FallbackConnection } from "@mako/host/contrac
 import type { UsageLimit } from "@mako/sessions/events"
 import { ExecutionAccountChanged, ExecutionIdentityMismatch } from "@mako/host/harnesses/accounts"
 import { withExecutionAdmission, type AccountAdmission } from "@mako/host/harnesses/execution-admission"
-import type { FinPolicy, RunOut } from "@mako/host/contracts/fin-tuning"
+import { FIN_LOGIN_PREFIX, finLoginName, type FinPolicy, type RunOut } from "@mako/host/contracts/fin-tuning"
 import type { LiveStartOptions } from "@mako/host/contracts/live-conversations"
 import { HostJobs } from "@mako/host/base/host-jobs"
 import { HostCallInputs } from "@mako/host/contracts/host-call-inputs"
@@ -106,7 +106,9 @@ export type Script = (turn: ScriptedTurn) => Promise<string> | string
 /** One of a harness's accounts as the world's person keeps it: at its limit until `spentUntil` (null: no reset named). */
 export interface WorldAccount {
   name: string
+  portableIdentity?: string
   spentUntil?: number | null
+  spentModel?: string
   /** The limit it's out on, as its reading or cooldown names it ("5-hour limit", `HarnessAccounts.limitWindow`). */
   window?: string
 }
@@ -524,13 +526,14 @@ export class AgentsWorld {
       catalogOf: (harness) => this.options.catalogs?.[harness],
       ...((this.options.limits || this.options.accounts) && { limited: async (harness: string) => this.options.limits?.[harness] ?? this.selectedLimit(harness) }),
       ...(this.options.accounts && {
-        accounts: async (harness: string, _on?: string, all = false) => {
+        finLoginName: async (harness, choice) => choice.startsWith(FIN_LOGIN_PREFIX) ? finLoginName(this.options.accounts?.[harness] ?? [], choice) : choice,
+        accounts: async (harness: string, _on?: string, all = false, model?: string) => {
           await this.options.readingAccounts?.(harness, all)
           return (this.options.accounts?.[harness] ?? []).map((account) => ({
           name: account.name,
           label: account.name,
           active: account.name === (this.options.selected?.[harness] ?? "default"),
-          ...(account.spentUntil !== undefined && { spent: { until: account.spentUntil } }),
+          ...(account.spentUntil !== undefined && (!account.spentModel || account.spentModel === model) && { spent: { until: account.spentUntil } }),
           }))
         },
         limitWindow: async (harness: string, account: string) => this.options.accounts?.[harness]?.find((each) => each.name === account)?.window,

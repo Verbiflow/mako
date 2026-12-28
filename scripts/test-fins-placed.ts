@@ -1369,6 +1369,44 @@ async function apiRunTreeKeepsToItsPlaces(): Promise<void> {
   }
 }
 
+async function placedFinAccounts(): Promise<void> {
+  const cloud = account()
+  let saved = "login:" + "a".repeat(64)
+  const mac = await device(cloud, "MacBook", () => "Noted.", {
+    accounts: { claude: [{ name: "default", portableIdentity: "a".repeat(64) }] },
+    policy: () => ({ rules: [{ id: "work", when: "Fix headers", target: { harness: "claude", account: saved } }] }),
+  })
+  const studio = await device(cloud, "Studio", () => "Done.", {
+    accounts: { claude: [{ name: "default", portableIdentity: "b".repeat(64) }, { name: "team", portableIdentity: "c".repeat(64) }] },
+    catalogs: { claude: recordedCatalog("claude")!.models },
+  })
+  try {
+    const apex = await mac.world.apex("claude", "full")
+    const start = { brief: { objective: "Fix the header." }, harness: "claude", name: "header", place: "device:Studio", cwd: mac.world.root }
+    const byRule = () => mac.world.agents.start(apex.caller, { ...start, rule: 1, clientKey: "rule-" + saved })
+    assert.equal(refused(await byRule()).refused, "unavailable", "a different default login cannot take a saved choice")
+    saved = "default"
+    assert.equal(refused(await byRule()).refused, "unavailable", "a preference without identity is unverifiable")
+    saved = "login:" + "c".repeat(64)
+    const there = started(await byRule())
+    await studio.world.settle(40, 20_000)
+    assert.equal(studio.world.launches.at(-1)?.account, "team")
+    const conversation = studio.world.launches.at(-1)!.conversation
+    const modelOnly = await mac.world.agents.move(apex.caller, { child: there.child!, harness: "claude", model: "claude-sonnet-5", clientKey: "retune" })
+    assert.ok("moved" in modelOnly, JSON.stringify(modelOnly))
+    assert.equal(studio.world.live.pinnedAccount(conversation, "claude"), "team", "a model change preserves the destination pin")
+    const move = (account: string) => mac.world.agents.move(apex.caller, { child: there.child!, harness: "claude", model: "claude-opus-5-5", account, clientKey: account })
+    assert.equal(refused(await move("local")).refused, "unavailable")
+    const moved = await move("default")
+    assert.ok("moved" in moved, JSON.stringify(moved))
+    assert.equal(studio.world.live.pinnedAccount(conversation, "claude"), "default")
+    assert.equal(studio.world.live.session(conversation)?.settings?.model, "claude-opus-5-5")
+  } finally {
+    await mac.close()
+    await studio.close()
+  }
+}
+
 /**
  * A placed Fin that names no model runs on its lead's, held to its own device's catalog, as one beside its lead does;
  * and its lead's device says what it runs on and why (its roster's model, `runsOn` and note), as for one of its own.
@@ -2480,6 +2518,7 @@ const CASES = {
   "old-notice": anOldNoticeLowersNothing,
   "two-sessions": aPlacedFinsNewestSessionOnItsDevice,
   "api-run": apiRunTreeKeepsToItsPlaces,
+  "placed-account": placedFinAccounts,
   "lead-model": placedFinRunsOnItsLeadsModel,
   peers: finsOnTwoDevicesTalk,
   files: filesCross,

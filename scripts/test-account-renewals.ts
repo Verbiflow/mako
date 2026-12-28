@@ -123,6 +123,24 @@ try {
   await probe(restarted)
   assert.equal(calls, 1)
   assert.ok(await restarted.held("shared"))
+  assert.ok(await restarted.needsSignIn("shared"))
+  await restarted.prepare("local", "first", "startup", async () => {
+    assert.equal(await probes.held("startup"), false)
+    throw new Error("Handshake failed")
+  })
+  assert.ok(await restarted.held("startup"))
+  assert.equal(await restarted.needsSignIn("startup"), false)
+  now += 30_000
+  assert.equal(await probes.held("startup"), false)
+  await restarted.prepare("local", "first", "startup", async claim => {
+    assert.ok(await claim())
+    assert.ok(await probes.held("startup"))
+    assert.equal(await probes.needsSignIn("startup"), false)
+    throw new Error("Lost response")
+  })
+  assert.ok(await probes.needsSignIn("startup"))
+  probes.mayRefresh = () => false
+  assert.equal(await probes.needsSignIn("startup"), false)
   const refused = async () => { calls++; return { status: "stale-token" as const } }
   await restarted.read("local", "next", "replacement", refused)
   await restarted.read("local", "next", "replacement", refused)

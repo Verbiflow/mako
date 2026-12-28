@@ -794,6 +794,7 @@ const inputs = {
         child: z.string().optional(),
         all: z.boolean().optional(),
         harness: z.string(),
+        account: z.string().optional(),
         model: z.string().optional(),
         reasoning: z.string().optional(),
         fast: z.boolean().optional(),
@@ -939,6 +940,7 @@ const inputs = {
           records: z.literal(true).optional(),
         }),
         owner: z.string().min(1).max(512).optional(),
+        account: z.string().optional(),
         brief: z.object({
           objective: z.string(),
           doneWhen: z.array(z.string()).optional(),
@@ -1216,6 +1218,7 @@ const inputs = {
                   when: z.string(),
                   target: z.object({
                     harness: z.string(),
+                    account: z.string().optional(),
                     settings: z
                       .object({
                         model: z.string().optional(),
@@ -1482,6 +1485,7 @@ const inputs = {
         }),
         name: z.string().optional(),
         harness: z.string().optional(),
+        account: z.string().optional(),
         model: z.string().optional(),
         reasoning: z.string().optional(),
         fast: z.boolean().optional(),
@@ -3051,6 +3055,7 @@ const inputs = {
           options: z
             .record(z.string(), z.union([z.boolean(), z.string()]))
             .optional(),
+          account: z.string().optional(),
         }),
       ]),
       z.string().optional(),
@@ -3070,6 +3075,7 @@ const inputs = {
             when: z.string(),
             target: z.object({
               harness: z.string(),
+              account: z.string().optional(),
               settings: z
                 .object({
                   model: z.string().optional(),
@@ -3093,6 +3099,7 @@ const inputs = {
         otherwise: z
           .object({
             harness: z.string(),
+            account: z.string().optional(),
             settings: z
               .object({
                 model: z.string().optional(),
@@ -4002,6 +4009,7 @@ const inputs = {
                           when: z.string(),
                           target: z.object({
                             harness: z.string(),
+                            account: z.string().optional(),
                             settings: z
                               .object({
                                 model: z.string().optional(),
