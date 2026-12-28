@@ -299,6 +299,14 @@ internal workspace links. Physical copies and cleanup must use
 `original-fs` under Electron), not its ASAR-aware filesystem: dependency
 archives must remain ordinary files. Exclude nested generated caches and local environment files;
 do not relax dependency-link isolation to make copying pass.
+
+When a checkout build needs fresh dependencies, it stages the filtered tree
+before replacing the old one. On macOS one helper clones the admitted regular
+files on APFS and refreshes their timestamps. Links keep their literal targets
+and are checked in the final checkout. If cloning fails, the builder discards
+the partial tree and uses the ordinary filtered copy. Other platforms keep
+Node’s copy with reflinks where available. Unchanged dependencies skip both paths.
+
 `npm run test:checkout-copy` exercises the real Electron filesystem with an ASAR
 fixture; pass the checkout path to verify real dependencies, or `-- --app <app>`
 to check signed-bundle staging. `npm run test:settings-build -- <checkout>` runs

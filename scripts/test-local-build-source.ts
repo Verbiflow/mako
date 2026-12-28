@@ -94,6 +94,32 @@ try {
     { cwd: syncCheckout })
   assert.equal(await syncBuildCheckout(syncSource, syncCheckout), afterWorkspace)
 
+  // A missing tree forces a fresh copy even with matching lockfiles.
+  // Repeated failures must never turn an escaping link into a cached hit.
+  const modules = join(syncSource, "node_modules")
+  const installed = join(syncCheckout, "node_modules")
+  await rm(installed, { recursive: true })
+  await symlink(source, join(modules, "escape"))
+  for (let attempt = 0; attempt < 2; attempt++)
+    await assert.rejects(syncBuildCheckout(syncSource, syncCheckout), /leaves the private/)
+  await rm(join(modules, "escape"))
+  const tool = process.platform === "win32" ? "@mako/tool name" : "@mako/tool\nname"
+  await writeFile(join(modules, tool), "original", { mode: 0o751 })
+  await utimes(join(modules, tool), 1, 1)
+  const omitted = [".env.local", ".cache", ".git", "build.tsbuildinfo"]
+  for (const name of omitted) await writeFile(join(modules, "@mako", name), "omit")
+  await syncBuildCheckout(syncSource, syncCheckout)
+  for (const name of omitted)
+    await assert.rejects(stat(join(installed, "@mako", name)), { code: "ENOENT" })
+  const copiedTool = await stat(join(installed, tool))
+  assert.equal(copiedTool.mode, (await stat(join(modules, tool))).mode)
+  assert.ok(copiedTool.mtimeMs > 1000)
+  await writeFile(join(installed, tool), "private")
+  assert.equal(await readFile(join(modules, tool), "utf8"), "original")
+  await syncBuildCheckout(syncSource, syncCheckout)
+  assert.equal(await readFile(join(installed, tool), "utf8"), "private")
+  assert.ok(!(await readdir(syncCheckout)).some(name => name.startsWith(".deps-")))
+
   await symlink(
     join(source, "packages/sessions"),
     join(source, "node_modules/escape")
