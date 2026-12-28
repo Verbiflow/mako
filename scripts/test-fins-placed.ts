@@ -1382,11 +1382,14 @@ async function placedFinAccounts(): Promise<void> {
     const there = started(await mac.world.agents.start(apex.caller, { ...start, account: "team", clientKey: "placed-team" }))
     await studio.world.settle(40, 20_000)
     assert.equal(studio.world.launches.at(-1)?.account, "team")
+    const conversation = studio.world.launches.at(-1)!.conversation
+    const modelOnly = await mac.world.agents.move(apex.caller, { child: there.child!, harness: "claude", model: "claude-sonnet-5", clientKey: "retune" })
+    assert.ok("moved" in modelOnly, JSON.stringify(modelOnly))
+    assert.equal(studio.world.live.pinnedAccount(conversation, "claude"), "team", "a model change preserves the destination pin")
     const move = (account: string) => mac.world.agents.move(apex.caller, { child: there.child!, harness: "claude", model: "claude-opus-5-5", account, clientKey: account })
     assert.equal(refused(await move("local")).refused, "unavailable")
     const moved = await move("default")
     assert.ok("moved" in moved, JSON.stringify(moved))
-    const conversation = studio.world.launches.at(-1)!.conversation
     assert.equal(studio.world.live.pinnedAccount(conversation, "claude"), "default")
     assert.equal(studio.world.live.session(conversation)?.settings?.model, "claude-opus-5-5")
   } finally {

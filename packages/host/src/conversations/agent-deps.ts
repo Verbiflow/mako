@@ -123,8 +123,9 @@ export interface AgentsDeps {
   toolsListed?(conversation: string): ReadonlySet<string> | undefined
   /** Whether the person archived a conversation's Thread: a Fin's work ends there for good, until they restore it. */
   archived?(conversation: string): boolean
-  /** What a Fin of `harness` in `cwd` may run on: the harness's catalog, Mako's pick for it, and the person's own choices there. */
+  /** The person's account for new Fins on this harness, independent of the default model. */
   finAccount?(harness: string): string | undefined
+  /** What a Fin of `harness` in `cwd` may run on: the harness's catalog, Mako's pick for it, and the person's own choices there. */
   finChoices?(harness: string, cwd: string, account?: string): Promise<FinChoices>
   /** `harness`'s catalog as this host last read it, for a Fin's row; undefined before it's read. */
   catalogOf?(harness: string): readonly SessionModel[] | undefined
@@ -141,11 +142,12 @@ export interface AgentsDeps {
   harnessOrder?(): Promise<readonly string[]>
   /** The person's rules for which work goes to which harness and model (Settings › Models). */
   finPolicy?(): FinPolicy | undefined
+  /** Whether the destination supports selecting this login for a single Thread. */
+  accountReady?(harness: string, account: string): Promise<boolean>
   /**
    * A harness's accounts in the person's order as a Fin's fallback order reads them (`HarnessAccounts.standing`):
    * with it, a Fin whose account runs out starts on, or goes on at, the next step of its order (`FinMoves`).
    */
-  accountReady?(harness: string, account: string): Promise<boolean>
   accounts?(harness: string, on?: string, all?: boolean, model?: string): Promise<readonly FallbackAccount[]>
   /** The limit `account` is out on, as every line names it ("5-hour limit", `HarnessAccounts.limitWindow`). */
   limitWindow?(harness: string, account: string, model?: string, until?: number): Promise<string | undefined>

@@ -492,6 +492,8 @@ export class FinStarts {
       away = { facts: `${chosen.place === "cloud" ? "cloud" : chosen.place.slice("device:".length)}: ${placed.why}` }
     }
     if (away && "facts" in away) start.facts = away.facts
+    if (input.account !== undefined && !input.harness && input.rule === undefined)
+      return refuse(op, "unknown-harness", "Name the harness that owns the requested account.")
     if (place !== HERE) return this.away.admitAway(apex, input, start, place)
     const kept = store.edges().byOp(op)
     if (kept) return this.started(kept, apex, true)
@@ -501,8 +503,6 @@ export class FinStarts {
         return refuse(op, "conflict", "This clientKey already names a different start. Stop the queued Fin and use a fresh key to change its requirements.")
       return this.queue.queuedAnswer(op, apex, true)
     }
-    if (input.account !== undefined && !input.harness && input.rule === undefined)
-      return refuse(op, "unknown-harness", "Name the harness that owns the requested account.")
     const policy = this.deps.finPolicy?.()
     const followed = input.rule === undefined ? undefined : policy?.rules[input.rule - 1]
     if (input.rule !== undefined && !followed)

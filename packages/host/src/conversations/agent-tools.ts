@@ -63,6 +63,11 @@ export function accountHarness(harness: string, account?: string): string {
 function unpackAccount<T extends AgentsStartInput | AgentsMoveInput>(input: T): T {
   if (input.account === undefined || !input.harness?.startsWith(ACCOUNT_HARNESS)) return input
   const harness = input.harness.slice(ACCOUNT_HARNESS.length)
+  if (!harness && "brief" in input) {
+    const start = { ...input }
+    delete start.harness
+    return start
+  }
   return { ...input, harness }
 }
 

@@ -46,7 +46,7 @@ export type Continuation =
   | { kind: "reply"; reply: BindingReply }
 
 interface ContinueOnDeps {
-  live: Pick<LiveConversations, "session" | "historyReady" | "transfer" | "moveOn" | "continueBinding" | "admitInOrder" | "stopMark" | "stopHolds">
+  live: Pick<LiveConversations, "session" | "pinnedAccount" | "historyReady" | "transfer" | "moveOn" | "continueBinding" | "admitInOrder" | "stopMark" | "stopHolds">
   /** Whether `harness`'s session goes on under another account (`ProviderLiveDriver.accountContinuation`); without it, another account is a hand-over. */
   resumesUnderAccount?(harness: string): boolean
   /** The selection as the harness takes it (`HarnessProfiles.resolveLaunch`). */
@@ -93,7 +93,9 @@ export function continueOn(deps: ContinueOnDeps): ContinueOn {
     // A reply to the active binding sends what it would with or without the history; a read that fails doesn't refuse it.
     const history = continuation.kind === "reply" ? live.historyReady(id).catch(() => undefined) : live.historyReady(id)
     // Onto another harness, what was chosen on the one it leaves goes only as far as the target lists it.
-    const account = continuation.kind === "move" ? continuation.move.to.account : undefined
+    const account = continuation.kind === "move"
+      ? continuation.move.to.account ?? (before?.harness === provider ? live.pinnedAccount(id, provider) : undefined)
+      : undefined
     const fitted = !account && before && before.harness !== provider && deps.carried ? deps.carried(provider, before.cwd, asked) : Promise.resolve(asked)
     const changedModel = before?.harness === provider && asked?.model !== undefined && asked.model !== before.settings?.model
     const ready = Promise.all([fitted.then((tuning) => deps.resolveLaunch(provider, before?.cwd, tuning, changedModel, account)), history]).then(([tuning]) => tuning)
