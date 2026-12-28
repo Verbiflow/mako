@@ -14,7 +14,7 @@ import type { Entry } from "@mako/sessions/entries"
 import { installBuiltins } from "../src/desk/builtins"
 import { ToolRow } from "../src/components/transcript/tool-row"
 import { workKit } from "../src/components/transcript/work-kit"
-import { callReading, CommandBody, linksOf } from "../src/components/transcript/background-work"
+import { callReading, CommandBody, linksOf, linkTurns } from "../src/components/transcript/background-work"
 import { backgroundWorkCode } from "../src/desk/pieces"
 import { TranscriptSourceContext, TurnRunningContext } from "../src/components/transcript/source-context"
 import { BackgroundLinksContext } from "../src/lib/background-links"
@@ -85,6 +85,20 @@ for (const file of files) {
   }
   // The roster the turn left, as the host holds it.
   const links = linksOf(messages, fixture.agents, undefined, workKit())
+  const prose = (text: string) => ({ id: "answer", role: "assistant" as const, blocks: [{ type: "text" as const, text }] })
+  const start = linkTurns([{ response: [...messages, prose("One")] }], fixture.agents, undefined, workKit())
+  assert.deepEqual(start.links, links)
+  const grown = linkTurns([{ response: [...messages, prose("One more")] }], fixture.agents, start, {
+    pairTools,
+    callEntryId: () => assert.fail("Streaming prose must not resolve earlier commands again"),
+  })
+  assert.equal(grown.links, start.links)
+  const withoutCalls = linkTurns([{ response: messages.map(() => prose("Replaced")).concat(prose("One more")) }], fixture.agents, grown, workKit())
+  assert.deepEqual(withoutCalls.links, linksOf([], fixture.agents, undefined, workKit()))
+  const restored = linkTurns(start.turns, fixture.agents, withoutCalls, workKit())
+  assert.deepEqual(restored.links, links)
+  const noRoster = linkTurns(start.turns, undefined, restored, workKit())
+  assert.deepEqual(noRoster.links, linksOf(messages, undefined, undefined, workKit()))
   const shown = calls.filter((call) => !links.into.has(call.id))
   const rows = new Map(shown.map((call) => [call.id, renderToStaticMarkup(
     <TranscriptSourceContext value={{ threadPath: "/fixture/thread" }}>

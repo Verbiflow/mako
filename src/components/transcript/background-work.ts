@@ -67,13 +67,41 @@ function runningAt(commands: readonly ToolCall[], act: ToolCall): ToolCall | und
   return running.length === 1 ? running[0] : undefined
 }
 
+type Turn = { response: readonly ChatMessage[] }
+type LinkKit = Pick<WorkKit, "pairTools" | "callEntryId">
+
+export interface LinkedTurns {
+  turns: readonly Turn[]
+  roster: readonly NativeAgent[] | undefined
+  links: BackgroundLinks
+}
+
+/** Only messages with background calls contribute to links. A growing answer replaces its message and turn,
+ * but leaves the other messages in place. Check both versions so a removed call invalidates the links too. */
+function sameCalls(before: Turn, after: Turn, kit: LinkKit): boolean {
+  if (before === after || before.response === after.response) return true
+  if (before.response.length !== after.response.length) return false
+  return before.response.every((message, index) => {
+    const next = after.response[index]!
+    return message === next || (!factsOf(message, kit).length && !factsOf(next, kit).length)
+  })
+}
+
+/** Keep just the last timeline's inputs. A change anywhere in history, including the roster, can redirect a read. */
+export function linkTurns(turns: readonly Turn[], roster: readonly NativeAgent[] | undefined, previous: LinkedTurns | undefined, kit: LinkKit): LinkedTurns {
+  const unchanged = previous && previous.roster === roster && previous.turns.length === turns.length &&
+    turns.every((turn, index) => sameCalls(previous.turns[index]!, turn, kit))
+  const links = unchanged ? previous.links : linksOf(turns.flatMap((turn) => turn.response), roster, previous?.links, kit)
+  return { turns, roster, links }
+}
+
 /**
  * The links over a transcript's messages in order. A handle names the newest call that started work under it; the
  * roster names the call that started each of its entries (`toolId`) where the call's words don't say the handle; else
  * the one command still running beside the call (`runningAt`). `previous` is kept while the folding is the same, so a
  * streamed token draws no row again.
  */
-export function linksOf(messages: Iterable<ChatMessage>, roster: readonly NativeAgent[] | undefined, previous: BackgroundLinks | undefined, kit: Pick<WorkKit, "pairTools" | "callEntryId">): BackgroundLinks {
+export function linksOf(messages: Iterable<ChatMessage>, roster: readonly NativeAgent[] | undefined, previous: BackgroundLinks | undefined, kit: LinkKit): BackgroundLinks {
   const started = new Map<string, ToolCall>()
   const byNative = new Map<string, ToolCall>()
   const unnamed: ToolCall[] = []
