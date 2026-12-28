@@ -3,6 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { repoAvatar } from "@mako/host/git/github"
+import { finDisclosure } from "@/components/rail/fin-disclosure"
 import { finNeedsYou, moreFoldersWords, purposeWords, RAIL_GROUPING_WORDS, railIssueCount, threadRowTip, titleTone, type ThreadRowTip } from "@/lib/rail-marks"
 import { githubOwner } from "@/state/repo-avatars"
 import { orderByHand, placeProject, placedByHand, projectOrderStore, UNPLACED } from "@/state/project-order"
@@ -28,6 +29,11 @@ import { applyThreadMarks, loadThreadMarks, splitDone, markedUnread, markThreads
  * a handle typed after `@`, ⌘1–9, Status, Mark as unread and Done folding, Finish setting up, an Apex's hung Fins, and
  * a dragged order sent to the account.
  */
+
+assert.equal(finDisclosure(true, false, true), "menu", "a project Thread with Fins leaves no leading slot")
+assert.equal(finDisclosure(true, false, false), undefined, "a plain Thread has no fold action")
+assert.equal(finDisclosure(true, true, true), "mark", "a project Apex keeps its avatar")
+assert.equal(finDisclosure(false, false, true), "mark", "top-level rows still fold from the project tile")
 
 // A title's tone: lit, then what needs the person or waits to be read, then Done faded, then quiet.
 assert.equal(titleTone(true, { kind: "needs-permission", since: 0 }), "font-medium text-foreground")

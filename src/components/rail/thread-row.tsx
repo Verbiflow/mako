@@ -32,6 +32,7 @@ import {
   type FoldRow,
 } from "@/lib/thread-fold"
 import { apexMark, threadMarkState, threadStatusLabel, waitingCount } from "@/lib/live-mark-state"
+import { finDisclosure, keepFinMenuOpen } from "@/components/rail/fin-disclosure"
 import { finNeedsYou } from "@/lib/rail-marks"
 import { rowThread, useThreadGroups } from "@/state/thread-groups"
 import { useThreadPurposes } from "@/state/thread-purposes"
@@ -127,8 +128,8 @@ export function RowEnd({ status, updatedAt, finsWorking, work, dot, children }: 
 }
 
 /**
- * The leading mark of a row with Fins under it: an Apex's round avatar, or a Thread's project tile (or, under its
- * project's header, the chevron itself), which turns into the fold's chevron under the pointer or focus.
+ * An Apex's avatar or a Thread's project tile turns into the fold control on hover or focus.
+ * Ordinary Threads under a project header put the control in the row menu instead.
  */
 export function ApexFold({ thread, open, label, children }: { thread: string; open: boolean; label: string; children: ReactNode }) {
   return (
@@ -153,8 +154,8 @@ export function ApexFold({ thread, open, label, children }: { thread: string; op
   )
 }
 
-/** What a Thread with Fins under its project's header wears at rest in place of a mark: its fold's chevron. */
-export function FoldChevron({ open }: { open: boolean }) {
+/** A fold outside the project groups may have no project tile to stand in for it. */
+function FoldChevron({ open }: { open: boolean }) {
   return <ChevronRightIcon aria-hidden className={cn("size-3.5 text-faint", open && "rotate-90")} />
 }
 
@@ -249,7 +250,8 @@ export const ThreadRow = memo(function ThreadRow({
   const madeApex = useIsMadeApex(thread)
   const leads = useLeadsFins(thread)
   // Fins hang under an Apex and under any Thread that leads them; the avatar, the drop and the drag are an Apex's alone.
-  const withFins = madeApex || leads
+  const disclosure = finDisclosure(indent, madeApex, leads)
+  const withFins = disclosure !== undefined
   const allOpen = use(ApexesOpen)
   const shownFins = useApexFins(thread, withFins)
   const fins = allOpen && withFins ? { ...shownFins, open: true } : shownFins
@@ -330,6 +332,7 @@ export const ThreadRow = memo(function ThreadRow({
   const waiting = useRailAcp(state => Boolean(acpForThread(state, ref)?.turnWait))
   const archiveBlocked = archiveBlockedBy(status, fins.counts, waiting)
   const menu: ThreadMenuProps = {
+    finsOpen: disclosure === "menu" ? fins.open : undefined,
     archiveBlocked,
     target,
     title,
@@ -366,7 +369,7 @@ export const ThreadRow = memo(function ThreadRow({
   const mark = apexMark(unreadMark ? "unread" : ask && !twoLines ? "needs" : threadMarkState(status), ask && !twoLines ? finNeedsYou(ask.text) : statusLabel, fins.counts, waitingCount(status))
   const dot = <StatusDot state={mark.state} label={mark.label} fins={mark.fins === "dot"} />
   const projectMark = showFolder && ref.cwd && projectName ? <ProjectAvatar name={projectName} folder={project ?? ref.cwd} className="size-3.5" /> : null
-  const lead = withFins && thread ? (
+  const lead = disclosure === "mark" && thread ? (
     <ApexFold thread={thread} open={fins.open} label={statusLabel}>
       {madeApex ? <ApexAvatar project={apexProject} size={twoLines ? 22 : 16} /> : projectMark ? <span data-row-project className="flex opacity-85">{projectMark}</span> : <FoldChevron open={fins.open} />}
     </ApexFold>
@@ -396,7 +399,10 @@ export const ThreadRow = memo(function ThreadRow({
         onPointerDown={(event) => {
           openedOnPress.current = false
           if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
-          if (event.target instanceof Element && event.target.closest("input, [data-tip-quiet]")) return
+          // A portaled menu press bubbles through this row too. Showing Fins must leave the selection alone.
+          if (event.target instanceof Element && (!event.currentTarget.contains(event.target) || event.target.closest("input, [data-tip-quiet]"))) return
+          // Let a long press reach the menu before a tap opens the Thread.
+          if (menu.finsOpen !== undefined && event.pointerType === "touch") return
           const shown = onScreenSession()
           openedOnPress.current = true
           open()
@@ -460,6 +466,8 @@ export const ThreadRow = memo(function ThreadRow({
         data-active={lit || undefined}
         data-picked={picked || undefined}
         aria-selected={picked || undefined}
+        aria-expanded={menu.finsOpen}
+        onPointerUp={menu.finsOpen === undefined ? undefined : keepFinMenuOpen}
         data-thread-row
         data-thread-id={thread}
         data-thread-handle={handle}
