@@ -152,7 +152,9 @@ that rebuilding would recover the same files. Older saved worktrees may still li
 A Thread's quiet time is when work last moved in its conversations, as their journals record it (`journalActivity`),
 never a journal file's time: hosts rewrite journals as they open, checkpoint and migrate them. On 2026-12-18, 509 of one
 Mac's ~650 journals had been rewritten within two days, so only 27 of ~141 quiet checkouts were candidates and no
-registered scratch aged out. Worktrees and scratch read the same quiet time.
+registered scratch aged out. Worktrees and scratch read the same quiet time. A failed Session or a latest
+failed or interrupted turn keeps the files until the Session recovers and work succeeds. A canceled request or
+notification does not settle an earlier failure. Any uncertain delivery still needs its own resolution.
 
 A registered folder is told from one put in its place by its inode and when it was made. An inode alone isn't enough:
 ext4 gives the next folder made the inode of one just removed, so a folder removed and made again in place has the
@@ -164,11 +166,23 @@ before has no time, and a folder made after the record was last written is a rep
 Thread's, so a root waiting for the person's OK keeps waiting. Where the disk keeps no such time, nothing tells the two
 apart, so a root there is used but never removed, and Settings says why.
 
-Every retirement removes trees with `removeTree` (`base/physical-files.ts`), the disk as it is. The host runs under
+Automatic checkout retirement, scratch and Thread data use the physical disk APIs in `base/physical-files.ts`. The host runs under
 Electron's Node, whose `node:fs` takes an `.asar` file for a folder: its `rm` stopped with ENOTEMPTY in every
 `node_modules/electron` and every packaged app an agent built in scratch. On 2026-12-23 one Mac had 34 checkouts with
 a half-removed `.retired-packages-*` beside them and three scratch generations (1 GiB) held "unconfirmed" for good.
 Interrupted scratch and data retirements stay held for review. Even the registered folder can gain new files after a rename.
+
+Before a move, `workspaces/retirement-tree.ts` records each name, identity, size, mode and write time. Unknown
+file types, another volume, nested recovery folders and trees over 500,000 entries keep the tree. After the move
+the host checks that inventory and checks each entry again before unlinking it. A new name keeps its parent
+because only empty directories can go. This costs extra disk reads. The filesystem has no atomic compare and
+unlink here. An existing file can still change between its last check and unlink, including through an open handle.
+
+Both ordinary and checkpointed checkout retirement move into a private sibling named `.mako-retiring-…`,
+outside spare trash. Git rewrites the registration as it moves. Mako verifies it against the source and
+checks the moved files against Git or the checkpoint. If verification fails before deletion, Mako tries to
+put the checkout back. A lost move reply, failed rollback or partial removal keeps the hold and blocks restore.
+Inspect both paths before recovery. Never sweep a held tree just because the moving process exited.
 
 The walks, measures and reads of other folders (checkouts, scratch, caches, artifacts, carries and checkpoints) read
 the disk the same way (`disk` and `diskFiles`), and `scripts/check-repo-rules.mjs` keeps each of those modules off
