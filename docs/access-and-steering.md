@@ -522,7 +522,9 @@ were progress and 54 of those 1,840 woke a lead. The brief of 21 of 260 Fins had
 
 Progress alone cannot keep a turn open. If the turn fails with nothing left to wake it, its parent hears the failure.
 On restart the host checks the turn that reported progress, even when the report came after dispatch. A surviving wait
-keeps it quiet. If its background work vanished, the parent hears once that the Fin ended without a result.
+keeps it quiet. Stop waiting also stays silent across restarts. A completed FYI leaves the preceding work in place.
+If its background work vanished, the parent hears once that the Fin ended without a result. A handoff, review request
+or explicit answer saved before delivery still reaches the parent on restart. Routine progress stays quiet.
 
 **What it changed.** `npm run eval:choices` gives a cheap model the same asks on two builds ([eval-orch-tools.md](eval-orch-tools.md)).
 In December 2026, before and after, with four runs a case on Haiku 4.5 and three on gpt-5.6-luna:

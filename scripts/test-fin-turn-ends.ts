@@ -474,6 +474,31 @@ async function failedAfterProgress(): Promise<void> {
   await f.w.close()
 }
 
+async function unheardProgress(): Promise<void> {
+  const f = await world("unheard-progress", async turn => {
+    if (turn.text.includes("You're fin:")) {
+      await turn.world.agents.report(turn.caller, { status: "progress", summary: "Still checking.", clientKey: "routine" })
+      turn.world.live.observe({ type: "live-agent", id: turn.conversation, agent: monitor({ kind: "working" }) })
+    }
+    return "ok"
+  })
+  const child = await f.start("checks", "Run checks")
+  await f.w.settle()
+  // Crash between committing the reports and assigning their digest to the parent.
+  const base = f.reports(child)[0]!
+  f.w.store.keepReport({ ...base, id: "handoff", at: Date.now(), summary: "Review the patch.", handoff: { to: "reviewer" } })
+  f.w.store.keepReport({ ...base, id: "review", at: Date.now(), summary: "Request a review.", awaits: true, waitingOn: [{ kind: "pull-request", ref: "example/app#1", until: "review" }] })
+  await f.w.crashed()
+  await f.w.settle()
+  assert.equal(f.w.store.undeliveredReports().length, 0)
+  await f.w.restart()
+  await f.w.settle()
+  assert.equal(f.heard().split("Review the patch.").length, 2)
+  assert.equal(f.heard().split("Request a review.").length, 2)
+  assert.doesNotMatch(f.heard(), /Still checking/)
+  await f.w.close()
+}
+
 async function lostMonitor(): Promise<void> {
   const f = await world("lost-monitor", async (turn) => {
     if (!turn.text.includes("You're fin:")) return "ok"
@@ -483,6 +508,10 @@ async function lostMonitor(): Promise<void> {
   })
   const child = await f.start("checks", "Run checks")
   await f.w.settle()
+  const sent = await f.w.agents.send(f.apex.caller, { to: "checks", text: "FYI only", reply: "none", clientKey: "note" })
+  assert.ok(!("refused" in sent))
+  await f.w.settle()
+  assert.equal(f.w.live.snapshot(f.conversationOf(child))!.requests.at(-1)?.notification, true)
   assert.deepEqual(f.reports(child).map(report => report.status), ["progress"])
   await f.w.crashed()
   await f.w.settle()
@@ -685,7 +714,7 @@ async function leadWaitingOn(): Promise<void> {
 try {
   const only = process.argv.slice(2)
   const cases = {
-    monitorArmed, monitorDied, monitorDropped, lateNotification, oneCeilingTimer, monitorPastCeiling, promiseAfterWake, commandCheckIn, queuedNotification, failedAfterProgress, lostMonitor, unfinished, unfinishedHoldsAfter, finishedWithoutReport, askedReports, askedAtStop, gatheredThread, leadWaitingOn,
+    monitorArmed, monitorDied, monitorDropped, lateNotification, oneCeilingTimer, monitorPastCeiling, promiseAfterWake, commandCheckIn, queuedNotification, failedAfterProgress, unheardProgress, lostMonitor, unfinished, unfinishedHoldsAfter, finishedWithoutReport, askedReports, askedAtStop, gatheredThread, leadWaitingOn,
     wakeAfterEnd: async () => { for (const harness of ["claude", "cursor", "devin", "grok", "opencode"] as const) await wakeAfterEnd(harness) },
     noWakeAfterGrace: () => noWakeAfterGrace("codex"),
   }
