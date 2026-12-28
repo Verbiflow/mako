@@ -347,8 +347,10 @@ export class CopyHistory {
     const current = held && view.positions && from && base && from.base < base.start
       ? await this.#slice(view, token, base.total, from.base, true) : view.snapshot
     const page = historyCapture(token, current, this.#versions, from)
-    // Hashing a whole tool to save a small preview can cost more than sending that preview twice.
-    if (pending && captured.proof && view.snapshot.base?.start === snapshot.base?.start && !page.base?.entries.some(isPartial))
+    // Hash only a complete head. A tool may be hidden behind a preview or entirely
+    // outside the returned page, and hashing it can cost more than sending the page twice.
+    if (pending && captured.proof && base?.start === snapshot.base?.start &&
+        page.base?.start === base?.start && !page.base?.entries.some(isPartial))
       view.pending = { window: pending, digest: captured.proof.digest() }
     return page
   }

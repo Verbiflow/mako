@@ -5633,15 +5633,19 @@ test("a listed Session without history shows only its own waiting messages and p
   assert.ok("requests" in removed && !removed.requests.length)
 })
 
-test("ordinary account reads skip the confirmation digest, including large hidden tool output", async () => {
+for (const mixed of [false, true]) test(`account reads skip hashing tool output ${mixed ? "outside the page" : "behind a preview"}`, async () => {
   const id = randomUUID()
   const history = new CopyHistory()
   const tool = { type: "tool" as const, id: "tool", title: "Read", status: "completed" as const, output: "x".repeat(100_000) }
+  const entries = mixed ? [
+    ...Array.from({ length: 10 }, (_, i) => ({ ...tool, id: `tool-${i}` })),
+    ...Array.from({ length: 80 }, (_, i) => ({ type: "text" as const, id: `text-${i}`, text: "x" })),
+  ] : [tool]
   let digests = 0
   const capture = async () => ({
     snapshot: copySnapshot({ conversationId: id, harness: "fixture", waiting: [], waitingChanges: 0, createdAt: 1 }, {
       ref: { path: "/copy", harness: "fixture", nativeId: id, revision: "one", updatedAt: new Date(100).toISOString() },
-      entries: [tool], start: 0, total: 1, hasEarlier: false,
+      entries, start: 0, total: entries.length, hasEarlier: false,
     }),
     source: { page: async () => null },
     proof: { client: "one", version: "one", current: () => true, sameHead: () => true,
@@ -5655,8 +5659,11 @@ test("ordinary account reads skip the confirmation digest, including large hidde
   assert.equal(digests, 0)
   const pending = await read("copy-changed")
   assert.ok(pending && !("kind" in pending) && pending.history)
+  assert.equal(pending.base?.start, mixed ? 10 : 0)
   assert.equal(digests, 0)
-  tool.output = tool.output.slice(0, -1) + "y"
+  const first = entries[0]!
+  assert.ok(first.type === "tool")
+  first.output = first.output.slice(0, -1) + "y"
   const changed = await read("unplaced", pending.history.token)
   assert.ok(changed && !("kind" in changed), "a change beyond the preview cannot confirm the pending view")
   assert.equal(digests, 0)

@@ -361,8 +361,9 @@ The second read checks the owner and access as usual. If the same desktop window
 the same range, the host can confirm the pending view with a short `unchanged` answer.
 It checks the original outage, enrollment scope, display binding and committed sequence.
 It compares a digest of the full captured head, including the waiting queue. Ordinary reads
-compare the pinned head directly. Pages with truncated tool output keep the full preview
-response because hashing hidden output can cost more than the transfer. An equal timestamp
+compare the pinned head directly. When the response omits older entries from the captured
+head or truncates tool output, the host sends the page again because hashing hidden output
+can cost more than the transfer. An equal timestamp
 alone cannot confirm the page. The window checks the token, epoch and revision and applies
 the usual retirement and ordering checks before displaying it. A returning owner can replace
 the copy even without an epoch.
