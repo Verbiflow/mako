@@ -25,7 +25,7 @@ import { freedBy, useDoneBuilds } from "@/state/done-builds"
 import { formatBytes } from "@/lib/format"
 import { BUILD_CACHE_MIN_BYTES } from "@mako/host/contracts/done-builds"
 import { rowStarted, rowThread } from "@/state/thread-groups"
-import { JUMP_HINT_MS, jumpHintsStart, jumpRow, railThreadRows } from "@/components/rail/rail-keys"
+import { JUMP_HINT_MS, jumpHintsStart, jumpRow, railThreadRows, visibleRailRow } from "@/components/rail/rail-keys"
 import { moreFoldersWords, projectHints, railAge, RAIL_GROUPING_WORDS } from "@/lib/rail-marks"
 import { offerDone } from "@/state/rail-done"
 import { selectQuietThreads, archivePicked, clearPicked, markPickedRead, pickableRows, railSelectionStore, togglePicked } from "@/state/rail-selection"
@@ -881,8 +881,9 @@ export function AgentThreads() {
         if (!current) return
         const rows = [
           ...(rail.current?.querySelectorAll<HTMLElement>(ROWS) ?? []),
-        ].filter((row) => row.offsetParent !== null)
+        ].filter(visibleRailRow)
         const at = rows.indexOf(current)
+        if (at < 0) return
         const next = rows[at + (event.key === "ArrowDown" ? 1 : -1)]
         if (!next) return
         event.preventDefault()
@@ -1548,7 +1549,9 @@ const FolderSection = memo(function FolderSection({
   // A reveal opens it for this view alone; folding it hands it back to the stored choice, closed.
   const closed = folderClosed(cold, collapsed, revealed)
   const rows = useFoldAway(closed)
+  const toggleButton = useRef<HTMLButtonElement>(null)
   const onToggle = () => {
+    if (!closed && document.getElementById(contentId)?.contains(document.activeElement)) toggleButton.current?.focus()
     rows.fold()
     const press = folderPress(cold, collapsed, revealed)
     if (press.release) releaseRevealedFolder(folder.key)
@@ -1588,6 +1591,7 @@ const FolderSection = memo(function FolderSection({
     <div data-flip-key={`folder:${folder.key}`} data-folder-hidden={hidden || undefined} className="rail-folder rail-calm group/folder relative flex h-7 w-full items-center transition-colors duration-100 hover:bg-fill-hover data-[state=open]:bg-fill-hover">
       <button
         type="button"
+        ref={toggleButton}
         data-folder-toggle={folder.key}
         onPointerDown={movable && project ? (event) => startProjectDrag(event, { key: folder.key, name: folder.name, folder: project.cwd }) : undefined}
         data-tip={[folder.remote ? folder.name : folder.cwd ?? folder.name, head ? (head.kind === "branch" ? `On ${checkoutSentence(head)}` : checkoutSentence(head)) : undefined, folder.pinned ? "Pinned" : undefined].filter(Boolean).join("\n")}
@@ -1655,6 +1659,7 @@ const FolderSection = memo(function FolderSection({
       ) : header}
       <div
         id={contentId}
+        inert={closed}
         className={cn(
           "grid transition-[grid-template-rows] duration-200 ease-out",
           closed ? "grid-rows-[0fr]" : "grid-rows-[1fr]"
