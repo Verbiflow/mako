@@ -449,14 +449,16 @@ export class ThreadScratch {
     await this.#settingsLocked(() => this.#locked(planned.thread, async () => {
       const owner = this.#deps.owner(planned.thread)
       const archived = this.#deps.archived?.(planned.thread)
-      await this.#folder(planned.thread)
-      const tree = await retirementTree(planned.path)
       const settings = await this.settings(), open = await this.#deps.openFiles()
       const current = await this.#inspect(planned.thread, settings, open, waive)
       if (!enabled(settings)) throw new ScratchRefused(OFF_REASON)
       if (!current.eligible || (planned.generation !== undefined && current.generation !== planned.generation)) throw new ScratchRefused(current.eligible ? "Scratch retirement changed or was cancelled." : current.reason)
       const record = await this.#record(planned.thread)
       if (!record?.identity || record.retiring) throw new ScratchRefused("Scratch ownership disappeared.")
+      const tree = await retirementTree(planned.path)
+      if (tree.children?.has(".keep") || !removableFolder(record, await this.#folder(planned.thread)) ||
+        this.#deps.archived?.(planned.thread) !== archived || !owner || JSON.stringify(this.#deps.owner(planned.thread)) !== JSON.stringify(owner))
+        throw new ScratchRefused("Scratch changed during inspection.")
       const parent = dirname(planned.path), retired = join(parent, `.${this.kind}-retiring-${record.generation}`)
       if (this.#closed) throw new ScratchRefused("The host is stopping; scratch retirement was cancelled.")
       await this.#publish(this.#note(planned.thread), { ...record, retiring: true })
@@ -476,7 +478,7 @@ export class ThreadScratch {
         await lstat(planned.path).then(() => true, error => error.code !== "ENOENT") ||
         await this.#receiptHeld(retired) || this.#deps.archived?.(planned.thread) !== archived ||
         (this.kind === "data" && !archived && waive !== true && this.#deps.ancestorsClosed?.(planned.thread) !== true) ||
-        this.#closed || !owner || JSON.stringify(this.#deps.owner(planned.thread)) !== JSON.stringify(owner))
+        this.#closed || JSON.stringify(this.#deps.owner(planned.thread)) !== JSON.stringify(owner))
         throw new ScratchRefused("Scratch use changed during retirement. Its files are kept for review.")
       await visitRetirement(retired, tree, true)
       await rm(this.#note(planned.thread))
