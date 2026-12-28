@@ -210,3 +210,10 @@ sets rose against a silver sea. The original six palettes and the default stay t
 dark colours. Mode switches between them or follows the system.
 
 A saved palette keeps its colours if a new built-in shares its name. The picker marks that copy as custom.
+
+The picker shows each palette in the current mode with its own artwork and accent. Point or use the arrow keys
+to preview in one window. Click or press Enter to apply the theme. The check mark identifies the saved choice.
+
+Glass keeps one still scene behind the desk. Where supported, only the title bar blurs that scene. Reduce
+transparency turns off the blur and defaults to Solid. An explicit Glass choice keeps the still scene.
+The picker adds no animation and the empty Thread respects Reduce motion.

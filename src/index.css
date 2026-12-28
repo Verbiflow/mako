@@ -391,7 +391,7 @@
    *             cards. `.overlay-panel`.
    *
    * Each is a shadow in the look's own ink (`--shadow-ink`, the shell taken toward black, so Kelp's falls green and
-   * Dusk's violet) and a 0.5px edge in its text colour, so all six looks carry it without a token of their own. Dark
+   * Dusk's violet) and a 0.5px edge in its text colour, so all looks carry it without a token of their own. Dark
    * mode adds a 0.5px top rim light, a surface catching light from above. The edge is what parts a raised panel from a
    * busy background (the engraving, aurora, a glass workbench); the shadow is what parts it from the composer under it.
    */
@@ -2740,6 +2740,30 @@ button.ref-token:hover { --ref-bg: var(--ref-fill-hover); }
 }
 
 /* The pickers' tiles: each background small and still, from the same art and tokens. */
+[data-theme-picker] {
+  container-type: inline-size;
+}
+.theme-grid {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+@container (min-width: 17rem) {
+  .theme-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+@container (min-width: 24rem) {
+  .theme-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+}
+@container (min-width: 35rem) {
+  .theme-grid { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+}
+.theme-miniature {
+  background-color: var(--shell);
+}
+.theme-miniature[data-theme-miniature="glass"] {
+  background-image:
+    radial-gradient(ellipse 80% 120% at 0% 0%, color-mix(in oklab, var(--sea) 50%, transparent), transparent),
+    radial-gradient(ellipse 90% 75% at 100% 100%, color-mix(in oklab, var(--sea) 35%, transparent), transparent);
+}
+
 .background-tile {
   position: relative;
   display: block;
@@ -2884,6 +2908,17 @@ button.ref-token:hover { --ref-bg: var(--ref-fill-hover); }
 }
 .window-backdrop[data-background="still"]::after {
   opacity: 0.5;
+}
+
+/* Frost only the shallow strip over the still scene. A scrolling pane never sits under this filter.
+ * The shell tint keeps the light within the bounds checked by glassHolds. */
+@supports (backdrop-filter: blur(1px)) {
+  @media (prefers-reduced-transparency: no-preference) and (forced-colors: none) {
+    [data-window-shell]:has(> .window-backdrop) header[data-chrome] {
+      background-image: linear-gradient(115deg, color-mix(in oklab, var(--shell) 36%, transparent), transparent 48%, color-mix(in oklab, var(--shell) 24%, transparent));
+      backdrop-filter: blur(10px);
+    }
+  }
 }
 
 /* The remaining hints need a little more contrast on light glass. */
