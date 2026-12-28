@@ -177,7 +177,10 @@ export class LimitMoves {
     const store = this.deps.store()
     const placed = store?.journalPlacement(conversation)
     const session = live.session(conversation)
-    const settings = this.deps.settingsOf(conversation)
+    const snapshot = live.held(conversation)
+    const binding = snapshot?.control?.activeBindingId
+    if (!binding || !snapshot) return
+    const settings = heldTuning(snapshot.requests, wait, binding)
     const model = settings?.model
     const tier = this.deps.tierOfConversation(conversation)
     const account = session && live.pinnedAccount(conversation, session.harness)
@@ -190,8 +193,6 @@ export class LimitMoves {
     const thread = placed.thread
     const harness = session.harness
     const mark = live.stopMark(conversation)
-    const binding = live.held(conversation)?.control?.activeBindingId
-    if (!binding || (wait.targetBindingId && wait.targetBindingId !== binding) || (wait.nativeDelivery && wait.nativeDelivery.bindingId !== binding)) return
     const valid = () => {
       const current = live.held(conversation)
       const parent = store.edges().of(thread)
@@ -200,7 +201,7 @@ export class LimitMoves {
         parent?.op === edge?.op && parent?.parent === edge?.parent && parent?.asked.access === edge?.asked.access &&
         !parent?.remote && !parent?.placed && !parent?.run && parent?.closedAt === undefined &&
         current?.session.harness === harness && current.session.cwd === session.cwd && current.session.executionContext === execution && current.control?.activeBindingId === binding &&
-        live.pinnedAccount(conversation, harness) === account && JSON.stringify(this.deps.settingsOf(conversation)) === JSON.stringify(settings) &&
+        live.pinnedAccount(conversation, harness) === account && heldTuning(current.requests, wait, binding) === settings &&
         this.deps.tierOfConversation(conversation) === tier && current.requests.includes(wait) && waitsOnLimit(wait) &&
         !current.requests.some(row => row !== wait && (row.status === "queued" || row.status === "held" || row.status === "dispatching" || row.status === "uncertain")) &&
         retry.at > this.deps.now() && (retry.until === undefined || retry.until > this.deps.now())
@@ -222,7 +223,7 @@ export class LimitMoves {
       if (!turn) return
       this.moving.add(wait.id)
       try {
-        await this.moveOn({ thread, edge, apex, tier }, conversation, harness, wait, { automatic: { ...next, target },
+        await this.moveOn({ thread, edge, apex, tier }, conversation, harness, wait, { automatic: { ...next, target, fromModel: model },
             valid: () => this.deciding.get(conversation) === claim && valid() && next.valid() })
       } finally {
         this.moving.delete(wait.id)
@@ -265,7 +266,7 @@ export class LimitMoves {
       const accounts = auto ? [] : await moves.accounts(harness, pinned, true)
       const from = auto?.spent ?? accounts.find((account) => account.name === pinned) ?? accounts.find((account) => account.active)
       const session = this.deps.live.session(conversation)
-      const model = this.deps.settingsOf(conversation)?.model
+      const model = auto?.fromModel ?? this.deps.settingsOf(conversation)?.model
       const place: FinPlace = { harness, ...(from && { account: from.name }), ...(model && { model }) }
       const step = "automatic" in chosen ? chosen.automatic.step :
         (await moves.order({ from: place, when: "mid-run", tier, ...(session?.cwd && { cwd: session.cwd }), visited: chosen.visited, accounts })).steps.find(item => stepKey(item) === chosen.place)
@@ -775,6 +776,17 @@ export class LimitMoves {
   }
 }
 
+/** Only the refused request and the turn it continues can authorize a model-specific move. */
+export function heldTuning(requests: readonly LiveRequest[], wait: LiveRequest, binding: string): SessionSettings | undefined {
+  const origin = wait.continues ? requests.find(row => row.id === wait.continues?.requestId) : wait
+  if (!origin || (wait.continues && origin.status !== "failed" && origin.status !== "interrupted")) return
+  for (const row of [origin, wait]) {
+    if ([row.nativeRun?.bindingId, row.nativeDelivery?.bindingId, row.targetBindingId].some(id => id && id !== binding)) return
+  }
+  if (origin.tuning?.model && wait.tuning?.model && origin.tuning.model !== wait.tuning.model) return
+  return origin.tuning?.model ? origin.tuning : wait.tuning
+}
+
 export function waitsOnLimit(request: LiveRequest): boolean {
   return request.status === "held" && request.retry?.cause === "rate-limited" && request.pause !== "stop"
 }
@@ -812,7 +824,7 @@ interface Mover {
 
 type MoveChoice = { valid(): boolean } & (
   | { place: string; visited: readonly string[] }
-  | { automatic: { step: FallbackStep; spent: FallbackAccount; target: ThreadTarget; label: string } }
+  | { automatic: { fromModel: string; step: FallbackStep; spent: FallbackAccount; target: ThreadTarget; label: string } }
 )
 
 /** A Thread's places from a limit as `placesFor` reads them: each with its words, its target and its way back. */

@@ -1,3 +1,5 @@
+import { heldTuning } from "@mako/host/conversations/limit-moves"
+import type { LiveRequest } from "@mako/host/contracts/live-conversations"
 import "./test-approved-accounts.ts"
 import assert from "node:assert/strict"
 import { randomUUID } from "node:crypto"
@@ -230,6 +232,18 @@ const accounts = () => ({
 const edgeOf = (r: Run) => r.world.store.edges().of(ThreadIdSchema.parse(r.world.agents.roster(r.apex.conversation)[0]!.child!.thread))!
 const noted = (r: Run, label: string) => (r.world.live.snapshot(r.fin())?.blocks ?? []).some((block) => block.type === "event" && block.label === label)
 
+{
+  const refused: LiveRequest = { id: randomUUID(), status: "failed", text: "Work", attachments: [], tuning: { model: "A" } }
+  const wait: LiveRequest = { ...refused, id: randomUUID(), status: "held", continues: { requestId: refused.id, auto: true, reason: "connection-lost" } }
+  const canceled: LiveRequest = { ...refused, id: randomUUID(), status: "canceled", tuning: { model: "B" } }
+  const requests = [refused, wait, canceled]
+  assert.equal(heldTuning(requests, wait, "active")?.model, "A", "canceling B cannot grant A permission for B’s itinerary")
+  assert.equal(heldTuning(requests, { ...wait, tuning: canceled.tuning }, "active"), undefined)
+  assert.equal(heldTuning([wait, canceled], wait, "active"), undefined)
+  assert.equal(heldTuning(requests, { ...wait, tuning: undefined }, "active")?.model, "A")
+  assert.equal(heldTuning(requests, { ...wait, targetBindingId: "old" }, "active"), undefined)
+}
+
 function approvedLogins(held: ReturnType<typeof accounts>) {
   return [held.claude[0]!, held.claude[1]!, held.codex[0]!].map((row, index) => {
     row.portableIdentity = "abc"[index]!.repeat(64)
@@ -289,7 +303,7 @@ try {
       },
     })
     const apex = await world.apex("claude", "auto", { model: scenario === "different model" ? "claude-similar" : "claude-model" })
-    world.live.submit(apex.conversation, randomUUID(), "Label these.", [])
+    world.live.submit(apex.conversation, randomUUID(), "Label these.", [], { model: scenario === "different model" ? "claude-similar" : "claude-model" })
     await until("the first turn", () => limited)
     if (scenario === "approved") await until("the top-level Thread to continue", () => world.prompts.length === 2)
     await world.settle(200, 20_000, "ignore")
