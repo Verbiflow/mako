@@ -5,7 +5,7 @@ import { readPower } from "./base/power.js"
 import { ThreadIdSchema, type ThreadId } from "./contracts/thread-identity.js"
 import { hostLog, hostWarn } from "./base/host-log.js"
 import { HostWarmer, PinnedBuilds, warmPieces } from "./harnesses/index.js"
-import { WatchReadings, threadArchived, DEFAULT_WORKTREE_RETENTION } from "./workspaces/index.js"
+import { WatchReadings, threadArchived, sessionRetentionDays } from "./workspaces/index.js"
 import { type MachineGatewayLink, declareUsageMethods, declareStorageMethods, declareFootprintMethods, LeftoverFiles, MakoStorage, ColdRecords, RecordRepacks, UpdateBuildCopies, UsageDigestUpload, digestFollowsReadings } from "./usage/index.js"
 import { PreferenceStore, FinDefaultsStore } from "./harnesses/index.js"
 import type { HostEvent } from "./contracts/host-events-boot.js"
@@ -128,8 +128,7 @@ export function openUsage({ providerHost, finDefaults, environment, late, shell,
   // While another device shows the account's usage, what this host reads reaches the account within seconds, and a
   // round read for its look at once.
   digestFollowsReadings(usageDigest, { onChange: (listener) => providerHost.accounts.usage.onChange(listener), onShownRound: (listener) => providerHost.accounts.onShownRound(listener) }, harnesses.usageViewers)
-  // A missing file uses the default. An unreadable policy must stop both kinds of cleanup.
-  const hotDays = async () => (await workspaces.retention?.settings())?.days ?? DEFAULT_WORKTREE_RETENTION.days
+  const hotDays = sessionRetentionDays(workspaces.retention)
   // Only an enrolled desktop can verify its quiet Sessions for local cleanup.
   const coldRecords = fixtureDesk || config.machineAgentFd !== undefined ? null : new ColdRecords({
     unavailable: async () => {
@@ -198,16 +197,12 @@ export function openUsage({ providerHost, finDefaults, environment, late, shell,
     roots: storageRoots,
     collectors: () => [...harnesses.host.storage.list(), ...makoCollectors],
     context: {
-      ended: async (provider) => {
-        // As long as a finished Thread's worktree is kept: the person's one setting for how long ended work stays at hand.
-        const days = await hotDays()
-        const sessions = !store ? [] : catalog.list().flatMap((ref) => {
-          if (ref.harness !== provider || ref.archived || ref.copyOnly) return []
-          const thread = store.placedThread(ref)
-          return thread !== undefined && endedThread(thread) ? [{ nativeId: ref.nativeId, path: ref.path }] : []
-        })
-        return { sessions, quietMs: days * 24 * 60 * 60_000 }
-      },
+      hotDays,
+      ended: (provider) => !store ? [] : catalog.list().flatMap((ref) => {
+        if (ref.harness !== provider || ref.archived || ref.copyOnly) return []
+        const thread = store.placedThread(ref)
+        return thread !== undefined && endedThread(thread) ? [{ nativeId: ref.nativeId, path: ref.path }] : []
+      }),
       hold: (path) => catalog.hold(path),
     },
     // Each store judges its own folders; the fixture desk's workspaces have none.

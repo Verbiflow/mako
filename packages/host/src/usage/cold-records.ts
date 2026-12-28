@@ -252,15 +252,20 @@ export class ColdRecords {
     for (const item of items) {
       const thread = item.id.slice(PREFIX.length)
       const sessions = plan?.group(thread)?.sessions
-      outcome.set(item.id, plan && sessions ? await this.#take(thread, sessions, plan.beforeMs, false)
+      outcome.set(item.id, plan && sessions ? await this.#take(thread, sessions, plan.beforeMs, plan.days, false)
         : unavailable ?? "Its Thread was worked in since; its records stay.")
     }
     return outcome
   }
 
-  async #take(thread: string, sessions: ColdSession[], beforeMs: number, background: boolean): Promise<true | string> {
+  async #take(thread: string, sessions: ColdSession[], beforeMs: number, days: number, background: boolean): Promise<true | string> {
     try {
-      const results = await this.#deps.evict(this.#queries(sessions, beforeMs, background), true)
+      // Account verification can outlast a settings change, even between siblings in a manual request.
+      const results: ColdOutcome[] = []
+      for (const session of sessions) {
+        if (await this.#deps.hotDays() !== days) return "The quiet period changed. Review storage again."
+        results.push(...await this.#deps.evict(this.#queries([session], beforeMs, background), true))
+      }
       const went = results.filter(each => each.state === "evicted")
       if (!went.length) return results.find(each => each.state === "kept")?.why ?? "Its records were already in the account."
       logOutcome({ area: "cold-records", op: "move records", outcome: "ok", ids: { thread }, fields: { sessions: went.length, bytes: went.reduce((total, each) => total + each.bytes, 0), kept: results.filter(each => each.state === "kept").length } })
@@ -340,7 +345,7 @@ export class ColdRecords {
       await this.#fill()
       if (!this.#waiting.length || await this.#deps.unavailable()) return 0
     }
-    const { group, beforeMs } = await this.#cold(new Set(this.#waiting.map(row => row.thread)))
+    const { group, beforeMs, days } = await this.#cold(new Set(this.#waiting.map(row => row.thread)))
     const went = new Set<string>()
     let attempted = 0
     while (this.#waiting.length && attempted < PASS_SESSIONS) {
@@ -348,7 +353,7 @@ export class ColdRecords {
       const session = group(thread)?.sessions.find(row => keyOf(queryOf(row)) === key)
       if (!session) continue
       attempted++
-      const result = await this.#take(thread, [session], beforeMs, true)
+      const result = await this.#take(thread, [session], beforeMs, days, true)
       this.#verdicts.set(key, result === true ? { thread, state: "evicted", at: this.#now() } : { thread, state: "kept", why: result, at: this.#now() })
       if (result === true) went.add(thread)
       else logOutcome({ area: "cold-records", op: "move records", outcome: "skipped", reason: "kept", ids: { thread, session: session.nativeId }, fields: { why: result } })

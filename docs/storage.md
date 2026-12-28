@@ -10,7 +10,10 @@ or scrolling past Storage, leaves the report closed. Agents use the `settings` t
 or enter a custom whole number from 0 to 3650. Zero allows immediate checkout eligibility
 and disables cold Session record removal. The setting lives in `<shared>/worktree-retention.json`
 on the host, shared by its profiles. Another device has its own file. A missing file uses the
-default. Unreadable settings stop Session and worktree cleanup. The report shows the three
+default. Unreadable settings stop Session and worktree cleanup. Before each Session eviction, even
+between two Sessions of the same Thread, Mako reads the quiet period again. A change or a
+read failure blocks the next removal. A removal already handed to the catalog can finish.
+The same check protects an ended agent just before its local store is retired. The report shows the three
 largest measured folders alongside disk usage. Clones can share blocks, so folder sizes
 do not predict how much free space cleanup will return.
 

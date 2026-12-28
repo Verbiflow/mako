@@ -92,11 +92,10 @@ export interface EndedSession {
  * harness's store: the session comes back from Mako's records with the Thread's next message (`restoringResume`).
  */
 export interface CollectContext {
-  /**
-   * The sessions of `provider` whose Thread ended (archived, a Fin closed as finished, or finished), and how long
-   * each must have been quiet before it goes: as long as the worktree retention keeps a finished Thread's checkout.
-   */
-  ended(provider: string): Promise<{ sessions: EndedSession[]; quietMs: number }>
+  /** Sessions whose Thread ended (archived, a Fin closed as finished, or finished). */
+  ended(provider: string): EndedSession[]
+  /** Read again before removal because taking the Session into records can take time. */
+  hotDays(): Promise<number>
   /** Takes the session at `path` into Mako's records now (`SessionCatalog.hold`); true once they hold it. */
   hold(path: string): Promise<boolean>
 }

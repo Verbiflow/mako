@@ -33,7 +33,13 @@ export const WorktreeRetentionSettingsSchema = z.lazy(() => z.object({
   days: z.number().int().min(0).max(3650),
   kept: z.array(z.string().min(1)).max(10_000),
 }).strict())
-export const DEFAULT_WORKTREE_RETENTION: WorktreeRetentionSettings = { mode: "preview", days: 7, kept: [] }
+const DEFAULT_WORKTREE_RETENTION: WorktreeRetentionSettings = { mode: "preview", days: 7, kept: [] }
+
+/** The reader supplies defaults for missing files. Never substitute a shorter period on a read failure. */
+export function sessionRetentionDays(retention: Pick<WorktreeRetention, "settings"> | null) {
+  return async () => retention ? (await retention.settings()).days : DEFAULT_WORKTREE_RETENTION.days
+}
+
 /**
  * Whether the worktrees of Fins closed as finished are kept, in a file of its own beside the settings: a build from
  * before it reads the settings strictly and writes them whole, so a member added there would stop it reading them and

@@ -4,6 +4,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { test } from "node:test"
 import { z } from "zod"
+import { sessionRetentionDays } from "@mako/host/workspaces/worktree-retention"
 import { SyncAreas } from "@mako/host/base/sync-areas"
 import type { ColdOutcome, HeldQuery } from "@mako/sessions/scoped-uploads"
 import type { ReclaimItem } from "@mako/host/contracts/storage"
@@ -22,8 +23,10 @@ const DAY = 86_400_000
 const NOW = 1_800_000_000_000
 const iso = (ms: number) => new Date(ms).toISOString()
 
-function fixture(blocked: ColdSession[] = []) {
+function fixture(blocked: ColdSession[] = [], siblings: ColdSession[] = []) {
   let unavailable: string | undefined
+  let days: number | null = 7
+  let afterTake: number | null = 7
   const asked: Array<{ sessions: HeldQuery[]; evict: boolean }> = []
   const sessions: ColdSession[] = [
     // A Thread of Mako's quiet for ten days, with two Sessions; one of them pruned by its harness, listed from its records.
@@ -44,8 +47,13 @@ function fixture(blocked: ColdSession[] = []) {
     query.nativeId === "b-1" ? { ...query, state: "kept", bytes: 50, why: "Waiting for the account to hold its history." } : { ...query, state: evict ? "evicted" : "ready", bytes: 1_000 }
   const cold = new ColdRecords({
     unavailable: async () => unavailable,
-    hotDays: async () => 7,
-    sessions: () => [...blocked, ...sessions],
+    hotDays: sessionRetentionDays({
+      settings: async () => {
+        if (days === null) throw new SyntaxError("Unreadable policy")
+        return { mode: "preview", days, kept: [] }
+      },
+    }),
+    sessions: () => [...blocked, ...siblings, ...sessions],
     installed: () => ({ version: "1.0.0" }),
     // t-working is at work: its state isn't settled.
     quietAt: (thread) => blocked.some((session) => session.thread === thread) ? null : quiet.get(thread),
@@ -54,6 +62,7 @@ function fixture(blocked: ColdSession[] = []) {
     title: (thread) => `Title of ${thread}`,
     evict: async (queries, evict) => {
       asked.push({ sessions: [...queries], evict })
+      if (evict) days = afterTake
       if (evict && blocked.some((session) => session.nativeId === queries[0]?.nativeId)) {
         throw new Error("Account verification failed.")
       }
@@ -61,7 +70,7 @@ function fixture(blocked: ColdSession[] = []) {
     },
     now: () => NOW,
   })
-  return { cold, asked, block: (why: string | undefined) => (unavailable = why) }
+  return { cold, asked, changeAfterTake: (value: number | null) => { afterTake = value }, block: (why: string | undefined) => (unavailable = why) }
 }
 
 test("without the cloud plan there's no cold tier: no rows, nothing asked, nothing taken", async () => {
@@ -106,6 +115,22 @@ test("Mako's pass takes a few Threads, the longest quiet first, each Session ver
   const evicting = asked.filter((each) => each.evict)
   assert.deepEqual(evicting.map((each) => each.sessions.map((session) => session.nativeId)), [["n-1"], ["q-1"]], "the native Thread, quiet longest, first")
 })
+
+for (const days of [0, 30, null]) {
+  test(`changing retention to ${days ?? "unreadable"} stops later background and manual evictions`, async () => {
+    const background = fixture()
+    background.changeAfterTake(days)
+    assert.equal(await background.cold.run(), 1)
+    assert.deepEqual(background.asked.filter(call => call.evict).flatMap(call => call.sessions.map(s => s.nativeId)), ["n-1"])
+
+    const manual = fixture([], [{ thread: "t-quiet", harness: "codex", nativeId: "sibling", path: "/s/sibling", updatedAt: iso(NOW - 15 * DAY) }])
+    const items = await manual.cold.items()
+    assert.equal(items.length, 2)
+    manual.changeAfterTake(days)
+    await manual.cold.reclaim(items)
+    assert.deepEqual(manual.asked.filter(call => call.evict).flatMap(call => call.sessions.map(s => s.nativeId)), ["sibling"])
+  })
+}
 
 test("failed verification of the oldest three Threads cannot block the rest or skip a fresh activity check", async () => {
   const blocked = ["one", "two", "three"].map((id) => ({
