@@ -5,6 +5,7 @@ import { join } from "node:path"
 import { redactHeld, VariableValues } from "./base/variable-values.js"
 import { SessionIdSchema } from "./contracts/thread-identity.js"
 import { movedPath, within } from "./base/path-style.js"
+import { present } from "./base/present.js"
 import { realPath } from "./base/real-folders.js"
 import { hostLog, hostWarn } from "./base/host-log.js"
 import { errorMessage } from "./base/error-message.js"
@@ -295,12 +296,17 @@ export function openCloudMoves({ cloudConversations, late, harnesses, environmen
       const cwd = live.session(conversationId)?.cwd
       if (!cwd) return true
       // Named as the project's folder is, or by where a link to it leads.
-      const at = [cwd, realPath(cwd)].find((each) => within(from, each))
-      if (at === undefined || await live.relocate(conversationId, movedPath(from, to, at), { closed: true }) !== undefined) return true
+      const names = [cwd, realPath(cwd)]
+      const at = names.find((each) => within(from, each))
+      // In the worktree already, which a project around Mako's own folder of worktrees holds too.
+      if (at === undefined || names.some((each) => within(to, each) || within(realPath(to), each))) return true
+      const same = movedPath(from, to, at)
+      const there = await present(same) ? same : to
+      if (await live.relocate(conversationId, there, { closed: true }) !== undefined) return true
       // The cloud has the Thread, so nothing of it runs here: what holds it is a turn's own bookkeeping, which passes.
       const relocation = await live.relocationWithin(conversationId, RELOCATES_WITHIN_MS)
       if (relocation.kind !== "never") {
-        if (await live.relocate(conversationId, movedPath(from, to, at), { closed: true }) !== undefined) return true
+        if (await live.relocate(conversationId, there, { closed: true }) !== undefined) return true
         throw new Error("One of its conversations is still busy here.")
       }
       hostWarn("returns", "a conversation the cloud continued from the main checkout stays there", { conversation: conversationId, why: relocation.reason })

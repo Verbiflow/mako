@@ -159,6 +159,7 @@ try {
     continued: { apart: [], home: { from: project, to: checkout } },
     kept: { checkpoint, file, repoRoot: project, origin: REPOSITORY },
   }))
+  mkdirSync(join(checkout, "src"))
   session.cwd = join(project, "src")
   await cloudReturns.settle()
   assert.equal(session.cwd, join(checkout, "src"), "its conversation goes on in the worktree, where it was in the project folder")
@@ -167,6 +168,22 @@ try {
   assert.deepEqual([kept.phase, kept.sessions[0].path], ["done", "/grok/here/g-1"], "and it goes on from where that put it")
   assert.equal(store.execution(placed.session)?.state, "here")
   assert.deepEqual(finished, [move])
+
+  // Its project is the home folder, say, so Mako's worktrees are inside it too: a conversation in its worktree already
+  // stays where it is, and one elsewhere in the project goes to its folder in the worktree, or the worktree itself.
+  for (const [at, goesOnIn] of [[checkout, checkout], [join(checkout, "src"), join(checkout, "src")], [join(root, "src"), join(checkout, "src")], [join(root, "ignored"), checkout]] as const) {
+    const again = MoveIdSchema.parse(randomUUID())
+    store.beginMove({ move: again, thread: placed.thread, target: runtime, actor: store.person() })
+    const left = store.release({ operationId: randomUUID(), move: again, actor: store.person() })
+    store.confirm({ operationId: randomUUID(), receipt: { move: again, owner: runtime, sessions: left.sessions.map(({ id, generation }) => ({ id, generation: generation + 1 })) }, actor: store.person() })
+    writeFileSync(moved, JSON.stringify({ ...named, move: again, handoff: left }))
+    const comesBack = MoveIdSchema.parse(randomUUID())
+    const returning = join(dataRoot, "cloud", "returns", `${comesBack}.json`)
+    writeFileSync(returning, JSON.stringify({ ...kept, move: comesBack, phase: "applied", forward: left, continued: { apart: [], home: { from: root, to: checkout } }, sessions: [{ ...kept.sessions[0], generation: left.sessions[0]!.generation }] }))
+    session.cwd = at
+    await cloudReturns.settle()
+    assert.deepEqual([JSON.parse(readFileSync(returning, "utf8")).phase, session.cwd], ["done", goesOnIn], at)
+  }
   store.close()
   console.log("PASS: as the core wires them, a Thread in a folder the cloud makes elsewhere moves only once the account's image opens its harness from there, and a returned session is filed by its own harness under its folder here before it runs")
 } finally {

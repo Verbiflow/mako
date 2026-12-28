@@ -22,8 +22,8 @@ export interface WorkspaceConversations {
   /** Whether its last turn was cut short and hasn't gone on, read without opening its transcript. */
   turnCut(id: string): boolean
   relocationWithin(id: string, ms: number): Promise<Relocation>
-  /** Moves it to `cwd` under its own session; undefined when it couldn't. */
-  relocate(id: string, cwd: string): Promise<string | undefined>
+  /** Moves it to `cwd` under its own session; undefined when it couldn't. `making`: `cwd` isn't there until it sleeps. */
+  relocate(id: string, cwd: string, options?: { making?: boolean }): Promise<string | undefined>
   /** Resumes its native session in the folder it moved to; when it doesn't, why, with it back in `from`. */
   resumeMoved(id: string, from: string): Promise<string | undefined>
   fork(id: string, input: ForkInput, cwd?: string): LiveSnapshot

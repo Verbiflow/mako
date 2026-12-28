@@ -1123,7 +1123,7 @@ export class LiveConversations {
     return view ?? { refused: refusal ?? { kind: "busy" } }
   }
 
-  relocate(id: string, cwd: string, options?: { closed?: boolean }): Promise<string | undefined> {
+  relocate(id: string, cwd: string, options?: { closed?: boolean; making?: boolean }): Promise<string | undefined> {
     return this.relocations.relocate(id, cwd, options)
   }
 
