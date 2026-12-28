@@ -1,7 +1,6 @@
-import { randomUUID } from "node:crypto"
 import { dirname, join, sep } from "node:path"
 import { withFileLock } from "../base/file-lock.js"
-import { diskFiles, removeTree } from "../base/physical-files.js"
+import { diskFiles } from "../base/physical-files.js"
 import { relativeInFolder, strictlyInside } from "../base/real-folders.js"
 import { setImmediate } from "node:timers/promises"
 import { z } from "zod"
@@ -15,16 +14,10 @@ import { TreeWalks } from "./tree-walks.js"
 
 // The disk as it is (`base/physical-files.ts`): under Electron's Node, `node:fs` opens an `.asar` it meets (every
 // `node_modules/electron` holds one) as a folder, and keeps it open.
-const { lstat, mkdir, readFile, realpath, rename, rm, rmdir } = diskFiles
+const { lstat, mkdir, readFile, realpath, rm, rmdir } = diskFiles
 
 export const WORKTREE_RETENTION_MS = 60 * 60_000
 export const MIN_RETIREMENT_PASS_MS = 10 * 60_000
-/**
- * A finished Fin's or an archived Thread's installed packages go once it has been quiet this long, though its checkout
- * waits out the worktree days: an install is made again, never work. On 2026-12-22 a Mac held 146 checkouts of Fins
- * that finished within the week, most with installs of 2 to 4 GB each.
- */
-export const FINISHED_PACKAGES_MS = 24 * 60 * 60_000
 type FetchPass = Map<string, Promise<void>>
 type Inspection =
   | { kind: "preview" | "plan"; openFiles(): Promise<string[] | undefined> }
@@ -80,17 +73,12 @@ interface Deps {
    * so its Thread needn't be a finished Fin or archived.
    */
   remove(path: string, finished: boolean, person?: boolean): Promise<void>
-  packagesRemoved(path: string): Promise<void>
   /** Where a checkout's files are walked: the host's one walk worker, or one of this store's own. */
   walks?: TreeWalks
   now?(): number
 }
 
-/**
- * Installs and checkouts have independent guards. Removal remains opt-in, but for the checkout of a Fin closed as
- * finished, which goes by default under every guard a checkout's removal has: on 2026-11-17 no settings file had ever
- * chosen removal, and 37 worktrees belonged to Fins that finished over a week before.
- */
+/** The legacy packages setting never authorizes deleting an install. Its contents can include local edits. */
 export class WorktreeRetention {
   readonly store = "worktrees"
   readonly #deps: Deps
@@ -133,11 +121,6 @@ export class WorktreeRetention {
       await writeFileAtomically(file, JSON.stringify(settings), { mode: 0o600 })
       if (edit.kind === "mode" && finishedFins === true) await rm(this.#finsFile(), { force: true })
     })
-  }
-
-  /** Finished before this, a finished Fin's or an archived Thread's install goes: a day ago, or the worktree days if shorter. */
-  #packagesCutoff(days: number): number {
-    return Math.max(this.#now() - days * 86_400_000, this.#now() - FINISHED_PACKAGES_MS)
   }
 
   #finsFile(): string {
@@ -312,34 +295,21 @@ export class WorktreeRetention {
     const identity = await lstat(lockPath)
     for (const planned of report.checkouts) {
       if (planned.skip) continue
-      const current = async (checkout: boolean) => {
+      const current = async () => {
         this.#checkOpen()
         const settings = await this.settings()
         const rows = this.#deps.worktrees()
         const members = rows.filter(row => worktreeCheckout(row) === planned.path)
         const open = await this.#deps.openFiles()
-        const row = members.length ? await this.#inspect(planned.path, members, rows, settings, fetches, checkout, { kind: "confirm", paths: open }) : undefined
+        const row = members.length ? await this.#inspect(planned.path, members, rows, settings, fetches, true, { kind: "confirm", paths: open }) : undefined
         if (settings.mode !== report.settings.mode || settings.finishedFins !== report.settings.finishedFins || !row || row.skip || row.finished !== planned.finished || JSON.stringify(row.owners) !== JSON.stringify(planned.owners))
           throw new Error("The checkout's retirement conditions changed; it was kept.")
         return row
       }
       try {
-        // Installed packages are reclaimed by themselves where the person chose removal, and from a finished Fin's or an
-        // archived Thread's checkout that stays (uncommitted work holds it): an install is made again, never work.
-        const quiet = (this.#deps.finished(planned.thread) ?? Infinity) <= this.#packagesCutoff(report.settings.days)
-        const packagesGo = report.settings.mode !== "preview" || (planned.finished === true && planned.checkoutSkip !== null && quiet)
-        if (packagesGo && !planned.packageSkip) for (const packages of planned.packageIdentities) {
-          const row = await current(false)
-          if (row.packageSkip || !row.packageIdentities.some(p => p.path === packages.path && p.device === packages.device && p.inode === packages.inode))
-            throw new Error("The package folder changed; it was kept.")
-          const aside = join(dirname(packages.path), `.retired-packages-${randomUUID()}`)
-          await rename(packages.path, aside)
-          await this.#deps.packagesRemoved(planned.path)
-          await removeTree(aside)
-        }
         // Commits only on this Mac go only with the person's OK (`reclaim`), never by a pass of Mako's own.
         if ((report.settings.mode === "checkout" || planned.finished) && !planned.checkoutSkip && !planned.localOnly) {
-          const row = await current(true)
+          const row = await current()
           if (row.checkoutSkip || JSON.stringify(row.heads) !== JSON.stringify(planned.heads)) throw new Error(row.checkoutSkip ?? "The repository changed during inspection.")
           // Kept on record whatever the mode, a checkout of several repositories whole, so a message to it makes it again.
           if (report.settings.mode === "checkout" && !planned.finished) await this.#deps.remove(planned.path, true, true)
@@ -380,8 +350,7 @@ export class WorktreeRetention {
       if (finishedAt === undefined) throw new Error("The Thread is not finished, or its state is unknown.")
       const cutoff = this.#now() - settings.days * 86_400_000
       const recentThread = `The Thread finished within ${settings.days} days.`
-      // Only the default pass keeps installs too while the Thread is recent, for a day; its checkout waits its days below.
-      if (inspection.kind === "plan" && settings.mode === "preview" && finishedAt > this.#packagesCutoff(settings.days)) throw new Error(recentThread)
+      if (inspection.kind === "plan" && settings.mode === "preview" && finishedAt > cutoff) throw new Error(recentThread)
       const open = inspection.kind === "confirm" ? inspection.paths : await inspection.openFiles()
       this.#checkOpen()
       if (!open) throw new Error("Open-file state is unavailable.")
@@ -403,8 +372,7 @@ export class WorktreeRetention {
       }
       const recent = walked.recent
       this.#checkOpen()
-      const privateIgnored = (member: ThreadWorktree, entries: string[]) => entries.some(entry => !result.packages.some(packages => packages === join(member.path, entry.replace(/\/$/, "")) || strictlyInside(packages, join(member.path, entry))))
-      // No Git calls, fetches or quiet-period tests gate package reclamation.
+      if (result.packages.length) result.packageSkip ??= "Installed packages may contain local edits."
       if (judged && !result.checkoutSkip) {
         try {
           // Age alone can rule out a checkout. Only skip Git while planning. Removal always checks again in full.
@@ -426,17 +394,18 @@ export class WorktreeRetention {
               if (facts.kept !== "local") throw new Error("Its current HEAD is not reachable from a fetched remote ref.")
               result.localOnly = true
             }
-            if (privateIgnored(member, facts.ignored))
+            if (facts.ignored.length)
               throw new Error("Ignored private files or folders keep this checkout.")
           }
           for (const [index, member] of members.entries()) {
             this.#checkOpen()
             const facts = await this.#deps.repository(member, common => refresh ? this.#fetch(fetches, common) : Promise.resolve())
-            if (facts.blocked || (!facts.remote && facts.kept !== "local") || privateIgnored(member, facts.ignored) || facts.head !== result.heads[index]) throw new Error("The repository changed during inspection.")
+            if (facts.blocked || (!facts.remote && facts.kept !== "local") || facts.ignored.length || facts.head !== result.heads[index]) throw new Error("The repository changed during inspection.")
           }
           requireQuiet(this.#deps.finished(first.thread) ?? Infinity)
         } catch (error) { result.checkoutSkip = error instanceof Error ? error.message : "The checkout's Git state is unavailable." }
       }
+      if (result.packages.length) result.checkoutSkip ??= result.packageSkip
       if (!judged) result.checkoutSkip ??= "Checkout removal was not requested."
       this.#checkOpen()
       if ((await this.#deps.using(path)).length || this.#deps.finished(first.thread) === undefined) throw new Error("The Thread resumed while its retirement was checked.")

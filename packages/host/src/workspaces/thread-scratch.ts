@@ -222,25 +222,6 @@ export class ThreadScratch {
     return result.value
   }
 
-  /** The Threads with a folder registered here. */
-  async owners(): Promise<ThreadId[]> {
-    const names = await readdir(this.#deps.registry).catch((): string[] => [])
-    return names.flatMap((name) => { const parsed = ThreadIdSchema.safeParse(name.endsWith(".json") ? name.slice(0, -5) : ""); return parsed.success ? [parsed.data] : [] })
-  }
-
-  /**
-   * The Thread's folder while it's the one registered to it surely enough to remove from (`removableFolder`), read
-   * under its lock: undefined when none is, it's being retired, the folder there now was made in its place, or its disk
-   * keeps no time a folder was made, so a replacement can't be told apart. What only computes the name (`path`) doesn't say.
-   */
-  registered(thread: ThreadId): Promise<string | undefined> {
-    return this.#locked(thread, async () => {
-      const record = await this.#record(thread)
-      if (!record || record.retiring || !record.identity) return undefined
-      return removableFolder(record, await this.#folder(thread)) ? this.path(thread) : undefined
-    }).catch(() => undefined)
-  }
-
   /** Called before a provider launch; an existing unregistered folder is never adopted. */
   ensure(thread: ThreadId): Promise<string> {
     ThreadIdSchema.parse(thread)
@@ -371,7 +352,7 @@ export class ThreadScratch {
   async #run(): Promise<ThreadScratchReport> {
     const settings = await this.settings()
     if (!this.#removing(settings) || this.#closed) return { settings, entries: [], at: this.#now(), everyMs: SCRATCH_PASS_MS }
-    await this.#finishRetirements()
+    // The same generation can gain new files after a rename. Leave interrupted removals for review.
     const report = await this.preview()
     for (const planned of report.entries) {
       if (!planned.eligible) continue
@@ -483,31 +464,6 @@ export class ThreadScratch {
       await removeTree(retired)
       await rm(this.#note(planned.thread))
     }))
-  }
-
-  /**
-   * A retirement that stopped after its folder was renamed aside (the host quit, or the removal failed): its intent is
-   * on disk and the folder aside is still the registered one, so the pass finishes it. Until 2026-12 a removal under
-   * Electron's Node stopped at the first `.asar` file and left such generations for good. Anything else about a
-   * retiring record (the folder back in place, another folder aside) stays for review.
-   */
-  async #finishRetirements(): Promise<void> {
-    const names = await readdir(this.#deps.registry).catch(() => [])
-    for (const name of names) {
-      const parsed = ThreadIdSchema.safeParse(name.endsWith(".json") ? name.slice(0, -5) : "")
-      if (!parsed.success || this.#closed) continue
-      const thread = parsed.data
-      await this.#locked(thread, async () => {
-        const record = await this.#record(thread)
-        if (!record?.retiring || !record.identity) return
-        const retired = join(dirname(this.path(thread)), `.${this.kind}-retiring-${record.generation}`)
-        const info = await lstat(retired, { bigint: true }).catch(() => undefined)
-        const back = await lstat(this.path(thread)).then(() => true, () => false)
-        if (!info || back || !info.isDirectory() || info.isSymbolicLink() || !removableFolder(record, info)) return
-        await removeTree(retired)
-        await rm(this.#note(thread))
-      }).catch(() => undefined)
-    }
   }
 
   /** Scratch against its budget as the last pass measured it, for Settings › Storage. */

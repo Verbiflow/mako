@@ -12,7 +12,7 @@ import { ThreadIdSchema } from "@mako/host/contracts/thread-identity"
 import { PROJECT_CHECKOUT_FILE, projectCheckoutText, retiredRef, type WorktreeRestored } from "@mako/host/contracts/thread-worktrees"
 import { ThreadStore } from "@mako/host/threads/store"
 import { ThreadWorktreeService } from "@mako/host/workspaces/thread-worktrees"
-import { keptIgnored, rebuildable } from "@mako/host/workspaces/worktree-rebuildable"
+import { rebuildable } from "@mako/host/workspaces/worktree-rebuildable"
 import { AgentsWorld } from "./lib/agents-world.ts"
 
 /**
@@ -156,8 +156,6 @@ try {
     assert.equal(rebuildable("node_modules/"), "installed packages")
     assert.equal(rebuildable("dist/"), "build output")
     assert.equal(rebuildable("vendor/bundle/", ["vendor/bundle"]), "the recipe's install", "what the recipe's install makes goes too")
-    assert.deepEqual(keptIgnored([".env.local", "audits/", "notes.md", "dist/", "node_modules/"]), [".env.local", "audits/", "notes.md"],
-      "a copy of the main checkout's .env is kept too: the main checkout can change before it comes back")
   }
 
   // ── A checkout of two repositories ──

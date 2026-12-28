@@ -456,6 +456,10 @@ try {
     assert.equal(existsSync(join(worktree, "notes.md")), true)
     account.unavailableWhy = undefined
 
+    assert.equal(await cold.run(), 0, "an ignored install cannot be omitted from a retirement")
+    assert.equal(await readFile(join(worktree, "node_modules", "pkg", "index.js"), "utf8"), "module.exports = 1\n")
+    await rm(join(worktree, "node_modules"), { recursive: true })
+
     // The store doesn't confirm the bytes: nothing goes.
     account.lies = true
     const refused = await cold.reclaim([(await item())!])
