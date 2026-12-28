@@ -120,6 +120,44 @@ try {
       assert.deepEqual(list.overflow.counts, { children: 1, unconfirmed: 1 })
       if (storage !== "saved") assert.deepEqual(list.unconfirmedExample, { name: "worker", unconfirmed: problem })
 
+      const children = Array.from({ length: 184 }, (_, index) => ({
+        child: "worker-" + index, name: "fin-" + index, state: { kind: "working", step: "Checking " + "x".repeat(210) },
+        ...(index === 181 && { pendingActions: 1 }), ...(index === 182 && { pendingQuestions: 2 }),
+      }))
+      reply = { children, mark: "life:1", unchanged: 4, tree: { working: 184 } }
+      const first = await check("agents_list", { scope: "tree", since: "life:0" }, agentToolText(reply, "agents_list"))
+      assert.equal(first.mark, "life:1")
+      assert.equal(first.unchanged, 4)
+      assert.deepEqual(first.tree, reply.tree)
+      assert.equal(z.object({ children: z.number() }).parse(first.overflow.counts).children, 184)
+      const page = z.object({ mark: z.literal("life:1"), children: z.array(z.object({ child: z.string() })).nonempty(), more: z.object({ cursor: z.string() }).optional() })
+      const start = page.parse(first)
+      assert.ok(start.more)
+      assert.deepEqual(start.children.slice(0, 2).map(row => row.child), ["worker-181", "worker-182"])
+      reply = { children: [], mark: "life:2" }
+      const continued = async (args: Record<string, Json>, failed = false) => {
+        const before = calls
+        const answer = result.parse(await client.callTool({ name: "agents_list", arguments: args }))
+        assert.equal(calls, before)
+        assert.equal(!!answer.isError, failed)
+        const text = answer.content[0].text
+        assert.ok(text.length <= RETAINED_PREVIEW)
+        return text
+      }
+      await continued({ cursor: "bad" }, true)
+      await continued({ ...start.more, scope: "shiver" }, true)
+      const seen = [...start.children]
+      let more = start.more
+      for (let i = 0; i < children.length; i++) {
+        const next = page.parse(JSON.parse(await continued(more)))
+        seen.push(...next.children)
+        if (!next.more) break
+        more = next.more
+      }
+      assert.equal(seen.length, children.length)
+      assert.deepEqual(new Set(seen.map(row => row.child)), new Set(children.map(row => row.child)))
+      assert.equal(seen.at(-1)?.child, "worker-183")
+
       const reports = Array.from({ length: 122 }, (_, i) => ({
         child: "00000000-0000-4000-8000-" + String(i).padStart(12, "0"), name: "inspect-workspace-" + i,
         at: 1760212101000 + i, status: i === 121 ? "needs-input" : "done", line: i === 121 ? "Which branch?" : "x".repeat(160),
