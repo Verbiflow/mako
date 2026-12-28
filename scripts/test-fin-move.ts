@@ -20,7 +20,7 @@ import { LiveConversations } from "@mako/host/conversations/live-conversations"
 import { withdrawGone } from "@mako/host/conversations/live-transfers"
 import { threadHistoryTools } from "@mako/host/conversations/thread-history"
 import { heldReferences } from "@mako/host/conversations/thread-tree"
-import { HARNESSES, TESTED_HARNESSES, AgentsWorld, type Script, type WorldOptions } from "./lib/agents-world.ts"
+import { HARNESSES, TESTED_HARNESSES, AgentsWorld, type Script, type WorldAccount, type WorldOptions } from "./lib/agents-world.ts"
 import { mapLimit } from "@mako/protocol/map-limit"
 import { saidParts } from "./lib/said-parts.ts"
 import { runCases } from "./lib/cases.ts"
@@ -218,13 +218,22 @@ async function everyPair(): Promise<void> {
 /** Cases that only one pair needs: what's refused, a repeat, `all`, a Stop landing as it moves. */
 async function refusals(): Promise<void> {
   {
+    const work: WorldAccount = { name: "work", spentModel: "large" }
     const f = await fixture("claude", {
-      accounts: { codex: [{ name: "work", spentUntil: null, spentModel: "large" }] },
+      hold: true,
+      finLimit: () => 1,
+      accounts: { codex: [work] },
       catalogs: { codex: [{ id: "large", label: "Large", options: [] }] },
       defaults: { codex: { model: "large" } },
     })
+    const request = () => f.world.agents.start(f.apex.caller, { brief: { objective: "Check the limit" }, harness: "codex", account: "work", cwd: f.world.root, clientKey: randomUUID() })
+    const queued = await request()
+    assert.ok(!("refused" in queued) && queued.state === "queued", JSON.stringify(queued))
+    work.spentUntil = null
+    f.world.release(f.fin().conversation)
+    await until("the queued Fin to be refused", () => f.world.store.queuedSpawns().length === 0)
     await f.world.settle(40, 20_000)
-    const start = await f.world.agents.start(f.apex.caller, { brief: { objective: "Check the limit" }, harness: "codex", account: "work", cwd: f.world.root, clientKey: randomUUID() })
+    const start = await request()
     const change = await move(f, "codex", randomUUID(), { account: "work" })
     for (const answer of [start, change]) assert.ok("refused" in answer && answer.refused === "limited", JSON.stringify(answer))
     assert.equal(f.world.launches.some((item) => item.account === "work"), false)
