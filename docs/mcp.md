@@ -208,7 +208,12 @@ the harness connects, as before. A server that asks for `roots/list` is told the
 Thread's checkout; one that asks anything else back (sampling, elicitation) is
 refused once and left to its harness from its next launch, which can answer.
 agy measures every server's listing against its tool budget (`ToolListings`):
-that reads the kept listing too, rather than starting a copy to ask.
+that reads the kept stdio listing too, rather than starting a copy to ask.
+Mako measures its own tools afresh for each grant and role. If either built-in
+listing fails, the whole budget is spoken for. External servers stay reachable
+through `more_tools` and `call_tool`, listed on demand. HTTP and SSE listings
+with request headers are measured separately because one URL can serve
+different grants.
 
 `npm run bench:mcp-lazy -- --threads 7` stands in for that setup with pinned
 Claude Code against the scripted model: 7 idle sessions held 7 server

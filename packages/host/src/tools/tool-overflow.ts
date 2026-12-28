@@ -146,6 +146,11 @@ export class ToolListings {
 
   /** `server`'s listing now: asked of it, or kept; undefined if neither comes within `wait`. */
   async listing(server: HandedServer, launch: Launch, wait = MEASURE_WAIT_MS): Promise<Listing | undefined> {
+    // A proxy URL can serve multiple grants. Neither a kept listing nor an in-flight request
+    // belongs to another caller just because the URL matches.
+    if (!("command" in server) && server.type !== "acp" && server.headers.length) {
+      return within(this.#ask(server, launch), wait, server.name).catch(() => undefined)
+    }
     const key = serverKey(server)
     const kept = this.#kept.get(key) ?? await this.#stdioListing(server)
     if (kept && Date.now() - kept.at < ("command" in server ? STDIO_FRESH_MS : FRESH_MS)) return kept
@@ -284,10 +289,16 @@ export async function fitTools(servers: readonly HandedServer[], budget: number,
   const mine = servers.filter(own)
   const theirs = servers.filter((server) => !own(server) && ("command" in server || server.type === "http" || server.type === "sse"))
   const passed = servers.filter((server) => !own(server) && !theirs.includes(server))
-  const ownBytes = (await Promise.all(mine.map((server) => listings.own(server, launch).then((listing) => listing.bytes, () => 0)))).reduce((sum, bytes) => sum + bytes, 0)
+  const handed = new Set<HandedServer>([...mine, ...passed])
+  const sizes = await Promise.all(mine.map((server) => listings.own(server, launch))).catch(() => undefined)
+  if (!sizes) {
+    // An unknown listing consumes all remaining room. Discovery lists the others on demand.
+    hostWarn("tools", "Could not measure a built-in listing. External tools stay behind more_tools.")
+    return { handed: servers.filter((server) => handed.has(server)), kept: theirs.map((server) => ({ server })), bytes: budget }
+  }
+  const ownBytes = sizes.reduce((sum, listing) => sum + listing.bytes, 0)
   const measured = await Promise.all(theirs.map(async (server) => ({ server, listing: await listings.listing(server, launch) })))
   let left = budget - ownBytes - (theirs.length ? OVERFLOW_RESERVE : 0)
-  const handed = new Set<HandedServer>([...mine, ...passed])
   const kept: Array<{ server: HandedServer; listing?: Listing }> = []
   for (const { server, listing } of measured) {
     if (listing && listing.bytes <= left) {

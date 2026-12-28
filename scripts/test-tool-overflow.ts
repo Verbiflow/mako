@@ -8,7 +8,7 @@ import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/
 import { MAKO_COMPUTER_SERVER, MAKO_THREAD_SERVER, withoutFieldWords } from "@mako/host/contracts/mcp-reach"
 import { antigravityAcp } from "@mako/host/harnesses/antigravity/acp"
 import { startConversationMcp } from "@mako/host/tools/conversation-mcp"
-import { listedBytes, OVERFLOW_RESERVE, type HandedServer } from "@mako/host/tools/tool-overflow"
+import { fitTools, ToolListings, listedBytes, OVERFLOW_RESERVE, type HandedServer } from "@mako/host/tools/tool-overflow"
 import { makoRegistrars } from "./lib/mako-tool-list.ts"
 
 /**
@@ -41,6 +41,38 @@ try {
   const small = stdio("small", 2, 400)
   const large = ["alpha", "beta", "gamma"].map((name) => stdio(name, 10, 1500))
   const missing: HandedServer = { name: "gone", command: join(root, "no-such-server"), args: [], env: [] }
+  // A failed measurement of either built-in used to admit 61,494 bytes against a 56,000 byte budget.
+  class Measurements extends ToolListings {
+    failed?: string
+    override async own(server: HandedServer) {
+      if (server.name === this.failed) throw new Error("unavailable")
+      return { tools: [], at: 0, bytes: server.name === MAKO_THREAD_SERVER ? 42_000 : 1494 }
+    }
+    override async listing(server: HandedServer) {
+      return { tools: [], at: 0, bytes: server === small ? 10_706 : 18_000 }
+    }
+  }
+  const measurements = new Measurements()
+  const fit = (others: HandedServer[], limit = budget) => fitTools([mako, computer, ...others], limit, launch, measurements)
+  assert.equal((await fit([small])).bytes, budget)
+  assert.equal((await fit([small], budget - 1)).kept.length, 1)
+  for (const failed of [mako, computer]) {
+    measurements.failed = failed.name
+    for (const others of [[large[0]!], [small, ...large], []]) {
+      const result = await fit(others)
+      assert.deepEqual(result.handed.map(({ name }) => name), [mako.name, computer.name])
+      assert.deepEqual(result.kept.map(({ server }) => server.name), others.map(({ name }) => name))
+      assert.equal(result.bytes, budget)
+    }
+  }
+
+  // One URL can serve different grants. Even a cached tools/list must not bypass the grant.
+  const listings = new ToolListings()
+  const remote = { ...mako, name: "remote" }
+  assert.ok(await listings.listing(remote, launch))
+  const denied = await listings.listing({ ...remote, headers: [{ name: "Authorization", value: "" }] }, launch)
+  assert.ok(!denied, "a different grant gets no tools")
+
   const handed = await grant.fitTools([mako, computer, small, ...large, missing], budget, launch)
   assert.deepEqual(handed.map((server) => server.name), [MAKO_THREAD_SERVER, MAKO_COMPUTER_SERVER, "small"], "Mako's own first, then what fits; the large and the unreachable stay out")
   console.log("ok  Mako's servers and a small server of the person's are handed; three large ones and an unreachable one aren't")
