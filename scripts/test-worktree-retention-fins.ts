@@ -134,7 +134,7 @@ try {
     await keeps("a pushed checkout with installed packages", /local edits/)
     const item = (await retention.items()).find((each) => each.path === path)!
     assert.equal(item.class, "keep")
-    assert.equal(typeof (await retention.reclaim([item], "approve")).get(item.id), "string")
+    assert.equal((await retention.reclaim([item], "approve")).get(item.id), item.reason)
     assert.equal(removed.length, 0)
     await rm(join(path, "node_modules"), { recursive: true })
     remote = false

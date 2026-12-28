@@ -190,7 +190,7 @@ try {
   assert.equal(JSON.parse(await readFile(note, "utf8")).retiring, true, "retain the recovery record")
   const held = (await scratch.items()).find((item) => item.thread === interrupted)!
   assert.equal(held.class, "keep")
-  assert.equal(typeof (await scratch.reclaim([held], "approve")).get(held.id), "string")
+  assert.equal((await scratch.reclaim([held], "approve")).get(held.id), held.reason)
   assert.equal(await readFile(join(aside, "late-write"), "utf8"), "sole copy")
   assert.equal(await exists(impostorAside), true, "a different folder aside is never removed")
   assert.equal(JSON.parse(await readFile(impostorNote, "utf8")).retiring, true, "and its record stays for review")

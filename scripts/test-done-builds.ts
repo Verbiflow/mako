@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import { randomUUID } from "node:crypto"
-import { lstat, mkdir, mkdtemp, readFile, rm, truncate, writeFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
+import { lstat, mkdir, readFile, truncate, writeFile } from "node:fs/promises"
+import { testScratch } from "./lib/test-scratch.mjs"
 import { dirname, join } from "node:path"
 import { test } from "node:test"
 import type { DoneBuildsPass, DoneBuildsReport } from "@mako/host/contracts/done-builds"
@@ -13,17 +13,21 @@ function desk(history: string) {
   let report: (() => Promise<DoneBuildsReport>) | undefined
   let remove: (() => Promise<DoneBuildsPass>) | undefined
   declareStorageMethods({ handle(channel, listener) {
-    // SAFETY: both legacy methods take no arguments and return their respective report and pass.
-    if (channel === "mako:done-builds") report = listener as () => Promise<DoneBuildsReport>
-    if (channel === "mako:done-builds-free") remove = listener as () => Promise<DoneBuildsPass>
+    if (channel === "mako:done-builds") {
+      // SAFETY: the registered history reader takes no arguments and returns the legacy report.
+      report = listener as () => Promise<DoneBuildsReport>
+    }
+    if (channel === "mako:done-builds-free") {
+      // SAFETY: this legacy no-argument call wraps the report with its freed byte count.
+      remove = listener as () => Promise<DoneBuildsPass>
+    }
   } }, storage, history)
   assert.ok(report && remove)
   return { report, remove, storage }
 }
 
-test("an old desk's Remove, a disk check and restart leave installs, kept scratch and interrupted moves intact", async (t) => {
-  const root = await mkdtemp(join(tmpdir(), "done-"))
-  t.after(() => rm(root, { recursive: true, force: true }))
+test("an old desk's Remove, a disk check and restart leave installs, kept scratch and interrupted moves intact", async () => {
+  const root = testScratch("mako-done-builds-")
   const history = join(root, "done-builds.json")
   const note = join(root, "done-builds-aside.json")
   const freed = [{ thread: randomUUID(), bytes: 123, at: 1 }]
