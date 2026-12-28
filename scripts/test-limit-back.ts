@@ -63,9 +63,10 @@ const held = (w: AgentsWorld, conversation: string, reset?: number) => w.live.sn
 try {
   // The composer can move just this Thread between turns, even when both accounts have room.
   for (const kind of ["resumes", "handoff"] as const) {
+    const logins = [account("personal"), account("work")]
     const w = new AgentsWorld({
       root: join(root, kind), catalogs: CATALOGS,
-      accounts: { claude: [account("personal"), account("work")] },
+      accounts: { claude: logins },
       selected: { claude: "personal" },
       continuation: { claude: kind === "resumes" ? { kind, via: "Shared store" } : { kind, reason: "Separate stores" } },
       script: async ({ world, conversation }) => {
@@ -98,6 +99,11 @@ try {
         assert.ok(file)
         assert.match(readFileSync(file, "utf8"), /blue door/)
       }
+      logins.pop()
+      assert.equal(await move("personal"), true, "a withdrawn pin can move to the sole remaining default")
+      await w.settle()
+      assert.equal(w.live.pinnedAccount(conversation, "claude"), "personal")
+      assert.equal(prompts(w, conversation).length, 2)
     } finally {
       await w.close()
     }

@@ -989,7 +989,10 @@ function AccountPicker({ harness }: { harness: string }) {
     else if (!elsewhere) accounts.load()
   }, [device, elsewhere, unavailable])
   if (unavailable) return null
-  if (elsewhere ? !remote || remote.length < 2 || remote.filter((entry) => entry.active).length !== 1 : !selectable || listed.length < 2) return null
+  const choices = elsewhere ? remote : listed
+  const withdrawn = thread.pinned !== undefined && !choices?.some((entry) => entry.name === thread.pinned)
+  if (!choices || choices.length < (withdrawn ? 1 : 2)) return null
+  if (elsewhere ? choices.filter((entry) => entry.active).length !== 1 : !selectable) return null
   const inUse = thread.account
   const there = remote?.find((entry) => thread.pinned !== undefined ? entry.name === thread.pinned : entry.active)
   const selected = listed.find((entry) => entry.active)

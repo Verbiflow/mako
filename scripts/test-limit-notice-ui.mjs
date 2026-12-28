@@ -589,6 +589,9 @@ async function check() {
       assert.deepEqual(await evaluate("window.apexScene.switches()"), [{ conversation: key, account: "account-work" }], "this Thread, to work, once")
       await evaluate("window.apexScene.accountRoom(null)")
       await until("Boolean(document.querySelector('[data-picker-account=account-work]'))", "accounts: the composer follows the pin")
+      // The pin was withdrawn and only the active login remains. The picker must still let us move there.
+      await evaluate("import('/src/state/accounts.ts').then(({ accountsStore }) => accountsStore.set(state => ({ accounts: state.accounts.filter(entry => entry.harness !== 'claude' || entry.active) })))")
+      await until("Boolean(document.querySelector('[data-account-picker]:not([data-picker-account])'))", "accounts: no silent fallback")
       await click(".composer-input")
       await page.debugger.sendCommand("Input.insertText", { text: "Keep my draft" })
       await click("[data-account-picker]")
