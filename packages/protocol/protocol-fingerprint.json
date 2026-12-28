@@ -4,7 +4,7 @@
       "PROTOCOL_VERSION": 1,
       "LINK_VERSION": 45
     },
-    "sha256": "a3cdf0a38ec97cd897ba7d26ea8999469df051a883840a945d2a10e95118fd5b",
+    "sha256": "00ca02ea1342c4d3d386c59ec97c95b4cd31f13c41f3be74cc3b70ea3b6970be",
     "keys": {
       "access-choices:ACCESS_CHOICES_MAX": "e29c9c180c6279b0",
       "access-choices:ACCESS_CHOICES_PATH": "6760ec130fb00f9a",
@@ -459,8 +459,8 @@
       "device-runs:ApiRunHandedSchema": "520c9d20d4bc65c2",
       "device-runs:ApiRunStartSchema": "9684fb3e26dffa82",
       "device-runs:ApiRunStartedSchema": "676f72a0fd4aa2cc",
-      "device-sign-ins:DeviceSignInsReadSchema": "5cacbac520480a2f",
-      "device-sign-ins:DeviceSignInsWriteSchema": "b59420b1be9d38f3",
+      "device-sign-ins:DeviceSignInsReadSchema": "35c21f989689b885",
+      "device-sign-ins:DeviceSignInsWriteSchema": "024b6cf7da91f18e",
       "device-trust:CarriedAuthSchema": "b4f763765a7952ff",
       "device-trust:DEVICE_CAPABILITIES[0]": "5e87f618bd8837e8",
       "device-trust:DEVICE_CAPABILITIES[1]": "5227e558b8d53535",
@@ -1089,6 +1089,10 @@
       {
         "sha256": "e7667770e4cb15413dc178cef0a7ee3ef5ff111adb39f07db0714407ecd2b86a",
         "reason": "The account's relayed-call answer gains the refusal reason fenced, and a cloud call says its host reads it with CLOUD_FIN_CALL_READS_FENCED (fenced=1) on its path, which an older gateway ignores. The account sends fenced only on a call that says so, as owner's numbers go only on a connection that says numbered=1. An older host can't parse fenced and would read it as a lost call: a message or an answer would mark its Fin at work, and a stop would be kept with nothing closed. So it is answered offline, as before, which leaves its Fin as it was. Proved by scripts/test-machine-cloud-fin-relay.ts: every cloud call says it reads a fence, a fence relayed closes its Fin's edge, and an answer it can't read is a lost call that closes nothing and marks an idle Fin it messaged at work."
+      },
+      {
+        "sha256": "00ca02ea1342c4d3d386c59ec97c95b4cd31f13c41f3be74cc3b70ea3b6970be",
+        "reason": "Device renewal is opt-in via renewals=1. Only a supporting gateway returns the optional field and only after seeing that response may a device send it. The original strict shapes stay unchanged (packages/protocol/test/account-rules.mjs, scripts/test-offline-renewals.ts)."
       }
     ]
   },
