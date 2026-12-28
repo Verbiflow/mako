@@ -3,8 +3,12 @@ import { toast } from "sonner"
 import type { AccountRoom } from "@mako/host/contracts/agents"
 import { getMako, hasBridge } from "@/lib/bridge"
 import { everyWhileShown } from "@/lib/window-shown"
-import { activeAcp, useAcp } from "@/state/acp"
-import { useAccounts } from "@/state/accounts"
+import { acpStore, useAcp } from "@/state/acp"
+import { scopedAcp, useConversationScope } from "@/state/conversation-scope"
+import { readLive } from "@/state/live-recovery"
+import { readLiveSnapshot } from "@/state/live-history"
+import { providers } from "@/state/providers"
+import { accounts, useAccounts } from "@/state/accounts"
 import { chooseStartAccount, useStartAccount } from "@/state/start-account"
 import { shallowEqual } from "@/state/store"
 import { useThreads } from "@/state/thread-store"
@@ -26,13 +30,14 @@ export interface AccountRoomLine extends AccountRoom {
 const READ_AGAIN_MS = 60_000
 
 export function useAccountRoom(): AccountRoomLine | null {
+  const scope = useConversationScope()
   const live = useAcp((state) => {
-    const active = activeAcp(state)
+    const active = scopedAcp(state, scope)
     if (!active) return null
     const control = active.kind === "live" ? active.control : undefined
     const pinned = control?.bindings.find((binding) => binding.id === control.activeBindingId)?.account
     const waiting = active.kind === "live" && Boolean(usageLimitWait(active.requests ?? []))
-    return { key: active.key, harness: active.harness, kind: active.kind, running: active.kind === "live" && active.session.status === "running", waiting, ...(pinned && { pinned }) }
+    return { remote: Boolean(active.elsewhere || active.copy), key: active.key, harness: active.harness, kind: active.kind, running: active.kind === "live" && active.session.status === "running", waiting, ...(pinned && { pinned }) }
   }, shallowEqual)
   const composer = useThreads((state) => state.composerHarness)
   const harness = live?.harness ?? composer
@@ -43,8 +48,9 @@ export function useAccountRoom(): AccountRoomLine | null {
   const [found, setFound] = useState<{ ask: string; room: AccountRoom | null }>()
   const [busy, setBusy] = useState(false)
   const [tick, setTick] = useState(0)
-  const ask = `${harness}:${live?.pinned ?? ""}:${readings}:${tick}`
-  const quiet = !harness || chosen !== undefined || live?.running || live?.waiting
+  const selected = useAccounts((state) => state.accounts.find((account) => account.harness === harness && account.active)?.name)
+  const ask = `${live?.key ?? ""}:${harness}:${live?.pinned ?? selected ?? ""}:${readings}:${tick}`
+  const quiet = !harness || live?.remote || (starting && chosen !== undefined) || live?.running || live?.waiting
   useEffect(() => {
     if (quiet || !hasBridge()) return
     let current = true
@@ -77,14 +83,33 @@ function passed(until: number | null, now = Date.now()): boolean {
   return until !== null && until <= now
 }
 
+const switching = new Set<string>()
+
 /** The person's click: this Thread moves to `account` of its harness and stays there. False, with a toast, when it didn't. */
 export async function switchThreadAccount(conversation: string, account: string): Promise<boolean> {
+  const current = acpStore.get().conversations[conversation]
+  if (current?.kind !== "live" || current.copy || switching.has(conversation)) return false
+  switching.add(conversation)
   try {
     const went = await getMako().agentsSwitchAccount(conversation, crypto.randomUUID(), account)
-    if (!went) toast("This Thread can't move to that account now")
+    if (!went) {
+      toast("This Thread can’t switch accounts now. Try again between turns.")
+      return false
+    }
+    if (!current.elsewhere) {
+      accounts.load(true)
+      void providers.refreshAccount(current.harness).catch(() => {})
+    }
+    // The reply can beat the binding event. Use the normal revision checks without resending the move.
+    const updated = acpStore.get().conversations[conversation]
+    const control = updated?.control
+    if (updated && control?.bindings.find((item) => item.id === control.activeBindingId)?.account !== account)
+      await readLive(conversation, () => readLiveSnapshot(conversation)).catch(() => undefined)
     return went
   } catch (error) {
-    toast.error("This Thread didn't move", { description: error instanceof Error ? error.message : String(error) })
+    toast.error("Couldn’t confirm the account switch", { description: error instanceof Error ? error.message : String(error) })
     return false
+  } finally {
+    switching.delete(conversation)
   }
 }
