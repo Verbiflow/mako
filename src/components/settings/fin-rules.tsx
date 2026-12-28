@@ -16,7 +16,8 @@ import { saveFinPolicy, useFinDefaults } from "@/state/fin-defaults"
 import { threadsStore } from "@/state/thread-store"
 import { defaultHarness } from "@mako/host/contracts/harness-defaults"
 import { SEA_MARK } from "@/lib/sea-mark"
-import { FinAccount, useFinProfile } from "./fin-account"
+import { FinAccount } from "./fin-account"
+import { useFinProfile } from "./use-fin-profile"
 import { targetLine } from "./agent-reads"
 
 /** What people tend to write first: tapped, it becomes a rule to edit. */
