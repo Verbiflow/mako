@@ -20,14 +20,18 @@ async function convert(root: string, mode: string) {
   await files.writeFile(join(main, "cache", "item", "data"), "original")
   const broker = CheckoutBorrowing.open(git, join(root, "broker"))
   await broker.bring("test", main, checkout, [{ path: "cache", link: true }])
-  if (mode === "missing") await files.rm(join(main, "cache", "item"), { recursive: true })
+  if (mode === "missing" || mode === "later") await files.rm(join(main, "cache", "item"), { recursive: true })
   const unlink = files.unlink
   files.unlink = async path => {
     if (!claim(String(path))) return unlink(path)
-    if (mode === "missing") assert((await files.lstat(path)).isSymbolicLink())
+    if (mode === "marker") {
+      if ((await files.lstat(path)).isSymbolicLink()) return unlink(path)
+      process.exit(91)
+    }
+    if (mode === "missing" || mode === "later") assert((await files.lstat(path)).isSymbolicLink())
     else assert.equal(await files.readFile(join(String(path), "data"), "utf8"), "original")
     await files.writeFile(join(checkout, "cache", "item"), "writer", { flag: "wx" })
-    if (mode === "error") throw Object.assign(new Error("injected failure"), { code: "EIO" })
+    if (mode === "error" || mode === "later") throw Object.assign(new Error("injected failure"), { code: "EIO" })
     if (mode === "after") await unlink(path)
     process.exit(91)
   }
@@ -37,7 +41,7 @@ async function convert(root: string, mode: string) {
 
 async function recover(root: string, mode: string) {
   const child = spawnSync(process.execPath, ["--import", "tsx", import.meta.filename, "--child", root, mode], { encoding: "utf8" })
-  assert.equal(child.status, mode === "error" ? 0 : 91, child.stderr)
+  assert.equal(child.status, mode === "error" || mode === "later" ? 0 : 91, child.stderr)
   const checkout = join(root, "checkout")
   const held = (await files.readdir(root)).find(name => name.startsWith(".carry-claim-"))
   assert(held)
@@ -114,8 +118,13 @@ async function recover(root: string, mode: string) {
       await broker.keep(checkout)
     }
     assert.equal((await broker.borrowing.leases()).length, 0)
-    assert.equal(await files.readFile(join(checkout, "cache", "item"), "utf8"), "writer")
-    assert.equal(await files.readFile(join(root, "main", "cache", "item", "data"), "utf8"), mode === "missing" ? "recreated" : "original")
+    if (mode === "later") {
+      const source = join(root, "main", "cache", "item")
+      await files.mkdir(source)
+      await files.writeFile(join(source, "data"), "recreated")
+    }
+    if (mode !== "marker") assert.equal(await files.readFile(join(checkout, "cache", "item"), "utf8"), "writer")
+    assert.equal(await files.readFile(join(root, "main", "cache", "item", "data"), "utf8"), mode === "missing" || mode === "later" ? "recreated" : "original")
     if (mode === "replace" || mode === "swap") assert.equal(await files.readFile(entry, "utf8"), "replacement")
     else if (mode === "folder") assert((await files.lstat(entry)).isSymbolicLink())
     else await assert.rejects(files.lstat(entry), { code: "ENOENT" })
@@ -125,7 +134,7 @@ async function recover(root: string, mode: string) {
 }
 
 if (process.argv[2] === "--child") await convert(process.argv[3], process.argv[4])
-else for (const mode of ["read", "late", "swap", "missing", "before", "error", "after", "replace", "folder"]) {
+else for (const mode of ["later", "marker", "read", "late", "swap", "missing", "before", "error", "after", "replace", "folder"]) {
   const root = await files.realpath(await files.mkdtemp(join(tmpdir(), "carry-recovery-")))
   try { await recover(root, mode) }
   finally { await files.rm(root, { recursive: true, force: true }) }
