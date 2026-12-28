@@ -687,11 +687,12 @@ resumes its session or takes the history on its next message. A stopped Fin stay
 Account-specific placements use version 2 so earlier hosts refuse them instead of dropping
 the choice. Placements without an account still use version 1.
 
-An Apex running in the cloud cannot use `agents_move` to change a Fin on a device,
+An Apex running in the cloud cannot use `agents_move` to change a Fin on a device or in another cloud Thread,
 including an account-only change. The relay supports listing, reading, messaging,
 answering and stopping those Fins. Open the Fin’s Thread to change its account there.
 
-Settings saves the login’s provider identity. The destination must find exactly one
+Settings saves a digest of the provider’s user and account scope IDs. Local paths,
+cloud projects, workspace-only IDs and email labels cannot authorize saved selections. The destination must find exactly one
 matching login, even if its local name differs. A missing or ambiguous identity or
 an older name-only preference requires choosing the login again. An explicit account
 name on a start or move refers to the destination’s own named login.

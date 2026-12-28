@@ -1045,6 +1045,7 @@ async function cloudApexControls(): Promise<void> {
     const move = await cloud.agents.move(caller, { child: "fin:sidebar", harness: "claude", account: "work", clientKey: "cloud-switch" })
     assert.ok("refused" in move, JSON.stringify(move))
     assert.match(move.why, /From the cloud/)
+    await assert.rejects(machinePlaceLink(link, fetching).call({ kind: "cloud", thread: child }, "mako:agents-move", [caller, { child, harness: "claude", account: "work" }], { child }), /From the cloud, a Fin in the cloud/)
 
     // A message: relayed by the account to the Studio, where the Fin takes it as its Apex's.
     const sent = await cloud.agents.send(caller, { to: "fin:sidebar", text: "Rebase on main before you push.", clientKey: "rebase" })
