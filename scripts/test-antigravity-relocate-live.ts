@@ -1,130 +1,133 @@
-// Whether an agy session goes on in another folder, as a Thread's move into its worktree would need: the real `agy`
-// first on PATH, in a sealed home against the scripted Gemini endpoint (no account; nothing leaves this machine). A
-// session made in one folder is reopened with ACP `session/load` in another, by a new `agy acp` launched there, as
-// Mako's driver launches it (`agyArgs`), and its next turn runs a command.
+import "./lib/scratch-git.mjs"
+// An Antigravity session goes on in another folder, as a Thread's move into its worktree needs: the real agy through
+// Mako's live driver, in a sealed home against the scripted Gemini endpoint (no account; nothing leaves this machine).
+// A session with a subagent is made in one folder and reopened in another, then back in the first. Each time the model
+// must hear what came before, be told the folder it's in now and not the one it left, and have its command run there;
+// and so must each subagent it messages, one made after the first move too. The folders have names agy spells in its own
+// way. agy itself goes on listing the first folder as a workspace to write files in (1.6.4), or runs commands there too
+// (up to 1.5.32), so this fails without `moveAgyConversation`. An added folder is told of only while it's there, and a
+// session with a subagent that can't be moved isn't opened at all.
 //
-// On agy 1.5.15, 1.5.19 and 1.5.22 the session loads with its turns, but agy keeps the folder it was made in: its next request
-// lists both folders as workspaces and names the first as the "Command Working Directory", and its command runs in the
-// first folder (or fails once that folder is gone). So the session doesn't move, `resume.elsewhere` stays undeclared and
-// a move forks the conversation with its history. This passes while that holds, and fails, saying so, once agy runs
-// the command in the new folder, when `elsewhere` can be declared naming this script.
-//
-//   PATH=<folder with agy>:$PATH npx tsx scripts/test-antigravity-relocate-live.ts
+//   MAKO_HARNESS_BUILDS=<Mako's own copies> npx tsx scripts/test-antigravity-relocate-live.ts
 import assert from "node:assert/strict"
-import { spawn } from "node:child_process"
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs"
-import { tmpdir } from "node:os"
-import { join } from "node:path"
-import { z } from "zod"
+import { randomUUID } from "node:crypto"
+import { mkdirSync, readdirSync, renameSync, writeFileSync } from "node:fs"
+import { basename, dirname, join } from "node:path"
+import { setTimeout as delay } from "node:timers/promises"
+import { DatabaseSync } from "node:sqlite"
+import { pathToFileURL } from "node:url"
 import type { JsonObject } from "@mako/host/contracts/json"
-import { agyArgs } from "@mako/host/harnesses/antigravity/acp"
-import { agyExecutable } from "@mako/host/harnesses/antigravity/executable"
-import { scriptedModel } from "./scripted-model.ts"
+import type { LiveDriverEvent } from "@mako/host/contracts/live-conversations"
+import { agySubagentsFolder } from "@mako/sessions"
+import { admitted } from "./fixtures/admitted-start.ts"
+import { sealedDrivers } from "./fixtures/sealed-drivers.ts"
+import { sandboxed } from "./harness-sandbox.ts"
+import { pointAt, shellCall } from "./scripted-harness-env.ts"
+import { scriptedModel, type ScriptedReply } from "./scripted-model.ts"
 
-const agy = agyExecutable()
-const Version = z.string().regex(/^\d+\.\d+\.\d+/)
-/** One line agy writes: a reply to this client's request, a request of its own, or a notification. */
-const Message = z.looseObject({ id: z.union([z.number(), z.string()]).optional(), method: z.string().optional(), params: z.unknown().optional(), result: z.unknown().optional(), error: z.unknown().optional() })
-const PermissionAsked = z.object({ options: z.array(z.object({ optionId: z.string(), kind: z.string() })) })
-const Updated = z.object({ update: z.looseObject({ sessionUpdate: z.string() }) })
-const Initialized = z.object({ result: z.object({ agentInfo: z.object({ version: Version }).loose() }).loose() })
-const Session = z.object({ result: z.object({ sessionId: z.string() }).loose() })
-const Turn = z.object({ result: z.object({ stopReason: z.string() }).loose() })
+type Session = { nativeId: string; nativePath: string }
+/** Something of the conversation's, of the subagent it began with, and of the one it made after moving. */
+type Each<T> = { main: T; helper: T; later: T }
+const none = <T>(): Each<T[]> => ({ main: [], helper: [], later: [] })
+const driver = sealedDrivers().get("antigravity")!
+const call = (name: string, args: JsonObject): ScriptedReply => ({ call: { id: `call_${randomUUID().slice(0, 8)}`, name, arguments: args } })
 
-if (!agy) console.log("Antigravity relocate: skipped, agy is not installed")
-else {
-  const root = realpathSync(mkdtempSync(join(tmpdir(), "agy-relocate-")))
-  try {
-    const home = join(root, "home")
-    const first = join(root, "first")
-    const moved = join(root, "moved")
-    for (const folder of [home, first, moved]) mkdirSync(folder, { recursive: true })
-    const heard: string[] = []
-    const model = await scriptedModel({
-      reply: (body) => {
-        heard.push(body)
-        if (heard.length === 1) return { text: "The word is amber." }
-        if (heard.length === 2) return { call: { id: "call_where", name: "run_command", arguments: { CommandLine: "pwd > where.txt", WaitMsBeforeAsync: 5000, toolSummary: "Where" } } }
-        return { text: "You told me amber." }
-      },
-    })
-    const env: NodeJS.ProcessEnv = {
-      PATH: process.env.PATH, HOME: home, TMPDIR: home, GEMINI_API_KEY: "relocate", GOOGLE_GEMINI_BASE_URL: model.url,
-      AGY_ACP_FORCE_FILE_STORAGE: "1", AGY_CLI_DISABLE_AUTO_UPDATE: "true",
+if (!driver.available(process.cwd())) console.log("Antigravity relocate: skipped, agy is not installed")
+else await sandboxed("mako-agy-relocate", "antigravity", async ({ root, home, project, env, scrub }) => {
+  /** What the conversation's model and its subagents' heard this turn, and what each does with it. */
+  let heard = none<string>()
+  let does = none<ScriptedReply>()
+  const model = await scriptedModel({ reply: (request) => {
+    const whose = request.includes("Remember the word amber.") ? "main" : request.includes("Say ready.") ? "helper" : "later"
+    heard[whose].push(request)
+    return does[whose].shift() ?? { text: "The word is amber." }
+  } })
+  await pointAt("antigravity", { root, home, project, env, scrub }, model.url, env, "relocate")
+
+  /** One turn in `cwd`, in the session it resumes if any. */
+  const turn = async (cwd: string, prompt: string, steps: Partial<Each<ScriptedReply[]>>, resume?: Session): Promise<Session> => {
+    heard = none()
+    does = { ...none(), ...steps }
+    const id = randomUUID()
+    const events: LiveDriverEvent[] = []
+    const session = () => events.findLast((event) => event.type === "live-session")?.session
+    const emit = (event: LiveDriverEvent) => {
+      events.push(event)
+      if (event.type !== "live-permission") return
+      const option = event.request.options?.find((each) => /allow/i.test(`${each.kind} ${each.optionId}`))
+      if (option) void Promise.resolve(driver.permission(id, event.request.id, { kind: "choice", optionId: option.optionId }, { assertCurrent() {}, report() {} })).catch(() => {})
     }
-    /** `agy acp` in `cwd`, as Mako launches it, spoken to over newline-delimited JSON-RPC; it asks nothing it isn't answered. */
-    const launch = (cwd: string) => {
-      const child = spawn(agy, agyArgs(env), { cwd, env, stdio: ["pipe", "pipe", "ignore"] })
-      const pending = new Map<number, (message: { result?: unknown; error?: unknown }) => void>()
-      const updates: string[] = []
-      let next = 0
-      let buffer = ""
-      child.stdout.on("data", (chunk: Buffer) => {
-        buffer += chunk.toString()
-        for (let at = buffer.indexOf("\n"); at >= 0; at = buffer.indexOf("\n")) {
-          const line = buffer.slice(0, at)
-          buffer = buffer.slice(at + 1)
-          if (!line.trim()) continue
-          const message = Message.parse(JSON.parse(line))
-          if (message.id !== undefined && !message.method) {
-            // A reply to one of this client's own requests, which it numbers.
-            pending.get(Number(message.id))?.(message)
-            pending.delete(Number(message.id))
-          } else if (message.method === "session/request_permission") {
-            const options = PermissionAsked.parse(message.params).options
-            child.stdin.write(JSON.stringify({ jsonrpc: "2.0", id: message.id, result: { outcome: { outcome: "selected", optionId: (options.find((option) => option.kind.startsWith("allow")) ?? options[0]!).optionId } } }) + "\n")
-          } else if (message.id !== undefined) {
-            child.stdin.write(JSON.stringify({ jsonrpc: "2.0", id: message.id, error: { code: -32601, message: "Not offered" } }) + "\n")
-          } else if (message.method === "session/update") {
-            const update = Updated.safeParse(message.params).data?.update
-            if (update) updates.push(update.sessionUpdate)
-          }
-        }
-      })
-      const call = (method: string, params: JsonObject) => new Promise<{ result?: unknown; error?: unknown }>((resolve) => {
-        const id = ++next
-        pending.set(id, resolve)
-        child.stdin.write(JSON.stringify({ jsonrpc: "2.0", id, method, params }) + "\n")
-      })
-      const open = async () => {
-        const initialized = Initialized.parse(await call("initialize", { protocolVersion: 1, clientCapabilities: {} }))
-        await call("authenticate", { methodId: "gemini-api-key" })
-        return initialized.result.agentInfo.version
-      }
-      const close = () => new Promise<void>((resolve) => {
-        child.once("exit", () => resolve())
-        child.stdin.end()
-        setTimeout(() => child.kill("SIGTERM"), 5_000).unref()
-      })
-      return { call, open, close, updates }
+    try {
+      await driver.start(cwd, admitted("antigravity", {
+        conversationId: id, emit, ...resume && { resume: resume.nativeId, threadPath: resume.nativePath },
+        mcpSnapshot: async () => ({ cwd, generatedAt: Date.now(), servers: [], providers: [] }),
+      }, { env }))
+      const from = events.length
+      await driver.prompt(id, prompt, [], undefined, { operationId: randomUUID(), attemptId: randomUUID(), report: () => {} })
+      const until = Date.now() + 20_000
+      const done = () => Object.values(does).every((steps) => !steps.length) && session()?.status === "ready"
+        && events.slice(from).some((event) => event.type === "live-session" && event.session.status === "running")
+      while (!done() && session()?.status !== "failed" && Date.now() < until) await delay(50)
+      assert.ok(done(), `the turn in ${basename(cwd)} ended with every step taken: ${session()?.error ?? session()?.lastStop ?? "still running"}`)
+      const { nativeId, nativePath } = session()!
+      assert.ok(nativeId && nativePath, "the session is on disk")
+      return { nativeId, nativePath }
+    } finally {
+      await Promise.resolve(driver.close(id)).catch(() => {})
     }
-
-    const one = launch(first)
-    const version = await one.open()
-    const { sessionId } = Session.parse(await one.call("session/new", { cwd: first, mcpServers: [] })).result
-    assert.equal(Turn.parse(await one.call("session/prompt", { sessionId, prompt: [{ type: "text", text: "Remember the word amber." }] })).result.stopReason, "end_turn")
-    await one.close()
-
-    const two = launch(moved)
-    await two.open()
-    assert.ok(Session.safeParse(await two.call("session/load", { sessionId, cwd: moved, mcpServers: [] })).success, "the session loads in the new folder")
-    assert.ok(two.updates.includes("user_message_chunk") && two.updates.includes("agent_message_chunk"), "with its turns replayed")
-    assert.equal(Turn.parse(await two.call("session/prompt", { sessionId, prompt: [{ type: "text", text: "Which word did I ask you to remember? Then note where you are." }] })).result.stopReason, "end_turn")
-    await two.close()
-    await model.close()
-
-    const request = heard[1] ?? ""
-    assert.ok(request.includes("Remember the word amber.") && request.includes("The word is amber."), "the next turn's request carries the first turn")
-    const commandFolder = /Command Working Directory: ([^\\\n]+)/.exec(request)?.[1]?.trim()
-    const ran = [first, moved].find((folder) => existsSync(join(folder, "where.txt")))
-    const ranIn = ran && realpathSync(readFileSync(join(ran, "where.txt"), "utf8").trim())
-    console.log(`agy ${version}: loaded in ${moved} with its turns; the request names ${commandFolder} as its command folder, and its command ran in ${ranIn ?? "neither"}`)
-    assert.ok(ranIn === moved || ranIn === first, "the turn's command ran")
-    assert.notEqual(ranIn, moved, `agy ${version} ran the command in the new folder: declare \`resume.elsewhere\` in antigravity/resume.ts, naming this script`)
-    assert.equal(commandFolder && realpathSync(commandFolder), first, "agy keeps the folder the session was made in as its command folder")
-
-    console.log(`PASS: agy ${version} keeps a loaded session in the folder it was made in, so a move forks the conversation`)
-  } finally {
-    rmSync(root, { recursive: true, force: true })
   }
-}
+
+  /** The folders a request names as its workspaces, which agy sorts by name, and the one it says commands run in. */
+  const told = (request: string) => {
+    const [, listed = "", commands = ""] = /Workspaces:\\n(.*?)\\nCommand Working Directory: (.*?)\\n/.exec(request) ?? []
+    return { workspaces: listed.split("\\n").map((line) => line.replace(/^- /, "")).sort(), commands }
+  }
+
+  const [first, moved, added] = [join(root, "first (app)'s !x"), join(root, "moved [app]*~$ (2)"), join(root, "a folder added to the session, with a long enough name for two bytes of length".padEnd(130, "."))]
+  for (const folder of [first, moved, added]) mkdirSync(folder)
+  const pwd = () => ({ call: shellCall("antigravity", "pwd") })
+  const message = (to: string) => call("send_message", { Recipient: to, Message: "Say where you are." })
+  try {
+    const made = await turn(first, "Remember the word amber.", {
+      main: [call("invoke_subagent", { TypeName: "self", Role: "Helper", Prompt: "Say ready." })], helper: [{ text: "Ready." }] })
+    assert.deepEqual(told(heard.main[0]!), { workspaces: [first], commands: first })
+    const helpers = () => readdirSync(agySubagentsFolder(dirname(dirname(made.nativePath)), made.nativeId)).map((name) => basename(name, ".json"))
+    const [helper] = helpers()
+    assert.ok(helper, "its subagent has a record")
+
+    /** Goes on in `cwd` with these steps after a command in it: it and every subagent that ran are told `workspaces`. */
+    const goesOn = async (cwd: string, steps: Partial<Each<ScriptedReply[]>>, workspaces = [cwd]) => {
+      const now = await turn(cwd, "Which word did I ask you to remember, and where are you?", { ...steps, main: [pwd(), ...steps.main ?? []] }, made)
+      assert.equal(now.nativeId, made.nativeId, "the same session goes on")
+      assert.ok(heard.main[0]!.includes("The word is amber."), "with its turns")
+      for (const [who, requests] of Object.entries(heard)) {
+        if (!requests.length) continue
+        assert.deepEqual(told(requests[0]!), { workspaces: who === "main" ? workspaces : [cwd], commands: cwd }, `${who}'s request names ${basename(cwd)} and no folder it left`)
+        assert.ok(requests[1]!.split(cwd).length > requests[0]!.split(cwd).length, `${who}'s command ran in ${basename(cwd)}`)
+      }
+    }
+    await goesOn(moved, { main: [message(helper), call("invoke_subagent", { TypeName: "self", Role: "Later", Prompt: "Say set." })], helper: [pwd()], later: [pwd()] })
+    const later = helpers().find((each) => each !== helper)
+    assert.ok(later, "and so has the one made after the move")
+    await goesOn(first, { main: [message(helper), message(later)], helper: [pwd()], later: [pwd()] })
+
+    // A folder added to the session, as `--add-dir` does: told of while it's there, and again once it is back.
+    const db = new DatabaseSync(made.nativePath)
+    const field = (number: number, value: Buffer) => { assert.ok(value.length > 127 && value.length < 16_384); return Buffer.concat([Buffer.from([(number << 3) | 2, (value.length & 127) | 128, value.length >> 7]), value]) }
+    const uri = Buffer.from(pathToFileURL(added).href)
+    db.prepare("UPDATE trajectory_metadata_blob SET data = CAST(data || ? AS BLOB) WHERE id = 'main'").run(Buffer.concat([field(1, field(1, uri)), field(7, uri)]))
+    db.close()
+    renameSync(added, `${added} away`)
+    await goesOn(moved, {})
+    renameSync(`${added} away`, added)
+    await goesOn(first, {}, [first, added].sort())
+
+    // One subagent that can't be moved, and the session isn't opened: the Thread forks instead.
+    writeFileSync(join(dirname(made.nativePath), `${later}.db`), "")
+    await assert.rejects(turn(moved, "Where are you?", {}, made), /couldn't be moved/)
+    assert.deepEqual(heard, none(), "and its model hears nothing")
+    console.log("PASS: an Antigravity session and its subagents go on in another folder and back, told that folder and no other they left")
+  } finally {
+    await model.close()
+  }
+})

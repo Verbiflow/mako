@@ -32,8 +32,8 @@ interface PublishOptions {
   waitMs?: number
   /**
    * The folder is another program's (a harness's own home, maybe the person's): no lock file is left in it, and only
-   * this write's staged file is cleaned up. The caller keeps its writers from overlapping, as the harness's own lock
-   * or a queue in this process does.
+   * this write's staged file is cleaned up (`clearStaged` takes the one a writer that died left). The caller keeps its
+   * writers from overlapping, as the harness's own lock or a queue in this process does.
    */
   foreignFolder?: boolean
 }
@@ -66,6 +66,12 @@ function abandoned(name: string): boolean {
   } catch (cause) {
     return code(cause) === "ESRCH"
   }
+}
+
+/** Deletes what writers of `path` that are gone had staged for it: for one in another program's folder, which no write sweeps. */
+export async function clearStaged(path: string): Promise<void> {
+  const [folder, start] = [dirname(path), `${basename(path)}.mako-`]
+  for (const name of await readdir(folder)) if (name.startsWith(start) && abandoned(name)) await rm(join(folder, name), { force: true })
 }
 
 /** Puts the staged file where it goes: the one step two writers take turns at. */

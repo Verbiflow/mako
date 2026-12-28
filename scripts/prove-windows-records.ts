@@ -239,6 +239,8 @@ async function prove(harness: string): Promise<{ ok: boolean; says: string }> {
       "told the new folder": asked.includes(bare),
       "ran its command there": ran > 0,
       "never names the folder it was really in": !asked.includes(sandbox.project),
+      // agy lists the folders to write files in, and kept the first beside the new one.
+      "listed the new folder alone": !/Workspaces:(?:(?!Command Working Directory)[^])*[Cc]:/.test(asked),
       "never names the Windows folder": !REWRITTEN.has(harness) || !left.length,
     }
     const failed = Object.entries(checks).filter(([, ok]) => !ok).map(([name]) => name)
