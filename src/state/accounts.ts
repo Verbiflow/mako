@@ -154,11 +154,12 @@ export function accountGroups(state: AccountsState): AccountGroup[] {
 function setUsage(harness: AccountProvider, name: string, value: AccountUsage) {
   const key = usageKey(harness, name)
   const held = accountsStore.get().usage[key]
-  if (held?.status === "ok" && value.status === "ok" && held.readAt !== undefined && value.readAt !== undefined && held.readAt > value.readAt) return
+  if (held?.status === "ok" && value.status === "ok" && held.readAt !== undefined && value.readAt !== undefined && held.readAt > value.readAt) return false
   accountsStore.set((state) => ({
     usage: { ...state.usage, [key]: value },
   }))
   scheduleReset(harness, name)
+  return true
 }
 
 // A focus refresh and a switch can overlap. A live usage event also supersedes the probe in flight.
@@ -257,7 +258,8 @@ export const accounts = {
   },
 
   /** Read the list now; resolves once it, or its failure, is on screen. */
-  async reload(harness?: string, changedName?: string) {
+  async reload(provider?: string, changedName?: string) {
+    const harness = accountsStore.get().loadedAt === undefined ? undefined : provider
     const read = ++catalogRead
     if (harness) scopedReads.set(harness, read)
     else {
@@ -265,7 +267,7 @@ export const accounts = {
       scopedReads.clear()
       accountsStore.set({ loadedAt: Date.now() })
     }
-    const current = (provider: string) => (scopedReads.get(provider) ?? fullRead) === read
+    const current = (id: string) => (scopedReads.get(id) ?? fullRead) === read
     try {
       const catalog = await quietly("accounts", () => getMako().accounts(harness))
       if (harness ? !current(harness) : fullRead !== read) return
@@ -296,7 +298,7 @@ export const accounts = {
   },
 
   changed(harness?: string, name?: string) {
-    if (!hasBridge() || accountsStore.get().loadedAt === undefined) return
+    if (!hasBridge() || (accountsStore.get().loadedAt === undefined && !accountsStore.get().accounts.length)) return
     if (harness && name) forgetReading(usageKey(harness, name))
     void accounts.reload(harness, name)
   },
@@ -343,8 +345,8 @@ export const accounts = {
   observed(harness: AccountProvider, name: string, usage: AccountUsage) {
     const state = accountsStore.get()
     if (!state.accounts.some((entry) => entry.harness === harness && entry.name === name && !entry.missing)) return
+    if (!setUsage(harness, name, usage)) return
     probes.delete(usageKey(harness, name))
-    setUsage(harness, name, usage)
     readCooldowns(harness, name)
   },
 

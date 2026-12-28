@@ -1,4 +1,5 @@
 import assert from "node:assert/strict"
+import { mock } from "node:test"
 import type { AccountUsage } from "@mako/host/contracts/accounts"
 import type { ProviderAccountCapability } from "@mako/host/harnesses/account-capability"
 import { AccountUsageReadings } from "@mako/host/harnesses/account-usage-readings"
@@ -84,3 +85,20 @@ assert.equal((await delayed).status, "error")
 usage.observe("grok", "team", () => reading(99), "fixture")
 assert.equal(usage.heldOf("grok", "team")?.usage, newer)
 assert.equal(events.at(-1), newer, "a full read also reaches other windows")
+
+// A burst starts one trailing read for the busy login, without throttling the other login.
+mock.timers.enable({ apis: ["Date", "setTimeout"], now: Date.now() })
+try {
+  const busy = new AccountUsageReadings(registry)
+  let trailing = 0
+  const refresh = () => { trailing++ }
+  assert.equal(busy.spent("cursor", 20_000, refresh, "team"), true)
+  for (let i = 0; i < 100; i++) assert.equal(busy.spent("cursor", 20_000, refresh, "team"), false)
+  assert.equal(busy.spent("cursor", 20_000, refresh, "other"), true)
+  mock.timers.tick(19_999)
+  assert.equal(trailing, 0)
+  mock.timers.tick(1)
+  assert.equal(trailing, 1)
+} finally {
+  mock.timers.reset()
+}
