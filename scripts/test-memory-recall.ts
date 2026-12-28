@@ -3,6 +3,9 @@ import { createHash, randomUUID } from "node:crypto"
 import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import type { AccountRules, AccountRulesAnswer } from "@mako/protocol/account-rules"
+import { applyPreferenceWrites } from "@mako/protocol/preferences"
+import { RulesAccount } from "@mako/host/tools/rules-account"
 import { agentAskLine, personOnlyAsk, type AgentAskWant } from "@mako/host/contracts/agent-asks"
 import { ruleParts, type MemoryRecallResult, type MemorySaveResult } from "@mako/host/contracts/apexes"
 import type { Memory } from "@mako/host/contracts/memory"
@@ -124,6 +127,42 @@ try {
   assert.equal(again.keptMemories().find(item => item.id === extra.id)?.lesson, "Sample text\n## Nested heading")
   assert.deepEqual(again.keptMemories().find(item => item.id === "you-0"), full[0])
   assert.equal(again.keptMemories().find(item => item.id === "you-1")?.priority, true)
+  // Reverting the words on a different device must not revive an obsolete editor mark.
+  let snapshot: AccountRulesAnswer = { rules: {}, revision: 0 }
+  function replica(device: string) {
+    const userRoot = join(root, device)
+    const host = new Apexes({ ...deps, userRoot, memoryDevice: () => device })
+    const sync = new RulesAccount({
+      file: join(userRoot, "rules-account.json"),
+      projectOf: async () => undefined,
+      store: {
+        read: async () => snapshot,
+        write: async (rules: AccountRules) => {
+          snapshot = { rules: applyPreferenceWrites(snapshot.rules, rules, now()).preferences, revision: snapshot.revision + 1 }
+          return snapshot
+        },
+      },
+      rules: { read: () => host.personRulesFile(), change: change => host.changePersonRules(change), folders: () => [] },
+    })
+    return {
+      follow: () => sync.follow(),
+      write: async (lesson: string) => {
+        accepted(host.saveMemory({ scope: "you", topic: "Writer", lesson }))
+        await sync.follow()
+      },
+      devices: async () => accepted(await host.recall(caller, { query: "Writer" })).memories[0]?.devices,
+    }
+  }
+  const firstHost = replica("first-host")
+  const secondHost = replica("second-host")
+  await firstHost.write("First")
+  await secondHost.follow()
+  assert.deepEqual(await secondHost.devices(), { original: "unknown", editor: "unknown" })
+  for (const lesson of ["Second", "First"]) {
+    await secondHost.write(lesson)
+    await firstHost.follow()
+    assert.deepEqual(await firstHost.devices(), { original: "this-device", editor: "unknown" })
+  }
   const machine = new Apexes({ ...deps, userRoot: join(root, "machine"), accountRules: () => ({ memories: [
     { scope: "you", topic: "Account", lesson: "Only in the snapshot.", savedAt: 1, confirmedAt: 1 },
   ] }) })
@@ -132,6 +171,10 @@ try {
   assert.equal(receipt.sync, "local-only")
   assert.doesNotMatch(readFileSync(receipt.file, "utf8"), /snapshot/)
   assert.equal(machine.personRulesFile()?.memories.length, 1)
+  accepted(machine.saveMemory({ scope: "you", topic: "account", lesson: "Machine correction." }))
+  assert.deepEqual(accepted(await machine.recall(caller, { query: "Account" })).memories.map(item => item.lesson), ["Machine correction."])
+  accepted(machine.saveMemory({ scope: "folder", folder, topic: "Account", lesson: "Project convention." }))
+  assert.equal(accepted(await machine.recall(caller, { query: "Account" })).memories.length, 2)
   assert.match(again.standing(conversation, new Set())["rules:you"] ?? "", /Keep this rule/)
   const localDeps = { ...deps, userRoot: join(root, "files"), memoryDevice: () => "fixture-device" }
   const files = new Apexes(localDeps)

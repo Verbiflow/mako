@@ -216,7 +216,7 @@ interface ConversationReading {
 const RuleLayersFileSchema = z.lazy(() => z.looseObject({
   version: z.literal(1),
   memoryFiles: MemoryFilesSchema.optional(),
-  writers: z.record(z.string(), z.object({ original: z.string().optional(), editor: z.string().optional() })).optional(),
+  writers: z.record(z.string(), z.object({ original: z.string().optional(), editor: z.string().optional(), revision: z.string().optional() })).optional(),
   you: z.string().max(RULE_LAYER_CHARS).optional(),
   /** When each layer was last saved (absent from a build before Settings › Rules & skills): what that page says of it. */
   youAt: z.number().optional().catch(undefined),
@@ -237,7 +237,7 @@ export type PersonRulesFile = RuleLayersFile
 /** Private comparisons only. A changed enrollment, a machine snapshot or a manual edit proves no device identity. */
 function writerKey(memory: Memory, device?: string, edit = false): string {
   return createHash("sha256").update(JSON.stringify([
-    memory.id, memory.scope, memory.folder, memory.savedAt, device, ...(edit ? [memory.topic, memory.lesson] : []),
+    memory.id, memory.scope, memory.folder, memory.savedAt, device, ...(edit ? [memory.topic, memory.lesson, memory.confirmedAt] : []),
   ])).digest("hex")
 }
 
@@ -1305,6 +1305,7 @@ export class Apexes {
     file.writers[key] = {
       original: !before && device ? writerKey(next, device) : file.writers[key]?.original,
       editor: device ? writerKey(next, device, true) : undefined,
+      revision: writerKey(next, undefined, true),
     }
   }
 
@@ -1313,7 +1314,18 @@ export class Apexes {
     const documents = this.memoryFiles.get(file)
     if (!documents || file.unreadable) throw new Error("Mako can't read your saved rules or MEMORY.md. Check each ## topic has a lesson before editing.")
     if (file.writers) {
-      const present = new Set(file.memories.map(item => writerKey(MemorySchema.parse(item))))
+      const present = new Set<string>()
+      for (const item of file.memories) {
+        const memory = MemorySchema.parse(item)
+        const key = writerKey(memory)
+        const marks = file.writers[key]
+        // A remote or manual edit invalidates the observation even if someone later restores the words.
+        if (marks && marks.revision !== writerKey(memory, undefined, true)) {
+          delete marks.editor
+          delete marks.revision
+        }
+        present.add(key)
+      }
       for (const key of Object.keys(file.writers)) if (!present.has(key)) delete file.writers[key]
     }
     documents.write(file)
@@ -2121,20 +2133,22 @@ function finRole(apex: string): string {
   return `You're a ${FIN_WORD} of ${apex}, an ${APEX_WORD} the person keeps. Report to it with agents_report; anything for another ${APEX_WORD} goes through ${apex}. When another ${FIN_WORD} of ${apex} owns what you need (its files, its branch, an answer only it has), message it directly with agents_send to fin:<name> (queue, or steer when what it's doing now is wrong; at most 3 an hour to one), never for status or thanks; agents_list scope shiver names them.`
 }
 
-/**
- * A folder's lessons with those the account keeps for it (`ProjectRules.memories`), each once: one this host already
- * keeps (the same topic and lesson) isn't said twice. An account's lesson has no ID here; it's named by its text.
- */
+/** Resolve a machine snapshot and local saves by the same scoped topic used for edits. A tie stays local. */
 function withAccountMemories(local: Memory[], account: ProjectRules | undefined, folder: string | undefined): Memory[] {
   if (!account?.memories.length) return local
-  const known = new Set(local.map((memory) => `${memory.topic}\0${memory.lesson}`))
-  const added = account.memories.filter((memory) => !known.has(`${memory.topic}\0${memory.lesson}`)).map((memory) => accountMemory(memory, folder))
-  return [...local, ...added]
+  const topics = new Map<string, Memory>()
+  for (const item of [...local, ...account.memories.map(memory => accountMemory(memory, folder))]) {
+    if (!liveMemory(item)) continue
+    const key = item.scope + ":" + item.topic.toLowerCase()
+    const held = topics.get(key)
+    if (!held || item.confirmedAt > held.confirmedAt) topics.set(key, item)
+  }
+  return [...local.filter(memory => !liveMemory(memory)), ...topics.values()]
 }
 
 function accountMemory(memory: AccountMemory, folder: string | undefined): Memory {
   return {
-    id: `account-${createHash("sha256").update(`${memory.topic}\0${memory.lesson}\0${memory.savedAt}`).digest("hex").slice(0, 16)}`,
+    id: `account-${createHash("sha256").update(`${memory.scope}\0${memory.topic}\0${memory.lesson}\0${memory.savedAt}`).digest("hex").slice(0, 16)}`,
     scope: memory.scope,
     ...(memory.scope !== "you" && folder && { folder }),
     topic: memory.topic,
