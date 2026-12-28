@@ -1,3 +1,4 @@
+import type { AgentsAnswered } from "../contracts/agent-tools.js"
 import { TurnWaitSchema, type TurnWait, type TurnWaitCancel, type TurnWaitMet } from "../contracts/turn-waits.js"
 import { ApiRunBoundSchema, type ApiRunBound } from "@mako/protocol/device-runs"
 import { ReportActionSchema, ReportActionTargetSchema, ReportDispositionSchema, pendingReportAction, type Landing, type ReportAction, type ReportActionTarget, type ReportActionsPage, type ReportDisposition } from "../contracts/report-actions.js"
@@ -162,6 +163,12 @@ export class ThreadStoreVersionError extends NewerStoreError {
     this.name = "ThreadStoreVersionError"
   }
 }
+
+const DecisionReceipt = z.lazy(() => z.object({
+  child: z.string(), name: z.string(), ask: z.string().optional(),
+  answered: z.enum(["approval", "question", "report", "person"]),
+  delivery: z.enum(["turn", "steer", "queued", "interrupt"]).optional(),
+}))
 
 /** What a host that only reads a newer Mako's store says when asked to change it. */
 function declinedThreads(format: StoreFormat): NewerStoreReadOnlyError {
@@ -2219,6 +2226,26 @@ export class ThreadStore {
         .run(answer.ask, answer.child, answer.op, JSON.stringify(answer), answer.at)
       return { answer, claimed: true }
     })
+  }
+
+  /** Native decisions, handoffs and placed calls have no local report claim. A crash during dispatch leaves the key uncertain. */
+  reserveDecision(op: string, fingerprint: string): boolean {
+    return this.write(() => this.sql("INSERT OR IGNORE INTO agent_answer_ops (op, fingerprint) VALUES (?, ?)").run(op, fingerprint).changes === 1)
+  }
+
+  finishDecision(op: string, receipt?: AgentsAnswered): void {
+    this.write(() => {
+      if (receipt) this.sql("UPDATE agent_answer_ops SET receipt = ? WHERE op = ?").run(JSON.stringify(receipt), op)
+      else this.sql("DELETE FROM agent_answer_ops WHERE op = ? AND receipt IS NULL").run(op)
+    })
+  }
+
+  decisionByOp(op: string): { fingerprint: string; receipt?: AgentsAnswered } | undefined {
+    this.syncVersion()
+    const row = this.sql("SELECT fingerprint, receipt FROM agent_answer_ops WHERE op = ?").get(op)
+    if (!row) return undefined
+    const { fingerprint, receipt } = z.object({ fingerprint: z.string(), receipt: z.string().nullable() }).parse(row)
+    return { fingerprint, ...(receipt && { receipt: DecisionReceipt.parse(JSON.parse(receipt)) }) }
   }
 
   /** The answer an operation claimed with, delivered or not. */

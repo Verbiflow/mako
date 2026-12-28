@@ -35,6 +35,7 @@ function decisionFingerprint(child: string, input: Pick<AgentsAnswerInput, "answ
   return createHash("sha256").update(JSON.stringify([child, input.ask, input.answer?.trim(), input.allow, input.person])).digest("hex")
 }
 
+const uncertainDecision: AgentRefused = { refused: "unavailable", why: "This answer is in progress or its outcome is unknown. Check agents_read before taking any further action. Do not resend it." }
 const changedDecision: AgentRefused = { refused: "conflict", why: "This answer key already names another decision. Check agents_read for the current ask before making a new decision with a new clientKey." }
 
 /** A wait in words: "a minute", "2 minutes", "30 seconds". */
@@ -170,11 +171,27 @@ export class FinQuestions {
     const repeat = this.repeatOf(edge, op, input.ask, fingerprint)
     if (repeat) return repeat
     if (edge.placed && !edge.placed.routed && (input.ask !== undefined || this.pendingReports(edge).length > 1)) return { refused: "unsupported", why: "Exact report-ask selection for a placed Fin needs a verified receiver capability; this host does not negotiate it. Answer that specific ID on the Fin's owning device." }
+    const store = this.store()!
+    const prior = store.decisionByOp(op)
+    if (prior) {
+      if (prior.fingerprint !== fingerprint) return changedDecision
+      return prior.receipt ? { ...prior.receipt, deduped: true } : uncertainDecision
+    }
+    let reserved = false
+    const reserve = () => {
+      reserved = store.reserveDecision(op, fingerprint)
+      return reserved
+    }
+    if (edge.placed && !reserve()) return uncertainDecision
     const asked = edge.placed ? this.pendingReports(edge).find((report) => input.ask === undefined || report.id === input.ask) : undefined
     // A Fin placed elsewhere is answered by its device, which holds its question and the claim on it.
     const touched = edge.placed ? await this.placed.touchPlaced<AgentsAnswered>(apex, edge, "mako:agents-answer", { ...input, to: edge.child }, "answer") : undefined
     if (direct && !touched && input.person !== true) this.placed.toldBy(apex, edge, true)
-    const answered = touched ? touched.answer : await this.answerOnce({ kind: "apex", apex }, edge, op, input)
+    const answered = touched ? touched.answer : await this.answerOnce({ kind: "apex", apex }, edge, op, input, reserve)
+    if (reserved) {
+      if (!("refused" in answered)) store.finishDecision(op, answered)
+      else if (answered.refused !== "unavailable" && !("lost" in answered && answered.lost)) store.finishDecision(op)
+    }
     // Its answer is what its Fin goes on with. One whose outcome isn't known counts as at work until its device says.
     if (touched && ("refused" in answered ? "lost" in answered && answered.lost === true : answered.answered !== "person")) {
       const kept = this.store()!.keepPlaced(edge.child, { working: true, epoch: touched.epoch, stop: undefined })
@@ -193,7 +210,7 @@ export class FinQuestions {
       const report = this.pendingReports(edge).find((item) => item.id === answered.ask)
       if (report) this.reports.setAside(edge, [report], "message", { by: "lead", after: op })
     }
-    this.answers.set(op, { result: answered, fingerprint })
+    if (!reserved) this.answers.set(op, { result: answered, fingerprint })
     if (!answered.deduped) this.answerCounts[answered.answered === "person" ? "passed" : "apex"] += 1
     hostLog("agents", "answer", { op, child: edge.child, answered: answered.answered, ...(answered.delivery && { delivery: answered.delivery }), ms })
     return answered
@@ -451,7 +468,7 @@ export class FinQuestions {
     return carriers.length ? carriers.some(went) : !this.store()!.undeliveredReports().some((waiting) => waiting.report.id === report.id)
   }
 
-  private async answerOnce(by: Answerer, edge: ThreadParent, op: string, input: Pick<AgentsAnswerInput, "answer" | "allow" | "person" | "ask">): Promise<AgentsAnswered | AgentRefused> {
+  private async answerOnce(by: Answerer, edge: ThreadParent, op: string, input: Pick<AgentsAnswerInput, "answer" | "allow" | "person" | "ask">, reserve?: () => boolean): Promise<AgentsAnswered | AgentRefused> {
     const open = this.openQuestion(edge, input.ask)
     if (!input.ask && !open && this.pendingReports(edge).length > 1) return { refused: "conflict", why: `${edge.name} has several pending report questions. agents_read lists their exact IDs; pass ask to answer only one.` }
     // An ID copied a letter wrong, or answered already: what does wait is named, so the lead's next call can answer it.
@@ -468,6 +485,7 @@ export class FinQuestions {
     if (by.kind === "apex" && open.done && source?.decides === "person")
       return { refused: "conflict", why: `${edge.name} left that decision to the person, who answers it from their Inbox: don't answer it.` }
     if (input.person) {
+      if (reserve && !reserve()) return uncertainDecision
       this.passToPerson(edge, ask, open.question)
       return done("person")
     }
@@ -475,7 +493,10 @@ export class FinQuestions {
       const words = input.answer?.trim()
       if (!words) return { refused: "conflict", why: "Its question needs an answer: one of its options by its label, or your own words." }
       const cut = cutOf(edge.child, this.index.latest.get(edge.child)?.id === ask.id && source?.for === "person" ? this.engine.cutPassed(edge) ?? ask.id : ask.id)
-      if (cut) return this.engine.answerCut(by, edge, op, cut, words)
+      if (cut) {
+        if (reserve && !reserve()) return uncertainDecision
+        return this.engine.answerCut(by, edge, op, cut, words)
+      }
       const picked = ask.options?.find((option) => sameWords(option.label, words))
       const actor = by.kind === "apex" ? { kind: "agent" as const, session: SessionIdSchema.parse(by.apex.session) } : undefined
       // Echo the receipt's opaque reference. A client key or an arbitrary artifact label can contain instructions.
@@ -513,10 +534,11 @@ export class FinQuestions {
     if (pending.gone) return { refused: "unavailable", why: `${edge.name}'s harness exited while it waited, so no answer reaches it: agents_send gives it a message to go on.` }
     const response = permissionAnswer(pending, input)
     if ("refused" in response) return response
+    if (reserve && !reserve()) return uncertainDecision
     try {
       await this.deps.live.permission(conversation, pending.request, response)
-    } catch (error) {
-      return { refused: "unavailable", why: `${edge.name}'s harness didn't take the answer: ${errorMessage({ error })}` }
+    } catch {
+      return uncertainDecision
     }
     return done(ask.kind)
   }
