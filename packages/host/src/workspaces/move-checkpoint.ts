@@ -13,7 +13,7 @@ import { planReturnMerge, type MergeInput, type ReturnMerge } from "./move-merge
 import { githubRepositoryUrl } from "../contracts/cloud-threads.js"
 import { copyGitIndex } from "./index-copy.js"
 import type { ReturnFix } from "../contracts/cloud-threads.js"
-import { checkShared, eachEntry, filesAt, holdsShared, keepLaid, layShared, newNames, readShared, SharedNamesError, SharedTextsError, withoutShared } from "./shared-names.js"
+import { beginLay, checkShared, eachEntry, filesAt, holdsShared, layShared, newNames, readShared, SharedNamesError, SharedTextsError, withoutShared } from "./shared-names.js"
 import { disk, diskFiles } from "../base/physical-files.js"
 
 // The disk as it is (`base/physical-files.ts`): under Electron's Node, `node:fs` opens an `.asar` it meets (every
@@ -609,15 +609,21 @@ export async function prepareMoveCheckpoint(git: Git, checkout: string, file: st
           const staged = await git.run({ cwd: checkout, args: ["diff-index", "--cached", "--quiet", index, "--"], env: store.env, codes: [0, 1], timeoutMs: TIMEOUT_MS })
           if (head !== currentHead || branch !== currentBranch || staged.code !== 0) throw new MoveCheckpointError("mismatch", "The branch or staging area changed during checkout. Save your local changes and try again.")
           if (before?.repoRoot) await verifyReturningWorktree(git, checkout, before.repoRoot, before.origin)
-          await run(git, {
-            cwd: checkout, env: { ...env, GIT_DIR: store.carry, GIT_WORK_TREE: checkout },
-            args: ["-c", "core.hooksPath=" + join(scratch, "hooks"), "checkout", "--quiet", "--no-overwrite-ignore", "--no-recurse-submodules", "--detach", next],
-          })
+          const names = laid.laid && await beginLay(git, checkout, store.index, laid.laid)
+          try {
+            await run(git, {
+              cwd: checkout, env: { ...env, GIT_DIR: store.carry, GIT_WORK_TREE: checkout },
+              args: ["-c", "core.hooksPath=" + join(scratch, "hooks"), "checkout", "--quiet", "--no-overwrite-ignore", "--no-recurse-submodules", "--detach", next],
+            })
+          } catch (error) {
+            await names?.undo()
+            throw error
+          }
           if (ref) {
             await write("update-ref", ref, checkpoint.head, tip || "")
             if (branch !== ref) await write("symbolic-ref", "HEAD", ref)
           } else await write("update-ref", "--no-deref", "HEAD", checkpoint.head, head)
-          if (laid.laid) await keepLaid(store.index, laid.laid)
+          await names?.keep(prepared)
           await rename(prepared, store.index)
         })
       } finally {

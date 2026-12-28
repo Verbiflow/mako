@@ -2,7 +2,7 @@ import "./lib/scratch-git.mjs"
 import assert from "node:assert/strict"
 import { execFileSync, spawnSync } from "node:child_process"
 import { createHash } from "node:crypto"
-import { chmod, mkdir, mkdtemp, readdir, readFile, readlink, rm, stat, symlink, writeFile } from "node:fs/promises"
+import { chmod, mkdir, mkdtemp, readdir, readFile, readlink, rename, rm, stat, symlink, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join, relative } from "node:path"
 import { Git } from "@mako/git"
@@ -438,31 +438,34 @@ try {
       "both, only the first in no commit": ["A.txt"], "both, only the last in no commit": ["a.txt"], "both, the same text in no commit": ["A.txt", "a.txt"],
       "one deleted, the other in no commit": ["A.txt"], "one deleted": ["A.txt"], "a third name, in no commit": ["a.TXT"],
     }))
+    /** What the machine's disk, which holds both, made of the checkout at `dest`, as it comes back. */
+    const fromCloud = async (dest: string, scratch: string, { change, how = "edited", committed, staged }: { change: Change; how?: "edited" | "staged" | "committed"; committed?: Change; staged?: Change }) => {
+      const index = { GIT_INDEX_FILE: join(scratch, "machine.index") }
+      const stage = (files: Change = {}) => {
+        if (Object.keys(files).length) input(dest, enter, Object.entries(files).map(([path, text]) => row(dest, path, text)).join(""), index)
+        return input(dest, ["write-tree"], "", index)
+      }
+      let base = sh(dest, "rev-parse", "HEAD")
+      input(dest, ["read-tree", base], "", index)
+      if (committed) base = sh(dest, "commit-tree", stage(committed), "-p", base, "-m", "there first")
+      const before = stage(staged)
+      const after = stage(change)
+      const head = how === "committed" ? sh(dest, "commit-tree", after, "-p", base, "-m", "there") : base
+      const made = { head, index: sh(dest, "commit-tree", how === "edited" ? before : after, "-p", head, "-m", "x"), work: sh(dest, "commit-tree", after, "-p", head, "-m", "x") }
+      for (const [ref, commit] of Object.entries(made)) sh(dest, "update-ref", `refs/mako/${ref}`, commit)
+      const bundle = join(scratch, "back.bundle")
+      sh(dest, "bundle", "create", "--quiet", bundle, "refs/mako/head", "refs/mako/index", "refs/mako/work")
+      for (const ref of Object.keys(made)) sh(dest, "update-ref", "-d", `refs/mako/${ref}`)
+      const bytes = await readFile(bundle)
+      return { index, after, bundle, back: { version: 1 as const, sha256: createHash("sha256").update(bytes).digest("hex"), bytes: bytes.length, ...made, branch: sh(dest, "rev-parse", "--abbrev-ref", "HEAD") } }
+    }
     await Promise.all(changes.map(async ([name, change, how, held, committed, staged], at) => {
       const dest = join(root, `shared-${at}`)
       execFileSync("git", ["clone", "--quiet", shared, dest], { stdio: "ignore" })
       const scratch = await mkdtemp(join(root, "shared-out-"))
       const out = await captureMoveCheckpoint(git, dest, scratch)
       assert.equal(out.trees.work, sh(dest, "rev-parse", "HEAD^{tree}"), `${name}: nothing was changed here`)
-      // What the machine's disk, which holds both, made of it.
-      const index = { GIT_INDEX_FILE: join(scratch, "machine.index") }
-      let base = sh(dest, "rev-parse", "HEAD")
-      input(dest, ["read-tree", base], "", index)
-      if (committed) {
-        input(dest, enter, Object.entries(committed).map(([path, text]) => row(dest, path, text)).join(""), index)
-        base = sh(dest, "commit-tree", input(dest, ["write-tree"], "", index), "-p", base, "-m", "there first")
-      }
-      if (staged) input(dest, enter, Object.entries(staged).map(([path, text]) => row(dest, path, text)).join(""), index)
-      const before = input(dest, ["write-tree"], "", index)
-      input(dest, enter, Object.entries(change).map(([path, text]) => row(dest, path, text)).join(""), index)
-      const after = input(dest, ["write-tree"], "", index)
-      const head = how === "committed" ? sh(dest, "commit-tree", after, "-p", base, "-m", "there") : base
-      const made = { head, index: sh(dest, "commit-tree", how === "edited" ? before : after, "-p", head, "-m", "x"), work: sh(dest, "commit-tree", after, "-p", head, "-m", "x") }
-      for (const [ref, commit] of Object.entries(made)) sh(dest, "update-ref", `refs/mako/${ref}`, commit)
-      const bundle = join(scratch, "back.bundle")
-      sh(dest, "bundle", "create", "--quiet", bundle, "refs/mako/head", "refs/mako/index", "refs/mako/work")
-      const bytes = await readFile(bundle)
-      const back = { version: 1 as const, sha256: createHash("sha256").update(bytes).digest("hex"), bytes: bytes.length, ...made, branch: "main" }
+      const { index, after, bundle, back } = await fromCloud(dest, scratch, { change, how, committed, staged })
       if (held instanceof Object) {
         const fix = Array.isArray(held) ? { kind: "commit", there: held } : { kind: "rename", there: held.rename }
         const found = async () => [sh(dest, "rev-parse", "HEAD"), sh(dest, "status", "--porcelain"), await readFile(join(dest, "a.txt"), "utf8"), await readdir(dest)]
@@ -513,6 +516,100 @@ try {
         await assert.rejects(verifyMoveCheckpoint(git, dest, back), { kind: "mismatch", message: /the files differ/ })
       }
     }))
+    // What the lay kept decides only while the checkout is still what it describes. Once the file was put back, however
+    // that was done and whether or not anything looked meanwhile, what's typed next is of the file put there.
+    const one = { "a.txt": "lower" }, pair = { "A.txt": "upper", ...one }, folders = { "Src/one": "1", "src/two": "2" }
+    const oneFolder = { "src/two": null, "Src/two": "2" }
+    const lay = async (dest: string, there: Parameters<typeof fromCloud>[2]) => {
+      const { bundle, back } = await fromCloud(dest, await mkdtemp(join(root, "since-out-")), there)
+      await applyMoveCheckpoint(git, dest, bundle, back, { replace: true })
+      return back
+    }
+    const stage = (dest: string, files: Change) => input(dest, enter, Object.entries(files).map(([path, text]) => row(dest, path, text)).join(""))
+    const record = (dest: string) => join(dest, ".git", "mako-shared-names.json")
+    const added = { change: { "A.txt": "cloud" } }, gone = { change: { "a.txt": null } }
+    type Since = { name: string; base: Change; there: Parameters<typeof fromCloud>[2]; here: (dest: string) => string | void | Promise<void>; types?: string; leaves: Change; runs?: string }
+    const since: Since[] = [
+      { name: "nothing", base: one, there: added, here: () => undefined, leaves: { "A.txt": "cloud" } },
+      { name: "only typed over", base: one, there: added, here: () => undefined, types: "a.txt", leaves: { "A.txt": "typed" } },
+      { name: "restored", base: one, there: added, here: (dest) => sh(dest, "restore", "a.txt"), types: "a.txt", leaves: { "a.txt": "typed" } },
+      { name: "restored, the other deleted there", base: pair, there: gone, here: (dest) => sh(dest, "restore", "a.txt"), types: "a.txt", leaves: { "a.txt": "typed" } },
+      { name: "restored, the other edited there", base: pair, there: added, here: (dest) => sh(dest, "restore", "."), types: "a.txt", leaves: { "a.txt": "typed" } },
+      { name: "reset", base: one, there: added, here: (dest) => sh(dest, "reset", "--quiet", "--hard"), types: "a.txt", leaves: { "a.txt": "typed" } },
+      { name: "stashed, then another branch", base: one, there: added, here: (dest) => { sh(dest, "stash", "--quiet", "--include-untracked"); sh(dest, "switch", "--quiet", "--create", "other") }, types: "a.txt", leaves: { "a.txt": "typed" } },
+      { name: "restored after a commit of another file", base: one, there: added, here: async (dest) => { await writeFile(join(dest, "b.txt"), "b"); sh(dest, "add", "b.txt"); sh(dest, "commit", "--quiet", "-m", "b"); sh(dest, "restore", "a.txt") }, types: "a.txt", leaves: { "a.txt": "typed" } },
+      { name: "deleted, then restored", base: one, there: added, here: async (dest) => { await rm(join(dest, "a.txt")); sh(dest, "restore", "a.txt") }, types: "a.txt", leaves: { "a.txt": "typed" } },
+      { name: "renamed on disk", base: one, there: added, here: async (dest) => { await rename(join(dest, "A.txt"), join(dest, "t")); await rename(join(dest, "t"), join(dest, "a.txt")) }, types: "a.txt", leaves: { "a.txt": "typed" } },
+      { name: "carried to another branch", base: pair, there: added, here: (dest) => sh(dest, "switch", "--quiet", "--create", "other"), types: "a.txt", leaves: { "A.txt": "typed" } },
+      { name: "made runnable", base: pair, there: added, here: (dest) => chmod(join(dest, "a.txt"), 0o755), leaves: { "A.txt": "cloud" }, runs: "A.txt" },
+      { name: "made runnable and typed over", base: pair, there: added, here: (dest) => chmod(join(dest, "a.txt"), 0o755), types: "a.txt", leaves: { "A.txt": "typed" }, runs: "A.txt" },
+      { name: "made runnable, neither edited", base: pair, there: { change: { "b.txt": "b" } }, here: async (dest) => { await rm(record(dest), { force: true }); await chmod(join(dest, "a.txt"), 0o755) }, leaves: { "b.txt": "b", "a.txt": "lower" }, runs: "a.txt" },
+      { name: "its folder and the other made one", base: folders, there: { change: { "src/new": "n" } }, here: (dest) => { stage(dest, oneFolder); sh(dest, "commit", "--quiet", "-m", "one folder") }, leaves: { "Src/new": "n" } },
+      { name: "a branch with one of the two folders", base: folders, there: { change: { "src/new": "n" } }, here: (dest) => { const tree = input(dest, ["write-tree"], ""); stage(dest, oneFolder); const only = sh(dest, "commit-tree", sh(dest, "write-tree"), "-p", "HEAD", "-m", "one"); input(dest, ["read-tree", tree], ""); sh(dest, "branch", "only", only); sh(dest, "switch", "--quiet", "only") }, leaves: { "Src/new": "n" } },
+      { name: "laid again by an older Mako", base: pair, there: added, here: async (dest) => { const was = await readFile(record(dest)).catch(() => undefined); await lay(dest, { change: { "a.txt": "second" } }); if (was) await writeFile(record(dest), was) }, leaves: { "a.txt": "second" } },
+      // The commit's own text, which the cloud put back over what it staged, is in no commit here once that's amended.
+      { name: "its commit amended and cleaned away", base: pair, there: { change: { "A.txt": "upper" }, staged: { "A.txt": "staged" } }, here: (dest) => cleaned(dest), leaves: { "A.txt": "upper" } },
+      { name: "its commit amended and cleaned away, unheld", base: pair, there: { change: { "A.txt": "upper" }, staged: { "A.txt": "staged" } }, here: (dest) => { sh(dest, "update-ref", "-d", "refs/worktree/mako/shared-names"); cleaned(dest) }, leaves: {} },
+    ]
+    function cleaned(dest: string) {
+      sh(dest, "commit", "--quiet", "--amend", "-m", "amended")
+      sh(dest, "reflog", "expire", "--expire=now", "--all")
+      sh(dest, "gc", "--prune=now", "--quiet")
+    }
+    await Promise.all(since.flatMap((each) => [false, true].map(async (looked) => {
+      const said = `${each.name}${looked ? ", looked at meanwhile" : ""}`
+      const dest = await mkdtemp(join(root, "since-"))
+      sh(root, "init", "--quiet", dest)
+      sh(dest, "config", "user.name", "T")
+      sh(dest, "config", "user.email", "t@t")
+      stage(dest, { ...each.base, "z.txt": "z" })
+      sh(dest, "commit", "--quiet", "-m", "base")
+      sh(dest, "reset", "--quiet", "--hard")
+      const capture = async () => captureMoveCheckpoint(git, dest, await mkdtemp(join(root, "since-leaves-")))
+      await lay(dest, each.there)
+      await each.here(dest)
+      if (looked) await capture()
+      if (each.types) await writeFile(join(dest, each.types), "typed")
+      const { file, trees } = await capture()
+      sh(dest, "bundle", "unbundle", file)
+      const left = sh(dest, "diff-tree", "-r", "--no-renames", "HEAD", trees.work).split("\n").filter(Boolean).map((line) => {
+        const [about = "", path = ""] = line.split("\t")
+        const [, mode, , object = "", how] = about.split(" ")
+        return [path, how === "D" ? null : `${mode === "100755" ? "x " : ""}${sh(dest, "cat-file", "-p", object)}`]
+      })
+      assert.deepEqual(Object.fromEntries(left), Object.fromEntries(Object.entries(each.leaves).map(([path, text]) => [path, each.runs === path ? `x ${text}` : text])), said)
+    })))
+    // Put back by hand, which Git never sees, and looked at while it was: over for good all the same, for that name alone.
+    {
+      const dest = await mkdtemp(join(root, "since-"))
+      execFileSync("git", ["clone", "--quiet", shared, dest], { stdio: "ignore" })
+      stage(dest, { "c.txt": "c" })
+      sh(dest, "-c", "user.name=T", "commit", "--quiet", "-m", "c")
+      sh(dest, "reset", "--quiet", "--hard")
+      await lay(dest, { change: { "A.txt": "cloud", "C.txt": "cloud c" } })
+      const leaves = async () => { const { trees, file } = await captureMoveCheckpoint(git, dest, await mkdtemp(join(root, "since-leaves-"))); sh(dest, "bundle", "unbundle", file); return sh(dest, "diff-tree", "-r", "--no-renames", "--name-status", "HEAD", trees.work).replaceAll("\t", " ") }
+      assert.equal(await leaves(), "M A.txt\nA C.txt")
+      await writeFile(join(dest, "C.txt"), "c")
+      assert.equal(await leaves(), "M A.txt", "as the index has it")
+      await writeFile(join(dest, "C.txt"), "typed")
+      assert.equal(await leaves(), "M A.txt\nM c.txt", "what's typed next is of the file put back")
+      await writeFile(join(dest, "C.txt"), "cloud c")
+      assert.equal(await leaves(), "M A.txt\nM c.txt", "and stays its own, whatever it holds")
+      await lay(dest, { change: { "C.txt": "cloud again" } })
+      assert.equal(await leaves(), "A C.txt", "until the cloud's work is laid again")
+    }
+    // Git refusing to write the files leaves the record of what's still there.
+    {
+      const dest = await mkdtemp(join(root, "since-"))
+      execFileSync("git", ["clone", "--quiet", shared, dest], { stdio: "ignore" })
+      await lay(dest, added)
+      const was = await readFile(record(dest), "utf8")
+      const { bundle, back } = await fromCloud(dest, await mkdtemp(join(root, "since-out-")), { change: { "a.txt": "other" } })
+      git.before = async ({ cwd, args }) => { if (cwd === dest && args.includes("checkout")) throw new Error("Git refused") }
+      await assert.rejects(applyMoveCheckpoint(git, dest, bundle, back, { replace: true }), /Git refused/)
+      git.before = undefined
+      assert.equal(await readFile(record(dest), "utf8"), was)
+    }
     // A worktree made for a Thread is taken away again while it's as Git laid it, though Git calls one of the two changed.
     const fresh = join(root, "shared-fresh")
     const created = await createMoveWorktree(git, shared, fresh)

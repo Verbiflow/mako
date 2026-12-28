@@ -768,17 +768,21 @@ try {
   // One disk file for `A.txt` and `a.txt`, and more of the cloud's texts than it can hold in no commit: the Thread stays
   // there with nothing written here, its agent is asked to commit them, and then it comes with every text kept.
   if (existsSync(join(root, "place-volume".toUpperCase()))) {
-    const cases: Array<[string, committed: Record<string, string>, edited: Record<string, string>, mine: string | undefined, there: string[] | undefined, renamed?: Record<string, string | null>]> = [
+    const cases: Array<[string, committed: Record<string, string>, edited: Record<string, string | null>, mine: string | undefined, there: string[] | undefined, renamed?: Record<string, string | null>]> = [
       ["both", {}, { "A.txt": "cloud upper\n", "a.txt": "cloud lower\n" }, undefined, ["A.txt", "a.txt"]],
       // The one in no commit takes the disk, and the other is the commit's.
       ["committed", { "a.txt": "cloud lower\n" }, { "A.txt": "cloud upper\n" }, undefined, undefined],
+      ["gone", {}, { "a.txt": null }, undefined, undefined],
+      ["second", {}, { "A.txt": "cloud upper\n" }, undefined, undefined],
       ["mine", {}, { "A.txt": "cloud upper\n" }, "the person's\n", ["A.txt"]],
       // Git here can't read three names for one file, so nothing is written until the cloud renames all but one.
       ["three", { "A.txt": "cloud upper\n", "a.TXT": "cloud third\n" }, {}, "the person's\n", ["A.txt", "a.TXT", "a.txt"], { "A.txt": null, "upper.txt": "cloud upper\n", "a.TXT": null, "third.txt": "cloud third\n" }],
     ]
     for (const windows of [true, false]) for (const [label, committed, edited, mine, there, renamed] of cases) {
+      // A second name is new to this checkout, which Windows can't take at all.
+      if (windows && label === "second") continue
       const name = `lost-${label}-${windows ? "windows" : "home"}`
-      const s = setup(name, { ...windows && { at: `C:\\work\\${name}` }, twin: "A.txt" })
+      const s = setup(name, { ...windows && { at: `C:\\work\\${name}` }, ...label !== "second" && { twin: "A.txt" } })
       writeFileSync(join(s.checkout, "a.txt"), "one\n")
       await s.sentNow()
       if (windows) s.forward((plan) => ({ ...plan, cloudRoot: "/home/mako/repos/octocat/hello-world" }))
@@ -809,7 +813,7 @@ try {
       if (mine) writeFileSync(join(s.checkout, "a.txt"), mine)
       /** Every text on this disk or in this checkout's commit or index. */
       const texts = () => new Set([readFileSync(join(s.checkout, "a.txt"), "utf8"), ...["HEAD:A.txt", "HEAD:a.txt", ":A.txt", ":a.txt", ...renamed ? ["HEAD:upper.txt", "HEAD:third.txt"] : []].flatMap((each) => execFileSync("git", ["ls-files", "--with-tree=HEAD", "--", each.slice(each.indexOf(":") + 1)], { cwd: s.checkout, encoding: "utf8" }) ? [execFileSync("git", ["cat-file", "-p", each], { cwd: s.checkout, encoding: "utf8" })] : [])])
-      const cloud = [...Object.values(committed), ...Object.values(edited)]
+      const cloud = [...Object.values(committed), ...Object.values(edited)].filter((text) => text !== null)
       if (there) {
         const before = [...texts(), sh(s.checkout, "rev-parse", "HEAD"), sh(s.checkout, "status", "--short")]
         const id = move()
@@ -828,10 +832,17 @@ try {
       const here = [...texts()]
       for (const text of [...cloud, ...mine ? [mine] : []]) assert.ok(here.some((each) => each.includes(text)), `${name}: ${JSON.stringify(text)} is kept, on disk or in a commit`)
       if (!there) {
-        assert.equal(readFileSync(join(s.checkout, "a.txt"), "utf8"), "cloud upper\n", `${name}: the text in no commit has the disk`)
+        assert.equal(readFileSync(join(s.checkout, "a.txt"), "utf8"), label === "gone" ? "one\n" : "cloud upper\n", `${name}: the text in no commit has the disk`)
         // Moved out again, it's still `A.txt`'s, though Git's index has both names and the disk one file.
         const { trees } = await captureMoveCheckpoint(git, s.checkout, mkdtempSync(join(s.folder, "out-again-")))
         assert.equal(trees.work, tree[1], `${name}: it leaves as the cloud had it`)
+        // The person puts `a.txt` back, and edits it later: that's an edit of `a.txt`, and the cloud's file isn't sent again.
+        sh(s.checkout, "restore", "a.txt")
+        writeFileSync(join(s.checkout, "a.txt"), "the person's later edit\n")
+        const later = await captureMoveCheckpoint(git, s.checkout, mkdtempSync(join(s.folder, "out-later-")))
+        sh(s.checkout, "bundle", "unbundle", later.file)
+        assert.equal(sh(s.checkout, "diff-tree", "-r", "--no-renames", "--name-status", "HEAD", later.trees.work), "M\ta.txt", `${name}: only what the person edited`)
+        assert.equal(sh(s.checkout, "cat-file", "-p", `${later.trees.work}:a.txt`), "the person's later edit", name)
       }
     }
   }
