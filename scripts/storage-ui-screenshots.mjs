@@ -61,7 +61,9 @@ try {
       assert.doesNotMatch(text, /Under 30\.0 GB free\. Mako frees/, "a disk with room isn't warned about")
       assert.match(text, /Safe to remove now .*Needs your OK .*Kept/, "each class, with its total")
       assert.match(text, /Biggest Threads .*phone-open-2/)
-      assert.match(text, /Freed 14\.2 GB when the disk ran low/)
+      assert.match(text, /Folder sizes are estimates/)
+      assert.match(text, /Review folders/)
+      assert.match(text, /Freed about 14\.2 GB when the disk ran low/)
       assert.match(text, /Free space when the disk runs low/)
     })
     await shot(`storage-now-preview-${theme}.png`, `theme=${theme}&open=now`, (text) => {

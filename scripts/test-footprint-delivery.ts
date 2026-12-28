@@ -136,7 +136,10 @@ async function shiver() {
     roots: (thread) => roots.get(thread) ?? {},
     working: () => working,
     ended: (thread) => thread === finished,
-    measure: async (path) => ({ bytes: sizes.get(path) ?? 0, largest: [{ path: `${path}/target`, bytes: (sizes.get(path) ?? 0) * 0.8 }] }),
+    measure: async ({ scratch = "" }) => {
+      const bytes = sizes.get(scratch) ?? 0
+      return { bytes, parts: { scratch: bytes, data: 0, worktree: 0 }, largest: [{ path: `${scratch}/target`, bytes: bytes * 0.8 }], logical: bytes, partial: false, lengths: false }
+    },
   })
   await footprints.pass()
   sizes.set(`/s/${writer}`, 21 * GB).set(`/s/${finished}`, 22 * GB)
@@ -172,7 +175,7 @@ try {
   {
     // A line not yet heard survives a restart, and is heard once after it.
     const { file, writer } = await shiver()
-    const again = new ThreadFootprints({ file, threads: async () => [writer], roots: () => ({}), working: () => [], measure: async () => ({ bytes: 0, largest: [] }) })
+    const again = new ThreadFootprints({ file, threads: async () => [writer], roots: () => ({}), working: () => [], measure: async () => assert.fail("nothing should be measured on restart") })
     assert.equal((await again.notices(writer)).length, 1, "kept across a restart until heard")
     assert.deepEqual(await again.notices(writer), [], "then heard once")
   }

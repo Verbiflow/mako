@@ -156,7 +156,7 @@ test("free space under its line (50 GB, or 5% of a big disk) is noticed once per
   await storage.watch()
   assert.deepEqual(notices(), [{
     type: "notice", level: "info",
-    message: "This Mac has 93.0 GB free. The Threads keeping the most: Render the trailer 41.0 GB, Rust port 17.2 GB, Audio stems 9.8 GB.",
+    message: "This Mac has 93.0 GB free. Largest Threads by estimated size: Render the trailer 41.0 GB, Rust port 17.2 GB, Audio stems 9.8 GB.",
     action: { label: "Review storage", does: "open-storage" },
   }], "under the line: one calm notice naming the three biggest Threads, with the one place that frees space")
   for (const left of [90, 80, 60, 48]) {
@@ -175,7 +175,7 @@ test("free space under its line (50 GB, or 5% of a big disk) is noticed once per
   await low.watch()
   assert.equal(notices().length, 3, "under the low line, the low-disk pass says it, once")
   assert.equal(notices()[2]!.type === "notice" && notices()[2]!.level, "error")
-  assert.match(notices()[2]!.type === "notice" ? notices()[2]!.message : "", /^This Mac has 29\.0 GB free\. The Threads keeping the most: Render the trailer 41\.0 GB/, "naming the biggest Threads too")
+  assert.match(notices()[2]!.type === "notice" ? notices()[2]!.message : "", /^This Mac has 29\.0 GB free\. Largest Threads by estimated size: Render the trailer 41\.0 GB/, "naming the biggest Threads too")
   free = 130 * GB
   await low.watch()
   free = 93 * GB

@@ -721,9 +721,22 @@ Thread working in the main checkout has no worktree of its own, so nothing of th
 Walking a tree costs a stat of every entry, so a pass every ten minutes walks only the Threads with a turn at work now,
 and each once more after its turn ends, for what it wrote until then. A quiet Thread is never walked again. A Thread
 whose files a removal took is walked at the next pass, and a first start walks the Threads never measured a dozen at a
-time. Every walk runs on the tree-walk worker, counting allocated blocks, or a file's size where the disk reports none
-(some Windows and network volumes). What a pass found is kept in `thread-footprints.json` beside the scratch
-registries, so a restart walks nothing again; a Thread with no root left here is forgotten.
+time. The tree-walk worker streams those same roots together. It keeps the three biggest entries and counts a
+hard-linked file once across the roots, at the first name seen, using exact device and inode numbers. It skips links
+to other paths and the worktree's top-level `.git`. It records file lengths by name separately from the block estimate.
+A sparse file with zero blocks adds zero on Unix. Windows uses file lengths because Node has no allocation count there.
+A pass reads up to 500,000 entries through 96 levels and tracks up to 32,768 multiply linked files. Unreadable entries
+and work past a limit leave a partial estimate. A partial count cannot rearm a warning by appearing to shrink.
+`thread-footprints.json` keeps the result beside the scratch registries. Older estimates stay until the next usual
+pass. A Thread with no root left here is forgotten.
+
+Block counts can include the same data in several clones. For a Mac estimate of 20 GB or more the worker can ask
+`mako-file-events --private-sizes` about the first 128 single-link files of at least 1 MiB each, in one batch with
+a one-second timeout. It reads only metadata. The helper asks for private size, identity, change time and link count
+together. Missing fields, changed files and unsupported systems contribute nothing to the sample or its coverage.
+Only the agent gets the sample breakdown, with no extrapolation. External links, snapshots, open files and blocks
+shared within the selection all affect actual recovery. Neither these estimates nor the folder sizes in Maintenance
+predict the space a removal will free. They have no say in retention, scratch budgets, restore limits or removal.
 
 A Thread's footprint is told of in steps: 20 GB, then each doubling (40, 80, 160 GB…), as the person asked on
 2026-12-25, after a PC was down to 21 GB free with most of it in Threads' scratch. A Thread that reaches a step is a
@@ -738,7 +751,8 @@ finished. The Thread that started it, its siblings, an idle Thread and a closed 
 person's notice names them. It hears one line on its next turn, through Mako's note (`makoNote`'s notices), which
 every harness's prompt carries the same way:
 
-> Storage: this Thread's own files on this computer reached 21.4 GB (scratch 18.2 GB, worktree 3.2 GB). Largest:
+> Storage: this Thread's own files on this computer reached about 21.4 GB (scratch 18.2 GB, worktree 3.2 GB). Shared blocks
+> count toward this estimate. Removing files may free less. Largest:
 > …/scratch/target (12.1 GB), …/scratch/models (4.0 GB). Delete with your shell what your work no longer needs (old
 > builds, downloaded models, renders) and keep what it still uses. You'll hear this again only past 40.0 GB.
 
@@ -746,14 +760,14 @@ The line is kept with the footprint until a turn takes it, so a restart neither 
 `scripts/test-footprint-delivery.ts` sends it through LiveConversations and each harness's own input serializer.
 
 The person hears of the same crossings once per pass, in one calm notice on the desk, however many Threads crossed:
-"Render the trailer now keeps 21.4 GB on this Mac (scratch 18.2 GB, worktree 3.2 GB). Mako removes nothing unless you
-choose to." Several are named in the same sentence, three at most. Its one button, Review storage, opens Settings ›
+"Estimated storage on this Mac: Render the trailer 21.4 GB (scratch 18.2 GB, worktree 3.2 GB). Removing shared files
+may free less." Several are named in the same sentence, three at most. Its one button, Review storage, opens Settings ›
 Maintenance, which lists each Thread's roots and removes what the person picks; nothing goes by itself (*Waste*, above).
 A notice reaches the windows open then; one that missed it still finds the sizes in Settings.
 
 Free space gets the same once-per-step treatment (`MakoStorage.watch`, every ten minutes). Under its line (50 GB, or 5%
 of a disk over a TB, at most 100 GB: `diskNoticeBytes`) the person hears once that space is getting low, with the
-three Threads keeping the most by their own footprint: "This Mac has 93.0 GB free. The Threads keeping the most: Render
+three Threads keeping the most by their own footprint: "This Mac has 93.0 GB free. Largest Threads by estimated size: Render
 the trailer 41.0 GB, Rust port 17.2 GB, Audio stems 9.8 GB." Each halving below the line is a step of its own, down to
 the low line, where the low-disk pass's own notice speaks, naming the same Threads. The step is kept in
 `storage-notices.json`, so a restart says nothing again; free space climbing a quarter back over the step lets it be

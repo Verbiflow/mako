@@ -1,13 +1,14 @@
 import assert from "node:assert/strict"
 import { randomUUID } from "node:crypto"
-import { mkdir, mkdtemp, realpath, writeFile } from "node:fs/promises"
+import { link, lstat, mkdir, mkdtemp, realpath, symlink, truncate, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { after, test } from "node:test"
 import { ThreadIdSchema, type ThreadId } from "@mako/host/contracts/thread-identity"
 import { footprintNoticeWords, footprintStep, nextFootprintStep } from "@mako/host/contracts/thread-footprint"
 import { ThreadFootprints, type FootprintRoots } from "@mako/host/workspaces/thread-footprints"
-import { TreeWalks, type FolderFootprint } from "@mako/host/workspaces/tree-walks"
+import { TreeWalks } from "@mako/host/workspaces/tree-walks"
+import { footprintBytes, footprintWalk } from "@mako/host/workspaces/footprint-walk"
 import { removeScratch } from "./lib/remove-scratch.mjs"
 
 /**
@@ -27,11 +28,37 @@ test("the worker counts a folder's files, names its biggest entries and leaves o
   await writeFile(join(folder, "target", "debug", "big.bin"), Buffer.alloc(3 * MB, 1))
   await writeFile(join(folder, "model.glb"), Buffer.alloc(2 * MB, 1))
   await writeFile(join(folder, ".git", "pack"), Buffer.alloc(4 * MB, 1))
-  const found = await walks.footprint(folder, { skip: [".git"] })
+  const found = await walks.footprint({ worktree: folder })
   assert.ok(found.bytes >= 5 * MB && found.bytes < 6 * MB, `the checkout's own files without Git's metadata: ${found.bytes}`)
   assert.deepEqual(found.largest.map((entry) => entry.path), [join(folder, "target"), join(folder, "model.glb")], "biggest first, each by its absolute path")
   assert.ok(found.largest[0]!.bytes >= 3 * MB)
-  assert.deepEqual(await walks.footprint(join(root, "missing")), { bytes: 0, largest: [] }, "a root that isn't there holds nothing")
+  assert.equal((await walks.footprint({ scratch: join(root, "missing") })).bytes, 0, "a root that isn't there holds nothing")
+})
+
+test("one stat per name counts links across roots once, respects holes and stops at its bounds", async () => {
+  const scratch = join(root, "scratch"), worktree = join(root, "linked")
+  await mkdir(scratch)
+  await mkdir(worktree)
+  const file = join(scratch, "file"), sparse = join(worktree, "sparse")
+  await writeFile(file, Buffer.alloc(MB, 7))
+  await link(file, join(worktree, "alias"))
+  await link(file, join(root, "outside"))
+  await writeFile(sparse, "")
+  await truncate(sparse, 16 * MB)
+  await symlink(root, join(worktree, "loop"), "junction")
+  const found = await walks.footprint({ scratch, worktree })
+  const stats = await Promise.all([scratch, worktree, file, sparse].map((path) => lstat(path)))
+  assert.equal(found.logical, 18 * MB)
+  assert.equal(found.bytes, found.lengths ? 17 * MB : stats.reduce((n, info) => n + info.blocks * 512, 0))
+  assert.equal(found.partial, false)
+  assert.equal(footprintBytes(123n, 0n, false), 0)
+  assert.equal(footprintBytes(123n, 0n, true), 123)
+  const stopped = await footprintWalk({ scratch }, 1)
+  assert.equal(stopped.partial, true)
+  assert.equal(stopped.logical, 0)
+  const capped = await footprintWalk({ scratch, worktree }, 20, 0)
+  assert.equal(capped.partial, true)
+  assert.equal(capped.bytes, found.bytes - (found.lengths ? MB : stats[2]!.blocks * 512))
 })
 
 /** A world of Threads whose roots the test sizes, counting each measurement. */
@@ -47,10 +74,12 @@ function world() {
     roots: (thread) => roots.get(thread) ?? {},
     working: () => working,
     title: (thread) => `Thread ${thread.slice(0, 4)}`,
-    measure: async (path): Promise<FolderFootprint> => {
-      measured.push(path)
-      const bytes = sizes.get(path) ?? 0
-      return { bytes, largest: bytes ? [{ path: join(path, "out"), bytes }] : [] }
+    measure: async (paths) => {
+      measured.push(...Object.values(paths))
+      const size = (path?: string) => sizes.get(path ?? "") ?? 0
+      const parts = { scratch: size(paths.scratch), data: size(paths.data), worktree: size(paths.worktree) }
+      const bytes = parts.scratch + parts.data + parts.worktree
+      return { bytes, parts, largest: [], logical: bytes, partial: false, lengths: false }
     },
   })
   return {
@@ -157,6 +186,31 @@ test("crossing 20 GB is said once, staying above it isn't, 40 GB is, and a resta
   assert.deepEqual(await restarted.pass(), [], "nothing more until 80 GB")
 })
 
+test("a partial pass cannot rearm a warning and the sample never stands for the entire Thread", async () => {
+  const thread = id(), file = join(root, randomUUID())
+  let partial = false
+  const make = () => new ThreadFootprints({
+    file,
+    threads: async () => [thread],
+    working: () => [thread],
+    roots: () => ({ worktree: "/checkout" }),
+    measure: async () => {
+      const bytes = partial ? GB : 22 * GB
+      return { bytes, parts: { data: 0, scratch: 0, worktree: bytes }, largest: [], partial, logical: 30 * GB, lengths: false,
+        sharing: { covered: GB, privateBytes: 0 } }
+    },
+  })
+  const first = make()
+  assert.equal((await first.pass()).length, 1)
+  assert.match((await first.notices(thread))[0]!, /Of 1\.0 GB checked for sharing, about 0\.0 GB was private file data/)
+  partial = true
+  await first.pass()
+  const again = make()
+  assert.equal((await again.list())[0]?.partial, true)
+  partial = false
+  assert.deepEqual(await again.pass(), [])
+})
+
 test("a Thread that cleans up well under its step hears of it again only when it grows back", async () => {
   const w = world()
   const thread = id()
@@ -187,11 +241,13 @@ test("a big quiet Thread first measured is taken as it stands, without a crossin
   assert.deepEqual(await footprints.pass(), [])
 })
 
-test("the person's notice names the Threads that crossed in one sentence, and says nothing is removed", () => {
+test("the person's notice names the Threads that crossed in one sentence, and distinguishes sizes from savings", () => {
   const crossing = (title: string, gb: number, worktree = 0) => ({ footprint: { thread: id(), title, bytes: gb * GB, parts: { scratch: (gb - worktree) * GB, data: 0, worktree: worktree * GB }, largest: [], measuredAt: 0, step: footprintStep(gb * GB) } })
+  const partial = crossing("Linked", 22)
+  assert.match(footprintNoticeWords([{ footprint: { ...partial.footprint, partial: true } }]), /22.0 GB \(partial\)/)
   assert.equal(footprintNoticeWords([crossing("Render the trailer", 21.4, 3.2)]),
-    "Render the trailer now keeps 21.4 GB on this Mac (scratch 18.2 GB, worktree 3.2 GB). Mako removes nothing unless you choose to.")
+    "Estimated storage on this Mac: Render the trailer 21.4 GB (scratch 18.2 GB, worktree 3.2 GB). Removing shared files may free less.")
   assert.equal(footprintNoticeWords([crossing("Render the trailer", 41), crossing("Rust port", 20.5), crossing("", 22), crossing("Stems", 20.1), crossing("Maps", 20.2)]),
-    "Render the trailer now keeps 41.0 GB, Rust port 20.5 GB, A Thread 22.0 GB, and 2 more on this Mac. Mako removes nothing unless you choose to.",
+    "Estimated storage on this Mac: Render the trailer 41.0 GB, Rust port 20.5 GB, A Thread 22.0 GB, and 2 more. Removing shared files may free less.",
     "several in one pass: one notice, the first three named")
 })

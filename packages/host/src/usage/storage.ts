@@ -417,7 +417,7 @@ export class MakoStorage {
         this.#deps.emit({
           type: "notice",
           level: "info",
-          message: `The disk was nearly full, so Mako freed ${gigabytes(freed.freedBytes)}: ${describeRemoved(freed.removed)}.`,
+          message: `The disk was nearly full, so Mako freed about ${gigabytes(freed.freedBytes)}: ${describeRemoved(freed.removed)}.`,
           action: { label: "See what went", does: "open-storage" },
         })
       }

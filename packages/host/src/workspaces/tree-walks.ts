@@ -1,3 +1,4 @@
+import type { FootprintRoots } from "./thread-footprints.js"
 import { Worker } from "node:worker_threads"
 import { z } from "zod"
 import { workerLimits } from "../base/worker-limits.js"
@@ -18,9 +19,13 @@ const CheckoutWalkSchema = z.lazy(() => z.object({
 }))
 
 const AllocatedSchema = z.lazy(() => z.number())
-const FootprintSchema = z.lazy(() => z.object({ bytes: z.number(), largest: z.array(z.object({ path: z.string(), bytes: z.number() })) }))
-/** A folder's allocated bytes and its biggest entries (`tree-walk-worker.ts`); a missing folder holds nothing. */
-export type FolderFootprint = z.infer<typeof FootprintSchema>
+const FootprintSchema = z.lazy(() => z.object({
+  bytes: z.number(), parts: z.object({ scratch: z.number(), data: z.number(), worktree: z.number() }),
+  largest: z.array(z.object({ path: z.string(), bytes: z.number() })).max(3),
+  sharing: z.object({ covered: z.number(), privateBytes: z.number() }).optional(),
+  partial: z.boolean(), logical: z.number(), lengths: z.boolean(),
+}))
+export type MeasuredFootprint = z.infer<typeof FootprintSchema>
 const FolderFactsSchema = z.lazy(() => z.array(z.object({
   real: z.string().nullable(),
   keep: z.boolean(),
@@ -67,7 +72,7 @@ interface Asked {
 type Job =
   | { kind: "folders"; folders: FolderAsk[]; limit: number }
   | { kind: "allocated"; paths: string[] }
-  | { kind: "footprint"; path: string; skip: string[]; largest: number }
+  | { kind: "footprint"; roots: FootprintRoots }
   | ({ kind: "checkout" } & CheckoutWalkJob)
 
 /**
@@ -94,9 +99,9 @@ export class TreeWalks {
     return this.#ask({ kind: "allocated", paths: [...paths] }, AllocatedSchema)
   }
 
-  /** What the folder at `path` holds and its `largest` biggest entries, the top-level names in `skip` left out. */
-  async footprint(path: string, options: { skip?: readonly string[]; largest?: number } = {}): Promise<FolderFootprint> {
-    return this.#ask({ kind: "footprint", path, skip: [...options.skip ?? []], largest: options.largest ?? 3 }, FootprintSchema)
+  /** All of one Thread's roots together so a file linked between them counts once. */
+  async footprint(roots: FootprintRoots): Promise<MeasuredFootprint> {
+    return this.#ask({ kind: "footprint", roots }, FootprintSchema)
   }
 
   async checkout(job: CheckoutWalkJob): Promise<CheckoutWalk> {

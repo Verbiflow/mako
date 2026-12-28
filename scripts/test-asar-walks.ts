@@ -90,7 +90,7 @@ test("node:fs here keeps an archive open once a read meets it, so this test can 
 test("the retention passes' walks over a checkout and scratch holding archives leave none open", { skip: !countable && "no /dev/fd" }, async () => {
   const walks = new TreeWalks()
   try {
-    const footprint = await walks.footprint(root)
+    const footprint = await walks.footprint({ scratch: root })
     assert.ok(footprint.bytes > 0)
     assert.ok(await walks.allocatedBytes([root]) > 0)
     const [facts] = await walks.folders([{ path: checkout, parts: [{ path: modules }] }], 20_000)

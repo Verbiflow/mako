@@ -26,6 +26,7 @@
 // It exits when its standard input closes, so it never outlives the child that started it.
 
 #include <CoreServices/CoreServices.h>
+#include <sys/attr.h>
 #include <dispatch/dispatch.h>
 #include <errno.h>
 #include <limits.h>
@@ -479,7 +480,54 @@ static void perform(const uint8_t *bytes, size_t length) {
   }
 }
 
-int main(void) {
+// One short-lived batch from the footprint worker. No watches or directory walks. Ask for identity and
+// private data together so a replacement or a new hard link invalidates the observation.
+#if defined(ATTR_CMNEXT_PRIVATESIZE) && defined(FSOPT_NOFOLLOW_ANY)
+static int privateSizes(void) {
+  struct attrlist attrs = {
+    .bitmapcount = ATTR_BIT_MAP_COUNT,
+    .commonattr = ATTR_CMN_RETURNED_ATTRS | ATTR_CMN_DEVID | ATTR_CMN_CHGTIME | ATTR_CMN_FILEID,
+    .fileattr = ATTR_FILE_LINKCOUNT,
+    .forkattr = ATTR_CMNEXT_PRIVATESIZE,
+  };
+  struct __attribute__((packed, aligned(4))) {
+    uint32_t length;
+    attribute_set_t returned;
+    dev_t device;
+    struct timespec changed;
+    uint64_t inode;
+    uint32_t links;
+    uint64_t bytes;
+  } result;
+  for (int i = 0; i < 128; i++) {
+    char path[PATH_MAX];
+    uint32_t length;
+    if (!readWhole(&length, sizeof length)) break;
+    if (!length || length >= sizeof path || !readWhole(path, length)) return 2;
+    path[length] = 0;
+    if (getattrlist(path, &attrs, &result, sizeof result, FSOPT_NOFOLLOW_ANY | FSOPT_NOFOLLOW | FSOPT_ATTR_CMN_EXTENDED)
+        || result.length != sizeof result || result.returned.commonattr != attrs.commonattr
+        || result.returned.fileattr != attrs.fileattr || result.returned.forkattr != attrs.forkattr
+        || result.returned.volattr || result.returned.dirattr || result.links != 1) {
+      puts("unknown");
+      continue;
+    }
+    printf("%d:%llu:%lld %llu\n", result.device, result.inode,
+           result.changed.tv_sec * 1000000000LL + result.changed.tv_nsec, result.bytes);
+  }
+  return 0;
+}
+#endif
+
+int main(int argc, char **argv) {
+  if (argc != 1) {
+#if defined(ATTR_CMNEXT_PRIVATESIZE) && defined(FSOPT_NOFOLLOW_ANY)
+    if (argc == 2 && strcmp(argv[1], "--private-sizes") == 0) return privateSizes();
+#else
+    (void)argv;
+#endif
+    return 2;
+  }
   dispatch_queue_attr_t prompt = dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_SERIAL, QOS_CLASS_USER_INITIATED, 0);
   reading = dispatch_queue_create("mako.file-events.reading", prompt);
   sendingQueue = dispatch_queue_create("mako.file-events.sending", DISPATCH_QUEUE_SERIAL);
