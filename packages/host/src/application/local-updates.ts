@@ -1,3 +1,4 @@
+import { discardBuildTree, hasDependencies, replaceDependencies } from "./local-update-copy.js"
 import { hostCommand } from "../base/host-command.js"
 import { constants } from "node:fs"
 import { diskFiles } from "../base/physical-files.js"
@@ -930,14 +931,18 @@ export async function syncBuildCheckout(
   checkout: string
 ): Promise<string> {
   const files = diskFiles
+  const sourceModules = await hasDependencies(source)
   let manifest: BuildSyncManifest | null = await files
     .readFile(join(checkout, SYNC_MANIFEST), "utf8")
     .then((text) => syncManifestSchema.parse(JSON.parse(text)))
     .catch(() => null)
   if (!manifest) {
-    await files.rm(checkout, { recursive: true, force: true })
+    await discardBuildTree(checkout)
     manifest = { deps: null, entries: {} }
   }
+  // A failed sync can leave changed inputs even if the source later
+  // returns to the old signatures. Only a validated copy earns a manifest.
+  await files.rm(join(checkout, SYNC_MANIFEST), { force: true })
   await files.mkdir(checkout, { recursive: true })
 
   const locks = await Promise.all(
@@ -947,35 +952,12 @@ export async function syncBuildCheckout(
       .catch(() => null))
   )
   const deps = locks[0] === null ? null : JSON.stringify(locks)
-  const sourceModules = await files
-    .lstat(join(source, "node_modules"))
-    .then((info) => info.isDirectory())
-    .catch(() => false)
   const checkoutModules = await files
     .lstat(join(checkout, "node_modules"))
     .then((info) => info.isDirectory())
     .catch(() => false)
-  let resyncedDependencies = false
-  if (!sourceModules) {
-    await files.rm(join(checkout, "node_modules"), {
-      recursive: true,
-      force: true,
-    })
-  } else if (deps === null || manifest.deps !== deps || !checkoutModules) {
-    // No sentinel means there is nothing trustworthy to diff against; pay the
-    // whole copy rather than guess at npm's tree.
-    await files.rm(join(checkout, "node_modules"), {
-      recursive: true,
-      force: true,
-    })
-    await files.cp(join(source, "node_modules"), join(checkout, "node_modules"), {
-      recursive: true,
-      verbatimSymlinks: true,
-      mode: constants.COPYFILE_FICLONE,
-      filter: buildSourceFilter,
-    })
-    resyncedDependencies = true
-  }
+  const replace = sourceModules && (deps === null || manifest.deps !== deps || !checkoutModules)
+  if (!sourceModules) await discardBuildTree(join(checkout, "node_modules"))
 
   const scanned = await scanBuildSource(files, source)
   const newLinks: string[] = []
@@ -1010,8 +992,12 @@ export async function syncBuildCheckout(
   // A link's resolution is fixed by its location and text, so only newly
   // synced links need checking; a wholesale dependency resync revalidates its
   // tree the way the original copy did.
-  for (const link of newLinks) await checkLink(files, root, link)
-  if (resyncedDependencies) await checkDependencyLinks(checkout)
+  const validate = async () => {
+    for (const link of newLinks) await checkLink(files, root, link)
+    if (replace) await checkDependencyLinks(checkout)
+  }
+  if (replace) await replaceDependencies(source, checkout, buildSourceFilter, validate)
+  else await validate()
 
   await writeFile(
     join(checkout, SYNC_MANIFEST),
@@ -1068,10 +1054,7 @@ export async function copyBuildSource(
   checkout: string
 ): Promise<void> {
   const files = diskFiles
-  const filter = (path: string) => {
-    const name = basename(path)
-    return !name.startsWith(".env") && !buildCaches.has(name) && !name.endsWith(".tsbuildinfo")
-  }
+  if (!await hasDependencies(source)) throw new Error("The source node_modules is missing.")
   const entries = await files.readdir(source, { withFileTypes: true })
   for (const entry of entries) {
     const config = entry.name === ".npmrc" || entry.name.startsWith(".prettier")
@@ -1083,20 +1066,20 @@ export async function copyBuildSource(
       recursive: true,
       verbatimSymlinks: true,
       mode: constants.COPYFILE_FICLONE,
-      filter,
+      filter: buildSourceFilter,
     })
   }
-  await files.cp(join(source, "node_modules"), join(checkout, "node_modules"), {
-    recursive: true,
-    verbatimSymlinks: true,
-    mode: constants.COPYFILE_FICLONE,
-    filter,
-  })
+  await replaceDependencies(source, checkout, buildSourceFilter, stageName => checkBuildLinks(checkout, stageName))
+}
+
+async function checkBuildLinks(checkout: string, stageName: string): Promise<void> {
+  const files = diskFiles
   const root = await files.realpath(checkout)
   const pending = [root]
   while (pending.length) {
     const directory = pending.pop()!
     for (const entry of await files.readdir(directory, { withFileTypes: true })) {
+      if (directory === root && entry.name === stageName) continue
       const path = join(directory, entry.name)
       if (entry.isSymbolicLink()) {
         const resolved = await files.realpath(path)
