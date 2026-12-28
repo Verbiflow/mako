@@ -497,7 +497,8 @@ the default Codex account under a temporary profile.
 ## Managed Claude Code accounts on Windows
 
 Windows junctions share directories without elevation. For `settings.json` and `CLAUDE.md`, a named login gets a
-private copy on launch. Mako keeps an existing symbolic link to the same source. It never needs permission to make
+private copy on launch. Mako keeps an existing symbolic link to the same source, even if the optional file
+is removed and later recreated. A link to another path still blocks launch. Mako never needs permission to make
 a file symlink. Even a failed attempt can briefly block another reader. On Windows build 26300 with Node 24.22.3,
 concurrent reads of a missing test file returned both `EPERM` and `EBUSY` while file symlink attempts failed.
 Without the attempts all 1,000 reads returned `ENOENT`. A file already in the account, or one edited there later,

@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto"
 import type { BigIntStats } from "node:fs"
-import { link, readFile, rename, unlink } from "node:fs/promises"
+import { link, readFile, readlink, rename, unlink } from "node:fs/promises"
+import { dirname, relative, resolve } from "node:path"
 import { stageFile } from "@mako/lazy/atomic-file"
 import { withFileLock } from "../base/file-lock.js"
 import { entryAt, pointsTo } from "../base/links.js"
@@ -38,7 +39,12 @@ export async function windowsAccountFile(
   return withFileLock(`${receipt}.lock`, async () => {
     const own = await entryAt(at)
     if (own?.isSymbolicLink()) {
-      if (!await pointsTo(at, source)) throw new Error(`Check the account link at ${at} before continuing.`)
+      // An older build's link can outlive an optional file. Only a missing
+      // source permits comparing names instead of following both paths.
+      const expected = await entryAt(source)
+        ? await pointsTo(at, source)
+        : relative(resolve(dirname(at), await readlink(at)), source) === ""
+      if (!expected) throw new Error(`Check the account link at ${at} before continuing.`)
       return readAccountFile(at)
     }
     if (own && (!own.isFile() || stamp(own) !== await readAccountFile(receipt))) return readAccountFile(at)

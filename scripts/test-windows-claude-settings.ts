@@ -2,7 +2,7 @@ import assert from "node:assert/strict"
 import fs, { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
 import { syncBuiltinESMExports } from "node:module"
 import os from "node:os"
-import { join } from "node:path"
+import { join, relative } from "node:path"
 import { mock } from "node:test"
 import { mapLimit } from "@mako/protocol/map-limit"
 import { AccountRoot } from "@mako/host/harnesses/accounts-common"
@@ -96,6 +96,25 @@ try {
   editor.mock.restore()
   syncBuiltinESMExports()
   assert.equal(await readFile(at, "utf8"), unsafe)
+  // Older builds could make a real file symlink on a machine with Developer Mode.
+  // Exercise the Windows branch with a real link on POSIX, even without that privilege on Windows.
+  if (platform.value !== "win32") {
+    await rm(at)
+    await symlink(relative(dir, source), at)
+    await launch()
+    await rm(source)
+    await launch()
+    assert.equal(await revision(), before)
+    assert.ok((await fs.lstat(at)).isSymbolicLink())
+    denied = 3
+    await assert.rejects(launch(), { code: "EPERM" })
+    await writeFile(source, unsafe)
+    await assert.rejects(launch(), /home settings override/)
+    await rm(source)
+    await rm(at)
+    await symlink(source + ".foreign", at)
+    await assert.rejects(launch(), /Check the account link/)
+  }
   assert.equal(attempts, 0)
   console.log("Windows Claude settings follow shared saves, preserve local edits and reject unsafe launches without file symlinks")
 } finally {
