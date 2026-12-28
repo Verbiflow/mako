@@ -3,12 +3,17 @@ import { mkdtemp, realpath, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { z } from "zod"
+import { Tiktoken } from "js-tiktoken/lite"
+import o200kBase from "js-tiktoken/ranks/o200k_base"
+import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
+import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js"
+import { compactToolLists } from "@mako/host/tools/compact-schema"
 import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js"
 import { MAKO_COMPUTER_SERVER, MAKO_THREAD_SERVER, withoutFieldWords } from "@mako/host/contracts/mcp-reach"
 import { antigravityAcp } from "@mako/host/harnesses/antigravity/acp"
 import { startConversationMcp } from "@mako/host/tools/conversation-mcp"
-import { listedBytes, OVERFLOW_RESERVE, type HandedServer } from "@mako/host/tools/tool-overflow"
+import { fitTools, OverflowServers, registerOverflowTools, ToolListings, listedBytes, OVERFLOW_RESERVE, type HandedServer } from "@mako/host/tools/tool-overflow"
 import { makoRegistrars } from "./lib/mako-tool-list.ts"
 
 /**
@@ -31,7 +36,70 @@ async function connect(url: string, token: string): Promise<Client> {
   return client
 }
 
+async function discovery(fieldWords: boolean) {
+  const server = new McpServer({ name: "mako", version: "test" })
+  compactToolLists(server, { fieldWords })
+  const tools = Array.from({ length: 240 }, (_, i) => ({
+    name: `read_record_${i}`,
+    description: `Read record ${i} by id.`,
+    inputSchema: { type: "object" as const, properties: { id: { type: "string" } } },
+  }))
+  const kept = [
+    { server: stdio("catalog", 0, 0), listing: { tools, bytes: listedBytes(tools), at: 0 } },
+    ...Array.from({ length: 14 }, (_, i) => ({ server: stdio("界".repeat(50) + i, 0, 0), listing: { tools: [], bytes: 0, at: 0 } })),
+  ]
+  const overflow = new OverflowServers(kept, launch, new ToolListings())
+  registerOverflowTools(server, overflow, () => "conversation")
+  const client = new Client({ name: "test", version: "1" })
+  const [a, b] = InMemoryTransport.createLinkedPair()
+  await Promise.all([server.connect(a), client.connect(b)])
+  try {
+    const bytes = listedBytes((await client.listTools()).tools)
+    console.log({ fieldWords, bytes })
+    if (!fieldWords) {
+      const encoding = new Tiktoken(o200kBase)
+      const tokens = (body: string) => encoding.encode(body).length
+      const find = async (args: { words?: string; server?: string; cursor?: number }) => text(await client.callTool({ name: "more_tools", arguments: args }))
+      const first = await find({})
+      const exact = await find({ words: "read_record_239" })
+      const broad = await find({ words: "record" })
+      const miss = await find({ words: "readrekord" })
+      console.log({ first: tokens(first), exact: tokens(exact), broad: tokens(broad), miss: tokens(miss) })
+      assert.ok(tokens(first) < 450 && tokens(broad) < 500)
+      assert.match(await find({ cursor: 240 }), /240 total.*start over/)
+      assert.equal((await client.callTool({ name: "more_tools", arguments: { cursor: -1 } })).isError, true)
+      assert.match(exact, /## catalog read_record_239[\s\S]*input:/)
+      assert.match(first, /240 total.*cursor=24/)
+      assert.match(broad, /240 total.*cursor=24/)
+      assert.match(miss, /No tool matches.*read_record_0/)
+      assert.ok(tokens(miss) < 120)
+      assert.match(await find({ server: "absent" }), /catalog/)
+      const names: string[] = []
+      let page = first
+      let total = 0
+      for (;;) {
+        total += tokens(page)
+        names.push(...Array.from(page.matchAll(/^- catalog (\w+):/gm), (match) => match[1]!))
+        const next = /cursor=(\d+)/.exec(page)
+        if (!next) break
+        assert.equal(Number(next[1]), names.length)
+        assert.ok(names.length < tools.length)
+        page = await find({ cursor: names.length })
+      }
+      assert.deepEqual(names, tools.map((tool) => tool.name))
+      console.log({ allPages: total })
+    }
+    assert.ok(bytes <= OVERFLOW_RESERVE)
+  } finally {
+    await client.close()
+    await server.close()
+    await overflow.close()
+  }
+}
+
 try {
+  await discovery(false)
+  await discovery(true)
   const conversation = "22222222-2222-4222-8222-222222222222"
   const grant = endpoint.mint("binding", conversation)
   assert.ok(grant.makoUrl && grant.fitTools)
@@ -41,6 +109,49 @@ try {
   const small = stdio("small", 2, 400)
   const large = ["alpha", "beta", "gamma"].map((name) => stdio(name, 10, 1500))
   const missing: HandedServer = { name: "gone", command: join(root, "no-such-server"), args: [], env: [] }
+  // A failed measurement of either built-in used to admit 61,494 bytes against a 56,000 byte budget.
+  class Measurements extends ToolListings {
+    failed?: string
+    override async own(server: HandedServer) {
+      if (server.name === this.failed) throw new Error("unavailable")
+      return { tools: [], at: 0, bytes: server.name === MAKO_THREAD_SERVER ? 42_000 : 1494 }
+    }
+    override async listing(server: HandedServer) {
+      return { tools: [], at: 0, bytes: server === small ? 10_706 : 18_000 }
+    }
+  }
+  const measurements = new Measurements()
+  const fit = (others: HandedServer[], limit = budget) => fitTools([mako, computer, ...others], limit, launch, measurements)
+  assert.equal((await fit([small])).bytes, budget)
+  assert.equal((await fit([small], budget - 1)).kept.length, 1)
+  for (const failed of [mako, computer]) {
+    measurements.failed = failed.name
+    for (const others of [[large[0]!], [small, ...large], []]) {
+      const result = await fit(others)
+      assert.deepEqual(result.handed.map(({ name }) => name), [mako.name, computer.name])
+      assert.deepEqual(result.kept.map(({ server }) => server.name), others.map(({ name }) => name))
+      assert.equal(result.bytes, budget)
+    }
+  }
+
+  // One URL can serve different grants. Even a cached tools/list must not bypass the grant.
+  const listings = new ToolListings()
+  const remote = { ...mako, name: "remote" }
+  assert.ok(await listings.listing(remote, launch))
+  const denied = await listings.listing({ ...remote, headers: [{ name: "Authorization", value: "" }] }, launch)
+  assert.ok(!denied, "a different grant gets no tools")
+
+  // An unreadable computer listing keeps even a small server behind the grant's own discovery tools.
+  const fallback = endpoint.mint("binding-fallback", conversation)
+  const fallbackMako = { ...mako, headers: [{ name: "Authorization", value: `Bearer ${fallback.token}` }] }
+  const unavailable = { ...computer, headers: [] }
+  assert.deepEqual((await fallback.fitTools!([fallbackMako, unavailable, small], budget, launch)).map(({ name }) => name), [mako.name, computer.name])
+  const fallbackClient = await connect(fallbackMako.url, fallback.token)
+  assert.match(text(await fallbackClient.callTool({ name: "more_tools", arguments: { words: "small_tool_2" } })), /## small small_tool_2/)
+  assert.match(text(await fallbackClient.callTool({ name: "call_tool", arguments: { server: "small", tool: "small_tool_2" } })), /CALLED small small_tool_2/)
+  await fallbackClient.close()
+  endpoint.revoke("binding-fallback", conversation)
+
   const handed = await grant.fitTools([mako, computer, small, ...large, missing], budget, launch)
   assert.deepEqual(handed.map((server) => server.name), [MAKO_THREAD_SERVER, MAKO_COMPUTER_SERVER, "small"], "Mako's own first, then what fits; the large and the unreachable stay out")
   console.log("ok  Mako's servers and a small server of the person's are handed; three large ones and an unreachable one aren't")
