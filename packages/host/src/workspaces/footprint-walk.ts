@@ -1,7 +1,8 @@
 import { join } from "node:path"
 import { diskFiles } from "../base/physical-files.js"
-import { onWindows } from "../base/platform.js"
-import { FOOTPRINT_PARTS, type FootprintParts } from "../contracts/thread-footprint.js"
+import { onMac, onWindows } from "../base/platform.js"
+import { PrivateSizes } from "./private-sizes.js"
+import { FOOTPRINT_FIRST_STEP_BYTES, FOOTPRINT_PARTS, type FootprintParts } from "../contracts/thread-footprint.js"
 import type { FootprintRoots } from "./thread-footprints.js"
 
 // One walk per Thread. Keep the identity set well inside the worker's 64 MB heap even for a linked install.
@@ -19,6 +20,7 @@ export async function footprintWalk(roots: FootprintRoots, limit = MAX_ENTRIES, 
   const parts: FootprintParts = { scratch: 0, data: 0, worktree: 0 }
   const largest: { path: string; bytes: number }[] = []
   const counted = new Set<string>()
+  const sample = onMac() ? new PrivateSizes() : undefined
   const lengths = onWindows()
   let partial = false, visited = 0, logical = 0
   const visit = async (path: string, depth: number, skipGit: boolean): Promise<number> => {
@@ -45,6 +47,7 @@ export async function footprintWalk(roots: FootprintRoots, limit = MAX_ENTRIES, 
         }
         counted.add(key)
       }
+      sample?.offer(path, info, bytes)
       return bytes
     }
     // Stream names so a single wide folder can't fill the heap before the entry limit takes effect.
@@ -74,5 +77,7 @@ export async function footprintWalk(roots: FootprintRoots, limit = MAX_ENTRIES, 
     const root = roots[part]
     if (root) parts[part] = await visit(root, 0, part === "worktree")
   }
-  return { bytes: parts.scratch + parts.data + parts.worktree, parts, largest, partial, logical, lengths }
+  const bytes = parts.scratch + parts.data + parts.worktree
+  const sharing = bytes >= FOOTPRINT_FIRST_STEP_BYTES ? sample?.measure() : undefined
+  return { bytes, parts, largest, partial, logical, lengths, sharing }
 }

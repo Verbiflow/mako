@@ -18,6 +18,7 @@ const LARGEST = 3
 const PartsSchema = z.lazy(() => z.object({ scratch: z.number(), data: z.number(), worktree: z.number() }).strict())
 const EntrySchema = z.lazy(() => z.object({
   thread: ThreadIdSchema, bytes: z.number(), parts: PartsSchema, largest: z.array(z.object({ path: z.string(), bytes: z.number() })).max(LARGEST),
+  sharing: z.object({ covered: z.number(), privateBytes: z.number() }).optional(),
   partial: z.boolean().optional(), logical: z.number().optional(), lengths: z.boolean().optional(),
   measuredAt: z.number(), step: z.number().default(0),
   /** The line its agent hears on its next turn, kept until a turn takes it. */
@@ -155,8 +156,8 @@ export class ThreadFootprints {
   /** The footprint as a reader sees it: the line is its agent's alone. */
   #footprint(entry: Entry): ThreadFootprint {
     const title = this.#deps.title?.(entry.thread)
-    const { thread, bytes, parts, largest, measuredAt, step, partial, logical, lengths } = entry
-    return { thread, bytes, parts, largest, measuredAt, step, partial, logical, lengths, ...title !== undefined && { title } }
+    const { thread, bytes, parts, largest, measuredAt, step, partial, logical, lengths, sharing } = entry
+    return { thread, bytes, parts, largest, measuredAt, step, partial, logical, lengths, sharing, ...title !== undefined && { title } }
   }
 
   /**

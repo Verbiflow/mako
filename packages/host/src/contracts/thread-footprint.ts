@@ -49,6 +49,8 @@ export interface ThreadFootprint {
   logical?: number
   /** The displayed estimate uses file lengths where allocation is unavailable. */
   lengths?: boolean
+  /** Private file data only among the single-link files the device could check. */
+  sharing?: { covered: number; privateBytes: number }
   partial?: boolean
   measuredAt: number
   /** The step it last reached (`footprintStep`); 0 for none. */
@@ -83,10 +85,13 @@ export function footprintPartsWords(parts: FootprintParts): string {
  * The one line the Thread's agent hears on its next turn: the size, its biggest folders, and what to do. It names no
  * app screen: the agent deletes with its own shell what its work no longer needs.
  */
-export function footprintAgentLine(footprint: Pick<ThreadFootprint, "bytes" | "parts" | "largest" | "step">): string {
+export function footprintAgentLine(footprint: Pick<ThreadFootprint, "bytes" | "parts" | "largest" | "step" | "sharing" | "partial" | "lengths">): string {
   const largest = footprint.largest.slice(0, 3).map((entry) => `${entry.path} (${gigabytes(entry.bytes)})`).join(", ")
+  const { sharing } = footprint
   return [
-    `Storage: this Thread's own files on this computer reached ${gigabytes(footprint.bytes)} (${footprintPartsWords(footprint.parts)}).`,
+    `Storage: this Thread's own files on this computer reached ${footprint.partial ? "at least " : "about "}${gigabytes(footprint.bytes)} (${footprintPartsWords(footprint.parts)}).`,
+    footprint.lengths ? "This counts file lengths. Disk space recovered may differ." : "Shared blocks count toward this estimate. Removing files may free less.",
+    sharing ? `Of ${gigabytes(sharing.covered)} checked for sharing, about ${gigabytes(sharing.privateBytes)} was private file data.` : "",
     largest ? `Largest: ${largest}.` : "",
     "Delete with your shell what your work no longer needs (old builds, downloaded models, renders) and keep what it still uses.",
     `You'll hear this again only past ${gigabytes(nextFootprintStep(footprint.step))}.`,

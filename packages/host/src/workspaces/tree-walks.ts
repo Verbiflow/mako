@@ -22,6 +22,7 @@ const AllocatedSchema = z.lazy(() => z.number())
 const FootprintSchema = z.lazy(() => z.object({
   bytes: z.number(), parts: z.object({ scratch: z.number(), data: z.number(), worktree: z.number() }),
   largest: z.array(z.object({ path: z.string(), bytes: z.number() })).max(3),
+  sharing: z.object({ covered: z.number(), privateBytes: z.number() }).optional(),
   partial: z.boolean(), logical: z.number(), lengths: z.boolean(),
 }))
 export type MeasuredFootprint = z.infer<typeof FootprintSchema>
