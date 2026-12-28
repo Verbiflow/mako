@@ -657,3 +657,9 @@ unknown. Retry observation of the same ask when connected and verify the outcome
 A running check is identified by its app, tier and start time. A named target must match the one that started
 the run. A queued check follows its own build-slot request through start or failure. If a newer run has taken the
 slot before the result is read, Mako reports that the original ended without attributing the new exit code to it.
+
+A PR watch counts reviews from the start of setup. A read in flight can answer only registrations that stayed
+open on that PR. If this host has no reader, the wait is unavailable. A temporary read failure still arms the
+wait and the response explains the retry. Fifteen minutes of continuous failures yield an unknown outcome.
+Rate-limit pauses do not count. A head with no checks for fifteen minutes reports missing checks. Neither
+outcome means CI passed. These intervals are checked on the next scheduled read.

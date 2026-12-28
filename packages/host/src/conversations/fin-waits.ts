@@ -19,7 +19,7 @@ import { commandWords } from "../contracts/wait-commands.js"
 import { SHIVER_STEPS_MAX, SHIVER_WAIT, shiverWaitNote, shiverWaitSeconds, metLines, turnWaitItemKey, turnWaitItemWords, turnWaitDescription, turnWaitLine, turnWaitMovedNote, WAIT_CONDITION_LIFE_S, type ShiverFin, type TurnWait, type TurnWaitCancel, type TurnWaitItem, type TurnWaitLine, type TurnWaitMet } from "../contracts/turn-waits.js"
 import { AFTER_WAIT, guessesWork, type TurnWaitInput, type TurnWaitResult } from "../contracts/thread-tools.js"
 import { randomUUID } from "node:crypto"
-import { pullStandingOutcome, pullWakeNote } from "../contracts/pull-waits.js"
+import { NO_CHECKS_MS, PULL_READ_FAILED_MS, pullStandingOutcome, pullWakeNote } from "../contracts/pull-waits.js"
 import { type PollReading, turnOf } from "../base/poll-answers.js"
 import { AFTER_WAIT_TIMEOUT, FINS_WAKE, unchangedNext } from "../contracts/poll-words.js"
 import type { AgentsDeps } from "./agent-deps.js"
@@ -294,6 +294,7 @@ export class FinWaits {
     const originRequest = caller.kind === "agent" ? turnOf(this.deps.live.held(conversation)?.requests) : undefined
     // Pull requests are read first and scripts run next, the only awaits; the Fins are checked after, with nothing
     // between their check and the arm, so a Fin that ends while a read is pending can't leave a wait that never ends.
+    const since = this.now()
     const met: Record<string, TurnWaitMet> = {}
     const asked = input.on ?? []
     const found = new Map<number, TurnWaitItem>()
@@ -313,15 +314,22 @@ export class FinWaits {
       if (refusal) return refusal
       found.set(index, item)
     }
+    const notices: string[] = []
     for (const [index, on] of asked.entries()) {
       if (!("pull" in on)) continue
       const ref = pullRef(on.pull)
       if (!ref) return { refused: "invalid", why: `${on.pull} isn't a pull request: name it as owner/name#412, #412 or its URL.` }
       const item: Extract<TurnWaitItem, { kind: "pull" }> = { kind: "pull", pull: pullKey(ref), ...(on.until && { until: on.until }) }
+      // A review during another lookup counts, even if it predates the eventual arm.
+      if (!on.until || on.until === "review") item.since = since
       const reading = await this.pullWaits.readOnce(item, conversation)
-      if (reading?.state === "closed") return { refused: "never", why: `${item.pull} was closed without merging, so nothing more will happen on it.` }
+      if (reading === undefined) return { refused: "unavailable", why: `This host can't watch ${item.pull}. Read its state with pull_request_status and number ${ref.number}.` }
+      if (!reading) notices.push(`Couldn't read ${item.pull}. Mako retries and reports an unknown outcome after ${PULL_READ_FAILED_MS / 60_000} minutes of continuous read failures.`)
+      else if (reading.state === "open" && !reading.checks.length && (!item.until || item.until === "checks"))
+        notices.push(`No checks yet on ${item.pull}. Mako reports missing checks after ${NO_CHECKS_MS / 60_000} minutes on the same head.`)
+      if (reading?.state === "closed") return { refused: "never", why: `${item.pull} was closed without merging. Check the replacement PR before waiting again.` }
       if (reading?.state === "merged") {
-        if (item.until !== "merge") return { refused: "never", why: `${item.pull} is merged already: its checks and reviews won't change now.` }
+        if (item.until !== "merge") return { refused: "never", why: `${item.pull} is merged already. Remove it from the wait and continue.` }
         met[turnWaitItemKey(item)] = { at: this.now(), words: "merged" }
       }
       // Out of the merge queue with nothing to put it back: a wait for its merge would never end by itself, so the
@@ -401,7 +409,9 @@ export class FinWaits {
       this.events.set(conversation, events)
     }
     if (prepared) this.waitScripts.watch(armed.wait)
-    return this.waitResult(armed.wait, armed.replaced, idle, !items.length && caller.kind === "agent" && guessesWork(description))
+    const result = this.waitResult(armed.wait, armed.replaced, idle, !items.length && caller.kind === "agent" && guessesWork(description))
+    if (!armed.existed && notices.length && "outcome" in result && result.outcome === "armed") result.next += ` ${notices.join(" ")}`
+    return result
   }
 
   private waitResult(wait: TurnWait, replaced: readonly TurnWait[], idle: readonly string[], guessed = false): TurnWaitResult {

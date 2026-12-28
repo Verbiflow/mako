@@ -11,8 +11,11 @@ const signals: AbortSignal[] = []
 const answers: Array<(words: string) => void> = []
 let duringRead = () => {}
 let offline = false
+let now = Date.now()
+let reviewed: number | undefined
 const world = new AgentsWorld({
   root,
+  now: () => now,
   script: async () => "ok",
   watchCheck: async (_, _tier, end, signal) => {
     signals.push(signal)
@@ -27,7 +30,7 @@ const world = new AgentsWorld({
   readPull: async () => {
     duringRead()
     if (offline) throw new Error("offline")
-    return { state: "open", url: "https://git.example.com/acme/app/pull/2", author: "bot", checks: [], reviews: [] }
+    return { state: "open", url: "https://git.example.com/acme/app/pull/2", author: "bot", checks: [], reviews: reviewed ? [{ login: "reviewer", state: "approved", at: reviewed }] : [] }
   },
 })
 try {
@@ -49,8 +52,17 @@ try {
   assert.equal(current()?.endsBy, undefined)
   assert.deepEqual(Object.values(current()!.met).map(item => item.words), ["denied"])
   const old = checks.at(-1)!
+  const staleAsk = answers.at(-1)!
+  await start([ask])
+  staleAsk("obsolete")
+  assert.deepEqual(current()?.met, {})
+  answers.at(-1)!("answered")
+  assert.equal(current(), undefined)
+  await start([check])
+  const replaced = checks.at(-1)!
   await start([check])
   old("stale")
+  replaced("stale")
   assert.deepEqual(current()?.met, {})
   const cancelled = checks.at(-1)!
   await world.agents.turnWait(apex.caller, { action: "cancel" })
@@ -72,9 +84,28 @@ try {
   const refused = checks.at(-1)!
   const retry = await start([check, pull])
   assert.ok("outcome" in retry && retry.outcome === "armed")
+  assert.match(retry.next, /15/)
   assert.ok(signals.slice(0, -1).every(signal => signal.aborted))
   refused("stale")
   assert.deepEqual(current()?.met, {})
+  offline = false
+  duringRead = () => {
+    answers.at(-1)!("denied")
+    reviewed = ++now
+    now++
+  }
+  const all = await start([check, ask, { ...pull, until: "review" }], "all")
+  assert.ok("outcome" in all && all.outcome === "armed")
+  duringRead = () => {}
+  await world.agents.pulls.tick()
+  assert.equal(Object.keys(current()!.met).length, 2, "a review during setup and the answer are both kept")
+  checks.at(-1)!("passed")
+  checks.at(-1)!("duplicate")
+  await world.agents.turnWaits.settled()
+  const fired = world.store.turnWait(all.wait)
+  assert.equal(fired?.state, "fired")
+  assert.match(fired!.fired!.text, /reviewer approved/)
+  assert.doesNotMatch(fired!.fired!.text, /duplicate/)
   console.log("Wait setup preserves early events and isolates replaced, cancelled and refused subscriptions")
 } finally {
   await world.close()
