@@ -311,6 +311,15 @@ gzipped; after them, 299 KB. The build's `INEFFECTIVE_DYNAMIC_IMPORT`
 warnings name modules a dynamic import didn't split off. None of the five
 left is in the phone's first load; check that a new one isn't either.
 
+On the phone the list mounts 32 rows per open section at first and another
+32 as the next batch comes within 640 px of the scroller. A button also lets
+the person ask for more. The rows stay mounted for Back. Search, the Inbox,
+counts and ordering use the full account. The tablet rail still draws every
+row. This keeps a large account from mounting hundreds of gesture handlers
+and redrawing all its rows every second while a Thread works. After building
+`@mako/web-client`, run `node packages/web-client/test-phone-list.mjs` with
+`PLAYWRIGHT_CORE` pointing to Playwright Core with WebKit installed.
+
 A Thread opened again after the app was ended draws what this browser kept of
 it while its opening read is out (`kept-pages.ts`). The newest page of each of
 the last eight Threads opened is kept in IndexedDB (`mako-pages`), per
