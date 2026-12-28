@@ -93,7 +93,7 @@ console.log("Run out: Ask me until chosen, a choice kept or put back, the phone 
   const { providerStore, providerProfileKey } = await import("../src/state/providers")
   const { accountsStore } = await import("../src/state/accounts")
   const portableIdentity = "b".repeat(64)
-  accountsStore.set({ accounts: [{ harness: "demo", name: "team", portableIdentity, active: false, dir: "" }] })
+  accountsStore.set({ accounts: [{ harness: "demo", name: "team", portableIdentity, active: false }] })
   const key = providerProfileKey("demo", "", "team")
   const profile = { id: "demo", label: "Demo", available: true, transport: "acp" as const, models: [{ id: "team", label: "Team model", options: [] }] }
   providerStore.set({ contexts: { [key]: profile }, profiles: { demo: { ...profile, available: false, models: [] } } })
