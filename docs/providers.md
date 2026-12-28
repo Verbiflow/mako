@@ -29,20 +29,26 @@ and endpoint, never the whole environment or a salted fingerprint, since every h
 where it keeps a sign-in (`signIn`: stores the host stamps by metadata to notice a login or logout made outside Mako).
 `docs/access-and-steering.md` describes both, and `scripts/test-sign-in-watch.ts` holds them for every harness.
 
-A composer pinned to another account reads that account's cached list on mount. Opening the picker asks for the
-folder's own settings. A folder that defines models needs its own catalog even on mount. The host finishes any
-required discovery before releasing the pinned account's environment, and never broadcasts its list as the default.
+The host scopes a saved catalog to the harness, login name, loader key and sign-in store metadata. It stores a
+digest of those fields. A changed sign-in stamp starts a new cache entry even for the same login name. A token
+renewal can also change that stamp. A folder that defines models has its own list and expiry.
 
-While a pinned catalog loads, the chip can use the harness's labels for an already selected model and effort.
-Only the selected account's list supplies choices and validates shortcuts. A search typed before discovery finishes
-filters the list when it arrives. A failed read offers Retry for that same account. An unanswered read expires
-after 45 seconds so a broken connection cannot block the next attempt.
+The composer and Fin pickers show the selected login's saved catalog immediately. A pinned account publishes no
+default events, so the desk follows an expired snapshot with one explicit check. The host holds the account
+environment until that check finishes. An account switch drops the previous choices. The chip can still use the
+harness's labels for an explicitly selected model and effort while its login loads. Search stays local and keeps
+its query during discovery and retry. An unanswered bridge call expires after 45 seconds.
 
-OpenCode's picker uses the same `provider/model` ID as its native session. Its profile declares
-`nativeModelIds` so a model-only start or reply skips a separate discovery server. The session server
-still reads the project's catalog after plugin activation. OpenCode resolves a model missing from that
-list when the turn runs. An explicit reasoning level still goes through `HarnessProfiles.resolveLaunch`
-for validation against the catalog, and a headless run still reads the defaults it needs.
+A failed refresh leaves saved models visible and marks their cache entry stale across restarts. A new model
+choice requires a current listing. A model-free start can use native defaults.
+
+A local session on a loader declaring `nativeModelIds` can keep its own model without another discovery
+process. The host matches the ID against its live session or the settings it recorded for a verified resume.
+OpenCode resolves `provider/model` when the turn runs, after plugins can register providers. Its Zen restriction
+still applies. Claude Code takes the model through its SDK. A pin must still be available. Options, new picks,
+moves, remote calls and agent calls require catalog validation. No client field can declare a native session ID.
+`scripts/test-opencode-settings.ts` checks both loaders and OpenCode's native model parser.
+Run `npx tsx scripts/bench-model-catalog.ts` for synthetic cold, warm, switch, restart, failure and search timings.
 
 Every harness's launch, and so every command its agent runs, starts from the person's login shell's `PATH`
 (`base/login-path.ts`, `HarnessAccounts.launchOnLoginPath`). An app opened from the Finder has launchd's `PATH`, and

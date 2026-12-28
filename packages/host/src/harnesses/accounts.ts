@@ -68,7 +68,7 @@ import type {
 } from "./account-capability.js"
 import type { ProviderRegistry } from "./registry.js"
 import { hostLog, hostWarn } from "../base/host-log.js"
-import { deviceCredentialMatches } from "./device-accounts.js"
+import { deviceCredentialMatches, identifyDeviceLogins } from "./device-accounts.js"
 import { AccountHolds, type AccountHold, type AccountHolder } from "./account-holds.js"
 import { AccountUsageReadings } from "./account-usage-readings.js"
 import type { UsageViewers } from "./usage-viewers.js"
@@ -222,6 +222,7 @@ export class HarnessAccounts {
   private readonly underWay = new Map<string, Set<{ account: string | null; all: boolean; done: Promise<void> }>>()
   /** Serializes identity mutations per provider so selecting and deleting cannot race. */
   private readonly mutations = new Map<string, Promise<unknown>>()
+  private readonly catalogListeners = new Set<(harness: string, name?: string) => void>()
   private readonly removalListeners = new Set<(harness: string, name: string, event: AccountRemovalEvent) => void>()
   /** Hear each round of `watchShown` that read an account anew. */
   private readonly shownRoundListeners = new Set<() => void>()
@@ -255,8 +256,19 @@ export class HarnessAccounts {
 
   /* ------------------------------------------------------------ listing */
 
+  /** No name means the selected login or the harness's own store changed. */
+  onCatalogChange(listener: (harness: string, name?: string) => void): () => void {
+    this.catalogListeners.add(listener)
+    return () => this.catalogListeners.delete(listener)
+  }
+
+  catalogChanged(harness: string, name?: string): void {
+    if (name) this.usage.forget(harness, name)
+    for (const listener of this.catalogListeners) listener(harness, name)
+  }
+
   async list(): Promise<HarnessAccount[]> {
-    const lists = await Promise.all(this.capabilities.list().map((capability) => this.capabilityAccounts(capability)))
+    const lists = await Promise.all(this.capabilities.list().map((capability) => this.capabilityAccounts(capability, "catalog")))
     const accounts = lists.flat()
     this.usage.noteIdentities(accounts)
     return accounts
@@ -272,7 +284,7 @@ export class HarnessAccounts {
   async finLoginName(harness: string, choice: string): Promise<string | undefined> {
     const capability = this.capabilities.get(harness)
     if (capability?.mode !== "selectable") return undefined
-    const entries = await this.capabilityAccounts(capability)
+    const entries = await this.capabilityAccounts(capability, choice.startsWith(FIN_LOGIN_PREFIX) ? "fin" : undefined)
     const name = choice.startsWith(FIN_LOGIN_PREFIX) ? finLoginName(entries, choice) : choice
     return entries.some((entry) => entry.name === name && usableAccount(entry)) ? name : undefined
   }
@@ -283,7 +295,12 @@ export class HarnessAccounts {
     return capability?.mode === "selectable" && (await this.capabilityAccounts(capability)).some((account) => account.name === name && usableAccount(account))
   }
 
-  async catalog(): Promise<AccountCatalog> {
+  async catalog(harness?: string): Promise<AccountCatalog> {
+    if (harness !== undefined) {
+      const accounts = await this.harnessAccounts(harness, "catalog")
+      this.usage.noteIdentities(accounts)
+      return { providers: [], accounts }
+    }
     return {
       providers: this.capabilities.list().map((capability) => {
         const info: AccountProviderInfo = {
@@ -342,6 +359,7 @@ export class HarnessAccounts {
       try { await this.root.writeSelection(harness, name) }
       catch (error) { await capability.removeAccount(name); throw error }
     })
+    this.catalogChanged(harness, name)
   }
 
   async capture(harness: AccountHarness, name: string): Promise<void> {
@@ -350,8 +368,8 @@ export class HarnessAccounts {
       if (!capability.captureAccount)
         throw new Error(`${capability.label} logins can't be copied. Add the account by signing in.`)
       await capability.captureAccount(name)
-      this.usage.forget(harness, name)
     })
+    this.catalogChanged(harness, name)
   }
 
   /* ------------------------------------------------------------ removal */
@@ -391,6 +409,7 @@ export class HarnessAccounts {
       hostLog("accounts", "removal waits for work on the account", { harness, holders: this.holds.holders(harness, name).length })
       this.reportRemoval(harness, name, outcome)
     }
+    if (outcome.status === "removed") this.catalogChanged(harness, name)
     return outcome
   }
 
@@ -499,6 +518,7 @@ export class HarnessAccounts {
       return { result, receipt }
     })
     // The account mutation is released before a resumed session tries to launch on it.
+    if (result.status === "added" || result.status === "renewed") this.catalogChanged(harness, result.name)
     if (receipt) this.signIns.publish(receipt)
     return result
   }
@@ -555,7 +575,7 @@ export class HarnessAccounts {
 
   /** `null` is the CLI's ordinary login, the one a terminal signs in to. */
   async select(harness: AccountHarness, name: string | null): Promise<void> {
-    return this.changing(harness, null, async () => {
+    await this.changing(harness, null, async () => {
       const capability = this.selectable(harness)
       if (name !== null) {
         this.refuseRemoving(harness, name)
@@ -563,6 +583,7 @@ export class HarnessAccounts {
       }
       await this.root.writeSelection(harness, name)
     })
+    this.catalogChanged(harness)
   }
 
   /**
@@ -820,11 +841,11 @@ export class HarnessAccounts {
    * (`firstWarning`). Offers near a limit come at most once an hour per
    * harness, since a nag repeated is a nag ignored; a refused turn always asks.
    */
-  async limitOffer(harness: string, refused = false): Promise<AccountLimitOffer | null> {
+  async limitOffer(harness: string, refused = false, name?: string): Promise<AccountLimitOffer | null> {
     if (this.capabilities.get(harness)?.mode !== "selectable") return null
     if (!refused && Date.now() - (this.suggestedAt.get(harness) ?? 0) < SUGGEST_THROTTLE_MS) return null
     const accounts = (await this.harnessAccounts(harness)).filter((account) => !account.missing && !account.removing)
-    const active = accounts.find((account) => account.active)
+    const active = accounts.find((account) => name ? account.name === name : account.active)
     if (!active || (refused && accounts.length < 2)) return null
     if (accounts.length < 2) {
       if (Date.now() - (this.soleReadAt.get(harness) ?? 0) < SOLE_ACCOUNT_READ_MS) return null
@@ -835,7 +856,7 @@ export class HarnessAccounts {
     if (!refused && (spentPercent(usage) ?? 0) < LIMIT_NEAR_PERCENT) return null
     const readings = []
     for (const account of accounts)
-      readings.push({ ...account, usage: account === active ? usage : await this.usage.read(harness, account.name) })
+      readings.push({ ...account, active: account === active, usage: account === active ? usage : await this.usage.read(harness, account.name) })
     const offer = limitOffer(harness, readings, Date.now(), refused)
     if (offer && !refused) this.suggestedAt.set(harness, Date.now())
     if (offer && !refused && !offer.to && !await this.firstWarning(offer)) return null
@@ -1037,7 +1058,7 @@ export class HarnessAccounts {
     return capability
   }
 
-  private async capabilityAccounts(capability: ProviderAccountCapability): Promise<HarnessAccount[]> {
+  private async capabilityAccounts(capability: ProviderAccountCapability, portable?: "catalog" | "fin"): Promise<HarnessAccount[]> {
     // One provider's slow or broken login must not hide every other account.
     const selection = await capabilitySelection(this.root, capability).catch(() => null)
     let accounts: HarnessAccount[]
@@ -1051,15 +1072,16 @@ export class HarnessAccounts {
     if (selection !== null && !accounts.some((account) => account.name === selection))
       accounts.push({ harness: capability.provider, name: selection, dir: "", active: true, source: "mako", route: "managed", missing: true })
     if (capability.mode !== "selectable") return accounts
+    if (portable) await identifyDeviceLogins(this.root, capability, accounts, portable).catch(() => undefined)
     const removing = await removingNames(this.root, capability.provider)
     return removing.size
       ? accounts.map((account) => removing.has(account.name) && account.source === "mako" ? { ...account, removing: true } : account)
       : accounts
   }
 
-  private async harnessAccounts(harness: AccountHarness): Promise<HarnessAccount[]> {
+  private async harnessAccounts(harness: AccountHarness, portable?: "catalog"): Promise<HarnessAccount[]> {
     const capability = this.capabilities.get(harness)
-    return capability ? this.capabilityAccounts(capability) : []
+    return capability ? this.capabilityAccounts(capability, portable) : []
   }
 
   /**

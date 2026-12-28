@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto"
 import { readFile, realpath } from "node:fs/promises"
 import { dirname, join, relative, sep } from "node:path"
 import { existsSync } from "node:fs"
@@ -18,6 +19,7 @@ import {
 import type { HarnessProfile } from "../contracts/providers-acp.js"
 import { accountCatalog, type FolderDefaults, type ProviderProfileCache } from "./provider-profile-cache.js"
 import type { Foreground } from "../base/foreground.js"
+import { GATEWAY_CLIENT, hostClient, hostSocketCall } from "../base/host-client.js"
 import { hostLog, hostWarn } from "../base/host-log.js"
 import { drainOwnedWork, ownedWorkCompletion } from "../base/owned-work.js"
 
@@ -118,7 +120,7 @@ class DiscoverySuperseded extends Error {
  * `display` and `send` answer from what is held and refresh behind it when it is due; `asked` is a person asking
  * (the picker opening), which discovers unless the folder just was; `refresh` always discovers; `held` never does.
  */
-type Mode = "display" | "asked" | "refresh" | "send" | "held"
+type Mode = "display" | "asked" | "refresh" | "send" | "validate" | "held"
 
 interface ProfilePin {
   name: string
@@ -144,6 +146,8 @@ interface FolderProfile {
   account: string
   profile: HarnessProfile
   loadedAt: number
+  /** The runtime that listed a project's own models. Other folders cannot renew them. */
+  projectRevision?: number
   /** Set while the folder's last discovery failed: when it may run again. */
   retryAt?: number
 }
@@ -188,6 +192,8 @@ interface Answer {
  */
 export class HarnessProfiles {
   private readonly cache = new Map<string, FolderProfile>()
+  /** Only this login can furnish labels for the unpinned harness. */
+  private readonly active = new Map<string, string>()
   private readonly catalogs = new Map<string, AccountModels>()
   /** Consecutive failed discoveries of each folder, which lengthen its hold. */
   private readonly failures = new Map<string, number>()
@@ -275,15 +281,17 @@ export class HarnessProfiles {
    * reads its labels from. Undefined until one was read.
    */
   held(harness: string): HarnessProfile | undefined {
+    const account = this.active.get(harness)
+    if (!account) return undefined
     let newest: { profile: HarnessProfile; loadedAt: number } | undefined
-    for (const [key, entry] of this.cache)
-      if (key.startsWith(`${harness}:`) && !key.startsWith(`${harness}:pin:`) && entry.profile.available && entry.profile.models.length && (!newest || entry.loadedAt > newest.loadedAt)) newest = entry
-    for (const [key, entry] of this.catalogs)
-      if (entry.harness === harness && !key.startsWith(`${harness}:pin:`) && entry.profile.models.length && (!newest || entry.loadedAt > newest.loadedAt)) newest = entry
+    for (const entry of this.cache.values())
+      if (entry.account === account && entry.profile.available && entry.profile.models.length && (!newest || entry.loadedAt > newest.loadedAt)) newest = entry
+    const catalog = this.catalogs.get(account)
+    if (catalog?.profile.models.length && (!newest || catalog.loadedAt > newest.loadedAt)) newest = catalog
     return newest?.profile
   }
 
-  /** Sending validates the selection against what is held; discovery is not a per-turn tax. */
+  /** Defaults and recommendations can use the last reading. resolveLaunch validates the final selection. */
   forSend(harness: string, cwd?: string): Promise<HarnessProfile> {
     return this.following(() => this.loadProfile(harness, cwd, "send"))
   }
@@ -315,6 +323,7 @@ export class HarnessProfiles {
    */
   async refresh(harness: string): Promise<void> {
     this.assertDiscoveryAdmission()
+    this.active.delete(harness)
     const prefix = `${harness}:`
     this.revisions.set(harness, this.revision(harness) + 1)
     for (const [owner, entry] of this.discoveryOwners)
@@ -396,36 +405,35 @@ export class HarnessProfiles {
     return drain
   }
 
-  async resolveLaunch(harness: string, cwd: string | undefined, tuning: SessionSettings | undefined, target?: { fromDevice?: true; account?: string }): Promise<SessionSettings | undefined> {
-    if (target?.fromDevice && target.account !== undefined && !await this.host.accounts.deviceAccountReady(harness, target.account))
+  async resolveLaunch(harness: string, cwd: string | undefined, tuning: SessionSettings | undefined, target?: { fromDevice?: true; account?: string; nativeSessionModel?: string }): Promise<SessionSettings | undefined> {
+    if (target?.account !== undefined && !await this.host.accounts.deviceAccountReady(harness, target.account))
       throw new Error("The selected account is unavailable on this device. Choose another account and send again.")
     if (!tuning?.model) return tuning
-    if (!target?.fromDevice && this.host.profiles.get(harness)?.nativeModelIds && !Object.keys(tuning.options ?? {}).length) return tuning
+    const native = this.host.profiles.get(harness)?.nativeModelIds && !Object.keys(tuning.options ?? {}).length
+    // Only host-owned session state can vouch for an unchanged native ID. A pick, move or remote
+    // request still needs the account's catalog, even if the provider accepts arbitrary native IDs.
+    if (native && tuning.model === target?.nativeSessionModel && !target.fromDevice &&
+        !hostClient().startsWith(GATEWAY_CLIENT) && !hostSocketCall()?.sessionProof) return tuning
     const pin = target?.account
     const separate = pin !== undefined && (await this.host.accounts.root.readSelection(harness) ?? "default") !== pin
     // A pin's display read can borrow the account's list. Launch keeps the folder check an explicit ask makes.
-    const profile = separate ? await this.get(harness, true, cwd, pin) : await this.forSend(harness, cwd)
-    // Another device picked from a published catalogue. Even a native ID has to be available here at launch.
-    if (target?.fromDevice) {
-      const model = modelByIdentity(profile.models, tuning.model)
-      if (!profile.available || profile.signInRequired || !model || model.unavailable)
-        throw new Error("The selected model is unavailable on this device. Choose another model and send again.")
-    }
-    // A send needs the catalogue, not this minute's defaults. A profile whose
-    // refresh failed or whose defaults went unreported still lists the models
-    // the selection is validated against; the provider itself rejects a model
-    // the account has since lost. Cursor's model listing is a network call to
-    // its API, and a stall there once refused every send for 30 s at a time.
-    // Signed out, the harness lists nothing; the session it opens asks for the sign-in, so the send goes ahead.
-    if (profile.available && profile.signInRequired && !profile.models.length) return tuning
+    const profile = separate
+      ? await this.get(harness, true, cwd, pin)
+      : await this.following(() => this.loadProfile(harness, cwd, "validate"))
+    // Only an unpinned local session can open the provider's own sign-in flow.
+    if (!target?.fromDevice && !pin && profile.available && profile.signInRequired && !profile.models.length) return tuning
+    if (profile.stale || profile.pending || profile.signInRequired || profile.listingFailed)
+      throw new Error(`Refresh ${profile.label} models before sending.`)
     if (!profile.available || !profile.models.length) {
       const reason = profile.error ?? profile.configurationError ?? `${profile.label} model discovery is unavailable. Refresh its settings before sending.`
       hostWarn("discovery", "send refused", { harness, model: tuning.model, error: reason })
       throw new Error(reason)
     }
-    if (profile.configurationError)
-      hostWarn("discovery", "send used the last discovered catalogue", { harness, model: tuning.model, error: profile.configurationError })
     try {
+      const model = modelByIdentity(profile.models, tuning.model)
+      if (!model || model.unavailable)
+        throw new Error("The selected model is unavailable on this device. Choose another model and send again.")
+      if (native) return tuning
       return resolveHarnessTuning(profile, tuning)
     } catch (error) {
       // The catalogue refused the selection, and it may be the catalogue that is old: the send fails now, and the
@@ -476,9 +484,14 @@ export class HarnessProfiles {
 
   private async scopeOf(loader: ProviderProfileLoader, cwd: string | undefined, revision: number, pin?: ProfilePin): Promise<ProfileScope> {
     const harness = loader.provider
-    const env = pin?.env ?? await this.host.accounts.env(harness, process.env)
+    const launch = pin ?? await this.host.accounts.launch(harness, process.env, { trackCredential: false })
+    const env = launch.env
+    const login = "account" in launch ? launch.account.name : launch.name
     this.assertRevision(harness, revision)
-    const accountKey = loader.cacheKey(env)
+    // A login can be replaced in the same config directory, including while the host is down.
+    // Keep only a digest of the loader's account scope and the sign-in store metadata.
+    const stamp = await loader.signIn?.stamp(env)
+    const accountKey = createHash("sha256").update(JSON.stringify([login, loader.cacheKey(env), stamp])).digest("hex")
     let folder = cwd
     if (cwd) {
       try {
@@ -491,8 +504,9 @@ export class HarnessProfiles {
         folder = undefined
       }
     }
-    const account = pin ? `${harness}:pin:${JSON.stringify([pin.name, accountKey])}:` : `${harness}:${accountKey}:`
+    const account = pin ? `${harness}:pin:${accountKey}:` : `${harness}:${accountKey}:`
     this.assertRevision(harness, revision)
+    if (!pin) this.active.set(harness, account)
     return { loader, env, account, ...pin && { pinned: true }, key: `${account}${folder ?? ""}`, folder, cwd }
   }
 
@@ -512,16 +526,24 @@ export class HarnessProfiles {
       if (!held) return pendingProviderProfile(loader)
       return held.due ? { ...held.profile, stale: true } : held.profile
     }
+    if (mode === "validate") {
+      // The picker can paint an expired catalog. A launch waits for its replacement.
+      if (held?.due) return this.awaited(scope)
+      if (held?.failed) return { ...held.profile, stale: true }
+      mode = "send"
+    }
     const usable = held !== undefined && held.profile.available && held.profile.models.length > 0
     if (pin && mode === "display") {
       // Pins publish no events and release their account environment when this read ends. Reuse this account's
       // current list across folders, but await any discovery it needs before returning the environment.
-      if (held && !held.due && (!held.borrowed || !this.listsOwnModels(loader, scope.folder))) return held.profile
+      if (held && usable && (!held.borrowed || !this.listsOwnModels(loader, scope.folder)))
+        return held.due ? { ...held.profile, stale: true } : held.profile
+      if (held?.failed && !held.due) return held.profile
       return this.awaited(scope)
     }
     if (mode === "asked") {
       // Opening the picker twice in a minute reads the harness once.
-      if (held && usable && !held.borrowed && !held.failed && Date.now() - held.loadedAt < ASKED_AGAIN_MS) return held.profile
+      if (held && usable && !held.due && !held.borrowed && !held.failed && Date.now() - held.loadedAt < ASKED_AGAIN_MS) return held.profile
       return this.awaited(scope)
     }
     if (mode === "send" && held?.borrowed && usable && this.listsOwnModels(loader, scope.folder)) {
@@ -544,12 +566,10 @@ export class HarnessProfiles {
       }
       return this.awaited(scope)
     }
-    // Stale beats blank, for a picker and for a send alike: the catalogue
-    // answers at once, and the refresh behind it lands as an event. A send
-    // validates against what is held, and its next one against what landed.
+    // Suggestions can answer while a refresh runs. Explicit launches checked freshness above.
     if (held && (usable || mode === "display")) {
       if (held.due && !this.discovering.get(scope.account)) this.startLoad(scope, true)
-      return held.profile
+      return mode === "display" && held.due ? { ...held.profile, stale: true } : held.profile
     }
     // A harness that just failed or said it is unavailable is the answer for
     // a moment, not for the whole hold: a person sending again later is
@@ -599,7 +619,10 @@ export class HarnessProfiles {
     const now = Date.now()
     const failed = own?.retryAt !== undefined
     // A folder's own defaults are read again when a person asks, never on a clock; the list they sit on is.
-    const due = failed ? now >= (own?.retryAt ?? 0) : !models || now >= models.staleAt
+    const due = failed ? now >= (own?.retryAt ?? 0)
+      : own?.projectRevision !== undefined
+        ? own.projectRevision !== this.revision(scope.loader.provider) || now - own.loadedAt >= DISPLAY_TTL_MS
+        : !models || now >= models.staleAt
     const listed = models?.profile.available === true && models.profile.models.length > 0
     if (own && ((own.profile.available && own.profile.models.length > 0) || !listed))
       return { profile: own.profile, loadedAt: own.loadedAt, due, borrowed: false, failed }
@@ -632,6 +655,7 @@ export class HarnessProfiles {
     for (const [key, entry] of this.cache) {
       if (entry.account !== scope.account || entry.retryAt !== undefined || key.length === scope.account.length) continue
       if (!entry.profile.available || entry.profile.configurationError || !entry.profile.models.length) continue
+      if (entry.projectRevision !== this.revision(loader.provider) || Date.now() - entry.loadedAt >= DISPLAY_TTL_MS) continue
       const lender = key.slice(scope.account.length)
       if (lender !== folder && await sameProjectConfiguration(folder, lender, loader.folder.files)) return entry.profile
     }
@@ -675,7 +699,7 @@ export class HarnessProfiles {
     const held = this.catalogs.get(scope.account)
     if (!kept?.profile.available || (held && held.loadedAt >= kept.savedAt)) return held
     // An earlier discovery this host invalidated (`refresh`) stays due whatever the file says of its age.
-    const staleAt = held?.staleAt === 0 ? 0 : kept.savedAt + DISPLAY_TTL_MS
+    const staleAt = kept.stale || held?.staleAt === 0 || (!held && this.revision(scope.loader.provider) > 0) ? 0 : kept.savedAt + DISPLAY_TTL_MS
     const models: AccountModels = { harness: scope.loader.provider, profile: kept.profile, loadedAt: kept.savedAt, staleAt }
     if (kept.stamp !== undefined) models.stamp = kept.stamp
     this.catalogs.set(scope.account, models)
@@ -693,8 +717,9 @@ export class HarnessProfiles {
   }
 
   /** Drops every list held for `scope`'s account, here and on disk, but `scope`'s own answer, about to be replaced. */
-  private async forgetAccount(scope: ProfileScope): Promise<void> {
-    this.catalogs.delete(scope.account)
+  private async forgetAccount(scope: ProfileScope, empty?: AccountModels): Promise<void> {
+    if (empty) this.catalogs.set(scope.account, empty)
+    else this.catalogs.delete(scope.account)
     for (const [key, entry] of this.cache) if (entry.account === scope.account && key !== scope.key) this.cache.delete(key)
     await this.store.clear(scope.account).catch(() => {})
   }
@@ -722,6 +747,7 @@ export class HarnessProfiles {
       const before = entry.profile
       let next: HarnessProfile = { ...before, ...models.profile }
       if (models.profile.defaultModel === undefined) delete next.defaultModel
+      delete next.stale
       delete next.error
       // A failure there was a failure to read this list, which has now been read.
       if (entry.retryAt !== undefined) delete next.configurationError
@@ -774,8 +800,7 @@ export class HarnessProfiles {
         failed = true
         const message = error instanceof Error ? error.message : String(error)
         // The models an account had a minute ago are still its models; the
-        // picker keeps them and says the refresh failed, and a send validates
-        // against them while the refresh is retried behind it. Not once its
+        // picker keeps them for display only until a discovery succeeds. Not once its
         // sign-in moved: a logout in a terminal then read as a failed refresh
         // of the account it ended.
         const moved = this.signInMoved.has(loader.provider)
@@ -783,37 +808,44 @@ export class HarnessProfiles {
         if (moved) await this.forgetAccount(scope)
         // With none, whether the harness has a sign-in here says what the person can do: sign in, or ask again.
         profile = last
-          ? { ...last, pending: false, configurationError: `${sentence(message)} Showing the last discovered settings.` }
+          ? { ...last, stale: true, pending: false, configurationError: `${sentence(message)} Showing the last discovered settings.` }
           : unavailableProviderProfile(loader, message, await this.host.accounts.signedIn(loader.provider).catch(() => false))
       }
-      if (!scope.pinned) this.signInMoved.delete(loader.provider)
       this.assertRevision(loader.provider, revision)
+      if (!scope.pinned) this.signInMoved.delete(loader.provider)
       const loadedAt = Date.now()
+      const project = this.listsOwnModels(loader, scope.folder)
       if (failed) {
         const count = (this.failures.get(key) ?? 0) + 1
         this.failures.set(key, count)
+        if (profile.stale && !project) {
+          const catalog = this.catalogs.get(scope.account)
+          if (catalog) catalog.staleAt = 0
+          await this.store.expire(scope.account).catch(() => {})
+          this.assertRevision(loader.provider, revision)
+        }
         this.cache.set(key, { account: scope.account, profile, loadedAt, retryAt: loadedAt + this.failureHold(count) })
       } else {
         this.failures.delete(key)
-        this.cache.set(key, { account: scope.account, profile, loadedAt })
+        this.cache.set(key, { account: scope.account, profile, loadedAt, ...(project && { projectRevision: revision }) })
       }
       // Only a working profile is worth answering with before discovery runs;
       // a transient failure must not greet the next launch as fact, and is
       // never the account's list.
-      if (!failed && this.listsOwnModels(loader, scope.folder)) {
+      if (!failed && project) {
         // A project's own providers are that project's: its list is neither the account's nor any other folder's.
         hostLog("discovery", "a folder's own models kept to it", { harness: loader.provider, models: profile.models.length })
       } else if (!failed) {
         const models: AccountModels = { harness: loader.provider, profile: accountCatalog(profile), loadedAt, staleAt: loadedAt + DISPLAY_TTL_MS }
         if (stamp !== undefined) models.stamp = stamp
-        this.catalogs.set(scope.account, models)
-        if (profile.available) {
+        if (profile.available && !profile.signInRequired && profile.models.length) {
+          this.catalogs.set(scope.account, models)
           this.shareModels(scope, models)
           await this.store.put(scope.account, key, profile, stamp).catch(() => {})
         } else {
           // The harness answered that this account lists nothing (signed out): the list kept for it would greet the
           // next host as its models, with no discovery at a window's start to correct it.
-          await this.store.clear(scope.account).catch(() => {})
+          await this.forgetAccount(scope, models)
         }
       }
       this.assertRevision(loader.provider, revision)

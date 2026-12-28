@@ -407,8 +407,16 @@ function apply(event: HostEvent) {
     void refreshWorktreeSummaries().catch(() => {})
     return
   }
+  if (event.type === "account-catalog") {
+    accounts.changed(event.harness, event.name)
+    return
+  }
+  if (event.type === "account-cooldown") {
+    accounts.cooldownChanged(event.harness, event.name)
+    return
+  }
   if (event.type === "account-usage-spent") {
-    accounts.spent(event.harness)
+    accounts.spent(event.harness, event.name)
     return
   }
   if (event.type === "account-usage") {
@@ -426,7 +434,7 @@ function apply(event: HostEvent) {
   if (event.type === "account-removal") {
     // The window that asked already said it is waiting.
     if (event.event.status !== "pending") accounts.removal(event.harness, event.name, event.event)
-    else accounts.load(true)
+    else accounts.changed(event.harness)
     return
   }
   if (event.type === "workspace-moves") {
@@ -510,6 +518,7 @@ function apply(event: HostEvent) {
     // and it isn't an outage. One that fails says so itself.
     hostConnectionStore.set({ kind: "connected" })
     shownFollower?.renewed()
+    accounts.changed()
     void actions.reconnect(personNow())
     return
   }

@@ -57,10 +57,10 @@ export function useAccountRoom(): AccountRoomLine | null {
   useEffect(() => {
     if (quiet || !hasBridge()) return
     return everyWhileShown(READ_AGAIN_MS, () => {
-      accounts.spent(harness)
+      accounts.spent(harness, name)
       setTick((value) => value + 1)
     })
-  }, [harness, quiet])
+  }, [harness, name, quiet])
   const room = found?.ask === ask ? found.room : undefined
   if (quiet || !room || room.account !== name || passed(room.until)) return null
   const instead = room.instead
@@ -111,9 +111,9 @@ async function moveAccount(current: LiveAcpConversation, account: string): Promi
       return false
     }
     if (!current.elsewhere) {
-      accounts.load(true)
+      accounts.spent(current.harness, account)
       const selected = accountsStore.get().accounts.find((each) => each.harness === current.harness && each.active)
-      void providers.load(current.harness, true, current.cwd, selected?.name === account ? undefined : account).catch(() => {})
+      void providers.load(current.harness, false, current.cwd, selected?.name === account ? undefined : account).catch(() => {})
     }
     // The reply can beat the binding event. Use the normal revision checks without resending the move.
     const updated = acpStore.get().conversations[conversation]

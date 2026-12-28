@@ -284,6 +284,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     fileEvents.woke()
     late.cloud?.wake()
     late.renewAccounts?.()
+    void Promise.resolve(late.signInsInStep?.()).catch(() => undefined).then(() => emit({ type: "account-catalog" }))
     late.sessions?.showsChanged()
     late.uploadsLook?.()
     late.cloudConversations?.wake()

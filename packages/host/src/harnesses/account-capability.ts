@@ -42,7 +42,7 @@ interface AccountCapabilityBase
   /** Inspect only this profile's local store. No login, process launch or network request. */
   renewal?: {
     leadMs: number
-    inspect(name: string): Promise<{ expiresAt: number; revision: string; fingerprint: string } | null>
+    inspect(name: string): Promise<{ expiresAt: number; revision: string; fingerprint: string; reusableAccess?: string } | null>
   }
   /** Give the harness a chance to renew a local sign-in near expiry before another device takes its access token. */
   refreshForExport?(name: string): Promise<void>

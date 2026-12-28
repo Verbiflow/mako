@@ -22,16 +22,19 @@ try {
   const refusal = "API key is required. Set one, or sign in."
   let loads = 0
   let pinnedLoads = 0
+  let login = "first"
+  let listed = "work"
   providerHost.profiles.register({
     provider: harness,
     label: "Follow test",
     defaults: { work: [] },
     transport: "sdk",
     cacheKey: () => "signed-out",
+    signIn: { where: "fixture", stamp: async () => login },
     load: async (env) => {
       if (env.FIXTURE_ACCOUNT) {
         pinnedLoads++
-        const model = env.FIXTURE_ACCOUNT
+        const model = listed
         return { id: harness, label: "Follow test", available: true, transport: "sdk", models: [{ id: model, label: model, options: [] }], settings: { model } }
       }
       loads++
@@ -71,6 +74,13 @@ try {
   assert.equal(pinnedLoads, 2, "a send still checks the folder's own settings")
   await profiles.get(harness, true, root, "work")
   assert.equal(pinnedLoads, 2, "opening immediately after the send shares its discovery")
+  login = "replacement"
+  listed = "replacement-model"
+  const readings = await Promise.all(Array.from({ length: 10 }, () => profiles.get(harness, false, folder, "work")))
+  assert.equal(pinnedLoads, 3, "concurrent reads of a replacement login share one discovery")
+  assert.ok(readings.every((reading) => reading.models[0]?.id === listed), "a reused account name never shows the old login")
+  await assert.rejects(profiles.resolveLaunch(harness, folder, { model: "work" }, { account: "work" }), /Choose another model/)
+  await assert.rejects(profiles.resolveLaunch(harness, folder, { model: listed }, { account: "missing" }), /Choose another account/)
   assert.deepEqual(events, [], "a pin never publishes a default profile")
   assert.equal((await profiles.get(harness, false, folder)).available, false)
   await assert.rejects(profiles.get(harness, true, folder, "missing"), /signed-in account/)

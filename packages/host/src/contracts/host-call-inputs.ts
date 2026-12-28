@@ -486,7 +486,7 @@ const inputs = {
     ]),
   "mako:account-usage": () => z.tuple([z.string(), z.string()]),
   "mako:account-usage-places": () => z.tuple([]),
-  "mako:accounts": () => z.tuple([]),
+  "mako:accounts": () => z.tuple([z.string().optional()]),
   "mako:activate-tab": () => z.tuple([z.string()]),
   "mako:agent-ask-answer": () => z.tuple([z.string(), z.string(), z.boolean()]),
   "mako:agents-account-room": () =>

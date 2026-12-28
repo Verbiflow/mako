@@ -131,9 +131,9 @@ try {
   const pending = providers.load("switch", true, "/account")
   visible(false)
   reply = undefined
-  const switchAt = asks().length
+  const switchAt = calls.length
   await providers.refreshAccount("switch")
-  assert.equal(asks().length, switchAt + 1, "an account that changed asks its harness again")
+  assert.equal(calls.length, switchAt + 1, "an account that changed asks its harness again")
   old.resolve(profile("switch", "old-account")); await pending
   assert.equal(providerStore.get().contexts[providerProfileKey("switch", "/account")]?.settings?.model, "current")
   assert.equal(reads.readings().activeKeys, 0)
@@ -142,6 +142,20 @@ try {
   await providers.load("switch", true, "/account", "work")
   assert.equal(providerStore.get().contexts[providerProfileKey("switch", "/account", "work")]?.settings?.model, "work-model")
   assert.equal(providerStore.get().profiles.switch?.settings?.model, "current", "other Threads keep the default")
+  const expiredKey = providerProfileKey("expired", "/work", "team")
+  const expired = Promise.withResolvers<HarnessProfile>()
+  const fresh = Promise.withResolvers<HarnessProfile>()
+  reply = expired.promise
+  const snapshot = providers.load("expired", false, "/work", "team")
+  reply = fresh.promise
+  expired.resolve({ ...profile("expired", "saved"), stale: true })
+  await snapshot
+  assert.equal(providerStore.get().contexts[expiredKey]?.settings?.model, "saved")
+  const joined = providers.load("expired", true, "/work", "team")
+  assert.equal(asks().filter((call) => call.provider === "expired").length, 1)
+  fresh.resolve(profile("expired", "verified"))
+  await joined
+  assert.equal(providerStore.get().contexts[expiredKey]?.settings?.model, "verified")
   const pinKey = providerProfileKey("slow", "/work", "team")
   const slow = Promise.withResolvers<HarnessProfile>()
   reply = slow.promise

@@ -322,7 +322,7 @@ test("the machine tells its Thread when it works and when it stops, a silent tur
   work = [item("waiting", "an approval")]
   await agent.until("idle again", () => cloud.gateway.activity("th-1")?.busy === false)
   // Readings about the machine's own harnesses never reach the Thread; the conversation's do.
-  for (const type of ["account-usage", "harness-profile", "runtime-updates"]) agent.runtime.event("event", { type, payload: JSON.stringify({ type }) })
+  for (const type of ["account-usage", "account-catalog", "account-cooldown", "account-usage-spent", "harness-profile", "runtime-updates"]) agent.runtime.event("event", { type, payload: JSON.stringify({ type }) })
   agent.runtime.event("event", hostEvent(1))
   const [only] = await hostEvents(cloud.gateway, 1)
   assert.equal(only?.payload.n, 1)

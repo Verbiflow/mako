@@ -172,8 +172,22 @@ be used immediately. A refused grant waits for sign-in again. A known deferral s
 executable backs off from 30 seconds to 15 minutes and respects a later retry time if supplied.
 Native control requests don't expose the provider's HTTP retry headers.
 
-A reading is read on demand and kept a minute (`AccountUsageReadings`), and read
-again by itself in two cases. While a usage surface (Settings › Usage, the
+A reading is read on demand and kept a minute (`AccountUsageReadings`). A turn
+expires the login it ran on, with a trailing refresh for turns within 20 seconds.
+A native write without launch evidence still covers its harness. Full reads and
+live reports reach all connected windows, including reads made for Fin capacity.
+A background check can also report a balance, reset credit or overage change
+without a percentage moving. A later turn, live signal or replacement login
+retires an older request before it can publish.
+
+Selection, sign-in, removal and peer imports refresh that harness's list. A
+named change reads the affected login, leaving unrelated meters alone. On
+wake and reconnect a window that already loaded accounts catches up on the
+complete list. A refusal or restored room updates the affected cooldowns even
+inside the spend throttle. The desk asks again when the window or cooldown
+expires. A key can have a cooldown even when it has no quota meter.
+
+Two background checks cover usage outside these events. While a usage surface (Settings › Usage, the
 identity menu, the meter's popover) is shown in a window someone can see, the
 window says so as it opens and each minute after (`useUsageShown`,
 `mako:usage-shown`), and one host job for every window (`watchShown`, keyed by

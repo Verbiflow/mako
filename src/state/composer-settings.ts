@@ -226,7 +226,8 @@ export function composerAccount(target: ComposerTarget): string | undefined {
   const control = conversation?.control
   const name = target.kind === "new" ? startAccountFor(target.harness, composerDraftKey(target.cwd))?.name
     : control?.bindings.find((binding) => binding.id === control.activeBindingId && binding.provider === target.harness)?.account
-  return name && accountsStore.get().accounts.some((entry) => entry.harness === target.harness && !entry.active && !entry.missing && entry.name === name) ? name : undefined
+  // An unresolved pin is still a pin. A missing account must never fall through to the default catalog.
+  return accountsStore.get().accounts.some((entry) => entry.harness === target.harness && entry.active && !entry.missing && entry.name === name) ? undefined : name
 }
 
 function composerProfileKey(target: ComposerTarget): string {
@@ -333,7 +334,7 @@ export async function settingsForSend(
     if (!prefsStore.get().settingsOverrides[settingsTargetKey(target)]) return settingsSession(target) ?? {}
   } else {
     const cached = providerStore.get().contexts[composerProfileKey(target)]
-    // A catalogue kept through a failed refresh still validates the send. Its retry has its own clock.
+    // The host validates the final selection, even when the picker still shows an expired list.
     if (!cached?.available || !cached.models.length) void providers.load(target.harness, false, target.cwd, composerAccount(target)).catch(() => {})
   }
   const { resolved } = composerSettingsInput(target)

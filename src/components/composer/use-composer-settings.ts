@@ -83,7 +83,7 @@ export function useComposerSettings(provider?: string) {
   const overrides = usePrefs((prefs) => prefs.settingsOverrides[key])
   const preference = usePrefs((prefs) => prefs.providerSettings[harness])
   const thread = useThreadAccount(harness)
-  const account = thread.account && !thread.account.active ? thread.account.name : undefined
+  const account = thread.account?.active ? undefined : thread.pinned ?? thread.chosen
   const profileKey = providerProfileKey(harness, target.cwd, account)
   const profile = useProviders((state) =>
     composerProfile(state.contexts[profileKey], account === undefined ? state.profiles[harness] : undefined)

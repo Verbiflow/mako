@@ -95,7 +95,7 @@ require("node:readline").createInterface({ input: process.stdin }).on("line", li
       const probes = codex.usageProbes!
       await save("startup")
       await writeFile(join(dir, "startup"), "")
-      await codex.accountUsage("inactive")
+      assert.equal((await codex.accountUsage("inactive")).status, "stale-token", "startup failure does not ask for a new login")
       const early = await codex.renewal!.inspect("inactive")
       assert.ok(early && await probes.held(early.fingerprint) && !await probes.needsSignIn(early.fingerprint))
       assert.equal(await readFile(calls, "utf8"), "initialize\n")
@@ -103,10 +103,14 @@ require("node:readline").createInterface({ input: process.stdin }).on("line", li
       await rm(calls)
       await save("first")
       const [limits] = await Promise.all([codex.accountUsage("inactive"), codex.refreshForExport?.("inactive")])
-      assert.equal(limits.status === "ok" && limits.windows[0]?.usedPercent, 37)
+      assert.equal(limits.status, "missing-credentials", "cached limits cannot prove a refresh of expired access")
+      const first = await codex.renewal!.inspect("inactive")
+      assert.ok(first && await probes.held(first.fingerprint))
+      await codex.refreshForExport?.("inactive")
       const start = "initialize\ninitialized\naccount/read\n"
       const success = start + "account/rateLimits/read\n"
       assert.equal(await readFile(calls, "utf8"), success, "one renewal and no turn")
+      await save("interrupted")
       await writeFile(join(dir, "fail"), "")
       globalThis.fetch = async () => { throw new Error("Offline") }
       assert.equal((await codex.accountUsage("inactive")).status, "missing-credentials")
@@ -122,16 +126,20 @@ require("node:readline").createInterface({ input: process.stdin }).on("line", li
       assert.equal((await codex.accountUsage("inactive")).status, "missing-credentials")
       assert.equal(await readFile(calls, "utf8"), success + start, "neither a failed pair nor an access-only import starts another process")
       await rm(join(dir, "fail"))
+      await save("first")
+      assert.equal((await codex.accountUsage("inactive")).status, "missing-credentials")
+      assert.equal(await readFile(calls, "utf8"), success + start, "restoring the first expired pair cannot refresh it again")
       await save("second")
       const staging = join(accounts, "codex", ".login-inactive")
       await mkdir(staging)
       await writeFile(join(staging, "auth.json"), await readFile(join(dir, "auth.json")))
-      await save("first")
+      await save("interrupted")
       assert.deepEqual(await installed.accounts.finishLogin("codex", { name: "inactive", renew: true }, {}), { status: "renewed", name: "inactive" })
       assert.ok(await probes.held(held.fingerprint))
+      await writeFile(join(dir, "renew"), "")
       assert.equal((await codex.accountUsage("inactive")).status, "ok")
       assert.equal(await readFile(calls, "utf8"), success + start + success, "a replacement grant is usable at once")
-      await writeFile(join(dir, "renew"), "")
+      await save("third")
       await writeFile(join(dir, "limits"), "")
       await installed.accounts.renewals.renew(codex, "inactive")
       const renewed = await codex.renewal?.inspect("inactive")
@@ -150,6 +158,14 @@ require("node:readline").createInterface({ input: process.stdin }).on("line", li
       assert.equal(after.status === "ok" && after.windows[0]?.usedPercent, 37)
       assert.ok((await readFile(calls, "utf8")).endsWith("initialize\ninitialized\naccount/rateLimits/read\n".repeat(2)))
       assert.ok(!(await readdir(accounts)).some(name => name.startsWith(".codex-usage-")))
+      // The stand-in always returns the same grant. Codex never opts into reusable grants.
+      await save("new")
+      assert.equal((await codex.accountUsage("inactive")).status, "ok")
+      assert.ok(await probes.held(renewed.fingerprint))
+      const count = await readFile(calls, "utf8")
+      await save("new")
+      await profile.accounts.renewals.renew(codex, "inactive")
+      assert.equal(await readFile(calls, "utf8"), count, "an access advance alone cannot permit Codex replay")
     } finally {
       if (previous === undefined) delete process.env.CODEX_EXECUTABLE
       else process.env.CODEX_EXECUTABLE = previous

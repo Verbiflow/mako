@@ -157,7 +157,8 @@ const SOURCE_WORDS = {
 
 function FinRow({ harness, profile: fallback }: { harness: string; profile: HarnessProfile | undefined }) {
   const saved = useFinDefaults((state) => state.reading?.chosen[harness])
-  const profile = useFinProfile(harness, saved?.account, fallback)
+  const catalog = useFinProfile(harness, saved?.account, fallback)
+  const { profile, failure, missing } = catalog
   const chosen = saved?.model ? saved : undefined
   const scope = usePreferenceScope()
   const save = (settings: FinDefault | null) => {
@@ -180,8 +181,8 @@ function FinRow({ harness, profile: fallback }: { harness: string; profile: Harn
       <div className="min-w-0 flex-1">
         <p className="text-ui font-medium">{harnessLabel(harness)}</p>
         <p className={cn("truncate text-label", gone ? "text-caution" : "text-faint")}>
-          {pending
-            ? saved?.account ? "Choose an available account to see its models" : "Asking for its models…"
+          {missing ? failure : failure && !signedIn ? "Couldn’t load models" : pending
+            ? "Search while the models load"
             : !signedIn
               ? "Not signed in"
               : gone
@@ -192,16 +193,17 @@ function FinRow({ harness, profile: fallback }: { harness: string; profile: Harn
         </p>
       </div>
       <FinAccount harness={harness} account={saved?.account} onChoose={(account) => save(account || chosen ? { ...chosen, account } : null)} />
-      {signedIn && profile ? <FinPicker harness={harness} profile={profile} chosen={chosen} save={(settings) => save(saved?.account ? { ...settings, account: saved.account } : settings)} /> : null}
+      {!missing && (signedIn || pending || failure) ? <FinPicker harness={harness} catalog={catalog} chosen={chosen} save={(settings) => save(saved?.account ? { ...settings, account: saved.account } : settings)} /> : null}
     </div>
   )
 }
 
-function FinPicker({ harness, profile, chosen, save }: { harness: string; profile: HarnessProfile; chosen: SessionSettings | undefined; save(settings: SessionSettings | null): void }) {
+function FinPicker({ harness, catalog, chosen, save }: { harness: string; catalog: ReturnType<typeof useFinProfile>; chosen: SessionSettings | undefined; save(settings: SessionSettings | null): void }) {
+  const { profile, failure, refresh } = catalog
   const { resolved, model, options } = harnessDefaults(harness, profile, chosen ? { source: "saved", settings: chosen } : undefined)
   const choice: ModelChoice = {
     harness,
-    models: profile.models,
+    models: profile?.models ?? [],
     model,
     options,
     resolved,
@@ -210,7 +212,7 @@ function FinPicker({ harness, profile, chosen, save }: { harness: string; profil
     source: (setting: ResolvedSetting) => (setting.kind !== "known" ? "The harness has not said" : setting.source === "saved" ? "Your choice for Fins" : "The model's default"),
   }
   const chooseModel = (id: string) => {
-    const next = profile.models.find((entry) => entry.id === id)
+    const next = profile?.models.find((entry) => entry.id === id)
     // Speed carries to a model with the same lane; reasoning levels are each model's own.
     const carried = Object.fromEntries(
       Object.entries(chosen?.options ?? {}).filter(([option]) => next?.options.some((entry) => entry.id === option && entry.role === "speed"))
@@ -219,7 +221,7 @@ function FinPicker({ harness, profile, chosen, save }: { harness: string; profil
   }
   const label = chosen ? (model?.label ?? chosen.model ?? "Its own default") : "Same as you"
   return (
-    <Menu modal={false}>
+    <Menu modal={false} onOpenChange={(open) => { if (open) refresh() }}>
       <MenuTrigger asChild>
         <button
           type="button"
@@ -251,7 +253,7 @@ function FinPicker({ harness, profile, chosen, save }: { harness: string; profil
           {chosen ? null : <CheckIcon className="size-3.5 shrink-0" />}
         </MenuItem>
         <MenuLabel>A model of its own</MenuLabel>
-        <ModelList harness={harness} named={false} profile={profile} selected={chosen ? model?.id : undefined} onChoose={chooseModel} />
+        <ModelList harness={harness} named={false} profile={profile} failure={failure} retry={refresh} selected={chosen ? model?.id : undefined} onChoose={chooseModel} />
         {chosen ? <ModelOptionRows choice={choice} /> : null}
         {chosen && resolved.issues.length ? (
           <p className="flex items-start gap-2 px-2 py-1.5 text-label text-caution">

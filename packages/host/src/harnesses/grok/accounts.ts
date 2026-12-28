@@ -143,11 +143,12 @@ export function parseGrokBilling(
  * Grok answers billing over its ACP agent without a session, so no session
  * is created and no MCP server starts: initialize, ask, exit.
  */
-async function readGrokBilling(processes: DiscoveryProcesses, env: NodeJS.ProcessEnv): Promise<JsonValue> {
+async function readGrokBilling(processes: DiscoveryProcesses, env: NodeJS.ProcessEnv, beforeSpawn?: () => Promise<boolean>): Promise<JsonValue> {
   const { ClientSideConnection, ndJsonStream, PROTOCOL_VERSION } = await heavy.acpSdk.load("grok billing")
   return processes.run(
     {
       command: "grok",
+      beforeSpawn,
       args: ["agent", "--no-leader", "stdio"],
       env: { ...env, GROK_DISABLE_AUTOUPDATER: "1" },
       cwd: homedir(),
@@ -270,10 +271,12 @@ async function confirmAccountLogin(root: AccountRoot, { name }: AccountLoginTarg
   await publishFile(identityPath(root, name), JSON.stringify({ email }), { mode: 0o600 })
 }
 
-async function accountUsage(root: AccountRoot, processes: DiscoveryProcesses, name: string): Promise<AccountUsage> {
+async function accountUsage(root: AccountRoot, processes: DiscoveryProcesses, name: string, claim?: () => Promise<boolean>): Promise<AccountUsage> {
   const base = childProcessEnv(process.env)
-  if (!grokExecutable(base))
+  if (!grokExecutable(base)) {
+    if (claim) throw new ProbeDeferred()
     return { status: "unavailable", detail: "Install Grok to see its usage" }
+  }
   let env: NodeJS.ProcessEnv
   if (name === "default") {
     if ((await fileLogin(grokAuthPath(process.env)))?.email === undefined) return { status: "missing-credentials" }
@@ -283,8 +286,9 @@ async function accountUsage(root: AccountRoot, processes: DiscoveryProcesses, na
     env = await accountEnv(root, name, base)
   }
   try {
-    return parseGrokBilling(await readGrokBilling(processes, env))
-  } catch {
+    return parseGrokBilling(await readGrokBilling(processes, env, claim))
+  } catch (error) {
+    if (claim) throw error
     return { status: "error", detail: "Grok did not report billing." }
   }
 }
@@ -418,12 +422,8 @@ export function grokAccountCapability(root: AccountRoot, processes: DiscoveryPro
   }
   const read = async (name: string, renewal = false): Promise<AccountUsage> => {
     const pair = await inspect(name)
-    const start = () => accountUsage(root, processes, name)
-    if (!pair && !renewal) return start()
-    const result = pair && await probes.read(path(name), pair.revision, pair.fingerprint, async () => {
-      if (!grokExecutable(childProcessEnv(process.env))) throw new ProbeDeferred()
-      return start()
-    }, async () => (await inspect(name))?.revision === pair.revision)
+    if (!pair && !renewal) return accountUsage(root, processes, name)
+    const result = pair && await probes.nativeUsage(path(name), pair, claim => accountUsage(root, processes, name, claim), () => inspect(name))
     return result ?? { status: "unavailable", detail: "Grok did not report billing." }
   }
   return {

@@ -906,7 +906,7 @@ export function createMakoBridge(transport: BridgeTransport) {
     chooseTelemetry: (choice: Partial<TelemetryChoice>) => invokeTrustedHost<TelemetryState>("mako:telemetry-choose", choice),
 
     /* Harness accounts: several logins per CLI. */
-    accounts: () => invokeTrustedHost<AccountCatalog>("mako:accounts"),
+    accounts: (harness?: string) => harness === undefined ? invokeTrustedHost<AccountCatalog>("mako:accounts") : invokeTrustedHost<AccountCatalog>("mako:accounts", harness),
     startAccountLogin: (harness: AccountHarness, renew?: string) =>
       invokeTrustedHost<AccountLogin>("mako:account-login-start", harness, renew),
     startAccountKindLogin: (harness: AccountHarness, kind: AccountLoginKind) =>

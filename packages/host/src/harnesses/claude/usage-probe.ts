@@ -19,7 +19,8 @@ const PROBE_TIMEOUT_MS = 20_000
  */
 export async function claudeProbeUsage(
   env: NodeJS.ProcessEnv,
-  parse: (contents: string) => Extract<AccountUsage, { status: "ok" }>
+  parse: (contents: string) => Extract<AccountUsage, { status: "ok" }>,
+  claim?: () => Promise<boolean>,
 ): Promise<AccountUsage | null> {
   // A probe signs in and refreshes the account's token: a sealed host holds it as it does a session.
   assertSealedLaunch("claude", claudeModelEndpoint, { env, cwd: tmpdir() })
@@ -35,6 +36,7 @@ export async function claudeProbeUsage(
     [Symbol.asyncIterator]: () => ({ next: () => idle.then(() => ({ done: true, value: undefined })) }),
   }
   const { query } = await heavy.claudeAgentSdk.load("claude usage")
+  if (claim && !await claim()) return null
   const claude = query({
     prompt,
     options: {

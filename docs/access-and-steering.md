@@ -3184,8 +3184,9 @@ mode records that coverage gap explicitly, never as a successful zero-byte readi
 Other measurement failures still fail the check. The native sampler is test tooling,
 compiled with the installed Command Line Tools, not an application dependency.
 
-Send must not await display-only discovery. Native defaults need no catalogue;
-a provider's `nativeModelIds` capability permits unchanged model-only selections.
+Native defaults need no catalogue. A new model choice requires a current listing.
+With `nativeModelIds`, an unchanged local session model can go back to its own
+provider for validation without another discovery process (see `docs/providers.md`).
 Option-bearing settings still require the provider's launch catalogue, and legacy
 preferences still need their authoritative option-name migration. Full default
 probes run behind that catalogue without mutating it. Account and real workspace
@@ -3196,11 +3197,11 @@ error; never forward an unresolved family ID and its options to ACP. Failed
 provider startup disconnects its resident and ignores late transport events.
 A display discovery that fails after the account has listed its models once
 (Cursor's model listing once timed out under load) answers with the last
-discovered profile and a `configurationError` naming the failure, never
-`available: false`; the failure is held `FAILED_DISCOVERY_TTL_MS` (5 s), not the
-30 s display TTL, is never persisted, and the renderer asks again on a
-10 s–2 min backoff (`discoveryRetry` in `src/state/providers.ts`) instead of
-waiting for a window focus. A finished thread whose store records no model
+discovered profile and a `configurationError` naming the failure. The host
+marks that entry stale on disk without storing the error or extending its
+lifetime. It holds the first failure for five seconds. The renderer asks
+again with a 10 s to 10 min backoff (`discoveryRetry` in `src/state/providers.ts`).
+A finished thread whose store records no model
 (a `cursor-agent` store never does; the SDK's `index.db` does) resolves to
 the provider's default with source `provider`, because that is what a
 continuation runs under until the session reports. `test-send-discovery.ts`, `test-profile-refresh.ts` and
@@ -3259,7 +3260,7 @@ at most once a minute per folder), when a send's options were refused by the
 held catalogue (behind the refusal), and when the runtime, the account or a
 connection changed. A window's start (`mako:harness-profiles`) and the
 telemetry heartbeat read `snapshots()`, which never discovers, and a send or
-a Fin's start never waits while what it launches on is held. A harness
+a Fin's start reuses a current listing. Expired selections need a fresh check. A harness
 whose profile says what the folder itself configures (`folder` on its
 loader: Codex's `configuredModel`, OpenCode's default, Claude Code's
 settings where Mako's default isn't listed) is the exception in a folder
@@ -3279,13 +3280,12 @@ a discovery is `list_models` and the default model's settings. The file
 keeps one entry per account and a line per folder, is written only when
 something changed (or to confirm a list once an hour), and is read again and
 merged before each write, since every host of the user shares it. The picker
-draws "Checking…" only for a harness with no models to show
-(`profileUnread`). `scripts/test-send-discovery.ts`,
+accepts search text while the harness loads its first listing. `scripts/test-send-discovery.ts`,
 `test-provider-reads.ts`, `test-providers.ts` and
 `test-claude-discovery.ts` hold this.
 
-The list's key in that shared file names the account and endpoint a discovery
-reads and nothing else (`ProviderProfileLoader.cacheKey`): Claude Code's config
+The shared key combines the login name and sign-in stamp with the loader's
+account and endpoint scope (`ProviderProfileLoader.cacheKey`). That scope covers Claude Code's config
 folder and its own `ANTHROPIC_*`, `CLAUDE_CODE_USE_*` and cloud-region
 variables, a key's or token's by whether it is set; Antigravity's Gemini folder,
 app data dir, whether a key is set and the agy it runs; Codex's `CODEX_HOME`;

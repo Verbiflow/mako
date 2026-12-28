@@ -656,8 +656,9 @@ async function usageCredential(env: NodeJS.ProcessEnv): Promise<ClaudeCredential
 async function probeUsage(probes: UsageProbes, env: NodeJS.ProcessEnv, rejected?: string): Promise<AccountUsage | null> {
   const current = await usageCredential(env)
   if (!current.revision || !current.fingerprint || (rejected && current.accessToken !== rejected)) return null
-  return probes.read(credentialScope(env).dir, current.revision, current.fingerprint, () => claudeProbeUsage(childProcessEnv(env), parseClaudeUsage),
-    async () => (await usageCredential(env)).revision === current.revision)
+  const pair = { revision: current.revision, fingerprint: current.fingerprint, expiresAt: current.expiresAt }
+  return probes.nativeUsage(credentialScope(env).dir, pair, claim => claudeProbeUsage(childProcessEnv(env), parseClaudeUsage, claim),
+    () => usageCredential(env))
 }
 
 /** Background reads never start Claude. Only a direct refusal warrants a probe on demand. */
@@ -665,6 +666,10 @@ async function usageForEnv(env: NodeJS.ProcessEnv, probes?: UsageProbes): Promis
   let credential = await usageCredential(env)
   const token = credential.accessToken
   if (!token) return { status: "missing-credentials" }
+  if (credential.fingerprint && credential.expiresAt && credential.expiresAt <= Date.now()) {
+    const recovery = await probes?.signIn(credential.fingerprint)
+    if (recovery) return recovery
+  }
   let usage = await claudeOAuthUsage(token, "Claude Code")
   if (usage.status === "stale-token" && probes) {
     const reading = credential.revision ? await probeUsage(probes, env, token) : null
@@ -673,7 +678,10 @@ async function usageForEnv(env: NodeJS.ProcessEnv, probes?: UsageProbes): Promis
     if (!credential.accessToken) return { status: "missing-credentials" }
     if (reading?.status === "ok") usage = reading
     else if (credential.accessToken !== token) usage = await claudeOAuthUsage(credential.accessToken, "Claude Code")
-    if (usage.status === "stale-token") return { status: "missing-credentials" }
+    if (usage.status === "stale-token") {
+      if (!credential.fingerprint) return { status: "missing-credentials" }
+      return await probes.signIn(credential.fingerprint) ?? usage
+    }
   }
   return usage.plan === undefined && credential.plan !== undefined
     ? { ...usage, plan: credential.plan }

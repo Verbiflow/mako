@@ -182,6 +182,11 @@ const base = { renewable: true, several: true, inUseShort: false, switching: fal
   await Promise.resolve()
   accounts.observed("codex", "team", { status: "ok", windows: [], readAt: 1 })
   assert.deepEqual(accountsStore.get().usage["codex:team"], { status: "ok", windows: [], readAt: 2 }, "delayed live events cannot rewind the reading")
+  bridge.accountUsage = async () => ({ status: "ok", windows: [], readAt: 3 })
+  accounts.spent("codex", "team")
+  accounts.observed("codex", "team", { status: "ok", windows: [], readAt: 1 })
+  await Promise.resolve()
+  assert.deepEqual(accountsStore.get().usage["codex:team"], { status: "ok", windows: [], readAt: 3 }, "rejecting an obsolete event must not cancel a newer probe")
   listed.pop()
   await accounts.reload()
   assert.equal(accountsStore.get().usage["codex:team"], undefined, "a withdrawn login leaves no reading for a later import")
@@ -192,3 +197,46 @@ const base = { renewable: true, several: true, inUseShort: false, switching: fal
 }
 
 console.log("Accounts page: each row's one end, the header's state, Set up all's steps, ↑↓ and Return, a key's models before it's kept, the web's rows")
+
+// The named event and a peer login update touch only the affected row, even when a full list is late.
+{
+  const team = { ...account("team"), dir: "" }
+  const other = { ...account("default", { active: true }), dir: "" }
+  const peer = { ...other, harness: "grok" }
+  const reads: string[] = []
+  bridge.accounts = async () => ({ providers: [], accounts: [team, other, peer] })
+  bridge.accountUsage = async (harness, name) => {
+    reads.push(harness + ":" + name)
+    return { status: "ok", windows: [], readAt: 10 }
+  }
+  await accounts.reload()
+  reads.length = 0
+  accounts.spent("codex", "team")
+  assert.deepEqual(reads, ["codex:team"])
+  await Promise.resolve()
+  const before = performance.now()
+  bridge.accountCooldowns = async () => [{ reading: { state: "out", until: Date.now() + hour } }]
+  accounts.cooldownChanged("codex", "team")
+  await Promise.resolve()
+  assert.equal(accountsStore.get().cooldowns["codex:team"]?.[0]?.reading.state, "out")
+  bridge.accountCooldowns = async () => []
+  accounts.cooldownChanged("codex", "team")
+  await Promise.resolve()
+  assert.deepEqual(accountsStore.get().cooldowns["codex:team"], [])
+  assert.equal(reads.length, 1)
+  console.log("Refusal and room restored in ms", performance.now() - before, "without provider probes")
+  const lagging = Promise.withResolvers<Awaited<ReturnType<MakoBridge["accounts"]>>>()
+  bridge.accounts = () => lagging.promise
+  const pending = accounts.reload()
+  bridge.accounts = async (harness) => {
+    assert.equal(harness, "codex")
+    return { providers: [], accounts: [other, { ...team, identity: "replacement" }] }
+  }
+  reads.length = 0
+  accounts.changed("codex", "team")
+  assert.equal(accountsStore.get().usage["codex:team"], undefined)
+  lagging.resolve({ providers: [], accounts: [team, other, peer] })
+  await pending
+  assert.equal(accountsStore.get().accounts.find(entry => entry.name === "team")?.identity, "replacement")
+  assert.deepEqual(reads.sort(), ["codex:team", "grok:default"])
+}

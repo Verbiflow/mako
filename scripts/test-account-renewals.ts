@@ -113,6 +113,20 @@ try {
   }
   console.log("ok  startup, wake, exact expiry leads, cloud ownership, access-only copies, pending logins and overdue restart")
 
+  for (const capability of [claude, grok, agy]) {
+    await save(capability.provider, "held", now - 1000)
+    const pair = await capability.renewal?.inspect("held")
+    const owner = capability.usageProbes
+    assert.ok(pair && owner)
+    await owner.read("held", pair.revision, pair.fingerprint, async () => null)
+    assert.equal((await capability.accountUsage("held")).status, "missing-credentials")
+    await save(capability.provider, "held", now + 3600_000)
+    const late = await capability.renewal?.inspect("held")
+    assert.ok(late && !await owner.held(late.fingerprint))
+    assert.ok(await owner.held(pair.fingerprint))
+  }
+  console.log("ok  expired local holds request this login, late native replacements leave old grants fenced")
+
   const probes = new UsageProbes("fixture", root)
   let calls = 0
   const uncertain = async () => { calls++; throw new Error("Interrupted") }
@@ -145,6 +159,58 @@ try {
   await restarted.read("local", "next", "replacement", refused)
   await restarted.read("local", "next", "replacement", refused)
   assert.equal(calls, 2)
+  assert.equal(await restarted.recovery("replacement"), "refused")
+  assert.equal(await restarted.recovery("startup"), "uncertain")
+  assert.match((await restarted.signIn("replacement"))?.detail ?? "", /refused/)
+  assert.match((await restarted.signIn("startup"))?.detail ?? "", /confirm/)
+  const expired = { revision: "expired", fingerprint: "cached", expiresAt: now - 1 }
+  const cached = await restarted.nativeUsage("local", expired, async claim => {
+    assert.ok(await claim())
+    return { status: "ok", windows: [] }
+  }, async () => expired)
+  assert.equal(cached?.status, "missing-credentials")
+  assert.equal(await probes.held("cached"), true)
+  let originalPair = true
+  await restarted.read("local", "before", "rotated", async () => {
+    originalPair = false
+    return { status: "ok", windows: [] }
+  }, async () => originalPair)
+  assert.ok(await probes.held("rotated"), "a successful rotation must fence the old grant on disk")
+  assert.equal(await restarted.recovery("rotated"), "replaced")
+  await probes.read("copy", "before", "rotated", refused)
+  assert.equal(calls, 2)
+  await restarted.prepare("local", "before", "abandoned", async claim => {
+    assert.ok(await claim())
+    probes.mayRefresh = () => true
+    await probes.read("copy", "before", "abandoned", refused)
+    now += 120_000
+    assert.equal(await probes.needsSignIn("abandoned"), false)
+    return null
+  })
+  assert.ok(await probes.needsSignIn("abandoned"))
+  await restarted.prepare("local", "before", "handoff", async claim => {
+    restarted.mayRefresh = () => false
+    assert.equal(await claim(), false)
+    return null
+  })
+  assert.equal(await probes.held("handoff"), false)
+  restarted.mayRefresh = () => true
+  await restarted.read("local", "before", "taken", async () => {
+    restarted.mayRefresh = () => false
+    return { status: "ok", windows: [] }
+  })
+  assert.equal(await probes.held("taken"), true)
+  assert.equal(await restarted.needsSignIn("taken"), false)
+  restarted.mayRefresh = () => true
+  let moves = 0
+  const move = async () => { moves++ }
+  const grant = randomUUID()
+  await restarted.transfer("offline", grant, move)
+  await probes.transfer("offline", grant, move)
+  await assert.rejects(probes.transfer("offline", randomUUID(), move), /another owner/)
+  await assert.rejects(probes.transfer("taken", grant, move), /another owner/)
+  assert.equal(moves, 2)
+  assert.equal(await probes.recovery("offline"), "transferred")
   const retry = now + 120_000
   const deferred = () => restarted.read("local", "last", "busy", async () => { calls++; throw new ProbeDeferred(retry) })
   await deferred()

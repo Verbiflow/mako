@@ -286,7 +286,7 @@ export function TargetPicker({ target, profiles, signedIn, apexOwn = false, forA
   onChoose(target: FinTarget | undefined): void
 }) {
   const shown = target?.harness ?? signedIn[0]
-  const profile = useFinProfile(shown, target?.account, shown ? profiles[shown] : undefined)
+  const { profile, refresh, failure, missing } = useFinProfile(shown, target?.account, shown ? profiles[shown] : undefined)
   const here = target && target.harness === shown ? target : undefined
   const { resolved, model, options } = harnessDefaults(shown ?? "", profile, here?.settings ? { source: "saved", settings: here.settings } : undefined)
   const choose = (settings: SessionSettings | undefined) => shown && onChoose({ harness: shown, ...(here?.account && { account: here.account }), ...(settings && { settings }) })
@@ -310,7 +310,7 @@ export function TargetPicker({ target, profiles, signedIn, apexOwn = false, forA
   return (
     <>
     {target && !forApex ? <FinAccount harness={target.harness} account={target.account} onChoose={(account) => onChoose({ ...target, account })} /> : null}
-    <Menu modal={false}>
+    <Menu modal={false} onOpenChange={(open) => { if (open) refresh() }}>
       <MenuTrigger asChild>
         <button
           type="button"
@@ -378,7 +378,7 @@ export function TargetPicker({ target, profiles, signedIn, apexOwn = false, forA
             </MenuItem>
             <MenuLabel>A model of its own</MenuLabel>
             {/* Keyed by harness: a search left from another would filter this one's list. */}
-            <ModelList key={shown} harness={shown} named={false} profile={profile} selected={here?.settings ? model?.id : undefined} onChoose={chooseModel} />
+            <ModelList key={shown} harness={shown} failure={failure} retry={missing ? undefined : refresh} named={false} profile={profile} selected={here?.settings ? model?.id : undefined} onChoose={chooseModel} />
             {here?.settings ? <ModelOptionRows choice={choice} /> : null}
           </>
         ) : (
