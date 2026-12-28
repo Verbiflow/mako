@@ -110,7 +110,7 @@ const key = (session: string, id: string) => `${session}\u0000${id}`
 /**
  * The changes new evidence can give another author: those heard between
  * `from` and `to` (by any of their times), only on or under `paths` when
- * given. A mark's `names` limit only changes already attributed by name.
+ * given. The `names` limit applies only to named writes.
  * When a Thread works on more paths, reconsider the changes there that
  * timing alone puts on that Thread.
  */
@@ -218,7 +218,7 @@ export class Evidence {
     this.forget(interval, call)
     // A mark alone competes with a named writer only where it names a path. Keep every name
     // from both edges. With a report the mark can also move the span of any of its effects.
-    this.touch(mark.session, { interval, names: call ? undefined : interval.named, call: mark.kind === "call" ? mark.id : undefined }, [...was, ...this.extentsOf(interval), call && this.callSpan(call)])
+    this.touch(mark.session, { interval, names: call ? this.competingPaths(interval, call) : interval.named, call: mark.kind === "call" ? mark.id : undefined }, [...was, ...this.extentsOf(interval), call && this.callSpan(call)])
     return interval
   }
 
@@ -241,9 +241,29 @@ export class Evidence {
     this.forget(marked, known)
     this.exactSessions.delete(call.session)
     if (exactBefore !== this.exactSession(call.session)) for (const interval of own.intervals.values()) if (interval.kind === "turn") this.intervalSpans.delete(interval)
-    this.touch(call.session, { call: call.call }, [...was, this.callSpan(merged), ...(marked ? this.extentsOf(marked) : []), exact && { start: exact.start, end: exact.detached ? null : exact.end }])
+    this.touch(call.session, { call: call.call, names: this.competingPaths(marked, merged, known) }, [...was, this.callSpan(merged), ...(marked ? this.extentsOf(marked) : []), exact && { start: exact.start, end: exact.detached ? null : exact.end }])
     // A turn's span is exact once a hook bounds its Session's calls, and `between` reads every one of them.
     if (exactBefore !== this.exactSession(call.session)) this.touchTurns(call.session)
+  }
+
+  /** A named change can only gain or lose a competitor on a path the call names.
+   * Commands and the scripts they ran can name a file by its contents alone. */
+  private competingPaths(marked: Interval | undefined, call: ReportedCall, previous?: ReportedCall): string[] | undefined {
+    if (this.ranBy(call.session, call.call)?.length) return undefined
+    const paths = [...(marked?.named ?? [])]
+    for (const report of [previous, call]) {
+      if (!report) continue
+      for (const file of report.exact?.files ?? []) paths.push(file.path)
+      for (const effect of report.effects) {
+        if (effect.kind === "command") {
+          if (!readOnlyReport(report)) return undefined
+          continue
+        }
+        if (effect.kind === "rename") paths.push(effect.from, effect.to)
+        else paths.push(effect.path)
+      }
+    }
+    return paths
   }
 
   /** Text a reported call's commands ran, read as it was when the call started: it names files as the command line does. */
