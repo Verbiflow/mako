@@ -3075,6 +3075,64 @@ test("every Session the account lists is listed here, unopened and waking nothin
   await until("the new account's list read", () => reads > reading && shown(cloudConversation) !== undefined && shown(studioConversation) === undefined)
 })
 
+test("an open window follows persisted marks across listing gaps, cancelled moves and late remote removals", async () => {
+  const { account } = await cloudMachine()
+  const current = randomUUID()
+  const other = randomUUID()
+  const store = new ThreadStore(join(scratch, current + ".sqlite"), { now: Date.now, realPath: path => path })
+  after(() => store.close())
+  const conversation = randomUUID()
+  const actor = store.person()
+  const placed = store.registerJournal({ conversationId: conversation, createdAt: Date.now(), harness: "codex",
+    bindings: [{ provider: "codex", nativeId: conversation, path: CLONE + "/" + conversation }] }, actor)
+  const now = new Date().toISOString()
+  const local: ListedSession = { ...placed, conversation, harness: "codex", state: "idle", generation: 1,
+    runsOn: { kind: "device", deviceId: current }, createdAt: now, activityAt: now, listedAt: now }
+  const remote: ListedSession = { ...local, conversation: randomUUID(), session: randomUUID(), runsOn: { kind: "device", deviceId: other } }
+  let say: ((heard: AccountListHeard) => void) | undefined
+  let seq = 1
+  const { router, events } = conversations({
+    ...account, deviceId: async () => current, cloudBlocked: async () => "no-cloud",
+    devices: async () => ({ current, devices: [current, other].map(id => ({ id, name: "Desktop", kind: "desktop" })) }),
+    sessionListings: async () => ({ sessions: [local], seq }),
+    onThreadListings: listener => { say = listener; return () => {} },
+  }, join(scratch, current, "conversations.json"), undefined, undefined, undefined, { threads: () => store })
+  await router.start()
+  await until("local placement listed", () => [...router.listedRows()].length === 1)
+  const fresh = () => router.listedMarks(store.marks()).find(mark => mark.thread === placed.thread)?.status ?? null
+  const mark = (status: "done" | "in-review") => store.markThread({ operationId: randomUUID(), thread: placed.thread, change: { status }, actor }).status
+  let shown = mark("done")
+  const delta = (event: AccountListHeard["event"], reason: string) => {
+    const start = events.length
+    say!({ seq: ++seq, event })
+    for (const heard of events.slice(start)) if (heard.type === "thread-marks") {
+      for (const entry of JSON.parse(heard.payload).marks) if (entry.thread === placed.thread) shown = entry.status
+    }
+    // Reading a new window during the gap itself would tell the router about an unplaced mark.
+    assert.equal(shown, event.type === "sessions-unlisted" ? store.markEntry(placed.thread)?.status ?? null : fresh(), reason)
+  }
+  delta({ type: "sessions-unlisted", sessions: [local.session] }, "the local mark survives a gap")
+  delta({ type: "sessions-listed", sessions: [remote] }, "an unmarked remote owner clears it after the gap")
+  assert.equal(shown, null)
+  delta({ type: "sessions-listed", sessions: [{ ...remote, workStatus: "done", workStatusAt: 42 }] }, "the remote mark arrives")
+  assert.equal(shown, "done")
+  shown = mark("in-review")
+  delta({ type: "sessions-unlisted", sessions: [remote.session] }, "late removal cannot erase a newer local mark")
+  assert.equal(shown, "in-review")
+  delta({ type: "sessions-listed", sessions: [local] }, "local placement restored")
+  shown = mark("done")
+  for (const split of [false, true]) {
+    const move = MoveIdSchema.parse(randomUUID())
+    store.beginMove({ move, thread: placed.thread, target: { kind: "cloud", runtime: cloudRuntimeOf("t-00000000000000ac") }, actor })
+    delta({ type: "sessions-listed", sessions: [{ ...local, state: "moving" }] }, "a moving Thread hides its mark")
+    assert.equal(shown, null)
+    if (split) delta({ type: "sessions-unlisted", sessions: [local.session] }, "a withdrawal during the move still hides the mark")
+    store.cancelMove({ move, operationId: randomUUID(), actor })
+    delta({ type: "sessions-listed", sessions: [local] }, "cancel restores the existing mark without another edit")
+    assert.equal(shown, "done")
+  }
+})
+
 test("a Thread this Mac moved to the cloud that another device took from there: its store records it as that device's, once, and it's listed as that device's", async () => {
   const machine = await cloudMachine()
   const myDevice = await machine.account.deviceId()

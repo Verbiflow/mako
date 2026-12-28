@@ -38,7 +38,7 @@ import { CLOUD_FOLDER_WHERE, listedContinueChoice, listedOwner, listedPromptedAt
 import { laterPrompt, promptedAfter } from "../contracts/worked-at.js"
 import type { FollowRecorder, SyncRecorder } from "../contracts/sync-readings.js"
 import { listedArchiveInputs, type ArchiveInputs } from "../contracts/cloud-archive.js"
-import { markOwner, type ThreadMarkEntry } from "../contracts/thread-marks.js"
+import { markOwner, marksNothing, type ThreadMarkEntry } from "../contracts/thread-marks.js"
 import { GATEWAY_CLIENT, hostClient, hostSocketCall, hostCorrelation, hostHistoryPaging, withCorrelation, withHostClient } from "../base/host-client.js"
 import { hostLog, hostWarn, logOutcome } from "../base/host-log.js"
 import { bootFolder, CloudRepositorySchema, githubRepositoryUrl, type CloudPrepareLaunch, type CloudPrepareOutcome, type CloudProjectsOffer, type CloudRepository, type CloudStartStep } from "../contracts/cloud-threads.js"
@@ -53,7 +53,7 @@ import { decodeRuntimeValue, encodeRuntimeEvent, encodeRuntimeValue, readEventLi
 import { COMPACT_LIVE_FORM } from "@mako/protocol/live-form"
 import { DeviceIdSchema, type ExecutionOwner, type SessionExecution } from "../contracts/thread-execution.js"
 import type { CloudMachineState, ThreadAppView } from "../contracts/thread-app.js"
-import { SessionIdSchema, type Actor as StoreActor, type SessionId, type ThreadPlacement } from "../contracts/thread-identity.js"
+import { SessionIdSchema, ThreadIdSchema, type ThreadId, type Actor as StoreActor, type SessionId, type ThreadPlacement } from "../contracts/thread-identity.js"
 import { OperationLog, gatewayHostCalls, type GatewayHostCallsOptions } from "../transport/index.js"
 import { safeCorrelation, sampledTrace } from "../contracts/correlation.js"
 import { hostOperationName, hostOperations } from "../contracts/host-operations.js"
@@ -428,6 +428,7 @@ export type CloudCopies = {
 
 /** What a conversation begun in a moved Thread reads and records of this Mac's Thread store. */
 type AwayThreads = {
+  markEntry(id: ThreadId): ThreadMarkEntry | undefined
   execution(session: SessionId): SessionExecution | undefined
   /** `execution` for many Sessions in one read (`ThreadStore.executionsOf`). */
   executionsOf(sessions: Iterable<SessionId>): ReadonlyMap<SessionId, SessionExecution>
@@ -785,7 +786,7 @@ export class CloudConversations {
   readonly #pendingCatalog = new Map<string, ReadingKey>()
   #markOwners = new Map<string, ListedSession | null>()
   #listedMarks = new Map<string, ThreadMarkEntry>()
-  /** Local marks painted before the account could say which computer owns them. */
+  /** Local marks visible before the initial listing or between a withdrawal and its replacement. */
   #unplacedMarks = new Set<string>()
   readonly #finOwners = new Map<string, string | null>()
   readonly #peers = new Map<string, Peer>()
@@ -3477,12 +3478,16 @@ export class CloudConversations {
     return row && this.#list.sessions().get(row.session)
   }
 
+  #useLocalMarks(owner: ListedSession | null | undefined): boolean {
+    return owner === undefined || (owner?.runsOn.kind === "device" && owner.runsOn.deviceId === this.#device)
+  }
+
   /** A new window needs the same marks as one that heard the list arrive. They stay out of local cleanup. */
   listedMarks(local: readonly ThreadMarkEntry[] = []): readonly ThreadMarkEntry[] {
     return [...local.filter(mark => {
       const owner = this.#markOwners.get(mark.thread)
       if (owner === undefined) this.#unplacedMarks.add(mark.thread)
-      return owner === undefined || (owner?.runsOn.kind === "device" && owner.runsOn.deviceId === this.#device)
+      return this.#useLocalMarks(owner)
     }), ...this.#listedMarks.values()]
   }
 
@@ -5102,28 +5107,35 @@ export class CloudConversations {
     }
     // A status can change without a live update, including on the Thread a window is already following.
     const listedMarks = new Map<string, ThreadMarkEntry>()
-    const clear = new Set(this.#listedMarks.keys())
+    const reconsider = new Set(this.#listedMarks.keys())
+    for (const thread of this.#markOwners.keys()) if (!owners.has(thread)) reconsider.add(thread)
     for (const [thread, row] of owners) {
-      const unplaced = this.#unplacedMarks.delete(thread)
-      if (row?.runsOn.kind === "device" && row.runsOn.deviceId === this.#device) continue
-      // An unmarked new owner clears a local mark even when there was never a remote mark.
       const previous = this.#markOwners.get(thread)
-      if (unplaced || (previous?.runsOn.kind === "device" && previous.runsOn.deviceId === this.#device)) clear.add(thread)
+      if (this.#unplacedMarks.delete(thread) ||
+          (previous !== undefined && this.#useLocalMarks(previous) !== this.#useLocalMarks(row))) reconsider.add(thread)
+      if (this.#useLocalMarks(row)) continue
       if (!row || (!row.workStatus && !row.markedUnread) ||
           this.#entries.get(this.#views.id(row))?.summary?.sessionId !== row.session) continue
       listedMarks.set(thread, {
         thread, by: null, status: row.workStatus ?? null, statusAt: row.workStatusAt ?? null, unreadAt: row.markedUnread ? 0 : null,
       })
     }
-    this.#markOwners = owners
     const marks: ThreadMarkEntry[] = []
     for (const [thread, mark] of listedMarks) {
       const old = this.#listedMarks.get(thread)
       if (old?.status !== mark.status || old.statusAt !== mark.statusAt || old.unreadAt !== mark.unreadAt) marks.push(mark)
     }
-    for (const thread of clear) {
-      if (!listedMarks.has(thread)) marks.push({ thread, status: null, statusAt: null, by: null, unreadAt: null })
+    // On withdrawal or return the store may already have a new mark, or a cancelled move may
+    // have restored the old one. Resolve it just as a fresh window would, only for changed owners.
+    for (const thread of reconsider) {
+      if (listedMarks.has(thread)) continue
+      const owner = owners.get(thread)
+      const id = this.#useLocalMarks(owner) && ThreadIdSchema.safeParse(thread)
+      const local = id && id.success ? this.#options.threads?.()?.markEntry(id.data) : undefined
+      if (owner === undefined && (this.#markOwners.get(thread) === null || (local && !marksNothing(local)))) this.#unplacedMarks.add(thread)
+      marks.push(local ?? { thread, status: null, statusAt: null, by: null, unreadAt: null })
     }
+    this.#markOwners = owners
     this.#listedMarks = listedMarks
     if (marks.length) this.#options.emit(encodeRuntimeEvent({ type: "thread-marks", marks }))
     // A cold catalog can still recognize a Session kept here. Until it answers there is no
