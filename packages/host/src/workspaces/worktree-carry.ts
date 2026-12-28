@@ -580,20 +580,23 @@ async function ownLinked(checkout: string, entry: string, told?: Staged): Promis
     }
     await collect("", 0)
   }
-  // A link whose main checkout entry is gone leads nowhere; it goes.
+  // A dangling link can resolve again. Journal every link under the same lease lock, even without a copy.
+  const claim = (item: typeof links[number], stage?: string, land?: () => Promise<boolean>) => {
+    const take = (record?: RecordClaim) => takeLinked(checkout, item.link, item.identity, land, record)
+    if (!told) return take()
+    const path = relative(checkout, item.link).split(sep).join("/")
+    return stage ? told(path, stage, take) : told(path, item.link, take, "retire")
+  }
   const live = await presentOnly(links, ({ source }) => source)
-  for (const item of links) if (!live.includes(item) && !await takeLinked(checkout, item.link, item.identity)) return false
+  for (const item of links) if (!live.includes(item) && !await claim(item)) return false
   const staged = live.map((item) => ({ ...item, clone: join(staging, randomUUID()) }))
   let next = 0
   try {
     await stageTrees(staged.map(({ source, clone }) => [source, clone]))
     while (next < staged.length) {
-      const { link, clone, identity } = staged[next++]
-      const convert: Staged = (path, stage, land) => {
-        const replace = (record?: RecordClaim) => takeLinked(checkout, link, identity, land, record)
-        return told ? told(path, stage, replace) : replace()
-      }
-      if (!await landStaged(checkout, relative(checkout, link).split(sep).join("/"), clone, convert)) return false
+      const item = staged[next++]
+      const convert: Staged = (_path, stage, land) => claim(item, stage, land)
+      if (!await landStaged(checkout, relative(checkout, item.link), item.clone, convert)) return false
     }
   } finally {
     // landStaged owns the cleanup of every clone that reached the grant callback.
@@ -640,8 +643,9 @@ async function checkDestination(checkout: string, entry: string, create = false)
  * nothing else writes: `relative` is where in the checkout it will land, `staged` where it is now. What's recorded
  * here is exactly what Mako made, before anything else can add to it. `land` puts it in place and says whether it
  * did; the one told decides whether it's called at all, and answers with whether it landed.
+ * For retirement alone, the existing link is claimed under the lock but contributes no copy to the manifest.
  */
-export type Staged = (relative: string, staged: string, land: (record?: RecordClaim) => Promise<boolean>) => Promise<boolean>
+export type Staged = (relative: string, staged: string, land: (record?: RecordClaim) => Promise<boolean>, operation?: "retire") => Promise<boolean>
 
 /** Claim the old name in a fresh private folder before removing it. A replacement stays for inspection. */
 async function discardStaged(temporary: string, original: BigIntStats): Promise<void> {

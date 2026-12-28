@@ -320,11 +320,11 @@ export class CheckoutBorrowing {
    * named in `stopped` and never lands. A file the person makes anywhere, at any moment, is never in a manifest.
    */
   #told(granted: ReadonlyArray<Granted>, stopped: Map<string, Refusal>): Staged {
-    return async (relative, staged, land) => {
+    return async (relative, staged, land, operation) => {
       const item = granted.find((entry) => relative === entry.entry || relative.startsWith(`${entry.entry}/`))
       if (!item) return land()
       const inner = relative === item.entry ? "" : relative.slice(item.entry.length + 1)
-      const owned = (await survey(staged)).map((entry) => ({ ...entry, path: entry.path ? (inner ? `${inner}/${entry.path}` : entry.path) : inner }))
+      const owned = operation === "retire" ? [] : (await survey(staged)).map((entry) => ({ ...entry, path: entry.path ? (inner ? `${inner}/${entry.path}` : entry.path) : inner }))
       await this.#beforeLanding?.(item.checkout)
       const landed = await this.borrowing.whileLeased(item.lease, async () => {
         await this.#editHeld(async (placed) => {
@@ -341,7 +341,7 @@ export class CheckoutBorrowing {
           })
         })
         // A later link or marker can lose a race. Keep the first copy revocable even if the folder never finishes.
-        if (published && inner) {
+        if (published && inner && operation !== "retire") {
           await this.#editHeld((placed) => ({
             keep: placed.map((entry) => entry.lease === item.lease ? withoutPlacing(entry) : entry),
             value: undefined,
