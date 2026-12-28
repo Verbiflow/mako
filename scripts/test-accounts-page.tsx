@@ -139,7 +139,7 @@ const base = { renewable: true, several: true, inUseShort: false, switching: fal
 
 // A focus read can arrive after a switch. A live meter can also beat its own earlier probe.
 {
-  const catalog = (name: string) => ({ providers: [], accounts: [account(name, { active: true, dir: "" })] })
+  const catalog = (name: string) => ({ providers: [], accounts: [{ ...account(name), active: true, dir: "" }] })
   const late = Promise.withResolvers<ReturnType<typeof catalog>>()
   const meter = Promise.withResolvers<Awaited<ReturnType<MakoBridge["accountUsage"]>>>()
   const cooldown = Promise.withResolvers<Awaited<ReturnType<MakoBridge["accountCooldowns"]>>>()
@@ -155,7 +155,7 @@ const base = { renewable: true, several: true, inUseShort: false, switching: fal
   accounts.observed("codex", "team", { status: "ok", windows: [] })
   late.resolve(catalog("personal"))
   meter.resolve({ status: "missing-credentials" })
-  cooldown.resolve([{ reading: { state: "out", until: null } }])
+  cooldown.resolve([{ reading: { state: "out", until: now + hour } }])
   await first
   assert.equal(accountsStore.get().accounts[0]?.name, "team")
   assert.equal(accountsStore.get().usage["codex:team"]?.status, "ok")
