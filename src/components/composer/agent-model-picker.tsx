@@ -1,3 +1,4 @@
+import { usePickerFeedback } from "./composer-motion"
 import { isSwitch } from "@/lib/inline-options"
 import { InlineControls } from "./inline-controls"
 import { matchesFavorite, type Favorite } from "@/lib/model-favorites"
@@ -47,6 +48,7 @@ import {
   chooseComposerOption,
   replaceUnusableModel,
   stepComposerReasoning,
+  settingsTargetKey,
   type ComposerTarget,
 } from "@/state/composer-settings"
 import {
@@ -116,7 +118,11 @@ export function AgentModelPicker({ view }: { view: ComposerSettingsView }) {
   )
 }
 
-function HereAgentModelPicker({ view }: { view: ComposerSettingsView }) {
+type PickerView = ComposerSettingsView & { picked(scope: string, model: string): void }
+
+function HereAgentModelPicker({ view: settings }: { view: ComposerSettingsView }) {
+  const feedback = usePickerFeedback(settingsTargetKey(settings.target), settings.resolved.issues.length ? undefined : settings.model?.id)
+  const view: PickerView = { ...settings, picked: feedback.confirm }
   const [open, setOpen] = useState(false)
   const [advanced, setAdvanced] = useState(false)
   const panel = useRef<HTMLDivElement>(null)
@@ -143,18 +149,20 @@ function HereAgentModelPicker({ view }: { view: ComposerSettingsView }) {
       <MenuTrigger asChild>
         <button
           type="button"
+          ref={feedback.trigger}
           data-model-picker
           data-harness={harness}
           aria-label={`Model: ${view.modelLabel}`}
           title={issues.length ? issues.map((issue) => issue.message).join(" ") : undefined}
           className={cn(
-            "pressable no-drag flex h-8 max-w-[16rem] min-w-0 items-center gap-1.5 px-2",
+            "pressable no-drag relative flex h-8 max-w-[16rem] min-w-0 items-center gap-1.5 px-2",
             "text-ui font-medium text-foreground/85",
             "[transition:transform_var(--duration-press)_var(--ease-out),background-color_120ms_ease]",
             "hover:bg-fill-hover data-[state=open]:bg-fill-selected"
           )}
         >
           <HarnessIcon harness={harness} tinted={false} className="size-3.5" />
+          <i aria-hidden data-pick-sweep />
           <span className="truncate">{view.modelLabel}</span>
           {issues.length > 0 && <AlertCircleIcon className="size-3.5 text-caution" aria-label="Check model settings" />}
           <ChevronDownIcon className="size-3 shrink-0 text-faint/70" />
@@ -243,9 +251,11 @@ function harnessTarget(view: ComposerSettingsView, harness: string): ComposerTar
 }
 
 /** Pick `model` in `harness`, retargeting the composer when the harness changes. */
-function chooseHarnessModel(view: ComposerSettingsView, harness: string, model: string) {
+function chooseHarnessModel(view: PickerView, harness: string, model: string) {
   if (harness !== view.target.harness) setComposerHarness(harness)
-  chooseComposerModel(harnessTarget(view, harness), model)
+  const target = harnessTarget(view, harness)
+  chooseComposerModel(target, model)
+  view.picked(settingsTargetKey(target), model)
 }
 
 /**
@@ -253,9 +263,11 @@ function chooseHarnessModel(view: ComposerSettingsView, harness: string, model: 
  * the composer to its harness as choosing it would). False when the model has no level that way, so the menu keeps the
  * key (in a harness's list, ArrowLeft then closes it).
  */
-function stepHarnessModel(view: ComposerSettingsView, harness: string, model: string, step: -1 | 1, profile: HarnessProfile | undefined): boolean {
-  const stepped = stepComposerReasoning(harnessTarget(view, harness), model, step, profile)
+function stepHarnessModel(view: PickerView, harness: string, model: string, step: -1 | 1, profile: HarnessProfile | undefined): boolean {
+  const target = harnessTarget(view, harness)
+  const stepped = stepComposerReasoning(target, model, step, profile)
   if (stepped && harness !== view.target.harness) setComposerHarness(harness)
+  if (stepped) view.picked(settingsTargetKey(target), model)
   return stepped
 }
 
@@ -269,7 +281,7 @@ function reasoningKeys(step: (by: -1 | 1) => boolean) {
   }
 }
 
-function ComposerModels({ view, advanced }: { view: ComposerSettingsView; advanced(): void }) {
+function ComposerModels({ view, advanced }: { view: PickerView; advanced(): void }) {
   useHarnessIdentity()
   const [catalog, setCatalog] = useState(false)
   const allModels = useRef<HTMLDivElement>(null)
@@ -403,7 +415,7 @@ function ComposerModels({ view, advanced }: { view: ComposerSettingsView; advanc
 
 /* --------------------------------------------------------- your models */
 
-function YourModelRows({ view }: { view: ComposerSettingsView }) {
+function YourModelRows({ view }: { view: PickerView }) {
   const rows = useModelRows()
   const list = useModelOrder()
   const current = view.model?.id
@@ -523,7 +535,7 @@ function YourModelRow({
 
 /* ----------------------------------------------------------- harnesses */
 
-function HarnessRows({ view }: { view: ComposerSettingsView }) {
+function HarnessRows({ view }: { view: PickerView }) {
   const listed = useProviders((state) => Object.keys(state.profiles), shallowEqual)
   // In the person's order, as Your models lists them.
   const order = useHarnessOrder()
@@ -538,7 +550,7 @@ function HarnessRows({ view }: { view: ComposerSettingsView }) {
   )
 }
 
-function HarnessRow({ harness, composer }: { harness: string; composer: ComposerSettingsView }) {
+function HarnessRow({ harness, composer }: { harness: string; composer: PickerView }) {
   useHarnessIdentity()
   const view = useComposerSettings(harness)
   const profile = view.profile
@@ -627,7 +639,7 @@ function HarnessModels({
 }: {
   view: ComposerSettingsView
   active: boolean
-  composer: ComposerSettingsView
+  composer: PickerView
 }) {
   const harness = view.target.harness
   return (
@@ -1095,6 +1107,10 @@ function AccountPicker({ harness }: { harness: string }) {
     if (device) void readDeviceHarnesses(device)
     else if (!elsewhere) accounts.load()
   }, [device, elsewhere, unavailable])
+  const there = remote?.find((entry) => thread.pinned !== undefined ? entry.name === thread.pinned : entry.active)
+  const account = there?.name ?? thread.account?.name
+  const scope = JSON.stringify([harness, conversation])
+  const feedback = usePickerFeedback(scope, account)
   if (unavailable) return null
   const choices = elsewhere ? remote : listed
   const named = thread.pinned ?? thread.chosen
@@ -1102,7 +1118,6 @@ function AccountPicker({ harness }: { harness: string }) {
   if (!choices || choices.length < (withdrawn ? 1 : 2)) return null
   if (elsewhere ? choices.filter((entry) => entry.active).length !== 1 : !selectable) return null
   const inUse = thread.account
-  const there = remote?.find((entry) => thread.pinned !== undefined ? entry.name === thread.pinned : entry.active)
   const selected = listed.find((entry) => entry.active)
   const label = harnessLabel(harness)
   const confirmation = confirmationText(label, thread.confirmation)
@@ -1112,7 +1127,10 @@ function AccountPicker({ harness }: { harness: string }) {
   const identity = there?.label ?? (inUse ? accountLabel(inUse, listed) : "Choose account")
   const move = (id: string, name: string) => {
     setMoving(name)
-    void switchThreadAccount(id, name).finally(() => setMoving(undefined))
+    void switchThreadAccount(id, name).then((confirmed) => {
+      setMoving(undefined)
+      if (confirmed) feedback.confirm(scope, name)
+    })
   }
   return (
     <Menu modal={false} onOpenChange={(open) => {
@@ -1121,10 +1139,11 @@ function AccountPicker({ harness }: { harness: string }) {
       else accounts.load()
     }}>
       <MenuTrigger asChild>
-        <button type="button" data-account-picker data-picker-account={there?.name ?? inUse?.name} data-account-health={health?.kind}
+        <button ref={feedback.trigger} type="button" data-account-picker data-picker-account={account} data-account-health={health?.kind}
           aria-label={`${title}, ${identity}`} title={`${title} · ${identity}`} disabled={moving !== undefined}
-          className={cn("pressable no-drag flex h-7 min-w-0 max-w-[12rem] items-center gap-1 px-1.5 text-ui hover:bg-fill-hover data-[state=open]:bg-fill-selected", health && healthLoud(health) ? "text-caution" : "text-muted-foreground")}>
+          className={cn("pressable no-drag relative flex h-7 min-w-0 max-w-[12rem] items-center gap-1 px-1.5 text-ui hover:bg-fill-hover data-[state=open]:bg-fill-selected", health && healthLoud(health) ? "text-caution" : "text-muted-foreground")}>
           <UserRoundIcon className="size-3.5 shrink-0" />
+          <i aria-hidden data-pick-sweep />
           <span className="truncate">{moving ? "Switching…" : identity}</span>
           <ChevronDownIcon className="size-3 shrink-0 text-faint" />
         </button>
@@ -1162,6 +1181,7 @@ function AccountPicker({ harness }: { harness: string }) {
                     if (using) return event.preventDefault()
                     if (!thread.conversation) {
                       chooseStartAccount(harness, { name: account.name, label: accountLabel(account, listed) })
+                      feedback.confirm(scope, account.name)
                       return
                     }
                     move(thread.conversation, account.name)

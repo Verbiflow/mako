@@ -43,3 +43,12 @@
   .composer-routing [data-effort] > span:first-child { width: 4.4rem; }
   .composer-routing :is([data-fast], [data-plan-toggle]) { padding-inline: 0.3125rem; }
 }
+
+[data-pick-sweep] {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: var(--sea);
+  transform-origin: left;
+  opacity: 0;
+}

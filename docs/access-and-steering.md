@@ -934,6 +934,12 @@ ticks in order, with a stronger lift at the final stop regardless of its
 name. Reduced motion skips this feedback. Restoring settings, typing and
 incoming replies never trigger it.
 
+Choosing a different model or account briefly moves its mark and sweeps
+color across the button. The label stays in place. A draft acknowledges
+its local choice. A live Thread waits for the confirmed account binding.
+Canceling or failing a switch leaves the button quiet. Reduced motion
+skips both effects.
+
 The selected account’s model profile supplies the choices. A running ACP
 session can narrow them. The desk needs a known level for a slider and a
 known two-way speed choice for Fast. Otherwise a menu offers the reported
