@@ -1371,13 +1371,13 @@ async function apiRunTreeKeepsToItsPlaces(): Promise<void> {
 
 async function placedFinAccounts(): Promise<void> {
   const cloud = account()
-  let saved = "login:personal"
+  let saved = "login:" + "a".repeat(64)
   const mac = await device(cloud, "MacBook", () => "Noted.", {
-    accounts: { claude: [{ name: "default", identity: "personal" }] },
+    accounts: { claude: [{ name: "default", portableIdentity: "a".repeat(64) }] },
     policy: () => ({ rules: [{ id: "work", when: "Fix headers", target: { harness: "claude", account: saved } }] }),
   })
   const studio = await device(cloud, "Studio", () => "Done.", {
-    accounts: { claude: [{ name: "default", identity: "other" }, { name: "team", identity: "team-id" }] },
+    accounts: { claude: [{ name: "default", portableIdentity: "b".repeat(64) }, { name: "team", portableIdentity: "c".repeat(64) }] },
     catalogs: { claude: recordedCatalog("claude")!.models },
   })
   try {
@@ -1387,7 +1387,7 @@ async function placedFinAccounts(): Promise<void> {
     assert.equal(refused(await byRule()).refused, "unavailable", "a different default login cannot take a saved choice")
     saved = "default"
     assert.equal(refused(await byRule()).refused, "unavailable", "a preference without identity is unverifiable")
-    saved = "login:team-id"
+    saved = "login:" + "c".repeat(64)
     const there = started(await byRule())
     await studio.world.settle(40, 20_000)
     assert.equal(studio.world.launches.at(-1)?.account, "team")

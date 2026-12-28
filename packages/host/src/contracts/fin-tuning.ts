@@ -31,14 +31,20 @@ import {
  */
 
 export const FIN_LOGIN_PREFIX = "login:"
+const PORTABLE_ID = /^[a-f0-9]{64}$/
 
-/** Saved choices travel between devices. A local slot such as default says nothing about its owner. */
-export function finLogin(entry: { identity?: string }): string | undefined {
-  const key = entry.identity?.trim() && FIN_LOGIN_PREFIX + entry.identity
-  return key && key.length <= 256 ? key : undefined
+export function savedFinLogin(choice: string | undefined): string | undefined {
+  if (choice === undefined) return undefined
+  // Keep a failed choice explicit so it cannot fall through to another login.
+  return choice.startsWith(FIN_LOGIN_PREFIX) && PORTABLE_ID.test(choice.slice(FIN_LOGIN_PREFIX.length)) ? choice : FIN_LOGIN_PREFIX
 }
 
-export function finLoginName(entries: readonly { name: string; identity?: string }[], choice: string): string | undefined {
+/** Saved choices travel between devices. A local slot such as default says nothing about its owner. */
+export function finLogin(entry: { portableIdentity?: string }): string | undefined {
+  return entry.portableIdentity && PORTABLE_ID.test(entry.portableIdentity) ? FIN_LOGIN_PREFIX + entry.portableIdentity : undefined
+}
+
+export function finLoginName(entries: readonly { name: string; portableIdentity?: string }[], choice: string): string | undefined {
   if (!choice.startsWith(FIN_LOGIN_PREFIX)) return undefined
   const matches = entries.filter((entry) => finLogin(entry) === choice)
   return matches.length === 1 ? matches[0]?.name : undefined

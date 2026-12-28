@@ -106,7 +106,7 @@ export type Script = (turn: ScriptedTurn) => Promise<string> | string
 /** One of a harness's accounts as the world's person keeps it: at its limit until `spentUntil` (null: no reset named). */
 export interface WorldAccount {
   name: string
-  identity?: string
+  portableIdentity?: string
   spentUntil?: number | null
   spentModel?: string
   /** The limit it's out on, as its reading or cooldown names it ("5-hour limit", `HarnessAccounts.limitWindow`). */

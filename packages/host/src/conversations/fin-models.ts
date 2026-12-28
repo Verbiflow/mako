@@ -4,7 +4,7 @@ import { errorMessage } from "../base/error-message.js"
 import type { AccessTier } from "../contracts/access.js"
 import { childMode, modeWithin, type ChildRole, type AgentRefused, FIN_WORD } from "../contracts/agents.js"
 import { resetWords, type HarnessLimit } from "../contracts/account-usage.js"
-import { FIN_LOGIN_PREFIX, finPolicyNote, roleRule, finTuningLine, finTuningWords, resolveFinTuning, type FinPolicy, type FinRule, type FinTarget } from "../contracts/fin-tuning.js"
+import { savedFinLogin, finPolicyNote, roleRule, finTuningLine, finTuningWords, resolveFinTuning, type FinPolicy, type FinRule, type FinTarget } from "../contracts/fin-tuning.js"
 import type { ThreadStore } from "../threads/index.js"
 import type { AgentsDeps, FinChoices } from "./agent-deps.js"
 import type { Apex, Tuned } from "./queued-starts.js"
@@ -161,7 +161,7 @@ export class FinModels {
     if (input.account !== undefined) return input.account
     const saved = (target?.harness === harness ? target.account : undefined) ?? this.deps.finAccount?.(harness)
     // An older preference naming only a local slot cannot authorize a different login on another host.
-    return saved === undefined || saved.startsWith(FIN_LOGIN_PREFIX) ? saved : FIN_LOGIN_PREFIX
+    return savedFinLogin(saved)
   }
 
   /** Read the named login where the Fin runs. An absent login must never resolve to the active one. */

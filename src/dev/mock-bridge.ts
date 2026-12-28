@@ -2592,11 +2592,11 @@ export function installMockBridge() {
         ["antigravity", "https://accounts.google.com/o/oauth2/auth?client_id=fixture"],
       ])
       let list: HarnessAccount[] = [
-        { harness: "claude", name: "default", identity: "personal", email: "personal@example.com", dir: "~/.claude", active: true, route: "native" },
+        { harness: "claude", name: "default", portableIdentity: "a".repeat(64), email: "personal@example.com", dir: "~/.claude", active: true, route: "native" },
         {
           harness: "claude",
           name: "account-work",
-          identity: "work",
+          portableIdentity: "b".repeat(64),
           email: "work@example.com",
           plan: "team",
           dir: "~/.mako/accounts/claude/account-work",
@@ -2608,7 +2608,7 @@ export function installMockBridge() {
         {
           harness: "claude",
           name: "account-team",
-          identity: "team",
+          portableIdentity: "c".repeat(64),
           email: "team@example.com",
           dir: "~/.mako/accounts/claude/account-team",
           active: false,
