@@ -109,6 +109,12 @@ interface StatusOptions {
   run?: number
 }
 
+const LOG_CHOICE = "Pass either job or run, never both. Keep number to read the pull request too."
+
+function oneLog({ job, run }: StatusOptions): boolean {
+  return job === undefined || run === undefined
+}
+
 export interface PullRequestTools {
   status(conversationId: string, options?: StatusOptions): Promise<string>
   open(conversationId: string, draft: PullRequestDraft & { repository?: string }): Promise<string>
@@ -246,6 +252,7 @@ export function pullRequestTools(deps: Deps): PullRequestTools {
     bases,
     checkoutOf,
     async status(conversationId, options = {}) {
+      if (!oneLog(options)) throw new Error(LOG_CHOICE)
       const { logs = false, repository, checks, number, job, run } = options
       const place = await deps.place(conversationId)
       if (number !== undefined || job !== undefined || run !== undefined) {
@@ -369,7 +376,7 @@ export function registerPullRequestTools(server: McpServer, tools: PullRequestTo
     "pull_request_status",
     {
       description:
-        `Call before opening, updating or merging this branch's pull request. Reads checks, reviews, unresolved comments and mergeability, or previews the base, commits and template if none is open. Use logs: true for the end of failed GitHub Actions logs. Use number for another PR, job or run for logs of finished jobs. ${ONE_PER_REPOSITORY} the project folder defaults to all, so pass repository with number, job or run. While checks run, call wait on the pull request and end your turn. Never poll or use gh --watch.`,
+        `Call before opening, updating or merging this branch's pull request. Reads checks, reviews, unresolved comments and mergeability, or previews the base, commits and template if none is open. Use logs: true for the end of failed GitHub Actions logs. Use number for another PR, either job or run for logs of finished jobs. ${ONE_PER_REPOSITORY} the project folder defaults to all, so pass repository with number, job or run. While checks run, call wait on the pull request and end your turn. Never poll or use gh --watch.`,
       inputSchema: z.object({
         logs: z.boolean().optional().describe("Include the end of each failed GitHub Actions job's log."),
         checks: z.literal("all").optional().describe("List every check, passed ones too."),
@@ -377,7 +384,7 @@ export function registerPullRequestTools(server: McpServer, tools: PullRequestTo
         job: z.number().int().positive().optional().describe("A finished GitHub Actions job ID, the last number in its check's link."),
         run: z.number().int().positive().optional().describe("A GitHub Actions run of this repository whose failed jobs' log to read."),
         repository: REPOSITORY,
-      }).strict(),
+      }).strict().refine(oneLog, LOG_CHOICE),
       annotations: { readOnlyHint: true, openWorldHint: true },
     },
     ({ logs, checks, number, job, run, repository }) => reply(() => tools.status(conversationId(), { logs, checks, number, job, run, repository }))
