@@ -384,8 +384,16 @@ assert.equal(accounts.usage.spent("not-a-provider"), false)
   let read = 0
   for (let run = 0; run < 60; run += 1) {
     const before = read
-    while (!accounts.usage.spent("grok", 5)) await new Promise((resolve) => setTimeout(resolve, 1))
-    assert.equal(accounts.usage.spent("grok", 5, () => { read += 1 }), false)
+    // Both uses happen together even if the process is descheduled between calls.
+    // Restore the real clock before the trailing timer can fire.
+    const login = `timing-${run}`
+    mock.timers.enable({ apis: ["Date"], now: Date.now() })
+    try {
+      assert.equal(accounts.usage.spent("grok", 5, undefined, login), true)
+      assert.equal(accounts.usage.spent("grok", 5, () => { read += 1 }, login), false)
+    } finally {
+      mock.timers.reset()
+    }
     for (const deadline = performance.now() + 1_000; read === before; await new Promise((resolve) => setTimeout(resolve, 1)))
       assert.ok(performance.now() < deadline, `run ${run}: the use inside the throttle was read when it ended`)
   }
