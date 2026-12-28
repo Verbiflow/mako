@@ -29,6 +29,10 @@ and endpoint, never the whole environment or a salted fingerprint, since every h
 where it keeps a sign-in (`signIn`: stores the host stamps by metadata to notice a login or logout made outside Mako).
 `docs/access-and-steering.md` describes both, and `scripts/test-sign-in-watch.ts` holds them for every harness.
 
+A composer pinned to another account reads that account's cached list on mount. Opening the picker asks for the
+folder's own settings. A folder that defines models needs its own catalog even on mount. The host finishes any
+required discovery before releasing the pinned account's environment, and never broadcasts its list as the default.
+
 OpenCode's picker uses the same `provider/model` ID as its native session. Its profile declares
 `nativeModelIds` so a model-only start or reply skips a separate discovery server. The session server
 still reads the project's catalog after plugin activation. OpenCode resolves a model missing from that
