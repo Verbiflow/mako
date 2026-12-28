@@ -80,6 +80,10 @@ This page holds tokens, chrome, motion and component rules (docs/design.md is th
   without this; `scripts/test-apex-row-fins.ts` and `scripts/test-fin-roster-view.ts`
   read the rail row, the phone's row, Agents and a Session's chip from one roster
   and require the same numbers, and `test:fin-words` holds the words.
+- **The Shiver card keeps headings distinct across the fold.** A Fin whose pull request is landing stays under
+  Done above the fold. An idle Fin waiting on a check stays under Idle there. Opening the fold can reveal another
+  Done or Idle group. React and the virtualizer key each heading by section and group so moving a Fin cannot
+  leave an old heading over another row.
 - **A Fin's row says how long it has stood as it does, never how old it is.** `childSince` is the one rule, carried
   as the entry's `since`: a working Fin's current turn, from when its request was dispatched (`dispatchedAt`), since a
   message can wait long after it's admitted; one waiting on its own Fins from when its turn ended; each other state
