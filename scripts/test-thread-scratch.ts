@@ -6,7 +6,7 @@ import assert from "node:assert/strict"
 import { randomUUID } from "node:crypto"
 import { access, lstat, mkdir, mkdtemp, readFile, realpath, rename, rm, symlink, writeFile } from "node:fs/promises"
 import { diskFiles } from "@mako/host/base/physical-files"
-import { existsSync, readFileSync } from "node:fs"
+import { existsSync, readFileSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { mock } from "node:test"
@@ -93,6 +93,18 @@ try {
   assert.equal(await exists(path), false)
   assert.equal(await readFile(join(outside, "proof"), "utf8"), "outside", "nested links never turn into foreign cleanup")
   assert.equal(await readFile(join(dirname(path), "kept-proof"), "utf8"), "not scratch", "the Thread's durable data survives")
+
+  const inspecting = ThreadIdSchema.parse(randomUUID())
+  const checking = await scratch.ensure(inspecting)
+  let measures = 0
+  measured = () => { if (++measures === 2) writeFileSync(join(checking, "during"), "during inspection") }
+  const inspected = (await scratch.run()).entries.find(row => row.thread === inspecting)!
+  measured = undefined
+  assert.equal(measures, 2)
+  assert.equal(inspected.removed, undefined)
+  const retained = (await scratch.preview()).entries.find(row => row.thread === inspecting)!.retainedPath
+  assert.ok(retained)
+  assert.equal(await readFile(join(retained, "during"), "utf8"), "during inspection")
 
   const late = ThreadIdSchema.parse(randomUUID())
   const latePath = await scratch.ensure(late)

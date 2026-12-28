@@ -57,6 +57,7 @@ function sameFolder(record: Record, folder: BigIntStats): boolean {
 function removableFolder(record: Record, folder: BigIntStats): boolean {
   return bornAt(folder) !== undefined && sameFolder(record, folder)
 }
+const INTERRUPTED = "A previous retirement is unconfirmed; its generation is kept for review."
 const UNDATED = "This disk doesn't keep when a folder was made, so this folder can't be told from one made in its place; it is kept."
 const OwnerReceiptSchema = z.lazy(() => z.object({ pid: z.number().int().positive().max(2_147_483_647) }))
 class ScratchRefused extends Error {}
@@ -291,7 +292,7 @@ export class ThreadScratch {
       const record = await this.#record(thread)
       if (record?.retiring) {
         entry.retainedPath = join(dirname(entry.path), `.${this.kind}-retiring-${record.generation}`)
-        throw new ScratchRefused("A previous retirement is unconfirmed; its generation is kept for review.")
+        throw new ScratchRefused(INTERRUPTED)
       }
       if (!record?.identity) throw new ScratchRefused("No complete ownership record; legacy and incomplete scratch are kept.")
       entry.generation = record.generation; entry.usedAt = record.usedAt
@@ -447,16 +448,17 @@ export class ThreadScratch {
 
   async #retire(planned: { thread: ThreadId; path: string; generation?: string }, waive: Waiver, enabled: (settings: ThreadScratchSettings) => boolean): Promise<void> {
     await this.#settingsLocked(() => this.#locked(planned.thread, async () => {
+      const record = await this.#record(planned.thread)
+      if (record?.retiring) throw new ScratchRefused(INTERRUPTED)
+      if (!record?.identity || !removableFolder(record, await this.#folder(planned.thread))) throw new ScratchRefused("Scratch ownership disappeared.")
+      const tree = await retirementTree(planned.path)
       const owner = this.#deps.owner(planned.thread)
       const archived = this.#deps.archived?.(planned.thread)
       const settings = await this.settings(), open = await this.#deps.openFiles()
       const current = await this.#inspect(planned.thread, settings, open, waive)
       if (!enabled(settings)) throw new ScratchRefused(OFF_REASON)
       if (!current.eligible || (planned.generation !== undefined && current.generation !== planned.generation)) throw new ScratchRefused(current.eligible ? "Scratch retirement changed or was cancelled." : current.reason)
-      const record = await this.#record(planned.thread)
-      if (!record?.identity || record.retiring) throw new ScratchRefused("Scratch ownership disappeared.")
-      const tree = await retirementTree(planned.path)
-      if (tree.children?.has(".keep") || !removableFolder(record, await this.#folder(planned.thread)) ||
+      if (current.generation !== record.generation || JSON.stringify(await this.#record(planned.thread)) !== JSON.stringify(record) ||
         this.#deps.archived?.(planned.thread) !== archived || !owner || JSON.stringify(this.#deps.owner(planned.thread)) !== JSON.stringify(owner))
         throw new ScratchRefused("Scratch changed during inspection.")
       const parent = dirname(planned.path), retired = join(parent, `.${this.kind}-retiring-${record.generation}`)
