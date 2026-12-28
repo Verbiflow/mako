@@ -170,7 +170,9 @@ export class OfflineRenewals {
           prior.add(receipt.access)
           if (receipt.previous) prior.add(receipt.previous)
           prior.delete(updated)
-          receipt.priorAccess = [...prior]
+          // Bound the settings file. Older backups keep the service owner but
+          // need fresh proof before this device can replace their access.
+          receipt.priorAccess = [...prior].slice(-128)
           receipt.previous = access
           receipt.access = updated
           await save()
