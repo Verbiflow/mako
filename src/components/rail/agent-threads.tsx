@@ -1,6 +1,6 @@
 import { offerSettle, useRailRest } from "@/state/rail-settle"
 import { railResting, restActivity, sameResting } from "@/state/rail-resting"
-import { usePreferenceScope } from "@/state/preference"
+import { preferenceScope, usePreferenceScope } from "@/state/preference"
 import { claimOpen } from "@/state/screen-origin"
 import { OlderProjectRows } from "@/components/search/cloud-history"
 import { useCloudProjects } from "@/state/cloud-history"
@@ -26,7 +26,8 @@ import { BUILD_CACHE_MIN_BYTES } from "@mako/host/contracts/done-builds"
 import { rowStarted, rowThread } from "@/state/thread-groups"
 import { JUMP_HINT_MS, jumpHintsStart, jumpRow, railThreadRows } from "@/components/rail/rail-keys"
 import { moreFoldersWords, projectHints, railAge, RAIL_GROUPING_WORDS } from "@/lib/rail-marks"
-import { archivePicked, clearPicked, markPickedRead, pickableRows, railSelectionStore, togglePicked } from "@/state/rail-selection"
+import { offerDone } from "@/state/rail-done"
+import { selectQuietThreads, archivePicked, clearPicked, markPickedRead, pickableRows, railSelectionStore, togglePicked } from "@/state/rail-selection"
 import { markThreads, markedUnread } from "@/state/thread-marks"
 import { everyWhileShown } from "@/lib/window-shown"
 import { memo, startTransition, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react"
@@ -728,6 +729,36 @@ export function AgentThreads() {
   }, [organised, open, apexThreads, foldered, pinned])
   const choices = useRailRest(state => state.choices)
   const partition = usePreferenceScope()
+  useLayoutEffect(() => {
+    if (searchActive || grouping === "archived") return
+    // Index only on demand. A harness filter can hide a busy Session of a visible Thread.
+    let members: Map<string, ProjectRow[]> | undefined
+    const protectedKeys = new Set(pins)
+    return offerDone((key, thread) => {
+      if (partition !== preferenceScope.get() || apexThreads.has(thread) || foldered.has(thread)) return
+      if (!members) {
+        members = new Map()
+        for (const row of [...all, ...unbound]) {
+          const id = rowThread(row, threadOf)
+          if (!id) continue
+          const list = members.get(id)
+          if (list) list.push(row)
+          else members.set(id, [row])
+        }
+      }
+      const rows = members.get(thread)
+      if (!rows?.some(row => projectRowKey(row) === key)) return
+      let latest = 0
+      for (const row of rows) {
+        const member = projectRowKey(row)
+        if (protectedKeys.has(member) || ("path" in row ? archivedThread(row, archiveKeys) : archivedLive(row, archiveKeys))) return
+        const at = restActivity({ key: member, thread, row, at: "" }, acpStore.get(), EMPTY_FOLD, rowTimes)
+        if (at === undefined) return
+        latest = Math.max(latest, at)
+      }
+      return latest
+    })
+  }, [all, unbound, threadOf, pins, partition, grouping, searchActive, apexThreads, foldered, archiveKeys, rowTimes])
   const { settledKeys, visible } = useRailAcp(useCallback((state: AcpState) =>
     railResting(sections?.others ?? [], pinned, marks, now, choices, threadPages * THREAD_PAGE, showSettled,
       row => restActivity(row, state, fold, rowTimes, statuses)),
@@ -1179,6 +1210,18 @@ function RailView({ grouping }: { grouping: RailGrouping }) {
         <MenuSeparator />
         {item("recent")}
         {item("archived")}
+        {grouping !== "archived" ? <>
+          <MenuSeparator />
+          <MenuItem data-select-quiet className="flex-col items-start gap-0.5" onSelect={() => {
+            const rows = railThreadRows()
+            const first = selectQuietThreads(rows.flatMap(row => row.dataset.flipKey ?? []))
+            if (first) rows.find(row => row.dataset.flipKey === first)?.scrollIntoView({ block: "center" })
+          }}>
+            <span>Select quiet Threads</span>
+            <span className="text-label text-faint">Visible · Read · Idle for 24h+</span>
+            <span className="text-label text-faint">No pins, status or open Fins</span>
+          </MenuItem>
+        </> : null}
       </MenuContent>
     </Menu>
   )

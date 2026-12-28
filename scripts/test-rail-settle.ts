@@ -1,5 +1,6 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
+import { z } from "zod"
 import { offerSettle, pickedForSettle, QUIET_WEEK, railRestStore, restsInRail, settleRows } from "@/state/rail-settle"
 import { railResting, restActivity } from "@/state/rail-resting"
 import { preferenceScope } from "@/state/preference"
@@ -119,5 +120,66 @@ test("a batch persists only IDs and activity in this account, leaving work statu
     if (before) Object.defineProperty(globalThis, "localStorage", before)
     else Reflect.deleteProperty(globalThis, "localStorage")
     preferenceScope.set(scope)
+  }
+})
+
+const undoToast = z.object({
+  description: z.literal("1 skipped · 2 unconfirmed"),
+  action: z.object({ label: z.literal("Undo"), onClick: z.function({ input: [] }) }),
+})
+
+test("quiet selection previews only eligible rows and Undo follows confirmed, unchanged marks", async () => {
+  const { offerDone } = await import("@/state/rail-done")
+  const { selectQuietThreads, offerPick, railSelectionStore, markPickedDone, clearPicked } = await import("@/state/rail-selection")
+  const { applyThreadMarks } = await import("@/state/thread-marks")
+  const { toast } = await import("sonner")
+  const before = Object.getOwnPropertyDescriptor(globalThis, "window")
+  const marks = threadMarksStore.get()
+  const calls: string[] = []
+  const ids = ["ok", "busy", "recent", "read", "review", "failed", "again", "new", "later", "replayed", "blocked"]
+  const clocks = new Map(ids.map(id => [id, id === "recent" ? Date.now() : 1]))
+  clocks.delete("busy")
+  const release = offerDone(key => clocks.get(key))
+  const clean = ids.map(key => offerPick({ key, thread: key, target: { kind: "live", id: key }, archiveBlocked: key === "blocked" }))
+  const done = (thread: string): ThreadMarkEntry => ({ thread, status: "done", by: "person", statusAt: 50, unreadAt: null })
+  Object.defineProperty(globalThis, "window", { configurable: true, value: { mako: {
+    markThread: async (_id: string, thread: string, change: { status: string | null }) => {
+      calls.push(thread)
+      if (thread === "failed") throw new Error("Owner unavailable")
+      const entry = change.status ? done(thread) : { thread, status: null, by: null, statusAt: null, unreadAt: null }
+      applyThreadMarks([entry])
+      if (thread === "replayed" && change.status) {
+        // The first reply was lost. Replaying that operation reads the newer person's mark.
+        const newer = { ...done(thread), statusAt: 200 }
+        applyThreadMarks([newer])
+        return newer
+      }
+      return entry
+    },
+  } } })
+  try {
+    applyThreadMarks([{ ...done("review"), status: "in-review" }, { ...done("read"), status: null, unreadAt: 1 }])
+    assert.equal(selectQuietThreads(ids), "ok")
+    assert.deepEqual(railSelectionStore.get().picked.map(row => row.key), ["ok", "failed", "again", "new", "later", "replayed"])
+    assert.deepEqual(calls, [])
+    clocks.set("again", 2)
+    await markPickedDone()
+    assert.deepEqual(calls, ["ok", "failed", "new", "later", "replayed"])
+    assert.equal(threadMarksStore.get().byThread.failed, undefined)
+    const { action } = undoToast.parse(toast.getHistory().at(-1))
+    applyThreadMarks([{ ...done("new"), status: "backlog" }])
+    clocks.set("later", 3)
+    await action.onClick()
+    assert.deepEqual(calls, ["ok", "failed", "new", "later", "replayed", "ok"])
+    assert.equal(threadMarksStore.get().byThread.replayed?.statusAt, 200)
+    assert.equal(threadMarksStore.get().byThread.new?.status, "backlog")
+    assert.equal(threadMarksStore.get().byThread.later?.status, "done")
+  } finally {
+    clearPicked()
+    release()
+    clean.forEach(drop => drop())
+    threadMarksStore.set(marks)
+    if (before) Object.defineProperty(globalThis, "window", before)
+    else Reflect.deleteProperty(globalThis, "window")
   }
 })

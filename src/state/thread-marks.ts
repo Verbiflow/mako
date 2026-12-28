@@ -18,6 +18,10 @@ export const useThreadMarks = createHook(threadMarksStore)
 /** Changes told while the whole set is loading, applied over it once it arrives. */
 let told: ThreadMarkEntry[] | null = null
 
+function sameMark(current: ThreadMarkEntry, entry: ThreadMarkEntry): boolean {
+  return current.status === entry.status && current.statusAt === entry.statusAt && current.unreadAt === entry.unreadAt && current.by === entry.by
+}
+
 function merge(byThread: Readonly<Record<string, ThreadMarkEntry>>, entries: readonly ThreadMarkEntry[]): Readonly<Record<string, ThreadMarkEntry>> {
   let next: Record<string, ThreadMarkEntry> | undefined
   for (const entry of entries) {
@@ -28,7 +32,7 @@ function merge(byThread: Readonly<Record<string, ThreadMarkEntry>>, entries: rea
       delete next[entry.thread]
       continue
     }
-    if (current && current.status === entry.status && current.statusAt === entry.statusAt && current.unreadAt === entry.unreadAt && current.by === entry.by) continue
+    if (current && sameMark(current, entry)) continue
     next ??= { ...byThread }
     next[entry.thread] = entry
   }
@@ -39,11 +43,16 @@ function merge(byThread: Readonly<Record<string, ThreadMarkEntry>>, entries: rea
 interface PendingMarks {
   confirmed: ThreadMarkEntry
   requests: symbol[]
+  firstReport?: ThreadMarkEntry
 }
 const pending = new Map<string, PendingMarks>()
 
 export function applyThreadMarks(entries: readonly ThreadMarkEntry[]): void {
-  for (const entry of entries) pending.delete(entry.thread)
+  for (const entry of entries) {
+    const held = pending.get(entry.thread)
+    if (held) held.firstReport = entry
+    pending.delete(entry.thread)
+  }
   showMarks(entries)
 }
 
@@ -75,21 +84,29 @@ function changed(entry: ThreadMarkEntry | undefined, thread: string, change: Thr
 
 /** Marks each of `threads` with `change`: shown at once, put back if the host refuses. */
 export async function markThreads(threads: readonly string[], change: ThreadMarkChange): Promise<void> {
+  await writeMarks(threads, change, true)
+}
+
+/** Replaying a mark returns the owner's current value. A reply that differs from the first
+ * broadcast may belong to another action, so never offer to undo it. */
+export async function writeMarks(threads: readonly string[], change: ThreadMarkChange, notifyFailure: boolean): Promise<ThreadMarkEntry[]> {
   const ids = [...new Set(threads)]
-  if (!ids.length) return
+  if (!ids.length) return []
   const before = threadMarksStore.get().byThread
   const now = Date.now()
-  showMarks(ids.map((thread) => changed(before[thread], thread, change, now)))
-  if (!hasBridge()) return
+  const optimistic = ids.map((thread) => changed(before[thread], thread, change, now))
+  showMarks(optimistic)
+  if (!hasBridge()) return optimistic
   const request = Symbol()
-  for (const thread of ids) {
+  const writes = ids.map(thread => {
     const held: PendingMarks = pending.get(thread) ?? {
       confirmed: before[thread] ?? { thread, status: null, statusAt: null, by: null, unreadAt: null },
       requests: [],
     }
     held.requests.push(request)
     pending.set(thread, held)
-  }
+    return held
+  })
   const results = await Promise.allSettled(ids.map((thread) => getMako().markThread(crypto.randomUUID(), thread, change)))
   const failed: PromiseRejectedResult[] = []
   const settled: ThreadMarkEntry[] = []
@@ -111,10 +128,18 @@ export async function markThreads(threads: readonly string[], change: ThreadMark
   }
   if (settled.length) applyThreadMarks(settled)
   const reason = failed[0]
-  if (!reason) return
-  toast.error(failed.length === 1 ? "The thread kept its mark" : `${failed.length} threads kept their marks`, {
+  if (notifyFailure && reason) toast.error(failed.length === 1 ? "The thread kept its mark" : `${failed.length} threads kept their marks`, {
     description: reason.reason instanceof Error ? reason.reason.message : undefined,
   })
+  return results.flatMap((result, index) => {
+    if (result.status !== "fulfilled" || result.value.thread !== ids[index]) return []
+    const first = writes[index]!.firstReport
+    return first && !sameMark(first, result.value) ? [] : [result.value]
+  })
+}
+
+export function markPending(thread: string): boolean {
+  return pending.has(thread)
 }
 
 export function setWorkStatus(thread: string, status: WorkStatus | null): Promise<void> {

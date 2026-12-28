@@ -1,3 +1,4 @@
+import { doneCandidate, eligibleDone, finishPicked, type DoneCandidate } from "@/state/rail-done"
 import { settleCandidate, type SettleRow } from "@/state/rail-settle"
 import { toast } from "sonner"
 import { ARCHIVE_BUSY } from "@mako/host/contracts/thread-lifecycle"
@@ -19,6 +20,7 @@ export interface PickedRow {
   archived?: boolean
   target: ThreadTarget
   settle?: SettleRow
+  doneCandidate?: DoneCandidate
 }
 
 interface RailSelection {
@@ -60,7 +62,9 @@ export function pickByClick(row: PickedRow, event: { metaKey: boolean; ctrlKey: 
 // A Thread that works or becomes eligible after the click wasn't picked for that activity.
 function pickedNow(row: PickedRow): PickedRow {
   const settle = settleCandidate(row.key, row.thread)
-  return settle ? { ...row, settle } : row
+  const current = pickable.get(row.key)
+  const candidate = current && current.thread === row.thread ? doneCandidate(current) : undefined
+  return { ...row, ...(settle && { settle }), ...(candidate && { doneCandidate: candidate }) }
 }
 
 /** ⌘-click: picks the row, or drops it if it's picked. */
@@ -120,4 +124,23 @@ export async function archivePicked(): Promise<void> {
     })
   })
   if (targets.length && await threadLifecycle.archive(targets, true) && railSelectionStore.get().picked === picked) clearPicked()
+}
+
+export function selectQuietThreads(keys: readonly string[]): string | undefined {
+  const cutoff = Date.now() - 24 * 3600_000
+  const picked = []
+  for (const row of pickableRows(keys)) {
+    const item = pickedNow(row)
+    if (item.doneCandidate && item.doneCandidate.activity <= cutoff) picked.push(item)
+  }
+  railSelectionStore.set({ picked })
+  if (!picked.length) toast("No quiet Threads to select", { description: "Show read, unpinned Threads with no status or open Fins and 24 quiet hours." })
+  return picked[0]?.key
+}
+
+export function markPickedDone(): Promise<void> {
+  const { picked } = railSelectionStore.get()
+  const rows = eligibleDone(picked, pickable)
+  clearPicked()
+  return finishPicked(rows, picked.length)
 }
