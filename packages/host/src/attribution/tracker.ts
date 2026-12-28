@@ -214,6 +214,11 @@ interface Flush {
 /** A Git inventory is a live completeness observation, persisted as a rescan without changing author evidence. */
 type ObservationSource = ObservedBy | "inventory"
 
+interface EntryBatch {
+  seq: number
+  publish: (() => void)[]
+}
+
 interface RootState {
   root: StoredRoot
   repo: TrackerRepository | null
@@ -992,10 +997,10 @@ export class LaptopTracker implements AttributionTracker {
         const bytes = dirty.has(path) && root.head ? await repo.read(root.head, path) : null
         return { item: await this.observe(state, path), before: bytes ? { ref: contentRef(bytes), bytes } : { ref: null } }
       })
-      this.store.transaction(() => {
+      this.append((batch) => {
         for (const { item, before } of observed) {
           if (item.kind === "gone" && !before.ref) continue
-          this.record(state, item, "baseline", { certainty: "ambiguous", candidates: [], reason: "before-tracking" }, this.now(), before)
+          this.record(batch, state, item, "baseline", { certainty: "ambiguous", candidates: [], reason: "before-tracking" }, this.now(), before)
         }
         this.store.saveClean(root.id, [...state.stats].flatMap(([path, row]) => (row.ref ? [] : [path])))
         this.store.saveRoot(root)
@@ -1236,12 +1241,12 @@ export class LaptopTracker implements AttributionTracker {
     try {
       for (let index = 0; ; ) {
         const begun = performance.now()
-        this.store.transaction(() => {
+        this.append((entries) => {
           for (let first = true; index < prepared.length && (first || !slice.spent); first = false, index++) {
             const { item, how, before } = prepared[index]!
             const t = performance.now()
             const from = renamed.get(item.path)
-            const seq = this.record(state, item, how, undefined, at, before, from, how === "event" ? undefined : gapEvidence, outsiders.get(item.path))
+            const seq = this.record(entries, state, item, how, undefined, at, before, from, how === "event" ? undefined : gapEvidence, outsiders.get(item.path))
             if (seq) timing.entries++
             const spent = performance.now() - t
             if (spent > slowest) {
@@ -1250,8 +1255,8 @@ export class LaptopTracker implements AttributionTracker {
             }
           }
           if (index < prepared.length) return
-          state.root.seenAt = at
-          this.store.saveRoot(state.root)
+          this.store.saveRoot({ ...state.root, seenAt: at })
+          entries.publish.push(() => { state.root.seenAt = at })
         })
         if (index >= prepared.length) break
         timing.writeMs += performance.now() - begun
@@ -1391,12 +1396,30 @@ export class LaptopTracker implements AttributionTracker {
       })
   }
 
+  /** Paths in a slice are distinct. Publish only their changes, together, once SQLite owns their numbers. */
+  private append(write: (batch: EntryBatch) => void): void {
+    const batch: EntryBatch = { seq: this.seq, publish: [] }
+    let written = false
+    try {
+      this.store.transaction(() => {
+        write(batch)
+        written = true
+      })
+    } catch (error) {
+      // A failed acknowledgement after COMMIT needn't mean rollback. Only this writer allocates numbers.
+      if (!written || batch.seq === this.seq || !this.store.committedThrough(batch.seq)) throw error
+    }
+    this.seq = batch.seq
+    for (const publish of batch.publish) publish()
+  }
+
   /**
    * Journal one observed path: an entry when its content changed, the stat
    * cache either way. Runs inside the flush's transaction. Returns the entry's
    * number, or 0 when nothing changed.
    */
   private record(
+    batch: EntryBatch,
     state: RootState,
     item: Observed,
     how: ObservationSource,
@@ -1413,24 +1436,26 @@ export class LaptopTracker implements AttributionTracker {
     const file = state.files.get(from ?? path)
     // What a checkout, pull or rebase wrote: the new commit's content, now this file's base, and nobody's change.
     const taken = !from && state.moved?.has(path) && state.moved.get(path) === (item.kind === "file" ? item.ref : null)
+    let saved: StatRow | undefined
     if (item.kind === "gone") {
       if (!row && !file) return 0
-      state.stats.delete(path)
+      batch.publish.push(() => state.stats.delete(path))
       this.store.deleteStat(root.id, path)
     } else {
       const ref = item.ref!
       // Read, and still what HEAD has: it stays a clean file, which keeps no copy (`unpin`).
       const unchanged = row?.ref === null && !file && !from && known?.ref === ref
-      state.stats.set(path, this.row(item.stat!, taken || unchanged ? null : ref))
-      this.store.saveStat(root.id, path, state.stats.get(path)!)
+      saved = this.row(item.stat!, taken || unchanged ? null : ref)
+      this.store.saveStat(root.id, path, saved)
+      batch.publish.push(() => state.stats.set(path, saved!))
       if (from) {
-        state.stats.delete(from)
+        batch.publish.push(() => state.stats.delete(from))
         this.store.deleteStat(root.id, from)
       }
     }
     if (taken) {
       if (file) {
-        state.files.delete(path)
+        batch.publish.push(() => state.files.delete(path))
         this.store.deleteFile(root.id, path)
       }
       return 0
@@ -1452,7 +1477,7 @@ export class LaptopTracker implements AttributionTracker {
     const changedAt = item.stat && !from ? Math.min(at, Math.max(at - SETTLE_MS - late, millis(item.stat.mtimeNs))) : at
     // The chain starts at the file's first change since its base: keep the base's content.
     if (before.ref && before.bytes && !secret && before.bytes.byteLength <= STORE_LIMIT) this.store.putBlob(before.ref, before.bytes, at)
-    const baseSeq = this.seq
+    const baseSeq = batch.seq
     const seq = baseSeq + 1
     const fresh = (base: ContentRef | null): FileState => ({
       root: root.id,
@@ -1486,7 +1511,7 @@ export class LaptopTracker implements AttributionTracker {
     if (written === undefined || written > at || at - written > TRAIL_MS + late || item.stat!.mtimeNs % 1_000_000_000n === 0n) change.heard = at
     if (outsider) change.outsider = outsider
     const author = given ?? attribute(change, evidence)
-    if (author.certainty === "exact") evidence.proved(author.author, change.path, change.changedAt)
+    if (author.certainty === "exact") batch.publish.push(() => evidence.proved(author.author, change.path, change.changedAt))
     // Content back to what an earlier version had brings back that version's authors.
     // A clean file brought back to a version it had since the base last moved (a stash popped) gets that version's writers back.
     const restored = afterRef ? this.restored(file || from ? state0 : { ...state0, baseSeq: state.headSeq }, afterRef) : undefined
@@ -1520,38 +1545,43 @@ export class LaptopTracker implements AttributionTracker {
       map,
     })
     if (inserted !== seq) throw new Error(`The journal numbered an entry ${inserted}, not ${seq}.`)
-    this.seq = seq
-    state.recent.push({ seq, path, at })
-    while (state.recent.length > RECENT_KEPT || state.recent[0]!.at < at - GIT_LOOKBACK_MS - HEAD_HOLD_MS) state.recent.shift()
+    batch.seq = seq
     const next: FileState = { ...state0, current: afterRef, text: Boolean(map), map: map ?? [] }
     if (from) {
       // The old path keeps its base, now deleted by this entry.
       const old = file ?? fresh(before.ref)
       const gone: FileState = { ...old, path: from, current: null, map: old.text ? applyHunks(old.map, [{ a: 0, removed: presentLines(old.map), b: 0, added: 0 }], seq) : [] }
       if (gone.base === null) {
-        state.files.delete(from)
+        batch.publish.push(() => state.files.delete(from))
         this.store.deleteFile(root.id, from)
       } else {
-        state.files.set(from, gone)
+        batch.publish.push(() => state.files.set(from, gone))
         this.store.saveFile(gone)
       }
     }
     const clean = next.current === next.base && (!next.text || onlyBase(next.map)) && !from
     if (clean) {
-      state.files.delete(path)
+      batch.publish.push(() => state.files.delete(path))
       this.store.deleteFile(root.id, path)
-      this.unpin(state, path, next.base)
+      if (state.repo && next.base && saved?.ref === next.base) {
+        saved = { ...saved, ref: null }
+        this.store.saveStat(root.id, path, saved)
+      }
     } else {
-      state.files.set(path, next)
+      batch.publish.push(() => state.files.set(path, next))
       this.store.saveFile(next)
     }
-    if (next.current !== next.base) state.shellPaths.add(path)
-    if (from) state.shellPaths.add(from)
-    if (!settled) this.pending.set(seq, { seq, change, author })
-    if (!settled && reconcilable(author) && this.options.uncertain) {
-      const sessions = evidence.sessionsAt(change.changedAt, change.path)
-      if (sessions.size) queueMicrotask(() => this.options.uncertain?.(sessions))
-    }
+    batch.publish.push(() => {
+      state.recent.push({ seq, path, at })
+      while (state.recent.length > RECENT_KEPT || state.recent[0]!.at < at - GIT_LOOKBACK_MS - HEAD_HOLD_MS) state.recent.shift()
+      if (next.current !== next.base) state.shellPaths.add(path)
+      if (from) state.shellPaths.add(from)
+      if (!settled) this.pending.set(seq, { seq, change, author })
+      if (!settled && reconcilable(author) && this.options.uncertain) {
+        const sessions = evidence.sessionsAt(change.changedAt, change.path)
+        if (sessions.size) queueMicrotask(() => this.options.uncertain?.(sessions))
+      }
+    })
     return seq
   }
 
@@ -2023,10 +2053,10 @@ export class LaptopTracker implements AttributionTracker {
         }
       if (!effects.size) continue
       await this.queue(state, async () => {
-        this.store.transaction(() => {
+        this.append((batch) => {
           for (const [path, found] of effects) {
-            total.entries += this.reconcileEntries(state, path, found)
-            total.lines += this.reconcileLines(state, path, found)
+            total.entries += this.reconcileEntries(batch, state, path, found)
+            total.lines += this.reconcileLines(batch, state, path, found)
           }
         })
       })
@@ -2036,7 +2066,7 @@ export class LaptopTracker implements AttributionTracker {
   }
 
   /** The file's uncertain changes whose content one of these effects proves, made that call's. */
-  private reconcileEntries(state: RootState, path: string, found: readonly { call: ReportedCall; effect: ReportedEffect }[]): number {
+  private reconcileEntries(batch: EntryBatch, state: RootState, path: string, found: readonly { call: ReportedCall; effect: ReportedEffect }[]): number {
     const file = state.files.get(path)
     if (!file) return 0
     let count = 0
@@ -2054,7 +2084,7 @@ export class LaptopTracker implements AttributionTracker {
         if (!withinCall(call, entry.changedAt, this.now())) continue
         const claimed = claim([effect], change)
         if (!claimed?.proven) continue
-        this.reauthor(entry.seq, { certainty: "exact", author: callAuthor(call), effect: claimed.effect })
+        this.reauthor(batch, entry.seq, { certainty: "exact", author: callAuthor(call), effect: claimed.effect })
         count++
         break
       }
@@ -2063,7 +2093,7 @@ export class LaptopTracker implements AttributionTracker {
   }
 
   /** The file's present lines these effects wrote, left uncertain by the changes that wrote them, made each call's own. */
-  private reconcileLines(state: RootState, path: string, found: readonly { call: ReportedCall; effect: ReportedEffect }[]): number {
+  private reconcileLines(batch: EntryBatch, state: RootState, path: string, found: readonly { call: ReportedCall; effect: ReportedEffect }[]): number {
     let file = state.files.get(path)
     if (!file?.text || !file.current) return 0
     const bytes = this.store.blob(file.current)
@@ -2093,7 +2123,7 @@ export class LaptopTracker implements AttributionTracker {
     let count = 0
     const at = this.now()
     for (const [call, lines] of byCall) {
-      const seq = this.seq + 1
+      const seq = batch.seq + 1
       const map = withWriter(file.map, lines, seq)
       const inserted = this.store.insertEntry({
         at,
@@ -2114,25 +2144,28 @@ export class LaptopTracker implements AttributionTracker {
         map,
       })
       if (inserted !== seq) throw new Error(`The journal numbered an entry ${inserted}, not ${seq}.`)
-      this.seq = seq
+      batch.seq = seq
       file = { ...file, map }
-      state.files.set(path, file)
       this.store.saveFile(file)
       count += lines.size
     }
+    const updated = file
+    if (count) batch.publish.push(() => state.files.set(path, updated))
     return count
   }
 
   /** A surer author for an entry: settled now, since nothing outranks what proved it. */
-  private reauthor(seq: number, author: Attribution): void {
-    this.pending.delete(seq)
+  private reauthor(batch: EntryBatch, seq: number, author: Attribution): void {
     this.store.updateAuthor(seq, author, true)
-    if (author.certainty === "exact") {
-      const entry = this.store.entry(seq)
-      const state = entry && this.states.get(entry.root)
-      if (entry && state) this.evidence.proved(author.author, under(state.root.path, entry.path), entry.changedAt)
-      this.reattribute()
-    }
+    batch.publish.push(() => {
+      this.pending.delete(seq)
+      if (author.certainty === "exact") {
+        const entry = this.store.entry(seq)
+        const state = entry && this.states.get(entry.root)
+        if (entry && state) this.evidence.proved(author.author, under(state.root.path, entry.path), entry.changedAt)
+        this.reattribute()
+      }
+    })
   }
 
   /**

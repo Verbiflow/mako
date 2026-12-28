@@ -1041,6 +1041,10 @@ export class JournalStore {
     })
   }
 
+  committedThrough(seq: number): boolean {
+    return !this.db.isTransaction && this.lastSeq() === seq
+  }
+
   /** The newest entry's number: the last one given, which retention never drops (`pruneEntries`), so every build reads the same. */
   lastSeq(): number {
     return Count.parse(this.statement("SELECT max(coalesce((SELECT max(seq) FROM entries), 0), coalesce((SELECT seq FROM sqlite_sequence WHERE name='entries'), 0)) AS count").get()).count
