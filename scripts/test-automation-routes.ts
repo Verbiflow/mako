@@ -215,6 +215,7 @@ await test("to: apex with a new Thread each run is a Fin Mako starts for that Ap
   assert.deepEqual(fin!.caller, { kind: "agent", session: "session-backend" }, "started as the Apex's own Fin")
   assert.equal(fin!.input.clientKey, run.clientKey, "a repeat of the run is the same Fin")
   assert.equal(fin!.input.harness, "codex")
+  assert.equal(fin!.input.place, "here", "local admission must wait here even when another device has room")
   assert.equal(run.thread?.conversation, `fin:${run.clientKey}`)
   assert.equal(run.to?.fin, true)
 })

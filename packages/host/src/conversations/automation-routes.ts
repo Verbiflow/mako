@@ -177,7 +177,7 @@ export class AutomationRoutes {
       ...(start.reasoning && { reasoning: start.reasoning }),
       ...(start.rule !== undefined && { rule: start.rule }),
       access: start.access,
-      ...((launch.run.external || start.place !== "here") && { place: start.place }),
+      place: start.place,
       ...(start.workspace && { workspace: { ...(launch.branch && { branch: launch.branch }), ...(start.workspace.base && { base: start.workspace.base }) } }),
       cwd: launch.project,
       clientKey: launch.run.clientKey,
