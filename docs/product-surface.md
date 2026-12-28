@@ -582,7 +582,8 @@ The left rail at rest draws a row's fin, its title and its time, and nothing els
 selection, or in the row's tip (`rail-tip.tsx`). A Thread row is 28 px: the fin (`LiveMark`, 18 px, harness badge),
 the title in 14 px fading at its edge (`.rail-fade`) and a trailing slot (`RowEnd`). The title uses 80% ink,
 full ink when open, unread or waiting on the person, and muted ink once Done. The slot holds the status glyph the person set
-(`WorkGlyph`), then the time, or "Failed" in faint grey. Under the pointer the slot gives way to Archive and `⋯`.
+(`WorkGlyph`), then the time, or "Failed" in faint grey. Under the pointer the slot gives way to Done or Reopen, Archive and `⋯`.
+The scroll fade uses layout positions so a row gliding away from the edge cannot carry the fade into the list.
 A Thread whose ended turn left only a process running (a dev server) keeps its idle mark with a faint terminal glyph
 after its title, and its tip names the process (`docs/updates-and-exit.md`, "Processes agents leave running").
 The row lights up and shows its actions together, even when Windows reports no hover capability.

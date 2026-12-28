@@ -67,15 +67,24 @@ function watchEdges(node: HTMLElement): () => void {
   /** The rows wearing an edge's fade. */
   let faded = new Set<HTMLElement>()
   const measure = () => {
-    const base = node.getBoundingClientRect().top - node.scrollTop
     const found: Line[] = []
     const walk = (parent: Element) => {
       for (const child of parent.children) {
         if (!(child instanceof HTMLElement)) continue
-        const { top, height } = child.getBoundingClientRect()
+        const height = child.offsetHeight
         // A box with no height may still hold lines (`display: contents`).
         if (height > LINE || height === 0) walk(child)
-        else found.push({ element: child, top: top - base, height })
+        else {
+          // The positioned scroller anchors layout offsets. A rectangle would cache a row's
+          // mid-glide transform until the next layout change, fading an interior row.
+          let top = child.offsetTop
+          let ancestor = child.offsetParent
+          while (ancestor instanceof HTMLElement && ancestor !== node) {
+            top += ancestor.offsetTop + ancestor.clientTop
+            ancestor = ancestor.offsetParent
+          }
+          if (ancestor === node) found.push({ element: child, top, height })
+        }
       }
     }
     walk(node)

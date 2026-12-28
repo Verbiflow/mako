@@ -2812,6 +2812,7 @@ button.ref-token:hover { --ref-bg: var(--ref-fill-hover); }
   font-weight: 550;
 }
 .rail-scroll {
+  position: relative;
   scrollbar-color: color-mix(in oklab, var(--foreground) 23%, transparent) transparent;
   scrollbar-width: thin;
 }
