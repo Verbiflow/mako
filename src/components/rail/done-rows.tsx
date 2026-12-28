@@ -1,15 +1,8 @@
-import { useState, type ReactNode } from "react"
+import type { ReactNode } from "react"
+import { useDoneFold } from "@/components/rail/use-done-fold"
 import { ChevronRightIcon } from "lucide-react"
 import { WorkGlyph } from "@/components/rail/work-status"
 import { cn } from "@/lib/utils"
-
-/** Reopening one row leaves its siblings visible. Completing another closes the group. */
-export function useDoneFold(count: number) {
-  const [expanded, setExpanded] = useState(0)
-  const shown = count > 0 && count <= expanded
-  if (expanded && expanded !== count) setExpanded(shown ? count : 0)
-  return { shown, toggle: () => setExpanded(shown ? 0 : count) }
-}
 
 /** Only mount completed rows when requested, even when a search matches the entire history. */
 export function DoneRows<T>({ rows, render }: { rows: readonly T[]; render: (row: T) => ReactNode }) {
