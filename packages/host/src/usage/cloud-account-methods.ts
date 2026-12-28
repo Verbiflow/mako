@@ -204,6 +204,7 @@ export interface CloudAccount {
   /** Where a cloud Thread's session records are kept, as this Mac's device reaches them. */
   threadRecords(threadId: string): Promise<RecordsLink>
   /** Where a device's session records are kept in the account (`CloudAccounts.deviceRecords`): this Mac's own, or another's to read. */
+  watchDisplay?: CloudAccounts["displays"]["add"]
   deviceRecords(deviceId: string): Promise<RecordsLink>
   /** Where a device's originals are kept in the account (`CloudAccounts.deviceOriginals`): its Sessions' records, whole. */
   deviceOriginals(deviceId: string): Promise<RecordsLink>
@@ -923,6 +924,7 @@ export function declareCloudAccountMethods(methods: MethodTable & Pick<HostMetho
     continueState: (session, op, options) => cloud.continueState(session, op, options),
     askContinue: (route, method, path, correlationId) => cloud.askContinue(route, method, path, correlationId),
     threadRecords: (threadId) => cloud.threadRecords(threadId),
+    watchDisplay: request => cloud.displays.add(request),
     deviceRecords: (deviceId) => cloud.deviceRecords(deviceId),
     deviceOriginals: (deviceId) => cloud.deviceOriginals(deviceId),
     readCheckpoint: (threadId, sha256, file) => cloud.readCheckpoint(threadId, sha256, file),
