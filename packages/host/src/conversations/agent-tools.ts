@@ -229,6 +229,7 @@ export function agentToolText(answer: AgentAnswer, tool?: string): string {
 }
 
 /** A model's arguments to a tool, as the MCP schema let them through. */
+const AccountTargetSchema = z.lazy(() => z.object({ account: z.string().min(1), harness: z.string().optional() }))
 const ToolArgumentsSchema = z.lazy(() => z.record(z.string(), z.json()))
 
 export interface AgentToolDoor {
@@ -260,8 +261,10 @@ export function registerAgentTools(server: McpServer, door: AgentToolDoor, role?
           const known = door.filled()
           const filled = Object.fromEntries(tool.filled.map((field) => [field, known[field]]))
           const args = ToolArgumentsSchema.parse(input)
-          if ((tool.verb === "start" || tool.verb === "move") && typeof args.account === "string")
-            args.harness = accountHarness(typeof args.harness === "string" ? args.harness : "", args.account)
+          if ((tool.verb === "start" || tool.verb === "move") && args.account !== undefined) {
+            const target = AccountTargetSchema.parse(args)
+            args.harness = accountHarness(target.harness ?? "", target.account)
+          }
           if (tool.verb === "start" && args.requires !== undefined) args.place = REQUIRED_PLACE + (args.place ?? "here")
           if (tool.mcp.fields.clientKey && args.clientKey === undefined) args.clientKey = keys.keyFor(JSON.stringify([door.caller(), tool.channel, args]))
           const answer = await door.invoke(tool.channel, [door.caller(), { ...filled, ...args }])
