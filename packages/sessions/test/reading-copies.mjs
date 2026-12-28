@@ -447,6 +447,57 @@ function watched(remote) {
   return { proxy, asked }
 }
 
+test("an eviction while a newer page downloads cannot strand the shared prefix offline", async () => {
+  const store = new MemoryCopyStore()
+  const bodies = new Map()
+  const makeHead = (nativeId, through, total) => {
+    const chunks = []
+    let size = 0
+    const add = value => {
+      const body = Buffer.from(JSON.stringify(value) + "\n")
+      const hash = createHash("sha256").update(body).digest("hex")
+      bodies.set(hash, { hash, body, codec: 0, size: body.length })
+      chunks.push(hash)
+      size += body.length
+    }
+    add({ copy: 1, harness: "claude", nativeId, translator: "t", total, stamp: String(through), at: through })
+    for (let i = 0; i < total; i++) add({ id: String(i), type: "text", text: (i < 9 ? "a" : String(through)).repeat(60_000) })
+    return { through, units: [{ key: "session.copy", versions: [{ kind: "replace", size: total ? size : 64 * 1024 * 1024, chunks: chunks.join("") }] }] }
+  }
+  const started = Promise.withResolvers()
+  const resume = Promise.withResolvers()
+  const large = makeHead("large", 1, 0)
+  let head = makeHead("session", 2, 19)
+  const remote = {
+    head: async (_provider, name) => name === "large" ? large : head,
+    readChunks: async hashes => hashes.map(hash => bodies.get(hash)),
+  }
+  const create = () => new CopyReader({ store, remote: () => remote, decode: frame => frame })
+  const reader = create()
+  const open = () => reader.open("studio", "claude", "session", { fresh: true })
+  await (await open()).fill()
+  head = makeHead("session", 3, 19)
+  const read = remote.readChunks
+  remote.readChunks = async hashes => {
+    remote.readChunks = read
+    started.resolve()
+    await resume.promise
+    return read(hashes)
+  }
+  const pending = open()
+  await started.promise
+  await reader.open("studio", "claude", "large")
+  assert.equal((await store.manifests()).length, 1)
+  resume.resolve()
+  const next = await pending
+  await next.fill()
+  assert.ok(next.whole)
+  assert.equal((await store.chunks(versionChunks(next.manifest))).size, 20)
+  remote.head = remote.readChunks = async () => { throw new Error("offline") }
+  const restarted = await create().open("studio", "claude", "session")
+  assert.deepEqual(await restarted.read(), await next.read())
+})
+
 test("a late background check cannot replace a demanded copy, even when the check loses its link", async () => {
   for (const outcome of ["old", "offline", "missing"]) {
     const store = new MemoryCopyStore()

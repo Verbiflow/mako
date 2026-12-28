@@ -221,6 +221,7 @@ export class CopyReader {
   readonly #digest: (bytes: Uint8Array) => Promise<string>
   readonly #held = new Map<string, Held>()
   readonly #reading = new Map<string, { answer: Promise<HeldCopy | null>; minimum?: number }>()
+  #writing = Promise.resolve()
   readonly #checks = new Map<string, BackgroundCheck>()
   readonly #reads = new Map<string, CopyRead>()
 
@@ -274,7 +275,7 @@ export class CopyReader {
       const hashes = currentVersions(unit.versions).flatMap(versionChunks)
       if (!hashes.length || hashes.length > 16_384) return null
       // What it reads is kept, under the store's bounds, so the next open reads only what changed.
-      await this.#keep(key, this.#manifestOf(head.through, currentVersions(unit.versions)), true)
+      await this.#publish(() => this.#keep(key, this.#manifestOf(head.through, currentVersions(unit.versions)), true))
       const { chunks } = await this.#chunks(remote, [hashes[0]!])
       const first = chunks.get(hashes[0]!)!
       const newline = first.indexOf(NEWLINE)
@@ -384,21 +385,22 @@ export class CopyReader {
       return null
     }
     const held = this.#held.get(key)?.copy
-    const saved = held && (await this.#store.manifest(key))?.chunks === held.manifest.chunks
     const copy = held && held.manifest.through === manifest.through && held.manifest.chunks === manifest.chunks
       ? held
       : new HeldCopy(manifest, hashes => this.#chunks(remote, hashes),
-        (level, message, fields) => this.#log(level, message, { device, harness, nativeId, ...fields }), saved ? held : undefined)
-    // A larger copy can evict the saved manifest while its view is still open. A
-    // same-version refresh must put its bytes back before another refresh can reuse it.
-    if (copy === held && !saved) await copy.restore(this.#store)
+        (level, message, fields) => this.#log(level, message, { device, harness, nativeId, ...fields }), held ?? undefined)
     const fetched = { chunks: 0, bytes: 0 }
     copy.counting(fetched)
     await copy.ready()
     copy.counting(undefined)
     if (check && this.#checks.get(key) !== check) return null
     this.#remember(key, { copy, readAt: this.#now() })
-    const writing = this.#keep(key, { ...manifest, readAt: this.#now() })
+    const writing = this.#publish(async () => {
+      // Another Session may evict the previous version during ready(). Check after
+      // downloading, with no other local eviction between the check and publication.
+      if (held && (await this.#store.manifest(key))?.chunks !== held.manifest.chunks) await copy.restore(this.#store)
+      await this.#keep(key, { ...manifest, readAt: this.#now() })
+    })
     if (check) check.writing = writing
     await writing
     const read: CopyRead = { device, harness, nativeId, via, through: manifest.through, size: manifest.size, chunks: copy.chunkCount, fetched: fetched.chunks, fetchedBytes: fetched.bytes, ms: this.#now() - began, at: this.#now(), ...trace.correlationId && { correlationId: trace.correlationId }, ...error && { error } }
@@ -442,6 +444,13 @@ export class CopyReader {
     if (this.#held.size > HELD_COPIES) this.#held.delete(this.#held.keys().next().value!)
   }
 
+  /** Only changes to this reader’s saved manifests and evictions wait on each other. */
+  #publish(change: () => Promise<void>): Promise<void> {
+    const writing = this.#writing.then(change)
+    this.#writing = writing.catch(() => undefined)
+    return writing
+  }
+
   /**
    * Keeps the manifest, and lets go of the copies past `COPIES_KEPT` or `KEPT_BYTES`, or not opened for `keptFor`, with
    * the chunks only they named. `replaced`: the chunks only the copy's previous manifest named go too (a scan holds no
@@ -455,7 +464,7 @@ export class CopyReader {
 
   /** Lets go of the copies not opened for `keptFor` (`CopyReaderOptions.keptFor`): one Mako calls as it starts. */
   async tidy(): Promise<void> {
-    await this.#letGo()
+    await this.#publish(() => this.#letGo())
   }
 
   async #letGo(key?: string, orphans: readonly string[] = []): Promise<void> {
