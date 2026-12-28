@@ -38,12 +38,12 @@ try {
     if (source === "link") assert.equal(await readlink(to), join(root, "missing"))
     await rm(to, { recursive: true })
   }
-  if (process.platform !== "win32") {
+  {
     const parent = join(root, "parent")
     await mkdir(parent)
     const checked = await lstat(parent, { bigint: true })
     await rename(parent, join(root, "away"))
-    await symlink(root, parent)
+    await symlink(root, parent, "junction")
     await mkdir(from)
     const source = await lstat(from, { bigint: true })
     await assert.rejects(renameExclusive(from, join(parent, "outside"), source, checked), { code: "EIO" })
