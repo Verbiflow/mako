@@ -411,6 +411,7 @@ interface HarnessSignInStore {
 
 /** Keeps the account's store holding this Mac's harness sign-ins, once the person has said to share them. */
 interface HarnessSignInSharing {
+  setOfflineRenewal(approval: string, enabled: boolean): Promise<CloudSignInsState>
   start(): void
   stop(): void
   check(): Promise<CloudSignInsState>
@@ -861,6 +862,7 @@ export function declareCloudAccountMethods(methods: MethodTable & Pick<HostMetho
   const unsharable = () => Promise.reject(new Error(localWords("This Mac can't share sign-ins with Mako Cloud.")))
   // A move picker only reads the last report. Opening it must never trigger a sign-in sync or adoption.
   methods.handle("mako:cloud-sign-ins", (mode?: "current") => sync ? mode === "current" ? sync.current() : sync.state() : unsharable())
+  methods.handle("mako:cloud-sign-ins-offline-renewal", (approval: string, enabled: boolean) => sync?.setOfflineRenewal(approval, enabled) ?? unsharable())
   methods.handle("mako:cloud-sign-ins-share", (sharing: boolean, enrollment?: string) => sync?.share(sharing, enrollment) ?? unsharable())
   methods.handle("mako:cloud-sign-ins-take", (harness: string) => sync?.take(CloudSignInHarnessSchema.parse(harness)) ?? unsharable())
   return {

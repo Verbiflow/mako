@@ -207,10 +207,16 @@ export function mockCloudAccount(emit: (event: HostEvent) => void, titleOf: (con
       key("devin", null, null),
     ]
   }
+  const renewals = () => [
+    { harness: "claude", account: "account-team", approval: "fixture-team", enabled: false, reconnect: false },
+    { harness: "codex", account: "personal", approval: "fixture-personal", enabled: false, reconnect: refused },
+  ]
+  const deviceSharing = params.has("sharing") && !params.has("unshared")
   let signIns: CloudSignInsState = {
     enrollment: thisMac.id,
     sharing: !params.has("unshared"),
-    deviceSharing: params.has("sharing") && !params.has("unshared"),
+    deviceSharing,
+    ...(deviceSharing && { offlineRenewals: renewals() }),
     checkedAt: minutesAgo(0),
     harnesses: rows(!params.has("unshared")),
   }
@@ -268,6 +274,15 @@ export function mockCloudAccount(emit: (event: HostEvent) => void, titleOf: (con
       if (enrollment !== signIns.enrollment) return signIns
       await new Promise((resolve) => setTimeout(resolve, 500))
       signIns = { ...signIns, sharing, deviceSharing: sharing }
+      if (sharing) signIns.offlineRenewals ??= renewals()
+      else delete signIns.offlineRenewals
+      return changed()
+    },
+    cloudSignInsOfflineRenewal: async (approval: string, enabled: boolean) => {
+      if (!signIns.deviceSharing || !signIns.offlineRenewals) return signIns
+      const offlineRenewals = signIns.offlineRenewals.map((row) =>
+        row.approval === approval && !row.reconnect ? { ...row, enabled, reconnect: !enabled } : row)
+      signIns = { ...signIns, offlineRenewals }
       return changed()
     },
     cloudSignInsTake: async (harness: string) => {

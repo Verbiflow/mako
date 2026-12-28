@@ -18,6 +18,8 @@ import { HarnessIcon } from "@/components/ui/provider-icon"
 import { missingHarness } from "@/lib/harness-install"
 import { installHarness } from "@/state/harness-install"
 import { useProviders } from "@/state/providers"
+import { accountLabel } from "@/lib/account-health"
+import { accounts, useAccounts } from "@/state/accounts"
 import { cloudAccount, useCloudAccount, watchAccountDetail } from "@/state/cloud-account"
 import { handOff, useHandOff } from "@/state/handoff"
 import { setPref, usePrefs } from "@/state/prefs"
@@ -29,7 +31,7 @@ import { SyncSection } from "@/components/settings/sync-section"
 import { TurnOnCard } from "@/components/settings/cloud-turn-on"
 import { formatDay, formatRelative, formatAgo } from "@/lib/format"
 import { cn } from "@/lib/utils"
-import type { CloudAccountState, CloudBrowserSession, CloudKeptSignIn, CloudPerson, CloudSignInRow } from "@/lib/types"
+import type { CloudAccountState, CloudBrowserSession, CloudKeptSignIn, CloudPerson, CloudSignInRow, CloudSignInsState } from "@/lib/types"
 import { localWords } from "@mako/protocol/computer-words"
 import { DevicesSection } from "./devices-section"
 import { SharedLinks } from "@/components/share/shared-links"
@@ -294,6 +296,9 @@ function AgentSignIns({ account, invited }: { account: string; invited: boolean 
             </Action>
           </ListCardRow>
         ) : null}
+        {sharing && enrollment && signIns?.offlineRenewals?.length ? (
+          <OfflineRenewals enrollment={enrollment} rows={signIns.offlineRenewals} busy={busy} />
+        ) : null}
         <InstallAccountAgents rows={rows} />
         {rows.map((row) => (
           <CloudSignInRowView key={row.harness} row={row} />
@@ -307,6 +312,56 @@ function AgentSignIns({ account, invited }: { account: string; invited: boolean 
         </p>
       ) : null}
     </div>
+  )
+}
+
+function OfflineRenewals({ enrollment, rows, busy }: {
+  enrollment: string
+  rows: NonNullable<CloudSignInsState["offlineRenewals"]>
+  busy: boolean
+}) {
+  const listed = useAccounts((state) => state.accounts)
+  const descriptors = useThreads((state) => state.descriptors)
+  const signingIn = useAccounts((state) => state.signIn?.phase === "starting" || state.signIn?.phase === "waiting")
+  useEffect(() => accounts.load(), [])
+  return (
+    <>
+      <ListCardRow>
+        <div className="text-ui font-medium">Offline renewal</div>
+        <p className="mt-0.5 max-w-[30rem] text-label leading-relaxed text-pretty text-muted-foreground">
+          For each account you turn on, Mako’s service stores its refresh token and takes over renewal
+          so your other devices stay signed in while this device is offline. Turning it off may require you to sign in again.
+        </p>
+      </ListCardRow>
+      {rows.map((row) => {
+        const name = descriptors.find((entry) => entry.provider === row.harness)?.displayName ?? row.harness
+        const peers = listed.filter((entry) => entry.harness === row.harness)
+        const account = peers.find((entry) => entry.name === row.account)
+        const label = account ? accountLabel(account, peers) : row.account
+        return (
+          <ListCardRow key={row.approval} className="flex items-center gap-3">
+            <HarnessIcon harness={row.harness} className="size-5 shrink-0" />
+            <div className="min-w-0 flex-1">
+              <div className="text-ui font-medium">{name}</div>
+              <p className="text-label wrap-anywhere text-muted-foreground">{label}</p>
+            </div>
+            {row.reconnect ? (
+              <Action tone="tonal" size="xs" disabled={busy || signingIn}
+                aria-label={`Sign in again to ${name} for ${label}`}
+                onClick={() => {
+                  openSettings("agents")
+                  void accounts.signIn(row.harness, row.account)
+                }}>
+                Sign in again
+              </Action>
+            ) : null}
+            <Toggle label={`Offline renewal for ${name} · ${label}`} on={row.enabled}
+              disabled={busy || (!row.enabled && (row.reconnect || !account))}
+              onChange={() => void cloudAccount.offlineRenewal(enrollment, row.approval, !row.enabled)} />
+          </ListCardRow>
+        )
+      })}
+    </>
   )
 }
 

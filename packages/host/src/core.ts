@@ -283,6 +283,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     hostLog("host", "woke", { source })
     fileEvents.woke()
     late.cloud?.wake()
+    late.renewAccounts?.()
     late.sessions?.showsChanged()
     late.uploadsLook?.()
     late.cloudConversations?.wake()

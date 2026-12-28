@@ -145,13 +145,32 @@ the reset's column what's left, so it gives way before an address does.
 `scripts/phone-usage.html` draws it from a fixture (`src/dev/phone-usage-fixture.ts`).
 `test-account-limits-ui.tsx` (in `test:accounts`) holds it.
 
-Opening usage can renew an inactive login without selecting it or sending a prompt. After a 401, Claude Code
-answers a usage control request under the named login. Codex's app-server checks a login near expiry before
-reading limits. Only the harness exchanges a refresh token. Concurrent requests for the same pair share one
-start, including a device export. A failed start gives that pair five minutes before another attempt. A changed
-pair can be used immediately. Mako reads the store again if the process loses its answer. An access-only copy
-uses the usage endpoint alone. If the provider still rejects the login, the account offers sign-in again.
-Background usage reads never start either harness.
+### Keeping local sign-ins current
+
+A device host checks named profiles at startup, on wake and about every 30 seconds, even with no
+window open or sharing turned off. It reads the native expiry, including for inactive accounts,
+without selecting one. Terminal profiles, imported access, keys, pending logins, removals and
+platform credentials have no scheduled exchange. A grant already offered to or held by the cloud
+stays with that owner. Reopening a laptop after access expired runs the same check.
+
+| Harness | First check before expiry | How the harness gets a chance to renew |
+| --- | --- | --- |
+| Claude Code | 5 minutes | A usage control request gives Claude its normal near-expiry check under its OAuth lock. An explicit usage read can also do this after a 401. |
+| Codex | 10 minutes | The app-server checks the long-lived ChatGPT login with the same explicit refresh request as a due limits read. |
+| Grok | 5 minutes | A billing request starts Grok on its own locked file near the end of the roughly six-hour grant. |
+| Antigravity | 1 minute | The short lead limits starts of the large agy binary. Its quota command can replace the Google token in the account's isolated home. |
+
+Only the harness exchanges a grant. No model prompt is sent. These are scheduling windows,
+not promises about when a harness will rotate. If the access is unchanged after a successful
+start, the host spaces out further checks and checks again at expiry. Background HTTP usage
+readings still start no process.
+
+Usage, export and scheduled starts for a grant share a probe. Before dispatch the host records
+an uncertain outcome under an opaque fingerprint. A lost answer or crash leaves that grant
+on hold, including after a restart. The next check reads the actual store, so a new grant can
+be used immediately. A refused grant waits for sign-in again. A known deferral such as a missing
+executable backs off from 30 seconds to 15 minutes and respects a later retry time if supplied.
+Native control requests don't expose the provider's HTTP retry headers.
 
 A reading is read on demand and kept a minute (`AccountUsageReadings`), and read
 again by itself in two cases. While a usage surface (Settings › Usage, the

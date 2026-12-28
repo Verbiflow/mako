@@ -847,6 +847,7 @@ export function createMakoBridge(transport: BridgeTransport) {
     cloudSignOut: () => invokeTrustedHost<CloudAccount>("mako:cloud-sign-out"),
     /* Whether this Mac's harness sign-ins are shared with the account's cloud machines; `cloud-sign-ins` events follow it. */
     cloudSignIns: (mode?: "current") => invokeTrustedHost<CloudSignInsState>("mako:cloud-sign-ins", ...(mode ? [mode] : [])),
+    cloudSignInsOfflineRenewal: (approval: string, enabled: boolean) => invokeTrustedHost<CloudSignInsState>("mako:cloud-sign-ins-offline-renewal", approval, enabled),
     cloudSignInsShare: (sharing: boolean, enrollment?: string) => invokeTrustedHost<CloudSignInsState>("mako:cloud-sign-ins-share", sharing, ...(enrollment === undefined ? [] : [enrollment])),
     /* Signs this Mac's harness in with the sign-in the account already has from another device. */
     cloudSignInsTake: (harness: CloudSignInHarness) => invokeTrustedHost<CloudSignInsState>("mako:cloud-sign-ins-take", harness),

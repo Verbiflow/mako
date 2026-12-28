@@ -39,6 +39,11 @@ interface AccountCapabilityBase
   accountUsage(name: string): Promise<AccountUsage>
   /** All native usage starts that could rotate a cloud-owned pair go through this gate. */
   usageProbes?: UsageProbes
+  /** Inspect only this profile's local store. No login, process launch or network request. */
+  renewal?: {
+    leadMs: number
+    inspect(name: string): Promise<{ expiresAt: number; revision: string; fingerprint: string } | null>
+  }
   /** Give the harness a chance to renew a local sign-in near expiry before another device takes its access token. */
   refreshForExport?(name: string): Promise<void>
   /** The sign-in a cloud machine runs this harness under: read here, written there. */

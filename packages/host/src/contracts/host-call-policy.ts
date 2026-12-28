@@ -638,6 +638,7 @@ const replays = [
   "mako:cloud-sign-out",
   /** Sharing, or not, a second time is the same choice. */
   "mako:cloud-sign-ins-share",
+  "mako:cloud-sign-ins-offline-renewal",
   /** Taking the account's sign-in a second time finds it taken. */
   "mako:cloud-sign-ins-take",
   /** Taking a sign-in back from a device a second time finds it gone. */
