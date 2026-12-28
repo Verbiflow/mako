@@ -121,6 +121,14 @@ export function copySnapshot(conversation: CopyConversation, base: ThreadPage | 
 export interface CopyCapture {
   snapshot: LiveSnapshot
   source: CopySource
+  /** Only the desktop account reader can bind a page to an enrollment, display and outage. Never sent. */
+  proof?: {
+    client: string
+    version: string
+    current(): boolean
+    sameHead(other: LiveSnapshot): boolean
+    digest(): string
+  }
 }
 
 // A listing may change the selected Session or the roster without changing a single transcript entry.
@@ -132,10 +140,20 @@ function sameListing(left: LiveSnapshot, right: LiveSnapshot): boolean {
     (left.children === right.children || JSON.stringify(left.children) === JSON.stringify(right.children))
 }
 
+// The head stays pinned even when paging prepends older entries to the view.
+function sameCopy(view: CopyView, captured: CopyCapture): boolean {
+  if (view.proof || captured.proof)
+    return !!view.proof && view.proof.version === captured.proof?.version && view.proof.current() &&
+      captured.proof.current() && view.proof.sameHead(captured.snapshot)
+  return sameListing(view.snapshot, captured.snapshot)
+}
+
 interface CopyView {
   id: string
   snapshot: LiveSnapshot
   source: CopySource
+  proof?: CopyCapture["proof"]
+  pending?: { window: string; digest: string }
   used: number
   positions?: Map<string, number>
   /** The prompts of the copy's entries before its head page, read once for the prompt index. */
@@ -193,13 +211,30 @@ export class CopyHistory {
     if (input.kind === "snapshot") {
       const captured = await call.capture()
       if (!captured) return null
+      // A change hint can cross an epoch. Confirm only the same head, requested over the same
+      // window by the same client. Neither the hint nor the token bypasses capture.
+      // Freeze the digest only for the pair that can use it. An ordinary read can compare
+      // pinned heads directly without serializing the omitted portion of every tool.
+      const window = captured.proof && input.epoch !== captured.snapshot.epoch && !input.passive &&
+        (input.why === "copy-changed" || input.confirmCopy) &&
+        JSON.stringify([captured.proof.client, input.epoch, input.from, input.ifCurrent])
+      if (window && input.confirmCopy && input.why === "unplaced") {
+        const view = this.#views.get(input.confirmCopy)
+        if (view?.id === id && view.pending?.window === window && captured.snapshot.epoch &&
+            sameCopy(view, captured) && view.pending.digest === captured.proof?.digest()) {
+          view.pending = undefined
+          this.#touch(input.confirmCopy, view)
+          return { kind: "unchanged", token: input.confirmCopy, revision: captured.snapshot.revision, epoch: captured.snapshot.epoch }
+        }
+      }
       const held = input.ifCurrent && this.#views.get(input.ifCurrent.token)
       if (held?.id === id && input.epoch !== undefined && held.snapshot.epoch === input.epoch && captured.snapshot.epoch === input.epoch &&
-        captured.snapshot.revision === input.ifCurrent?.revision && sameListing(held.snapshot, captured.snapshot)) {
+        captured.snapshot.revision === input.ifCurrent?.revision && sameCopy(held, captured)) {
         this.#touch(input.ifCurrent!.token, held)
         return { kind: "unchanged", token: input.ifCurrent!.token, revision: captured.snapshot.revision, epoch: captured.snapshot.epoch }
       }
-      return this.#capture(captured, input.epoch !== undefined && input.epoch === captured.snapshot.epoch ? input.from : undefined)
+      const from = input.epoch !== undefined && input.epoch === captured.snapshot.epoch ? input.from : undefined
+      return this.#capture(captured, from, window && input.why === "copy-changed" ? window : undefined)
     }
     const view = this.#views.get(input.token)
     if (!view || view.id !== id) throw new Error(HISTORY_VIEW_EXPIRED)
@@ -299,18 +334,25 @@ export class CopyHistory {
   }
 
   /** A capture held as a view, and its newest page (back to `from`, when a window held that far) as the snapshot answered. */
-  async #capture(captured: CopyCapture, from?: LiveHistoryCursor): Promise<LiveSnapshot> {
+  async #capture(captured: CopyCapture, from?: LiveHistoryCursor, pending?: string): Promise<LiveSnapshot> {
     const { snapshot, source } = captured
-    const held = [...this.#views].find(([, view]) => view.id === snapshot.session.id && view.snapshot.epoch === snapshot.epoch && view.snapshot.revision === snapshot.revision && sameListing(view.snapshot, snapshot))
+    const held = [...this.#views].find(([, view]) => view.id === snapshot.session.id && view.snapshot.epoch === snapshot.epoch && view.snapshot.revision === snapshot.revision && sameCopy(view, captured))
     const token = held?.[0] ?? crypto.randomUUID()
-    const view: CopyView = held?.[1] ?? { id: snapshot.session.id, snapshot, source, used: Date.now(),
+    const view: CopyView = held?.[1] ?? { id: snapshot.session.id, snapshot, source, proof: captured.proof, used: Date.now(),
       positions: snapshot.base?.translator === "peer" ? new Map() : undefined }
+    view.pending = undefined
     this.#touch(token, view)
     for (const [stale] of [...this.#views].slice(0, Math.max(0, this.#views.size - COPY_VIEWS))) this.#views.delete(stale)
     const base = view.snapshot.base
     const current = held && view.positions && from && base && from.base < base.start
       ? await this.#slice(view, token, base.total, from.base, true) : view.snapshot
-    return historyCapture(token, current, this.#versions, from)
+    const page = historyCapture(token, current, this.#versions, from)
+    // Hash only a complete head. A tool may be hidden behind a preview or entirely
+    // outside the returned page, and hashing it can cost more than sending the page twice.
+    if (pending && captured.proof && base?.start === snapshot.base?.start &&
+        page.base?.start === base?.start && !page.base?.entries.some(isPartial))
+      view.pending = { window: pending, digest: captured.proof.digest() }
+    return page
   }
 
   /** Peer pages support indexed reads. Keep the head and recent detail coordinates,
@@ -365,6 +407,7 @@ export class CopyHistory {
         continue
       }
       base = { ...base, entries: [...page.entries, ...base.entries], start: page.start, hasEarlier: page.start > 0 }
+      view.pending = undefined
       view.snapshot = { ...view.snapshot, base }
     }
   }
