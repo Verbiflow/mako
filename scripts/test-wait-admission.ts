@@ -9,6 +9,9 @@ import { WaitRuns } from "@mako/host/workspaces/wait-runs"
 import { AgentsWorld } from "./lib/agents-world.ts"
 
 const root = mkdtempSync(join(tmpdir(), "wait-admission-"))
+let subscriptions = 0
+let finish: ((words: string) => void) | undefined
+let closed = false
 let reads = 0
 let starts = 0
 let interrupted: "spawn" | "ack" | undefined
@@ -30,7 +33,16 @@ class StubRuns extends WaitRuns {
 const runs = new StubRuns({ root, environment: async () => undefined })
 const world = new AgentsWorld({
   root, saysMode: true, script: async () => "ok", waitRuns: () => runs,
-  readPull: async () => { reads++; return null },
+  watchCheck: async (_conversation, _tier, end) => {
+    subscriptions++
+    finish = end
+    return true
+  },
+  readPull: async () => {
+    reads++
+    finish?.("check finished during setup")
+    return closed ? { state: "closed", url: "https://example.com/owner/repo/pull/2", checks: [], reviews: [] } : null
+  },
 })
 try {
   const { caller, conversation } = await world.apex("claude", "full")
@@ -39,7 +51,8 @@ try {
   const pull = { pull: "owner/repo#2", until: "checks" } as const
   const run = { run: "marker" }
   const invalid: TurnWaitInput[] = [
-    { on: [pull, { pull: "https://example.com/Owner/Repo/pull/2", until: "merge" }, run] },
+    { on: [{ check: "full", target: "desk" }, { check: "full", target: "web" }, pull, run] },
+    { on: [{ check: "quick" }, pull, { pull: "https://example.com/Owner/Repo/pull/2", until: "merge" }, run] },
     { on: Array.from({ length: 17 }, (_, i) => ({ pull: `#${i + 1}` })) },
     { on: [pull, run, { job: "gone" }] },
     { on: [pull, run, { passes: " " }] },
@@ -52,7 +65,7 @@ try {
     const answer = await wait({ description: "Proof", ...input })
     assert.ok("refused" in answer)
     if (input.on?.some((item) => "job" in item)) assert.match(answer.why, /job ID.*device.*do not restart/i)
-    assert.deepEqual({ reads, starts }, { reads: 0, starts: 0 })
+    assert.deepEqual({ reads, starts, subscriptions }, { reads: 0, starts: 0, subscriptions: 0 })
   }
   await wait({ description: "Keep this", seconds: 3600 })
   assert.ok("refused" in await wait({ action: "cancel", on: [run], seconds: 2 }))
@@ -95,6 +108,18 @@ try {
     assert.ok("refused" in result && /unknown/.test(result.why))
   }
   assert.equal(starts, 5)
+  const mixed = { ...input, clientKey: "mixed", on: [{ check: "quick" } as const, pull, run] }
+  closed = true
+  const refused = await wait(mixed)
+  assert.ok("refused" in refused && refused.refused === "never")
+  assert.equal(starts, 5, "a terminal PR prevents dispatch even after an early check result")
+  closed = false
+  const completed = await wait({ ...mixed, clientKey: "valid-mixed" })
+  assert.ok("outcome" in completed && completed.outcome === "already-done")
+  assert.ok(completed.met.includes("check finished during setup"))
+  await world.restart()
+  assert.deepEqual(await wait({ ...mixed, clientKey: "valid-mixed" }), completed)
+  assert.deepEqual({ subscriptions, reads, starts }, { subscriptions: 2, reads: 2, starts: 6 })
 } finally {
   await world.close()
   rmSync(root, { recursive: true, force: true })

@@ -347,12 +347,6 @@ export class FinWaits {
     const met: Record<string, TurnWaitMet> = {}
     const asked = input.on ?? []
     const found = new Map<number, TurnWaitItem>()
-    const tiers = new Set<string>()
-    for (const on of asked) {
-      if (!("check" in on)) continue
-      if (tiers.has(on.check)) return { refused: "invalid", why: `Only one ${on.check} check runs at a time. Wait on one target, then start the next.` }
-      tiers.add(on.check)
-    }
     let at: number | undefined
     if (input.at !== undefined) {
       at = Date.parse(input.at)
