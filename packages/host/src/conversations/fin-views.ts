@@ -707,8 +707,8 @@ export class FinViews {
     const latest = selected ?? this.states.latestOf(edge.child)
     if (!latest) return { text: `${this.index.latest.has(edge.child) ? "No current report" : "No report yet"}. It is ${state.kind}${state.kind === "working" && state.step ? `: ${state.step}` : ""}.` }
     const implicit = latest.status === "progress" ? " (its turn armed a wait)" : " (its turn ended without a report; this is its last reply)"
-    const historical = state.kind !== "ended" && (latest.status === "done" || latest.status === "failed")
-    const heading = historical ? `Currently ${state.kind}. Earlier result: ` : ""
+    const showState = state.kind !== "ended" && (latest.status === "done" || latest.status === "failed")
+    const heading = showState ? `Currently ${state.kind}.\n` : ""
     const lines = [`${heading}${reportWord(latest)}${latest.implicit ? implicit : ""}:`, latest.summary]
     if (latest.question) lines.push(`Question: ${latest.question}`)
     if (latest.options?.length) lines.push(`Options: ${latest.options.map((option) => `${option.label}${option.detail ? ` (${option.detail})` : ""}`).join(" · ")}`)

@@ -648,7 +648,7 @@ async function earlierResult(): Promise<void> {
   for (const view of ["report", "outcome"] as const) {
     const read = await f.w.agents.read(f.apex.caller, { child, view })
     assert.ok("text" in read)
-    assert.match(read.text, /^Currently working[\s\S]*First result\./)
+    assert.equal(read.text, "Currently working.\ndone:\nFirst result.")
   }
   next.resolve()
   await f.w.settle()
