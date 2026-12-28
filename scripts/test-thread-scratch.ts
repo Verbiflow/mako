@@ -5,6 +5,7 @@ import { ThreadEnvironments, applyThreadEnvironment, threadEnvironmentInstructio
 import assert from "node:assert/strict"
 import { randomUUID } from "node:crypto"
 import { access, lstat, mkdir, mkdtemp, readFile, realpath, rename, rm, symlink, writeFile } from "node:fs/promises"
+import { diskFiles } from "@mako/host/base/physical-files"
 import { existsSync, readFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
@@ -30,7 +31,7 @@ const scratch = new ThreadScratch({
   privateBytes: async () => { measured?.(); return 64 },
 })
 const exists = (path: string) => access(path).then(() => true, () => false)
-const inspect = async () => (await scratch.preview()).entries[0]!
+const inspect = async () => (await scratch.preview()).entries.find(row => row.thread === thread)!
 try {
   assert.equal((await scratch.settings()).mode, "preview", "nothing goes by itself until the person turns it on")
   await scratch.configure({ mode: "preview", idleDays: 7, kept: [] })
@@ -92,6 +93,31 @@ try {
   assert.equal(await exists(path), false)
   assert.equal(await readFile(join(outside, "proof"), "utf8"), "outside", "nested links never turn into foreign cleanup")
   assert.equal(await readFile(join(dirname(path), "kept-proof"), "utf8"), "not scratch", "the Thread's durable data survives")
+
+  const late = ThreadIdSchema.parse(randomUUID())
+  const latePath = await scratch.ensure(late)
+  const orphan = join(latePath, "build", ".dist.mako-removing-" + randomUUID())
+  await mkdir(orphan, { recursive: true })
+  await writeFile(join(orphan, "only"), "recover")
+  await scratch.run()
+  assert.equal(await readFile(join(orphan, "only"), "utf8"), "recover")
+  await rm(orphan, { recursive: true })
+  const payload = join(latePath, "payload")
+  await writeFile(payload, "old")
+  const move = diskFiles.rename
+  let saved = ""
+  const writing = mock.method(diskFiles, "rename", async (...args: Parameters<typeof move>) => {
+    await move(...args)
+    if (args[0] === latePath) {
+      saved = join(String(args[1]), "payload")
+      await writeFile(saved, "new")
+    }
+  })
+  try { await scratch.run() } finally { writing.mock.restore() }
+  assert.ok(saved)
+  assert.equal(await readFile(saved, "utf8"), "new")
+  await scratch.run()
+  assert.equal(await readFile(saved, "utf8"), "new")
 
   // A complete acquisition survives a process loss without adopting any unregistered world.
   const abandoned = ThreadIdSchema.parse(randomUUID())
