@@ -7,7 +7,7 @@ import type { ProviderAccountCapability, SelectableAccountCapability } from "./a
 import type { HarnessAccounts } from "./accounts.js"
 import { loginPending } from "./accounts-common.js"
 import { isApiKeyAccount } from "./api-key-accounts.js"
-import { deviceOrigins } from "./device-accounts.js"
+import { writableSource } from "./device-accounts.js"
 import type { ProviderRegistry } from "./registry.js"
 
 const JOB = "renew local harness sign-ins"
@@ -77,7 +77,7 @@ export class AccountRenewals {
     if (same && last.retryAt > Date.now()) return
     if (usageProbes?.mayRefresh?.(pair.fingerprint) === false || await usageProbes?.held(pair.fingerprint)) return
     const hold = await root.withMutation(provider, async () => {
-      if ((await deviceOrigins(root, provider)).some(origin => origin.account === name && origin.written)) return
+      if (!await writableSource(root, provider, name)) return
       if ((await renewal.inspect(name))?.revision !== pair.revision || removed()) return
       if (usageProbes?.mayRefresh?.(pair.fingerprint) === false) return
       return holds.hold(provider, name, { kind: "utility" })

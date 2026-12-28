@@ -141,6 +141,15 @@ else process.exit(1)
     const other = await source.registry.get(provider)?.cloudSignIn?.export(provider === "claude"
       ? { CLAUDE_CONFIG_DIR: source.root.dir(provider, second) } : { CODEX_HOME: source.root.dir(provider, second) })
     assert.ok(before && take && other)
+    if (provider === "claude") {
+      assert.ok(adapter.offlineEligible)
+      assert.equal(adapter.offlineEligible(before.payload), false)
+      const eligible = (accountUuid: string, organizationUuid: string) =>
+        adapter.offlineEligible?.({ ...take.payload, account: { accountUuid, organizationUuid } })
+      assert.equal(eligible(" ", "workspace"), false)
+      assert.equal(eligible("alice", " "), false)
+      assert.equal(eligible("alice", "workspace"), true)
+    }
     assert.equal(await adapter.writeAccess(first, before, other), false)
     if (provider === "claude") await profile(folder, "alice")
     else await writeFile(codexFile, JSON.stringify({ tokens: { ...login("alice").tokens, refresh_token: key() } }))

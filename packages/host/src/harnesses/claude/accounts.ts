@@ -914,6 +914,10 @@ export function claudeAccountCapability(root: AccountRoot): SelectableAccountCap
         const organization = stringValue(signIn.data.account?.organizationUuid)
         return { kind: "chain", principal: JSON.stringify([organization, principal]), payload: signIn.data, expiresAt: instant(signIn.data.oauth.expiresAt) }
       },
+      offlineEligible(payload) {
+        const account = DeviceAccess.safeParse(payload).data?.account
+        return !!account?.accountUuid?.trim() && !!account.organizationUuid?.trim()
+      },
       async writeAccess(name, expected, next) {
         if (!await writableSource(root, "claude", name)) return false
         const scope = credentialScope(accountBase(root, name))

@@ -485,9 +485,10 @@ async function usageForDir(dir: string): Promise<AccountUsage> {
   return chatGptUsage(auth.accessToken, auth.accountId, "Codex")
 }
 
+const RENEW_BEFORE_MS = 10 * 60_000
+
 /** Codex has no native refresh lock. Serialize the usage processes of profiles sharing a home and
  * recheck the pair inside the lock. Access-only imports stay on the HTTP path. */
-const RENEW_BEFORE_MS = 10 * 60_000
 async function accountUsage(root: AccountRoot, processes: DiscoveryProcesses, probes: UsageProbes, name: string, executables?: CodexExecutables): Promise<AccountUsage> {
   const dir = name === "default" ? join(homedir(), HOME) : root.dir("codex", name)
   const raw = await readCodexCredentials(dir)

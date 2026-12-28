@@ -403,10 +403,11 @@ export function grokAccountCapability(root: AccountRoot, processes: DiscoveryPro
     if (!auth) return null
     const logins = xaiEntries(auth)
     const entry = logins[0]?.entry
-    if (logins.length !== 1 || !entry?.refresh_token || typeof entry.key !== "string" || !entry.key) return null
+    const login = GrokEntrySchema.safeParse(entry)
+    if (logins.length !== 1 || !entry?.refresh_token || !login.success) return null
     const expires = instant(entry.expires_at)
     return {
-      revision: credentialFingerprint([entry.key, entry.refresh_token]),
+      revision: credentialFingerprint([login.data.key, entry.refresh_token]),
       fingerprint: chainFingerprint(entry.refresh_token),
       expiresAt: expires ? Date.parse(expires) : undefined,
     }
@@ -450,7 +451,7 @@ export function grokAccountCapability(root: AccountRoot, processes: DiscoveryPro
     selectedAccount: (selection, env) => ({ name: selection ?? "default", dir: grokAuthPath(env) }),
     credentialRevision: async (name, env = process.env) =>
       principalFingerprint(await readOptionalFile(name === "default" ? grokAuthPath(env) : accountAuthPath(root, name)), GrokPrincipal),
-    accountUsage: name => read(name),
+    accountUsage: name => read(name).catch(() => ({ status: "error", detail: "Grok did not report billing." })),
     usageProbes: probes,
     renewal: {
       leadMs: 5 * 60_000,

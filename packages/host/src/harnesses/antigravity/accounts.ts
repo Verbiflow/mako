@@ -213,7 +213,7 @@ export function antigravityAccounts(root: AccountRoot, secrets: Secrets) {
       if (kind) await writeAgySettings(join(gemini, AGY_CLI_DATA), kind)
       // Find agy in the person's environment, but give it only this account's sign-in.
       const env = { ...own, HOME: home, USERPROFILE: home, GEMINI_HOME: gemini, AGY_CLI_FORCE_FILE_TOKEN_STORAGE: "1" }
-      return readAgyUsage(own, unread, (executable) => runAgyUsage(executable, env))
+      return readAgyUsage(own, unread, (executable) => runAgyUsage(executable, env), true)
     })
   }
   const read = async (name: string, renewal = false): Promise<AccountUsage> => {
@@ -221,8 +221,7 @@ export function antigravityAccounts(root: AccountRoot, secrets: Secrets) {
     if (!pair && !renewal) return usage(name)
     const result = pair && await probes.read(name, pair.revision, pair.fingerprint, async () => {
       if (!agyExecutable(withoutOtherSignIns(childProcessEnv(process.env)))) throw new ProbeDeferred()
-      const answer = await usage(name)
-      return answer.status === "error" ? { status: "error", detail: "Antigravity did not report quota." } : answer
+      return usage(name)
     }, async () => (await inspect(name))?.revision === pair.revision)
     return result ?? { status: "unavailable", detail: "Antigravity did not report quota." }
   }
@@ -260,7 +259,10 @@ export function antigravityAccounts(root: AccountRoot, secrets: Secrets) {
       : credentialFingerprint([env.GEMINI_HOME ?? null, keyTokens.of(env.GEMINI_API_KEY)]),
     shownReads: { everyMs: 5 * 60_000, reason: "Each read of its limits starts agy, a binary of over 200 MB." },
     // A saved key's account never reaches here (`withApiKeyAccounts` answers for it).
-    accountUsage: name => read(name),
+    accountUsage: async name => {
+      const result = await read(name)
+      return result.status === "error" ? { status: "error", detail: "Antigravity did not report quota." } : result
+    },
     renewal: {
       leadMs: 60_000,
       async inspect(name) {
