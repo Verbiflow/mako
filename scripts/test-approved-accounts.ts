@@ -5,6 +5,7 @@ import { join } from "node:path"
 import type { AccountUsage, HarnessAccount } from "@mako/host/contracts/accounts"
 import { finLogin } from "@mako/host/contracts/fin-tuning"
 import { AccountRoot } from "@mako/host/harnesses/accounts-common"
+import { accountAdmission } from "@mako/host/harnesses/execution-admission"
 import { HarnessAccounts } from "@mako/host/harnesses/accounts"
 import type { ProviderAccountCapability } from "@mako/host/harnesses/account-capability"
 import { ProviderRegistry } from "@mako/host/harnesses/registry"
@@ -54,7 +55,13 @@ try {
   assert.ok((await check(false))?.())
   usage = { status: "error" }
   assert.equal(await check(false), undefined, "a failed refresh cannot borrow last good usage")
+  const admission = accountAdmission(accounts)
+  const launch = await accounts.launch("fixture", {}, { account: login.name })
+  await admission.assertCurrent("fixture", launch, login.name, approved)
   login.portableIdentity = "b".repeat(64)
+  await assert.rejects(admission.assertCurrent("fixture", launch, login.name, approved), /approved login changed/)
+  const replacement = await accounts.launch("fixture", {}, { account: login.name })
+  await assert.rejects(admission.assertCurrent("fixture", replacement, login.name, approved), /approved login changed/)
   usage = full
   assert.equal(await check(true), undefined, "the same slot no longer belongs to the approved login")
   console.log("Approved account identity, plan room, reset priority and changes during a decision: ok")

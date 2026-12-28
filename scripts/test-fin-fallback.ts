@@ -275,8 +275,47 @@ try {
     assert.deepEqual(r.world.launches.filter(item => item.conversation === r.fin()).map(item => [item.harness, item.account]),
       [["claude", "personal"], ["claude", "work"], ["codex", "default"]])
     assert.equal(r.world.starts.filter(item => item.conversation === r.fin()).at(-1)?.tuning?.model, "codex-model")
+    await r.world.settle(200, 20_000, "ignore")
+    await r.world.restart()
+    const control = r.world.live.snapshot(r.fin())?.control
+    assert.equal(control?.bindings.find(binding => binding.id === control.activeBindingId)?.approvedLogin, choices[2]!.login)
+    held.codex[0]!.portableIdentity = "d".repeat(64)
+    r.world.live.submit(r.fin(), randomUUID(), "Check again.", [])
+    await r.world.settle(200, 20_000, "ignore")
+    assert.equal(r.finTurns().length, 3, "a replacement login gets no prompt after restart")
     await r.world.close()
     console.log("approved logins keep the exact model, then an unattended Fin goes forward once")
+  }
+  {
+    const held = accounts()
+    const choices = approvedLogins(held)
+    const resolving = Promise.withResolvers<void>()
+    const resume = Promise.withResolvers<void>()
+    const r = await run("replaced", {
+      accounts: held, selected: { claude: "personal" }, person: false,
+      start: { harness: "claude", model: "claude-model" },
+      approval: () => ({ revision: "approved", interchangeable: [], fins: [choices[0]!, choices[2]!] }),
+      resolvingLaunch: async (provider, account) => {
+        if (provider !== "codex" || account !== "default") return
+        resolving.resolve()
+        await resume.promise
+      },
+      fin: (_, end) => {
+        held.claude[0]!.spentUntil = RESET
+        end({ limit: { resetsAt: RESET }, fail: LIMIT })
+        return ""
+      },
+    })
+    assert.ok(!("refused" in r))
+    await resolving.promise
+    held.codex[0]!.portableIdentity = "d".repeat(64)
+    resume.resolve()
+    await r.world.settle(200, 20_000, "ignore")
+    assert.equal(r.finTurns().length, 1)
+    assert.equal(r.world.live.session(r.fin())?.harness, "claude")
+    assert.ok(r.world.live.snapshot(r.fin())?.requests.some(row => row.status === "held"))
+    await r.world.close()
+    console.log("a CLI login replaced during model resolution keeps the original wait")
   }
   for (const scenario of ["approved", "target only", "ambiguous login", "revoked", "stop", "different model", "unsupported"] as const) {
     const held = accounts()

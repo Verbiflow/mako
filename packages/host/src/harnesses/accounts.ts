@@ -819,7 +819,7 @@ export class HarnessAccounts {
    * does not prove the principal reported by native code or OAuth refresh health.
    * `pinned` is the account the conversation runs on now instead of the selected one; a pin set or cleared since
    * the launch changes it as a selection would. */
-  async assertLaunch(provider: string, launch: AccountLaunch, pinned?: string): Promise<void> {
+  async assertLaunch(provider: string, launch: AccountLaunch, pinned?: string, approvedLogin?: string): Promise<void> {
     const capability = this.capabilities.get(provider)
     const wanted = pinned !== undefined && capability?.mode === "selectable" ? selectionOf(pinned) : undefined
     const selected = async () => launch.selection.kind !== "selectable" || (wanted !== undefined ? wanted : await this.root.readSelection(provider)) === launch.selection.name
@@ -835,6 +835,9 @@ export class HarnessAccounts {
         continue
       }
       if (!await selected()) throw new ExecutionAccountChanged("selection")
+      if (approvedLogin !== undefined && (!approvedLogin.startsWith(FIN_LOGIN_PREFIX) || pinned !== launch.account.name ||
+          pinned !== account || await this.finLoginName(provider, approvedLogin) !== pinned))
+        throw new Error("The approved login changed. Choose an account to continue.")
       if (!launch.credential) break
       if (!capability || await capability.credentialRevision(launch.credential.name, launch.env, this.revisions.holder(provider)) !== launch.credential.revision)
         throw new ExecutionAccountChanged("credentials")

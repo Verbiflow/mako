@@ -19,7 +19,7 @@ export interface AccountAdmission {
    */
   /** `cwd`: the folder the session starts in, whose own settings a sealed host reads too. */
   resolve(provider: string, binding: string, pinned?: string, launching?: LaunchingThread, cwd?: string): Promise<AccountLaunch>
-  assertCurrent(provider: string, launch: AccountLaunch, pinned?: string): Promise<void>
+  assertCurrent(provider: string, launch: AccountLaunch, pinned?: string, approvedLogin?: string): Promise<void>
   /** The email listed for the launch account, compared with what the native process reports. */
   principal(provider: string, launch: AccountLaunch): Promise<string | undefined>
   mismatch(principal: string, expected: string): Error
@@ -31,7 +31,7 @@ export interface AccountAdmission {
 export function accountAdmission(accounts: HarnessAccounts): AccountAdmission {
   return {
     resolve: (provider, binding, pinned, launching, cwd) => accounts.launch(provider, process.env, { holder: { kind: "session", binding }, ...(cwd !== undefined && { cwd }), ...(pinned !== undefined && { account: pinned }), ...(launching && { thread: launching }) }),
-    assertCurrent: (provider, launch, pinned) => accounts.assertLaunch(provider, launch, pinned),
+    assertCurrent: (provider, launch, pinned, approvedLogin) => accounts.assertLaunch(provider, launch, pinned, approvedLogin),
     principal: async (provider, launch) => launch.selection.kind === "unavailable" ? undefined : accounts.principal(provider, launch.account.name),
     mismatch: (principal, expected) => new ExecutionIdentityMismatch(principal, expected),
     observeUsage: (provider, launch, amend) => accounts.usage.observe(provider, launch.account.name, amend, launch.credential?.revision),
@@ -60,6 +60,7 @@ interface Lingering {
 interface Owner {
   /** The account the conversation runs on instead of the selected one, read at launch and before each input. */
   pinned?: () => string | undefined
+  approvedLogin?: () => string | undefined
   opening: Promise<LiveSessionState>
   launch?: AccountLaunch
   closing?: Promise<void>
@@ -172,7 +173,7 @@ export function withExecutionAdmission(driver: ProviderLiveDriver, admission: Ac
       try { await driver.close(id) }
       catch (cleanup) { linger(id, owner, { error: cleanup }) }
     }
-    const owner: Owner = { pinned: options.pinnedAccount, opening: Promise.resolve().then(() => traceProviderLaunch(driver.provider, id, async (trace) => {
+    const owner: Owner = { pinned: options.pinnedAccount, approvedLogin: options.approvedLogin, opening: Promise.resolve().then(() => traceProviderLaunch(driver.provider, id, async (trace) => {
       // An installation already read as below its harness's oldest version starts nothing.
       const tooOld = floor && await trace.step("runtime-discovery", () => floor.before(driver.provider))
       if (tooOld) throw new Error(tooOld)
@@ -183,7 +184,7 @@ export function withExecutionAdmission(driver: ProviderLiveDriver, admission: Ac
       current(id, owner)
       if (driver.launchEnvironment.kind === "unavailable" && launch.selection.kind === "selectable" && launch.selection.name !== null)
         throw new Error("This agent cannot apply the selected account environment. No native session was started.")
-      await admission.assertCurrent(driver.provider, launch, options.pinnedAccount?.())
+      await admission.assertCurrent(driver.provider, launch, options.pinnedAccount?.(), options.approvedLogin?.())
       current(id, owner)
       owner.expected = admission.principal(driver.provider, launch).catch(() => undefined).then(email => {
         owner.known = { email }
@@ -218,7 +219,7 @@ export function withExecutionAdmission(driver: ProviderLiveDriver, admission: Ac
         throw new Error(reported)
       }
       try {
-        await admission.assertCurrent(driver.provider, launch, options.pinnedAccount?.())
+        await admission.assertCurrent(driver.provider, launch, options.pinnedAccount?.(), options.approvedLogin?.())
         current(id, owner)
       } catch (error) {
         await cleanUp()
@@ -272,7 +273,7 @@ export function withExecutionAdmission(driver: ProviderLiveDriver, admission: Ac
     await owner.opening
     current(id, owner)
     if (!owner.launch) throw new Error("The agent launch account is unavailable. Reconnect before sending.")
-    await admission.assertCurrent(driver.provider, owner.launch, owner.pinned?.())
+    await admission.assertCurrent(driver.provider, owner.launch, owner.pinned?.(), owner.approvedLogin?.())
     const expected = await owner.expected
     current(id, owner)
     const confirmation = owner.identity && confirmAccount(owner.identity, expected)

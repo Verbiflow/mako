@@ -217,7 +217,7 @@ export class LimitMoves {
       const cross = next.step.why === "harness"
       const mode = childMode(this.deps.modes(next.step.harness), tier)
       if (!mode || !childAccess(tier, mode.tier) || (edge && !childAccess(edge.asked.access!, mode.tier))) return
-      const target = { harness: next.step.harness, account: next.account, tuning: cross ? { model: next.model } : settings, modeId: mode.id }
+      const target = { harness: next.step.harness, account: next.account, approvedLogin: next.login, tuning: cross ? { model: next.model } : settings, modeId: mode.id }
       const apex: Apex = { session: edge?.parentSession ?? placed.session, thread: edge?.parent ?? thread, conversation }
       const turn = store.claimFinMove(thread, claim, this.deps.generation, this.deps.now(), [placeKey({ harness, account }), stepKey(next.step), ...next.visited])
       if (!turn) return
@@ -308,7 +308,7 @@ export class LimitMoves {
       if (!decided() || (said !== undefined && !worded)) return retire("what it was decided on no longer holds")
       const id = namedUuid(`moved:${claimed}:${stepKey(step)}`)
       const first = edge || wait.continues ? wait.id : undefined
-      const snapshot = await this.deps.continueOn(conversation, { kind: "move", move: { id, to: target, ...(auto && { exactModel: target.tuning?.model }), ...(first && { first }), unlessStopped: true } }, actor, decided)
+      const snapshot = await this.deps.continueOn(conversation, { kind: "move", move: { id, to: target, ...(auto && { exactModel: target.tuning?.model, recheck: auto.recheck }), ...(first && { first }), unlessStopped: true } }, actor, decided)
       if (this.deps.stopped()) return
       if (!snapshot) return retire("what it was decided on no longer holds")
       const switching = snapshot.control?.transfers.some((transfer) => transfer.input.id === id && unsettled(transfer))
@@ -824,7 +824,7 @@ interface Mover {
 
 type MoveChoice = { valid(): boolean } & (
   | { place: string; visited: readonly string[] }
-  | { automatic: { fromModel: string; step: FallbackStep; spent: FallbackAccount; target: ThreadTarget; label: string } }
+  | { automatic: { recheck(): Promise<boolean>; fromModel: string; step: FallbackStep; spent: FallbackAccount; target: ThreadTarget; label: string } }
 )
 
 /** A Thread's places from a limit as `placesFor` reads them: each with its words, its target and its way back. */
