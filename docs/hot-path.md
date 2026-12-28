@@ -516,6 +516,19 @@ Four rules hold this together, and each has a specific failure it prevents:
   line said ahead. `test-performance-budgets.ts` holds both, and
   `test-streaming-markdown.ts` holds the kept readings to the whole ones on
   every prefix of answers built to change them.
+- **A growing table can reuse its body rows.** When the last worker parse was
+  one table with a body and the answer adds whole lines starting with a
+  pipe, `growingTable` sends the same header and delimiter with just those
+  lines. The Markdown parser still decides column alignment, escaped pipes,
+  inline links and citations. The page shifts the reply's source positions
+  by the omitted rows and joins the bodies before the usual React render.
+  For one table the renderer copies the elements, properties and child lists
+  that URL and preview handling can change, sharing text and positions.
+  Rewrites, possible definitions and other blocks take the whole parse.
+  The worker queue and cancellation still belong to the prose owner. A
+  settled answer always reads the whole source again. The differential
+  tests in `test-streaming-markdown.ts` include positions and check that the
+  tree still on screen is untouched.
 - **Heavy content is made once, off the page.** A code block's tokens come
   from a worker and are kept by language and source (`codeHighlights`), so a
   block mounting again draws its colours in its first render and an answer's

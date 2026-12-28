@@ -5,7 +5,7 @@ import remarkGfm from "remark-gfm"
 import remarkRehype from "remark-rehype"
 import type { Code, Root as MarkdownRoot } from "mdast"
 import { visit } from "unist-util-visit"
-import type { Root } from "hast"
+import type { ElementContent, Root } from "hast"
 import { remarkFileCitations } from "./citation-markdown"
 import { remarkPromptReferences } from "./prompt-markdown"
 import { rehypeAssetGroups } from "./markdown-asset-groups"
@@ -89,7 +89,17 @@ export const skipMarkdownParse: Plugin<[], MarkdownRoot> = function () {
   this.parser = () => ({ type: "root", children: [] })
 }
 
+// The asset and URL transforms edit elements, their properties and child lists.
+// Text and source positions in a large table can stay with the original parse.
+function copyTableNode(node: ElementContent): ElementContent {
+  if (node.type !== "element") return node
+  return { ...node, properties: { ...node.properties }, children: node.children.map(copyTableNode) }
+}
+
 export function reuseParsedProse(tree: Root) {
+  const only = tree.children[0]
+  if (tree.children.length === 1 && only?.type === "element" && only.tagName === "table")
+    return () => ({ ...tree, children: [copyTableNode(only)] })
   return () => structuredClone(tree)
 }
 
