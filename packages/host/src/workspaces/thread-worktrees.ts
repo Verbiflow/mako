@@ -17,7 +17,7 @@ import { WORKTREE_BRANCH_PREFIX as BRANCH_PREFIX, PROJECT_CHECKOUT_FILE, project
 import { liveSource, sourcePresent, verifySource, WorktreeSources } from "./worktree-sources.js"
 import { applyMoveCheckpoint, verifyReturningWorktree } from "./move-checkpoint.js"
 import { coldHolding, removeRetiringCheckout, retirementPending } from "./cold-removal.js"
-import { captureColdRepository, coveredCheckout, ignoredEntries, verifyColdRepository, type ColdCapture } from "./cold-worktree-checkpoint.js"
+import { captureColdRepository, coveredCheckout, ignoredEntries, verifyRetiringIndex, verifyColdRepository, type ColdCapture } from "./cold-worktree-checkpoint.js"
 import { isDeepStrictEqual } from "node:util"
 import type { MoveCheckpoint } from "@mako/protocol/moves"
 import type { GitDiff } from "../contracts/git-workspace-search.js"
@@ -2559,8 +2559,11 @@ export class ThreadWorktreeService {
         verify: async (member, aside) => {
           if (!member.checkpoint) {
             await verifySource(this.git, { path: aside, repoRoot: member.repoRoot })
+            await verifyRetiringIndex(this.git, aside)
             if (await removalBlocker(this.git, aside) || (await ignoredEntries(this.git, aside)).length ||
-              await this.git.readOutput(aside, ["rev-parse", "HEAD"]) !== member.head)
+              await this.git.readOutput(aside, ["rev-parse", "HEAD"]) !== member.head ||
+              !await this.git.succeeds(aside, ["diff-index", "--cached", "--quiet", member.head, "--"]) ||
+              !await restoredFilesMatch(this.git, aside, member.head, true))
               throw new Error("The checkout changed during retirement.")
             return
           }

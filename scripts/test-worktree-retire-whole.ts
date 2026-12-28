@@ -220,6 +220,16 @@ try {
     assert.equal(existsSync(join(members.app, "docs", "private.md")), true, "and they stay")
     await rm(join(members.app, "docs"), { recursive: true })
 
+    for (const flag of ["assume-unchanged", "skip-worktree"]) {
+      await git.output(members.app, ["update-index", "--" + flag, "app.ts"])
+      await writeFile(join(members.app, "app.ts"), "hidden change")
+      assert.equal(await git.output(members.app, ["status", "--porcelain"]), "")
+      await assert.rejects(service.remove(members.app, "finished"))
+      assert.equal(await readFile(join(members.app, "app.ts"), "utf8"), "hidden change")
+      await git.output(members.app, ["update-index", "--no-" + flag, "app.ts"])
+      await git.output(members.app, ["restore", "app.ts"])
+    }
+
     const runGit = git.output.bind(git)
     const writing = mock.method(git, "output", async (cwd: string, args: readonly string[], background?: boolean) => {
       const result = await runGit(cwd, args, background)
