@@ -21,8 +21,11 @@ The same quiet period governs eligible worktrees and Session records. It changes
 Increasing it does not download older history. The seven-day account sync window stays fixed.
 Journals, scratch, packages, rewind snapshots and checkpoint disposal have separate rules below.
 
-A second visit while a read is
-running shares it. A later visit reads again. The cleanup plan checks eligibility separately
+Settings saves edits in order. A change to the quiet period applies to the result of any pending
+worktree choice, so a slow preview cannot undo Keep all. If a save fails, read the policy again
+before editing because the host may have saved it before the preview failed.
+
+A second visit while a read is running shares it. A later visit reads again. The cleanup plan checks eligibility separately
 and removal still checks what is safe at the time. Run `node scripts/test-storage-settings-ui.mjs`
 to check the calls in a disposable Electron window with the fixture desk.
 

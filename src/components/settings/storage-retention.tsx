@@ -7,7 +7,7 @@ import { Action, Field, ListCard, MendLine, Select, SettingRow, Toggle } from "@
 import { mend, type Mend } from "@/lib/mend"
 import { formatBytes, formatRelative } from "@/lib/format"
 import { storageReads } from "@/state/storage"
-import { saveSnapshotBudget, saveThreadScratch } from "@/state/worktrees"
+import { saveSnapshotBudget, saveThreadScratch, type RetentionEdit } from "@/state/worktrees"
 
 interface Settings {
   scratch: ThreadScratchSettings | null
@@ -59,7 +59,7 @@ export function StorageRetention({ budget, lowBytes, onBudget, worktrees, onWork
   lowBytes: number
   onBudget: (next: StorageBudgetSettings) => void
   worktrees: WorktreeRetentionReport | null
-  onWorktrees: (next: WorktreeRetentionSettings) => void
+  onWorktrees: (edit: RetentionEdit) => void
   onBringBack: (path: string) => Promise<void>
 }) {
   const [settings, setSettings] = useState<Settings>({ scratch: null, rewind: null })
@@ -175,7 +175,7 @@ function worktreeChoice(settings: WorktreeRetentionSettings): (typeof WORKTREE_C
  * What Mako does with the worktrees of finished Threads, and with finished Fins' and archived Threads' (on unless the
  * person turns it off). While removal is on, each checkout it would take can be kept.
  */
-function WorktreeRetention({ report, onSave, onBringBack }: { report: WorktreeRetentionReport; onSave: (next: WorktreeRetentionSettings) => void; onBringBack: (path: string) => Promise<void> }) {
+function WorktreeRetention({ report, onSave, onBringBack }: { report: WorktreeRetentionReport; onSave: (edit: RetentionEdit) => void; onBringBack: (path: string) => Promise<void> }) {
   const { settings } = report
   const [bringing, setBringing] = useState<string | null>(null)
   const bringBack = (path: string) => {
@@ -190,7 +190,7 @@ function WorktreeRetention({ report, onSave, onBringBack }: { report: WorktreeRe
         <div className="flex items-center gap-2">
           <Select aria-label="Worktrees when work is done" value={worktreeChoice(settings)} onChange={(event) => {
             const choice = WORKTREE_CHOICES.find((each) => each.value === event.target.value)
-            if (choice) onSave({ ...settings, mode: choice.mode, finishedFins: choice.finishedFins })
+            if (choice) onSave(current => ({ ...current, mode: choice.mode, finishedFins: choice.finishedFins }))
           }}>
             {WORKTREE_CHOICES.map((choice) => <option key={choice.value} value={choice.value}>{choice.label}</option>)}
           </Select>
@@ -198,7 +198,7 @@ function WorktreeRetention({ report, onSave, onBringBack }: { report: WorktreeRe
       </SettingRow>
       {settings.mode === "preview" ? null : report.checkouts.map((row) => (
         <SettingRow key={row.path} title={`Keep ${row.branch}`} description={row.skip ?? row.checkoutSkip ?? row.packageSkip ?? "Goes at the next pass unless kept."}>
-          <Toggle label={`Keep ${row.branch}`} on={keeping(row.path)} onChange={() => onSave({ ...settings, kept: keeping(row.path) ? settings.kept.filter((path) => path !== row.path) : [...settings.kept, row.path] })} />
+          <Toggle label={`Keep ${row.branch}`} on={keeping(row.path)} onChange={() => onSave(current => ({ ...current, kept: current.kept.includes(row.path) ? current.kept.filter((path) => path !== row.path) : [...current.kept, row.path] }))} />
         </SettingRow>
       ))}
       {report.saved?.length ? (

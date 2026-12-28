@@ -617,9 +617,21 @@ export async function archivedWithWorktree(worktree: ThreadWorktree, restore: ()
   removeAfterUndo([worktree], "Thread archived", `Its worktree goes too. ${removedNote(worktree.branch, removal.landing, summary)}`, restore)
 }
 
-/** Retirement previews never delete; saving a mode takes effect on a later host pass. */
-export const readWorktreeRetention = (): Promise<WorktreeRetentionReport> => getMako().worktreeRetention()
-export const saveWorktreeRetention = (settings: WorktreeRetentionSettings): Promise<WorktreeRetentionReport> => getMako().setWorktreeRetention(settings)
+// Each save writes the whole policy before a potentially slow preview. Queue edits on its result,
+// including across Settings remounts, so changing days cannot undo a pending Keep choice.
+let savingRetention: Promise<WorktreeRetentionReport> | undefined
+export const readWorktreeRetention = (): Promise<WorktreeRetentionReport> => savingRetention ?? getMako().worktreeRetention()
+
+export type RetentionEdit = (settings: WorktreeRetentionSettings) => WorktreeRetentionSettings
+
+export function saveWorktreeRetention(current: WorktreeRetentionReport, edit: RetentionEdit): Promise<WorktreeRetentionReport> {
+  const base = savingRetention ?? Promise.resolve(current)
+  const next = base.then(report => getMako().setWorktreeRetention(edit(report.settings)))
+  savingRetention = next
+  return next.finally(() => {
+    if (savingRetention === next) savingRetention = undefined
+  })
+}
 /** A retired worktree made again now, as its Thread's next message would; null when it was already back. */
 export const bringBackWorktree = (path: string): Promise<WorktreeRestored | null> => getMako().bringBackWorktree(path)
 

@@ -12,8 +12,8 @@ import { Biggest, ReclaimClasses, ReclaimHistory } from "./storage-reclaim"
 import { LocalRetention, StorageRetention } from "./storage-retention"
 import { StorageFreeUp } from "./storage-free-up"
 import { DoneBuildsLine } from "./storage-done-builds"
-import { bringBackWorktree, saveWorktreeRetention } from "@/state/worktrees"
-import type { WorktreeRetentionReport, WorktreeRetentionSettings } from "@mako/host/contracts/thread-worktrees"
+import { bringBackWorktree, saveWorktreeRetention, type RetentionEdit } from "@/state/worktrees"
+import type { WorktreeRetentionReport } from "@mako/host/contracts/thread-worktrees"
 import { localWords } from "@mako/protocol/computer-words"
 import { syncStatus, useSyncStatus } from "@/state/sync-status"
 
@@ -87,12 +87,23 @@ export function StorageSection() {
       (reason) => setFailure(mend(line, reason, "Try again", () => settle(line, work))),
     ).finally(() => setBusy(null))
   }, [])
-  const saveRetention = (settings: WorktreeRetentionSettings) => {
-    void saveWorktreeRetention(settings).then((next) => {
+  const readRetention = useCallback(function readRetention() {
+    setRetentionFailure(null)
+    void storageReads.worktrees().then(setRetention, (reason) => {
+      setRetentionFailure(mend("Worktree settings weren't read", reason, "Read again", readRetention))
+    })
+  }, [])
+  const saveRetention = (edit: RetentionEdit) => {
+    if (!retention) return
+    void saveWorktreeRetention(retention, edit).then((next) => {
       setRetention(next)
       setRetentionFailure(null)
-      if (next.settings.days !== retention?.settings.days) settle("What can go wasn't looked at", planStorage)
-    }, (reason) => setRetentionFailure(mend("That change wasn't saved", reason, "Try again", () => saveRetention(settings))))
+      if (next.settings.days !== retention.settings.days) settle("What can go wasn't looked at", planStorage)
+    }, (reason) => {
+      // A failed preview may follow a successful write. Read back before accepting more edits.
+      setRetention(null)
+      setRetentionFailure(mend("Check which changes were saved", reason, "Read again", readRetention))
+    })
   }
   // A saved worktree made again now: its row goes once it's back; one that can't come back says why, with the retry.
   const bringBack = async (path: string): Promise<void> => {
@@ -106,19 +117,10 @@ export function StorageSection() {
     }
   }
   useEffect(() => {
-    let active = true
-    function readRetention() {
-      setRetentionFailure(null)
-      void storageReads.worktrees().then(
-        (next) => { if (active) setRetention(next) },
-        (reason) => { if (active) setRetentionFailure(mend("Worktree settings weren't read", reason, "Read again", readRetention)) },
-      )
-    }
     readRetention()
     settle("What can go wasn't looked at", storageReads.plan)
     settle("Mako's folders weren't measured", storageReads.measure)
-    return () => { active = false }
-  }, [settle])
+  }, [readRetention, settle])
   // A preview or a removal runs behind its answer: read the report until neither runs.
   useEffect(() => {
     if (!report?.planning && !report?.reclaiming) return undefined
@@ -143,7 +145,7 @@ export function StorageSection() {
       <section>
         <h3 className="text-ui font-medium">{localWords("On this Mac")}</h3>
         {retention ? (
-          <LocalRetention days={retention.settings.days} onDays={(days) => saveRetention({ ...retention.settings, days })} />
+          <LocalRetention days={retention.settings.days} onDays={(days) => saveRetention(settings => ({ ...settings, days }))} />
         ) : null}
         {retentionFailure ? <MendLine mend={retentionFailure} /> : null}
 

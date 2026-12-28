@@ -56,6 +56,11 @@ async function check() {
         const original = window.mako[name]
         window.mako[name] = (...args) => {
           calls.push(name === "storage" ? name + ":" + args[0] : name)
+          if (name === "setWorktreeRetention" && window.saving) {
+            const preview = original(...args)
+            window.writes.push(args[0])
+            return window.saving.promise.then(() => preview)
+          }
           if (name !== "worktreeRetention") return original(...args)
           return window.gate.promise.then(() => original(...args))
         }
@@ -94,12 +99,26 @@ async function check() {
     const period = `document.querySelector('[aria-label="Quiet period on this device"]')`
     assert.equal(await evaluate(`${period}.value`), "7")
     assert.equal(await evaluate(`document.querySelectorAll('[data-setting-row="quiet-period-on-this-device"]').length`), 1)
+    // A second edit while Keep all waits for its preview must preserve the keep flag.
+    const mode = `document.querySelector('[aria-label="Worktrees when work is done"]')`
+    await evaluate(`{
+      window.saving = Promise.withResolvers()
+      window.writes = []
+      const worktrees = ${mode}
+      worktrees.value = "keep"
+      worktrees.dispatchEvent(new Event("change", { bubbles: true }))
+    }`)
+    await until("writes.length === 1")
     await evaluate(`{
       const days = ${period}
       days.value = "14"
       days.dispatchEvent(new Event("change", { bubbles: true }))
     }`)
-    await until(`${period}.value === "14"`)
+    await expectCalls("Only Keep all has reached the host", ["setWorktreeRetention"])
+    await evaluate("saving.resolve()")
+    await until(`${period}.value === "14" && ${mode}.value === "keep"`)
+    assert.deepEqual(await evaluate("writes.map(row => [row.days, row.finishedFins])"), [[7, false], [14, false]])
+    await evaluate("window.saving = undefined")
     await expectCalls("Change days", ["setWorktreeRetention", "planStorage"])
     await evaluate(`{
       const days = ${period}
