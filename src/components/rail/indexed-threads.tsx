@@ -8,7 +8,7 @@ import { ROW_ACTIONS, ROW_SURFACE } from "@/components/rail/thread-row"
 import { HarnessIcon } from "@/components/ui/provider-icon"
 import { formatRelative, workspaceName } from "@/lib/format"
 import { cn } from "@/lib/utils"
-import { openIndexedThread, useOlderThreads, useThreadIndexSearch } from "@/state/thread-index"
+import { indexPage, openIndexedThread, useOlderThreads, useThreadIndexSearch } from "@/state/thread-index"
 
 /** Rows the rail adds at a time from the index: a page, as its own lists add. */
 const PAGE = 50
@@ -61,10 +61,10 @@ export function IndexedSearchResults({ needle, shown, archived, empty }: {
 }) {
   const [limit, setLimit] = useState(PAGE)
   const answer = useThreadIndexSearch(needle, { limit, archived: archived ? "only" : undefined })
-  const hits = answer.hits.filter((hit) => !shown.has(hit.thread))
+  const { hits, more } = indexPage(answer, shown, limit)
   const marks = useThreadMarks(state => state.byThread)
   const { open, done } = archived ? { open: hits, done: [] } : splitDone(hits, marks, hit => hit.thread)
-  if (!hits.length) return answer.total || !needle.trim() ? null : <>{empty}</>
+  if (!hits.length && !more) return answer.total || !needle.trim() ? null : <>{empty}</>
   return (
     <section data-indexed-results className="pt-2">
       <p className="flex h-7 items-center px-1.5 text-label font-medium text-faint">
@@ -73,7 +73,7 @@ export function IndexedSearchResults({ needle, shown, archived, empty }: {
       </p>
       {open.map((hit) => <IndexedRow key={hit.thread} hit={hit} archived={archived} />)}
       <DoneRows key={needle} rows={done} render={hit => <IndexedRow key={hit.thread} hit={hit} />} />
-      {answer.total > limit ? (
+      {more ? (
         <button type="button" onClick={() => setLimit(limit + PAGE)} className="pressable h-7 w-full px-2 text-left text-label text-faint hover:text-foreground">
           Show more
         </button>

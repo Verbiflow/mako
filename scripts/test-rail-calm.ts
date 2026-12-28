@@ -6,7 +6,8 @@ import { repoAvatar } from "@mako/host/git/github"
 import { finNeedsYou, moreFoldersWords, purposeWords, RAIL_GROUPING_WORDS, railIssueCount, threadRowTip, titleTone, type ThreadRowTip } from "@/lib/rail-marks"
 import { githubOwner } from "@/state/repo-avatars"
 import { orderByHand, placeProject, placedByHand, projectOrderStore, UNPLACED } from "@/state/project-order"
-import { clearPicked, pickRange, railSelectionStore, togglePicked, type PickedRow } from "@/state/rail-selection"
+import { indexPage } from "@/state/thread-index"
+import { offerPick, clearPicked, pickRange, railSelectionStore, togglePicked, type PickedRow } from "@/state/rail-selection"
 import { checklistShown, phoneLinked, putSetupChecklistAway, setupSteps, showSetupChecklist, toggleSetupChecklist } from "@/state/setup-checklist"
 import { failedAutomationRuns } from "@/state/automations"
 import { railTopRows } from "@/lib/rail-top-rows"
@@ -91,6 +92,19 @@ clearPicked()
 pickRange(rows[2]!, rows)
 assert.deepEqual(railSelectionStore.get().picked.map((row) => row.key), ["r3"], "⇧ with nothing picked picks the one")
 clearPicked()
+
+const hide = offerPick(rows[0]!)
+togglePicked(rows[0]!)
+hide()
+await Promise.resolve()
+togglePicked(rows[1]!)
+assert.deepEqual(railSelectionStore.get().picked, [rows[1]], "a folded selection cannot join the next archive")
+clearPicked()
+
+const hits = Array.from({ length: 51 }, (_, index) => ({ thread: String(index) }))
+const duplicates = new Set(hits.slice(0, 50).map(hit => hit.thread))
+assert.deepEqual(indexPage({ hits: hits.slice(0, 50), total: 51 }, duplicates, 50), { hits: [], more: true })
+assert.deepEqual(indexPage({ hits, total: 51 }, duplicates, 100), { hits: [hits[50]], more: false })
 
 // Get Mako on your phone: a browser session on a phone or a tablet.
 assert.equal(phoneLinked(undefined), false)

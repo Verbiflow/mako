@@ -487,12 +487,6 @@ export function AgentThreads() {
   )
 
   const marks = useThreadMarks((state) => state.byThread)
-  // A hidden selection must not be part of the next bulk archive. The conversation itself stays open.
-  useEffect(() => {
-    const { picked } = railSelectionStore.get()
-    const visible = picked.filter(row => !row.thread || marks[row.thread]?.status !== "done")
-    if (visible.length !== picked.length) railSelectionStore.set({ picked: visible })
-  }, [marks])
   // Keep the pin itself. Reopening a Done Thread returns it to its pinned position.
   const pins = useMemo(
     () => pinnedRowKeys(shownRefs, shownLive, threadOf, threadPins, localPins),
