@@ -2247,6 +2247,19 @@ test("a mark for a different path leaves a named writer alone, but a competing c
   assert.equal(attribute(change, evidence).certainty, "ambiguous")
 })
 
+test("a late mark can time a reported write even when the mark names another file", () => {
+  const evidence = new Evidence()
+  const change = { path: "/w/a", kind: "modify" as const, changedAt: 1000, after: "written" }
+  evidence.mark({ session: "one", thread: "one", kind: "call", id: "first", edge: "start", at: 900, named: [change.path] })
+  evidence.report({ session: "two", thread: "two", call: "second", status: "completed", effects: [{ kind: "write", path: change.path, content: "written" }] })
+  const author = attribute(change, evidence)
+  assert.equal(author.certainty, "named")
+  evidence.takeReaches()
+  evidence.mark({ session: "two", thread: "two", kind: "call", id: "second", edge: "start", at: 950, named: ["/w/b"] })
+  assert.ok(evidence.takeReaches().some((reach) => reaches(reach, change, author)))
+  assert.equal(attribute(change, evidence).certainty, "exact")
+})
+
 test("attributing again only what new evidence reaches gives every change the author attributing all of them would", () => {
   // Random sessions mark turns, calls and background work, report effects
   // (exact bounds, detached work, refusals), run scripts and Mako writes;
