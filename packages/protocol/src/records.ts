@@ -315,3 +315,24 @@ export interface RecordRemote {
   head?(harness: string, nativeId: string, trace?: GatewayCallTrace): Promise<RecordHead | null | undefined>
   sessions(): Promise<RecordSession[]>
 }
+
+/** A display version belongs to the placement that drew it, even if it uploads after a move.
+ * Its SHA-256 tag is an equality check only. Each end still authorizes against its own current row. */
+export function copyPlacementText(account: string, device: string, row: {
+  session: string; thread: string; conversation: string; generation: number; harness: string; nativeId?: string
+}): string {
+  return JSON.stringify(["display-v1", account, device, row.session, row.thread, row.conversation, row.generation, row.harness, row.nativeId])
+}
+
+export const CopyBindingSchema = z.object({ session: z.uuid(), tag: ChunkHashSchema }).strict()
+export type CopyBinding = z.infer<typeof CopyBindingSchema>
+
+/** Older writers leave just the file path in a version's detail. */
+export function copyBinding(detail: string | null): CopyBinding | undefined {
+  if (!detail) return
+  try {
+    return z.object({ display: CopyBindingSchema }).safeParse(JSON.parse(detail)).data?.display
+  } catch {
+    return undefined
+  }
+}

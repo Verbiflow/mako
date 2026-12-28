@@ -4,7 +4,7 @@
       "PROTOCOL_VERSION": 1,
       "LINK_VERSION": 45
     },
-    "sha256": "00ca02ea1342c4d3d386c59ec97c95b4cd31f13c41f3be74cc3b70ea3b6970be",
+    "sha256": "d2b0e217cb5bd9969c6b4e5c1a119e9e25fc783eb6e8a97d334fe5b3fca00014",
     "keys": {
       "access-choices:ACCESS_CHOICES_MAX": "e29c9c180c6279b0",
       "access-choices:ACCESS_CHOICES_PATH": "6760ec130fb00f9a",
@@ -348,8 +348,12 @@
       "borrow:WAIT_REASONS[0]": "6b8fe60882c9ded4",
       "borrow:WAIT_REASONS[1]": "3e36c13c5367e78a",
       "borrow:WAIT_REASONS[2]": "fc6ccb6d96d39185",
-      "client-frames:ClientFrameEnvelopeSchema": "e5aef56153d9ab43",
-      "client-frames:GatewayClientFrameEnvelopeSchema": "f80fd3de27f6ecc9",
+      "client-frames:COPY_WATCH_LIMIT": "4b227777d4dd1fc6",
+      "client-frames:COPY_WATCH_PARAM": "2d2cf7e12a0afa9d",
+      "client-frames:COPY_WATCH_VERSION": "6b86b273ff34fce1",
+      "client-frames:ClientFrameEnvelopeSchema": "86087794d4f49526",
+      "client-frames:CopyWatchSchema": "b52ddf1c134971f2",
+      "client-frames:GatewayClientFrameEnvelopeSchema": "98c31cdefe4a9207",
       "cloud-fins:CLOUD_FINS_PATH": "c20b28e08f179ccb",
       "cloud-fins:CLOUD_FIN_START_PATH": "cccdf52c69ebfc19",
       "cloud-fins:CloudFinAnswerSchema": "38429efd4bafbf7b",
@@ -726,6 +730,7 @@
       "records:CHUNK_MAX_BYTES": "0f255ec16482c343",
       "records:CHUNK_PACK_MAGIC": "8a41594f266e8b37",
       "records:ChunkHashSchema": "5fb4cce1fbe14e75",
+      "records:CopyBindingSchema": "99f48e5ba61b658b",
       "records:RECORD_ASK_HASHES": "8b926d75599a618e",
       "records:RECORD_PACK_BYTES": "9641f70524a01757",
       "records:RECORD_PUSH_WITH_BYTES": "3ac5cd0af3b3c3af",
@@ -1093,6 +1098,10 @@
       {
         "sha256": "00ca02ea1342c4d3d386c59ec97c95b4cd31f13c41f3be74cc3b70ea3b6970be",
         "reason": "Device renewal is opt-in via renewals=1. Only a supporting gateway returns the optional field and only after seeing that response may a device send it. The original strict shapes stay unchanged (packages/protocol/test/account-rules.mjs, scripts/test-offline-renewals.ts)."
+      },
+      {
+        "sha256": "d2b0e217cb5bd9969c6b4e5c1a119e9e25fc783eb6e8a97d334fe5b3fca00014",
+        "reason": "Account frames require copyWatch=1 and copy-ready on the same socket. Existing envelopes are unchanged. See the copy watches test in protocol/test/run.mjs."
       }
     ]
   },
