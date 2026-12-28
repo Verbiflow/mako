@@ -187,7 +187,7 @@ export class FinQuestions {
     // A Fin placed elsewhere is answered by its device, which holds its question and the claim on it.
     const touched = edge.placed ? await this.placed.touchPlaced<AgentsAnswered>(apex, edge, "mako:agents-answer", { ...input, to: edge.child }, "answer") : undefined
     if (direct && !touched && input.person !== true) this.placed.toldBy(apex, edge, true)
-    const answered = touched ? touched.answer : await this.answerOnce({ kind: "apex", apex }, edge, op, input, reserve)
+    const answered = touched ? touched.answer : await this.answerOnce({ kind: "apex", apex }, edge, op, input, { fingerprint, reserve })
     if (reserved) {
       if (!("refused" in answered)) store.finishDecision(op, answered)
       else if (answered.refused !== "unavailable" && !("lost" in answered && answered.lost)) store.finishDecision(op)
@@ -468,7 +468,7 @@ export class FinQuestions {
     return carriers.length ? carriers.some(went) : !this.store()!.undeliveredReports().some((waiting) => waiting.report.id === report.id)
   }
 
-  private async answerOnce(by: Answerer, edge: ThreadParent, op: string, input: Pick<AgentsAnswerInput, "answer" | "allow" | "person" | "ask">, reserve?: () => boolean): Promise<AgentsAnswered | AgentRefused> {
+  private async answerOnce(by: Answerer, edge: ThreadParent, op: string, input: Pick<AgentsAnswerInput, "answer" | "allow" | "person" | "ask">, decision?: { fingerprint: string; reserve: () => boolean }): Promise<AgentsAnswered | AgentRefused> {
     const open = this.openQuestion(edge, input.ask)
     if (!open?.ask) {
       const reports = this.pendingReports(edge)
@@ -484,7 +484,7 @@ export class FinQuestions {
     if (by.kind === "apex" && open.done && source?.decides === "person")
       return { refused: "conflict", why: `${edge.name} left that decision to the person, who answers it from their Inbox: don't answer it.` }
     if (input.person) {
-      if (reserve && !reserve()) return uncertainDecision
+      if (decision && !decision.reserve()) return uncertainDecision
       this.passToPerson(edge, ask, open.question)
       return done("person")
     }
@@ -493,7 +493,7 @@ export class FinQuestions {
       if (!words) return { refused: "conflict", why: "Its question needs an answer: one of its options by its label, or your own words." }
       const cut = cutOf(edge.child, this.index.latest.get(edge.child)?.id === ask.id && source?.for === "person" ? this.engine.cutPassed(edge) ?? ask.id : ask.id)
       if (cut) {
-        if (reserve && !reserve()) return uncertainDecision
+        if (decision && !decision.reserve()) return uncertainDecision
         return this.engine.answerCut(by, edge, op, cut, words)
       }
       const picked = ask.options?.find((option) => sameWords(option.label, words))
@@ -504,7 +504,7 @@ export class FinQuestions {
       const text = answerText(open.question, picked?.label ?? words) + `\nQuestion reference: ${namedUuid(ask.id)}${subject ? ` · ${subject}` : ""}`
       // Kept before any await, so of two answers at once (its Apex's and the person's, or either twice) one takes the
       // question, and a host that stops before its delivery still holds it answered and sends it once on its start.
-      const fingerprint = by.kind === "apex" ? decisionFingerprint(edge.child, input) : undefined
+      const fingerprint = decision?.fingerprint
       const claim = this.store()!.claimAnswer({
         fingerprint,
         ask: ask.id, child: ThreadIdSchema.parse(edge.child), op, by: by.kind === "apex" ? "lead" : "person", answer: (picked?.label ?? words).slice(0, 400),
@@ -533,7 +533,7 @@ export class FinQuestions {
     if (pending.gone) return { refused: "unavailable", why: `${edge.name}'s harness exited while it waited, so no answer reaches it: agents_send gives it a message to go on.` }
     const response = permissionAnswer(pending, input)
     if ("refused" in response) return response
-    if (reserve && !reserve()) return uncertainDecision
+    if (decision && !decision.reserve()) return uncertainDecision
     try {
       await this.deps.live.permission(conversation, pending.request, response)
     } catch {

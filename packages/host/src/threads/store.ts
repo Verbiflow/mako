@@ -164,6 +164,7 @@ export class ThreadStoreVersionError extends NewerStoreError {
   }
 }
 
+const DecisionRow = z.lazy(() => z.object({ fingerprint: z.string(), receipt: z.string().nullable() }))
 const DecisionReceipt = z.lazy(() => z.object({
   child: z.string(), name: z.string(), ask: z.string().optional(),
   answered: z.enum(["approval", "question", "report", "person"]),
@@ -2236,7 +2237,7 @@ export class ThreadStore {
 
   finishDecision(op: string, receipt?: AgentsAnswered): void {
     this.write(() => {
-      if (receipt) this.sql("UPDATE agent_answer_ops SET receipt = ? WHERE op = ?").run(JSON.stringify(receipt), op)
+      if (receipt) this.sql("UPDATE agent_answer_ops SET receipt = ? WHERE op = ?").run(JSON.stringify(DecisionReceipt.parse(receipt)), op)
       else this.sql("DELETE FROM agent_answer_ops WHERE op = ? AND receipt IS NULL").run(op)
     })
   }
@@ -2245,7 +2246,7 @@ export class ThreadStore {
     this.syncVersion()
     const row = this.sql("SELECT fingerprint, receipt FROM agent_answer_ops WHERE op = ?").get(op)
     if (!row) return undefined
-    const { fingerprint, receipt } = z.object({ fingerprint: z.string(), receipt: z.string().nullable() }).parse(row)
+    const { fingerprint, receipt } = DecisionRow.parse(row)
     return { fingerprint, ...(receipt && { receipt: DecisionReceipt.parse(JSON.parse(receipt)) }) }
   }
 

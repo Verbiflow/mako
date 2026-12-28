@@ -1,4 +1,5 @@
 import assert from "node:assert/strict"
+import { DatabaseSync } from "node:sqlite"
 import { randomUUID } from "node:crypto"
 import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
@@ -129,7 +130,22 @@ try {
   assert.equal(world.store.asideOf(asking[0]!)?.why, "message")
   assert.ok("refused" in await world.agents.respond(apex.conversation, { fin: child(2), request: randomUUID(), ask: asking[0]!, option: 0, staged: true }), "review cannot send a historical answer")
   assert.equal((await read(0)).pending?.more, 2, "A's questions aren't touched by C's message")
+  const pass = { to: "b", ask: (await question(1, "pass")).id, person: true, clientKey: "pass" }
+  const interrupted = { to: "b", ask: (await question(1, "interrupted")).id, person: true, clientKey: "interrupted" }
+  kept(await world.agents.answer(apex.caller, pass))
+  kept(await world.agents.answer(apex.caller, interrupted))
+  // Simulate a stop after dispatch and before the final receipt was stamped.
+  const db = new DatabaseSync(world.store.path)
+  try {
+    assert.equal(db.prepare("UPDATE agent_answer_ops SET receipt = NULL WHERE op LIKE 'answer:%:interrupted'").run().changes, 1)
+  } finally {
+    db.close()
+  }
   await world.restart()
+  assert.equal(kept(await world.agents.answer(apex.caller, pass)).deduped, true)
+  const uncertain = await world.agents.answer(apex.caller, interrupted)
+  assert.ok("refused" in uncertain && uncertain.refused === "unavailable" && uncertain.why.includes("unknown"))
+  assert.ok("refused" in await world.agents.answer(apex.caller, { ...pass, person: undefined, answer: "Park" }))
   assert.equal((await read(2)).pending, undefined)
   console.log("fin obligations: burst A/B/C, exact resolution, quiet narration, harness/restart, supersession, access, bounded ID paging, and a message closing what it went past pass")
 } finally {
