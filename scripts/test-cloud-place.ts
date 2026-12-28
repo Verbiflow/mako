@@ -117,6 +117,11 @@ test("each Session is named by where the machine opens it, as this disk spells i
   assert.deepEqual(sessionFoldersThere(away, at("Q:\\web\\src\\..\\lib", "Q:\\web\\..\\..\\Users", "Q:\\web\\..", "q:/web/./src"), (path) => path), { 0: "/home/mako/repos/acme/web.app/lib", 3: "/home/mako/repos/acme/web.app/src" })
   assert.equal(sessionThere(away, ["Q:\\web"], "Q:\\web\\src\\..\\lib"), "/home/mako/repos/acme/web.app/lib")
   assert.throws(() => sessionThere(away, ["Q:\\web"], "Q:\\web\\..\\..\\Users"), /outside this Thread's folder/)
+  // A repository at the very top of a network share: Git names it without a `\` at its end, and Node with one.
+  const share = place("\\\\srv\\share")
+  assert.deepEqual(["\\\\srv\\share", "\\\\srv\\share\\", "\\\\srv\\share\\src"].map((path) => thereOf(share, path)), ["", "", "/src"].map((under) => share.cloudRoot + under))
+  assert.deepEqual(mapThere(share)[0], { from: "\\\\srv\\share", to: share.cloudRoot }, "a moved Thread's history finds its root there")
+  assert.deepEqual(mapThere(place("D:\\"))[0], { from: "D:\\", to: place("D:\\").cloudRoot }, "a whole drive keeps the one it can't be named without")
   assert.deepEqual(sessionFoldersThere({ ...own, cloudRoot: undefined }, at(trees)), {}, "a folder both places share is named by its row")
 })
 
