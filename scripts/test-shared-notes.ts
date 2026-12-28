@@ -1,4 +1,5 @@
 import assert from "node:assert/strict"
+import { randomUUID } from "node:crypto"
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs"
 import { homedir, tmpdir } from "node:os"
 import { join } from "node:path"
@@ -6,6 +7,7 @@ import type { AgentsReportInput, AgentsStartInput } from "@mako/host/contracts/a
 import { agentWords, fromAgent, YOUR_LEAD } from "@mako/host/contracts/children"
 import { noteLine, notesForBrief, notesSince, parseSharedNotes, personLines, pictureNote, SHARED_HEAD, SHARED_NOTE_CHARS, sharedBlock, siblingLines, withoutShared, withSharedNotes, type SharedNote } from "@mako/host/contracts/shared-notes"
 import { newPeerSends } from "@mako/host/threads"
+import { hearNews, prepareNews } from "@mako/host/conversations/fin-news"
 import { LeadNotes } from "@mako/host/conversations/lead-notes"
 import { briefGaps } from "@mako/host/conversations/brief-gaps"
 import { AgentsWorld, type Script } from "./lib/agents-world.ts"
@@ -92,10 +94,34 @@ assert.deepEqual(siblingLines([renamed, { ...unrelated, waited: true }], "Write 
 
 const root = mkdtempSync(join(tmpdir(), "mako-shared-notes-"))
 try {
+  // Preparing, changing or canceling a request does not retire its batch. Appending during delivery cannot
+  // acknowledge a later line, even if both share a timestamp and only the character limit separates them.
+  const parent = randomUUID()
+  const child = randomUUID()
+  const fresh = ["apricot", "plum"].map(word => ({ at, line: `- ${word} ${"x".repeat(300)}` }))
+  const service = () => new LeadNotes(join(root, "user"))
+  const attempt = (request: string) => prepareNews(service(), parent, child, request, fresh)
+  const original = attempt("cancel").block
+  assert.match(original, /apricot/)
+  assert.doesNotMatch(original, /plum/)
+  hearNews(service(), child, "cancel", original.replace("apricot", "peach"))
+  const retry = attempt("retry")
+  assert.equal(retry.block, original)
+  fresh.push({ at, line: "- pear" })
+  hearNews(service(), child, "retry", retry.block)
+  const rest = attempt("rest")
+  assert.match(rest.block, /plum.*\n- pear/)
+  assert.doesNotMatch(rest.block, /apricot/)
+  hearNews(service(), child, "rest", rest.block)
+  assert.equal(attempt("again").block, "")
+  assert.equal(prepareNews(service(), parent, randomUUID(), "other", fresh).block, original)
+  assert.doesNotMatch(readFileSync(`${service().path(child)}.receipts`, "utf8"), /apricot|plum|pear/)
+
   const reports = new Map<string, AgentsReportInput[]>()
   const script: Script = async (turn) => {
     if (turn.text.includes("Port the icons, but keep the old names.") && turn.conversation === lead.conversation)
       await world.agents.start(turn.caller, { brief: { objective: "Port the icons" }, harness: "codex", name: "from-person", clientKey: "from-person", cwd: world.root, workspace: { branch: "icons" } }).then((answer) => assert.ok("gaps" in answer && /no doneWhen/.test(answer.gaps ?? ""), JSON.stringify(answer)))
+    if (turn.text.endsWith("Hold for cancellation.")) await world.hold(turn.conversation)
     const mine = [...reports].find(([objective]) => turn.text.includes(objective))
     if (mine) for (const report of mine[1].splice(0)) assert.ok(!("refused" in await world.agents.report(world.caller(turn.conversation), report)))
     return "ok"
@@ -181,6 +207,20 @@ try {
   notes.add(thread, [{ ...note("Batch 5", "everyone", "lead"), at: stamp }])
   assert.deepEqual((await next("batch2")).match(/Batch \d/g), ["Batch 3", "Batch 4", "Batch 5"])
   assert.doesNotMatch(await next("batch3"), /Batch|Main moved/)
+
+  await world.settle(300, 20_000, "ignore")
+  const held = await world.agents.send(world.caller(lead.conversation), { to: "fin:fourth", text: "Hold for cancellation.", clientKey: "hold" })
+  assert.ok(!("refused" in held))
+  await heardTimes(fourth.conversation, 7)
+  const queued = await world.agents.send(world.caller(lead.conversation), { to: "fin:fourth", text: "Withdraw this.", note: "Retain the original palette", clientKey: "cancel" })
+  assert.ok(!("refused" in queued))
+  const row = world.live.snapshot(fourth.conversation)!.requests.find(request => request.id === queued.request)!
+  assert.equal(row.status, "queued")
+  assert.match(row.text, /Retain the original palette/)
+  world.live.editQueued(fourth.conversation, { requestId: row.id, expectedText: row.text, change: { kind: "remove" } })
+  world.release(fourth.conversation)
+  await world.settle(300, 20_000, "ignore")
+  assert.match(await next("after-cancel"), /Retain the original palette/)
 
   // Three new messages an hour go from one Fin to another; what answers the other's question isn't one of them.
   assert.deepEqual(newPeerSends([{ mine: true, at: 1 }, { mine: false, at: 2 }, { mine: false, at: 3 }, { mine: true, at: 4 }], 0), { recent: [1], answers: false }, "an answer opens nothing to answer")
