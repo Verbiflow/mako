@@ -1,7 +1,8 @@
+import { randomUUID } from "node:crypto"
 import type { BigIntStats } from "node:fs"
 import { diskFiles } from "./physical-files.js"
 import { hostCommand } from "./host-command.js"
-import { basename, dirname, resolve, toNamespacedPath } from "node:path"
+import { basename, dirname, join, resolve, toNamespacedPath } from "node:path"
 import { getSystemErrorName } from "node:util"
 import { applyMacEntry } from "@mako/lazy/clone-file"
 import { onLinux, onMac, onWindows } from "./platform.js"
@@ -65,8 +66,23 @@ export async function renameExclusive(from: string, to: string, source?: BigIntS
   return applyEntry("publish", from, to, expected, parent)
 }
 
-/** Remove only the claimed name in its original directory, even if its absolute path now points elsewhere. */
+/** Creation and final removal of private link claims, bound to the original directory identity. */
 export const claimFiles = {
+  async create(root: string) {
+    const prefix = join(root, ".carry-claim-")
+    if (!onWindows()) {
+      const folder = await diskFiles.mkdtemp(prefix)
+      return { folder, directory: await diskFiles.lstat(folder, { bigint: true }) }
+    }
+    const helper = windowsHelper()
+    if (!helper) throw new Error("A private carry claim needs the Windows helper.")
+    const folder = prefix + randomUUID()
+    const { stdout } = await hostCommand(helper, ["create-claim", toNamespacedPath(resolve(folder))], { windowsHide: true })
+    const directory = await diskFiles.lstat(folder, { bigint: true })
+    if (!directory.isDirectory() || directory.isSymbolicLink() || stdout.trim() !== `${directory.dev}:${directory.ino}`)
+      throw new Error("The private carry claim directory changed during creation.")
+    return { folder, directory }
+  },
   capture(from: string, to: string, source: BigIntStats, parent: BigIntStats) {
     return applyEntry("capture", from, to, source, parent)
   },

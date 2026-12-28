@@ -1,6 +1,5 @@
 import { execFileSync } from "node:child_process"
 import { windowsIcacls } from "@mako/host/base/system-tools"
-import { ensurePrivateDirectory } from "@mako/host/base/private-directory"
 import assert from "node:assert/strict"
 import { chmod, lstat, mkdir, mkdtemp, readlink, rename, rm, symlink, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
@@ -72,9 +71,7 @@ try {
     await assert.rejects(renameExclusive(from, to, source), { code: "EIO" })
     await rm(from)
   }
-  const privateFolder = join(root, "private")
-  await ensurePrivateDirectory(privateFolder, "test claim")
-  const directory = await lstat(privateFolder, { bigint: true })
+  const { folder: privateFolder, directory } = await claimFiles.create(root)
   const held = join(privateFolder, "entry")
   await symlink(join(root, "missing-target"), held, "junction")
   const link = await lstat(held, { bigint: true })

@@ -744,6 +744,34 @@ static BOOL private_claim(HANDLE parent) {
   return valid;
 }
 
+// Supply the protected DACL at creation. Never repair a possibly replaced folder by path.
+static int create_claim(const wchar_t *path) {
+  LPWSTR sid = NULL;
+  PSID user = user_sid();
+  if (!user || !ConvertSidToStringSidW(user, &sid)) return 1;
+  wchar_t sddl[512];
+  swprintf(sddl, 512, L"O:%lsD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;%ls)", sid, sid);
+  LocalFree(sid);
+  PSECURITY_DESCRIPTOR descriptor = NULL;
+  if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(sddl, SDDL_REVISION_1, &descriptor, NULL)) return 1;
+  SECURITY_ATTRIBUTES security = { (DWORD)sizeof(SECURITY_ATTRIBUTES), descriptor, FALSE };
+  BOOL made = CreateDirectoryW(path, &security);
+  LocalFree(descriptor);
+  if (!made) return 1;
+  HANDLE folder = CreateFileW(path, READ_CONTROL | FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL,
+    OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, NULL);
+  if (folder == INVALID_HANDLE_VALUE) return 1;
+  BY_HANDLE_FILE_INFORMATION info;
+  BOOL verified = private_claim(folder) && GetFileInformationByHandle(folder, &info) &&
+    (info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) && !(info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT);
+  if (verified) {
+    ULONGLONG id = ((ULONGLONG)info.nFileIndexHigh << 32) | info.nFileIndexLow;
+    wprintf(L"%lu:%llu\n", info.dwVolumeSerialNumber, id);
+  }
+  CloseHandle(folder);
+  return verified ? 0 : 1;
+}
+
 static BOOL unchanged_claim(HANDLE source, wchar_t **args) {
   BY_HANDLE_FILE_INFORMATION info;
   if (!GetFileInformationByHandle(source, &info)) return FALSE;
@@ -802,6 +830,7 @@ int wmain(int argc, wchar_t **argv) {
   // Paths go out as UTF-8, whatever the console's code page.
   if (argc >= 4 && wcscmp(argv[1], L"run-in-job") == 0) return run_in_job();
   _setmode(_fileno(stdout), _O_U8TEXT);
+  if (argc == 3 && wcscmp(argv[1], L"create-claim") == 0) return create_claim(argv[2]);
   if ((argc == 9 && wcscmp(argv[1], L"publish-at") == 0) ||
       (argc == 11 && (wcscmp(argv[1], L"claim-at") == 0 || wcscmp(argv[1], L"remove-at") == 0))) {
     wprintf(L"!");

@@ -1,6 +1,5 @@
 import type { BigIntStats } from "node:fs"
 import { claimFiles, publishStaged, renameExclusive, sameEntry } from "../base/rename-exclusive.js"
-import { ensurePrivateDirectory } from "../base/private-directory.js"
 import { hostCommand } from "../base/host-command.js"
 import { randomUUID } from "node:crypto"
 import { disk, diskFiles, removeTree } from "../base/physical-files.js"
@@ -555,13 +554,10 @@ async function takeLinked(checkout: string, path: string, expected: BigIntStats,
   await checkDestination(checkout, relative(checkout, path))
   const current = await lstat(path, { bigint: true }).catch(() => undefined)
   if (!current || !sameEntry(expected, current) || current.ctimeNs !== expected.ctimeNs) return false
-  const folder = await diskFiles.mkdtemp(join(dirname(checkout), ".carry-claim-"))
+  const { folder, directory } = await claimFiles.create(dirname(checkout))
   const held = join(folder, "entry")
   try {
-    const directory = await lstat(folder, { bigint: true })
     checkClaimDirectory(directory)
-    // A new Windows folder inherits its parent's ACL. Cut inheritance before it holds a live link.
-    if (onWindows()) await ensurePrivateDirectory(folder, "carry claim")
     if (record) await record({
       name: basename(folder), folder: claimIdentity(directory), link: claimIdentity(expected),
       ...(expected.isFile() && { marker: markerVersion(expected) }),
