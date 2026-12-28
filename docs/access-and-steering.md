@@ -926,11 +926,30 @@ on this desktop. The list can be empty. Stars leave Your models, ⌃⌘1–5,
 harness defaults, accounts and fallback order alone. All models › Harnesses
 and model settings keeps setup, usage, pricing, pins and every provider option.
 
-Drag effort to preview a level and release to save it, or use the arrow keys
-on the slider. Left and right on a model row still step its effort. Fast uses
-the provider’s boolean or named speed pair. The row only shows controls it
-can resolve. A short movement confirms a direct edit unless reduced motion
-is on. Typing, restoring settings and incoming replies trigger no movement.
+The effort slider follows the pointer between stops. The label previews the
+nearest supported value in catalog order. Release saves once. Losing capture,
+canceling a touch or switching models discards the preview. The arrow keys
+commit one step on the slider or a model row. A direct increase lifts the
+ticks in order, with a stronger lift at the final stop regardless of its
+name. Reduced motion skips this feedback. Restoring settings, typing and
+incoming replies never trigger it.
+
+The selected account’s model profile supplies the choices. A running ACP
+session can narrow them. The desk needs a known level for a slider and a
+known two-way speed choice for Fast. Otherwise a menu offers the reported
+choices, including any additional speed tiers. The row omits disabled
+options and changes that cannot launch with the other selected values.
+A model’s name and an account’s subscription never add a control.
+
+| Harness | Effort and speed |
+| --- | --- |
+| Claude Code | The model must support effort and list its levels. Fast requires model support. Agent teams stays in model settings. |
+| Codex | The model lists reasoning levels and service tiers separately. Ultra is an effort when listed. Fast and Ultrafast are speed choices when listed. |
+| Cursor | The SDK’s model parameters supply the reasoning choices and any Fast pair. |
+| OpenCode | The provider’s named variants supply the choices. Their names and order can be custom. |
+| Grok | Model metadata supplies reasoning values and labels. A Fast model name alone adds no switch. |
+| Devin | The choices must map to a real family variant, including the combination of effort and speed. |
+| Antigravity | The model’s reported thinking levels supply the choices. A model without them gets no slider. |
 
 ### Plan mode
 
@@ -946,7 +965,7 @@ the "Plan mode" row in the model menu) over two native shapes, resolved by
   Cursor reports only its model back, so the driver carries `plan` beside
   each report or the chip turns itself off after one turn.
 - A **mode**: the access mode whose tier is `plan` (Claude, OpenCode, Devin,
-  Grok). Entering it replaces the access level; leaving returns to the one
+  Grok, Antigravity). Entering it replaces the access level; leaving returns to the one
   it replaced. The host keeps that one as the session's `planReturn`
   (`carriedPlanReturn`, applied as each change is written): taken from the
   mode left, or from a start's `launchModeId` beside Plan, kept while the
