@@ -4518,6 +4518,10 @@ export class ThreadStore {
             throw new Error("This handoff is older than what this store knows about its Sessions")
         }
         this.acceptThread(handoff, actor)
+        // A handoff carries no status. A mark from our previous ownership could otherwise authorize cleanup
+        // after a reopen elsewhere. Keep the merged pull receipt so the same merge cannot mark it again.
+        this.sql("UPDATE thread_marks SET status = NULL, status_at = NULL, status_by = NULL, unread_at = NULL, updated_at = ? WHERE thread_id = ?")
+          .run(this.now(), handoff.thread.id)
         this.rejoinFins(handoff.thread.id)
         const receipt = ClaimReceiptSchema.parse({
           move: handoff.move,
