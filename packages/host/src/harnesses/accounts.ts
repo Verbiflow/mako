@@ -256,7 +256,7 @@ export class HarnessAccounts {
   /* ------------------------------------------------------------ listing */
 
   async list(): Promise<HarnessAccount[]> {
-    const lists = await Promise.all(this.capabilities.list().map((capability) => this.capabilityAccounts(capability, true)))
+    const lists = await Promise.all(this.capabilities.list().map((capability) => this.capabilityAccounts(capability, "catalog")))
     const accounts = lists.flat()
     this.usage.noteIdentities(accounts)
     return accounts
@@ -272,7 +272,7 @@ export class HarnessAccounts {
   async finLoginName(harness: string, choice: string): Promise<string | undefined> {
     const capability = this.capabilities.get(harness)
     if (capability?.mode !== "selectable") return undefined
-    const entries = await this.capabilityAccounts(capability, choice.startsWith(FIN_LOGIN_PREFIX))
+    const entries = await this.capabilityAccounts(capability, choice.startsWith(FIN_LOGIN_PREFIX) ? "fin" : undefined)
     const name = choice.startsWith(FIN_LOGIN_PREFIX) ? finLoginName(entries, choice) : choice
     return entries.some((entry) => entry.name === name && usableAccount(entry)) ? name : undefined
   }
@@ -1037,7 +1037,7 @@ export class HarnessAccounts {
     return capability
   }
 
-  private async capabilityAccounts(capability: ProviderAccountCapability, portable = false): Promise<HarnessAccount[]> {
+  private async capabilityAccounts(capability: ProviderAccountCapability, portable?: "catalog" | "fin"): Promise<HarnessAccount[]> {
     // One provider's slow or broken login must not hide every other account.
     const selection = await capabilitySelection(this.root, capability).catch(() => null)
     let accounts: HarnessAccount[]
@@ -1051,7 +1051,7 @@ export class HarnessAccounts {
     if (selection !== null && !accounts.some((account) => account.name === selection))
       accounts.push({ harness: capability.provider, name: selection, dir: "", active: true, source: "mako", route: "managed", missing: true })
     if (capability.mode !== "selectable") return accounts
-    if (portable) await identifyDeviceLogins(this.root, capability, accounts).catch(() => undefined)
+    if (portable) await identifyDeviceLogins(this.root, capability, accounts, portable).catch(() => undefined)
     const removing = await removingNames(this.root, capability.provider)
     return removing.size
       ? accounts.map((account) => removing.has(account.name) && account.source === "mako" ? { ...account, removing: true } : account)

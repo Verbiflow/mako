@@ -22,6 +22,7 @@ import { createCursorAccountCapability } from "@mako/host/harnesses/cursor/accou
 import { CursorSdkAuth } from "@mako/host/harnesses/cursor/sdk/auth"
 import { CursorCredentialStore, CursorAccountKeys } from "@mako/host/harnesses/cursor/sdk/credentials"
 import { createDevinAccountCapability } from "@mako/host/harnesses/devin/accounts"
+import { OfflineRenewals } from "@mako/host/harnesses/offline-renewals"
 import { DeviceSignInSync } from "@mako/host/harnesses/device-sign-in-sync"
 import { DeviceSignInsReadSchema } from "@mako/protocol/device-sign-ins"
 import { deviceAccounts } from "@mako/host/harnesses/device-accounts"
@@ -183,6 +184,13 @@ else process.exit(1)
     }
     assert.ok(!("renewalFingerprint" in entry))
   }
+  const opaque = entries.filter(entry => entry.account.startsWith("shared."))
+  const grants = new OfflineRenewals()
+  const prepared = await grants.prepare("first", opaque, { mine: null, revision: null, renewals: [] }, source.accounts, source.registry,
+    () => true, () => true, async () => {})
+  assert.equal(prepared.entries.length, opaque.length)
+  assert.equal(prepared.renewals, undefined)
+  assert.deepEqual(grants.rows("first"), [], "opaque shares cannot authorize offline renewal")
   const catalog = await source.accounts.list()
   assert.equal(catalog.find(item => item.harness === "opencode" && item.name === "default")?.portableIdentity, undefined)
   const choices = entries.map(entry => {

@@ -129,14 +129,15 @@ function publicationName(entry: DeviceAccount, login: string) {
 }
 
 async function sharedEntry(root: AccountRoot, entry: DeviceAccount): Promise<LocalEntry | null> {
-  const login = entry.account.slice(sharedPrefix.length, sharedPrefix.length + 36)
-  const account = entry.account.slice(sharedPrefix.length + 37)
-  const local = { ...entry, account, login }
+  const separator = entry.account.indexOf(".", sharedPrefix.length)
+  if (separator < 0) return null
+  const login = entry.account.slice(sharedPrefix.length, separator)
+  const local = { ...entry, account: entry.account.slice(separator + 1), login }
   if (!LoginId.safeParse(login).success || publicationName(local, login) !== entry.account) return null
   return await bound(root, login, entry.id) ? local : null
 }
 
-export async function identifyDeviceLogins(root: AccountRoot, capability: SelectableAccountCapability, rows: HarnessAccount[]) {
+export async function identifyDeviceLogins(root: AccountRoot, capability: SelectableAccountCapability, rows: HarnessAccount[], purpose: "catalog" | "fin") {
   const adapter = capability.deviceAccounts
   const candidates = rows.filter(row => !row.portableIdentity && !row.missing && !row.signedOut &&
     (row.source === "mako" ? isApiKeyAccount(row.name) || adapter?.opaque : row.name === "default" && adapter?.savedDefault))
@@ -150,7 +151,18 @@ export async function identifyDeviceLogins(root: AccountRoot, capability: Select
     const origin = origins.find(item => item.account === row.name && item.written)
     if (origin && (origin.id !== entry.id || origin.written !== stampOf(capability, entry))) return
     const login = origin ? origin.login : await sourceLogin(root, entry)
-    if (login) row.portableIdentity = digest(["device-login", entry.harness, login])
+    if (!login) return
+    // A key can be replaced while the first read or its provenance is in flight. Only a
+    // launch needs this second read. Catalog refreshes remain a single pass.
+    if (purpose === "fin") {
+      const current = await read(capability, row)
+      if (!current || current.id !== entry.id || current.renewalFingerprint !== entry.renewalFingerprint
+        || stampOf(capability, current) !== stampOf(capability, entry)) return
+      if (row.name === "default" && !await adapter?.savedDefault?.()) return
+      if (origin && !(await deviceOrigins(root, capability.provider)).some(item => item.account === row.name
+        && item.scope === origin.scope && item.login === login && item.written === origin.written)) return
+    }
+    row.portableIdentity = digest(["device-login", entry.harness, login])
   }))
 }
 

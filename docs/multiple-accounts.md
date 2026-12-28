@@ -733,7 +733,14 @@ Changing a key or replacing a Google refresh grant requires a new choice. Refres
 grant keeps the choice. Without a refresh grant, only the exact access can be recognized.
 The login ID grants no permission to share an account, renew it offline or use it on a cloud machine.
 
-The device publication uses the existing opaque `id` field. The private comparison digest stays on disk.
-Older receivers expect a digest and cannot import these random IDs until updated. An updated receiver
-keeps an existing mirror in place when exactly one new publication matches its recorded access.
-An older publication alone cannot establish an opaque saved choice.
+The sealed publication keeps the original credential digest in `id` so older receivers can
+validate, refresh and withdraw their copies. This digest never names a Fin choice or a catalog row.
+For opaque sign-ins, the publication’s account field carries a random UUID and a slot hint.
+An older receiver treats it as an unfamiliar name and assigns a local slot on first import.
+A newer receiver verifies the entire sign-in before reading the hint. Only a safe slot name can
+be reused, and an existing mirror keeps its name. Neither version launches the synthetic name.
+
+An older publication alone cannot establish a saved choice. An upgrade can add the UUID to an
+existing mirror when exactly one publication matches its recorded access. A downgrade preserves
+the proven choice while the exact credential remains. A stale read, a changed credential or a
+withdrawal cannot authorize the saved choice. These IDs never authorize offline renewal.

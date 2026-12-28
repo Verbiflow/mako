@@ -3,6 +3,7 @@ import { createHash, randomUUID } from "node:crypto"
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import { mock } from "node:test"
 import { DatabaseSync } from "node:sqlite"
 import { NativeStores } from "@mako/sessions/read-only-sqlite"
 import { finLogin } from "@mako/host/contracts/fin-tuning"
@@ -119,7 +120,16 @@ try {
   const replacement = randomUUID()
   assert.equal(await restarted.sync.apply([{ ...entry, signIn: { ...entry.signIn, payload: { savedApiKey: replacement } } }]), false)
   assert.equal(await restarted.accounts.finLoginName("opencode", choice), undefined)
-  await owner.capability.addApiKey!(name, replacement)
+  const keys = owner.capability.cloudSignIn
+  assert.ok(keys?.keySignIn)
+  const read = keys.keySignIn.bind(keys)
+  const stale = mock.method(keys, "keySignIn", async (account: string) => {
+    const priorKey = await read(account)
+    await owner.capability.addApiKey!(name, replacement)
+    return priorKey
+  }, { times: 1 })
+  assert.equal(await owner.accounts.finLoginName("opencode", choice), undefined, "a stale read cannot approve a replacement")
+  stale.mock.restore()
   assert.equal(await owner.accounts.finLoginName("opencode", choice), undefined)
   const changed = await owner.sync.list()
   assert.ok(changed.length === 1 && changed[0]?.id !== entry.id)
