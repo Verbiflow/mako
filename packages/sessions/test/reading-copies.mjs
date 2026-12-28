@@ -1170,3 +1170,75 @@ test("an unindexed display store resumes on the current link and pushes a reused
     await rm(root, { recursive: true, force: true })
   }
 })
+
+test("a continued view skips only the immutable entries still in the same copy", async () => {
+  const { ViewCache, hiddenView } = await import("../dist/view-cache.js")
+  const folder = await mkdtemp(join(tmpdir(), "mako-copy-prefix-"))
+  const cache = new ViewCache(join(folder, "views"), () => "t-1")
+  const { ref } = sessionView("active", [])
+  const file = copyFile(folder, ref.harness, ref.nativeId)
+  const entries = Array.from({ length: 151 }, (_, index) => turn(index))
+  const remote = new MemoryRemote("copies")
+  const slices = []
+  let now = 1_000_000
+  let version = 1
+  let redaction = null
+  const stamp = () => ({ bytes: version, mtimeMs: version })
+  const resume = () => ({ byte: 0, entry: entries.length - 1, seal: { identity: "", from: 0, to: 0, sha256: "" } })
+  const copies = new ReadingCopies(folder, {
+    stamp: () => String(version), translator: () => "t-1",
+    view: async () => {
+      const snapshot = await cache.view(ref.path, stamp())
+      const current = hiddenView(snapshot, redaction)
+      return { ref, release: snapshot.retain(), view: {
+        total: current.total, translator: current.translator, copyPrefix: current.copyPrefix,
+        json: async (start, end, frames) => {
+          slices.push(start)
+          return current.json(start, end, frames)
+        },
+      } }
+    },
+  }, () => {}, { now: () => now, cpuMs: () => 0, remote: () => remote })
+  const frames = new ZstdFrames()
+  const check = async (start) => {
+    await copies.settled()
+    assert.equal(slices.splice(0)[0], start)
+    const reader = new CopyReader({ remote: () => remote, store: new MemoryCopyStore(), decode: (frame) => frames.decompress(frame) })
+    const got = await (await reader.open("device", ref.harness, ref.nativeId)).read()
+    assert.deepEqual(got.entries, entries)
+  }
+  const grow = async (start) => {
+    version++
+    now += 2000
+    entries.push(turn(entries.length))
+    assert.ok(await cache.continued(ref.path, stamp(), async (from) => ({ ref, entries: entries.slice(from.entry), resume: resume() })))
+    copies.changed(ref.harness, ref.nativeId)
+    await check(start)
+  }
+  try {
+    await cache.write(ref.path, stamp(), { ref, entries, resume: resume() }, 50)
+    copies.scope({ sessions: [{ ...ref, thread: "t", busy: true, tier: "now" }], paused: false })
+    copies.link({ id: remote.id, base: "https://example.com", authorization: "fixture" })
+    await check(0)
+    await grow(150)
+    await grow(151)
+    await truncate(file, 100)
+    await grow(0)
+    redaction = { hideJson: () => undefined }
+    await grow(0)
+    redaction = null
+    await grow(0)
+    await grow(151)
+    version++
+    now += 2000
+    entries[0] = turn("replaced")
+    await cache.write(ref.path, stamp(), { ref, entries, resume: resume() }, 50)
+    copies.changed(ref.harness, ref.nativeId)
+    await check(0)
+  } finally {
+    copies.stop()
+    frames.close()
+    cache.close()
+    await rm(folder, { recursive: true, force: true })
+  }
+})
