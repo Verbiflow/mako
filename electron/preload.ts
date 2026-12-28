@@ -15,7 +15,6 @@ const clientId = process.argv.find((argument) => argument.startsWith("--mako-cli
 // Only the producer's text crosses isolation. Never pass the Electron event or its sender to the page.
 function onEncodedEvent(listener: (payload: string) => void): () => void {
   const receive = (_event: Electron.IpcRendererEvent, payload: string) => {
-    if (typeof payload !== "string") throw new TypeError("Expected an encoded host event")
     listener(payload)
   }
   ipcRenderer.on("mako:event", receive)
