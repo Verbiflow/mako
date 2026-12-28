@@ -52,6 +52,11 @@ export async function cloneFile(from: string, to: string, files = promises): Pro
       await files.rm(part, { force: true })
     }
   }
+  await copyNewFile(from, to, files)
+}
+
+/** In-process path for small files and files left over after a Mac batch. */
+export async function copyNewFile(from: string, to: string, files: typeof promises): Promise<void> {
   await files.copyFile(from, to, exclusive)
   // CopyFileW keeps the original write time, unlike a Linux copy.
   if (onWindows()) {

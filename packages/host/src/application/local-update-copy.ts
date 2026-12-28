@@ -1,4 +1,4 @@
-import { constants } from "node:fs"
+import { copyTree } from "@mako/lazy/clone-file"
 import { basename, join } from "node:path"
 import { hostCommand } from "../base/host-command.js"
 import { diskFiles as files } from "../base/physical-files.js"
@@ -115,12 +115,7 @@ export async function replaceDependencies(
   try {
     if (!onMac() || !await cloneDependencies(from, tree, filter)) {
       await discardBuildTree(tree)
-      await files.cp(from, tree, {
-        recursive: true,
-        verbatimSymlinks: true,
-        mode: constants.COPYFILE_FICLONE,
-        filter,
-      })
+      await copyTree(from, tree, files, filter)
     }
     const saved = await files.rename(to, previous).then(() => true, (error: NodeJS.ErrnoException) => {
       if (error.code !== "ENOENT") throw error
