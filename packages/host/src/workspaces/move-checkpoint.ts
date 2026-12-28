@@ -12,6 +12,7 @@ import { planReturnMerge, type MergeInput, type ReturnMerge } from "./move-merge
 import { githubRepositoryUrl } from "../contracts/cloud-threads.js"
 import { copyGitIndex } from "./index-copy.js"
 import { disk, diskFiles } from "../base/physical-files.js"
+import { fillWorktree } from "./worktree-reattach.js"
 
 // The disk as it is (`base/physical-files.ts`): under Electron's Node, `node:fs` opens an `.asar` it meets (every
 // `node_modules/electron` holds one) as a folder, and keeps it open.
@@ -386,7 +387,16 @@ export async function createMoveWorktree(git: Git, repoRoot: string, path: strin
     head = await run(git, { cwd: repoRoot, args: ["commit-tree", tree, "-m", "Empty device checkout"], env: FIXED })
   }
   if (!head) throw new MoveCheckpointError("no-commits", "Choose a checkout with a commit before moving.")
-  await git.output(repoRoot, ["worktree", "add", "--quiet", "--detach", path, head])
+  // A move with Fins makes several of these at once, and an `add` fails when it reads another's record half written.
+  // Added without files it takes the repository's turn (`Git.run`), so no two overlap; the files come after it.
+  await git.output(repoRoot, ["worktree", "add", "--quiet", "--no-checkout", "--detach", path, head])
+  try {
+    await fillWorktree(git, path)
+  } catch (error) {
+    // Nobody knows of this folder yet, so nobody else would take it away.
+    await git.output(repoRoot, ["worktree", "remove", "--force", path]).catch(() => "")
+    throw error
+  }
   const gitDir = await git.output(path, ["rev-parse", "--absolute-git-dir"])
   return { gitDir, head, identity: await directoryIdentity(gitDir) }
 }
