@@ -93,6 +93,28 @@ async function recover(root: string, mode: string) {
       try { await assert.rejects(broker.keep(checkout), { code: "ENOTEMPTY" }) }
       finally { late.mock.restore() }
     }
+    if (mode === "final-parent" || mode === "final-leaf") {
+      const unlink = files.unlink
+      let writer = ""
+      files.unlink = async path => {
+        const pending = join(root, "saved")
+        if (mode === "final-parent") {
+          await files.rename(join(root, held), pending)
+          await files.symlink(checkout, join(root, held), "junction")
+          writer = join(checkout, basename(String(path)))
+        } else {
+          await files.rename(path, pending)
+          writer = String(path)
+        }
+        await files.writeFile(writer, "writer", { flag: "wx" })
+        return unlink(path)
+      }
+      const original = await files.readFile(index)
+      try { await assert.rejects(broker.keep(checkout)) }
+      finally { files.unlink = unlink }
+      assert.equal(await files.readFile(writer, "utf8"), "writer")
+      assert.deepEqual(await files.readFile(index), original)
+    }
     if (mode === "swap") {
       const unlink = files.unlink
       files.unlink = async path => {
@@ -135,7 +157,7 @@ async function recover(root: string, mode: string) {
 }
 
 if (process.argv[2] === "--child") await convert(process.argv[3], process.argv[4])
-else for (const mode of ["later", "marker", "edited-marker", "read", "late", "swap", "missing", "before", "error", "after", "replace", "folder"]) {
+else for (const mode of ["final-parent", "final-leaf", "later", "marker", "edited-marker", "read", "late", "swap", "missing", "before", "error", "after", "replace", "folder"]) {
   const root = await files.realpath(await files.mkdtemp(join(tmpdir(), "carry-recovery-")))
   try { await recover(root, mode) }
   finally { await files.rm(root, { recursive: true, force: true }) }
