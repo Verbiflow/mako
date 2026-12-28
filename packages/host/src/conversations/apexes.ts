@@ -1689,6 +1689,8 @@ export class Apexes {
   ruleFolders(): string[] {
     const file = this.layers()
     const folders = new Set(Object.keys(file.folders))
+    // An empty file still belongs to its project, including after the last Thread closes.
+    for (const doc of file.memoryFiles ?? []) if (doc.folder) folders.add(doc.folder)
     for (const raw of file.memories) {
       const folder = MemorySchema.safeParse(raw).data?.folder
       if (folder) folders.add(folder)

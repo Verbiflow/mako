@@ -32,6 +32,8 @@ export const MemorySchema = z.lazy(() => z.object({
   by: z.string().uuid().optional(),
   /** What it is; absent: a lesson. */
   kind: z.enum(MEMORY_KINDS).optional(),
+  /** Keep a priority flag from another build without inferring who supplied it. */
+  priority: z.literal(true).optional(),
   /** The person's own words it came from, as they said them: then `saidBy` is the person. */
   quote: z.string().trim().min(1).max(MEMORY_QUOTE_CHARS).optional(),
   /** Who stated it: the person, in `quote`, or the agent, which drew it from the work. Absent from before: unknown. */
@@ -45,11 +47,11 @@ export const MemorySchema = z.lazy(() => z.object({
 export type Memory = z.infer<typeof MemorySchema>
 
 /** What of a lesson says where it came from: kept with it when it's saved again in the same words, or arrives from the account. */
-export function memoryProvenance(memory: Memory): Pick<Memory, "kind" | "quote" | "saidBy"> {
-  return { ...(memory.kind && { kind: memory.kind }), ...(memory.quote && { quote: memory.quote }), ...(memory.saidBy && { saidBy: memory.saidBy }) }
+export function memoryProvenance(memory: Memory): Pick<Memory, "kind" | "quote" | "saidBy" | "priority"> {
+  return { ...(memory.priority && { priority: memory.priority }), ...(memory.kind && { kind: memory.kind }), ...(memory.quote && { quote: memory.quote }), ...(memory.saidBy && { saidBy: memory.saidBy }) }
 }
 
-/** Words of three letters or more, lowercased: what a topic and a turn are matched by. */
+/** Words of three letters or more, lowercased: what an explicit query matches. */
 export function wordSet(text: string): Set<string> {
   return new Set(text.toLowerCase().match(/[\p{L}\p{N}][\p{L}\p{N}_-]{2,}/gu) ?? [])
 }
@@ -58,7 +60,6 @@ export function wordSet(text: string): Set<string> {
 export function liveMemory(memory: Memory): boolean {
   return !memory.supersededBy
 }
-
 
 /** Exact names include short and non-Latin topics. */
 export function topicKey(text: string): string {

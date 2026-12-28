@@ -111,7 +111,9 @@ try {
   const legacyRoot = join(root, "legacy")
   mkdirSync(legacyRoot)
   const legacyPath = join(legacyRoot, "rule-layers.json")
-  const legacy = JSON.stringify({ version: 1, you: "Keep this rule.", folders: {}, memories: sixty("you") })
+  const legacyRows = sixty("you")
+  legacyRows[1]!.priority = true
+  const legacy = JSON.stringify({ version: 1, you: "Keep this rule.", folders: {}, memories: legacyRows })
   writeFileSync(legacyPath, legacy)
   const upgraded = new Apexes({ ...deps, userRoot: legacyRoot })
   assert.equal(upgraded.keptMemories().length, 60)
@@ -121,6 +123,15 @@ try {
   assert.equal(again.keptMemories().length, 61)
   assert.equal(again.keptMemories().find(item => item.id === extra.id)?.lesson, "Sample text\n## Nested heading")
   assert.deepEqual(again.keptMemories().find(item => item.id === "you-0"), full[0])
+  assert.equal(again.keptMemories().find(item => item.id === "you-1")?.priority, true)
+  const machine = new Apexes({ ...deps, userRoot: join(root, "machine"), accountRules: () => ({ memories: [
+    { scope: "you", topic: "Account", lesson: "Only in the snapshot.", savedAt: 1, confirmedAt: 1 },
+  ] }) })
+  assert.equal(accepted(await machine.recall(caller, { query: "Account" })).memories[0]?.account, true)
+  const receipt = accepted(machine.memoryAct(caller, { scope: "you", topic: "Local", lesson: "Only here.", clientKey: "machine" }))
+  assert.equal(receipt.sync, "local-only")
+  assert.doesNotMatch(readFileSync(receipt.file, "utf8"), /snapshot/)
+  assert.equal(machine.personRulesFile()?.memories.length, 1)
   assert.match(again.standing(conversation, new Set())["rules:you"] ?? "", /Keep this rule/)
   const files = new Apexes({ ...deps, userRoot: join(root, "files") })
   const original = accepted(files.memoryAct(caller, { scope: "you", topic: "Reports", lesson: "Send a brief summary.", clientKey: "first" }))

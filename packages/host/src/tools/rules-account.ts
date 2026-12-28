@@ -448,7 +448,7 @@ export class RulesAccount {
     }
     if (!old) {
       logOutcome({ area: "rules-sync", op: "adopt older rules", outcome: "failed", reason: "unreadable" })
-      return 0
+      return undefined
     }
     const settled = new Set([...account, ...Object.keys(state.agreed), ...(await this.#legacyAgreed())])
     // A folder's own rules are the account's by its project: kept or removed there, they stay as the account says.

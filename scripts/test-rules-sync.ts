@@ -66,6 +66,41 @@ async function repository(folder: string, remote: string, modified?: Date): Prom
 }
 
 try {
+  // No Thread is open. An unavailable file is different from an intentional empty document.
+  {
+    const userRoot = join(root, "markdown")
+    const folder = join(root, "markdown-repo")
+    await repository(folder, "https://github.com/acme/markdown")
+    const local = apexes(userRoot)
+    const saved = local.saveMemory({ scope: "you-folder", folder, topic: "Checks", lesson: "Run tests." })
+    if ("refused" in saved) throw new Error(saved.why)
+    const remote = account()
+    const follower = new RulesAccount({
+      scope: () => scope, store: remote.store, ...identities(),
+      rules: { read: () => local.personRulesFile(), change: change => local.changePersonRules(change), folders: () => local.ruleFolders() },
+      file: join(userRoot, "rules-account.json"),
+    })
+    await follower.follow()
+    const key = `memory:${saved.id}`
+    const original = remote.rules()[key]
+    assert.ok(original?.value)
+    await rm(saved.file)
+    for (const incomplete of [undefined, "## Checks\n", "no heading"]) {
+      if (incomplete !== undefined) await writeFile(saved.file, incomplete)
+      assert.equal(local.personRulesFile(), undefined)
+      local.changePersonRules(() => assert.fail("no edits while a memory file is unavailable"))
+      await follower.follow()
+      assert.deepEqual(remote.rules()[key], original)
+    }
+    await writeFile(saved.file, "## Checks\n\nRun lint first.\n")
+    await follower.follow()
+    assert.match(JSON.stringify(remote.rules()[key]), /Run lint first/)
+    await writeFile(saved.file, "")
+    assert.deepEqual(local.ruleFolders(), [folder])
+    await follower.follow()
+    assert.equal(remote.rules()[key]?.value, null)
+    console.log("ok  missing and incomplete files never delete account lessons, an empty file does")
+  }
   // ── Lessons saved before rules followed the account ──
   {
     const userRoot = join(root, "legacy")
