@@ -718,6 +718,7 @@ export class Agents implements AgentOperations, ConversationChildren {
       queue: this.queue,
       engine: {
         finWritten: (child) => this.closing.finWritten(child),
+        pendingAccount: (id) => this.pendingAccount(id),
       },
     })
     this.finMessages = new FinMessages({
@@ -1680,6 +1681,10 @@ export class Agents implements AgentOperations, ConversationChildren {
   }
 
   // ── Moving a Fin (`AgentMoves`) ──
+
+  pendingAccount(conversation: string) {
+    return this.moves.pendingAccount(conversation)
+  }
 
   move(caller: AgentCaller, input: AgentsMoveInput): Promise<AgentsMoveResult> {
     return this.moves.move(caller, input)

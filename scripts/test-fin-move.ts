@@ -217,6 +217,30 @@ async function everyPair(): Promise<void> {
 
 /** Cases that only one pair needs: what's refused, a repeat, `all`, a Stop landing as it moves. */
 async function refusals(): Promise<void> {
+  {
+    const checked = Promise.withResolvers<void>()
+    let checking = false
+    const f = await fixture("claude", {
+      accounts: { claude: [{ name: "default" }, { name: "work" }] },
+      readingAccounts: () => checking ? checked.promise : undefined,
+    })
+    await f.world.settle(40, 20_000)
+    const id = f.fin().conversation
+    const count = f.prompts().length
+    checking = true
+    const moving = move(f, "claude", randomUUID(), { account: "work" })
+    assert.ok(f.world.agents.pendingAccount(id))
+    const sending = f.world.agents.send(f.apex.caller, { to: "labels", text: "During validation", clientKey: randomUUID() })
+    await new Promise<void>((done) => setImmediate(done))
+    checked.resolve()
+    assert.equal(moved(await moving).state, "moved")
+    assert.ok(!("refused" in await sending))
+    assert.equal(f.world.agents.pendingAccount(id), undefined)
+    await f.world.settle(40, 20_000)
+    assert.equal(f.prompts().length, count + 1)
+    assert.equal(f.world.launches.filter((launch) => launch.conversation === id).at(-1)?.account, "work")
+    await f.world.close()
+  }
   for (const resumes of [true, false]) {
     const f = await fixture("claude", {
       startAccount: "work",

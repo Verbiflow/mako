@@ -663,7 +663,9 @@ the model. A model change alone keeps the current pin. Open a Fin’s Thread to 
 directly in the composer.
 
 The host running the Fin checks the login there. An unavailable or spent choice does
-not authorize another login. A move keeps the Thread and checkout. The harness either
+not authorize another login. Messages arriving while the host checks an account move
+wait for the result. If the move fails, the host refuses those messages too.
+A move keeps the Thread and checkout. The harness either
 resumes its session or takes the history on its next message. A stopped Fin stays stopped.
 Account-specific placements use version 2 so earlier hosts refuse them instead of dropping
 the choice. Placements without an account still use version 1.

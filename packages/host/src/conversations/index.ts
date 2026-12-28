@@ -1576,6 +1576,11 @@ export function declareConversationMethods(methods: MethodTable, deps: Conversat
   methods.handle("mako:live-prompt", async (id: string, requestId: string, text: string, attachments?: PromptAttachment[], tuning?: SessionSettings, options?: "queue" | { actor?: { kind: "service"; name: "turn-wait" } }, carried?: { displayText?: string; hold?: "stop" | { at: number; after: string; since?: number } }) => {
     const restoring = restored(id)
     if (restoring) await restoring
+    const moving = conversations.agents?.pendingAccount(id)
+    if (moving) {
+      const result = await moving
+      if ("refused" in result) throw new Error(result.why)
+    }
     const session = live.session(id)
     if (!session) throw new Error("This conversation is no longer available")
     if (options === "queue") throw new Error(copyRefusals.returned)

@@ -59,6 +59,7 @@ export class AgentMoves {
   private readonly deliveries: FinDeliveries
   private readonly reports: FinReports
   /** Each move by its op: a repeat joins it, or answers what it became. */
+  private readonly accountMoves = new Map<string, Promise<AgentMoved | AgentRefused>>()
   private readonly moveOps = new Map<string, Promise<AgentsMoveResult>>()
 
   constructor(parts: AgentMovesParts) {
@@ -168,6 +169,25 @@ export class AgentMoves {
   }
 
   private async moveOne(apex: Apex, edge: ThreadParent, input: AgentsMoveInput, op: string, wanted: () => boolean): Promise<AgentMoved | AgentRefused> {
+    const conversation = this.index.conversationOf(edge.child)
+    if (conversation && this.accountMoves.has(conversation))
+      return { refused: "conflict", why: `${edge.name} is changing accounts. Wait for that move to finish first.` }
+    const moving = this.applyMove(apex, edge, input, op, wanted)
+    if (!conversation || input.account === undefined) return moving
+    // A send can arrive while the account and catalog are still being checked, before continueOn owns admission.
+    this.accountMoves.set(conversation, moving)
+    try {
+      return await moving
+    } finally {
+      this.accountMoves.delete(conversation)
+    }
+  }
+
+  pendingAccount(conversation: string) {
+    return this.accountMoves.get(conversation)
+  }
+
+  private async applyMove(apex: Apex, edge: ThreadParent, input: AgentsMoveInput, op: string, wanted: () => boolean): Promise<AgentMoved | AgentRefused> {
     const { name } = edge
     if (edge.placed) return this.moveAway(apex, edge, input)
     // A Fin of an API run's tree here, asked by its lead here or on another device: its key must still reach this device.
