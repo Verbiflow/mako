@@ -1369,6 +1369,32 @@ async function apiRunTreeKeepsToItsPlaces(): Promise<void> {
   }
 }
 
+async function placedFinAccounts(): Promise<void> {
+  const cloud = account()
+  const mac = await device(cloud, "MacBook", () => "Noted.", { accounts: { claude: [{ name: "local" }] } })
+  const studio = await device(cloud, "Studio", () => "Done.", {
+    accounts: { claude: [{ name: "default" }, { name: "team" }] },
+    catalogs: { claude: recordedCatalog("claude")!.models },
+  })
+  try {
+    const apex = await mac.world.apex("claude", "full")
+    const start = { brief: { objective: "Fix the header." }, harness: "claude", name: "header", place: "device:Studio", cwd: mac.world.root }
+    const there = started(await mac.world.agents.start(apex.caller, { ...start, account: "team", clientKey: "placed-team" }))
+    await studio.world.settle(40, 20_000)
+    assert.equal(studio.world.launches.at(-1)?.account, "team")
+    const move = (account: string) => mac.world.agents.move(apex.caller, { child: there.child!, harness: "claude", model: "claude-opus-5-5", account, clientKey: account })
+    assert.equal(refused(await move("local")).refused, "unavailable")
+    const moved = await move("default")
+    assert.ok("moved" in moved, JSON.stringify(moved))
+    const conversation = studio.world.launches.at(-1)!.conversation
+    assert.equal(studio.world.live.pinnedAccount(conversation, "claude"), "default")
+    assert.equal(studio.world.live.session(conversation)?.settings?.model, "claude-opus-5-5")
+  } finally {
+    await mac.close()
+    await studio.close()
+  }
+}
+
 /**
  * A placed Fin that names no model runs on its lead's, held to its own device's catalog, as one beside its lead does;
  * and its lead's device says what it runs on and why (its roster's model, `runsOn` and note), as for one of its own.
@@ -2480,6 +2506,7 @@ const CASES = {
   "old-notice": anOldNoticeLowersNothing,
   "two-sessions": aPlacedFinsNewestSessionOnItsDevice,
   "api-run": apiRunTreeKeepsToItsPlaces,
+  "placed-account": placedFinAccounts,
   "lead-model": placedFinRunsOnItsLeadsModel,
   peers: finsOnTwoDevicesTalk,
   files: filesCross,
