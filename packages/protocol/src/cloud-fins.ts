@@ -154,6 +154,7 @@ export type CloudFinLaunch = {
   title?: string
   role?: string
   harness: string
+  account?: string
   model?: string
   reasoning?: string
   fast?: boolean

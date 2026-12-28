@@ -75,7 +75,7 @@ interface Fixture {
 /** An Apex on `apex` with one Fin, "labels", on `harness`, whose first turn ends at once, or with `hold` holds until it's stopped. */
 const KEEP_AT_IT = "Keep at it."
 
-async function fixture(harness: string, options: Partial<WorldOptions> & { hold?: boolean; access?: "full" | "auto"; apex?: string } = {}): Promise<Fixture> {
+async function fixture(harness: string, options: Partial<WorldOptions> & { startAccount?: string; hold?: boolean; access?: "full" | "auto"; apex?: string } = {}): Promise<Fixture> {
   const wakes: string[] = []
   let turns = 0
   let finConversation = ""
@@ -93,7 +93,7 @@ async function fixture(harness: string, options: Partial<WorldOptions> & { hold?
   }
   const world = new AgentsWorld({ root: join(root, `w${(fixtures += 1)}`), script, ...options })
   const apex = await world.apex(options.apex ?? "claude", options.access ?? "full")
-  const started = await world.agents.start(apex.caller, { brief: { objective: "Label everything" }, name: "labels", harness, cwd: world.root, clientKey: "labels" })
+  const started = await world.agents.start(apex.caller, { brief: { objective: "Label everything" }, name: "labels", harness, ...(options.startAccount && { account: options.startAccount }), cwd: world.root, clientKey: "labels" })
   assert.ok(!("refused" in started), JSON.stringify(started))
   const child = started.child!
   await until("its turn to start", () => world.prompts.some((prompt) => prompt.text.includes("You're fin:")))
@@ -217,6 +217,36 @@ async function everyPair(): Promise<void> {
 
 /** Cases that only one pair needs: what's refused, a repeat, `all`, a Stop landing as it moves. */
 async function refusals(): Promise<void> {
+  for (const resumes of [true, false]) {
+    const f = await fixture("claude", {
+      startAccount: "work",
+      accounts: { claude: [{ name: "default" }, { name: "work" }, { name: "spent", spentUntil: null }], codex: [{ name: "team" }] },
+      resumesUnderAccount: resumes ? ["claude"] : [],
+    })
+    await f.world.settle(40, 20_000)
+    const before = snapshotOf(f)
+    const launches = () => f.world.launches.filter((launch) => launch.conversation === before.conversation)
+    assert.equal(launches().at(-1)?.account, "work")
+    for (const account of ["", "missing", "spent"]) {
+      const answer = await move(f, "claude", randomUUID(), { account })
+      assert.ok("refused" in answer, JSON.stringify(answer))
+      assert.equal(f.world.live.pinnedAccount(before.conversation, "claude"), "work")
+    }
+    for (const [harness, account] of [["claude", "default"], ["codex", "team"]]) {
+      const count = f.prompts().length
+      const key = randomUUID()
+      assert.equal(moved(await move(f, harness, key, { account })).state, "moved")
+      await move(f, harness, key, { account })
+      await sameFin(f, before, harness)
+      assert.equal(f.prompts().length, count)
+      const sent = await f.world.agents.send(f.apex.caller, { to: "labels", text: "Continue the labels", clientKey: randomUUID() })
+      assert.ok(!("refused" in sent), JSON.stringify(sent))
+      await f.world.settle(40, 20_000)
+      assert.equal(f.prompts().length, count + 1)
+      assert.equal(launches().at(-1)?.account, account)
+    }
+    await f.world.close()
+  }
   {
     const f = await fixture("claude", { limits: { codex: { account: "work", until: Date.now() + 3_600_000, instead: "home" } } })
     await f.world.settle(40, 20_000)

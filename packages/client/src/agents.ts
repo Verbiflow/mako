@@ -8,17 +8,17 @@ import { hideMergedTools } from "@mako/host/tools/compact-schema"
 import type { AgentCaller } from "@mako/host/contracts/agents"
 import { AGENT_TOOLS, ORCHESTRATION_INSTRUCTIONS, WAIT_LIMIT_MS, type AgentToolDefinition } from "@mako/host/contracts/agent-tools"
 import { SESSION_VARIABLE } from "@mako/host/contracts/thread-identity"
-import { AgentAnswerSchema, agentToolText, registerAgentTools, type AgentToolDoor } from "@mako/host/conversations/agent-tools"
+import { accountHarness, AgentAnswerSchema, agentToolText, registerAgentTools, type AgentToolDoor } from "@mako/host/conversations/agent-tools"
 import { heardToolCalls, type ToolCallTold, type ToolDoor } from "@mako/host/base/tool-refusals"
 import { registerThreadTools, ThreadMoveAnswerSchema } from "@mako/host/conversations/thread-move-tool"
 import { z } from "zod"
 import { localHost, type HostTransport } from "./transport.js"
 
-export const AGENTS_HELP = `  mako agents start <harness> --brief-file <f> [--model <id>] [--reasoning <level>] [--fast|--standard] [--rule <n>] [--access <tier>]
+export const AGENTS_HELP = `  mako agents start <harness> --brief-file <f> [--account <name>] [--model <id>] [--reasoning <level>] [--fast|--standard] [--rule <n>] [--access <tier>]
                     [--worktree --branch <b> | --base <b>] [--title <words>] [--name <n>] [--key <k>]
                     [--wait [--timeout <ms>]] [--wake decisions|finish|never] [--thread <ref|id|fin>]…
                     [--touches <path>]… [--proceed <why>]
-  mako agents move <fin|all> <harness> [--model <id>] [--reasoning <level>] [--fast|--standard] [--key <k>]
+  mako agents move <fin|all> <harness> [--account <name>] [--model <id>] [--reasoning <level>] [--fast|--standard] [--key <k>]
   mako agents list [--tree | --shiver | --apexes | --threads [words]]
   mako agents status [--detail]
   mako agents read <fin> [--transcript | --actions] [--report <id>] [--after-ask <id>] [--after-action <id>]
@@ -80,6 +80,7 @@ const OPTIONS = {
   json: { type: "boolean" },
   help: { type: "boolean", short: "h" },
   "brief-file": { type: "string" },
+  account: { type: "string" },
   model: { type: "string" },
   reasoning: { type: "string" },
   fast: { type: "boolean" },
@@ -141,10 +142,11 @@ async function input(verb: string, { values, positionals }: Parsed, cwd: string)
       return {
         tool: tool("start"),
         input: {
-          harness: first,
+          harness: accountHarness(first, values.account),
           brief: await brief(values["brief-file"]),
           cwd,
           clientKey: values.key ?? randomUUID(),
+          ...(values.account !== undefined && { account: values.account }),
           ...(values.model && { model: values.model }),
           ...(values.reasoning && { reasoning: values.reasoning }),
           ...((values.fast || values.standard) && { fast: Boolean(values.fast) }),
@@ -169,8 +171,9 @@ async function input(verb: string, { values, positionals }: Parsed, cwd: string)
         tool: tool("move"),
         input: {
           ...(first === "all" ? { all: true } : { child: first }),
-          harness: second,
+          harness: accountHarness(second, values.account),
           clientKey: values.key ?? randomUUID(),
+          ...(values.account !== undefined && { account: values.account }),
           ...(values.model && { model: values.model }),
           ...(values.reasoning && { reasoning: values.reasoning }),
           ...((values.fast || values.standard) && { fast: Boolean(values.fast) }),

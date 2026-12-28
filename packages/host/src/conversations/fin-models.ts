@@ -2,7 +2,7 @@ import { hostLog, hostWarn } from "../base/host-log.js"
 import type { AgentsStartInput } from "../contracts/agent-tools.js"
 import { errorMessage } from "../base/error-message.js"
 import type { AccessTier } from "../contracts/access.js"
-import { childMode, modeWithin, type ChildRole, FIN_WORD } from "../contracts/agents.js"
+import { childMode, modeWithin, type ChildRole, type AgentRefused, FIN_WORD } from "../contracts/agents.js"
 import { resetWords, type HarnessLimit } from "../contracts/account-usage.js"
 import { finPolicyNote, roleRule, finTuningLine, finTuningWords, resolveFinTuning, type FinPolicy, type FinRule, type FinTarget } from "../contracts/fin-tuning.js"
 import type { ThreadStore } from "../threads/index.js"
@@ -23,7 +23,7 @@ export interface Ruled {
 
 /** What `FinModels` is built on. */
 interface FinModelsParts {
-  deps: Pick<AgentsDeps, "catalogOf" | "finChoices" | "finPolicy" | "harnessLabel" | "harnessOrder" | "harnesses" | "limited" | "live" | "modes">
+  deps: Pick<AgentsDeps, "accounts" | "accountReady" | "finAccount" | "catalogOf" | "finChoices" | "finPolicy" | "harnessLabel" | "harnessOrder" | "harnesses" | "limited" | "live" | "modes">
   store: () => ThreadStore | undefined
   now: () => number
   callers: FinCallers
@@ -73,9 +73,9 @@ export class FinModels {
    * counts only on the Apex's harness. Its folder doesn't change the catalog,
    * so the Apex's is read.
    */
-  async tuningOf(apex: Apex, harness: string, input: Pick<AgentsStartInput, "cwd" | "model" | "reasoning" | "fast">, ruled?: Ruled): Promise<Tuned | { refused: string }> {
+  async tuningOf(apex: Apex, harness: string, input: Pick<AgentsStartInput, "cwd" | "account" | "model" | "reasoning" | "fast">, ruled?: Ruled): Promise<Tuned | { refused: string }> {
     const cwd = input.cwd ?? (apex.conversation ? this.deps.live.session(apex.conversation)?.cwd : undefined)
-    const choices: FinChoices = (cwd && await this.deps.finChoices?.(harness, cwd).catch((error) => {
+    const choices: FinChoices = (cwd && await this.deps.finChoices?.(harness, cwd, input.account).catch((error) => {
       hostWarn("agents", "a Fin's catalog couldn't be read; its choice isn't held to it", { harness, error: errorMessage({ error }) })
       return undefined
     })) || { models: [] }
@@ -154,6 +154,27 @@ export class FinModels {
       if (signedIn && !(await this.limitOf(harness))) return harness
     }
     return undefined
+  }
+
+  /** A rule only names a login on its own harness. An explicit start overrides both saved choices. */
+  startAccount(harness: string, input: AgentsStartInput, target?: FinTarget): string | undefined {
+    return input.account ?? (target?.harness === harness ? target.account : undefined) ?? this.deps.finAccount?.(harness)
+  }
+
+  /** Read the named login where the Fin runs. An absent login must never resolve to the active one. */
+  async accountFor(harness: string, name: string, model?: string): Promise<{ account: string } | AgentRefused> {
+    const unavailable = { refused: "unavailable" as const, why: `Choose an available ${this.deps.harnessLabel(harness)} account where the Fin runs.` }
+    if (!name.trim()) return unavailable
+    try {
+      if (this.deps.accountReady && !await this.deps.accountReady(harness, name)) return unavailable
+      const entries = await this.deps.accounts?.(harness, name, false, model)
+      const entry = entries?.find((row) => row.name === name)
+      if (!entry || entry.unusable) return unavailable
+      if (entry.spent) return { refused: "limited" as const, why: this.spentWords(harness, { account: entry.label, until: entry.spent.until }) }
+      return { account: entry.name }
+    } catch {
+      return unavailable
+    }
   }
 
   async limitOf(harness: string): Promise<HarnessLimit | undefined> {

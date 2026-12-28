@@ -4,7 +4,7 @@ import { hostLog, hostWarn } from "../base/host-log.js"
 import type { AgentsListInput, AgentsListResult, AgentsReadInput, AgentsReadResult, AgentsAnswerInput, AgentsAnswerResult, AgentsSendInput, AgentsSendResult, AgentsStopInput, AgentsStopResult } from "../contracts/agent-tools.js"
 import { errorMessage } from "../base/error-message.js"
 import { z } from "zod"
-import { childAccess, ORCHESTRATION_VERSION, ReportSchema, type AgentsCancelInput, type AgentsCancelled, type AgentsNoticed, type AgentsNoticeCall, type AgentsNoticeFrom, type AgentsPlaced, type AgentsPlaceInput, PlacedRulesSchema, type PlacedRules, type ApexCaller, type ApexFinRelayed, type ApexCloudFinRelayed, STARTED_IT, FIN_WORD, type AgentCaller, type AgentRefused, type Report, type ThreadParent } from "../contracts/agents.js"
+import { childAccess, ACCOUNT_PLACEMENT_VERSION, ORCHESTRATION_VERSION, ReportSchema, type AgentsCancelInput, type AgentsCancelled, type AgentsNoticed, type AgentsNoticeCall, type AgentsNoticeFrom, type AgentsPlaced, type AgentsPlaceInput, PlacedRulesSchema, type PlacedRules, type ApexCaller, type ApexFinRelayed, type ApexCloudFinRelayed, STARTED_IT, FIN_WORD, type AgentCaller, type AgentRefused, type Report, type ThreadParent } from "../contracts/agents.js"
 import { capitalized } from "../contracts/children.js"
 import type { KeyedAdmission } from "../base/keyed-admission.js"
 import { hostCallSchema } from "../contracts/host-call-inputs.js"
@@ -245,7 +245,7 @@ export class FinsHere {
   async place(input: AgentsPlaceInput, relayed = false, admitted: { owner: string | undefined } = { owner: this.deps.owner?.() }): Promise<AgentsPlaced | AgentRefused> {
     const store = this.store()
     if (!store) return { refused: "unavailable", why: `${FIN_WORD}s need the Thread store, which didn't open on this device.` }
-    if (input.version !== ORCHESTRATION_VERSION)
+    if (input.version !== (input.account === undefined ? ORCHESTRATION_VERSION : ACCOUNT_PLACEMENT_VERSION))
       return { refused: "unsupported", why: `This device speaks version ${ORCHESTRATION_VERSION} of placing ${FIN_WORD}s and the caller version ${input.version}. Update Mako on ${input.version > ORCHESTRATION_VERSION ? "this device" : "the caller's"}.` }
     // The account this device was signed in to as the call arrived: the Fin is that account's, or doesn't start.
     const admittedUnder = admitted.owner
@@ -342,6 +342,7 @@ export class FinsHere {
       ...(input.title && { title: input.title }),
       ...(input.role && { role: input.role }),
       harness: input.harness,
+      ...(input.account !== undefined && { account: input.account }),
       ...(input.model && { model: input.model }),
       ...(input.reasoning && { reasoning: input.reasoning }),
       ...(input.fast !== undefined && { fast: input.fast }),

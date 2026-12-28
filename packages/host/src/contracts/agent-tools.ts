@@ -34,6 +34,7 @@ export interface AgentsStartInput extends DoorFilled {
   name?: string
   /** Absent: the caller's own harness. */
   harness?: string
+  account?: string
   model?: string
   reasoning?: string
   /** True for the model's fast lane (or its harness's fast sibling of it), false for its standard one. */
@@ -731,6 +732,7 @@ export interface AgentsMoveInput {
   /** Every Fin of the caller's that isn't at work; what can't move is listed under `left`. */
   all?: boolean
   harness: string
+  account?: string
   model?: string
   reasoning?: string
   fast?: boolean
@@ -1052,6 +1054,7 @@ export const AGENT_TOOLS: readonly AgentToolDefinition[] = [
         brief: `objective (what and why, where things stand, inputs by path and lines, which ${FIN_WORD} owns what it meets), doneWhen (the checks that say it's done), boundaries (what not to touch, the person's standing rules), output (what its report carries), packet (goal, decisions, rejected alternatives, patterns, sourceRef: inherited by its own ${FIN_WORD}s). Name files, commits and Threads, don't paste them. Mako adds the person's message, your other ${FIN_WORD}s and the shared notes.`,
         name: `Short, unique among your ${FIN_WORD}s.`,
         harness: "A harness id: claude, codex, cursor, grok, opencode, devin or antigravity. Absent: yours. One at its limit is refused, naming what has room.",
+        account: "Only when the person explicitly chose it. Exact account name on the destination harness. Never switch on a limit yourself.",
         model: "Only from the person's words or a rule, by id or name (\"opus 5.5\"). Absent: their default there.",
         reasoning: "Only a level the person said: low, medium, high, xhigh or max.",
         rule: "The number of the person's rule in Mako's note that fits; then leave harness, model, reasoning and fast out unless the person named them.",
@@ -1137,11 +1140,12 @@ export const AGENT_TOOLS: readonly AgentToolDefinition[] = [
     filled: [],
     mcp: {
       name: "agents_move",
-      description: `Switch a ${FIN_WORD} to another harness even after failure or a limit. Pass child for one or all: true for every ${FIN_WORD} that is not working. Keeps the Thread, checkout, reports and transcript. A stopped ${FIN_WORD} stays stopped. Use agents_send to resume.`,
+      description: `Switch a ${FIN_WORD} to another account, model or harness even after failure or a limit. Pass child for one or all: true for every ${FIN_WORD} that is not working. Keeps the Thread, checkout, reports and transcript. A stopped ${FIN_WORD} stays stopped. Use agents_send to resume.`,
       fields: {
         child: `The ${FIN_WORD}'s name or Thread ID.`,
         all: `true instead of child: every ${FIN_WORD} of yours that isn't at work.`,
         harness: "A harness id, as the harness tool's read lists them. One at its limit is refused with its reset.",
+        account: "Only when the person explicitly chose it. Exact account name on the destination harness. Never switch on a limit yourself.",
         model: "Only when the person named one: a model the harness lists. Absent: what the person uses there.",
         reasoning: "Only when the person said one: a level the model takes.",
         fast: "Only when the person asked for it: true for the fast lane, false for the standard one.",

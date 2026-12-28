@@ -501,6 +501,8 @@ export class FinStarts {
         return refuse(op, "conflict", "This clientKey already names a different start. Stop the queued Fin and use a fresh key to change its requirements.")
       return this.queue.queuedAnswer(op, apex, true)
     }
+    if (input.account !== undefined && !input.harness && input.rule === undefined)
+      return refuse(op, "unknown-harness", "Name the harness that owns the requested account.")
     const policy = this.deps.finPolicy?.()
     const followed = input.rule === undefined ? undefined : policy?.rules[input.rule - 1]
     if (input.rule !== undefined && !followed)
@@ -521,7 +523,7 @@ export class FinStarts {
     let cloudNote: string | undefined
     if (keeps && asked) {
       const nearest = await this.room.nearestCloud(asked)
-      if (input.harness !== undefined || followed || byRole || !nearest) return refuse(op, "unknown-harness", this.room.cloudWords(asked, keeps, nearest, `${this.deps.harnessLabel(asked)} on one of their devices (place: device:<name>)`))
+      if (input.harness !== undefined || ruled?.target.account !== undefined || followed || byRole || !nearest) return refuse(op, "unknown-harness", this.room.cloudWords(asked, keeps, nearest, `${this.deps.harnessLabel(asked)} on one of their devices (place: device:<name>)`))
       cloudNote = `${cloudUnavailableLine(this.deps.harnessLabel(asked))}, so it runs on ${this.deps.harnessLabel(nearest)}, the person's next harness that does.`
       asked = nearest
     }
@@ -536,7 +538,11 @@ export class FinStarts {
     // account that's out waits for the reset in its tree's notice, where the person's click takes it elsewhere.
     const harness = fit.harness
     const fitted = fit
-    const held = await this.models.heldStart(harness)
+    const account = this.models.startAccount(harness, input, ruled?.target)
+    if (account !== undefined) input = { ...input, account }
+    const selected = account !== undefined ? await this.models.accountFor(harness, account, input.model) : undefined
+    if (selected && "refused" in selected) return refuse(op, selected.refused, selected.why)
+    const held = selected ? undefined : await this.models.heldStart(harness)
     const mode = childMode(this.deps.modes(harness), fitted.tier)
     if (!mode) return refuse(op, "access", `${this.deps.harnessLabel(harness)} runs on ${offered(this.deps.modes(harness))}, each above ${fitted.tier}, the most this ${FIN_WORD} may have. Start it on another harness.`)
     const tier = mode.tier
@@ -646,6 +652,10 @@ export class FinStarts {
     if (queued.away) return this.away.launchAway(op, queued, start)
     const store = this.store()!
     const { lead: apex, input, tier, harness } = queued
+    if (input.account !== undefined && (queued.why || queued.after)) {
+      const selected = await this.models.accountFor(harness, input.account, queued.tuned?.settings?.model)
+      if ("refused" in selected) return refuse(op, selected.refused, selected.why)
+    }
     const began = performance.now()
     const others = [...this.starts.values()].flatMap((other) => (other !== start && other.thread === apex.thread && other.name ? [other.name] : []))
     const name = uniqueName(input.name ?? input.title ?? input.brief.objective, new Set([...store.edges().children(apex.thread).map((edge) => edge.name), ...others]))
@@ -697,6 +707,7 @@ export class FinStarts {
       conversationId,
       ...(bound && { apiRun: bound }),
       ...(decided.rerouted?.to?.why === "account" && { account: decided.rerouted.to.account }),
+      ...(input.account !== undefined && { account: input.account }),
       // A lead Fin starts Fins too: it reads the person's rules with its brief.
       initialRequest: { id: namedUuid(`${op}\nbrief`), ...await this.reach.withContext([briefText(input.brief, name, input.role, edits, shared), ...(input.role === LEAD_ROLE ? [this.models.policyLines().join("\n")] : []), pictureNote(files)].filter(Boolean).join("\n\n"), attached), attachments: files },
       title: input.title ?? name,

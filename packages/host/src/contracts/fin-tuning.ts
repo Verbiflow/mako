@@ -31,7 +31,10 @@ import {
  */
 
 /** The person's choice of model and options for Fins on each harness; a harness without one runs Fins on what they use. */
-export const FinDefaultsSchema = z.lazy(() => z.record(z.string().min(1).max(64), SessionSettingsSchema))
+const FinAccountSchema = z.string().min(1).max(256).optional()
+export const FinDefaultSchema = z.lazy(() => SessionSettingsSchema.extend({ account: FinAccountSchema }))
+export type FinDefault = z.infer<typeof FinDefaultSchema>
+export const FinDefaultsSchema = z.lazy(() => z.record(z.string().min(1).max(64), FinDefaultSchema))
 export type FinDefaults = z.infer<typeof FinDefaultsSchema>
 
 /** The most rules a person keeps, and the longest one: what every Apex reads must stay short. */
@@ -39,7 +42,7 @@ export const FIN_RULES_LIMIT = 12
 export const FIN_RULE_CHARS = 280
 
 /** Where a rule sends a Fin: a harness, and the model and options to run it on there, or what the person uses there. */
-export const FinTargetSchema = z.lazy(() => z.object({ harness: z.string().min(1).max(64), settings: SessionSettingsSchema.optional() }))
+export const FinTargetSchema = z.lazy(() => z.object({ harness: z.string().min(1).max(64), account: FinAccountSchema, settings: SessionSettingsSchema.optional() }))
 export type FinTarget = z.infer<typeof FinTargetSchema>
 
 /** The roles a rule can be for: every role a Fin starts with (`ChildRole`). */

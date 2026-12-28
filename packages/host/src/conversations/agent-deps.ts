@@ -124,7 +124,8 @@ export interface AgentsDeps {
   /** Whether the person archived a conversation's Thread: a Fin's work ends there for good, until they restore it. */
   archived?(conversation: string): boolean
   /** What a Fin of `harness` in `cwd` may run on: the harness's catalog, Mako's pick for it, and the person's own choices there. */
-  finChoices?(harness: string, cwd: string): Promise<FinChoices>
+  finAccount?(harness: string): string | undefined
+  finChoices?(harness: string, cwd: string, account?: string): Promise<FinChoices>
   /** `harness`'s catalog as this host last read it, for a Fin's row; undefined before it's read. */
   catalogOf?(harness: string): readonly SessionModel[] | undefined
   /** `harness`'s account in use when it's at its limit (`HarnessAccounts.limited`); undefined while it has room. */
@@ -144,7 +145,8 @@ export interface AgentsDeps {
    * A harness's accounts in the person's order as a Fin's fallback order reads them (`HarnessAccounts.standing`):
    * with it, a Fin whose account runs out starts on, or goes on at, the next step of its order (`FinMoves`).
    */
-  accounts?(harness: string, on?: string, all?: boolean): Promise<readonly FallbackAccount[]>
+  accountReady?(harness: string, account: string): Promise<boolean>
+  accounts?(harness: string, on?: string, all?: boolean, model?: string): Promise<readonly FallbackAccount[]>
   /** The limit `account` is out on, as every line names it ("5-hour limit", `HarnessAccounts.limitWindow`). */
   limitWindow?(harness: string, account: string, model?: string, until?: number): Promise<string | undefined>
   /** The person's model connections as `harness`'s declared routes take them. */

@@ -50,7 +50,7 @@ interface ContinueOnDeps {
   /** Whether `harness`'s session goes on under another account (`ProviderLiveDriver.accountContinuation`); without it, another account is a hand-over. */
   resumesUnderAccount?(harness: string): boolean
   /** The selection as the harness takes it (`HarnessProfiles.resolveLaunch`). */
-  resolveLaunch(provider: string, cwd: string | undefined, tuning: SessionSettings | undefined, changedModel: boolean): Promise<SessionSettings | undefined>
+  resolveLaunch(provider: string, cwd: string | undefined, tuning: SessionSettings | undefined, changedModel: boolean, account?: string): Promise<SessionSettings | undefined>
   /**
    * A selection carried onto another harness as that harness lists it (`HarnessProfiles.carried`): never a model it
    * doesn't list, nor another harness's encoding of one, which it would refuse at every send.
@@ -93,9 +93,10 @@ export function continueOn(deps: ContinueOnDeps): ContinueOn {
     // A reply to the active binding sends what it would with or without the history; a read that fails doesn't refuse it.
     const history = continuation.kind === "reply" ? live.historyReady(id).catch(() => undefined) : live.historyReady(id)
     // Onto another harness, what was chosen on the one it leaves goes only as far as the target lists it.
-    const fitted = before && before.harness !== provider && deps.carried ? deps.carried(provider, before.cwd, asked) : Promise.resolve(asked)
+    const account = continuation.kind === "move" ? continuation.move.to.account : undefined
+    const fitted = !account && before && before.harness !== provider && deps.carried ? deps.carried(provider, before.cwd, asked) : Promise.resolve(asked)
     const changedModel = before?.harness === provider && asked?.model !== undefined && asked.model !== before.settings?.model
-    const ready = Promise.all([fitted.then((tuning) => deps.resolveLaunch(provider, before?.cwd, tuning, changedModel)), history]).then(([tuning]) => tuning)
+    const ready = Promise.all([fitted.then((tuning) => deps.resolveLaunch(provider, before?.cwd, tuning, changedModel, account)), history]).then(([tuning]) => tuning)
     const admitted = await live.admitInOrder(id, ready, (tuning) => {
       // The resolved selection replaces what was asked, an empty one too: what the target doesn't list never rides along.
       const withTuning = { tuning }

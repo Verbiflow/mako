@@ -4,7 +4,7 @@ import { hostLog, hostWarn } from "../base/host-log.js"
 import type { AgentsStarted, AgentsStartInput, AgentsStartResult } from "../contracts/agent-tools.js"
 import { errorMessage } from "../base/error-message.js"
 import type { AccessTier } from "../contracts/access.js"
-import { childAccess, ORCHESTRATION_VERSION, type AgentsPlaced, type AgentsPlaceInput, STARTED_IT, FIN_WORD, type AgentRefused, type ThreadParent } from "../contracts/agents.js"
+import { childAccess, ACCOUNT_PLACEMENT_VERSION, ORCHESTRATION_VERSION, type AgentsPlaced, type AgentsPlaceInput, STARTED_IT, FIN_WORD, type AgentRefused, type ThreadParent } from "../contracts/agents.js"
 import { capitalized } from "../contracts/children.js"
 import type { KeyedAdmission } from "../base/keyed-admission.js"
 import { freesAsOneEnds } from "../contracts/fin-tuning.js"
@@ -212,7 +212,7 @@ export class AwayStarts {
     const keeps = target.kind === "cloud" && wanted ? this.room.cloudKept(wanted) : undefined
     if (keeps && wanted) {
       const nearest = await this.room.nearestCloud(wanted, offers.harnesses)
-      if (input.harness !== undefined || followed || byRole || !nearest) return refuse(op, "place-unavailable", this.room.cloudWords(wanted, keeps, nearest))
+      if (input.harness !== undefined || ruled?.account !== undefined || followed || byRole || !nearest) return refuse(op, "place-unavailable", this.room.cloudWords(wanted, keeps, nearest))
       harness = nearest
       noted.note = `${cloudUnavailableLine(this.deps.harnessLabel(wanted))}, so it runs on ${this.deps.harnessLabel(nearest)}, the person's next harness that does.`
       hostLog("agents", "a cloud Fin's harness doesn't run in the cloud; it starts on the next that does", { op, from: wanted, to: nearest })
@@ -262,8 +262,10 @@ export class AwayStarts {
     const sent = "longBriefs" in offers && offers.longBriefs ? { brief: input.brief } : fitBrief(input.brief, EARLIER_BRIEF_LIMITS)
     if ("refused" in sent) return refuse(op, "conflict", `${name} runs an earlier Mako, which holds less of a brief: ${sent.refused}`)
     if (sent.carried) noted.note = [noted.note, sent.carried].filter(Boolean).join(" ")
+    const account = this.models.startAccount(harness, input, ruled)
     const asked: AgentsStartInput = {
       ...input,
+      ...(account !== undefined && { account }),
       brief: sent.brief,
       place: where,
       harness,
@@ -391,7 +393,8 @@ export class AwayStarts {
     this.keepAway(op, (away) => ({ ...away, sent: away.sent ?? this.now(), ...(owner && { owner }) }))
     this.rows.forget(apex.thread)
     const placed = await this.places.place(target, {
-      version: ORCHESTRATION_VERSION,
+      version: input.account === undefined ? ORCHESTRATION_VERSION : ACCOUNT_PLACEMENT_VERSION,
+      ...(input.account !== undefined && { account: input.account }),
       op,
       clientKey: input.clientKey,
       parent: { device: self, thread: apex.thread, session: apex.session, ...(apex.conversation && { conversation: apex.conversation }), access: this.states.tierOf(apex), ...(this.deps.tree?.open() && { records: true as const }) },
@@ -547,7 +550,8 @@ export class AwayStarts {
     if (at && !CloudFinFolderSchema.safeParse(at).success)
       throw new Error(`a cloud machine makes a folder of several repositories at its own path, which must be under /Users or /home. ${oneRepository(source)}`)
     const inputSha256 = await cloudFinInputSha256({
-      version: ORCHESTRATION_VERSION,
+      version: input.account === undefined ? ORCHESTRATION_VERSION : ACCOUNT_PLACEMENT_VERSION,
+      ...(input.account !== undefined && { account: input.account }),
       op,
       parentThread: apex.thread,
       brief: input.brief,
