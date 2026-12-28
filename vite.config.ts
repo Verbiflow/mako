@@ -34,6 +34,17 @@ export default defineConfig({
     react(),
     tailwindcss(),
     developmentMark(),
+    {
+      name: "mako-desk-scripts",
+      apply: "build",
+      generateBundle(_, bundle) {
+        // Only Vite's chunks qualify for direct reads. Copied assets keep Electron's file loader.
+        const scripts = Object.values(bundle)
+          .filter((entry) => entry.type === "chunk" && entry.fileName.endsWith(".js"))
+          .map((entry) => entry.fileName)
+        this.emitFile({ type: "asset", fileName: "desk-scripts.json", source: JSON.stringify(scripts) })
+      },
+    },
     fileViewerRenderers({
       formats: ["docx", "xlsx", "pptx"],
       inject: false,
