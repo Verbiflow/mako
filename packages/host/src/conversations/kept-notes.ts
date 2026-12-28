@@ -111,7 +111,8 @@ export class KeptNotes {
   }
 
   take(conversation: string, attempt?: string): string | undefined {
-    const record = this.#record(conversation)
+    // Tool hooks run often. The prompt or compaction already checked the placement.
+    const record = this.#records.get(conversation) ?? this.#record(conversation)
     const pending = record?.state.pending
     if (!record || !pending) return undefined
     const id = attempt ?? this.#deps.snapshot(conversation)?.requests.find((request) => request.status === "dispatching")?.nativeDelivery?.attemptId

@@ -40,8 +40,15 @@ try {
   assert.ok(cut.length < 1_900 && cut.includes("Message 59 ") && !cut.includes("Message 1 "), "the newest of them, within a fixed size")
 
   const heard: string[] = []
+  let hookTaken = false
   const script: Script = async (turn) => {
     heard.push(turn.text)
+    if (turn.text.endsWith("Check the tool hook.")) {
+      hookTaken = true
+      turn.world.agents.compacted(turn.conversation, "said")
+      assert.match(turn.world.agents.keptNotes(turn.conversation)!, /vendored fonts/)
+      assert.equal(turn.world.agents.keptNotes(turn.conversation), undefined)
+    }
     return "ok"
   }
   let refuse = false
@@ -100,6 +107,11 @@ try {
 
   await say(one.conversation, "Check the result again.")
   assert.ok(!heard.at(-1)!.includes(LOSS_HEAD), "the model answered the previous reminder")
+
+  await say(one.conversation, "Check the tool hook.")
+  assert.ok(hookTaken)
+  await say(one.conversation, "Continue after the hook.")
+  assert.ok(!heard.at(-1)!.includes(LOSS_HEAD), "an answer after a hook retires the reminder too")
 
   // A Fin's are what its lead told it.
   const started = await world.agents.start(one.caller, { brief: { objective: "Port the router to the new sockets" }, harness: "codex", name: "router", clientKey: "r", cwd: world.root })
