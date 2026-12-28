@@ -115,7 +115,7 @@ function parseDocument(doc: Document, text: string, at: number, previous: Memory
   })
 }
 
-interface Layers {
+export interface Layers {
   memories: unknown[]
   memoryFiles?: Document[]
 }
