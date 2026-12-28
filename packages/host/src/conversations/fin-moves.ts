@@ -116,7 +116,8 @@ export class FinMoves {
       if (visited.includes(key) || !await exact(harness, account, item.model)) return
       const targetValid = await verify(harness, account, item.login, item.model, false)
       if (!targetValid || !sourceValid()) return
-      return { step, spent, account, model: item.model, label: target.label, visited: [source, item.login, key],
+      return { step, spent, account, login: item.login, model: item.model, label: target.label, visited: [source, item.login, key],
+        recheck: async () => await login(from.harness, source) === from.account && await login(harness, item.login) === account,
         valid: () => sourceValid() && targetValid() && this.approval()?.revision === policy.revision }
     }
     const permitted = new Map<string, string>()

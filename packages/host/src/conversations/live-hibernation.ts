@@ -782,7 +782,7 @@ export class LiveHibernation {
         keptNotes: launchKeptNotes(dependencies, resident.snapshot.session.id),
         promptSuggestions: launchSuggestions(dependencies, resident.snapshot.session.id),
         nativeCalls: launchCalls(dependencies, resident.snapshot.session.id, resident.snapshot.session.cwd, conversationTools, threadEnvironment),
-        pinnedAccount: launchAccount(resident, binding.provider),
+        ...launchAccount(resident, binding.provider),
       })))
       startedSession = session
       if (resident.generation !== generation) {

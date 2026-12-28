@@ -10,6 +10,7 @@ import type { LiveConversations } from "./live-conversations.js"
 export interface ThreadTarget {
   harness: string
   account?: string
+  approvedLogin?: string
   tuning?: SessionSettings
   modeId?: string
 }
@@ -28,6 +29,7 @@ export interface ThreadMove {
   /** It yields to a Stop: an automatic move sets this, and is declined while the Stop's latch stands. */
   unlessStopped?: true
   exactModel?: string
+  recheck?(): Promise<boolean>
 }
 
 /** A reply to one of a conversation's dormant bindings: the person going back to a session they left. */
@@ -99,7 +101,11 @@ export function continueOn(deps: ContinueOnDeps): ContinueOn {
       : undefined
     const fitted = !account && before && before.harness !== provider && deps.carried ? deps.carried(provider, before.cwd, asked) : Promise.resolve(asked)
     const changedModel = before?.harness === provider && asked?.model !== undefined && asked.model !== before.settings?.model
-    const ready = Promise.all([fitted.then((tuning) => deps.resolveLaunch(provider, before?.cwd, tuning, changedModel, account)), history]).then(([tuning]) => tuning)
+    const ready = Promise.all([fitted.then((tuning) => deps.resolveLaunch(provider, before?.cwd, tuning, changedModel, account)), history]).then(async ([tuning]) => {
+      if (continuation.kind === "move" && continuation.move.recheck && !await continuation.move.recheck())
+        throw new Error("A login changed while preparing the move. Choose an account to continue.")
+      return tuning
+    })
     const admitted = await live.admitInOrder(id, ready, (tuning) => {
       // The resolved selection replaces what was asked, an empty one too: what the target doesn't list never rides along.
       const withTuning = { tuning }

@@ -53,6 +53,8 @@ cannot stand in for the login or model. Only a harness offering the required evi
 The host checks the approval revision, wait, Stop, binding and access again when admitting and committing the
 move. A manual choice or a changed queue can cancel it. The normal move claim records visited logins before
 the switch so a restart cannot cycle back. If a move cannot be verified, the usual manual controls remain.
+The model comes from the held request or the interrupted turn it continues. A canceled queue entry cannot authorize a move.
+The binding keeps the approved login identity. Mako checks it again before launch and dispatch, including after restart.
 A move changes only this Thread. It stays on the new login until another approved move or an explicit switch.
 
 ## Accounts from another device

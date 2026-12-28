@@ -10,11 +10,10 @@ import { harnessLabel } from "@/lib/harness-label"
 import { accounts, useAccounts } from "@/state/accounts"
 import { limitApproval } from "@/state/fin-defaults"
 import { usePreferenceScope } from "@/state/preference"
-import { useProviders } from "@/state/providers"
+import { useFinProfile } from "./use-fin-profile"
 
 export function AutomaticMoves() {
   const scope = usePreferenceScope()
-  const profiles = useProviders(state => state.profiles)
   const listed = useAccounts(state => state.accounts)
   const providers = useAccounts(state => state.providers)
   const [saved, setSaved] = useState<LimitApproval>()
@@ -40,7 +39,7 @@ export function AutomaticMoves() {
   const changed = draft && JSON.stringify(draft) !== JSON.stringify(saved)
   const { interchangeable, fins } = draft ?? saved
   const available = choices.filter(item => !interchangeable.some(row => row.login === item.login))
-  const destinations = choices.filter(item => profiles[item.harness]?.available && !fins.some(row => row.harness === item.harness))
+  const destinations = choices.filter(item => !fins.some(row => row.harness === item.harness))
   const enabled = fins.length > 1 || interchangeable.some(item => interchangeable.filter(row => row.harness === item.harness).length > 1)
   async function save() {
     if (!draft) return
@@ -93,7 +92,7 @@ export function AutomaticMoves() {
             {destinations.map(({ harness, login, label }) => <MenuSub key={login}>
               <MenuSubTrigger>{label}</MenuSubTrigger>
               <MenuSubContent className="w-[21rem]">
-                <ModelList harness={harness} profile={profiles[harness]} named={false} selected={undefined}
+                <DestinationModels harness={harness} login={login}
                   onChoose={model => setDraft({ ...draft, fins: [...fins, { harness, login, model }] })} />
               </MenuSubContent>
             </MenuSub>)}
@@ -108,4 +107,10 @@ export function AutomaticMoves() {
       </fieldset>}
     </div>
   )
+}
+
+/** Discovery starts only when the submenu mounts, and uses the login being approved. */
+export function DestinationModels({ harness, login, onChoose }: { harness: string; login: string; onChoose(model: string): void }) {
+  const { profile, failure, refresh } = useFinProfile(harness, login, undefined)
+  return <ModelList harness={harness} profile={profile} failure={failure} retry={refresh} named={false} selected={undefined} onChoose={onChoose} />
 }
