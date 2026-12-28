@@ -188,6 +188,14 @@ try {
   assert.doesNotMatch(cloudAccountStore.get().failure?.message ?? "", /internal fixture/)
   assert.equal(cloudAccountStore.get().busy, undefined)
   assert.equal(currentRow()?.pending, "enable", "a failed read cannot claim the change was rejected")
+  const beforeCancel = choices.length
+  await enable()
+  assert.equal(choices.length, beforeCancel, "a pending enable cannot be replayed")
+  saved = { ...offered, offlineRenewals: [{ ...renewal, pending: "disable" }] }
+  await cloudAccount.offlineRenewal(device.id, renewal.approval, false)
+  assert.deepEqual(choices.slice(beforeCancel), [[renewal.approval, false]], "cancel the unconfirmed request")
+  assert.equal(currentRow()?.pending, "disable")
+  assert.equal(cloudAccountStore.get().failure, undefined)
   cloudAccountStore.set({ signIns: approved })
   saved = { ...approved, offlineRenewals: [{ ...renewal, enabled: true, pending: "disable", reconnect: true }] }
   await cloudAccount.offlineRenewal(device.id, renewal.approval, false)
