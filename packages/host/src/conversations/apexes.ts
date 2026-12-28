@@ -1,4 +1,4 @@
-import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs"
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs"
 import type { ListedApex } from "@mako/protocol/thread-listing"
 import { basename, isAbsolute, join } from "node:path"
 import { createHash, randomUUID } from "node:crypto"
@@ -8,7 +8,7 @@ import { hostLog } from "../base/host-log.js"
 import { ApiRunBoundSchema, type ApiRunBound } from "@mako/protocol/device-runs"
 import { boundTreeOf } from "./api-runs.js"
 import { publishFileSync, publisherFile } from "../base/published-files.js"
-import { MemoryFiles, MemoryFilesSchema, memoryPath, recoverMemoryWrite } from "../base/memory-files.js"
+import { MemoryFiles, MemoryFilesSchema, memoryIndexPath, memoryPath, recoverMemoryWrite } from "../base/memory-files.js"
 import { realPath, sameFolder } from "../base/real-folders.js"
 import { sessionAccessTier, type AccessTier } from "../contracts/access.js"
 import { ACCESS_LADDER, APEX_WORD, FIN_WORD, parentChange, type AgentCaller, type ThreadParent } from "../contracts/agents.js"
@@ -1279,13 +1279,10 @@ export class Apexes {
    */
   private layers(includeMemories = true): RuleLayersFile & { unreadable?: true } {
     const root = this.deps.rulesRoot?.() ?? this.deps.userRoot
-    const path = join(root, "rule-layers.json")
     try {
       if (includeMemories) recoverMemoryWrite(root)
-      const index = lstatSync(path, { throwIfNoEntry: false })
-      if (index && !index.isFile()) throw new Error("Use a regular rule-layers.json file.")
-      if (!index && lstatSync(join(root, "memory"), { throwIfNoEntry: false })) throw new Error("Restore the missing memory index.")
-      const raw = index ? readFileSync(path, "utf8") : undefined
+      const path = memoryIndexPath(root)
+      const raw = path ? readFileSync(path, "utf8") : undefined
       const file: RuleLayersFile = raw === undefined ? { version: 1, folders: {}, memories: [] } : RuleLayersFileSchema.parse(JSON.parse(raw))
       if (includeMemories) {
         const documents = new MemoryFiles(root, raw)

@@ -18,6 +18,15 @@ type Home = { scope: MemoryScope; folder?: string }
 const hash = (value: string) => createHash("sha256").update(value).digest("hex")
 const privateFile = { mode: 0o600, dirMode: 0o700 }
 
+/** A new profile may have neither file. Existing documents without their index need recovery. */
+export function memoryIndexPath(root: string): string | undefined {
+  const path = join(root, "rule-layers.json")
+  const index = lstatSync(path, { throwIfNoEntry: false })
+  if (index && !index.isFile()) throw new Error("Use a regular rule-layers.json file.")
+  if (!index && lstatSync(join(root, "memory"), { throwIfNoEntry: false })) throw new Error("Restore the missing memory index.")
+  return index ? path : undefined
+}
+
 export function memoryPath(root: string, home: Home): string {
   if (home.scope === "you") return join(root, "memory", "you", "MEMORY.md")
   if (!home.folder) throw new Error("A project memory needs a folder.")
