@@ -78,6 +78,13 @@ async function recover(root: string, mode: string) {
       assert.deepEqual(await files.readFile(index), original)
       assert((await files.lstat(entry)).isSymbolicLink())
       await files.chmod(join(root, held), 0o700)
+      if (process.platform === "darwin") {
+        execFileSync("/bin/chmod", ["+a", "everyone allow add_file", join(root, held)])
+        await assert.rejects(broker.keep(checkout), { code: "EACCES" })
+        assert.deepEqual(await files.readFile(index), original)
+        assert((await files.lstat(entry)).isSymbolicLink())
+        execFileSync("/bin/chmod", ["-N", join(root, held)])
+      }
     }
     if (mode === "read") {
       const original = await files.readFile(index)
