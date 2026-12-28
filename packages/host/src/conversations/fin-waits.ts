@@ -265,7 +265,10 @@ export class FinWaits {
           started: (item) => store.recordWaitJob(id, item),
         })
         if ("outcome" in answer && answer.outcome === "already-done") store.finishWaitStart(id, answer)
-        if (dispatched && "refused" in answer) return { ...answer, why: `${answer.why} A command may have run. Check its effects before continuing. Do not run it again.` }
+        if (dispatched && "refused" in answer) {
+          const status = replay()
+          if (status && "refused" in status) return { ...answer, why: `${answer.why} ${status.why}` }
+        }
         return answer
       } catch (error) {
         if (!dispatched) throw error

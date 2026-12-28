@@ -148,7 +148,7 @@ export class WaitScripts {
     for (const [index, on] of scripts) {
       if (!("job" in on)) continue
       const item = await this.#process(conversation, on)
-      if ("refused" in item) return item
+      if ("refused" in item) return { ...item, why: `${item.why} Verify the job ID and device against the original result. Do not restart the command.` }
       jobs.set(index, item)
     }
     return { tier, jobs, commands, ...(!allowed && tier !== "full" && ask.length && { ask }) }

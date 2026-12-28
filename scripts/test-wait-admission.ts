@@ -15,6 +15,7 @@ let interrupted: "spawn" | "ack" | undefined
 class StubRuns extends WaitRuns {
   override async start() {
     const job = `job-${++starts}`
+    if (job === "job-5") throw new Error("Second dispatch lost")
     if (interrupted === "spawn") throw new Error("Lost job acknowledgement")
     return { job }
   }
@@ -50,6 +51,7 @@ try {
   for (const input of invalid) {
     const answer = await wait({ description: "Proof", ...input })
     assert.ok("refused" in answer)
+    if (input.on?.some((item) => "job" in item)) assert.match(answer.why, /job ID.*device.*do not restart/i)
     assert.deepEqual({ reads, starts }, { reads: 0, starts: 0 })
   }
   await wait({ description: "Keep this", seconds: 3600 })
@@ -82,13 +84,17 @@ try {
     if (phase === "ack") assert.match(result.why, /job-3/)
   }
   interrupted = undefined
+  const partial = { ...input, clientKey: "partial", on: [run, { run: "second" }] }
+  const lost = await wait(partial)
+  assert.ok("refused" in lost && /job-4/.test(lost.why))
   await world.restart()
+  assert.deepEqual(await wait(partial), lost)
   assert.deepEqual(await wait(input), done, "an inline result survives a fresh engine")
   for (const call of interruptedCalls) {
     const result = await wait(call)
     assert.ok("refused" in result && /unknown/.test(result.why))
   }
-  assert.equal(starts, 3)
+  assert.equal(starts, 5)
 } finally {
   await world.close()
   rmSync(root, { recursive: true, force: true })
