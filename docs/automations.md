@@ -214,7 +214,14 @@ default, left out of the file and the fingerprint so every older definition keep
 `route`. `AutomationRoutes` (`conversations/automation-routes.ts`) applies it as a run starts, before its own Thread
 would: `apex:` with `thread: standing` is a task in that Apex's own Thread under Mako's actor (`Apexes.deliver`, the
 header `automationTaskHeader` writes), with `thread: new` a Fin started for the Apex through `Agents.start` under the
-run's client key; `route` asks the router at receipt with the event's words and gives a `clear` or `likely` run to that
+run's client key. The start carries the chosen place explicitly, including `here`. Before dispatch, the scheduler saves
+the Fin's conversation and brief IDs derived from the Apex Session and run key. A queued start stays with that queue
+across restarts. A remote acceptance without a local conversation, a conflict or a lost reply never starts a second
+Thread. The scheduler follows the saved turn and reports an unknown outcome if it cannot confirm it by the deadline.
+Only a known non-start, such as a budget refusal, allows an ordinary run to fall back. External runs still require
+their approved local turn.
+
+`route` asks the router at receipt with the event's words and gives a `clear` or `likely` run to that
 Apex, anything less a Thread of its own. An Apex elsewhere, archived or gone leaves the run a Thread of its own, its
 `run.to.missed` saying why. Each routed task keeps a record (`RoutingRecords`, `<dataRoot>/routing/records.json`,
 `contracts/routing.ts`) under its source's key with every owner since the router's; the router reads a source's newest

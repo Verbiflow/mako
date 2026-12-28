@@ -106,6 +106,8 @@ export interface AutomationLaunch {
   /** The message it sends: the brief, with its gate's context. */
   requestId: string
   text: string
+  /** Save the selected turn before handing a named run to the Fin queue or its fallback. */
+  bindTurn?(turn: { conversation: string; request: string }, to: NonNullable<AutomationRun["to"]>): Promise<void>
   /** Filled in from the template. */
   branch?: string
   /** A standing Thread that already exists takes the run as its next message. */
@@ -1162,11 +1164,16 @@ export class Automations {
       }
       const started = await this.#deps.startThread({
         project,
-        definition,
+        definition: offer && definition.thread === "new" && definition.to.startsWith("apex:")
+          ? { ...definition, start: { ...definition.start, place: offer.place ?? "here" } }
+          : definition,
         run,
         conversationId: thread.conversation,
         requestId: thread.request,
         text: message,
+        bindTurn: async (turn, to) => {
+          await this.#record({ ...run, to, thread: { ...thread, ...turn } }, true)
+        },
         ...(thread.branch && { branch: thread.branch }),
         standing: definition.thread === "standing",
         ...(grants.length && { grants }),
@@ -1174,11 +1181,11 @@ export class Automations {
       hostLog("automations", "run started", { automation: definition.id, occurrence: run.occurrence, conversation: thread.conversation })
       const now = this.#deps.store.run(project, definition.id, run.occurrence) ?? run
       if (now.status !== "fired" || (!started.thread && !started.place && !started.conversation && !started.to)) return now
-      return this.#record({ ...now, ...(started.to && { to: started.to }), thread: { ...thread, ...(started.conversation && { conversation: started.conversation }), ...(started.thread && { thread: started.thread }), ...(started.place && { place: started.place }) } })
+      return this.#record({ ...now, ...(started.to && { to: started.to }), thread: { ...now.thread!, ...(started.conversation && { conversation: started.conversation }), ...(started.thread && { thread: started.thread }), ...(started.place && { place: started.place }) } })
     } catch (error) {
       const why = error instanceof Error ? error.message : String(error)
       const kept = this.#deps.store.run(project, definition.id, run.occurrence) ?? run
-      if (error instanceof AutomationNotStartedError) return this.#failedToStart(kept, `Its Thread didn't start: ${why}`)
+      if (error instanceof AutomationNotStartedError && !kept.to?.fin) return this.#failedToStart(kept, `Its Thread didn't start: ${why}`)
       // Something may have started: the run stays fired, and its timeout or its Thread's end settles it.
       hostWarn("automations", "a run's start failed after it may have begun", { automation: definition.id, occurrence: run.occurrence, error: why })
       return kept
@@ -1610,9 +1617,10 @@ export class Automations {
         })
         continue
       }
-      const unconfirmed = reading.state === "unknown" && this.#deps.store.standingRun(run.thread.conversation, run.thread.request)
+      const unconfirmed = reading.state === "unknown" && (run.to?.fin || this.#deps.store.standingRun(run.thread.conversation, run.thread.request))
       if (!unconfirmed) await this.#deps.stopThread(run.thread.conversation).catch((error: Error) => hostWarn("automations", "a run past its time couldn't be stopped", { conversation: run.thread?.conversation, error: error.message }))
-      const why = unconfirmed ? "The standing Thread never confirmed this run." : `Stopped after ${Math.round(timeoutMs / 60_000)} minutes, its limit.`
+      const why = !unconfirmed ? `Stopped after ${Math.round(timeoutMs / 60_000)} minutes, its limit.`
+        : run.to?.fin ? "The Fin's outcome is unknown. It may still run." : "The standing Thread never confirmed this run."
       await this.#inTurn(run.project, run.automation, async () => {
         const current = this.#deps.store.run(run.project, run.automation, run.occurrence)
         if (current?.status !== "fired") return
@@ -1633,6 +1641,9 @@ export class Automations {
       if (run.status !== "fired" || !run.thread || run.cloud) continue
       // A missing Fin after a restart is uncertain. Never repeat an external operation or construct a new brief.
       if (run.external || (run.thread.place && run.thread.place !== "here")) continue
+      // Fin admission owns retries. Even older runs without a saved receipt may already be queued
+      // under a different Apex Session, so resolving the name again could launch a second Thread.
+      if (run.to?.fin) continue
       // Only a start a stopped host may have cut: an older one settles by its Thread's end or its timeout.
       if (this.#now() - (run.startedAt ?? run.at) > RECOVER_WITHIN_MS) continue
       // Started again only from the definition it was started with, while that is still the approved one; the file as
@@ -1644,6 +1655,7 @@ export class Automations {
         continue
       }
       const standing = definition.thread === "standing"
+      if (!standing && definition.to.startsWith("apex:")) continue
       if (standing && this.#deps.store.standing(run.project, run.automation, standingKey(run.project, run.automation)).prepared !== run.thread.request) continue
       if (this.#deps.threadOf(run.thread.conversation, run.thread.request, standing).state !== "unknown") continue
       const start = () => this.#startThread(run.project, definition, run)

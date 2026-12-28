@@ -1,4 +1,6 @@
 import assert from "node:assert/strict"
+import { AgentsWorld } from "./lib/agents-world.ts"
+import { namedUuid } from "@mako/host/conversations/cloud-moves"
 import { z } from "zod"
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
@@ -42,7 +44,7 @@ const apexList: ApexEntry[] = [
 
 interface Held { id: string; text: string; status: string }
 
-function world(name: string) {
+function world(name: string, start?: (caller: AgentCaller, input: AgentsStartInput) => Promise<AgentsStartResult>, session = "session-backend") {
   const clock = { now: Date.parse("2026-11-28T09:00:00Z") }
   const held = new Map<string, Held[]>()
   const threads = new Map<string, AutomationThreadReading>()
@@ -80,9 +82,10 @@ function world(name: string) {
     },
     startFin: async (caller: AgentCaller, input: AgentsStartInput): Promise<AgentsStartResult> => {
       fins.push({ caller, input })
+      if (start) return start(caller, input)
       return { child: "fin-thread", name: input.name ?? "fin", conversation: `fin:${input.clientKey}`, state: "working", tree: { running: 1, started: 1, of: { started: 48 } }, next: "" }
     },
-    sessionOf: (thread) => (thread === MOBILE ? "session-mobile" : thread === BACKEND ? "session-backend" : undefined),
+    sessionOf: (thread) => (thread === MOBILE ? "session-mobile" : thread === BACKEND ? session : undefined),
     now: () => clock.now,
   })
   const automations = new Automations({
@@ -92,8 +95,8 @@ function world(name: string) {
     openProjects: () => [],
     // As core.ts composes it: the run's `to` first, its own Thread otherwise.
     startThread: async (launch) => {
-      const routed = await routes.route({ project: launch.project, definition: launch.definition, run: launch.run, conversationId: launch.conversationId, requestId: launch.requestId, text: launch.text })
-      if (routed.kind === "apex") return { conversation: routed.conversation, to: routed.to }
+      const routed = await routes.route(launch)
+      if (routed.kind === "apex") return routed
       own.push(launch.conversationId)
       threads.set(launch.conversationId, { state: "working" })
       held.set(launch.conversationId, [{ id: launch.requestId, text: launch.text, status: "dispatching" }])
@@ -219,6 +222,98 @@ await test("to: apex with a new Thread each run is a Fin Mako starts for that Ap
   assert.equal(run.thread?.conversation, `fin:${run.clientKey}`)
   assert.equal(run.to?.fin, true)
 })
+
+const named = { id: "deps", name: "Weekly deps", prompt: brief, thread: "new", to: "apex:app-bak2" } as const
+
+await test("an offer already assigned to this host overrides a named Apex's preferred device", async () => {
+  const at = world("offered")
+  const folder = await project([{ ...named, start: { place: "device:Studio" } }])
+  const definition = await approved(at, folder)
+  await at.automations.fire(folder, definition, event("New issue", "1"), "issue-1", { place: "here" })
+  assert.equal(at.fins[0]?.input.place, "here")
+})
+
+await test("a full host queues one Apex Fin across scheduler retries and host restart", async () => {
+  const folder = await project([named])
+  const briefs: string[] = []
+  const occupied = Promise.withResolvers<void>()
+  const host = new AgentsWorld({
+    root: folder, finLimit: () => 1, noRoomWatch: true,
+    script: async turn => {
+      if (turn.text.includes("You're fin:deps,")) briefs.push(turn.conversation)
+      if (turn.text.includes("You're fin:busy,")) {
+        occupied.resolve()
+        await turn.world.hold(turn.conversation)
+      }
+      return "Done."
+    },
+  })
+  try {
+    const apex = await host.apex("claude")
+    assert.ok(apex.caller.kind === "agent")
+    const session = apex.caller.session
+    const busy = await host.agents.start(apex.caller, { name: "busy", clientKey: "busy", cwd: folder, brief })
+    assert.ok(!("refused" in busy) && busy.conversation)
+    await occupied.promise
+    const at = world("capacity", (caller, input) => host.agents.start(caller, input), session)
+    const run = await byHand(at, folder, "deps", "once")
+    const op = `start:${session}:${run.clientKey}`
+    assert.deepEqual(host.store.queuedSpawns().map(each => each.op), [op])
+    assert.equal(run.thread?.conversation, namedUuid(op))
+    assert.equal(run.thread?.request, namedUuid(`${op}\nbrief`))
+    assert.equal(run.to?.fin, true)
+    await byHand(at, folder, "deps", "once")
+    await host.restart()
+    const back = world("capacity")
+    const kept = await byHand(back, folder, "deps", "once")
+    assert.deepEqual(kept.thread, run.thread)
+    host.release(busy.conversation)
+    await host.settle()
+    assert.equal(host.store.queuedSpawns().length, 0)
+    assert.deepEqual(briefs, [run.thread.conversation])
+    assert.equal(at.fins.length + back.fins.length, 1)
+    assert.equal(at.own.length + back.own.length, 0)
+    back.threads.set(run.thread.conversation, { state: "ended", status: "done", summary: "Done." })
+    await back.automations.turnEnded(run.thread.conversation)
+    assert.equal(back.automations.runs(folder, "deps")[0]?.status, "completed")
+  } finally {
+    await host.close()
+  }
+})
+
+for (const reply of ["remote", "lost", "conflict", "unavailable", "budget"] as const) {
+  await test(`named Apex with ${reply} reply keeps one destination across restart`, async () => {
+    const folder = await project([named])
+    const at = world(reply, async () => {
+      if (reply === "lost") throw new Error("lost after dispatch")
+      if (reply !== "remote") return { refused: reply, why: reply }
+      return { name: "deps", child: "elsewhere", place: "device:Studio", state: "working", next: "", tree: { running: 1, started: 1, of: { started: 1 } } }
+    })
+    const run = await byHand(at, folder, "deps", "once")
+    assert.equal(run.status, "fired")
+    if (reply === "budget") {
+      assert.equal(run.thread?.conversation, at.own[0])
+      assert.match(run.to?.missed ?? "", /budget/)
+    } else {
+      assert.equal(run.to?.fin, true)
+      assert.equal(run.thread?.conversation, namedUuid(`start:session-backend:${run.clientKey}`))
+    }
+    if (reply === "remote") {
+      assert.equal(run.thread?.thread, "elsewhere")
+      assert.equal(run.thread.place, "device:Studio")
+    }
+    const back = world(reply)
+    assert.deepEqual((await byHand(back, folder, "deps", "once")).thread, run.thread)
+    assert.equal(at.fins.length + back.fins.length, 1)
+    assert.equal(at.own.length + back.own.length, reply === "budget" ? 1 : 0)
+    if (reply === "lost") {
+      await back.automations.tick(back.clock.now + 61 * 60_000)
+      const expired = await byHand(back, folder, "deps", "once")
+      assert.match(expired.why ?? "", /outcome is unknown/)
+      assert.equal(back.fins.length + back.own.length, 0)
+    }
+  })
+}
 
 await test("an Apex that isn't here leaves the run a Thread of its own, saying why, so nothing is lost", async () => {
   const at = world("gone")

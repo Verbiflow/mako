@@ -314,8 +314,8 @@ export function openAutomations({ config, fixtureDesk, automationsFolder, automa
       if (why) throw new AutomationNotStartedError(why)
     }
     // Its `to` first: an Apex here that takes it, by its definition or the router's word, or a Thread of its own.
-    const routed = bound ? undefined : await late.conversations?.automationRoutes?.route({ project: launch.project, definition, run: launch.run, conversationId: launch.conversationId, requestId: launch.requestId, text: launch.text, ...(launch.branch && { branch: launch.branch }) })
-    if (routed?.kind === "apex") return { conversation: routed.conversation, to: routed.to }
+    const routed = bound ? undefined : await late.conversations?.automationRoutes?.route(launch)
+    if (routed?.kind === "apex") return routed
     if (launch.run.external) throw new AutomationNotStartedError("The approved Apex could not take this request here.")
     const to = routed?.to
     const planned = await planAutomationStart(automationStartPorts, {

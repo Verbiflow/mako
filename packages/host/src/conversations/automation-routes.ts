@@ -19,6 +19,7 @@ interface RunToRoute {
   requestId: string
   text: string
   branch?: string
+  bindTurn?(turn: { conversation: string; request: string }, to: NonNullable<AutomationRun["to"]>): Promise<void>
 }
 
 /**
@@ -26,7 +27,7 @@ interface RunToRoute {
  * `own`: a Thread of its own, as before; `to` says why when the definition named an Apex or asked to route.
  */
 type RunRouted =
-  | { kind: "apex"; conversation: string; to: NonNullable<AutomationRun["to"]> }
+  | { kind: "apex"; conversation: string; thread?: string; place?: string; to: NonNullable<AutomationRun["to"]> }
   | { kind: "own"; to?: NonNullable<AutomationRun["to"]> }
 
 interface AutomationRoutesDeps {
@@ -48,6 +49,11 @@ interface AutomationRoutesDeps {
   /** The Session an Apex's Thread speaks with, which a Fin started for it reports to. */
   sessionOf(thread: string): string | undefined
   now?(): number
+}
+
+function finTurn(session: string, key: string) {
+  const operation = `start:${session}:${key}`
+  return { conversation: namedUuid(operation), request: namedUuid(`${operation}\nbrief`) }
 }
 
 /** The source a run's cause routes as: an event's provider, else the automation itself (a schedule, a commit, Run now). */
@@ -98,8 +104,7 @@ export class AutomationRoutes {
   externalTurn(owner: string, key: string): { conversation: string; request: string } | undefined {
     const session = this.#deps.sessionOf(owner)
     if (!session || !this.#deps.apexes()?.entries().some(each => each.thread === owner)) return
-    const operation = `start:${session}:${key}`
-    return { conversation: namedUuid(operation), request: namedUuid(`${operation}\nbrief`) }
+    return finTurn(session, key)
   }
 
   async route(launch: RunToRoute): Promise<RunRouted> {
@@ -151,10 +156,7 @@ export class AutomationRoutes {
     const header = automationTaskHeader({ automation: definition.name, task: run.clientKey, via: how.via, ...(how.level && { level: how.level }), ...(how.why && { why: how.why }), ...(how.also && { also: how.also.name }) })
     const text = `${header}\n\n${launch.text}`
     if (definition.thread === "new" && how.via === "named") {
-      const fin = await this.#fin(launch, apex, text)
-      if ("refused" in fin) return { kind: "own", to: { ...to, missed: `${apex.name} couldn't start a Fin for it (${fin.refused}), so it ran as a Thread of its own.` } }
-      hostLog("routing", "automation run given", { automation: definition.id, occurrence: run.occurrence, apex: apex.thread, fin: true })
-      return { kind: "apex", conversation: fin.conversation, to: { ...to, fin: true } }
+      return this.#fin(launch, apex, text, to)
     }
     const given = this.#deps.apexes()?.deliver(apex.thread, launch.requestId, text)
     if (!given || "refused" in given) return { kind: "own", to: { ...to, missed: `${apex.name} couldn't take it (${given?.refused ?? "no Apexes here"}), so it ran as a Thread of its own.` } }
@@ -164,9 +166,17 @@ export class AutomationRoutes {
   }
 
   /** A Fin Mako starts for the Apex from the run, as the Apex's own `agents_start` would, under the run's client key. */
-  async #fin(launch: RunToRoute, apex: ApexEntry, text: string): Promise<{ conversation: string } | { refused: string }> {
+  async #fin(launch: RunToRoute, apex: ApexEntry, text: string, to: NonNullable<AutomationRun["to"]>): Promise<RunRouted> {
     const session = this.#deps.sessionOf(apex.thread)
-    if (!session || !this.#deps.startFin) return { refused: "it has no Session here" }
+    const fallback = (reason: string) => ({ kind: "own" as const, to: { ...to, missed: `${apex.name} couldn't start a Fin for it (${reason}), so it ran as a Thread of its own.` } })
+    if (!session || !this.#deps.startFin) return fallback("it has no Session here")
+    const turn = finTurn(session, launch.run.clientKey)
+    const destination = { ...to, fin: true as const }
+    // Queue admission can outlive this host. Bind to the IDs the queue will launch, even if the reply is lost.
+    if (!launch.run.external) {
+      if (!launch.bindTurn) throw new Error("The automation cannot save its Fin before starting it.")
+      await launch.bindTurn(turn, destination)
+    }
     const { start } = launch.definition
     const started = await this.#deps.startFin({ kind: "agent", session }, {
       brief: { objective: text.slice(0, BRIEF_OBJECTIVE_LIMIT) },
@@ -181,14 +191,17 @@ export class AutomationRoutes {
       ...(start.workspace && { workspace: { ...(launch.branch && { branch: launch.branch }), ...(start.workspace.base && { base: start.workspace.base }) } }),
       cwd: launch.project,
       clientKey: launch.run.clientKey,
-    }).catch((error: Error) => {
-      if (launch.run.external) throw error
-      return { refused: "failed" as const, why: error.message }
     })
-    if ("refused" in started) return { refused: started.why.slice(0, 200) }
+    if ("refused" in started) {
+      // A conflict may describe an existing operation. An unavailable host may have lost its reply.
+      if (!["budget", "place-unavailable", "access", "unknown-harness", "unknown-model", "unknown-rule", "limited", "overlap", "rate-limited", "no-parent", "unknown-apex"].includes(started.refused)) throw new Error(started.why)
+      const own = fallback(started.why.slice(0, 200))
+      if (!launch.run.external) await launch.bindTurn?.({ conversation: launch.conversationId, request: launch.requestId }, own.to)
+      return own
+    }
     if (launch.run.external && started.conversation !== launch.conversationId) throw new Error("The external Fin has no confirmed local turn.")
-    if (!started.conversation) return { refused: started.why ?? "it was queued with no conversation yet" }
-    return { conversation: started.conversation }
+    hostLog("routing", "automation run given", { automation: launch.definition.id, occurrence: launch.run.occurrence, apex: apex.thread, state: started.state })
+    return { kind: "apex", conversation: started.conversation ?? turn.conversation, to: destination, ...(started.child && { thread: started.child }), ...(started.place && { place: started.place }) }
   }
 
   /** A run seen before: the Apex and message it went to, sent again only if it never arrived. */
