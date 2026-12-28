@@ -550,11 +550,9 @@ export async function openAttribution(deps: AttributionDeps): Promise<Attributio
     checkpointFingerprint: (checkout, thread) => inventory(checkout, reader => reader.checkpointFingerprint(checkout, thread)),
     sharesOffLoop: (checkout, thread) => inventory(checkout, reader => reader.shares(checkout, thread)),
     settled: async (checkouts) => {
-      if (checkouts) await heard(checkouts)
-      else {
-        await heardAll()
-        await journal.writes.settled()
-      }
+      await heardAll()
+      const complete = await journal.writes.settled(checkouts ? { rescans: false, checkouts } : undefined)
+      if (complete === false) throw new Error("The record of changes is incomplete. Wait for the journal to catch up and try again.")
       requireEvidence()
     },
     heard,

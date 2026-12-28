@@ -31,7 +31,8 @@ for (const table of ["entries", "files"]) test(`an abort on ${table} leaves the 
     const db = tracker.store["db"]
     db.exec(`CREATE TEMP TRIGGER refuse BEFORE INSERT ON ${table} WHEN NEW.path = 'later' BEGIN SELECT RAISE(ABORT, 'refused'); END`)
     write(first, "later")
-    await heard(first)
+    assert.equal(await heard(first), false)
+    await assert.rejects(tracker.settled(), /incomplete/)
     db.exec("DROP TRIGGER refuse")
     assert.equal(tracker.store.lastSeq(), 0)
     assert.equal(tracker.rootStates().get("a")!.stats.has("later"), false)
@@ -52,6 +53,51 @@ for (const table of ["entries", "files"]) test(`an abort on ${table} leaves the 
     assert.equal(tracker.store.entry(3)?.path, "next")
     assert.deepEqual(tracker.authorOf(3), tracker.store.entry(3)?.author)
   } finally {
+    await tracker.close()
+    rmSync(home, { recursive: true, force: true })
+  }
+})
+
+for (const fault of ["second entry", "commit", "acknowledgement"]) test(`a failure at the ${fault} publishes exactly the committed slice`, async (t) => {
+  const home = realpathSync(mkdtempSync(join(tmpdir(), "journal-slice-")))
+  const folder = join(home, "files")
+  mkdirSync(folder)
+  const events = new FakeEventSource()
+  const tracker = await LaptopTracker.open({ fs: nodeFileSystem(), clock: new FakeClock(Date.now()), events, storage: join(home, "journal"), device: "test" })
+  try {
+    await tracker.track({ id: "root", path: folder, kind: "workspace" })
+    const db = tracker.store["db"]
+    const exec = db.exec.bind(db)
+    // Both observations must be in one slice even on a loaded runner.
+    t.mock.method(performance, "now", () => 0)
+    if (fault === "second entry") {
+      exec("CREATE TEMP TRIGGER refuse BEFORE INSERT ON files WHEN (SELECT count(*) FROM entries) = 2 BEGIN SELECT RAISE(ABORT, 'second'); END")
+    } else {
+      t.mock.method(db, "exec", (sql: string) => {
+        if (sql !== "COMMIT") return exec(sql)
+        if (fault === "acknowledgement") exec(sql)
+        throw new Error(fault)
+      })
+    }
+    for (const name of ["one", "two"]) {
+      const path = join(folder, name)
+      writeFileSync(path, name)
+      events.changed(path)
+    }
+    const complete = await tracker.settled({ rescans: false })
+    t.mock.restoreAll()
+    exec("DROP TRIGGER IF EXISTS refuse")
+    const committed = fault === "acknowledgement"
+    assert.equal(complete, committed)
+    assert.equal(tracker.store.lastSeq(), committed ? 2 : 0)
+    assert.equal(tracker.rootStates().get("root")!.files.size, committed ? 2 : 0)
+    if (!committed) writeFileSync(join(folder, "one"), "latest")
+    await tracker.settled()
+    assert.equal(tracker.store.lastSeq(), 2)
+    const ref = tracker.rootStates().get("root")!.files.get("one")!.current!
+    assert.equal(Buffer.from(tracker.store.blob(ref)!).toString(), committed ? "one" : "latest")
+  } finally {
+    t.mock.restoreAll()
     await tracker.close()
     rmSync(home, { recursive: true, force: true })
   }

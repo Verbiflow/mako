@@ -229,6 +229,8 @@ interface RootState {
   watch?: { close(): void }
   headWatch?: { close(): void }
   pending: Map<string, ObservationSource>
+  /** A failed flush needs a fresh observation before this root is complete. */
+  missed?: Set<string>
   /** Paths Git ignores that a Thread's own write named, not yet journaled: those are kept like any file. */
   adopted: Set<string>
   /** Last dirty inventory plus newer observed dirty paths; a clean return is checked once, not on every shell. */
@@ -1122,6 +1124,33 @@ export class LaptopTracker implements AttributionTracker {
     state.firstHeard = 0
     const batch = [...state.pending]
     state.pending.clear()
+    try {
+      await this.flushPaths(state, batch, heardAt)
+    } catch (error) {
+      state.missed ??= new Set()
+      for (const [path] of batch) state.missed.add(path)
+      throw error
+    }
+  }
+
+  private hasMissedChanges(): boolean {
+    for (const state of this.states.values()) if (state.missed) return true
+    return false
+  }
+
+  /** Read disk again once per settlement, never reissue a write or spin on a full disk. */
+  private recoverMissed(state: RootState): void {
+    if (!state.missed) return
+    void this.queue(state, async () => {
+      if (!state.missed) return
+      // Keep new events separate so a path SQLite still refuses cannot block unrelated writes.
+      const paths = [...state.missed].filter((path) => !state.pending.has(path))
+      if (!paths.length) return
+      await this.flushPaths(state, paths.map((path) => [path, "rescan"]), this.now())
+    })
+  }
+
+  private async flushPaths(state: RootState, batch: [string, ObservationSource][], heardAt: number): Promise<void> {
     const timing: Flush = { at: this.now(), files: batch.length, entries: 0, lagMs: 0, statMs: 0, hashMs: 0, diffMs: 0, writeMs: 0 }
     let started = performance.now()
     // A folder that went or came stands for every file under it.
@@ -1175,7 +1204,6 @@ export class LaptopTracker implements AttributionTracker {
       const ignored = state.repo ? await this.ignoredOf(state.repo, own) : new Set<string>()
       for (const path of own) if (!ignored.has(path) || this.carried(state, path) || (state.adopted.has(path) && (await this.adoptable(state, path)))) candidates.push(path)
     }
-    for (const path of expanded.keys()) state.adopted.delete(path)
     timing.statMs = performance.now() - started
     started = performance.now()
     const observed = await mapLimit(candidates, PARALLEL, (path) => this.observe(state, path, stats.get(path)))
@@ -1246,7 +1274,10 @@ export class LaptopTracker implements AttributionTracker {
             const { item, how, before } = prepared[index]!
             const t = performance.now()
             const from = renamed.get(item.path)
-            const seq = this.record(entries, state, item, how, undefined, at, before, from, how === "event" ? undefined : gapEvidence, outsiders.get(item.path))
+            // A fresh observation after a failed write can prove the surviving bytes, never the intermediate versions.
+            const missed = how === "rescan" && !state.gap && state.missed?.has(item.path)
+            const given: Attribution | undefined = missed ? { certainty: "ambiguous", candidates: [], reason: "lost-events" } : undefined
+            const seq = this.record(entries, state, item, how, given, at, before, from, how === "event" ? undefined : gapEvidence, outsiders.get(item.path))
             if (seq) timing.entries++
             const spent = performance.now() - t
             if (spent > slowest) {
@@ -1266,6 +1297,9 @@ export class LaptopTracker implements AttributionTracker {
     } finally {
       slice.done()
     }
+    for (const [path] of batch) state.missed?.delete(path)
+    if (!state.missed?.size) state.missed = undefined
+    for (const path of expanded.keys()) state.adopted.delete(path)
     timing.writeMs += performance.now() - started
     timing.lagMs = this.now() - heardAt
     this.flushed(timing)
@@ -2322,7 +2356,7 @@ export class LaptopTracker implements AttributionTracker {
       })
     } else slice.done()
     if (stale) this.reattribute()
-    if (this.options.settledThrough && !more) {
+    if (this.options.settledThrough && !more && !this.hasMissedChanges()) {
       let through = now
       for (const pending of this.pending.values()) through = Math.min(through, pending.change.changedAt - 1)
       // Only forward: an old change heard late doesn't take back what was said.
@@ -2352,6 +2386,7 @@ export class LaptopTracker implements AttributionTracker {
     // A root being woken or first tracked catches up before anything is called settled: its state and queue exist only
     // once its folder and repository are read.
     while (this.tracking.size) await Promise.all([...this.tracking.values()].map((tracked) => tracked.catch(() => undefined)))
+    for (const state of this.states.values()) this.recoverMissed(state)
     this.settling++
     try {
       for (;;) {
@@ -2377,6 +2412,7 @@ export class LaptopTracker implements AttributionTracker {
         // A flush its debounce began meanwhile, as one for what a listing heard again, took its paths from `pending`:
         // settled once it's done, not while it runs (an un-ignored file went unjournaled on a loaded CI runner).
         await Promise.all(states.map((state) => state.chain))
+        if (states.some((state) => state.missed)) throw new Error("The record of changes is incomplete after a failed write.")
         if (!this.reattribution && states.every((state) => !state.pending.size && !state.unreadStale?.size && !state.rescanTimer && !state.rescanQueued)) return
       }
     } finally {
@@ -2405,6 +2441,7 @@ export class LaptopTracker implements AttributionTracker {
     }
     const states = [...this.states.values()].filter((state) => checkouts === undefined || checkouts.some((path) => within(path, state.root.path) || within(state.root.path, path)))
     await timed("tracking", Promise.all(states.map((state) => this.tracking.get(state.root.path))))
+    for (const state of states) this.recoverMissed(state)
     const complete = await timed("shells", this.shells.heard(states.map((state) => state.root.id)))
     for (let pass = 0; pass < HEARD_PASSES; pass++) {
       await timed("ignoreListings", this.staleListings(states))
@@ -2432,7 +2469,7 @@ export class LaptopTracker implements AttributionTracker {
     await timed("reattribution", (async () => { while (this.reattribution) await this.reattribution })())
     const ms = Math.round(performance.now() - began)
     if (ms >= SLOW_SETTLE_MS) this.log("settled slowly", { ms, roots: states.length, ...waits })
-    return complete
+    return complete && !states.some((state) => state.missed)
   }
 
   /** How often roots were rescanned for lost events in the last hour, and which are rescanned less often because their losses keep coming. */
@@ -2632,7 +2669,7 @@ export class LaptopTracker implements AttributionTracker {
    * closed found by a rescan.
    */
   private async sleep(state: RootState, stillIdle: () => boolean): Promise<boolean> {
-    const busy = () => Boolean(state.asleep || state.gap || state.pending.size || state.rescanning || state.rescanQueued || state.rescanTimer || state.headTimer ||
+    const busy = () => Boolean(state.asleep || state.gap || state.missed || state.pending.size || state.rescanning || state.rescanQueued || state.rescanTimer || state.headTimer ||
       state.gitSince !== undefined || this.tracking.has(state.root.path))
     if (busy()) return false
     const tracks = state.tracks
@@ -2878,10 +2915,10 @@ export class LaptopTracker implements AttributionTracker {
     // The root resuming now finishes; the rest resume when the journal next opens.
     this.closing = true
     await this.shells.close()
-    await this.settled()
+    const failed: unknown[] = []
+    try { await this.settled() } catch (error) { failed.push(error) }
     this.closed = true
     this.footprints?.close()
-    const failed: unknown[] = []
     try { await this.reader.close() } catch (error) { failed.push(error) }
     try {
       clearTimeout(this.settleTimer)
@@ -2892,7 +2929,7 @@ export class LaptopTracker implements AttributionTracker {
       this.store.transaction(() => {
         for (const state of this.states.values()) {
           // One asleep keeps when it fell asleep: its wake reads what changed since then.
-          if (state.asleep) continue
+          if (state.asleep || state.missed) continue
           state.root.seenAt = this.now()
           this.store.saveRoot(state.root)
         }
