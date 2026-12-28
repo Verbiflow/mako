@@ -90,7 +90,7 @@ try {
     assert.ok("refused" in await settle(before.version, transfer, `stale-${kind}`))
     // A stale version says the current one, not that a fresh clientKey "was already recorded with different content".
     const stale = await settle(before.version, { kind: "dismiss", reason: "Stale." }, `stale-dismiss-${kind}`)
-    assert.ok("refused" in stale && stale.why === `Disposition changed nothing: ${A.id} is at version ${deferred.action.version}, not ${before.version}: settle it again with version ${deferred.action.version}.`, JSON.stringify(stale))
+    assert.ok("refused" in stale && stale.why.includes(`is at version ${deferred.action.version}, not ${before.version}. Review`), JSON.stringify(stale))
     kept(await settle(deferred.action.version, { kind: "reclaim", reason: "Apex will decide the retry." }, `reclaim-${kind}`))
     assert.equal(world.store.reportAction(A.id)!.owner, world.store.journalPlacement(apex.conversation)!.thread)
     assert.equal(kept(await world.agents.status(world.caller(receiver.conversation!), {})).actions, undefined)

@@ -1049,7 +1049,9 @@ console.log("engine: watched from reports, rebuilt on start, pruned on stop; the
       await supersede("supersede")
       assert.equal(world.store.latestReports().get(world.store.edges().all[0]!.child)?.waitingOn, undefined, "the latest report is the last taken")
       assert.equal(new Set(world.store.reportsOf(world.store.edges().all[0]!.child).map((report) => report.at)).size, 1, "all in one millisecond")
-      await world.agents.report(world.caller(fin.conversation), { status: "progress", summary: "Newest.", clientKey: "a" })
+      // Recovery ends unwatched progress. An explicit result stays last, so this isolates report ordering.
+      const newest = await world.agents.report(world.caller(fin.conversation), { status: "done", summary: "Newest.", clientKey: "a" })
+      assert.ok(!("refused" in newest), JSON.stringify(newest))
       assert.equal(world.store.reportsOf(world.store.edges().all[0]!.child).at(-1)?.summary, "Newest.", `taken last, whatever its id sorts as: ${reports().join()}`)
       await world.restart()
       await world.settle(300)

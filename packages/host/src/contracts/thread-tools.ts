@@ -467,7 +467,7 @@ const WAIT_TOOL: ThreadToolDefinition = {
   mcp: {
     name: "wait",
     description: [
-      "Wait for Fins, pull requests, app checks, device answers, commands or a deadline. Only start requires a description. Give one event per object in on. Example: {description: \"Run the test suite\", on: [{run: \"npm test\"}]}.",
+      "Wait for Fins, pull requests, app checks, device answers, commands or a deadline. Only start requires a description. Give one event per object in on. Example: {clientKey: \"test-1\", description: \"Run the test suite\", on: [{run: \"npm test\"}]}.",
       "Never guess a duration. run starts the command (never also start it in your shell). Use job for a Mako job ID, passes to repeat until exit 0, check for an app_check still running.",
       "Set seconds or at (ISO time) for a deadline within 7 days. Replaces any prior wait. Defaults to the first event unless returnWhen is all.",
       "End your turn only if armed or asked. If already done, continue now. Never poll or sleep.",
@@ -480,7 +480,7 @@ const WAIT_TOOL: ThreadToolDefinition = {
       seconds: "start: how long to wait, at most 604800 (7 days); with on, the longest. Or at, as an ISO time.",
       at: "start: an ISO time to wake at, within 7 days; not with seconds.",
       returnWhen: "start: any (the default) or all.",
-      clientKey: "start: your key, so a retried call is the same wait; reuse it only for the same request. Optional; list and cancel ignore it.",
+      clientKey: "start: your key, so a retried call is the same wait; reuse it only for the same request. Without it each start is new and may run the command again. List and cancel ignore it.",
       after: "hold: the cursor an earlier hold returned.",
     },
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },

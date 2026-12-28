@@ -29,6 +29,7 @@ import { layerOf } from "@mako/host/harnesses/mako-layer"
 import { MAKO_INSTRUCTIONS, startConversationMcp } from "@mako/host/tools/conversation-mcp"
 
 /** A listed tool's schema as far as its `clientKey` field's words. */
+const WaitKeySchema = z.object({ clientKey: z.string().min(1) })
 const KeyedSchema = z.object({ properties: z.object({ clientKey: z.object({ description: z.string() }).optional() }).catchall(z.unknown()).optional() }).catchall(z.unknown())
 /** A listed tool's schema as far as its `rule` field's words. */
 const RuledSchema = z.object({ properties: z.object({ rule: z.object({ description: z.string() }).optional() }).catchall(z.unknown()).optional() }).catchall(z.unknown())
@@ -286,6 +287,10 @@ try {
         assert.equal(result.isError, true)
         assert.match(JSON.stringify(result.content), hint)
       }
+      await invalid("wait", { action: "cancel", on: [{ fin: "worker" }], seconds: 1 }, /cancel.*on/)
+      await invalid("wait", { action: "list", at: "now" }, /list.*at/)
+      await invalid("wait", { action: "hold", returnWhen: "all" }, /hold.*returnWhen/)
+      await invalid("wait", { on: [{ run: "marker" }] }, /description/)
       await invalid("wait", { ...start, seconds: 30, run: "npm test" }, /Unrecognized key.*run/)
       await invalid("wait", { ...start, on: [{ fin: "worker", run: "npm test" }] }, /one event per object/)
       await invalid("wait", { ...start, on: [{ run: "npm test", place: "studio" }] }, /place.*on\[0\]/)
@@ -301,6 +306,10 @@ try {
       ]
       for (const args of valid) await client.callTool({ name: "wait", arguments: args })
       assert.deepEqual(handed, valid, "all wait modes keep their arguments")
+      const keyless = { ...start, on: [{ run: "marker" }] }
+      for (let i = 0; i < 2; i++) await client.callTool({ name: "wait", arguments: keyless })
+      const keys = handed.slice(-2).map((args) => WaitKeySchema.parse(args).clientKey)
+      assert.notEqual(keys[0], keys[1], "transport retries keep a key, separate legacy calls stay separate")
     } finally {
       await client.close()
     }

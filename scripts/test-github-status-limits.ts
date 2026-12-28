@@ -4,11 +4,14 @@ import { execFileSync } from "node:child_process"
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import { parse as parseYaml } from "yaml"
+import { z } from "zod"
 import { Git } from "@mako/git"
 import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js"
 import { pullSetupReason } from "@mako/host/contracts/git-actions"
+import { compactToolLists } from "@mako/host/tools/compact-schema"
 import { HostStopping } from "@mako/host/base/host-stopping"
 import { githubStatus } from "@mako/host/git/github"
 import { pullRequestTools, registerPullRequestTools } from "@mako/host/git/pull-request-tools"
@@ -31,9 +34,33 @@ try {
   run("remote", "add", "origin", "https://github.com/fixture/project.git")
   run("remote", "set-url", "--push", "origin", origin)
   await writeFile(state, "repo")
-  await writeFile(binary, `#!${process.execPath}\nimport{readFileSync,appendFileSync}from'node:fs';\nconst a=process.argv.slice(2), mode=readFileSync(${JSON.stringify(state)},'utf8');\nappendFileSync(${JSON.stringify(calls)},a[0]+' '+(a[1]||'')+'\\n');\nconst fail=()=>{if(a.includes('--include'))process.stdout.write('HTTP/2.0 403 Forbidden\\nRetry-After: 180\\n\\n{}');process.stderr.write('HTTP 403: You have exceeded a secondary rate limit. DO-NOT-SHOW-FIXTURE-DETAIL');process.exit(1)};\nif(a[0]==='--version')console.log('gh fixture');\nelse if(a[0]==='api'&&a[1]==='user'){if(mode==='user')fail();if(mode==='down'){process.stderr.write('HTTP 502: Bad Gateway (https://api.github.com/user)');process.exit(1)}if(mode==='out'){process.stderr.write('To get started with GitHub CLI, please run:  gh auth login');process.exit(4)}if(mode==='locked'){if(a.includes('--include'))process.stdout.write('HTTP/2.0 401 Unauthorized\\n\\n{\\"message\\":\\"Requires authentication\\"}');process.stderr.write('gh: Requires authentication (HTTP 401)');process.exit(1)}if(mode==='refused'){if(a.includes('--include'))process.stdout.write('HTTP/2.0 401 Unauthorized\\n\\n{\\"message\\":\\"Bad credentials\\"}');process.stderr.write('gh: Bad credentials (HTTP 401)');process.exit(1)}if(a.includes('--include'))process.stdout.write('HTTP/2.0 200 OK\\n\\n');console.log('{"login":"fixture","id":7}')}\nelse if((a[0]==='api'&&a[1]==='repos/{owner}/{repo}')){if(mode!=='pull')fail();console.log('{"html_url":"https://github.com/fixture/project","full_name":"fixture/project","default_branch":"main"}')}else if(a[0]==='api'&&a[1]==='graphql')fail();else process.exit(1);\n`, { mode: 0o700 })
+  await writeFile(binary, `#!${process.execPath}\nimport{readFileSync,appendFileSync}from'node:fs';\nconst a=process.argv.slice(2), mode=readFileSync(${JSON.stringify(state)},'utf8');\nappendFileSync(${JSON.stringify(calls)},a[0]+' '+(a[1]||'')+'\\n');\nconst fail=()=>{if(a.includes('--include'))process.stdout.write('HTTP/2.0 403 Forbidden\\nRetry-After: 180\\n\\n{}');process.stderr.write('HTTP 403: You have exceeded a secondary rate limit. DO-NOT-SHOW-FIXTURE-DETAIL');process.exit(1)};\nif(a[0]==='--version')console.log('gh fixture');\nelse if(a[0]==='api'&&a[1]==='user'){if(mode==='user')fail();if(mode==='down'){process.stderr.write('HTTP 502: Bad Gateway (https://api.github.com/user)');process.exit(1)}if(mode==='out'){process.stderr.write('To get started with GitHub CLI, please run:  gh auth login');process.exit(4)}if(mode==='locked'){if(a.includes('--include'))process.stdout.write('HTTP/2.0 401 Unauthorized\\n\\n{\\"message\\":\\"Requires authentication\\"}');process.stderr.write('gh: Requires authentication (HTTP 401)');process.exit(1)}if(mode==='refused'){if(a.includes('--include'))process.stdout.write('HTTP/2.0 401 Unauthorized\\n\\n{\\"message\\":\\"Bad credentials\\"}');process.stderr.write('gh: Bad credentials (HTTP 401)');process.exit(1)}if(a.includes('--include'))process.stdout.write('HTTP/2.0 200 OK\\n\\n');console.log('{"login":"fixture","id":7}')}\nelse if((a[0]==='api'&&a[1]==='repos/{owner}/{repo}')){if(mode==='remote'){process.stderr.write('no git remotes found');process.exit(1)}if(mode!=='pull')fail();console.log('{"html_url":"https://github.com/fixture/project","full_name":"fixture/project","default_branch":"main"}')}else if(a[0]==='api'&&a[1]==='graphql')fail();else process.exit(1);\n`, { mode: 0o700 })
   process.env.GH_PATH = binary
   const tools = pullRequestTools({ git, place: async () => ({ folder: repo, repositories: [{ name: "repo", root: repo, startedFrom: null }] }), changed: () => { throw new Error("A limited request cannot publish a change") } })
+  for (const fieldWords of [true, false]) {
+    const probe = compactToolLists(new McpServer({ name: "selectors", version: "1" }), { fieldWords })
+    const caller = new Client({ name: "selectors", version: "1" })
+    let dispatched = 0
+    registerPullRequestTools(probe, { ...tools, status: async () => { dispatched++; return "read" } }, () => "fixture", () => true)
+    const [request, response] = InMemoryTransport.createLinkedPair()
+    await Promise.all([probe.connect(request), caller.connect(response)])
+    try {
+      const listing = (await caller.listTools()).tools.find(tool => tool.name === "pull_request_status")
+      assert.deepEqual(Object.keys(listing!.inputSchema.properties ?? {}).sort(), ["checks", "job", "logs", "number", "repository", "run"])
+      const status = (args: Record<string, number | undefined>) => caller.callTool({ name: "pull_request_status", arguments: args })
+      for (const args of [{ job: 1, run: 2 }, { number: 7, job: 1, run: 2 }, { pr: 7 }]) {
+        const refused = await status(args)
+        assert.equal(refused.isError, true)
+        if ("job" in args) assert.match(JSON.stringify(refused), /job.*run/)
+      }
+      assert.equal(dispatched, 0)
+      for (const args of [{ number: 7, job: 1 }, { number: 7, run: 2 }, { job: 1 }, { run: 2 }]) {
+        assert.ok(!(await status(args)).isError)
+      }
+      assert.equal(dispatched, 4)
+    } finally { await caller.close(); await probe.close() }
+  }
+  await assert.rejects(tools.status("fixture", { job: 1, run: 2 }), /job.*run/)
   registerPullRequestTools(server, tools, () => "fixture", () => true)
   const [left, right] = InMemoryTransport.createLinkedPair()
   await Promise.all([server.connect(left), client.connect(right)])
@@ -57,6 +84,22 @@ try {
   assert.equal(await limited("pull_request_open"), deadline, "open preserves the same cooldown even after forgetting its preflight")
   assert.equal((await readFile(calls, "utf8")).split("\n").filter(line => !line.startsWith("--version")).length, prior, "cooldown starts no remote command")
   assert.equal(run("ls-remote", origin), "", "neither tool pushed anything")
+  for (const [mode, reason] of [["repo", "rate-limited"], ["out", "auth"], ["locked", "auth"], ["down", "unavailable"], ["remote", "setup"]] as const) {
+    await writeFile(state, mode)
+    const isolated = new HostStopping()
+    try {
+      for (const args of [{ number: 7 }, { number: 7, logs: true }, { number: 7, job: 2 }, { run: 3 }, {}]) {
+        const result = await isolated.run(() => client.callTool({ name: "pull_request_status", arguments: args }))
+        const answer = parseYaml(z.array(z.object({ text: z.string() })).parse(result.content)[0]!.text)
+        assert.equal(answer.reason, reason)
+        assert.match(answer.next, /pull_request_status/)
+        assert.doesNotMatch(JSON.stringify(answer), /DO-NOT-SHOW-FIXTURE-DETAIL|Bad Gateway/)
+        if ("run" in args || "job" in args) assert.equal(result.isError, true)
+        if ("number" in args) assert.equal(answer.number, 7)
+        if (reason === "rate-limited") assert.ok(answer.retryAt > Date.now())
+      }
+    } finally { await isolated.stop() }
+  }
   // Also cover a rate limit at account lookup, with an actual exposed Retry-After header.
   await writeFile(state, "user")
   const other = new HostStopping()

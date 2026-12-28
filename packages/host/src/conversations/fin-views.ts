@@ -1,7 +1,8 @@
+import { pendingReportAction, settleCall } from "../contracts/report-actions.js"
 import { hostLog } from "../base/host-log.js"
 import { APEX_DIGEST_FINS, LIST_ENDED_FOR_MS, type AgentsApexes, type AgentsShiver, type OtherApex, type AgentStrip, type ShiverMate, type AgentsListInput, type AgentsListed, type AgentsListResult, type AgentsStatusInput, type AgentsStatusResult, type AgentsReadInput, type AgentsReadResult, type ThreadSpend, type FrontDoorChild, LEGACY_SHIVER_SCOPE } from "../contracts/agent-tools.js"
 import { errorMessage } from "../base/error-message.js"
-import { ruleWords, decisionOn, decisionWords, waitingStateWords, waitingWords, type ChildRole, reportPhase, FIN_WORD, type AgentCaller, type AgentRefused, type ChildState, queuedWords, type Report, type ThreadParent, closedFinished } from "../contracts/agents.js"
+import { ruleWords, decisionOn, decisionWords, waitingStateWords, waitingWords, type ChildRole, reportPhase, reportWord, FIN_WORD, type AgentCaller, type AgentRefused, type ChildState, queuedWords, type Report, type ThreadParent, closedFinished } from "../contracts/agents.js"
 import { CHILD_GROUPS, childGroup, childLine, rollup } from "../contracts/children.js"
 import type { BillingRoute, HarnessStanding } from "../contracts/account-usage.js"
 import { conversationBuckets, harnessRow, spendByRole, spendOf, statusAnswer, threadSpendOf, type SpendBucket, type StatusFinFacts, type TreeThreadSpend } from "./agent-status.js"
@@ -572,7 +573,12 @@ export class FinViews {
     ].join("\n") : unconfirmed && !reports.length ? "No report has reached this device." : away ? `${away}\n${local}` : local
     const bounded = readWithArtifacts(text, unconfirmed && !reports.length ? [] : artifacts ?? [], limit, input.view === "transcript" && !away ? "end" : "start")
     const atWork = state.kind === "working" || state.kind === "starting" || state.kind === "queued"
+    const followUp = selected?.followUp ? store.reportAction(selected.id) : undefined
     let next: string | undefined
+    if (followUp && pendingReportAction(followUp) && !followUp.landing && !apex.away && !edge.placed && !edge.remote &&
+      followUp.parent === apex.thread && followUp.child === edge.child && edge.parent === apex.thread) {
+      next = `After verifying this target, use ${settleCall({ to: edge.child, ...followUp })}.`
+    }
     if (!unconfirmed && atWork && !asks.length && !actions.items.length && input.report === undefined && input.view !== "pulls") {
       // Its step too: a read that shows a Fin further on isn't unchanged, though it still hears its report wakes it.
       const facts = JSON.stringify([state.kind, state.kind === "working" ? state.phase ?? state.step ?? null : null, reports.at(-1)?.id ?? null])
@@ -589,7 +595,7 @@ export class FinViews {
       state,
       ...(unconfirmed && { unconfirmed }),
       ...((actions.items.length || input.afterAction !== undefined) && { actions }),
-      ...(selected?.followUp && { followUp: this.store()!.reportAction(selected.id) }),
+      ...(followUp && { followUp }),
       ...(asks.length && { pending: { asks, ...(pending.length > asks.length && { more: pending.length - asks.length, next: asks.at(-1)!.id }) } }),
       text: bounded.text,
       ...(bounded.truncated && { truncated: true as const }),
@@ -707,7 +713,9 @@ export class FinViews {
     const latest = selected ?? this.states.latestOf(edge.child)
     if (!latest) return { text: `${this.index.latest.has(edge.child) ? "No current report" : "No report yet"}. It is ${state.kind}${state.kind === "working" && state.step ? `: ${state.step}` : ""}.` }
     const implicit = latest.status === "progress" ? " (its turn armed a wait)" : " (its turn ended without a report; this is its last reply)"
-    const lines = [`${latest.status}${latest.implicit ? implicit : ""}:`, latest.summary]
+    const showState = state.kind !== "ended" && (latest.status === "done" || latest.status === "failed")
+    const heading = showState ? `Currently ${state.kind}.\n` : ""
+    const lines = [`${heading}${reportWord(latest)}${latest.implicit ? implicit : ""}:`, latest.summary]
     if (latest.question) lines.push(`Question: ${latest.question}`)
     if (latest.options?.length) lines.push(`Options: ${latest.options.map((option) => `${option.label}${option.detail ? ` (${option.detail})` : ""}`).join(" · ")}`)
     const waiting = waitingWords(latest.waitingOn)

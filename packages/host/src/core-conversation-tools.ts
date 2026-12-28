@@ -306,7 +306,8 @@ export async function openConversationTools({ methods, deviceInventory, publicat
     (server, conversationId) => registerThreadHistoryTools(server, history, conversationId),
     (server, conversationId) => registerShowTool(server, { media: turnMedia, cwd: (id) => live.session(id)?.cwd, thread: (id) => threads.store?.journalPlacement(id)?.thread }, conversationId),
     // A top-level Thread isn't listed agents_report, which it could never call (`ROLE_HIDES`).
-    (server, conversationId, conversation) => registerAgentTools(server, {
+    (server, conversationId, conversation, pages) => registerAgentTools(server, {
+      pages,
       invoke: async (channel, args) => AgentAnswerSchema.parse(decodeRuntimeValue(await methods.invoke(channel, args))),
       caller: () => {
         const session = threads.store?.journalPlacement(conversationId())?.session

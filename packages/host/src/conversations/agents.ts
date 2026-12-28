@@ -455,6 +455,7 @@ export class Agents implements AgentOperations, ConversationChildren {
       },
       changed: (conversation) => {
         this.pulls.refresh()
+        this.finWaits.settleEvents(conversation)
         this.waitScripts.settle(conversation)
         this.deps.live.waitChanged?.(conversation)
       },
@@ -1100,6 +1101,7 @@ export class Agents implements AgentOperations, ConversationChildren {
     this.awayStops.stopStopsWatch()
     this.stopPullWatch()
     this.finPulls.stop()
+    this.finWaits.stopEvents()
     this.turnWaits.stop()
     this.waitScripts.close()
     this.questions.stopDeciding()

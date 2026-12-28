@@ -230,8 +230,8 @@ export async function openCoreConversations({ late, workspaces, controlSessions,
         return late.movers.pulls.checkoutOf(pull)
       },
     },
-    watchCheck: (conversation, tier, onEnd) => late.movers?.appTools?.watchCheck(conversation, tier, onEnd) ?? Promise.resolve(false),
-    watchDeviceAsk: (conversation, device, ask, onEnd) => late.remoteControl?.watchAsk(conversation, device, ask, onEnd) ?? Promise.resolve(false),
+    watchCheck: (conversation, tier, onEnd, signal, item) => late.movers?.appTools?.watchCheck(conversation, tier, onEnd, signal, item) ?? Promise.reject(new Error("Watch unavailable")),
+    watchDeviceAsk: (conversation, device, ask, onEnd, signal) => late.remoteControl?.watchAsk(conversation, device, ask, onEnd, signal) ?? Promise.reject(new Error("Watch unavailable")),
     checksUnderWay: (conversation) => late.movers?.appTools?.checksUnderWay(conversation) ?? Promise.resolve([]),
     deviceWork: (conversation) => late.remoteControl?.left(conversation) ?? [],
     // Loaded for a wait on a device's command alone: a host that starts with one armed follows it again.

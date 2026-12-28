@@ -208,7 +208,20 @@ the harness connects, as before. A server that asks for `roots/list` is told the
 Thread's checkout; one that asks anything else back (sampling, elicitation) is
 refused once and left to its harness from its next launch, which can answer.
 agy measures every server's listing against its tool budget (`ToolListings`):
-that reads the kept listing too, rather than starting a copy to ask.
+that reads the kept stdio listing too, rather than starting a copy to ask.
+Mako measures its own tools afresh for each grant and role. If either built-in
+listing fails, the whole budget is spoken for. External servers stay reachable
+through `more_tools` and `call_tool`, listed on demand. HTTP and SSE listings
+with request headers are measured separately because one URL can serve
+different grants.
+
+The fitter reserves 1,800 bytes for the two discovery tools, including the
+JSON-escaped server summary. `more_tools` shows up to 24 matches at a time.
+Repeat the same `words` and `server` with the returned numeric `cursor` for
+the next page. The total counts matches on reachable servers. A miss suggests
+a few names. Use the exact name as `words` and select its `server` for the
+full schema, including schemas too large for a search preview. `call_tool`
+still accepts the server, tool and arguments directly.
 
 `npm run bench:mcp-lazy -- --threads 7` stands in for that setup with pinned
 Claude Code against the scripted model: 7 idle sessions held 7 server
@@ -396,6 +409,12 @@ tool failed or when the person asked for that very command; an agent CLI's says
 only once `agents_start` itself refused the work, since an OpenCode agent asked
 to run one took the plainer offer at once (2026-11-26). A wait has no failure
 that sleeping or watching gets round.
+
+A polling loop that feeds a timed `read` from `< <(tail -f /dev/null)` also
+gets the `sleep-loop` refusal, even in the background. Each timeout can leave
+another follower running. Give `wait` the condition to check with `passes`
+and end the turn. Following a real log or opening the input once outside
+the loop does not trigger this rule.
 
 A line is read as the shell it runs in reads it, and a refusal gives the
 override as that shell writes it (`CallThread.shell`). Codex runs its lines in
@@ -643,3 +662,28 @@ Only a receipt ID, device ID, action and disposition can follow a saved turn.
 Older readers omit MCP receipts. A replacement leaves an uncertain effect
 unknown. It cannot automatically recover the old answer or repeat the call.
 Run `npx tsx scripts/test-device-mcp.ts` for the in-process proof and timings.
+
+### Waiting for checks and device answers
+
+A check or an answer can arrive while another item in the same call is still being read. The host keeps the first
+answer from each subscription during setup. With `any`, an early answer can finish the call inline. With `all`,
+the saved wait includes the answers already received, even without a deadline. Only that wait can hear subsequent
+answers. Cancelling, replacing or finishing it retires those listeners, as does leaving setup without a new wait.
+
+The host registers checks before reading device answers, regardless of the order in the request.
+Stopping the host aborts pending subscriptions and prevents further dispatch or arming from that setup.
+If a queued check had no start time saved when the host stopped, the restored wait reports its outcome
+as unknown. A later run in the same slot cannot supply its result.
+
+An app has one check slot per tier. Wait for one full target at a time. A failed device read leaves the outcome
+unknown. Retry observation of the same ask when connected and verify the outcome before repeating an action.
+
+A running check is identified by its app, tier and start time. A named target must match the one that started
+the run. A queued check follows its own build-slot request through start or failure. If a newer run has taken the
+slot before the result is read, Mako reports that the original ended without attributing the new exit code to it.
+
+A PR watch counts reviews from the start of setup. A read in flight can answer only registrations that stayed
+open on that PR. If this host has no reader, the wait is unavailable. A temporary read failure still arms the
+wait and the response explains the retry. Fifteen minutes of continuous failures yield an unknown outcome.
+Rate-limit pauses do not count. A head with no checks for fifteen minutes reports missing checks. Neither
+outcome means CI passed. These intervals are checked on the next scheduled read.

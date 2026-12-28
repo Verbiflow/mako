@@ -229,6 +229,8 @@ export const KeptAnswerSchema = z.lazy(() => z.object({
   op: z.string().min(1).max(600),
   by: z.enum(["lead", "person"]),
   answer: z.string().max(400),
+  /** The original decision before option matching and truncation. Older claims cannot prove an exact retry. */
+  fingerprint: z.string().optional(),
   /** Canonical option selected at claim time. Older answers and free text cannot prove a choice. */
   choice: z.string().max(200).optional(),
   request: z.string().min(1).max(200),

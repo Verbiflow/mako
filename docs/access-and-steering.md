@@ -646,6 +646,13 @@ host kept only in memory is read again as the next one starts: a last turn that 
 nothing coming, is reported then (`FinTurns.endUnsaid`). A harness that can't start fails its message before any turn
 began, and that failure is the Fin's report too (`FinTurns.startFailed`). `npm run test:silent-stops` holds these.
 
+A runnable follow-up continues the work without an intervening result. A held message or a notification that
+expects no reply cannot do that. When a started Fin leaves only a reply, Mako asks once if it can. Without a
+report the reply stays available as unconfirmed, even if it sounds final. The existing unfinished flag on a failed
+report keeps older clients from announcing success and holds dependent starts. Check the original work before
+resuming it. A gathered or linked Thread can still answer its person directly or give a reply without reporting tools.
+A followed run with a known outcome keeps that outcome.
+
 ### Notes and answers to a Fin
 
 A Fin can ask several questions in one turn. The Inbox on the desk and phone and the Shiver show each question
@@ -736,6 +743,15 @@ Reading it, changing the supervisor’s harness or moving that supervisor to ano
 Only one answer wins. Person-only questions and tool approvals stay with their original recipients.
 A separate action stays with its source and keeps its target and version until explicitly settled.
 
+Give `agents_answer` exactly one of `answer` (words or an option label), `allow` (true or false for
+an approval) or `person: true`. Reuse a client key only for the same Fin, same explicit or omitted
+`ask` and same decision in that Session. The host compares a fingerprint of the full trimmed input
+before matching options or shortening text. An older report claim without that fingerprint cannot
+prove a retry. Other calls, including approvals and handoffs, reserve the key before dispatch and
+keep a receipt across restarts. An interrupted dispatch without a receipt stays uncertain.
+Read the Fin with `agents_read {child}` to check a stale question. Sending a message can close
+questions the Fin was waiting on.
+
 ### What a prompt repeats about Fin reports
 
 A wake's words say every report whole: a one-paragraph result on its heading's line, a decision with its
@@ -751,6 +767,18 @@ whole backlog, including deferred work. Custody reminders keep the owner and req
 running process remembers which rows it showed. A restart, failed send, compaction, rewind or switch to
 another harness restores detail from the store. Reading a reminder never answers or settles anything.
 
+On the next real need to check children, tree or all, pass the last `agents_list` mark as `since`
+with the same scope and filters. The host counts unchanged Fins and still lists open decisions.
+Omit `since` for a complete refresh. Shiver, Apex and Thread searches have no change mark.
+
+When a list exceeds 32,000 characters on a conversation's MCP server, read `overflow.file` for the
+complete original answer or pass each `more` object alone to `agents_list`. Finish those pages before
+using the mark. They show open decisions first and keep the original mark while other Fins work.
+Rows marked `truncated` give references for details in the file. If storage failed, `overflow.unkept`
+says why. The original caller and role can page on that grant for up to 30 minutes, subject to an
+eight-list and two-million-character cache limit. For an expired cursor, use the file or refresh
+without `since`. Paging makes no host list call and never reads a path from the caller.
+
 For the oldest pending action, call `agents_status` and pass `actions.oldest.agents_read` to `agents_read`.
 This works even when the latest changes push that action out of the reminder. For an overview by Fin,
 `agents_list` gives pending counts. For each Fin, `agents_read` returns questions and actions.
@@ -764,6 +792,11 @@ match says which part: a stale version names the current one, a settled action s
 that returned (`ReportActionMismatchError`, `test-report-custody.ts`). Only a clientKey reused for a different
 disposition is refused as one. A `followUp` on a report that isn't done or failed, or without `action`, says which.
 Dispatch, handoff, deferral and a custodian's result all leave the action pending.
+
+On a stale version or target, inspect `agents_read {child, report}` before deciding again. For a
+pending local action that Mako isn't landing, its source gets a settlement example in `next` with
+the current action version and exact target. Verify the work and supply evidence before resolving.
+The read leaves the action untouched.
 
 #### Landing without a turn
 
@@ -806,11 +839,26 @@ action any other way ends the landing the same way. Tests: `npm run test:pull-la
 
 `wait` leaves a Fin that isn't at work out of a wait on other things and waits on the rest, naming the Fin it left
 out (`notWaitedOn`); a wait on such Fins alone is refused, as one that could never end. Its `clientKey` is optional:
-without one, each start is a wait of its own (`test-turn-waits-engine.ts`).
+without one, each start is a wait of its own (`test-turn-waits-engine.ts`). MCP supplies a key for that
+one invocation so a transport retry can recover it. A separate tool call needs an explicit key to match it.
 When a retry finds a stored wait, only a still-armed wait promises a wake.
 A cancelled wait returns `cancelled`. A fired wait returns `already-done`
 with the events it met. A deadline can leave work unfinished. Retrying a
 stored command wait never launches its command again.
+
+Use a fresh key for each intended command, for example
+`{description: "Run the tests", clientKey: "test-1", on: [{run: "npm test"}]}`.
+Reuse the same request and key for a retry. The host checks all selectors, limits, local folders, shell syntax
+where available and existing jobs before reading pull requests or starting work. Two spellings of one pull count
+as the same event even with different `until` values. Cancel and list take no event or deadline filters.
+Hold accepts only Fins, a window of up to 30 seconds and a report cursor.
+
+The Thread store keeps a digest under the conversation and key in `wait_starts`. Approval binds the request
+without starting it. Before a command or condition runs, a single writer claims dispatch. Changed requests
+conflict. The host saves each acknowledged job ID and any inline completion, even if it never arms a wait.
+If the host loses the outcome, the retry reports uncertainty and known jobs. Check those jobs and the
+command's effects before doing anything else. The host never guesses whether to run the command again.
+This protection applies on the same store. Older waits without a digest still return their stored state.
 
 A start that names no place, on a device with no room, never goes to a place that would refuse it: another device
 works in its own checkout of the project's Git remote, or, for a project folder of several repositories with no origin
