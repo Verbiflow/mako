@@ -165,6 +165,10 @@ if (process.argv[2] === "owner-child") {
       writeFileSync(later, "export const c = 2\n")
       watcher.emit(later)
       await follower.settled()
+      const reader = JournalStore.open(follower.sharing().path, { device: "reader", readOnly: true })
+      try {
+        assert.ok(reader.openActivity().some(row => row.thread === "TB" && row.kind === "turn"), "the successor stores the confirmed turn as open past the old owner's last sighting")
+      } finally { reader.close() }
       assert.deepEqual(authorOf(follower, repo, "c.ts"), ["window:TB"], "the new owner knows TB's turn is running")
       assert.deepEqual(authorOf(follower, repo, "a.ts"), ["exact:TB"], "and keeps what the last owner journaled")
     } finally {
@@ -410,6 +414,27 @@ if (process.argv[2] === "owner-child") {
   const mark = (kind: ActivityMark["kind"], id: string, edge: ActivityMark["edge"]): ActivityMark => ({ kind, id, edge, at: Date.now(), thread: "T1", session: "T1-session" })
   const call = (id: string): ReportedCall => ({ thread: "T1", session: "T1-session", call: id, status: "completed", effects: [] })
   const quiet = () => undefined
+
+  test("a resumed start can supersede only an estimated end for its own session", () => {
+    const root = mkdtempSync(join(tmpdir(), "mako-estimated-end-"))
+    const store = JournalStore.open(join(root, "journal.sqlite"), { device: "fixture" })
+    const turn = { kind: "turn" as const, id: "same", thread: "T1", session: "S1", start: 10, end: null, named: [] }
+    try {
+      store.saveActivity(turn)
+      store.saveActivity({ ...turn, session: "S2" })
+      store.closeOpenActivity(20)
+      assert.equal(store.activity("S1", "turn", "same")?.end, 20)
+      store.saveActivity({ ...turn, end: 30 })
+      store.saveActivity(turn)
+      assert.equal(store.activity("S1", "turn", "same")?.end, 30)
+      assert.equal(store.activity("S2", "turn", "same")?.end, 20)
+      store.saveActivity({ ...turn, session: "S2" })
+      assert.equal(store.activity("S2", "turn", "same")?.end, null)
+    } finally {
+      store.close()
+      removeScratch(root)
+    }
+  })
 
   test("SQLITE_FULL rejects only the failed write and no later receipt clears the gap", async () => {
     const folder = mkdtempSync(join(tmpdir(), "mako-journal-full-"))

@@ -1155,16 +1155,23 @@ export class JournalStore {
     return row ? decompress(BlobRow.parse(row).data) : undefined
   }
 
+  /** Startup assumes abandoned work ended at the last sighting. A live start can correct only that estimate. */
+  private readonly estimatedEnds = new Set<string>()
+
   saveActivity(activity: StoredActivity): void {
+    const key = this.estimatedEnds.size ? JSON.stringify([activity.session, activity.kind, activity.id]) : undefined
+    const estimated = key !== undefined && this.estimatedEnds.has(key)
+    const reopen = estimated && activity.end === null && activity.status === undefined
     this.retention?.threads.add(activity.thread)
     this.statement(`INSERT INTO activity (session, kind, id, thread, turn, checkout, cwd, label, named, record, started_at, ended_at, effects, status, run) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(session, kind, id) DO UPDATE SET thread=excluded.thread, turn=coalesce(excluded.turn, turn), checkout=coalesce(excluded.checkout, checkout),
       cwd=coalesce(excluded.cwd, cwd), label=coalesce(excluded.label, label), named=excluded.named, record=coalesce(excluded.record, record),
-      started_at=min(started_at, excluded.started_at), ended_at=coalesce(excluded.ended_at, ended_at), effects=coalesce(excluded.effects, effects),
+      started_at=min(started_at, excluded.started_at), ended_at=${reopen ? "NULL" : "coalesce(excluded.ended_at, ended_at)"}, effects=coalesce(excluded.effects, effects),
       status=coalesce(excluded.status, status), run=coalesce(excluded.run, run)`)
       .run(activity.session, activity.kind, activity.id, activity.thread, activity.turn ?? null, activity.checkout ?? null, activity.cwd ?? null,
         activity.label ?? null, JSON.stringify(activity.named), activity.record ?? null, activity.start, activity.end, activity.effects ? JSON.stringify(activity.effects) : null,
         activity.status ?? null, activity.run ?? null)
+    if (key !== undefined && (reopen || activity.end !== null)) this.estimatedEnds.delete(key)
   }
 
   private activityOf(value: Row): StoredActivity {
@@ -1379,7 +1386,8 @@ export class JournalStore {
 
   /** Close what a host that stopped left open: it ran until the host was last seen. */
   closeOpenActivity(at: number): void {
-    this.statement("UPDATE activity SET ended_at=max(started_at, ?) WHERE ended_at IS NULL").run(at)
+    const rows = this.statement("UPDATE activity SET ended_at=max(started_at, ?) WHERE ended_at IS NULL RETURNING session, kind, id").all(at)
+    for (const row of rows) this.estimatedEnds.add(JSON.stringify([row.session, row.kind, row.id]))
   }
 
   openGap(root: string, from: number, reason: Gap["reason"]): number {
