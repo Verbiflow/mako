@@ -17,6 +17,7 @@ try {
   const window = { usedPercent: 100, windowMinutes: 300, resetsAt: Date.now() + 4 * 3_600_000 }
   const full = { status: "ok" as const, windows: [window] }
   let usage: AccountUsage = full
+  const manual = Promise.withResolvers<"reset">()
   registry.register({
     provider: "fixture", mode: "selectable", label: "Fixture", loginCommand: "fixture",
     accountEnv: async (_selection, base) => base,
@@ -25,6 +26,7 @@ try {
     listAccounts: async () => [login],
     removeAccount: async () => { throw new Error("Unexpected removal") },
     accountUsage: async () => usage,
+    useResetCredit: () => manual.promise,
   })
   const accounts = new HarnessAccounts(registry, new AccountRoot(root))
   const check = (source: boolean, resets = true) => accounts.verifyLimitAccount("fixture", login.name, approved, "exact", source, resets)
@@ -32,7 +34,14 @@ try {
   assert.equal(await check(false), undefined)
   usage = { ...full, resetCredits: { available: 1, expiresAt: null } }
   assert.equal(await check(true), undefined, "a long wait has a reset to try first")
-  assert.ok((await check(true, false))?.())
+  const beforeReset = await check(true, false)
+  assert.ok(beforeReset?.())
+  const resetting = accounts.useResetCredit("fixture", login.name, "manual")
+  assert.equal(beforeReset?.(), false, "manual reset immediately cancels a move before admission")
+  assert.equal(await check(true, false), undefined, "a pending manual reset wins with auto disabled")
+  manual.resolve("reset")
+  await resetting
+  assert.equal(beforeReset?.(), false, "the old approval cannot revive after the reset")
   usage = { ...full, balances: [{ label: "Prepaid", unit: "credits", remaining: 1, prepaid: true }] }
   assert.equal(await check(true), undefined)
   const ready = await check(false)
