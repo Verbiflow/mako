@@ -4,7 +4,7 @@
       "PROTOCOL_VERSION": 1,
       "LINK_VERSION": 45
     },
-    "sha256": "d2b0e217cb5bd9969c6b4e5c1a119e9e25fc783eb6e8a97d334fe5b3fca00014",
+    "sha256": "67d0747280e27b557b20aa0a201c6658a2cf09c45721f2d060e246fb4cf7991e",
     "keys": {
       "access-choices:ACCESS_CHOICES_MAX": "e29c9c180c6279b0",
       "access-choices:ACCESS_CHOICES_PATH": "6760ec130fb00f9a",
@@ -36,7 +36,7 @@
       "account-rules:ACCOUNT_RULE_CHARS": "ad5f9478d603fe97",
       "account-rules:AccountMemorySchema": "c2569e6e6e341f82",
       "account-rules:AccountRuleKeySchema": "29b5d129df2c5649",
-      "account-rules:AccountRulesAnswerSchema": "0ad5c7ec5448d334",
+      "account-rules:AccountRulesAnswerSchema": "51487968e3322f67",
       "account-rules:AccountRulesSchema": "8f88b888600b4be8",
       "account-rules:AccountRulesWritesSchema": "52b77de970478f4e",
       "account-rules:ProjectKeySchema": "0b82dda6e9e45a77",
@@ -1102,6 +1102,10 @@
       {
         "sha256": "d2b0e217cb5bd9969c6b4e5c1a119e9e25fc783eb6e8a97d334fe5b3fca00014",
         "reason": "Account frames require copyWatch=1 and copy-ready on the same socket. Existing envelopes are unchanged. See the copy watches test in protocol/test/run.mjs."
+      },
+      {
+        "sha256": "67d0747280e27b557b20aa0a201c6658a2cf09c45721f2d060e246fb4cf7991e",
+        "reason": "Optional answer writers are stripped by older readers. Actions use existing opaque op strings. Covered by protocol/test/account-rules.mjs."
       }
     ]
   },
