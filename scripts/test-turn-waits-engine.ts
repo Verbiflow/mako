@@ -117,12 +117,25 @@ try {
   assert.ok(keyless.wait)
   await world.agents.turnWait(apex.caller, { action: "cancel" })
 
+  // Retrying a cancelled wait must not promise another wake or replace a later wait.
+  const cancelledInput = { description: "Cancelled timer", seconds: 30, clientKey: "cancelled-timer" }
+  const cancelledTimer = armed(await world.agents.turnWait(apex.caller, cancelledInput))
+  await world.agents.turnWait(apex.caller, { action: "cancel" })
+
   // A time: the Thread is woken when it comes.
   armed(await world.agents.turnWait(apex.caller, { description: "Checking the deploy in a minute", seconds: 60, clientKey: "minute" }))
+  const retry = await world.agents.turnWait(apex.caller, cancelledInput)
+  assert.deepEqual(retry, { outcome: "cancelled", wait: cancelledTimer.wait })
+  assert.equal(world.store.armedTurnWaitOf(apex.conversation)?.description, "Checking the deploy in a minute")
   offset += 61_000
   world.agents.turnWaits.check()
   await world.settle(300)
   assert.ok(apexTexts.some((text) => text.startsWith("Mako: the time you waited for has come: \"Checking the deploy in a minute\"")), JSON.stringify(apexTexts.slice(-2)))
+
+  const elapsed = await world.agents.turnWait(apex.caller, { description: "Checking the deploy in a minute", seconds: 60, clientKey: "minute" })
+  assert.ok("outcome" in elapsed && elapsed.outcome === "already-done", JSON.stringify(elapsed))
+  assert.match(elapsed.next, /continue/i)
+  assert.equal(world.store.armedTurnWaitOf(apex.conversation), undefined)
 
   // A pull request: merged already is never for checks, done already for a merge; open is read until its outcome.
   pull = { ...pull!, state: "merged" }

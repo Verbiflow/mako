@@ -232,7 +232,7 @@ export class FinWaits {
     if (input.clientKey === undefined) return this.startWait(caller, apex, { conversation, thread }, input)
     // The same call again never runs its command twice: under way, it's the first one's answer; armed, the wait it armed.
     const known = store.turnWait(turnWaitId(conversation, input.clientKey))
-    if (known) return this.waitArmed(known, [], [])
+    if (known) return this.waitResult(known, [], [])
     return this.waitScripts.once(JSON.stringify([conversation, input.clientKey, input.on]), () => this.startWait(caller, apex, { conversation, thread }, input))
   }
 
@@ -386,10 +386,20 @@ export class FinWaits {
       // A check or an ask that ended while a script was tried, before there was a wait to meet.
       this.rewatch(armed.wait, "as this wait was armed")
     }
-    return this.waitArmed(armed.wait, armed.replaced, idle, !items.length && caller.kind === "agent" && guessesWork(description))
+    return this.waitResult(armed.wait, armed.replaced, idle, !items.length && caller.kind === "agent" && guessesWork(description))
   }
 
-  private waitArmed(wait: TurnWait, replaced: readonly TurnWait[], idle: readonly string[], guessed = false): TurnWaitResult {
+  private waitResult(wait: TurnWait, replaced: readonly TurnWait[], idle: readonly string[], guessed = false): TurnWaitResult {
+    // The store keeps a keyed wait after it ends. A retry must never promise a wake that can't happen.
+    if (wait.state === "cancelled" || wait.cancelled) return { outcome: "cancelled", wait: wait.id }
+    if (wait.state === "fired") return {
+      outcome: "already-done",
+      met: metLines(wait.items.flatMap((item) => {
+        const met = wait.met[turnWaitItemKey(item)]
+        return met ? [[item, met] as const] : []
+      })),
+      next: wait.fired?.why === "time" ? "The deadline passed. Continue now and check any unfinished work." : "This wait already fired. Continue now.",
+    }
     return {
       outcome: "armed",
       wait: wait.id,
