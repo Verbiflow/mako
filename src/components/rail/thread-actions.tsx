@@ -3,7 +3,7 @@ import { useRef, useState, type ReactElement } from "react"
 import type { TranscriptSource } from "@mako/host/contracts/transcript-document"
 import { toast } from "sonner"
 import { ArchiveIcon, ArchiveRestoreIcon, ClipboardCopyIcon, RefreshCwIcon, ClipboardListIcon, CopyIcon, FolderOpenIcon, HistoryIcon, MoreHorizontalIcon, PencilLineIcon, PinIcon, PinOffIcon, ScrollTextIcon, Share2Icon, SquareIcon, Trash2Icon, WorkflowIcon } from "lucide-react"
-import { ChevronsDownIcon, CheckIcon, CircleCheckIcon, Undo2Icon, CircleDashedIcon, FolderPlusIcon, MailIcon, MailOpenIcon } from "lucide-react"
+import { ChevronDownIcon, ChevronRightIcon, ChevronsDownIcon, CheckIcon, CircleCheckIcon, Undo2Icon, CircleDashedIcon, FolderPlusIcon, MailIcon, MailOpenIcon } from "lucide-react"
 import { ContextMenuContent, ContextMenuOnDemand, MenuContent, MenuItem, MenuLabel, MenuOnDemand, MenuSeparator, MenuSub, MenuSubContent, MenuSubTrigger } from "@/components/ui/menu"
 import { WORK_STATUSES, WORK_STATUS_WORDS } from "@mako/host/contracts/thread-marks"
 import { chatFolderOf } from "@mako/host/contracts/chat-folders"
@@ -30,8 +30,10 @@ import { SHARE_ACTION } from "@/components/share/share-words"
 import { anchorFor, threadShares } from "@/state/thread-shares"
 import { useCloudAccount } from "@/state/cloud-account"
 import { regenerateThreadTitle, useTitleRegenerable } from "@/state/thread-titles"
+import { toggleApexOpen } from "@/state/prefs"
 
 export interface ThreadMenuProps {
+  finsOpen?: boolean
   target: ThreadTarget
   title: string
   archived: boolean
@@ -110,8 +112,18 @@ function useThreadMenu(props: ThreadMenuProps) {
 /** The menu's items: the host's, or those of a window that routes (`WindowRoutes.threadMenu`), which has no host of its own. */
 function ThreadMenuItems({ props, menu }: { props: ThreadMenuProps; menu: ReturnType<typeof useThreadMenu> }) {
   const routes = useWindowRoutes((state) => state.routes)
-  if (routes) return routes.threadMenu(props.thread, props.target.kind === "live" ? props.target.id : undefined)
-  return <HostThreadMenuItems props={props} menu={menu} />
+  const { thread, target, finsOpen } = props
+  return (
+    <>
+      {thread && finsOpen !== undefined ? (
+        <MenuItem onSelect={() => toggleApexOpen(thread, !finsOpen)}>
+          {finsOpen ? <ChevronDownIcon className="size-3.5" /> : <ChevronRightIcon className="size-3.5" />}
+          {finsOpen ? "Hide Fins" : "Show Fins"}
+        </MenuItem>
+      ) : null}
+      {routes ? routes.threadMenu(thread, target.kind === "live" ? target.id : undefined) : <HostThreadMenuItems props={props} menu={menu} />}
+    </>
+  )
 }
 
 /**

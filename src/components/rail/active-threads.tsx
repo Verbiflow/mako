@@ -14,7 +14,7 @@ import { ApexAsks } from "@/components/rail/apex-asks"
 import { harnessLabel } from "@/components/rail/harness-meta"
 import { ArchiveButton, DoneButton, ThreadActions, ThreadContextMenu, type ThreadMenuProps } from "@/components/rail/thread-actions"
 import { ApexesOpen } from "@/components/rail/apexes-open"
-import { ApexFold, ApexLine, FoldChevron, ROW_ACTIONS, ROW_SURFACE, RowEnd, TWO_LINE_ACTIONS } from "@/components/rail/thread-row"
+import { ApexFold, ApexLine, ROW_ACTIONS, ROW_SURFACE, RowEnd, TWO_LINE_ACTIONS } from "@/components/rail/thread-row"
 import { purposeWords, titleTone } from "@/lib/rail-marks"
 import { useApexFins, useLeadsFins, useShownApexAsk } from "@/state/fin-pips"
 import { useIsMadeApex } from "@/state/apexes"
@@ -34,7 +34,7 @@ import { useApexProject } from "@/components/rail/apex-project"
 import { pressApex } from "@/components/rail/apex-drag"
 import { ProjectAvatar } from "@/components/rail/rail-avatars"
 import { apexMark, threadMarkState, threadStatusLabel, waitingCount } from "@/lib/live-mark-state"
-import { finNeedsYou } from "@/lib/rail-marks"
+import { finDisclosure, finNeedsYou } from "@/lib/rail-marks"
 import { threadStatus, useThreads, type ThreadStatus } from "@/state/threads"
 import { remoteProjectName, threadFolderKey } from "@/lib/thread-folders"
 import { acpForThread } from "@/state/acp"
@@ -89,7 +89,8 @@ export const LiveAgentRow = memo(function LiveAgentRow({
   const madeApex = useIsMadeApex(thread)
   const leads = useLeadsFins(thread)
   // Fins hang under an Apex and under any Thread that leads them; the avatar, the drop and the drag are an Apex's alone.
-  const withFins = madeApex || leads
+  const disclosure = finDisclosure(indent, madeApex, leads)
+  const withFins = disclosure !== undefined
   // An Apex here takes a Thread dragged onto it (Move into Apex), softly lit while one is over it.
   const dropping = useTabDrag((state) => Boolean(madeApex && thread && state.zone && "apex" in state.zone && state.zone.apex === thread))
   const allOpen = use(ApexesOpen)
@@ -163,6 +164,7 @@ export const LiveAgentRow = memo(function LiveAgentRow({
   const waiting = useRailAcp(state => Boolean(state.conversations[presence.key]?.turnWait))
   const archiveBlocked = archiveBlockedBy(status, fins.counts, waiting)
   const menu: ThreadMenuProps = {
+    finsOpen: disclosure === "menu" ? fins.open : undefined,
     archiveBlocked,
     target: { kind: "live", id: presence.key },
     title,
@@ -243,6 +245,7 @@ export const LiveAgentRow = memo(function LiveAgentRow({
         data-active={lit || undefined}
         data-picked={picked || undefined}
         aria-selected={picked || undefined}
+        aria-expanded={menu.finsOpen}
         aria-current={lit || undefined}
         onPointerDown={madeApex && thread ? (event) => pressApex(event, { thread, title, project: apexProject }) : undefined}
         onClick={(event) => {
@@ -260,11 +263,11 @@ export const LiveAgentRow = memo(function LiveAgentRow({
         data-work-status={work ?? undefined}
         data-marked-unread={unreadMark || undefined}
         data-row-detailed={twoLines || undefined}
-        className={cn("pressable", ROW_SURFACE, twoLines && "h-11 gap-2.5", !(withFins && thread) && indent && "pl-2.5", dropping && "bg-fill-selected hover:bg-fill-selected")}
+        className={cn("pressable", ROW_SURFACE, twoLines && "h-11 gap-2.5", disclosure !== "mark" && indent && "pl-2.5", dropping && "bg-fill-selected hover:bg-fill-selected")}
       >
-        {withFins && thread ? (
+        {disclosure === "mark" && thread ? (
           <ApexFold thread={thread} open={fins.open} label={markLabel}>
-            {madeApex ? <ApexAvatar project={apexProject} size={twoLines ? 22 : 16} /> : !indent ? <span data-row-project className="flex opacity-85">{projectMark}</span> : <FoldChevron open={fins.open} />}
+            {madeApex ? <ApexAvatar project={apexProject} size={twoLines ? 22 : 16} /> : <span data-row-project className="flex opacity-85">{projectMark}</span>}
           </ApexFold>
         ) : !indent ? (
           <span data-row-project className="flex size-[18px] shrink-0 items-center justify-center opacity-85">
