@@ -38,17 +38,18 @@ type Pair = [string, string]
 
 async function cloneInputs(pairs: Pair[], stage: string): Promise<boolean> {
   if (!pairs.length) return true
-  const list = join(stage, "inputs.json")
+  const list = join(stage, basename(stage) + ".json")
   await files.writeFile(list, JSON.stringify(pairs), { flag: "wx", mode: 0o600 })
   const result = await hostCommand("/usr/bin/osascript", ["-l", "JavaScript", "-e", cloneBatch, list]).catch(() => null)
+  await files.unlink(list)
   return result?.stdout.trim() === "complete"
 }
 
-async function cloneDependencies(from: string, to: string, stage: string, filter: (path: string) => boolean) {
+async function cloneDependencies(from: string, to: string, filter: (path: string) => boolean) {
   const pairs: Pair[] = []
   const directories: Pair[] = []
   async function visit(source: string, target: string) {
-    await files.mkdir(target)
+    if (target !== to) await files.mkdir(target)
     directories.push([source, target])
     for (const entry of await files.readdir(source, { withFileTypes: true })) {
       const path = join(source, entry.name)
@@ -60,7 +61,7 @@ async function cloneDependencies(from: string, to: string, stage: string, filter
     }
   }
   await visit(from, to)
-  if (!await cloneInputs(pairs, stage)) return false
+  if (!await cloneInputs(pairs, to)) return false
   for (const [source, target] of directories.reverse())
     await files.chmod(target, (await files.lstat(source)).mode)
   return true
@@ -106,12 +107,13 @@ export async function replaceDependencies(
   const from = join(source, "node_modules")
   const to = join(checkout, "node_modules")
   if (!await hasDependencies(source)) throw new Error("The source node_modules is missing.")
-  const stage = await files.mkdtemp(join(checkout, ".deps-"))
-  const tree = join(stage, "node_modules")
-  const previous = join(stage, "previous")
-  let keepBackup = false
+  // Moving a directory between parents rewrites its .. entry on macOS.
+  // Keep both renames within the checkout so even a 0555 root can move.
+  const tree = await files.mkdtemp(join(checkout, ".deps-"))
+  const previous = tree + ".previous"
+  let discardPrevious = false
   try {
-    if (!onMac() || !await cloneDependencies(from, tree, stage, filter)) {
+    if (!onMac() || !await cloneDependencies(from, tree, filter)) {
       await discardBuildTree(tree)
       await files.cp(from, tree, {
         recursive: true,
@@ -128,16 +130,16 @@ export async function replaceDependencies(
     try {
       await files.rename(tree, to)
       published = true
-      await validate(basename(stage))
+      await validate(basename(previous))
+      discardPrevious = saved
     } catch (error) {
       // A failed rollback must leave the saved install available for recovery.
-      keepBackup = saved
       if (published) await files.rename(to, tree)
       if (saved) await files.rename(previous, to)
-      keepBackup = false
       throw error
     }
   } finally {
-    if (!keepBackup) await discardBuildTree(stage)
+    await discardBuildTree(tree)
+    if (discardPrevious) await discardBuildTree(previous)
   }
 }
