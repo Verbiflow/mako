@@ -554,7 +554,7 @@ what proves it.
 | Grok | `GROK_AUTH_PATH` per account; sessions, config and skills shared in `~/.grok`. | `handoff` unless a stand-in shows `session/load` under another login sends the history; a refusal of encrypted reasoning hands off. | Billing reading; `rate_limited` events; refusal words. | Scratch HOME with two auth paths and the scripted model. |
 | Devin | `XDG_DATA_HOME` per account, all but `credentials.toml` linked, one `sessions.db`. | Its reason is corrected; `resumes` or `handoff` decided by the scripted Windsurf stand-in. | Plan status; `quota_exhausted`. | Scripted Windsurf stand-in. |
 | Antigravity | Today: `default` (the terminal's Google sign-in), and kept in Mako saved keys, Google sign-ins, Gemini Enterprise sign-ins and Agent Platform projects (formerly Vertex AI: a Google Cloud project and location, on a service account key or Application Default Credentials); each gets its own `--app-data-dir` (`MAKO_AGY_DATA_DIRECTORY`) holding its sign-in, whose `conversations`, `brain`, `annotations` and `implicit` link the one store in `antigravity-cli` (`ensureAgyAccountDirectory`). A launch while another agy runs in that folder runs in `mako-antigravity-runs/<folder>/<n>` beside it, all but its summaries, state and logs linked to it: agy resumes, as it starts, whatever its folder's summaries say was running, and would take the other's turn (`claimAgyRunDirectory`). Enterprise and Agent Platform sign in through ACP's `authenticate` (`oauth-business`, `agent-platform`) on the `settings.json` agy reads in that folder; an Enterprise sign-in and a Google one under one email are two accounts. A key's and an Agent Platform project's usage read `unavailable`; only keys reach cloud machines. An Agent Platform process is let go between turns from 45 minutes, since agy stops reaching its model an hour into one (`AcpLaunch.lifetime`), and a sign-out found as a session opens offers Sign in (`accountSignIn`). | `resumes` on a shared store, else `handoff`. | `agy usage --json` per model group (model-scoped); refusal quota errors. | agy against the scripted Gemini endpoint in a scratch HOME with two credentials. |
-| OpenCode | Observed: every login lists as active. | `unsupported`: Mako doesn't choose OpenCode's logins. | Limits are read for the login of the model's provider only. | `test:accounts`. |
+| OpenCode | The terminal uses its providers together. Each saved Zen key is selectable in Mako. | A Zen launch uses its own store and refuses a conflicting provider login. | Limits are read for the login of the model's provider only. | `test:accounts`. |
 
 ### Antigravity on Windows
 
@@ -692,8 +692,32 @@ An Apex running in the cloud cannot use `agents_move` to change a Fin on a devic
 including an account-only change. The relay supports listing, reading, messaging,
 answering and stopping those Fins. Open the Fin’s Thread to change its account there.
 
-Settings saves a digest of the provider’s user and account scope IDs. Local paths,
+Settings saves a digest of the provider’s user and account scope IDs or a random ID assigned to a specific shared sign-in.
+Local paths,
 cloud projects, workspace-only IDs and email labels cannot authorize saved selections. The destination must find exactly one
 matching login, even if its local name differs. A missing or ambiguous identity or
 an older name-only preference requires choosing the login again. An explicit account
 name on a start or move refers to the destination’s own named login.
+
+#### Which sign-ins can follow a saved choice?
+
+| Harness | A saved choice can identify | Local only or unavailable for saved choices |
+| --- | --- | --- |
+| Claude Code | Account UUID and organization UUID, or a saved API key | A profile missing either UUID |
+| Codex | User and workspace from consistent login claims, or a managed API key | Workspace alone, conflicting claims or an environment key |
+| Cursor | A key Mako keeps, including its default key when that key controls the launch | Shell keys, CLI credentials and the SDK’s own login |
+| Grok | One login with a user or principal ID and its team where present, or a saved API key | Email alone or multiple logins in one store |
+| Antigravity | Managed Google and Gemini Enterprise grants, or a saved Gemini API key | Terminal sign-in, Agent Platform ADC and service account files |
+| Devin | A managed sign-in with a supported server | Terminal credentials and custom servers |
+| OpenCode | A saved Zen API key | The terminal’s provider set, even with only one provider |
+
+For keys and managed Google grants the source assigns a random ID. A receiving device checks the imported
+credential against its last recorded write before using that ID. Two independent saves do not share an ID.
+Changing a key or replacing a Google refresh grant requires a new choice. Refreshing access under the same
+grant keeps the choice. Without a refresh grant, only the exact access can be recognized.
+The login ID grants no permission to share an account, renew it offline or use it on a cloud machine.
+
+The device publication uses the existing opaque `id` field. The private comparison digest stays on disk.
+Older receivers expect a digest and cannot import these random IDs until updated. An updated receiver
+keeps an existing mirror in place when exactly one new publication matches its recorded access.
+An older publication alone cannot establish an opaque saved choice.
