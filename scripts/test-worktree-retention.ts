@@ -133,8 +133,8 @@ try {
   let archived = false, snapshots = 0
   let onUse: (() => Promise<void>) | undefined
   const removed: string[] = []
-  const retention = new WorktreeRetention({
-    file: join(root, "settings.json"), root: join(root, "checkouts"), worktrees: () => rows,
+  const device = (name: string) => new WorktreeRetention({
+    file: join(root, name, "settings.json"), root: join(root, "checkouts"), worktrees: () => rows,
     finished: () => finished, archived: () => archived, using: async () => { await onUse?.(); return users },
     openFiles: async () => { snapshots++; if (failOpen) throw new Error("unknown files"); return open },
     repository: async (_row, refresh) => { reads++; await refresh("common"); return { head, blocked, remote: remoteProof, ignored } },
@@ -143,6 +143,14 @@ try {
     packagesRemoved: async () => { invalidated++; if (failInvalidation) throw new Error("invalidation failed") },
     now: () => now,
   })
+  const retention = device(".")
+  const laptop = device("laptop")
+  assert.equal((await laptop.settings()).days, 7)
+  await laptop.configure({ ...await laptop.settings(), days: 14 })
+  assert.equal((await device("laptop").settings()).days, 14)
+  assert.equal((await retention.settings()).days, 7)
+  await writeFile(join(root, "laptop", "settings.json"), "{")
+  await assert.rejects(laptop.settings(), SyntaxError)
   const configure = (mode: "preview" | "packages" | "checkout", days = 7) => retention.configure({ mode, days, kept: [] })
   const run = () => { now += MIN_RETIREMENT_PASS_MS; return retention.run() }
   const plan = async () => (await retention.preview()).checkouts[0]!

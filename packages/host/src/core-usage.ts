@@ -128,13 +128,15 @@ export function openUsage({ providerHost, finDefaults, environment, late, shell,
   // While another device shows the account's usage, what this host reads reaches the account within seconds, and a
   // round read for its look at once.
   digestFollowsReadings(usageDigest, { onChange: (listener) => providerHost.accounts.usage.onChange(listener), onShownRound: (listener) => providerHost.accounts.onShownRound(listener) }, harnesses.usageViewers)
+  // A missing file uses the default. An unreadable policy must stop both kinds of cleanup.
+  const hotDays = async () => (await workspaces.retention?.settings())?.days ?? DEFAULT_WORKTREE_RETENTION.days
   // Only an enrolled desktop can verify its quiet Sessions for local cleanup.
   const coldRecords = fixtureDesk || config.machineAgentFd !== undefined ? null : new ColdRecords({
     unavailable: async () => {
       const blocked = late.cloud?.cloudBlocked ? await late.cloud.cloudBlocked().catch(() => "signed-out" as const) : "signed-out"
       return blocked === "no-cloud" ? "Cold Threads' records go to your Mako cloud on the cloud plan." : blocked ? localWords("This Mac isn't signed in to the Mako cloud.") : undefined
     },
-    hotDays: async () => (await workspaces.retention?.settings().catch(() => undefined))?.days ?? DEFAULT_WORKTREE_RETENTION.days,
+    hotDays,
     sessions: () => catalog.retentionRows().map(ref => ({
       harness: ref.harness, path: ref.path, thread: ref.threadId, nativeId: ref.nativeId, updatedAt: ref.updatedAt,
       archived: !!((ref.archived && !ref.cold) || ref.copyOnly || ref.nativeArchived),
@@ -198,7 +200,7 @@ export function openUsage({ providerHost, finDefaults, environment, late, shell,
     context: {
       ended: async (provider) => {
         // As long as a finished Thread's worktree is kept: the person's one setting for how long ended work stays at hand.
-        const days = (await workspaces.retention?.settings().catch(() => null))?.days ?? DEFAULT_WORKTREE_RETENTION.days
+        const days = await hotDays()
         const sessions = !store ? [] : catalog.list().flatMap((ref) => {
           if (ref.harness !== provider || ref.archived || ref.copyOnly) return []
           const thread = store.placedThread(ref)
