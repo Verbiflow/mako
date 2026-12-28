@@ -324,9 +324,9 @@ export function copyPlacementText(account: string, device: string, row: {
   return JSON.stringify(["display-v1", account, device, row.session, row.thread, row.conversation, row.generation, row.harness, row.nativeId])
 }
 
-export const CopyBindingSchema = z.object({ session: z.uuid(), tag: ChunkHashSchema }).strict()
+export const CopyBindingSchema = z.lazy(() => z.object({ session: z.uuid(), tag: ChunkHashSchema }).strict())
 export type CopyBinding = z.infer<typeof CopyBindingSchema>
-const DisplayDetailSchema = z.object({ display: CopyBindingSchema })
+const DisplayDetailSchema = z.lazy(() => z.object({ display: CopyBindingSchema }))
 
 /** Older writers leave just the file path in a version's detail. */
 export function copyBinding(detail: string | null): CopyBinding | undefined {
