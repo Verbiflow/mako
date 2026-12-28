@@ -123,6 +123,11 @@ test("a batch persists only IDs and activity in this account, leaving work statu
   }
 })
 
+const undoToast = z.object({
+  description: z.literal("1 skipped · 1 unconfirmed"),
+  action: z.object({ label: z.literal("Undo"), onClick: z.function({ input: [] }) }),
+})
+
 test("quiet selection previews only eligible rows and Undo follows confirmed, unchanged marks", async () => {
   const { offerDone } = await import("@/state/rail-done")
   const { selectQuietThreads, offerPick, railSelectionStore, markPickedDone, clearPicked } = await import("@/state/rail-selection")
@@ -155,10 +160,7 @@ test("quiet selection previews only eligible rows and Undo follows confirmed, un
     await markPickedDone()
     assert.deepEqual(calls, ["ok", "failed", "new", "later"])
     assert.equal(threadMarksStore.get().byThread.failed, undefined)
-    const { action } = z.object({
-      description: z.literal("1 skipped · 1 unconfirmed"),
-      action: z.object({ label: z.literal("Undo"), onClick: z.function({ input: [] }) }),
-    }).parse(toast.getHistory().at(-1))
+    const { action } = undoToast.parse(toast.getHistory().at(-1))
     applyThreadMarks([{ ...done("new"), status: "backlog" }])
     clocks.set("later", 3)
     await action.onClick()
