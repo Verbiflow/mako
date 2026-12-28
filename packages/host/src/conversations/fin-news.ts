@@ -11,10 +11,10 @@ import type { LeadNotes } from "./lead-notes.js"
 // Keep identities, never another copy of the words. The file holds at most 150 eligible
 // lines across the three sections. Old attempts falling out can only cause a repeat.
 const LIMIT = 300
-const Receipts = z.object({
+const Receipts = z.lazy(() => z.object({
   heard: z.array(z.string()),
   pending: z.array(z.object({ request: z.string(), block: z.string(), ids: z.array(z.string()) })),
-})
+}))
 type Receipts = z.infer<typeof Receipts>
 
 function read(path: string): Receipts {
@@ -45,7 +45,7 @@ export function newsId(parent: string, note: Candidate): string {
   return namedUuid(JSON.stringify([parent, note.at, note.line]))
 }
 
-export function prepareNews(notes: LeadNotes, parent: string, child: string, request: string, fresh: readonly Candidate[]): { block: string; heard: string[] } {
+export function prepareNews(notes: LeadNotes, parent: string, child: string, request: string, fresh: readonly Candidate[]) {
   const result = { block: "", heard: new Array<string>() }
   if (!fresh.length) return result
   const candidates = fresh.map(note => ({ line: note.line, id: newsId(parent, note) }))
