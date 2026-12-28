@@ -18,7 +18,12 @@ try {
   await files.writeFile(join(main, "output", "data"), "staged")
   // Force a writer into the gap between a stale absence check and an ordinary rename.
   const rename = files.rename
+  let replaceDuringCleanup = ""
   const hook = mock.method(files, "rename", async (from: string, target: string) => {
+    if (from === replaceDuringCleanup) {
+      await rename(from, from + "-original")
+      await files.writeFile(from, "concurrent")
+    }
     if (target === to) await files.mkdir(to)
     await rename(from, target)
   })
@@ -42,6 +47,20 @@ try {
   const leftovers = await files.readdir(staging)
   assert.equal(leftovers.length, 1)
   assert.equal(await files.readFile(join(staging, leftovers[0]), "utf8"), "another writer")
+  await files.rm(to, { recursive: true })
+  await assert.rejects(carry(async (_entry, stage) => {
+    replaceDuringCleanup = stage
+    return false
+  }), /Staging changed during cleanup/)
+  const saved = (await files.readdir(root)).find(name => name.startsWith(".carry-discard-"))
+  assert(saved)
+  assert.equal(await files.readFile(join(root, saved, "entry"), "utf8"), "concurrent")
+  await assert.rejects(carry(async (_entry, stage, land) => {
+    await rename(stage, stage + "-original")
+    await files.writeFile(stage, "writer")
+    return land()
+  }), /staged entry changed/)
+  await assert.rejects(files.lstat(to), { code: "ENOENT" })
   // One move per linked output, independent of how many packages it contains.
   const packages = join(main, "node_modules")
   await files.mkdir(packages)
