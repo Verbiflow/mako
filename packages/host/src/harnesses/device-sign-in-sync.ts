@@ -39,7 +39,10 @@ export class DeviceSignInSync {
     if (held) await this.#publish(held.mine, [])
   }
 
-  async check(mayRefresh: (entry: DeviceAccount) => boolean | Promise<boolean>): Promise<void> {
+  async check(
+    mayRefresh: (entry: DeviceAccount) => boolean | Promise<boolean>,
+    prepare?: (local: DeviceAccount[], held: DeviceSignInsRead) => Promise<Pick<DeviceSignInsWrite, "entries" | "renewals">>,
+  ): Promise<void> {
     if (await this.local.clearForeign?.()) this.#changed()
     const held = await this.#store.deviceSignIns(this.#known)
     if (!held) return
@@ -47,15 +50,24 @@ export class DeviceSignInSync {
     else if (!this.#known || held.revision !== this.#known) throw new Error("Incomplete device sign-in list")
     this.#known = held.revision ?? undefined
     if (await this.local.apply(this.#peers.map(entry => ({ ...entry, harness: entry.signIn.harness })))) this.#changed()
-    const entries = (await this.local.list(mayRefresh)).map(({ account, id, kind, signIn }) => ({ account, id, kind, signIn }))
-    if (entries.length || held.mine) await this.#publish(held.mine, entries)
+    const local = await this.local.list(mayRefresh, !!prepare)
+    const { entries, renewals } = prepare ? await prepare(local, held) : { entries: local.map(({ account, id, kind, signIn }) => ({ account, id, kind, signIn })) }
+    if (entries.length || held.mine) await this.#publish(held.mine, entries, renewals)
+    if (renewals?.some(row => row.stage)) {
+      // Confirm staging before relinquishing the native credential, even on a successful PUT.
+      const staged = await this.#store.deviceSignIns(this.#known)
+      if (prepare && staged?.mine === this.#sent?.revision && staged?.renewals) {
+        const next = await prepare(local, staged)
+        if (!next.renewals?.some(row => row.stage)) await this.#publish(staged.mine, next.entries, next.renewals)
+      }
+    }
   }
 
-  async #publish(expected: string | null, entries: Entry[]): Promise<void> {
-    const fingerprint = createHash("sha256").update(JSON.stringify(entries)).digest("hex")
+  async #publish(expected: string | null, entries: Entry[], renewals?: DeviceSignInsWrite["renewals"]): Promise<void> {
+    const fingerprint = createHash("sha256").update(JSON.stringify([entries, renewals])).digest("hex")
     if (this.#sent?.revision === expected && this.#sent.fingerprint === fingerprint) return
     const revision = randomUUID()
-    const write = DeviceSignInsWriteSchema.parse({ revision, expected, entries })
+    const write = DeviceSignInsWriteSchema.parse({ revision, expected, entries, ...(renewals?.length && { renewals }) })
     // Save the proposed revision before dispatch. After an uncertain outcome the next read proves whether it landed.
     this.#sent = { revision, fingerprint }
     await this.#store.publishDeviceSignIns(write)
