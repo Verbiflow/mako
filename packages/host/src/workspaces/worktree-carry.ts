@@ -496,15 +496,22 @@ async function takeLinked(checkout: string, path: string, expected: BigIntStats,
   const folder = await diskFiles.mkdtemp(join(dirname(checkout), ".carry-claim-"))
   const held = join(folder, "entry")
   try {
-    await renameExclusive(path, held, expected)
+    try {
+      await renameExclusive(path, held, expected)
+    } catch (error) {
+      // A lost acknowledgement can still leave the verified live link outside its lease.
+      const captured = await lstat(held, { bigint: true }).catch(() => undefined)
+      if (captured?.isSymbolicLink() && sameEntry(expected, captured)) await diskFiles.unlink(held)
+      throw error
+    }
     const claimed = await lstat(held, { bigint: true })
     if (!sameEntry(expected, claimed) || claimed.mtimeNs !== expected.mtimeNs || claimed.size !== expected.size) {
       await renameExclusive(held, path, claimed)
       return false
     }
-    const placed = place ? await place() : true
-    await rm(held, { force: true })
-    return placed
+    // A claimed link is outside the checkout manifest. It must not survive a failed copy or a later revoke.
+    await diskFiles.unlink(held)
+    return place ? await place() : true
   } catch (error) {
     if (await lstat(held).catch(() => undefined)) throw new Error(`Conversion stopped. The previous entry remains at ${held}.`, { cause: error })
     throw error
