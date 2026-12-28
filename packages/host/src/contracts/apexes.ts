@@ -1132,6 +1132,8 @@ export interface RecalledMemory {
   thread?: string
   /** It came with the person's account from another device: it can't be merged here. */
   account?: true
+  /** Local observations only. A received copy gives no evidence of the writer's device. */
+  devices?: { original: "this-device" | "unknown"; editor: "this-device" | "unknown" }
   /** Older hosts could mark a lesson as included in their note. */
   inNote?: true
 }

@@ -152,6 +152,8 @@ export interface ApexesDeps {
   userRoot: string
   /** Resolved at each read or save because a host can change accounts. */
   rulesRoot?(): string
+  /** A signed-in device can recognize its own memory edits without naming the device to a Thread. */
+  memoryDevice?(): string | undefined
   /** The person or an agent changed the rules file here: the account hears it soon (`RulesAccount`). */
   rulesEdited?(): void
   /** The folders whose rules and lessons stay on this device: neither a repository nor a project folder of them. */
@@ -214,6 +216,7 @@ interface ConversationReading {
 const RuleLayersFileSchema = z.lazy(() => z.looseObject({
   version: z.literal(1),
   memoryFiles: MemoryFilesSchema.optional(),
+  writers: z.record(z.string(), z.object({ original: z.string().optional(), editor: z.string().optional() })).optional(),
   you: z.string().max(RULE_LAYER_CHARS).optional(),
   /** When each layer was last saved (absent from a build before Settings › Rules & skills): what that page says of it. */
   youAt: z.number().optional().catch(undefined),
@@ -230,6 +233,13 @@ const RuleLayersFileSchema = z.lazy(() => z.looseObject({
 type RuleLayersFile = z.infer<typeof RuleLayersFileSchema>
 /** `rule-layers.json` as the account follow reads and changes it (`tools/rules-account.ts`). */
 export type PersonRulesFile = RuleLayersFile
+
+/** Private comparisons only. A changed enrollment, a machine snapshot or a manual edit proves no device identity. */
+function writerKey(memory: Memory, device?: string, edit = false): string {
+  return createHash("sha256").update(JSON.stringify([
+    memory.id, memory.scope, memory.folder, memory.savedAt, device, ...(edit ? [memory.topic, memory.lesson] : []),
+  ])).digest("hex")
+}
 
 const RULES_FILE = "RULES.md"
 const FIN_RULES_FILE = "FIN-RULES.md"
@@ -1289,10 +1299,26 @@ export class Apexes {
     }
   }
 
+  private recordWriter(file: RuleLayersFile, next: Memory, before: Memory | undefined): void {
+    if (before?.lesson === next.lesson && before.topic === next.topic) return
+    const key = writerKey(next)
+    const device = this.deps.memoryDevice?.()
+    if (!device && !file.writers?.[key]) return
+    file.writers ??= {}
+    file.writers[key] = {
+      original: !before && device ? writerKey(next, device) : file.writers[key]?.original,
+      editor: device ? writerKey(next, device, true) : undefined,
+    }
+  }
+
   /** The account hears a local write only after the files are in place. */
   private saveLayers(file: RuleLayersFile & { unreadable?: true }, edited = true): void {
     const documents = this.memoryFiles.get(file)
     if (!documents || file.unreadable) throw new Error("Mako can't read your saved rules or MEMORY.md. Check each ## topic has a lesson before editing.")
+    if (file.writers) {
+      const present = new Set(file.memories.map(item => writerKey(MemorySchema.parse(item))))
+      for (const key of Object.keys(file.writers)) if (!present.has(key)) delete file.writers[key]
+    }
     documents.write(file)
     if (edited) this.deps.rulesEdited?.()
   }
@@ -1531,6 +1557,7 @@ export class Apexes {
     const next: Memory = { id, scope: input.scope, ...(folder && { folder }), topic, lesson, savedAt: reusable?.savedAt ?? now, confirmedAt: now, ...(input.by && { by: input.by }), ...provenance }
     // An approved merge (`merges`) marks the lessons it folds in, in the same write.
     const merged = new Set(input.merges)
+    this.recordWriter(file, next, reusable)
     file.memories = [...memories.filter((memory) => memory !== reusable).map((memory) => (memory === older || merged.has(memory.id) ? { ...memory, supersededBy: id } : memory)), next]
     this.saveLayers(file)
     this.deps.emit({ type: "apex-rules" })
@@ -1597,7 +1624,10 @@ export class Apexes {
     if (displaced && displaced.id !== next.id) displaced.supersededBy = next.id
     const at = memories.findIndex((kept) => kept.id === next.id)
     if (at === -1) memories.push(next)
-    else memories[at] = next
+    else {
+      this.recordWriter(file, next, memories[at])
+      memories[at] = next
+    }
     file.memories = memories
     this.saveLayers(file)
     this.deps.emit({ type: "apex-rules" })
@@ -1967,6 +1997,15 @@ export class Apexes {
     const memories = withAccountMemories(this.memories(file, folder), account, folder)
     const answer = recallAnswer(memories, input, (id) => this.titleOf(id))
     if ("refused" in answer) return answer
+    const device = this.deps.memoryDevice?.()
+    for (const item of answer.memories) {
+      const local = device && !item.account && memories.find(memory => memory.id === item.id && memory.scope === item.scope && liveMemory(memory))
+      const marks = local ? file.writers?.[writerKey(local)] : undefined
+      item.devices = {
+        original: local && marks?.original === writerKey(local, device) ? "this-device" : "unknown",
+        editor: local && marks?.editor === writerKey(local, device, true) ? "this-device" : "unknown",
+      }
+    }
     return { ...answer, files: docs.map(doc => ({ scope: doc.scope, path: memoryPath(root, doc) })) }
   }
 

@@ -901,3 +901,16 @@ Back up and restore the folder and index together.
 Account sync continues to exchange individual lessons through the existing rules service.
 Manual edits are visible on the next read. A host refreshes the compatibility copy before
 advancing its sync agreement, even if no incoming changes apply.
+
+A signed-in host records private fingerprints when it creates or changes the words of a lesson.
+On demand, `memory_recall` reports `devices.original` and `devices.editor` separately. Each is
+`this-device` only for a matching local observation and `unknown` otherwise. Resaving the
+same words does not transfer authorship. A manual edit can keep the original writer while the
+latest editor becomes unknown. A new heading starts a new topic. No device IDs or names go
+into Markdown, the answer or account rule values. The current account format carries no
+authoring device, so a receiver cannot identify another device from a synced copy. A lesson's
+scope says where it applies. Verify any local paths it mentions on the current device.
+
+While updating documents the host keeps a temporary private journal. If interrupted, it checks
+the index and restores only the exact unfinished writes before the next local sync read.
+A conflicting edit pauses recovery. Editors that ignore the host lock can still race a rename.
