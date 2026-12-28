@@ -643,3 +643,13 @@ Only a receipt ID, device ID, action and disposition can follow a saved turn.
 Older readers omit MCP receipts. A replacement leaves an uncertain effect
 unknown. It cannot automatically recover the old answer or repeat the call.
 Run `npx tsx scripts/test-device-mcp.ts` for the in-process proof and timings.
+
+### Waiting for checks and device answers
+
+A check or an answer can arrive while another item in the same call is still being read. The host keeps the first
+answer from each subscription during setup. With `any`, an early answer can finish the call inline. With `all`,
+the saved wait includes the answers already received, even without a deadline. Only that wait can hear subsequent
+answers. Cancelling, replacing or finishing it retires those listeners, as does leaving setup without a new wait.
+
+An app has one check slot per tier. Wait for one full target at a time. A failed device read leaves the outcome
+unknown. Retry observation of the same ask when connected and verify the outcome before repeating an action.

@@ -281,7 +281,7 @@ try {
   // The person's answer on a device: no such ask waiting is never; one waiting is heard once answered, and a restart
   // reads it again.
   const noAsk = await world.agents.turnWait(apex.caller, { description: "Waiting for the person on studio", on: [{ device: "studio", ask: "ask-1" }], clientKey: "no-ask" })
-  assert.ok("refused" in noAsk && noAsk.refused === "never" && /make the call again/.test(noAsk.why), JSON.stringify(noAsk))
+  assert.ok("refused" in noAsk && noAsk.refused === "never" && /Verify the outcome/.test(noAsk.why), JSON.stringify(noAsk))
   askWaiting = true
   armed(await world.agents.turnWait(apex.caller, { description: "Waiting for the person on studio", on: [{ device: "studio", ask: "ask-1" }], clientKey: "ask" }))
   await world.restart()

@@ -233,7 +233,7 @@ export interface EnvironmentTools {
    * Hears the end of the Thread's app check of `tier` that's under way or waiting for a build slot (`onEnd`, with how it
    * went), from the run's own exit; false when none is, which a wait on it could never outlast.
    */
-  watchCheck(conversationId: string, tier: CheckTier, onEnd: (words: string) => void): Promise<boolean>
+  watchCheck(conversationId: string, tier: CheckTier, onEnd: (words: string) => void, signal: AbortSignal, item: { target?: string; startedAt?: number }): Promise<boolean>
   /** This Thread's app checks running or waiting for a build slot, each with when it began; none for a Thread with no app here. */
   checksUnderWay(conversationId: string): Promise<{ tier: CheckTier; since: number }[]>
   port(conversationId: string, port: number): Promise<string>
@@ -2191,11 +2191,16 @@ export function environmentTools(deps: Deps): EnvironmentTools {
         return waiting ? [{ tier, since: waiting.at }] : []
       })
     },
-    async watchCheck(conversationId, tier, onEnd) {
+    async watchCheck(conversationId, tier, onEnd, signal) {
       const { app } = (await context(conversationId)).environment
+      if (signal.aborted) return false
       // Listening first: a run that ends between the look and the listener is still heard.
       let heard = false
-      const stop = deps.processes.onExit((exited, key) => {
+      const stop = () => {
+        unsubscribe()
+        signal.removeEventListener("abort", stop)
+      }
+      const unsubscribe = deps.processes.onExit((exited, key) => {
         if (heard || exited !== app || key !== runKey("check", tier)) return
         heard = true
         stop()
@@ -2204,7 +2209,11 @@ export function environmentTools(deps: Deps): EnvironmentTools {
           onEnd(state?.kind === "exited" ? (state.code === 0 ? `the ${tier} check passed` : `the ${tier} check failed (exit ${state.code}); app_check with tier "${tier}" gives its output`) : `the ${tier} check ended; app_check with tier "${tier}" reads how`)
         }, () => onEnd(`the ${tier} check ended; app_check with tier "${tier}" reads how`))
       })
-      const status = await checkRun(app, tier)
+      signal.addEventListener("abort", stop, { once: true })
+      const status = await checkRun(app, tier).catch((error) => {
+        stop()
+        throw error
+      })
       const going = status?.state.kind === "running" || status?.state.kind === "starting" || pendingChecks.has(slotKey(app, tier))
       if (!going && !heard) stop()
       return going || heard

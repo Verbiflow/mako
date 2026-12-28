@@ -300,9 +300,9 @@ export interface AgentsDeps {
   /** Git for Fins' pull requests beside their bases (`PullUpkeep`); without it none is kept current. */
   pullBases?: PullUpkeepGit
   /** A conversation's app check under way, heard as it ends (`EnvironmentTools.watchCheck`); false when none is. */
-  watchCheck?(conversation: string, tier: "quick" | "full", onEnd: (words: string) => void): Promise<boolean>
+  watchCheck?(conversation: string, tier: "quick" | "full", onEnd: (words: string) => void, signal: AbortSignal, item: { target?: string; startedAt?: number }): Promise<boolean>
   /** Reads the person's answer to a call of the conversation's on a device until it comes (`RemoteControl.watchAsk`); false when no such ask waits. */
-  watchDeviceAsk?(conversation: string, device: string, ask: string, onEnd: (words: string) => void): Promise<boolean>
+  watchDeviceAsk?(conversation: string, device: string, ask: string, onEnd: (words: string) => void, signal: AbortSignal): Promise<boolean>
   /** The commands and scripts this host runs for waits (`WaitRuns`); without it a wait runs none here. */
   waitRuns?: WaitScriptsDeps["runs"]
   /** The servers agents left running by hand (`KeptServers`), which end with their Thread. */
