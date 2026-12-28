@@ -255,6 +255,27 @@ async function checkWindow() {
     await until(`document.querySelector('.composer-box [data-model-picker]') !== null`, "the composer draws its model picker", 30_000)
     const PICKER = `.composer-box [data-model-picker]`
     const ROWS = `[role=menu] [data-your-model]`
+    const effort = "[data-effort] input"
+    await until(`Boolean(document.querySelector('${effort}'))`, "the inline effort slider appears")
+    await send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "reduce" }] })
+    const initial = await evaluate(`(() => { const range = document.querySelector('${effort}'); range.focus(); return range.valueAsNumber })()`)
+    await press("ArrowRight")
+    await expect("keyboard effort moves one stop", `document.querySelector('${effort}').valueAsNumber === ${initial + 1}`)
+    await expect("reduced motion skips the effort tick", `document.querySelector('[data-thumb]').getAnimations().length === 0`)
+    await press("ArrowLeft")
+    await send("Emulation.setEmulatedMedia", { features: [] })
+    await click(PICKER)
+    await until("Boolean(document.querySelector('[data-all-models]'))", "compact favorites")
+    await expect("no mandatory defaults appear in favorites", "document.querySelectorAll('[data-model-choice]').length === 1")
+    await click("[data-all-models]")
+    await until("Boolean(document.querySelector('[data-model-list] [role=menuitemcheckbox]'))", "star buttons appear")
+    const star = "[data-model-list] > div:nth-child(2) [role=menuitemcheckbox]"
+    await click(star)
+    await expect("a star stays in the catalog", `document.querySelector('${star}').ariaChecked === 'true'`)
+    await click('[aria-label="Back to favorites"]')
+    await expect("the current and starred models both appear", "document.querySelectorAll('[data-model-choice]').length === 2")
+    await press("Escape")
+    await until("!document.querySelector('[data-all-models]')", "favorites close")
     const openSettings = async () => {
       await click(PICKER)
       await until("document.querySelector('[data-all-models]') !== null", "the picker opens on favorites")

@@ -90,6 +90,10 @@ async function check() {
       await until(`document.documentElement.classList.contains('light') === ${JSON.stringify(theme === "light")}`)
       for (const profile of profiles.slice(0, theme === "dark" ? profiles.length : 1)) {
         await click('[data-composer] [data-model-picker]')
+        await until("Boolean(document.querySelector('[data-all-models]'))")
+        await click('[data-all-models]')
+        await until("Boolean(document.querySelector('[data-model-settings]'))")
+        await click('[data-model-settings]')
         await until(`Boolean([...document.querySelectorAll('[role="menu"] [role="menuitem"]')].find(node => node.textContent.startsWith(${JSON.stringify(profile.label)})))`)
         await click('[role="menu"] [role="menuitem"]', profile.label)
         await key("Escape", "Escape", 27)
