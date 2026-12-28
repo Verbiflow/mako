@@ -16,6 +16,7 @@
 //                                        was named, every folder and link on the way beyond anyone else's repointing,
 //                                        deleting or renaming. Prints "trusted <real path> <volume serial>:<file index>"
 //                                        or "untrusted <why>".
+//   mako-windows publish <from> <to>    move without replacement or cross-volume copying. Prints zero or the Win32 error.
 //   mako-windows holders <path>         the processes with the file at <path> open, as Windows' Restart Manager knows
 //                                        them: "holder <pid>" a line, then "done". Short of a whole answer it prints
 //                                        "failed <step> <error>" and exits 1, so no part of a list reads as all of it.
@@ -712,6 +713,11 @@ int wmain(int argc, wchar_t **argv) {
   // Paths go out as UTF-8, whatever the console's code page.
   if (argc >= 4 && wcscmp(argv[1], L"run-in-job") == 0) return run_in_job();
   _setmode(_fileno(stdout), _O_U8TEXT);
+  if (argc == 4 && wcscmp(argv[1], L"publish") == 0) {
+    DWORD result = MoveFileExW(argv[2], argv[3], 0) ? ERROR_SUCCESS : GetLastError();
+    wprintf(L"%lu\n", result);
+    return 0;
+  }
   if (argc >= 2 && wcscmp(argv[1], L"sid") == 0) return print_sid();
   if (argc == 2 && wcscmp(argv[1], L"machine") == 0) return machine();
   if (argc == 3 && wcscmp(argv[1], L"holders") == 0) return holders(argv[2]);
@@ -727,6 +733,6 @@ int wmain(int argc, wchar_t **argv) {
     for (int at = 2; at < argc; at++) trusted(argv[at]);
     return 0;
   }
-  fwprintf(stderr, L"usage: mako-windows sid | machine | holders <path> | secure-pipe <pipe>... | trusted <path>... | trusted -\n");
+  fwprintf(stderr, L"usage: mako-windows sid | machine | publish <from> <to> | holders <path> | secure-pipe <pipe>... | trusted <path>... | trusted -\n");
   return 2;
 }

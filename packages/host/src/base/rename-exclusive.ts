@@ -5,8 +5,8 @@ import { resolve, toNamespacedPath } from "node:path"
 import { getSystemErrorName } from "node:util"
 import { renameExclusiveMac } from "@mako/lazy/clone-file"
 import { onLinux, onMac, onWindows } from "./platform.js"
+import { windowsHelper, windowsHelperLines } from "./windows-helper.js"
 import { windowsPowerShell } from "./system-tools.js"
-
 
 // AT_FDCWD and RENAME_NOREPLACE. Never fall back to mv, which can check then replace.
 const linux = `import ctypes, os, sys
@@ -28,6 +28,16 @@ public static int Publish(string source, string destination) {
 '@
 [Carry.Native]::Publish($env:MAKO_MOVE_FROM, $env:MAKO_MOVE_TO)`
 
+// Choose once before dispatch. A missing reply can mean the move succeeded.
+async function windowsMove(from: string, to: string): Promise<string | undefined> {
+  if (windowsHelper()) return (await windowsHelperLines(["publish", from, to]))?.[0]
+  const { stdout } = await hostCommand(windowsPowerShell(), ["-NoProfile", "-NonInteractive", "-Command", windows], {
+    windowsHide: true,
+    env: { ...process.env, MAKO_MOVE_FROM: from, MAKO_MOVE_TO: to },
+  })
+  return stdout.trim()
+}
+
 /** Move one staged entry on the same volume. Missing helpers or filesystem support leave it unpublished. */
 export async function renameExclusive(from: string, to: string): Promise<void> {
   if (onMac()) return renameExclusiveMac(from, to)
@@ -38,14 +48,10 @@ export async function renameExclusive(from: string, to: string): Promise<void> {
     if (result === "0") return
     if (result !== "ENOTSUP") code = /^\d+$/.test(result) ? getSystemErrorName(-Number(result)) : "EIO"
   } else if (onWindows()) {
-    const { stdout } = await hostCommand(windowsPowerShell(), ["-NoProfile", "-NonInteractive", "-Command", windows], {
-      windowsHide: true,
-      env: { ...process.env, MAKO_MOVE_FROM: toNamespacedPath(resolve(from)), MAKO_MOVE_TO: toNamespacedPath(resolve(to)) },
-    })
-    const result = stdout.trim()
+    const result = await windowsMove(toNamespacedPath(resolve(from)), toNamespacedPath(resolve(to)))
     if (result === "0") return
     const errors: Record<string, string> = { 80: "EEXIST", 183: "EEXIST", 17: "EXDEV", 5: "EACCES", 32: "EBUSY" }
-    code = errors[result] ?? "EIO"
+    code = errors[result ?? ""] ?? "EIO"
   }
   throw Object.assign(new Error(`Cannot publish ${to} (${code}).`), { code })
 }
