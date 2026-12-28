@@ -168,6 +168,12 @@ async function localRoundTrip() {
     const [record] = world.store.retiredWorktrees()
     const sha256 = record?.checkpoint?.sha256
     assert.ok(sha256 && await store.heldBytes(sha256), "kept on this Mac, by its hash")
+    const scratch = join(root, "scratch.bundle")
+    await store.read(sha256, scratch)
+    await writeFile(scratch, "changed")
+    assert.ok(await store.heldBytes(sha256), "a write to the restore scratch file leaves the saved checkpoint intact")
+    await assert.rejects(store.read(sha256, scratch), { code: "EEXIST" })
+    assert.equal(await readFile(scratch, "utf8"), "changed")
     const [about] = (await store.held()).filter((each) => each.checkpoint.sha256 === sha256)
     assert.equal(about?.leftOut?.count, 0)
 
