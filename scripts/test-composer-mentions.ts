@@ -16,6 +16,16 @@ const source = {
 }
 const read = (query: string) => fileSuggestions(source, query)
 assert.equal((await read(""))[0]?.path, "packages")
+let attempts = 0
+const transient = {
+  ...source,
+  async find(query: string, limit?: number) {
+    if (++attempts === 1) throw new Error("offline")
+    return source.find(query, limit)
+  },
+}
+await assert.rejects(fileSuggestions(transient, "lib123/"), /offline/)
+assert.equal((await fileSuggestions(transient, "lib123/"))[0]?.path, "packages/lib123")
 assert.equal((await read("lib123/"))[0]?.path, "packages/lib123")
 assert.equal((await read("widget-99999"))[0]?.path, "packages/lib399/src/components/widget-99999.tsx")
 assert.equal((await read("wgt")).length, 9)

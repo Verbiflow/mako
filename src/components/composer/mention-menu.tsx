@@ -310,7 +310,7 @@ export function MentionMenu({
       }] : []),
     ]
     const score = mentionScorer(query)
-    const rows = topReferences([
+    const context = [
       ...bestReferences(candidates, (row) => score(row.key.toLowerCase())),
       ...matchingTranscripts(transcripts, query, titleOf).map(({ item, score }) => {
         const { ref, id, project, title } = item
@@ -325,8 +325,11 @@ export function MentionMenu({
         } }
       }),
       ...remoteRows,
-      ...fileMatches,
-    ]).map(({ item }) => ({ ...item, key: item.value, indices: [] }))
+    ]
+    // On bare @, a full list of recent Threads would win every tie and hide the workspace.
+    const shown = query.trim() ? context : topReferences(context).slice(0, REFERENCE_LIMIT - Math.min(3, fileMatches.length))
+    const rows = topReferences([...shown, ...fileMatches])
+      .map(({ item }) => ({ ...item, key: item.value, indices: [] }))
     return rows.length ? [{ label: "Context", rows }] : []
   }, [appView, blockedPull, git, kind, fileMatches, remoteRows, pull, query, titleOf, transcripts, typed])
 

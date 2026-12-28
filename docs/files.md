@@ -307,7 +307,7 @@ and say so; with none they offer Bring back to edit. `scripts/test-commit-draft-
 
 ## Desktop composer references
 
-Opening `@` reads up to 36 root entries. Typing a path asks the Files index for up to 36 hits.
+Opening `@` reads up to 36 root entries and reserves up to three of the nine context rows for them. Typing a path asks the Files index for up to 36 hits.
 The desk includes their parent folders and ranks the shortlist alongside other context.
 A matching folder comes before its descendants on a tie. Changing the query, workspace or
 owner retires the previous request. Reopening the menu makes a fresh request even after failure.
