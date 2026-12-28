@@ -23,6 +23,7 @@ import { projectKeyOf } from "@mako/host/contracts/project-identity"
  * says where it stands in Settings › Diagnostics.
  * Scratch folders, a stand-in for the account.
  */
+const OlderProfileSchema = z.lazy(() => z.looseObject({ version: z.literal(1), folders: z.record(z.string(), z.object({})), memories: z.array(MemorySchema) }))
 const root = await mkdtemp(join(tmpdir(), "mako-rules-sync-"))
 const scope: RulesScope = { cloud: "https://example.com", account: "person", device: "one", createdAt: "1" }
 const apexes = (userRoot: string) => new Apexes({
@@ -89,7 +90,7 @@ try {
     const index = join(accountRulesRoot(userRoot, scope), "rule-layers.json")
     const backup = await readFile(index)
     const oldReader = (): PersonRules => {
-      return z.looseObject({ version: z.literal(1), folders: z.record(z.string(), z.object({})), memories: z.array(MemorySchema) }).parse(JSON.parse(readFileSync(index, "utf8")))
+      return OlderProfileSchema.parse(JSON.parse(readFileSync(index, "utf8")))
     }
     const old = new RulesAccount({
       scope: () => scope, store: remote.store, projectOf: async () => project,

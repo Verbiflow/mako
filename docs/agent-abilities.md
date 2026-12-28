@@ -225,7 +225,7 @@ and paragraphs, a server's or a hook's settings), never a line diff.
 
 ### 5. Rules and memory follow the account
 
-A signed-in device keeps `rule-layers.json` and its sync journal together under
+A signed-in device keeps scoped Markdown, the `rule-layers.json` compatibility copy and its sync journal under
 `rules/<hash of cloud origin and account ID>/`. Signing out returns to the separate local files. Older files with
 no recorded owner stay there, including unsent edits. Signing back in to the same account restores its own edits,
 even after the device has enrolled again. A response from an earlier enrollment cannot fill the new one's files.
@@ -248,7 +248,7 @@ with no GitHub remote keeps its rules on its device. Role rules for Fins and Ape
 **API.** `GET /v1/accounts/<id>/rules` answers `{rules, revision}`; `PATCH` with `{rules}` keeps each entry that's a
 later edit and answers them all. Stored in the account's object under one key, at most 4,000 entries. A desktop reads
 and writes; a cloud machine reads its own Thread's slice through `GET /v1/machines/<m>/rules?project=<key>`, answered
-with `rulesForProject` (the instruction-files work builds the machine half and its reader).
+with `rulesForProject`. For one topic within a scope, the machine reads the most recently confirmed lesson. A tie stays local. Snapshot words stay out of local Markdown.
 
 **On a device.** A turn reads the local layers by path. A look (`RulesAccount.follow`) runs when the account says
 its rules changed (`rules-changed` on the account's stream, at the revision the write made; a device skips one at or
