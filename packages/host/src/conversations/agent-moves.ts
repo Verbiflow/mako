@@ -209,8 +209,9 @@ export class AgentMoves {
     const account = input.account ?? pinned
     // A request naming only the current harness has no launch to admit.
     if (same && !retunes && input.account === undefined) return { child: edge.child, name, from, harness: from, state: "here", hears: `${name} is on ${label} already.` }
+    const checkedModel = input.model ?? (same && !retunes ? session.settings?.model : undefined)
     if (account !== undefined) {
-      const chosen = await this.models.accountFor(input.harness, account, input.model ?? (same ? session.settings?.model : undefined))
+      const chosen = await this.models.accountFor(input.harness, account, checkedModel)
       if ("refused" in chosen) return chosen
     } else {
       const limit = await this.models.limitOf(input.harness)
@@ -234,6 +235,10 @@ export class AgentMoves {
       : await this.models.tuningOf(apex, input.harness, { ...input, ...asked })
     if ("refused" in decided) return { refused: "unknown-model", why: decided.refused }
     if (same && retunes && !decided.settings) return { refused: "unknown-model", why: `${label} offers no model choice to change ${name} to.` }
+    if (account !== undefined && decided.settings?.model && decided.settings.model !== checkedModel) {
+      const resolved = await this.models.accountFor(input.harness, account, decided.settings.model)
+      if ("refused" in resolved) return resolved
+    }
     const moveId = namedUuid(`${op}\n${edge.child}`)
     const note = ["note" in fit && fit.note, decided.note].filter(Boolean).join(" ")
     let snapshot: LiveSnapshot | undefined

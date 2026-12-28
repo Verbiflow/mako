@@ -218,6 +218,19 @@ async function everyPair(): Promise<void> {
 /** Cases that only one pair needs: what's refused, a repeat, `all`, a Stop landing as it moves. */
 async function refusals(): Promise<void> {
   {
+    const f = await fixture("claude", {
+      accounts: { codex: [{ name: "work", spentUntil: null, spentModel: "large" }] },
+      catalogs: { codex: [{ id: "large", label: "Large", options: [] }] },
+      defaults: { codex: { model: "large" } },
+    })
+    await f.world.settle(40, 20_000)
+    const start = await f.world.agents.start(f.apex.caller, { brief: { objective: "Check the limit" }, harness: "codex", account: "work", cwd: f.world.root, clientKey: randomUUID() })
+    const change = await move(f, "codex", randomUUID(), { account: "work" })
+    for (const answer of [start, change]) assert.ok("refused" in answer && answer.refused === "limited", JSON.stringify(answer))
+    assert.equal(f.world.launches.some((item) => item.account === "work"), false)
+    await f.world.close()
+  }
+  {
     const checked = Promise.withResolvers<void>()
     let checking = false
     const f = await fixture("claude", {

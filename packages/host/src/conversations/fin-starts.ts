@@ -548,6 +548,10 @@ export class FinStarts {
     const tier = mode.tier
     const decided: Tuned | { refused: string } = await this.models.tuningOf(apex, harness, input, ruled)
     if ("refused" in decided) return refuse(op, "unknown-model", decided.refused)
+    if (account !== undefined && decided.settings?.model && decided.settings.model !== input.model) {
+      const resolved = await this.models.accountFor(harness, account, decided.settings.model)
+      if ("refused" in resolved) return refuse(op, resolved.refused, resolved.why)
+    }
     const note = [cloudNote, fitted.note, held, decided.note].filter(Boolean).join(" ")
     const tuned: Tuned = {
       ...decided,

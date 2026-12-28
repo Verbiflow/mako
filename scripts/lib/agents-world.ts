@@ -107,6 +107,7 @@ export type Script = (turn: ScriptedTurn) => Promise<string> | string
 export interface WorldAccount {
   name: string
   spentUntil?: number | null
+  spentModel?: string
   /** The limit it's out on, as its reading or cooldown names it ("5-hour limit", `HarnessAccounts.limitWindow`). */
   window?: string
 }
@@ -524,13 +525,13 @@ export class AgentsWorld {
       catalogOf: (harness) => this.options.catalogs?.[harness],
       ...((this.options.limits || this.options.accounts) && { limited: async (harness: string) => this.options.limits?.[harness] ?? this.selectedLimit(harness) }),
       ...(this.options.accounts && {
-        accounts: async (harness: string, _on?: string, all = false) => {
+        accounts: async (harness: string, _on?: string, all = false, model?: string) => {
           await this.options.readingAccounts?.(harness, all)
           return (this.options.accounts?.[harness] ?? []).map((account) => ({
           name: account.name,
           label: account.name,
           active: account.name === (this.options.selected?.[harness] ?? "default"),
-          ...(account.spentUntil !== undefined && { spent: { until: account.spentUntil } }),
+          ...(account.spentUntil !== undefined && (!account.spentModel || account.spentModel === model) && { spent: { until: account.spentUntil } }),
           }))
         },
         limitWindow: async (harness: string, account: string) => this.options.accounts?.[harness]?.find((each) => each.name === account)?.window,
