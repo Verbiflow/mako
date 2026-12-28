@@ -799,6 +799,7 @@ export function codexAccountCapability(root: AccountRoot, processes: DiscoveryPr
       read: (name) => usageElsewhere(root, name),
     },
     deviceAccounts: {
+      opaque: "key",
       read: name => codexCloudSignIn.export({ CODEX_HOME: name === "default" ? join(homedir(), HOME) : root.dir("codex", name) }),
       identity(payload) {
         const auth = objectValue(payload.auth)

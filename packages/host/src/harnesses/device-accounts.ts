@@ -33,7 +33,11 @@ export interface DeviceAccounts {
 export interface DeviceAccountAdapter {
   /** Use local metadata where the Settings list would start a process or ask a server. */
   list?(): Promise<HarnessAccount[]>
-  read(name: string): Promise<CloudSignInExport | null>
+  /** A rotating grant without a public subject can prove continuity locally with its renewal fingerprint. */
+  opaque?: DeviceAccount["kind"]
+  /** Only a default backed by the actual saved credential can resolve a shared choice. */
+  savedDefault?(): Promise<boolean>
+  read(name: string): Promise<(CloudSignInExport & { renewalFingerprint?: string }) | null>
   identity(payload: CloudSignInPayload): { kind: DeviceAccount["kind"]; principal: string; payload: CloudSignInPayload; expiresAt: string | null } | null
   /** Fields a renewal actually replaces when profile metadata lives separately. */
   access?(payload: CloudSignInPayload): JsonValue
@@ -51,6 +55,7 @@ const Origins = z.lazy(() => z.array(z.object({
   account: z.string().refine(name => accountName.test(name) || isApiKeyAccount(name)),
   scope: z.string(),
   id: z.string(),
+  login: z.uuidv4().optional(),
   written: z.string().optional(),
   previous: z.string().optional(),
 })))
@@ -78,6 +83,58 @@ function savedKey(payload: CloudSignInPayload): string | null {
   return key && !/[\s\0]/.test(key) ? key : null
 }
 
+// The private equality digest stays on disk. Only a random login ID crosses devices for an opaque credential.
+interface LocalEntry extends DeviceAccount {
+  login?: string
+  renewalFingerprint?: string
+}
+
+async function bindOnce(path: string, value: string): Promise<string> {
+  const existing = await readOptionalFile(path)
+  if (existing !== null) return existing
+  try {
+    await publishFile(path, value, { mode: 0o600, dirMode: 0o700, exclusive: true })
+    return value
+  } catch (error) {
+    if (!(error instanceof Error && "code" in error && error.code === "EEXIST")) throw error
+    return (await readOptionalFile(path)) ?? ""
+  }
+}
+
+function opaque(capability: SelectableAccountCapability, entry: DeviceAccount) {
+  return entry.kind !== "chain" || capability.deviceAccounts?.opaque === "chain"
+}
+
+// Even after withdrawal or restart a peer cannot bind the same ID to a different key.
+async function bound(root: AccountRoot, login: string, id: string) {
+  return await bindOnce(join(root.path, ".device-logins", login), id) === id
+}
+
+async function sourceLogin(root: AccountRoot, entry: LocalEntry) {
+  const binding = entry.kind === "chain" ? digest([entry.id, entry.renewalFingerprint ?? entry.signIn.payload]) : entry.id
+  const login = z.uuidv4().parse(await bindOnce(join(root.path, ".device-logins", binding), randomUUID()))
+  if (!await bound(root, login, entry.id)) throw new Error("The shared login changed.")
+  return login
+}
+
+export async function identifyDeviceLogins(root: AccountRoot, capability: SelectableAccountCapability, rows: HarnessAccount[]) {
+  const adapter = capability.deviceAccounts
+  const candidates = rows.filter(row => !row.portableIdentity && !row.missing && !row.signedOut &&
+    (row.source === "mako" ? isApiKeyAccount(row.name) || adapter?.opaque : row.name === "default" && adapter?.savedDefault))
+  if (!candidates.length) return
+  const origins = await deviceOrigins(root, capability.provider)
+  // An unreadable credential must only disable its own choice.
+  await Promise.allSettled(candidates.map(async row => {
+    if (row.name === "default" && !await adapter?.savedDefault?.()) return
+    const entry = await read(capability, row)
+    if (!entry || !opaque(capability, entry) || (entry.signIn.expiresAt && Date.parse(entry.signIn.expiresAt) <= Date.now())) return
+    const origin = origins.find(item => item.account === row.name && item.written)
+    if (origin && (origin.id !== entry.id || origin.written !== stampOf(capability, entry))) return
+    const login = origin ? origin.login : await sourceLogin(root, entry)
+    if (login) row.portableIdentity = digest(["device-login", entry.harness, login])
+  }))
+}
+
 function identify(capability: SelectableAccountCapability, account: string, signIn: CloudSignIn): DeviceAccount | null {
   const { payload } = signIn
   const key = capability.cloudSignIn?.keySignIn && savedKey(payload)
@@ -100,15 +157,17 @@ export async function deviceCredentialMatches(capability: SelectableAccountCapab
   return !!entry && digest([entry.id, stampOf(capability, entry)]) === expected
 }
 
-async function read(capability: SelectableAccountCapability, row: Pick<HarnessAccount, "name" | "email">): Promise<DeviceAccount | null> {
+async function read(capability: SelectableAccountCapability, row: Pick<HarnessAccount, "name" | "email">): Promise<LocalEntry | null> {
   try {
     const { name } = row
     const value = isApiKeyAccount(name) && capability.cloudSignIn?.keySignIn
       ? await capability.cloudSignIn.keySignIn(name)
       : await capability.deviceAccounts?.read(name)
     if (!value) return null
-    const signIn = CloudSignInSchema.parse({ ...value, harness: capability.provider, label: value.label ?? row.email ?? null })
-    return identify(capability, name, signIn)
+    const signIn = CloudSignInSchema.parse({ payload: value.payload, expiresAt: value.expiresAt, harness: capability.provider, label: value.label ?? row.email ?? null })
+    const entry: LocalEntry | null = identify(capability, name, signIn)
+    if (entry && "renewalFingerprint" in value && typeof value.renewalFingerprint === "string") entry.renewalFingerprint = value.renewalFingerprint
+    return entry
   } catch {
     // An invalid credential file can appear verbatim in a parser error.
     throw new Error("A device sign-in could not be read.")
@@ -148,9 +207,11 @@ export function deviceAccounts(
         for (const row of await rows(capability)) {
           if (row.source !== "mako" || row.signedOut || row.missing || removing(harness, row.name) || imports.some(item => item.account === row.name && item.written)) continue
           const entry = await read(capability, row)
-          if (!entry || entries.some(other => other.id === entry.id)) continue
-          if (entry.account === "default") entry.account = "saved-" + entry.id.slice(0, 16)
-          entries.push(entry)
+          if (!entry) continue
+          const id = opaque(capability, entry) ? await sourceLogin(root, entry) : entry.id
+          if (entries.some(other => other.id === id)) continue
+          const account = entry.account === "default" ? "saved-" + id : entry.account
+          entries.push({ harness, account, id, kind: entry.kind, signIn: entry.signIn })
         }
         return entries
       })
@@ -171,19 +232,19 @@ export function deviceAccounts(
     return result
   }
 
-  async function reconcile(capability: SelectableAccountCapability, incoming: DeviceAccount[], foreignOnly = false): Promise<boolean> {
+  async function reconcile(capability: SelectableAccountCapability, incoming: LocalEntry[], foreignOnly = false): Promise<boolean> {
     const harness = capability.provider
     const adapter = capability.deviceAccounts
     const owned = await origins(harness)
     if (!incoming.length && !owned.length) return false
     ensureCurrent()
     const listed = await rows(capability)
-    const wanted = new Map<string, DeviceAccount>()
+    const wanted = new Map<string, LocalEntry>()
     for (const entry of incoming) {
-      const prior = wanted.get(entry.id)
+      const prior = wanted.get(entry.login ?? entry.id)
       const expiry = entry.signIn.expiresAt ? Date.parse(entry.signIn.expiresAt) : Infinity
       if (expiry <= Date.now() || (prior && (!prior.signIn.expiresAt || Date.parse(prior.signIn.expiresAt) >= expiry))) continue
-      wanted.set(entry.id, entry)
+      wanted.set(entry.login ?? entry.id, entry)
     }
     const selected = await root.readSelection(harness)
     const free = (name: string, reservation?: typeof owned[number]) => (name !== selected || reservation?.account === name)
@@ -206,12 +267,21 @@ export function deviceAccounts(
       if (foreignOnly && origin.scope === scope) continue
       const name = origin.account
       const here = local.get(name)
-      const next = origin.scope === scope ? wanted.get(origin.id) : undefined
       const absent = !here && !listed.some(row => row.name === name)
       const stamp = here && stampOf(capability, here)
       if (here && stamp && here.id === origin.id && (origin.written === stamp || origin.previous === stamp)) {
+        // Upgrade a legacy mirror in place only when the exact access agrees. An email alone proves nothing.
+        if (!origin.login && origin.scope === scope && !wanted.has(origin.id)) {
+          const matches = [...wanted.values()].filter(entry => entry.login && entry.id === origin.id && stampOf(capability, entry) === stamp)
+          if (matches.length === 1) {
+            origin.login = matches[0].login
+            await save()
+            changed = true
+          }
+        }
+        const next = origin.scope === scope ? wanted.get(origin.login ?? origin.id) : undefined
         if (next && !removing(harness, name)) {
-          wanted.delete(origin.id)
+          wanted.delete(origin.login ?? origin.id)
           if (!adapter?.update || stamp === stampOf(capability, next)) continue
           if (next.signIn.expiresAt && here.signIn.expiresAt && Date.parse(next.signIn.expiresAt) < Date.parse(here.signIn.expiresAt)) continue
           origin.previous = stamp
@@ -228,7 +298,7 @@ export function deviceAccounts(
         ensureCurrent()
         if (await accounts.withdrawImport(capability, name, digest([here.id, stamp]))) changed = true
         if (removing(harness, name)) {
-          wanted.delete(origin.id)
+          wanted.delete(origin.login ?? origin.id)
           continue
         }
         local.delete(name)
@@ -250,15 +320,16 @@ export function deviceAccounts(
       await save()
     }
     for (const entry of wanted.values()) {
-      if ([...local.values()].some(other => other.id === entry.id)) continue
+      const sameAccess = (other: DeviceAccount) => stampOf(capability, other) === stampOf(capability, entry)
+      if ([...local.values()].some(other => other.id === entry.id && (!entry.login || entry.kind !== "chain" || sameAccess(other)))) continue
       const safe = entry.kind === "key" ? isApiKeyAccount(entry.account) : accountName.test(entry.account)
-      const reservation = owned.find(item => item.id === entry.id && item.scope === scope && !item.written)
+      const reservation = owned.find(item => item.id === entry.id && item.login === entry.login && item.scope === scope && !item.written)
       const preferred = reservation?.account ?? (safe ? entry.account : undefined)
       const name = preferred && free(preferred, reservation) ? preferred : entry.kind === "key" ? apiKeyAccountName() : "account-" + randomUUID().slice(0, 8)
       if (!free(name, reservation)) throw new Error("A device account name was taken.")
       // Record ownership before creating a visible profile, including across a crash between these writes.
       if (reservation) owned.splice(owned.indexOf(reservation), 1)
-      owned.push({ scope, account: name, id: entry.id, written: stampOf(capability, entry) })
+      owned.push({ scope, account: name, id: entry.id, login: entry.login, written: stampOf(capability, entry) })
       await save()
       ensureCurrent()
       const key = savedKey(entry.signIn.payload)
@@ -288,17 +359,22 @@ export function deviceAccounts(
       ensureCurrent()
       if (scope === "signed-out" && entries.length) throw new Error("This device has signed out.")
       const providers = selectable()
-      const valid: DeviceAccount[] = []
+      const valid: LocalEntry[] = []
       for (const entry of entries) {
         const capability = providers.find(provider => provider.provider === entry.harness)
         if (!capability || entry.harness !== entry.signIn.harness) continue
+        let verified: DeviceAccount | null
         try {
-          const verified = identify(capability, entry.account, CloudSignInSchema.parse(entry.signIn))
-          if (verified?.id === entry.id && verified.kind === entry.kind && digest(verified.signIn.payload) === digest(entry.signIn.payload))
-            valid.push(verified)
+          verified = identify(capability, entry.account, CloudSignInSchema.parse(entry.signIn))
+          if (!verified || verified.kind !== entry.kind || digest(verified.signIn.payload) !== digest(entry.signIn.payload)) continue
         } catch {
           // A peer's malformed credential must neither block withdrawals nor reach the logs.
+          continue
         }
+        // A storage error must abort the snapshot instead of withdrawing a valid import.
+        if (opaque(capability, verified) && z.uuidv4().safeParse(entry.id).success) {
+          if (await bound(root, entry.id, verified.id)) valid.push({ ...verified, login: entry.id })
+        } else if (verified.id === entry.id) valid.push(verified)
       }
       let changed = false
       for (const capability of providers) {

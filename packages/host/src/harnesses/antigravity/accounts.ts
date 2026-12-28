@@ -1,5 +1,6 @@
 import { ProbeDeferred, UsageProbes } from "../usage-probes.js"
 import type { AccountUsage } from "../../contracts/accounts.js"
+import { createHash } from "node:crypto"
 import { existsSync } from "node:fs"
 import { readdir, readFile, rm, stat } from "node:fs/promises"
 import { homedir } from "node:os"
@@ -124,7 +125,6 @@ async function managedSignIns(root: AccountRoot, selection: string | null): Prom
     if (kind) account.kind = kind.kind
     if (kind?.kind === "agent-platform") {
       account.label = `${kind.project} · ${kind.location}`
-      account.identity = `agent-platform:${kind.project}:${kind.location}:${kind.credentials ?? "adc"}`
       if (!kindSignedIn(kind, appData, signInFile(env, name))) account.signedOut = true
       accounts.push(account)
       continue
@@ -298,13 +298,16 @@ export function antigravityAccounts(root: AccountRoot, secrets: Secrets) {
       return {}
     },
     deviceAccounts: {
+      opaque: "chain",
       async read(name) {
         if (name === "default" || (await readAccountKind(root.dir("antigravity", name)))?.kind === "agent-platform") return null
         const raw = await readOptionalFile(signInFile(childProcessEnv(process.env), name))
         if (!raw) return null
         // Only the source has the refresh token. Application Default Credentials and service key paths stay local.
-        const payload = DeviceSignIn.parse(JSON.parse(raw))
-        return { payload, label: payload.id_token_email, expiresAt: instant(payload.token.expiry) }
+        const contents = JSON.parse(raw)
+        const payload = DeviceSignIn.parse(contents)
+        const refresh = RenewableToken.safeParse(contents).data?.token.refresh_token
+        return { payload, label: payload.id_token_email, expiresAt: instant(payload.token.expiry), ...(refresh && { renewalFingerprint: createHash("sha256").update(refresh).digest("hex") }) }
       },
       identity(payload) {
         const parsed = DeviceSignIn.safeParse(payload)
