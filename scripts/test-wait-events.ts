@@ -11,6 +11,7 @@ const signals: AbortSignal[] = []
 const answers: Array<(words: string) => void> = []
 let duringRead = () => {}
 let offline = false
+let duringAsk = (_signal: AbortSignal) => {}
 let now = Date.now()
 let reviewed: number | undefined
 const world = new AgentsWorld({
@@ -22,7 +23,8 @@ const world = new AgentsWorld({
     checks.push(end)
     return true
   },
-  watchDeviceAsk: async (_, _device, _ask, end) => {
+  watchDeviceAsk: async (_, _device, _ask, end, signal) => {
+    duringAsk(signal)
     if (offline) throw new Error("offline")
     answers.push(end)
     return true
@@ -106,6 +108,29 @@ try {
   assert.equal(fired?.state, "fired")
   assert.match(fired!.fired!.text, /reviewer approved/)
   assert.doesNotMatch(fired!.fired!.text, /duplicate/)
+  const failures: string[] = []
+  for (const when of ["any", "all"] as const) {
+    const count = checks.length
+    duringAsk = () => checks[count]?.("finished before device read")
+    const result = await start([ask, check], when)
+    if (when === "any" && !("outcome" in result && result.outcome === "already-done")) failures.push(when)
+    if (when === "all" && !current()?.met["check:quick"]) failures.push(when)
+  }
+  await world.agents.turnWait(apex.caller, { action: "cancel" })
+  const queued = await start([check])
+  assert.ok("outcome" in queued && queued.outcome === "armed")
+  const count = checks.length
+  await world.restart()
+  await world.agents.turnWaits.settled()
+  if (checks.length !== count || !world.store.turnWait(queued.wait)?.fired?.text.includes("unknown")) failures.push("unbound restore")
+  let pending: AbortSignal | undefined
+  duringAsk = signal => {
+    pending = signal
+    world.agents.dispose()
+  }
+  const stopped = await start([ask])
+  if (!pending?.aborted || !("refused" in stopped) || current()) failures.push("shutdown")
+  assert.deepEqual(failures, [])
   console.log("Wait setup preserves early events and isolates replaced, cancelled and refused subscriptions")
 } finally {
   await world.close()

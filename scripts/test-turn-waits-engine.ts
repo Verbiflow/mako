@@ -58,7 +58,8 @@ try {
     if (!askWaiting || device !== "studio" || ask !== "ask-1") return false
     askEnds.push(onEnd)
     return true
-  }, watchCheck: async (_conversation, _tier, onEnd) => {
+  }, watchCheck: async (_conversation, _tier, onEnd, _signal, item) => {
+    item.startedAt ??= now()
     if (!checkRunning) return false
     checkEnds.push(onEnd)
     return true

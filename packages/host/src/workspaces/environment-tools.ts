@@ -2253,6 +2253,7 @@ export function environmentTools(deps: Deps): EnvironmentTools {
             onEnd(`Couldn't confirm the requested ${tier} check. Verify the run with app_status.`)
             return
           }
+          item.startedAt = run.startedAt
           listen(run)
           if (activeChecks.get(slot) !== run) finishCheck(app, tier, run)
         }, () => {

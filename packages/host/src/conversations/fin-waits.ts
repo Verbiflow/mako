@@ -99,6 +99,7 @@ export class FinWaits {
   private readonly deliveries: FinDeliveries
   private readonly turns: FinTurns
   private readonly engine: FinWaitsEngine
+  private readonly shutdown = new AbortController()
   private readonly events = new Map<string, WaitEvents>()
   private readonly waiters = new Set<() => void>()
 
@@ -364,13 +365,26 @@ export class FinWaits {
     if (twice && "run" in twice) return { refused: "invalid", why: `“${commandWords(twice.run)}” is running already, started in your shell, so it wasn't started again. Stop that one first and call this again, or wait with {passes: "<script>"} on what it leaves.` }
     const checked = scripts.length ? await this.waitScripts.check(conversation, scripts, allowed) : undefined
     if (checked && "refused" in checked) return checked
+    const stopped = { refused: "unavailable", why: "The host stopped during setup. Verify the wait and any command outcomes before continuing." } as const
+    if (this.shutdown.signal.aborted) return stopped
     using events = new WaitEvents()
+    // Register every local check before a device read can outlive its run. Keep the caller's display order.
+    const checks = asked.flatMap((on, index) => {
+      if (!("check" in on)) return []
+      const item: WatchedItem = { kind: "check", tier: on.check, ...(on.target && { target: on.target }) }
+      found.set(index, item)
+      return [this.observe(conversation, item, events, met)]
+    })
+    if (checks.length) {
+      const refusal = (await Promise.all(checks)).find(result => result !== undefined)
+      if (refusal) return refusal
+      if (this.shutdown.signal.aborted) return stopped
+    }
     for (const [index, on] of asked.entries()) {
-      if (!("check" in on || "ask" in on)) continue
-      const item: WatchedItem = "check" in on
-        ? { kind: "check", tier: on.check, ...(on.target && { target: on.target }) }
-        : { kind: "device", device: on.device, ask: on.ask }
+      if (!("ask" in on)) continue
+      const item: WatchedItem = { kind: "device", device: on.device, ask: on.ask }
       const refusal = await this.observe(conversation, item, events, met)
+      if (this.shutdown.signal.aborted) return stopped
       if (refusal) return refusal
       found.set(index, item)
     }
@@ -383,6 +397,7 @@ export class FinWaits {
       // A review during another lookup counts, even if it predates the eventual arm.
       if (!on.until || on.until === "review") item.since = since
       const reading = await this.pullWaits.readOnce(item, conversation)
+      if (this.shutdown.signal.aborted) return stopped
       if (reading === "unavailable") return { refused: "unavailable", why: `This host can't watch ${item.pull}. Read its state with pull_request_status and number ${ref.number}.` }
       if (!reading) notices.push(`Couldn't read ${item.pull}. Mako retries and reports an unknown outcome after ${PULL_READ_FAILED_MS / 60_000} minutes of continuous read failures.`)
       else if (reading.state === "open" && !reading.checks.length && (!item.until || item.until === "checks"))
@@ -409,11 +424,15 @@ export class FinWaits {
         if (!this.deps.commandAsk) return { refused: "access", why: "This Thread's access asks before a command, and this host can't ask for a wait's: run it in your shell instead." }
         return { outcome: "asked", ask: this.deps.commandAsk.raise(conversation, { kind: "command", why: description, commands: checked.ask, wait: JSON.stringify(input) }), next: AFTER_WAIT.asked }
       }
-      const running = await this.waitScripts.prepare(conversation, thread, checked, { allowed, description, started: receipt?.started })
+      const running = await this.waitScripts.prepare(conversation, thread, checked, { allowed, description, signal: this.shutdown.signal, started: receipt?.started })
       if ("refused" in running) return running
       prepared = running
       for (const [index, item] of running.items) found.set(index, item)
       Object.assign(met, running.met)
+    }
+    if (this.shutdown.signal.aborted) {
+      await prepared?.abandon()
+      return stopped
     }
     const named = this.waitNames(apex, asked, found)
     if ("refused" in named) {
@@ -510,7 +529,7 @@ export class FinWaits {
 
   /** Each callback belongs to this registration, even when its replacement names the same tier or ask. */
   private async observe(conversation: string, item: WatchedItem, events: WaitEvents, met: Record<string, TurnWaitMet>) {
-    const { signal } = events.controller
+    const signal = AbortSignal.any([events.controller.signal, this.shutdown.signal])
     const key = turnWaitItemKey(item)
     let heard = false
     const end = (words: string) => {
@@ -540,6 +559,7 @@ export class FinWaits {
   }
 
   stopEvents(): void {
+    this.shutdown.abort()
     for (const events of this.events.values()) events.controller.abort()
     this.events.clear()
   }
@@ -589,12 +609,17 @@ export class FinWaits {
   private rewatch(wait: TurnWait, meanwhile: string): void {
     const items = wait.items.filter((item): item is WatchedItem =>
       (item.kind === "device" || item.kind === "check") && !wait.met[turnWaitItemKey(item)])
-    if (!items.length) return
+    if (!items.length || this.shutdown.signal.aborted) return
     this.events.get(wait.conversation)?.controller.abort()
     const events = new WaitEvents()
     events.id = wait.id
     this.events.set(wait.conversation, events)
     for (const item of items) {
+      if (events.controller.signal.aborted) break
+      if (item.kind === "check" && item.startedAt === undefined) {
+        this.turnWaits.met(wait.id, item, `The outcome of ${turnWaitItemWords(item)} is unknown. Verify the original run with app_status before continuing.`)
+        continue
+      }
       void this.observe(wait.conversation, item, events, wait.met).then((failure) => {
         if (!failure || events.controller.signal.aborted) return
         const words = failure.refused === "never" && item.kind === "check"

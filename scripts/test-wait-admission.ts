@@ -12,6 +12,7 @@ const root = mkdtempSync(join(tmpdir(), "wait-admission-"))
 let subscriptions = 0
 let finish: ((words: string) => void) | undefined
 let closed = false
+let shutdown = false
 let reads = 0
 let starts = 0
 let interrupted: "spawn" | "ack" | undefined
@@ -40,6 +41,7 @@ const world = new AgentsWorld({
   },
   readPull: async () => {
     reads++
+    if (shutdown) world.agents.dispose()
     finish?.("check finished during setup")
     return closed ? { state: "closed", url: "https://example.com/owner/repo/pull/2", checks: [], reviews: [] } : null
   },
@@ -120,6 +122,11 @@ try {
   await world.restart()
   assert.deepEqual(await wait({ ...mixed, clientKey: "valid-mixed" }), completed)
   assert.deepEqual({ subscriptions, reads, starts }, { subscriptions: 2, reads: 2, starts: 6 })
+  shutdown = true
+  const stopped = await wait({ ...mixed, clientKey: "shutdown" })
+  assert.ok("refused" in stopped && stopped.refused === "unavailable")
+  assert.equal(starts, 6, "shutdown during a PR read cannot dispatch the following command")
+  assert.equal(world.store.waitStart(turnWaitId(conversation, "shutdown")), undefined)
 } finally {
   await world.close()
   rmSync(root, { recursive: true, force: true })

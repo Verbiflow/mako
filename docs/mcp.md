@@ -651,6 +651,11 @@ answer from each subscription during setup. With `any`, an early answer can fini
 the saved wait includes the answers already received, even without a deadline. Only that wait can hear subsequent
 answers. Cancelling, replacing or finishing it retires those listeners, as does leaving setup without a new wait.
 
+The host registers checks before reading device answers, regardless of the order in the request.
+Stopping the host aborts pending subscriptions and prevents further dispatch or arming from that setup.
+If a queued check had no start time saved when the host stopped, the restored wait reports its outcome
+as unknown. A later run in the same slot cannot supply its result.
+
 An app has one check slot per tier. Wait for one full target at a time. A failed device read leaves the outcome
 unknown. Retry observation of the same ask when connected and verify the outcome before repeating an action.
 
