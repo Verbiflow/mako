@@ -30,6 +30,8 @@ export interface DeviceAccounts {
   isImported(harness: string, account: string): Promise<boolean>
 }
 
+type LocalSignIn = CloudSignInExport & { renewalFingerprint?: string }
+
 export interface DeviceAccountAdapter {
   /** Use local metadata where the Settings list would start a process or ask a server. */
   list?(): Promise<HarnessAccount[]>
@@ -37,7 +39,7 @@ export interface DeviceAccountAdapter {
   opaque?: DeviceAccount["kind"]
   /** Only a default backed by the actual saved credential can resolve a shared choice. */
   savedDefault?(): Promise<boolean>
-  read(name: string): Promise<(CloudSignInExport & { renewalFingerprint?: string }) | null>
+  read(name: string): Promise<LocalSignIn | null>
   identity(payload: CloudSignInPayload): { kind: DeviceAccount["kind"]; principal: string; payload: CloudSignInPayload; expiresAt: string | null } | null
   /** Fields a renewal actually replaces when profile metadata lives separately. */
   access?(payload: CloudSignInPayload): JsonValue
@@ -161,13 +163,13 @@ export async function deviceCredentialMatches(capability: SelectableAccountCapab
 async function read(capability: SelectableAccountCapability, row: Pick<HarnessAccount, "name" | "email">): Promise<LocalEntry | null> {
   try {
     const { name } = row
-    const value = isApiKeyAccount(name) && capability.cloudSignIn?.keySignIn
+    const value: LocalSignIn | null | undefined = isApiKeyAccount(name) && capability.cloudSignIn?.keySignIn
       ? await capability.cloudSignIn.keySignIn(name)
       : await capability.deviceAccounts?.read(name)
     if (!value) return null
     const signIn = CloudSignInSchema.parse({ payload: value.payload, expiresAt: value.expiresAt, harness: capability.provider, label: value.label ?? row.email ?? null })
     const entry: LocalEntry | null = identify(capability, name, signIn)
-    if (entry && "renewalFingerprint" in value && typeof value.renewalFingerprint === "string") entry.renewalFingerprint = value.renewalFingerprint
+    if (entry && value.renewalFingerprint) entry.renewalFingerprint = value.renewalFingerprint
     return entry
   } catch {
     // An invalid credential file can appear verbatim in a parser error.
