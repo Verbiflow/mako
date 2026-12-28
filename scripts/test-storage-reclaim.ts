@@ -350,7 +350,7 @@ test("the disk budget frees what is expendable now, oldest first, until the disk
   assert.equal(events.length, 1)
   const notice = events[0]
   assert.ok(notice?.type === "notice" && notice.level === "info", "told, not warned")
-  assert.match(notice.message, /Mako freed 27\.0 GB: 1 worktree, 2 Threads' scratch/)
+  assert.match(notice.message, /Mako freed about 27\.0 GB: 1 worktree, 2 Threads' scratch/)
   assert.deepEqual(notice.action, { label: "See what went", does: "open-storage" })
   const report = storage.report()
   assert.equal(report.reclaims[0]?.trigger, "low disk")

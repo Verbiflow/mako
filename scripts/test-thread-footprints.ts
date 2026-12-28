@@ -216,11 +216,13 @@ test("a big quiet Thread first measured is taken as it stands, without a crossin
   assert.deepEqual(await footprints.pass(), [])
 })
 
-test("the person's notice names the Threads that crossed in one sentence, and says nothing is removed", () => {
+test("the person's notice names the Threads that crossed in one sentence, and distinguishes sizes from savings", () => {
   const crossing = (title: string, gb: number, worktree = 0) => ({ footprint: { thread: id(), title, bytes: gb * GB, parts: { scratch: (gb - worktree) * GB, data: 0, worktree: worktree * GB }, largest: [], measuredAt: 0, step: footprintStep(gb * GB) } })
+  const partial = crossing("Linked", 22)
+  assert.match(footprintNoticeWords([{ footprint: { ...partial.footprint, partial: true } }]), /22.0 GB \(partial\)/)
   assert.equal(footprintNoticeWords([crossing("Render the trailer", 21.4, 3.2)]),
-    "Render the trailer now keeps 21.4 GB on this Mac (scratch 18.2 GB, worktree 3.2 GB). Mako removes nothing unless you choose to.")
+    "Estimated storage on this Mac: Render the trailer 21.4 GB (scratch 18.2 GB, worktree 3.2 GB). Removing shared files may free less.")
   assert.equal(footprintNoticeWords([crossing("Render the trailer", 41), crossing("Rust port", 20.5), crossing("", 22), crossing("Stems", 20.1), crossing("Maps", 20.2)]),
-    "Render the trailer now keeps 41.0 GB, Rust port 20.5 GB, A Thread 22.0 GB, and 2 more on this Mac. Mako removes nothing unless you choose to.",
+    "Estimated storage on this Mac: Render the trailer 41.0 GB, Rust port 20.5 GB, A Thread 22.0 GB, and 2 more. Removing shared files may free less.",
     "several in one pass: one notice, the first three named")
 })

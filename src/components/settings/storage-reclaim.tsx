@@ -202,10 +202,10 @@ export function Biggest({ plan }: { plan: ReclaimPlan }) {
 
 const TRIGGERS = { person: "when you asked", "low disk": "when the disk ran low", done: "from Done Threads' build output" } satisfies Record<ReclaimOutcome["trigger"], string>
 
-/** "Freed 41.2 GB when you asked, just now: 12 folders removed, 1 kept (in use)." */
+/** "Freed about 41.2 GB when you asked, just now: 12 folders removed, 1 kept (in use)." */
 function reclaimLine(outcome: ReclaimOutcome): string {
   const kept = outcome.kept.length ? `, ${plural(outcome.kept.length, "folder")} kept (${outcome.kept[0]!.reason.replace(/\.$/, "").toLowerCase()})` : ""
-  return `Freed ${formatBytes(outcome.freedBytes)} ${TRIGGERS[outcome.trigger]}, ${formatAgo(outcome.at)}: ${plural(outcome.removed.length, "folder")} removed${kept}.`
+  return `Freed about ${formatBytes(outcome.freedBytes)} ${TRIGGERS[outcome.trigger]}, ${formatAgo(outcome.at)}: ${plural(outcome.removed.length, "folder")} removed${kept}.`
 }
 
 /** The latest removals, the person's and the low-disk pass's, newest first. */

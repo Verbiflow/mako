@@ -89,18 +89,18 @@ export function footprintAgentLine(footprint: Pick<ThreadFootprint, "bytes" | "p
   const largest = footprint.largest.slice(0, 3).map((entry) => `${entry.path} (${gigabytes(entry.bytes)})`).join(", ")
   const { sharing } = footprint
   return [
-    `Storage: this Thread's own files on this computer reached ${footprint.partial ? "at least " : "about "}${gigabytes(footprint.bytes)} (${footprintPartsWords(footprint.parts)}).`,
+    `Storage: this Thread's own files on this computer reached ${footprint.partial ? "a partial estimate of " : "about "}${gigabytes(footprint.bytes)} (${footprintPartsWords(footprint.parts)}).`,
     footprint.lengths ? "This counts file lengths. Disk space recovered may differ." : "Shared blocks count toward this estimate. Removing files may free less.",
-    sharing ? `Of ${gigabytes(sharing.covered)} checked for sharing, about ${gigabytes(sharing.privateBytes)} was private file data.` : "",
+    sharing && sharing.covered >= GIB / 10 ? `Of ${gigabytes(sharing.covered)} checked for sharing, about ${gigabytes(sharing.privateBytes)} was private file data.` : "",
     largest ? `Largest: ${largest}.` : "",
     "Delete with your shell what your work no longer needs (old builds, downloaded models, renders) and keep what it still uses.",
     `You'll hear this again only past ${gigabytes(nextFootprintStep(footprint.step))}.`,
   ].filter(Boolean).join(" ")
 }
 
-/** "Fixing renders keeps 24.1 GB, Audio stems 21.3 GB": each Thread by its own footprint. */
-function threadsWords(footprints: readonly Pick<ThreadFootprint, "title" | "bytes">[], verb?: string): string {
-  return footprints.map((footprint, index) => `${footprint.title?.trim() || "A Thread"}${verb && !index ? ` ${verb}` : ""} ${gigabytes(footprint.bytes)}`).join(", ")
+/** The estimate can include blocks shared with other files, even when all names in a Thread were counted. */
+function threadsWords(footprints: readonly Pick<ThreadFootprint, "title" | "bytes" | "partial">[]): string {
+  return footprints.map((footprint) => `${footprint.title?.trim() || "A Thread"} ${gigabytes(footprint.bytes)}${footprint.partial ? " (partial)" : ""}`).join(", ")
 }
 
 /**
@@ -112,7 +112,7 @@ export function footprintNoticeWords(crossings: readonly Pick<FootprintCrossing,
   const more = crossings.length > shown.length ? `, and ${crossings.length - shown.length} more` : ""
   const [only] = crossings.length === 1 ? shown : []
   const parts = only ? footprintPartsWords(only.parts) : ""
-  return localWords(`${threadsWords(shown, "now keeps")}${more} on this Mac${parts ? ` (${parts})` : ""}. Mako removes nothing unless you choose to.`)
+  return localWords(`Estimated storage on this Mac: ${threadsWords(shown)}${more}${parts ? ` (${parts})` : ""}. Removing shared files may free less.`)
 }
 
 /**
@@ -124,7 +124,7 @@ export function diskNoticeBytes(totalBytes: number): number {
 }
 
 /** The low-disk notice in the computer's words (`words`, else `localWords`' own), naming the Threads that keep the most here. */
-export function diskNoticeWords(freeBytes: number, biggest: readonly Pick<ThreadFootprint, "title" | "bytes">[], words: ComputerWords = localComputerWords()): string {
+export function diskNoticeWords(freeBytes: number, biggest: readonly Pick<ThreadFootprint, "title" | "bytes" | "partial">[], words: ComputerWords = localComputerWords()): string {
   const named = biggest.slice(0, 3)
-  return computerWords(`This Mac has ${gigabytes(freeBytes)} free.${named.length ? ` The Threads keeping the most: ${threadsWords(named)}.` : ""}`, words)
+  return computerWords(`This Mac has ${gigabytes(freeBytes)} free.${named.length ? ` Largest Threads by estimated size: ${threadsWords(named)}.` : ""}`, words)
 }
