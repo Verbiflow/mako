@@ -1,11 +1,11 @@
 import { mkdir, rm } from "node:fs/promises"
 import { join } from "node:path"
 import { z } from "zod"
+import { FileLockBusyError, withFileLock } from "../base/file-lock.js"
 import { hostWarn } from "../base/host-log.js"
 import { publishFile } from "../base/published-files.js"
 import type { AccountUsage } from "../contracts/accounts.js"
 import { readOptionalFile, type AccountRoot } from "./accounts-common.js"
-import { withFolderLock } from "./cloud-sign-in.js"
 
 type PrepareProbe = (claim: () => Promise<boolean>) => Promise<AccountUsage | null>
 
@@ -27,6 +27,7 @@ export class ProbeDeferred extends Error {
 const Receipt = z.lazy(() => z.discriminatedUnion("state", [
   z.object({ state: z.literal("uncertain") }),
   z.object({ state: z.literal("refused") }),
+  z.object({ state: z.literal("replaced") }),
   z.object({ state: z.literal("deferred"), retryAt: z.number(), delay: z.number() }),
 ]))
 
@@ -56,17 +57,32 @@ export class UsageProbes {
     } catch { return true }
   }
 
-  /** A live claim or a retry delay is not a reason to replace a login. */
-  async needsSignIn(fingerprint: string): Promise<boolean> {
-    const file = this.file(fingerprint)
+  /** The OS drops this lock on exit. A suspended owner keeps it, even past a wake or clock jump. */
+  private async exclusive<T>(file: string, work: () => Promise<T>): Promise<T | null> {
     try {
-      const last = await this.receipt(file)
-      if (!last || last.state === "deferred" || this.refreshing(fingerprint)) return false
-      return await withFolderLock(file + ".lock", 60_000, async () => {
+      return await withFileLock(file + ".owner", work, { waitMs: -1 })
+    } catch (error) {
+      if (error instanceof FileLockBusyError) return null
+      throw error
+    }
+  }
+
+  /** A live claim or a retry delay is not a reason to replace a login. */
+  async recovery(fingerprint: string) {
+    try {
+      if (this.refreshing(fingerprint)) return null
+      const file = this.file(fingerprint)
+      if (!await this.receipt(file)) return null
+      return await this.exclusive(file, async () => {
         const current = await this.receipt(file)
-        return !!current && current.state !== "deferred" && this.mayRefresh?.(fingerprint) !== false
-      }, 0) ?? false
-    } catch { return false }
+        if (!current || current.state === "deferred" || this.mayRefresh?.(fingerprint) === false) return null
+        return current.state
+      })
+    } catch { return null }
+  }
+
+  async needsSignIn(fingerprint: string): Promise<boolean> {
+    return !!await this.recovery(fingerprint)
   }
 
   private file(fingerprint: string): string {
@@ -105,7 +121,7 @@ export class UsageProbes {
     await mkdir(this.folder, { recursive: true, mode: 0o700 })
     const file = this.file(fingerprint)
     const save = (receipt: z.infer<typeof Receipt>) => publishFile(file, JSON.stringify(receipt), { mode: 0o600 })
-    return await withFolderLock(file + ".lock", 60_000, async () => {
+    return this.exclusive(file, async () => {
       const last = await this.receipt(file)
       if (last && (last.state !== "deferred" || last.retryAt > Date.now())) return null
       let claimed = false
@@ -124,8 +140,11 @@ export class UsageProbes {
       try {
         const result = await prepare(() => pending ??= claim())
         if (!claimed) return result
-        if (result?.status === "missing-credentials" || result?.status === "stale-token") await save({ state: "refused" })
-        else if (result && result.status !== "error") await rm(file)
+        // A native writer can replace the pair even when reporting usage failed.
+        // A second profile or a restored backup must never spend the old grant again.
+        if (current && !await current()) await save({ state: "replaced" })
+        else if (result?.status === "missing-credentials" || result?.status === "stale-token") await save({ state: "refused" })
+        else if (result && result.status !== "error" && this.mayRefresh?.(fingerprint) !== false) await rm(file)
         return result
       } catch (error) {
         // A discovery deadline can end the process while the claim is still being written.
@@ -137,6 +156,6 @@ export class UsageProbes {
         } else hostWarn(this.provider, "The harness did not confirm renewal. Waiting for a new sign-in.")
         return null
       }
-    }, 0) ?? null
+    })
   }
 }

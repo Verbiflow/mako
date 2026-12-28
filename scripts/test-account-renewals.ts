@@ -145,6 +145,40 @@ try {
   await restarted.read("local", "next", "replacement", refused)
   await restarted.read("local", "next", "replacement", refused)
   assert.equal(calls, 2)
+  assert.equal(await restarted.recovery("replacement"), "refused")
+  assert.equal(await restarted.recovery("startup"), "uncertain")
+  let originalPair = true
+  await restarted.read("local", "before", "rotated", async () => {
+    originalPair = false
+    return { status: "ok", windows: [] }
+  }, async () => originalPair)
+  assert.ok(await probes.held("rotated"), "a successful rotation must fence the old grant on disk")
+  assert.equal(await restarted.recovery("rotated"), "replaced")
+  await probes.read("copy", "before", "rotated", refused)
+  assert.equal(calls, 2)
+  await restarted.prepare("local", "before", "abandoned", async claim => {
+    assert.ok(await claim())
+    probes.mayRefresh = () => true
+    await probes.read("copy", "before", "abandoned", refused)
+    now += 120_000
+    assert.equal(await probes.needsSignIn("abandoned"), false)
+    return null
+  })
+  assert.ok(await probes.needsSignIn("abandoned"))
+  await restarted.prepare("local", "before", "handoff", async claim => {
+    restarted.mayRefresh = () => false
+    assert.equal(await claim(), false)
+    return null
+  })
+  assert.equal(await probes.held("handoff"), false)
+  restarted.mayRefresh = () => true
+  await restarted.read("local", "before", "taken", async () => {
+    restarted.mayRefresh = () => false
+    return { status: "ok", windows: [] }
+  })
+  assert.equal(await probes.held("taken"), true)
+  assert.equal(await restarted.needsSignIn("taken"), false)
+  restarted.mayRefresh = () => true
   const retry = now + 120_000
   const deferred = () => restarted.read("local", "last", "busy", async () => { calls++; throw new ProbeDeferred(retry) })
   await deferred()

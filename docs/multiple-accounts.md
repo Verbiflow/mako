@@ -389,11 +389,14 @@ same login can be in use on the Mac, on a cloud machine, and in the person's own
     refresh lock (`CloudSignInMirror.hold`). Mako never refreshes it.
 - **Cloud machines never refresh.** They receive an access token with the refresh token withheld, as now, and ask the
   owner for a newer one when theirs nears expiry.
-- **Claim before sending.** The owner writes a claim (grant fingerprint, its own id, time) under the account's folder
-  with an exclusive create before it sends a refresh. A program that finds a fresh claim waits and re-reads the store.
-- **Never retry an ambiguous refresh.** If a refresh was sent and no answer came back (timeout, dropped connection),
-  the old token may already be spent. Mako re-reads the store. If no newer pair is there, the account reads Login
-  expiring with "Sign in again". Mako never resends the old token.
+- **Claim before sending.** A native probe takes a per-grant operating system lock shared by profiles.
+  It publishes a receipt under `.renewals/<harness>` before dispatch. The lock ends on process exit.
+  The receipt survives exit, sleep, clock changes and removing an account. Keep these files with the
+  account root when backing it up. They contain no credentials.
+- **Never retry an ambiguous refresh.** A lost answer leaves an uncertain receipt. A refusal and an
+  observed replacement have separate receipts. All three keep the old grant out of later probes and
+  transfers. The next read uses the current native store, so a late replacement with a new grant
+  works without clearing the old receipt. A second copy of the old grant stays blocked.
 
 For a named Codex login, Mako reads ordinary limits and reset credits in a temporary Codex home
 with access only. A failed limits read cannot block the next renewal. Within ten minutes of expiry,
