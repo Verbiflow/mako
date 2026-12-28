@@ -31,10 +31,16 @@ export function chosenKey(device: string, harness: string): string {
 const INSTALL_POLL_MS = 3_000
 const INSTALL_MOST_MS = 10 * 60_000
 
+const latestRead = new Map<string, symbol>()
+
 /** Reads the device's harnesses now; undefined when it couldn't be asked, its last reading kept. */
 export async function readDeviceHarnesses(device: string): Promise<PlaceHarnesses | undefined> {
   if (!hasBridge()) return undefined
+  const request = Symbol()
+  latestRead.set(device, request)
   const read = await getMako().deviceHarnesses(device).catch(() => undefined)
+  if (latestRead.get(device) !== request) return deviceHarnessesStore.get().byDevice[device]
+  latestRead.delete(device)
   if (!read) return undefined
   const { byDevice, installing } = deviceHarnessesStore.get()
   const done = Object.keys(installing).filter((key) => key.startsWith(`${device}\0`) && read.harnesses.some((each) => chosenKey(device, each.harness) === key && each.installed))

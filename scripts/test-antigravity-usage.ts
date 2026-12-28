@@ -157,6 +157,7 @@ esac
   assert.deepEqual(await readAgyUsage(env("signed-in"), unread), read.kind === "read" && read.usage)
   assert.equal((await readFile(calls, "utf8")).trim(), "usage --json|true", "agy is asked for JSON, its updater held back")
   assert.deepEqual(await readAgyUsage(env("signed-out"), unread), { status: "unavailable", detail: "Antigravity shows quota for a Google sign-in." })
+  assert.deepEqual(await readAgyUsage(env("signed-out"), unread, undefined, true), { status: "missing-credentials" })
   assert.deepEqual(await readAgyUsage(env("broken"), unread), { status: "error", detail: "Error: something else went wrong" })
   assert.deepEqual(await readAgyUsage(env("other"), unread), { status: "unavailable", detail: "Antigravity manages this account's limits." })
   assert.deepEqual(seen, ["{models: array}"], "only output Mako can't read is handed to the log")

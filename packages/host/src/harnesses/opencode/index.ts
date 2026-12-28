@@ -5,7 +5,7 @@ import { stagedAttachmentsFolder } from "../../base/host-environment.js"
 import { byDefault, harnessLacks, implemented } from "../live-capabilities.js"
 import { makosOwn, native, shownAs, TOOL_ROWS } from "../../contracts/harness-features.js"
 import { cloudAvailable } from "../../contracts/cloud-placement.js"
-import { openCodeAccountCapability } from "./accounts.js"
+import { openCodeAccounts } from "./zen.js"
 import { createOpenCodeLiveDriver } from "./live-declared.js"
 import { openCodeMcpSource } from "./mcp.js"
 import { openCodeNativeRunner } from "./native-runner.js"
@@ -44,7 +44,7 @@ export const installOpenCode: ProviderModule = (host, context) => {
       missedCalls: harnessLacks("OpenCode's steps never say they left a call out."),
       resetCredits: harnessLacks("OpenCode's providers report no reset credits to it."),
       balance: harnessLacks("OpenCode runs on the person's provider keys and reports no balance."),
-      limitSwitch: harnessLacks("OpenCode keeps its logins in its own database, one per model provider; Mako reads them but never switches them, since a second login would split its session store."),
+      limitSwitch: implemented("A refused turn can offer another saved Zen key or the terminal account."),
       toolSpend: harnessLacks("OpenCode reports tokens per step, one model call that reads every tool result before it; its tool parts carry no tokens."),
     },
     rendering: {
@@ -77,7 +77,7 @@ export const installOpenCode: ProviderModule = (host, context) => {
       codeMode: { mako: TOOL_ROWS },
     },
     severalAccounts: {
-      several: { kind: "unsupported", reason: "OpenCode keeps one login per model provider in its own database and uses them all at once; Mako reads them and never chooses one." },
+      several: { kind: "supported", isolation: { kind: "separate-stores", via: "Zen keys use OPENCODE_API_KEY over a session database separate from the terminal and its provider logins." } },
       limits: {
         refusal: "`provider.rate-limit` and `provider.quota` events, and a refused turn's words.",
         reading: "Claude's or ChatGPT's OAuth usage for that provider's login; a key has no plan to read.",
@@ -107,7 +107,7 @@ export const installOpenCode: ProviderModule = (host, context) => {
     }),
     decoder: { provider: "opencode", load: async () => (await import("./decoder-source.js")).openCodeDecoderSource },
     profile: openCodeProfileLoader(servers, versions),
-    accounts: openCodeAccountCapability(context.stores),
+    accounts: openCodeAccounts(context.stores, host.accounts.root, context.secrets.secrets),
     acp: lacks("Runs on OpenCode’s native API"),
     nativeRunner: openCodeNativeRunner(context.stores, versions),
     oneShot: notBuilt("`opencode run` keeps a session and runs its tools, and its own sessions title themselves. Its Threads are titled, and suggested a next prompt, through another harness's one-shot or the person's API key."),

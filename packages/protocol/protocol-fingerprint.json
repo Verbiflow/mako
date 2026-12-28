@@ -4,7 +4,7 @@
       "PROTOCOL_VERSION": 1,
       "LINK_VERSION": 46
     },
-    "sha256": "5703241cab5c181daeacaa83b10ce6fa6602ffe4d377e8f01545c1dc41d9d589",
+    "sha256": "155c541ad7caa809652443bc42e2d3885aee6b4b6e771cfc1c1c52db7d742234",
     "keys": {
       "access-choices:ACCESS_CHOICES_MAX": "e29c9c180c6279b0",
       "access-choices:ACCESS_CHOICES_PATH": "6760ec130fb00f9a",
@@ -459,8 +459,8 @@
       "device-runs:ApiRunHandedSchema": "520c9d20d4bc65c2",
       "device-runs:ApiRunStartSchema": "9684fb3e26dffa82",
       "device-runs:ApiRunStartedSchema": "676f72a0fd4aa2cc",
-      "device-sign-ins:DeviceSignInsReadSchema": "5cacbac520480a2f",
-      "device-sign-ins:DeviceSignInsWriteSchema": "b59420b1be9d38f3",
+      "device-sign-ins:DeviceSignInsReadSchema": "35c21f989689b885",
+      "device-sign-ins:DeviceSignInsWriteSchema": "024b6cf7da91f18e",
       "device-trust:CarriedAuthSchema": "b4f763765a7952ff",
       "device-trust:DEVICE_CAPABILITIES[0]": "5e87f618bd8837e8",
       "device-trust:DEVICE_CAPABILITIES[1]": "5227e558b8d53535",
@@ -1082,7 +1082,7 @@
     },
     "compatibleChanges": [
       {
-        "sha256": "5703241cab5c181daeacaa83b10ce6fa6602ffe4d377e8f01545c1dc41d9d589",
+        "sha256": "155c541ad7caa809652443bc42e2d3885aee6b4b6e771cfc1c1c52db7d742234",
         "reason": "A Session in a quiet note or a cloud checkpoint may name the folder it opens in on the machine. A device sends it only to a gateway whose enrolled frame says cloudPlace, which none has said yet, so no gateway that can't read it is sent one; a gateway that says it reads this package's schemas. A record without it still reads. Proved by test:protocol's 'a Session of a note or a cloud checkpoint may name its folder on the machine, and nowhere else', and test-cloud-account's 'a quiet note names where a machine holds a folder it can't make only to a gateway that says it continues from there', which also covers a gateway at 46 that doesn't say it."
       }
     ]

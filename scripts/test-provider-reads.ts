@@ -138,6 +138,10 @@ try {
   assert.equal(providerStore.get().contexts[providerProfileKey("switch", "/account")]?.settings?.model, "current")
   assert.equal(reads.readings().activeKeys, 0)
   assert.equal(reads.readings().pending, 0)
+  reply = Promise.resolve(profile("switch", "work-model"))
+  await providers.load("switch", true, "/account", "work")
+  assert.equal(providerStore.get().contexts[providerProfileKey("switch", "/account", "work")]?.settings?.model, "work-model")
+  assert.equal(providerStore.get().profiles.switch?.settings?.model, "current", "other Threads keep the default")
   console.log("provider readers: a window's start asks no harness, the picker asks each once, nothing reads on a clock or a focus, failed reads back off unforced, and explicit calls, reconnect and the account fence pass")
 } finally {
   reads.dispose(); mock.timers.reset(); mock.restoreAll()

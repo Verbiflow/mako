@@ -537,6 +537,12 @@ try {
       takeKey: async (harness: CloudSignInHarness) => { elsewhere.calls.push(`take ${harness}`); return elsewhere.put.has(harness) ? { kind: "saved" as const, key: AGY_KEY } : null },
     }
     const secondSync = new CloudSignInSync({ accounts: there.accounts, capabilities: there.registry, store, dataRoot: join(second, "data"), onChange: () => {} })
+    const limited = there.registry.get("antigravity")
+    assert.ok(limited?.mode === "selectable")
+    limited.keyRequiresSelection = true
+    await secondSync.check()
+    assert.ok(!elsewhere.calls.includes("take antigravity"), "a restricted key cannot replace the terminal login")
+    delete limited.keyRequiresSelection
     let taken = await secondSync.check()
     assert.ok(elsewhere.calls.includes("take antigravity"))
     assert.equal(row(taken, "antigravity")?.status, "sent")

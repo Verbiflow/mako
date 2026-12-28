@@ -496,8 +496,8 @@ function SwitchButton({
         account.removing
           ? "This account is being removed"
           : account.active
-            ? `Every ${label} session uses this account`
-            : `Switch every ${label} session to ${accountIdentity(account)}`
+            ? `New ${label} Threads use this account`
+            : `Use ${accountIdentity(account)} for new ${label} Threads`
       }
       onClick={() => {
         if (!account.active && !account.removing) void accountActions.select(account.harness, account.name)

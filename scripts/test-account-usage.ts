@@ -1042,30 +1042,24 @@ assert.deepEqual(claudeRateLimitWindow({ status: "allowed_warning", rateLimitTyp
   for (const outcome of outcomes) assert.notEqual(parseResetOutcome({ outcome }), null, `${outcome} is an answer Mako knows`)
 }
 
-// OpenCode's logins are all in use at once, one per model provider: none is "the account in use", so a spent Claude
-// login never reads as OpenCode at its limit for a session on another provider's model.
+// A sole terminal login still names the provider whose limit was read, even beside a saved Zen key.
 {
   const capability = providerHost.accountCapabilities.get("opencode")!
-  assert.equal(capability.mode, "observed")
-  const now = Date.now()
+  assert.equal(capability.mode, "selectable")
   const logins: HarnessAccount[] = [
-    { harness: "opencode", name: "anthropic", providerId: "anthropic", dir: "", active: true, source: "model-provider" },
-    { harness: "opencode", name: "openai", providerId: "openai", dir: "", active: true, source: "model-provider" },
+    { harness: "opencode", name: "default", providerId: "anthropic", dir: "", active: true, source: "model-provider" },
+    { harness: "opencode", name: "saved", label: "Zen", dir: "", active: false, source: "mako" },
   ]
-  const spentWindow: AccountUsage = { status: "ok", windows: [{ usedPercent: 100, windowMinutes: 300, resetsAt: now + 3_600_000 }] }
+  const spentWindow: AccountUsage = { status: "ok", windows: [{ usedPercent: 100, windowMinutes: 300, resetsAt: Date.now() + 3_600_000 }] }
   const list = mock.method(capability, "listAccounts", async () => logins)
-  const read = mock.method(capability, "accountUsage", async (name: string) => name === "anthropic" ? spentWindow : { status: "ok", windows: [] } satisfies AccountUsage)
+  const read = mock.method(capability, "accountUsage", async (name: string) => name === "default" ? spentWindow : { status: "unavailable" } satisfies AccountUsage)
   try {
-    assert.equal(await accounts.limited("opencode"), null, "no login of several is the one in use")
-    assert.ok((await accounts.standing("opencode")).every((login) => !login.spent && !login.active), "nor stands as spent or active")
-    list.mock.mockImplementation(async () => logins.slice(0, 1))
-    accounts.usage.forget("opencode", "anthropic")
-    assert.equal((await accounts.limited("opencode"))?.account, "Anthropic login", "a sole login is the one its sessions run on, named as Settings names it")
+    assert.equal((await accounts.limited("opencode"))?.account, "Anthropic login")
+    assert.ok((await accounts.standing("opencode")).every(login => login.active === (login.name === "default")))
   } finally {
     list.mock.restore()
     read.mock.restore()
-    accounts.usage.forget("opencode", "anthropic")
-    accounts.usage.forget("opencode", "openai")
+    for (const login of logins) accounts.usage.forget("opencode", login.name)
   }
 }
 

@@ -935,7 +935,7 @@ assert.deepEqual(
     ["claude", "selectable"],
     ["codex", "selectable"],
     ["cursor", "selectable"],
-    ["opencode", "observed"],
+    ["opencode", "selectable"],
     ["grok", "selectable"],
     ["devin", "selectable"],
     ["antigravity", "selectable"],

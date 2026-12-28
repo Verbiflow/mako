@@ -501,12 +501,13 @@ export function createMakoBridge(transport: BridgeTransport) {
     threadIndexOlder: (query: ThreadIndexOlder) => invokeTrustedHost<ThreadIndexPage>("mako:thread-index-older", query),
     /** How to open a hit the window doesn't list. */
     threadIndexOpen: (thread: string) => invokeTrustedHost<ThreadIndexOpen>("mako:thread-index-open", thread),
-    harnessTuning: (harness: string, cwd?: string, force?: boolean) =>
+    harnessTuning: (harness: string, cwd?: string, force?: boolean, account?: string) =>
       invokeTrustedHost<HarnessProfile>(
         "mako:harness-tuning",
         harness,
         cwd,
-        force
+        force,
+        ...account === undefined ? [] : [account]
       ),
     abortThreadRun: (path: string) =>
       invokeTrustedHost<void>("mako:thread-abort-run", path),
@@ -847,6 +848,7 @@ export function createMakoBridge(transport: BridgeTransport) {
     cloudSignOut: () => invokeTrustedHost<CloudAccount>("mako:cloud-sign-out"),
     /* Whether this Mac's harness sign-ins are shared with the account's cloud machines; `cloud-sign-ins` events follow it. */
     cloudSignIns: (mode?: "current") => invokeTrustedHost<CloudSignInsState>("mako:cloud-sign-ins", ...(mode ? [mode] : [])),
+    cloudSignInsOfflineRenewal: (approval: string, enabled: boolean) => invokeTrustedHost<CloudSignInsState>("mako:cloud-sign-ins-offline-renewal", approval, enabled),
     cloudSignInsShare: (sharing: boolean, enrollment?: string) => invokeTrustedHost<CloudSignInsState>("mako:cloud-sign-ins-share", sharing, ...(enrollment === undefined ? [] : [enrollment])),
     /* Signs this Mac's harness in with the sign-in the account already has from another device. */
     cloudSignInsTake: (harness: CloudSignInHarness) => invokeTrustedHost<CloudSignInsState>("mako:cloud-sign-ins-take", harness),
