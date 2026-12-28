@@ -534,7 +534,7 @@ export async function recoverCarryClaim(checkout: string, claim: CarryClaim): Pr
     const current = await lookup(path)
     if (!current || !matchesClaim(current, claim)) continue
     const isolated = join(folder, `retiring-${randomUUID()}`)
-    await renameExclusive(path, isolated, current, directory)
+    await claimFiles.capture(path, isolated, current, directory)
     const captured = await lookup(isolated)
     if (captured && matchesClaim(captured, claim)) await claimFiles.unlink(isolated, captured, directory)
   }
@@ -567,7 +567,7 @@ async function takeLinked(checkout: string, path: string, expected: BigIntStats,
       ...(expected.isFile() && { marker: markerVersion(expected) }),
     })
     try {
-      await renameExclusive(path, held, expected, directory)
+      await claimFiles.capture(path, held, expected, directory)
     } catch (error) {
       // A lost acknowledgement can still leave the verified live link outside its lease.
       const captured = await lstat(held, { bigint: true }).catch(() => undefined)

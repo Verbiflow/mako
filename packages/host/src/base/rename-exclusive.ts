@@ -9,12 +9,19 @@ import { windowsHelper } from "./windows-helper.js"
 import { endChildInput, writeChildInput } from "@mako/sessions/child-input"
 
 // AT_FDCWD and RENAME_NOREPLACE. Never fall back to mv, which can check then replace.
-const linux = `import ctypes, os, sys
+type Operation = "publish" | "capture" | "remove"
+const linux = `import ctypes, os, sys, stat
 move = getattr(ctypes.CDLL(None, use_errno=True), "renameat2", None)
 def identity(path):
     entry = os.lstat(path)
     return entry.st_dev, entry.st_ino
-if identity(".") + identity(sys.argv[1]) != tuple(map(int, sys.argv[3:])):
+parent = os.stat(".")
+source = os.lstat(sys.argv[1])
+if sys.argv[7] != "publish" and (parent.st_uid != os.geteuid() or stat.S_IMODE(parent.st_mode) != 0o700):
+    print(13)
+elif identity(".") + identity(sys.argv[1]) != tuple(map(int, sys.argv[3:7])):
+    print(5)
+elif sys.argv[7] != "publish" and stat.S_ISREG(source.st_mode) and (source.st_size, source.st_mtime_ns) != tuple(map(int, sys.argv[8:])):
     print(5)
 elif not sys.argv[2]:
     os.unlink(sys.argv[1])
@@ -27,12 +34,13 @@ else:
 
 // An older helper must never receive permission to move. A single ready byte
 // keeps capability negotiation and execution in the same process.
-async function windowsEntry(remove: boolean, from: string, to: string, source: BigIntStats, parent: BigIntStats): Promise<string> {
+async function windowsEntry(operation: Operation, from: string, to: string, source: BigIntStats, parent: BigIntStats): Promise<string> {
   const helper = windowsHelper()
   if (!helper) return "50"
   const command = hostCommand(helper, [
-    remove ? "unlink-claim" : "publish-at", toNamespacedPath(resolve(from)), toNamespacedPath(dirname(resolve(to))), basename(to),
+    operation === "publish" ? "publish-at" : operation === "capture" ? "claim-at" : "remove-at", toNamespacedPath(resolve(from)), toNamespacedPath(dirname(resolve(to))), basename(to),
     String(source.dev), String(source.ino), String(parent.dev), String(parent.ino),
+    ...operation === "publish" ? [] : [String(source.size), String(source.mtimeNs)],
   ], { windowsHide: true })
   return windowsPublicationResult(command)
 }
@@ -54,26 +62,30 @@ export async function renameExclusive(from: string, to: string, source?: BigIntS
   const cwd = dirname(resolve(to))
   const parent = checkedParent ?? await diskFiles.stat(cwd, { bigint: true })
   const expected = source ?? await diskFiles.lstat(from, { bigint: true })
-  return applyEntry(false, from, to, expected, parent)
+  return applyEntry("publish", from, to, expected, parent)
 }
 
 /** Remove only the claimed name in its original directory, even if its absolute path now points elsewhere. */
 export const claimFiles = {
+  capture(from: string, to: string, source: BigIntStats, parent: BigIntStats) {
+    return applyEntry("capture", from, to, source, parent)
+  },
   unlink(path: string, source: BigIntStats, parent: BigIntStats) {
-    return applyEntry(true, path, path, source, parent)
+    return applyEntry("remove", path, path, source, parent)
   },
 }
 
-async function applyEntry(remove: boolean, from: string, to: string, expected: BigIntStats, parent: BigIntStats): Promise<void> {
-  if (onMac()) return applyMacEntry(from, to, { parent, source: expected, remove })
+async function applyEntry(operation: Operation, from: string, to: string, expected: BigIntStats, parent: BigIntStats): Promise<void> {
+  const remove = operation === "remove"
+  if (onMac()) return applyMacEntry(from, to, { parent, source: expected, operation })
   let code = "ENOTSUP"
   if (onLinux()) {
-    const { stdout } = await hostCommand("/usr/bin/python3", ["-IS", "-c", linux, remove ? basename(from) : resolve(from), remove ? "" : basename(to), String(parent.dev), String(parent.ino), String(expected.dev), String(expected.ino)], { cwd: dirname(resolve(to)) })
+    const { stdout } = await hostCommand("/usr/bin/python3", ["-IS", "-c", linux, remove ? basename(from) : resolve(from), remove ? "" : basename(to), String(parent.dev), String(parent.ino), String(expected.dev), String(expected.ino), operation, String(expected.size), String(expected.mtimeNs)], { cwd: dirname(resolve(to)) })
     const result = stdout.trim()
     if (result === "0") return
     if (result !== "ENOTSUP") code = /^\d+$/.test(result) ? getSystemErrorName(-Number(result)) : "EIO"
   } else if (onWindows()) {
-    const result = await windowsEntry(remove, from, to, expected, parent)
+    const result = await windowsEntry(operation, from, to, expected, parent)
     if (result === "0") return
     switch (result) {
       case "50": code = "ENOTSUP"; break

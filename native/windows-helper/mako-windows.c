@@ -721,7 +721,39 @@ static BOOL matches_entry(HANDLE handle, const wchar_t *volume, const wchar_t *i
   return id && id == _wcstoui64(index, NULL, 10) && info.dwVolumeSerialNumber == _wcstoui64(volume, NULL, 10);
 }
 
-static DWORD change_entry(wchar_t **args, BOOL discard) {
+// Claims use a protected directory owned by this account, with access only for it and SYSTEM.
+// Inspect the open directory rather than changing permissions by name during recovery.
+static BOOL private_claim(HANDLE parent) {
+  PSID user = user_sid(), owner = NULL;
+  PACL acl = NULL;
+  PSECURITY_DESCRIPTOR descriptor = NULL;
+  if (!user || GetSecurityInfo(parent, SE_FILE_OBJECT, OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION,
+      &owner, NULL, &acl, NULL, &descriptor) != ERROR_SUCCESS) return FALSE;
+  SECURITY_DESCRIPTOR_CONTROL control = 0;
+  DWORD revision = 0;
+  BOOL valid = owner && IsValidSid(owner) && EqualSid(owner, user) && acl && IsValidAcl(acl) &&
+    GetSecurityDescriptorControl(descriptor, &control, &revision) && (control & SE_DACL_PROTECTED);
+  for (DWORD i = 0; valid && i < acl->AceCount; i++) {
+    ACE_HEADER *header = NULL;
+    ACCESS_MASK mask = 0;
+    PSID sid = NULL;
+    valid = GetAce(acl, i, (LPVOID *)&header) && read_ace(header, &mask, &sid) == ACE_ALLOW &&
+      (EqualSid(user, sid) || sid_is(sid, L"S-1-5-18"));
+  }
+  LocalFree(descriptor);
+  return valid;
+}
+
+static BOOL unchanged_claim(HANDLE source, wchar_t **args) {
+  BY_HANDLE_FILE_INFORMATION info;
+  if (!GetFileInformationByHandle(source, &info)) return FALSE;
+  if (info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) return TRUE;
+  ULONGLONG size = ((ULONGLONG)info.nFileSizeHigh << 32) | info.nFileSizeLow;
+  ULONGLONG ticks = ((ULONGLONG)info.ftLastWriteTime.dwHighDateTime << 32) | info.ftLastWriteTime.dwLowDateTime;
+  return size == _wcstoui64(args[7], NULL, 10) && ticks == _wcstoui64(args[8], NULL, 10) / 100 + 116444736000000000ULL;
+}
+
+static DWORD change_entry(wchar_t **args, BOOL claim, BOOL discard) {
   HMODULE nt = GetModuleHandleW(L"ntdll.dll");
   SetInformation assign = nt ? (SetInformation)(void *)GetProcAddress(nt, "NtSetInformationFile") : NULL;
   DosError convert = nt ? (DosError)(void *)GetProcAddress(nt, "RtlNtStatusToDosError") : NULL;
@@ -729,14 +761,15 @@ static DWORD change_entry(wchar_t **args, BOOL discard) {
   const wchar_t *leaf = args[2];
   if (!*leaf || wcspbrk(leaf, L"/\\:") || !wcscmp(leaf, L".") || !wcscmp(leaf, L"..")) return ERROR_INVALID_NAME;
   DWORD share = FILE_SHARE_READ | FILE_SHARE_WRITE;
-  HANDLE parent = CreateFileW(args[1], FILE_TRAVERSE | FILE_READ_ATTRIBUTES, share, NULL, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, NULL);
+  HANDLE parent = CreateFileW(args[1], FILE_TRAVERSE | FILE_READ_ATTRIBUTES | (claim ? READ_CONTROL : 0), share, NULL, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, NULL);
   if (parent == INVALID_HANDLE_VALUE) return GetLastError();
   HANDLE source = CreateFileW(args[0], DELETE | FILE_READ_ATTRIBUTES, share, NULL, OPEN_EXISTING,
     FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, NULL);
   DWORD result = ERROR_INVALID_DATA;
   if (source == INVALID_HANDLE_VALUE) result = GetLastError();
   else {
-    if (matches_entry(source, args[3], args[4]) && matches_entry(parent, args[5], args[6])) {
+    if (matches_entry(source, args[3], args[4]) && matches_entry(parent, args[5], args[6]) &&
+        (!claim || (private_claim(parent) && unchanged_claim(source, args)))) {
       if (discard) {
         FILE_DISPOSITION_INFO disposition = { TRUE };
         result = SetFileInformationByHandle(source, FileDispositionInfo, &disposition, (DWORD)sizeof(disposition)) ? ERROR_SUCCESS : GetLastError();
@@ -769,11 +802,12 @@ int wmain(int argc, wchar_t **argv) {
   // Paths go out as UTF-8, whatever the console's code page.
   if (argc >= 4 && wcscmp(argv[1], L"run-in-job") == 0) return run_in_job();
   _setmode(_fileno(stdout), _O_U8TEXT);
-  if (argc == 9 && (wcscmp(argv[1], L"publish-at") == 0 || wcscmp(argv[1], L"unlink-claim") == 0)) {
+  if ((argc == 9 && wcscmp(argv[1], L"publish-at") == 0) ||
+      (argc == 11 && (wcscmp(argv[1], L"claim-at") == 0 || wcscmp(argv[1], L"remove-at") == 0))) {
     wprintf(L"!");
     fflush(stdout);
     if (getchar() != '!') return 2;
-    wprintf(L"%lu\n", change_entry(argv + 2, wcscmp(argv[1], L"unlink-claim") == 0));
+    wprintf(L"%lu\n", change_entry(argv + 2, argc == 11, wcscmp(argv[1], L"remove-at") == 0));
     return 0;
   }
   if (argc >= 2 && wcscmp(argv[1], L"sid") == 0) return print_sid();

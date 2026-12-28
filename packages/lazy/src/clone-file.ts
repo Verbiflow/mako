@@ -112,7 +112,25 @@ const renameExclusive = `function run(argv) {
   ObjC.bindFunction("renamex_np", ["int", ["char *", "char *", "unsigned int"]])
   ObjC.bindFunction("unlink", ["int", ["char *"]])
   ObjC.bindFunction("__error", ["int *", []])
-  if (argv.length === 6) {
+  if (argv.length === 9) {
+    if (argv[6] !== "publish") {
+      ObjC.bindFunction("geteuid", ["unsigned int", []])
+      // On Darwin acl_get_file returns a null pointer and ENOENT for no extended ACL.
+      // Read the pointer as a machine word to distinguish zero from an opaque JXA Ref.
+      ObjC.bindFunction("acl_get_file", ["unsigned long", ["char *", "int"]])
+      const directory = $.NSFileManager.defaultManager.attributesOfItemAtPathError(".", null)
+      if (ObjC.unwrap(directory.objectForKey($.NSFileOwnerAccountID)) !== Number($.geteuid()) ||
+          ObjC.unwrap(directory.objectForKey($.NSFilePosixPermissions)) !== 448) return 13
+      const error = $.__error()
+      error[0] = 0
+      const acl = $.acl_get_file(".", 256)
+      if (Number(acl) !== 0 || error[0] !== 2) return 13
+      if (argv[7] !== "") {
+        const item = $.NSFileManager.defaultManager.attributesOfItemAtPathError(argv[0], null)
+        const modified = item.objectForKey($.NSFileModificationDate).timeIntervalSince1970
+        if (ObjC.unwrap(item.objectForKey($.NSFileSize)) !== Number(argv[7]) || Math.abs(modified - Number(argv[8])) > 0.000001) return 5
+      }
+    }
     const matches = (path, dev, ino) => {
       const attrs = $.NSFileManager.defaultManager.attributesOfItemAtPathError(path, null)
       return attrs && ObjC.unwrap(attrs.objectForKey($.NSFileSystemNumber).stringValue) === dev &&
@@ -121,19 +139,19 @@ const renameExclusive = `function run(argv) {
     if (!matches(".", argv[2], argv[3]) || !matches(argv[0], argv[4], argv[5])) return 5
   }
   const errno = $.__error()
-  const result = argv.length === 6 && argv[1] === "" ? $.unlink(argv[0]) : $.renamex_np(argv[0], argv[1], 4)
+  const result = argv.length === 9 && argv[1] === "" ? $.unlink(argv[0]) : $.renamex_np(argv[0], argv[1], 4)
   return result === 0 ? 0 : errno[0]
 }`
 
-export async function applyMacEntry(tree: string, to: string, expected?: { remove: boolean; parent: import("node:fs").BigIntStats; source: import("node:fs").BigIntStats }): Promise<void> {
+export async function applyMacEntry(tree: string, to: string, expected?: { operation: "publish" | "capture" | "remove"; parent: import("node:fs").BigIntStats; source: import("node:fs").BigIntStats }): Promise<void> {
   const args = expected
-    ? [expected.remove ? "" : "./" + basename(to), String(expected.parent.dev), String(expected.parent.ino), String(expected.source.dev), String(expected.source.ino)]
+    ? [expected.operation === "remove" ? "" : "./" + basename(to), String(expected.parent.dev), String(expected.parent.ino), String(expected.source.dev), String(expected.source.ino), expected.operation, expected.source.isFile() ? String(expected.source.size) : "", String(Number(expected.source.mtimeNs) / 1e9)]
     : [resolve(to)]
-  const { stdout } = await run("/usr/bin/osascript", ["-l", "JavaScript", "-e", renameExclusive, expected?.remove ? "./" + basename(tree) : resolve(tree), ...args], { cwd: expected ? dirname(resolve(to)) : undefined })
+  const { stdout } = await run("/usr/bin/osascript", ["-l", "JavaScript", "-e", renameExclusive, expected?.operation === "remove" ? "./" + basename(tree) : resolve(tree), ...args], { cwd: expected ? dirname(resolve(to)) : undefined })
   if (stdout.trim() === "0") return
   const errno = Number(stdout)
   const code = Number.isSafeInteger(errno) && errno > 0 ? getSystemErrorName(-errno) : "EIO"
-  throw Object.assign(new Error(`Cannot ${expected?.remove ? "remove" : "publish"} ${to} (${code}).`), { code })
+  throw Object.assign(new Error(`Cannot ${expected?.operation === "remove" ? "remove" : "publish"} ${to} (${code}).`), { code })
 }
 
 /**

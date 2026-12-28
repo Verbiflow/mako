@@ -1,4 +1,5 @@
 import { execFileSync } from "node:child_process"
+import { windowsIcacls } from "@mako/host/base/system-tools"
 import { ensurePrivateDirectory } from "@mako/host/base/private-directory"
 import assert from "node:assert/strict"
 import { chmod, lstat, mkdir, mkdtemp, readlink, rename, rm, symlink, writeFile } from "node:fs/promises"
@@ -89,6 +90,12 @@ try {
     await assert.rejects(claimFiles.unlink(retained, link, directory))
     assert((await lstat(retained)).isSymbolicLink())
     await chmod(moved, 0o700)
+  }
+  if (process.platform === "win32") {
+    execFileSync(windowsIcacls(), [moved, "/grant", "*S-1-1-0:M", "/q"])
+    await assert.rejects(claimFiles.unlink(retained, link, directory))
+    assert((await lstat(retained)).isSymbolicLink())
+    execFileSync(windowsIcacls(), [moved, "/remove:g", "*S-1-1-0", "/q"])
   }
   if (process.platform === "darwin") {
     execFileSync("/bin/chmod", ["+a", "everyone allow add_file", moved])
