@@ -90,7 +90,13 @@ const batch = new AgentsWorld({ root: dir, now: () => Date.now() + advance, repo
     await turn.world.agents.report(turn.caller, { status: "done", summary: "Verified.", clientKey: "verified" })
     return "Verified."
   }
-  if (yielded.has(name)) return name === "no-result" ? "" : "ok"
+  if (yielded.has(name)) {
+    const answered = name === "questions" && !turn.world.store.openReportAsks(producers.get(name)!.child).length
+    if (answered || (name === "resume" && turn.text.includes("Finish now."))) {
+      await turn.world.agents.report(turn.caller, { status: "done", summary: "Finished.", clientKey: "finished" })
+    }
+    return name === "no-result" ? "" : "ok"
+  }
   yielded.add(name)
   if (name === "questions") {
     for (const status of ["blocked", "needs-input"] as const) {
@@ -150,9 +156,10 @@ try {
       const woke = !immediate && !resumed && (name === "early" || elapsed > (name === "replace" ? 1200 : 600))
       const reports = batch.store.reportsOf(fin.child)
       const first = reports[0]!
-      assert.equal(first.status, immediate ? "done" : "progress", name)
+      assert.equal(first.status, name === "cancel" ? "failed" : immediate ? "done" : "progress", name)
+      if (name === "cancel") assert.equal(first.unfinished, true, "cancelling a wait gives no result")
       assert.equal(Boolean(first.implicit), name !== "explicit" && name !== "progress" && name !== "pause", name)
-      const success = immediate || (woke && name !== "no-result") || resumed
+      const success = name === "explicit" || (woke && name !== "no-result") || resumed
       assert.equal(launches(name), success ? 1 : 0, name)
       assert.equal(wakes.filter(each => each === name).length, woke ? 1 : 0, name)
       const wait = batch.store.turnWaitFrom(fin.conversation, fin.request)
@@ -212,7 +219,7 @@ try {
     assert.equal(launches("questions"), ask === newer ? 0 : 1, "only the final answer can finish the untimed work")
   }
   assert.deepEqual(batch.store.reportsOf(questions.child).map(report => report.status), ["blocked", "needs-input", "done"])
-  // The old timer is still armed. A fresh turn that didn't arm it can finish normally.
+  // The old timer is still armed. A fresh turn can report its result and retire the timer.
   const resumed = producers.get("resume")!
   batch.live.submit(resumed.conversation, randomUUID(), "Finish now.", [])
   await batch.settle(300, 10_000, "ignore")
