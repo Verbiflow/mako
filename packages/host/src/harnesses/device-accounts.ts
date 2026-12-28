@@ -10,7 +10,7 @@ import type { JsonValue } from "../contracts/json.js"
 import type { HarnessAccount } from "../contracts/accounts.js"
 import type { ProviderAccountCapability, SelectableAccountCapability } from "./account-capability.js"
 import type { HarnessAccounts } from "./accounts.js"
-import { readOptionalFile } from "./accounts-common.js"
+import { readOptionalFile, type AccountRoot } from "./accounts-common.js"
 import { CloudKeyPayloadSchema, apiKeyAccountName, isApiKeyAccount } from "./api-key-accounts.js"
 import type { CloudSignInExport, CloudSignInPayload } from "./cloud-sign-in.js"
 import type { ProviderRegistry } from "./registry.js"
@@ -51,38 +51,13 @@ const Origins = z.lazy(() => z.array(z.object({
   previous: z.string().optional(),
 })))
 
-/** A wake, a timer and a settings change can all ask this host for the same account at once. */
-interface Renewal {
-  credential: string
-  retryAt: number
-  delay: number
-  pending?: Promise<void>
+function originsPath(root: AccountRoot, harness: string) {
+  return join(root.path, ".device-imports", harness + ".json")
 }
-const renewals = new WeakMap<HarnessAccounts, Map<string, Renewal>>()
 
-async function renew(accounts: HarnessAccounts, capability: SelectableAccountCapability, entry: DeviceAccount): Promise<void> {
-  const attempts = renewals.get(accounts) ?? new Map<string, Renewal>()
-  renewals.set(accounts, attempts)
-  const key = entry.harness + ":" + entry.account
-  const last = attempts.get(key)
-  if (last?.pending) return last.pending
-  const credential = digest(entry.signIn.payload)
-  const same = last?.credential === credential
-  if (same && Date.now() < last.retryAt) return
-  // UsageProbes owns failed native starts. A successful start can still leave the same access unchanged.
-  // Space out those checks too, without retrying inside the provider's five-minute failed-start hold.
-  const delay = same ? Math.min(last.delay * 2, 30 * 60_000) : 5 * 60_000
-  const attempt: Renewal = { credential, delay, retryAt: Date.now() + delay }
-  attempts.set(key, attempt)
-  const work = Promise.resolve().then(async () => {
-    if (capability.refreshForExport) await capability.refreshForExport(entry.account)
-    else await accounts.usage.read(entry.harness, entry.account)
-  })
-  attempt.pending = work.then(() => undefined, () => undefined).finally(() => {
-    delete attempt.pending
-    attempt.retryAt = Date.now() + delay
-  })
-  return attempt.pending
+export async function deviceOrigins(root: AccountRoot, harness: string) {
+  const raw = await readOptionalFile(originsPath(root, harness))
+  return raw === null ? [] : Origins.parse(JSON.parse(raw))
 }
 
 function savedKey(payload: CloudSignInPayload): string | null {
@@ -131,11 +106,8 @@ export function deviceAccounts(
   accounts: HarnessAccounts, capabilities: ProviderRegistry<ProviderAccountCapability>, scope: string, current: () => boolean,
 ): DeviceAccounts {
   const root = accounts.root
-  const path = (harness: string) => join(root.path, ".device-imports", harness + ".json")
-  const origins = async (harness: string) => {
-    const raw = await readOptionalFile(path(harness))
-    return raw === null ? [] : Origins.parse(JSON.parse(raw))
-  }
+  const path = (harness: string) => originsPath(root, harness)
+  const origins = (harness: string) => deviceOrigins(root, harness)
   const removing = (harness: string, name: string) => existsSync(join(root.removing(harness), name + ".json"))
   const selectable = () => capabilities.list().flatMap(c =>
     c.mode === "selectable" && (c.deviceAccounts || c.cloudSignIn?.keySignIn) ? [c] : [])
@@ -172,11 +144,11 @@ export function deviceAccounts(
       const entries = await local()
       let renewed = false
       for (const entry of entries) {
-        if (entry.kind !== "chain" || !entry.signIn.expiresAt || Date.parse(entry.signIn.expiresAt) - Date.now() >= 10 * 60_000) continue
+        if (!capability.renewal || entry.kind !== "chain" || !entry.signIn.expiresAt || Date.parse(entry.signIn.expiresAt) - Date.now() > capability.renewal.leadMs) continue
         if (await mayRefresh?.(entry) === false) continue
         ensureCurrent()
         renewed = true
-        await renew(accounts, capability, entry)
+        await accounts.renewals.renew(capability, entry.account)
       }
       // The provider may have refreshed even after an ambiguous result. Publish only what its store now says.
       const fresh = renewed ? await local() : entries
