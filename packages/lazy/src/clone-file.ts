@@ -1,9 +1,10 @@
 import { execFile, execFileSync } from "node:child_process"
-import { constants, copyFileSync, existsSync, lstatSync, rmSync, statSync, utimesSync } from "node:fs"
+import { type CopyOptions, constants, copyFileSync, existsSync, linkSync, lstatSync, rmSync, statSync, utimesSync } from "node:fs"
 import * as promises from "node:fs/promises"
-import { copyFile, lstat, rm, stat, utimes } from "node:fs/promises"
+import { randomUUID } from "node:crypto"
+import { dirname, join, resolve } from "node:path"
 import { promisify } from "node:util"
-import { onMac } from "./platform.js"
+import { onMac, onWindows } from "./platform.js"
 
 /**
  * How every package copies a file it doesn't want to write again: a copy-on-write clone where the volume makes one
@@ -18,44 +19,86 @@ const CLONE_FROM_BYTES = 256 * 1024
 const run = promisify(execFile)
 const runSync = (command: string, args: string[]) => execFileSync(command, args, { stdio: "ignore" })
 
-/** The arguments that clone `from`, following a link as `copyFile` does, and never write over a file at `to`. */
-const cloning = (from: string, to: string) => ["-c", "-n", from, to]
+// libuv asks Linux for FICLONE and copies on unsupported pairs. On Windows it
+// delegates to CopyFileW. In either case let the OS decide for each file.
+const exclusive = constants.COPYFILE_FICLONE | constants.COPYFILE_EXCL
 
-/**
- * Copies the file at `from` to `to`, where nothing is yet (EEXIST otherwise). The copy is a file made now, whatever
- * the age of the one it's cloned from: a sweep of old temporaries would otherwise take it.
- */
-export async function cloneFile(from: string, to: string): Promise<void> {
-  if (onMac() && (await stat(from)).size >= CLONE_FROM_BYTES && !(await lstat(to).catch(() => null))) {
+// cp -n can follow a dangling destination or lose a race to another writer.
+// Publish only a finished, independent copy, never link the source. Once
+// published, the temporary name is only ever unlinked.
+const temporary = (to: string) => join(dirname(to), `.copy-${randomUUID()}`)
+const cloning = (from: string, part: string) => ["-c", resolve(from), resolve(part)]
+
+function canCopyInstead(error: unknown): boolean {
+  return error instanceof Error && "code" in error &&
+    (error.code === "EPERM" || error.code === "ENOTSUP" || error.code === "EXDEV" || error.code === "ENOSYS")
+}
+
+/** Copy into a new file or fail with EEXIST. Refresh a Mac clone's age so a sweep won't take it. */
+export async function cloneFile(from: string, to: string, files = promises): Promise<void> {
+  if (onMac() && (await files.stat(from)).size >= CLONE_FROM_BYTES) {
+    const part = temporary(to)
     try {
-      await run("/bin/cp", cloning(from, to))
+      await run("/bin/cp", cloning(from, part))
       const now = new Date()
-      await utimes(to, now, now)
+      await files.utimes(part, now, now)
+      await files.link(part, to)
       return
-    } catch {
-      // The copy below makes it, or says why it can't be made. A clone of a file the person locked in the Finder is
-      // locked too, which is one way here.
-      await run("/usr/bin/chflags", ["nouchg", to]).catch(() => undefined)
-      await rm(to, { force: true })
+    } catch (error) {
+      if (!canCopyInstead(error)) throw error
+      // A Finder lock can be copied too. Clear it only on our discarded copy.
+      await run("/usr/bin/chflags", ["nouchg", resolve(part)]).catch(() => undefined)
+    } finally {
+      await files.rm(part, { force: true })
     }
   }
-  await copyFile(from, to, constants.COPYFILE_FICLONE | constants.COPYFILE_EXCL)
+  await files.copyFile(from, to, exclusive)
+  // CopyFileW keeps the original write time, unlike a Linux copy.
+  if (onWindows()) {
+    const now = new Date()
+    try {
+      await files.utimes(to, now, now)
+    } catch (error) {
+      await files.rm(to, { force: true })
+      throw error
+    }
+  }
 }
 
 /** `cloneFile` for a caller that can't wait. */
 export function cloneFileSync(from: string, to: string): void {
-  if (onMac() && statSync(from).size >= CLONE_FROM_BYTES && !lstatSync(to, { throwIfNoEntry: false })) {
+  if (onMac() && statSync(from).size >= CLONE_FROM_BYTES) {
+    const part = temporary(to)
     try {
-      runSync("/bin/cp", cloning(from, to))
+      runSync("/bin/cp", cloning(from, part))
       const now = new Date()
-      utimesSync(to, now, now)
+      utimesSync(part, now, now)
+      linkSync(part, to)
       return
-    } catch {
-      if (existsSync(to)) runSync("/usr/bin/chflags", ["nouchg", to])
-      rmSync(to, { force: true })
+    } catch (error) {
+      if (!canCopyInstead(error)) throw error
+      if (existsSync(part)) runSync("/usr/bin/chflags", ["nouchg", resolve(part)])
+    } finally {
+      rmSync(part, { force: true })
     }
   }
-  copyFileSync(from, to, constants.COPYFILE_FICLONE | constants.COPYFILE_EXCL)
+  copyFileSync(from, to, exclusive)
+  if (onWindows()) {
+    const now = new Date()
+    try {
+      utimesSync(to, now, now)
+    } catch (error) {
+      rmSync(to, { force: true })
+      throw error
+    }
+  }
+}
+
+/** Recursive fallback in a caller-owned stage. Each file gets its own chance to share blocks. */
+export async function copyTree(from: string, to: string, files: Pick<typeof promises, "cp">, filter?: CopyOptions["filter"]) {
+  await files.cp(from, to, {
+    recursive: true, verbatimSymlinks: true, force: false, errorOnExist: true, mode: exclusive, filter,
+  })
 }
 
 /**
@@ -63,7 +106,7 @@ export function cloneFileSync(from: string, to: string): void {
  * Electron process copying an app gives its unpatched file system, which reads an archive as the file it is.
  */
 export async function cloneFolder(from: string, to: string, files: Pick<typeof promises, "cp" | "rm"> = promises): Promise<void> {
-  if (existsSync(to)) throw Object.assign(new Error(`${to} exists already.`), { code: "EEXIST" })
+  if (lstatSync(to, { throwIfNoEntry: false })) throw Object.assign(new Error(`${to} exists already.`), { code: "EEXIST" })
   if (onMac()) {
     try {
       await run("/bin/cp", ["-c", "-R", from, to])
@@ -72,5 +115,5 @@ export async function cloneFolder(from: string, to: string, files: Pick<typeof p
       await files.rm(to, { recursive: true, force: true })
     }
   }
-  await files.cp(from, to, { recursive: true, verbatimSymlinks: true, mode: constants.COPYFILE_FICLONE })
+  await copyTree(from, to, files)
 }
