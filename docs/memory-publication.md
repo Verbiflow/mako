@@ -36,7 +36,8 @@ A first save that collides with a new editor document leaves a pending journal. 
 the unindexed document to a safe private location, retry recovery and reconcile its text
 after creating the first section.
 
-Each scope keeps one retired document named `.memory-previous-<digest>`. This may include
+Each scope keeps at most one previous document named `.memory-previous-<digest>` and one
+aborted publication named `.memory-aborted-<digest>`. These may include
 a recently removed lesson. A late write through the old file descriptor changes that copy.
 Rotation stops if the contents no longer match its name. Compare and move the edited copy
 to safety before retrying. The protection lasts one generation. A descriptor still open

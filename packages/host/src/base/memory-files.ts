@@ -82,10 +82,10 @@ function place(target: string, staged: string, text: string) {
 
 // Keep the displaced inode through the next save. An editor can finish an in-place
 // write after we commit. Only rotate a retired copy whose bytes are still ours.
-function retire(root: string, saved: string, previous: string) {
+function retire(root: string, saved: string, digest: string, role: "previous" | "aborted") {
   const folder = dirname(saved)
-  const prefix = ".memory-previous-"
-  const retired = join(folder, prefix + hash(previous))
+  const prefix = ".memory-" + role + "-"
+  const retired = join(folder, prefix + digest)
   for (const name of readdirSync(folder)) {
     if (!name.startsWith(prefix)) continue
     const old = join(folder, name)
@@ -94,7 +94,8 @@ function retire(root: string, saved: string, previous: string) {
     rmSync(old)
   }
   capture(saved, retired)
-  if (readDocument(root, retired)?.text !== previous) throw conflict()
+  const copy = readDocument(root, retired)
+  if (!copy || hash(copy.text) !== digest) throw conflict()
 }
 
 // Reattach the actual editor inode so a descriptor opened before rollback still works.
@@ -122,11 +123,13 @@ function recoverDocument(root: string, target: string, item: Write, committed: b
   // A kill immediately after the restore link leaves two names for the same file.
   // Drop only our transaction's staging name before checking the public entry again.
   const resumed = readDocument(root, restoring, target)
+  if (committed && resumed) throw conflict()
   if (resumed) restore(root, target, restoring)
   const prior = transaction ? readDocument(root, saved) : undefined
   const peer = transaction ? staged : undefined
   let displaced = readDocument(root, removed, peer)
   const ours = (copy: NonNullable<typeof displaced>) => (!transaction || copy.linked) && hash(copy.text) === item.digest
+  if (displaced && (committed || (resumed && !ours(displaced)))) throw conflict()
   if (!committed && !resumed) {
     if (!displaced) {
       const current = readDocument(root, target, peer)
@@ -159,9 +162,17 @@ function recoverDocument(root: string, target: string, item: Write, committed: b
     if (stagedCopy && hash(stagedCopy.text) !== item.digest && stagedCopy.text !== final?.text) throw conflict()
   }
   if (!committed && item.previous === undefined && final) throw conflict()
-  if (prior && lstatSync(saved, { throwIfNoEntry: false })) retire(root, saved, prior.text)
-  if (displaced) rmSync(removed, { force: true })
-  if (peer) rmSync(peer, { force: true })
+  if (prior && lstatSync(saved, { throwIfNoEntry: false })) retire(root, saved, hash(prior.text), "previous")
+  const remaining = readDocument(root, removed, peer)
+  if (remaining) {
+    if (!ours(remaining)) throw conflict()
+    rmSync(removed)
+  }
+  if (peer && lstatSync(peer, { throwIfNoEntry: false })) {
+    // A descriptor can also outlive an aborted publication. Keep that inode for one generation.
+    if (final?.linked) rmSync(peer)
+    else retire(root, peer, item.digest, "aborted")
+  }
   return !committed && final?.text !== item.previous
 }
 

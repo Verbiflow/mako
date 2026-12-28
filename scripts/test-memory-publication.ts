@@ -1,5 +1,6 @@
 import assert from "node:assert/strict"
 import { spawnSync } from "node:child_process"
+import { createHash, randomUUID } from "node:crypto"
 import fs from "node:fs"
 import { syncBuiltinESMExports } from "node:module"
 import { tmpdir } from "node:os"
@@ -57,7 +58,7 @@ for (const suffix of [".next", ".restore"]) {
   }
 }
 
-for (const race of ["retire", "restore", "replace", "first"]) {
+for (const race of ["retire", "restore", "replace", "first", "aborted"]) {
   const root = fs.mkdtempSync(join(process.env.MAKO_THREAD_SCRATCH_DIR ?? tmpdir(), "memory-descriptor-"))
   const target = memoryPath(root, home)
   const index = join(root, "rule-layers.json")
@@ -67,10 +68,10 @@ for (const race of ["retire", "restore", "replace", "first"]) {
     const before = read(index)
     const writer = new MemoryFiles(root, before)
     writer.read(JSON.parse(before))
-    if (race !== "first") fd = fs.openSync(target, "r+")
+    if (race !== "first" && race !== "aborted") fd = fs.openSync(target, "r+")
     let inode: number | undefined
     mock.method(fs, "renameSync", (source: string, destination: string) => {
-      if (destination === index && (race === "restore" || race === "replace")) throw new Error("Rollback")
+      if (destination === index && (race === "restore" || race === "replace" || race === "aborted")) throw new Error("Rollback")
       if (destination.endsWith(".rollback") && race === "replace") {
         fs.writeFileSync(target + ".editor", proposed)
         renameSync(target + ".editor", target)
@@ -80,7 +81,13 @@ for (const race of ["retire", "restore", "replace", "first"]) {
     })
     mock.method(fs, "linkSync", (source: string, destination: string) => {
       if (destination === target && race === "first") fs.writeFileSync(target, editor)
+      if (race === "aborted" && source.endsWith(".restore")) {
+        fs.ftruncateSync(fd!)
+        fs.writeSync(fd!, editor)
+        fs.fsyncSync(fd!)
+      }
       linkSync(source, destination)
+      if (race === "aborted" && source.endsWith(".next")) fd = fs.openSync(target, "r+")
     })
     syncBuiltinESMExports()
     const save = () => writer.write({ memories: [changed] })
@@ -91,6 +98,10 @@ for (const race of ["retire", "restore", "replace", "first"]) {
     if (race === "first") {
       assert.equal(read(target), editor)
       assert.match(read(join(root, "memory-pending.json")), /After/)
+    } else if (race === "aborted") {
+      assert.ok(fs.fstatSync(fd!).nlink > 0)
+      assert.ok(fs.readdirSync(dirname(target)).some(name => read(join(dirname(target), name)) === editor))
+      assert.ok(fs.existsSync(join(root, "memory-pending.json")))
     } else if (race === "replace") {
       assert.equal(fs.statSync(target).ino, inode)
     } else {
@@ -198,6 +209,30 @@ for (const scenario of scenarios) {
   } finally {
     mock.restoreAll()
     syncBuiltinESMExports()
+    fs.rmSync(root, { recursive: true, force: true })
+  }
+}
+
+// A matching index alone does not establish who wrote leftover transaction files.
+for (const suffix of [".restore", ".rollback"]) {
+  const root = fs.mkdtempSync(join(process.env.MAKO_THREAD_SCRATCH_DIR ?? tmpdir(), "memory-stale-"))
+  try {
+    const digest = (text: string) => createHash("sha256").update(text).digest("hex")
+    const committed = suffix === ".rollback"
+    new MemoryFiles(root, undefined).write({ memories: [committed ? changed : original] })
+    const index = digest(read(join(root, "rule-layers.json")))
+    const transaction = randomUUID()
+    const pending = join(root, "memory-pending.json")
+    const leftover = memoryPath(root, home) + "." + transaction + suffix
+    fs.writeFileSync(leftover, editor)
+    fs.writeFileSync(pending, JSON.stringify({
+      transaction, before: committed ? digest("old") : index, after: committed ? index : digest("new"),
+      changes: [{ ...home, previous: "## Reports\n\nBefore\n", next: proposed, digest: digest(proposed) }],
+    }))
+    assert.throws(() => recoverMemoryWrite(root), suffix)
+    assert.equal(read(leftover), editor)
+    assert.ok(fs.existsSync(pending))
+  } finally {
     fs.rmSync(root, { recursive: true, force: true })
   }
 }
