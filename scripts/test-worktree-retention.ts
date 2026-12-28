@@ -112,6 +112,13 @@ try {
       assert.equal(continued.quietSince(placed.thread), undefined)
       elsewhere = false
       assert.ok(continued.finished(placed.thread) !== undefined, "local completion can qualify after the continued routing has been removed")
+      for (const status of ["failed", "interrupted", "uncertain", "completed"] as const) {
+        const previous = snapshot
+        snapshot = { ...snapshot, revision: snapshot.revision + 1, requests: [{ ...snapshot.requests[0]!, status }] }
+        journal.commit(snapshot, previous)
+        assert.equal(state.finished(placed.thread) !== undefined, status === "completed", status)
+        assert.equal(state.quietSince(placed.thread) !== undefined, status === "completed", status)
+      }
       const previous = snapshot
       snapshot = { ...snapshot, revision: snapshot.revision + 1, session: { ...snapshot.session, status: "closed" } }
       journal.commit({ ...snapshot, requests: [{ id: "queued", text: "fixture", createdAt: 1, status: "queued", attachments: [] }] }, previous)
