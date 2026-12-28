@@ -41,6 +41,11 @@ Native-store threads and live ACP/app-server sessions all project into `ChatMess
 Provider-specific headers, permissions, and modes may wrap that timeline; they
 must not introduce another transcript renderer.
 
+Later reads, inputs and stops fold into the row that started the work, in transcript order.
+The live step can show a read on its own, using the current command or agent name.
+`background-work.ts` reuses the previous links only while those labels, list calls,
+folded actions, handles and roster entries still agree, even if the call counts stay the same.
+
 `src/lib/exchanges.ts` folds messages into one question plus everything the
 agent did to answer it. Two things depend on that grouping and both were wrong
 before it existed: **copy belongs to the whole answer**, not to each fragment
