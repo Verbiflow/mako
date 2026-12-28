@@ -240,7 +240,9 @@ A missing lesson alone is never sent as a removal. The local index records Forge
 Markdown and duplicate topics resolved here until the account agrees. A replaced lesson carries its own
 replacement ID. These removals use a `:forget` suffix on the existing operation ID. This fits the existing
 wire schema and older readers accept it. A rules PATCH with an unmarked memory removal can be rejected
-as a whole, even for a small account, because the older device may have edited offline.
+as a whole, even for a small account, because the older device may have edited offline. Other edits in
+that batch stay local until the device updates. If Forget races a first save, its pending operation ID
+identifies the accepted save after a lost reply without treating a different device's edit as that save.
 
 **Format.** `@mako/protocol/account-rules`: one record of entries, each a `PreferenceEntry` (value, `at`, `op`), the
 later edit winning by `applyPreferenceWrites`, `null` for one removed:

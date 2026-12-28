@@ -109,6 +109,8 @@ const StateSchema = z.lazy(() => z.object({
   agreed: z.record(z.string(), PreferenceEntrySchema),
   /** Reconcile an interrupted send against a fresh read before offering another edit. */
   pending: z.boolean().optional(),
+  /** Match a first save even when its reply was lost and Forget has since removed the local copy. */
+  memorySaves: z.record(z.string(), z.string()).optional(),
   /** Each folder's project; null for a folder with no GitHub remote. */
   projects: z.record(z.string(), ProjectKeySchema.nullable()),
   /** The person's rules from before the account was followed were taken in (`adoptLegacy`). */
@@ -355,6 +357,11 @@ export class RulesAccount {
     }
     const writes = this.#changes(before, state.agreed, homes, removed)
     const sending = !state.pending && Object.keys(writes).length > 0
+    if (sending) {
+      state.memorySaves = Object.fromEntries(Object.entries(writes)
+        .filter(([key, entry]) => key.startsWith("memory:") && entry.value !== null)
+        .map(([key, entry]) => [key, entry.op]))
+    }
     if (sending || changedBinding) {
       await this.#keep(path, { ...state, projects: known, pending: sending || state.pending })
       if (!current()) return skip("account-changed")
@@ -400,6 +407,12 @@ export class RulesAccount {
         if (key.startsWith("trust:")) {
           agreed[key] = entry
           continue
+        }
+        // The account accepted this exact save. Record it even if Forget happened before the
+        // reply, so the next pass can remove it. A different device's edit cannot prove acceptance.
+        if (state.memorySaves?.[key] === entry.op) {
+          agreed[key] = entry
+          if (removed.has(key.slice("memory:".length)) && !before.has(key)) continue
         }
         // Edited while this look was out: the next one sends it.
         if (said(fresh.get(key)?.value) !== said(before.get(key)?.value)) {

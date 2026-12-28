@@ -373,6 +373,34 @@ try {
   assert.equal(local.personRulesFile()?.removedMemories, undefined)
   console.log("ok  editing above 60 retains every topic, offline Forget and Markdown removals still sync")
 
+  for (const mode of ["in flight", "lost response", "newer remote edit"]) {
+    scope = { ...a, account: mode }
+    const created = local.saveMemory({ scope: "you", topic: "First", lesson: "Initial." })
+    assert.ok("id" in created)
+    const key = `memory:${created.id}`
+    during = async () => {
+      if (mode !== "in flight") throw new Error("Response lost after acceptance")
+      assert.ok(local.forgetMemory(created.id))
+    }
+    await follower().follow()
+    const remote = held.get(owner())!
+    assert.ok(remote[key]?.value)
+    if (mode !== "in flight") assert.ok(local.forgetMemory(created.id))
+    if (mode === "newer remote edit") {
+      remote[key] = { op: randomUUID(), at: ++clock, value: { topic: "First", lesson: "Updated.", scope: "you", savedAt: clock, confirmedAt: clock } }
+    }
+    await twice()
+    await follower().follow()
+    if (mode === "newer remote edit") {
+      assert.equal(layers().memories[0]?.lesson, "Updated.")
+      assert.ok(held.get(owner())?.[key]?.value)
+    } else {
+      assert.equal(layers().memories.length, 0, mode)
+      assert.equal(held.get(owner())?.[key]?.value, null, mode)
+    }
+  }
+  console.log("ok  Forget during a first save survives delayed and lost replies without deleting a newer edit")
+
   await delayedRefusal()
   console.log("ok  a delayed refusal cannot resend rules with the next enrollment")
 } finally {
