@@ -1,3 +1,4 @@
+import { archiveBlockedBy } from "@/lib/rail-listing"
 import { personNow } from "@/state/screen-origin"
 import { memo, useState } from "react"
 import { threadName } from "@mako/host/contracts/thread-names"
@@ -76,7 +77,9 @@ export const ApexTile = memo(function ApexTile({ threadRef: ref, folded }: { thr
   // The row's states: its Fins asking while it rests, an answer marked to read again, its own; its Fins at work turn
   // its dot as they do its row's (`apexMark`), the one ring, and the corner keeps a still dot to itself.
   const mark = apexMark(ask ? "needs" : markedUnread && quiet ? "unread" : threadMarkState(status), ask ? finNeedsYou(ask.text) : statusLabel, fins.counts, waitingCount(status))
+  const archiveBlocked = archiveBlockedBy(status, fins.counts)
   const menu: ThreadMenuProps = {
+    archiveBlocked,
     target: nativeThreadTarget(ref),
     title,
     archived,

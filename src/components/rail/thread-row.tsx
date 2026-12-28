@@ -1,3 +1,4 @@
+import { archiveBlockedBy } from "@/lib/rail-listing"
 import { personNow } from "@/state/screen-origin"
 import { useHarnessIdentity } from "@/lib/harness-label"
 import { threadName } from "@mako/host/contracts/thread-names"
@@ -326,7 +327,9 @@ export const ThreadRow = memo(function ThreadRow({
   const markHarness = foldState
     ? (foldState.sessions.find((session) => session.status.kind === status.kind)?.harness ?? (folded ? foldRowHarness(folded.members[0]!) : ref.harness))
     : (liveProvider ?? ref.harness)
+  const archiveBlocked = archiveBlockedBy(status, fins.counts)
   const menu: ThreadMenuProps = {
+    archiveBlocked,
     target,
     title,
     archived,
@@ -343,7 +346,7 @@ export const ThreadRow = memo(function ThreadRow({
     onRename: () => setEditing(named ?? ref.title ?? ""),
   }
   // ⌘-click and ⇧-click pick the row instead of opening it (`rail-selection.ts`).
-  const pickRow = useMemo(() => ({ key: ref.path, thread, target: nativeThreadTarget(ref) }), [ref, thread])
+  const pickRow = useMemo(() => ({ key: ref.path, thread, archiveBlocked, archived, target: nativeThreadTarget(ref) }), [ref, thread, archiveBlocked, archived])
   useEffect(() => offerPick(pickRow), [pickRow])
   const picked = useRailSelection((state) => state.picked.some((row) => row.key === ref.path))
   const quiet = status.kind === "idle" || (status.kind === "review" && !status.unread)
@@ -499,6 +502,7 @@ export const ThreadRow = memo(function ThreadRow({
               >
                 {title}
               </span>
+              {archived ? <span className="shrink-0 text-label text-faint">Archived</span> : null}
               {twoLines ? end : null}
             </span>
             {twoLines ? <ApexLine project={apexProject} line={fins.line} ask={ask} /> : null}

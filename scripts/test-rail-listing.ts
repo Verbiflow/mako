@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
-import { busyArchivedPaths, railListed, splitRailListing } from "../src/lib/rail-listing"
+import { archiveBlockedBy, busyArchivedPaths, railListed, splitRailListing } from "../src/lib/rail-listing"
 import type { ThreadStatus } from "../src/state/thread-status"
 
 /**
@@ -16,6 +16,14 @@ const isArchived = (ref: Ref) => archived.has(ref.path)
 const everywhere = () => true
 const idle: ThreadStatus = { kind: "idle" }
 const statuses = (busy: Record<string, ThreadStatus>) => (ref: Ref) => busy[ref.path] ?? idle
+
+test("archive stays unavailable for background work or busy Fins even after the parent turn returns", () => {
+  const counts = { total: 2, working: 2, needs: 0, queued: 0, idle: 0, failed: 0, done: 0 }
+  assert.equal(archiveBlockedBy(idle, counts), true)
+  assert.equal(archiveBlockedBy({ kind: "background", count: 2 }, undefined), true)
+  assert.equal(archiveBlockedBy(idle, { ...counts, working: 0, done: 2 }), false)
+  assert.equal(archiveBlockedBy(idle, undefined), false)
+})
 
 test("only what isn't archived is listed while no archived Thread works, as the split's own list", () => {
   const listing = splitRailListing(refs, everywhere, isArchived, false)

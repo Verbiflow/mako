@@ -6,9 +6,10 @@ import { markSeen, subjectId } from "@/state/notifications"
 import { markThreadReviewed } from "@/state/thread-status"
 import { threadsStore } from "@/state/thread-store"
 import type { TranscriptDepth, TranscriptSource } from "@mako/host/contracts/transcript-document"
-import { archivedByKeys, threadArchiveKey, type ArchiveCommand, type CloudArchiveOutcome, type ThreadTarget, type ThreadArchiveSnapshot, type StopTarget } from "@mako/host/contracts/thread-lifecycle"
+import { archivedByKeys, threadArchiveKey, type ArchiveCommand, type ThreadTarget, type ThreadArchiveSnapshot, type StopTarget } from "@mako/host/contracts/thread-lifecycle"
 import { cloudArchiveSettled } from "@/state/cloud-archive"
 import { type ThreadRef } from "@mako/host/contracts/conversation-session"
+import { offerUndo } from "@/state/archive-undo"
 import { toast } from "sonner"
 
 export const threadArchiveStore = createStore({ revision: -1, keys: new Set<string>() })
@@ -107,36 +108,48 @@ export const threadLifecycle = {
    * `announce: false`; failures are always reported.
    */
   async archive(targets: readonly ThreadTarget[], archived: boolean, announce = true, anyway = false): Promise<boolean> {
-    let changed = 0
-    // A cloud Thread is archived, or restored, in the cloud, once for all its Sessions: its toast says how it went.
-    let cloud: CloudArchiveOutcome | undefined
+    // A device drops its archived Sessions from the account list. Once gone, a restore can only be routed there.
+    const peers = new Set<string>()
+    const changed: ThreadTarget[] = []
+    const undo = async () => { await threadLifecycle.archive(changed, false) }
+    let cloud = false
+    let refused = false
+    let completed = 0
     try {
       for (const one of targets) {
+        const place = one.kind === "live" && acpStore.get().conversations[one.id]?.elsewhere
         const command: ArchiveCommand = { id: crypto.randomUUID(), target: one, archived }
         if (anyway) command.anyway = true
         const answer = await getMako().archiveThread(command)
         applyThreadArchives(answer)
         if (answer.cloud) {
-          cloud = answer.cloud
-          if (cloud.kind === "refused") break
-        }
-        changed += 1
+          cloud = true
+          // Retry only the refused cloud Thread. Earlier successes must never be sent again.
+          cloudArchiveSettled(answer.cloud, archived, () => void threadLifecycle.archive([one], archived, announce, true), () => void threadLifecycle.archive([one], archived, announce))
+          if (answer.cloud.kind === "refused") {
+            refused = true
+            break
+          }
+        } else if (place) peers.add(place)
+        else changed.push(one)
+        completed++
         // Putting a thread away is at least as much an acknowledgement as
         // opening it: its unread answer or failure stops counting in the
         // app icon's badge, and the row's mark stands down so a
         // restore does not bring back news you have already dismissed.
         if (archived) acknowledgeThread(one)
       }
-      if (cloud) {
-        cloudArchiveSettled(cloud, archived, () => void threadLifecycle.archive(targets, archived, announce, true), () => void threadLifecycle.archive(targets, archived, announce))
-        return cloud.kind !== "refused"
-      }
-      if (announce) toast(archived ? "Thread archived. Running work is not stopped." : "Thread restored")
-      return true
+      if ((announce || refused) && archived && changed.length) offerUndo(changed.length === 1 ? "Thread archived" : "Selection archived", undo, "Find it again in Archived or search.")
+      else if (announce && !archived && !cloud) toast("Thread restored")
+      return !refused
     } catch (error) {
       const description = error instanceof Error ? error.message : String(error)
-      toast.error(changed ? `${changed} of ${targets.length} sessions in this thread were ${archived ? "archived" : "restored"}` : "The thread was not changed", { description })
+      const action = archived ? "archived" : "restored"
+      if (archived && changed.length) offerUndo(`${changed.length} local sessions archived`, undo, description)
+      else toast.error(completed ? `${completed} of ${targets.length} sessions ${action}` : "The change wasn’t confirmed", { description })
       return false
+    } finally {
+      if (archived && peers.size) toast("Archived on another device", { description: `Restore from Archived on ${[...peers].join(", ")}.` })
     }
   },
   async stop(target: StopTarget) {
