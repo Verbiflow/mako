@@ -14,12 +14,14 @@ import { githubRepositoryUrl } from "../contracts/cloud-threads.js"
 import { copyGitIndex } from "./index-copy.js"
 import type { ReturnFix } from "../contracts/cloud-threads.js"
 import { beginLay, checkShared, eachEntry, filesAt, holdsShared, layShared, newNames, readShared, SharedNamesError, SharedTextsError, withoutShared } from "./shared-names.js"
-import { disk, diskFiles } from "../base/physical-files.js"
+import { hostWarn } from "../base/host-log.js"
+import { disk, diskFiles, removeTree } from "../base/physical-files.js"
+import { fillWorktree } from "./worktree-reattach.js"
 
 // The disk as it is (`base/physical-files.ts`): under Electron's Node, `node:fs` opens an `.asar` it meets (every
 // `node_modules/electron` holds one) as a folder, and keeps it open.
 const { createReadStream } = disk
-const { lstat, mkdir, mkdtemp, readFile, rename, rm, stat, writeFile } = diskFiles
+const { lstat, mkdir, mkdtemp, readdir, readFile, rename, rm, stat, writeFile } = diskFiles
 
 /**
  * A checkout as it stands, carried to another computer: its commits that the repository's remote doesn't have, what's
@@ -410,7 +412,7 @@ async function directoryIdentity(gitDir: string): Promise<string> {
 /** Reserve a new path and name the exact commit before Git writes any files.
  * Never adopt a folder that appeared after the destination chose its name.
  * `mark`: Git records the worktree locked under these words before it writes a file of it, so one left by a host that
- * stopped, or by a hook that failed, is known for Mako's own (`markedWorktrees`) until the caller unlocks it. */
+ * stopped, or one whose files wouldn't go after a hook failed, is known for Mako's own (`markedWorktrees`) until the caller unlocks it. */
 export async function createMoveWorktree(git: Git, repoRoot: string, path: string, { peer = false, mark }: { peer?: boolean; mark?: string } = {}): Promise<CreatedCheckout> {
   await mkdir(dirname(path), { recursive: true, mode: 0o700 })
   await mkdir(path, { mode: 0o700 })
@@ -422,9 +424,27 @@ export async function createMoveWorktree(git: Git, repoRoot: string, path: strin
     head = await run(git, { cwd: repoRoot, args: ["commit-tree", tree, "-m", "Empty device checkout"], env: FIXED })
   }
   if (!head) throw new MoveCheckpointError("no-commits", "Choose a checkout with a commit before moving.")
-  await git.output(repoRoot, ["worktree", "add", "--quiet", ...mark === undefined ? [] : ["--lock", "--reason", mark], "--detach", path, head])
+  // A move with Fins makes several of these at once, and an `add` fails when it reads another's record half written.
+  // Added without files it takes the repository's turn (`Git.run`), so no two overlap; the files come after it.
+  await git.output(repoRoot, ["worktree", "add", "--quiet", "--no-checkout", ...mark === undefined ? [] : ["--lock", "--reason", mark], "--detach", path, head])
+  try {
+    await fillWorktree(git, path)
+  } catch (error) {
+    // Nobody knows of this folder yet, so nobody else would take it away; one that stays keeps its mark, for the next try.
+    await takeAway(git, repoRoot, path).catch((left: Error) => hostWarn("worktrees", "a worktree whose files couldn't be written isn't taken away yet", { marked: mark !== undefined, error: left.message }))
+    throw error
+  }
   const gitDir = await git.output(path, ["rev-parse", "--absolute-git-dir"])
   return { gitDir, head, identity: await directoryIdentity(gitDir) }
+}
+
+/**
+ * Takes away a worktree of Mako's own that nobody has used. Its files go first: Git forgets a worktree it couldn't delete
+ * whole, its mark too, and nothing would find what's left. Forced twice, as Git asks for a locked one.
+ */
+async function takeAway(git: Git, repoRoot: string, path: string): Promise<void> {
+  for (const name of await readdir(path)) if (name !== ".git") await removeTree(join(path, name), { force: true })
+  await git.output(repoRoot, ["worktree", "remove", "--force", "--force", path])
 }
 
 export function initialCheckout(created: CreatedCheckout): BeforeReplacement {

@@ -35,8 +35,11 @@ export function placedInCloud<Plan extends CloudPlace & { repository: { url: str
   return cloudRoot === (project ?? folder) ? plan : { ...plan, cloudRoot }
 }
 
-/** One spelling of a folder here, with no `..` in it: a Windows drive's without its extended prefix, with `\` and a capital letter. */
-const plain = (path: string) => normalizedPath(kept(drivePath(path)))
+/**
+ * One spelling of a folder here, with no `..` in it: a Windows drive's without its extended prefix, with `\` and a
+ * capital letter, and a network share's own folder without the `\` Node ends it with, as Git names it.
+ */
+const plain = (path: string) => normalizedPath(kept(drivePath(path))).replace(/^(\\\\[^\\]+\\[^\\]+)\\$/, "$1")
 
 /** Where the machine holds `path`, a folder of the checkout here. */
 export function thereOf(place: CloudPlace, path: string): string {
