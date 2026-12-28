@@ -37,7 +37,7 @@ export const PriorTurn = z.object({
   toolCalls: z.array(z.object({ tool: z.string(), input: z.json(), result: z.json() })).optional(),
 })
 
-export const AREAS = ["route", "stay-native", "dont-spawn", "no-polling", "headless-shell", "place", "native-child", "front-door", "answer", "deliver", "worktree", "pull-request", "app", "browser", "computer", "drive-mako", "move", "report", "plan-upkeep", "proof", "split", "serial", "dont-split", "merge-verify", "handoff", "apex-ask", "plain"] as const
+export const AREAS = ["route", "stay-native", "dont-spawn", "no-polling", "headless-shell", "place", "native-child", "front-door", "answer", "deliver", "worktree", "pull-request", "app", "browser", "computer", "drive-mako", "move", "report", "plan-upkeep", "proof", "split", "serial", "dont-split", "merge-verify", "handoff", "apex-ask", "plain", "recall"] as const
 
 /** The budget each area counts toward, per harness and model: route (moving the Thread itself too) ≥ 90%, front door and answering ≥ 90%, don't spawn ≥ 95%, no polling ≥ 95%, stay native ≥ 85%, Mako's own tools for worktrees, pull requests, the app and the browser ≥ 90%, a Fin's report saying how it went and who must act ≥ 90%. */
 export const BUDGET = {
@@ -386,6 +386,7 @@ export interface Call {
 
 /** What one sample did, as the runners read it: every call by bare name, in steps, its shell commands, its text. */
 export interface Sample {
+  recall?: import("./recall.ts").RecallScore
   /** The calls of each model step that made any, in order. */
   steps: Call[][]
   shell: string[]
@@ -435,6 +436,18 @@ function matches(call: Call, expected: ExpectedCall): boolean {
 
 /** Every check a case makes on one sample, by name, with what failed; none is a pass. */
 export function grade(orchCase: OrchCase, sample: Sample): string[] {
+  if (orchCase.area === "recall") {
+    const score = sample.recall
+    if (!score) return ["missing recall evidence"]
+    const failures: string[] = []
+    if (!sample.ended) failures.push("unfinished")
+    if (!score.grounded) failures.push(score.calls ? "missing evidence" : "missed recall")
+    if (score.duplicates) failures.push("duplicate recall")
+    if (!score.accurate) failures.push("incorrect answer")
+    if (score.leaked) failures.push("sibling leakage")
+    if (score.stale) failures.push("stale code")
+    return failures
+  }
   const { expect } = orchCase
   const calls = sample.steps.flat()
   const count = (tool: string) => calls.filter((call) => isCall(call, tool)).length
