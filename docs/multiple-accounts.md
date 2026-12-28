@@ -669,3 +669,7 @@ A move keeps the Thread and checkout. The harness either
 resumes its session or takes the history on its next message. A stopped Fin stays stopped.
 Account-specific placements use version 2 so earlier hosts refuse them instead of dropping
 the choice. Placements without an account still use version 1.
+
+An Apex running in the cloud cannot use `agents_move` to change a Fin on a device,
+including an account-only change. The relay supports listing, reading, messaging,
+answering and stopping those Fins. Open the Fin’s Thread to change its account there.
