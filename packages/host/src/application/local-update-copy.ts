@@ -1,5 +1,5 @@
 import { constants } from "node:fs"
-import { join } from "node:path"
+import { basename, join } from "node:path"
 import { hostCommand } from "../base/host-command.js"
 import { diskFiles as files } from "../base/physical-files.js"
 import { onMac } from "../base/platform.js"
@@ -66,15 +66,53 @@ async function cloneDependencies(from: string, to: string, stage: string, filter
   return true
 }
 
-/** Publish only a complete tree. A partial clone never becomes the input to the fallback copy. */
-export async function replaceDependencies(source: string, checkout: string, filter: (path: string) => boolean) {
+/** Only a missing install is optional. Never walk through a linked root. */
+export async function hasDependencies(source: string): Promise<boolean> {
+  const info = await files.lstat(join(source, "node_modules")).catch((error: NodeJS.ErrnoException) => {
+    if (error.code !== "ENOENT") throw error
+    return null
+  })
+  if (info && !info.isDirectory()) throw new Error("The source node_modules must be a directory, not a file or symbolic link.")
+  return info !== null
+}
+
+// An install can contain read-only directories. Only relax permissions on
+// private trees already discarded, never on a link or its destination.
+async function unlockDirectories(path: string): Promise<void> {
+  if (!(await files.lstat(path)).isDirectory()) return
+  await files.chmod(path, 0o700)
+  for (const entry of await files.readdir(path, { withFileTypes: true }))
+    if (entry.isDirectory()) await unlockDirectories(join(path, entry.name))
+}
+
+export async function discardBuildTree(path: string): Promise<void> {
+  const remove = () => files.rm(path, { recursive: true, force: true })
+  try {
+    await remove()
+  } catch (error) {
+    if (!(error instanceof Error) || !("code" in error) || (error.code !== "EACCES" && error.code !== "EPERM")) throw error
+    await unlockDirectories(path)
+    await remove()
+  }
+}
+
+/** Keep the previous install intact until links resolve at their final location. */
+export async function replaceDependencies(
+  source: string,
+  checkout: string,
+  filter: (path: string) => boolean,
+  validate: (stageName: string) => Promise<void>
+) {
   const from = join(source, "node_modules")
   const to = join(checkout, "node_modules")
+  if (!await hasDependencies(source)) throw new Error("The source node_modules is missing.")
   const stage = await files.mkdtemp(join(checkout, ".deps-"))
   const tree = join(stage, "node_modules")
+  const previous = join(stage, "previous")
+  let keepBackup = false
   try {
     if (!onMac() || !await cloneDependencies(from, tree, stage, filter)) {
-      await files.rm(tree, { recursive: true, force: true })
+      await discardBuildTree(tree)
       await files.cp(from, tree, {
         recursive: true,
         verbatimSymlinks: true,
@@ -82,9 +120,24 @@ export async function replaceDependencies(source: string, checkout: string, filt
         filter,
       })
     }
-    await files.rm(to, { recursive: true, force: true })
-    await files.rename(tree, to)
+    const saved = await files.rename(to, previous).then(() => true, (error: NodeJS.ErrnoException) => {
+      if (error.code !== "ENOENT") throw error
+      return false
+    })
+    let published = false
+    try {
+      await files.rename(tree, to)
+      published = true
+      await validate(basename(stage))
+    } catch (error) {
+      // A failed rollback must leave the saved install available for recovery.
+      keepBackup = saved
+      if (published) await files.rename(to, tree)
+      if (saved) await files.rename(previous, to)
+      keepBackup = false
+      throw error
+    }
   } finally {
-    await files.rm(stage, { recursive: true, force: true })
+    if (!keepBackup) await discardBuildTree(stage)
   }
 }
