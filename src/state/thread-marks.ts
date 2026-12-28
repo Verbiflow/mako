@@ -36,10 +36,18 @@ function merge(byThread: Readonly<Record<string, ThreadMarkEntry>>, entries: rea
 }
 
 // Only the latest request may settle its optimistic mark, and only until the owner speaks.
-const pending = new Map<string, symbol>()
+interface PendingMarks {
+  confirmed: ThreadMarkEntry
+  requests: symbol[]
+}
+const pending = new Map<string, PendingMarks>()
 
 export function applyThreadMarks(entries: readonly ThreadMarkEntry[]): void {
   for (const entry of entries) pending.delete(entry.thread)
+  showMarks(entries)
+}
+
+function showMarks(entries: readonly ThreadMarkEntry[]): void {
   told?.push(...entries)
   threadMarksStore.set((state) => ({ byThread: merge(state.byThread, entries) }))
 }
@@ -71,21 +79,35 @@ export async function markThreads(threads: readonly string[], change: ThreadMark
   if (!ids.length) return
   const before = threadMarksStore.get().byThread
   const now = Date.now()
-  applyThreadMarks(ids.map((thread) => changed(before[thread], thread, change, now)))
+  showMarks(ids.map((thread) => changed(before[thread], thread, change, now)))
   if (!hasBridge()) return
   const request = Symbol()
-  for (const thread of ids) pending.set(thread, request)
+  for (const thread of ids) {
+    const held: PendingMarks = pending.get(thread) ?? {
+      confirmed: before[thread] ?? { thread, status: null, statusAt: null, by: null, unreadAt: null },
+      requests: [],
+    }
+    held.requests.push(request)
+    pending.set(thread, held)
+  }
   const results = await Promise.allSettled(ids.map((thread) => getMako().markThread(crypto.randomUUID(), thread, change)))
   const failed: PromiseRejectedResult[] = []
   const settled: ThreadMarkEntry[] = []
   for (const [index, result] of results.entries()) {
     const thread = ids[index]!
-    if (pending.get(thread) !== request) continue
-    if (result.status === "fulfilled") settled.push(result.value)
-    else {
-      failed.push(result)
-      settled.push(before[thread] ?? { thread, status: null, statusAt: null, by: null, unreadAt: null })
+    const held = pending.get(thread)
+    if (!held) continue
+    const position = held.requests.indexOf(request)
+    if (position < 0) continue
+    if (result.status === "fulfilled") {
+      // An acknowledged change supersedes all earlier requests, even if their replies arrive later.
+      held.confirmed = result.value
+      held.requests.splice(0, position + 1)
+    } else {
+      held.requests.splice(position, 1)
+      if (!held.requests.length) failed.push(result)
     }
+    if (!held.requests.length) settled.push(held.confirmed)
   }
   if (settled.length) applyThreadMarks(settled)
   const reason = failed[0]

@@ -255,9 +255,19 @@ try {
   writes[0]!.resolve(done)
   await first
   assert.equal(threadMarksStore.get().byThread.boot, undefined, "an older reply cannot restore Done")
+  for (const reverse of [false, true]) {
+    const offset = writes.length
+    const complete = setWorkStatus("boot", "done")
+    const reopen = setWorkStatus("boot", null)
+    writes[offset + Number(reverse)]!.reject(new Error("refused"))
+    await (reverse ? reopen : complete)
+    writes[offset + Number(!reverse)]!.reject(new Error("refused"))
+    await (reverse ? complete : reopen)
+    assert.equal(threadMarksStore.get().byThread.boot, undefined, "two refusals restore the confirmed clear")
+  }
   const failed = setWorkStatus("boot", "done")
   applyThreadMarks([{ ...done, status: "in-review" }])
-  writes[2]!.reject(new Error("refused"))
+  writes.at(-1)!.reject(new Error("refused"))
   await failed
   assert.equal(threadMarksStore.get().byThread.boot?.status, "in-review", "a late refusal cannot roll back an owner event")
 } finally {
