@@ -1,14 +1,11 @@
 import assert from "node:assert/strict"
 import { createHash, randomUUID } from "node:crypto"
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { Tiktoken } from "js-tiktoken/lite"
-import { z } from "zod"
-import o200kBase from "js-tiktoken/ranks/o200k_base"
 import { agentAskLine, personOnlyAsk, type AgentAskWant } from "@mako/host/contracts/agent-asks"
-import { ruleParts, unnotedLine, type MemoryRecallResult, type MemorySaveResult } from "@mako/host/contracts/apexes"
-import { MEMORY_KEPT, MEMORY_NOTED, MemorySchema, lessonsForTurn, notedMemories, type Memory } from "@mako/host/contracts/memory"
+import { ruleParts, type MemoryRecallResult, type MemorySaveResult } from "@mako/host/contracts/apexes"
+import { MEMORY_KEPT, type Memory } from "@mako/host/contracts/memory"
 import type { Actor } from "@mako/host/contracts/thread-identity"
 import { memoryCandidates, recallMemories } from "@mako/host/contracts/memory-recall"
 import { ProposalCards, type ConfigProposalsDeps } from "@mako/host/base/config-proposals"
@@ -18,16 +15,8 @@ import { ThreadStore, type JournalFacts } from "@mako/host/threads/store"
 import { MEMORY_TIDY, SHIPPED_DEFAULTS, SHIPPED_GATES } from "@mako/host/workspaces/automation-defaults"
 import { readMemoryTidy } from "@mako/host/workspaces/memory-tidy"
 
-/**
- * The person's lessons past the note (`docs/agent-abilities.md` §17): the note carries each scope's essentials
- * (`notedMemories`, at most `MEMORY_NOTED`) and a line naming `memory_recall`, which finds any kept lesson by what it's
- * about, with where it came from; a merge (`memory_save` with `merges`) is always the person's to approve, and keeps
- * every older lesson, marked replaced; Tidy memories ships off and its gate finds lookalikes for free. Prints the
- * note's token cost with 60 lessons in each scope, before (every lesson, as it was) and after.
- */
+/** Saved lessons stay out of standing instructions and are available through explicit recall. */
 const root = mkdtempSync(join(tmpdir(), "mako-memory-recall-"))
-const encoder = new Tiktoken(o200kBase)
-const tokens = (text: string) => encoder.encode(text).length
 let clock = Date.UTC(2026, 10, 1)
 const now = () => (clock += 60_000)
 
@@ -46,47 +35,20 @@ function lessonOf(n: number): string {
 }
 
 try {
-  // ── The note: essentials, then a line naming recall ──
+  // Standing rules and explicit recall are independent.
   const day = 24 * 3_600_000
   const sixty = (scope: Memory["scope"]): Memory[] => Array.from({ length: MEMORY_KEPT }, (_, n): Memory => ({
     id: `${scope}-${n}`, scope, ...(scope !== "you" && { folder: "/work/app" }), topic: `${TOPICS[n % TOPICS.length]} ${n}`, lesson: lessonOf(n),
     savedAt: Date.UTC(2026, 9, 1) + n * day, confirmedAt: Date.UTC(2026, 9, 1) + n * day, saidBy: n % 7 === 0 ? "person" : "agent",
   }))
   const full = [...sixty("you"), ...sixty("you-folder"), ...sixty("folder")]
-  const noted = notedMemories(full, "folder")
-  assert.equal(noted.length, MEMORY_NOTED, "the note carries a scope's essentials, no more")
-  assert.ok(noted.some((memory) => memory.id === "folder-49" && memory.saidBy === "person"), "the person's own words outrank an agent's lessons of the same month")
-  assert.deepEqual(noted.map((memory) => memory.confirmedAt), noted.map((memory) => memory.confirmedAt).sort((a, b) => b - a), "the last confirmed first")
-  const parts = ruleParts({ memories: full, folderName: "app", as: "thread" })
-  const folderPart = parts.find((part) => part.layer === "folder")!
-  assert.equal(folderPart.memories, MEMORY_NOTED)
-  assert.ok(folderPart.text.endsWith(unnotedLine(MEMORY_KEPT - MEMORY_NOTED)), "past its essentials, the note says how many more are kept and names memory_recall")
-  assert.match(folderPart.text, /48 more kept: memory_recall finds them by topic\./)
-  assert.ok(!folderPart.text.includes("rule 3:"), "an old agent lesson isn't in the note")
-
-  // What the note costs: every lesson, as it carried them before, against the essentials and the pointer now.
-  const before = (scope: Memory["scope"]) => full.filter((memory) => memory.scope === scope).sort((a, b) => b.confirmedAt - a.confirmedAt)
-    .map((memory) => `- ${memory.topic}: ${memory.lesson} (confirmed ${new Date(memory.confirmedAt).toISOString().slice(0, 10)})`).join("\n")
-  const beforeText = (["you", "you-folder", "folder"] as const).map((scope) => `Remembered:\n${before(scope)}`).join("\n\n")
-  const afterText = parts.map((part) => part.text).join("\n\n")
-  const cost = { before: tokens(beforeText), after: tokens(afterText) }
-  console.log(`note tokens with ${MEMORY_KEPT} lessons in each of 3 scopes (o200k_base): before ${cost.before}, after ${cost.after} (${Math.round((1 - cost.after / cost.before) * 100)}% less)`)
-  assert.ok(cost.after < cost.before / 3, "the note costs a fraction of what every lesson did")
-  const few = sixty("folder").slice(0, 5)
-  assert.equal(ruleParts({ memories: few, folderName: "app", as: "thread" }).find((part) => part.layer === "folder")!.text.includes("memory_recall"), false, "within the essentials, nothing more is said")
-
-  // Past the budget the turn's words choose among the essentials; what they leave out is counted with what recall reaches.
-  const unread = lessonsForTurn(full, "colors", 4_000)
-  assert.ok(unread.size > 0 && !unread.has("you-59") && unread.has("you-58"), "a noted lesson the turn names stays; the rest go first")
-  const chosen = ruleParts({ memories: full, unread, folderName: "app", as: "thread" })
-  const youPart = chosen.find((part) => part.layer === "you")!
-  assert.equal(youPart.memories, MEMORY_NOTED - [...unread].filter((id) => id.startsWith("you-") && !id.startsWith("you-folder")).length)
-  assert.match(youPart.text, new RegExp(`${MEMORY_KEPT - youPart.memories} more kept: memory_recall`), "the left-out are counted, not refilled from the rest")
-  console.log("ok  the note: each scope's essentials, the person's words first, then a line naming memory_recall")
-
-  // ── Recall: by relevance, past the note ──
-  const past = full.find((memory) => memory.id === "folder-40")!
-  assert.ok(!noted.includes(past), "folder-40 is past the note's cap")
+  const reading = { folderName: "app", as: "thread" as const, you: "Always check the diff." }
+  assert.deepEqual(ruleParts({ ...reading, memories: full }), ruleParts({ ...reading, memories: [] }), "180 saved facts cannot change or displace standing rules")
+  for (const topic of ["PI", "茶葉"]) {
+    const short = { ...full[0]!, topic }
+    assert.equal(recallMemories([...full, short], { query: topic }).found[0]?.topic, topic)
+  }
+  assert.equal(recallMemories(full, { query: "ZZ" }).found.length, 0)
   const found = recallMemories(full, { query: "migrations rule" })
   assert.equal(found.found[0]?.id, "folder-40", "the lesson past the cap is found first: the most specific scope, then the newest, winning a tie")
   assert.deepEqual(recallMemories(full, { query: "migrations", scope: "you" }).found.map((memory) => memory.id), ["you-40", "you-10"], "one scope")
@@ -95,7 +57,7 @@ try {
   assert.equal(limited.more, full.length - 3, "and how many more matched")
   assert.equal(recallMemories(full, { query: "zebra" }).found.length, 0)
   assert.equal(recallMemories(full, {}).found[0]?.confirmedAt, Math.max(...full.map((memory) => memory.confirmedAt)), "no words: the newest")
-  assert.equal(recallMemories([{ ...past, supersededBy: "x" }], { query: "migrations" }).found.length, 0, "a replaced lesson is never recalled")
+  assert.equal(recallMemories([{ ...full[10]!, supersededBy: "x" }], { query: "migrations" }).found.length, 0, "a replaced lesson is never recalled")
   assert.equal(recallMemories(full, { query: "deploying" }).found[0]?.topic.startsWith("deploys"), true, "a word's ending doesn't hide it")
 
   // ── The service: saved by a Thread, recalled with where it came from, merged only with the person's yes ──
@@ -148,9 +110,7 @@ try {
   const caller = { kind: "agent" as const, session: store.journalPlacement(conversation)!.session }
   for (let n = 0; n < MEMORY_KEPT; n++)
     accepted(service.memoryAct(caller, { scope: "folder", topic: `${TOPICS[n % TOPICS.length]} ${n}`, lesson: n === 40 ? SQUASH : lessonOf(n), ...(n === 10 && { quote: "migrations go in their own pull request, always" }), clientKey: `m${n}` }))
-  const standing = service.standing(conversation, new Set())["rules:folder"]!
-  assert.match(standing, /\d+ more kept: memory_recall finds them by topic\./, "the Thread's note names recall")
-  assert.doesNotMatch(standing, /migrations 40:/, "lesson 40 isn't in the note")
+  assert.equal(service.standing(conversation, new Set())["rules:folder"], undefined, "no standing memory block")
   const recalled: MemoryRecallResult = await service.recall(caller, { query: "squash database changes" })
   const first = accepted(recalled).memories[0]!
   assert.equal(first.topic, "migrations 40", "recall finds the lesson the note left out")
@@ -162,7 +122,7 @@ try {
   const persons = accepted(await service.recall(caller, { query: "migrations pull request" })).memories.find((memory) => memory.topic === "migrations 10")!
   assert.equal(persons.saidBy, "person")
   assert.equal(persons.quote, "migrations go in their own pull request, always", "with the person's own words")
-  assert.equal(persons.inNote, true, "the person's own words are among the note's essentials, however old")
+  assert.equal(persons.inNote, undefined, "quoted lessons are also read on demand")
   assert.ok("refused" in await service.recall(caller, { query: "x".repeat(401) }), "a query is a few words")
   console.log("ok  memory_recall finds a lesson past the note's cap, with who said it, when, and the Thread that saved it")
 
@@ -197,8 +157,7 @@ try {
   assert.equal((await cards.decide("memory", stale.proposal, true))?.status, "stale")
   assert.equal(service.keptMemories().filter((memory) => memory.supersededBy).length, 0, "a stale merge replaces nothing")
   // A replaced lesson isn't counted toward the cap, and is never the one a save drops.
-  const file = z.object({ memories: z.array(MemorySchema) }).parse(JSON.parse(readFileSync(join(root, "user", "rule-layers.json"), "utf8")))
-  assert.equal(file.memories.length, MEMORY_KEPT)
+  assert.equal(service.keptMemories().length, MEMORY_KEPT)
   console.log("ok  a merge is the person's to approve; approved, older lessons stay, marked replaced; changed since, it's stale")
 
   // The topic the agent chooses for the result is itself part of the change.

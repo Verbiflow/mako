@@ -364,13 +364,10 @@ reach their Apex and the person once.
     versions are replaced by it.
 16. **Background work left unwaited.** A turn that ends with an app check, a device job or a Fin running and no
     `wait` gets one note naming it (`conversations/mako-note.ts`).
-17. **Memory provenance and recall.** `Memory` gains `quote`, `saidBy`, `thread`, `kind: decision | lesson`,
-    `supersededBy`, `confirmedAt` (exists). Built: the note carries each scope's 12 newest lessons (`MEMORY_NOTED`;
-    the person's own words and decisions count a month newer, so they stay) and one line saying how many more are
-    kept. `memory_recall {query, scope, limit}` finds the rest by relevance: topic words weigh twice the lesson's, rare
-    words more than common ones, and the most specific scope wins a tie. Each comes back with who said it, when, the
-    Thread it came from, its quote and whether the note carries it, so a lesson past the note is one call away. Past
-    the rules budget, a turn leaves out the noted lessons its words don't name before cutting anything else.
+17. **Memory provenance and recall.** Standing instructions contain the person's rules. Saved lessons are
+    read on demand through `memory_recall`. Every harness gets the same reminder to check for a saved
+    preference before asking again. An exact topic, including a short or non-Latin name, takes priority.
+    No query returns recent saves. A query without a match returns nothing.
     `memory_save {merges}` folds older lessons into one as a proposal the person approves (`MemoryProposals`, kind
     `memory`): approving keeps the new lesson and marks each folded one `supersededBy` it in the same write. A
     replaced lesson stays on disk, outside recall, the note and the 60 a scope keeps. The card includes the current

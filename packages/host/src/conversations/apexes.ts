@@ -92,7 +92,7 @@ import {
   type RuleReading,
   type Remembered,
 } from "../contracts/apexes.js"
-import { MEMORY_KEPT, MEMORY_QUOTE_CHARS, MemorySchema, lessonsForTurn, liveMemory, memoryProvenance, type Memory, type MemoryKind, type MemoryScope } from "../contracts/memory.js"
+import { MEMORY_KEPT, MEMORY_QUOTE_CHARS, MemorySchema, liveMemory, memoryProvenance, type Memory, type MemoryKind, type MemoryScope } from "../contracts/memory.js"
 import type { ProseReads } from "../contracts/prose-guard.js"
 import { ApexMailHeldSchema, ApexMailSchema } from "@mako/protocol/apex-mail"
 import type { HostEvent } from "../contracts/host-events-boot.js"
@@ -1292,7 +1292,7 @@ export class Apexes {
   }
 
   /** What one reader takes of every layer, for a conversation: an Apex its own, a Fin its Apex's Fin rules. */
-  private reading(conversation: string): ConversationReading {
+  private reading(conversation: string, includeMemories = true): ConversationReading {
     const store = this.store()
     const thread = this.threadOf(conversation)
     const folder = this.folderOf(conversation)
@@ -1308,7 +1308,7 @@ export class Apexes {
       ...(youFolder?.trim() && { youFolder }),
       ...(shared?.trim() && { folder: shared }),
       ...(folder && { folderName: basename(folder) }),
-      memories: withAccountMemories(this.memories(file, folder), account, folder),
+      memories: includeMemories ? withAccountMemories(this.memories(file, folder), account, folder) : [],
     }
     const apex = thread ? this.keeperOf(thread) : undefined
     const edge = thread ? store?.edges().of(thread) : undefined
@@ -1330,13 +1330,9 @@ export class Apexes {
    * The standing lines this conversation reads (`standingLines`): each layer, said whole once and again when it
    * changes; and for a deliberate Apex and its Fins, what each is to the other.
    */
-  standing(conversation: string, read: ReadonlySet<string>, words?: string): ApexStandingLines {
-    const { reading } = this.reading(conversation)
-    let parts = ruleParts(reading)
-    // Past the budget, the turn's words choose its lessons (`lessonsForTurn`) before any layer is cut.
-    const excess = parts.reduce((sum, part) => sum + part.chars, 0) - RULES_BUDGET_CHARS
-    if (words !== undefined && excess > 0) parts = ruleParts({ ...reading, unread: lessonsForTurn(reading.memories, words, excess) })
-    const lines: ApexStandingLines = ruleLayerLines(parts, read)
+  standing(conversation: string, read: ReadonlySet<string>): ApexStandingLines {
+    const { reading } = this.reading(conversation, false)
+    const lines: ApexStandingLines = ruleLayerLines(ruleParts(reading), read)
     const keeper = reading.as === "apex" ? this.keeperOf(this.threadOf(conversation)!) : undefined
     if (keeper?.led) {
       lines["apex-role"] = ledRole(keeper.name)

@@ -29,7 +29,6 @@ import {
   ruleParts,
   seedPlan,
 } from "@mako/host/contracts/apexes"
-import { lessonsForTurn, type Memory } from "@mako/host/contracts/memory"
 import type { NativeAgent } from "@mako/host/contracts/native-agents"
 import { CHILDREN_BINDING } from "@mako/host/contracts/native-agents"
 import type { HostEvent } from "@mako/host/contracts/host-events-boot"
@@ -150,38 +149,9 @@ try {
   const finParts = ruleParts({ memories: [{ id: "m", scope: "folder", folder: "/x", topic: "tests", lesson: "Run npm test before a PR", savedAt: 1, confirmedAt: Date.UTC(2026, 10, 26) }], folderName: "x", apex: { name: "Mobile", rules: "secret", finRules: "Open PRs as drafts." }, as: "fin" })
   assert.deepEqual(finParts.map((part) => part.layer), ["you", "you-folder", "folder", "apex-fins"], "a Fin reads its Apex's Fin rules, never the Apex's own")
   const lines = ruleLayerLines(finParts, new Set(["rules:you"]))
-  assert.match(lines["rules:folder"]!, /Remembered:\n- tests: Run npm test before a PR \(confirmed 2026-11-26\)/)
+  assert.equal(lines["rules:folder"], undefined, "a lesson is not a standing rule")
   assert.match(lines["rules:you"]!, /none now/, "a layer read before and now empty says so once")
   assert.equal(lines["rules:you-folder"], undefined, "a layer never read and empty adds nothing")
-
-  // Past the budget the turn's words choose among the note's lessons (`lessonsForTurn`): those whose topics it names
-  // stay, the rest go first, the most general scope's and the least recently confirmed first, before any layer's own
-  // words are cut. A replaced lesson is never read.
-  const lesson = (id: string, scope: Memory["scope"], topic: string, confirmedAt: number, extra: Partial<Memory> = {}): Memory => ({ id, scope, ...(scope !== "you" && { folder: "/x" }), topic, lesson: "y".repeat(500), savedAt: 1, confirmedAt, ...extra })
-  const many = [
-    ...Array.from({ length: 11 }, (_, n) => lesson(`you-${n}`, "you", `habit ${n}`, 1_000 + n)),
-    lesson("deploy", "you", "deploy staging", 10),
-    ...Array.from({ length: 10 }, (_, n) => lesson(`folder-${n}`, "folder", `folder habit ${n}`, 2_000 + n)),
-    lesson("old", "folder", "release notes", 5, { supersededBy: "new" }),
-    lesson("new", "folder", "changelog", 6, { kind: "decision" }),
-  ]
-  const wordy = "z".repeat(9_000)
-  const unchosen = ruleParts({ you: wordy, memories: many, folderName: "x", as: "thread" })
-  assert.equal(unchosen.find((part) => part.layer === "you")!.fit, "cut", "with no words, the most general is cut as before")
-  const excess = unchosen.reduce((sum, part) => sum + part.chars, 0) - RULES_BUDGET_CHARS
-  const unread = lessonsForTurn(many, "Please deploy to staging today", excess)
-  const chosen = ruleParts({ you: wordy, memories: many, unread, folderName: "x", as: "thread" })
-  const youPart = chosen.find((part) => part.layer === "you")!
-  assert.equal(youPart.fit, undefined, "lessons the turn doesn't name went instead of a cut")
-  assert.match(youPart.text, /- deploy staging: /, "the oldest lesson stays, since the turn names it")
-  assert.ok(youPart.memories < 12, "the rest of the general layer's lessons went")
-  assert.match(youPart.text, /more kept: memory_recall finds them by topic\./, "and the note says recall reaches them")
-  const folderPart = chosen.find((part) => part.layer === "folder")!
-  assert.equal(folderPart.memories, 11, "the more specific layer keeps every lesson while the general one has room to give")
-  assert.match(folderPart.text, /- changelog: y+ \(decided 1970-01-01\)/, "a decision says it was decided")
-  assert.doesNotMatch(folderPart.text, /release notes/, "a replaced lesson is never read")
-  assert.ok(chosen.reduce((sum, part) => sum + part.sent, 0) <= RULES_BUDGET_CHARS)
-  assert.equal(lessonsForTurn(many, "x", 0).size, 0, "within the budget, the words change nothing")
 
   // ── Gaps in a plan: Fins it says nothing of ──
   const gapFins = [fin("t1", "widget", { kind: "working" }), fin("t2", "api", { kind: "ended", outcome: "done" }, 5_000), fin("t3", "old", { kind: "ended", outcome: "done" }, 10)]
@@ -341,7 +311,7 @@ try {
   const alias = join(root, "app-link")
   symlinkSync(folder, alias)
   assert.equal(service.personLayers(alias).memories.length, 1, "the folder's lessons, spelled another way")
-  assert.match(service.standing(mobile.conversation, new Set())["rules:folder"]!, /Run npm test -w app first/)
+  assert.doesNotMatch(service.standing(mobile.conversation, new Set())["rules:folder"] ?? "", /Run npm test -w app first/)
 
   // Following rules checks the same folders again after the account answers. Hundreds of Sessions in a Fin's
   // worktree should cost one lookup of the project's identity, and a changed symlink must be seen on the next pass.

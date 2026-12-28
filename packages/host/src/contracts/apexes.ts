@@ -5,7 +5,7 @@ import { APEX_WORD, FIN_WORD, SHIVER_WORD } from "./agents.js"
 import { askWords, childGroup, childStateOf, finLine, personQuestions, type OpenAsk } from "./children.js"
 import type { NativeAgent } from "./native-agents.js"
 import type { RoleRules } from "./fin-tuning.js"
-import { notedMemories, unnotedCount, type Memory, type MemoryKind, type MemoryScope } from "./memory.js"
+import type { Memory, MemoryKind, MemoryScope } from "./memory.js"
 import type { ProposedLayer } from "./config-kinds.js"
 
 /** Whether `apex` is the one `ref` names, as `apex:<ref>` does: its handle (or the code after its word), name or Thread. */
@@ -230,8 +230,6 @@ export interface RuleReading {
   folder?: string
   folderName?: string
   memories: readonly Memory[]
-  /** Lessons the turn's words left out of the note past the budget (`lessonsForTurn`): counted with those recall reaches. */
-  unread?: ReadonlySet<string>
   apex?: { name: string; rules?: string; finRules?: string }
   /** For a Fin that leads Fins of its own, read as an Apex: the one it's a Fin of, whose Fin rules it follows too. */
   above?: { name: string; finRules?: string }
@@ -254,23 +252,6 @@ const LABEL = (layer: RuleLayer, folder: string, apex: string): string => ({
   "apex-fins": `${apex}'s ${FIN_WORD}s`,
 })[layer]
 
-/** What the note says past a scope's essentials: how many more it keeps, and the tool that reaches them. */
-export function unnotedLine(count: number): string {
-  return `- ${count} more kept: memory_recall finds them by topic.`
-}
-
-/**
- * A scope's lessons as the note carries them, the last confirmed first: its essentials (`notedMemories`), then how many
- * more `memory_recall` reaches. One another replaced (`supersededBy`) is never read.
- */
-function memoryLines(memories: readonly Memory[], scope: MemoryScope, unread: ReadonlySet<string> | undefined) {
-  const essentials = notedMemories(memories, scope)
-  const noted = unread?.size ? essentials.filter((memory) => !unread.has(memory.id)) : essentials
-  const more = unnotedCount(memories, scope) + essentials.length - noted.length
-  const lines = noted.map((memory) => `- ${memory.topic}: ${memory.lesson} (${memory.kind === "decision" ? "decided" : "confirmed"} ${new Date(memory.confirmedAt).toISOString().slice(0, 10)})`)
-  return { lines: more ? [...lines, unnotedLine(more)] : lines, noted: noted.length }
-}
-
 /**
  * The layers a reader takes, each with its size and, past `RULES_BUDGET_CHARS`, what was cut to fit: the most
  * specific keep their room, so an Apex's own rules outlast the person's general ones. What the Overview's context
@@ -279,24 +260,22 @@ function memoryLines(memories: readonly Memory[], scope: MemoryScope, unread: Re
 export function ruleParts(reading: RuleReading, budget = RULES_BUDGET_CHARS): RulePart[] {
   const folder = reading.folderName ?? "this folder"
   const apex = reading.apex?.name ?? APEX_WORD
-  const wanted: { layer: RuleLayer; text: string; memories: number; owner: string }[] = []
-  const add = (layer: RuleLayer, rules: string | undefined, scope?: MemoryScope, owner = apex) => {
-    const lessons = scope ? memoryLines(reading.memories, scope, reading.unread) : { lines: [], noted: 0 }
-    const text = [rules?.trim(), lessons.lines.length ? `Remembered:\n${lessons.lines.join("\n")}` : undefined].filter(Boolean).join("\n\n")
-    wanted.push({ layer, text, memories: lessons.noted, owner })
+  const wanted: { layer: RuleLayer; text: string; owner: string }[] = []
+  const add = (layer: RuleLayer, rules: string | undefined, owner = apex) => {
+    wanted.push({ layer, text: rules?.trim() ?? "", owner })
   }
-  add("you", reading.you, "you")
-  add("you-folder", reading.youFolder, "you-folder")
-  add("folder", reading.folder, "folder")
+  add("you", reading.you)
+  add("you-folder", reading.youFolder)
+  add("folder", reading.folder)
   // A Fin that leads Fins: the Fin rules of the one above it, then its own, the more specific.
-  if (reading.as === "apex" && reading.above) add("apex-fins", reading.above.finRules, undefined, reading.above.name)
+  if (reading.as === "apex" && reading.above) add("apex-fins", reading.above.finRules, reading.above.name)
   if (reading.as === "apex" && reading.apex) add("apex", reading.apex.rules)
   if (reading.as === "fin" && reading.apex) add("apex-fins", reading.apex.finRules)
   let left = budget
   const parts = new Map<RuleLayer, RulePart>()
   // The most specific first: what's left after it goes to the next more general one.
-  for (const { layer, text, memories, owner } of [...wanted].reverse()) {
-    const part: RulePart = { layer, label: LABEL(layer, folder, owner), audience: AUDIENCE(layer, folder, owner), text, memories, chars: text.length, sent: text.length }
+  for (const { layer, text, owner } of [...wanted].reverse()) {
+    const part: RulePart = { layer, label: LABEL(layer, folder, owner), audience: AUDIENCE(layer, folder, owner), text, memories: 0, chars: text.length, sent: text.length }
     if (text.length > left) {
       if (left >= CUT_FLOOR) Object.assign(part, { text: `${text.slice(0, left - 1).trimEnd()}…`, sent: left, fit: "cut" as const })
       else Object.assign(part, { text: "", sent: 0, fit: "left-out" as const })
@@ -1153,7 +1132,7 @@ export interface RecalledMemory {
   thread?: string
   /** It came with the person's account from another device: it can't be merged here. */
   account?: true
-  /** Mako's note carries it every turn already. */
+  /** Older hosts could mark a lesson as included in their note. */
   inNote?: true
 }
 
@@ -1172,7 +1151,7 @@ export const AFTER_APEX = {
   proposed: "Proposed: the person sees it beside your description, with Use this and Edit, and decides. It changes nothing until then; carry on with the description you have. Don't propose again unless the work changes again.",
   planWritten: "Saved: you read it at the start of every turn.",
   rulesWritten: "Saved: it's in your note from your next message on.",
-  memorySaved: "Saved: every Thread in its scope reads it from its next message on.",
+  memorySaved: "Saved locally. Read it on demand with memory_recall. Sync is unconfirmed.",
 } as const
 
 // ── Between Apexes ──
