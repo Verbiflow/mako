@@ -66,6 +66,12 @@ writeFileSync(join(main, "models", "weights.bin"), "weights\n")
   const nested = await broker.bring("inventory", source, target, [{ path: "cache/???" }])
   assert.deepEqual(nested.copied, ["cache/[a]"], "a granted filename is never expanded as a new pattern")
   assert.ok(!existsSync(join(target, "cache", "a")))
+  const carriedTo = join(root, "carried")
+  mkdirSync(carriedTo)
+  const carryStart = runner.walks
+  await broker.carry("recipe", source, carriedTo, [{ path: "cache/???", link: false }])
+  assert.equal(runner.walks, carryStart + 1)
+  assert.deepEqual(readdirSync(join(carriedTo, "cache")), ["[a]"])
   await broker.borrowing.revoke(CHECKOUT_GRANTS.copy, { kind: "person", account: LOCAL_ACCOUNT })
   const before = runner.walks
   assert.equal((await broker.bring("inventory", source, target, entries)).refused.length, 11)

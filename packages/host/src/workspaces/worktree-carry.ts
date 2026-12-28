@@ -179,7 +179,7 @@ export async function matchedEntries(git: Git, repoRoot: string, patterns: reado
 
 /** One walk for one phase. A grant names an actual entry, even when its name contains glob syntax. */
 export async function ignoredSelection(git: Git, root: string, requests: readonly BringEntry[]) {
-  const listed = requests.length ? ignoredEntries(git, root).catch((): string[] => []) : Promise.resolve([])
+  const listed = requests.length ? ignoredEntries(git, root).catch((): string[] => []) : Promise.resolve<string[]>([])
   const names = new Set(await listed)
   return async (path: string, kind: "pattern" | "grant"): Promise<string[]> => {
     if (kind === "pattern") {
@@ -638,15 +638,17 @@ async function copyInto(from: string, info: Awaited<ReturnType<typeof lstat>>, t
   else throw new Error(`${from} isn't a file or folder.`)
 }
 
+/** Only the broker supplies resolved names. Each placement then goes through its lease check. */
+type Selection<T> = readonly T[] | { granted: readonly T[]; staged: Staged }
+
 /** Entries `entries` match in the main checkout, each copied or linked; one a linking entry matches links. */
-async function carriedEntries(git: Git, repoRoot: string, entries: readonly CarryEntry[], listed?: Promise<string[]>): Promise<Map<string, boolean>> {
-  const wanted = entries
-  // One listing of what the main checkout ignores for both kinds.
-  const ignored = entries.length ? listed ?? ignoredEntries(git, repoRoot).catch((): string[] => []) : undefined
-  const [linked, copied] = await Promise.all([
-    matchedEntries(git, repoRoot, wanted.filter((entry) => entry.link).map((entry) => entry.path), ignored),
-    matchedEntries(git, repoRoot, wanted.filter((entry) => !entry.link).map((entry) => entry.path), ignored),
-  ])
+async function carriedEntries(git: Git, repoRoot: string, entries: readonly CarryEntry[], granted = false): Promise<Map<string, boolean>> {
+  const ignored = !granted && entries.length ? ignoredEntries(git, repoRoot).catch((): string[] => []) : undefined
+  const paths = (link: boolean) => {
+    const names = entries.filter((entry) => entry.link === link).map((entry) => entry.path)
+    return granted ? names.sort() : matchedEntries(git, repoRoot, names, ignored)
+  }
+  const [linked, copied] = await Promise.all([paths(true), paths(false)])
   return new Map([...copied.map((entry) => [entry, false] as const), ...linked.map((entry) => [entry, true] as const)])
 }
 
@@ -654,11 +656,14 @@ async function carriedEntries(git: Git, repoRoot: string, entries: readonly Carr
  * The files the recipe's `carry` names, from the main checkout, before the
  * agent starts: copied, or linked to the main checkout's. Entries the
  * checkout already has are left alone, so a retry never overwrites what the
- * Thread's agent wrote. Returns the entries it placed, each one it made itself.
+ * Thread's agent wrote. With the broker's staging callback, the entries
+ * are already granted paths. Returns the entries it placed.
  */
-export async function carryFiles(git: Git, repoRoot: string, checkout: string, entries: readonly CarryEntry[], staged?: Staged, listed?: Promise<string[]>): Promise<string[]> {
+export async function carryFiles(git: Git, repoRoot: string, checkout: string, selection: Selection<CarryEntry>): Promise<string[]> {
+  const staged = "granted" in selection ? selection.staged : undefined
+  const entries = "granted" in selection ? selection.granted : selection
   const placed: string[] = []
-  for (const [entry, link] of await carriedEntries(git, repoRoot, entries, listed)) {
+  for (const [entry, link] of await carriedEntries(git, repoRoot, entries, "granted" in selection)) {
     const from = join(repoRoot, entry)
     const to = join(checkout, entry)
     if (await lstat(to).catch(() => undefined)) continue
@@ -692,13 +697,16 @@ export interface BringReport {
  * Ignored files from the main checkout, with no value reads and no
  * replacement of the worktree's own files. Copying an entry that's linked
  * makes it the worktree's own, keeping what was made in it here.
+ * The broker passes concrete grants with its staging callback.
  */
-export async function bringFiles(git: Git, repoRoot: string, checkout: string, entries: readonly BringEntry[], staged?: Staged) {
+export async function bringFiles(git: Git, repoRoot: string, checkout: string, selection: Selection<BringEntry>) {
+  const staged = "granted" in selection ? selection.staged : undefined
+  const entries = "granted" in selection ? selection.granted : selection
   const report: BringReport = { copied: [], linked: [], owned: [], existing: [], missing: [] }
   const selected = new Map<string, boolean>()
   const select = await ignoredSelection(git, repoRoot, entries)
   for (const request of entries) {
-    const matches = await select(request.path, staged ? "grant" : "pattern")
+    const matches = await select(request.path, "granted" in selection ? "grant" : "pattern")
     if (!matches.length) report.missing.push(request.path)
     for (const path of matches) {
       if (selected.has(path) && selected.get(path) !== Boolean(request.link)) throw new Error(`Both copy and link were requested for ${path}. Choose one.`)

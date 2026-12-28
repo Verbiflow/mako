@@ -4,7 +4,7 @@ import { isAbsolute, join, relative } from "node:path"
 import type { Git } from "@mako/git"
 import type { BorrowAnswer, BorrowPush, Borrower, Grant, Kind, Mode, Need, Refusal, SourceAnswer, SourceAsk } from "@mako/protocol/borrow"
 import { LocalBorrowing, type LocalBorrowingOptions, type SourceFn } from "../base/local-borrowing.js"
-import { bringFiles, carryFiles, withInstructionFiles, ignoredEntries, matchedEntries, type BringEntry, type BringReport, type Staged } from "./worktree-carry.js"
+import { bringFiles, carryFiles, withInstructionFiles, ignoredSelection, type BringEntry, type BringReport, type Staged } from "./worktree-carry.js"
 import { PROJECT_CHECKOUT_FILE } from "../contracts/thread-worktrees.js"
 import { readProjectRecipe, recipeFingerprint, type CarryEntry, type RecipeApprovalCheck } from "./thread-recipe.js"
 import { diskFiles } from "../base/physical-files.js"
@@ -216,9 +216,9 @@ export class CheckoutBorrowing {
 
   /** The recipe's carry into a new worktree: each entry the grants allow and the worktree doesn't have, copied or linked. */
   async carry(thread: string, repoRoot: string, checkout: string, entries: readonly CarryEntry[], arriving = false): Promise<{ copied: number; refused: string[] }> {
-    const { granted, refused, listed } = await this.#decide(thread, repoRoot, checkout, entries.map((entry) => ({ path: entry.path, link: Boolean(entry.link) })), "the recipe's carry", arriving)
+    const { granted, refused } = await this.#decide(thread, repoRoot, checkout, entries.map((entry) => ({ path: entry.path, link: Boolean(entry.link) })), "the recipe's carry", arriving)
     const stopped = new Map<string, Refusal>()
-    const placed = granted.length ? await carryFiles(this.#git, repoRoot, checkout, granted.map(({ entry, link }) => ({ path: entry, link })), this.#told(granted, stopped), listed) : []
+    const placed = granted.length ? await carryFiles(this.#git, repoRoot, checkout, this.#selection(granted, stopped)) : []
     await this.#afterPlacing?.(checkout)
     await this.#settle(granted, placed, stopped)
     refused.push(...[...stopped].map(([entry, refusal]) => refusalText(entry, refusal)))
@@ -230,7 +230,7 @@ export class CheckoutBorrowing {
     const asked = entries.map((entry) => ({ path: entry.path, link: Boolean(entry.link) }))
     const { granted, refused, missing } = await this.#decide(thread, repoRoot, checkout, asked, "worktree_bring")
     const stopped = new Map<string, Refusal>()
-    const report = granted.length ? await bringFiles(this.#git, repoRoot, checkout, granted.map(({ entry, link }) => ({ path: entry, link })), this.#told(granted, stopped)) : { copied: [], linked: [], owned: [], existing: [], missing: [] }
+    const report = granted.length ? await bringFiles(this.#git, repoRoot, checkout, this.#selection(granted, stopped)) : { copied: [], linked: [], owned: [], existing: [], missing: [] }
     // A linked entry made the worktree's own is Mako's copy now, in place of Mako's link.
     await this.#afterPlacing?.(checkout)
     await this.#settle(granted, [...report.copied, ...report.linked, ...report.owned], stopped)
@@ -295,11 +295,9 @@ export class CheckoutBorrowing {
     const granted: Granted[] = []
     const refused: string[] = []
     const missing: string[] = []
-    // What the main checkout ignores, listed once for every entry asked for and for placing them: a walk of the main
-    // checkout each, a recipe carrying five entries walked it six times on every start.
-    const listed = asked.length ? ignoredEntries(this.#git, repoRoot).catch((): string[] => []) : undefined
+    const select = await ignoredSelection(this.#git, repoRoot, asked)
     for (const request of asked) {
-      const matches = await matchedEntries(this.#git, repoRoot, [request.path], listed)
+      const matches = await select(request.path, "pattern")
       if (!matches.length) missing.push(request.path)
       for (const entry of matches) {
         if (arriving && !(await localEntry(repoRoot, checkout, entry))) continue
@@ -310,7 +308,11 @@ export class CheckoutBorrowing {
         else refused.push(`${entry}: waiting on the person`)
       }
     }
-    return { granted, refused, missing, listed }
+    return { granted, refused, missing }
+  }
+
+  #selection(granted: readonly Granted[], stopped: Map<string, Refusal>) {
+    return { granted: granted.map(({ entry, link }) => ({ path: entry, link })), staged: this.#told(granted, stopped) }
   }
 
   /**
