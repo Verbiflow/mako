@@ -58,7 +58,8 @@ import { orderWindows } from "../../contracts/account-usage.js"
 import type { AccountLoginLaunch, AccountLoginTarget, SelectableAccountCapability } from "../account-capability.js"
 import { chainFingerprint, changeJsonFile, instant, objectValue, placeSecret, removeSecret, replaceFile, withFolderLock, without, type CloudSignInCapability, type CloudSignInMirror } from "../cloud-sign-in.js"
 import { claudeRuntime } from "./runtime.js"
-import { onMac } from "../../base/platform.js"
+import { readAccountFile, windowsAccountFile } from "../windows-account-files.js"
+import { onMac, onWindows } from "../../base/platform.js"
 import { publishFile } from "../../base/published-files.js"
 import { localWords } from "@mako/protocol/computer-words"
 
@@ -97,17 +98,31 @@ function defaultHome(env: NodeJS.ProcessEnv = process.env) {
 export function claudeConfigDir(root: AccountRoot, account: string): string {
   return account === "default" ? join(homedir(), HOME) : root.dir("claude", account)
 }
-async function homeSettings(home: string): Promise<string | null> {
-  try { return await readFile(join(home, "settings.json"), "utf8") }
-  catch (error) {
-    if (error instanceof Error && "code" in error && error.code === "ENOENT") return null
-    throw error
-  }
+function homeSettings(home: string) {
+  const at = join(home, "settings.json")
+  return onWindows() ? readAccountFile(at) : readOptionalFile(at)
 }
+
+// A warm session must notice a change in the original before the next launch
+// refreshes its snapshot. Inspecting a revision never installs the new settings.
+async function revisionSettings(env: NodeJS.ProcessEnv) {
+  const dir = env.CLAUDE_CONFIG_DIR
+  if (!onWindows() || !dir || !existsSync(dir)) return homeSettings(defaultHome(env))
+  const home = await managedAccountHome(dir, join(homedir(), HOME), "projects")
+  return windowsAccountFile(join(home, "settings.json"), join(dir, "settings.json"), { inspect: true })
+}
+
 async function assertProfileSettings(home: string): Promise<void> {
   const contents = await homeSettings(home)
-  const env = contents === null ? null : valueFields(jsonFields(contents).get("env"))
-  if ([...AUTH_ENV, ...ROUTING_ENV, "CLAUDE_CONFIG_DIR"].some(key => stringValue(env?.get(key))))
+  if (contents !== null) checkSettings(contents)
+}
+
+function checkSettings(contents: string): void {
+  const fields = jsonFields(contents)
+  const env = valueFields(fields.get("env"))
+  const reserved = [...AUTH_ENV, ...ROUTING_ENV, "CLAUDE_CONFIG_DIR"]
+  if (stringValue(fields.get("apiKeyHelper")) || [...env ?? []].some(([key, value]) =>
+    reserved.includes(onWindows() ? key.toUpperCase() : key) && stringValue(value)))
     throw new Error("Claude home settings override this profile's authentication or backend. Remove those overrides or use the default account instead.")
 }
 function hasCredentials(contents: string): boolean {
@@ -145,11 +160,11 @@ export const CLAUDE_SHARED_ENTRIES: readonly SharedEntry[] = [
   { name: "plugins" },
   { name: "hooks" },
   // What Claude Code reads into every prompt: CLAUDE.md, the always-on rules beside it, and the person's own memory.
-  { name: "CLAUDE.md" },
+  { name: "CLAUDE.md", textFile: {} },
   { name: "rules" },
   { name: "memory" },
   { name: "output-styles" },
-  { name: "settings.json" },
+  { name: "settings.json", textFile: { check: checkSettings } },
 ]
 
 /** Who signed in, from the state file: the email, and the organization and account that tell two orgs under it apart. */
@@ -622,7 +637,7 @@ async function accountEnv(
     throw new HostFailureError("auth",
       "The selected Claude Code account is signed out. Sign in again in Settings → Agents."
     )
-  await assertProfileSettings(dir)
+  if (!onWindows()) await assertProfileSettings(dir)
   return env
 }
 
@@ -962,7 +977,7 @@ export function claudeAccountCapability(root: AccountRoot): SelectableAccountCap
         principalFingerprint(state ?? "{}", ClaudeAccount),
         // Not the preferences Claude Code writes there itself: a theme written by a CLI run by hand had refused every
         // live session's next prompt as another account. An absent file and an empty one are the same sign-in.
-        principalFingerprint(await homeSettings(defaultHome(env)) ?? "{}", ClaudeSettingsSignIn)])
+        principalFingerprint(await revisionSettings(env) ?? "{}", ClaudeSettingsSignIn)])
     },
   }
 }

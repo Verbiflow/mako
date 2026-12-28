@@ -493,6 +493,19 @@ Devin's are left as they were: neither has been seen to ignore `USERPROFILE` on 
 `XDG_DATA_HOME` would change where every tool its agent runs keeps data. `scripts/test-codex-default-home.ts` launches
 the default Codex account under a temporary profile.
 
+## Managed Claude Code accounts on Windows
+
+Windows junctions share directories without elevation. For `settings.json` and `CLAUDE.md`, a named login gets a
+private copy on launch. Mako keeps an existing symbolic link to the same source. It never needs permission to make
+a file symlink. A file already in the account, or one edited there later, stays the account's own.
+
+A receipt beside each copy records file identity, size and timestamps. While those still match, Mako follows
+changes to the original on the next launch, including replacement by rename and removal. Launches and sign-in
+checks take the same per-file lock. A warm sign-in check reads the source for a managed copy so a change to
+authentication or routing takes effect before another launch. Mako checks settings before copying them and
+checks the account's own settings too. A persistent open denial stops the check. Only a missing file counts as absent.
+`scripts/test-windows-claude-settings.ts` exercises these paths with ordinary file symlinks denied.
+
 ## Managed Codex accounts on Windows
 
 Codex keeps each login in its own `CODEX_HOME`. Mako connects the sessions, archives, writer locks, MCP OAuth locks
