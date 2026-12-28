@@ -265,7 +265,6 @@ test("worktrees: an archived Thread's is retired like a finished Fin's; uncommit
     }),
     fetch: async () => {},
     remove: async (path, finished, person) => { removed.push([path, finished, person]) },
-    packagesRemoved: async () => {},
   })
   const items = await retention.items()
   const classOf = (name: string) => items.find((item) => item.path === join(checkouts, name))?.class

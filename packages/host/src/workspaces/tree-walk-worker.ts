@@ -1,13 +1,11 @@
 import type { MeasuredFootprint as Footprint } from "./tree-walks.js"
 import { footprintWalk } from "./footprint-walk.js"
 import { diskFiles } from "../base/physical-files.js"
-import { dirname, join, relative, sep } from "node:path"
+import { join } from "node:path"
 import { parentPort } from "node:worker_threads"
 import { z } from "zod"
 import { errorMessage } from "../base/error-message.js"
-import { onWindows } from "../base/platform.js"
 import { strictlyInside } from "../base/real-folders.js"
-import { buildScriptRun } from "./build-script-output.js"
 
 // The disk as it is: these walks go through checkouts, scratch and caches, and every `node_modules/electron` holds an
 // `.asar` that `node:fs` would open, and keep open, as a folder (`base/physical-files.ts`).
@@ -29,8 +27,6 @@ const JobSchema = z.lazy(() => z.object({
     z.object({ kind: z.literal("allocated"), paths: z.array(z.string()) }),
     z.object({ kind: z.literal("footprint"), roots: z.object({ scratch: z.string(), data: z.string(), worktree: z.string() }).partial() }),
     z.object({ kind: z.literal("checkout"), path: z.string(), members: z.array(z.string()), marker: z.string(), markerMaxBytes: z.number(), cutoff: z.number(), limit: z.number() }),
-    z.object({ kind: z.literal("cache"), path: z.string(), limit: z.number(), tagged: z.boolean(), shared: z.array(z.string()).optional() }),
-    z.object({ kind: z.literal("tagged"), path: z.string(), depth: z.number(), limit: z.number() }),
   ]),
 }))
 type Asked = z.infer<typeof JobSchema>
@@ -149,129 +145,8 @@ async function checkoutWalk(job: Extract<Job, { kind: "checkout" }>): Promise<Fo
   return found
 }
 
-/** What removing a build cache would free (`build-caches.ts`): a file with another name elsewhere frees nothing. */
-interface CacheSize {
-  bytes: number
-  /** A repository inside it, whose work removing it would take. */
-  nestedGit: boolean
-  stopped?: string
-}
-
-/**
- * Inside a clone's `.git`, what ties it to a checkout outside the cache: a linked worktree's records, whose checkout
- * shares the clone's objects, and a `commondir` making it one such checkout itself.
- */
-const TIED = new Set(["worktrees", "commondir"])
-
-/** The folder at `path` as the disk knows it, when it's a folder and not a link. */
-async function folderAt(path: string): Promise<string | undefined> {
-  const info = await lstat(path, { bigint: true }).catch(() => undefined)
-  return info?.isDirectory() && !info.isSymbolicLink() ? `${info.dev}:${info.ino}` : undefined
-}
-
-/**
- * Whether the `.git` at `entry`, in the cache at `root`, is a build script's own clone (`build-script-output.ts`): a
- * folder, not a link, in the output folder of a run Cargo made, in either of its layouts, whose run folder (beside
- * `out`, or the newer layout's `run`) is a folder, not a link, holding the files Cargo writes there. The output folder
- * matched must be the very folder Cargo's own spelling (`build`, `out`) names: on a case-sensitive disk an `OUT` beside
- * Cargo's `out` is a folder of someone else's. A `.git` file (a submodule's or a linked worktree's) names a repository
- * that may be anywhere, so it keeps the cache.
- */
-async function buildScriptClone(root: string, entry: string): Promise<boolean> {
-  const run = buildScriptRun(relative(root, dirname(entry)), sep)
-  if (!run) return false
-  const matched = await folderAt(join(root, ...run.out))
-  if (!matched || matched !== await folderAt(join(root, ...run.cargoOut))) return false
-  if (!await folderAt(entry) || !await folderAt(join(root, ...run.runFolder))) return false
-  for (const file of run.runFiles) {
-    const written = await lstat(join(root, ...run.runFolder, file)).catch(() => undefined)
-    if (!written?.isFile()) return false
-  }
-  return true
-}
-
-/** Whether `path`, inside the cache at `root`, is in a build script's clone's `.git`, the only one a walk goes into. */
-const inClone = (root: string, path: string) => relative(root, path).split(sep).some((part) => part.toLowerCase() === ".git")
-
-/** What a bare repository (`git init --bare`, a mirror) holds with no `.git` of its own, in any case, as T3 Code tells it. */
-const BARE = ["head", "objects", "refs"]
-const bareRepository = (names: readonly string[]) => BARE.every((part) => names.some((name) => name.toLowerCase() === part))
-
-/**
- * The bytes removing the folder at `path` frees: each file's allocated blocks (its size on Windows, which reports none),
- * none for a file with more than one name, since its other name keeps its blocks, nor for anything in a folder of
- * `shared`, whose files share their blocks with a store elsewhere (pnpm's clones), though it's walked. Links are not
- * followed. A `.git` of any case anywhere inside, or a bare repository's `HEAD`, `objects` and `refs` together, ends
- * the walk: that folder holds a repository, and is never a build's to remove. The one exception, only in a folder
- * tagged as a cache (`tagged`), is a build script's own clone in its output folder, walked and counted like the rest,
- * unless something in its `.git` ties it to a checkout outside. A folder or file that can't be read ends it too, since
- * it could hide one.
- */
-async function cacheSize(job: Extract<Job, { kind: "cache" }>): Promise<CacheSize> {
-  const size: CacheSize = { bytes: 0, nestedGit: false }
-  const queue = [job.path]
-  let read = 0
-  while (queue.length) {
-    const path = queue.pop()!
-    if (++read > job.limit) return { ...size, stopped: "The folder holds too many files to measure in one pass." }
-    const info = await lstat(path).catch((error: NodeJS.ErrnoException) => error.code === "ENOENT" ? null : undefined)
-    // Gone since its folder was read: nothing of it to free or to hide. Any other failure could hide a repository.
-    if (info === null) continue
-    if (!info) return { ...size, stopped: "A file in it couldn't be read." }
-    const shared = job.shared?.some((folder) => strictlyInside(folder, path)) ?? false
-    if (info.isDirectory()) {
-      if (!shared) size.bytes += info.blocks * 512
-      const names = await readdir(path).catch(() => undefined)
-      if (!names) return { ...size, stopped: "A folder in it couldn't be read." }
-      // A clone's own `.git` (and a submodule's folder in it) holds `HEAD`, `objects` and `refs` too: the walk only
-      // goes in there once the clone was taken for a build script's, and anywhere else that's a bare repository.
-      if (bareRepository(names) && !inClone(job.path, path)) return { ...size, nestedGit: true }
-      for (const name of names) {
-        const entry = join(path, name)
-        // Any case: on a disk that ignores it, `.GIT` is the repository's folder too.
-        const lower = name.toLowerCase()
-        if (lower === ".git" && !(job.tagged && await buildScriptClone(job.path, entry))) return { ...size, nestedGit: true }
-        if (TIED.has(lower) && inClone(job.path, path)) return { ...size, nestedGit: true }
-        queue.push(entry)
-      }
-    } else if (info.isFile() && info.nlink === 1 && !shared) size.bytes += onWindows() ? info.size : info.blocks * 512
-  }
-  return size
-}
-
-/** The folders a walk of scratch found: those a tool tagged as its cache, and the repositories, walked no further. */
-interface Tagged {
-  tagged: string[]
-  repositories: string[]
-  stopped?: string
-}
-
-/**
- * Under `path`, to `depth` folders down: each folder holding a `CACHEDIR.TAG` (whose text the host reads before it
- * removes anything), and each holding a `.git`, which the host asks Git about instead. Neither is walked further, nor
- * is a link. At most `limit` folders are read; what was found before stays.
- */
-async function taggedFolders(job: Extract<Job, { kind: "tagged" }>): Promise<Tagged> {
-  const found: Tagged = { tagged: [], repositories: [] }
-  let level = [job.path], read = 0
-  for (let depth = 0; depth <= job.depth && level.length; depth++) {
-    const next: string[] = []
-    for (const folder of level) {
-      if (++read > job.limit) return { ...found, stopped: "Scratch holds too many folders to look through in one pass." }
-      const entries = await readdir(folder, { withFileTypes: true }).catch(() => [])
-      if (entries.some((entry) => entry.name.toLowerCase() === ".git")) { found.repositories.push(folder); continue }
-      if (folder !== job.path && entries.some((entry) => entry.name === "CACHEDIR.TAG" && entry.isFile())) { found.tagged.push(folder); continue }
-      for (const entry of entries) if (entry.isDirectory() && !entry.isSymbolicLink()) next.push(join(folder, entry.name))
-    }
-    level = next
-  }
-  return found
-}
-
-function answer(job: Job): Promise<number | Found | FolderFacts[] | Footprint | CacheSize | Tagged> {
+function answer(job: Job): Promise<number | Found | FolderFacts[] | Footprint> {
   if (job.kind === "folders") return folderFacts(job)
-  if (job.kind === "cache") return cacheSize(job)
-  if (job.kind === "tagged") return taggedFolders(job)
   if (job.kind === "allocated") return allocatedBytes(job.paths)
   if (job.kind === "footprint") return footprintWalk(job.roots)
   return checkoutWalk(job)

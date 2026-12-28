@@ -97,10 +97,6 @@ test("the retention passes' walks over a checkout and scratch holding archives l
     assert.ok(facts && "newest" in facts.parts[0]!, "the installs' newest write was read")
     const walked = await walks.checkout({ path: checkout, members: [join(checkout, "repo")], marker: join(checkout, ".mako-project"), markerMaxBytes: 16 * 1024, cutoff: 0, limit: 50_000 })
     assert.equal(walked.stopped, undefined)
-    const size = await walks.cacheSize(modules, 50_000, { tagged: false })
-    assert.equal(size.stopped, undefined)
-    assert.ok(size.bytes > 0, "the archive counts as the file it is")
-    await walks.taggedFolders(join(root, "scratch"), 4, 1_000)
     for (const ino of archives) assert.equal(held(ino), 0, "no walk opened an archive")
   } finally {
     await walks.close()

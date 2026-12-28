@@ -89,8 +89,8 @@ Each pass checks eligibility again and leaves anything needing approval alone.
 | Store | Goes by itself | Goes with the person's OK |
 | --- | --- | --- |
 | Worktrees | A finished Fin's or archived Thread's checkout. It must be clean, quiet for the worktree days, and pushed, landed by a squash merge, or holding no commit of its own. A checkout of several repositories goes whole. | A quiet checkout whose commits are only on this Mac. A ref of Mako's (`refs/mako/retired/<thread>`) keeps those commits from branch deletion and garbage collection. |
-| Installed packages | A finished Fin's or archived Thread's checkout that stays (uncommitted work, or its quiet days not yet up) loses its `node_modules`/`.venv` once quiet a day. | |
-| Build output | A Thread marked Done (by the person, its pull request merging or its issues closing), archived, or a Fin that finished loses the tagged build caches in its own worktree and scratch, and its checkouts' Git-ignored `node_modules`, even a checkout kept for its local changes, once at rest ten minutes and idle (*Build output of Done Threads*, below). | What a finished Fin with no Done mark holds while the Thread that started it works, or a Thread Done or a Fin finished a moment ago: one Remove in Settings › Maintenance, also the low-disk warning's action. |
+| Installed packages | No independent retirement, including older saved package settings. | Review local changes before removing any checkout explicitly. |
+| Build output | Done never removes files. | No bulk removal by status. |
 | Shared installs | An install in `installs/<key>` that no checkout's links reach and nothing used for three days, and what a stopped build left. Looked at every six hours (`SharedInstalls.prune`, `docs/git.md`). | |
 | Scratch | Nothing, unless the person turns it on (below). Then: registered scratch some quiet days (three unless they choose) after its Thread finishes, or once it's archived; over its budget (5% of the disk, 10–64 GiB), the roots whose Threads have been quiet longest go first, once quiet half a day, until scratch is a sixteenth under it. | Any root nothing uses and nothing keeps (a `.keep`, a live receipt): what would go by itself, and what only its quiet days keep. |
 | Thread data | Nothing, unless the person turns on scratch removal. Then: a Thread's folder from before scratch had a place of its own, once the Thread is archived, or is a Fin that finished under closed Apexes and stayed quiet, and with "Remove both" a Fin's own data folder too. Looked at hourly. | Those folders, an agent-made `scratch` nothing registered, a finished personal Thread's, a Thread this Mac no longer lists, and a folder's shared app data. |
@@ -99,98 +99,21 @@ Each pass checks eligibility again and leaves anything needing approval alone.
 
 ### Build output of Done Threads
 
-On 2026-12-25 a PC's `~/.mako` held about 1 TB with 18 GiB free; 577 GiB of it was Cargo `target` folders in finished
-Fins' scratch and worktrees. Scratch removal is the person's to turn on and stays off, and worktree retention keeps a
-checkout with uncommitted changes, so nothing freed them. Done is the signal instead: the person, a merged pull
-request or closed issues already say a Thread's work is finished, and a build cache is the one thing in its folders
-that the next build makes again from what's tracked (`workspaces/done-build-output.ts`).
+Done organizes the rail. A person, an agent, a merge or a closed issue can set it.
+No mark, idle interval or journal outcome authorizes deleting files. A package patch may
+exist only in an ignored install. A tagged directory may contain work the next build
+cannot reproduce. Even after a rename a process can write through an open handle.
 
-A finished Fin counts too, with no Done mark (`workspaces/resting-threads.ts`). A Fin never gets one, so on 2026-12-26
-about 25 GiB of finished Fins' caches on that PC still had nothing to free them. A Fin is finished when its last report
-is done, its row reads as ended (no turn running or queued, and not sent back to work since), and it has gone quiet; it
-rests from then, under every rule below, the ten minutes and the hold while the Thread that started it works included.
-A Fin running on another device holds nothing here. A message that picks it up again ends its rest, as a turn ends
-Done, and its next build makes the cache again.
+The host reads historical totals from `done-builds.json`. It runs no Done sweep and
+returns zero freed bytes to older bulk Remove calls. Leave `done-builds-aside.json`
+and any `.<name>.mako-removing-<uuid>` folders in place for recovery. Compare their
+contents before restoring any files. Never overwrite a replacement folder.
 
-What goes is recognised as T3 Code recognises it (`workspaces/build-caches.ts`), and every condition must hold:
-
-- the folder holds a `CACHEDIR.TAG` that is a regular file of 4 KB or less starting with
-  `Signature: 8a477f597d28d172789f06886806bc55` (https://bford.info/cachedir/; Cargo, uv and others write it); or, in a
-  Git checkout only, it is named `node_modules`, installed packages its package manager makes again from the lockfile.
-  No other name counts: `dist`, `.next`, `build` and the like stay unless their tool tags them, as in T3 Code;
-- in a Git checkout, Git ignores it by a rule naming the folder itself (`ls-files --others --ignored --directory`, then
-  `check-ignore`), so a folder whose files are each ignored, or one Git tracks, stays; in scratch outside any repository
-  the tag alone says, unless scratch itself sits in a checkout;
-- it isn't a link or a junction (nor reached through one) and holds no `.git`, of any case, anywhere inside, nor a bare
-  repository's `HEAD`, `objects` and `refs` together; a folder or file in it that can't be read keeps it, since it
-  could hide one. The one exception, only in a folder that holds its cache tag when it's walked (never installed
-  packages), is a Cargo build script's own clone in its output folder (`-sys` crates clone the sources they build
-  there, as `release/build/manifold3d-sys-<hash>/out/manifold-src/.git`; `workspaces/build-script-output.ts`). The
-  `.git` must be a folder, not a link, at any depth below `[<triple>/]<profile>/build/<package>-<16 hex digits>/out`
-  (stable Cargo's layout) or `[<triple>/]<profile>/build/<package>/<16 hex digits>/out` (Cargo's newer build-dir
-  layout), with that path split at the disk's own separator and `build` and `out` matched in any case. The folder
-  matched must be the one Cargo's own spelling (`build`, `out`) names (by device and inode: on a case-sensitive disk
-  an `OUT` beside Cargo's `out` is someone else's folder), and the run's files Cargo writes must be there: `output`
-  and `root-output` beside `out` in the stable layout, `root-output` and `stdout` in a `run` folder (a folder, not a
-  link) beside `out` in the newer one. `<package>` must be a name Cargo could give (ASCII letters, digits, `_` and
-  `-`), so a run folder renamed to a name Cargo never gives (`my crate.backup`), or a sibling such as `long-out`, is
-  not Cargo's and keeps the cache. That folder is build output by contract, so a clone there goes with the target
-  even with commits of its own nobody pushed. A `.git` file (a submodule's or a linked worktree's) names a repository
-  that may be anywhere, so it still keeps the cache, as does a `worktrees` or `commondir` anywhere in the clone's `.git`, which
-  ties it to a checkout outside. The walks of a folder renamed aside and of one a cut-short removal left apply the
-  same rule, so one whose tag a cut-short removal already took keeps a clone, and with it the folder, as does a
-  cut-short removal of installed packages, told by the `.node_modules.mako-removing-<uuid>` name it was moved aside
-  under;
-- removing it frees at least 50 MB, a file with another name (a hard link) counting as nothing, and so does pnpm's
-  virtual store whenever `.modules.yaml` says pnpm made the install, since pnpm links or clones each file from its
-  store. That manifest is anyone's to write, so it is read only as a small regular file (never through a link, nor
-  from a pipe), and no path it names is looked at: a store there may be a network share, which Windows signs in to when
-  it's touched. A store on another disk makes real copies, so this counts less than it frees, which only keeps more.
-- a checkout's installs are one unit, as in T3 Code: measured together, they must free 50 MB together, and one that
-  must stay (a `.git` in a package from Git, say, or a file open in it) keeps them all. Every one passes the checks
-  before any is renamed, and each again just before its own rename, with nothing slow between renames; all are walked
-  again only once all are aside, and noted before the first is removed. Anything refused before then puts back the
-  others; a removal that fails keeps its note, for the next pass to finish, and puts back those not reached. As in T3
-  Code, what Git ignores inside an install goes with it, an edit to an installed package included.
-
-Only a Thread's own worktree under Mako's worktrees folder, while it's still a linked worktree of the main checkout it was
-made from, and its scratch, while it's still the folder registered to the Thread, are looked at: never a main checkout
-a Thread shares, nor a clone or a folder put in their place. Sources, uncommitted and untracked files, models, renders and the rest of scratch stay.
-
-A Thread is looked at every five minutes once it has been Done ten minutes (a merge marks it Done as its agent's turn
-ends, and a mistaken Done is undone in seconds); an archived one, since it went quiet; a finished Fin, since it
-finished and went quiet. If a scan finds no build output while a Thread is still running, Mako checks again after
-the Thread comes to rest and the grace period ends. Nothing goes while its turn runs
-or one is queued, while it continues elsewhere, while a provider, app, kept server or another Thread at work has its
-checkout open, or while any process has a file or its working folder anywhere in the checkout or scratch, as worktree
-retirement reads it (on Windows, which has no open-file reading, the rename is refused instead). A Fin that only
-finished is held while the Thread that started it works, since that Thread may still build there before it lands the
-work. A Fin marked Done (by the person or its pull request merging) or archived isn't: its work is over, and a Thread
-that started a hundred Fins works nearly all the time, so on 2026-12-26 waiting on it held 85 GB of 53 Done Fins'
-caches on one Mac with nothing to free them but the person's Remove. A command the starting Thread runs in the Fin's
-checkout (`cd <checkout> && node check.mjs`) is caught by its working folder even while it holds nothing open in a
-cache. Where open files can't be read (Windows), a Done Fin still waits on the Thread that started it. Each folder is measured
-again first, the slow step; then everything quick is read again just before it goes, since any of it may have changed
-during the walk: who has the checkout open, which files are open, that Git still ignores the whole folder by its own
-rule with nothing in it tracked, its checkout's HEAD, Git folders and locks (`index.lock`, a worktree's `locked`), and
-that it is still the folder measured (its device, inode and birth time). Whether the Thread still rests, and whether
-another Thread at work shares its checkout, are read last, with nothing waited on between them and the rename. The folder is renamed aside in one step (`.<name>.mako-removing-<uuid>`),
-which needs no free space, so removal works on a full disk where writing anything first would fail; what was renamed must
-be the folder measured, still tagged, and, walked once more now that nothing reaches it by its old name, hold no
-repository moved in since, or it is put back. The folder aside is noted then with its identity, as far as the disk
-allows, and the next pass finishes one a crash cut short only while it is that very folder, birth time included, with no
-repository inside, both before and after the walk that says so; a note naming anything else, or from a disk that keeps
-no birth time, is dropped and the folder kept. Scratch is looked at only where its folder can be told from one made in
-its place (`removableFolder`).
-
-Reopening just works: any turn ends Done (`doneEndsAtWork`), and the build makes its cache again, the install its
-packages; there is nothing to
-restore and no warning. Every removal is logged (`removed a Done Thread's build output`), and each pass that removed
-something is one line in Settings › Maintenance's recent removals. The rail says it once, faintly, on a project's
-"N done" line ("60.1 GB freed"), from what each Thread freed (`done-builds.json`), with no notice per Thread. Settings ›
-Maintenance has one line: what Done Threads and finished Fins still hold and why, with Remove for what waits only on the
-person (a finished Fin whose starting Thread works, a Thread Done or a Fin finished a moment ago, a refused removal); a working Thread's stays even then. When
-the disk runs low and Done Threads still hold such build output, removing it is the warning's one action.
+Older hosts can still sweep, even with scratch cleanup disabled or a .keep file.
+Before running an older host, back up unique files outside managed storage, including
+any folders moved aside. Update every host sharing the storage. Reopening a Thread
+alone cannot stop an in-flight removal or a replay. Separate retention policies
+for whole scratch roots, checkouts and shared installs still apply.
 
 Scratch and Thread data are off until the person turns removal on in Settings › Maintenance ("Thread scratch and
 Fins' data"). On 2026-12-23 they chose never to have scratch cleared by itself: Threads doing important work keep
@@ -202,9 +125,7 @@ saved keeps their choice. Settings › Storage still shows scratch's size, and t
 with one click.
 
 The worktree plan checks the quiet days before asking Git. A recent Thread, checkout or file
-can already explain why a checkout stays. The default background pass leaves a recently
-finished Thread's installs alone and skips walking its folder. A preview still checks for
-installs, and the settings that remove packages can reclaim them independently.
+can already explain why a checkout stays. Installed packages keep a checkout.
 The plan shares one open-file list when needed. Each removal checks open files again,
 and checkout removal repeats the Git and quiet-day checks.
 
@@ -223,16 +144,10 @@ A retired worktree comes back by itself: the next message to its Thread makes it
 It returns on its branch, or at its commit if the branch was deleted.
 A checkout of several repositories comes back all or nothing.
 
-What an install or a build makes again is an explicit list (`workspaces/worktree-rebuildable.ts`), never a guess:
-
-- installed packages: `node_modules` anywhere in the checkout;
-- build output: `dist`, `dist-electron`, `.next`, `.nuxt`, `.svelte-kit`, `__pycache__`, `DerivedData`, `*.egg-info`,
-  `*.tsbuildinfo`, `*.pyc` and `.DS_Store`;
-- the recipe's install: the outputs its prepare steps name.
-
-Every other ignored file is someone's: `.env` files (even one carried from the main checkout and changed since), local
-databases, notes, recordings, and caches such as `.cache`, `.turbo`, `target` or `.venv` that take a long run to make
-again. A retirement without a checkpoint refuses while one is there, and a cold retirement keeps them in its checkpoint.
+A retirement without a checkpoint refuses every ignored entry. Cold retirement also refuses
+if the checkpoint would omit an ignored install, build output or recipe output. This applies
+at capture and at verification after moving a checkout aside. Names alone cannot prove
+that rebuilding would recover the same files. Older saved worktrees may still list omissions.
 
 A Thread's quiet time is when work last moved in its conversations, as their journals record it (`journalActivity`),
 never a journal file's time: hosts rewrite journals as they open, checkpoint and migrate them. On 2026-12-18, 509 of one
@@ -253,7 +168,7 @@ Every retirement removes trees with `removeTree` (`base/physical-files.ts`), the
 Electron's Node, whose `node:fs` takes an `.asar` file for a folder: its `rm` stopped with ENOTEMPTY in every
 `node_modules/electron` and every packaged app an agent built in scratch. On 2026-12-23 one Mac had 34 checkouts with
 a half-removed `.retired-packages-*` beside them and three scratch generations (1 GiB) held "unconfirmed" for good.
-A scratch pass now finishes a generation renamed aside when the folder there is still the registered one.
+Interrupted scratch and data retirements stay held for review. Even the registered folder can gain new files after a rename.
 
 The walks, measures and reads of other folders (checkouts, scratch, caches, artifacts, carries and checkpoints) read
 the disk the same way (`disk` and `diskFiles`), and `scripts/check-repo-rules.mjs` keeps each of those modules off
@@ -371,7 +286,7 @@ after each failure, up to a day (`ColdRetries`), and the sweep tries the next ma
 account can't give back neither repeats its reads every ten minutes nor holds the others. Opening the session still
 tries at once; a daemon restart tries each mark once again.
 
-A worktree retires when its Thread is quiet past *N* days, nothing has it open, and it leads no open Fins. Each repository is captured as a moves checkpoint: unpushed commits, the index, untracked files, and every ignored file not on the rebuildable list above. A repository's checkpoint holds at most 96 MB and 20,000 ignored files; a larger one keeps the checkout. Installs and build output are not captured; they're made again, and the record lists each entry left out and why.
+A worktree retires when its Thread is quiet past *N* days, nothing has it open, and it leads no open Fins. Each repository is captured as a moves checkpoint: unpushed commits, the index, untracked files, and all its ignored files. A repository's checkpoint holds at most 96 MB and 20,000 ignored files; a larger one keeps the checkout. A checkout with excluded files stays in place.
 
 Checkpoints are kept on this Mac (`workspaces/cold-checkpoint-store.ts`, `<shared>/cold-checkpoints/held/<sha256>.bundle`), written whole and renamed into place, and read back by hash before the checkout goes. On the cloud plan each is also sent to the account; a restore reads the local copy first and the account's when it's gone. When kept checkpoints pass 20 GiB, no more checkouts retire until some come back. One that no retired worktree names any more is deleted after seven days.
 

@@ -11,7 +11,6 @@ import { freeStorage, planStorage, readStorage, reclaimStorage, setStorageBudget
 import { Biggest, ReclaimClasses, ReclaimHistory } from "./storage-reclaim"
 import { LocalRetention, StorageRetention } from "./storage-retention"
 import { StorageFreeUp } from "./storage-free-up"
-import { DoneBuildsLine } from "./storage-done-builds"
 import { bringBackWorktree, saveWorktreeRetention } from "@/state/worktrees"
 import type { WorktreeRetentionEdit, WorktreeRetentionReport } from "@mako/host/contracts/thread-worktrees"
 import { localWords } from "@mako/protocol/computer-words"
@@ -190,7 +189,6 @@ export function StorageSection() {
           </Action>
         </div>
 
-        {report ? <DoneBuildsLine onRemoved={() => settle("Mako's folders weren't measured", () => readStorage(true))} /> : null}
 
         {report ? <StorageFreeUp plan={report.plan} busy={report.reclaiming || report.planning} onFree={(ids) => remove("now", ids)} history={history} /> : null}
 

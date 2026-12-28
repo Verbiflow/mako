@@ -7,7 +7,6 @@ import { join } from "node:path"
 import { DatabaseSync } from "node:sqlite"
 import { promisify } from "node:util"
 import { z } from "zod"
-import { keptIgnored } from "@mako/host/workspaces/worktree-rebuildable"
 
 /*
  * What Mako's storage model would free on this Mac, read only: nothing is written, removed or locked. Each store's
@@ -167,7 +166,7 @@ for (const [path, checkout] of checkouts) {
     const landing = summaries[repo.path]?.summary?.landing?.kind
     if (!onRemote && head !== repo.base && landing !== "merged" && landing !== "empty") localOnly = true
     const entries = (await git(repo.path, "ls-files", "--others", "--ignored", "--exclude-standard", "--directory", "-z")).split("\0").filter(Boolean)
-    if (keptIgnored(entries).length) { held = "Ignored files an install or a build doesn't make again."; break }
+    if (entries.length) { held = "Ignored files keep this checkout."; break }
   }
   const { thread } = checkout
   const quiet = quietDays(thread) >= WORKTREE_QUIET_DAYS && (await newestWrite(path, 50_000)) < now - WORKTREE_QUIET_DAYS * DAY

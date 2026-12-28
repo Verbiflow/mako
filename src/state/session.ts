@@ -29,7 +29,7 @@ import { applyMcpSignIns, loadMcpSignIns } from "@/state/mcp-sign-ins"
 import { loadUnopened } from "@/state/unopened-conversations"
 import { applyThreadTitles, loadThreadTitles } from "@/state/thread-titles"
 import { applyThreadMarks, loadThreadMarks } from "@/state/thread-marks"
-import { applyDoneBuilds, freeDoneBuilds, loadDoneBuilds } from "@/state/done-builds"
+import { applyDoneBuilds, loadDoneBuilds } from "@/state/done-builds"
 import { applyApexes, applyApexPlan, applyApexRules, loadApexes } from "@/state/apexes"
 import { applyPauseAll, loadPauseAll } from "@/state/pause-all"
 import { applyWorktreeSummaries, applyWorktreeSummaryChanges, refreshWorktrees, refreshWorktreeSummaries, worktreeSizesWereMeasured } from "@/state/worktrees"
@@ -97,7 +97,7 @@ import {
   writeCache,
   type TabCache,
 } from "@/state/tabs"
-import { formatBytes, workspaceName } from "@/lib/format"
+import { workspaceName } from "@/lib/format"
 import { viewer, viewerStore } from "@/state/viewer"
 import { stage } from "@/state/stage"
 import { applyUpdate, updates } from "@/state/updates"
@@ -868,15 +868,8 @@ function act(action: NoticeAction): void {
     return
   }
   if (action.does === "free-done-builds") {
-    // The toast says what this Remove freed; with nothing freed, Maintenance says what holds the rest.
-    void freeDoneBuilds().then(
-      (pass) => {
-        const freed = pass?.freedBytes ?? 0
-        if (freed) toast.success(`Freed ${formatBytes(freed)} of build output.`)
-        else openSettings("storage")
-      },
-      () => openSettings("storage"),
-    )
+    // A notice from an older host names no reviewed folders.
+    openSettings("storage")
     return
   }
   if (action.does === "restart") void updates.relaunch()
@@ -885,7 +878,7 @@ function act(action: NoticeAction): void {
 
 /** A host's notice: news, or something to do with its one button. What Mako handled or nobody can act on isn't sent. */
 function notice(event: Extract<HostEvent, { type: "notice" }>): void {
-  const options = event.action ? { duration: ACTION_TOAST_MS, action: { label: event.action.label, onClick: () => act(event.action!) } } : undefined
+  const options = event.action ? { duration: ACTION_TOAST_MS, action: { label: event.action.does === "free-done-builds" ? "Review storage" : event.action.label, onClick: () => act(event.action!) } } : undefined
   if (event.level === "error") toast.error(event.message, options ?? { duration: ACTION_TOAST_MS })
   else if (event.level === "success") toast.success(event.message, options)
   else toast(event.message, options)

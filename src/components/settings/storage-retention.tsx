@@ -157,17 +157,16 @@ function scratchChoice(scratch: ThreadScratchSettings): (typeof SCRATCH_CHOICES)
 
 /**
  * Every worktree that's done with, said as one choice: finished Fins' and archived Threads' are retired once clean,
- * pushed and quiet (on unless the person keeps them), and a finished Thread's packages or checkout can go too.
+ * pushed and quiet (on unless the person keeps them), and a finished Thread's checkout can go too.
  */
 const WORKTREE_CHOICES = [
   { value: "keep", label: "Keep all", mode: "preview", finishedFins: false, description: "Nothing is removed by itself; What can go lists what could be." },
-  { value: "retire", label: "Retire Fins' and archived", mode: "preview", finishedFins: true, description: "After the quiet period above, Mako can remove clean, pushed worktrees of finished Fins and archived Threads. The next message restores the checkout." },
-  { value: "packages", label: "Also remove packages", mode: "packages", finishedFins: true, description: "As well, a finished Thread's installed packages go once nothing has its folder open. They come back on the next app start or check." },
+  { value: "retire", label: "Retire Fins' and archived", mode: "preview", finishedFins: true, description: "After the quiet period above, Mako can remove clean, pushed worktrees of finished Fins and archived Threads. Installed packages and ignored files can keep a checkout here." },
   { value: "checkout", label: "Also remove checkouts", mode: "checkout", finishedFins: true, description: "After the quiet period above, Mako can also remove clean, pushed checkouts of finished Threads. Their branches keep every commit." },
 ] as const satisfies ReadonlyArray<{ value: string; label: string; mode: WorktreeRetentionSettings["mode"]; finishedFins: boolean; description: string }>
 
 function worktreeChoice(settings: WorktreeRetentionSettings): (typeof WORKTREE_CHOICES)[number]["value"] {
-  if (settings.mode === "packages" || settings.mode === "checkout") return settings.mode
+  if (settings.mode === "checkout") return settings.mode
   return settings.finishedFins === false ? "keep" : "retire"
 }
 
@@ -217,10 +216,10 @@ function WorktreeRetention({ report, onSave, onBringBack }: { report: WorktreeRe
   )
 }
 
-/** When it was saved, what its checkpoint kept, and what was left for the recipe or a build to make again. */
+/** When it was saved, what its checkpoint kept, and what an older checkpoint omitted. */
 function savedLine(row: SavedWorktree): string {
   const kept = row.checkpointBytes ? `${formatBytes(row.checkpointBytes)} of uncommitted work kept` : "Nothing uncommitted"
-  const rebuilt = row.leftOutCount ? ` · Left out, made again when it's back: ${row.leftOut.slice(0, 3).map((entry) => `${entry.path} (${entry.why})`).join(", ")}${row.leftOutCount > 3 ? ` and ${row.leftOutCount - 3} more` : ""}` : ""
+  const omitted = row.leftOutCount ? ` · Excluded from this backup — ${row.leftOut.slice(0, 3).map((entry) => `${entry.path} (${entry.why})`).join(", ")}${row.leftOutCount > 3 ? ` and ${row.leftOutCount - 3} more` : ""}` : ""
   const where = row.restorable ? "" : " · Its saved work is in your Mako cloud"
-  return `Saved ${formatRelative(row.at)} · ${kept}${rebuilt}${where}`
+  return `Saved ${formatRelative(row.at)} · ${kept}${omitted}${where}`
 }

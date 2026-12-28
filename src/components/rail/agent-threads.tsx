@@ -1651,7 +1651,7 @@ const FolderSection = memo(function FolderSection({
               {folded.size} done
               <ChevronRightIcon className={cn("size-3 transition-transform duration-200 ease-out", showDone && "rotate-90")} />
               {freed >= BUILD_CACHE_MIN_BYTES ? (
-                <span data-folder-done-freed className="ml-auto pr-2.5 tabular-nums" title="Build output their Threads gave back once Done. Their next build makes it again.">
+                <span data-folder-done-freed className="ml-auto pr-2.5 tabular-nums" title="Build output removed by earlier versions of Mako.">
                   {formatBytes(freed)} freed
                 </span>
               ) : null}

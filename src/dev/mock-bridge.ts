@@ -1058,7 +1058,7 @@ export function installMockBridge() {
     return threads.filter((ref) => ref.cwd === cwd).slice(-3).flatMap((ref) => ref.threadId ?? [])
   }
   /** What Done Threads' build output came to: their Cargo targets freed, and a Fin's held while its starting Thread works. */
-  let doneBuildsReport: DoneBuildsReport = doneBuildsScene
+  const doneBuildsReport: DoneBuildsReport = doneBuildsScene
     ? (() => {
       const [first, second, third] = doneBuildsThreads()
       return {
@@ -1483,18 +1483,7 @@ export function installMockBridge() {
       return [...marks.values()]
     },
     doneBuilds: async () => doneBuildsReport,
-    freeDoneBuilds: async () => {
-      const at = Date.now()
-      const freedBytes = doneBuildsReport.held.filter((held) => held.hold !== "working" && held.hold !== "in use").reduce((sum, held) => sum + held.bytes, 0)
-      doneBuildsReport = {
-        ...doneBuildsReport,
-        at,
-        freed: [...doneBuildsReport.held.map((held) => ({ thread: held.thread, bytes: held.bytes, at })), ...doneBuildsReport.freed],
-        held: doneBuildsReport.held.filter((held) => held.hold === "working" || held.hold === "in use"),
-      }
-      emit({ type: "done-builds", report: doneBuildsReport })
-      return { report: doneBuildsReport, freedBytes }
-    },
+    freeDoneBuilds: async () => ({ report: doneBuildsReport, freedBytes: 0 }),
     markThread: async (_operationId: string, thread: string, change: ThreadMarkChange) => {
       const now = Date.now()
       const held = marks.get(thread) ?? { thread, status: null, statusAt: null, by: null, unreadAt: null }
