@@ -150,7 +150,7 @@ function HereAgentModelPicker({ view }: { view: ComposerSettingsView }) {
           )}
         >
           <HarnessIcon harness={harness} tinted={false} className="size-3.5 text-muted-foreground" />
-          <ModelSummary choice={composerChoice(view)} label={view.modelLabel} />
+          <ModelSummary choice={{ resolved: view.resolved, options: view.summaryOptions }} label={view.modelLabel} />
           <ChevronDownIcon className="size-3 shrink-0 text-faint/70" />
         </button>
       </MenuTrigger>
@@ -207,7 +207,7 @@ function composerChoice(view: ComposerSettingsView): ModelChoice {
 }
 
 /** The picker chip's reading: the model, its reasoning, a bolt while the fast lane is on. */
-export function ModelSummary({ choice, label }: { choice: ModelChoice; label: string }) {
+export function ModelSummary({ choice, label }: { choice: Pick<ModelChoice, "resolved" | "options">; label: string }) {
   const reasoning = choice.options.find((option) => option.role === "reasoning")
   const speed = choice.options.find((option) => option.role === "speed")
   const effort = reasoning ? knownValueLabel(choice, reasoning) : undefined
@@ -290,7 +290,7 @@ function YourModelRows({ view }: { view: ComposerSettingsView }) {
           effort={row.entry.harness === harness ? currentEffort(view) : undefined}
           onStep={(model, step, profile) => stepHarnessModel(view, row.entry.harness, model, step, profile)}
           onChoose={() => {
-            const ready = readyModel(row.entry, view.target.cwd)
+            const ready = readyModel(row.entry, harnessTarget(view, row.entry.harness))
             if (!ready) return
             if (ready.model) chooseHarnessModel(view, row.entry.harness, ready.model)
             else if (row.entry.harness !== harness) setComposerHarness(row.entry.harness)
@@ -342,6 +342,7 @@ function YourModelRow({
   const { entry, slot } = row
   const profile = useProviders((state) => entry.harness === composer.target.harness ? composer.profile : state.contexts[providerProfileKey(entry.harness, cwd)] ?? state.profiles[entry.harness])
   const availability = rowAvailability(entry, profile)
+  const failed = entry.harness === composer.target.harness && composer.error && availability.kind === "loading"
   const label = availability.label
   const active = current !== undefined && availability.kind === "ready" && availability.model === current
   const model = availability.kind === "ready" ? availability.model : undefined
@@ -359,7 +360,7 @@ function YourModelRow({
         {label}
       </span>
       <span data-row-effort={(active && effort) || undefined} className="min-w-0 flex-1 truncate text-label text-faint">
-        {availability.kind === "ready" ? ((active && effort) || harnessLabel(entry.harness)) : availability.kind === "loading" ? "Checking…" : "Unavailable"}
+        {availability.kind === "ready" ? ((active && effort) || harnessLabel(entry.harness)) : availability.kind === "loading" && !failed ? "Checking…" : "Unavailable"}
       </span>
       {model !== undefined ? <ModelReadings harness={entry.harness} model={{ id: model, label }} /> : null}
       {entry.model !== undefined ? (
@@ -442,10 +443,10 @@ function HarnessRow({ harness, composer }: { harness: string; composer: Composer
       </MenuItem>
     )
   }
-  if (profile && !profile.pending && !profile.available && profile.listingFailed) {
+  if ((view.error && profileUnread(profile)) || (profile && !profile.pending && !profile.available && profile.listingFailed)) {
     // Signed in, and its models didn't load: setting it up again wouldn't help, asking again might.
     return (
-      <MenuItem title={profile.error} data-harness-retry={harness} onSelect={() => void providers.refreshAccount(harness).catch(() => {})}>
+      <MenuItem title={view.error ?? profile?.error} data-harness-retry={harness} onSelect={() => void view.refresh().catch(() => {})}>
         <HarnessIcon harness={harness} className="size-3.5" tinted={false} />
         <span className="flex-1 truncate text-foreground/70">{harnessLabel(harness)}</span>
         <span className="text-label text-caution">Couldn't load · Retry</span>
@@ -548,7 +549,9 @@ export function ModelList({
   const [query, setQuery] = useState("")
   const yours = useModelOrder()
   const models = useMemo(() => rankModels(profile?.models ?? [], query), [profile?.models, query])
-  const searchable = (profile?.models.length ?? 0) > 8
+  // Accept a query while the account is being checked. Keep it when a short list arrives.
+  const [searching, setSearching] = useState(false)
+  const searchable = profileUnread(profile) || searching || Boolean(query) || (profile?.models.length ?? 0) > 8
   const failure = loadFailure ?? profile?.configurationError ?? profile?.error
   const list = useRef<HTMLDivElement>(null)
   const search = useRef<HTMLInputElement>(null)
@@ -611,6 +614,8 @@ export function ModelList({
             ref={search}
             value={query}
             aria-label={`Search ${harnessLabel(harness)} models`}
+            onFocus={() => setSearching(true)}
+            onBlur={() => setSearching(false)}
             onChange={(event) => {
               setFloor(event.target.value ? (floor ?? list.current?.clientHeight) : undefined)
               setQuery(event.target.value)
@@ -660,7 +665,7 @@ export function ModelList({
             {query ? "No models match." : "This harness reported no models."}
           </p>
         ) : null}
-        {profileUnread(profile) ? (
+        {profileUnread(profile) && !failure ? (
           <div role="status" className="px-2 py-1.5">
             <p className="flex h-7 items-center gap-2 text-ui">
               <ActivityMark state="connecting" size={20} />

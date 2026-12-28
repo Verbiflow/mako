@@ -219,7 +219,7 @@ export function settingsConversation(
 }
 
 /** Only a pin different from the default needs a separate catalog. */
-function composerAccount(target: ComposerTarget): string | undefined {
+export function composerAccount(target: ComposerTarget): string | undefined {
   const conversation = settingsConversation(target)
   if (conversation?.elsewhere) return undefined
   const control = conversation?.control
@@ -230,6 +230,13 @@ function composerAccount(target: ComposerTarget): string | undefined {
 
 function composerProfileKey(target: ComposerTarget): string {
   return providerProfileKey(target.harness, target.cwd, composerAccount(target))
+}
+
+/** Only the name and the labels for explicitly chosen values travel between accounts. The picker and send
+ * still resolve against the selected account alone, including its defaults, options and refusals. */
+export function composerModelSummary(identity: string | undefined, catalog: HarnessProfile | undefined) {
+  const model = modelByIdentity(catalog?.models ?? [], identity)
+  return { label: model?.label, options: model?.options ?? [] }
 }
 
 interface ComposerSettingsInput {

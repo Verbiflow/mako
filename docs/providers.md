@@ -33,6 +33,11 @@ A composer pinned to another account reads that account's cached list on mount. 
 folder's own settings. A folder that defines models needs its own catalog even on mount. The host finishes any
 required discovery before releasing the pinned account's environment, and never broadcasts its list as the default.
 
+While a pinned catalog loads, the chip can use the harness's labels for an already selected model and effort.
+Only the selected account's list supplies choices and validates shortcuts. A search typed before discovery finishes
+filters the list when it arrives. A failed read offers Retry for that same account. An unanswered read expires
+after 45 seconds so a broken connection cannot block the next attempt.
+
 OpenCode's picker uses the same `provider/model` ID as its native session. Its profile declares
 `nativeModelIds` so a model-only start or reply skips a separate discovery server. The session server
 still reads the project's catalog after plugin activation. OpenCode resolves a model missing from that

@@ -23,6 +23,7 @@ Object.assign(globalThis, {
 
 const {
   composerModelLabel,
+  composerModelSummary,
   composerProfile,
   currentSettingsTarget,
   settingsForSend,
@@ -524,6 +525,7 @@ console.log("composer settings: choosing the recommended default keeps following
   const settle = () => new Promise((done) => setTimeout(done, 0))
   for (const harness of registeredHarnessIds()) {
     const entry = { harness, model: "native-variant" }
+    const target = { kind: "new" as const, harness, cwd: "" }
     const ready: HarnessProfile = { ...profile, id: harness, models: [{ id: "current", label: "Current model", options: [], variants: [{ id: "native-variant", label: "Native variant", values: {} }] }] }
     assert.equal(rowAvailability(entry, ready).kind, "ready")
     assert.equal(rowAvailability(entry, { ...ready, models: [], pending: true }).kind, "loading")
@@ -537,7 +539,7 @@ console.log("composer settings: choosing the recommended default keeps following
     assert.deepEqual(rowAvailability(entry, refusing), { kind: "unavailable", label: "Current model", reason: "Needs an update." })
     const missing = { ...ready, models: [] }
     providerStore.set({ profiles: { [harness]: ready }, contexts: { [providerProfileKey(harness, "")]: missing } })
-    assert.equal(readyModel(entry, ""), undefined, "workspace discovery wins over a stale global list")
+    assert.equal(readyModel(entry, target), undefined, "workspace discovery wins over a stale global list")
     threadsStore.set({ composerHarness: harness, viewing: null, opening: null })
     applyModelOrder([entry, { harness }])
     const before = prefsStore.get().providerSettings
@@ -545,7 +547,20 @@ console.log("composer settings: choosing the recommended default keeps following
     assert.deepEqual(prefsStore.get().providerSettings, before, "an unavailable shortcut leaves the chosen model unchanged")
     assert.deepEqual(currentModelOrder()[0], entry, "a vanished model is not silently removed")
     providerStore.set({ contexts: { [providerProfileKey(harness, "")]: ready } })
-    assert.deepEqual(readyModel(entry, ""), { model: entry.model }, "valid native variants retain their identity")
+    assert.equal(readyModel(entry, target)?.model, entry.model, "valid native variants retain their identity")
+    const { chooseStartAccount, takeStartAccount } = await import("../src/state/start-account.ts")
+    const { accountsStore } = await import("../src/state/accounts.ts")
+    const previous = accountsStore.get().accounts
+    accountsStore.set({ accounts: [{ harness, name: "team", active: false, dir: "" }] })
+    chooseStartAccount(harness, { name: "team", label: "Team" })
+    assert.equal(composerModelSummary(entry.model, ready).label, "Current model")
+    assert.equal(composerModelSummary("unknown", ready).label, undefined)
+    providerStore.set({ contexts: { [providerProfileKey(harness, "", "team")]: missing } })
+    assert.equal(readyModel(entry, target), undefined, "a label from the default account cannot authorize a pinned choice")
+    providerStore.set({ contexts: { [providerProfileKey(harness, "", "team")]: ready }, profiles: { [harness]: missing } })
+    assert.equal(readyModel(entry, target)?.model, entry.model, "only the pinned account offers this model")
+    takeStartAccount(harness)
+    accountsStore.set({ accounts: previous })
     unpinModel(entry)
     await settle()
     assert.deepEqual(currentModelOrder(), [{ harness }])
