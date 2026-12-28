@@ -1158,6 +1158,9 @@ export function environmentTools(deps: Deps): EnvironmentTools {
   }
   /** A check run from its first call until it has started (`pendingChecks`): who's owed its result, and its start. */
   interface PendingCheck {
+    target?: string
+    run?: CheckRun
+    exitedAtStart?: number
     slot: string
     /** When its first call asked for it. */
     at: number
@@ -1205,17 +1208,17 @@ export function environmentTools(deps: Deps): EnvironmentTools {
     }
     const slot = slotKey(app, tier)
     // One run per app and tier from here until it has started, in place before anything is awaited: a repeat joins it.
-    const { record: pending, joined } = pendingChecks.open(slot, () => pendingCheck(slot))
+    const { record: pending, joined } = pendingChecks.open(slot, () => pendingCheck(slot, aimed))
     // This conversation asked for this run before, and was told it waits for a slot: this call waits the whole window.
     const askedBefore = mine !== undefined && pending.callers.has(mine)
     if (mine !== undefined) pending.callers.add(mine)
     if (!joined) pending.started = startCheck(current, tier, plan, conversation, pending).finally(() => pendingChecks.retire(pending))
     return waitForSlot(app, tier, plan, conversation, pending, joined, askedBefore ? Date.now() + checkWait(conversation) : firstHold(conversation))
   }
-  const pendingCheck = (slot: string): PendingCheck => {
+  const pendingCheck = (slot: string, target: string | undefined): PendingCheck => {
     let grant!: () => void
     const granted = new Promise<void>((resolve) => (grant = resolve))
-    return { slot, at: Date.now(), callers: new Set<string>(), granted, grant, started: Promise.resolve(false) }
+    return { slot, target, at: Date.now(), callers: new Set<string>(), granted, grant, started: Promise.resolve(false) }
   }
   /** A check's run: its slot taken, then started once it's granted, each caller owed its result. True when it joined a run under way. */
   const startCheck = async (current: Ready, tier: CheckTier, plan: CheckPlan, conversation: string | undefined, pending: PendingCheck): Promise<boolean> => {
@@ -1241,14 +1244,54 @@ export function environmentTools(deps: Deps): EnvironmentTools {
     }
     if (own() && !started.includes(tier)) ticket?.release()
     const status = await checkRun(app, tier)
-    if (status?.startedAt !== undefined) for (const caller of pending.callers) owed.set(caller, { startedAt: status.startedAt })
+    if (status?.startedAt !== undefined) {
+      for (const caller of pending.callers) owed.set(caller, { startedAt: status.startedAt })
+      const existing = activeChecks.get(pending.slot)
+      if (existing && existing.startedAt !== status.startedAt) finishCheck(app, tier, existing)
+      const run = existing?.startedAt === status.startedAt ? existing : {
+        startedAt: status.startedAt,
+        target: started.includes(tier) ? pending.target : undefined,
+        listeners: new Set<(words: string) => void>(),
+      }
+      pending.run = run
+      if (pending.exitedAtStart !== status.startedAt && (status.state.kind === "running" || status.state.kind === "starting")) activeChecks.set(pending.slot, run)
+    }
     return !started.includes(tier)
   }
   /** Checks that wait for a build slot or are starting, by app and tier: each starts on its own the moment one frees, and a repeat call joins it. */
   const pendingChecks = new KeyedAdmission<PendingCheck>((pending) => pending.slot)
   const slotKey = (app: AppKey, tier: CheckTier) => `${app}\0${tier}`
-  deps.processes.onExit((app, key) => {
-    for (const tier of ["quick", "full"] as const) if (key === runKey("check", tier)) deps.buildSlots?.release(slotKey(app, tier))
+  interface CheckRun {
+    startedAt: number
+    target?: string
+    listeners: Set<(words: string) => void>
+  }
+  const activeChecks = new Map<string, CheckRun>()
+  const finishCheck = (app: AppKey, tier: CheckTier, run: CheckRun) => {
+    const slot = slotKey(app, tier)
+    if (activeChecks.get(slot) === run) activeChecks.delete(slot)
+    if (!run.listeners.size) return
+    void checkRun(app, tier).catch(() => undefined).then(status => {
+      // A new run can own the slot by the time its predecessor's result is read.
+      const state = status?.startedAt === run.startedAt ? status.state : undefined
+      const words = state?.kind === "exited"
+        ? state.code === 0 ? `the ${tier} check passed` : `the ${tier} check failed (exit ${state.code}). Read app_logs with check "${tier}".`
+        : `the ${tier} check ended. Verify the result with app_status.`
+      for (const end of run.listeners) end(words)
+      run.listeners.clear()
+    })
+  }
+  deps.processes.onExit((app, key, startedAt) => {
+    for (const tier of ["quick", "full"] as const) {
+      if (key !== runKey("check", tier)) continue
+      const slot = slotKey(app, tier)
+      const pending = pendingChecks.get(slot)
+      if (pending) pending.exitedAtStart = startedAt
+      const run = activeChecks.get(slot)
+      if (run && startedAt !== undefined && run.startedAt !== startedAt) continue
+      if (run) finishCheck(app, tier, run)
+      deps.buildSlots?.release(slot)
+    }
   })
   /** Why the checks the last host left running can't be counted yet: no slot goes out until they are. */
   let uncounted: string | undefined
@@ -2191,32 +2234,50 @@ export function environmentTools(deps: Deps): EnvironmentTools {
         return waiting ? [{ tier, since: waiting.at }] : []
       })
     },
-    async watchCheck(conversationId, tier, onEnd, signal) {
+    async watchCheck(conversationId, tier, onEnd, signal, item) {
       const { app } = (await context(conversationId)).environment
-      if (signal.aborted) return false
-      // Listening first: a run that ends between the look and the listener is still heard.
-      let heard = false
-      const stop = () => {
-        unsubscribe()
-        signal.removeEventListener("abort", stop)
+      const slot = slotKey(app, tier)
+      const listen = (run: CheckRun) => {
+        if (signal.aborted) return
+        run.listeners.add(onEnd)
+        signal.addEventListener("abort", () => run.listeners.delete(onEnd), { once: true })
       }
-      const unsubscribe = deps.processes.onExit((exited, key) => {
-        if (heard || exited !== app || key !== runKey("check", tier)) return
-        heard = true
-        stop()
-        void checkRun(app, tier).then((status) => {
-          const state = status?.state
-          onEnd(state?.kind === "exited" ? (state.code === 0 ? `the ${tier} check passed` : `the ${tier} check failed (exit ${state.code}); app_check with tier "${tier}" gives its output`) : `the ${tier} check ended; app_check with tier "${tier}" reads how`)
-        }, () => onEnd(`the ${tier} check ended; app_check with tier "${tier}" reads how`))
-      })
-      signal.addEventListener("abort", stop, { once: true })
-      const status = await checkRun(app, tier).catch((error) => {
-        stop()
-        throw error
-      })
-      const going = status?.state.kind === "running" || status?.state.kind === "starting" || pendingChecks.has(slotKey(app, tier))
-      if (!going && !heard) stop()
-      return going || heard
+      const pending = pendingChecks.get(slot)
+      if (pending && item.startedAt === undefined && !activeChecks.has(slot)) {
+        if (item.target && item.target !== pending.target) return false
+        void pending.started.then(() => {
+          if (signal.aborted) return
+          const run = pending.run
+          if (!run || (item.target && run.target !== item.target)) {
+            onEnd(`Couldn't confirm the requested ${tier} check. Verify the run with app_status.`)
+            return
+          }
+          listen(run)
+          if (activeChecks.get(slot) !== run) finishCheck(app, tier, run)
+        }, () => {
+          if (!signal.aborted) onEnd(`Couldn't confirm the ${tier} check started. Check app_status.`)
+        })
+        return true
+      }
+      let run = activeChecks.get(slot)
+      if (!run) {
+        // A surviving process belongs to the previous host. Only a stored start time proves its target.
+        const status = await checkRun(app, tier)
+        if (signal.aborted || status?.startedAt === undefined || (status.state.kind !== "running" && status.state.kind !== "starting")) return false
+        run = activeChecks.get(slot)
+        if (!run) {
+          if (item.target && item.startedAt !== status.startedAt) return false
+          const survivor: CheckRun = { startedAt: status.startedAt, target: item.target, listeners: new Set() }
+          run = survivor
+          activeChecks.set(slot, survivor)
+          void untilExited(app, tier).then(() => finishCheck(app, tier, survivor))
+        }
+      }
+      if (item.startedAt !== undefined && item.startedAt !== run.startedAt) return false
+      if (item.target && item.target !== run.target) return false
+      item.startedAt = run.startedAt
+      listen(run)
+      return true
     },
     async port(conversationId, port) {
       const { environment } = await context(conversationId)

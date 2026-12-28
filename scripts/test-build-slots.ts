@@ -145,7 +145,16 @@ try {
   for (const app of apps) await quick.save(app.conversation, RecipeSchema.parse({ values: {}, processes: {}, checks: { quick: app === one ? heldUntil("go") : "echo two fine" } }), "A check")
   await quick.check(one.conversation, "quick")
   await until(async () => (await processes.status(one.environment.app)).find((run) => run.name === "quick")?.state.kind === "running", "the first check to run")
+  const watched: { startedAt?: number } = {}
+  const ended: string[] = []
+  const watch = (conversation: string, item: { startedAt?: number; target?: string }) =>
+    quick.watchCheck(conversation, "quick", words => ended.push(words), new AbortController().signal, item)
+  assert.equal(await watch(one.conversation, { target: "other" }), false, "a different target cannot borrow this run")
+  assert.equal(await watch(one.conversation, watched), true)
+  assert.ok(watched.startedAt)
+  assert.equal(await watch(one.conversation, { startedAt: watched.startedAt - 1 }), false, "a replacement cannot stand for a past run")
   const waiting = await quick.check(two.conversation, "quick")
+  assert.equal(await watch(two.conversation, {}), true, "the queued check can be watched")
   assert.match(waiting, /^The quick check waits for a build slot: 1 of 1 in use \(the quick check of one, since \d\d:\d\d UTC\), and it's next\. It starts on its own the moment one frees/, waiting)
   const shown = await quick.status(two.conversation)
   assert.match(shown, /waits for a build slot: 1 of 1 in use \(the quick check of one, since \d\d:\d\d UTC\), and it's next; before it, not run yet/, shown)
@@ -156,11 +165,14 @@ try {
   assert.ok(starting.get(two.environment.app)! >= exited.get(`${one.environment.app} ${runKey("check", "quick")}`)!, "the second check starts only once the first has gone")
   assert.match(await patient.check(one.conversation, "quick"), /passed/, "the first's result is kept for it")
   await until(() => !slots.reading().holders.length, "both slots given back")
+  await until(() => ended.length === 2, "both check subscriptions to finish")
+  // The second host can replace a completed run before its output is read.
+  assert.ok(ended.every(words => /check (passed|ended)/.test(words)), JSON.stringify(ended))
   // A run that can't be started gives its slot back, or every check after it would wait forever.
   processes.start = () => Promise.reject(new Error("spawn failed"))
   // The run its last call left is said first, however it ended; the call after it starts a run.
   await quick.check(two.conversation, "quick")
-  await assert.rejects(quick.check(two.conversation, "quick"), /spawn failed/)
+  await assert.rejects(patient.check(two.conversation, "quick"), /spawn failed/)
   assert.deepEqual(slots.reading(), { slots: 1, holders: [], held: [], waiting: 0 }, "a run that never started holds no slot")
 } finally {
   rmSync(root, { recursive: true, force: true })

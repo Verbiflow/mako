@@ -48,7 +48,7 @@ const TurnWaitItemSchema = z.lazy(() => z.discriminatedUnion("kind", [
   /** A pull request by its `pullKey`, until its checks settle, a review lands or it merges; merged or closed ends any. */
   z.object({ kind: z.literal("pull"), pull: z.string().min(1).max(300), until: z.enum(["checks", "review", "merge"]).optional() }),
   /** This Thread's app check of a tier: the run going now, or the next one. */
-  z.object({ kind: z.literal("check"), tier: z.enum(["quick", "full"]), target: z.string().min(1).max(32).optional() }),
+  z.object({ kind: z.literal("check"), tier: z.enum(["quick", "full"]), target: z.string().min(1).max(32).optional(), startedAt: z.number().optional() }),
   /** The person's answer, on one of their devices, to a call of this Thread's that waits for it (`RemoteControl.watchAsk`). */
   z.object({ kind: z.literal("device"), device: z.string().min(1).max(200), ask: z.string().min(1).max(200) }),
   /**

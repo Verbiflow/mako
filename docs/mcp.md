@@ -653,3 +653,7 @@ answers. Cancelling, replacing or finishing it retires those listeners, as does 
 
 An app has one check slot per tier. Wait for one full target at a time. A failed device read leaves the outcome
 unknown. Retry observation of the same ask when connected and verify the outcome before repeating an action.
+
+A running check is identified by its app, tier and start time. A named target must match the one that started
+the run. A queued check follows its own build-slot request through start or failure. If a newer run has taken the
+slot before the result is read, Mako reports that the original ended without attributing the new exit code to it.
