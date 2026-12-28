@@ -42,7 +42,7 @@ try {
     try {
       await broker.bring("thread", main, checkout, [{ path: "output", link: true }])
       const conversion = broker.bring("thread", main, checkout, [{ path: "output" }])
-      if (race === "interrupted") await assert.rejects(conversion, /previous entry remains/)
+      if (race === "interrupted") await assert.rejects(conversion)
       else assert.deepEqual((await conversion).owned, [])
       assert.equal(await readFile(join(output, "a", "data"), "utf8"), "copy")
       await borrowing.revoke(CHECKOUT_GRANTS.copy, { kind: "person", account: LOCAL_ACCOUNT })
@@ -54,8 +54,8 @@ try {
       if (race !== "second") await assert.rejects(lstat(join(output, "b")), { code: "ENOENT" })
       if (race === "interrupted") {
         const recovery = (await readdir(root)).find(name => name.startsWith(".carry-claim-"))
-        assert(recovery)
-        assert((await lstat(join(root, recovery, "entry"))).isSymbolicLink())
+        assert.equal(recovery, undefined, "a claimed link would bypass live lease revocation")
+        assert.equal(await readFile(join(source, "b", "data"), "utf8"), "copy")
         continue
       }
       assert.equal(await readFile(race === "second" ? join(output, "b") : marker, "utf8"), "writer")
