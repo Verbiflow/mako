@@ -1,13 +1,12 @@
 import type { BigIntStats } from "node:fs"
 import { diskFiles } from "./physical-files.js"
-import { execFile } from "node:child_process"
+import { hostCommand } from "./host-command.js"
 import { resolve, toNamespacedPath } from "node:path"
-import { getSystemErrorName, promisify } from "node:util"
+import { getSystemErrorName } from "node:util"
 import { renameExclusiveMac } from "@mako/lazy/clone-file"
 import { onLinux, onMac, onWindows } from "./platform.js"
 import { windowsPowerShell } from "./system-tools.js"
 
-const run = promisify(execFile)
 
 // AT_FDCWD and RENAME_NOREPLACE. Never fall back to mv, which can check then replace.
 const linux = `import ctypes, os, sys
@@ -34,12 +33,12 @@ export async function renameExclusive(from: string, to: string): Promise<void> {
   if (onMac()) return renameExclusiveMac(from, to)
   let code = "ENOTSUP"
   if (onLinux()) {
-    const { stdout } = await run("/usr/bin/python3", ["-IS", "-c", linux, resolve(from), resolve(to)])
+    const { stdout } = await hostCommand("/usr/bin/python3", ["-IS", "-c", linux, resolve(from), resolve(to)])
     const result = stdout.trim()
     if (result === "0") return
     if (result !== "ENOTSUP") code = /^\d+$/.test(result) ? getSystemErrorName(-Number(result)) : "EIO"
   } else if (onWindows()) {
-    const { stdout } = await run(windowsPowerShell(), ["-NoProfile", "-NonInteractive", "-Command", windows], {
+    const { stdout } = await hostCommand(windowsPowerShell(), ["-NoProfile", "-NonInteractive", "-Command", windows], {
       windowsHide: true,
       env: { ...process.env, MAKO_MOVE_FROM: toNamespacedPath(resolve(from)), MAKO_MOVE_TO: toNamespacedPath(resolve(to)) },
     })
