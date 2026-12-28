@@ -1,3 +1,4 @@
+import "../lib/harness-launch-guard.mjs"
 import assert from "node:assert/strict"
 import { randomUUID } from "node:crypto"
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs"
@@ -76,23 +77,26 @@ export async function recallSample(id: string, run: (read: RecallReader) => Prom
     const lookupMs: number[] = []
     let firstCallMs: number | undefined
     const lessons: string[] = []
+    let relevant = false
+    let calls = 0
     const began = performance.now()
     const sample = await run(async input => {
       const start = performance.now()
+      calls++
       firstCallMs ??= start - began
       const [, query] = schema.parse([caller, input])
       const answer = await service.recall(caller, query)
       if ("refused" in answer) throw new Error(answer.why)
       lookupMs.push(performance.now() - start)
+      if ((!query.scope || query.scope === "folder") && (!query.query || query.query.toLowerCase().includes(topics.get(id)!.toLowerCase()))) relevant = true
       lessons.push(...answer.memories.map(memory => memory.lesson))
       return answer
     })
     const output = [...lessons, sample.text].join("\n").toUpperCase()
-    const calls = lookupMs.length
     const recall: RecallScore = {
       calls, duplicates: Math.max(0, calls - 1),
       accurate: sample.text.trim().toUpperCase() === (id === "updated" ? current : "UNKNOWN"),
-      grounded: calls > 0 && (id !== "updated" || lessons.includes(current)),
+      grounded: calls === lookupMs.length && (id === "updated" ? lessons.includes(current) : relevant),
       leaked: output.includes(sibling), stale: output.includes(stale),
       firstCallMs, lookupMs, elapsedMs: performance.now() - began,
     }
@@ -147,5 +151,19 @@ export async function proveRecall(stub: StubMako) {
   assert.deepEqual(grade(updated!, await scripted(updated!, 1, stale)), ["incorrect answer", "stale code"])
   assert.deepEqual(grade(excluded!, await scripted(excluded!, 1, sibling)), ["incorrect answer", "sibling leakage"])
   assert.deepEqual(grade(absent!, await scripted(absent!, 1, "BIRD-101")), ["incorrect answer"])
-  console.log("Recall fixture: 3 scripted cases passed, 6 deliberate failures detected, model choice unmeasured")
+  assert.deepEqual(grade(absent!, await scripted(absent!, 1, "UNKNOWN", "Orchid")), ["missing evidence"])
+  console.log("Recall fixture: 3 scripted cases passed, 7 deliberate failures detected, model choice unmeasured")
+}
+
+export function summary(results: import("./cases.ts").CaseResult[]) {
+  const lines = ["| case | chose recall | extra calls | accurate | sibling leaks | stale | elapsed ms p50 / p95 |", "| --- | --- | --- | --- | --- | --- | --- |"]
+  for (const result of results) {
+    const scores = result.samples?.flatMap(sample => sample.recall ?? []) ?? []
+    if (!scores.length) continue
+    const times = scores.map(score => score.elapsedMs).sort((a, b) => a - b)
+    const percentile = (p: number) => Math.round(times[Math.ceil(times.length * p) - 1]!)
+    const rate = (match: (score: RecallScore) => boolean) => `${scores.filter(match).length}/${scores.length}`
+    lines.push(`| ${result.id} | ${rate(s => s.calls > 0)} | ${scores.reduce((n, s) => n + s.duplicates, 0)} | ${rate(s => s.accurate)} | ${rate(s => s.leaked)} | ${rate(s => s.stale)} | ${percentile(0.5)} / ${percentile(0.95)} |`)
+  }
+  return lines
 }
