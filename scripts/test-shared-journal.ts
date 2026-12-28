@@ -463,7 +463,7 @@ if (process.argv[2] === "owner-child") {
     }
   })
 
-  test("what an owner heard but never applied reaches the next owner, after what's still running, and a request waiting on it is answered", rawSocket, async () => {
+  test("a lost receipt leaves writes uncertain and only offline writes reach the next owner", rawSocket, async () => {
     const folder = mkdtempSync(join(tmpdir(), "mako-shared-journal-folder-"))
     // An owner that welcomes and listens, but never applies anything.
     const lock = await acquireHostLock(folder, { purpose: "owner" })
@@ -499,17 +499,26 @@ if (process.argv[2] === "owner-child") {
       shared.writes.reported(call("c1"))
       shared.writes.activity(mark("call", "c1", "end"))
       shared.writes.chose({ thread: "T1", spelling: "a.ts", path: "/repo/a.ts", at: Date.now() })
+      shared.writes.makoStart("saving", { kind: "editor", operation: "save", paths: ["/repo/a.ts"] }, Date.now())
       const waiting = shared.writes.settled()
-      await until("the stuck owner heard everything", () => received.length === 6)
-      assert.equal(shared.status().unsent, 5, "none of it applied, so all of it is kept")
+      const carry = assert.rejects(shared.writes.carry({
+        format: 1, thread: "T1", from: "6f1c1f9e-3c9a-4d3e-9a43-0d6c0a1b2c3d", parts: [], choices: [],
+      }, []), /uncertain/)
+      await until("the stuck owner heard everything", () => received.length === 8)
+      assert.equal(shared.status().unsent, 6, "all six await a receipt")
 
-      // The stuck owner goes; this host takes over and hears it all in order, the open turn first.
+      const lost = assert.rejects(shared.applied(), /uncertain/)
+      shared.onRole(role => {
+        if (role.kind === "starting") shared.writes.activity(mark("turn", "offline", "start"))
+      })
       for (const socket of sockets) socket.destroy()
       await new Promise<void>((done) => server.close(() => done()))
       if (lock.kind === "held") await lock.release()
       await until("this host owns the journal", () => shared.role().kind === "owner")
-      assert.deepEqual(next.heard, ["turn t1 start", "call c1 start", "reported c1", "call c1 end", "chose a.ts /repo/a.ts"])
-      await waiting
+      await Promise.all([lost, carry])
+      assert.deepEqual(next.heard, ["turn offline start"])
+      assert.equal(await waiting, false)
+      await assert.rejects(shared.applied(), /uncertain/)
       assert.equal(shared.status().unsent, 0)
     } finally {
       await shared.close()

@@ -216,7 +216,7 @@ test("a host waiting on its owner's acknowledgement stops when the owner goes, a
 
     // The owner goes while a host waits: it hears that, and stops waiting.
     const waited = performance.now()
-    const left = assert.rejects(opened.applied(), /owner left|no owner connected|closed before/)
+    const left = assert.rejects(opened.applied(), /uncertain/)
     for (const socket of sockets) socket.destroy()
     await left
     assert.ok(performance.now() - waited < 250, "as the owner goes, not when a clock runs out")

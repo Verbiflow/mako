@@ -208,10 +208,11 @@ test("a stopping host commits a turn that ends while its calls drain", async () 
 })
 
 
-test("a worker lost after commit survives a failed restart and replays its unacknowledged message once", async () => {
+test("a worker lost after commit survives a failed restart without replaying the uncertain write", async () => {
   const root = scratch()
   const deps = dependencies(root)
   const marker = join(root, "committed")
+  const duplicate = join(root, "duplicate")
   const restart = join(root, "restart-failed")
   const entry = join(root, "crash-after-commit.ts")
   const storeModule = new URL("../packages/host/src/attribution/journal-store.ts", import.meta.url).href
@@ -227,6 +228,7 @@ test("a worker lost after commit survives a failed restart and replays its unack
     const saveActivity = JournalStore.prototype.saveActivity;
     JournalStore.prototype.saveActivity = function(activity) {
       const result = saveActivity.call(this, activity);
+      if (activity.thread === "replay-thread" && existsSync(${JSON.stringify(marker)})) writeFileSync(${JSON.stringify(duplicate)}, "replayed");
       if (activity.thread === "replay-thread" && !existsSync(${JSON.stringify(marker)})) {
         writeFileSync(${JSON.stringify(marker)}, "committed before ACK");
         process.exit(23);
@@ -240,11 +242,19 @@ test("a worker lost after commit survives a failed restart and replays its unack
   try {
     client = await follower(writer, deps)
     client.writes.activity({ kind: "turn", edge: "start", id: "replayed-turn", session: "session", thread: "replay-thread", at: Date.now() })
-    await until(() => existsSync(marker))
-    await client.writes.settled({ rescans: false })
-    await until(() => client!.status().unsent === 0)
+    await assert.rejects(client.applied(), /uncertain/)
+    assert.ok(existsSync(marker))
+    client.writes.activity({ kind: "turn", edge: "start", id: "later", session: "session", thread: "later-thread", at: Date.now() })
+    assert.equal(await client.writes.settled({ rescans: false }), false)
+    assert.ok(existsSync(restart))
+    await assert.rejects(client.applied(), /uncertain/)
+    assert.equal(client.status().unsent, 0)
+    assert.equal(existsSync(duplicate), false)
     const store = JournalStore.open(writer.snapshot()!.path, { device: "reader", readOnly: true })
-    try { assert.equal(store.activityOfThread("replay-thread").length, 1) } finally { store.close() }
+    try {
+      assert.equal(store.activityOfThread("replay-thread").length, 1)
+      assert.equal(store.activityOfThread("later-thread").length, 1)
+    } finally { store.close() }
   } finally {
     await client?.close()
     await writer.close()

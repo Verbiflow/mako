@@ -39,9 +39,8 @@ import type { CarryResult } from "./thread-history.js"
  *
  * - Who owns it: whoever holds the kernel's lock in the journal's folder,
  *   which the kernel drops when the owner exits, however it exits.
- * - Nothing is lost when the owner changes: a follower numbers what it sends
- *   and keeps it until the owner says it's applied; it sends again whatever
- *   wasn't, after the turns and calls still open, to whoever owns it next.
+ * - On handoff only confirmed open work and writes queued offline reach
+ *   the next owner. A lost receipt cannot distinguish a commit from a loss.
  * - The folder identifies the database layout. Owners and followers with
  *   incompatible receipts refuse to share the socket before sending writes.
  */
@@ -247,8 +246,8 @@ const PATIENCE = {
   lost: { ms: 30_000, retry: true },
   // Writes a file: never sent twice.
   restore: { ms: 30_000, retry: false },
-  // Taking the same history twice ends the same.
-  carry: { ms: 60_000, retry: true },
+  // A second import cannot tell the caller what the first one took.
+  carry: { ms: 60_000, retry: false },
 } as const satisfies Record<Request["kind"], { ms: number; retry: boolean }>
 
 /** Fast initial recovery, then fewer idle retries: 25ms through 1s, doubling thereafter to 30s. */
@@ -279,7 +278,7 @@ export interface SharingStatus {
   folder: string
   owner?: JournalHost
   followers: JournalHost[]
-  /** Messages a follower holds that the owner hasn't applied yet. */
+  /** Writes waiting for an owner or its receipt. */
   unsent: number
   failure?: string
 }
@@ -396,7 +395,7 @@ export class SharedJournal {
   private sent = 0
   /** A drained queue alone cannot prove a successful prefix, even after a change of owner. */
   private firstFailure?: { n: number; error: Error }
-  /** What the owner hasn't applied yet, oldest first. */
+  /** Writes waiting for an owner or its receipt, oldest first. */
   private unsent: { n: number; m: OneWay }[] = []
   /** Turns, calls and background work started and not ended, to tell the next owner. */
   private readonly open = new Map<string, ActivityMark>()
@@ -712,7 +711,7 @@ export class SharedJournal {
       return
     }
     this.owned = owned
-    // What this host had sent a previous owner that never applied it, after what's still open.
+    // The open work comes first, then messages queued without a connection.
     this.replay((message) => this.applyLocal(owned.writes, message))
     this.setRole({ kind: "owner" })
     this.options.log("owns the record of changes", { folder: this.options.folder })
@@ -880,10 +879,15 @@ export class SharedJournal {
         if (!welcomed) return finish("lost")
         if (this.link !== socket) return
         this.link = undefined
+        // While connected every queued item went to this socket. It may have committed before the socket
+        // closed. Keep the uncertainty visible and never send it again, including through the open-start maps.
+        const pending = this.unsent
+        this.unsent = []
+        for (const { n, m } of pending) this.failed(n, m, "uncertain")
         for (const check of this.acknowledgements) check()
         if (this.closed) return
         this.setRole({ kind: "starting" })
-        this.options.log("the owner of the record of changes left; finding the next", { unsent: this.unsent.length })
+        this.options.log("the owner of the record of changes left; finding the next", { uncertain: pending.length })
         void this.elect().catch((error: Error) => this.options.log("the record of changes' writing owner could not be found", { error: error.message }))
       })
       readLines(socket, (text) => {
@@ -914,7 +918,7 @@ export class SharedJournal {
           }
           this.link = socket
           this.recoveryLog = undefined
-          this.replay((oneWay) => this.transmit(socket, oneWay, false))
+          this.replay((oneWay) => this.transmit(socket, oneWay))
           this.setRole({ kind: "follower", owner: message.host })
           this.options.log("follows the owner of the record of changes", { pid: message.host.pid, label: message.host.label })
           for (const call of this.calls.values()) this.run(call)
@@ -942,8 +946,9 @@ export class SharedJournal {
   private failed(n: number, message: OneWay, outcome: "rejected" | "uncertain"): void {
     if (message.kind === "activity" && this.open.get(openKey(message.mark)) === message.mark) this.open.delete(openKey(message.mark))
     if (message.kind === "mako-start" && this.writing.get(message.id) === message) this.writing.delete(message.id)
+    if (this.firstFailure && n >= this.firstFailure.n) return
     const error = new Error(`Journal write ${n} (${message.kind}) was ${outcome}.`)
-    if (!this.firstFailure || n < this.firstFailure.n) this.firstFailure = { n, error }
+    this.firstFailure = { n, error }
     this.options.log(error.message)
   }
 
@@ -965,8 +970,8 @@ export class SharedJournal {
     }
   }
 
-  private transmit(socket: Socket | undefined, message: OneWay, keepOnly: boolean): void {
-    // The owner drops a link that sends what isn't a message, and this host would send it again on the next: check it here.
+  private transmit(socket: Socket | undefined, message: OneWay): void {
+    // A malformed message would cost the whole connection its outstanding receipts.
     const checked = OneWaySchema.safeParse(message)
     if (!checked.success) {
       this.failed(++this.sent, message, "rejected")
@@ -979,7 +984,7 @@ export class SharedJournal {
       this.failed(dropped.n, dropped.m, socket ? "uncertain" : "rejected")
       this.options.log("no owner took the record of changes for a long while; the oldest unsent messages went", { kept: MAX_UNSENT })
     }
-    if (socket && !keepOnly) send(socket, { t: "send", n: this.sent, m: message })
+    if (socket) send(socket, { t: "send", n: this.sent, m: message })
   }
 
   private oneWay(message: OneWay): void {
@@ -987,7 +992,7 @@ export class SharedJournal {
       if (this.owned) this.applyLocal(this.owned.writes, message)
       return
     }
-    this.transmit(this.link, message, !this.link)
+    this.transmit(this.link, message)
   }
 
   private request(request: Request): Promise<Reply> {
@@ -1021,7 +1026,9 @@ export class SharedJournal {
     }
     if (call.sentOn && call.sentOn === this.link) return
     if (call.sentOn && !PATIENCE[call.request.kind].retry)
-      return done(() => call.reject(new Error("Mako's record of changes changed hands while this ran. Check the file, then try again.")))
+      return done(() => call.reject(new Error(call.request.kind === "carry"
+        ? "The journal changed hands while importing file history. The result is uncertain."
+        : "Mako's record of changes changed hands while this ran. Check the file, then try again.")))
     if (this.owned && (this.current.kind === "owner" || this.current.kind === "private")) {
       this.perform(this.owned.writes, call.request).then((reply) => done(() => call.resolve(reply)), (error: Error) => done(() => call.reject(error)))
       return
