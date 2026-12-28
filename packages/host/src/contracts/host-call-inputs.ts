@@ -3248,7 +3248,12 @@ const inputs = {
   "mako:harness-order-saved": () => z.tuple([]),
   "mako:harness-profiles": () => z.tuple([z.boolean().optional()]),
   "mako:harness-tuning": () =>
-    z.tuple([z.string(), z.string().optional(), z.boolean().optional()]),
+    z.tuple([
+      z.string(),
+      z.string().optional(),
+      z.boolean().optional(),
+      z.string().optional(),
+    ]),
   "mako:harness-update": () => z.tuple([z.string()]),
   "mako:harness-updates": () => z.tuple([z.boolean().optional()]),
   "mako:harnesses-act": () =>

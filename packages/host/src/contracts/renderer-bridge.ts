@@ -501,12 +501,13 @@ export function createMakoBridge(transport: BridgeTransport) {
     threadIndexOlder: (query: ThreadIndexOlder) => invokeTrustedHost<ThreadIndexPage>("mako:thread-index-older", query),
     /** How to open a hit the window doesn't list. */
     threadIndexOpen: (thread: string) => invokeTrustedHost<ThreadIndexOpen>("mako:thread-index-open", thread),
-    harnessTuning: (harness: string, cwd?: string, force?: boolean) =>
+    harnessTuning: (harness: string, cwd?: string, force?: boolean, account?: string) =>
       invokeTrustedHost<HarnessProfile>(
         "mako:harness-tuning",
         harness,
         cwd,
-        force
+        force,
+        ...account === undefined ? [] : [account]
       ),
     abortThreadRun: (path: string) =>
       invokeTrustedHost<void>("mako:thread-abort-run", path),
