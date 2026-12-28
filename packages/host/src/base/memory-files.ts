@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto"
-import { lstatSync, readFileSync, renameSync, rmSync } from "node:fs"
+import { linkSync, lstatSync, readFileSync, renameSync, rmSync } from "node:fs"
 import { dirname, join, resolve } from "node:path"
 import { z } from "zod"
 import { MEMORY_SCOPES, MemorySchema, type Memory, type MemoryScope } from "../contracts/memory.js"
@@ -34,16 +34,18 @@ export function memoryPath(root: string, home: Home): string {
 }
 
 /** A missing or linked file is never a request to erase or import another scope. */
-function readDocument(root: string, path: string) {
+function readDocument(root: string, path: string, peer?: string) {
   for (let folder = dirname(path); folder !== root; folder = dirname(folder)) {
     if (dirname(folder) === folder) throw new Error("Invalid memory folder.")
     const info = lstatSync(folder, { throwIfNoEntry: false })
     if (info && !info.isDirectory()) throw new Error("Use a private directory for MEMORY.md.")
   }
-  const info = lstatSync(path, { throwIfNoEntry: false })
+  const info = lstatSync(path, { throwIfNoEntry: false, bigint: true })
   if (!info) return undefined
-  if (!info.isFile() || info.nlink !== 1) throw new Error("Use a regular private file for MEMORY.md.")
-  return { text: new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(readFileSync(path)), at: Math.floor(info.mtimeMs) }
+  const other = peer ? lstatSync(peer, { throwIfNoEntry: false, bigint: true }) : undefined
+  const linked = info.nlink === 2n && other?.ino === info.ino && other.dev === info.dev
+  if (!info.isFile() || (info.nlink !== 1n && !linked)) throw new Error("Use a regular private file for MEMORY.md.")
+  return { text: new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(readFileSync(path)), at: Number(info.mtimeMs), linked }
 }
 
 const WriteSchema = z.lazy(() => z.object({
@@ -66,43 +68,75 @@ const conflict = () => new Error("Compare MEMORY.md with memory-pending.json and
 
 // The index lock serializes Mako, but an editor can replace a document at any instant.
 // Move the actual entry aside before inspecting it. Only ever fill a vacant public name.
-function capture(root: string, target: string, saved: string): string {
+function capture(target: string, saved: string) {
   if (lstatSync(saved, { throwIfNoEntry: false })) throw conflict()
   renameSync(target, saved)
   syncFolderSync(dirname(target))
-  const copy = readDocument(root, saved)
-  if (!copy) throw conflict()
-  return copy.text
 }
 
-function restore(root: string, target: string, text: string) {
-  if (readDocument(root, target) === undefined) publishFileSync(target, text, exclusive)
+function place(target: string, staged: string, text: string) {
+  publishFileSync(staged, text, { ...privateFile, foreignFolder: true })
+  linkSync(staged, target)
+  syncFolderSync(dirname(target))
+}
+
+function restore(root: string, target: string, text: string, restoring: string) {
+  if (readDocument(root, target) === undefined) {
+    place(target, restoring, text)
+    rmSync(restoring)
+  }
   if (readDocument(root, target)?.text !== text) throw conflict()
 }
 
-function rollback(root: string, target: string, item: Write, saved: string | undefined, removed: string) {
-  const previous = saved && readDocument(root, saved)
-  const displaced = readDocument(root, removed)
-  const current = readDocument(root, target)
-  if (displaced) {
-    // We died after taking the unpublished document away, possibly after restoring its predecessor.
-    if (hash(displaced.text) !== item.digest) restore(root, target, displaced.text)
-    else if (item.previous !== undefined) restore(root, target, item.previous)
-    return
+function paths(target: string, transaction: string) {
+  const saved = target + "." + transaction
+  return { saved, staged: saved + ".next", removed: saved + ".rollback", restoring: saved + ".restore" }
+}
+
+/** A matching digest alone cannot distinguish an editor saving identical words.
+ * Keep a private link until commit so we can prove which entry we placed. */
+function recoverDocument(root: string, target: string, item: Write, committed: boolean, transaction: string | undefined, before: string) {
+  const { saved, staged, removed, restoring } = paths(target, transaction ?? hash(before))
+  // A kill immediately after the restore link leaves two names for the same file.
+  // Drop only our transaction's staging name before checking the public entry again.
+  if (lstatSync(restoring, { throwIfNoEntry: false })) {
+    readDocument(root, target, restoring)
+    rmSync(restoring)
   }
-  if (previous && previous.text !== item.previous) {
-    restore(root, target, previous.text)
-    return
+  const prior = transaction ? readDocument(root, saved) : undefined
+  const peer = transaction ? staged : undefined
+  let displaced = readDocument(root, removed, peer)
+  const ours = (copy: NonNullable<typeof displaced>) => (!transaction || copy.linked) && hash(copy.text) === item.digest
+  if (!committed) {
+    if (!displaced) {
+      const current = readDocument(root, target, peer)
+      if (current && ours(current)) {
+        capture(target, removed)
+        displaced = readDocument(root, removed, peer)
+        if (!displaced) throw conflict()
+      } else if (!current && item.previous !== undefined) {
+        // Staging follows capture. Once staged, an absent name could also mean an editor deleted it.
+        if (!prior || lstatSync(staged, { throwIfNoEntry: false })) throw conflict()
+        restore(root, target, prior.text, restoring)
+      }
+    }
+    if (displaced) {
+      const text = ours(displaced) ? prior?.text ?? item.previous : displaced.text
+      if (text !== undefined) restore(root, target, text, restoring)
+    }
   }
-  if (current?.text === item.previous) return
-  if (!current) {
-    // A missing name can also mean an editor deleted our publication. Never undo that by guessing.
-    throw conflict()
+  // An editor may still have had the old inode open. Keep both copies if the names now disagree.
+  const final = readDocument(root, target, peer)
+  if (prior && prior.text !== item.previous && final?.text !== prior.text) throw conflict()
+  if (committed && (!final || hash(final.text) !== item.digest)) throw conflict()
+  if (peer && !final?.linked && !displaced?.linked) {
+    const stagedCopy = readDocument(root, peer)
+    if (stagedCopy && hash(stagedCopy.text) !== item.digest && stagedCopy.text !== final?.text) throw conflict()
   }
-  if (hash(current.text) !== item.digest || (saved && item.previous !== undefined && !previous)) return
-  const text = capture(root, target, removed)
-  if (hash(text) !== item.digest) restore(root, target, text)
-  else if (item.previous !== undefined) restore(root, target, item.previous)
+  if (prior) rmSync(saved)
+  if (displaced) rmSync(removed)
+  if (peer) rmSync(peer, { force: true })
+  return !committed && final?.text !== item.previous
 }
 
 /** Keep the entire journal until every scope has recovered. A retry can resume after any capture. */
@@ -114,22 +148,25 @@ function recover(root: string): void {
   const record = PendingSchema.parse(JSON.parse(readFileSync(pending, "utf8")))
   const current = hash(readFileSync(join(root, "rule-layers.json"), "utf8"))
   if (current !== record.after && current !== record.before) throw conflict()
-  const cleanup: string[] = []
+  const transaction = "transaction" in record ? record.transaction : undefined
+  let unresolved = false
+  let edited = false
   for (const item of "changes" in record ? record.changes : record.writes) {
-    const target = memoryPath(root, item)
-    const saved = "transaction" in record ? target + "." + record.transaction : undefined
-    const removed = (saved ?? target + "." + hash(record.before)) + ".rollback"
-    if (current !== record.after) rollback(root, target, item, saved, removed)
-    if (saved) {
-      const prior = readDocument(root, saved)
-      if (prior && prior.text !== item.previous && readDocument(root, target)?.text !== prior.text) throw conflict()
-      if (prior) cleanup.push(saved)
+    try {
+      if (recoverDocument(root, memoryPath(root, item), item, current === record.after, transaction, record.before)) edited = true
+    } catch {
+      // A conflict in one scope must not strand another scope without its document.
+      unresolved = true
     }
-    const displaced = readDocument(root, removed)
-    if (displaced && hash(displaced.text) !== item.digest && readDocument(root, target)?.text !== displaced.text) throw conflict()
-    if (displaced) cleanup.push(removed)
   }
-  for (const file of cleanup) rmSync(file)
+  if (unresolved) throw conflict()
+  if (edited) {
+    // Keep one private conflict copy of both versions. Never rotate away an unresolved edit.
+    const conflictPath = join(root, "memory-conflict.json")
+    const journal = readFileSync(pending, "utf8")
+    if (!lstatSync(conflictPath, { throwIfNoEntry: false })) publishFileSync(conflictPath, journal, exclusive)
+    else if (readDocument(root, conflictPath)?.text !== journal) throw conflict()
+  }
   rmSync(pending)
 }
 
@@ -302,19 +339,24 @@ export class MemoryFiles {
         transaction,
         changes: [...writes].map(([target, text]) => ({ ...groups.get(target)!.home, previous: this.#read.get(target), next: text, digest: hash(text) })),
       }
-      publishFileSync(pending, JSON.stringify(journal), exclusive)
+      publishFileSync(pending, JSON.stringify(journal), privateFile)
     }
     try {
       for (const [target, text] of writes) {
         if (readDocument(this.#root, target)?.text !== this.#read.get(target)) throw new Error("MEMORY.md changed while saving.")
-        if (this.#read.has(target) && capture(this.#root, target, target + "." + transaction) !== this.#read.get(target)) {
-          throw new Error("MEMORY.md changed while saving.")
+        const { saved, staged } = paths(target, transaction)
+        if (this.#read.has(target)) {
+          capture(target, saved)
+          if (readDocument(this.#root, saved)?.text !== this.#read.get(target)) throw conflict()
         }
-        publishFileSync(target, text, exclusive)
+        place(target, staged, text)
       }
       for (const [target, text] of new Map([...this.#read, ...writes])) {
-        if (writes.has(target) && this.#read.has(target) && readDocument(this.#root, target + "." + transaction)?.text !== this.#read.get(target)) throw conflict()
-        if (readDocument(this.#root, target)?.text !== text) throw new Error("Check the edited MEMORY.md before saving.")
+        const { saved, staged } = paths(target, transaction)
+        const changed = writes.has(target)
+        if (changed && this.#read.has(target) && readDocument(this.#root, saved)?.text !== this.#read.get(target)) throw conflict()
+        const disk = readDocument(this.#root, target, changed ? staged : undefined)
+        if (disk?.text !== text || (changed && !disk.linked)) throw new Error("Check the edited MEMORY.md before saving.")
       }
       publishFileSync(path, output, privateFile)
     } finally {
