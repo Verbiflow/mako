@@ -74,15 +74,11 @@ try {
   owner.submit(id,queued,"queued")
   const target={kind:"live",id} as const
   const command={id:randomUUID(),target,archived:true}
-  lifecycle.archive(command)
-  assert.equal(cancellations,0)
-  assert.ok(archives.snapshot().keys.includes(threadArchiveKey(target)))
+  const beforeRun = archives.snapshot()
+  assert.throws(() => lifecycle.archive(command), /Wait for this Thread/)
+  assert.throws(() => lifecycle.archive({ ...command, id: randomUUID(), target: {kind:"native",provider:"fixture",nativeId:id} }), /Wait for this Thread/)
+  assert.deepEqual(archives.snapshot(), beforeRun)
   assert.equal(lifecycle.controls(target).stop?.kind,"live")
-  const restore={id:randomUUID(),target,archived:false}
-  lifecycle.archive(restore)
-  lifecycle.archive(command)
-  assert.equal(archives.snapshot().keys.includes(threadArchiveKey(target)),false,"Retrying an old archive must not undo a newer restore")
-  assert.throws(()=>lifecycle.archive({...command,archived:false}), /already used/)
   assert.equal(await lifecycle.stop({kind:"live",id,requestId:randomUUID()}),false)
   assert.equal(cancellations,0)
   await Promise.all([lifecycle.stop({kind:"live",id,requestId}),lifecycle.stop({kind:"live",id,requestId})])
@@ -93,7 +89,7 @@ try {
   assert.equal(await lifecycle.stop({kind:"live",id,requestId}),true)
   assert.equal(cancellations,1)
   const otherTarget = { kind: "live", id: other } as const
-  lifecycle.archive({ id: randomUUID(), target: otherTarget, archived: true })
+  assert.throws(() => lifecycle.archive({ id: randomUUID(), target: otherTarget, archived: true }), /Wait for this Thread/)
   const otherState = states.get(other)
   assert.ok(otherState)
   owner.observe({
@@ -101,9 +97,38 @@ try {
     session: { ...otherState, status: "ready", lastStop: "end_turn" },
   })
   releases.get(other)?.()
+  await wait(() => !owner.blocksArchive(other) && !owner.blocksArchive(id))
+  assert.deepEqual(archives.snapshot(), beforeRun, "finishing never commits a refused archive")
+  lifecycle.archive({ id: randomUUID(), target: otherTarget, archived: true })
   await wait(
     () => owner.snapshot(other)?.session.connection === "hibernated"
   )
+  const beforeFamily = archives.snapshot()
+  const rootThread = randomUUID()
+  const child = randomUUID()
+  const idle = owner.summaries().find(row => row.session.id === id)!
+  const parent = { ...idle, threadId: rootThread }
+  const fin = { ...idle, session: { ...idle.session, id: randomUUID() }, threadId: child, parent: { thread: rootThread, session: id } }
+  const descendant = { ...fin, session: { ...fin.session, id: randomUUID(), status: "running" as const }, threadId: randomUUID(), parent: { thread: child, session: fin.session.id } }
+  const family = [parent, fin, descendant]
+  let ended = 0
+  const guarded = new ThreadLifecycle({
+    live: { summaries: () => family, blocksArchive: () => false, activeRequest: () => null, setArchived: () => { ended++ }, stopRequest: async () => false },
+    archives, native: {list:()=>[],editQueued:()=>[]}, threads:()=>[], nativeToken:()=>null, abortNative:()=>{}, external:()=>false,
+    archivedThread: () => { ended++ },
+  })
+  assert.throws(() => guarded.archive(command), /Wait for this Thread/, "an idle Fin can have a working Fin of its own")
+  family.pop()
+  family[0] = { ...parent, children: { total: 2, working: 2, needs: 0, queued: 0, idle: 0, done: 0, failed: 0 } }
+  assert.throws(() => guarded.archive(command), /Wait for this Thread/, "two working Fins listed without their own Sessions")
+  assert.equal(ended, 0)
+  assert.deepEqual(archives.snapshot(), beforeFamily)
+  lifecycle.archive(command)
+  const restore={id:randomUUID(),target,archived:false}
+  lifecycle.archive(restore)
+  lifecycle.archive(command)
+  assert.equal(archives.snapshot().keys.includes(threadArchiveKey(target)),false,"Retrying an old archive must not undo a newer restore")
+  assert.throws(()=>lifecycle.archive({...command,archived:false}), /already used/)
   lifecycle.archive({id:randomUUID(),target,archived:true})
   const secondReader=new ThreadArchives(join(root,"archives.sqlite"))
   assert.deepEqual(secondReader.snapshot(),archives.snapshot())

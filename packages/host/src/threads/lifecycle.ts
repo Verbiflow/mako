@@ -4,7 +4,7 @@ import type { LiveSummary } from "../contracts/live-conversations.js"
 import type { NativeRequest } from "../contracts/native-requests.js"
 import type { QueuedPromptEdit } from "../contracts/live-queue.js"
 import type { ThreadRef } from "../contracts/conversation-session.js"
-import { archivedByKeys, liveArchiveKeys, staleShownMarkers, threadArchiveKey, type ThreadTarget, type ThreadControls, type ArchiveCommand, type StopTarget, type ThreadArchiveSnapshot } from "../contracts/thread-lifecycle.js"
+import { ARCHIVE_BUSY, busyFins, archivedByKeys, liveArchiveKeys, staleShownMarkers, threadArchiveKey, type ThreadTarget, type ThreadControls, type ArchiveCommand, type StopTarget, type ThreadArchiveSnapshot } from "../contracts/thread-lifecycle.js"
 
 /** The conversation and the Session a lifecycle target names, as far as this host knows them. */
 export type TargetIdentity = { conversationId?: string; sessionId?: string }
@@ -23,6 +23,7 @@ export interface LiveThreads {
    * asked for each Fin at every batch of its tree, and finding it among all of them was 3% of the thread.
    */
   listedOne?(id: string): LiveSummary | undefined
+  blocksArchive(id: string): boolean
   activeRequest(id: string): string | null
   setArchived(id: string, archived: boolean): void
   stopRequest(id: string, requestId: string): Promise<boolean>
@@ -46,7 +47,7 @@ interface ThreadLifecycleDependencies {
   thread?(target: { path: string } | { harness: string; nativeId: string }): ThreadRef | undefined
   nativeToken(path: string): string | null
   abortNative(path: string, token: string): void
-  external(path: string): boolean
+  external(path: string): "active" | "needs-input" | "open" | false
   /** A Thread was archived here, by the conversation and Session it's known by. */
   archivedThread?(identity: TargetIdentity): void
 }
@@ -55,13 +56,14 @@ export class ThreadLifecycle {
   private readonly dependencies: ThreadLifecycleDependencies
   constructor(dependencies: ThreadLifecycleDependencies) { this.dependencies = dependencies }
 
-  private owner(target: ThreadTarget, listed = false) {
+  private owner(target: ThreadTarget, listed = false, rows?: LiveSummary[]) {
     const live = this.dependencies.live
     if (listed && target.kind === "live" && live.listedOne) return live.listedOne(target.id)
-    return (listed && live.listed ? live.listed() : live.summaries()).find((summary) => target.kind === "live"
+    return (rows ?? (listed && live.listed ? live.listed() : live.summaries())).find((summary) => target.kind === "live"
       ? summary.session.id === target.id
       : target.kind === "file" ? summary.threadPath === target.path || summary.nativePaths?.includes(target.path)
-      : summary.session.harness === target.provider && summary.session.nativeId === target.nativeId)
+      : (summary.session.harness === target.provider && summary.session.nativeId === target.nativeId) ||
+        summary.nativeIds?.some(native => native.provider === target.provider && native.nativeId === target.nativeId))
   }
 
   private ref(target: ThreadTarget): ThreadRef | undefined {
@@ -115,20 +117,56 @@ export class ThreadLifecycle {
     return { archived, stop: ref && token ? { kind: "native", path: ref.path, token } : null, external: Boolean(owner?.session.connection === "disconnected" && ref && (ref.locked || ref.active || this.dependencies.external(ref.path))) }
   }
 
+  /** Check every Session and descendant before any archive key, wait or Fin is changed. */
+  private assertIdle(target: ThreadTarget, owner: LiveSummary | undefined, ref: ThreadRef | undefined, rows: LiveSummary[]) {
+    const { live, native, nativeToken, external } = this.dependencies
+    const root = owner?.threadId ?? ref?.threadId
+    const family = new Set<string>()
+    if (root) {
+      const children = new Map<string, string[]>()
+      for (const row of rows) {
+        if (!row.parent || !row.threadId) continue
+        const ids = children.get(row.parent.thread) ?? []
+        ids.push(row.threadId)
+        children.set(row.parent.thread, ids)
+      }
+      family.add(root)
+      for (const id of family) for (const child of children.get(id) ?? []) family.add(child)
+    }
+    const paths = new Set<string>()
+    if (ref) paths.add(ref.path)
+    if (target.kind === "file") paths.add(target.path)
+    if (target.kind === "live" && !owner && live.blocksArchive(target.id)) throw new Error(ARCHIVE_BUSY)
+    for (const row of rows) {
+      if (row !== owner && !(row.threadId && family.has(row.threadId))) continue
+      if (row.session.status === "starting" || row.session.status === "running" || row.waitingOn ||
+          busyFins(row.children) || live.blocksArchive(row.session.id)) throw new Error(ARCHIVE_BUSY)
+      if (row.threadPath) paths.add(row.threadPath)
+    }
+    if (ref?.active || native.list().some(request => paths.has(request.input.path) && (request.status === "dispatching" || request.status === "queued"))) throw new Error(ARCHIVE_BUSY)
+    for (const path of paths) {
+      const activity = external(path)
+      if (nativeToken(path) || activity === "active" || activity === "needs-input") throw new Error(ARCHIVE_BUSY)
+    }
+  }
+
   archive(command: ArchiveCommand) {
-    const owner = this.owner(command.target)
+    const rows = this.dependencies.live.summaries()
+    const owner = this.owner(command.target, false, rows)
+    const ref = this.ref(command.target)
+    if (command.archived) this.assertIdle(command.target, owner, ref, rows)
     const keys = this.keys(command.target)
     const receipt = this.dependencies.archives.set(
       command,
       keys,
-      this.ref(command.target)
+      ref
     )
     if (owner)
       this.dependencies.live.setArchived(
         owner.session.id,
         keys.some((key) => receipt.keys.includes(key))
       )
-    if (command.archived) this.dependencies.archivedThread?.(this.identity(command.target))
+    if (command.archived && keys.some(key => receipt.keys.includes(key))) this.dependencies.archivedThread?.(this.identity(command.target))
     return receipt
   }
 

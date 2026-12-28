@@ -1,4 +1,11 @@
 import { z } from "zod"
+import type { Rollup } from "./children.js"
+
+export const ARCHIVE_BUSY = "Wait for this Thread and its Fins to finish before archiving."
+
+export function busyFins(counts: Rollup | undefined): boolean {
+  return Boolean(counts && (counts.working || counts.queued || counts.needs))
+}
 
 const ThreadTargetSchema = z.lazy(() => z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("live"), id: z.string().uuid() }),
