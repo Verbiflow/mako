@@ -57,6 +57,63 @@ for (const suffix of [".next", ".restore"]) {
   }
 }
 
+for (const race of ["retire", "restore", "replace", "first"]) {
+  const root = fs.mkdtempSync(join(process.env.MAKO_THREAD_SCRATCH_DIR ?? tmpdir(), "memory-descriptor-"))
+  const target = memoryPath(root, home)
+  const index = join(root, "rule-layers.json")
+  let fd: number | undefined
+  try {
+    new MemoryFiles(root, undefined).write({ memories: race === "first" ? [] : [original] })
+    const before = read(index)
+    const writer = new MemoryFiles(root, before)
+    writer.read(JSON.parse(before))
+    if (race !== "first") fd = fs.openSync(target, "r+")
+    let inode: number | undefined
+    mock.method(fs, "renameSync", (source: string, destination: string) => {
+      if (destination === index && (race === "restore" || race === "replace")) throw new Error("Rollback")
+      if (destination.endsWith(".rollback") && race === "replace") {
+        fs.writeFileSync(target + ".editor", proposed)
+        renameSync(target + ".editor", target)
+        inode = fs.statSync(target).ino
+      }
+      renameSync(source, destination)
+    })
+    mock.method(fs, "linkSync", (source: string, destination: string) => {
+      if (destination === target && race === "first") fs.writeFileSync(target, editor)
+      linkSync(source, destination)
+    })
+    syncBuiltinESMExports()
+    const save = () => writer.write({ memories: [changed] })
+    if (race === "retire") save()
+    else assert.throws(save)
+    mock.restoreAll()
+    syncBuiltinESMExports()
+    if (race === "first") {
+      assert.equal(read(target), editor)
+      assert.match(read(join(root, "memory-pending.json")), /After/)
+    } else if (race === "replace") {
+      assert.equal(fs.statSync(target).ino, inode)
+    } else {
+      fs.ftruncateSync(fd!)
+      fs.writeSync(fd!, editor)
+      fs.fsyncSync(fd!)
+      assert.equal(fs.fstatSync(fd!).nlink, 1)
+      if (race === "restore") assert.equal(read(target), editor)
+      else {
+        const next = new MemoryFiles(root, read(index))
+        next.read(JSON.parse(read(index)))
+        assert.throws(() => next.write({ memories: [original] }))
+        assert.ok(fs.readdirSync(dirname(target)).some(name => read(join(dirname(target), name)) === editor))
+      }
+    }
+  } finally {
+    mock.restoreAll()
+    syncBuiltinESMExports()
+    if (fd !== undefined) fs.closeSync(fd)
+    fs.rmSync(root, { recursive: true, force: true })
+  }
+}
+
 const scenarios = ["capture", "placement", "identical", "delete", "rollback", "restore", "commit", "partial", "open handle"] as const
 
 for (const scenario of scenarios) {
