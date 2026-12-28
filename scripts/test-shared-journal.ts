@@ -558,6 +558,29 @@ if (process.argv[2] === "owner-child") {
     }
   })
 
+  test("a current host opens its private writer before returning when the owner uses legacy acknowledgements", async () => {
+    const root = mkdtempSync(join(tmpdir(), "mako-journal-upgrade-"))
+    const folder = sharedJournalFolder(root)
+    const legacy = recorder()
+    const owner = await SharedJournal.open({
+      folder, format: SHARED_FORMAT, host: { pid: process.pid, dataRoot: root, label: "legacy" },
+      own: async () => legacy.owned, follow: quiet, alone: async () => legacy.owned, log: quiet,
+    })
+    let current: Attribution | undefined
+    try {
+      current = await host(root, root, "T1", handWatcher().watch, "current")
+      assert.equal(current.sharing().role, "private")
+      current.moved({ thread: "T1", kind: "move", files: 1, guessed: 0, offered: 0 })
+      assert.equal(await current.heard([root]), true)
+      assert.deepEqual(legacy.heard, [])
+      assert.equal(owner.followers().length, 0)
+    } finally {
+      await current?.close()
+      await owner.close()
+      removeScratch(root)
+    }
+  })
+
   test("the shared journal's folder is named for its format, so another build keeps another", () => {
     const folder = sharedJournalFolder("/Users/someone/.mako")
     assert.match(folder.replaceAll("\\", "/"), /^\/Users\/someone\/\.mako\/attribution\/[0-9a-f]{16}$/)

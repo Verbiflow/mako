@@ -661,7 +661,12 @@ export class SharedJournal {
         if (!socket) throw new Error("The record of changes' writing owner is not reachable.")
         const outcome = await this.follow(socket)
         if (outcome === "following" || this.closed) return
-        if (outcome !== "lost") this.privateReason = outcome.why
+        // An incompatible socket is an expected upgrade path. Open the private writer before returning a
+        // client so its first read has a store. A refusal there still uses the normal recovery backoff.
+        if (outcome !== "lost" && !this.privateReason) {
+          this.privateReason = outcome.why
+          continue
+        }
         throw new Error(outcome === "lost" ? "The record of changes' writing owner did not answer." : outcome.why)
       } catch (error) {
         if (this.closed) return
