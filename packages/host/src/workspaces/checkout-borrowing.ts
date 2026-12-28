@@ -295,9 +295,9 @@ export class CheckoutBorrowing {
     const granted: Granted[] = []
     const refused: string[] = []
     const missing: string[] = []
-    const select = await ignoredSelection(this.#git, repoRoot, asked)
+    const select = await ignoredSelection(this.#git, repoRoot, asked, "pattern")
     for (const request of asked) {
-      const matches = await select(request.path, "pattern")
+      const matches = await select(request.path)
       if (!matches.length) missing.push(request.path)
       for (const entry of matches) {
         if (arriving && !(await localEntry(repoRoot, checkout, entry))) continue

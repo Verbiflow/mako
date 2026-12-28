@@ -47,8 +47,9 @@ writeFileSync(join(main, "models", "weights.bin"), "weights\n")
     walks = 0
 
     override async output(cwd: string, args: readonly string[], background = false) {
-      if (args.includes("--directory") && args.includes("--ignored") && ++this.walks === 2) run(source, "add", "-f", "file-7.local")
-      return super.output(cwd, args, background)
+      const listing = await super.output(cwd, args, background)
+      if (args.includes("--directory") && args.includes("--ignored") && ++this.walks === 1) run(source, "add", "-f", "file-7.local")
+      return listing
     }
   }
   const runner = new CountingGit()
@@ -76,6 +77,45 @@ writeFileSync(join(main, "models", "weights.bin"), "weights\n")
   const before = runner.walks
   assert.equal((await broker.bring("inventory", source, target, entries)).refused.length, 11)
   assert.equal(runner.walks, before + 1, "no placement scan when nothing was granted")
+  await broker.borrowing.close()
+}
+
+// A collapsed directory can stop being wholly ignored while Git is returning the placement listing.
+for (const change of ["index", "rules", "unstable"]) {
+  const source = join(root, change)
+  const target = join(root, change + "-target")
+  mkdirSync(join(source, "cache"), { recursive: true })
+  mkdirSync(target)
+  run(source, "init", "-q")
+  writeFileSync(join(source, ".gitignore"), "cache/\n")
+  for (const name of ["first", "item"]) writeFileSync(join(source, "cache", name), name)
+  class ChangingGit extends Git {
+    walks = 0
+
+    override async output(cwd: string, args: readonly string[], background = false) {
+      const listing = await super.output(cwd, args, background)
+      if (args.includes("--directory") && args.includes("--ignored") && ++this.walks >= 2) {
+        if (change === "unstable") writeFileSync(join(source, ".gitignore"), this.walks === 2 ? "cache/first\n" : "cache/\n")
+        else if (this.walks !== 2) return listing
+        else if (change === "index") run(source, "add", "-f", "cache/item")
+        else writeFileSync(join(source, ".gitignore"), "cache/first\n")
+      }
+      return listing
+    }
+  }
+  const runner = new ChangingGit()
+  const broker = CheckoutBorrowing.inMemory(runner)
+  const report = await broker.bring(change, source, target, [{ path: "cache/first" }, { path: "cache/item" }])
+  assert.equal(runner.walks, 3, "only one retry")
+  if (change === "unstable") {
+    assert.deepEqual(report.missing, ["cache/first", "cache/item"])
+    assert.deepEqual(readdirSync(target), [])
+    assert.deepEqual(await broker.borrowing.leases(), [])
+  } else {
+    assert.deepEqual(report.copied, ["cache/first"])
+    assert.deepEqual(report.missing, ["cache/item"])
+    assert.deepEqual(readdirSync(join(target, "cache")), ["first"])
+  }
   await broker.borrowing.close()
 }
 

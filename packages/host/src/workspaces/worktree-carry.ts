@@ -1,3 +1,4 @@
+import { locateGitDir } from "../base/checkout-location.js"
 import { hostCommand } from "../base/host-command.js"
 import { randomUUID } from "node:crypto"
 import { disk, diskFiles, removeTree } from "../base/physical-files.js"
@@ -106,20 +107,50 @@ export function withInstructionFiles(entries: readonly CarryEntry[]): CarryEntry
  * named once and never walked: 26 ms here with 85,331 installed files, where
  * asking for "ignored by these patterns" walks every one of them (220 ms).
  */
-export async function ignoredEntries(git: Git, repoRoot: string): Promise<string[]> {
+export async function ignoredEntries(git: Git, repoRoot: string, grants?: readonly BringEntry[]): Promise<string[]> {
   try {
-    return await ignoredIn(git, repoRoot)
+    return await ignoredIn(git, repoRoot, grants)
   } catch (error) {
     // A project folder holding several repositories: each one's, under its folder, and what lies outside all of them, which no worktree checks out.
     const { roots } = await discoverRepositories(repoRoot)
     if (!roots.length || roots.includes(repoRoot)) throw error
-    const inside = await Promise.all(roots.map(async (root) =>
-      (await ignoredIn(git, root).catch((): string[] => [])).map((entry) => `${relative(repoRoot, root).split(sep).join("/")}/${entry}`)))
+    const inside = await Promise.all(roots.map(async (root) => {
+      const prefix = relative(repoRoot, root).split(sep).join("/") + "/"
+      const entries = await ignoredIn(git, root, grants, prefix).catch((): string[] => [])
+      return entries.map((entry) => prefix + entry)
+    }))
     return [...inside.flat(), ...await outsideRepositories(repoRoot, roots)].sort()
   }
 }
 
-async function ignoredIn(git: Git, repoRoot: string): Promise<string[]> {
+/** Git can collapse a folder just before a child is added to the index. Discard a walk that crossed a change. */
+async function ignoredIn(git: Git, root: string, grants?: readonly BringEntry[], prefix = ""): Promise<string[]> {
+  if (!grants?.length) return listIgnored(git, root)
+  const gitDir = await locateGitDir(root)
+  if (!gitDir) return listIgnored(git, root)
+  const common = await readFile(join(gitDir, "commondir"), "utf8").then((value) => resolve(gitDir, value.trim()), () => gitDir)
+  const inputs = new Set([join(gitDir, "index"), join(common, "info", "exclude"), join(root, ".gitignore")])
+  for (const { path } of grants) {
+    if (!path.startsWith(prefix)) continue
+    for (let at = path.indexOf("/", prefix.length); at !== -1; at = path.indexOf("/", at + 1)) {
+      inputs.add(join(root, path.slice(prefix.length, at), ".gitignore"))
+    }
+  }
+  const stamp = async () => (await mapLimit([...inputs], 16, async (path) => {
+    const info = await lstat(path, { bigint: true }).catch(() => undefined)
+    return info ? `${info.ino}:${info.size}:${info.ctimeNs}:${info.mtimeNs}` : "-"
+  })).join("\0")
+  let before = await stamp()
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const entries = await listIgnored(git, root)
+    const after = await stamp()
+    if (before === after) return entries
+    before = after
+  }
+  return []
+}
+
+async function listIgnored(git: Git, repoRoot: string): Promise<string[]> {
   return (await git.output(repoRoot, ["ls-files", "--others", "--ignored", "--exclude-standard", "--directory", "-z"]))
     .split("\0")
     .map((entry) => entry.replace(/\/+$/, ""))
@@ -178,10 +209,10 @@ export async function matchedEntries(git: Git, repoRoot: string, patterns: reado
 }
 
 /** One walk for one phase. A grant names an actual entry, even when its name contains glob syntax. */
-export async function ignoredSelection(git: Git, root: string, requests: readonly BringEntry[]) {
-  const listed = requests.length ? ignoredEntries(git, root).catch((): string[] => []) : Promise.resolve<string[]>([])
+export async function ignoredSelection(git: Git, root: string, requests: readonly BringEntry[], kind: "pattern" | "grant") {
+  const listed = requests.length ? ignoredEntries(git, root, kind === "grant" ? requests : undefined).catch((): string[] => []) : Promise.resolve<string[]>([])
   const names = new Set(await listed)
-  return async (path: string, kind: "pattern" | "grant"): Promise<string[]> => {
+  return async (path: string): Promise<string[]> => {
     if (kind === "pattern") {
       if (!onWindows() && !/[^a-zA-Z0-9_./ -]/.test(path) && names.has(path)) return [path]
       return matchedEntries(git, root, [path], listed)
@@ -703,9 +734,9 @@ export async function bringFiles(git: Git, repoRoot: string, checkout: string, s
   const entries = "granted" in selection ? selection.granted : selection
   const report: BringReport = { copied: [], linked: [], owned: [], existing: [], missing: [] }
   const selected = new Map<string, boolean>()
-  const select = await ignoredSelection(git, repoRoot, entries)
+  const select = await ignoredSelection(git, repoRoot, entries, "granted" in selection ? "grant" : "pattern")
   for (const request of entries) {
-    const matches = await select(request.path, "granted" in selection ? "grant" : "pattern")
+    const matches = await select(request.path)
     if (!matches.length) report.missing.push(request.path)
     for (const path of matches) {
       if (selected.has(path) && selected.get(path) !== Boolean(request.link)) throw new Error(`Both copy and link were requested for ${path}. Choose one.`)
