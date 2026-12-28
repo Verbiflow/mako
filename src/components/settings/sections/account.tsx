@@ -16,7 +16,7 @@ export const section = {
     { title: "Trusted devices", anchor: "trusted-devices", keywords: ["pair", "verify", "device key", "grants"] },
     { title: "Offline reading", anchor: "read-while-this-computer-sleeps", keywords: ["messages", "reading copies", "recent", "seven days", "read while this computer sleeps", "server copies"] },
     { title: "Sync", keywords: ["cloud", "upload", "last 7 days", "backup"] },
-    { title: "Agent sign-ins", keywords: ["sign-ins", "cloud", "share sign-ins", "share agent accounts", "API keys"] },
+    { title: "Agent sign-ins", keywords: ["sign-ins", "cloud", "share sign-ins", "share agent accounts", "API keys", "offline renewal"] },
     { title: "Handing off", keywords: ["sleep", "lid", "hand off", "quit", "cloud"] },
     { title: localWords("When this Mac sleeps or quits while agents work"), anchor: "when-this-mac-sleeps-or-quits", keywords: ["quit", "sleep", "lid", "keep here", "hand off", "ask"] },
     { title: "Browsers", keywords: ["browser", "web", "signed in", "sign out"] },

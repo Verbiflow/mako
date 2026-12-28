@@ -58,7 +58,7 @@ import type { ProcessPlatform } from "@mako/host/contracts/platform"
 import { hostSaidPlatform } from "@mako/protocol/computer-words"
 import { admitProfile, admitRuntimeUpdates, providers } from "@/state/providers"
 import { providerConnectionsStore } from "@/state/provider-connections"
-import { cloudAccountStore, heardAccountEvent } from "@/state/cloud-account"
+import { cloudAccountStore, heardAccountEvent, receivedAccount } from "@/state/cloud-account"
 import { offerCloudProjects } from "@/state/cloud-projects"
 import { cloudTurnOn } from "@/state/cloud-turn-on"
 import { simulatorSetup } from "@/state/simulator-setup"
@@ -590,7 +590,7 @@ function apply(event: HostEvent) {
     if (after.status !== "signed-in" || after.connection !== "connected" || !after.account.entitlements.includes("cloud") ||
         before?.status !== "signed-in" || before.account.id !== after.account.id || before.device.id !== after.device.id)
       search.closeHistory()
-    cloudAccountStore.set({ account: event.account })
+    receivedAccount(event.account)
     offerCloudProjects(event.account)
     return
   }
