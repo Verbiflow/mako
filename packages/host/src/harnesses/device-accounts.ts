@@ -10,7 +10,7 @@ import type { JsonValue } from "../contracts/json.js"
 import type { HarnessAccount } from "../contracts/accounts.js"
 import type { ProviderAccountCapability, SelectableAccountCapability } from "./account-capability.js"
 import type { HarnessAccounts } from "./accounts.js"
-import { readOptionalFile, type AccountRoot } from "./accounts-common.js"
+import { loginPending, readOptionalFile, type AccountRoot } from "./accounts-common.js"
 import { CloudKeyPayloadSchema, apiKeyAccountName, isApiKeyAccount } from "./api-key-accounts.js"
 import type { CloudSignInExport, CloudSignInPayload } from "./cloud-sign-in.js"
 import type { ProviderRegistry } from "./registry.js"
@@ -38,6 +38,8 @@ export interface DeviceAccountAdapter {
   /** Fields a renewal actually replaces when profile metadata lives separately. */
   access?(payload: CloudSignInPayload): JsonValue
   create(name: string, signIn: CloudSignInExport): Promise<void>
+  /** Additional identity requirements before handing renewal to another owner. */
+  offlineEligible?(payload: CloudSignInPayload): boolean
   /** Under the caller's account lease, take the native lock and replace only the exact source login. */
   writeAccess?(name: string, expected: CloudSignInChain, next: CloudSignInExport): Promise<boolean>
   update?(name: string, signIn: CloudSignInExport): Promise<void>
@@ -64,7 +66,9 @@ export async function deviceOrigins(root: AccountRoot, harness: string) {
 
 /** The account lease prevents a new import or removal during the native compare and write. */
 export async function writableSource(root: AccountRoot, provider: string, name: string): Promise<boolean> {
-  return name !== "default" && !isApiKeyAccount(name) && existsSync(root.dir(provider, name))
+  if (name === "default" || isApiKeyAccount(name)) return false
+  const dir = root.dir(provider, name)
+  return existsSync(dir) && !loginPending(dir)
     && !existsSync(join(root.removing(provider), name + ".json"))
     && !(await deviceOrigins(root, provider)).some(origin => origin.account === name && origin.written)
 }
