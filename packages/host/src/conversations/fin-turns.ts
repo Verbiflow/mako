@@ -181,7 +181,9 @@ export class FinTurns {
   /** Whether a message goes next, or already runs, after a turn that ended; one a Stop holds doesn't. */
   private goesOn(conversation: string, ended: string): boolean {
     const requests = this.deps.live.snapshot(conversation)?.requests ?? []
-    return requests.slice(requests.findIndex(({ id }) => id === ended) + 1).some(({ status, pause }) => (status === "queued" || status === "dispatching") && pause === undefined)
+    // A no-reply notification has no result of its own, so it cannot take over unfinished work.
+    return requests.slice(requests.findIndex(({ id }) => id === ended) + 1).some(request =>
+      !request.notification && (request.status === "queued" || request.status === "dispatching") && request.pause === undefined)
   }
 
   /** The end of a Fin's turn as its report: what `turnEnded` writes once nothing more goes on in it. */

@@ -372,6 +372,29 @@ async function promiseAfterWake(): Promise<void> {
   await f.w.close()
 }
 
+async function queuedNotification(): Promise<void> {
+  const held = Promise.withResolvers<void>()
+  const f = await world("queued-notification", async (turn) => {
+    if (!turn.text.includes("You're fin:")) return "ok"
+    await turn.world.agents.report(turn.caller, { status: "progress", summary: "Running checks.", clientKey: "checks" })
+    await held.promise
+    return "Still checking."
+  }, { harness: "codex" })
+  const start = await f.w.agents.start(f.apex.caller, {
+    brief: { objective: "Run checks" }, name: "checks", harness: "codex", cwd: f.w.root, clientKey: "checks", mode: "wait", timeoutMs: 1,
+  })
+  assert.ok(!("refused" in start) && start.child && start.waited?.outcome === "pending")
+  await until("progress", () => f.reports(start.child!).length === 1)
+  const sent = await f.w.agents.send(f.apex.caller, { to: "checks", text: "FYI only", reply: "none", clientKey: "note" })
+  assert.ok(!("refused" in sent))
+  held.resolve()
+  await f.w.settle()
+  assert.equal(f.reports(start.child).at(-1)?.unfinished, true)
+  assert.equal(f.w.prompts.filter(prompt => prompt.conversation === f.apex.conversation).length, 1)
+  assert.match(f.heard(), /Still checking/)
+  await f.w.close()
+}
+
 async function failedAfterProgress(): Promise<void> {
   const f = await world("failed-progress", async (turn) => {
     if (!turn.text.includes("You're fin:")) return "ok"
@@ -597,7 +620,7 @@ async function leadWaitingOn(): Promise<void> {
 try {
   const only = process.argv.slice(2)
   const cases = {
-    monitorArmed, monitorDied, monitorDropped, lateNotification, oneCeilingTimer, monitorPastCeiling, promiseAfterWake, failedAfterProgress, lostMonitor, unfinished, unfinishedHoldsAfter, finishedWithoutReport, askedReports, askedAtStop, gatheredThread, leadWaitingOn,
+    monitorArmed, monitorDied, monitorDropped, lateNotification, oneCeilingTimer, monitorPastCeiling, promiseAfterWake, queuedNotification, failedAfterProgress, lostMonitor, unfinished, unfinishedHoldsAfter, finishedWithoutReport, askedReports, askedAtStop, gatheredThread, leadWaitingOn,
     wakeAfterEnd: async () => { for (const harness of ["claude", "cursor", "devin", "grok", "opencode"] as const) await wakeAfterEnd(harness) },
     noWakeAfterGrace: () => noWakeAfterGrace("codex"),
   }
