@@ -48,7 +48,6 @@ interface RecordOfLoss {
   path: string
   thread: string
   state: z.infer<typeof ReminderState>
-  offered?: string
 }
 
 /** A compaction usually happens mid-turn. Offer the reminder on the next tool hook or prompt, whichever comes first. */
@@ -110,13 +109,29 @@ export class KeptNotes {
     this.#save(record)
   }
 
-  take(conversation: string, attempt?: string): string | undefined {
-    // Tool hooks run often. The prompt or compaction already checked the placement.
+  /** Capture the attempt before any hook waits. A later turn must never inherit the offer. */
+  hook(conversation: string, binding: string) {
     const record = this.#records.get(conversation) ?? this.#record(conversation)
     const pending = record?.state.pending
     if (!record || !pending) return undefined
-    const id = attempt ?? this.#deps.snapshot(conversation)?.requests.find((request) => request.status === "dispatching")?.nativeDelivery?.attemptId
-    if (id ? pending.attempt === id : record.offered === pending.revision) return undefined
+    const current = () => {
+      const request = this.#deps.snapshot(conversation)?.requests.find((item) => item.status === "dispatching")
+      const delivery = request?.nativeDelivery
+      if (delivery?.bindingId !== binding || request?.nativeRun?.bindingId !== binding) return undefined
+      return delivery.evidence.kind === "submitted" || delivery.evidence.kind === "accepted" ? delivery.attemptId : undefined
+    }
+    const attempt = current()
+    if (!attempt || pending.attempt === attempt) return undefined
+    return {
+      key: JSON.stringify([binding, attempt, pending.revision]),
+      take: () => current() === attempt && record.state.pending === pending ? this.take(conversation, attempt) : undefined,
+    }
+  }
+
+  take(conversation: string, attempt: string): string | undefined {
+    const record = this.#records.get(conversation) ?? this.#record(conversation)
+    const pending = record?.state.pending
+    if (!record || !pending || pending.attempt === attempt) return undefined
     const { notes, stateOf } = this.#deps
     const file = notes.read(record.thread)
     const lines = new Set(pending.lines)
@@ -125,11 +140,8 @@ export class KeptNotes {
       return pull && stateOf?.(pullKey(pull))
     }, pending.reason, (note) => lines.has(fingerprint(note)))
     if (!words) return undefined
-    record.offered = pending.revision
-    if (id) {
-      pending.attempt = id
-      this.#save(record)
-    }
+    pending.attempt = attempt
+    this.#save(record)
     return words
   }
 
