@@ -187,6 +187,8 @@ export class AgentMoves {
     const same = from === input.harness
     const pinned = same ? this.deps.live.pinnedAccount(conversation, from) : undefined
     const account = input.account ?? pinned
+    // A request naming only the current harness has no launch to admit.
+    if (same && !retunes && input.account === undefined) return { child: edge.child, name, from, harness: from, state: "here", hears: `${name} is on ${label} already.` }
     if (account !== undefined) {
       const chosen = await this.models.accountFor(input.harness, account, input.model ?? (same ? session.settings?.model : undefined))
       if ("refused" in chosen) return chosen
@@ -198,7 +200,7 @@ export class AgentMoves {
       }
     }
     const changing = input.account !== undefined && input.account !== pinned
-    if (same && !retunes && !changing) return { child: edge.child, name, from, harness: from, state: "here", hears: `${name} is on ${label} already.` }
+    if (same && !retunes && !changing) return { child: edge.child, name, from, harness: from, state: "here", hears: `${name} is already on the chosen ${label} account.` }
     if (this.states.inTurn(conversation)) return { refused: "conflict", why: `${name} is at work on ${this.deps.harnessLabel(from)}: it can move once its turn ends, or agents_stop stops it now.` }
     const asked = { harness: input.harness, ...(session.cwd && { cwd: session.cwd }), ...(account && { account }) }
     const own = this.states.tierOf(apex)
