@@ -11,6 +11,13 @@ import { CHECKOUT_GRANTS, CheckoutBorrowing, LOCAL_ACCOUNT } from "@mako/host/wo
 
 const git = new Git()
 const claim = (path: string) => basename(path) === "entry" && basename(dirname(path)).startsWith(".carry-claim-")
+async function substituteFolder(folder: string) {
+  await files.rename(folder, join(dirname(folder), "old-claim"))
+  await files.mkdir(folder, { mode: 0o700 })
+  const { ino } = await files.lstat(folder, { bigint: true })
+  return async () => assert.equal((await files.lstat(folder, { bigint: true })).ino, ino)
+}
+
 async function convert(root: string, mode: string) {
   const main = join(root, "main")
   const checkout = join(root, "checkout")
@@ -27,6 +34,23 @@ async function convert(root: string, mode: string) {
   }
   await broker.bring("test", main, checkout, [{ path: "cache", link: true }])
   if (mode === "missing" || mode === "later") await files.rm(join(main, "cache", "item"), { recursive: true })
+  if (mode === "capture-folder") {
+    const capture = claimFiles.capture
+    let verify: (() => Promise<void>) | undefined
+    claimFiles.capture = async (path, target, ...identity) => {
+      verify = await substituteFolder(dirname(target))
+      return capture(path, target, ...identity)
+    }
+    try {
+      await assert.rejects(broker.bring("test", main, checkout, [{ path: "cache" }]))
+      assert(verify)
+      await verify()
+    } finally {
+      claimFiles.capture = capture
+      await broker.borrowing.close()
+    }
+    return
+  }
   const unlink = claimFiles.unlink
   claimFiles.unlink = async (path, ...identity) => {
     if (!claim(String(path))) return unlink(path, ...identity)
@@ -76,6 +100,18 @@ async function recover(root: string, mode: string) {
   const broker = CheckoutBorrowing.open(git, join(root, "broker"))
   try {
     const index = join(root, "broker", "placed.json")
+    if (mode === "recover-folder") {
+      const unlink = claimFiles.unlink
+      let verify: (() => Promise<void>) | undefined
+      claimFiles.unlink = async (path, ...identity) => {
+        await unlink(path, ...identity)
+        verify = await substituteFolder(dirname(path))
+      }
+      try { await broker.keep(checkout) }
+      finally { claimFiles.unlink = unlink }
+      assert(verify)
+      await verify()
+    }
     if (mode === "other") {
       const other = join(root, "other")
       await files.chmod(join(root, held), 0o750)
@@ -197,9 +233,9 @@ async function recover(root: string, mode: string) {
 }
 
 if (process.argv[2] === "--child") await convert(process.argv[3], process.argv[4])
-else for (const mode of ["other", "final-parent", "final-leaf", "later", "marker", "edited-marker", "read", "late", "swap", "missing", "before", "error", "after", "replace", "folder"]) {
+else for (const mode of ["capture-folder", "recover-folder", "other", "final-parent", "final-leaf", "later", "marker", "edited-marker", "read", "late", "swap", "missing", "before", "error", "after", "replace", "folder"]) {
   if (mode === "other" && process.platform === "win32") continue
   const root = await files.realpath(await files.mkdtemp(join(tmpdir(), "carry-recovery-")))
-  try { await recover(root, mode) }
+  try { await (mode === "capture-folder" ? convert(root, mode) : recover(root, mode)) }
   finally { await files.rm(root, { recursive: true, force: true }) }
 }
