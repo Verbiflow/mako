@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import { mock } from "node:test"
 import { toast } from "sonner"
-import type { LiveActionInput, LiveSnapshot } from "@/lib/types"
+import type { LiveActionInput, LiveSnapshot, LiveStartOptions } from "@/lib/types"
 import { auditId, auditSnapshot } from "./performance-audit-fixtures"
 
 /**
@@ -201,5 +201,68 @@ assert.deepEqual(asked, ["mode edits", "mode ask", "prompt after both"])
 applyLiveSnapshot(snapshot("ask"))
 assert.deepEqual(await modeSettled(conversation), { kind: "taken" }, "with nothing on its way, a message doesn't wait")
 
+// Account switches also settle before a prompt can use the binding. The host can refuse the move.
+const { switchThreadAccount } = await import("../src/state/account-room")
+let pinned = "a"
+const dispatched: string[] = []
+mock.method(bridge, "livePrompt", async () => { dispatched.push(pinned) })
+for (const name of ["b", "a", "withdrawn"]) {
+  const move = Promise.withResolvers<boolean>()
+  mock.method(bridge, "agentsSwitchAccount", async (id: string, _request: string, account: string) => {
+    assert.equal(id, conversation)
+    assert.equal(account, name)
+    if (!await move.promise) return false
+    pinned = name
+    const next = snapshot("ask")
+    next.control = { activeBindingId: id, bindings: [{ id, provider: "claude", account, coveredBlocks: 0, includesBase: true }], transfers: [], merges: [], actions: [] }
+    applyLiveSnapshot(next)
+    return true
+  })
+  const count = dispatched.length
+  const moving = switchThreadAccount(conversation, name)
+  const pending = sendTo(conversation, "use my choice", [], crypto.randomUUID())
+  await tick()
+  assert.equal(dispatched.length, count, "no prompt reaches the previous account during the switch")
+  const accepted = name !== "withdrawn"
+  move.resolve(accepted)
+  assert.equal(await moving, accepted)
+  assert.equal(await pending, accepted)
+}
+assert.deepEqual(dispatched, ["b", "a"])
+
+// A draft validates its first message against the same catalog that supplied the account chip.
+const { chooseStartAccount, startAccountStore } = await import("../src/state/start-account")
+const { beginStart, launch } = await import("../src/state/acp-start")
+const { personNow } = await import("../src/state/screen-origin")
+const { accountsStore } = await import("../src/state/accounts")
+const { providerStore, providerProfileKey } = await import("../src/state/providers")
+const starts: [string | undefined, string | undefined][] = []
+const harness = "claude"
+const cwd = "/repo"
+const profile = (model: string) => ({ id: harness, label: harness, available: true, transport: "acp" as const,
+  models: [{ id: model, label: model, options: [] }], settings: { model } })
+providerStore.set({ contexts: { [providerProfileKey(harness, cwd)]: profile("one"), [providerProfileKey(harness, cwd, "b")]: profile("two") } })
+accountsStore.set({ accounts: [{ harness, name: "a", active: true }, { harness, name: "b", active: false }] })
+mock.method(bridge, "liveStart", async (_provider: string, _cwd: string, input: LiveStartOptions) => {
+  starts.push([input.account, input.tuning?.model])
+  const next = snapshot("ask")
+  next.session.id = input.conversationId
+  return next
+})
+for (const name of ["a", "b", "a"]) {
+  chooseStartAccount(harness, { name, label: name })
+  const start = beginStart(personNow(), { harness, cwd, settingsTarget: { kind: "new", harness, cwd }, blocks: [], hiddenUserPrompt: null })
+  assert.ok(await launch(start, {}, "first message"))
+  assert.equal(startAccountStore.get().chosen[harness], undefined)
+}
+assert.deepEqual(starts, [["a", "one"], ["b", "two"], ["a", "one"]])
+
+chooseStartAccount(harness, { name: "b", label: "Team" })
+accountsStore.set({ loadedAt: Date.now(), accounts: [{ harness, name: "a", active: true }] })
+const withdrawn = beginStart(personNow(), { harness, cwd, settingsTarget: { kind: "new", harness, cwd }, blocks: [], hiddenUserPrompt: null })
+assert.equal(await launch(withdrawn, {}, "keep this"), false)
+assert.equal(starts.length, 3)
+assert.equal(startAccountStore.get().chosen[harness]?.name, "b", "withdrawing the chosen login never falls through to the default")
+console.log("PASS: Draft account and model, pending account moves, and refused moves agree with dispatch")
 console.log("PASS: A session's access shows at once, and nothing is sent under a wider level than chosen while it changes")
 process.exit(0)

@@ -3,7 +3,7 @@ import { toast } from "sonner"
 import type { AccountRoom } from "@mako/host/contracts/agents"
 import { getMako, hasBridge } from "@/lib/bridge"
 import { everyWhileShown } from "@/lib/window-shown"
-import { acpStore } from "@/state/acp"
+import { acpStore, type LiveAcpConversation } from "@/state/acp-state"
 import { useThreadAccount } from "@/state/thread-account"
 import { readLive } from "@/state/live-recovery"
 import { readLiveSnapshot } from "@/state/live-history"
@@ -67,13 +67,27 @@ function passed(until: number | null, now = Date.now()): boolean {
   return until !== null && until <= now
 }
 
-const switching = new Set<string>()
+const switching = new Map<string, Promise<boolean>>()
+
+export function pendingAccountSwitch(conversation: string): Promise<boolean> | undefined {
+  return switching.get(conversation)
+}
 
 /** The person's click: this Thread moves to `account` of its harness and stays there. False, with a toast, when it didn't. */
 export async function switchThreadAccount(conversation: string, account: string): Promise<boolean> {
   const current = acpStore.get().conversations[conversation]
   if (current?.kind !== "live" || current.copy || switching.has(conversation)) return false
-  switching.add(conversation)
+  const move = moveAccount(current, account)
+  switching.set(conversation, move)
+  try {
+    return await move
+  } finally {
+    switching.delete(conversation)
+  }
+}
+
+async function moveAccount(current: LiveAcpConversation, account: string): Promise<boolean> {
+  const conversation = current.key
   try {
     const went = await getMako().agentsSwitchAccount(conversation, crypto.randomUUID(), account)
     if (!went) {
@@ -90,11 +104,14 @@ export async function switchThreadAccount(conversation: string, account: string)
     const control = updated?.control
     if (updated && control?.bindings.find((item) => item.id === control.activeBindingId)?.account !== account)
       await readLive(conversation, () => readLiveSnapshot(conversation)).catch(() => undefined)
-    return went
+    const confirmed = acpStore.get().conversations[conversation]?.control
+    if (confirmed?.bindings.find((item) => item.id === confirmed.activeBindingId)?.account !== account) {
+      toast.error("Couldn’t confirm the account switch. Check the account before sending.")
+      return false
+    }
+    return true
   } catch (error) {
     toast.error("Couldn’t confirm the account switch", { description: error instanceof Error ? error.message : String(error) })
     return false
-  } finally {
-    switching.delete(conversation)
   }
 }

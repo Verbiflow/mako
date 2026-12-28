@@ -1,7 +1,8 @@
 import { cloudHold, holdCloud, releaseCloud } from "./cloud-recovery"
 import { asWindow, type Origin } from "@/state/screen-origin"
 import { MARKER, readMessage } from "@/lib/context/wire"
-import { takeStartAccount } from "@/state/start-account"
+import { startAccountStore, takeStartAccount } from "@/state/start-account"
+import { accountsStore } from "@/state/accounts"
 import { readLiveSnapshot } from "@/state/live-history"
 import { stagePrompt } from "@/state/acp-pending"
 import { revealWorkedProject } from "@/state/rail-projects"
@@ -231,13 +232,26 @@ export async function launch(
   const plan = takePendingPlan(starting.settingsTarget, starting.key)
   try {
     // A start on another device runs on the account chosen there, never one of this Mac's.
-    const chosenAccount = options.account ?? (options.resume || options.device ? undefined : takeStartAccount(starting.harness))
+    const draft = !options.account && !options.resume && !options.device && !options.purpose && !starting.threadPath
+    const choice = draft ? startAccountStore.get().chosen[starting.harness] : undefined
+    // Settings resolution reads the draft's choice too. Consume it only after validation, and
+    // never take a later choice if a different draft replaced this one while resolving.
+    const tuning = options.tuning ?? await settingsForSend(starting.settingsTarget)
+    if (choice) {
+      const catalog = accountsStore.get()
+      const account = catalog.accounts.find((entry) => entry.harness === starting.harness && entry.name === choice.name)
+      if (catalog.loadedAt && (!account || account.missing || account.removing || account.signedOut))
+        throw new Error("Choose an available account before sending. Your draft is saved.")
+      if (startAccountStore.get().chosen[starting.harness] !== choice)
+        throw new Error("The account changed. Check the account and send again.")
+    }
+    const chosenAccount = options.account ?? (choice && takeStartAccount(starting.harness))
     const input: LiveStartOptions = {
       ...options,
       ...(chosenAccount && { account: chosenAccount }),
       ...withNativePlan(plan, {
         modeId: options.modeId ?? chosenAccessModes()[starting.harness],
-        tuning: options.tuning ?? (await settingsForSend(starting.settingsTarget)),
+        tuning,
       }),
       conversationId: starting.key,
       threadPath: starting.threadPath,
