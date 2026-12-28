@@ -14,7 +14,7 @@ import { ApexAsks } from "@/components/rail/apex-asks"
 import { harnessLabel } from "@/components/rail/harness-meta"
 import { ArchiveButton, DoneButton, ThreadActions, ThreadContextMenu, type ThreadMenuProps } from "@/components/rail/thread-actions"
 import { ApexesOpen } from "@/components/rail/apexes-open"
-import { ApexFold, ApexLine, ROW_ACTIONS, ROW_SURFACE, RowEnd, TWO_LINE_ACTIONS } from "@/components/rail/thread-row"
+import { ApexFold, ApexLine, keepFinMenuOpen, ROW_ACTIONS, ROW_SURFACE, RowEnd, TWO_LINE_ACTIONS } from "@/components/rail/thread-row"
 import { purposeWords, titleTone } from "@/lib/rail-marks"
 import { useApexFins, useLeadsFins, useShownApexAsk } from "@/state/fin-pips"
 import { useIsMadeApex } from "@/state/apexes"
@@ -246,6 +246,7 @@ export const LiveAgentRow = memo(function LiveAgentRow({
         data-picked={picked || undefined}
         aria-selected={picked || undefined}
         aria-expanded={menu.finsOpen}
+        onPointerUp={menu.finsOpen === undefined ? undefined : keepFinMenuOpen}
         aria-current={lit || undefined}
         onPointerDown={madeApex && thread ? (event) => pressApex(event, { thread, title, project: apexProject }) : undefined}
         onClick={(event) => {

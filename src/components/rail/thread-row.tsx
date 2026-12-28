@@ -5,7 +5,7 @@ import { threadName } from "@mako/host/contracts/thread-names"
 import { useApexes, useIsMadeApex } from "@/state/apexes"
 import { clearPicked, offerPick, pickByClick, useRailSelection } from "@/state/rail-selection"
 import { railThreadRowKeys } from "@/components/rail/rail-keys"
-import { memo, use, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react"
+import { memo, use, useCallback, useEffect, useMemo, useRef, useState, type PointerEvent, type ReactNode } from "react"
 import { healthWords } from "@mako/host/contracts/apexes"
 import { HealthMarks } from "@/components/rail/health-marks"
 import { ChevronRightIcon, XIcon } from "lucide-react"
@@ -63,6 +63,14 @@ import { keptSessionText } from "@/lib/kept-session"
 import { sameThreadStatus, threadStatus, threads, useThreads, type ThreadStatus } from "@/state/threads"
 import type { ThreadsState } from "@/state/thread-state"
 import { threadLiveKey } from "@/state/thread-status"
+
+/** The synthetic tap after a long press would dismiss the menu and open the Thread underneath.
+ * React's touch listeners are passive, so cancel just this release on the row itself. */
+export function keepFinMenuOpen(event: PointerEvent<HTMLElement>) {
+  if (event.pointerType === "touch" && event.currentTarget.dataset.state === "open") {
+    event.currentTarget.addEventListener("touchend", (end) => end.preventDefault(), { once: true, passive: false })
+  }
+}
 
 /** The detach control for an attached background tab; lives in the row's hover pill. */
 const Detach = memo(function Detach({ path }: { path: string }) {
@@ -398,7 +406,10 @@ export const ThreadRow = memo(function ThreadRow({
         onPointerDown={(event) => {
           openedOnPress.current = false
           if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
-          if (event.target instanceof Element && event.target.closest("input, [data-tip-quiet]")) return
+          // A portaled menu press bubbles through this row too. Showing Fins must leave the selection alone.
+          if (event.target instanceof Element && (!event.currentTarget.contains(event.target) || event.target.closest("input, [data-tip-quiet]"))) return
+          // Let a long press reach the menu before a tap opens the Thread.
+          if (menu.finsOpen !== undefined && event.pointerType === "touch") return
           const shown = onScreenSession()
           openedOnPress.current = true
           open()
@@ -463,6 +474,7 @@ export const ThreadRow = memo(function ThreadRow({
         data-picked={picked || undefined}
         aria-selected={picked || undefined}
         aria-expanded={menu.finsOpen}
+        onPointerUp={menu.finsOpen === undefined ? undefined : keepFinMenuOpen}
         data-thread-row
         data-thread-id={thread}
         data-thread-handle={handle}
