@@ -871,24 +871,28 @@ export class ThreadWorktreeService {
     if (current.branch === branch) throw new Error(`This Thread's worktree is on ${branch} already: continue here.`)
     const members = current.worktrees.map((worktree) => ({ path: worktree.path, repoRoot: worktree.repoRoot, name: relative(current.path, worktree.path) || basename(worktree.path) }))
     await this.checkBranchName(members[0]!.path, branch)
+    const bases = new Map<string, string>()
     for (const member of members) {
       if (await this.hasBranch(member.repoRoot, branch))
         throw new Error(`${branch} already exists in ${member.name}. worktree_move makes a new branch; name another, or start a Fin with agents_start and workspace.branch to work on that one.`)
-      if (base !== undefined && !(await this.git.succeeds(member.path, ["rev-parse", "--verify", "--quiet", "--end-of-options", `${base}^{commit}`])))
-        throw new Error(`${base} isn't a commit, branch or tag in ${member.name}${members.length > 1 ? `; a base names a ref every repository of this project has (${members.map((each) => each.name).join(", ")}), or leave base out to branch from where each is` : ""}.`)
+      if (base !== undefined) {
+        const target = await this.git.output(member.path, ["rev-parse", "--verify", "--quiet", "--end-of-options", `${base}^{commit}`]).catch(() => "")
+        if (!target)
+          throw new Error(`${base} isn't a commit, branch or tag in ${member.name}${members.length > 1 ? `; a base names a ref every repository of this project has (${members.map((each) => each.name).join(", ")}), or leave base out to branch from where each is` : ""}.`)
+        bases.set(member.path, target)
+      }
       if (await this.git.readOutput(member.path, ["status", "--porcelain", "--untracked-files=no"]))
         throw new Error(`${member.name} has uncommitted changes, which would ride onto ${branch}. Commit them on ${current.branch} first, then move.`)
     }
     // Every repository moves or none does: one that refuses puts the ones already switched back where they were, so the
     // worktree is never on two branches at once.
-    const bases = new Map<string, string>()
     const switched: Array<{ path: string; was: string; at: string }> = []
     try {
       for (const member of members) {
         const [was, at] = await Promise.all([this.git.output(member.path, ["rev-parse", "--abbrev-ref", "HEAD"]), this.git.output(member.path, ["rev-parse", "HEAD"])])
-        await this.git.output(member.path, ["switch", "--no-track", "-c", branch, ...(base === undefined ? [] : [base])])
+        await this.git.output(member.path, ["switch", "--no-overwrite-ignore", "--no-track", "-c", branch, bases.get(member.path) ?? at])
         switched.push({ path: member.path, was, at })
-        bases.set(member.path, await this.git.output(member.path, ["rev-parse", "HEAD"]))
+        if (base === undefined) bases.set(member.path, at)
       }
       this.threads.rebranchWorktree(current.path, branch, bases)
     } catch (error) {

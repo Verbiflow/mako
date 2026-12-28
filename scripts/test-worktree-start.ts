@@ -2,7 +2,7 @@ import "./lib/scratch-git.mjs"
 import assert from "node:assert/strict"
 import { execFileSync } from "node:child_process"
 import { randomUUID } from "node:crypto"
-import { existsSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { ThreadStore } from "@mako/host/threads/store"
@@ -363,6 +363,47 @@ await assert.rejects(service.switchBranch(switchId, { branch: "fin/third", base:
 writeFileSync(join(switching.path, "app", "app.txt"), "changed\n")
 await assert.rejects(service.switchBranch(switchId, { branch: "fin/third" }), /app has uncommitted changes, which would ride onto fin\/third\. Commit them on fin\/second first/)
 git(join(switching.path, "app"), "checkout", "--", "app.txt")
+const switchApp = join(switching.path, "app")
+const switchApi = join(switching.path, "api")
+const local = join(switchApp, "first-work.txt")
+const exclude = join(suite, "app", ".git", "info", "exclude")
+writeFileSync(exclude, "first-work.txt\n")
+const collisionMove = (branch: string) => service.switchBranch(switchId, { branch, base: "fin/first" })
+writeFileSync(local, "local")
+assert.equal(git(switchApp, "status", "--porcelain"), "")
+await assert.rejects(collisionMove("ignored-file"))
+assert.equal(readFileSync(local, "utf8"), "local")
+assert.equal(git(switchApi, "branch", "--show-current"), "fin/second")
+assert.equal(service.threadCheckout(switchId)?.branch, "fin/second")
+rmSync(local)
+mkdirSync(local)
+writeFileSync(join(local, "child"), "nested")
+await assert.rejects(collisionMove("ignored-dir"))
+assert.equal(readFileSync(join(local, "child"), "utf8"), "nested")
+rmSync(local, { recursive: true })
+if (process.platform !== "win32") {
+  symlinkSync("missing", local)
+  await assert.rejects(collisionMove("ignored-link"))
+  assert.equal(readlinkSync(local), "missing")
+  rmSync(local)
+}
+writeFileSync(join(switchApp, "First-work.txt"), "alias")
+if (existsSync(local)) {
+  await assert.rejects(collisionMove("ignored-case"))
+  assert.equal(readFileSync(local, "utf8"), "alias")
+}
+rmSync(join(switchApp, "First-work.txt"))
+writeFileSync(exclude, "")
+writeFileSync(local, "untracked")
+await assert.rejects(collisionMove("untracked-file"))
+assert.equal(readFileSync(local, "utf8"), "untracked")
+git(switchApp, "add", "first-work.txt")
+writeFileSync(local, "unstaged")
+await assert.rejects(collisionMove("staged-file"), /uncommitted changes/)
+assert.equal(git(switchApp, "show", ":first-work.txt"), "untracked")
+assert.equal(readFileSync(local, "utf8"), "unstaged")
+git(switchApp, "reset", "--", "first-work.txt")
+rmSync(local)
 // app refuses fin/fourth only at the switch (a branch fin/fourth/x holds its name as a folder): api, switched first,
 // goes back to fin/second and drops the branch it made, so the worktree is never on two branches.
 git(join(switching.path, "app"), "branch", "fin/fourth/x")
