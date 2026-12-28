@@ -384,6 +384,17 @@ same login can be in use on the Mac, on a cloud machine, and in the person's own
   the old token may already be spent. Mako re-reads the store. If no newer pair is there, the account reads Login
   expiring with "Sign in again". Mako never resends the old token.
 
+For a named Codex login, Mako reads ordinary limits and reset credits in a temporary Codex home
+with access only. A failed limits read cannot block the next renewal. Within ten minutes of expiry,
+Mako starts Codex on the native store, checks the grant and its owner again after initialization,
+and records the claim before asking Codex to refresh. A startup failure backs off. A lost answer
+leaves that grant on hold across restarts, even if the failure happened on an older build.
+
+Mako reads the native store again after a failed request. If Codex saved fresh access, device
+sharing can publish it immediately. If access expired and the local grant is still on hold,
+choose **Sign in again** on that login in Usage or Settings. The replacement keeps the same
+account name, Thread pins and selection. Other logins keep their own credentials.
+
 What's true now:
 
 - **Claiming is already done by the cloud.** Before it calls the provider, Mako Cloud records the refresh as

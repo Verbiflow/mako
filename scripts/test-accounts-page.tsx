@@ -54,6 +54,10 @@ const base = { renewable: true, several: true, inUseShort: false, switching: fal
   assert.match(markup, /data-account-end="out"[\s\S]*Out until/, markup)
   assert.match(markup, /data-account-end="use"[\s\S]*bg-primary[^>]*>Use for new Threads</, "the account with room is the page's one filled button")
   assert.match(markup, /5h: 74% left/, "its meter says what's left, as every meter does")
+  accountsStore.set({ usage: { "codex:team": { status: "missing-credentials" } } })
+  const expired = renderToStaticMarkup(<AccountRows provider={provider} accounts={accountsStore.get().accounts} renewable />)
+  assert.match(expired, /team@example.com[\s\S]*Sign in again/)
+  assert.equal(expired.match(/data-account-end="sign-in-again"/g)?.length, 1)
   assert.deepEqual(selects, [], "nothing switches by itself")
 }
 
