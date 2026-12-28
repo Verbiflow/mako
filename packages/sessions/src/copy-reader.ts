@@ -218,7 +218,7 @@ export class CopyReader {
   readonly #now: () => number
   readonly #digest: (bytes: Uint8Array) => Promise<string>
   readonly #held = new Map<string, Held>()
-  readonly #reading = new Map<string, Promise<HeldCopy | null>>()
+  readonly #reading = new Map<string, { answer: Promise<HeldCopy | null>; minimum?: number }>()
   readonly #reads = new Map<string, CopyRead>()
 
   constructor(options: CopyReaderOptions) {
@@ -241,17 +241,18 @@ export class CopyReader {
       held.used = this.#now()
       return Promise.resolve(held.copy)
     }
-    let reading = this.#reading.get(key)
+    const reading = this.#reading.get(key)
     // A head already in flight may have been taken before the commit. Join it, then share
     // one more demand if it fell short. An unavailable account must never start a retry loop.
     const minimum = how.minimum
-    if (reading && minimum) return reading.then(copy => (copy?.manifest.through ?? 0) >= minimum ? copy :
-      this.open(device, harness, nativeId, { fresh: true }))
-    if (!reading) {
-      reading = this.#read(key, device, harness, nativeId, how.fresh || !!minimum).finally(() => this.#reading.delete(key))
-      this.#reading.set(key, reading)
+    if (reading) {
+      if (!minimum || minimum <= (reading.minimum ?? 0)) return reading.answer
+      return reading.answer.then(copy => (copy?.manifest.through ?? 0) >= minimum ? copy :
+        this.open(device, harness, nativeId, { fresh: true }))
     }
-    return reading
+    const answer = this.#read(key, device, harness, nativeId, how.fresh || !!minimum).finally(() => this.#reading.delete(key))
+    this.#reading.set(key, { answer, minimum })
+    return answer
   }
 
   /**

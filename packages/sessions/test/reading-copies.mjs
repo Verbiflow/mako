@@ -388,6 +388,39 @@ test("another device reads a copy as it stands: the newest version, a page at a 
     now += 1_000
     assert.equal((await reader.page(link, "claude", "s-1", undefined, 10)).total, 251, "then the newest")
     assert.equal(await reader.page(link, "claude", "nobody", undefined, 10), null)
+
+    // An old demand was already on the wire when a newer version committed.
+    remote.answersHead = true
+    const arrived = Promise.withResolvers()
+    const release = Promise.withResolvers()
+    const head = remote.head.bind(remote)
+    let heads = 0
+    remote.head = async (...args) => {
+      heads++
+      const held = await head(...args)
+      if (heads === 1) {
+        arrived.resolve()
+        await release.promise
+      }
+      return held
+    }
+    now += 10_000
+    const inFlight = reader.page(link, "claude", "s-1", undefined, 10)
+    await arrived.promise
+    entries.push(turn(251))
+    stamp = "n:3"
+    ownerNow += 10_000
+    owner.scope(scope)
+    await owner.settled()
+    const demand = minimum => reader.page(link, "claude", "s-1", undefined, 10, minimum)
+    const waiting = [demand(3), demand(3)]
+    release.resolve()
+    assert.equal((await inFlight).through, 2)
+    assert.deepEqual((await Promise.all(waiting)).map(page => page.through), [3, 3])
+    assert.equal(heads, 2, "one shared trailing head")
+    remote.head = async () => { heads++; throw new Error("offline") }
+    assert.deepEqual((await Promise.all([demand(4), demand(4)])).map(page => page.through), [3, 3])
+    assert.equal(heads, 3, "a kept result does not retry")
     owner.stop()
     reader.close()
   } finally {
