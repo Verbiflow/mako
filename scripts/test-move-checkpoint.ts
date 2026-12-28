@@ -530,13 +530,17 @@ try {
     const stage = (dest: string, files: Change) => input(dest, enter, Object.entries(files).map(([path, text]) => row(dest, path, text)).join(""))
     const record = (dest: string) => join(dest, ".git", "mako-shared-names.json")
     const added = { change: { "A.txt": "cloud" } }, gone = { change: { "a.txt": null } }
-    type Since = { name: string; base: Change; there: Parameters<typeof fromCloud>[2]; here: (dest: string) => string | void | Promise<void>; types?: string; leaves: Change; runs?: string }
+    type Since = { name: string; base: Change; first?: (dest: string) => Promise<void>; there: Parameters<typeof fromCloud>[2]; here: (dest: string) => string | void | Promise<void>; types?: string; leaves: Change; runs?: string }
     const since: Since[] = [
       { name: "nothing", base: one, there: added, here: () => undefined, leaves: { "A.txt": "cloud" } },
       { name: "only typed over", base: one, there: added, here: () => undefined, types: "a.txt", leaves: { "A.txt": "typed" } },
       { name: "restored", base: one, there: added, here: (dest) => sh(dest, "restore", "a.txt"), types: "a.txt", leaves: { "a.txt": "typed" } },
       { name: "restored, the other deleted there", base: pair, there: gone, here: (dest) => sh(dest, "restore", "a.txt"), types: "a.txt", leaves: { "a.txt": "typed" } },
       { name: "restored, the other edited there", base: pair, there: added, here: (dest) => sh(dest, "restore", "."), types: "a.txt", leaves: { "a.txt": "typed" } },
+      // The file here held the cloud's text already, under the name it isn't for, so only Git's index shows this one.
+      { name: "restored under the name the disk kept", base: pair, first: (dest) => writeFile(join(dest, "a.txt"), "cloud"), there: added, here: (dest) => sh(dest, "restore", "a.txt"), types: "a.txt", leaves: { "a.txt": "typed" } },
+      { name: "read by Git, the other deleted there", base: pair, there: gone, here: (dest) => { sh(dest, "status") }, leaves: { "a.txt": null } },
+      { name: "staged anew, the other deleted there", base: pair, there: gone, here: async (dest) => { await writeFile(join(dest, "A.txt"), "staged here"); stage(dest, { "A.txt": "staged here" }) }, leaves: { "A.txt": "staged here" } },
       { name: "reset", base: one, there: added, here: (dest) => sh(dest, "reset", "--quiet", "--hard"), types: "a.txt", leaves: { "a.txt": "typed" } },
       { name: "stashed, then another branch", base: one, there: added, here: (dest) => { sh(dest, "stash", "--quiet", "--include-untracked"); sh(dest, "switch", "--quiet", "--create", "other") }, types: "a.txt", leaves: { "a.txt": "typed" } },
       { name: "restored after a commit of another file", base: one, there: added, here: async (dest) => { await writeFile(join(dest, "b.txt"), "b"); sh(dest, "add", "b.txt"); sh(dest, "commit", "--quiet", "-m", "b"); sh(dest, "restore", "a.txt") }, types: "a.txt", leaves: { "a.txt": "typed" } },
@@ -568,6 +572,7 @@ try {
       sh(dest, "commit", "--quiet", "-m", "base")
       sh(dest, "reset", "--quiet", "--hard")
       const capture = async () => captureMoveCheckpoint(git, dest, await mkdtemp(join(root, "since-leaves-")))
+      await each.first?.(dest)
       await lay(dest, each.there)
       await each.here(dest)
       if (looked) await capture()
@@ -597,8 +602,13 @@ try {
       assert.equal(await leaves(), "M A.txt\nM c.txt", "what's typed next is of the file put back")
       await writeFile(join(dest, "C.txt"), "cloud c")
       assert.equal(await leaves(), "M A.txt\nM c.txt", "and stays its own, whatever it holds")
+      const over = join(dest, ".git", "mako-shared-names-retired.json")
+      const was = await readFile(over)
       await lay(dest, { change: { "C.txt": "cloud again" } })
       assert.equal(await leaves(), "A C.txt", "until the cloud's work is laid again")
+      // A capture that looked before that lay may say so only after it: that was of the record before.
+      await writeFile(over, was)
+      assert.equal(await leaves(), "A C.txt", "whatever was over of the one before")
     }
     // Git refusing to write the files leaves the record of what's still there.
     {
