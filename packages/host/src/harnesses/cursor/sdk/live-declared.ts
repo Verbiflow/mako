@@ -136,6 +136,7 @@ export function cursorLiveDeclared(dependencies: Pick<CursorSdkDriverDependencie
       elsewhere: {
         via: "The SDK child files the agent under the new folder in its store (`relocateCursorAgent`), which finds an agent only under its own folder, then `Agent.resume`.",
         verified: "scripts/test-cursor-relocate.ts against SDK 1.0.31: not found from another folder as saved, resumed there with its checkpoint once filed; with real turns, the moved agent remembered its turn and its shell ran in the new folder after running in the old one.",
+        fromWindows: "scripts/test-cursor-relocate.ts: an agent its store keeps under a Windows folder, resumed under `/` with its checkpoint once filed there. No turn: its model has no stand-in.",
       },
     },
     nativeIdentity: CURSOR_NATIVE_IDENTITY,

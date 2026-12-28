@@ -12,6 +12,8 @@ import { DeviceIdSchema, HandoffSchema, MoveIdSchema, RuntimeIdSchema } from "@m
 import { ThreadStore } from "@mako/host/threads/store"
 import { RuntimeUpdates } from "@mako/host/harnesses/runtime-updates"
 import type { ProviderUpdateSource } from "@mako/host/harnesses/update-source"
+import { resumesFromWindows } from "@mako/host/harnesses/live-capabilities"
+import { sealedDrivers } from "./fixtures/sealed-drivers.ts"
 import { installedReading } from "@mako/host/conversations/kept-resume"
 import { DiscoveryProcesses } from "@mako/host/harnesses/discovery-process"
 import { joinSpans, restoreGate } from "@mako/sessions/record-writers"
@@ -295,6 +297,15 @@ try {
   assert.deepEqual(missing.missingSignIns, ["cursor"], "only confirmed missing defaults are named")
   const warmed: string[] = []
   assert.deepEqual(await readyForMove({ workspaceSettled: async () => ({ path: folder }), warm: async (harness) => void warmed.push(harness) }, { folder, harnesses: ["codex", "cursor", "codex"] }), { folder, carry: true, promptActor: true, promptHold: true, account: true }, "ready, taking a move's carry, Mako's actor on a prompt and a session's pinned account")
+  // A machine names the harnesses that go on with a session recorded in a Windows folder; a device sends it no other's.
+  const resuming = sealedDrivers()
+  const windows = await readyForMove({ workspaceSettled: async () => ({ path: folder }), warm: async () => {}, fromWindows: () => [...resuming.values()].filter(resumesFromWindows).map((driver) => driver.provider) }, { folder })
+  assert.deepEqual([...windows.foreignFolder ?? []].sort(), ["claude", "codex", "cursor", "devin", "grok", "opencode"], "each harness measured from a Windows folder")
+  assert.equal("foreignFolder" in await readyForMove({ workspaceSettled: async () => ({ path: folder }), warm: async () => {}, fromWindows: () => [] }, { folder }), false, "a machine with none says nothing")
+  const claude = resuming.get("claude")!
+  assert.ok(claude.resume.kind === "native" && claude.resume.elsewhere)
+  const { fromWindows: _measured, ...elsewhere } = claude.resume.elsewhere
+  assert.equal(resumesFromWindows({ ...claude, resume: { ...claude.resume, elsewhere } }), false, "going on in another folder isn't going on from Windows until it's measured")
   // A session's own settings are what its start resolves: those are read ahead, then any harness named without them.
   const tuned: Array<[string, string | undefined]> = []
   await readyForMove({ workspaceSettled: async () => ({ path: folder }), warm: async (harness, _folder, tuning) => void tuned.push([harness, tuning?.model]) }, { folder, harnesses: ["opencode", "codex"], launches: [{ harness: "opencode", tuning: { model: "opencode/big-pickle" } }] })

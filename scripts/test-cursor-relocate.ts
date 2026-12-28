@@ -56,7 +56,21 @@ try {
   await (await resume(worktree)).dispose()
   await assert.rejects(resume(main), /not found/, "it now lives in the new folder only")
   assert.equal(await relocateCursorAgent({ get: async () => null, update: async () => assert.fail("nothing to move") }, agentId, main), false)
-  console.log("cursor relocate: resumed in the new folder under the same id, with its checkpoint")
+
+  // Kept under a Windows folder, as a session that began on a PC is: the store it comes in finds it under that folder
+  // alone, and it goes on here once filed.
+  const windows = "C:\\Users\\ana\\app"
+  const pc = await SqliteLocalAgentStore.open({ workspaceRef: windows, stateRoot })
+  const kept = (await pc.agents.get({ agentId }))!
+  await pc.agents.update({ agent: { ...kept, cwd: windows } })
+  await pc.dispose()
+  await assert.rejects(resume(worktree), /not found/, "kept under the Windows folder, it isn't found here")
+  const here = await SqliteLocalAgentStore.open({ workspaceRef: worktree, stateRoot })
+  assert.equal(await relocateCursorAgent(here.agents, agentId, worktree), true)
+  assert.deepEqual((await here.agents.get({ agentId }))?.latestCheckpoint, checkpoint)
+  await here.dispose()
+  await (await resume(worktree)).dispose()
+  console.log("cursor relocate: resumed in the new folder under the same id, with its checkpoint, and from a Windows folder the same")
 
   if (realModelsFor("cursor relocate: real turns", "two turns to Cursor's model on this shell's CURSOR_API_KEY")) {
     const apiKey = shellApiKey("CURSOR_API_KEY", "two turns to Cursor's model")

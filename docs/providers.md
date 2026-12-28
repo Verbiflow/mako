@@ -3113,6 +3113,20 @@ no setting. A switch back resumes the harness's own session with the turns
 since; a fork into the same harness is that harness's own fork, and a
 harness without one declares `fork: { kind: "transcript" }`.
 
+A session can go on in a folder of another system. Each harness that
+resumes elsewhere names the run that showed it going on, outside Windows,
+with a session recorded in a Windows folder (`resume.elsewhere.fromWindows`,
+`scripts/prove-windows-records.ts`), and a machine getting ready for a move
+names those harnesses (`mako:move-ready`'s `foreignFolder`). What the first
+turns said and did keeps the Windows paths, and each harness tells the model
+the folder it is in now. Grok says its folder once, so Mako rewrites what it
+replays (`harnesses/moved-folder.ts`): every whole path under the first
+folder, in each spelling Windows, Git Bash and links use, becomes the same
+path in the new folder's style, and what a line says after a path stays as it
+was. A name with a space in it is part of the path only where quotes, or a
+call's argument that is one path, say where the path ends. A Thread's file history moves the same way
+(`movedPath`).
+
 A fork into another folder, as a move into a Thread's worktree makes when
 the conversation can't go there as itself, is also the harness's own fork
 where the harness goes on with a session in another folder

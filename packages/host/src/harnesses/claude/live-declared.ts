@@ -65,6 +65,7 @@ export function claudeLiveDeclared(dependencies: Pick<ClaudeSdkDependencies, "wr
       elsewhere: {
         via: "The same `resume` from the new folder: Claude finds the session by ID and keeps writing its file under the folder it started in.",
         verified: "scripts/test-claude-resume-elsewhere-live.mjs against Claude Code 2.1.290 with a stand-in model.",
+        fromWindows: "scripts/prove-windows-records.ts against Claude Code 2.1.358 with the scripted model: its store respelled as Windows writes it, it loaded in a new folder with its turns, told the model that folder and ran its command there.",
       },
     },
     fork: { kind: "native", point: "checkpoint", via: "The Agent SDK's `forkSession` at a checkpoint (`resumeSessionAt`)." },

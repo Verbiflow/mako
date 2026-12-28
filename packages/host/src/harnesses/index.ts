@@ -71,7 +71,7 @@ export type { RecordedTurns } from "./model-trace.js"
 export function loadModelTrace(): Promise<typeof import("./model-trace.js")> {
   return import("./model-trace.js")
 }
-export { resumes, resumesElsewhere } from "./live-capabilities.js"
+export { resumes, resumesElsewhere, resumesFromWindows } from "./live-capabilities.js"
 export { nativeRoutingReadings } from "./native-routing.js"
 export { approvalAnswerDigest, approvalIntentDigest } from "./approval-evidence.js"
 export { dropUncarried, nativeHarnesses, type NativeCommand, type NativePrompt, type NativeRunOptions, type NativeRunner } from "./native-runner.js"

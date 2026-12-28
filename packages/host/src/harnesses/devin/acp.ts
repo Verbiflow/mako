@@ -49,6 +49,7 @@ export function createDevinAcpSource(stores: NativeStores): ProviderAcpSource {
       elsewhere: {
         via: "The same `session/load` with the new folder as its `cwd`; Devin's store is global and keeps the first folder on record.",
         verified: "scripts/test-devin-relocate-live.ts against devin 3000.10.23 (Devin.app's CLI), signed in: loaded with its turns, and its next turn remembered them and named the new folder.",
+        fromWindows: "scripts/prove-windows-records.ts against devin 3000.18.13 with the scripted model: its store respelled as Windows writes it, it loaded in a new folder with its turns, told the model that folder and ran its command there.",
       },
     },
     fork: {
