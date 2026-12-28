@@ -120,5 +120,10 @@ export async function cloneFolder(from: string, to: string, files: Pick<typeof p
       await files.rm(to, { recursive: true, force: true })
     }
   }
-  await copyTree(from, to, files)
+  try {
+    await copyTree(from, to, files)
+  } catch (error) {
+    await files.rm(to, { recursive: true, force: true })
+    throw error
+  }
 }
