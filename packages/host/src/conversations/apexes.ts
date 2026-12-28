@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs"
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs"
 import type { ListedApex } from "@mako/protocol/thread-listing"
 import { basename, isAbsolute, join } from "node:path"
 import { createHash, randomUUID } from "node:crypto"
@@ -1271,10 +1271,13 @@ export class Apexes {
     const root = this.deps.rulesRoot?.() ?? this.deps.userRoot
     const path = join(root, "rule-layers.json")
     try {
-      const raw = existsSync(path) ? readFileSync(path, "utf8") : undefined
+      const index = lstatSync(path, { throwIfNoEntry: false })
+      if (index && !index.isFile()) throw new Error("Use a regular rule-layers.json file.")
+      if (!index && lstatSync(join(root, "memory"), { throwIfNoEntry: false })) throw new Error("Restore the missing memory index.")
+      const raw = index ? readFileSync(path, "utf8") : undefined
       const file: RuleLayersFile = raw === undefined ? { version: 1, folders: {}, memories: [] } : RuleLayersFileSchema.parse(JSON.parse(raw))
       if (includeMemories) {
-        if (file.version === 2 && !file.memoryFiles) throw new Error("Missing memory file index.")
+        if (file.version === 2 && !file.memoryFiles?.length) throw new Error("Missing memory file index.")
         const documents = new MemoryFiles(root, raw)
         file.memories = documents.read(file)
         this.memoryFiles.set(file, documents)
@@ -1948,7 +1951,7 @@ export class Apexes {
     const { recallAnswer } = await import("../contracts/memory-recall.js")
     const folder = this.folderOf(own.conversation)
     const file = this.layers(false)
-    if (file.unreadable || (file.version === 2 && !file.memoryFiles)) return { refused: "failed", why: "Check the saved rule-layers.json file before recalling memories." }
+    if (file.unreadable || (file.version === 2 && !file.memoryFiles?.length)) return { refused: "failed", why: "Check the saved rule-layers.json file before recalling memories." }
     const root = this.deps.rulesRoot?.() ?? this.deps.userRoot
     const docs = (file.memoryFiles ?? []).filter(doc =>
       (!input.scope || doc.scope === input.scope) && (doc.scope === "you" || sameFolder(doc.folder, folder)))

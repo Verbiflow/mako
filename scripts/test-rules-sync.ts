@@ -84,6 +84,13 @@ try {
     const key = `memory:${saved.id}`
     const original = remote.rules()[key]
     assert.ok(original?.value)
+    const index = join(accountRulesRoot(userRoot, scope), "rule-layers.json")
+    const backup = await readFile(index)
+    await rm(index)
+    assert.equal(local.personRulesFile(), undefined, "a lost index must never look like an empty profile")
+    await follower.follow()
+    assert.deepEqual(remote.rules()[key], original)
+    await writeFile(index, backup)
     await rm(saved.file)
     for (const incomplete of [undefined, "## Checks\n", "no heading"]) {
       if (incomplete !== undefined) await writeFile(saved.file, incomplete)
