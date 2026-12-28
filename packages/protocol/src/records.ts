@@ -326,12 +326,13 @@ export function copyPlacementText(account: string, device: string, row: {
 
 export const CopyBindingSchema = z.object({ session: z.uuid(), tag: ChunkHashSchema }).strict()
 export type CopyBinding = z.infer<typeof CopyBindingSchema>
+const DisplayDetailSchema = z.object({ display: CopyBindingSchema })
 
 /** Older writers leave just the file path in a version's detail. */
 export function copyBinding(detail: string | null): CopyBinding | undefined {
   if (!detail) return
   try {
-    return z.object({ display: CopyBindingSchema }).safeParse(JSON.parse(detail)).data?.display
+    return DisplayDetailSchema.safeParse(JSON.parse(detail)).data?.display
   } catch {
     return undefined
   }
