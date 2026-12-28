@@ -1275,7 +1275,13 @@ export class SessionCatalog {
   }
 
   private keptRecordRow(listing: string): ThreadRef | undefined {
-    const value: unknown = JSON.parse(listing)
+    // A damaged rail row cannot invalidate verified records or hide the rows that follow it.
+    let value: unknown
+    try {
+      value = JSON.parse(listing)
+    } catch {
+      return
+    }
     // Only a session the harnesses no longer list is parsed whole: most rows are of live sessions.
     const listed = RowPathSchema.safeParse(value)
     if (!listed.success || this.byPath.has(listed.data.path)) return
@@ -2329,7 +2335,9 @@ export class SessionCatalog {
       // Announce just that row even if the rail hasn't loaded the catalog yet.
       if (mark.stub) {
         const row = this.keptRecordRow(mark.stub.listing)
-        if (row && mark.paths.includes(row.path)) this.emit({ type: "added", ref: row })
+        if (row?.harness === harness && row.nativeId === nativeId && mark.paths.includes(row.path)) {
+          this.emit({ type: "added", ref: row })
+        }
         return current()
       }
       this.recordRows = null

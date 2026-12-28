@@ -96,7 +96,9 @@ first and ask the index only for one it doesn't.
 
 Opening an indexed cold Session pulls its originals on demand. Concurrent opens of the same Session
 share one pull. The catalog announces the row from its saved listing without rereading the other
-Sessions, including related Fins. The row stays marked cold until the harness has the Session back.
+Sessions, including related Fins. If the listing is unreadable or its harness, native ID or path
+doesn't match the recovered Session, the catalog skips the announcement. The verified records still
+open. The row stays marked cold until the harness has the Session back.
 Older recovery marks without a saved listing still need a catalog refresh.
 
 ## Files
