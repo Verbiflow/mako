@@ -551,7 +551,7 @@ console.log("composer settings: choosing the recommended default keeps following
     const { chooseStartAccount, takeStartAccount } = await import("../src/state/start-account.ts")
     const { accountsStore } = await import("../src/state/accounts.ts")
     const previous = accountsStore.get().accounts
-    accountsStore.set({ accounts: [{ harness, name: "team", active: false, dir: "" }] })
+    accountsStore.set({ accounts: [{ harness, name: "team", active: false }] })
     chooseStartAccount(harness, { name: "team", label: "Team" })
     assert.equal(composerModelSummary(entry.model, ready).label, "Current model")
     assert.equal(composerModelSummary("unknown", ready).label, undefined)
