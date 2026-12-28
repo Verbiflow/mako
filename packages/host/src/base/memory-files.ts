@@ -82,16 +82,20 @@ export function recoverMemoryWrite(root: string): void {
   }
 }
 
+function lineEndings(value: string): string {
+  return value.replaceAll("\r\n", "\n")
+}
+
 function section(memory: Memory): string {
-  const topic = memory.topic.replaceAll("\\", "\\\\").replaceAll("\n", "\\n")
-  const body = memory.lesson.replace(/^(\\*## )/gm, "\\$1")
+  const topic = lineEndings(memory.topic).replaceAll("\\", "\\\\").replaceAll("\n", "\\n")
+  const body = lineEndings(memory.lesson).replace(/^(\\*## )/gm, "\\$1")
   return `## ${topic}\n\n${body}\n`
 }
 
 function parseDocument(doc: Document, text: string, at: number, previous: Memory[]): Memory[] {
-  const entries = new Map(previous.map(item => [item.topic.toLowerCase(), item]))
+  const entries = new Map(previous.map(item => [lineEndings(item.topic).toLowerCase(), item]))
   if (!text.trim()) return []
-  const [before = "", ...sections] = text.replaceAll("\r\n", "\n").split(/^## /m)
+  const [before = "", ...sections] = lineEndings(text).split(/^## /m)
   if (before.trim()) throw new Error("Use a ## topic heading above each lesson in MEMORY.md.")
   const seen = new Set<string>()
   return sections.map(block => {
@@ -104,7 +108,7 @@ function parseDocument(doc: Document, text: string, at: number, previous: Memory
     const original = entries.get(key)
     const home = { scope: doc.scope, ...(doc.folder && { folder: doc.folder }) }
     const id = hash(JSON.stringify([doc.generation, key]))
-    if (original?.lesson === lesson && original.topic === topic) return original
+    if (original && lineEndings(original.lesson) === lesson && lineEndings(original.topic) === topic) return original
     // An editor changed the words. A quote or attribution for the former text must not follow them.
     return MemorySchema.parse({ ...home, topic, lesson, id: original?.id ?? id, savedAt: original?.savedAt ?? at, confirmedAt: at })
   })
@@ -113,6 +117,15 @@ function parseDocument(doc: Document, text: string, at: number, previous: Memory
 interface Layers {
   memories: unknown[]
   memoryFiles?: Document[]
+}
+
+/** Only a profile from before Markdown may omit its list. A damaged index must never imply deletion. */
+export function memoryProjection<T extends Partial<Layers>>(file: T, context: z.RefinementCtx): T & Layers {
+  if (file.memoryFiles && !file.memories) {
+    context.addIssue({ code: "custom", message: "Restore the missing memory list." })
+    return z.NEVER
+  }
+  return { ...file, memories: file.memories ?? [] }
 }
 
 /** One read of the account's index and files. A later write must still be based on those exact bytes. */

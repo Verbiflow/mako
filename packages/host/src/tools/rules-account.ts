@@ -1,4 +1,4 @@
-import { MemoryFiles, MemoryFilesSchema } from "../base/memory-files.js"
+import { MemoryFiles, memoryProjection, MemoryFilesSchema } from "../base/memory-files.js"
 import { createHash, randomUUID } from "node:crypto"
 import { readdir, readFile } from "node:fs/promises"
 import { basename, dirname, join } from "node:path"
@@ -173,8 +173,8 @@ const LegacyRulesSchema = z.lazy(() => z.object({
   you: z.string().optional(),
   youAt: z.number().optional(),
   folders: z.record(z.string(), z.object({ you: z.string().optional(), shared: z.string().optional(), youAt: z.number().optional(), sharedAt: z.number().optional() })).default({}),
-  memories: z.array(z.unknown()).default([]),
-}))
+  memories: z.array(z.unknown()).optional(),
+}).transform((file, context) => memoryProjection(file, context)))
 const LegacyAgreedSchema = z.lazy(() => z.object({ agreed: z.record(z.string(), PreferenceEntrySchema) }))
 
 /** Where following the account's rules stands, in Settings › Diagnostics and as one `rules-sync look` line a look. */

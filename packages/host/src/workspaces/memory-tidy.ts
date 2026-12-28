@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto"
 import { readFile } from "node:fs/promises"
 import { z } from "zod"
-import { MemoryFiles, MemoryFilesSchema, memoryIndexPath } from "../base/memory-files.js"
+import { MemoryFiles, memoryProjection, MemoryFilesSchema, memoryIndexPath } from "../base/memory-files.js"
 import type { MemoryScope } from "../contracts/memory.js"
 import { memoryCandidates } from "../contracts/memory-recall.js"
 
@@ -32,9 +32,9 @@ const LESSONS_A_GROUP = 4
 
 const LayersFileSchema = z.lazy(() => z.object({
   version: z.literal(1),
-  memories: z.array(z.unknown()).default([]),
+  memories: z.array(z.unknown()).optional(),
   memoryFiles: MemoryFilesSchema.optional(),
-}))
+}).transform((file, context) => memoryProjection(file, context)))
 
 export async function readMemoryTidy(userRoot: string): Promise<MemoryTidyReading> {
   const path = memoryIndexPath(userRoot)

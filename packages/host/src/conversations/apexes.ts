@@ -8,7 +8,7 @@ import { hostLog } from "../base/host-log.js"
 import { ApiRunBoundSchema, type ApiRunBound } from "@mako/protocol/device-runs"
 import { boundTreeOf } from "./api-runs.js"
 import { publishFileSync, publisherFile } from "../base/published-files.js"
-import { MemoryFiles, MemoryFilesSchema, memoryIndexPath, memoryPath, recoverMemoryWrite } from "../base/memory-files.js"
+import { MemoryFiles, memoryProjection, MemoryFilesSchema, memoryIndexPath, memoryPath, recoverMemoryWrite } from "../base/memory-files.js"
 import { realPath, sameFolder } from "../base/real-folders.js"
 import { sessionAccessTier, type AccessTier } from "../contracts/access.js"
 import { ACCESS_LADDER, APEX_WORD, FIN_WORD, parentChange, type AgentCaller, type ThreadParent } from "../contracts/agents.js"
@@ -226,10 +226,10 @@ const RuleLayersFileSchema = z.lazy(() => z.looseObject({
     youAt: z.number().optional().catch(undefined),
     sharedAt: z.number().optional().catch(undefined),
   })).catch({}),
-  memories: z.array(z.unknown()).default([]),
+  memories: z.array(z.unknown()).optional(),
   detached: z.array(z.object({ folder: z.string(), project: z.string().nullable(), layers: z.unknown().optional(), memories: z.array(z.unknown()) })).optional(),
   trusted: z.array(z.string()).optional(),
-}))
+}).transform((file, context) => memoryProjection(file, context)))
 type RuleLayersFile = z.infer<typeof RuleLayersFileSchema>
 /** `rule-layers.json` as the account follow reads and changes it (`tools/rules-account.ts`). */
 export type PersonRulesFile = RuleLayersFile
@@ -2136,19 +2136,23 @@ function finRole(apex: string): string {
 /** Resolve a machine snapshot and local saves by the same scoped topic used for edits. A tie stays local. */
 function withAccountMemories(local: Memory[], account: ProjectRules | undefined, folder: string | undefined): Memory[] {
   if (!account?.memories.length) return local
-  const topics = new Map<string, Memory>()
-  for (const item of [...local, ...account.memories.map(memory => accountMemory(memory, folder))]) {
-    if (!liveMemory(item)) continue
-    const key = item.scope + ":" + item.topic.toLowerCase()
+  const topic = (item: Memory) => item.scope + ":" + item.topic.trim().toLowerCase()
+  const history = local.filter(memory => !liveMemory(memory))
+  const replaced = new Set(history.map(topic))
+  const topics = new Map(local.filter(liveMemory).map(memory => [topic(memory), memory]))
+  for (const snapshot of account.memories) {
+    const item = accountMemory(snapshot, folder)
+    const key = topic(item)
+    if (!topics.has(key) && replaced.has(key)) continue
     const held = topics.get(key)
     if (!held || item.confirmedAt > held.confirmedAt) topics.set(key, item)
   }
-  return [...local.filter(memory => !liveMemory(memory)), ...topics.values()]
+  return [...history, ...topics.values()]
 }
 
 function accountMemory(memory: AccountMemory, folder: string | undefined): Memory {
   return {
-    id: `account-${createHash("sha256").update(`${memory.scope}\0${memory.topic}\0${memory.lesson}\0${memory.savedAt}`).digest("hex").slice(0, 16)}`,
+    id: `account-${createHash("sha256").update(`${memory.scope}\0${memory.project ?? ""}\0${memory.topic}\0${memory.lesson}\0${memory.savedAt}`).digest("hex").slice(0, 16)}`,
     scope: memory.scope,
     ...(memory.scope !== "you" && folder && { folder }),
     topic: memory.topic,

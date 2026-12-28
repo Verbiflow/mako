@@ -163,6 +163,13 @@ try {
     await firstHost.follow()
     assert.deepEqual(await firstHost.devices(), { original: "this-device", editor: "unknown" })
   }
+  const windows = new Apexes({ ...deps, userRoot: join(root, "windows") })
+  const lineBreaks = accepted(windows.saveMemory({ scope: "you", topic: "Style", lesson: "First.\r\nSecond.", quote: "Both lines." }))
+  const quoted = windows.keptMemories()[0]!
+  assert.equal(quoted.quote, "Both lines.")
+  assert.equal(quoted.savedAt, quoted.confirmedAt)
+  writeFileSync(lineBreaks.file, "## Style\r\n\r\nFirst.\r\nSecond.\r\n")
+  assert.deepEqual(windows.keptMemories(), [quoted])
   const machine = new Apexes({ ...deps, userRoot: join(root, "machine"), accountRules: () => ({ memories: [
     { scope: "you", topic: "Account", lesson: "Only in the snapshot.", savedAt: 1, confirmedAt: 1 },
   ] }) })
@@ -175,6 +182,15 @@ try {
   assert.deepEqual(accepted(await machine.recall(caller, { query: "Account" })).memories.map(item => item.lesson), ["Machine correction."])
   accepted(machine.saveMemory({ scope: "folder", folder, topic: "Account", lesson: "Project convention." }))
   assert.equal(accepted(await machine.recall(caller, { query: "Account" })).memories.length, 2)
+  accepted(machine.saveMemory({ scope: "you", topic: "Updated", lesson: "Use this instead.", replaces: "account" }))
+  assert.equal(accepted(await machine.recall(caller, { query: "Account", scope: "you" })).memories.length, 0)
+  const snapshotId = async (project: string) => {
+    const view = new Apexes({ ...deps, accountRules: () => ({ memories: [
+      { scope: "folder", project, topic: "Team", lesson: "Same.", savedAt: 1, confirmedAt: 1 },
+    ] }) })
+    return accepted(await view.recall(caller, { query: "Team" })).memories[0]!.id
+  }
+  assert.notEqual(await snapshotId("github.com/acme/app"), await snapshotId("github.com/acme/site"))
   assert.match(again.standing(conversation, new Set())["rules:you"] ?? "", /Keep this rule/)
   const localDeps = { ...deps, userRoot: join(root, "files"), memoryDevice: () => "fixture-device" }
   const files = new Apexes(localDeps)
