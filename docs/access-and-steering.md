@@ -918,12 +918,25 @@ after the person told its Apex, which passed the choice on with `agents_send`: a
 the card in Needs you, its quiet line once the Fin takes its Apex's message, and a stranded store settled at the next
 start.
 
+### The desktop composer
+
+The model button opens the current model and favorites. Edit or All models
+searches by model or harness. A star saves that exact pair for this account
+on this desktop. The list can be empty. Stars leave Your models, ⌃⌘1–5,
+harness defaults, accounts and fallback order alone. All models › Harnesses
+and model settings keeps setup, usage, pricing, pins and every provider option.
+
+Drag effort to preview a level and release to save it, or use the arrow keys
+on the slider. Left and right on a model row still step its effort. Fast uses
+the provider’s boolean or named speed pair. The row only shows controls it
+can resolve. A short movement confirms a direct edit unless reduced motion
+is on. Typing, restoring settings and incoming replies trigger no movement.
+
 ### Plan mode
 
 Plan is one composer control (Shift+Tab, the palette's "Toggle plan mode",
 the "Plan mode" row in the model menu) over two native shapes, resolved by
-`planControl` in `src/state/plan-mode.ts`. The composer's Plan pill shows
-only while plan mode is on, and clicking it turns plan mode off:
+`planControl` in `src/state/plan-mode.ts`. The Plan button shows whenever the harness supports it. Press it to toggle either form.
 
 - A **setting**: a boolean model option with `role: "plan"`, sent per turn
   and independent of access, so Plan with full access is valid. Codex sends

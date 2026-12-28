@@ -11,3 +11,26 @@ assert.deepEqual(favorites, entries)
 assert.deepEqual(entries.reduce(toggleFavorite, favorites), [])
 assert.deepEqual(favoritesSchema.parse({ a: favorites, b: [] }), { a: entries, b: [] })
 assert.equal(favoritesSchema.safeParse({ a: [{ harness: "default" }] }).success, false)
+
+import { inlineOptions } from "../src/components/composer/inline-options"
+import type { ModelOption } from "@mako/sessions/settings"
+
+const effort: ModelOption = {
+  kind: "select", role: "reasoning", label: "Think", id: "mode",
+  values: [{ value: "quick", label: "Low" }, { value: "deep", label: "High" }],
+}
+const speed: ModelOption = { kind: "boolean", role: "speed", label: "Quick", id: "quick" }
+const tier: ModelOption = {
+  kind: "select", role: "speed", label: "Service", id: "tier",
+  values: [{ value: "base", label: "Normal" }, { value: "priority", label: "Priority" }],
+  booleanValues: { on: "priority", off: "base" },
+}
+const known = (value: string | boolean) => ({ kind: "known" as const, source: "provider" as const, value })
+assert.equal(inlineOptions([effort], { mode: known("deep") }).effort?.level, 1)
+assert.equal(inlineOptions([effort], { mode: known("missing") }).effort, undefined)
+assert.equal(inlineOptions([effort], { mode: { kind: "unknown" } }).effort, undefined)
+assert.equal(inlineOptions([speed], { quick: known(false) }).fast?.next, true)
+assert.equal(inlineOptions([tier], { tier: known("priority") }).fast?.next, "base")
+assert.equal(inlineOptions([{ ...tier, booleanValues: undefined }], { tier: known("base") }).fast, undefined)
+assert.equal(inlineOptions([{ ...speed, disabledReason: "Unavailable" }], { quick: known(false) }).fast, undefined)
+assert.equal(inlineOptions([], {}).fast, undefined)

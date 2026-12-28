@@ -1,3 +1,4 @@
+import { InlineControls } from "./inline-controls"
 import { matchesFavorite, type Favorite } from "@/lib/model-favorites"
 import { useModelFavorites } from "@/state/model-favorites"
 import { useHarnessIdentity } from "@/lib/harness-label"
@@ -103,6 +104,7 @@ export function AgentModelPicker({ view }: { view: ComposerSettingsView }) {
     <>
       <HereAgentModelPicker view={view} />
       <AccountPicker harness={view.target.harness} />
+      <InlineControls view={view} />
     </>
   )
   return (
@@ -374,7 +376,7 @@ function ComposerModels({ view, advanced }: { view: ComposerSettingsView; advanc
         </MenuItem>
       </div>
       <MenuSeparator />
-      <div ref={list} data-model-list="" className="h-56 overflow-y-auto overscroll-contain">
+      <div ref={list} data-model-list="" className="h-56 overflow-y-auto overscroll-contain pr-3">
         {rows.length ? rows : <MenuLabel>No matching models</MenuLabel>}
       </div>
       <MenuSeparator />
