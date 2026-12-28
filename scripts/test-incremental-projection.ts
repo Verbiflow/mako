@@ -274,6 +274,36 @@ const command: Extract<Entry, { type: "tool" }> = {
   type: "tool", id: "run", title: "Run ls", toolKind: "execute", status: "completed", input: '{"command":"ls"}', output: "a.ts", at: 10, endedAt: 20,
   effects: [{ kind: "command", command: "ls", cwd: "/tmp/a", exitCode: 0 }],
 }
+
+// A reply grows after a call in the same turn. Its stream can gain frames with each word.
+{
+  let reads = 0
+  const call = {
+    ...read,
+    get output() {
+      reads++
+      return read.output
+    },
+  }
+  const words: Entry = { ...lead, stream: { file: "frames", ranges: [[0, 1]] } }
+  const [before, after] = changing([prompt, call, words], {
+    ...words, text: "Reading.", stream: { file: "frames", ranges: [[0, 2]] },
+  })
+  const first = projectLive(before)
+  reads = 0
+  const continued = projectLive(after, first)
+  assert.equal(reads, 0, "Changing the last words must not read an earlier call's output again")
+  assert.equal(continued.messages.at(-1)?.blocks[0], first.messages.at(-1)?.blocks[0])
+  asFresh("stream ranges while writing", continued, after)
+  asFresh("the previous projection stays intact", first, before)
+
+  const changed = { ...after, blocks: [prompt, { ...read, output: "updated" }, { ...words, text: "Done." }] }
+  const recovered = projectLive(changed, continued)
+  asFresh("a snapshot changes a tool and the last words together", recovered, changed)
+  const more = { ...changed, blocks: reduceLiveUpdates(changed.blocks, [{ kind: "text", text: " More." }]) }
+  asFresh("the reply goes on after recovery", projectLive(more, recovered), more)
+}
+
 {
   // A call its harness names only by its words: they say what it is.
   const titled: Extract<Entry, { type: "tool" }> = { type: "tool", id: "titled", title: "Fetch the release notes", status: "completed", output: "notes", at: 10, endedAt: 20 }
