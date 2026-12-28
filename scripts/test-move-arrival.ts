@@ -300,7 +300,7 @@ try {
   // A machine names the harnesses that go on with a session recorded in a Windows folder; a device sends it no other's.
   const resuming = sealedDrivers()
   const windows = await readyForMove({ workspaceSettled: async () => ({ path: folder }), warm: async () => {}, fromWindows: () => [...resuming.values()].filter(resumesFromWindows).map((driver) => driver.provider) }, { folder })
-  assert.deepEqual([...windows.foreignFolder ?? []].sort(), ["claude", "codex", "cursor", "devin", "grok", "opencode"], "each harness measured from a Windows folder")
+  assert.deepEqual([...windows.foreignFolder ?? []].sort(), ["antigravity", "claude", "codex", "cursor", "devin", "grok", "opencode"], "each harness measured from a Windows folder")
   assert.equal("foreignFolder" in await readyForMove({ workspaceSettled: async () => ({ path: folder }), warm: async () => {}, fromWindows: () => [] }, { folder }), false, "a machine with none says nothing")
   const claude = resuming.get("claude")!
   assert.ok(claude.resume.kind === "native" && claude.resume.elsewhere)

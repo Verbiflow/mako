@@ -66,7 +66,7 @@ try {
       }
   })()
   const { foreignFolder } = z.object({ foreignFolder: z.array(z.string()).optional() }).loose().parse(answer)
-  assert.deepEqual([...foreignFolder ?? []].sort(), ["claude", "codex", "cursor", "devin", "grok", "opencode"])
+  assert.deepEqual([...foreignFolder ?? []].sort(), ["antigravity", "claude", "codex", "cursor", "devin", "grok", "opencode"])
   // The clean-up below then meets what a crash leaves, a host gone by a signal, and mustn't fail over it: that would
   // hide why the test did.
   const ended = once(host, "exit")
