@@ -78,8 +78,15 @@ export const AccountRulesAnswerSchema = z.lazy(() => z.object({ rules: AccountRu
 export type AccountRulesAnswer = z.infer<typeof AccountRulesAnswerSchema>
 
 /** Describe the observed action in the opaque operation ID. Older accounts accept it unchanged. */
-export function memoryOperation(op: string, action: "created" | "edited"): string {
+export function memoryOperation(op: string, action: "created" | "edited" | "confirm"): string {
   return op + ":" + action
+}
+
+/** A confirmation may refresh the same lesson but cannot replace another edit or undo Forget. */
+export function sameAccountLesson(left: PreferenceEntry["value"] | undefined, right: PreferenceEntry["value"]): boolean {
+  const a = AccountMemorySchema.safeParse(left).data
+  const b = AccountMemorySchema.safeParse(right).data
+  return !!a && !!b && a.scope === b.scope && a.project === b.project && a.savedAt === b.savedAt && a.topic === b.topic && a.lesson === b.lesson
 }
 
 /** Only the account calls this with the authenticated desktop and the writes that won reconciliation. */

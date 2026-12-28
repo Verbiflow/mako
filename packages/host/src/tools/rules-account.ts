@@ -4,7 +4,7 @@ import { createHash, randomUUID } from "node:crypto"
 import { readdir, readFile } from "node:fs/promises"
 import { basename, dirname, join } from "node:path"
 import { z } from "zod"
-import { memoryOperation, AccountMemorySchema, ProjectKeySchema, repositoryOf, trustKey, type AccountMemory, type AccountRules, type AccountRulesAnswer, type ProjectKey } from "@mako/protocol/account-rules"
+import { sameAccountLesson, memoryOperation, AccountMemorySchema, ProjectKeySchema, repositoryOf, trustKey, type AccountMemory, type AccountRules, type AccountRulesAnswer, type ProjectKey } from "@mako/protocol/account-rules"
 import { PreferenceEntrySchema, type PreferenceEntry } from "@mako/protocol/preferences"
 import type { FailureBoundary } from "../base/error-message.js"
 import { logOutcome } from "../base/host-log.js"
@@ -567,9 +567,13 @@ export class RulesAccount {
       const value = here ? ("trusted" in here.value ? true : "text" in here.value ? here.value.text : here.value.memory) : null
       const memory = here?.memory
       const marks = memory && writers?.[writerKey(memory)]
-      const op = memory && device && marks?.editor === writerKey(memory, device, true)
-        ? memoryOperation(randomUUID(), marks.original === writerKey(memory, device) ? "created" : "edited")
-        : randomUUID() + (forgetting ? ":forget" : "")
+      const id = randomUUID()
+      let op: string = forgetting ? id + ":forget" : id
+      if (memory && device && marks?.editor === writerKey(memory, device, true)) {
+        op = memoryOperation(id, marks.original === writerKey(memory, device) ? "created" : "edited")
+      } else if (memory && sameAccountLesson(held?.value, value)) {
+        op = memoryOperation(id, "confirm")
+      }
       writes[key] = { value, at: Math.max(here?.at ?? now, (held?.at ?? 0) + 1), op }
     }
     return writes
