@@ -87,20 +87,21 @@ function lineEndings(value: string): string {
 }
 
 function section(memory: Memory): string {
-  const topic = lineEndings(memory.topic).replaceAll("\\", "\\\\").replaceAll("\n", "\\n")
+  // Topic identity includes the exact line break on older hosts. Escape both characters independently.
+  const topic = memory.topic.replaceAll("\\", "\\\\").replaceAll("\r", "\\r").replaceAll("\n", "\\n")
   const body = lineEndings(memory.lesson).replace(/^(\\*## )/gm, "\\$1")
   return `## ${topic}\n\n${body}\n`
 }
 
 function parseDocument(doc: Document, text: string, at: number, previous: Memory[]): Memory[] {
-  const entries = new Map(previous.map(item => [lineEndings(item.topic).toLowerCase(), item]))
+  const entries = new Map(previous.map(item => [item.topic.toLowerCase(), item]))
   if (!text.trim()) return []
   const [before = "", ...sections] = lineEndings(text).split(/^## /m)
   if (before.trim()) throw new Error("Use a ## topic heading above each lesson in MEMORY.md.")
   const seen = new Set<string>()
   return sections.map(block => {
     const [heading = "", ...lines] = block.split("\n")
-    const topic = heading.trim().replace(/\\([n\\])/g, (_, char: string) => char === "n" ? "\n" : "\\")
+    const topic = heading.trim().replace(/\\([rn\\])/g, (_, char: string) => char === "n" ? "\n" : char === "r" ? "\r" : "\\")
     const lesson = lines.join("\n").trim().replace(/^\\(\\*## )/gm, "$1")
     const key = topic.toLowerCase()
     if (seen.has(key)) throw new Error("Each MEMORY.md topic needs a unique heading.")
@@ -108,7 +109,7 @@ function parseDocument(doc: Document, text: string, at: number, previous: Memory
     const original = entries.get(key)
     const home = { scope: doc.scope, ...(doc.folder && { folder: doc.folder }) }
     const id = hash(JSON.stringify([doc.generation, key]))
-    if (original && lineEndings(original.lesson) === lesson && lineEndings(original.topic) === topic) return original
+    if (original && lineEndings(original.lesson) === lesson && original.topic === topic) return original
     // An editor changed the words. A quote or attribution for the former text must not follow them.
     return MemorySchema.parse({ ...home, topic, lesson, id: original?.id ?? id, savedAt: original?.savedAt ?? at, confirmedAt: at })
   })
@@ -167,10 +168,18 @@ export class MemoryFiles {
       const prior = pending.get(path) ?? []
       pending.delete(path)
       const copy = prior.map(section).join("\n")
+      // A matching generation proves that no editor touched the document. This also recovers
+      // older renderings where distinct line breaks produced identical headings.
+      const olderEdited = hash(copy) !== doc.digest
+      if (olderEdited && hash(disk.text) === doc.digest) {
+        this.#rendered.set(path, disk.text)
+        this.needsProjection = true
+        memories.push(...prior)
+        continue
+      }
       const items = parseDocument(doc, disk.text, disk.at, prior)
       const rendered = items.map(section).join("\n")
       this.#rendered.set(path, rendered)
-      const olderEdited = hash(copy) !== doc.digest
       const edited = hash(rendered) !== doc.digest
       if (olderEdited && edited && copy !== rendered) throw new Error("Both MEMORY.md and an older Mako changed this scope. Resolve the conflicting edits first.")
       this.needsProjection ||= olderEdited || edited
@@ -210,11 +219,15 @@ export class MemoryFiles {
     const documents: Document[] = []
     const writes = new Map<string, string>()
     for (const [path, { home, items }] of groups) {
-      const keys = new Set(items.map(item => item.topic.toLowerCase()))
-      if (keys.size !== items.length) throw new Error("Resolve duplicate memory topics before editing.")
       const text = items.map(section).join("\n")
       // Existing entries keep their IDs. Newly typed topics must never reuse IDs from a detached project.
-      documents.push({ ...home, generation: randomUUID(), digest: hash(text) })
+      const doc = { ...home, generation: randomUUID(), digest: hash(text) }
+      // Verify every section and its identity before publishing any file in this save.
+      const checked = parseDocument(doc, text, 0, items)
+      if (checked.length !== items.length || checked.some((item, index) => item !== items[index])) {
+        throw new Error("A lesson cannot be stored without changing its text.")
+      }
+      documents.push(doc)
       if (text !== this.#rendered.get(path)) writes.set(path, text)
     }
     const next = { ...file, memoryFiles: documents }

@@ -163,6 +163,43 @@ try {
     await firstHost.follow()
     assert.deepEqual(await firstHost.devices(), { original: "this-device", editor: "unknown" })
   }
+  // Older hosts treat these topics as distinct. Both must survive rendering, in either order.
+  const topics = ["Build\r\nnotes", "Build\nnotes"]
+  for (const [index, names] of [topics, [...topics].reverse()].entries()) {
+    const userRoot = join(root, "headings-" + index)
+    const host = new Apexes({ ...deps, userRoot })
+    const saves = names.map((topic, n) => accepted(host.saveMemory({ scope: "folder", folder, topic, lesson: "Lesson " + n })))
+    assert.notEqual(saves[0]!.id, saves[1]!.id)
+    const reopened = new Apexes({ ...deps, userRoot })
+    assert.ok(reopened.personRulesFile())
+    assert.deepEqual(reopened.keptMemories().map(item => item.topic), names)
+    assert.equal(accepted(reopened.saveMemory({ scope: "folder", folder, topic: names[1]!, lesson: "Edited." })).id, saves[1]!.id)
+    accepted(reopened.saveMemory({ scope: "you", topic: "Unrelated", lesson: "Still usable." }))
+    assert.equal(reopened.keptMemories().length, 3)
+  }
+  const collisionRoot = join(root, "old-headings")
+  mkdirSync(collisionRoot)
+  const rows = topics.map((topic, n) => ({ ...legacyRows[n]!, topic }))
+  writeFileSync(join(collisionRoot, "rule-layers.json"), JSON.stringify({ version: 1, folders: {}, memories: rows }))
+  const collisions = new Apexes({ ...deps, userRoot: collisionRoot })
+  accepted(collisions.saveMemory({ scope: "you", topic: "Unrelated", lesson: "Keep me." }))
+  assert.deepEqual(collisions.keptMemories().slice(0, 2), rows)
+  const damaged = rows.map(item => "## Build\\nnotes\n\n" + item.lesson + "\n").join("\n")
+  const document = join(collisionRoot, "memory", "you", "MEMORY.md")
+  writeFileSync(document, damaged)
+  writeFileSync(join(collisionRoot, "rule-layers.json"), JSON.stringify({
+    version: 1, folders: {}, memories: rows,
+    memoryFiles: [{ scope: "you", generation: randomUUID(), digest: createHash("sha256").update(damaged).digest("hex") }],
+  }))
+  assert.deepEqual(collisions.personRulesFile()?.memories, rows)
+  const recovered = readFileSync(document, "utf8")
+  assert.notEqual(recovered, damaged)
+  assert.throws(() => collisions.changePersonRules(file => {
+    file.memories.push({ ...rows[0], id: "duplicate" })
+    return true
+  }), /unique heading/)
+  assert.equal(readFileSync(document, "utf8"), recovered)
+  assert.deepEqual(collisions.keptMemories(), rows)
   const windows = new Apexes({ ...deps, userRoot: join(root, "windows") })
   const lineBreaks = accepted(windows.saveMemory({ scope: "you", topic: "Style", lesson: "First.\r\nSecond.", quote: "Both lines." }))
   const quoted = windows.keptMemories()[0]!

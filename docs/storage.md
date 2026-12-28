@@ -886,7 +886,9 @@ Keep changes in chronological order.
 ```
 
 Append a section, edit its body, or remove the whole section. Leave an empty file to clear it.
-Use unique headings of up to 80 characters and bodies of up to 600 characters. Escape a literal
+Use unique headings of up to 80 characters and bodies of up to 600 characters.
+For legacy multiline topics the host escapes carriage returns as `\r` and line feeds as `\n`
+so distinct titles keep their original identity. Escape a literal
 second-level heading in the body with `\## `. Use `memory_save` to create the first section.
 A missing, linked or malformed file blocks memory writes. A save based on a stale read fails
 so the caller can reread the file and apply the edit again.
