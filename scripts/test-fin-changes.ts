@@ -1,5 +1,6 @@
 import assert from "node:assert/strict"
 import { mock } from "node:test"
+import type { ThreadParent } from "@mako/host/contracts/agents"
 import { FinStates } from "@mako/host/conversations/fin-states"
 import { randomUUID } from "node:crypto"
 import { mkdtempSync, rmSync } from "node:fs"
@@ -227,7 +228,23 @@ const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
     const short = await world.agents.list(apex.caller, {})
     assert.ok("children" in short && short.children.length === 0 && short.unchanged === 2 && short.unchangedSince !== undefined, `the time after, only that: ${JSON.stringify(short)}`)
     assert.match(short.next ?? "", /^Nothing changed since your last agents_list/)
-    assert.ok("children" in await world.agents.list(apex.caller, { scope: "all" }), "another call is read whole")
+    // The local rows are ready and listPlaced has yielded. A new wait belongs to the next mark.
+    const listing = world.agents.list(apex.caller, { scope: "all" })
+    const original = FinStates.prototype.childReading
+    const waiting = mock.method(FinStates.prototype, "childReading", function (this: FinStates, edge: ThreadParent) {
+      const reading = original.call(this, edge)
+      return edge.name === "slow" ? { ...reading, awaiting: "review", step: "Waiting for review" } : reading
+    })
+    try {
+      const listed = await listing
+      assert.ok("children" in listed && listed.mark && listed.children.length === 2, "another call is read whole")
+      const delta = await world.agents.list(apex.caller, { scope: "all", since: listed.mark })
+      assert.ok("children" in delta)
+      assert.deepEqual(delta.children.map(row => row.name), ["slow"], "a new wait is visible even though the Fin stayed working")
+      assert.equal(delta.children[0].state.kind, "working")
+    } finally {
+      waiting.mock.restore()
+    }
     const read = await world.agents.read(apex.caller, { child: "slow" })
     assert.ok(!("refused" in read) && "text" in read, JSON.stringify(read))
     assert.equal(read.next, "Its report wakes you. End your turn or keep working; don't poll.")
