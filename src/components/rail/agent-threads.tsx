@@ -939,7 +939,7 @@ export function AgentThreads() {
               />
             )
           ) : organised && sections ? (
-            <>
+            <ApexesOpen value={grouping === "apex-fins"}>
               <OrganisedList
                 sections={sections}
                 times={rowTimes}
@@ -953,7 +953,7 @@ export function AgentThreads() {
                 onMore={() => setThreadPages((count) => count + 1)}
               />
               <DoneRows rows={done} render={({ row }) => railRow(row, fold, rowTimes, now, "top")} />
-            </>
+            </ApexesOpen>
           ) : !byProject ? (
             <div className="pt-1">
               {!searchActive && grouping !== "archived" ? <DraftThreads /> : null}
@@ -1786,7 +1786,6 @@ function OrganisedList({ sections, fold, times, now, finsShown, settled, showSet
   // An Apex dragged over the title goes to the top level, out of any folder.
   const dropOnTop = useApexDrag((state) => state.drag?.into === "")
   return (
-    <ApexesOpen value={finsShown}>
     <div className="pt-0.5" data-organised={finsShown ? "apex-fins" : "apexes"}>
       <DraftThreads />
       <SectionTitle
@@ -1844,6 +1843,5 @@ function OrganisedList({ sections, fold, times, now, finsShown, settled, showSet
         </>
       ) : null}
     </div>
-    </ApexesOpen>
   )
 }
