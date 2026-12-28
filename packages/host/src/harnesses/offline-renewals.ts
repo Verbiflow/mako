@@ -13,6 +13,7 @@ import type { ProviderRegistry } from "./registry.js"
 
 export const Receipts = z.lazy(() => z.array(z.object({
   enrollment: z.string(), harness: z.string(), account: z.string(), id: z.string(),
+  confirmed: z.boolean().optional(), withdrawing: z.boolean().optional(), reconnect: z.boolean().optional(),
   grant: z.uuid(), credential: z.string(), fingerprint: z.string(), access: z.string(), previous: z.string().optional(),
 })))
 type Receipt = z.infer<typeof Receipts>[number]
@@ -24,23 +25,55 @@ const digest = (value: JsonValue) => createHash("sha256").update(stableJsonText(
 /** A choice is for exactly one local credential. Only random handles cross the renderer bridge. */
 export class OfflineRenewals {
   receipts: Receipt[] = []
-  rows: Rows = []
   #choices = new Map<string, Receipt>()
 
   reset() {
-    this.rows = []
     this.#choices.clear()
+  }
+
+  rows(enrollment: string): Rows {
+    // Rebuild even before the first successful GET after a restart. A network error
+    // cannot make an outstanding choice disappear or turn it into a confirmation.
+    for (const receipt of this.receipts) {
+      if (receipt.enrollment === enrollment && ![...this.#choices.values()].includes(receipt))
+        this.#choices.set(randomUUID(), receipt)
+    }
+    const rows: Rows = []
+    for (const [approval, receipt] of this.#choices) {
+      if (receipt.enrollment !== enrollment) continue
+      const { harness, account, confirmed, withdrawing, reconnect } = receipt
+      const pending = withdrawing ? "disable" : !confirmed && this.receipts.includes(receipt) ? "enable" : undefined
+      rows.push({ harness, account, approval, enabled: !!confirmed, reconnect: !!reconnect, ...(pending && { pending }) })
+    }
+    return rows
   }
 
   choose(enrollment: string, approval: string, enabled: boolean) {
     const receipt = this.#choices.get(approval)
-    if (!receipt || receipt.enrollment !== enrollment) return false
-    const active = this.receipts.includes(receipt)
-    if (active === enabled) return false
+    if (!receipt || receipt.enrollment !== enrollment || receipt.withdrawing || this.receipts.includes(receipt) === enabled) return false
     if (enabled) this.receipts.push(receipt)
-    else this.receipts = this.receipts.filter(row => row !== receipt)
-    this.reset()
+    else receipt.withdrawing = true
     return true
+  }
+
+  /** Called only after a complete replacement was acknowledged or its revision was observed. */
+  confirmed(enrollment: string, renewals: Transfers) {
+    let changed = false
+    this.receipts = this.receipts.filter(receipt => {
+      if (receipt.enrollment !== enrollment) return true
+      const transfer = renewals.find(row => row.grant === receipt.grant)
+      if (transfer) {
+        if (!transfer.stage && !receipt.confirmed) {
+          receipt.confirmed = true
+          changed = true
+        }
+        return true
+      }
+      changed = true
+      for (const [approval, choice] of this.#choices) if (choice === receipt) this.#choices.delete(approval)
+      return false
+    })
+    return changed
   }
 
   owns(harness: string, fingerprint: string) {
@@ -55,16 +88,26 @@ export class OfflineRenewals {
     const renewals: Transfers = []
     const entries: Entries = []
     const choices = new Map<string, Receipt>()
-    const rows: Rows = []
     const visible = new Set<Receipt>()
-    const show = (receipt: Receipt, enabled: boolean, reconnect = false) => {
+    const show = (receipt: Receipt) => {
       const { harness, account } = receipt
       const prior = [...this.#choices].find(([, old]) => old === receipt || (old.harness === harness && old.account === account && old.credential === receipt.credential && old.access === receipt.access && old.enrollment === enrollment && old.id === receipt.id))
       const approval = prior?.[0] ?? randomUUID()
       choices.set(approval, receipt)
-      rows.push({ harness, account, approval, enabled, reconnect })
     }
     if (!held.renewals && this.receipts.some(row => row.enrollment === enrollment)) throw new Error("Renewal support unavailable")
+    let changed = false
+    for (const receipt of this.receipts) {
+      if (receipt.enrollment !== enrollment) continue
+      const remote = held.renewals?.find(row => row.grant === receipt.grant)
+      if (remote && remote.state !== "staged") {
+        const reconnect = remote.state === "held"
+        if (!receipt.confirmed || receipt.reconnect !== reconnect) changed = true
+        receipt.confirmed = true
+        receipt.reconnect = reconnect
+      }
+    }
+    if (changed) await save()
     for (const { harness, account, id, kind, signIn } of local) {
       const valid = !signIn.expiresAt || Date.parse(signIn.expiresAt) > Date.now()
       const index = entries.length
@@ -83,15 +126,16 @@ export class OfflineRenewals {
       // A re-login between the list and chain reads must not attach a new grant to stale access.
       const fresh = await adapter.read(account)
       if (!fresh || digest(adapter.identity(fresh.payload)?.payload ?? null) !== access) throw new Error("The local credential changed")
-      const receipt = this.receipts.find(row => row.enrollment === enrollment && row.harness === harness && row.account === account && row.id === id)
+      const receipt = this.receipts.find(row => row.enrollment === enrollment && row.harness === harness && row.account === account)
       const probes = capability.usageProbes
       if (!receipt) {
         if (!valid || !token || !signIn.expiresAt) continue
         const fingerprint = chainFingerprint(token)
         if (!await probes?.held(fingerprint) && !probes?.refreshing(fingerprint) && available(harness, fingerprint))
-          show({ enrollment, harness, account, id, fingerprint, credential: digest(token), access, grant: randomUUID() }, false)
+          show({ enrollment, harness, account, id, fingerprint, credential: digest(token), access, grant: randomUUID() })
         continue
       }
+      if (receipt.withdrawing || receipt.id !== id) continue
       if (access !== receipt.access && access !== receipt.previous) continue
       const { grant, fingerprint } = receipt
       const remote = held.renewals.find(row => row.grant === grant)
@@ -120,16 +164,20 @@ export class OfflineRenewals {
         renewals.push({ index, grant })
       }
       visible.add(receipt)
-      show(receipt, true, remote?.state === "held")
+      show(receipt)
     }
     if (!current()) throw new Error("Sharing changed")
-    const keep = this.receipts.filter(row => row.enrollment !== enrollment || visible.has(row))
-    if (keep.length !== this.receipts.length) {
-      this.receipts = keep
-      await save()
+    let withdrawing = false
+    for (const receipt of this.receipts) {
+      if (receipt.enrollment !== enrollment || visible.has(receipt)) continue
+      if (!receipt.withdrawing) {
+        receipt.withdrawing = true
+        withdrawing = true
+      }
+      show(receipt)
     }
     this.#choices = choices
-    this.rows = rows
+    if (withdrawing) await save()
     return { entries, renewals }
   }
 }

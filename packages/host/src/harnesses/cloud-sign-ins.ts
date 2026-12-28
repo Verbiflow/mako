@@ -446,7 +446,8 @@ export class CloudSignInSync {
     const sharing = this.#shares
     if (this.#localStore || !enrollment) return { sharing }
     const deviceSharing = sharing && this.#deviceEnrollment === enrollment
-    return { sharing, enrollment, deviceSharing, ...(deviceSharing && this.#sameCheck() && this.#offline.rows.length && { offlineRenewals: this.#offline.rows }) }
+    const offlineRenewals = deviceSharing ? this.#offline.rows(enrollment) : []
+    return { sharing, enrollment, deviceSharing, ...(offlineRenewals.length && { offlineRenewals }) }
   }
 
   /**
@@ -574,7 +575,7 @@ export class CloudSignInSync {
   async current(): Promise<CloudSignInsState> {
     await this.#loaded
     if (!this.#shares) return { ...this.#consent(), harnesses: [] }
-    return this.#sameCheck() ? this.#state : { ...this.#consent(), harnesses: [] }
+    return this.#sameCheck() ? { ...this.#state, ...this.#consent() } : { ...this.#consent(), harnesses: [] }
   }
 
   /** The last check, or a new one when there's none or it's stale: for Settings, which a person opened to see them. */
@@ -811,7 +812,10 @@ export class CloudSignInSync {
         else {
           await devices.check(({ harness, account }) => this.#mayRenew(harness, account), this.#accessOnly ? undefined : (local, held) =>
             this.#offline.prepare(enrollment, local, held, this.#accounts, this.#capabilities,
-              (harness, fingerprint) => this.#available(harness, fingerprint), () => this.#sameCheck() && !this.#stopped, () => this.#save()))
+              (harness, fingerprint) => this.#available(harness, fingerprint), () => this.#sameCheck() && !this.#stopped, () => this.#save()),
+            async renewals => {
+              if (this.#sameCheck() && this.#offline.confirmed(enrollment, renewals)) await this.#save()
+            })
         }
       } catch {
         retry = true

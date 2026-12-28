@@ -29,6 +29,8 @@ const login = async (sub: string) => writeFile(file, JSON.stringify({ tokens: { 
 let compatible = false
 let staged = 0
 let lost = true
+let failRead = false
+let failWrite = false
 let mine: string | null = null
 let renewals: NonNullable<DeviceSignInsRead["renewals"]> = []
 let enrolled = "first"
@@ -49,8 +51,12 @@ const make = () => new CloudSignInSync({
       }] }
     }, put: forbidden, remove: forbidden, putAccount: forbidden, removeAccount: forbidden,
     share: forbidden, pull: forbidden, refresh: forbidden, join: forbidden, takeKey: forbidden, disconnect: async () => { released = true },
-    deviceSignIns: async () => ({ mine, revision: mine, peers: [], ...(compatible && { renewals: structuredClone(renewals) }) }),
+    deviceSignIns: async () => {
+      if (failRead) throw new Error("Offline")
+      return { mine, revision: mine, peers: [], ...(compatible && { renewals: structuredClone(renewals) }) }
+    },
     publishDeviceSignIns: async write => {
+      if (failWrite) throw new Error("Not delivered")
       assert.equal(write.expected, mine)
       assert.ok(!JSON.stringify(write.entries).match(/"refresh_token":"[^"]+"/))
       mine = write.revision
@@ -77,13 +83,22 @@ try {
   assert.equal(staged, 0)
   const choice = (await sync.check()).offlineRenewals?.[0]
   assert.ok(choice && !choice.enabled)
-  await sync.setOfflineRenewal(choice.approval, true)
+  failWrite = true
+  const requested = (await sync.setOfflineRenewal(choice.approval, true)).offlineRenewals?.[0]
+  assert.equal(staged, 0)
+  assert.ok(requested?.pending === "enable" && !requested.enabled)
+  sync.stop()
+  sync = make()
+  assert.equal((await sync.current()).offlineRenewals?.[0]?.pending, "enable")
+  failWrite = false
+  const uncertain = (await sync.check()).offlineRenewals?.[0]
+  assert.ok(uncertain?.pending === "enable" && !uncertain.enabled)
   assert.equal(staged, 1)
   assert.equal(renewals[0]?.state, "staged")
   sync.stop()
   sync = make()
   const active = (await sync.check()).offlineRenewals?.[0]
-  assert.ok(active?.enabled)
+  assert.ok(active?.enabled && !active.pending)
   assert.equal(staged, 1)
   assert.equal(renewals[0]?.state, "active")
   const current = () => readFile(file, "utf8")
@@ -104,8 +119,26 @@ try {
   renewals[0]!.state = "held"
   const held = (await sync.check()).offlineRenewals?.[0]
   assert.ok(held?.reconnect)
-  await sync.setOfflineRenewal(held.approval, false)
+  failRead = true
+  const withdrawing = (await sync.setOfflineRenewal(held.approval, false)).offlineRenewals?.[0]
+  assert.ok(withdrawing?.enabled && withdrawing.pending === "disable" && withdrawing.reconnect)
+  sync.stop()
+  sync = make()
+  assert.equal((await sync.current()).offlineRenewals?.[0]?.pending, "disable")
+  failRead = false
+  failWrite = true
+  const refused = (await sync.check()).offlineRenewals?.[0]
+  assert.ok(refused?.enabled && refused.pending === "disable")
+  assert.equal(renewals.length, 1)
+  failWrite = false
+  lost = true
+  assert.equal((await sync.check()).offlineRenewals?.[0]?.pending, "disable")
   assert.equal(renewals.length, 0)
+  sync.stop()
+  sync = make()
+  assert.equal((await sync.current()).offlineRenewals?.[0]?.pending, "disable")
+  assert.equal((await sync.check()).offlineRenewals, undefined)
+  console.log("ok  pending choices survive failed reads, failed writes, lost replies and restart")
   await login("third")
   const prior = (await sync.check()).offlineRenewals?.[0]
   assert.ok(prior)

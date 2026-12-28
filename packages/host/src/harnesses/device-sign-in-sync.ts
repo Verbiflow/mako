@@ -42,6 +42,7 @@ export class DeviceSignInSync {
   async check(
     mayRefresh: (entry: DeviceAccount) => boolean | Promise<boolean>,
     prepare?: (local: DeviceAccount[], held: DeviceSignInsRead) => Promise<Pick<DeviceSignInsWrite, "entries" | "renewals">>,
+    confirmed?: (renewals: NonNullable<DeviceSignInsWrite["renewals"]>) => Promise<void>,
   ): Promise<void> {
     if (await this.local.clearForeign?.()) this.#changed()
     const held = await this.#store.deviceSignIns(this.#known)
@@ -53,12 +54,16 @@ export class DeviceSignInSync {
     const local = await this.local.list(mayRefresh, !!prepare)
     const { entries, renewals } = prepare ? await prepare(local, held) : { entries: local.map(({ account, id, kind, signIn }) => ({ account, id, kind, signIn })) }
     if (entries.length || held.mine) await this.#publish(held.mine, entries, renewals)
+    await confirmed?.(renewals ?? [])
     if (renewals?.some(row => row.stage)) {
       // Confirm staging before relinquishing the native credential, even on a successful PUT.
       const staged = await this.#store.deviceSignIns(this.#known)
       if (prepare && staged?.mine === this.#sent?.revision && staged?.renewals) {
         const next = await prepare(local, staged)
-        if (!next.renewals?.some(row => row.stage)) await this.#publish(staged.mine, next.entries, next.renewals)
+        if (!next.renewals?.some(row => row.stage)) {
+          await this.#publish(staged.mine, next.entries, next.renewals)
+          await confirmed?.(next.renewals ?? [])
+        }
       }
     }
   }
