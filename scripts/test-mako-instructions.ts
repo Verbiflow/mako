@@ -29,6 +29,7 @@ import { layerOf } from "@mako/host/harnesses/mako-layer"
 import { MAKO_INSTRUCTIONS, startConversationMcp } from "@mako/host/tools/conversation-mcp"
 
 /** A listed tool's schema as far as its `clientKey` field's words. */
+const WaitKeySchema = z.object({ clientKey: z.string().min(1) })
 const KeyedSchema = z.object({ properties: z.object({ clientKey: z.object({ description: z.string() }).optional() }).catchall(z.unknown()).optional() }).catchall(z.unknown())
 /** A listed tool's schema as far as its `rule` field's words. */
 const RuledSchema = z.object({ properties: z.object({ rule: z.object({ description: z.string() }).optional() }).catchall(z.unknown()).optional() }).catchall(z.unknown())
@@ -307,7 +308,7 @@ try {
       assert.deepEqual(handed, valid, "all wait modes keep their arguments")
       const keyless = { ...start, on: [{ run: "marker" }] }
       for (let i = 0; i < 2; i++) await client.callTool({ name: "wait", arguments: keyless })
-      const keys = handed.slice(-2).map((args) => z.object({ clientKey: z.string().min(1) }).parse(args).clientKey)
+      const keys = handed.slice(-2).map((args) => WaitKeySchema.parse(args).clientKey)
       assert.notEqual(keys[0], keys[1], "transport retries keep a key, separate legacy calls stay separate")
     } finally {
       await client.close()

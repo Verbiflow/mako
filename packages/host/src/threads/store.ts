@@ -316,6 +316,12 @@ const JsonText = z.string().transform((text, context) => {
     return z.NEVER
   }
 })
+const WaitStartSchema = z.lazy(() => z.object({
+  digest: z.string(),
+  dispatched: z.union([z.literal(0), z.literal(1)]),
+  jobs: JsonText.pipe(z.array(z.object({ job: z.string(), device: z.string().optional() }))),
+  answer: JsonText.pipe(z.object({ outcome: z.literal("already-done"), met: z.array(z.string()), next: z.string() })).nullable(),
+}))
 const ArrivedOwnersSchema = z.lazy(() => JsonText.pipe(z.tuple([z.number().int(), z.string()])))
 const ArrivedHandoffSchema = z.lazy(() => JsonText.pipe(HandoffSchema))
 /**
@@ -2556,13 +2562,7 @@ export class ThreadStore {
   waitStart(id: string) {
     this.syncVersion()
     const row = this.sql("SELECT digest, dispatched, jobs, answer FROM wait_starts WHERE id = ?").get(id)
-    if (!row) return undefined
-    return {
-      digest: z.string().parse(row.digest),
-      dispatched: row.dispatched === 1,
-      jobs: z.array(z.object({ job: z.string(), device: z.string().optional() })).parse(JSON.parse(z.string().parse(row.jobs))),
-      answer: row.answer === null ? undefined : z.object({ outcome: z.literal("already-done"), met: z.array(z.string()), next: z.string() }).parse(JSON.parse(z.string().parse(row.answer))),
-    }
+    return row ? WaitStartSchema.parse(row) : undefined
   }
 
   /** Approval binds the intent but only dispatch consumes it. Two hosts cannot both win this write. */
