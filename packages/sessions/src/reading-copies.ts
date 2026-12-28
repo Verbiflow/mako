@@ -145,6 +145,7 @@ function sizeInterval(bytes: number): number {
 
 /** The busy interval is for one Session. The number sharing it can change between looks. */
 type Copied = {
+  display?: Wanted["display"]
   stamp: string
   at: number
   bytes: number
@@ -154,6 +155,11 @@ type Copied = {
 }
 type Wanted = SyncScope["sessions"][number]
 const keyOf = (session: { harness: string; nativeId: string }) => `${session.harness}\n${session.nativeId}`
+
+// A legacy file has no placement to contradict. Leave it until its records change.
+function moved(copied: Copied, session: Pick<Wanted, "display">): boolean {
+  return !!copied.display && !!session.display && (copied.display.tag !== session.display.tag || copied.display.session !== session.display.session)
+}
 
 export class ReadingCopies {
   readonly #folder: string
@@ -324,7 +330,7 @@ export class ReadingCopies {
   current(session: Wanted): boolean {
     const records = this.#views.stamp(session.path)
     const copied = this.#copied.get(keyOf(session))
-    return !records || !copied || copied.stamp === `${records}\n${this.#views.translator(session.harness)}`
+    return !records || !copied || !moved(copied, session) && copied.stamp === `${records}\n${this.#views.translator(session.harness)}`
   }
 
   /**
@@ -461,7 +467,7 @@ export class ReadingCopies {
       const stamp = `${records}\n${this.#views.translator(session.harness)}`
       const file = copyFile(this.#folder, session.harness, session.nativeId)
       const copied = this.#copied.get(key) ?? (await this.#fromFile(session, file))
-      if (copied?.stamp === stamp) continue
+      if (copied?.stamp === stamp && !moved(copied, session)) continue
       const now = this.#now()
       // One at work, or worked in today, goes again within seconds of a change: a turn that just ended is the one another
       // device opens next. Older ones changing again wait a minute. A large one, either way, as its size allows, and every
@@ -471,7 +477,7 @@ export class ReadingCopies {
         sizeInterval((session.busy ? copied?.busyBytes : undefined) ?? copied?.bytes ?? 0),
         session.busy ? (copied?.busyIntervalMs ?? 0) * busy : 0
       )
-      if (copied && now - copied.at < every) {
+      if (copied && !moved(copied, session) && now - copied.at < every) {
         // Changed before its turn: it goes once its turn comes, not at the next look over the scope.
         this.#waiting.set(key, copied.at + every)
         continue
@@ -532,17 +538,22 @@ export class ReadingCopies {
     const header = await readCopyHeader(file)
     if (!header || header.harness !== session.harness || header.nativeId !== session.nativeId) return undefined
     const bytes = (await stat(file).catch(() => null))?.size ?? 0
-    const copied = { stamp: header.stamp, at: header.at, bytes }
+    const copied = { display: header.display, stamp: header.stamp, at: header.at, bytes }
     this.#copied.set(keyOf(session), copied)
     return copied
   }
 
   async #copy(session: Pick<Wanted, "harness" | "nativeId" | "path" | "display">, key: string, file: string, stamp: string, signal?: AbortSignal): Promise<void> {
     const uploads = this.#uploads
-    const stopped = () => this.#stopped || !uploads || this.#uploads !== uploads ||
-      (signal ? signal.aborted : uploads.wanted(key)?.path !== session.path)
+    const stopped = () => {
+      if (this.#stopped || !uploads || this.#uploads !== uploads) return true
+      if (signal) return signal.aborted
+      const wanted = uploads.wanted(key)
+      return wanted?.path !== session.path || wanted.display?.tag !== session.display?.tag || wanted.display?.session !== session.display?.session
+    }
     while (this.#drawing.has(key)) await this.#drawing.get(key)
-    if (stopped() || this.#copied.get(key)?.stamp === stamp) return
+    const copied = this.#copied.get(key)
+    if (stopped() || copied?.stamp === stamp && !moved(copied, session)) return
     const cpuBefore = this.#cpuMs()
     const draw = async () => {
       await mkdir(dirname(file), { recursive: true })
@@ -630,7 +641,7 @@ export class ReadingCopies {
     const measured = Math.max(0, this.#cpuMs() - cpuBefore) / COPIES_SHARE
     const busyIntervalMs = this.#copied.has(key) ? measured : Math.min(measured, Math.max(BUSY_EVERY_MS, sizeInterval(written.bytes)))
     this.#copied.set(key, {
-      stamp, at: header.at, bytes: written.bytes, busyIntervalMs, busyBytes: written.bytes - skipped,
+      display: header.display, stamp, at: header.at, bytes: written.bytes, busyIntervalMs, busyBytes: written.bytes - skipped,
       ...prefix && identity && { prefix: { ...prefix, identity, bytes: prefixBytes } },
     })
   }

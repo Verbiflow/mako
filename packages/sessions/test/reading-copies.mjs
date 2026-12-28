@@ -1286,3 +1286,42 @@ test("a continued view skips only the immutable entries still in the same copy",
     await rm(folder, { recursive: true, force: true })
   }
 })
+
+test("a new placement redraws unchanged tagged records on the same path even across restart or an outstanding view", async t => {
+  const folder = await mkdtemp(join(tmpdir(), "copy-placement-"))
+  t.after(() => rm(folder, { recursive: true, force: true }))
+  const remote = new MemoryRemote("gateway/studio")
+  const link = { id: "studio", base: "https://cloud.test/v1/devices/studio/records", authorization: "Bearer b" }
+  const entered = Promise.withResolvers(), finish = Promise.withResolvers()
+  let delay = false
+  const views = { stamp: () => "same", translator: () => "t-1", view: async () => {
+    if (delay) {
+      entered.resolve()
+      await finish.promise
+    }
+    return sessionView("s", [turn(1)])
+  } }
+  const open = () => new ReadingCopies(folder, views, () => {}, { remote: () => remote })
+  const session = crypto.randomUUID()
+  const scope = (letter) => ({ paused: false, sessions: [{ harness: "claude", nativeId: "s", path: "/rail/s.jsonl", thread: "t", busy: true, tier: "now",
+    display: { session, tag: letter.repeat(64) } }] })
+  let copies = open()
+  t.after(() => copies.stop())
+  copies.scope(scope("a"))
+  copies.link(link)
+  await copies.settled()
+  copies.scope(scope("b"))
+  await copies.settled()
+  copies.stop()
+  copies = open()
+  copies.scope(scope("c"))
+  copies.link(link)
+  await copies.settled()
+  delay = true
+  copies.scope(scope("d"))
+  await entered.promise
+  copies.scope(scope("e"))
+  finish.resolve()
+  await copies.settled()
+  assert.deepEqual(remote.versions.map(each => JSON.parse(each.version.detail).display.tag[0]), ["a", "b", "c", "e"])
+})
