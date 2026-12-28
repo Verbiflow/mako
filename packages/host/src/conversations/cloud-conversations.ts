@@ -1500,6 +1500,11 @@ export class CloudConversations {
         this.#cloudTakes(input.provider)
       }
       let value: EncodedValue
+      // The pending account view belongs only to this desktop. An owner gets the ordinary read.
+      if (request?.kind === "snapshot" && request.confirmCopy) {
+        delete request.confirmCopy
+        args = [id, request]
+      }
       const asked = performance.now()
       try {
         value = await this.#call(entry, channel, args)
@@ -2276,7 +2281,13 @@ export class CloudConversations {
       if (this.#reading) throw new Error(copyRefusals.none(entry.summary?.elsewhere ?? "Its computer"))
       return null
     }
-    return { snapshot: copySnapshot(conversation, page ? copyThreadPage(page, `copy:${entry.conversationId}`) : null), source }
+    const snapshot = copySnapshot(conversation, page ? copyThreadPage(page, `copy:${entry.conversationId}`) : null)
+    // Waiting messages and entries can change under the same timestamp. Bind the whole head
+    // to this display version and recheck the original outage on a subsequent capture.
+    const proof = scope && off && !interrupted && !client.startsWith(GATEWAY_CLIENT) && page?.header.display && page.through !== undefined
+      ? { client, current, digest: createHash("sha256").update(scope).update(JSON.stringify([page.through, snapshot])).digest("hex") }
+      : undefined
+    return { snapshot, source, proof }
   }
 
   /** Another device changed a Session's waiting messages: a window reading one of its conversations from its copy reads it again. */

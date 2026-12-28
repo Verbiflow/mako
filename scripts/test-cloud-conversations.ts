@@ -70,7 +70,7 @@ import type { ThreadAppView } from "@mako/host/contracts/thread-app"
 import { finLocation } from "@mako/host/conversations/fin-location"
 import { LiveHistoryReader } from "@mako/host/conversations/live-history-reader"
 import { createMakoBridge } from "@mako/host/contracts/renderer-bridge"
-import { LiveHistoryChunkSchema, LiveHistoryReadSchema, readHistoryParts } from "@mako/host/contracts/live-history"
+import { type LiveHistorySnapshot, LiveHistoryChunkSchema, LiveHistoryReadSchema, readHistoryParts } from "@mako/host/contracts/live-history"
 import { listedSummary } from "@mako/host/contracts/listed-conversations"
 import { finsAsChildren, THREAD_WATCHED_LEASE_MS } from "@mako/host/contracts/children"
 import { declareConversationMethods } from "@mako/host/conversations/index"
@@ -6145,6 +6145,8 @@ test("a device whose Mako quits keeps every Thread listed here, marked quiet sin
     return () => { stopped++ }
   }
   const demands: (number | undefined)[] = []
+  let through = 1
+  let updated = "New text."
   const pendingPage = Promise.withResolvers<void>()
   const askedPage = Promise.withResolvers<void>()
   const copies: CloudCopies = {
@@ -6154,8 +6156,8 @@ test("a device whose Mako quits keeps every Thread listed here, marked quiet sin
         askedPage.resolve()
         await pendingPage.promise
       }
-      const through = demand?.minimum ?? 1
-      const entries = [{ id: "e-0", type: "text" as const, text: through > 1 ? "New text." : "The key now syncs." }]
+      through = demand?.minimum ?? through
+      const entries = [{ id: "e-0", type: "text" as const, text: through > 1 ? updated : "The key now syncs." }]
       return { through, header: { display: watches.at(-1)?.binding, copy: 1, harness, nativeId, title: "Fix the key sync", cwd: CLONE, translator: "t-1", total: 1, stamp: "n:" + through, at: at + through - 1 }, entries: entries.slice(0, before ?? limit), start: 0, total: 1 }
     },
   }
@@ -6214,6 +6216,31 @@ test("a device whose Mako quits keeps every Thread listed here, marked quiet sin
   assert.ok(refreshed.handled)
   assert.match(String(refreshed.value), /New text/)
   assert.deepEqual(demands, [undefined, 2])
+  const read = (client: string, confirmCopy?: string, base = 0) => withHostClient(client, () =>
+    readHistoryParts<LiveHistorySnapshot>({ kind: "snapshot", epoch: "copy-" + at, from: { blocks: 0, base },
+      why: confirmCopy ? "unplaced" : "copy-changed", ...confirmCopy && { confirmCopy } }, async part => {
+      const answer = await router.route("mako:live-read", [id, part])
+      assert.ok(answer.handled)
+      return LiveHistoryChunkSchema.parse(decodeRuntimeValue(answer.value))
+    }))
+  const pending = await read("two")
+  assert.ok(pending && !("kind" in pending) && pending.history)
+  const token = pending.history.token
+  assert.deepEqual(await read("two", token), { kind: "unchanged", token, epoch: pending.epoch, revision: pending.revision })
+  assert.equal(demands.length, 4, "confirmation read the account copy again")
+  await read("two")
+  assert.match(JSON.stringify(await read("one", token)), /New text/, "another window reads its own page")
+  await read("two")
+  assert.match(JSON.stringify(await read("two", token, 1)), /New text/, "another range gets a page")
+  await read("two")
+  updated = "Same stamp, different text."
+  assert.match(JSON.stringify(await read("two", token)), /different text/, "neither timestamp nor stamp proves equality")
+  updated = "New text."
+  await read("two")
+  machine.account.sessionEnrollment = () => studio
+  await assert.rejects(read("two", token), /changed/, "a changed enrollment cannot confirm a pending page")
+  machine.account.sessionEnrollment = () => myDevice!
+  assert.deepEqual(studioCalls, [])
   router.disconnected("two")
   assert.equal(stopped, 1)
   first.changed(3)
