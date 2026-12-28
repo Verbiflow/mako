@@ -1,3 +1,6 @@
+import { offerSettle, useRailRest } from "@/state/rail-settle"
+import { railResting, restActivity, sameResting } from "@/state/rail-resting"
+import { usePreferenceScope } from "@/state/preference"
 import { claimOpen } from "@/state/screen-origin"
 import { OlderProjectRows } from "@/components/search/cloud-history"
 import { useCloudProjects } from "@/state/cloud-history"
@@ -26,7 +29,7 @@ import { moreFoldersWords, projectHints, railAge, RAIL_GROUPING_WORDS } from "@/
 import { archivePicked, clearPicked, markPickedRead, pickableRows, railSelectionStore, togglePicked } from "@/state/rail-selection"
 import { markThreads, markedUnread } from "@/state/thread-marks"
 import { everyWhileShown } from "@/lib/window-shown"
-import { memo, startTransition, useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react"
+import { memo, startTransition, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react"
 import { RailAnnouncer } from "@/components/rail/thread-status"
 import type { RailAsk } from "@/lib/rail-announcement"
 import { busyArchivedPaths, railListed, splitRailListing } from "@/lib/rail-listing"
@@ -87,7 +90,7 @@ import { useTabs } from "@/state/tabs"
 import { IfCanChooseFolder, IfCanReveal } from "@/components/ui/machine-gate"
 import { checkoutSentence, followCheckouts, useCheckoutHead } from "@/state/checkout-heads"
 import { useThreadTitleLookup } from "@/state/thread-titles"
-import { useRailAcp, type AcpState } from "@/state/acp-state"
+import { acpStore, useRailAcp, type AcpState } from "@/state/acp-state"
 import { useApexes } from "@/state/apexes"
 import { runCommand, useCommandOffered } from "@/extend/commands"
 import { ApexMark } from "@/components/ui/apex-mark"
@@ -722,20 +725,24 @@ export function AgentThreads() {
     const pinnedFirst = [...others.filter((row) => pinnedAt.has(row.key)).sort((a, b) => pinnedAt.get(a.key)! - pinnedAt.get(b.key)!), ...others.filter((row) => !pinnedAt.has(row.key))]
     return { apexes, made: apexThreads, others: pinnedFirst, pinned }
   }, [organised, open, apexThreads, foldered, pinned])
-  // Threads at rest wait under one "N settled" line at the list's foot: quiet
-  // for a week with nothing waiting, unread or given a Status. A pinned one stays.
-  const settledKeys = useThreadMarks((state) => {
-    if (!sections) return ""
-    const quietBefore = new Date(now - SETTLED_QUIET_MS).toISOString()
-    let keys = ""
-    for (const { row, thread, key, at } of sections.others) {
-      if (pinned.includes(key)) continue
-      const mark = state.byThread[thread ?? ""]
-      const quiet = at !== "" && at < quietBefore && mark?.unreadAt == null && !mark?.status && ("path" in row ? restingStatus(statuses[key]) : row.status === "ready")
-      if (quiet) keys += `${key}\n`
+  const choices = useRailRest(state => state.choices)
+  const partition = usePreferenceScope()
+  const { settledKeys, visible } = useRailAcp(useCallback((state: AcpState) =>
+    railResting(sections?.others ?? [], pinned, marks, now, choices, threadPages * THREAD_PAGE, showSettled,
+      row => restActivity(row, state, fold, rowTimes, statuses)),
+  [sections, pinned, marks, now, choices, threadPages, showSettled, fold, rowTimes, statuses]), sameResting)
+  if (showSettled && !settledKeys) setShowSettled(false)
+  useLayoutEffect(() => {
+    if (!sections) return
+    const rows = new Map<string, OrganisedRow>()
+    for (const row of sections.others) {
+      if (row.thread && visible.has(row.thread)) rows.set(row.key, row)
     }
-    return keys
-  })
+    return offerSettle(visible, candidate => {
+      const row = rows.get(candidate.key)
+      return !!row && restActivity(row, acpStore.get(), fold, rowTimes) === candidate.activity
+    })
+  }, [visible, partition, sections, fold, rowTimes])
   const showPages = useCallback((key: string, next: number) => setPages((prev) => ({ ...prev, [key]: next })), [])
   const hiddenFold = useFoldAway(!showHidden)
   // The folders that would draw a header and nothing under it, by key: every Thread in them is pinned or folded as
@@ -1666,14 +1673,6 @@ const FolderSection = memo(function FolderSection({
   )
 }, sameFolderSection)
 
-/** How long a quiet Thread stays in the list before it rests under "N settled". */
-const SETTLED_QUIET_MS = 7 * 24 * 3600_000
-
-/** A Thread that asks nothing of the person: idle, or its answer already read. */
-function restingStatus(status: ThreadStatus | undefined): boolean {
-  return status === undefined || status.kind === "idle" || (status.kind === "review" && !status.unread)
-}
-
 /** A group's title in the organised list: its name, how many at rest faintly, and its one action under the pointer. */
 function SectionTitle({ id, label, count, action, className }: { id: string; label: string; count?: number; action?: ReactNode; className?: string }) {
   return (
@@ -1785,6 +1784,7 @@ function OrganisedList({ sections, fold, times, now, finsShown, settled, showSet
             type="button"
             aria-expanded={showSettled}
             data-threads-settled={rested.length}
+            title="Quiet Threads settle after 7 days. New activity brings them back."
             onClick={onShowSettled}
             className="pressable mt-1 flex h-7 w-full items-center gap-2 px-2.5 text-left text-label text-faint transition-colors duration-100 hover:bg-fill-hover hover:text-muted-foreground"
           >
