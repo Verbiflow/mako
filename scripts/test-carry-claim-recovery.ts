@@ -5,6 +5,7 @@ import { promises as files } from "node:fs"
 import { mock } from "node:test"
 import { tmpdir } from "node:os"
 import { basename, dirname, join } from "node:path"
+import { claimFiles } from "@mako/host/base/rename-exclusive"
 import { Git } from "@mako/git"
 import { CHECKOUT_GRANTS, CheckoutBorrowing, LOCAL_ACCOUNT } from "@mako/host/workspaces/checkout-borrowing"
 
@@ -21,18 +22,18 @@ async function convert(root: string, mode: string) {
   const broker = CheckoutBorrowing.open(git, join(root, "broker"))
   await broker.bring("test", main, checkout, [{ path: "cache", link: true }])
   if (mode === "missing" || mode === "later") await files.rm(join(main, "cache", "item"), { recursive: true })
-  const unlink = files.unlink
-  files.unlink = async path => {
-    if (!claim(String(path))) return unlink(path)
+  const unlink = claimFiles.unlink
+  claimFiles.unlink = async (path, ...identity) => {
+    if (!claim(String(path))) return unlink(path, ...identity)
     if (mode === "marker" || mode === "edited-marker") {
-      if ((await files.lstat(path)).isSymbolicLink()) return unlink(path)
+      if ((await files.lstat(path)).isSymbolicLink()) return unlink(path, ...identity)
       process.exit(91)
     }
     if (mode === "missing" || mode === "later") assert((await files.lstat(path)).isSymbolicLink())
     else assert.equal(await files.readFile(join(String(path), "data"), "utf8"), "original")
     await files.writeFile(join(checkout, "cache", "item"), "writer", { flag: "wx" })
     if (mode === "error" || mode === "later") throw Object.assign(new Error("injected failure"), { code: "EIO" })
-    if (mode === "after") await unlink(path)
+    if (mode === "after") await unlink(path, ...identity)
     process.exit(91)
   }
   await assert.rejects(broker.bring("test", main, checkout, [{ path: "cache" }]), /previous entry remains/)
@@ -94,9 +95,9 @@ async function recover(root: string, mode: string) {
       finally { late.mock.restore() }
     }
     if (mode === "final-parent" || mode === "final-leaf") {
-      const unlink = files.unlink
+      const unlink = claimFiles.unlink
       let writer = ""
-      files.unlink = async path => {
+      claimFiles.unlink = async (path, ...identity) => {
         const pending = join(root, "saved")
         if (mode === "final-parent") {
           await files.rename(join(root, held), pending)
@@ -107,33 +108,33 @@ async function recover(root: string, mode: string) {
           writer = String(path)
         }
         await files.writeFile(writer, "writer", { flag: "wx" })
-        return unlink(path)
+        return unlink(path, ...identity)
       }
       const original = await files.readFile(index)
       try { await assert.rejects(broker.keep(checkout)) }
-      finally { files.unlink = unlink }
+      finally { claimFiles.unlink = unlink }
       assert.equal(await files.readFile(writer, "utf8"), "writer")
       assert.deepEqual(await files.readFile(index), original)
     }
     if (mode === "swap") {
-      const unlink = files.unlink
-      files.unlink = async path => {
+      const unlink = claimFiles.unlink
+      claimFiles.unlink = async (path, ...identity) => {
         if (path === entry) await files.rename(entry, join(root, "saved"))
         if (dirname(String(path)) === join(root, held)) await files.writeFile(entry, "replacement", { flag: "wx" })
-        return unlink(path)
+        return unlink(path, ...identity)
       }
       try { await broker.keep(checkout) }
-      finally { files.unlink = unlink }
+      finally { claimFiles.unlink = unlink }
       assert.equal(await files.readFile(entry, "utf8"), "replacement")
     }
     if (mode === "error") {
-      const unlink = files.unlink
-      files.unlink = async path => {
+      const unlink = claimFiles.unlink
+      claimFiles.unlink = async (path, ...identity) => {
         if (dirname(String(path)) === join(root, held)) throw Object.assign(new Error("retry cleanup"), { code: "EIO" })
-        return unlink(path)
+        return unlink(path, ...identity)
       }
       try { await assert.rejects(broker.keep(checkout), /retry cleanup/) }
-      finally { files.unlink = unlink }
+      finally { claimFiles.unlink = unlink }
     }
     await broker.keep(checkout)
     for (const grant of [CHECKOUT_GRANTS.live, CHECKOUT_GRANTS.copy]) {

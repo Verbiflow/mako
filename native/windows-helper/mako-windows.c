@@ -721,7 +721,7 @@ static BOOL matches_entry(HANDLE handle, const wchar_t *volume, const wchar_t *i
   return id && id == _wcstoui64(index, NULL, 10) && info.dwVolumeSerialNumber == _wcstoui64(volume, NULL, 10);
 }
 
-static DWORD publish_at(wchar_t **args) {
+static DWORD change_entry(wchar_t **args, BOOL discard) {
   HMODULE nt = GetModuleHandleW(L"ntdll.dll");
   SetInformation assign = nt ? (SetInformation)(void *)GetProcAddress(nt, "NtSetInformationFile") : NULL;
   DosError convert = nt ? (DosError)(void *)GetProcAddress(nt, "RtlNtStatusToDosError") : NULL;
@@ -737,6 +737,13 @@ static DWORD publish_at(wchar_t **args) {
   if (source == INVALID_HANDLE_VALUE) result = GetLastError();
   else {
     if (matches_entry(source, args[3], args[4]) && matches_entry(parent, args[5], args[6])) {
+      if (discard) {
+        FILE_DISPOSITION_INFO disposition = { TRUE };
+        result = SetFileInformationByHandle(source, FileDispositionInfo, &disposition, (DWORD)sizeof(disposition)) ? ERROR_SUCCESS : GetLastError();
+        CloseHandle(source);
+        CloseHandle(parent);
+        return result;
+      }
       DWORD bytes = (DWORD)(wcslen(leaf) * sizeof(wchar_t));
       DWORD size = (DWORD)sizeof(FILE_RENAME_INFO) + bytes;
       FILE_RENAME_INFO *name = (FILE_RENAME_INFO *)HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, size);
@@ -762,11 +769,11 @@ int wmain(int argc, wchar_t **argv) {
   // Paths go out as UTF-8, whatever the console's code page.
   if (argc >= 4 && wcscmp(argv[1], L"run-in-job") == 0) return run_in_job();
   _setmode(_fileno(stdout), _O_U8TEXT);
-  if (argc == 9 && wcscmp(argv[1], L"publish-at") == 0) {
+  if (argc == 9 && (wcscmp(argv[1], L"publish-at") == 0 || wcscmp(argv[1], L"unlink-claim") == 0)) {
     wprintf(L"!");
     fflush(stdout);
     if (getchar() != '!') return 2;
-    wprintf(L"%lu\n", publish_at(argv + 2));
+    wprintf(L"%lu\n", change_entry(argv + 2, wcscmp(argv[1], L"unlink-claim") == 0));
     return 0;
   }
   if (argc >= 2 && wcscmp(argv[1], L"sid") == 0) return print_sid();

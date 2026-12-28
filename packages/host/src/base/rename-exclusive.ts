@@ -3,7 +3,7 @@ import { diskFiles } from "./physical-files.js"
 import { hostCommand } from "./host-command.js"
 import { basename, dirname, resolve, toNamespacedPath } from "node:path"
 import { getSystemErrorName } from "node:util"
-import { renameExclusiveMac } from "@mako/lazy/clone-file"
+import { applyMacEntry } from "@mako/lazy/clone-file"
 import { onLinux, onMac, onWindows } from "./platform.js"
 import { windowsHelper } from "./windows-helper.js"
 import { endChildInput, writeChildInput } from "@mako/sessions/child-input"
@@ -16,6 +16,9 @@ def identity(path):
     return entry.st_dev, entry.st_ino
 if identity(".") + identity(sys.argv[1]) != tuple(map(int, sys.argv[3:])):
     print(5)
+elif not sys.argv[2]:
+    os.unlink(sys.argv[1])
+    print(0)
 elif move is None:
     print("ENOTSUP")
 else:
@@ -24,11 +27,11 @@ else:
 
 // An older helper must never receive permission to move. A single ready byte
 // keeps capability negotiation and execution in the same process.
-async function windowsMove(from: string, to: string, source: BigIntStats, parent: BigIntStats): Promise<string> {
+async function windowsEntry(remove: boolean, from: string, to: string, source: BigIntStats, parent: BigIntStats): Promise<string> {
   const helper = windowsHelper()
   if (!helper) return "50"
   const command = hostCommand(helper, [
-    "publish-at", toNamespacedPath(resolve(from)), toNamespacedPath(dirname(resolve(to))), basename(to),
+    remove ? "unlink-claim" : "publish-at", toNamespacedPath(resolve(from)), toNamespacedPath(dirname(resolve(to))), basename(to),
     String(source.dev), String(source.ino), String(parent.dev), String(parent.ino),
   ], { windowsHide: true })
   return windowsPublicationResult(command)
@@ -51,15 +54,26 @@ export async function renameExclusive(from: string, to: string, source?: BigIntS
   const cwd = dirname(resolve(to))
   const parent = checkedParent ?? await diskFiles.stat(cwd, { bigint: true })
   const expected = source ?? await diskFiles.lstat(from, { bigint: true })
-  if (onMac()) return renameExclusiveMac(from, to, { parent, source: expected })
+  return applyEntry(false, from, to, expected, parent)
+}
+
+/** Remove only the claimed name in its original directory, even if its absolute path now points elsewhere. */
+export const claimFiles = {
+  unlink(path: string, source: BigIntStats, parent: BigIntStats) {
+    return applyEntry(true, path, path, source, parent)
+  },
+}
+
+async function applyEntry(remove: boolean, from: string, to: string, expected: BigIntStats, parent: BigIntStats): Promise<void> {
+  if (onMac()) return applyMacEntry(from, to, { parent, source: expected, remove })
   let code = "ENOTSUP"
   if (onLinux()) {
-    const { stdout } = await hostCommand("/usr/bin/python3", ["-IS", "-c", linux, resolve(from), basename(to), String(parent.dev), String(parent.ino), String(expected.dev), String(expected.ino)], { cwd })
+    const { stdout } = await hostCommand("/usr/bin/python3", ["-IS", "-c", linux, remove ? basename(from) : resolve(from), remove ? "" : basename(to), String(parent.dev), String(parent.ino), String(expected.dev), String(expected.ino)], { cwd: dirname(resolve(to)) })
     const result = stdout.trim()
     if (result === "0") return
     if (result !== "ENOTSUP") code = /^\d+$/.test(result) ? getSystemErrorName(-Number(result)) : "EIO"
   } else if (onWindows()) {
-    const result = await windowsMove(from, to, expected, parent)
+    const result = await windowsEntry(remove, from, to, expected, parent)
     if (result === "0") return
     switch (result) {
       case "50": code = "ENOTSUP"; break
@@ -71,7 +85,7 @@ export async function renameExclusive(from: string, to: string, source?: BigIntS
       default: code = "EIO"
     }
   }
-  throw Object.assign(new Error(`Cannot publish ${to} (${code}).`), { code })
+  throw Object.assign(new Error(`Cannot ${remove ? "remove" : "publish"} ${to} (${code}).`), { code })
 }
 
 /** After an interrupted move, only the original entry at its new name proves success. Never retry. */

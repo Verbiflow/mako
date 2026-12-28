@@ -3,7 +3,7 @@ import { lstat, mkdir, mkdtemp, readlink, rename, rm, symlink, writeFile } from 
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { hostCommand } from "@mako/host/base/host-command"
-import { publishStaged, renameExclusive, windowsPublicationResult } from "@mako/host/base/rename-exclusive"
+import { claimFiles, publishStaged, renameExclusive, windowsPublicationResult } from "@mako/host/base/rename-exclusive"
 
 // An exit code and forged result without the approval handshake cannot establish success.
 const stub = (script: string) => windowsPublicationResult(hostCommand(process.execPath, ["-e", script]))
@@ -69,6 +69,25 @@ try {
     await assert.rejects(renameExclusive(from, to, source), { code: "EIO" })
     await rm(from)
   }
+  const privateFolder = join(root, "private")
+  await mkdir(privateFolder)
+  const directory = await lstat(privateFolder, { bigint: true })
+  const held = join(privateFolder, "entry")
+  await symlink(join(root, "missing-target"), held, "junction")
+  const link = await lstat(held, { bigint: true })
+  await rename(privateFolder, join(root, "old-private"))
+  await symlink(root, privateFolder, "junction")
+  await writeFile(join(root, "entry"), "writer")
+  await assert.rejects(claimFiles.unlink(held, link, directory))
+  assert((await lstat(join(root, "entry"))).isFile())
+  const retained = join(root, "old-private", "entry")
+  await claimFiles.unlink(retained, link, directory)
+  await assert.rejects(lstat(retained), { code: "ENOENT" })
+  await writeFile(retained, "writer")
+  await assert.rejects(claimFiles.unlink(retained, link, directory))
+  assert((await lstat(retained)).isFile())
+  await claimFiles.unlink(retained, await lstat(retained, { bigint: true }), directory)
+  await assert.rejects(lstat(retained), { code: "ENOENT" })
   await mkdir(from)
   const original = await lstat(from, { bigint: true })
   await assert.rejects(publishStaged(from, to, original, async () => {

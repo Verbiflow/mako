@@ -1,5 +1,5 @@
 import type { BigIntStats } from "node:fs"
-import { publishStaged, renameExclusive, sameEntry } from "../base/rename-exclusive.js"
+import { claimFiles, publishStaged, renameExclusive, sameEntry } from "../base/rename-exclusive.js"
 import { hostCommand } from "../base/host-command.js"
 import { randomUUID } from "node:crypto"
 import { disk, diskFiles, removeTree } from "../base/physical-files.js"
@@ -525,7 +525,7 @@ export async function recoverCarryClaim(checkout: string, claim: CarryClaim): Pr
     const isolated = join(folder, `retiring-${randomUUID()}`)
     await renameExclusive(path, isolated, current, directory)
     const captured = await lookup(isolated)
-    if (captured && matchesClaim(captured, claim)) await diskFiles.unlink(isolated)
+    if (captured && matchesClaim(captured, claim)) await claimFiles.unlink(isolated, captured, directory)
   }
   try {
     await diskFiles.rmdir(folder)
@@ -547,16 +547,17 @@ async function takeLinked(checkout: string, path: string, expected: BigIntStats,
   const folder = await diskFiles.mkdtemp(join(dirname(checkout), ".carry-claim-"))
   const held = join(folder, "entry")
   try {
+    const directory = await lstat(folder, { bigint: true })
     if (record) await record({
-      name: basename(folder), folder: claimIdentity(await lstat(folder, { bigint: true })), link: claimIdentity(expected),
+      name: basename(folder), folder: claimIdentity(directory), link: claimIdentity(expected),
       ...(expected.isFile() && { marker: markerVersion(expected) }),
     })
     try {
-      await renameExclusive(path, held, expected)
+      await renameExclusive(path, held, expected, directory)
     } catch (error) {
       // A lost acknowledgement can still leave the verified live link outside its lease.
       const captured = await lstat(held, { bigint: true }).catch(() => undefined)
-      if (captured?.isSymbolicLink() && sameEntry(expected, captured)) await diskFiles.unlink(held)
+      if (captured?.isSymbolicLink() && sameEntry(expected, captured)) await claimFiles.unlink(held, captured, directory)
       throw error
     }
     const claimed = await lstat(held, { bigint: true })
@@ -565,7 +566,7 @@ async function takeLinked(checkout: string, path: string, expected: BigIntStats,
       return false
     }
     // A claimed link is outside the checkout manifest. It must not survive a failed copy or a later revoke.
-    await diskFiles.unlink(held)
+    await claimFiles.unlink(held, claimed, directory)
     return place ? await place() : true
   } catch (error) {
     if (await lstat(held).catch(() => undefined)) throw new Error(`Conversion stopped. The previous entry remains at ${held}.`, { cause: error })

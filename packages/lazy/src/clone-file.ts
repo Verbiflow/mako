@@ -110,6 +110,7 @@ export async function copyTree(from: string, to: string, files: Pick<typeof prom
 // the move itself. Darwin's RENAME_EXCL is 4. Save errno before returning.
 const renameExclusive = `function run(argv) {
   ObjC.bindFunction("renamex_np", ["int", ["char *", "char *", "unsigned int"]])
+  ObjC.bindFunction("unlink", ["int", ["char *"]])
   ObjC.bindFunction("__error", ["int *", []])
   if (argv.length === 6) {
     const matches = (path, dev, ino) => {
@@ -120,18 +121,19 @@ const renameExclusive = `function run(argv) {
     if (!matches(".", argv[2], argv[3]) || !matches(argv[0], argv[4], argv[5])) return 5
   }
   const errno = $.__error()
-  return $.renamex_np(argv[0], argv[1], 4) === 0 ? 0 : errno[0]
+  const result = argv.length === 6 && argv[1] === "" ? $.unlink(argv[0]) : $.renamex_np(argv[0], argv[1], 4)
+  return result === 0 ? 0 : errno[0]
 }`
 
-export async function renameExclusiveMac(tree: string, to: string, expected?: { parent: import("node:fs").BigIntStats; source: import("node:fs").BigIntStats }): Promise<void> {
+export async function applyMacEntry(tree: string, to: string, expected?: { remove: boolean; parent: import("node:fs").BigIntStats; source: import("node:fs").BigIntStats }): Promise<void> {
   const args = expected
-    ? ["./" + basename(to), String(expected.parent.dev), String(expected.parent.ino), String(expected.source.dev), String(expected.source.ino)]
+    ? [expected.remove ? "" : "./" + basename(to), String(expected.parent.dev), String(expected.parent.ino), String(expected.source.dev), String(expected.source.ino)]
     : [resolve(to)]
-  const { stdout } = await run("/usr/bin/osascript", ["-l", "JavaScript", "-e", renameExclusive, resolve(tree), ...args], { cwd: expected ? dirname(resolve(to)) : undefined })
+  const { stdout } = await run("/usr/bin/osascript", ["-l", "JavaScript", "-e", renameExclusive, expected?.remove ? "./" + basename(tree) : resolve(tree), ...args], { cwd: expected ? dirname(resolve(to)) : undefined })
   if (stdout.trim() === "0") return
   const errno = Number(stdout)
   const code = Number.isSafeInteger(errno) && errno > 0 ? getSystemErrorName(-errno) : "EIO"
-  throw Object.assign(new Error(`Cannot publish ${to} (${code}).`), { code })
+  throw Object.assign(new Error(`Cannot ${expected?.remove ? "remove" : "publish"} ${to} (${code}).`), { code })
 }
 
 /**
@@ -152,7 +154,7 @@ export async function cloneFolder(from: string, to: string, files = promises): P
       await files.rm(tree, { recursive: true, force: true })
       await copyTree(from, tree, files)
     }
-    await renameExclusiveMac(tree, to)
+    await applyMacEntry(tree, to)
   } finally {
     await files.rm(stage, { recursive: true, force: true })
   }
