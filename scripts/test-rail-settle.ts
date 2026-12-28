@@ -1,5 +1,6 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
+import { z } from "zod"
 import { offerSettle, pickedForSettle, QUIET_WEEK, railRestStore, restsInRail, settleRows } from "@/state/rail-settle"
 import { railResting, restActivity } from "@/state/rail-resting"
 import { preferenceScope } from "@/state/preference"
@@ -154,12 +155,13 @@ test("quiet selection previews only eligible rows and Undo follows confirmed, un
     await markPickedDone()
     assert.deepEqual(calls, ["ok", "failed", "new", "later"])
     assert.equal(threadMarksStore.get().byThread.failed, undefined)
-    const result = toast.getHistory().at(-1)
-    assert.ok(result && "action" in result && result.action && typeof result.action === "object" && "onClick" in result.action)
-    assert.equal(result.description, "1 skipped · 1 unconfirmed")
+    const { action } = z.object({
+      description: z.literal("1 skipped · 1 unconfirmed"),
+      action: z.object({ label: z.literal("Undo"), onClick: z.function({ input: [] }) }),
+    }).parse(toast.getHistory().at(-1))
     applyThreadMarks([{ ...done("new"), status: "backlog" }])
     clocks.set("later", 3)
-    await Reflect.apply(result.action.onClick, result.action, [])
+    await action.onClick()
     assert.deepEqual(calls, ["ok", "failed", "new", "later", "ok"])
     assert.equal(threadMarksStore.get().byThread.new?.status, "backlog")
     assert.equal(threadMarksStore.get().byThread.later?.status, "done")
