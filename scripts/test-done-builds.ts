@@ -437,6 +437,23 @@ test("a finished Fin picked up again just before the rename keeps its build outp
   assert.equal(await exists(join(repo, "target")), false, "finished again, and idle ten minutes: it goes")
 })
 
+test("marking Done during a turn still finds build output written after the first pass", async () => {
+  const repo = await repository("done-during-build")
+  const world: World = { thread: id(), repositories: [repo], quiet: false }
+  const { done } = pass(world)
+  await done.run("done")
+  await cache(join(repo, "target"))
+  await writeFile(join(repo, "src", "main.rs"), "local edit")
+  await writeFile(join(repo, "notes.txt"), "unsynced")
+  await done.run("done")
+  assert.ok(await exists(join(repo, "target")))
+  world.quiet = true
+  await done.run("done")
+  assert.equal(await exists(join(repo, "target")), false)
+  assert.equal(await readFile(join(repo, "src", "main.rs"), "utf8"), "local edit")
+  assert.equal(await readFile(join(repo, "notes.txt"), "utf8"), "unsynced")
+})
+
 test("reopening a Done Thread just works: its next build makes target again, which stays while it works and goes once it's Done again", async () => {
   const repo = await repository("reopened")
   await cache(join(repo, "target"))

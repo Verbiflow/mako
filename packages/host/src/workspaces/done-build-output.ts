@@ -217,7 +217,11 @@ export class DoneBuildOutput {
       const measured = await this.#qualifyUnit(unit)
       if (measured) for (const [index, cache] of unit.entries()) caches.push({ cache, bytes: measured[index]!.bytes, unit })
     }
-    if (!caches.length) return
+    if (!caches.length) {
+      // A turn can still write its first cache after Done. Only remember an empty scan once the Thread rests.
+      if (early) throw new Held(early, holdWords(early, rest))
+      return
+    }
     // What's held is what's still there: a folder removed before the hold isn't counted again.
     const hold = (kind: DoneBuildHold, reason = holdWords(kind, rest)): never => {
       const held = new Held(kind, reason), left = caches.filter((entry) => !entry.removed)
