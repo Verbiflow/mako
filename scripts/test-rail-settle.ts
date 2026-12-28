@@ -121,3 +121,54 @@ test("a batch persists only IDs and activity in this account, leaving work statu
     preferenceScope.set(scope)
   }
 })
+
+test("quiet selection previews only eligible rows and Undo follows confirmed, unchanged marks", async () => {
+  const { offerDone } = await import("@/state/rail-done")
+  const { selectQuietThreads, offerPick, railSelectionStore, markPickedDone, clearPicked } = await import("@/state/rail-selection")
+  const { applyThreadMarks } = await import("@/state/thread-marks")
+  const { toast } = await import("sonner")
+  const before = Object.getOwnPropertyDescriptor(globalThis, "window")
+  const marks = threadMarksStore.get()
+  const calls: string[] = []
+  const ids = ["ok", "busy", "recent", "read", "review", "failed", "again", "new", "later", "blocked"]
+  const clocks = new Map(ids.map(id => [id, id === "recent" ? Date.now() : 1]))
+  clocks.delete("busy")
+  const release = offerDone(key => clocks.get(key))
+  const clean = ids.map(key => offerPick({ key, thread: key, target: { kind: "live", id: key }, archiveBlocked: key === "blocked" }))
+  const done = (thread: string): ThreadMarkEntry => ({ thread, status: "done", by: "person", statusAt: 50, unreadAt: null })
+  Object.defineProperty(globalThis, "window", { configurable: true, value: { mako: {
+    markThread: async (_id: string, thread: string, change: { status: string | null }) => {
+      calls.push(thread)
+      if (thread === "failed") throw new Error("Owner unavailable")
+      const entry = change.status ? done(thread) : { thread, status: null, by: null, statusAt: null, unreadAt: null }
+      applyThreadMarks([entry])
+      return entry
+    },
+  } } })
+  try {
+    applyThreadMarks([{ ...done("review"), status: "in-review" }, { ...done("read"), status: null, unreadAt: 1 }])
+    assert.equal(selectQuietThreads(ids), "ok")
+    assert.deepEqual(railSelectionStore.get().picked.map(row => row.key), ["ok", "failed", "again", "new", "later"])
+    assert.deepEqual(calls, [])
+    clocks.set("again", 2)
+    await markPickedDone()
+    assert.deepEqual(calls, ["ok", "failed", "new", "later"])
+    assert.equal(threadMarksStore.get().byThread.failed, undefined)
+    const result = toast.getHistory().at(-1)
+    assert.ok(result && "action" in result && result.action && typeof result.action === "object" && "onClick" in result.action)
+    assert.equal(result.description, "1 skipped · 1 unconfirmed")
+    applyThreadMarks([{ ...done("new"), status: "backlog" }])
+    clocks.set("later", 3)
+    await Reflect.apply(result.action.onClick, result.action, [])
+    assert.deepEqual(calls, ["ok", "failed", "new", "later", "ok"])
+    assert.equal(threadMarksStore.get().byThread.new?.status, "backlog")
+    assert.equal(threadMarksStore.get().byThread.later?.status, "done")
+  } finally {
+    clearPicked()
+    release()
+    clean.forEach(drop => drop())
+    threadMarksStore.set(marks)
+    if (before) Object.defineProperty(globalThis, "window", before)
+    else Reflect.deleteProperty(globalThis, "window")
+  }
+})

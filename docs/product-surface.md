@@ -798,6 +798,16 @@ Fold away only changes this desk’s list. It keeps up to 1,000 recent choices p
 keyed by Thread ID and activity. Done records completion immediately. Folding never marks work Done,
 archives a Thread or stops work. Disk retention is separate from these rail actions.
 
+In By project, Recent, Apexes & Threads and Show Fins, ⌘/Ctrl-click Threads or Shift-click a range.
+The footer shows how many you selected and how many you can mark as done. Choose Select quiet Threads in
+the sidebar view menu to preview listed Threads with at least 24 hours of inactivity. Adjust the selection
+before choosing Mark as done or, where available, Fold away. Age alone never marks a Thread Done.
+
+Bulk Done leaves Apexes, pins, explicit statuses, unread work, open Fins and busy or uncertain Sessions alone.
+It checks activity again before sending each Thread to its owner. The result counts skipped and unconfirmed
+changes separately. Undo reopens confirmed Threads whose activity and Done mark still match. For a later
+change, open the Done group and choose Reopen. Neither action archives work or removes files.
+
 A Thread's workflow status (Backlog, In progress, In review, Done) and Mark as unread are the Thread store's
 (`thread_marks`, `contracts/thread-marks.ts`, `mako:thread-mark`, replayed by its operation id), told to windows as
 `thread-marks` and to other devices on the Sessions a host reports (`workStatus`, `markedUnread`, link version 29;
