@@ -186,6 +186,7 @@ export function ArchiveButton(props: ThreadMenuProps) {
 function HostThreadMenuItems({ props, menu }: { props: ThreadMenuProps; menu: ReturnType<typeof useThreadMenu> }) {
   const { target, title, archived, running, path, thread, handle, cwd, pinned, onPin, onRename } = props
   const { controls, error } = menu
+  const blocked = props.archiveBlocked || controls?.archiveBlocked
   const { archive, worktree, oneOfMany, cloud } = useArchive(props)
   const uncommitted = useWorktreeSummaries((state) => (worktree ? state.byPath[worktree.path]?.changes ?? 0 : 0))
   // A record's transcript where it has one; a live conversation's, read of the host that runs it, where it hasn't.
@@ -265,9 +266,9 @@ function HostThreadMenuItems({ props, menu }: { props: ThreadMenuProps; menu: Re
           <SquareIcon className="size-3" />{controls?.external ? "Controlled by another app" : "Stop run and pause queue"}
         </MenuItem>
       ) : null}
-      <MenuItem data-thread-action="archive" disabled={props.archiveBlocked && !archived} onSelect={() => { void archive() }}>
+      <MenuItem data-thread-action="archive" disabled={blocked && !archived} onSelect={() => { void archive() }}>
         {archived ? <ArchiveRestoreIcon className="size-3.5" /> : <ArchiveIcon className="size-3.5" />}
-        {archived ? (oneOfMany && !cloud ? "Restore session" : "Restore thread") : props.archiveBlocked ? "Wait for work to finish" : "Archive thread"}
+        {archived ? (oneOfMany && !cloud ? "Restore session" : "Restore thread") : blocked ? "Wait for work to finish" : "Archive thread"}
       </MenuItem>
       {error ? <p role="alert" className="max-w-64 px-2 py-1 text-label text-negative">{error}</p> : null}
     </>

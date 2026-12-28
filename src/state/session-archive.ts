@@ -49,11 +49,12 @@ export async function archiveSessionTab(tab: Extract<SessionTab, { kind: "sessio
     toast("A thread in the cloud is archived whole", { description: "Archive it from its row in the sidebar: its cloud machine ends, and its history is kept." })
     return false
   }
+  const by = personNow()
   const sessions = currentThreadTabs(thread).filter((candidate) => candidate.kind === "session")
   const at = sessions.findIndex((candidate) => candidate.id === tab.id)
   const neighbour = sessions[at + 1] ?? sessions[at - 1]
   if (!(await threadLifecycle.archive([target], true, false))) return false
-  if (neighbour && currentOnScreen().session === tab.id) openSessionTab(personNow(), neighbour)
+  if (neighbour && currentOnScreen().session === tab.id) openSessionTab(by, neighbour)
   if (!tab.presence?.elsewhere) offerUndo("Session archived", async () => { await threadLifecycle.archive([target], false, false) })
   return true
 }

@@ -327,7 +327,8 @@ export const ThreadRow = memo(function ThreadRow({
   const markHarness = foldState
     ? (foldState.sessions.find((session) => session.status.kind === status.kind)?.harness ?? (folded ? foldRowHarness(folded.members[0]!) : ref.harness))
     : (liveProvider ?? ref.harness)
-  const archiveBlocked = archiveBlockedBy(status, fins.counts)
+  const waiting = useRailAcp(state => Boolean(acpForThread(state, ref)?.turnWait))
+  const archiveBlocked = archiveBlockedBy(status, fins.counts, waiting)
   const menu: ThreadMenuProps = {
     archiveBlocked,
     target,

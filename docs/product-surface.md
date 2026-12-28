@@ -909,7 +909,10 @@ replays, live and external transitions, the readout, and the platform side.
 Archive is available when a Thread and its Fins have finished working. The rail hides the hover action while
 they work. A selection containing active work stays put when the person presses E. The host checks again before
 writing archive keys, including for requests from agents and other devices. A refused archive never takes
-effect later. Stop and Stop waiting remain separate choices.
+effect later, even if the same request arrives again. A timer still blocks archive after it fires until its
+wake is delivered. Before a bulk archive, the desk asks about each Session. If work starts after those checks,
+the host can still refuse, and Undo covers the local Sessions already archived. Stop and Stop waiting remain
+separate choices.
 
 A local archive offers Undo. The command palette keeps the last ordinary archive in that window after the toast
 goes away. The sidebar’s Archived view and rail search both offer Restore. Worktrees have their own Undo

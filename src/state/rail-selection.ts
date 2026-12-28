@@ -101,7 +101,6 @@ export async function archivePicked(): Promise<void> {
     toast("Nothing archived", { description: ARCHIVE_BUSY })
     return
   }
-  clearPicked()
   const seen = new Set<string>()
   const targets = rows.flatMap((row) => {
     const whole = (row.thread && wholeThreadTargets(row.thread)) || [row.target]
@@ -112,5 +111,5 @@ export async function archivePicked(): Promise<void> {
       return true
     })
   })
-  if (targets.length) await threadLifecycle.archive(targets, true)
+  if (targets.length && await threadLifecycle.archive(targets, true) && railSelectionStore.get().picked === picked) clearPicked()
 }

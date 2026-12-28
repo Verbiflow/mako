@@ -160,7 +160,8 @@ export const LiveAgentRow = memo(function LiveAgentRow({
     member.kind === "native" ? nativeThreadTarget(member.ref) : { kind: "live", id: member.key }
   )
   const pinned = usePrefs((prefs) => Boolean(thread && prefs.railPins.includes(thread)))
-  const archiveBlocked = archiveBlockedBy(status, fins.counts)
+  const waiting = useRailAcp(state => Boolean(state.conversations[presence.key]?.turnWait))
+  const archiveBlocked = archiveBlockedBy(status, fins.counts, waiting)
   const menu: ThreadMenuProps = {
     archiveBlocked,
     target: { kind: "live", id: presence.key },

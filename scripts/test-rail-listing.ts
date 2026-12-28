@@ -19,6 +19,7 @@ const statuses = (busy: Record<string, ThreadStatus>) => (ref: Ref) => busy[ref.
 
 test("archive stays unavailable for background work or busy Fins even after the parent turn returns", () => {
   const counts = { total: 2, working: 2, needs: 0, queued: 0, idle: 0, failed: 0, done: 0 }
+  assert.equal(archiveBlockedBy(idle, undefined, true), true, "a timer alone keeps the row out of bulk archive")
   assert.equal(archiveBlockedBy(idle, counts), true)
   assert.equal(archiveBlockedBy({ kind: "background", count: 2 }, undefined), true)
   assert.equal(archiveBlockedBy(idle, { ...counts, working: 0, done: 2 }), false)

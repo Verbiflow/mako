@@ -6,7 +6,7 @@ import { markSeen, subjectId } from "@/state/notifications"
 import { markThreadReviewed } from "@/state/thread-status"
 import { threadsStore } from "@/state/thread-store"
 import type { TranscriptDepth, TranscriptSource } from "@mako/host/contracts/transcript-document"
-import { archivedByKeys, threadArchiveKey, type ArchiveCommand, type ThreadTarget, type ThreadArchiveSnapshot, type StopTarget } from "@mako/host/contracts/thread-lifecycle"
+import { ARCHIVE_BUSY, archivedByKeys, threadArchiveKey, type ArchiveCommand, type ThreadTarget, type ThreadArchiveSnapshot, type StopTarget } from "@mako/host/contracts/thread-lifecycle"
 import { cloudArchiveSettled } from "@/state/cloud-archive"
 import { type ThreadRef } from "@mako/host/contracts/conversation-session"
 import { offerUndo } from "@/state/archive-undo"
@@ -116,6 +116,15 @@ export const threadLifecycle = {
     let refused = false
     let completed = 0
     try {
+      // Check the entire selection first. The owner checks again on each write in case work starts meanwhile.
+      if (archived && targets.length > 1) {
+        for (const target of targets) {
+          if ((await getMako().threadControls(target)).archiveBlocked) {
+            toast("Nothing archived", { description: ARCHIVE_BUSY })
+            return false
+          }
+        }
+      }
       for (const one of targets) {
         const place = one.kind === "live" && acpStore.get().conversations[one.id]?.elsewhere
         const command: ArchiveCommand = { id: crypto.randomUUID(), target: one, archived }
