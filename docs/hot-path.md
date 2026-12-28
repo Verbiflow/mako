@@ -209,10 +209,11 @@ audit:desk -- --phases gpu`). On a Mac the desktop app reads it itself
 focus, `mako-sleep-watch --covered` reads where the app windows above it
 are once a second, by bounds and level only (no permission), and the page
 hears `window-covered`; covered, the animation gate
-(`lib/visible-animation.ts`) rests every mark at once. A desk in view without
-focus (read beside an editor while Fins work) keeps its marks moving for as
-long as it shows: frozen marks there read as stopped work. So on a Mac motion
-rests only covered, minimized or hidden, never for want of attention. Where
+(`lib/visible-animation.ts`) rests every mark at once. On blur, Fin gestures and glints,
+the Shiver card's text shimmer and its working bar sweep rest even in view.
+Status labels, counts and bar widths keep updating. Focus brings visible
+marks back onto the shared clock when motion is allowed. Spinners and other
+progress indicators in view still move beside an editor on a Mac. Where
 nothing says whether the window is covered (Windows, Linux, the browser, the
 phone, or a Mac whose helper is gone: `covered: null`), the gate falls
 back to a stand-in: two minutes with neither focus nor a pointer, key or
