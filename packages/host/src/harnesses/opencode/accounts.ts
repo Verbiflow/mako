@@ -22,7 +22,7 @@ import {
   valueFields,
 } from "../accounts-common.js"
 import type { JsonValue } from "../../contracts/json.js"
-import type { ObservedAccountCapability } from "../account-capability.js"
+import type { SelectableAccountCapability } from "../account-capability.js"
 import { chainFingerprint, instant, objectValue, placeSecret, removeSecret, SignInStoreNotMade, WITHHELD, type CloudSignInCapability, type CloudSignInMirror } from "../cloud-sign-in.js"
 import { chatGptUsage } from "../chatgpt-usage.js"
 import { claudeOAuthUsage } from "../claude/accounts.js"
@@ -155,8 +155,12 @@ export function parseOpenCodeAccounts(
   return accountsFrom(parseCredentials(jsonFields(contents)), path)
 }
 
-async function accountUsage(stores: NativeStores, providerId: string): Promise<AccountUsage> {
-  const credential = (await openCodeCredentials(stores))?.credentials.get(providerId)
+async function accountUsage(stores: NativeStores, name: string): Promise<AccountUsage> {
+  const credentials = (await openCodeCredentials(stores))?.credentials
+  const providerId = name === "default" ? credentials?.keys().next().value : name
+  if (name === "default" && credentials && credentials.size > 1)
+    return { status: "unavailable", detail: "Each model provider has its own limits." }
+  const credential = providerId && credentials?.get(providerId)
   if (!credential) return { status: "missing-credentials" }
   if (credential.type !== "oauth")
     return {
@@ -452,20 +456,31 @@ export const openCodeCloudSignIn: CloudSignInCapability = {
 }
 
 /** OpenCode's logins, read from its database as `stores` opens it. */
-export function openCodeAccountCapability(stores: NativeStores): ObservedAccountCapability {
+export function openCodeAccountCapability(stores: NativeStores): SelectableAccountCapability {
   return {
     provider: "opencode",
-    mode: "observed",
+    mode: "selectable",
     label: "OpenCode",
+    keyName: "OpenCode Zen API key",
     loginCommand: "opencode auth login",
-    readOnlyReason:
-      "OpenCode keeps its logins inside the database that holds its sessions, so a second OpenCode login would split your OpenCode history.",
-    listAccounts: async () => {
+    // The terminal's providers run together. A provider id is never a selectable profile name.
+    listAccounts: async (selection) => {
       const stored = await openCodeCredentials(stores)
-      return stored ? accountsFrom(stored.credentials, stored.path) : []
+      const active = selection === null
+      if (stored?.credentials.size === 1) {
+        const [only] = accountsFrom(stored.credentials, stored.path)
+        if (only) return [{ ...only, name: "default", active }]
+      }
+      return [{ harness: "opencode", name: "default", label: "OpenCode terminal", active,
+        source: "cli", route: "native", dir: stored?.path ?? openCodeAuthFile() }]
     },
-    // One active login per provider inside OpenCode's own database; nothing to select.
-    accountEnv: async (_selection, base) => ({ ...base }),
+    accountEnv: async (selection, base) => {
+      if (selection && selection !== "default") throw new Error("Choose an OpenCode account in Settings.")
+      return { ...base }
+    },
+    async removeAccount() {
+      throw new Error("Manage terminal logins with OpenCode.")
+    },
     selectedAccount: () => ({ name: "default" }),
     // The access token is refreshed in place; a login's account is what names it.
     credentialRevision: async (_name, env = process.env) => {

@@ -3498,6 +3498,18 @@ row reads waiting, the log says so once, and the first check after the harness
 has run writes it. It once failed every minute in the log and told the person
 in Settings to run OpenCode.
 
+**OpenCode device accounts.** A person can save an OpenCode Zen API key in Mako and select it independently on
+each enrolled device. Device sync carries just the saved key. Mako supplies it as `OPENCODE_API_KEY` for
+`opencode/` models. OpenCode checks database credentials before environment keys, so Zen keys share a session
+database under Mako’s account root, separate from the terminal. A login in that store blocks the launch. Removing
+a key leaves session history in place. Switching accounts hands the visible history to a new session.
+
+The terminal is one choice because OpenCode picks its login by model. A sole login can supply plan usage.
+With several providers a limit on one says nothing about the others. Device account sync never imports the terminal’s
+`auth.json`, database, provider configuration or OAuth grants. OpenCode renews its own OAuth grants during use.
+There is no exclusive refresh operation for Mako to schedule against that store. Zen keys have no refresh token.
+The machine sign-in path above is separate.
+
 A stopping host takes away what it made and nothing else
 (`removeRuntimeDirectory`): its socket, its published pipe, the leases of
 launchers that are gone, and its runtime folder only when that is the
