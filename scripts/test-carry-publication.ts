@@ -1,3 +1,4 @@
+import "./lib/scratch-git.mjs"
 import assert from "node:assert/strict"
 import { subscribe, unsubscribe } from "node:diagnostics_channel"
 import { mock } from "node:test"
@@ -15,6 +16,8 @@ const git = new Git()
 try {
   await files.mkdir(checkout)
   await files.mkdir(join(main, "output"), { recursive: true })
+  await git.run({ cwd: main, args: ["init", "-q"] })
+  await files.writeFile(join(main, ".gitignore"), "output/\n")
   await files.writeFile(join(main, "output", "data"), "staged")
   // Force a writer into the gap between a stale absence check and an ordinary rename.
   const rename = files.rename
@@ -30,7 +33,7 @@ try {
   const { carryFiles, bringFiles } = await import("@mako/host/workspaces/worktree-carry")
   hook.mock.restore()
   const carry = (stage: import("@mako/host/workspaces/worktree-carry").Staged) =>
-    carryFiles(git, main, checkout, [{ path: "output", link: false }], stage, Promise.resolve(["output"]))
+    carryFiles(git, main, checkout, { granted: [{ path: "output", link: false }], stage: () => stage })
   await carry(async (_entry, _stage, land) => {
     const landed = await land()
     assert.equal(hook.mock.callCount(), 0, "ordinary rename overwrote a concurrent empty folder")
@@ -65,13 +68,13 @@ try {
     const item = join(checkout, "output", "data")
     await files.mkdir(to)
     await files.symlink(join(main, "output", "data"), item)
-    const ignored = new class extends Git {
-      override async output() { return "output/\0" }
-    }()
-    const report = await bringFiles(ignored, main, checkout, [{ path: "output/data" }], async (_path, _stage, land) => {
-      await files.unlink(item)
-      await files.writeFile(item, "concurrent", { flag: "wx" })
-      return land()
+    const report = await bringFiles(git, main, checkout, {
+      granted: [{ path: "output/data" }],
+      stage: () => async (_path, _stage, land) => {
+        await files.unlink(item)
+        await files.writeFile(item, "concurrent", { flag: "wx" })
+        return land()
+      },
     })
     assert.equal(await files.readFile(item, "utf8"), "concurrent")
     assert.deepEqual(report.owned, [])
@@ -84,7 +87,7 @@ try {
       await link(source, target)
     })
     try {
-      const raced = await bringFiles(ignored, main, checkout, [{ path: "output/data" }])
+      const raced = await bringFiles(git, main, checkout, [{ path: "output/data" }])
       assert.deepEqual(raced.existing, ["output/data"])
       assert.equal(await files.readFile(item, "utf8"), "later")
     } finally {
@@ -92,7 +95,7 @@ try {
     }
     await files.unlink(item)
     await files.symlink(join(main, "output", "data"), item)
-    const converted = await bringFiles(ignored, main, checkout, [{ path: "output/data" }])
+    const converted = await bringFiles(git, main, checkout, [{ path: "output/data" }])
     assert.deepEqual(converted.owned, ["output/data"])
     assert((await files.lstat(item)).isFile())
     assert.equal(await files.readFile(item, "utf8"), "staged")
@@ -109,13 +112,19 @@ try {
   const count = () => { children++ }
   subscribe("child_process", count)
   try {
-    const copied = await carryFiles(git, main, checkout, entries.map(path => ({ path, link: false })), undefined, Promise.resolve(entries))
+    const copied = await carryFiles(git, main, checkout, {
+      granted: entries.map(path => ({ path, link: false })),
+      stage: () => (_path, _stage, land) => land(),
+    })
     assert.equal(copied.length, entries.length)
     assert.equal(children, 0)
-    const placed = await carryFiles(git, main, checkout, outputs.map(path => ({ path, link: true })), async (path, _stage, land) => {
-      if (path === "second") await files.mkdir(join(checkout, path))
-      return land()
-    }, Promise.resolve(outputs))
+    const placed = await carryFiles(git, main, checkout, {
+      granted: outputs.map(path => ({ path, link: true })),
+      stage: () => async (path, _stage, land) => {
+        if (path === "second") await files.mkdir(join(checkout, path))
+        return land()
+      },
+    })
     assert.deepEqual(placed, ["node_modules", "third"])
     assert.deepEqual(await files.readdir(join(checkout, "second")), [])
     assert.equal(children, outputs.length)

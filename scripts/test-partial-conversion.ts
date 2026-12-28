@@ -1,3 +1,4 @@
+import "./lib/scratch-git.mjs"
 import assert from "node:assert/strict"
 import { lstat, mkdir, mkdtemp, readFile, realpath, rm, readdir, unlink, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
@@ -23,9 +24,9 @@ try {
     }
     const borrowing = new LocalBorrowing({ device: LOCAL_DEVICE, account: LOCAL_ACCOUNT, sources: CHECKOUT_SOURCES })
     let count = -1
-    const git = new class extends Git {
-      override async output() { return "output/\0" }
-    }()
+    const git = new Git()
+    await git.run({ cwd: main, args: ["init", "-q"] })
+    await writeFile(join(main, ".gitignore"), "output/\n")
     const broker = new CheckoutBorrowing({ git, borrowing, beforeLanding: async () => {
       if (++count !== 2) return
       if (race === "interrupted") {
@@ -44,6 +45,7 @@ try {
       const conversion = broker.bring("thread", main, checkout, [{ path: "output" }])
       if (race === "interrupted") await assert.rejects(conversion)
       else assert.deepEqual((await conversion).owned, [])
+      assert.equal(count, 2, "both child conversions reached the lease check")
       assert.equal(await readFile(join(output, "a", "data"), "utf8"), "copy")
       await borrowing.revoke(CHECKOUT_GRANTS.copy, { kind: "person", account: LOCAL_ACCOUNT })
       await broker.keep()

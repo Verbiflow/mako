@@ -1,3 +1,4 @@
+import { locateGitDir } from "../base/checkout-location.js"
 import type { BigIntStats } from "node:fs"
 import { claimFiles, publishStaged, renameExclusive, sameEntry } from "../base/rename-exclusive.js"
 import { hostCommand } from "../base/host-command.js"
@@ -108,20 +109,74 @@ export function withInstructionFiles(entries: readonly CarryEntry[]): CarryEntry
  * named once and never walked: 26 ms here with 85,331 installed files, where
  * asking for "ignored by these patterns" walks every one of them (220 ms).
  */
-export async function ignoredEntries(git: Git, repoRoot: string): Promise<string[]> {
+export async function ignoredEntries(git: Git, repoRoot: string, grants?: readonly BringEntry[]): Promise<string[]> {
   try {
-    return await ignoredIn(git, repoRoot)
+    return await ignoredIn(git, repoRoot, grants)
   } catch (error) {
     // A project folder holding several repositories: each one's, under its folder, and what lies outside all of them, which no worktree checks out.
     const { roots } = await discoverRepositories(repoRoot)
     if (!roots.length || roots.includes(repoRoot)) throw error
-    const inside = await Promise.all(roots.map(async (root) =>
-      (await ignoredIn(git, root).catch((): string[] => [])).map((entry) => `${relative(repoRoot, root).split(sep).join("/")}/${entry}`)))
-    return [...inside.flat(), ...await outsideRepositories(repoRoot, roots)].sort()
+    const inside = await Promise.all(roots.map(async (root) => {
+      const prefix = relative(repoRoot, root).split(sep).join("/") + "/"
+      const entries = await ignoredIn(git, root, grants, prefix).catch((): string[] => [])
+      return entries.map((entry) => prefix + entry)
+    }))
+    const outside = await outsideRepositories(repoRoot, roots)
+    const selected = grants ? await listedGrants(repoRoot, outside, grants.map(({ path }) => path)) : outside
+    return [...inside.flat(), ...selected].sort()
   }
 }
 
-async function ignoredIn(git: Git, repoRoot: string): Promise<string[]> {
+/** Expand only the named children of folders Git collapsed. A granted filename is never a new glob. */
+async function listedGrants(root: string, listed: readonly string[], paths: readonly string[]): Promise<string[]> {
+  const names = new Set(listed)
+  const found: string[] = []
+  for (const path of paths) {
+    if (names.has(path)) {
+      found.push(path)
+      continue
+    }
+    for (let slash = path.indexOf("/"); slash !== -1; slash = path.indexOf("/", slash + 1)) {
+      if (!names.has(path.slice(0, slash))) continue
+      if (await present(join(root, path))) found.push(path)
+      break
+    }
+  }
+  return found
+}
+
+/** Git can collapse a folder just before a child is added to the index. Discard a walk that crossed a change. */
+async function ignoredIn(git: Git, root: string, grants?: readonly BringEntry[], prefix = ""): Promise<string[]> {
+  if (!grants) return listIgnored(git, root)
+  const paths = grants.filter(({ path }) => path.startsWith(prefix)).map(({ path }) => path.slice(prefix.length))
+  if (!paths.length) return []
+  const gitDir = await locateGitDir(root)
+  if (!gitDir) throw new Error("Cannot locate the checkout index.")
+  const stamp = async () => {
+    try {
+      const info = await lstat(join(gitDir, "index"), { bigint: true })
+      return `${info.ino}:${info.size}:${info.ctimeNs}:${info.mtimeNs}`
+    } catch (error) {
+      if (error instanceof Error && "code" in error && error.code === "ENOENT") return "-"
+      throw error
+    }
+  }
+  let before = await stamp()
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const selected = await listedGrants(root, await listIgnored(git, root), paths)
+    if (!selected.length) return []
+    // Ask Git for effective excludes in one batch, including ancestor rules and core.excludesFile. The listing
+    // checks tracking. check-ignore's own index match would interpret a literal name such as [a] as a pathspec.
+    const input = selected.map((path) => `./${path}\0`).join("")
+    const result = await git.run({ cwd: root, args: ["check-ignore", "--no-index", "-z", "--stdin"], input, read: true, codes: [0, 1] })
+    const after = await stamp()
+    if (before === after) return result.stdout.toString("utf8").split("\0").filter(Boolean).map((path) => path.slice(2))
+    before = after
+  }
+  return []
+}
+
+async function listIgnored(git: Git, repoRoot: string): Promise<string[]> {
   return (await git.output(repoRoot, ["ls-files", "--others", "--ignored", "--exclude-standard", "--directory", "-z"]))
     .split("\0")
     .map((entry) => entry.replace(/\/+$/, ""))
@@ -177,6 +232,17 @@ export async function matchedEntries(git: Git, repoRoot: string, patterns: reado
     if (ignored.some((entry) => pattern.startsWith(`${entry}/`)) && await present(join(repoRoot, pattern))) found.add(pattern)
   }
   return [...found].sort()
+}
+
+/** One walk for one phase. A grant names an actual entry, even when its name contains glob syntax. */
+export async function ignoredSelection(git: Git, root: string, requests: readonly BringEntry[], kind: "pattern" | "grant") {
+  const listed = requests.length ? ignoredEntries(git, root, kind === "grant" ? requests : undefined).catch((): string[] => []) : Promise.resolve<string[]>([])
+  const names = new Set(await listed)
+  return async (path: string): Promise<string[]> => {
+    if (kind === "grant") return names.has(path) ? [path] : []
+    if (!onWindows() && !/[^a-zA-Z0-9_./ -]/.test(path) && names.has(path)) return [path]
+    return matchedEntries(git, root, [path], listed)
+  }
 }
 
 /**
@@ -753,15 +819,17 @@ async function copyInto(from: string, info: Awaited<ReturnType<typeof lstat>>, t
   else throw new Error(`${from} isn't a file or folder.`)
 }
 
+/** Only the broker supplies resolved names. Each placement then goes through its lease check. */
+type Selection<T> = readonly T[] | { granted: readonly T[]; stage: (path: string, link: boolean) => Staged }
+
 /** Entries `entries` match in the main checkout, each copied or linked; one a linking entry matches links. */
-async function carriedEntries(git: Git, repoRoot: string, entries: readonly CarryEntry[], listed?: Promise<string[]>): Promise<Map<string, boolean>> {
-  const wanted = entries
-  // One listing of what the main checkout ignores for both kinds.
-  const ignored = entries.length ? listed ?? ignoredEntries(git, repoRoot).catch((): string[] => []) : undefined
-  const [linked, copied] = await Promise.all([
-    matchedEntries(git, repoRoot, wanted.filter((entry) => entry.link).map((entry) => entry.path), ignored),
-    matchedEntries(git, repoRoot, wanted.filter((entry) => !entry.link).map((entry) => entry.path), ignored),
-  ])
+async function carriedEntries(git: Git, repoRoot: string, entries: readonly CarryEntry[], granted = false): Promise<Map<string, boolean>> {
+  const ignored = !granted && entries.length ? ignoredEntries(git, repoRoot).catch((): string[] => []) : undefined
+  const paths = (link: boolean) => {
+    const names = entries.filter((entry) => entry.link === link).map((entry) => entry.path)
+    return granted ? names.sort() : matchedEntries(git, repoRoot, names, ignored)
+  }
+  const [linked, copied] = await Promise.all([paths(true), paths(false)])
   return new Map([...copied.map((entry) => [entry, false] as const), ...linked.map((entry) => [entry, true] as const)])
 }
 
@@ -769,17 +837,20 @@ async function carriedEntries(git: Git, repoRoot: string, entries: readonly Carr
  * The files the recipe's `carry` names, from the main checkout, before the
  * agent starts: copied, or linked to the main checkout's. Entries the
  * checkout already has are left alone, so a retry never overwrites what the
- * Thread's agent wrote. Returns the entries it placed, each one it made itself.
+ * Thread's agent wrote. With the broker's staging callback, the entries
+ * are already granted paths. Returns the entries it placed.
  */
-export async function carryFiles(git: Git, repoRoot: string, checkout: string, entries: readonly CarryEntry[], staged?: Staged, listed?: Promise<string[]>): Promise<string[]> {
+export async function carryFiles(git: Git, repoRoot: string, checkout: string, selection: Selection<CarryEntry>): Promise<string[]> {
+  const entries = "granted" in selection ? selection.granted : selection
   const placed: string[] = []
-  for (const [entry, link] of await carriedEntries(git, repoRoot, entries, listed)) {
+  for (const [entry, link] of await carriedEntries(git, repoRoot, entries, "granted" in selection)) {
     const from = join(repoRoot, entry)
     const to = join(checkout, entry)
     if (await lstat(to).catch(() => undefined)) continue
     const info = await lstat(from).catch(() => undefined)
     if (!info || (info.isDirectory() && await virtualEnvironment(from))) continue
     if (!info.isFile() && !info.isDirectory() && !info.isSymbolicLink()) continue
+    const staged = "granted" in selection ? selection.stage(entry, link) : undefined
     const landed = link
       ? await placeLink(repoRoot, checkout, entry, staged)
       // Another caller may place it meanwhile; landing never replaces what's there.
@@ -807,12 +878,15 @@ export interface BringReport {
  * Ignored files from the main checkout, with no value reads and no
  * replacement of the worktree's own files. Copying an entry that's linked
  * makes it the worktree's own, keeping what was made in it here.
+ * The broker passes concrete grants with its staging callback.
  */
-export async function bringFiles(git: Git, repoRoot: string, checkout: string, entries: readonly BringEntry[], staged?: Staged) {
+export async function bringFiles(git: Git, repoRoot: string, checkout: string, selection: Selection<BringEntry>) {
+  const entries = "granted" in selection ? selection.granted : selection
   const report: BringReport = { copied: [], linked: [], owned: [], existing: [], missing: [] }
   const selected = new Map<string, boolean>()
+  const select = await ignoredSelection(git, repoRoot, entries, "granted" in selection ? "grant" : "pattern")
   for (const request of entries) {
-    const matches = await matchedEntries(git, repoRoot, [request.path])
+    const matches = await select(request.path)
     if (!matches.length) report.missing.push(request.path)
     for (const path of matches) {
       if (selected.has(path) && selected.get(path) !== Boolean(request.link)) throw new Error(`Both copy and link were requested for ${path}. Choose one.`)
@@ -827,6 +901,7 @@ export async function bringFiles(git: Git, repoRoot: string, checkout: string, e
     await checkDestination(checkout, path)
   }
   for (const [path, link] of selected) {
+    const staged = "granted" in selection ? selection.stage(path, link) : undefined
     const to = join(checkout, path)
     if (await lstat(to).catch(() => undefined)) {
       if (!link && (await ownLinked(checkout, path, staged))) report.owned.push(path)
