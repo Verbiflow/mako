@@ -31,71 +31,70 @@ const cloning = (from: string, part: string) => ["-c", resolve(from), resolve(pa
 
 function canCopyInstead(error: Error): boolean {
   return "code" in error &&
-    (error.code === "EPERM" || error.code === "ENOTSUP" || error.code === "EXDEV" || error.code === "ENOSYS")
+    (error.code === "EPERM" || error.code === "ENOTSUP" || error.code === "EOPNOTSUPP" || error.code === "EXDEV" || error.code === "ENOSYS")
 }
 
-/** Copy into a new file or fail with EEXIST. Refresh a Mac clone's age so a sweep won't take it. */
+/** Copy into a new file or fail with EEXIST. CopyFileW and Mac clones can
+ * keep an old timestamp, so refresh it before anyone can replace the file. */
 export async function cloneFile(from: string, to: string, files = promises): Promise<void> {
-  if (onMac() && (await files.stat(from)).size >= CLONE_FROM_BYTES) {
-    const part = temporary(to)
+  if (!onWindows() && (!onMac() || (await files.stat(from)).size < CLONE_FROM_BYTES))
+    return copyNewFile(from, to, files)
+  const part = temporary(to)
+  if (onWindows()) await copyNewFile(from, part, files)
+  try {
+    if (onMac()) await run("/bin/cp", cloning(from, part))
+    const now = new Date()
     try {
-      await run("/bin/cp", cloning(from, part))
-      const now = new Date()
       await files.utimes(part, now, now)
-      await files.link(part, to)
-      return
     } catch (error) {
-      if (!(error instanceof Error) || !canCopyInstead(error)) throw error
+      if (!onMac() || !(error instanceof Error) || !canCopyInstead(error)) throw error
       // A Finder lock can be copied too. Clear it only on our discarded copy.
       await run("/usr/bin/chflags", ["nouchg", resolve(part)]).catch(() => undefined)
-    } finally {
-      await files.rm(part, { force: true })
+      await copyNewFile(from, to, files)
+      return
     }
+    try {
+      await files.link(part, to)
+    } catch (error) {
+      if (!(error instanceof Error) || !canCopyInstead(error)) throw error
+      // Windows copies the refreshed timestamp along with the bytes.
+      await copyNewFile(part, to, files)
+    }
+  } finally {
+    await files.rm(part, { force: true })
   }
-  await copyNewFile(from, to, files)
 }
 
 /** In-process path for small files and files left over after a Mac batch. */
 export async function copyNewFile(from: string, to: string, files: typeof promises): Promise<void> {
   await files.copyFile(from, to, exclusive)
-  // CopyFileW keeps the original write time, unlike a Linux copy.
-  if (onWindows()) {
-    const now = new Date()
-    try {
-      await files.utimes(to, now, now)
-    } catch (error) {
-      await files.rm(to, { force: true })
-      throw error
-    }
-  }
 }
 
 /** `cloneFile` for a caller that can't wait. */
 export function cloneFileSync(from: string, to: string): void {
-  if (onMac() && statSync(from).size >= CLONE_FROM_BYTES) {
-    const part = temporary(to)
-    try {
-      runSync("/bin/cp", cloning(from, part))
-      const now = new Date()
-      utimesSync(part, now, now)
-      linkSync(part, to)
-      return
-    } catch (error) {
-      if (!(error instanceof Error) || !canCopyInstead(error)) throw error
-      if (existsSync(part)) runSync("/usr/bin/chflags", ["nouchg", resolve(part)])
-    } finally {
-      rmSync(part, { force: true })
-    }
-  }
-  copyFileSync(from, to, exclusive)
-  if (onWindows()) {
+  if (!onWindows() && (!onMac() || statSync(from).size < CLONE_FROM_BYTES))
+    return copyFileSync(from, to, exclusive)
+  const part = temporary(to)
+  if (onWindows()) copyFileSync(from, part, exclusive)
+  try {
+    if (onMac()) runSync("/bin/cp", cloning(from, part))
     const now = new Date()
     try {
-      utimesSync(to, now, now)
+      utimesSync(part, now, now)
     } catch (error) {
-      rmSync(to, { force: true })
-      throw error
+      if (!onMac() || !(error instanceof Error) || !canCopyInstead(error)) throw error
+      if (existsSync(part)) runSync("/usr/bin/chflags", ["nouchg", resolve(part)])
+      copyFileSync(from, to, exclusive)
+      return
     }
+    try {
+      linkSync(part, to)
+    } catch (error) {
+      if (!(error instanceof Error) || !canCopyInstead(error)) throw error
+      copyFileSync(part, to, exclusive)
+    }
+  } finally {
+    rmSync(part, { force: true })
   }
 }
 

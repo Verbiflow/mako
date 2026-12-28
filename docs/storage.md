@@ -800,7 +800,12 @@ A write is right when it is in proportion to what changed. What wasn't, and what
   sharing on ReFS is up to Windows. Budget for a full copy on NTFS and across volumes. A successful copy
   alone never proves shared blocks. There is no cached verdict for a failed pair.
   On macOS, Node writes the bytes, so from 256 KiB up we use `cp -c` and publish the completed temporary
-  file exclusively. The source and copy always have separate identities. A write through either leaves
+  file exclusively. Windows also refreshes the time on a private file before publication. If the
+  volume cannot link that completed copy into place, we copy it exclusively. Folder copies use
+  a private sibling stage. On POSIX, a final exclusive mkdir reserves the name for rename. If
+  that rename fails, an empty reservation can remain because deleting the destination could
+  erase a replacement. Only the private stage is cleaned. The source and copy always have
+  separate identities. A write through either leaves
   the other alone. Checkpoint bundles still have to hash correctly on readback. Attachment retention
   still hashes the bytes actually staged. Each caller keeps its own rename, verification and rollback rules.
   For private trees, `copyTree` preserves link text and accepts the caller's filter and disk implementation.

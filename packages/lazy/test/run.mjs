@@ -1,3 +1,5 @@
+import fs from "node:fs"
+import { syncBuiltinESMExports } from "node:module"
 import * as files from "node:fs/promises"
 import assert from "node:assert/strict"
 import { test } from "node:test"
@@ -138,13 +140,18 @@ test("each pair reaches the native copy, with failures preserved", async (t) => 
     const disk = {
       async copyFile(from, to, flags) {
         calls.push([from, to, flags])
-        if (to === "full") throw Object.assign(new Error("full"), { code: "ENOSPC" })
+        if (from === "full") throw Object.assign(new Error("full"), { code: "ENOSPC" })
       },
       async utimes(path) { calls.push(path) },
+      async link(from, to) { calls.push([from, to]) },
+      async rm(path) { calls.push(path) },
     }
-    await assert.rejects(cloneFile("a", "full", disk), { code: "ENOSPC" })
+    await assert.rejects(cloneFile("full", "b", disk), { code: "ENOSPC" })
     await cloneFile("a", "b", disk)
-    assert.deepEqual(calls, [["a", "full", exclusive], ["a", "b", exclusive], ...value === "win32" ? ["b"] : []])
+    const target = calls[1][1]
+    assert.equal(target === "b", value === "linux")
+    assert.deepEqual(calls, [["full", calls[0][1], exclusive], ["a", target, exclusive],
+      ...value === "win32" ? [target, [target, "b"], target] : []])
   }
 })
 
@@ -224,4 +231,57 @@ test("a competing folder survives both failed staging and failed publication", a
     assert.equal(await files.readFile(join(dest, "other"), "utf8"), "unrelated")
   }
   assert.deepEqual((await files.readdir(root)).sort(), ["false", "tree", "true"])
+})
+
+test("Windows timestamp failures leave another writer's file alone", async (t) => {
+  const root = await files.mkdtemp(join(tmpdir(), "mako-age-"))
+  t.after(() => files.rm(root, { recursive: true, force: true }))
+  const platform = Object.getOwnPropertyDescriptor(process, "platform")
+  const original = fs.utimesSync
+  t.after(() => {
+    Object.defineProperty(process, "platform", platform)
+    fs.utimesSync = original
+    syncBuiltinESMExports()
+  })
+  const source = join(root, "input")
+  await files.writeFile(source, "original")
+  Object.defineProperty(process, "platform", { ...platform, value: "win32" })
+  for (const name of ["async", "sync"]) {
+    const dest = join(root, name)
+    const aside = dest + ".aside"
+    const interrupt = path => {
+      if (path === dest) fs.renameSync(dest, aside)
+      fs.writeFileSync(dest, "winner", { flag: "wx" })
+      throw Object.assign(new Error("timestamp failed"), { code: "EPERM" })
+    }
+    if (name === "async") {
+      await assert.rejects(cloneFile(source, dest, { ...files, utimes: interrupt }), { code: "EPERM" })
+    } else {
+      fs.utimesSync = interrupt
+      syncBuiltinESMExports()
+      assert.throws(() => cloneFileSync(source, dest), { code: "EPERM" })
+    }
+    assert.equal(await files.readFile(dest, "utf8"), "winner")
+  }
+  assert.deepEqual((await files.readdir(root)).sort(), ["async", "input", "sync"])
+})
+
+test("Windows without links publishes the timestamped copy exclusively", async (t) => {
+  const root = await files.mkdtemp(join(tmpdir(), "mako-no-links-"))
+  t.after(() => files.rm(root, { recursive: true, force: true }))
+  const platform = Object.getOwnPropertyDescriptor(process, "platform")
+  t.after(() => Object.defineProperty(process, "platform", platform))
+  const source = join(root, "source")
+  const dest = join(root, "dest")
+  await files.writeFile(source, "original")
+  await files.utimes(source, 1, 1)
+  Object.defineProperty(process, "platform", { ...platform, value: "win32" })
+  const disk = { ...files, async link() { throw Object.assign(new Error("no links"), { code: "EOPNOTSUPP" }) } }
+  await cloneFile(source, dest, disk)
+  assert.equal(await files.readFile(dest, "utf8"), "original")
+  assert.ok(Date.now() - (await files.stat(dest)).mtimeMs < 60_000)
+  await files.writeFile(dest, "winner")
+  await assert.rejects(cloneFile(source, dest, disk), { code: "EEXIST" })
+  assert.equal(await files.readFile(dest, "utf8"), "winner")
+  assert.deepEqual((await files.readdir(root)).sort(), ["dest", "source"])
 })
