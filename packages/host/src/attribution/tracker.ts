@@ -214,6 +214,23 @@ interface Flush {
 /** A Git inventory is a live completeness observation, persisted as a rescan without changing author evidence. */
 type ObservationSource = ObservedBy | "inventory"
 
+/** Keep each folder's descendants in cache order, visiting the cache once for the whole flush. */
+function collectDescendants(stats: StatCache, missing: Map<string, string[]>): void {
+  if (missing.size === 1) {
+    const [path, children] = missing.entries().next().value!
+    const prefix = `${path}/`
+    for (const known of stats.keys()) if (known.startsWith(prefix)) children.push(known)
+    return
+  }
+  let shortest = Infinity
+  for (const path of missing.keys()) shortest = Math.min(shortest, path.length)
+  for (const known of stats.keys()) {
+    for (let end = known.indexOf("/", shortest); end >= 0; end = known.indexOf("/", end + 1)) {
+      missing.get(known.slice(0, end))?.push(known)
+    }
+  }
+}
+
 interface EntryBatch {
   seq: number
   publish: (() => void)[]
@@ -1216,6 +1233,14 @@ export class LaptopTracker implements AttributionTracker {
     let started = performance.now()
     // A folder that went or came stands for every file under it.
     const expanded = new Map<string, ObservationSource>()
+    const missing = new Map<string, string[]>()
+    // Only defer insertions starting with the first possible folder deletion.
+    const deferred: [string, ObservationSource, string[]?][] = []
+    const add = (path: string, how: ObservationSource, children?: string[]) => {
+      if (children) missing.set(path, children)
+      if (missing.size) deferred.push([path, how, children])
+      else expanded.set(path, how)
+    }
     const stats = new Map<string, TrackerFileStat | null>()
     const ignored = batch.some(([path]) => !state.stats.has(path)) ? await this.ignoredForFlush(state) : undefined
     const unreadNow = ignored ? this.unreadIn(state, ignored) : () => false
@@ -1236,13 +1261,19 @@ export class LaptopTracker implements AttributionTracker {
       const stat = await this.ports.fs.stat(under(state.root.path, path))
       if (stat?.kind === "directory") {
         const skip = (child: string) => untrackable(`${path}/${child}`, state.tracked.has(`${path}/${child}`)) || unread(`${path}/${child}`)
-        for (const inner of await this.ports.fs.walk(under(state.root.path, path), skip)) expanded.set(`${path}/${inner}`, how)
+        for (const inner of await this.ports.fs.walk(under(state.root.path, path), skip)) add(`${path}/${inner}`, how)
       } else {
-        expanded.set(path, how)
+        add(path, how, !stat && !state.stats.has(path) ? [] : undefined)
         stats.set(path, stat)
       }
-      if (!stat && !state.stats.has(path)) for (const known of state.stats.keys()) if (known.startsWith(`${path}/`)) expanded.set(known, how)
     })
+    if (missing.size) collectDescendants(state.stats, missing)
+    // The first sighting fixes journal order, the last supplies the source. Replay in completion order
+    // even when a child has its own event and more than one missing ancestor.
+    for (const [path, how, children] of deferred) {
+      expanded.set(path, how)
+      if (children) for (const child of children) expanded.set(child, how)
+    }
     await mapLimit([...expanded.keys()].filter((path) => !stats.has(path)), PARALLEL, async (path) => {
       stats.set(path, await this.ports.fs.stat(under(state.root.path, path)))
     })
