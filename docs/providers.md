@@ -3507,7 +3507,7 @@ a key leaves session history in place. Switching accounts hands the visible hist
 The terminal is one choice because OpenCode picks its login by model. A sole login can supply plan usage.
 With several providers a limit on one says nothing about the others. Device account sync never imports the terminal’s
 `auth.json`, database, provider configuration or OAuth grants. OpenCode renews its own OAuth grants during use.
-There is no exclusive refresh operation for Mako to schedule against that store. Zen keys have no refresh token.
+There is no exclusive refresh operation for Mako to schedule against that store. Zen keys have no refresh token. They require explicit selection because they cannot run every terminal model.
 The machine sign-in path above is separate.
 
 A stopping host takes away what it made and nothing else

@@ -73,6 +73,8 @@ interface SelectableAccounts extends AccountCapabilityBase {
   addApiKey?(name: string, key: string): Promise<void>
   /** What its provider calls the key `addApiKey` takes, "Gemini API key": a key's account is named by it (`apiKeyLabel`). */
   keyName?: string
+  /** A saved key with a narrower model catalog cannot substitute for the terminal login. */
+  keyRequiresSelection?: boolean
   /**
    * Where the provider lists the models a pasted key reaches, so Settings checks a key before it's kept (Check access):
    * an OpenAI-style `/models` under `url`, asked with the key as a bearer token, or as Anthropic's API asks for it.

@@ -462,6 +462,7 @@ export function openCodeAccountCapability(stores: NativeStores): SelectableAccou
     mode: "selectable",
     label: "OpenCode",
     keyName: "OpenCode Zen API key",
+    keyRequiresSelection: true,
     loginCommand: "opencode auth login",
     // The terminal's providers run together. A provider id is never a selectable profile name.
     listAccounts: async (selection) => {

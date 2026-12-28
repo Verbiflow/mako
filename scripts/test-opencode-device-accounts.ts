@@ -35,6 +35,7 @@ try {
   await writeFile(legacy, file)
   const owner = device("owner")
   const peer = device("peer")
+  assert.equal(peer.capability.keyRequiresSelection, true, "Zen cannot replace a terminal provider by default")
   assert.equal((await owner.sync.list()).length, 0)
   const path = join(terminal, "opencode.db")
   const database = new DatabaseSync(path)

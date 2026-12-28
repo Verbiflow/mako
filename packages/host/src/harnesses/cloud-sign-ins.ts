@@ -1124,7 +1124,7 @@ export class CloudSignInSync {
         // A key account's key, the way every key-taking harness shares; one whose harness keeps it in its own store
         // (Codex's auth.json in the account's home) is read there, as any of its sign-ins.
         const exported = isApiKeyAccount(name) && adapter.keySignIn ? await adapter.keySignIn(name) : await adapter.export(launch.env)
-        if (exported || isApiKeyAccount(name) || !adapter.keySignIn || capability.mode !== "selectable") return { name, exported }
+        if (exported || isApiKeyAccount(name) || !adapter.keySignIn || capability.mode !== "selectable" || capability.keyRequiresSelection) return { name, exported }
         // The harness's own sign-in can't go to the cloud (Antigravity's Google sign-in) or there's none: a key account
         // kept here can, so the account's machines run signed in on it rather than not at all.
         for (const key of await capability.listAccounts(null)) {
@@ -1142,7 +1142,7 @@ export class CloudSignInSync {
         await capability.accountUsage(name).catch(() => undefined)
         ;({ name, exported } = await read())
       }
-      if (!exported && send && !this.#devices?.hasPeer(harness) && (adapter.keySignIn || adapter.adopt) && capability.mode === "selectable") {
+      if (!exported && send && !this.#devices?.hasPeer(harness) && (adapter.keySignIn || adapter.adopt) && capability.mode === "selectable" && !capability.keyRequiresSelection) {
         // Nothing here, and another device gave the account a key for this harness: this Mac keeps it as a key account
         // of its own, so the agent runs here without the key pasted again. One the person removed here stays removed.
         if (this.#keysTaken.delete(harness)) this.#declined.add(harness)
