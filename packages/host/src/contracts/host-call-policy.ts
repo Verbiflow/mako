@@ -470,7 +470,7 @@ const replays = [
   "mako:storage-free",
   /** Sets the same low-disk switch. */
   "mako:storage-budget-set",
-  /** `DoneBuildOutput.run`: a pass asked for while one runs follows it, and finds nothing more to free. */
+  /** Legacy removal requests only read history. */
   "mako:done-builds-free",
   /** Only the outbox can start another preparation after a disconnect. A cancelled row must stay removed. */
   "mako:cancel-prompt-files",
