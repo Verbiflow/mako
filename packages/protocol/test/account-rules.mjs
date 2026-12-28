@@ -85,6 +85,7 @@ test("only the account supplies writers, outside the strict lesson and the machi
   assert.deepEqual(edit("old", { lesson: "manual" }), { [key]: { original } })
   assert.deepEqual(edit("old", { confirmedAt: 2 }), writers)
   assert.deepEqual(edit(memoryOperation("b", "created"), { lesson: "collision" }), { [key]: { original, editor } })
+  assert.deepEqual(edit(memoryOperation("b", "created"), { savedAt: 2, lesson: "independent" }), { [key]: { original: editor, editor } })
   assert.deepEqual(edit(memoryOperation("b", "edited"), {}), { [key]: { original, editor } })
   assert.deepEqual(memoryWriters(held, { [key]: entry(null) }, editor), {})
 })

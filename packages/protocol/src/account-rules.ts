@@ -93,7 +93,8 @@ export function memoryWriters(held: AccountRulesAnswer, changed: AccountRules, d
     delete writers[key]
     if (!next) continue
     const created = entry.op.endsWith(":created")
-    const original = !previous && created ? device : prior?.original
+    // Independently created lessons can share a topic-derived key. Follow the winning creation.
+    const original = created && previous?.savedAt !== next.savedAt ? device : prior?.original
     const edited = created || entry.op.endsWith(":edited")
     const editor = edited ? device : previous?.lesson === next.lesson && previous.topic === next.topic ? prior?.editor : undefined
     if (original || editor) writers[key] = { ...(original && { original }), ...(editor && { editor }) }
