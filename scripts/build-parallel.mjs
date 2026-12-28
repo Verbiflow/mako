@@ -1,3 +1,4 @@
+import { buildMacPublication } from "./build-mac-publication.mjs"
 import { spawn } from "node:child_process"
 import { randomUUID } from "node:crypto"
 import { mkdirSync, readdirSync, rmdirSync } from "node:fs"
@@ -42,6 +43,7 @@ function lane(name, command, args) {
 }
 
 async function build() {
+  buildMacPublication()
   await lane("cursor-sdk", process.execPath, ["scripts/patch-cursor-sdk.mjs"])
   await lane("sdk-schemas", process.execPath, ["scripts/patch-sdk-schemas.mjs"])
   await lane("prune", process.execPath, ["scripts/prune-host-output.mjs"])
