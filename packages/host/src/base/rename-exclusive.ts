@@ -1,0 +1,50 @@
+import { execFile } from "node:child_process"
+import { resolve, toNamespacedPath } from "node:path"
+import { getSystemErrorName, promisify } from "node:util"
+import { renameExclusiveMac } from "@mako/lazy/clone-file"
+import { onLinux, onMac, onWindows } from "./platform.js"
+import { windowsPowerShell } from "./system-tools.js"
+
+const run = promisify(execFile)
+
+// AT_FDCWD and RENAME_NOREPLACE. Never fall back to mv, which can check then replace.
+const linux = `import ctypes, os, sys
+move = getattr(ctypes.CDLL(None, use_errno=True), "renameat2", None)
+if move is None:
+    print("ENOTSUP")
+else:
+    result = move(-100, os.fsencode(sys.argv[1]), -100, os.fsencode(sys.argv[2]), 1)
+    print(ctypes.get_errno() if result else 0)`
+
+// Neither MOVEFILE_REPLACE_EXISTING nor MOVEFILE_COPY_ALLOWED. Keep path data out of the command.
+const windows = `$ErrorActionPreference = 'Stop'
+Add-Type -Name Native -Namespace Carry -MemberDefinition @'
+[System.Runtime.InteropServices.DllImport("kernel32.dll", CharSet=System.Runtime.InteropServices.CharSet.Unicode, SetLastError=true, ExactSpelling=true)]
+private static extern bool MoveFileExW(string source, string destination, uint flags);
+public static int Publish(string source, string destination) {
+  return MoveFileExW(source, destination, 0) ? 0 : System.Runtime.InteropServices.Marshal.GetLastWin32Error();
+}
+'@
+[Carry.Native]::Publish($env:MAKO_MOVE_FROM, $env:MAKO_MOVE_TO)`
+
+/** Move one staged entry on the same volume. Missing helpers or filesystem support leave it unpublished. */
+export async function renameExclusive(from: string, to: string): Promise<void> {
+  if (onMac()) return renameExclusiveMac(from, to)
+  let code = "ENOTSUP"
+  if (onLinux()) {
+    const { stdout } = await run("/usr/bin/python3", ["-IS", "-c", linux, resolve(from), resolve(to)])
+    const result = stdout.trim()
+    if (result === "0") return
+    if (result !== "ENOTSUP") code = /^\d+$/.test(result) ? getSystemErrorName(-Number(result)) : "EIO"
+  } else if (onWindows()) {
+    const { stdout } = await run(windowsPowerShell(), ["-NoProfile", "-NonInteractive", "-Command", windows], {
+      windowsHide: true,
+      env: { ...process.env, MAKO_MOVE_FROM: toNamespacedPath(resolve(from)), MAKO_MOVE_TO: toNamespacedPath(resolve(to)) },
+    })
+    const result = stdout.trim()
+    if (result === "0") return
+    const errors: Record<string, string> = { 80: "EEXIST", 183: "EEXIST", 17: "EXDEV", 5: "EACCES", 32: "EBUSY" }
+    code = errors[result] ?? "EIO"
+  }
+  throw Object.assign(new Error(`Cannot publish ${to} (${code}).`), { code })
+}

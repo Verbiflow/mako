@@ -115,7 +115,7 @@ const renameExclusive = `function run(argv) {
   return $.renamex_np(argv[0], argv[1], 4) === 0 ? 0 : errno[0]
 }`
 
-async function publishFolder(tree: string, to: string): Promise<void> {
+export async function renameExclusiveMac(tree: string, to: string): Promise<void> {
   const { stdout } = await run("/usr/bin/osascript", ["-l", "JavaScript", "-e", renameExclusive, resolve(tree), resolve(to)])
   if (stdout.trim() === "0") return
   const errno = Number(stdout)
@@ -141,7 +141,7 @@ export async function cloneFolder(from: string, to: string, files = promises): P
       await files.rm(tree, { recursive: true, force: true })
       await copyTree(from, tree, files)
     }
-    await publishFolder(tree, to)
+    await renameExclusiveMac(tree, to)
   } finally {
     await files.rm(stage, { recursive: true, force: true })
   }
