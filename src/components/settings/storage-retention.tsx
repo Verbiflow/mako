@@ -216,10 +216,10 @@ function WorktreeRetention({ report, onSave, onBringBack }: { report: WorktreeRe
   )
 }
 
-/** When it was saved, what its checkpoint kept, and what was left for the recipe or a build to make again. */
+/** When it was saved, what its checkpoint kept, and what an older checkpoint omitted. */
 function savedLine(row: SavedWorktree): string {
   const kept = row.checkpointBytes ? `${formatBytes(row.checkpointBytes)} of uncommitted work kept` : "Nothing uncommitted"
-  const rebuilt = row.leftOutCount ? ` · Left out, made again when it's back: ${row.leftOut.slice(0, 3).map((entry) => `${entry.path} (${entry.why})`).join(", ")}${row.leftOutCount > 3 ? ` and ${row.leftOutCount - 3} more` : ""}` : ""
+  const omitted = row.leftOutCount ? ` · Excluded from this backup — ${row.leftOut.slice(0, 3).map((entry) => `${entry.path} (${entry.why})`).join(", ")}${row.leftOutCount > 3 ? ` and ${row.leftOutCount - 3} more` : ""}` : ""
   const where = row.restorable ? "" : " · Its saved work is in your Mako cloud"
-  return `Saved ${formatRelative(row.at)} · ${kept}${rebuilt}${where}`
+  return `Saved ${formatRelative(row.at)} · ${kept}${omitted}${where}`
 }

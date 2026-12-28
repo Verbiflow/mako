@@ -172,10 +172,9 @@ try {
   await assert.rejects(scratch.ensure(interrupted), /incomplete|replaced/)
   assert.equal(await exists(pendingPath), false, "an unconfirmed generation is not recreated")
 
-  // A removal that stopped after the rename (the host quit, or Electron's Node met an `.asar`) is finished by the
-  // next pass, since the folder aside is still the registered one; another folder in its place stays for review.
+  // A writer can still reach a renamed folder. Neither an old intent nor a matching inode proves it is safe.
   const aside = join(dirname(pendingPath), `.scratch-retiring-${record.generation}`)
-  await writeFile(join(aside, "left-over"), "half removed")
+  await writeFile(join(aside, "late-write"), "sole copy")
   const impostor = ThreadIdSchema.parse(randomUUID())
   const impostorPath = await scratch.ensure(impostor), impostorNote = join(registry, `${impostor}.json`)
   const impostorRecord = JSON.parse(await readFile(impostorNote, "utf8"))
@@ -187,8 +186,12 @@ try {
   const settingsBefore = await scratch.settings()
   await scratch.configure({ ...settingsBefore, mode: "remove" })
   await scratch.run()
-  assert.equal(await exists(aside), false, "a generation renamed aside is removed by the next pass")
-  assert.equal(await exists(note), false, "its finished retirement leaves no record")
+  assert.equal(await readFile(join(aside, "late-write"), "utf8"), "sole copy")
+  assert.equal(JSON.parse(await readFile(note, "utf8")).retiring, true, "retain the recovery record")
+  const held = (await scratch.items()).find((item) => item.thread === interrupted)!
+  assert.equal(held.class, "keep")
+  assert.equal(typeof (await scratch.reclaim([held], "approve")).get(held.id), "string")
+  assert.equal(await readFile(join(aside, "late-write"), "utf8"), "sole copy")
   assert.equal(await exists(impostorAside), true, "a different folder aside is never removed")
   assert.equal(JSON.parse(await readFile(impostorNote, "utf8")).retiring, true, "and its record stays for review")
   await scratch.configure(settingsBefore)
@@ -354,6 +357,16 @@ try {
       conversations: { holding: async () => [], leave: async () => [] }, cleanup: () => undefined,
     })
     try {
+      store.markThread({ operationId: randomUUID(), thread: personalThread, change: { status: "done" }, actor: store.person() })
+      assert.ok(jobs.list().some((job) => job.name === "retire owned Thread scratch"))
+      assert.ok(!jobs.list().some((job) => job.name === "free Done Threads' build output"))
+      const tagged = join(await composed.scratch!.ensure(personalThread), "target")
+      await mkdir(tagged)
+      await writeFile(join(dirname(tagged), ".keep"), "")
+      await writeFile(join(tagged, "CACHEDIR.TAG"), "Signature: 8a477f597d28d172789f06886806bc55")
+      await writeFile(join(tagged, "render"), "sole copy")
+      await composed.scratch!.run()
+      assert.equal(await readFile(join(tagged, "render"), "utf8"), "sole copy")
       const managed = composed.threadData!
       const path = await managed.ensure(personalThread)
       assert.equal(path, join(root, "thread-data", "owned", personalThread, "data"))

@@ -168,7 +168,7 @@ Every retirement removes trees with `removeTree` (`base/physical-files.ts`), the
 Electron's Node, whose `node:fs` takes an `.asar` file for a folder: its `rm` stopped with ENOTEMPTY in every
 `node_modules/electron` and every packaged app an agent built in scratch. On 2026-12-23 one Mac had 34 checkouts with
 a half-removed `.retired-packages-*` beside them and three scratch generations (1 GiB) held "unconfirmed" for good.
-A scratch pass now finishes a generation renamed aside when the folder there is still the registered one.
+Interrupted scratch and data retirements stay held for review. Even the registered folder can gain new files after a rename.
 
 The walks, measures and reads of other folders (checkouts, scratch, caches, artifacts, carries and checkpoints) read
 the disk the same way (`disk` and `diskFiles`), and `scripts/check-repo-rules.mjs` keeps each of those modules off
