@@ -1,3 +1,4 @@
+import { duplicate, waitInputError } from "./wait-admission.js"
 import { isTurnStart, liveToolFinished } from "@mako/sessions/live-content"
 import { identifyTool } from "@mako/sessions/tool-identity"
 import { hostLog } from "../base/host-log.js"
@@ -211,6 +212,8 @@ export class FinWaits {
     if (!conversation) return { refused: "no-thread", why: "Name the conversation that waits (--conversation), or call it from a Thread's shell, where MAKO_SESSION_ID names it." }
     const thread = apex?.thread ?? store.journalPlacement(conversation)?.thread
     if (!thread) return { refused: "no-thread", why: "Mako doesn't know that conversation here." }
+    const why = waitInputError(input)
+    if (why) return { refused: "invalid", why }
     const action = input.action ?? "start"
     if (action === "hold") return this.hold(caller, input)
     if (action === "list") {
@@ -243,8 +246,6 @@ export class FinWaits {
   private async hold(caller: AgentCaller, input: TurnWaitInput): Promise<TurnWaitResult> {
     const on = input.on ?? []
     const children = on.flatMap((item) => "fin" in item ? [item.fin] : [])
-    if (children.length < on.length) return { refused: "invalid", why: "hold waits on Fins alone: on takes only {fin} items. Start a wait for anything else." }
-    if (input.at !== undefined) return { refused: "invalid", why: `hold waits up to ${WAIT_LIMIT_MS / 1000} seconds: give seconds, not at.` }
     const answer = await this.wait(caller, {
       ...(children.length && { children }),
       ...(input.seconds !== undefined && { timeoutMs: input.seconds * 1000 }),
@@ -279,11 +280,27 @@ export class FinWaits {
   private async startWait(caller: AgentCaller, apex: Apex | undefined, { conversation, thread }: { conversation: string; thread: string }, input: TurnWaitInput, allowed = false): Promise<TurnWaitResult> {
     // A check or PR read can outlive the turn that made the call. Never lend its wait to a later turn.
     const originRequest = caller.kind === "agent" ? turnOf(this.deps.live.held(conversation)?.requests) : undefined
-    // Pull requests are read first and scripts run next, the only awaits; the Fins are checked after, with nothing
-    // between their check and the arm, so a Fin that ends while a read is pending can't leave a wait that never ends.
+    // Resolve Fins before any reads, then check them again just before arming in case one ended meanwhile.
     const met: Record<string, TurnWaitMet> = {}
     const asked = input.on ?? []
     const found = new Map<number, TurnWaitItem>()
+    let at: number | undefined
+    if (input.at !== undefined) {
+      at = Date.parse(input.at)
+      if (!Number.isFinite(at)) return { refused: "invalid", why: `${input.at} isn't a time: give it as ISO 8601, such as 2026-11-16T09:00:00-08:00.` }
+    }
+    const scripts = scriptsOf(asked)
+    // One tried until it passes always has an end, so one that never does still wakes its agent.
+    const seconds = input.seconds ?? (at === undefined && scripts.some(([, on]) => "passes" in on) ? WAIT_CONDITION_LIFE_S : undefined)
+    const description = input.description ?? ""
+    const planned = this.waitNames(apex, asked, found)
+    if ("refused" in planned) return planned
+    const refused = this.turnWaits.refusal({ description, ...(seconds !== undefined && { seconds }), ...(at !== undefined && { at }) }, asked.length)
+    if (refused) return refused
+    const twice = scripts.find(([, on]) => "run" in on && on.device === undefined && this.runsInShell(conversation, on.run))?.[1]
+    if (twice && "run" in twice) return { refused: "invalid", why: `“${commandWords(twice.run)}” is running already, started in your shell, so it wasn't started again. Stop that one first and call this again, or wait with {passes: "<script>"} on what it leaves.` }
+    const checked = scripts.length ? await this.waitScripts.check(conversation, scripts, allowed) : undefined
+    if (checked && "refused" in checked) return checked
     for (const [index, on] of asked.entries()) {
       if (!("check" in on)) continue
       const item: Extract<TurnWaitItem, { kind: "check" }> = { kind: "check", tier: on.check, ...(on.target && { target: on.target }) }
@@ -315,30 +332,14 @@ export class FinWaits {
       if (reading && standing) met[turnWaitItemKey(item)] = { at: this.now(), words: clipped(pullWakeNote(item.pull, reading.url, standing).slice(`Mako: PR ${item.pull} `.length), MET_WORDS_MAX) }
       found.set(index, item)
     }
-    let at: number | undefined
-    if (input.at !== undefined) {
-      at = Date.parse(input.at)
-      if (!Number.isFinite(at)) return { refused: "invalid", why: `${input.at} isn't a time: give it as ISO 8601, such as 2026-11-16T09:00:00-08:00.` }
-    }
-    const scripts = scriptsOf(asked)
-    // One tried until it passes always has an end, so one that never does still wakes its agent.
-    const seconds = input.seconds ?? (at === undefined && scripts.some(([, on]) => "passes" in on) ? WAIT_CONDITION_LIFE_S : undefined)
-    const description = input.description ?? ""
-    const planned = this.waitNames(apex, asked, found)
-    if ("refused" in planned) return planned
     let prepared: PreparedScripts | undefined
-    if (scripts.length) {
-      const refused = this.turnWaits.refusal({ description, ...(seconds !== undefined && { seconds }), ...(at !== undefined && { at }) }, asked.length)
-      if (refused) return refused
-      const twice = scripts.find(([, on]) => "run" in on && on.device === undefined && this.runsInShell(conversation, on.run))?.[1]
-      if (twice && "run" in twice) return { refused: "invalid", why: `“${commandWords(twice.run)}” is running already, started in your shell, so it wasn't started again. Stop that one first and call this again, or wait with {passes: "<script>"} on what it leaves.` }
-      const held = await this.waitScripts.check(conversation, scripts, allowed)
-      if (held && "refused" in held) return held
-      if (held) {
+    if (checked) {
+      if (!this.waitScripts.sameAccess(conversation, checked.tier)) return { refused: "access", why: "The Thread's access changed during the wait request. Check its access and try again." }
+      if (checked.ask) {
         if (!this.deps.commandAsk) return { refused: "access", why: "This Thread's access asks before a command, and this host can't ask for a wait's: run it in your shell instead." }
-        return { outcome: "asked", ask: this.deps.commandAsk.raise(conversation, { kind: "command", why: description, commands: held.ask, wait: JSON.stringify(input) }), next: AFTER_WAIT.asked }
+        return { outcome: "asked", ask: this.deps.commandAsk.raise(conversation, { kind: "command", why: description, commands: checked.ask, wait: JSON.stringify(input) }), next: AFTER_WAIT.asked }
       }
-      const running = await this.waitScripts.prepare(conversation, thread, scripts, { allowed, description })
+      const running = await this.waitScripts.prepare(conversation, thread, scripts, { allowed, description, jobs: checked.jobs })
       if ("refused" in running) return running
       prepared = running
       for (const [index, item] of running.items) found.set(index, item)
@@ -418,6 +419,7 @@ export class FinWaits {
   private waitNames(apex: Apex | undefined, asked: NonNullable<TurnWaitInput["on"]>, found: ReadonlyMap<number, TurnWaitItem>): Extract<TurnWaitResult, { refused: string }> | { items: TurnWaitItem[]; idle: string[] } {
     const items: TurnWaitItem[] = []
     const idle: string[] = []
+    const fins = new Map<string, number>()
     for (const [index, on] of asked.entries()) {
       const item = found.get(index)
       if (item) items.push(item)
@@ -425,6 +427,9 @@ export class FinWaits {
       if (!apex) return { refused: "invalid", why: `Wait on a ${FIN_WORD} from its lead's own Thread.` }
       const edge = this.callers.resolve(apex, on.fin, false)
       if (!edge) return { refused: "unknown-fin", why: `${on.fin} isn't a ${FIN_WORD} of this Thread: agents_list names them.` }
+      const first = fins.get(edge.child)
+      if (first !== undefined) return { refused: "invalid", why: duplicate(first, index) }
+      fins.set(edge.child, index)
       if (edge.closedAt !== undefined || this.states.stateOf(edge).kind === "ended") idle.push(edge.name)
       else items.push({ kind: "fin", fin: edge.child, name: edge.name })
     }

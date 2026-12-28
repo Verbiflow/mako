@@ -286,6 +286,10 @@ try {
         assert.equal(result.isError, true)
         assert.match(JSON.stringify(result.content), hint)
       }
+      await invalid("wait", { action: "cancel", on: [{ fin: "worker" }], seconds: 1 }, /cancel.*on/)
+      await invalid("wait", { action: "list", at: "now" }, /list.*at/)
+      await invalid("wait", { action: "hold", returnWhen: "all" }, /hold.*returnWhen/)
+      await invalid("wait", { on: [{ run: "marker" }] }, /description/)
       await invalid("wait", { ...start, seconds: 30, run: "npm test" }, /Unrecognized key.*run/)
       await invalid("wait", { ...start, on: [{ fin: "worker", run: "npm test" }] }, /one event per object/)
       await invalid("wait", { ...start, on: [{ run: "npm test", place: "studio" }] }, /place.*on\[0\]/)
