@@ -21,8 +21,11 @@ The same quiet period governs eligible worktrees and Session records. It changes
 Increasing it does not download older history. The seven-day account sync window stays fixed.
 Journals, scratch, packages, rewind snapshots and checkpoint disposal have separate rules below.
 
-Settings saves edits in order. A change to the quiet period applies to the result of any pending
-worktree choice, so a slow preview cannot undo Keep all. If a save fails, read the policy again
+Settings sends only the choice that changed. Each host locks the shared settings file for the
+read and update, then releases the lock before previewing. Changing days in another window or
+profile cannot undo Keep all or drop another checkout's protection. The local Settings call
+requires an edit kind, so older full settings requests fail validation. This call does not cross
+the link, public API or daemon wires. If a save fails, read the policy again
 before editing because the host may have saved it before the preview failed.
 
 A second visit while a read is running shares it. A later visit reads again. The cleanup plan checks eligibility separately

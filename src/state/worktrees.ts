@@ -5,7 +5,7 @@ import { toast } from "sonner"
 import type { CheckoutHead, CheckoutHeads, LinkedCheckout } from "@mako/host/contracts/checkout-heads"
 import type { GitDiff } from "@mako/host/contracts/git-workspace-search"
 import type { GitStatus, ThreadRef } from "@/lib/types"
-import type { WorktreeRetentionSettings, WorktreeRetentionReport, ThreadWorktree, WorktreeBranch, WorktreeInventory, WorktreePull, WorktreeRemoval, WorktreeRestored, WorktreeReview, WorktreeStart, WorktreeStartPoint, WorktreeSummary, WorktreeUpdate } from "@mako/host/contracts/thread-worktrees"
+import type { WorktreeRetentionEdit, WorktreeRetentionReport, ThreadWorktree, WorktreeBranch, WorktreeInventory, WorktreePull, WorktreeRemoval, WorktreeRestored, WorktreeReview, WorktreeStart, WorktreeStartPoint, WorktreeSummary, WorktreeUpdate } from "@mako/host/contracts/thread-worktrees"
 import { getMako, hasBridge } from "@/lib/bridge"
 import { ACTION_TOAST_MS } from "@/lib/toast-duration"
 import { landedFor, removable, removedNote, type CheckoutDetail } from "@/lib/worktree-removal"
@@ -617,16 +617,13 @@ export async function archivedWithWorktree(worktree: ThreadWorktree, restore: ()
   removeAfterUndo([worktree], "Thread archived", `Its worktree goes too. ${removedNote(worktree.branch, removal.landing, summary)}`, restore)
 }
 
-// Each save writes the whole policy before a potentially slow preview. Queue edits on its result,
-// including across Settings remounts, so changing days cannot undo a pending Keep choice.
+// Keep previews in order across Settings remounts. The host merges each edit under the device lock.
 let savingRetention: Promise<WorktreeRetentionReport> | undefined
 export const readWorktreeRetention = (): Promise<WorktreeRetentionReport> => savingRetention ?? getMako().worktreeRetention()
 
-export type RetentionEdit = (settings: WorktreeRetentionSettings) => WorktreeRetentionSettings
-
-export function saveWorktreeRetention(current: WorktreeRetentionReport, edit: RetentionEdit): Promise<WorktreeRetentionReport> {
-  const base = savingRetention ?? Promise.resolve(current)
-  const next = base.then(report => getMako().setWorktreeRetention(edit(report.settings)))
+export function saveWorktreeRetention(edit: WorktreeRetentionEdit): Promise<WorktreeRetentionReport> {
+  const save = () => getMako().setWorktreeRetention(edit)
+  const next = savingRetention ? savingRetention.then(save) : save()
   savingRetention = next
   return next.finally(() => {
     if (savingRetention === next) savingRetention = undefined

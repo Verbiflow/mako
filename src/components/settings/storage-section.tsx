@@ -12,8 +12,8 @@ import { Biggest, ReclaimClasses, ReclaimHistory } from "./storage-reclaim"
 import { LocalRetention, StorageRetention } from "./storage-retention"
 import { StorageFreeUp } from "./storage-free-up"
 import { DoneBuildsLine } from "./storage-done-builds"
-import { bringBackWorktree, saveWorktreeRetention, type RetentionEdit } from "@/state/worktrees"
-import type { WorktreeRetentionReport } from "@mako/host/contracts/thread-worktrees"
+import { bringBackWorktree, saveWorktreeRetention } from "@/state/worktrees"
+import type { WorktreeRetentionEdit, WorktreeRetentionReport } from "@mako/host/contracts/thread-worktrees"
 import { localWords } from "@mako/protocol/computer-words"
 import { syncStatus, useSyncStatus } from "@/state/sync-status"
 
@@ -93,12 +93,11 @@ export function StorageSection() {
       setRetentionFailure(mend("Worktree settings weren't read", reason, "Read again", readRetention))
     })
   }, [])
-  const saveRetention = (edit: RetentionEdit) => {
-    if (!retention) return
-    void saveWorktreeRetention(retention, edit).then((next) => {
+  const saveRetention = (edit: WorktreeRetentionEdit) => {
+    void saveWorktreeRetention(edit).then((next) => {
       setRetention(next)
       setRetentionFailure(null)
-      if (next.settings.days !== retention.settings.days) settle("What can go wasn't looked at", planStorage)
+      if (edit.kind === "days") settle("What can go wasn't looked at", planStorage)
     }, (reason) => {
       // A failed preview may follow a successful write. Read back before accepting more edits.
       setRetention(null)
@@ -145,7 +144,7 @@ export function StorageSection() {
       <section>
         <h3 className="text-ui font-medium">{localWords("On this Mac")}</h3>
         {retention ? (
-          <LocalRetention days={retention.settings.days} onDays={(days) => saveRetention(settings => ({ ...settings, days }))} />
+          <LocalRetention days={retention.settings.days} onDays={(days) => saveRetention({ kind: "days", days })} />
         ) : null}
         {retentionFailure ? <MendLine mend={retentionFailure} /> : null}
 

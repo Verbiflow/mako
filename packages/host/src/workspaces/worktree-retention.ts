@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto"
 import { dirname, join, sep } from "node:path"
+import { withFileLock } from "../base/file-lock.js"
 import { diskFiles, removeTree } from "../base/physical-files.js"
 import { relativeInFolder, strictlyInside } from "../base/real-folders.js"
 import { setImmediate } from "node:timers/promises"
@@ -8,8 +9,8 @@ import { writeFileAtomically } from "@mako/lazy/atomic-file"
 import { localWords } from "@mako/protocol/computer-words"
 import type { ThreadId } from "../contracts/thread-identity.js"
 import type { ReclaimItem } from "../contracts/storage.js"
-import type { RetiredWork, ThreadWorktree, WorktreeRetentionReport, WorktreeRetentionSettings, WorktreeRetirement } from "../contracts/thread-worktrees.js"
-import { PROJECT_CHECKOUT_FILE, projectCheckoutText, worktreeCheckout } from "../contracts/thread-worktrees.js"
+import type { WorktreeRetentionEdit, RetiredWork, ThreadWorktree, WorktreeRetentionReport, WorktreeRetentionSettings, WorktreeRetirement } from "../contracts/thread-worktrees.js"
+import { editWorktreeRetention, PROJECT_CHECKOUT_FILE, projectCheckoutText, worktreeCheckout } from "../contracts/thread-worktrees.js"
 import { TreeWalks } from "./tree-walks.js"
 
 // The disk as it is (`base/physical-files.ts`): under Electron's Node, `node:fs` opens an `.asar` it meets (every
@@ -119,14 +120,19 @@ export class WorktreeRetention {
     return fins !== null && FinishedFinsSchema.parse(JSON.parse(fins)).keep ? { ...settings, finishedFins: false } : settings
   }
 
-  async configure(value: WorktreeRetentionSettings): Promise<void> {
-    const { finishedFins, ...rest } = value
-    const settings = WorktreeRetentionSettingsSchema.parse(rest)
-    await mkdir(dirname(this.#deps.file), { recursive: true, mode: 0o700 })
-    // The keep goes first: a save cut short between the two leaves more kept, never less.
-    if (finishedFins === false) await writeFileAtomically(this.#finsFile(), JSON.stringify(FinishedFinsSchema.parse({ keep: true })), { mode: 0o600 })
-    await writeFileAtomically(this.#deps.file, JSON.stringify(settings), { mode: 0o600 })
-    if (finishedFins !== false) await rm(this.#finsFile(), { force: true })
+  async configure(edit: WorktreeRetentionEdit): Promise<void> {
+    const file = this.#deps.file
+    await mkdir(dirname(file), { recursive: true, mode: 0o700 })
+    // Profiles can run separate hosts against the same file. Hold only the read and writes, never the preview.
+    await withFileLock(`${file}.edit.lock`, async () => {
+      const { finishedFins, ...rest } = editWorktreeRetention(await this.settings(), edit)
+      const settings = WorktreeRetentionSettingsSchema.parse(rest)
+      // Only an explicit mode change may release the keep. Write it first when enabling it.
+      if (edit.kind === "mode" && finishedFins === false)
+        await writeFileAtomically(this.#finsFile(), JSON.stringify(FinishedFinsSchema.parse({ keep: true })), { mode: 0o600 })
+      await writeFileAtomically(file, JSON.stringify(settings), { mode: 0o600 })
+      if (edit.kind === "mode" && finishedFins === true) await rm(this.#finsFile(), { force: true })
+    })
   }
 
   /** Finished before this, a finished Fin's or an archived Thread's install goes: a day ago, or the worktree days if shorter. */

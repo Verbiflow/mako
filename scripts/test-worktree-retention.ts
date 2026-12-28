@@ -146,12 +146,24 @@ try {
   const retention = device(".")
   const laptop = device("laptop")
   assert.equal((await laptop.settings()).days, 7)
-  await laptop.configure({ ...await laptop.settings(), days: 14 })
+  const secondProfile = device("laptop")
+  assert.deepEqual(await secondProfile.settings(), await laptop.settings())
+  await laptop.configure({ kind: "mode", mode: "preview", finishedFins: false })
+  await secondProfile.configure({ kind: "days", days: 14 })
+  assert.equal((await laptop.settings()).finishedFins, false, "a stale window only changed days")
+  await Promise.all([
+    laptop.configure({ kind: "keep", path: "/first", keep: true }),
+    secondProfile.configure({ kind: "keep", path: "/second", keep: true }),
+  ])
+  const merged = await secondProfile.settings()
+  assert.deepEqual(merged.kept.sort(), ["/first", "/second"])
+  assert.equal(merged.finishedFins, false)
+
   assert.equal((await device("laptop").settings()).days, 14)
   assert.equal((await retention.settings()).days, 7)
   await writeFile(join(root, "laptop", "settings.json"), "{")
   await assert.rejects(laptop.settings(), SyntaxError)
-  const configure = (mode: "preview" | "packages" | "checkout", days = 7) => retention.configure({ mode, days, kept: [] })
+  const configure = (mode: "packages" | "checkout") => retention.configure({ kind: "mode", mode, finishedFins: true })
   const run = () => { now += MIN_RETIREMENT_PASS_MS; return retention.run() }
   const plan = async () => (await retention.preview()).checkouts[0]!
   const dirty = await plan()
@@ -194,11 +206,13 @@ try {
     assert.match(shared.find(row => row.path === path)?.skip ?? "", /Shared/, "another spelling still holds the native checkout")
     assert.match(shared.find(row => row.path === alias)?.skip ?? "", /Shared|outside its owned root or uses a link/, "the alias is also held")
     rows.pop()
-    await retention.configure({ mode: "packages", days: 7, kept: [alias] })
+    await retention.configure({ kind: "keep", path: alias, keep: true })
     assert.match((await plan()).skip ?? "", /Explicitly kept/)
+    await retention.configure({ kind: "keep", path: alias, keep: false })
   }
-  await retention.configure({ mode: "packages", days: 7, kept: [path] })
+  await retention.configure({ kind: "keep", path, keep: true })
   assert.match((await plan()).skip ?? "", /Explicitly kept/)
+  await retention.configure({ kind: "keep", path, keep: false })
   await configure("packages")
   let inspections = 0
   onUse = async () => { if (++inspections === 2) open = [join(path, "source.ts")] }

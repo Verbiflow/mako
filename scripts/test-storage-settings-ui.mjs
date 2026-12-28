@@ -117,7 +117,7 @@ async function check() {
     await expectCalls("Only Keep all has reached the host", ["setWorktreeRetention"])
     await evaluate("saving.resolve()")
     await until(`${period}.value === "14" && ${mode}.value === "keep"`)
-    assert.deepEqual(await evaluate("writes.map(row => [row.days, row.finishedFins])"), [[7, false], [14, false]])
+    assert.deepEqual(await evaluate("writes"), [{ kind: "mode", mode: "preview", finishedFins: false }, { kind: "days", days: 14 }])
     await evaluate("window.saving = undefined")
     await expectCalls("Change days", ["setWorktreeRetention", "planStorage"])
     await evaluate(`{

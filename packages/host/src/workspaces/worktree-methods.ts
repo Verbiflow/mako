@@ -1,5 +1,5 @@
 import type { WorktreeRetention } from "./worktree-retention.js"
-import type { SavedWorktree, WorktreeRestored, WorktreeRetentionSettings, WorktreeRetentionReport } from "../contracts/thread-worktrees.js"
+import type { SavedWorktree, WorktreeRestored, WorktreeRetentionEdit, WorktreeRetentionReport } from "../contracts/thread-worktrees.js"
 import type { MethodTable } from "../base/methods.js"
 import type { ThreadWorktreeService } from "./thread-worktrees.js"
 import type { GitDiff } from "../contracts/git-workspace-search.js"
@@ -22,7 +22,7 @@ export function declareWorktreeMethods(methods: MethodTable, worktrees: ThreadWo
     return { ...preview, ...(list && { saved: list }) }
   }
   methods.handle("mako:worktree-retention", report)
-  methods.handle("mako:worktree-retention-set", async (settings: WorktreeRetentionSettings): Promise<WorktreeRetentionReport> => {
+  methods.handle("mako:worktree-retention-set", async (settings: WorktreeRetentionEdit): Promise<WorktreeRetentionReport> => {
     if (!retention) throw new Error(UNAVAILABLE)
     await retention.configure(settings)
     retention.changed()

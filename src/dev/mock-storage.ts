@@ -1,7 +1,7 @@
 import type { ReclaimClass, ReclaimItem, ReclaimOutcome, ReclaimStore, StorageBudgetSettings, StorageCollection, StoragePart, StorageReport } from "@mako/host/contracts/storage"
 import type { SnapshotBudgetSettings } from "@mako/host/contracts/snapshot-budget"
 import type { ThreadScratchSettings } from "@mako/host/contracts/thread-scratch"
-import type { SavedWorktree, WorktreeRetentionSettings } from "@mako/host/contracts/thread-worktrees"
+import { editWorktreeRetention, type SavedWorktree, type WorktreeRetentionEdit, type WorktreeRetentionSettings } from "@mako/host/contracts/thread-worktrees"
 import { ThreadIdSchema } from "@mako/host/contracts/thread-identity"
 
 const GB = 1024 ** 3
@@ -138,8 +138,8 @@ export function mockStorage() {
       return { settings: scratch, at: Date.now(), everyMs: HOUR, entries: [] }
     },
     worktreeRetention: async () => ({ settings: worktrees, everyMs: HOUR, minimumPassMs: 600_000, repositoryFetches: 0, at: Date.now(), checkouts: [], saved }),
-    setWorktreeRetention: async (next: WorktreeRetentionSettings) => {
-      worktrees = next
+    setWorktreeRetention: async (edit: WorktreeRetentionEdit) => {
+      worktrees = editWorktreeRetention(worktrees, edit)
       return { settings: worktrees, everyMs: HOUR, minimumPassMs: 600_000, repositoryFetches: 0, at: Date.now(), checkouts: [], saved }
     },
     bringBackWorktree: async (path: string) => {
