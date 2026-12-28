@@ -161,6 +161,15 @@ try {
   assert.equal(calls, 2)
   assert.equal(await restarted.recovery("replacement"), "refused")
   assert.equal(await restarted.recovery("startup"), "uncertain")
+  assert.match((await restarted.signIn("replacement"))?.detail ?? "", /refused/)
+  assert.match((await restarted.signIn("startup"))?.detail ?? "", /confirm/)
+  const expired = { revision: "expired", fingerprint: "cached", expiresAt: now - 1 }
+  const cached = await restarted.nativeUsage("local", expired, async claim => {
+    assert.ok(await claim())
+    return { status: "ok", windows: [] }
+  }, async () => expired)
+  assert.equal(cached?.status, "missing-credentials")
+  assert.equal(await probes.held("cached"), true)
   let originalPair = true
   await restarted.read("local", "before", "rotated", async () => {
     originalPair = false

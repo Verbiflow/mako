@@ -495,8 +495,10 @@ async function usageForDir(dir: string, probes?: UsageProbes): Promise<AccountUs
   }
   if (!auth.accessToken) return { status: "missing-credentials" }
   const expiry = jwtExpiry(auth.accessToken)
-  if (auth.fingerprint && expiry && Date.parse(expiry) <= Date.now() && await probes?.needsSignIn(auth.fingerprint))
-    return { status: "missing-credentials" }
+  if (auth.fingerprint && expiry && Date.parse(expiry) <= Date.now()) {
+    const recovery = await probes?.signIn(auth.fingerprint)
+    if (recovery) return recovery
+  }
   return chatGptUsage(auth.accessToken, auth.accountId, "Codex")
 }
 
@@ -537,7 +539,8 @@ async function accountUsage(root: AccountRoot, processes: DiscoveryProcesses, pr
   // Codex can save a new pair before failing to report the limits.
   const usage = await usageForDir(dir, probes)
   if (usage.status !== "stale-token") return usage
-  if (fingerprint && (probes.mayRefresh?.(fingerprint) === false || (await probes.held(fingerprint) && !await probes.needsSignIn(fingerprint)))) return usage
+  if (fingerprint && (probes.mayRefresh?.(fingerprint) === false || await probes.held(fingerprint)))
+    return await probes.signIn(fingerprint) ?? usage
   return { status: "missing-credentials" }
 }
 

@@ -108,6 +108,18 @@ export class UsageProbes {
     return !!await this.recovery(fingerprint)
   }
 
+  async signIn(fingerprint: string): Promise<AccountUsage | null> {
+    const reason = await this.recovery(fingerprint)
+    if (!reason) return null
+    const detail = {
+      uncertain: "The harness didn’t confirm renewal. Sign in again to replace this login.",
+      refused: "The harness refused renewal. Sign in again to replace this login.",
+      replaced: "This login was replaced. Sign in again to renew it.",
+      transferred: "This login was transferred. Sign in again to renew it here.",
+    }[reason]
+    return { status: "missing-credentials", detail }
+  }
+
   private file(fingerprint: string): string {
     if (!/^[a-zA-Z0-9_-]+$/.test(fingerprint)) throw new Error("Invalid sign-in fingerprint")
     return join(this.folder, fingerprint + ".json")
@@ -119,7 +131,7 @@ export class UsageProbes {
   }
 
   /** Some harnesses report usage only by starting a process that can rotate the grant. */
-  async nativeUsage(dir: string, pair: NativePair, start: PrepareProbe, inspect: () => Promise<NativePair | null>): Promise<AccountUsage | null> {
+  async nativeUsage(dir: string, pair: NativePair, start: PrepareProbe, inspect: () => Promise<{ revision?: string } | null>): Promise<AccountUsage | null> {
     const current = async () => (await inspect())?.revision === pair.revision
     const expired = () => pair.expiresAt !== undefined && pair.expiresAt <= Date.now()
     const result = await this.prepare(dir, pair.revision, pair.fingerprint, async claim => {
@@ -129,9 +141,7 @@ export class UsageProbes {
     }, current)
     if (result?.status === "ok") return result
     if (!await current()) return null
-    if (expired() && await this.needsSignIn(pair.fingerprint))
-      return { status: "missing-credentials" }
-    return result
+    return expired() ? await this.signIn(pair.fingerprint) ?? result : result
   }
 
   async read(dir: string, revision: string, fingerprint: string, start: () => Promise<AccountUsage | null>, current?: () => Promise<boolean>): Promise<AccountUsage | null> {
