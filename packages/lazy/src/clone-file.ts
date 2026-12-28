@@ -29,8 +29,8 @@ const exclusive = constants.COPYFILE_FICLONE | constants.COPYFILE_EXCL
 const temporary = (to: string) => join(dirname(to), `.copy-${randomUUID()}`)
 const cloning = (from: string, part: string) => ["-c", resolve(from), resolve(part)]
 
-function canCopyInstead(error: unknown): boolean {
-  return error instanceof Error && "code" in error &&
+function canCopyInstead(error: Error): boolean {
+  return "code" in error &&
     (error.code === "EPERM" || error.code === "ENOTSUP" || error.code === "EXDEV" || error.code === "ENOSYS")
 }
 
@@ -45,7 +45,7 @@ export async function cloneFile(from: string, to: string, files = promises): Pro
       await files.link(part, to)
       return
     } catch (error) {
-      if (!canCopyInstead(error)) throw error
+      if (!(error instanceof Error) || !canCopyInstead(error)) throw error
       // A Finder lock can be copied too. Clear it only on our discarded copy.
       await run("/usr/bin/chflags", ["nouchg", resolve(part)]).catch(() => undefined)
     } finally {
@@ -81,7 +81,7 @@ export function cloneFileSync(from: string, to: string): void {
       linkSync(part, to)
       return
     } catch (error) {
-      if (!canCopyInstead(error)) throw error
+      if (!(error instanceof Error) || !canCopyInstead(error)) throw error
       if (existsSync(part)) runSync("/usr/bin/chflags", ["nouchg", resolve(part)])
     } finally {
       rmSync(part, { force: true })
