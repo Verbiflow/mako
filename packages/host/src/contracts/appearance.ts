@@ -98,10 +98,13 @@ export const BACKGROUNDS = [
   { id: "aurora", name: "Aurora", moves: true },
   // Still: its lines are a mask, which the compositor redrew every frame it rolled (12% of a core).
   { id: "swell", name: "Swell", moves: false },
+  { id: "golden-gate", name: "Golden Gate", moves: false },
+  { id: "fjord", name: "Fjord", moves: false },
+  { id: "isles", name: "Isles", moves: false },
 ] as const
 export type BackgroundId = (typeof BACKGROUNDS)[number]["id"]
 const DEFAULT_BACKGROUND: BackgroundId = "engraving"
-const BackgroundSchema = z.lazy(() => z.enum(["engraving", "moonlit", "tide", "still", "aurora", "swell"] satisfies BackgroundId[]))
+const BackgroundSchema = z.lazy(() => z.enum(BACKGROUNDS.map(({ id }) => id)))
 
 /** The background `appearance` names, today's engraving for none or one this build doesn't know. */
 export function appearanceBackground(appearance: { background?: string } | null | undefined): BackgroundId {
@@ -143,12 +146,12 @@ export const LOOKS = [
   { name: "Driftwood", theme: "Driftwood", background: "engraving", sidebar: "glass" },
   { name: "Ink", theme: "Ink", background: "still", sidebar: "glass" },
   { name: "Dusk", theme: "Dusk", background: "aurora", sidebar: "glass" },
-  { name: "Coral", theme: "Coral", background: "swell", sidebar: "glass" },
+  { name: "Coral", theme: "Coral", background: "golden-gate", sidebar: "glass" },
   { name: "Lagoon", theme: "Lagoon", background: "tide", sidebar: "glass" },
   { name: "Iris", theme: "Iris", background: "aurora", sidebar: "glass" },
   { name: "Honey", theme: "Honey", background: "engraving", sidebar: "glass" },
-  { name: "Fern", theme: "Fern", background: "still", sidebar: "glass" },
-  { name: "Orchid", theme: "Orchid", background: "moonlit", sidebar: "glass" },
+  { name: "Fern", theme: "Fern", background: "fjord", sidebar: "glass" },
+  { name: "Orchid", theme: "Orchid", background: "isles", sidebar: "glass" },
 ] as const satisfies readonly { name: string; theme: string; background: BackgroundId; sidebar: SidebarLook }[]
 export type Look = (typeof LOOKS)[number]
 

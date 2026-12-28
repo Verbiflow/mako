@@ -79,7 +79,6 @@ export function ThemePicker({ appearance, saved, onChoose, onSave, onUndo, sideb
               onPreview={() => previewAppearance({ theme: card.theme, background: card.background, sidebar: card.sidebar })}
               onChoose={() => choose(card)}
               onForget={card.builtIn || card.unsaved ? undefined : () => forget(card)}
-              wide
             >
               <Miniature mode={light ? card.theme.light : card.theme.dark} background={selected ? background : card.background} sidebar={selected ? sidebar : card.sidebar} />
             </Tile>
@@ -208,7 +207,7 @@ function Tiles({ label, children }: { label: string; children: ReactNode }) {
       role="listbox"
       aria-label={label}
       aria-orientation="horizontal"
-      className={label === "Theme" ? "theme-grid grid gap-3" : "flex flex-wrap gap-2"}
+      className={cn("grid gap-3", label === "Theme" ? "theme-grid" : "background-grid")}
       onKeyDown={keys}
       onPointerLeave={endPreview}
       onBlur={(event) => {
@@ -220,7 +219,7 @@ function Tiles({ label, children }: { label: string; children: ReactNode }) {
   )
 }
 
-function Tile({ name, title, selected, first = false, onPreview, onChoose, onForget, wide = false, children }: {
+function Tile({ name, title, selected, first = false, onPreview, onChoose, onForget, children }: {
   name: string
   title: string
   selected: boolean
@@ -229,8 +228,6 @@ function Tile({ name, title, selected, first = false, onPreview, onChoose, onFor
   onPreview: () => void
   onChoose: () => void
   onForget?: () => void
-  /** A look's card, wider than a background's tile. */
-  wide?: boolean
   children: ReactNode
 }) {
   return (
@@ -253,12 +250,11 @@ function Tile({ name, title, selected, first = false, onPreview, onChoose, onFor
           onForget()
         }
       }}
-      className={cn("group flex cursor-pointer flex-col items-center gap-1 outline-none", wide ? "min-w-0" : "w-16")}
+      className="group flex min-w-0 cursor-pointer flex-col items-center gap-1 outline-none"
     >
       <span
         className={cn(
-          "flex overflow-hidden outline-offset-2 group-focus-visible:outline-2 group-focus-visible:outline-sea",
-          wide ? "h-14 w-full" : "size-12",
+          "flex h-14 w-full overflow-hidden outline-offset-2 group-focus-visible:outline-2 group-focus-visible:outline-sea",
           selected ? "outline-2 outline-foreground" : "outline-1 outline-hairline group-hover:outline-ring"
         )}
       >

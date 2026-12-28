@@ -204,9 +204,9 @@ drawn in the diff's `--removed`; that hue is a removed line.
 
 ## Theme choices
 
-Settings › Appearance offers twelve palettes. Coral pairs terracotta with waves, Lagoon puts jade over blue water,
-Iris lights violet over indigo, Honey warms the engraving with amber, Fern uses greens on a still field and Orchid
-sets rose against a silver sea. The original six palettes and the default stay the same. Each palette has light and
+Settings › Appearance offers twelve palettes. Coral pairs terracotta with Golden Gate, Lagoon puts jade over blue water,
+Iris lights violet over indigo, Honey warms the engraving with amber, Fern colours the cliffs of Fjord green and
+Orchid sets rose against the surf of Isles. The original six palettes and the default stay the same. Each palette has light and
 dark colours. Mode switches between them or follows the system.
 
 A saved palette keeps its colours if a new built-in shares its name. The picker marks that copy as custom.
@@ -217,3 +217,13 @@ to preview in one window. Click or press Enter to apply the theme. The check mar
 Glass keeps one still scene behind the desk. Where supported, only the title bar blurs that scene. Reduce
 transparency turns off the blur and defaults to Solid. An explicit Glass choice keeps the still scene.
 The picker adds no animation and the empty Thread respects Reduce motion.
+
+### Landscape backgrounds
+
+Choose Golden Gate, Fjord or Isles under Customize to pair that scene with any palette. A stored choice keeps
+its background until the person picks another one or resets the theme. The original ocean stays the default.
+
+The three still engravings carry the fin in the water. Their ink follows the palette, with a separate, quieter
+tint behind messages and both rails on Glass. The whole width fits a narrow empty Thread. Wider crops anchor on
+the fin. Only the small WebP previews load in the picker. A scene shares its full print between the empty
+Thread and Glass, without a second animation layer or input listeners.
