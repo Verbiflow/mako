@@ -158,6 +158,17 @@ try {
   await sync.setOfflineRenewal(prior.approval, true)
   assert.equal(staged, 1)
   enrolled = "first"
+  const cancelling = (await sync.check()).offlineRenewals?.[0]
+  assert.ok(cancelling)
+  const beforeCancel = await current()
+  lost = true
+  const stagedChoice = (await sync.setOfflineRenewal(cancelling.approval, true)).offlineRenewals?.[0]
+  assert.ok(stagedChoice?.pending === "enable")
+  assert.equal(renewals[0]?.state, "staged")
+  await sync.setOfflineRenewal(stagedChoice.approval, false)
+  assert.equal(renewals.length, 0)
+  assert.ok(await current() === beforeCancel)
+  console.log("ok  cancelling an unconfirmed transfer keeps the original source login")
   const again = (await sync.check()).offlineRenewals?.[0]
   assert.ok(again)
   assert.ok((await sync.setOfflineRenewal(again.approval, true)).offlineRenewals?.[0]?.enabled)
