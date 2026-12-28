@@ -305,6 +305,10 @@ try {
       ]
       for (const args of valid) await client.callTool({ name: "wait", arguments: args })
       assert.deepEqual(handed, valid, "all wait modes keep their arguments")
+      const keyless = { ...start, on: [{ run: "marker" }] }
+      for (let i = 0; i < 2; i++) await client.callTool({ name: "wait", arguments: keyless })
+      const keys = handed.slice(-2).map((args) => z.object({ clientKey: z.string().min(1) }).parse(args).clientKey)
+      assert.notEqual(keys[0], keys[1], "transport retries keep a key, separate legacy calls stay separate")
     } finally {
       await client.close()
     }

@@ -806,7 +806,8 @@ action any other way ends the landing the same way. Tests: `npm run test:pull-la
 
 `wait` leaves a Fin that isn't at work out of a wait on other things and waits on the rest, naming the Fin it left
 out (`notWaitedOn`); a wait on such Fins alone is refused, as one that could never end. Its `clientKey` is optional:
-without one, each start is a wait of its own (`test-turn-waits-engine.ts`).
+without one, each start is a wait of its own (`test-turn-waits-engine.ts`). MCP supplies a key for that
+one invocation so a transport retry can recover it. A separate tool call needs an explicit key to match it.
 When a retry finds a stored wait, only a still-armed wait promises a wake.
 A cancelled wait returns `cancelled`. A fired wait returns `already-done`
 with the events it met. A deadline can leave work unfinished. Retrying a

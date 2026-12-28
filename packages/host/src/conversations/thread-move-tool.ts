@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto"
 import { waitInputError } from "./wait-admission.js"
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { z } from "zod"
@@ -381,7 +382,10 @@ export function registerThreadTools(server: McpServer, door: ThreadToolDoor, rol
     const { mcp } = tool
     server.registerTool(mcp.name, { description: mcp.description, inputSchema: threadToolSchema(tool), annotations: mcp.annotations, ...toolMeta(mcp.name) }, async (input) => {
       try {
-        const answer = await door.invoke(tool.channel, [door.caller(), ToolArgumentsSchema.parse(input)])
+        const args = ToolArgumentsSchema.parse(input)
+        // A transport retry of this call keeps its key. A new call from a legacy client gets a new one.
+        if (tool.channel === "mako:turn-wait" && (args.action ?? "start") === "start") args.clientKey ??= randomUUID()
+        const answer = await door.invoke(tool.channel, [door.caller(), args])
         return { ...(answer.refused !== undefined && { isError: true }), content: [{ type: "text" as const, text: threadToolText(answer) }] }
       } catch (error) {
         return { isError: true, content: [{ type: "text" as const, text: error instanceof Error ? error.message : String(error) }] }
