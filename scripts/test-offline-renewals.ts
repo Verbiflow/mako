@@ -31,6 +31,8 @@ let staged = 0
 let lost = true
 let failRead = false
 let failWrite = false
+let withdrawals = 0
+let legacyRenewals = false
 let mine: string | null = null
 let renewals: NonNullable<DeviceSignInsRead["renewals"]> = []
 let enrolled = "first"
@@ -56,7 +58,9 @@ const make = () => new CloudSignInSync({
       return { mine, revision: mine, peers: [], ...(compatible && { renewals: structuredClone(renewals) }) }
     },
     publishDeviceSignIns: async write => {
+      if (!compatible && write.renewals !== undefined) legacyRenewals = true
       if (failWrite) throw new Error("Not delivered")
+      if (write.renewals?.length === 0) withdrawals++
       assert.equal(write.expected, mine)
       assert.ok(!JSON.stringify(write.entries).match(/"refresh_token":"[^"]+"/))
       mine = write.revision
@@ -75,6 +79,7 @@ try {
   const enrollment = (await sync.check()).enrollment
   assert.ok(enrollment)
   assert.equal((await sync.share(true, enrollment)).offlineRenewals, undefined)
+  assert.equal(legacyRenewals, false)
   compatible = true
   const old = (await sync.check()).offlineRenewals?.[0]
   assert.ok(old && !old.enabled)
@@ -116,6 +121,12 @@ try {
     clock.mock.restore()
   }
   assert.ok((await current()).includes(next))
+  const priorIdentity = renewals[0]!.entry.id
+  renewals[0]!.entry.id = randomUUID()
+  await sync.check()
+  assert.equal(withdrawals, 0)
+  assert.equal(renewals.length, 1)
+  renewals[0]!.entry.id = priorIdentity
   renewals[0]!.state = "held"
   const held = (await sync.check()).offlineRenewals?.[0]
   assert.ok(held?.reconnect)
@@ -134,6 +145,7 @@ try {
   lost = true
   assert.equal((await sync.check()).offlineRenewals?.[0]?.pending, "disable")
   assert.equal(renewals.length, 0)
+  assert.equal(withdrawals, 1)
   sync.stop()
   sync = make()
   assert.equal((await sync.current()).offlineRenewals?.[0]?.pending, "disable")
@@ -171,6 +183,7 @@ try {
   reachable = true
   await sync.check()
   assert.ok(released)
+  assert.ok(withdrawals >= 2, "global withdrawal also explicitly releases the renewal set")
   assert.equal(capability.usageProbes?.mayRefresh?.(machineGrant), true)
   console.log("ok  machine ownership survives offline withdrawal and restart until disconnect")
   console.log("ok  explicit grant, old gateway, replacement, lost reply, restart, owner CAS, hold, withdrawal and enrollment")

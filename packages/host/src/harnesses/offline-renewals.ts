@@ -96,6 +96,8 @@ export class OfflineRenewals {
       choices.set(approval, receipt)
     }
     if (!held.renewals && this.receipts.some(row => row.enrollment === enrollment)) throw new Error("Renewal support unavailable")
+    if (held.renewals?.some(remote => !this.receipts.some(row => row.enrollment === enrollment && row.grant === remote.grant)))
+      throw new Error("Unrecognized renewal grant")
     let changed = false
     for (const receipt of this.receipts) {
       if (receipt.enrollment !== enrollment) continue
@@ -120,7 +122,7 @@ export class OfflineRenewals {
       const write = adapter.writeAccess.bind(adapter)
       const env = await capability.accountEnv(account, childProcessEnv(process.env))
       const chain = await cloud.chain(env)
-      if (!chain) continue
+      if (!chain) throw new Error("The local credential changed")
       const token = cloud.mirror.token(chain.payload)
       const access = digest(signIn.payload)
       // A re-login between the list and chain reads must not attach a new grant to stale access.
@@ -146,9 +148,9 @@ export class OfflineRenewals {
         renewals.push({ index, grant, stage: token })
       } else {
         const next = remote.entry
-        if (next.id !== id || next.account !== account || next.signIn.harness !== harness || next.kind !== kind || (token && remote.state !== "staged")) continue
+        if (next.id !== id || next.account !== account || next.signIn.harness !== harness || next.kind !== kind || (token && remote.state !== "staged")) throw new Error("Renewal grant changed")
         const identity = adapter.identity(next.signIn.payload)
-        if (!identity || identity.kind !== kind || identity.expiresAt !== next.signIn.expiresAt || digest([harness, kind, identity.principal]) !== id) continue
+        if (!identity || identity.kind !== kind || identity.expiresAt !== next.signIn.expiresAt || digest([harness, kind, identity.principal]) !== id) throw new Error("Renewal identity changed")
         const updated = digest(identity.payload)
         if (token || access !== updated) {
           // Save both sides of the CAS. A crash before or after the native write can resume from either.
@@ -178,6 +180,9 @@ export class OfflineRenewals {
     }
     this.#choices = choices
     if (withdrawing) await save()
-    return { entries, renewals }
+    // Omission keeps the legacy shape. An explicit empty list means a negotiated
+    // withdrawal of the last grant, never an incomplete read or failed preparation.
+    const replace = renewals.length || held.renewals?.length
+    return { entries, ...(replace && { renewals }) }
   }
 }

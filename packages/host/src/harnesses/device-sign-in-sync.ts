@@ -36,7 +36,7 @@ export class DeviceSignInSync {
   async withdraw(): Promise<void> {
     const held = await this.#store.deviceSignIns("mine")
     // Also fence an in-flight first publication that hasn't reached the gateway yet.
-    if (held) await this.#publish(held.mine, [])
+    if (held) await this.#publish(held.mine, [], held.renewals ? [] : undefined)
   }
 
   async check(
@@ -72,7 +72,7 @@ export class DeviceSignInSync {
     const fingerprint = createHash("sha256").update(JSON.stringify([entries, renewals])).digest("hex")
     if (this.#sent?.revision === expected && this.#sent.fingerprint === fingerprint) return
     const revision = randomUUID()
-    const write = DeviceSignInsWriteSchema.parse({ revision, expected, entries, ...(renewals?.length && { renewals }) })
+    const write = DeviceSignInsWriteSchema.parse({ revision, expected, entries, ...(renewals !== undefined && { renewals }) })
     // Save the proposed revision before dispatch. After an uncertain outcome the next read proves whether it landed.
     this.#sent = { revision, fingerprint }
     await this.#store.publishDeviceSignIns(write)
