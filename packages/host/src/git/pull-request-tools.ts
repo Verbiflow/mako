@@ -3,7 +3,7 @@ import { readFile } from "node:fs/promises"
 import { basename, join, relative, resolve, sep } from "node:path"
 import { z } from "zod"
 import { MERGE_METHODS, PULL_REQUEST_WRITING, type MergeMethod } from "../contracts/git-actions.js"
-import { landPullRequest, mergePullRequest, namedStatus, openedSentence, openPullRequest, plural, pullRequestReport, pushCommit, rerunFailedChecks, type Landing, type PersonOf, type PullRequestDraft, type PullRequestReport } from "./pull-requests.js"
+import { landPullRequest, mergePullRequest, namedStatus, openedSentence, openPullRequest, plural, pullRequestReport, pushCommit, rerunFailedChecks, statusIssue, type Landing, type PersonOf, type PullRequestDraft, type PullRequestReport } from "./pull-requests.js"
 import { mergeQueueRequired, unqueuePull } from "./github.js"
 import { githubRepository } from "../contracts/projects.js"
 import { PullBases } from "./pull-base.js"
@@ -263,17 +263,28 @@ export function pullRequestTools(deps: Deps): PullRequestTools {
           throw new Error(`Several repositories could own ${target}. Call pull_request_status with the same arguments and set repository to the folder matching its GitHub URL. Choose one of ${place.repositories.map(each => each.name).join(", ")}.`)
         }
         const named = place.repositories.length > 1 ? { repository: one.name } : {}
-        const read = await namedStatus(one.root, { number, logs, checks, log })
+        const target = { ...options, repository: one.name }
+        const read = await namedStatus(one.root, { number, logs, checks, log }).catch(async (error: unknown) => {
+          throw new Error(await toolText({ ...target, ...statusIssue(error) }))
+        })
+        if (read.reason) {
+          const text = await toolText({ ...target, ...read })
+          if (log) throw new Error(text)
+          return text
+        }
         if (number === undefined) return toolText({ ...named, ...read.log })
         return answered(conversationId, options, { ...named, ...read })
       }
       const one = meant(place, repository)
-      if (one && place.repositories.length === 1) return answered(conversationId, options, await report(one, logs, checks))
+      const readBranch = (each: ReachableRepository) => report(each, logs, checks).catch(async (error: unknown) => {
+        throw new Error(await toolText({ ...options, repository: each.name, ...statusIssue(error) }))
+      })
+      if (one && place.repositories.length === 1) return answered(conversationId, options, await readBranch(one))
       if (one) {
         const others = place.repositories.filter((other) => other !== one).map((other) => other.name)
-        return answered(conversationId, options, { repository: one.name, ...await report(one, logs, checks), otherRepositories: others })
+        return answered(conversationId, options, { repository: one.name, ...await readBranch(one), otherRepositories: others })
       }
-      const reports = await Promise.all(place.repositories.map(async (each) => ({ repository: each.name, ...await report(each, logs, checks) })))
+      const reports = await Promise.all(place.repositories.map(async (each) => ({ repository: each.name, ...await readBranch(each) })))
       return answered(conversationId, options, { projectFolder: place.folder, repositories: reports })
     },
     async open(conversationId, { repository, ...draft }) {

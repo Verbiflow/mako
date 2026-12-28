@@ -1,7 +1,8 @@
 import { readdir, readFile } from "node:fs/promises"
 import { join } from "node:path"
 import { clipTemplate, MERGE_METHODS, pullBaseFor, pullMergeReason, pullSetupReason, type MergeMethod } from "../contracts/git-actions.js"
-import type { CheckSummary, PullRequest } from "../contracts/git-workspace-search.js"
+import { GitHubRateLimitError, GitHubRepositoryLookupError, GitHubSignInLocked } from "./github-reads.js"
+import type { CheckSummary, GitHubStatus, PullRequest } from "../contracts/git-workspace-search.js"
 import {
   createPull,
   editPull,
@@ -328,10 +329,43 @@ export async function rerunFailedChecks(git: Git, cwd: string): Promise<number> 
   return runs.length
 }
 
-export interface PullRequestReport {
+interface StatusIssue {
+  github: string
+  reason: "setup" | "auth" | "missing-reference" | "rate-limited" | "unavailable"
+  next: string
+  retryAt?: number
+}
+
+function setupIssue(status: GitHubStatus): StatusIssue | undefined {
+  const github = pullSetupReason(status)
+  if (!github) return
+  const reason = status.limited ? "rate-limited" : status.repoLookup ? "unavailable" : status.installed && !status.authenticated ? "auth" : "setup"
+  const retryAt = (status.limited ?? status.repoLookup ?? status.locked)?.until
+  const next = retryAt
+    ? "Retry pull_request_status with the same arguments after the deadline."
+    : "Once GitHub access is ready, retry pull_request_status with the same arguments."
+  return { github, reason, retryAt, next }
+}
+
+/** Only known signals identify a missing reference. Never quote command output in an agent's error. */
+export function statusIssue(error: unknown): StatusIssue {
+  const cause = error instanceof Error && error.cause !== undefined ? error.cause : error
+  if (cause instanceof GitHubRateLimitError || cause instanceof GitHubRepositoryLookupError) {
+    const reason = cause instanceof GitHubRateLimitError ? "rate-limited" : cause instanceof GitHubSignInLocked ? "auth" : "unavailable"
+    return { github: cause.message, reason, retryAt: cause.retryAt, next: "Retry pull_request_status with the same arguments after the deadline." }
+  }
+  const stderr = cause instanceof Error && "stderr" in cause ? String(cause.stderr) : ""
+  if (/HTTP 40[13]|bad credentials|gh auth login|resource not accessible/i.test(stderr)) {
+    return { reason: "auth", github: "GitHub refused this read.", next: "Check the GitHub login and repository permissions before retrying pull_request_status." }
+  }
+  if (/HTTP 404|could not resolve to a PullRequest|no (?:workflow )?run found|no job found/i.test(stderr)) {
+    return { reason: "missing-reference", github: "GitHub could not find this reference or it is hidden from this login.", next: "Check the repository, number or log ID and read access before calling pull_request_status again." }
+  }
+  return { reason: "unavailable", github: "GitHub did not return a usable response.", next: "Check connectivity and retry pull_request_status later with the same arguments." }
+}
+
+export interface PullRequestReport extends Partial<StatusIssue> {
   branch: string | null
-  /** Why GitHub can't be used here. */
-  github?: string
   uncommittedFiles: number
   pullRequest?: {
     number: number
@@ -347,7 +381,7 @@ export interface PullRequestReport {
     mergeable: PullRequest["mergeable"]
     merge: string
     reviewComments?: { at: string; comments: string[] }[]
-    failedLogs?: { workflow: string; url: string; log: string }[] | string
+    failedLogs?: ({ workflow: string; url: string; log: string; run?: number } & Partial<StatusIssue>)[] | string
   }
   /** With no pull request open: what opening one would do, or what's in the way. */
   opening?: {
@@ -405,10 +439,10 @@ function threadLines(threads: ReviewThread[]) {
 export async function pullRequestReport(git: Git, cwd: string, options: { startedFrom?: string | null; logs?: boolean; checks?: "all" } = {}): Promise<PullRequestReport> {
   const [status, branch, left] = await Promise.all([githubStatus(cwd), branchOf(git, cwd), uncommitted(git, cwd)])
   const report: PullRequestReport = { branch: branch || null, uncommittedFiles: left }
-  const reason = pullSetupReason(status)
-  if (reason) return { ...report, github: reason }
+  const issue = setupIssue(status)
+  if (issue) return { ...report, ...issue }
   if (!branch) return report
-  const pull = await pullForBranch(cwd)
+  const pull = (await pullSnapshot(cwd, undefined, { reportFailures: true }))?.pull
   if (pull?.state === "open") {
     const [remote, threads] = await Promise.all([pushedRef(git, cwd, branch), status.repo ? openReviewThreads(cwd, status.repo, pull.number) : null])
     const unpushed = remote ? await count(git, cwd, `${remote}..HEAD`) : null
@@ -457,8 +491,7 @@ function pullView(pull: PullRequest, threads: ReviewThread[] | null, checks: "al
 
 type LogTarget = { job: number } | { run: number }
 
-interface NamedStatus {
-  github?: string
+interface NamedStatus extends Partial<StatusIssue> {
   pullRequest?: PullView & { head: string; headCommit?: string }
   log?: LogTarget & ({ log: string } | { state: "running"; next: string })
 }
@@ -466,14 +499,10 @@ interface NamedStatus {
 /** A number and a log can be requested together. Check the repository and login once for both. */
 export async function namedStatus(cwd: string, options: { number?: number; logs?: boolean; checks?: "all"; log?: LogTarget }): Promise<NamedStatus> {
   const status = await githubStatus(cwd)
-  const reason = pullSetupReason(status)
-  if (reason) {
-    if (options.log) throw new Error(reason)
-    return { github: reason }
-  }
+  const issue = setupIssue(status)
+  if (issue) return issue
   const { number, log } = options
-  const snapshot = number === undefined ? null : await pullSnapshot(cwd, number)
-  if (number !== undefined && !snapshot) throw new Error(`${status.repo ?? "This repository"} has no pull request #${number} that gh could read. A pull request of another repository is read from a checkout of that repository.`)
+  const snapshot = number === undefined ? null : await pullSnapshot(cwd, number, { reportFailures: true })
   const report: NamedStatus = {}
   if (log) report.log = await namedLog(cwd, log, snapshot?.pull)
   if (!snapshot) return report
@@ -510,13 +539,16 @@ async function namedLog(cwd: string, target: LogTarget, pull?: PullRequest): Pro
 }
 
 async function failedLogs(cwd: string, branch: string, commit: string): Promise<PullView["failedLogs"]> {
-  const runs = await failedRuns(cwd, branch, commit)
+  const runs = await failedRuns(cwd, branch, commit, { reportFailures: true })
   if (!runs.length) return "No GitHub Actions run failed on the pushed commit. A failing check from another service has its link in checks."
-  return Promise.all(runs.slice(0, LOG_RUNS).map(async (run) => ({
-    workflow: run.workflow,
-    url: run.url,
-    log: await failedRunLog(cwd, run.id, LOG_LINES).catch((error) => `Couldn't read its log: ${error instanceof Error ? error.message : String(error)}`),
-  })))
+  return Promise.all(runs.slice(0, LOG_RUNS).map(async ({ id, workflow, url }) => {
+    try {
+      return { workflow, url, log: await failedRunLog(cwd, id, LOG_LINES) }
+    } catch (error) {
+      const issue = statusIssue(error)
+      return { workflow, url, run: id, log: issue.github, ...issue }
+    }
+  }))
 }
 
 /** One line for what opening or updating did, as the agent and a toast both say it. */
