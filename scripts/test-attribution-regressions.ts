@@ -2247,6 +2247,46 @@ test("a mark for a different path leaves a named writer alone, but a competing c
   assert.equal(attribute(change, evidence).certainty, "ambiguous")
 })
 
+test("a report on another path leaves a named writer alone until the call changes its target", () => {
+  const evidence = new Evidence()
+  const change = { path: "/w/a", kind: "modify" as const, changedAt: 1000 }
+  evidence.mark({ session: "one", thread: "one", kind: "call", id: "first", edge: "start", at: 900, named: [change.path] })
+  const author = attribute(change, evidence)
+  assert.equal(author.certainty, "named")
+  evidence.takeReaches()
+  const report = (effect: ReportedEffect) => {
+    evidence.report({ session: "two", thread: "two", call: "second", startedAt: 950, status: "running", effects: [effect] })
+    return evidence.takeReaches()
+  }
+  const other = report({ kind: "modify", path: "/w/b" })
+  assert.ok(!other.some((reach) => reaches(reach, change, author)))
+  assert.ok(other.some((reach) => reaches(reach, change, null)))
+  assert.ok(report({ kind: "modify", path: change.path }).some((reach) => reaches(reach, change, author)))
+  assert.equal(attribute(change, evidence).certainty, "ambiguous")
+  assert.ok(report({ kind: "modify", path: "/w/b" }).some((reach) => reaches(reach, change, author)))
+  assert.deepEqual(attribute(change, evidence), author)
+  assert.ok(report({ kind: "command", command: "python3 generate.py" }).some((reach) => reaches(reach, change, author)))
+})
+
+test("a proven write still sees a second writer and both sides of a competing rename", () => {
+  const evidence = new Evidence()
+  const change = { path: "/w/b", from: "/w/a", kind: "rename" as const, changedAt: 1000 }
+  const report = (session: string, effect: ReportedEffect) =>
+    evidence.report({ session, thread: session, call: "move", startedAt: 950, status: "running", effects: [effect] })
+  const move = { kind: "rename" as const, from: "/w/a", to: "/w/b" }
+  report("one", move)
+  const author = attribute(change, evidence)
+  assert.equal(author.certainty, "exact")
+  evidence.takeReaches()
+  report("two", { kind: "modify", path: "/w/c" })
+  assert.ok(!evidence.takeReaches().some((reach) => reaches(reach, change, author)))
+  report("two", { kind: "rename", from: "/w/a", to: "/w/c" })
+  assert.ok(evidence.takeReaches().some((reach) => reaches(reach, change, author)))
+  report("two", move)
+  assert.ok(evidence.takeReaches().some((reach) => reaches(reach, change, author)))
+  assert.equal(attribute(change, evidence).certainty, "ambiguous")
+})
+
 test("a late mark can time a reported write even when the mark names another file", () => {
   const evidence = new Evidence()
   const change = { path: "/w/a", kind: "modify" as const, changedAt: 1000, after: "written" }
