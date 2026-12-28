@@ -301,7 +301,13 @@ archives must remain ordinary files. Exclude nested generated caches and local e
 do not relax dependency-link isolation to make copying pass.
 
 When a checkout build needs fresh dependencies, it stages the filtered tree
-before replacing the old one. On macOS one helper clones the admitted regular
+before replacing the old one. A linked or non-directory dependency root
+stops the copy. The builder removes the manifest before changing inputs and
+writes it only after validation, so reverting a lockfile after a failed build
+forces a fresh sync. It keeps the old install aside until link checks pass
+and restores it if they fail. Cleanup only makes discarded directories writable.
+
+On macOS one helper clones the admitted regular
 files on APFS and refreshes their timestamps. Links keep their literal targets
 and are checked in the final checkout. If cloning fails, the builder discards
 the partial tree and uses the ordinary filtered copy. Other platforms keep

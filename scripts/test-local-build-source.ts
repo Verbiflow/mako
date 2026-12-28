@@ -2,6 +2,8 @@ import "./lib/scratch-git.mjs"
 import { Git } from "@mako/git"
 import assert from "node:assert/strict"
 import {
+  chmod,
+  lstat,
   mkdir,
   readdir,
   readFile,
@@ -55,6 +57,53 @@ try {
   )
   for (const name of [".env", "ignore", "release"])
     await assert.rejects(realpath(join(isolated, name)), { code: "ENOENT" })
+
+  const invalid = join(root, "invalid")
+  await mkdir(invalid)
+  const invalidModules = join(invalid, "node_modules")
+  await symlink(join(source, "packages"), invalidModules)
+  for (const copy of [copyBuildSource, syncBuildCheckout])
+    await assert.rejects(copy(invalid, isolated), /node_modules must be a directory/)
+  await rm(invalidModules)
+  await writeFile(invalidModules, "file")
+  for (const copy of [copyBuildSource, syncBuildCheckout])
+    await assert.rejects(copy(invalid, isolated), /node_modules must be a directory/)
+  assert.equal(await readFile(join(isolated, "node_modules/@mako/sessions/value.txt"), "utf8"), "isolated")
+
+  // A → rejected B → A must never reuse B, even when A's sentinel matches.
+  const retry = join(root, "retry")
+  const target = join(root, "target")
+  const readOnly = join(retry, "node_modules/locked")
+  const saved = join(target, "node_modules/locked/tool")
+  const escape = join(retry, "node_modules/escape")
+  const projectLock = join(retry, "package-lock.json")
+  await mkdir(readOnly, { recursive: true })
+  await writeFile(join(retry, "node_modules/.package-lock.json"), "{}")
+  await writeFile(join(readOnly, "tool"), "A")
+  await chmod(readOnly, 0o555)
+  try {
+    const first = await syncBuildCheckout(retry, target)
+    const inode = (await stat(saved)).ino
+    await writeFile(projectLock, "B")
+    await symlink(source, escape)
+    await assert.rejects(syncBuildCheckout(retry, target), /leaves the private/)
+    assert.equal((await stat(saved)).ino, inode)
+    assert.equal(await readFile(saved, "utf8"), "A")
+    assert.deepEqual((await readdir(target)).sort(), ["node_modules", "package-lock.json"])
+    await rm(escape)
+    await rm(projectLock)
+    assert.equal(await syncBuildCheckout(retry, target), first)
+    await assert.rejects(lstat(join(target, "node_modules/escape")), { code: "ENOENT" })
+    await writeFile(projectLock, "C")
+    await writeFile(join(readOnly, "tool"), "C")
+    await syncBuildCheckout(retry, target)
+    assert.equal(await readFile(saved, "utf8"), "C")
+    assert.equal((await stat(join(target, "node_modules/locked"))).mode, (await stat(readOnly)).mode)
+    assert.ok(!(await readdir(target)).some(name => name.startsWith(".deps-")))
+  } finally {
+    await chmod(readOnly, 0o755)
+    await chmod(join(target, "node_modules/locked"), 0o755).catch(() => undefined)
+  }
 
   // A workspace can be added after npm wrote its hidden lockfile. The
   // project's lockfile must invalidate the cached dependency copy too.
