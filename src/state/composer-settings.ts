@@ -10,7 +10,8 @@ import {
 } from "@mako/sessions/settings"
 import type { HarnessProfile, ThreadRef } from "@/lib/types"
 import { accountsStore } from "@/state/accounts"
-import { startAccountStore } from "@/state/start-account"
+import { composerDraftKey } from "@/state/run-place"
+import { startAccountFor } from "@/state/start-account"
 import { prefsStore, setPref } from "@/state/prefs"
 import { profileUnread, providerStore, providerProfileKey, providers } from "@/state/providers"
 import { threadsStore } from "@/state/thread-store"
@@ -223,7 +224,7 @@ export function composerAccount(target: ComposerTarget): string | undefined {
   const conversation = settingsConversation(target)
   if (conversation?.elsewhere) return undefined
   const control = conversation?.control
-  const name = target.kind === "new" ? startAccountStore.get().chosen[target.harness]?.name
+  const name = target.kind === "new" ? startAccountFor(target.harness, composerDraftKey(target.cwd))?.name
     : control?.bindings.find((binding) => binding.id === control.activeBindingId && binding.provider === target.harness)?.account
   return name && accountsStore.get().accounts.some((entry) => entry.harness === target.harness && !entry.active && !entry.missing && entry.name === name) ? name : undefined
 }

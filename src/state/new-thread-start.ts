@@ -12,11 +12,11 @@ import { currentHarnessOrder } from "@/state/harness-order"
 import { acpStore } from "./acp-state"
 import { cloudAccountStore } from "./cloud-account"
 import { availableProject } from "./synced-project"
-import { accountId, projectVisible, runPlaceStore } from "@/state/run-place"
+import { accountId, projectVisible, composerDraftKey, runPlaceStore } from "@/state/run-place"
 import { setComposerHarness } from "@/state/thread-tuning"
 import { cloudSwitchLabel } from "@mako/host/contracts/cloud-placement"
 import { threads, threadsStore } from "@/state/threads"
-import { startAccountStore } from "@/state/start-account"
+import { startAccountFor } from "@/state/start-account"
 import { personActed } from "@/state/open-when-listed"
 
 /** The one notice a send to a harness that can't start here leaves, and the one action that fixes it. */
@@ -58,7 +58,7 @@ export async function startNewThread(by: Origin, harness: string, cwd: string, p
   // On another device: by what that device has, read from it now. Its harness is never required here.
   const place = runPlaceStore.get()
   const { device, cloud, project } = place
-  const account = startAccountStore.get().chosen[harness]
+  const account = startAccountFor(harness, composerDraftKey(cwd))
   const choice = project?.devices.find(owner => owner.source.device === device)
   const missing = device && !choice && !cloudAccountStore.get().devices?.list.some(item => item.id === device)
   if (project && (missing || !projectVisible(project, accountId(cloudAccountStore.get())) || project.workspace !== cwd || (!project.local && (!choice || cloud)) ||
@@ -81,6 +81,6 @@ export async function startNewThread(by: Origin, harness: string, cwd: string, p
   }
   const { acp } = await import("@/state/acp")
   if (place !== runPlaceStore.get()) return false
-  if (!device && account !== startAccountStore.get().chosen[harness]) return false
+  if (!device && account !== startAccountFor(harness, composerDraftKey(cwd))) return false
   return acp.startThread(by, harness, cwd, prompt, attachments)
 }

@@ -1,7 +1,7 @@
 import { cloudHold, holdCloud, releaseCloud } from "./cloud-recovery"
 import { asWindow, type Origin } from "@/state/screen-origin"
 import { MARKER, readMessage } from "@/lib/context/wire"
-import { claimStartAccount, settleStartAccount, startAccountStore } from "@/state/start-account"
+import { consumeStartAccount, reserveStartAccount, settleStartAccount, startAccountFor } from "@/state/start-account"
 import { accountsStore } from "@/state/accounts"
 import { readLiveSnapshot } from "@/state/live-history"
 import { stagePrompt } from "@/state/acp-pending"
@@ -37,7 +37,7 @@ import { cloudAccountStore } from "./cloud-account"
 import { sendRecoveryStore, takeInterruptedSend } from "./send-recovery"
 import { savedAttachment } from "@/lib/draft-persistence"
 import { newDraftKey, type ProjectDraft } from "./project-draft"
-import { projectDraftKey, restoreEmptyDraft, retainRejectedDraft } from "@/state/drafts"
+import { draftsStore, projectDraftKey, restoreEmptyDraft, retainRejectedDraft } from "@/state/drafts"
 import { restorePendingPlan, takePendingPlan, withNativePlan } from "@/state/plan-choice"
 import { beginDelivery, commandId, deliveryState, durableAttachments, messageRequestId, pendingMessages, refusedDelivery, saveMessage, settleMessage, startRecovery, type OutboxCommand } from "@/state/message-outbox"
 
@@ -233,7 +233,8 @@ export async function launch(
   try {
     // A start on another device runs on the account chosen there, never one of this Mac's.
     const draft = !options.account && !options.resume && !options.device && !options.purpose && !starting.threadPath
-    const choice = draft ? startAccountStore.get().chosen[starting.harness] : undefined
+    const key = starting.projectDraft?.key ?? projectDraftKey(starting.cwd)
+    const choice = draft ? startAccountFor(starting.harness, key) : undefined
     // Settings resolution reads the draft's choice too. Consume it only after validation, and
     // never take a later choice if a different draft replaced this one while resolving.
     const tuning = options.tuning ?? await settingsForSend(starting.settingsTarget)
@@ -243,7 +244,7 @@ export async function launch(
       if (catalog.loadedAt && (!account || account.missing || account.removing || account.signedOut))
         throw new Error("Choose an available account before sending. Your draft is saved.")
     }
-    if (draft && startAccountStore.get().chosen[starting.harness] !== choice)
+    if (draft && startAccountFor(starting.harness, key) !== choice)
       throw new Error("The account changed. Check the account and send again.")
     const input: LiveStartOptions = {
       ...options,
@@ -269,9 +270,10 @@ export async function launch(
     const projectDraft = starting.projectDraft
     const copy = projectDraft && sendRecoveryStore.get().pending.get(requestId)
     const original = copy && copy.key === projectDraft?.key ? copy : undefined
+    if (choice) reserveStartAccount(starting.harness, starting.key, choice.label)
     saveMessage({ kind: "start", args: [starting.harness, starting.cwd, input], draftKey: starting.draftKey, projectDraft,
       recovery: original && { ...original, attachments: original.attachments.map(savedAttachment) } })
-    if (draft) claimStartAccount(starting.harness, starting.key)
+    if (draft) consumeStartAccount(starting.harness, choice)
     return deliverStart(starting, input)
   } catch (error) {
     failStart(starting.key)
@@ -343,7 +345,7 @@ export async function restorePendingStart(command: KeptStart): Promise<void> {
 }
 
 function adoptStart(starting: StartingAcpConversation, snapshot: LiveSnapshot, input: LiveStartOptions): void {
-  settleStartAccount(starting.harness, starting.key, "accepted")
+  settleStartAccount(starting.harness, starting.key)
   const selected = acpStore.get().activeKey === starting.key
   const pending = acpStore.get().conversations[starting.key]?.pendingPrompts
   const bindingId = input.resume
@@ -465,7 +467,8 @@ async function attemptStart(starting: StartingAcpConversation, input: LiveStartO
 function restoreStartDraft(starting: StartingAcpConversation, input: LiveStartOptions): false {
   const id = input.initialRequest?.id ?? input.conversationId
   const original = startRecovery(id)
-  settleStartAccount(starting.harness, starting.key, "refused")
+  const draftKey = starting.projectDraft?.key ?? projectDraftKey(starting.cwd)
+  let returned = true
   failStart(starting.key)
   restorePendingPlan(starting.settingsTarget, starting.key)
   // A late refusal gives the original chips back exactly once. Never turn expanded notes into another draft.
@@ -478,12 +481,16 @@ function restoreStartDraft(starting: StartingAcpConversation, input: LiveStartOp
     const project = starting.projectDraft ?? (input.listedProject && {
       key: newDraftKey(), folder: starting.cwd, account: input.listedProject.account, cloud: false,
     })
-    const key = project?.key ?? projectDraftKey(starting.cwd)
+    const key = project?.key ?? draftKey
     const text = original?.text ?? input.initialRequest?.text ?? ""
-    if (original?.attachments.length || !restoreEmptyDraft(key, text, original?.plans, project)) {
-      if (project) retainRejectedDraft(key, text, original?.attachments ?? [], original?.plans, project)
-    }
+    // Files return through the unsent message notice. Never pin a newer draft occupying this slot.
+    returned = original?.attachments.length
+      ? !draftsStore.get().drafts.some(draft => draft.key === key)
+      : restoreEmptyDraft(key, text, original?.plans, project)
+    if (project && (original?.attachments.length || !returned))
+      retainRejectedDraft(key, text, original?.attachments ?? [], original?.plans, project)
   }
+  settleStartAccount(starting.harness, starting.key, returned && input.account ? { name: input.account, draftKey } : undefined)
   settleMessage(id)
   return false
 }

@@ -232,7 +232,7 @@ assert.deepEqual(dispatched, ["b", "a"])
 
 // A draft validates its first message against the same catalog that supplied the account chip.
 const { chooseStartAccount, startAccountStore } = await import("../src/state/start-account")
-const { beginStart, launch, checkStart } = await import("../src/state/acp-start")
+const { beginStart, launch, checkStart, restorePendingStart } = await import("../src/state/acp-start")
 const { personNow } = await import("../src/state/screen-origin")
 const { accountsStore } = await import("../src/state/accounts")
 const { providerStore, providerProfileKey } = await import("../src/state/providers")
@@ -315,7 +315,7 @@ for (const { provider: harness } of fixtureHarnesses) {
     const choice: typeof team | undefined = startAccountStore.get().chosen[harness]
     if (race === "retry") {
       assert.equal(draftsStore.get().drafts.find(draft => draft.key === projectDraftKey(cwd))?.text, "keep this pin")
-      assert.deepEqual(choice, team)
+      assert.deepEqual(choice, { ...team, draftKey: projectDraftKey(cwd) })
       assert.ok(await launch(start(), {}, "keep this pin"))
       assert.equal(calls.at(-1)?.account, "b")
     } else if (race === "new choice") assert.equal(choice?.name, "a")
@@ -329,6 +329,71 @@ for (const { provider: harness } of fixtureHarnesses) {
     }
   }
 }
+// Reopen the durable outbox without keeping a picker's in-memory claim. Save the
+// actual pre-dispatch state rather than constructing an approximation of a start.
+{
+  const { pendingMessages, commandId, beginDelivery } = await import("../src/state/message-outbox")
+  const { draftsStore, projectDraftKey, restoreEmptyDraft } = await import("../src/state/drafts")
+  const harness = "claude"
+  const team = { name: "b", label: "Team" }
+  const personal = { name: "a", label: "Personal" }
+  const calls: string[] = []
+  let reject = false
+  mock.method(bridge, "liveStart", async (_provider: string, _cwd: string, input: LiveStartOptions) => {
+    calls.push(input.account ?? "default")
+    if (reject) throw new Error("declined")
+    const next = snapshot("ask")
+    next.session.id = input.conversationId
+    return next
+  })
+  for (const race of ["retry", "project", "chosen", "consumed", "occupied", "uncertain", "explicit"]) {
+    const cwd = "/reload-" + race
+    const projectDraft = race === "project" ? { key: "project-draft:original", account: null, folder: cwd, cloud: false } : undefined
+    const draft = () => beginStart(personNow(), { harness, cwd, projectDraft, settingsTarget: { kind: "new", harness, cwd }, blocks: [], hiddenUserPrompt: null })
+    const original = draft()
+    if (race !== "explicit") chooseStartAccount(harness, team)
+    const storage = new Map<string, string>()
+    const write = mock.method(localStorage, "setItem", (key: string, value: string) => {
+      const entry = key.startsWith("mako.message-outbox.") && JSON.parse(value)
+      if (entry?.delivery === "checking" && entry.command?.args?.[2]?.conversationId === original.key)
+        for (const [name, saved] of kept) storage.set(name, saved)
+      kept.set(key, value)
+    })
+    assert.ok(await launch(original, race === "explicit" ? { account: "b" } : {}, "recover " + race))
+    write.mock.restore()
+    assert.ok(storage.size)
+    // Acceptance cleared the old in-memory claim. Recreate the storage of the
+    // desk that closed just before dispatch, without the accepted snapshot.
+    acpStore.set({ conversations: {}, activeKey: null })
+    startAccountStore.set({ chosen: {} })
+    kept.clear()
+    for (const [key, value] of storage) kept.set(key, value)
+    const command = pendingMessages().find(each => each.kind === "start" && each.args[2].conversationId === original.key)
+    assert.ok(command?.kind === "start")
+    if (race === "chosen" || race === "consumed") chooseStartAccount(harness, personal)
+    if (race === "occupied") assert.ok(restoreEmptyDraft(projectDraftKey(cwd), "newer text"))
+    if (race === "consumed") assert.ok(await launch(draft(), {}, "newer"))
+    if (race === "uncertain") assert.ok(await beginDelivery(commandId(command)))
+    const before: number = calls.length
+    reject = true
+    await restorePendingStart(command)
+    reject = false
+    const choice: typeof team | undefined = startAccountStore.get().chosen[harness]
+    if (race === "retry" || race === "project") {
+      const draftKey = projectDraft?.key ?? projectDraftKey(cwd)
+      const text = draftsStore.get().drafts.find(each => each.key === draftKey)?.text
+      assert.equal(text, "recover " + race)
+      assert.deepEqual(choice, { ...team, draftKey })
+      const elsewhere = beginStart(personNow(), { harness, cwd: "/other", settingsTarget: { kind: "new", harness, cwd: "/other" }, blocks: [], hiddenUserPrompt: null })
+      assert.ok(await launch(elsewhere, {}, "unrelated"))
+      assert.ok(await launch(draft(), {}, text))
+      assert.deepEqual(calls.slice(before), ["b", "default", "b"])
+    } else if (race === "chosen") assert.deepEqual(choice, personal)
+    else assert.equal(choice, undefined, race)
+    if (race === "uncertain") assert.equal(calls.length, before)
+  }
+}
+console.log("PASS: Reload restores only the refused draft's own pin")
 console.log("PASS: Failed storage and refused starts keep the pin, later choices win, and uncertain starts check receipts only")
 console.log("PASS: Draft account and model, pending account moves, and refused moves agree with dispatch")
 console.log("PASS: A session's access shows at once, and nothing is sent under a wider level than chosen while it changes")
