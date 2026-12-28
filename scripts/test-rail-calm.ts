@@ -17,7 +17,7 @@ import { HANDLE_ALPHABET, HANDLE_LENGTH, handleCode, threadCode } from "@mako/ho
 import { codeOfThread, handleOfThread, handleSearchKey } from "@/lib/thread-handle"
 import { fuzzy } from "@/lib/fuzzy"
 import { JUMP_HINT_MS, jumpHintsStart, jumpRow } from "@/components/rail/rail-keys"
-import { applyThreadMarks, foldedAsDone, markedUnread, markThreads, readThreadMark, setWorkStatus, threadMarksStore } from "@/state/thread-marks"
+import { applyThreadMarks, splitDone, markedUnread, markThreads, readThreadMark, setWorkStatus, threadMarksStore } from "@/state/thread-marks"
 
 /**
  * The calm rail's rules that hold without a window (project icons are `test-project-icons.ts`'s): a row's title tone, the GitHub owner a
@@ -174,7 +174,7 @@ assert.equal(jumpRow(key("Digit0", { metaKey: true })), undefined)
 assert.equal(jumpRow(key("Digit2")), undefined, "a digit alone is typing")
 
 // The Thread menu's Status and Mark as unread, kept in the Thread store and shown at once; opening reads it again;
-// the host's word that work started ends a Done; Done for three days folds into "N done".
+// the host's word that work started ends a Done; Done immediately folds into "N done".
 await setWorkStatus("t-status", "in-review")
 assert.equal(threadMarksStore.get().byThread["t-status"]?.status, "in-review", "the row's Status")
 await markThreads(["t-unread"], { unread: true })
@@ -182,12 +182,17 @@ assert.equal(markedUnread("t-unread"), true, "marked unread")
 readThreadMark("t-unread")
 await Promise.resolve()
 assert.equal(markedUnread("t-unread"), false, "opening it reads it")
-const days = (n: number) => n * 24 * 3600_000
-applyThreadMarks([{ thread: "t-done", status: "done", statusAt: Date.now() - days(4), by: "person", unreadAt: null }])
-assert.equal(foldedAsDone(threadMarksStore.get().byThread["t-done"], Date.now()), true, "Done for three days folds")
+const searchRows = ["t-status", "t-done", "t-unread"]
+const searchResults = () => splitDone(searchRows, threadMarksStore.get().byThread, id => id)
+await setWorkStatus("t-done", "done")
+assert.deepEqual(searchResults(), { open: ["t-status", "t-unread"], done: ["t-done"] })
+await setWorkStatus("t-done", null)
+assert.deepEqual(searchResults(), { open: searchRows, done: [] }, "Reopen restores search order")
+applyThreadMarks([{ thread: "t-done", status: "done", statusAt: null, by: "pull", unreadAt: null }])
+assert.deepEqual(searchResults().done, ["t-done"], "a synced Done needs no local timestamp")
 applyThreadMarks([{ thread: "t-done", status: null, statusAt: null, by: null, unreadAt: null }])
 assert.equal(threadMarksStore.get().byThread["t-done"], undefined, "work starting in it brings it back, with no Status")
-assert.equal(foldedAsDone(threadMarksStore.get().byThread["t-done"], Date.now()), false)
+assert.deepEqual(searchResults().open, searchRows)
 
 // Finish setting up: five steps from real facts, the project's done once one is open; put away, the palette brings it
 // back open.

@@ -3,7 +3,6 @@ import { test } from "node:test"
 import type { ListedSession, ReportedSession } from "@mako/protocol/thread-listing"
 import { listedSummary } from "@mako/host/contracts/listed-conversations"
 import { copySnapshot } from "@mako/host/contracts/copy-history"
-import { DONE_FOLDS_AFTER_MS } from "@mako/host/contracts/thread-marks"
 import { threadArchiveKey } from "@mako/host/contracts/thread-lifecycle"
 import type { LiveSnapshot, LiveSummary } from "@mako/host/contracts/live-conversations"
 import { nativeConversation, ownedSessions, withThreadNames, type NativeRow, type ReportSources } from "@mako/host/conversations/session-report"
@@ -324,8 +323,8 @@ test("the owner's catalog and a paired desk use the same Session title before an
 test("a remote closed Session stays in By project through reading, copies and relists until withdrawal", async () => {
   const { folderPage } = await import("../src/lib/folder-page")
   const { railRowTimes } = await import("../src/state/thread-sessions")
+  const { splitDone } = await import("../src/state/thread-marks")
   const { archivedLive } = await import("../src/state/thread-lifecycle")
-  const { foldedAsDone } = await import("../src/state/thread-marks")
   const { presenceThreadStatus } = await import("../src/lib/thread-fold")
   const cwd = "/Users/someone/shop"
   const id = uuid(710)
@@ -342,9 +341,10 @@ test("a remote closed Session stays in By project through reading, copies and re
   const others = Array.from({ length: 8 }, (_, i) => summary(uuid(740 + i), cwd, minute(-400 - i), {
     accountListed: true, elsewhere: "Studio", threadId: uuid(750 + i), sessionId: uuid(760 + i), rail: listed.rail,
   }))
-  const project = (now = NOW, archived = new Set<string>()) => {
+  const project = (fold = false, archived = new Set<string>()) => {
     const state = railAcpStore.get()
-    const live = selectAcpPresence(state).filter(item => !archivedLive(item, archived) && !(item.threadId === mark.thread && foldedAsDone(mark, now)))
+    const visible = selectAcpPresence(state).filter(item => !archivedLive(item, archived))
+    const live = splitDone(visible, fold ? { [mark.thread]: mark } : {}, item => item.threadId).open
     const times = railRowTimes(state, [], live, {}, new Set())
     const [folder] = groupThreadFolders({ refs: [], live, times, pinnedThreads: [], pinnedFolders: [], sortBy: "recent" })
     return { ...folderPage(folder!.rows, 0), presence: live.find(item => item.key === id), time: times.get(id) }
@@ -366,9 +366,8 @@ test("a remote closed Session stays in By project through reading, copies and re
     assert.equal(held?.kind === "live" && held.session.status, "closed")
     assert.equal(agentAccess(held), "read-only")
     assert.ok(!liveAcpConversations(acpStore.get()).some(item => item.key === id))
-    assert.equal(project(done + DONE_FOLDS_AFTER_MS - 1).more, 5)
-    assert.equal(project(done + DONE_FOLDS_AFTER_MS).more, 4)
-    assert.equal(project(NOW, new Set([threadArchiveKey({ kind: "live", id })])).more, 4)
+    assert.equal(project(true).more, 4, "Done folds immediately")
+    assert.equal(project(false, new Set([threadArchiveKey({ kind: "live", id })])).more, 4)
     listLive([{ ...listed, readRefusal: "sharing" }])
     assert.equal(acpStore.get().conversations[id]?.blocks.length, 0)
     assert.equal(project().more, 5)

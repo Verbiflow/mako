@@ -2812,12 +2812,12 @@ test("the list groups by project in the list's order, the chats last, and Done p
     row(5, { thread: uuid(5), folder: "/Users/ana/api", workStatus: "done" }),
   ]
   const { threads } = foldThreads({ rows, devices, quiet: new Map(), waiting: new Map(), archived: [] })
-  const groups = railGroups(threads, (thread) => shownMarks(thread, { status: {}, unread: {} }), now)
+  const groups = railGroups(threads, (thread) => shownMarks(thread, { status: {}, unread: {} }))
   assert.deepEqual(groups.map((group) => [group.key, group.name, group.threads.map((thread) => thread.id), group.done.map((thread) => thread.id)]), [
     ["/Users/ana/site", "site", [uuid(2)], []],
-    ["/Users/ana/api", "api", [uuid(5), uuid(4)], [uuid(3)]],
+    ["/Users/ana/api", "api", [], [uuid(5), uuid(4), uuid(3)]],
     ["", "Chats", [uuid(1)], []],
-  ], "the waiting one's project first; Done four days ago folds, a day ago or since an unknown time doesn't")
+  ], "the waiting one's project first; Done folds even without a timestamp")
 })
 
 test("a mark asked of a Thread's owner shows at once, and the rows speak again once they say it", () => {

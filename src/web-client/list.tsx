@@ -31,7 +31,6 @@ import { cn } from "@/lib/utils"
 import { useAccountList, type AccountListState } from "./account-list"
 import { useWebClient } from "./client"
 import { useEveryWebApex, useWebApexesOf, useWebPlanAsks } from "./apexes"
-import { foldsAsDone } from "@mako/host/contracts/thread-marks"
 import { ApexAvatar, ApexProjectLabel } from "@/components/rail/apex-avatar"
 import { StatusDot } from "@/components/rail/status-dot"
 import { ApexGlance } from "./apex-glance"
@@ -129,7 +128,7 @@ export function ThreadList({ selected, onOpen, onNew, onSettings, onInbox, wide,
   // What this browser asked an owner to mark, once its rows say it, is theirs to say again.
   useEffect(() => settleAskedMarks([...folded.threads, ...folded.placed, ...folded.archived]), [folded])
   const now = useTick(threads.some((thread) => thread.standing === "working"))
-  const groups = useMemo(() => railGroups([...threads, ...unplaced], (thread) => shownMarks(thread, asked), now), [threads, unplaced, asked, now])
+  const groups = useMemo(() => railGroups([...threads, ...unplaced], (thread) => shownMarks(thread, asked)), [threads, unplaced, asked])
   const view = useListView((state) => state.view)
   // The Apexes the person made; a Thread that leads Fins stays among the Threads, its Fins under it.
   const made = useEveryWebApex()
@@ -263,7 +262,7 @@ export function ThreadList({ selected, onOpen, onNew, onSettings, onInbox, wide,
                   onNewApex={() => setNewApex(true)}
                   rests={(thread) => {
                     const shown = shownMarks(thread, asked)
-                    return foldsAsDone(shown.workStatus ? { status: shown.workStatus, statusAt: shown.workStatusAt || null } : undefined, now)
+                    return shown.workStatus === "done"
                   }}
                 />
               )}
@@ -335,7 +334,7 @@ type RowProps = Parameters<typeof ThreadRow>[0]
 
 /**
  * One project: its row (the project's tile and name, a tap folding its Threads away, a dot while folded if one needs
- * the person), its Threads with each Apex's Fins under it, and its Done Threads past three days as one "N done" line.
+ * the person), its Threads with each Apex's Fins under it, and its Done Threads as one "N done" line.
  */
 function ProjectGroup({ group, rowProps, apexes, placedByApex, onOpen }: { group: RailGroup; rowProps: (thread: WebThread) => RowProps; apexes: ReadonlySet<string>; placedByApex: ReadonlyMap<string, readonly WebThread[]>; onOpen: (thread: WebThread) => void }) {
   const closed = useFolds((state) => state.closedProjects.has(group.key))
@@ -903,8 +902,7 @@ function ViewSwitch({ view, wide }: { view: ListView; wide: boolean }) {
 
 /**
  * The list as one column: with Apexes, the Apexes first, each with any Fin that needs the person hung under it, then
- * every other Thread in the list's order, each led by its project's tile; newest first, every Thread so. Threads Done
- * for three days rest under one "N done" line at the foot.
+ * every other Thread in the list's order, each led by its project's tile; newest first, every Thread so. Done Threads rest under one "N done" line at the foot.
  */
 function FlatList({ view, threads, apexes, rowProps, placedByApex, onOpen, onNewApex, rests }: {
   view: Exclude<ListView, "project">

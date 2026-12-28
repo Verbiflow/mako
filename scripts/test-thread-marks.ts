@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import type { Actor } from "@mako/host/contracts/thread-identity"
-import { DONE_FOLDS_AFTER_MS, ThreadMarkChangeSchema, foldsAsDone, marksNothing } from "@mako/host/contracts/thread-marks"
+import { ThreadMarkChangeSchema, marksNothing } from "@mako/host/contracts/thread-marks"
 import type { HostEvent } from "@mako/host/contracts/host-events-boot"
 import { doneEndsAtWork, turnCarrier } from "@mako/host/threads/mark-methods"
 import { ThreadOperationConflictError, ThreadStore, type JournalFacts } from "@mako/host/threads/store"
@@ -121,16 +121,11 @@ try {
   assert.equal(reopened.markEntry(second.thread)?.status, "done", "the marks outlive the store's closing")
   reopened.close()
 
-  // The wire's change and the fold rule.
+  // The wire's change.
   assert.equal(ThreadMarkChangeSchema.safeParse({}).success, false, "a change changes something")
   assert.equal(ThreadMarkChangeSchema.safeParse({ status: "blocked" }).success, false)
   assert.equal(ThreadMarkChangeSchema.safeParse({ status: null, unread: true }).success, true)
   assert.equal(ThreadMarkChangeSchema.safeParse({ status: "done", extra: 1 }).success, false)
-  const at = 10 * DONE_FOLDS_AFTER_MS
-  assert.equal(foldsAsDone({ status: "done", statusAt: at }, at + DONE_FOLDS_AFTER_MS - 1), false, "Done for less than three days stays")
-  assert.equal(foldsAsDone({ status: "done", statusAt: at }, at + DONE_FOLDS_AFTER_MS), true, "Done for three days folds")
-  assert.equal(foldsAsDone({ status: "in-review", statusAt: 0 }, at), false)
-  assert.equal(foldsAsDone(undefined, at), false)
   console.log("Thread marks checks clean: statuses, unread, repeats, merges marking Done once, work ending Done, reports, reopening")
 } finally {
   rmSync(root, { recursive: true, force: true })

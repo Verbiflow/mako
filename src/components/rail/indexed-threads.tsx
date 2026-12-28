@@ -1,6 +1,8 @@
 import { useState, type ReactNode } from "react"
 import { ChevronRightIcon } from "lucide-react"
 import type { ThreadIndexHit } from "@mako/host/contracts/thread-index"
+import { DoneRows } from "@/components/rail/done-rows"
+import { splitDone, useThreadMarks } from "@/state/thread-marks"
 import { ROW_SURFACE } from "@/components/rail/thread-row"
 import { HarnessIcon } from "@/components/ui/provider-icon"
 import { formatRelative, workspaceName } from "@/lib/format"
@@ -56,6 +58,8 @@ export function IndexedSearchResults({ needle, shown, archived, empty }: {
   const [limit, setLimit] = useState(PAGE)
   const answer = useThreadIndexSearch(needle, { limit, archived: archived ? "only" : undefined })
   const hits = answer.hits.filter((hit) => !shown.has(hit.thread))
+  const marks = useThreadMarks(state => state.byThread)
+  const { open, done } = archived ? { open: hits, done: [] } : splitDone(hits, marks, hit => hit.thread)
   if (!hits.length) return answer.total || !needle.trim() ? null : <>{empty}</>
   return (
     <section data-indexed-results className="pt-2">
@@ -63,7 +67,8 @@ export function IndexedSearchResults({ needle, shown, archived, empty }: {
         {shown.size ? "More Threads" : "Threads"}
         <span className="tabular ml-1.5 text-faint/60">{answer.total}</span>
       </p>
-      {hits.map((hit) => <IndexedRow key={hit.thread} hit={hit} />)}
+      {open.map((hit) => <IndexedRow key={hit.thread} hit={hit} />)}
+      <DoneRows key={needle} rows={done} render={hit => <IndexedRow key={hit.thread} hit={hit} />} />
       {answer.total > limit ? (
         <button type="button" onClick={() => setLimit(limit + PAGE)} className="pressable h-7 w-full px-2 text-left text-label text-faint hover:text-foreground">
           Show more

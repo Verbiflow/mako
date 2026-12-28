@@ -1,4 +1,4 @@
-import { foldsAsDone, marksNothing, type ThreadMarkChange, type ThreadMarkEntry, type WorkStatus } from "@mako/host/contracts/thread-marks"
+import { marksNothing, type ThreadMarkChange, type ThreadMarkEntry, type WorkStatus } from "@mako/host/contracts/thread-marks"
 import { toast } from "sonner"
 import { getMako, hasBridge } from "@/lib/bridge"
 import { createHook, createStore } from "@/state/store"
@@ -94,7 +94,14 @@ export function markedUnread(thread: string | undefined): boolean {
   return thread !== undefined && threadMarksStore.get().byThread[thread]?.unreadAt != null
 }
 
-/** Whether a Thread has been Done for three days and folds into its project's "N done" line. */
-export function foldedAsDone(entry: ThreadMarkEntry | undefined, now: number): boolean {
-  return foldsAsDone(entry, now)
+/** Split before paging, so Done never uses a visible slot. Keep the original order on both sides. */
+export function splitDone<T>(rows: readonly T[], marks: ThreadMarksState["byThread"], threadOf: (row: T) => string | undefined): { open: T[]; done: T[] } {
+  const open: T[] = []
+  const done: T[] = []
+  for (const row of rows) {
+    const thread = threadOf(row)
+    if (thread && marks[thread]?.status === "done") done.push(row)
+    else open.push(row)
+  }
+  return { open, done }
 }
