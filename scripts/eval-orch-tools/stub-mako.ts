@@ -1,3 +1,4 @@
+import type { RecallReader } from "./recall.ts"
 import { randomUUID } from "node:crypto"
 import { z } from "zod"
 import { Client } from "@modelcontextprotocol/sdk/client/index.js"
@@ -36,7 +37,7 @@ import { harnessFaces } from "../../src/dev/harness-faces.ts"
  */
 export interface StubMako {
   /** The grant one launch's agent gets (`ConversationTools`), with the person's other Apexes its `scope: apexes` lists. */
-  grant(conversation: string, apexes?: AgentsApexes): { token: string; computerUrl: string; makoUrl?: string }
+  grant(conversation: string, apexes?: AgentsApexes, recall?: RecallReader): { token: string; computerUrl: string; makoUrl?: string }
   /**
    * The Thread a conversation's hooks are answered for at the `/calls` gate, as routing reads it, and the harness's
    * own agent tools its named hook (agy's) refuses, as the host reads them from its `nativeRouting`.
@@ -218,6 +219,7 @@ function familyTools(record: (conversation: string, tool: string, args: ToolArgs
 }
 
 export async function startStubMako(): Promise<StubMako> {
+  const readers = new Map<string, RecallReader>()
   const calls = new Map<string, Call[]>()
   const started = new Map<string, AgentsStarted[]>()
   const threads = new Map<string, CallThread>()
@@ -254,6 +256,8 @@ export async function startStubMako(): Promise<StubMako> {
         const args = ToolArgs.parse(JSON.parse(JSON.stringify(input ?? {})))
         const tool = THREAD_TOOLS.find((each) => each.channel === channel)?.mcp.name ?? THREAD_MOVE_TOOL.mcp.name
         record(conversation, tool, args)
+        const read = readers.get(conversation)
+        if (channel === "mako:memory-recall" && read) return ThreadMoveAnswerSchema.parse(await read(args))
         return ThreadMoveAnswerSchema.parse(stubAnswer(tool, args, []))
       },
       caller: () => ({ kind: "agent", session: conversationId() }),
@@ -269,7 +273,8 @@ export async function startStubMako(): Promise<StubMako> {
   )
   const grants = new Map<string, ReturnType<typeof servers.mint>>()
   return {
-    grant(conversation, apexes) {
+    grant(conversation, apexes, recall) {
+      if (recall) readers.set(conversation, recall)
       const grant = servers.mint(`eval-${conversation}`, conversation)
       grants.set(conversation, grant)
       if (apexes) others.set(conversation, apexes)
