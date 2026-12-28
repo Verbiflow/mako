@@ -311,6 +311,13 @@ gzipped; after them, 299 KB. The build's `INEFFECTIVE_DYNAMIC_IMPORT`
 warnings name modules a dynamic import didn't split off. None of the five
 left is in the phone's first load; check that a new one isn't either.
 
+The phone's Needs you cards answer through the conversation already loaded
+for the card by `peek`. Importing live approvals directly pulled live recovery
+into the list. The dock also imports its limit card directly so the Fin card
+in the list does not pull in the dock's state. Together these splits took
+the web client library's initial scripts from 631 KB to 403 KB gzipped. The
+Thread still reads that code after the list paints.
+
 On the phone the list mounts 32 rows per open section at first and another
 32 as the next batch comes within 640 px of the scroller. A button also lets
 the person ask for more. The rows stay mounted for Back. Search, the Inbox,
