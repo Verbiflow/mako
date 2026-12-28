@@ -73,6 +73,44 @@ test("the host opens only committed read connections, even when it owns the jour
   }
 })
 
+test("a refused start cannot supply names to another follower or certify a checkpoint", async () => {
+  const root = scratch()
+  const deps = dependencies(root)
+  const journal = await openAttribution(deps)
+  const db = new DatabaseSync(journal.sharing().path)
+  const connect = (label: string) => SharedJournal.open({
+    folder: sharedJournalFolder(deps.userRoot), host: { pid: process.pid, dataRoot: root, label },
+    own: async () => { throw new Error("expected a worker") }, alone: async () => { throw new Error("expected a shared journal") },
+    follow() {}, log() {},
+  })
+  const first = await connect("first"), other = await connect("other")
+  try {
+    db.exec("CREATE TRIGGER refuse_start BEFORE INSERT ON activity WHEN NEW.ended_at IS NULL BEGIN SELECT RAISE(ABORT, 'refused start'); END")
+    const call = { kind: "call" as const, id: "call", session: "session", thread: "thread", at: Date.now() }
+    first.writes.activity({ ...call, edge: "start", named: [join(root, "refused")] })
+    await assert.rejects(first.applied(), /rejected/)
+    assert.equal(db.prepare("SELECT count(*) AS n FROM activity").get()?.n, 0)
+    other.writes.activity({ ...call, edge: "end", at: call.at + 1000 })
+    await other.applied()
+    assert.equal(await other.writes.settled(), false)
+    assert.equal(await journal.heard([root]), false)
+    await assert.rejects(journal.settled([root]), /incomplete/)
+    await assert.rejects(journal.checkpointFingerprint(root, "thread"), /incomplete/)
+    await assert.rejects(journal.partitionOffLoop(root, "thread"), /incomplete/)
+    const row = db.prepare("SELECT ended_at - started_at AS duration, named FROM activity").get()
+    assert.equal(row?.duration, 0)
+    assert.equal(row?.named, "[]")
+    const late = await connect("late")
+    try { assert.equal(await late.writes.settled(), false) } finally { await late.close() }
+  } finally {
+    await first.close()
+    await other.close()
+    db.close()
+    await journal.close()
+    removeScratch(root)
+  }
+})
+
 test("a rejected move reaches the host's readiness, diagnostics and close while later moves drain", async () => {
   const root = scratch()
   const journal = await openAttribution(dependencies(root))

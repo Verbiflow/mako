@@ -210,15 +210,16 @@ const HostSchema = z.lazy(() => z.object({ pid: z.number().int().positive(), dat
 export type JournalHost = z.infer<typeof HostSchema>
 
 const ToOwnerSchema = z.lazy(() => z.discriminatedUnion("t", [
-  z.object({ t: z.literal("hello"), format: z.string(), host: HostSchema }),
+  z.object({ t: z.literal("hello"), format: z.string(), host: HostSchema, incomplete: z.boolean().optional() }),
   z.object({ t: z.literal("send"), n: z.number().int().positive(), m: OneWaySchema }),
   z.object({ t: z.literal("call"), id: z.number().int().positive(), m: RequestSchema }),
 ]))
 type ToOwner = z.infer<typeof ToOwnerSchema>
 
 const ToFollowerSchema = z.lazy(() => z.union([
-  z.object({ t: z.literal("welcome"), format: z.string(), host: HostSchema }),
+  z.object({ t: z.literal("welcome"), format: z.string(), host: HostSchema, incomplete: z.boolean().optional() }),
   z.object({ t: z.literal("refuse"), format: z.string(), why: z.string() }),
+  z.object({ t: z.literal("incomplete") }),
   z.object({ t: z.literal("processed"), n: z.number().int().positive(), rejected: z.array(z.number().int().positive()) }),
   z.object({ t: z.literal("reply"), id: z.number().int().positive(), ok: z.literal(true), value: ReplySchema }),
   z.object({ t: z.literal("reply"), id: z.number().int().positive(), ok: z.literal(false), error: z.string() }),
@@ -394,6 +395,7 @@ export class SharedJournal {
   private privateReason?: string
   private sent = 0
   /** A drained queue alone cannot prove a successful prefix, even after a change of owner. */
+  private incomplete = false
   private firstFailure?: { n: number; error: Error }
   /** Writes waiting for an owner or its receipt, oldest first. */
   private unsent: { n: number; m: OneWay }[] = []
@@ -450,7 +452,7 @@ export class SharedJournal {
       },
       settled: async (options) => {
         const reply = answer(await this.request({ kind: "settled", ...(options?.rescans === false && { rescans: false }), ...(options?.checkouts && { checkouts: [...options.checkouts] }) }), "settled")
-        return this.firstFailure ? false : reply.complete
+        return this.incomplete ? false : reply.complete
       },
       readBack: async (checkout, budgetMs) => answer(await this.request({ kind: "read-back", checkout, budgetMs }), "read-back").result ?? undefined,
       lost: async (target) => answer(await this.request({ kind: "lost", target }), "lost").versions,
@@ -535,7 +537,7 @@ export class SharedJournal {
       ...(role.kind === "follower" && { owner: role.owner }),
       followers: this.followers().map((follower) => follower.host),
       unsent: this.unsent.length,
-      ...(this.firstFailure && { failure: this.firstFailure.error.message }),
+      ...(this.incomplete && { failure: this.firstFailure?.error.message ?? "The shared record of changes is incomplete." }),
       ...(role.kind === "failed" && { failure: role.why }),
     }
   }
@@ -776,6 +778,7 @@ export class SharedJournal {
         connection.socket.end()
         return
       }
+      if (message.incomplete) this.markIncomplete()
       connection.host = message.host
       for (const listener of this.followerListeners) listener()
       if (this.owned) this.welcome(connection)
@@ -786,9 +789,9 @@ export class SharedJournal {
     if (!connection.welcomed || !owned) return
     if (message.t === "send") {
       if (message.n <= connection.processed) return
-      if (message.m.kind === "activity" && message.m.mark.record) connection.live.set(message.m.mark.record, Date.now())
       if (message.m.kind === "sessions") connection.placed = new Map(message.m.sessions.map((session) => [session.path, { thread: session.thread, session: session.session }]))
       else if (!this.apply(owned.writes, message.m)) connection.rejected.push(message.n)
+      else if (message.m.kind === "activity" && message.m.mark.record) connection.live.set(message.m.mark.record, Date.now())
       if (message.m.kind === "sessions" || message.m.kind === "activity") for (const listener of this.followerListeners) listener()
       connection.processed = message.n
       if (!connection.ackQueued) {
@@ -813,9 +816,16 @@ export class SharedJournal {
     connection.rejected = []
   }
 
+  // A receipt belongs to its sender. Missing evidence affects every reader of this owner.
+  private markIncomplete(): void {
+    if (this.incomplete) return
+    this.incomplete = true
+    for (const peer of this.connections) if (peer.welcomed) send(peer.socket, { t: "incomplete" })
+  }
+
   private welcome(connection: Connection): void {
     connection.welcomed = true
-    send(connection.socket, { t: "welcome", format: this.format, host: this.options.host })
+    send(connection.socket, { t: "welcome", format: this.format, host: this.options.host, incomplete: this.incomplete })
     this.options.log("a follower joined", { pid: connection.host!.pid, label: connection.host!.label })
   }
 
@@ -825,6 +835,7 @@ export class SharedJournal {
       this.applyOne(writes, message)
       return true
     } catch (error) {
+      this.markIncomplete()
       this.options.log("the record of changes refused a message", { kind: message.kind, error: error instanceof Error ? error.message : String(error) })
       return false
     }
@@ -850,7 +861,7 @@ export class SharedJournal {
         await writes.track(request.root)
         return { kind: "track" }
       case "settled":
-        return { kind: "settled", complete: (await writes.settled({ rescans: request.rescans, checkouts: request.checkouts })) !== false }
+        return { kind: "settled", complete: (await writes.settled({ rescans: request.rescans, checkouts: request.checkouts })) !== false && !this.incomplete }
       case "read-back": return { kind: "read-back", result: (await writes.readBack(request.checkout, request.budgetMs)) ?? null }
       case "lost": return { kind: "lost", versions: await writes.lost(request.target) }
       case "restore": return { kind: "restore", path: (await writes.restore(request.root, request.entry)).path }
@@ -925,6 +936,7 @@ export class SharedJournal {
             finish({ why: `the shared journal couldn't be read: ${error instanceof Error ? error.message : String(error)}` })
             return
           }
+          if (message.incomplete) this.markIncomplete()
           this.link = socket
           this.recoveryLog = undefined
           this.replay((oneWay) => this.transmit(socket, oneWay))
@@ -932,6 +944,8 @@ export class SharedJournal {
           this.options.log("follows the owner of the record of changes", { pid: message.host.pid, label: message.host.label })
           for (const call of this.calls.values()) this.run(call)
           finish("following")
+        } else if (message.t === "incomplete") {
+          this.markIncomplete()
         } else if (message.t === "processed") {
           if (this.link !== socket || message.n > this.sent) {
             socket.destroy()
@@ -947,7 +961,7 @@ export class SharedJournal {
           for (const check of this.acknowledgements) check()
         } else this.replied(message)
       })
-      send(socket, { t: "hello", format: this.format, host: this.options.host })
+      send(socket, { t: "hello", format: this.format, host: this.options.host, incomplete: this.incomplete })
     })
   }
 
@@ -955,6 +969,7 @@ export class SharedJournal {
   private failed(n: number, message: OneWay, outcome: "rejected" | "uncertain"): void {
     if (message.kind === "activity" && this.open.get(openKey(message.mark)) === message.mark) this.open.delete(openKey(message.mark))
     if (message.kind === "mako-start" && this.writing.get(message.id) === message) this.writing.delete(message.id)
+    this.markIncomplete()
     if (this.firstFailure && n >= this.firstFailure.n) return
     const error = new Error(`Journal write ${n} (${message.kind}) was ${outcome}.`)
     this.firstFailure = { n, error }

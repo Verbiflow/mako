@@ -404,6 +404,18 @@ export async function openAttribution(deps: AttributionDeps): Promise<Attributio
     throw error
   }
 
+  const requireEvidence = () => {
+    const failure = journal.status().failure
+    if (failure) throw new Error(failure)
+  }
+  const inventory = async <T>(checkout: string, read: (reader: JournalReader) => Promise<T>): Promise<T> => {
+    requireEvidence()
+    wakeFor(checkout)
+    const result = await offLoopRead(read)
+    requireEvidence()
+    return result
+  }
+
   // A follower tells the owner which of the device's sessions are its Threads', so their work is read as theirs.
   let toldSessions = ""
   const tellSessions = () => {
@@ -531,23 +543,17 @@ export async function openAttribution(deps: AttributionDeps): Promise<Attributio
     },
     rewindWriters: (paths, since) => writersSince(view(), paths, since),
     outside: (thread) => view().store.footprint("thread", thread),
-    partitionOffLoop: async (checkout, thread, options) => {
-      wakeFor(checkout)
-      if (releasingReaders.size) await Promise.all(releasingReaders)
-      if (readerReleaseFailure) throw readerReleaseFailure.error
-      return offLoopReader().partition(checkout, thread, options)
+    partitionOffLoop: (checkout, thread, options) => inventory(checkout, reader => reader.partition(checkout, thread, options)),
+    checkpointFingerprint: (checkout, thread) => inventory(checkout, reader => reader.checkpointFingerprint(checkout, thread)),
+    sharesOffLoop: (checkout, thread) => inventory(checkout, reader => reader.shares(checkout, thread)),
+    settled: async (checkouts) => {
+      if (checkouts) await heard(checkouts)
+      else {
+        await heardAll()
+        await journal.writes.settled()
+      }
+      requireEvidence()
     },
-    checkpointFingerprint: async (checkout, thread) => {
-      wakeFor(checkout)
-      if (releasingReaders.size) await Promise.all(releasingReaders)
-      if (readerReleaseFailure) throw readerReleaseFailure.error
-      return offLoopReader().checkpointFingerprint(checkout, thread)
-    },
-    sharesOffLoop: (checkout, thread) => {
-      wakeFor(checkout)
-      return offLoopRead((reader) => reader.shares(checkout, thread))
-    },
-    settled: (checkouts) => (checkouts ? heard(checkouts) : heardAll().then(() => journal.writes.settled())).then(() => undefined),
     heard,
     async track(checkout) {
       const found = await locate(deps.git, checkout).catch(() => null)
@@ -575,7 +581,7 @@ export async function openAttribution(deps: AttributionDeps): Promise<Attributio
         throw error
       }
     },
-    settledThrough: (at) => !view().store.unsettledThrough(at + TRAIL_MS),
+    settledThrough: (at) => !journal.status().failure && !view().store.unsettledThrough(at + TRAIL_MS),
     settledAfter: (at, withinMs) => new Promise((resolve) => {
       if (!view().store.unsettledThrough(at + TRAIL_MS)) return resolve()
       // Only the host whose writer owns the journal hears it say so; any other looks again as it did.
