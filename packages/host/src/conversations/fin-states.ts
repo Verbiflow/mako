@@ -61,6 +61,11 @@ interface FinStatesParts {
   engine: FinStatesEngine
 }
 
+export interface FinSnapshot {
+  reading: ChildThread
+  state: ChildState
+}
+
 /**
  * What each Fin is doing now, computed from its live conversation, its followed run or its device's word, and never
  * saved: its reading, its state, what it waits on, and whether it holds a place.
@@ -254,7 +259,7 @@ export class FinStates {
     const busy = live.atWork(conversation)
     const messageHold = !busy && this.messageHold(conversation)
     const waiting = this.personWaiting(conversation) ?? (messageHold ? { for: "needs-you" as const, line: messageHold } : undefined)
-    const last = held?.requests.filter((request) => request.status !== "queued" && request.status !== "held").at(-1)
+    const last = held?.requests.findLast((request) => request.status !== "queued" && request.status !== "held")
     // A provider reset keeps logical work pending without taking an execution place.
     const reset = !busy && !waiting ? held?.requests.find(request => request.status === "held" && request.pause !== "stop" && request.retry?.cause === "rate-limited" && request.continues?.auto) : undefined
     const resetWait = reset?.retry && `${this.deps.harnessLabel(session.harness)}'s usage limit to reset at ${resetWords(reset.retry.until ?? reset.retry.at, this.now())}`
@@ -368,9 +373,14 @@ export class FinStates {
     return tier === "full" ? undefined : tier
   }
 
-  stateOf(edge: ThreadParent): ChildState {
+  snapshot(edge: ThreadParent): FinSnapshot {
     this.index.sync()
-    return childState(edge, this.childReading(edge), this.journalOf(edge.child))
+    const reading = this.childReading(edge)
+    return { reading, state: childState(edge, reading, this.journalOf(edge.child)) }
+  }
+
+  stateOf(edge: ThreadParent): ChildState {
+    return this.snapshot(edge).state
   }
 
   /** A notice of a harness ask speaks only while the ask does: the digest, state and current report share that rule. */

@@ -28,7 +28,7 @@ import { type Apex, parseQueued, placeOf } from "./queued-starts.js"
 import { settingsIn } from "./fin-requests.js"
 import { unknownFin } from "./fin-words.js"
 import type { FinIndex } from "./fin-index.js"
-import type { FinStates } from "./fin-states.js"
+import type { FinSnapshot, FinStates } from "./fin-states.js"
 import type { FinRows } from "./fin-rows.js"
 import type { FinCallers } from "./fin-callers.js"
 import type { FinNotes } from "./fin-notes.js"
@@ -167,13 +167,19 @@ export class FinViews {
     // Fins the fold drops whatever the budget (`unlisted`): counted from what's held, their rows never built.
     const dropped: { child: string; facts: ChangeFacts }[] = []
     const actions = store.pendingActionThreads()
+    // A wait that starts while listPlaced yields belongs to the next delta, so capture it with its row.
+    const awaitingByChild = new Map<string, string>()
     const began = this.now()
     const visit = (parent: string, under?: string) => {
       for (const edge of store.edges().children(parent)) {
         if (apex.away && !this.callers.visibleToParent(apex, edge)) continue
-        const facts = input.scope === "all" || input.ended ? undefined : this.unlisted(edge, began, actions)
+        const current = this.states.snapshot(edge)
+        const facts = input.scope === "all" || input.ended ? undefined : this.unlisted(edge, current, began, actions)
         if (facts) dropped.push({ child: edge.child, facts })
-        else strips.push(this.strip(edge, under, actions))
+        else {
+          strips.push(this.strip(edge, current, actions, under))
+          if (current.state.kind === "working" && current.reading.awaiting) awaitingByChild.set(edge.child, current.reading.awaiting)
+        }
         if (input.scope === "tree") visit(edge.child, edge.name)
       }
       for (const { placeholder, queued } of this.queue.heldFor(parent))
@@ -192,14 +198,6 @@ export class FinViews {
     if (apex.away) {
       const said = this.placed.saidNow()
       for (const strip of strips) if (!strip.under) strip.said = said
-    }
-    // Capture host-owned waits with their local rows, before the remote portion yields. A later wait cannot stamp
-    // an older row: otherwise the next delta would hide the change whose row this response never carried.
-    const awaitingByChild = new Map<string, string>()
-    for (const strip of strips) {
-      const edge = store.edges().of(strip.child)
-      const awaiting = strip.state.kind === "working" && edge ? this.states.childReading(edge).awaiting : undefined
-      if (awaiting) awaitingByChild.set(strip.child, awaiting)
     }
     await this.listPlaced(apex, input, strips)
     const counts = this.room.treeCounts(this.index.rootOf(apex.thread))
@@ -291,8 +289,7 @@ export class FinViews {
     const fins: StatusFinFacts[] = []
     const cloud = this.deps.cloudFins ? this.deps.cloudLimits?.() : undefined
     for (const edge of store.edges().children(apex.thread)) {
-      const state = this.states.stateOf(edge)
-      const reading = this.states.childReading(edge)
+      const { state, reading } = this.states.snapshot(edge)
       const latest = this.states.latestOf(edge.child)
       const pulls = this.index.openPRsOf(edge)
       const harness = reading.harness ?? this.index.harnessOf(edge)
@@ -650,15 +647,14 @@ export class FinViews {
    * `LIST_ENDED_FOR_MS` ago with nothing open: no question, no decision, no action it reported or holds, no wait. Read
    * from what the engine holds, so a tree's old Fins cost a list no row each. `scope: all` asks this of none.
    */
-  private unlisted(edge: ThreadParent, now: number, actions: ReadonlySet<string>): ChangeFacts | undefined {
+  private unlisted(edge: ThreadParent, { state, reading }: FinSnapshot, now: number, actions: ReadonlySet<string>): ChangeFacts | undefined {
     // A Fin placed elsewhere is listed by its device's word, which takes this row's place (`listPlaced`).
     if (edge.placed) return undefined
-    const state = this.states.stateOf(edge)
     if (state.kind !== "ended" || state.decision || waitingWords(state.waitingOn)) return undefined
     if (actions.has(edge.child) || this.questions.pendingReports(edge).length) return undefined
     const latest = this.states.latestOf(edge.child)
     if (!closedFinished(edge)) {
-      const idle = this.states.idleOf(edge, state, this.states.childReading(edge))
+      const idle = this.states.idleOf(edge, state, reading)
       // The later of when it went quiet and its last report, as the fold reads a row (`lastMoved`): a report since wakes it.
       const quiet = idle === undefined ? undefined : now - idle * 1000
       const moved = quiet === undefined ? latest?.at ?? edge.createdAt : Math.max(quiet, latest?.at ?? quiet)
@@ -668,10 +664,8 @@ export class FinViews {
     return { state, ...(latest && { report: { status: latest.status, at: latest.at } }), ...(pulls.length && { pulls }), questions: 0, actions: 0, owes: this.owed.owesApex(edge) }
   }
 
-  private strip(edge: ThreadParent, under?: string, actions?: ReadonlySet<string>): AgentStrip {
-    const reading = this.states.childReading(edge)
+  private strip(edge: ThreadParent, { state, reading }: FinSnapshot, actions: ReadonlySet<string>, under?: string): AgentStrip {
     const latest = this.states.latestOf(edge.child)
-    const state = this.states.stateOf(edge)
     const waiting = state.kind === "idle" && state.waitingOn?.length
       ? waitingStateWords(state.waitingOn, state.since, this.now())
       : (state.kind === "blocked" || state.kind === "ended") && waitingWords(state.waitingOn)
@@ -679,7 +673,7 @@ export class FinViews {
     const pulls = this.index.openPRsOf(edge)
     const pendingQuestions = this.questions.pendingReports(edge).length
     // Only a Fin a pending action names, as its reporter or its owner, has any to count.
-    const acts = (actions ?? this.store()!.pendingActionThreads()).has(edge.child)
+    const acts = actions.has(edge.child)
     const pendingActions = acts ? this.owed.pendingActions(edge.parent, edge.child).total : 0
     const custodyActions = acts ? this.store()!.reportCustody(edge.child).total : 0
     const owes = this.owed.owesApex(edge)
@@ -800,10 +794,10 @@ export class FinViews {
     const held = working ? this.deps.live.held(conversation) : undefined
     const step = held && session ? lastStep(held.blocks.slice(-24), session.harness) : undefined
     const branch = store.worktrees().find((worktree) => worktree.thread === thread)?.branch
-    const open = store.edges().children(thread).filter((edge) => !edge.closedAt).map((edge) => ({ edge, state: this.states.stateOf(edge) }))
+    const open = store.edges().children(thread).filter((edge) => !edge.closedAt).map((edge) => ({ edge, ...this.states.snapshot(edge) }))
       .sort((a, b) => CHILD_GROUPS.indexOf(childGroup(a.state)) - CHILD_GROUPS.indexOf(childGroup(b.state)))
-    const fins = open.slice(0, APEX_DIGEST_FINS).map(({ edge, state }) => {
-      const idle = this.states.idleOf(edge, state, this.states.childReading(edge))
+    const fins = open.slice(0, APEX_DIGEST_FINS).map(({ edge, state, reading }) => {
+      const idle = this.states.idleOf(edge, state, reading)
       const pulls = this.index.openPRsOf(edge)
       return { name: edge.name, line: this.digestLine(edge, state), ...(idle !== undefined && { idleFor: idle }), ...(pulls.length && { openPRs: pulls }) }
     })
@@ -852,7 +846,7 @@ export class FinViews {
 
   /** The first paragraph of what a conversation's agent said as its last finished turn ended. */
   private lastReply(conversation: string): string | undefined {
-    const last = this.deps.live.held(conversation)?.requests.filter((request) => request.status === "completed").at(-1)
+    const last = this.deps.live.held(conversation)?.requests.findLast((request) => request.status === "completed")
     const text = last ? this.deps.live.turnReply(conversation, last.id)?.text.trim() : undefined
     return text ? firstParagraph(text) : undefined
   }
@@ -863,18 +857,18 @@ export class FinViews {
    * Threads a pending action names, read once by a note of many Fins.
    */
   frontDoorChild(edge: ThreadParent, facts = false, acting?: ReadonlySet<string>): FrontDoorChild {
+    const { state, reading } = this.states.snapshot(edge)
     const latest = this.states.latestOf(edge.child)
     const conversation = this.index.conversationOf(edge.child)
     const direct = conversation
-      ? this.deps.live.held(conversation)?.requests.filter((request) => request.actor?.kind === "person" && request.createdAt !== undefined).at(-1)
+      ? this.deps.live.held(conversation)?.requests.findLast((request) => request.actor?.kind === "person" && request.createdAt !== undefined)
       : undefined
-    const state = this.states.stateOf(edge)
-    const idle = facts ? this.states.idleOf(edge, state, this.states.childReading(edge)) : undefined
+    const idle = facts ? this.states.idleOf(edge, state, reading) : undefined
     const held = this.index.openPRsOf(edge)
     const pulls = facts ? held : []
     // Read as `agents_list` reads its row (`stripChange`), so the two marks agree.
     const changedAt = this.changes.at(edge.child, {
-      state, ...(state.kind === "working" && { awaiting: this.states.childReading(edge).awaiting }),
+      state, ...(state.kind === "working" && { awaiting: reading.awaiting }),
       ...(latest && { report: { status: latest.status, at: latest.at } }), ...(held.length && { pulls: held }),
       // Only a Fin a pending action names has any to count (`strip`).
       questions: this.questions.pendingReports(edge).length, actions: (acting ?? this.store()!.pendingActionThreads()).has(edge.child) ? this.owed.pendingActions(edge.parent, edge.child).total : 0, owes: this.owed.owesApex(edge),
