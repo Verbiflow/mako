@@ -232,7 +232,7 @@ assert.deepEqual(dispatched, ["b", "a"])
 
 // A draft validates its first message against the same catalog that supplied the account chip.
 const { chooseStartAccount, startAccountStore } = await import("../src/state/start-account")
-const { beginStart, launch } = await import("../src/state/acp-start")
+const { beginStart, launch, checkStart } = await import("../src/state/acp-start")
 const { personNow } = await import("../src/state/screen-origin")
 const { accountsStore } = await import("../src/state/accounts")
 const { providerStore, providerProfileKey } = await import("../src/state/providers")
@@ -268,6 +268,68 @@ for (const { provider: harness } of fixtureHarnesses) {
   assert.equal(startAccountStore.get().chosen[harness]?.name, "b", "withdrawing the chosen login never falls through to the default")
   console.log("PASS: Draft account and model dispatch for", harness)
 }
+// A start may be refused after the picker has moved on. The pin belongs to a rejected
+// draft only until the person chooses again, even when the newer start has already sent.
+{
+  const { HOST_RECONNECTING_MESSAGE } = await import("@mako/host/contracts/host-connection")
+  const { draftsStore, projectDraftKey } = await import("../src/state/drafts")
+  const { pendingMessages } = await import("../src/state/message-outbox")
+  const harness = "claude"
+  const cwd = "/retry"
+  const team = { name: "b", label: "Team" }
+  accountsStore.set({ accounts: [{ harness, name: "a", active: true }, { harness, name: "b", active: false }] })
+  const start = () => beginStart(personNow(), { harness, cwd, settingsTarget: { kind: "new", harness, cwd }, blocks: [], hiddenUserPrompt: null })
+  const calls: LiveStartOptions[] = []
+  let refusal: PromiseWithResolvers<void> | undefined
+  mock.method(bridge, "liveSnapshot", async () => null)
+  mock.method(bridge, "liveStart", async (_provider: string, _cwd: string, input: LiveStartOptions) => {
+    calls.push(input)
+    if (refusal) await refusal.promise
+    const next = snapshot("ask")
+    next.session.id = input.conversationId
+    return next
+  })
+  chooseStartAccount(harness, team)
+  const full = mock.method(localStorage, "setItem", () => { throw new Error("No storage") })
+  try {
+    assert.equal(await launch(start(), {}, "not persisted"), false)
+    assert.deepEqual(startAccountStore.get().chosen[harness], team)
+    assert.equal(calls.length, 0)
+  } finally {
+    full.mock.restore()
+  }
+  for (const race of ["retry", "new choice", "new start", "uncertain"]) {
+    chooseStartAccount(harness, team)
+    const heldStart = start()
+    const before = calls.length
+    const answer = Promise.withResolvers<void>()
+    refusal = answer
+    const sending = launch(heldStart, {}, "keep this pin")
+    await tick()
+    assert.equal(calls[before]?.account, "b")
+    refusal = undefined
+    if (race.startsWith("new")) chooseStartAccount(harness, { name: "a", label: "Personal" })
+    if (race === "new start") assert.ok(await launch(start(), {}, "newer"))
+    answer.reject(new Error(race === "uncertain" ? HOST_RECONNECTING_MESSAGE : "refused"))
+    assert.equal(await sending, race === "uncertain")
+    const choice = startAccountStore.get().chosen[harness]
+    if (race === "retry") {
+      assert.equal(draftsStore.get().drafts.find(draft => draft.key === projectDraftKey(cwd))?.text, "keep this pin")
+      assert.deepEqual(choice, team)
+      assert.ok(await launch(start(), {}, "keep this pin"))
+      assert.equal(calls.at(-1)?.account, "b")
+    } else if (race === "new choice") assert.equal(choice?.name, "a")
+    else assert.equal(choice, undefined)
+    if (race === "uncertain") {
+      checkStart(heldStart.key)
+      await tick()
+      const command = pendingMessages().find(each => each.kind === "start" && each.args[2].conversationId === heldStart.key)
+      assert.ok(command?.kind === "start" && command.args[2].account === "b")
+      assert.equal(calls.length, before + 1)
+    }
+  }
+}
+console.log("PASS: Failed storage and refused starts keep the pin, later choices win, and uncertain starts check receipts only")
 console.log("PASS: Draft account and model, pending account moves, and refused moves agree with dispatch")
 console.log("PASS: A session's access shows at once, and nothing is sent under a wider level than chosen while it changes")
 process.exit(0)

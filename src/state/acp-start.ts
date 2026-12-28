@@ -1,7 +1,7 @@
 import { cloudHold, holdCloud, releaseCloud } from "./cloud-recovery"
 import { asWindow, type Origin } from "@/state/screen-origin"
 import { MARKER, readMessage } from "@/lib/context/wire"
-import { startAccountStore, takeStartAccount } from "@/state/start-account"
+import { claimStartAccount, settleStartAccount, startAccountStore } from "@/state/start-account"
 import { accountsStore } from "@/state/accounts"
 import { readLiveSnapshot } from "@/state/live-history"
 import { stagePrompt } from "@/state/acp-pending"
@@ -242,13 +242,12 @@ export async function launch(
       const account = catalog.accounts.find((entry) => entry.harness === starting.harness && entry.name === choice.name)
       if (catalog.loadedAt && (!account || account.missing || account.removing || account.signedOut))
         throw new Error("Choose an available account before sending. Your draft is saved.")
-      if (startAccountStore.get().chosen[starting.harness] !== choice)
-        throw new Error("The account changed. Check the account and send again.")
     }
-    const chosenAccount = options.account ?? (choice && takeStartAccount(starting.harness))
+    if (draft && startAccountStore.get().chosen[starting.harness] !== choice)
+      throw new Error("The account changed. Check the account and send again.")
     const input: LiveStartOptions = {
       ...options,
-      ...(chosenAccount && { account: chosenAccount }),
+      ...(choice && { account: choice.name }),
       ...withNativePlan(plan, {
         modeId: options.modeId ?? chosenAccessModes()[starting.harness],
         tuning,
@@ -272,6 +271,7 @@ export async function launch(
     const original = copy && copy.key === projectDraft?.key ? copy : undefined
     saveMessage({ kind: "start", args: [starting.harness, starting.cwd, input], draftKey: starting.draftKey, projectDraft,
       recovery: original && { ...original, attachments: original.attachments.map(savedAttachment) } })
+    if (draft) claimStartAccount(starting.harness, starting.key)
     return deliverStart(starting, input)
   } catch (error) {
     failStart(starting.key)
@@ -343,6 +343,7 @@ export async function restorePendingStart(command: KeptStart): Promise<void> {
 }
 
 function adoptStart(starting: StartingAcpConversation, snapshot: LiveSnapshot, input: LiveStartOptions): void {
+  settleStartAccount(starting.harness, starting.key, "accepted")
   const selected = acpStore.get().activeKey === starting.key
   const pending = acpStore.get().conversations[starting.key]?.pendingPrompts
   const bindingId = input.resume
@@ -464,6 +465,7 @@ async function attemptStart(starting: StartingAcpConversation, input: LiveStartO
 function restoreStartDraft(starting: StartingAcpConversation, input: LiveStartOptions): false {
   const id = input.initialRequest?.id ?? input.conversationId
   const original = startRecovery(id)
+  settleStartAccount(starting.harness, starting.key, "refused")
   failStart(starting.key)
   restorePendingPlan(starting.settingsTarget, starting.key)
   // A late refusal gives the original chips back exactly once. Never turn expanded notes into another draft.

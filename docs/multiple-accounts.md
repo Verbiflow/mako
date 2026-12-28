@@ -78,7 +78,9 @@ requires a Gemini API key for Antigravity.
   surface says it with the one function in `contracts/limit-window.ts`: "personal hit its 5-hour limit". Where nothing
   names it, the composer says "personal is out of usage" and a move "personal ran out, until 5:00 PM".
 
-A draft keeps its account through model validation. A send that races an account change waits for the host to
+A draft keeps its account until the outbox saves the start. A definite refusal returns the choice with the
+draft unless the person has chosen again or started a newer Thread. While acceptance is uncertain the pin stays
+with the original outbox command. A send that races an account change waits for the host to
 confirm this Thread's new binding. A refused move leaves the message unsent. A withdrawn draft choice stays
 visible as a choice to replace, even with only one login left.
 

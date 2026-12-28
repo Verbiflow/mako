@@ -5,24 +5,44 @@ import { createHook, createStore } from "@/state/store"
  * until 5:00 PM · Start on work"): that Thread starts pinned there (`LiveStartOptions.account`) and stays, and the
  * choice is used once. Settings' selection is untouched; it still says where new Threads start.
  */
+interface StartAccount {
+  name: string
+  label: string
+}
+
 interface StartAccountState {
-  chosen: Readonly<Record<string, { name: string; label: string }>>
+  chosen: Readonly<Record<string, StartAccount>>
 }
 
 export const startAccountStore = createStore<StartAccountState>({ chosen: {} })
 export const useStartAccount = createHook(startAccountStore)
 
-export function chooseStartAccount(harness: string, account: { name: string; label: string }): void {
+// At most one start per harness can give its choice back. A newer choice supersedes
+// that claim even if the person also sends it before the older refusal arrives.
+const claimed = new Map<string, { conversation: string; account: StartAccount }>()
+
+export function chooseStartAccount(harness: string, account: StartAccount): void {
+  claimed.delete(harness)
   startAccountStore.set({ chosen: { ...startAccountStore.get().chosen, [harness]: account } })
 }
 
-/** The choice for `harness`'s next start, taken: a later Thread starts on the selection again. */
-export function takeStartAccount(harness: string): string | undefined {
+/** The outbox now holds the choice. Another draft starts on the default again. */
+export function claimStartAccount(harness: string, conversation: string): void {
   const { chosen } = startAccountStore.get()
   const account = chosen[harness]
-  if (!account) return undefined
+  if (!account) {
+    claimed.delete(harness)
+    return
+  }
+  claimed.set(harness, { conversation, account })
   const rest = { ...chosen }
   delete rest[harness]
   startAccountStore.set({ chosen: rest })
-  return account.name
+}
+
+export function settleStartAccount(harness: string, conversation: string, outcome: "accepted" | "refused"): void {
+  const claim = claimed.get(harness)
+  if (claim?.conversation !== conversation) return
+  if (outcome === "refused") chooseStartAccount(harness, claim.account)
+  else claimed.delete(harness)
 }
