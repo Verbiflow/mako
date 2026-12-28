@@ -257,7 +257,7 @@ export async function startStubMako(): Promise<StubMako> {
         const tool = THREAD_TOOLS.find((each) => each.channel === channel)?.mcp.name ?? THREAD_MOVE_TOOL.mcp.name
         record(conversation, tool, args)
         const read = readers.get(conversation)
-        if (channel === "mako:memory-recall" && read) return ThreadMoveAnswerSchema.parse(await read(input))
+        if (channel === "mako:memory-recall" && read) return ThreadMoveAnswerSchema.parse(await read(args))
         return ThreadMoveAnswerSchema.parse(stubAnswer(tool, args, []))
       },
       caller: () => ({ kind: "agent", session: conversationId() }),

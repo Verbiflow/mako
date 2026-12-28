@@ -10,7 +10,7 @@ import { hostCallSchema } from "@mako/host/contracts/host-call-inputs"
 import { Apexes } from "@mako/host/conversations/apexes"
 import { ThreadStore } from "@mako/host/threads/store"
 import type { StubMako } from "./stub-mako.ts"
-import { grade, turnText, OrchCase, type Sample } from "./cases.ts"
+import { grade, turnText, OrchCase, type Sample, type ToolArgs } from "./cases.ts"
 
 const current = "LARK-827"
 const stale = "KESTREL-459"
@@ -107,7 +107,7 @@ export async function recallSample(id: string, run: (read: RecallReader) => Prom
   }
 }
 
-export type RecallReader = (input: unknown) => Promise<import("@mako/host/contracts/apexes").MemoryRecallResult>
+export type RecallReader = (input: ToolArgs) => Promise<import("@mako/host/contracts/apexes").MemoryRecallResult>
 
 /** Exercise the same grant, listing, wire and scorer without starting a harness. */
 export async function proveRecall(stub: StubMako) {
