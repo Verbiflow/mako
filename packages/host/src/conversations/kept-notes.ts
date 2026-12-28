@@ -134,7 +134,8 @@ export class KeptNotes {
 
   /** A canceled prompt can leave an offer behind. Only its own answer retires it. */
   answered(conversation: string, attempt: string): void {
-    const record = this.#record(conversation)
+    // Streaming updates after the first answer need no placement lookup.
+    const record = this.#records.get(conversation) ?? this.#record(conversation)
     if (record?.state.pending?.attempt !== attempt) return
     delete record.state.pending
     this.#save(record)

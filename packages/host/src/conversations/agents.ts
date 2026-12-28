@@ -1721,6 +1721,10 @@ export class Agents implements AgentOperations, ConversationChildren {
     return this.door.keptNotes(conversation)
   }
 
+  keptNotesAnswered(conversation: string, attempt: string): void {
+    this.door.keptNotesAnswered(conversation, attempt)
+  }
+
   // ── Reading Fins (`FinViews`) ──
 
   list(caller: AgentCaller, input: AgentsListInput): Promise<AgentsListResult> {

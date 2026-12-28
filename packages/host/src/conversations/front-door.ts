@@ -262,4 +262,8 @@ export class FrontDoor {
   keptNotes(conversation: string): string | undefined {
     return this.kept?.take(conversation)
   }
+
+  keptNotesAnswered(conversation: string, attempt: string): void {
+    this.kept?.answered(conversation, attempt)
+  }
 }

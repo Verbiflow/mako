@@ -351,6 +351,7 @@ export interface ConversationChildren {
   compacted?(conversation: string, how: "said" | "seen"): void
   /** What a compacted conversation has to hear of its notes, once (`Agents.keptNotes`). */
   keptNotes?(conversation: string): string | undefined
+  keptNotesAnswered?(conversation: string, attempt: string): void
   /** A start made its Thread a deliberate Apex (`LiveStartOptions.apex`): its profile and files are written before it runs. */
   apexMade?(thread: string, apex: import("../contracts/apexes.js").ApexStart): void
   /** The keys of this conversation's starts refused for overlap lately (`Agents.startRetries`): their retries ask nobody. */

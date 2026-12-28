@@ -44,7 +44,8 @@ try {
     heard.push(turn.text)
     return "ok"
   }
-  const world = new AgentsWorld({ root, script })
+  let refuse = false
+  const world = new AgentsWorld({ root, script, refusePrompt: () => refuse ? "Prompt refused" : undefined })
   const usage = (conversation: string, used: number) => world.live.observe({ type: "live-session", session: { ...world.live.session(conversation)!, usage: { used, size: 1_000_000 } } })
   const compact = (conversation: string) => {
     usage(conversation, 300_000)
@@ -89,8 +90,16 @@ try {
 
   // With no tool call to say it on, the next message carries it.
   announce()
+  refuse = true
+  const count = heard.length
+  await say(one.conversation, "A message refused before submission.")
+  assert.equal(heard.length, count)
+  refuse = false
   await say(one.conversation, "Go on with the next part now.")
   assert.match(heard.at(-1)!, /Leave the vendored fonts alone too\./)
+
+  await say(one.conversation, "Check the result again.")
+  assert.ok(!heard.at(-1)!.includes(LOSS_HEAD), "the model answered the previous reminder")
 
   // A Fin's are what its lead told it.
   const started = await world.agents.start(one.caller, { brief: { objective: "Port the router to the new sockets" }, harness: "codex", name: "router", clientKey: "r", cwd: world.root })
