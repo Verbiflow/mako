@@ -162,6 +162,7 @@ try {
   const old = { scope: "you", topic: "Legacy", lesson: "Original.", savedAt: 4_701, confirmedAt: 4_701 }
   account.rules["memory:legacy"] = { value: old, at: 4_701, op: randomUUID() }
   await legacy.follow.follow()
+  await fresh.follow.follow()
   legacy.file.memories = legacy.file.memories.map((raw) => MemorySchema.parse(raw).id === "legacy" ? { ...old, id: "legacy", kind: "decision" } : raw)
   clock = 4_800
   await legacy.follow.follow()

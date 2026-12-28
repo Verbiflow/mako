@@ -141,6 +141,12 @@ function said(value: Value | undefined): string {
   return JSON.stringify([scope, project ?? null, topic, lesson, savedAt, confirmedAt, by ?? null])
 }
 
+/** Take a bonus even when the words match. A reader that predates priority cannot revoke it. */
+function needsApply(local: Value | undefined, incoming: Value | undefined): boolean {
+  if (incoming && "memory" in incoming && incoming.priority && local && "memory" in local && !local.priority) return true
+  return said(local) !== said(incoming)
+}
+
 /** The account's entries a file holds: the person's layers, each project's two, and each lesson whose project is known. */
 function entriesOf(file: PersonRules, projectOf: (folder: string) => ProjectKey | undefined): Local {
   const local: Local = new Map()
@@ -364,7 +370,7 @@ export class RulesAccount {
     if (!current()) return skip("account-changed")
     const used = projectsIn(writes, homes)
     for (const [key, entry] of Object.entries(answer.rules)) {
-      if (said(valueOf(key, entry)) === said(before.get(key)?.value)) continue
+      if (!needsApply(before.get(key)?.value, valueOf(key, entry))) continue
       for (const project of projectsIn({ [key]: entry }, homes)) used.add(project)
     }
     if (!(await this.#unchanged(projects, used))) return skip("folder-changed")
@@ -402,9 +408,7 @@ export class RulesAccount {
         // A lost response or a sign-out interrupted the previous send. Keep an edit the account hasn't received.
         if (state.pending && writes[key] && said(before.get(key)?.value) !== said(value)) continue
         agreed[key] = entry
-        const local = fresh.get(key)?.value
-        const promoted = value && "memory" in value && value.priority && local && "memory" in local && !local.priority
-        if (!promoted && said(local) === said(value)) continue
+        if (!needsApply(fresh.get(key)?.value, value)) continue
         apply(now, key, value, entry.at, homes)
         outcome.taken++
       }
@@ -515,7 +519,7 @@ export class RulesAccount {
       const priority = !!here && "memory" in here.value && here.value.priority
       if (said(here?.value) === said(valueOf(key, held))) {
         // Only extend an original UUID. Never promote stale words with a fresh timestamp.
-        if (priority && held && OriginalEditSchema.safeParse(held.op).success) writes[key] = { ...held, op: memoryEdit(held.op, true) }
+        if (priority && held && held.at > 0 && OriginalEditSchema.safeParse(held.op).success) writes[key] = { ...held, op: memoryEdit(held.op, true) }
         continue
       }
       // Trust another device gave, or this one's harness no longer holds, isn't taken back from here.
