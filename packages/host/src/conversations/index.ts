@@ -129,7 +129,7 @@ import { SideQuestionCommandSchema, type SideQuestionCommand } from "../contract
 import { ReviewTargetSchema, type ReviewTarget } from "../contracts/live-reviews.js"
 import type { ForkInput, TransferInput } from "../contracts/conversation-control.js"
 import { REWIND_CUT_SHORT, type HostEvent } from "../contracts/host-events-boot.js"
-import type { LivePermissionResponse, PromptAttachment } from "../contracts/providers-acp.js"
+import type { LivePermissionResponse, LiveSessionState, PromptAttachment } from "../contracts/providers-acp.js"
 import type { CloudCheckpointItem, CloudPrepareLaunch, CloudPrepareOutcome, CloudProjectsOffer, HandOffCandidate, HandOffChange, HandOffResult, HandOffSettings, ThreadContinueOffer, ThreadContinueOutcome, ThreadHandOff, MoveTarget, ThreadMoveTarget, ThreadMoveOutcome, ThreadReturnOptions, ThreadReturnOutcome } from "../contracts/cloud-threads.js"
 import type { ContinueReading } from "../contracts/cloud-continues.js"
 import { DEVICE_MOVES_VERSION } from "@mako/protocol/moves"
@@ -1232,6 +1232,11 @@ export function declareConversationMethods(methods: MethodTable, deps: Conversat
   const { conversations, profiles, threads, workspaces, movers, lifecycle, telemetry, files, emit } = deps
   const { live, runs, native, continuation, history } = conversations
   const restored = restoreBeforeUse(live, deps.journalRestore)
+  const localHost = !deps.arrival && !deps.slotFolders
+  const sessionTarget = (id: string, session: LiveSessionState) => ({
+    account: live.pinnedAccount(id, session.harness),
+    nativeSessionModel: session.nativeId && localHost ? session.settings?.model : undefined,
+  })
   declareTranscriptMethods(methods, { snapshot: (id) => live.historySnapshot(id), openThread: (path) => threads.catalog.open(path), label: (harness) => conversations.harnessLabel(harness) })
   const { worktrees, environments } = workspaces
   const worktreeMove = () => {
@@ -1344,7 +1349,12 @@ export function declareConversationMethods(methods: MethodTable, deps: Conversat
       await copying
       trace("copy")
       const device = fresh && !options.parent && deps.deviceArrivals && hostClient().startsWith(GATEWAY_CLIENT)
-      const tuning = opened ? options.tuning : await profiles.resolveLaunch(harness, startCwd, options.tuning ?? remembered?.settings, { fromDevice: device ? true : undefined, account: options.account })
+      const tuning = opened ? options.tuning : await profiles.resolveLaunch(harness, startCwd, options.tuning ?? remembered?.settings, {
+        fromDevice: device ? true : undefined, account: options.account,
+        // Only a verified resume can use the model the host recorded. A new pin needs its own listing.
+        nativeSessionModel: options.threadPath && !options.account && !options.parent && !options.apiRun && localHost
+          ? remembered?.settings?.model : undefined,
+      })
       trace("profile")
       // A Fin's start is its Apex's choice, and a resume names no new one: neither says what the person uses.
       if (!options.parent && !options.resume) deps.used?.(harness, options.tuning)
@@ -1588,7 +1598,9 @@ export function declareConversationMethods(methods: MethodTable, deps: Conversat
     // The settings and the attachments' files are readied together; the message is admitted in one turn after both.
     const held = live.holdAttachments(requestId, attachments)
     const changed = tuning?.model && tuning.model !== session.settings?.model && deps.deviceArrivals && hostClient().startsWith(GATEWAY_CLIENT)
-    const ready = Promise.all([stagedWait(id, "launch settings", () => profiles.resolveLaunch(session.harness, session.cwd, tuning, { fromDevice: changed ? true : undefined, account: live.pinnedAccount(id, session.harness) })), held]).then(([selected]) => selected)
+    const ready = Promise.all([stagedWait(id, "launch settings", () => profiles.resolveLaunch(session.harness, session.cwd, tuning, {
+      ...sessionTarget(id, session), fromDevice: changed ? true : undefined,
+    })), held]).then(([selected]) => selected)
     return live.admitInOrder(id, ready,
       (selected) => live.submit(id, requestId, text, attachments, selected, undefined, carried?.displayText, options?.actor,
         carried?.hold === "stop" ? { pause: "stop" } : carried?.hold ? { wake: carried.hold } : {}))
@@ -1636,7 +1648,7 @@ export function declareConversationMethods(methods: MethodTable, deps: Conversat
   methods.handle("mako:live-goal", async (id: string, command: GoalCommand, tuning?: SessionSettings) => {
     const session = live.session(id)
     if (!session) throw new Error("This conversation is no longer available")
-    const selected = tuning && await profiles.resolveLaunch(session.harness, session.cwd, tuning, { account: live.pinnedAccount(id, session.harness) })
+    const selected = tuning && await profiles.resolveLaunch(session.harness, session.cwd, tuning, sessionTarget(id, session))
     return live.goal(id, GoalCommandSchema.parse(command), selected)
   })
   methods.handle("mako:live-side-question", (id: string, command: SideQuestionCommand) =>
@@ -1644,7 +1656,7 @@ export function declareConversationMethods(methods: MethodTable, deps: Conversat
   methods.handle("mako:live-review", async (id: string, target: ReviewTarget, tuning?: SessionSettings) => {
     const session = live.session(id)
     if (!session) throw new Error("This conversation is no longer available")
-    const selected = tuning && await profiles.resolveLaunch(session.harness, session.cwd, tuning, { account: live.pinnedAccount(id, session.harness) })
+    const selected = tuning && await profiles.resolveLaunch(session.harness, session.cwd, tuning, sessionTarget(id, session))
     return live.review(id, ReviewTargetSchema.parse(target), selected)
   })
   methods.handle("mako:live-close", (id: string) => {

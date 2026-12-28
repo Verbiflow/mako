@@ -19,6 +19,7 @@ import {
 import type { HarnessProfile } from "../contracts/providers-acp.js"
 import { accountCatalog, type FolderDefaults, type ProviderProfileCache } from "./provider-profile-cache.js"
 import type { Foreground } from "../base/foreground.js"
+import { GATEWAY_CLIENT, hostClient, hostSocketCall } from "../base/host-client.js"
 import { hostLog, hostWarn } from "../base/host-log.js"
 import { drainOwnedWork, ownedWorkCompletion } from "../base/owned-work.js"
 
@@ -404,10 +405,15 @@ export class HarnessProfiles {
     return drain
   }
 
-  async resolveLaunch(harness: string, cwd: string | undefined, tuning: SessionSettings | undefined, target?: { fromDevice?: true; account?: string }): Promise<SessionSettings | undefined> {
+  async resolveLaunch(harness: string, cwd: string | undefined, tuning: SessionSettings | undefined, target?: { fromDevice?: true; account?: string; nativeSessionModel?: string }): Promise<SessionSettings | undefined> {
     if (target?.account !== undefined && !await this.host.accounts.deviceAccountReady(harness, target.account))
       throw new Error("The selected account is unavailable on this device. Choose another account and send again.")
     if (!tuning?.model) return tuning
+    const native = this.host.profiles.get(harness)?.nativeModelIds && !Object.keys(tuning.options ?? {}).length
+    // Only host-owned session state can vouch for an unchanged native ID. A pick, move or remote
+    // request still needs the account's catalog, even if the provider accepts arbitrary native IDs.
+    if (native && tuning.model === target?.nativeSessionModel && !target.fromDevice &&
+        !hostClient().startsWith(GATEWAY_CLIENT) && !hostSocketCall()?.sessionProof) return tuning
     const pin = target?.account
     const separate = pin !== undefined && (await this.host.accounts.root.readSelection(harness) ?? "default") !== pin
     // A pin's display read can borrow the account's list. Launch keeps the folder check an explicit ask makes.
@@ -427,7 +433,7 @@ export class HarnessProfiles {
       const model = modelByIdentity(profile.models, tuning.model)
       if (!model || model.unavailable)
         throw new Error("The selected model is unavailable on this device. Choose another model and send again.")
-      if (this.host.profiles.get(harness)?.nativeModelIds && !Object.keys(tuning.options ?? {}).length) return tuning
+      if (native) return tuning
       return resolveHarnessTuning(profile, tuning)
     } catch (error) {
       // The catalogue refused the selection, and it may be the catalogue that is old: the send fails now, and the
