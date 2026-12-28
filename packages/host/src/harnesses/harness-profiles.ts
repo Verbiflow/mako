@@ -403,7 +403,8 @@ export class HarnessProfiles {
     if (!target?.fromDevice && this.host.profiles.get(harness)?.nativeModelIds && !Object.keys(tuning.options ?? {}).length) return tuning
     const pin = target?.account
     const separate = pin !== undefined && (await this.host.accounts.root.readSelection(harness) ?? "default") !== pin
-    const profile = separate ? await this.get(harness, false, cwd, pin) : await this.forSend(harness, cwd)
+    // A pin's display read can borrow the account's list. Launch keeps the folder check an explicit ask makes.
+    const profile = separate ? await this.get(harness, true, cwd, pin) : await this.forSend(harness, cwd)
     // Another device picked from a published catalogue. Even a native ID has to be available here at launch.
     if (target?.fromDevice) {
       const model = modelByIdentity(profile.models, tuning.model)
