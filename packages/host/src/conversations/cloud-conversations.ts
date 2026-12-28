@@ -785,6 +785,8 @@ export class CloudConversations {
   readonly #pendingCatalog = new Map<string, ReadingKey>()
   #markOwners = new Map<string, ListedSession | null>()
   #listedMarks = new Map<string, ThreadMarkEntry>()
+  /** Local marks painted before the account could say which computer owns them. */
+  #unplacedMarks = new Set<string>()
   readonly #finOwners = new Map<string, string | null>()
   readonly #peers = new Map<string, Peer>()
   /** The next look at whether a device found off is back, while a window has one of its conversations open. */
@@ -3479,6 +3481,7 @@ export class CloudConversations {
   listedMarks(local: readonly ThreadMarkEntry[] = []): readonly ThreadMarkEntry[] {
     return [...local.filter(mark => {
       const owner = this.#markOwners.get(mark.thread)
+      if (owner === undefined) this.#unplacedMarks.add(mark.thread)
       return owner === undefined || (owner?.runsOn.kind === "device" && owner.runsOn.deviceId === this.#device)
     }), ...this.#listedMarks.values()]
   }
@@ -5099,8 +5102,14 @@ export class CloudConversations {
     }
     // A status can change without a live update, including on the Thread a window is already following.
     const listedMarks = new Map<string, ThreadMarkEntry>()
+    const clear = new Set(this.#listedMarks.keys())
     for (const [thread, row] of owners) {
-      if (!row || (!row.workStatus && !row.markedUnread) || (row.runsOn.kind === "device" && row.runsOn.deviceId === this.#device) ||
+      const unplaced = this.#unplacedMarks.delete(thread)
+      if (row?.runsOn.kind === "device" && row.runsOn.deviceId === this.#device) continue
+      // An unmarked new owner clears a local mark even when there was never a remote mark.
+      const previous = this.#markOwners.get(thread)
+      if (unplaced || (previous?.runsOn.kind === "device" && previous.runsOn.deviceId === this.#device)) clear.add(thread)
+      if (!row || (!row.workStatus && !row.markedUnread) ||
           this.#entries.get(this.#views.id(row))?.summary?.sessionId !== row.session) continue
       listedMarks.set(thread, {
         thread, by: null, status: row.workStatus ?? null, statusAt: row.workStatusAt ?? null, unreadAt: row.markedUnread ? 0 : null,
@@ -5112,7 +5121,7 @@ export class CloudConversations {
       const old = this.#listedMarks.get(thread)
       if (old?.status !== mark.status || old.statusAt !== mark.statusAt || old.unreadAt !== mark.unreadAt) marks.push(mark)
     }
-    for (const thread of this.#listedMarks.keys()) {
+    for (const thread of clear) {
       if (!listedMarks.has(thread)) marks.push({ thread, status: null, statusAt: null, by: null, unreadAt: null })
     }
     this.#listedMarks = listedMarks

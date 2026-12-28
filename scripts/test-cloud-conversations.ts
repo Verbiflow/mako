@@ -3049,6 +3049,25 @@ test("every Session the account lists is listed here, unopened and waking nothin
   assert.equal(shown(cloudConversation), undefined, "taken back by its Mac, which lists it as its own")
   assert.equal((await router.route("mako:live-snapshot", [cloudConversation])).handled, false, "no longer answered here")
 
+  // An open window had a local Done. Its new owner has never listed any mark for it.
+  const local = row(randomUUID(), mine.runsOn, "idle", { thread: randomUUID() })
+  say({ seq: 14, event: { type: "sessions-listed", sessions: [local] } })
+  const previous = { thread: local.thread, status: "done" as const, statusAt: 12, by: "person" as const, unreadAt: null }
+  assert.ok(router.listedMarks([previous]).includes(previous))
+  const count = told("thread-marks").length
+  const transferred = { ...local, runsOn: onStudio("idle").runsOn, generation: 3 }
+  say({ seq: 15, event: { type: "sessions-listed", sessions: [transferred] } })
+  assert.deepEqual(told("thread-marks").slice(count).flatMap(event => event.marks), [
+    { thread: local.thread, status: null, statusAt: null, by: null, unreadAt: null },
+  ], "the first remote clear reaches an already open window")
+  assert.deepEqual(router.listedMarks([previous]), [], "a new window agrees")
+  const early = row(randomUUID(), transferred.runsOn, "idle", { thread: randomUUID() })
+  const bootMark = { ...previous, thread: early.thread }
+  assert.ok(router.listedMarks([bootMark]).includes(bootMark))
+  say({ seq: 16, event: { type: "sessions-listed", sessions: [early] } })
+  assert.equal(told("thread-marks").at(-1).marks[0].thread, early.thread, "the local snapshot preceded the listing")
+  assert.equal(told("thread-marks").at(-1).marks[0].status, null)
+
   // Another account: whatever the last one listed is gone, and the new account's list is read.
   answer = { sessions: [inCloud("idle")], seq: 1 }
   const reading = reads

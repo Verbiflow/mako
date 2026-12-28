@@ -800,7 +800,9 @@ check to mark it Done, or use Mark as done in its menu. Open the count to find a
 status. The conversation stays open if selected, with its draft intact. A pin returns on reopening. Quiet Threads
 without a status stay separate under "N settled". The owner keeps the status. A native window lists another
 device’s marks at startup and hears changes even while following the open conversation. It sends a change to
-the owner through the existing thread-mark call. The desk and phone require a single owner across all listed Sessions. A transfer or conflicting owners block the change. Those listed marks never enter this computer’s cleanup store.
+the owner through the existing thread-mark call. The desk and phone require a single owner across all listed Sessions. A transfer or conflicting owners block the change. The browser also refuses an ambiguous conversation ID before opening a terminal Session.
+Those listed marks never enter this computer’s cleanup store. Transfers carry no marks. A successful claim clears
+the old status and unread flag on the receiving computer, so an earlier Done cannot start cleanup on return.
 
 Once Done ten minutes and idle, a Thread gives back its
 tagged build caches and ignored `node_modules` (`docs/storage.md`, "Build output of Done Threads"); the "N done" line says what its Threads freed,
