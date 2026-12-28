@@ -20,6 +20,8 @@ export async function discardWorktree(git: Git, input: {
   moving?(folder: string): Promise<void>
   /** It's locked under a mark of Mako's (`createMoveWorktree`), which Git then moves and removes only when told twice. */
   marked?: true
+  /** How long to wait for a program that holds its index and runs still: the lock's own wait when it isn't said. */
+  waitMs?: number
 }): Promise<{ kept: string; error: Error; busy?: true } | undefined> {
   const { path, repoRoot, check } = input
   const force = input.marked ? ["--force", "--force"] : []
@@ -49,7 +51,7 @@ export async function discardWorktree(git: Git, input: {
           throw error
         }
         await git.output(repoRoot, ["worktree", "remove", ...force.length ? force : ["--force"], isolated])
-      })
+      }, input.waitMs)
     } finally {
       await rmdir(privateFolder).catch(() => undefined)
     }
