@@ -236,3 +236,39 @@ for (const suffix of [".restore", ".rollback"]) {
     fs.rmSync(root, { recursive: true, force: true })
   }
 }
+
+for (const action of ["rotate", "forget"]) {
+  const root = fs.mkdtempSync(join(process.env.MAKO_THREAD_SCRATCH_DIR ?? tmpdir(), "memory-retire-"))
+  const target = memoryPath(root, home)
+  const index = join(root, "rule-layers.json")
+  const { rmSync } = fs
+  try {
+    new MemoryFiles(root, undefined).write({ memories: [original] })
+    const update = (memories: typeof original[]) => {
+      const raw = read(index)
+      const writer = new MemoryFiles(root, raw)
+      writer.read(JSON.parse(raw))
+      writer.write({ memories })
+    }
+    update([changed])
+    const copies = () => fs.readdirSync(dirname(target)).filter(name => name.startsWith(".memory-"))
+    assert.equal(copies().length, 1)
+    if (action === "forget") {
+      update([])
+      assert.deepEqual(copies(), [])
+    } else {
+      const old = join(dirname(target), copies()[0]!)
+      mock.method(fs, "rmSync", (path: string, options: fs.RmOptions) => {
+        if (path === old) fs.writeFileSync(old, editor)
+        rmSync(path, options)
+      })
+      syncBuiltinESMExports()
+      assert.throws(() => update([original]))
+      assert.equal(read(old), editor)
+    }
+  } finally {
+    mock.restoreAll()
+    syncBuiltinESMExports()
+    rmSync(root, { recursive: true, force: true })
+  }
+}
