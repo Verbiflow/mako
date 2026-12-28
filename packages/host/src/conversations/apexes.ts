@@ -212,7 +212,7 @@ interface ConversationReading {
 
 /** `rule-layers.json`: the person's own layers, by folder, and the lessons agents saved. Unknown fields stay. */
 const RuleLayersFileSchema = z.lazy(() => z.looseObject({
-  version: z.union([z.literal(1), z.literal(2)]),
+  version: z.literal(1),
   memoryFiles: MemoryFilesSchema.optional(),
   you: z.string().max(RULE_LAYER_CHARS).optional(),
   /** When each layer was last saved (absent from a build before Settings › Rules & skills): what that page says of it. */
@@ -1277,7 +1277,6 @@ export class Apexes {
       const raw = index ? readFileSync(path, "utf8") : undefined
       const file: RuleLayersFile = raw === undefined ? { version: 1, folders: {}, memories: [] } : RuleLayersFileSchema.parse(JSON.parse(raw))
       if (includeMemories) {
-        if (file.version === 2 && !file.memoryFiles?.length) throw new Error("Missing memory file index.")
         const documents = new MemoryFiles(root, raw)
         file.memories = documents.read(file)
         this.memoryFiles.set(file, documents)
@@ -1677,13 +1676,16 @@ export class Apexes {
   /** The person's layers and lessons as the file holds them; undefined while it can't be read, so nothing writes over it. */
   personRulesFile(): PersonRulesFile | undefined {
     const file = this.layers()
-    return file.unreadable ? undefined : file
+    if (file.unreadable) return undefined
+    if (this.memoryFiles.get(file)?.needsProjection) this.saveLayers(file, false)
+    return file
   }
 
   /** `change` applied to the file as it stands now; saved, and said to the windows, only when it changed something. */
   changePersonRules(change: (file: PersonRulesFile) => boolean): void {
     const file = this.layers()
-    if (file.unreadable || !change(file)) return
+    if (file.unreadable) return
+    if (!change(file) && !this.memoryFiles.get(file)?.needsProjection) return
     this.saveLayers(file, false)
     this.deps.emit({ type: "apex-rules" })
   }
@@ -1951,7 +1953,7 @@ export class Apexes {
     const { recallAnswer } = await import("../contracts/memory-recall.js")
     const folder = this.folderOf(own.conversation)
     const file = this.layers(false)
-    if (file.unreadable || (file.version === 2 && !file.memoryFiles?.length)) return { refused: "failed", why: "Check the saved rule-layers.json file before recalling memories." }
+    if (file.unreadable) return { refused: "failed", why: "Check the saved rule-layers.json file before recalling memories." }
     const root = this.deps.rulesRoot?.() ?? this.deps.userRoot
     const docs = (file.memoryFiles ?? []).filter(doc =>
       (!input.scope || doc.scope === input.scope) && (doc.scope === "you" || sameFolder(doc.folder, folder)))

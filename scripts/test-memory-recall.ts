@@ -137,7 +137,7 @@ try {
   const original = accepted(files.memoryAct(caller, { scope: "you", topic: "Reports", lesson: "Send a brief summary.", clientKey: "first" }))
   const path = join(root, "files", "memory", "you", "MEMORY.md")
   assert.equal(readFileSync(path, "utf8"), "## Reports\n\nSend a brief summary.\n")
-  assert.doesNotMatch(readFileSync(join(root, "files", "rule-layers.json"), "utf8"), /Send a brief summary/)
+  assert.match(readFileSync(join(root, "files", "rule-layers.json"), "utf8"), /Send a brief summary/, "older hosts read the derived copy")
   assert.equal(original.file, path)
   assert.equal(original.sync, "unknown")
   appendFileSync(path, "\n## Tea\n\nUse jasmine.\n")

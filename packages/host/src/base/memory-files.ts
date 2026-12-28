@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto"
+import { createHash, randomUUID } from "node:crypto"
 import { lstatSync, readFileSync, rmSync } from "node:fs"
 import { dirname, join, resolve } from "node:path"
 import { z } from "zod"
@@ -6,11 +6,12 @@ import { MEMORY_SCOPES, MemorySchema, type Memory, type MemoryScope } from "../c
 import { withFileLockSync } from "./file-lock.js"
 import { publishFileSync } from "./published-files.js"
 
-/** Keep sync identity and provenance outside the editable document. Only Markdown has the active text. */
+/** Keep sync identity and provenance outside the editable document. A digest distinguishes an older host’s edits from the generated copy. */
 export const MemoryFilesSchema = z.lazy(() => z.array(z.object({
   scope: z.enum(MEMORY_SCOPES),
   folder: z.string().min(1).optional(),
-  entries: z.record(z.string(), z.object({ digest: z.string(), metadata: z.record(z.string(), z.unknown()) })),
+  digest: z.string(),
+  generation: z.uuid(),
 })))
 type Document = z.infer<typeof MemoryFilesSchema>[number]
 type Home = { scope: MemoryScope; folder?: string }
@@ -42,7 +43,8 @@ function section(memory: Memory): string {
   return `## ${topic}\n\n${body}\n`
 }
 
-function parseDocument(doc: Document, text: string, at: number): Memory[] {
+function parseDocument(doc: Document, text: string, at: number, previous: Memory[]): Memory[] {
+  const entries = new Map(previous.map(item => [item.topic.toLowerCase(), item]))
   if (!text.trim()) return []
   const [before = "", ...sections] = text.replaceAll("\r\n", "\n").split(/^## /m)
   if (before.trim()) throw new Error("Use a ## topic heading above each lesson in MEMORY.md.")
@@ -51,21 +53,19 @@ function parseDocument(doc: Document, text: string, at: number): Memory[] {
     const [heading = "", ...lines] = block.split("\n")
     const topic = heading.trim().replace(/\\([n\\])/g, (_, char: string) => char === "n" ? "\n" : "\\")
     const lesson = lines.join("\n").trim().replace(/^\\(\\*## )/gm, "$1")
-    const key = hash(topic.toLowerCase())
+    const key = topic.toLowerCase()
     if (seen.has(key)) throw new Error("Each MEMORY.md topic needs a unique heading.")
     seen.add(key)
-    const prior = doc.entries[key]
+    const original = entries.get(key)
     const home = { scope: doc.scope, ...(doc.folder && { folder: doc.folder }) }
-    const id = hash(JSON.stringify([doc.scope, doc.folder, key]))
-    const original = prior && MemorySchema.parse({ ...prior.metadata, ...home, topic, lesson })
-    if (original && prior?.digest === hash(lesson)) return original
+    const id = hash(JSON.stringify([doc.generation, key]))
+    if (original?.lesson === lesson && original.topic === topic) return original
     // An editor changed the words. A quote or attribution for the former text must not follow them.
     return MemorySchema.parse({ ...home, topic, lesson, id: original?.id ?? id, savedAt: original?.savedAt ?? at, confirmedAt: at })
   })
 }
 
 interface Layers {
-  version: 1 | 2
   memories: unknown[]
   memoryFiles?: Document[]
 }
@@ -78,26 +78,47 @@ export class MemoryFiles {
   readonly #rendered = new Map<string, string>()
   readonly #homes = new Map<string, Home>()
   #original?: string
+  needsProjection = false
 
   constructor(root: string, index: string | undefined) {
     this.#root = resolve(root)
     this.#index = index
   }
 
-  read(file: Pick<Layers, "memories" | "memoryFiles">): unknown[] {
-    const memories = [...file.memories]
-    // A partially understood legacy row must never disappear through a later rewrite.
-    for (const row of memories) MemorySchema.parse(row)
+  read(file: Layers): Memory[] {
+    const memories: Memory[] = []
+    const pending = new Map<string, Memory[]>()
+    for (const raw of file.memories) {
+      const item = MemorySchema.parse(raw)
+      if (item.supersededBy) {
+        memories.push(item)
+        continue
+      }
+      const path = memoryPath(this.#root, item)
+      const group = pending.get(path) ?? []
+      group.push(item)
+      pending.set(path, group)
+    }
     for (const doc of file.memoryFiles ?? []) {
       const path = memoryPath(this.#root, doc)
       const disk = readDocument(this.#root, path)
       if (!disk || this.#read.has(path)) throw new Error("Missing or duplicate MEMORY.md. Restore the file before editing memories.")
       this.#read.set(path, disk.text)
       this.#homes.set(path, { scope: doc.scope, folder: doc.folder })
-      const items = parseDocument(doc, disk.text, disk.at)
-      this.#rendered.set(path, items.map(section).join("\n"))
-      memories.push(...items)
+      const prior = pending.get(path) ?? []
+      pending.delete(path)
+      const copy = prior.map(section).join("\n")
+      const items = parseDocument(doc, disk.text, disk.at, prior)
+      const rendered = items.map(section).join("\n")
+      this.#rendered.set(path, rendered)
+      const olderEdited = hash(copy) !== doc.digest
+      const edited = hash(rendered) !== doc.digest
+      if (olderEdited && edited && copy !== rendered) throw new Error("Both MEMORY.md and an older Mako changed this scope. Resolve the conflicting edits first.")
+      this.needsProjection ||= olderEdited || edited
+      memories.push(...(olderEdited ? prior : items))
     }
+    if (file.memoryFiles && pending.size) this.needsProjection = true
+    for (const items of pending.values()) memories.push(...items)
     this.#original = JSON.stringify(memories)
     return memories
   }
@@ -107,10 +128,9 @@ export class MemoryFiles {
     withFileLockSync(path + ".lock", () => {
       const current = lstatSync(path, { throwIfNoEntry: false }) ? readFileSync(path, "utf8") : undefined
       if (current !== this.#index) throw new Error("Saved rules changed. Read them again before editing.")
-      if (this.#original === JSON.stringify(file.memories)) {
+      if (!this.needsProjection && this.#original === JSON.stringify(file.memories)) {
         // A rules-only edit must not migrate, reformat or overwrite any memory.
-        const saved = file.memoryFiles ? { ...file, memories: file.memories.filter(raw => MemorySchema.parse(raw).supersededBy) } : file
-        publishFileSync(path, JSON.stringify(saved, null, 2) + "\n", privateFile)
+        publishFileSync(path, JSON.stringify(file, null, 2) + "\n", privateFile)
         return
       }
       this.publish(file, path)
@@ -119,13 +139,9 @@ export class MemoryFiles {
 
   private publish(file: Layers, path: string): void {
     const groups = new Map([...this.#homes].map(([path, home]) => [path, { home, items: new Array<Memory>() }]))
-    const history: unknown[] = []
     for (const raw of file.memories) {
       const memory = MemorySchema.parse(raw)
-      if (memory.supersededBy) {
-        history.push(raw)
-        continue
-      }
+      if (memory.supersededBy) continue
       const path = memoryPath(this.#root, memory)
       const group = groups.get(path) ?? { home: { scope: memory.scope, folder: memory.folder }, items: [] }
       group.items.push(memory)
@@ -134,18 +150,14 @@ export class MemoryFiles {
     const documents: Document[] = []
     const writes = new Map<string, string>()
     for (const [path, { home, items }] of groups) {
-      const entries: Document["entries"] = {}
-      for (const { topic, lesson, ...metadata } of items) {
-        const key = hash(topic.toLowerCase())
-        if (entries[key]) throw new Error("Resolve duplicate memory topics before editing.")
-        entries[key] = { digest: hash(lesson), metadata }
-      }
-      documents.push({ ...home, entries })
+      const keys = new Set(items.map(item => item.topic.toLowerCase()))
+      if (keys.size !== items.length) throw new Error("Resolve duplicate memory topics before editing.")
       const text = items.map(section).join("\n")
+      // Existing entries keep their IDs. Newly typed topics must never reuse IDs from a detached project.
+      documents.push({ ...home, generation: randomUUID(), digest: hash(text) })
       if (text !== this.#rendered.get(path)) writes.set(path, text)
     }
-    // Version one readers must refuse to write instead of syncing a spurious mass deletion.
-    const next = documents.length ? { ...file, version: 2, memories: history, memoryFiles: documents } : file
+    const next = { ...file, memoryFiles: documents }
     for (const target of new Set([...this.#read.keys(), ...writes.keys()])) {
       if (readDocument(this.#root, target)?.text !== this.#read.get(target)) throw new Error("MEMORY.md changed. Read it again before editing.")
     }

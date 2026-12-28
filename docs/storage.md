@@ -891,9 +891,13 @@ second-level heading in the body with `\## `. Use `memory_save` to create the fi
 A missing, linked or malformed file blocks memory writes. A save based on a stale read fails
 so the caller can reread the file and apply the edit again.
 
-Old profiles keep their lessons in `rule-layers.json` until a memory changes. That write moves
-active text to Markdown. Version 2 of the index keeps topic hashes, identity, provenance, undo
-history and detached project data. Older hosts cannot read the upgraded index, including its
-standing rules. Keep the files and index together when backing up or restoring a profile.
+Old profiles keep their lessons in `rule-layers.json` until a memory changes. The host writes
+scoped Markdown and keeps a version 1 copy for older builds alongside identity, provenance,
+undo history and detached project data. A private digest per scope identifies changes to the
+generated copy. An edit made in an older build updates the document on the next reconciliation.
+If both versions changed differently, reconciliation stops and leaves both intact.
+Back up and restore the folder and index together.
+
 Account sync continues to exchange individual lessons through the existing rules service.
-Manual edits are visible on the next read and can sync on a later account check.
+Manual edits are visible on the next read. A host refreshes the compatibility copy before
+advancing its sync agreement, even if no incoming changes apply.
