@@ -1,56 +1,94 @@
+import { mkdir, rm } from "node:fs/promises"
+import { join } from "node:path"
+import { z } from "zod"
 import { hostWarn } from "../base/host-log.js"
+import { publishFile } from "../base/published-files.js"
 import type { AccountUsage } from "../contracts/accounts.js"
+import { readOptionalFile, type AccountRoot } from "./accounts-common.js"
+import { withFolderLock } from "./cloud-sign-in.js"
 
 interface Probe {
-  fingerprint: string
+  dir: string
   revision: string
   reading: Promise<AccountUsage | null>
-  retryAt: number
 }
 
-/**
- * A look at usage and a device export share one native start. A failed start may already have spent the
- * refresh grant. Check the store again on every look, but give that same pair time to settle. The provider
- * owns the exchange and its retry policy. Only host-local fingerprints and safe outcomes are kept here.
- */
+/** Only report a retry when the provider has definitely not spent the grant. */
+export class ProbeDeferred extends Error {
+  readonly retryAt: number
+  constructor(retryAt = 0) {
+    super("Renewal deferred")
+    this.retryAt = retryAt
+  }
+}
+
+const Receipt = z.lazy(() => z.discriminatedUnion("state", [
+  z.object({ state: z.literal("uncertain") }),
+  z.object({ state: z.literal("refused") }),
+  z.object({ state: z.literal("deferred"), retryAt: z.number(), delay: z.number() }),
+]))
+
+/** A usage read, an export and the host clock share a native start. A crash after dispatch
+ * cannot distinguish a lost answer from a spent grant. Only a new grant clears that hold. */
 export class UsageProbes {
   private readonly probes = new Map<string, Probe>()
+  private readonly folder: string
 
   private readonly provider: string
 
-  constructor(provider: string) {
+  constructor(provider: string, root: AccountRoot) {
     this.provider = provider
+    this.folder = join(root.path, ".renewals", provider)
   }
 
-  /** A native start may rotate the pair even when only reading usage. */
   mayRefresh?: (fingerprint: string) => boolean
 
   refreshing(fingerprint: string): boolean {
-    return [...this.probes.values()].some(probe => probe.fingerprint === fingerprint && probe.retryAt === Infinity)
+    return this.probes.has(fingerprint)
   }
 
-  async read(dir: string, revision: string, fingerprint: string, start: () => Promise<AccountUsage | null>): Promise<AccountUsage | null> {
-    if (this.mayRefresh && !this.mayRefresh(fingerprint)) return null
-    const current = this.probes.get(dir)
-    if (current) {
-      if (current.revision === revision && current.retryAt > Date.now()) return current.reading
-      if (current.retryAt === Infinity) {
-        await current.reading
-        // A newer pair arrived during the start. Its caller reads that pair directly.
-        return null
-      }
+  async read(dir: string, revision: string, fingerprint: string, start: () => Promise<AccountUsage | null>, current?: () => Promise<boolean>): Promise<AccountUsage | null> {
+    if (this.mayRefresh?.(fingerprint) === false) return null
+    const active = this.probes.get(fingerprint)
+    if (active) {
+      const result = await active.reading
+      return active.revision === revision && active.dir === dir ? result : null
     }
-    const reading = start().catch((error) => {
-      // Process errors can include credentials, command lines and provider output.
-      const reason = error instanceof Error && error.message.startsWith("A sealed host") ? "sealed host" : "native start or control request"
-      hostWarn(this.provider, "Could not read limits through the harness", { reason })
+    const reading = this.run(fingerprint, start, current).catch(() => {
+      hostWarn(this.provider, "Could not confirm a native renewal")
       return null
     })
-    const probe = { fingerprint, revision, reading, retryAt: Infinity }
-    this.probes.set(dir, probe)
-    const result = await reading
-    if (result?.status === "ok") this.probes.delete(dir)
-    else probe.retryAt = Date.now() + 5 * 60_000
-    return result
+    this.probes.set(fingerprint, { dir, revision, reading })
+    try { return await reading }
+    finally { this.probes.delete(fingerprint) }
+  }
+
+  private async run(fingerprint: string, start: () => Promise<AccountUsage | null>, current?: () => Promise<boolean>): Promise<AccountUsage | null> {
+    if (!/^[a-zA-Z0-9_-]+$/.test(fingerprint)) return null
+    await mkdir(this.folder, { recursive: true, mode: 0o700 })
+    const file = join(this.folder, fingerprint + ".json")
+    const save = (receipt: z.infer<typeof Receipt>) => publishFile(file, JSON.stringify(receipt), { mode: 0o600 })
+    return await withFolderLock(file + ".lock", 60_000, async () => {
+      const previous = await readOptionalFile(file)
+      const last = previous && Receipt.parse(JSON.parse(previous))
+      if (last && (last.state !== "deferred" || last.retryAt > Date.now())) return null
+      await save({ state: "uncertain" })
+      if ((current && !await current()) || this.mayRefresh?.(fingerprint) === false) {
+        await rm(file)
+        return null
+      }
+      try {
+        const result = await start()
+        if (result?.status === "missing-credentials" || result?.status === "stale-token") await save({ state: "refused" })
+        else if (result && result.status !== "error") await rm(file)
+        return result
+      } catch (error) {
+        if (error instanceof ProbeDeferred) {
+          const delay = Math.min(last ? last.delay * 2 : 30_000, 15 * 60_000)
+          await save({ state: "deferred", delay, retryAt: Math.max(Date.now() + delay, error.retryAt) })
+        } else hostWarn(this.provider, "The harness did not confirm renewal. Waiting for a new sign-in.")
+        return null
+      }
+    }, 0) ?? null
   }
 }

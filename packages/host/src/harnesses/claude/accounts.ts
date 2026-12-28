@@ -163,6 +163,7 @@ function parseClaudeLogin(contents: string): Pick<HarnessAccount, "email" | "ide
 }
 
 interface ClaudeCredential {
+  expiresAt?: number
   revision?: string
   fingerprint?: string
   accessToken?: string
@@ -177,6 +178,8 @@ function parseCredential(contents: string): ClaudeCredential {
   const accessToken = stringValue(oauth?.get("accessToken"))
   const plan = stringValue(oauth?.get("subscriptionType"))
   if (accessToken && refresh) {
+    const expiry = instant(oauth?.get("expiresAt"))
+    if (expiry) credential.expiresAt = Date.parse(expiry)
     credential.revision = credentialFingerprint([accessToken, refresh])
     credential.fingerprint = chainFingerprint(refresh)
   }
@@ -634,7 +637,8 @@ async function usageCredential(env: NodeJS.ProcessEnv): Promise<ClaudeCredential
 async function probeUsage(probes: UsageProbes, env: NodeJS.ProcessEnv, rejected?: string): Promise<AccountUsage | null> {
   const current = await usageCredential(env)
   if (!current.revision || !current.fingerprint || (rejected && current.accessToken !== rejected)) return null
-  return probes.read(credentialScope(env).dir, current.revision, current.fingerprint, () => claudeProbeUsage(childProcessEnv(env), parseClaudeUsage))
+  return probes.read(credentialScope(env).dir, current.revision, current.fingerprint, () => claudeProbeUsage(childProcessEnv(env), parseClaudeUsage),
+    async () => (await usageCredential(env)).revision === current.revision)
 }
 
 /** Background reads never start Claude. Only a direct refusal warrants a probe on demand. */
@@ -867,7 +871,7 @@ export const claudeCloudSignIn: CloudSignInCapability = {
 
 /** Claude Code's accounts: its own login, and those Mako keeps in `root`. */
 export function claudeAccountCapability(root: AccountRoot): SelectableAccountCapability {
-  const probes = new UsageProbes("claude")
+  const probes = new UsageProbes("claude", root)
   return {
     provider: "claude",
     mode: "selectable",
@@ -885,6 +889,13 @@ export function claudeAccountCapability(root: AccountRoot): SelectableAccountCap
       ({ name: selection ?? "default", dir: defaultHome(env) }),
     accountUsage: (name) => usageForEnv(accountBase(root, name), probes),
     usageProbes: probes,
+    renewal: {
+      leadMs: 5 * 60_000,
+      async inspect(name) {
+        const { expiresAt, revision, fingerprint } = await usageCredential(accountBase(root, name))
+        return expiresAt && revision && fingerprint ? { expiresAt, revision, fingerprint } : null
+      },
+    },
     refreshForExport: async (name) => { await probeUsage(probes, accountBase(root, name)) },
     useResetCredit: (name, attempt, credit) => useResetCredit(root, probes, name, attempt, credit),
     usedElsewhere: {
