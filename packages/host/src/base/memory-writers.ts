@@ -5,6 +5,8 @@ import type { Memory } from "../contracts/memory.js"
 export const WritersSchema = z.lazy(() => z.record(z.string(), z.object({
   original: z.string().optional(),
   editor: z.string().optional(),
+  // A synced editor can be displayed but never proves this device made another edit.
+  accountEditor: z.string().optional(),
   revision: z.string().optional(),
 })))
 export type Writers = z.infer<typeof WritersSchema>

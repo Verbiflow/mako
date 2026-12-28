@@ -1306,8 +1306,15 @@ export class Apexes {
     const key = writerKey(next)
     const device = this.deps.memoryDevice?.()
     // Confirmation advances the timestamp. Carry forward only a verified edit of this same lesson.
-    if (before?.lesson === next.lesson && before.topic === next.topic &&
-      (!device || writerKey(before) !== key || file.writers?.[key]?.editor !== writerKey(before, device, true))) return
+    if (before?.lesson === next.lesson && before.topic === next.topic) {
+      const marks = file.writers?.[key]
+      if (!device || writerKey(before) !== key || marks?.revision !== writerKey(before, undefined, true)) return
+      if (marks.accountEditor) {
+        marks.revision = writerKey(next, undefined, true)
+        return
+      }
+      if (marks.editor !== writerKey(before, device, true)) return
+    }
     if (!device && !file.writers?.[key]) return
     file.writers ??= {}
     file.writers[key] = {
@@ -1329,6 +1336,7 @@ export class Apexes {
         const marks = file.writers[key]
         // A remote or manual edit invalidates the observation even if someone later restores the words.
         if (marks && marks.revision !== writerKey(memory, undefined, true)) {
+          delete marks.accountEditor
           delete marks.editor
           delete marks.revision
         }
@@ -2038,7 +2046,8 @@ export class Apexes {
         if (match) return displayDevice(match.name)
         return !directory && mark === writerKey(local, device, edit) ? "this-device" : "unknown"
       }
-      item.devices = { original: name(marks?.original, false), editor: name(marks?.editor, true) }
+      const synced = local && marks?.revision === writerKey(local, undefined, true) ? marks.accountEditor : undefined
+      item.devices = { original: name(marks?.original, false), editor: synced ? name(synced, false) : name(marks?.editor, true) }
     }
     return { ...answer, files: docs.map(doc => ({ scope: doc.scope, path: memoryPath(root, doc) })) }
   }

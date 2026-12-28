@@ -684,10 +684,11 @@ function takeWriters(file: PersonRules, memory: Memory, writers: { original?: st
   const key = writerKey(memory)
   const held = file.writers?.[key]
   const original = writers?.original && writerKey(memory, writers.original)
-  const editor = writers?.editor && writerKey(memory, writers.editor, true)
-  if (held?.original === original && held?.editor === editor) return false
+  const accountEditor = writers?.editor && writerKey(memory, writers.editor)
+  const revision = writerKey(memory, undefined, true)
+  if (!held?.editor && held?.original === original && held?.accountEditor === accountEditor && (!accountEditor || held?.revision === revision)) return false
   file.writers ??= {}
-  if (original || editor) file.writers[key] = { original, editor, revision: writerKey(memory, undefined, true) }
+  if (original || accountEditor) file.writers[key] = { original, accountEditor, revision }
   else delete file.writers[key]
   return true
 }

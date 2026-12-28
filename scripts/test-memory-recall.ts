@@ -166,6 +166,7 @@ try {
         assert.ok(host.forgetMemory(host.keptMemories()[0]!.id))
         await sync.follow()
       },
+      confirm: () => accepted(host.saveMemory({ scope: "you", topic: "Writer", lesson: "First" })),
       signOut: () => { signedIn = false },
       follow: () => sync.follow(),
       write: async (lesson: string) => {
@@ -181,11 +182,13 @@ try {
   await firstHost.write("First")
   await secondHost.follow()
   assert.deepEqual(await secondHost.devices(), { original: "Desk", editor: "Desk" })
-  for (const lesson of ["Second", "First"]) {
-    await secondHost.write(lesson)
-    await firstHost.follow()
-    assert.deepEqual(await firstHost.devices(), { original: "Desk", editor: "Laptop" })
-  }
+  secondHost.confirm()
+  assert.deepEqual(await secondHost.devices(), { original: "Desk", editor: "Desk" })
+  await secondHost.write("Second")
+  await secondHost.write("First")
+  firstHost.confirm()
+  await firstHost.follow()
+  assert.deepEqual(await firstHost.devices(), { original: "Desk", editor: "Laptop" })
   directory.set(deskId, "Office")
   assert.deepEqual(await replica(laptopId).devices(), { original: "Office", editor: "Laptop" })
   directory.delete(deskId)
