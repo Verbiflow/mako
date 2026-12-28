@@ -6,7 +6,7 @@ import { getSystemErrorName } from "node:util"
 import { renameExclusiveMac } from "@mako/lazy/clone-file"
 import { onLinux, onMac, onWindows } from "./platform.js"
 import { windowsHelper } from "./windows-helper.js"
-import { endChildInput } from "@mako/sessions/child-input"
+import { endChildInput, writeChildInput } from "@mako/sessions/child-input"
 
 // AT_FDCWD and RENAME_NOREPLACE. Never fall back to mv, which can check then replace.
 const linux = `import ctypes, os, sys
@@ -31,9 +31,18 @@ async function windowsMove(from: string, to: string, source: BigIntStats, parent
     "publish-at", toNamespacedPath(resolve(from)), toNamespacedPath(dirname(resolve(to))), basename(to),
     String(source.dev), String(source.ino), String(parent.dev), String(parent.ino),
   ], { windowsHide: true })
-  command.child.stdout?.once("data", (chunk: string) => endChildInput(command.child, chunk === "!" ? "!\n" : ""))
+  return windowsPublicationResult(command)
+}
+
+export async function windowsPublicationResult(command: ReturnType<typeof hostCommand>): Promise<string> {
+  let approval: Promise<boolean> | undefined
+  command.child.stdout?.once("data", (chunk: string) => {
+    if (chunk !== "!") return endChildInput(command.child)
+    approval = writeChildInput(command.child, "!\n").then(() => true, () => false).finally(() => endChildInput(command.child))
+  })
   const { stdout } = await command
-  return stdout.startsWith("!") ? stdout.slice(1).trim() : ""
+  if (!await approval) return ""
+  return /^!(\d+)\r?\n$/.exec(stdout)?.[1] ?? ""
 }
 
 /** Move one staged entry on the same volume. Missing helpers or filesystem support leave it unpublished. */

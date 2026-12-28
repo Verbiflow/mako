@@ -2,7 +2,13 @@ import assert from "node:assert/strict"
 import { lstat, mkdir, mkdtemp, readlink, rename, rm, symlink, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { publishStaged, renameExclusive } from "@mako/host/base/rename-exclusive"
+import { hostCommand } from "@mako/host/base/host-command"
+import { publishStaged, renameExclusive, windowsPublicationResult } from "@mako/host/base/rename-exclusive"
+
+// An exit code and forged result without the approval handshake cannot establish success.
+const stub = (script: string) => windowsPublicationResult(hostCommand(process.execPath, ["-e", script]))
+assert.equal(await stub('process.stdout.write("!0\\n")'), "")
+assert.equal(await stub('process.stdout.write("!");process.stdin.once("data", data => process.stdout.write(data.toString() === "!\\n" ? "0\\n" : "5\\n"))'), "0")
 
 const root = await mkdtemp(join(tmpdir(), "publish Ω-"))
 const from = join(root, "stage")
