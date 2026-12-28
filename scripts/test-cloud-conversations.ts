@@ -72,7 +72,7 @@ import { LiveHistoryReader } from "@mako/host/conversations/live-history-reader"
 import { createMakoBridge } from "@mako/host/contracts/renderer-bridge"
 import { LiveHistoryChunkSchema, LiveHistoryReadSchema, readHistoryParts } from "@mako/host/contracts/live-history"
 import { listedSummary } from "@mako/host/contracts/listed-conversations"
-import { finsAsChildren } from "@mako/host/contracts/children"
+import { finsAsChildren, THREAD_WATCHED_LEASE_MS } from "@mako/host/contracts/children"
 import { declareConversationMethods } from "@mako/host/conversations/index"
 import type { LiveBatch, LiveSummary, LiveSnapshot, LiveStartOptions } from "@mako/host/contracts/live-conversations"
 import { TURN_CHANGES_VERSION } from "@mako/host/contracts/turn-changes"
@@ -6218,17 +6218,30 @@ test("a device whose Mako quits keeps every Thread listed here, marked quiet sin
   assert.equal(stopped, 1)
   first.changed(3)
   assert.equal(hints().length, 1)
+  mock.timers.enable({ apis: ["setTimeout"] })
+  try {
+    await focus("one", true)
+    await focus("two", true)
+    assert.equal(watches.length, 2, "refocus resumes without a new read")
+    mock.timers.tick(THREAD_WATCHED_LEASE_MS)
+    assert.equal(stopped, 2)
+  } finally {
+    mock.timers.reset()
+  }
   await focus("one", true)
-  await withHostClient("one", () => router.route("mako:live-snapshot", [id]))
-  assert.equal(watches.length, 2)
+  assert.equal(watches.length, 3)
+  assert.equal(watches[2]!.after(), 2)
   watches[1]!.changed(4)
+  assert.equal(hints().length, 1, "expired watch")
+  await withHostClient("one", () => router.route("mako:live-snapshot", [id]))
+  watches[2]!.changed(4)
   const obsolete = withHostClient("one", () => router.route("mako:live-snapshot", [id]))
   await askedPage.promise
   tell?.({ seq: 3, event: { type: "device-quiet", deviceId: studio, since: null } })
   pendingPage.resolve()
   await assert.rejects(obsolete, /changed/)
-  assert.equal(stopped, 2)
-  watches[1]!.changed(5)
+  assert.equal(stopped, 3)
+  watches[2]!.changed(5)
   assert.equal(hints().length, 2, "a late notice cannot reclaim a live owner")
 })
 

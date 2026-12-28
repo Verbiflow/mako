@@ -4257,6 +4257,13 @@ test("selected display watches require negotiation on each account socket and ca
     await waitFor(() => cloud.displays.length === 3, "watch released")
     assert.deepEqual(cloud.displays[2], { type: "copy-unwatch", watch })
     send(5)
+    const stops = Array.from({ length: 6 }, (_, i) => mac.accounts.displays.add({
+      binding: { session: randomUUID(), tag: String(i).repeat(64) }, after: () => i, changed: () => {},
+    }))
+    stops[4]!()
+    stops[0]!()
+    await waitFor(() => cloud.displays.length >= 9, "a waiting display takes the free slot")
+    assert.deepEqual(cloud.displays.slice(3).map(each => each.after), [0, 1, 2, 3, undefined, 5])
     await mac.accounts.signOut()
     assert.deepEqual(changed, [4])
   } finally { await mac.accounts.close() }

@@ -34,7 +34,13 @@ export class SelectedCopies {
     if (!held || id && held.entry.conversationId !== id) return
     clearTimeout(held.timer)
     this.#windows.delete(client)
-    if (![...this.#windows.values()].some(window => window.entry === held.entry)) this.release(held.entry)
+    if ([...this.#windows.values()].some(window => window.entry === held.entry)) return
+    const display = this.#copies.get(held.entry)
+    if (!display) return
+    // A suspended window can renew without a new read. Keep the cursor but
+    // replace the object so callbacks from the retired watch cannot reach it.
+    this.#copies.set(held.entry, { ...display, stop: undefined, wanted: 0 })
+    display.stop?.()
   }
 
   close(): void {
