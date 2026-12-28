@@ -862,7 +862,7 @@ export class ThreadWorktreeService {
    * Moves this conversation's Thread onto a new branch inside the worktree it already has, every repository of it at
    * once, from `base` (a ref each one resolves) or where each is now: a Thread keeps one worktree per device, so a move
    * out of it would make a second. Its repositories must have nothing uncommitted, which would otherwise ride onto the
-   * new branch. Answers what it did; throws, changing nothing, with what to do instead.
+   * new branch. A failed move reports any branches left behind for recovery.
    */
   async switchBranch(conversationId: string, wanted: { branch: string; base?: string }): Promise<string> {
     const current = this.threadCheckout(conversationId)
@@ -884,24 +884,34 @@ export class ThreadWorktreeService {
       if (await this.git.readOutput(member.path, ["status", "--porcelain", "--untracked-files=no"]))
         throw new Error(`${member.name} has uncommitted changes, which would ride onto ${branch}. Commit them on ${current.branch} first, then move.`)
     }
-    // Every repository moves or none does: one that refuses puts the ones already switched back where they were, so the
-    // worktree is never on two branches at once.
+    // A later member can refuse after an earlier one switched. Keep the new refs on failure because another
+    // writer may have advanced or borrowed one before we get back to it.
     const switched: Array<{ path: string; was: string; at: string }> = []
     try {
       for (const member of members) {
-        const [was, at] = await Promise.all([this.git.output(member.path, ["rev-parse", "--abbrev-ref", "HEAD"]), this.git.output(member.path, ["rev-parse", "HEAD"])])
+        const [was, at] = await Promise.all([this.git.output(member.path, ["rev-parse", "--symbolic-full-name", "HEAD"]), this.git.output(member.path, ["rev-parse", "HEAD"])])
         await this.git.output(member.path, ["switch", "--no-overwrite-ignore", "--no-track", "-c", branch, bases.get(member.path) ?? at])
         switched.push({ path: member.path, was, at })
         if (base === undefined) bases.set(member.path, at)
       }
       this.threads.rebranchWorktree(current.path, branch, bases)
     } catch (error) {
-      for (const back of switched.reverse()) {
-        const restored = await this.git.succeeds(back.path, back.was === "HEAD" ? ["switch", "--detach", back.at] : ["switch", back.was])
-        if (restored) await this.git.succeeds(back.path, ["branch", "-D", branch])
-        else hostLog("worktrees", "a repository couldn't go back to its branch after a move failed", { checkout: back.path, branch: back.was })
+      if (!switched.length) throw error
+      const recovery: string[] = []
+      for (const { path, was, at } of switched.reverse()) {
+        const detached = was === "HEAD"
+        const destination = detached ? at : was.slice("refs/heads/".length)
+        try {
+          const currentRef = await this.git.readOutput(path, ["symbolic-ref", "HEAD"])
+          const [tip, previous] = (await this.git.readOutput(path, ["rev-parse", "HEAD", ...(detached ? [] : [was])])).split(/\r?\n/)
+          if (currentRef !== `refs/heads/${branch}` || tip !== bases.get(path) || (!detached && previous !== at))
+            throw new Error("The checkout or a branch changed during the move.", { cause: error })
+          await this.git.output(path, ["switch", "--no-overwrite-ignore", ...(detached ? ["--detach"] : []), destination])
+        } catch (failure) {
+          recovery.push(`Check ${path} before returning to ${destination}. ${failure instanceof Error ? failure.message : String(failure)}`)
+        }
       }
-      throw error
+      throw new Error(`${error instanceof Error ? error.message : String(error)}\nKept ${branch} in ${switched.map(({ path }) => path).join(", ")}. ${recovery.join("\n") || "Use a different branch name to retry."}`, { cause: error })
     }
     hostLog("worktrees", "a Thread's worktree moved onto a new branch where it is", { checkout: current.path, from: current.branch, to: branch, repositories: members.length })
     return `This Thread's worktree, ${current.path}, is on ${branch} now${base === undefined ? `, from where ${current.branch} was` : `, from ${base}`}${members.length > 1 ? ` in ${members.map((each) => each.name).join(" and ")}` : ""}. Continue here; ${current.branch} keeps its commits.`
