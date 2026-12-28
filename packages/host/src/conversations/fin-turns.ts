@@ -181,15 +181,17 @@ export class FinTurns {
     this.turnReported(edge, conversation, request, ended, reply)
   }
 
-  /** Whether a message goes next, or already runs, after a turn that ended; one a Stop holds doesn't. */
-  private goesOn(conversation: string, ended: string): boolean {
+  /** A queued message continues the work only if the host can dispatch it. */
+  private followUp(conversation: string, ended: string): "running" | "queued" | "held" | undefined {
     const requests = this.deps.live.snapshot(conversation)?.requests ?? []
-    // A no-reply notification has no result of its own, so it cannot take over unfinished work.
     const after = requests.findIndex(({ id }) => id === ended)
-    if (after < 0) return false
+    if (after < 0) return undefined
+    // A no-reply notification has no result of its own, so it cannot take over unfinished work.
     const next = requests.slice(after + 1).find(request =>
-      !request.notification && request.pause === undefined && (request.status === "dispatching" || request.status === "queued"))
-    return next !== undefined && (next.status === "dispatching" || this.deps.live.atWork(conversation))
+      !request.notification && (request.status === "dispatching" || request.status === "queued" || request.status === "held"))
+    if (!next) return undefined
+    if (next.status === "held" || next.pause !== undefined) return "held"
+    return next.status === "dispatching" || this.deps.live.atWork(conversation) ? "running" : "queued"
   }
 
   /** The end of a Fin's turn as its report: what `turnEnded` writes once nothing more goes on in it. */
@@ -256,7 +258,8 @@ export class FinTurns {
     if (ended.status === "completed" && ended.notification) return this.rows.childMoved(edge, false)
     // A follow-up takes over even when this turn gave only a reply. Announcing an end in between
     // can prompt the sender to start the same work again.
-    if (ended.status !== "failed" && this.goesOn(conversation, ended.id)) return this.rows.childMoved(edge, false)
+    const followUp = ended.status === "failed" ? undefined : this.followUp(conversation, ended.id)
+    if (followUp === "running") return this.rows.childMoved(edge, false)
     // Before its end is written for it, the Fin is asked once to report: its harness asked already where it asks before
     // a turn ends (`finStop`), else Mako's note does, as its next turn.
     if (ask && this.deps.reportAsks !== false && ended.status === "completed" && !asked && this.askToReport(edge, conversation, ended)) return
@@ -266,12 +269,13 @@ export class FinTurns {
     const expectsReport = this.deps.reportAsks !== false && (edge.origin === "started" || this.asksReport(edge, conversation, from))
     const progress = word?.status === "progress" && (said !== undefined || reply.text.trim() !== "")
     if (ended.status === "completed" && (progress || (expectsReport && text))) {
+      const reason = followUp ? `A follow-up is ${followUp}. Check its delivery before sending more work.` : "No report. Completion unconfirmed. Check existing work before resuming."
       return void this.reports.keepReport(edge, {
         id: `report:${edge.child}:${request}`,
         child: ThreadIdSchema.parse(edge.child),
         status: "failed",
         unfinished: true,
-        summary: progress ? unfinishedSummary(text || word.summary) : `No report. Completion unconfirmed. Check existing work before resuming.\n\n${text}`.slice(0, 16_000),
+        summary: progress && !followUp ? unfinishedSummary(text || word.summary) : `${reason}\n\n${text}`.slice(0, 16_000),
         ...(word?.artifacts?.length && { artifacts: word.artifacts }),
         implicit: true,
         ownerGeneration: this.generation,
