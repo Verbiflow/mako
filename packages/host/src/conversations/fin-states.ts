@@ -10,7 +10,7 @@ import { finTuningWords } from "../contracts/fin-tuning.js"
 import { SET_ASIDE_LIMIT, type FinAsk, type SetAsideAsk } from "../contracts/native-agents.js"
 import { backgroundWorkText, pendingWake } from "../contracts/background-work.js"
 import type { PendingAsk } from "../contracts/live-questions.js"
-import type { LiveSnapshot } from "../contracts/live-conversations.js"
+import type { LiveRequest, LiveSnapshot } from "../contracts/live-conversations.js"
 import { SessionIdSchema, type ThreadId } from "../contracts/thread-identity.js"
 import { takesWork, workTakenAt } from "../contracts/turn-continuation.js"
 import type { ThreadStore } from "../threads/index.js"
@@ -59,6 +59,15 @@ interface FinStatesParts {
   collisions: FinCollisions
   index: FinIndex
   engine: FinStatesEngine
+}
+
+/** A Fin's newest matching request is usually at the end of a long history. */
+export function lastRequest(requests: readonly LiveRequest[] | undefined, matches: (request: LiveRequest) => boolean): LiveRequest | undefined {
+  if (!requests) return undefined
+  for (let i = requests.length - 1; i >= 0; i--) {
+    const request = requests[i]
+    if (matches(request)) return request
+  }
 }
 
 export interface FinSnapshot {
@@ -259,7 +268,7 @@ export class FinStates {
     const busy = live.atWork(conversation)
     const messageHold = !busy && this.messageHold(conversation)
     const waiting = this.personWaiting(conversation) ?? (messageHold ? { for: "needs-you" as const, line: messageHold } : undefined)
-    const last = held?.requests.findLast((request) => request.status !== "queued" && request.status !== "held")
+    const last = lastRequest(held?.requests, (request) => request.status !== "queued" && request.status !== "held")
     // A provider reset keeps logical work pending without taking an execution place.
     const reset = !busy && !waiting ? held?.requests.find(request => request.status === "held" && request.pause !== "stop" && request.retry?.cause === "rate-limited" && request.continues?.auto) : undefined
     const resetWait = reset?.retry && `${this.deps.harnessLabel(session.harness)}'s usage limit to reset at ${resetWords(reset.retry.until ?? reset.retry.at, this.now())}`

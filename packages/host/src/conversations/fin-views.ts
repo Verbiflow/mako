@@ -28,7 +28,7 @@ import { type Apex, parseQueued, placeOf } from "./queued-starts.js"
 import { settingsIn } from "./fin-requests.js"
 import { unknownFin } from "./fin-words.js"
 import type { FinIndex } from "./fin-index.js"
-import type { FinSnapshot, FinStates } from "./fin-states.js"
+import { lastRequest, type FinSnapshot, type FinStates } from "./fin-states.js"
 import type { FinRows } from "./fin-rows.js"
 import type { FinCallers } from "./fin-callers.js"
 import type { FinNotes } from "./fin-notes.js"
@@ -852,7 +852,7 @@ export class FinViews {
 
   /** The first paragraph of what a conversation's agent said as its last finished turn ended. */
   private lastReply(conversation: string): string | undefined {
-    const last = this.deps.live.held(conversation)?.requests.findLast((request) => request.status === "completed")
+    const last = lastRequest(this.deps.live.held(conversation)?.requests, (request) => request.status === "completed")
     const text = last ? this.deps.live.turnReply(conversation, last.id)?.text.trim() : undefined
     return text ? firstParagraph(text) : undefined
   }
@@ -867,7 +867,7 @@ export class FinViews {
     const latest = this.states.latestOf(edge.child)
     const conversation = this.index.conversationOf(edge.child)
     const direct = conversation
-      ? this.deps.live.held(conversation)?.requests.findLast((request) => request.actor?.kind === "person" && request.createdAt !== undefined)
+      ? lastRequest(this.deps.live.held(conversation)?.requests, (request) => request.actor?.kind === "person" && request.createdAt !== undefined)
       : undefined
     const idle = facts ? this.states.idleOf(edge, state, reading) : undefined
     const held = this.index.openPRsOf(edge)
