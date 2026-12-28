@@ -61,7 +61,7 @@ const REST_EVERY_MS = 60_000
  */
 const MS_PER_MIB = 100
 /**
- * The target share of a core for busy refreshes together. Each waits its previous refresh's elapsed time,
+ * The target share of a core for busy refreshes together. Each waits its previous refresh's CPU time,
  * times the Sessions at work, over this share. A copy of a Fin's transcript cost its whole decode, about 4.6 ms a
  * MiB, not the 0.7 ms its write does, while a decode started again only where a turn began (its harness writes one
  * long turn); paced by size alone, each Session at work took a twentieth of a core, and ten Fins at work kept the sync
@@ -135,6 +135,13 @@ export async function readCopyHeader(file: string): Promise<CopyHeader | null> {
   }
 }
 
+// Count worker threads too. Other daemon work running alongside a refresh makes this conservative,
+// while time descheduled or waiting on disk no longer counts as a busy core.
+function processCpuMs(): number {
+  const { user, system } = process.cpuUsage()
+  return (user + system) / 1_000
+}
+
 function sizeInterval(bytes: number): number {
   return (bytes / (1024 * 1024)) * MS_PER_MIB
 }
@@ -149,6 +156,7 @@ export class ReadingCopies {
   readonly #views: CopyViews
   readonly #log: (level: "info" | "warn", message: string, fields: Record<string, string | number>) => void
   readonly #now: () => number
+  readonly #cpuMs: () => number
   readonly #remote: (link: LinkCredential) => RecordRemote
   /** Asks the host for this link renewed (`LinkCredential`). */
   readonly #linkDue: (() => void) | undefined
@@ -189,7 +197,7 @@ export class ReadingCopies {
     folder: string,
     views: CopyViews,
     log: (level: "info" | "warn", message: string, fields: Record<string, string | number>) => void,
-    options: { now?: () => number; remote?: (link: LinkCredential) => RecordRemote; work?: WorkUnderWay; budget?: UploadBudget; history?: HistoryLane; linkDue?: () => void } = {}
+    options: { now?: () => number; cpuMs?: () => number; remote?: (link: LinkCredential) => RecordRemote; work?: WorkUnderWay; budget?: UploadBudget; history?: HistoryLane; linkDue?: () => void } = {}
   ) {
     this.#work = options.work
     this.#linkDue = options.linkDue
@@ -199,6 +207,7 @@ export class ReadingCopies {
     this.#views = views
     this.#log = log
     this.#now = options.now ?? Date.now
+    this.#cpuMs = options.cpuMs ?? processCpuMs
     this.#remote = options.remote ?? uploadRemote
   }
 
@@ -530,14 +539,14 @@ export class ReadingCopies {
       (signal ? signal.aborted : uploads.wanted(key)?.path !== session.path)
     while (this.#drawing.has(key)) await this.#drawing.get(key)
     if (stopped() || this.#copied.get(key)?.stamp === stamp) return
-    const began = this.#now()
+    const cpuBefore = this.#cpuMs()
     const draw = async () => {
       await mkdir(dirname(file), { recursive: true })
       if (stopped()) return
       const served = await this.#views.view(session.path)
       if (!served) return
       try {
-        if (!stopped()) await this.#write(session, key, file, stamp, served, stopped, began)
+        if (!stopped()) await this.#write(session, key, file, stamp, served, stopped, cpuBefore)
       } finally {
         served.release?.()
       }
@@ -548,7 +557,7 @@ export class ReadingCopies {
     if (!signal && !stopped() && this.#copied.get(key)?.stamp === stamp) uploads?.look()
   }
 
-  async #write(session: Pick<Wanted, "harness" | "nativeId">, key: string, file: string, stamp: string, { view, ref }: CopySource, stopped: () => boolean, began: number): Promise<void> {
+  async #write(session: Pick<Wanted, "harness" | "nativeId">, key: string, file: string, stamp: string, { view, ref }: CopySource, stopped: () => boolean, cpuBefore: number): Promise<void> {
     if (ref.harness !== session.harness || ref.nativeId !== session.nativeId || ref.archived || ref.nativeArchived || ref.copyOnly) return
     const header: CopyHeader = { copy: COPY_FORMAT, harness: session.harness, nativeId: session.nativeId, translator: view.translator, total: view.total, stamp, at: this.#now() }
     if (ref.title) header.title = ref.title
@@ -595,7 +604,7 @@ export class ReadingCopies {
     // Creating the view and capturing every chunk can take tens of seconds. Charging that as a recurring
     // cost left changes arriving during creation waiting many minutes. For the first refresh only, cap the
     // interval per busy Session by size. Every refresh then pays its full measured cost, even a slow one.
-    const measured = Math.max(0, this.#now() - began) / COPIES_SHARE
+    const measured = Math.max(0, this.#cpuMs() - cpuBefore) / COPIES_SHARE
     const busyIntervalMs = this.#copied.has(key) ? measured : Math.min(measured, Math.max(BUSY_EVERY_MS, sizeInterval(written.bytes)))
     this.#copied.set(key, { stamp, at: header.at, bytes: written.bytes, busyIntervalMs })
   }

@@ -94,8 +94,11 @@ then multiplies by the number of busy Sessions. A cheaper measured cost
 still wins, subject to the normal size and one-second floors.
 
 After that, busy refreshes target a twentieth of a core between them
-(`COPIES_SHARE`). Each waits its last refresh's elapsed time multiplied by
-the number of busy Sessions and divided by that share. A restart retains
+(`COPIES_SHARE`). Each waits its last refresh's CPU time multiplied by
+the number of busy Sessions and divided by that share. The daemon counts
+both user and system CPU across the process, including worker threads
+and any concurrent work. Time spent waiting for disk or a turn to run
+doesn't use that budget. The size floor still limits reads. A restart retains
 the header time and size on disk. The next successful refresh supplies
 a new measurement.
 
