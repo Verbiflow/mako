@@ -45,6 +45,12 @@ writeFileSync(join(main, "models", "weights.bin"), "weights\n")
   for (const { path } of entries) writeFileSync(join(source, path), path)
   class CountingGit extends Git {
     walks = 0
+    checks = 0
+
+    override async run(options: Parameters<Git["run"]>[0]) {
+      if (options.args.includes("check-ignore")) this.checks++
+      return super.run(options)
+    }
 
     override async output(cwd: string, args: readonly string[], background = false) {
       const listing = await super.output(cwd, args, background)
@@ -56,6 +62,7 @@ writeFileSync(join(main, "models", "weights.bin"), "weights\n")
   const broker = CheckoutBorrowing.inMemory(runner)
   const report = await broker.bring("inventory", source, target, [...entries, { path: "absent" }])
   assert.equal(runner.walks, 2, "one walk to decide and one to check every grant before placing")
+  assert.equal(runner.checks, 1, "one batch for effective ignore rules")
   assert.deepEqual(report.copied, entries.map(({ path }) => path).filter((path) => path !== "file-7.local"))
   assert.deepEqual(report.missing, ["file-7.local", "absent"])
   assert.ok(!existsSync(join(target, "file-7.local")))
@@ -73,6 +80,9 @@ writeFileSync(join(main, "models", "weights.bin"), "weights\n")
   await broker.carry("recipe", source, carriedTo, [{ path: "cache/???", link: false }])
   assert.equal(runner.walks, carryStart + 1)
   assert.deepEqual(readdirSync(join(carriedTo, "cache")), ["[a]"])
+  run(source, "add", "-f", "cache/a")
+  const again = await broker.bring("inventory", source, target, [{ path: "cache/???" }])
+  assert.deepEqual(again.existing, ["cache/[a]"], "tracking a does not hide the ignored name [a]")
   await broker.borrowing.revoke(CHECKOUT_GRANTS.copy, { kind: "person", account: LOCAL_ACCOUNT })
   const before = runner.walks
   assert.equal((await broker.bring("inventory", source, target, entries)).refused.length, 11)
@@ -81,13 +91,16 @@ writeFileSync(join(main, "models", "weights.bin"), "weights\n")
 }
 
 // A collapsed directory can stop being wholly ignored while Git is returning the placement listing.
-for (const change of ["index", "rules", "unstable"]) {
-  const source = join(root, change)
+for (const change of ["index", "rules", "unstable", "configured", "ancestor"]) {
+  const repo = join(root, change)
+  const source = change === "ancestor" ? join(repo, "sub") : repo
   const target = join(root, change + "-target")
   mkdirSync(join(source, "cache"), { recursive: true })
   mkdirSync(target)
-  run(source, "init", "-q")
-  writeFileSync(join(source, ".gitignore"), "cache/\n")
+  run(repo, "init", "-q")
+  const rules = join(repo, change === "configured" ? "custom-rules" : ".gitignore")
+  if (change === "configured") run(repo, "config", "--local", "core.excludesFile", rules)
+  writeFileSync(rules, change === "configured" || change === "ancestor" ? "first\nitem\n" : "cache/\n")
   for (const name of ["first", "item"]) writeFileSync(join(source, "cache", name), name)
   class ChangingGit extends Git {
     walks = 0
@@ -95,10 +108,10 @@ for (const change of ["index", "rules", "unstable"]) {
     override async output(cwd: string, args: readonly string[], background = false) {
       const listing = await super.output(cwd, args, background)
       if (args.includes("--directory") && args.includes("--ignored") && ++this.walks >= 2) {
-        if (change === "unstable") writeFileSync(join(source, ".gitignore"), this.walks === 2 ? "cache/first\n" : "cache/\n")
+        if (change === "unstable") run(repo, "add", "-f", this.walks === 2 ? "cache/item" : "cache/first")
         else if (this.walks !== 2) return listing
         else if (change === "index") run(source, "add", "-f", "cache/item")
-        else writeFileSync(join(source, ".gitignore"), "cache/first\n")
+        else writeFileSync(rules, "first\n")
       }
       return listing
     }
@@ -106,7 +119,7 @@ for (const change of ["index", "rules", "unstable"]) {
   const runner = new ChangingGit()
   const broker = CheckoutBorrowing.inMemory(runner)
   const report = await broker.bring(change, source, target, [{ path: "cache/first" }, { path: "cache/item" }])
-  assert.equal(runner.walks, 3, "only one retry")
+  assert.ok(runner.walks <= 3, "at most one retry")
   if (change === "unstable") {
     assert.deepEqual(report.missing, ["cache/first", "cache/item"])
     assert.deepEqual(readdirSync(target), [])

@@ -119,32 +119,54 @@ export async function ignoredEntries(git: Git, repoRoot: string, grants?: readon
       const entries = await ignoredIn(git, root, grants, prefix).catch((): string[] => [])
       return entries.map((entry) => prefix + entry)
     }))
-    return [...inside.flat(), ...await outsideRepositories(repoRoot, roots)].sort()
+    const outside = await outsideRepositories(repoRoot, roots)
+    const selected = grants ? await listedGrants(repoRoot, outside, grants.map(({ path }) => path)) : outside
+    return [...inside.flat(), ...selected].sort()
   }
+}
+
+/** Expand only the named children of folders Git collapsed. A granted filename is never a new glob. */
+async function listedGrants(root: string, listed: readonly string[], paths: readonly string[]): Promise<string[]> {
+  const names = new Set(listed)
+  const found: string[] = []
+  for (const path of paths) {
+    if (names.has(path)) {
+      found.push(path)
+      continue
+    }
+    for (let slash = path.indexOf("/"); slash !== -1; slash = path.indexOf("/", slash + 1)) {
+      if (!names.has(path.slice(0, slash))) continue
+      if (await present(join(root, path))) found.push(path)
+      break
+    }
+  }
+  return found
 }
 
 /** Git can collapse a folder just before a child is added to the index. Discard a walk that crossed a change. */
 async function ignoredIn(git: Git, root: string, grants?: readonly BringEntry[], prefix = ""): Promise<string[]> {
-  if (!grants?.length) return listIgnored(git, root)
+  if (!grants) return listIgnored(git, root)
+  const paths = grants.filter(({ path }) => path.startsWith(prefix)).map(({ path }) => path.slice(prefix.length))
+  if (!paths.length) return []
   const gitDir = await locateGitDir(root)
-  if (!gitDir) return listIgnored(git, root)
-  const common = await readFile(join(gitDir, "commondir"), "utf8").then((value) => resolve(gitDir, value.trim()), () => gitDir)
-  const inputs = new Set([join(gitDir, "index"), join(common, "info", "exclude"), join(root, ".gitignore")])
-  for (const { path } of grants) {
-    if (!path.startsWith(prefix)) continue
-    for (let at = path.indexOf("/", prefix.length); at !== -1; at = path.indexOf("/", at + 1)) {
-      inputs.add(join(root, path.slice(prefix.length, at), ".gitignore"))
-    }
-  }
-  const stamp = async () => (await mapLimit([...inputs], 16, async (path) => {
-    const info = await lstat(path, { bigint: true }).catch(() => undefined)
+  if (!gitDir) throw new Error("Cannot locate the checkout index.")
+  const stamp = async () => {
+    const info = await lstat(join(gitDir, "index"), { bigint: true }).catch((error: unknown) => {
+      if (error instanceof Error && "code" in error && error.code === "ENOENT") return undefined
+      throw error
+    })
     return info ? `${info.ino}:${info.size}:${info.ctimeNs}:${info.mtimeNs}` : "-"
-  })).join("\0")
+  }
   let before = await stamp()
   for (let attempt = 0; attempt < 2; attempt++) {
-    const entries = await listIgnored(git, root)
+    const selected = await listedGrants(root, await listIgnored(git, root), paths)
+    if (!selected.length) return []
+    // Ask Git for effective excludes in one batch, including ancestor rules and core.excludesFile. The listing
+    // checks tracking. check-ignore's own index match would interpret a literal name such as [a] as a pathspec.
+    const input = selected.map((path) => `./${path}\0`).join("")
+    const result = await git.run({ cwd: root, args: ["check-ignore", "--no-index", "-z", "--stdin"], input, read: true, codes: [0, 1] })
     const after = await stamp()
-    if (before === after) return entries
+    if (before === after) return result.stdout.toString("utf8").split("\0").filter(Boolean).map((path) => path.slice(2))
     before = after
   }
   return []
@@ -213,16 +235,9 @@ export async function ignoredSelection(git: Git, root: string, requests: readonl
   const listed = requests.length ? ignoredEntries(git, root, kind === "grant" ? requests : undefined).catch((): string[] => []) : Promise.resolve<string[]>([])
   const names = new Set(await listed)
   return async (path: string): Promise<string[]> => {
-    if (kind === "pattern") {
-      if (!onWindows() && !/[^a-zA-Z0-9_./ -]/.test(path) && names.has(path)) return [path]
-      return matchedEntries(git, root, [path], listed)
-    }
-    if (names.has(path)) return [path]
-    // Git lists an ignored folder once. Check the concrete child without interpreting it as another pattern.
-    for (let slash = path.indexOf("/"); slash !== -1; slash = path.indexOf("/", slash + 1)) {
-      if (names.has(path.slice(0, slash))) return await present(join(root, path)) ? [path] : []
-    }
-    return []
+    if (kind === "grant") return names.has(path) ? [path] : []
+    if (!onWindows() && !/[^a-zA-Z0-9_./ -]/.test(path) && names.has(path)) return [path]
+    return matchedEntries(git, root, [path], listed)
   }
 }
 
