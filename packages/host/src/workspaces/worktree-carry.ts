@@ -492,13 +492,13 @@ export async function ownPackages(git: Git, checkout: string, steps: readonly Pr
 async function takeLinked(checkout: string, path: string, expected: BigIntStats, place?: () => Promise<boolean>): Promise<boolean> {
   await checkDestination(checkout, relative(checkout, path))
   const current = await lstat(path, { bigint: true }).catch(() => undefined)
-  if (!current || !sameEntry(expected, current)) return false
+  if (!current || !sameEntry(expected, current) || current.ctimeNs !== expected.ctimeNs) return false
   const folder = await diskFiles.mkdtemp(join(dirname(checkout), ".carry-claim-"))
   const held = join(folder, "entry")
   try {
     await renameExclusive(path, held, expected)
     const claimed = await lstat(held, { bigint: true })
-    if (!sameEntry(expected, claimed)) {
+    if (!sameEntry(expected, claimed) || claimed.mtimeNs !== expected.mtimeNs || claimed.size !== expected.size) {
       await renameExclusive(held, path, claimed)
       return false
     }
@@ -554,7 +554,7 @@ async function ownLinked(checkout: string, entry: string, told?: Staged): Promis
         const replace = () => takeLinked(checkout, link, identity, land)
         return told ? told(path, stage, replace) : replace()
       }
-      if (!await landStaged(checkout, relative(checkout, link), clone, convert)) return false
+      if (!await landStaged(checkout, relative(checkout, link).split(sep).join("/"), clone, convert)) return false
     }
   } finally {
     // landStaged owns the cleanup of every clone that reached the grant callback.

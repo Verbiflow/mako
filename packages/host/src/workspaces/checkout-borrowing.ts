@@ -333,7 +333,15 @@ export class CheckoutBorrowing {
           const entry: Placed = { lease: item.lease, checkout: item.checkout, root: item.root, entry: item.entry, link: item.link, thread: item.thread, generation: item.generation, placing: true }
           return { keep: known ? placed : [...placed, entry], value: undefined }
         })
-        return land()
+        const published = await land()
+        // A later link or marker can lose a race. Keep the first copy revocable even if the folder never finishes.
+        if (published && inner) {
+          await this.#editHeld((placed) => ({
+            keep: placed.map((entry) => entry.lease === item.lease ? withoutPlacing(entry) : entry),
+            value: undefined,
+          }))
+        }
+        return published
       })
       if ("done" in landed) return landed.done
       stopped.set(item.entry, { refused: landed.ended === "expired" ? "expired" : "revoked" })
