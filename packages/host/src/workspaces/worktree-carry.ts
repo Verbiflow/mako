@@ -488,14 +488,46 @@ export async function ownPackages(git: Git, checkout: string, steps: readonly Pr
   return owned
 }
 
+/** Only identities and the private folder name are journaled. Neither link targets nor contents cross the broker. */
+export type CarryClaim = { name: string; folder: string; link: string }
+type RecordClaim = (claim: CarryClaim) => Promise<void>
+
+function claimIdentity(info: BigIntStats): string {
+  if (!info.ino) throw new Error("Cannot identify this carry entry.")
+  return `${info.dev}:${info.ino}:${info.birthtimeNs}`
+}
+
+/** Called under the broker lock after a stopped conversion. Leave a reused name or folder untouched. */
+export async function recoverCarryClaim(checkout: string, claim: CarryClaim): Promise<void> {
+  if (!claim.name.startsWith(".carry-claim-") || basename(claim.name) !== claim.name) throw new Error("Invalid carry claim folder.")
+  const folder = join(dirname(checkout), claim.name)
+  const held = join(folder, "entry")
+  try {
+    const directory = await lstat(folder, { bigint: true })
+    if (!directory.isDirectory() || claimIdentity(directory) !== claim.folder) return
+    const current = await lstat(held, { bigint: true }).catch((error: NodeJS.ErrnoException) => {
+      if (error.code !== "ENOENT") throw error
+      return undefined
+    })
+    if (current) {
+      if (!current.isSymbolicLink() || claimIdentity(current) !== claim.link) return
+      await diskFiles.unlink(held)
+    }
+    await diskFiles.rmdir(folder)
+  } catch (error) {
+    if (!(error instanceof Error && "code" in error && (error.code === "ENOENT" || error.code === "ENOTEMPTY"))) throw error
+  }
+}
+
 /** Claim only the observed link or marker. Never remove a writer's replacement to make room for our copy. */
-async function takeLinked(checkout: string, path: string, expected: BigIntStats, place?: () => Promise<boolean>): Promise<boolean> {
+async function takeLinked(checkout: string, path: string, expected: BigIntStats, place?: () => Promise<boolean>, record?: RecordClaim): Promise<boolean> {
   await checkDestination(checkout, relative(checkout, path))
   const current = await lstat(path, { bigint: true }).catch(() => undefined)
   if (!current || !sameEntry(expected, current) || current.ctimeNs !== expected.ctimeNs) return false
   const folder = await diskFiles.mkdtemp(join(dirname(checkout), ".carry-claim-"))
   const held = join(folder, "entry")
   try {
+    if (record) await record({ name: basename(folder), folder: claimIdentity(await lstat(folder, { bigint: true })), link: claimIdentity(expected) })
     try {
       await renameExclusive(path, held, expected)
     } catch (error) {
@@ -558,7 +590,7 @@ async function ownLinked(checkout: string, entry: string, told?: Staged): Promis
     while (next < staged.length) {
       const { link, clone, identity } = staged[next++]
       const convert: Staged = (path, stage, land) => {
-        const replace = () => takeLinked(checkout, link, identity, land)
+        const replace = (record?: RecordClaim) => takeLinked(checkout, link, identity, land, record)
         return told ? told(path, stage, replace) : replace()
       }
       if (!await landStaged(checkout, relative(checkout, link).split(sep).join("/"), clone, convert)) return false
@@ -609,7 +641,7 @@ async function checkDestination(checkout: string, entry: string, create = false)
  * here is exactly what Mako made, before anything else can add to it. `land` puts it in place and says whether it
  * did; the one told decides whether it's called at all, and answers with whether it landed.
  */
-export type Staged = (relative: string, staged: string, land: () => Promise<boolean>) => Promise<boolean>
+export type Staged = (relative: string, staged: string, land: (record?: RecordClaim) => Promise<boolean>) => Promise<boolean>
 
 /** Claim the old name in a fresh private folder before removing it. A replacement stays for inspection. */
 async function discardStaged(temporary: string, original: BigIntStats): Promise<void> {

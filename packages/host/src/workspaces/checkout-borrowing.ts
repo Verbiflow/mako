@@ -4,7 +4,7 @@ import { isAbsolute, join, relative } from "node:path"
 import type { Git } from "@mako/git"
 import type { BorrowAnswer, BorrowPush, Borrower, Grant, Kind, Mode, Need, Refusal, SourceAnswer, SourceAsk } from "@mako/protocol/borrow"
 import { LocalBorrowing, type LocalBorrowingOptions, type SourceFn } from "../base/local-borrowing.js"
-import { LINKED_MARK, bringFiles, carryFiles, withInstructionFiles, ignoredEntries, matchedEntries, type BringEntry, type BringReport, type Staged } from "./worktree-carry.js"
+import { type CarryClaim, recoverCarryClaim, LINKED_MARK, bringFiles, carryFiles, withInstructionFiles, ignoredEntries, matchedEntries, type BringEntry, type BringReport, type Staged } from "./worktree-carry.js"
 import { PROJECT_CHECKOUT_FILE } from "../contracts/thread-worktrees.js"
 import { readProjectRecipe, recipeFingerprint, type CarryEntry, type RecipeApprovalCheck } from "./thread-recipe.js"
 import { diskFiles } from "../base/physical-files.js"
@@ -72,7 +72,7 @@ type Owned = { path: string; dev: number; ino: number; born?: number; folder: bo
 const bornOf = (info: { birthtimeMs: number }): { born?: number } => (info.birthtimeMs > 0 ? { born: info.birthtimeMs } : {})
 
 /** A placement: the lease, where it landed and what Mako made there; `removing` once its removal has begun. */
-type Placed = { lease: string; checkout: string; root: string; entry: string; link: boolean; thread: string; generation: number; removing?: true; placing?: true }
+type Placed = { claim?: CarryClaim; lease: string; checkout: string; root: string; entry: string; link: boolean; thread: string; generation: number; removing?: true; placing?: true }
 
 /** What the source says of an entry of a main checkout: a version from what it is now, never what it holds. */
 export async function checkoutSource(ask: SourceAsk): Promise<SourceAnswer> {
@@ -333,7 +333,13 @@ export class CheckoutBorrowing {
           const entry: Placed = { lease: item.lease, checkout: item.checkout, root: item.root, entry: item.entry, link: item.link, thread: item.thread, generation: item.generation, placing: true }
           return { keep: known ? placed : [...placed, entry], value: undefined }
         })
-        const published = await land()
+        const published = await land(async claim => {
+          await this.#editHeld((placed) => {
+            const owner = placed.find(entry => entry.lease === item.lease)
+            if (!owner) throw new Error("A carry claim needs a recorded lease.")
+            return { keep: placed.map(entry => entry === owner ? { ...entry, claim } : entry), value: undefined }
+          })
+        })
         // A later link or marker can lose a race. Keep the first copy revocable even if the folder never finishes.
         if (published && inner) {
           await this.#editHeld((placed) => ({
@@ -489,9 +495,17 @@ export class CheckoutBorrowing {
     const folder = this.borrowing.folder
     // SAFETY: only this method writes the file, whole and by rename, under the folder's lock.
     const placed = folder ? (JSON.parse((await readFile(join(folder, "placed.json"), "utf8").catch(() => "")) || "[]") as Placed[]) : this.#memory
+    // A claim and its move share this lock. The next holder may have inherited a stopped move.
+    let recovered = false
+    for (const entry of placed) {
+      if (!entry.claim) continue
+      await recoverCarryClaim(entry.checkout, entry.claim)
+      delete entry.claim
+      recovered = true
+    }
     const { keep, value } = await change(placed)
     if (!folder) this.#memory = keep
-    else if (keep !== placed) await writeFileAtomically(join(folder, "placed.json"), JSON.stringify(keep), { mode: 0o600 })
+    else if (recovered || keep !== placed) await writeFileAtomically(join(folder, "placed.json"), JSON.stringify(keep), { mode: 0o600 })
     return value
   }
 }

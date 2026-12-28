@@ -43,8 +43,22 @@ async function recover(root: string, mode: string) {
     await files.unlink(entry)
     await files.writeFile(entry, "replacement")
   }
+  if (mode === "folder") {
+    await files.rename(join(root, held), join(root, "preserved"))
+    await files.mkdir(join(root, held))
+    await files.rename(join(root, "preserved", "entry"), entry)
+  }
   const broker = CheckoutBorrowing.open(git, join(root, "broker"))
   try {
+    if (mode === "error") {
+      const unlink = files.unlink
+      files.unlink = async path => {
+        if (claim(String(path))) throw Object.assign(new Error("retry cleanup"), { code: "EIO" })
+        return unlink(path)
+      }
+      try { await assert.rejects(broker.keep(checkout), /retry cleanup/) }
+      finally { files.unlink = unlink }
+    }
     await broker.keep(checkout)
     for (const grant of [CHECKOUT_GRANTS.live, CHECKOUT_GRANTS.copy]) {
       await broker.borrowing.revoke(grant, { kind: "person", account: LOCAL_ACCOUNT })
@@ -54,6 +68,7 @@ async function recover(root: string, mode: string) {
     assert.equal(await files.readFile(join(checkout, "cache", "item"), "utf8"), "writer")
     assert.equal(await files.readFile(join(root, "main", "cache", "item", "data"), "utf8"), "original")
     if (mode === "replace") assert.equal(await files.readFile(entry, "utf8"), "replacement")
+    else if (mode === "folder") assert((await files.lstat(entry)).isSymbolicLink())
     else await assert.rejects(files.lstat(entry), { code: "ENOENT" })
   } finally {
     await broker.borrowing.close()
@@ -61,7 +76,7 @@ async function recover(root: string, mode: string) {
 }
 
 if (process.argv[2] === "--child") await convert(process.argv[3], process.argv[4])
-else for (const mode of ["before", "error", "after", "replace"]) {
+else for (const mode of ["before", "error", "after", "replace", "folder"]) {
   const root = await files.realpath(await files.mkdtemp(join(tmpdir(), "carry-recovery-")))
   try { await recover(root, mode) }
   finally { await files.rm(root, { recursive: true, force: true }) }
