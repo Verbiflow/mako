@@ -10,7 +10,7 @@ import { NativeStores } from "./read-only-sqlite.js"
 import { inSlices, SLICE_MS } from "./slices.js"
 import { RecordStore, type CaptureHeads } from "./record-store.js"
 import { statRecord } from "./record-files.js"
-import { placeCopy, writeCopy, type WrittenCopy } from "./copy-writes.js"
+import { copyIdentity, placeCopy, writeCopy, type WrittenCopy } from "./copy-writes.js"
 import type { RecordRemote, RecordsLink } from "./record-sync.js"
 import { namedWork, type WorkUnderWay } from "./loop-watch.js"
 import { HistoryLane, HISTORY_PACE, ScopedUploads, uploadRemote, type SyncScope, type UploadsStatus } from "./scoped-uploads.js"
@@ -40,7 +40,7 @@ export { COPY_FORMAT, CopyHeaderSchema, CopyPageSchema, parseCopy, type CopyHead
 export { FolderCopyStore } from "./folder-copy-store.js"
 
 /** How the catalog reads a Session as Mako draws it, decoding only when its view is out of date: what a copy reads of it. */
-type CopySource = { view: Pick<SessionView, "total" | "translator" | "json">; ref: ThreadRef; release?: (() => void) | undefined }
+type CopySource = { view: Pick<SessionView, "total" | "translator" | "json" | "copyPrefix">; ref: ThreadRef; release?: (() => void) | undefined }
 export type CopyViews = {
   view(path: string): Promise<CopySource | null>
   stamp(path: string): string | null
@@ -53,11 +53,8 @@ const BUSY_EVERY_MS = 1_000
 /** And one at rest since before today, after it last went. */
 const REST_EVERY_MS = 60_000
 /**
- * Any copy waits this long for each MiB its last one held, whatever its tier: each copy was written and captured whole,
- * about 4 ms of work a MiB (now about 0.7 ms where it only grew, none of it digesting it whole: `writeCopy`), so a 146 MB Session at work goes about every 15 s at under a twentieth of a core. Writing
- * no longer holds the catalog's thread (`COPY_SLICE_ENTRIES`); this paces only the work. It was 2 s a MiB while a
- * copy was written in one go, which held the thread 1 to 7 s, timed out the sync status, and put a large Session's
- * copy five minutes behind.
+ * Pace the bytes a refresh read. An immutable prefix skipped on the last busy refresh costs no reads.
+ * A cold write, a restart or a copy at rest pays for its full size.
  */
 const MS_PER_MIB = 100
 /**
@@ -66,7 +63,7 @@ const MS_PER_MIB = 100
  * MiB, not the 0.7 ms its write does, while a decode started again only where a turn began (its harness writes one
  * long turn); paced by size alone, each Session at work took a twentieth of a core, and ten Fins at work kept the sync
  * daemon at 46% of a core and reading 11 MB/s. A decoder that marks points inside a turn makes the decode cost the
- * lines since the last copy, and the copy's read-out of its view the most of what is left. A copy is what another device reads while this one is off; one that's
+ * lines since the last copy, and the writer can skip entries in the first unchanged file. A copy is what another device reads while this one is off; one that's
  * online is read live, so a busy copy a few seconds further behind is never what a reader sees.
  */
 const COPIES_SHARE = 0.05
@@ -147,7 +144,14 @@ function sizeInterval(bytes: number): number {
 }
 
 /** The busy interval is for one Session. The number sharing it can change between looks. */
-type Copied = { stamp: string; at: number; bytes: number; busyIntervalMs?: number }
+type Copied = {
+  stamp: string
+  at: number
+  bytes: number
+  busyIntervalMs?: number
+  prefix?: { id: string; entries: number; bytes: number; identity: string }
+  busyBytes?: number
+}
 type Wanted = SyncScope["sessions"][number]
 const keyOf = (session: { harness: string; nativeId: string }) => `${session.harness}\n${session.nativeId}`
 
@@ -464,7 +468,7 @@ export class ReadingCopies {
       // one at work as their copies' time allows together (`COPIES_SHARE`).
       const every = Math.max(
         session.busy || session.tier === "day" ? BUSY_EVERY_MS : REST_EVERY_MS,
-        sizeInterval(copied?.bytes ?? 0),
+        sizeInterval((session.busy ? copied?.busyBytes : undefined) ?? copied?.bytes ?? 0),
         session.busy ? (copied?.busyIntervalMs ?? 0) * busy : 0
       )
       if (copied && now - copied.at < every) {
@@ -568,13 +572,24 @@ export class ReadingCopies {
     // A slice of entries at a time, as the view keeps them, the thread free between slices: a 146 MB copy written in
     // one go held it 1 to 7 s. The source stays open through the last slice even if a newer view replaces it.
     const frames = this.#frames
-    const slices = async function* () {
-      for (let start = 0; start < header.total; start += COPY_SLICE_ENTRIES) {
+    const prefix = view.copyPrefix
+    // An interrupted write mustn't leave an offset for a later attempt, even on a coarse file clock.
+    const copied = this.#copied.get(key)
+    const prior = copied?.prefix
+    if (copied) delete copied.prefix
+    const same = prior && prefix?.id === prior.id && prefix.entries >= prior.entries ? prior : undefined
+    let skipped = 0
+    let prefixBytes = 0
+    const slices = async function* (offset = 0) {
+      for (let start = offset; start < header.total; start += COPY_SLICE_ENTRIES) {
         const end = Math.min(header.total, start + COPY_SLICE_ENTRIES)
         const lines = await view.json(start, end, frames)
         if (lines.length !== end - start) throw new Error("A page of the Session was incomplete.")
         // Stopping ends the write before its head goes: one written in place keeps the head before, out of date.
         if (stopped()) throw new Error("stopped")
+        if (prefix) {
+          for (let i = start; i < Math.min(end, prefix.entries); i++) prefixBytes += lines[i - start]!.byteLength + NEWLINE.length
+        }
         yield lines.flatMap((line) => [line, NEWLINE])
       }
       if (stopped()) throw new Error("stopped")
@@ -583,7 +598,14 @@ export class ReadingCopies {
     const uncaptured = uncapturedMark(file)
     await writeFile(uncaptured, "")
     try {
-      written = await writeCopy(file, temporary, JSON.stringify(header), slices())
+      written = await writeCopy(file, temporary, JSON.stringify(header), slices(), same && {
+        identity: same.identity, bytes: same.bytes,
+        tail: () => {
+          skipped = same.bytes
+          prefixBytes = same.bytes
+          return slices(same.entries)
+        },
+      })
     } catch (error) {
       await rm(temporary, { force: true })
       if (stopped()) return
@@ -595,6 +617,7 @@ export class ReadingCopies {
       return
     }
     await placeCopy(file, temporary, written)
+    const identity = prefix && copyIdentity(await stat(file, { bigint: true }))
     const root = join(this.#folder, "files")
     const is = written.kept ? await statRecord(file) : null
     const rewritten = written.kept && is ? { path: file, ...written.kept, is } : undefined
@@ -606,7 +629,10 @@ export class ReadingCopies {
     // interval per busy Session by size. Every refresh then pays its full measured cost, even a slow one.
     const measured = Math.max(0, this.#cpuMs() - cpuBefore) / COPIES_SHARE
     const busyIntervalMs = this.#copied.has(key) ? measured : Math.min(measured, Math.max(BUSY_EVERY_MS, sizeInterval(written.bytes)))
-    this.#copied.set(key, { stamp, at: header.at, bytes: written.bytes, busyIntervalMs })
+    this.#copied.set(key, {
+      stamp, at: header.at, bytes: written.bytes, busyIntervalMs, busyBytes: written.bytes - skipped,
+      ...prefix && identity && { prefix: { ...prefix, identity, bytes: prefixBytes } },
+    })
   }
 }
 

@@ -98,7 +98,7 @@ After that, busy refreshes target a twentieth of a core between them
 the number of busy Sessions and divided by that share. The daemon counts
 both user and system CPU across the process, including worker threads
 and any concurrent work. Time spent waiting for disk or a turn to run
-doesn't use that budget. The size floor still limits reads. A restart retains
+doesn't use that budget. The size floor charges the bytes the busy writer actually read on the last refresh. A restart retains
 the header time and size on disk. The next successful refresh supplies
 a new measurement.
 
@@ -117,9 +117,26 @@ and stores kept in databases (Cursor's, OpenCode's, Devin's) are read whole. So 
 copy's view is brought up to date from the lines since the last copy: on a 20 MiB Claude Code
 Fin, about 6 KB and 17 ms of CPU a step instead of 21 MB and 720 ms (`npm run
 bench:view-continue`; `test/<harness>-resume.mjs` check the result is a whole
-decode's at every cut). A copy still reads its whole view out, 64 entries at a
-time, about 200 ms of CPU at 20 MiB. A device that's online is read live, so a
-copy a few seconds further behind is never what a reader sees.
+decode's at every cut). A Codex history replayed as messages alone may have
+neither turns nor message IDs. Its final text block is read again with the
+reply's original timestamp so subsequent usage can still attach to it.
+Continuation assumes append-only records. A changed stamp without growth
+requires a full decode because an edit can precede the sealed tail.
+On growth the decoder checks file identity and the last 4 KiB before the
+old newline. Like capture of append-only JSONL originals, this cannot
+detect a writer changing earlier bytes in the same file and appending
+before the next observation while preserving that tail.
+
+A continued view can keep its first SQLite file as an immutable part. Its
+optional `firstFile` ID survives only while that part does. The copy writer
+remembers one entry count and byte offset up to the earlier of the part's
+end and the decoder's resume point. A later write skips those rows only
+when the same first file covers them, the destination's file identity,
+size and timestamps still match, and the padded header still fits.
+After an interrupted write, on a restart, with an older view or when
+redacting held values, it compares the body from the beginning. The
+saved copy format and the capture of originals are unchanged. A device
+that's online is read live.
 Captures of Sessions outside the scope (the backfill's) look at nothing, and
 captures during a look are looked at together after it, one look at a time.
 

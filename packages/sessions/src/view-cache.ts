@@ -94,6 +94,8 @@ const MetaSchema = z.lazy(() => z.object({
   mtimeMs: z.number(),
   revision: z.string().optional(),
   translator: z.string(),
+  /** Identity of the first immutable file. Older views without one are read in full. */
+  firstFile: z.string().optional(),
   decodeMs: z.number(),
   at: z.number(),
   ref: ThreadRefSchema,
@@ -156,6 +158,8 @@ export interface SessionView {
   readonly chars?: number
   /** `translatorBuild` of the decoder that made it, for its harness. */
   readonly translator: string
+  /** Entries in the first immutable file before the decoder can replace any of them. */
+  readonly copyPrefix?: { id: string; entries: number } | undefined
   page(before: number | undefined, limit: number, options: ThreadPageOptions): ViewPage
   entry(id: string): Entry | null
   /** The entry at `index`, whole. */
@@ -286,6 +290,12 @@ export class View implements SessionView {
   get total() { return this.meta.total }
   get chars() { return this.meta.chars }
   get translator() { return this.meta.translator }
+  get copyPrefix() {
+    const { firstFile, resume, parts } = this.meta
+    if (!firstFile || !resume) return undefined
+    const entries = Math.min(this.total, resume.entry, parts?.[0]?.to ?? this.total)
+    return entries > 0 ? { id: firstFile, entries } : undefined
+  }
 
   /**
    * At most `limit` entries ending before `before`, as `ThreadPageOptions`
@@ -616,7 +626,7 @@ function* build(db: DatabaseSync, meta: Omit<ViewMeta, "total" | "chars">, threa
   db.exec("BEGIN")
   try {
     const chars = yield* insertEntries(db, thread.entries, 0)
-    const full: ViewMeta = { ...meta, total: thread.entries.length, chars }
+    const full: ViewMeta = { ...meta, firstFile: randomUUID(), total: thread.entries.length, chars }
     db.prepare("INSERT INTO meta (key, value) VALUES ('view', ?)").run(JSON.stringify(full))
     db.exec("COMMIT")
     return full
@@ -673,6 +683,8 @@ function* continueView(db: DatabaseSync, previous: View, meta: Omit<ViewMeta, "t
     }
     const parts = kept.map((run) => ({ file: run.file ?? part, from: run.from, to: run.to, bytes: run.bytes }))
     const full: ViewMeta = { ...meta, format: parts.length ? FORMAT : SINGLE_FORMAT, total: from + tail.entries.length, chars: previous.meta.chars - previous.charsFrom(start) + chars }
+    // Only a retained file proves that its rows survived. Folding it or rebuilding starts a new identity.
+    full.firstFile = (parts.length ? previous.meta.firstFile : undefined) ?? randomUUID()
     if (parts.length) full.parts = parts
     db.prepare("INSERT INTO meta (key, value) VALUES ('view', ?)").run(JSON.stringify(full))
     db.exec("COMMIT")
@@ -793,7 +805,9 @@ export class ViewCache {
     if (this.memory.has(path)) return null
     const previous = await this.opened(path)
     const from = previous?.meta.resume
-    if (!(previous instanceof View) || !from || previous.meta.translator !== this.translator(previous.meta.ref.harness) || stamp.bytes < previous.meta.bytes || sameStamp(previous.meta, stamp)) return null
+    // The seal checks just the tail of an append-only record. A changed stamp without growth
+    // can be an edit before that tail and needs a whole decode.
+    if (!(previous instanceof View) || !from || previous.meta.translator !== this.translator(previous.meta.ref.harness) || stamp.bytes <= previous.meta.bytes) return null
     const started = performance.now()
     const tail = await read(from, from.entry > 0 ? previous.at(from.entry - 1)?.id : undefined)
     if (!tail || previous.closed || previous.holdsBefore(tail.entries, from.entry)) return null
