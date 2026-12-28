@@ -417,12 +417,26 @@ if (process.argv[2] === "owner-child") {
 
   test("a resumed start can supersede only an estimated end for its own session", () => {
     const root = mkdtempSync(join(tmpdir(), "mako-estimated-end-"))
-    const store = JournalStore.open(join(root, "journal.sqlite"), { device: "fixture" })
+    const open = () => JournalStore.open(join(root, "journal.sqlite"), { device: "fixture" })
+    let store = open()
     const turn = { kind: "turn" as const, id: "same", thread: "T1", session: "S1", start: 10, end: null, named: [] }
     try {
       store.saveActivity(turn)
       store.saveActivity({ ...turn, session: "S2" })
+      store.saveActivity({ ...turn, session: "legacy" })
       store.closeOpenActivity(20)
+      store.close()
+      store = open()
+      store.closeOpenActivity(25)
+      const estimates = () => store["db"].prepare("SELECT count(*) AS n FROM estimated_activity_ends").get()?.n
+      assert.equal(estimates(), 3)
+      // An older writer has no knowledge of estimates. Its real end can equal the estimated time.
+      const legacy = new DatabaseSync(join(root, "journal.sqlite"))
+      try { legacy.prepare("UPDATE activity SET ended_at=? WHERE session=?").run(20, "legacy") }
+      finally { legacy.close() }
+      store.saveActivity({ ...turn, session: "legacy" })
+      assert.equal(store.activity("legacy", "turn", "same")?.end, 20)
+      assert.equal(estimates(), 2)
       assert.equal(store.activity("S1", "turn", "same")?.end, 20)
       store.saveActivity({ ...turn, end: 30 })
       store.saveActivity(turn)
@@ -430,6 +444,11 @@ if (process.argv[2] === "owner-child") {
       assert.equal(store.activity("S2", "turn", "same")?.end, 20)
       store.saveActivity({ ...turn, session: "S2" })
       assert.equal(store.activity("S2", "turn", "same")?.end, null)
+      assert.equal(estimates(), 0)
+      store["db"].exec("CREATE TRIGGER reject_estimate BEFORE INSERT ON estimated_activity_ends BEGIN SELECT RAISE(ABORT, 'refused estimate'); END")
+      assert.throws(() => store.closeOpenActivity(40), /refused estimate/)
+      assert.equal(store.activity("S2", "turn", "same")?.end, null)
+      assert.equal(estimates(), 0)
     } finally {
       store.close()
       removeScratch(root)

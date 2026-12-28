@@ -512,6 +512,15 @@ const CHANGE_TRACKING = `
     session TEXT NOT NULL, kind TEXT NOT NULL, id TEXT NOT NULL, thread TEXT NOT NULL, seq INTEGER NOT NULL, PRIMARY KEY (session, kind, id)
   ) WITHOUT ROWID;
   CREATE INDEX IF NOT EXISTS activity_changes_thread ON activity_changes(thread, seq);
+  -- An estimate belongs only to the revision that closed the row at startup. Even a previous
+  -- writer replacing that time with the same real end advances the revision and clears the estimate.
+  CREATE TABLE IF NOT EXISTS estimated_activity_ends (seq INTEGER PRIMARY KEY);
+  CREATE TRIGGER IF NOT EXISTS estimate_replaced AFTER UPDATE ON activity_changes BEGIN
+    DELETE FROM estimated_activity_ends WHERE seq = OLD.seq;
+  END;
+  CREATE TRIGGER IF NOT EXISTS estimate_removed AFTER DELETE ON activity_changes BEGIN
+    DELETE FROM estimated_activity_ends WHERE seq = OLD.seq;
+  END;
   CREATE TRIGGER IF NOT EXISTS activity_inserted AFTER INSERT ON activity BEGIN
     UPDATE change_clock SET seq = seq + 1;
     INSERT INTO activity_changes VALUES (NEW.session, NEW.kind, NEW.id, NEW.thread, (SELECT seq FROM change_clock))
@@ -1155,23 +1164,21 @@ export class JournalStore {
     return row ? decompress(BlobRow.parse(row).data) : undefined
   }
 
-  /** Startup assumes abandoned work ended at the last sighting. A live start can correct only that estimate. */
-  private readonly estimatedEnds = new Set<string>()
-
   saveActivity(activity: StoredActivity): void {
-    const key = this.estimatedEnds.size ? JSON.stringify([activity.session, activity.kind, activity.id]) : undefined
-    const estimated = key !== undefined && this.estimatedEnds.has(key)
-    const reopen = estimated && activity.end === null && activity.status === undefined
     this.retention?.threads.add(activity.thread)
     this.statement(`INSERT INTO activity (session, kind, id, thread, turn, checkout, cwd, label, named, record, started_at, ended_at, effects, status, run) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(session, kind, id) DO UPDATE SET thread=excluded.thread, turn=coalesce(excluded.turn, turn), checkout=coalesce(excluded.checkout, checkout),
       cwd=coalesce(excluded.cwd, cwd), label=coalesce(excluded.label, label), named=excluded.named, record=coalesce(excluded.record, record),
-      started_at=min(started_at, excluded.started_at), ended_at=${reopen ? "NULL" : "coalesce(excluded.ended_at, ended_at)"}, effects=coalesce(excluded.effects, effects),
+      started_at=min(started_at, excluded.started_at),
+      ended_at=CASE WHEN excluded.ended_at IS NULL AND excluded.status IS NULL AND activity.ended_at IS NOT NULL AND EXISTS (
+        SELECT 1 FROM activity_changes c JOIN estimated_activity_ends e ON e.seq=c.seq
+        WHERE c.session=excluded.session AND c.kind=excluded.kind AND c.id=excluded.id
+      ) THEN NULL ELSE coalesce(excluded.ended_at, activity.ended_at) END,
+      effects=coalesce(excluded.effects, effects),
       status=coalesce(excluded.status, status), run=coalesce(excluded.run, run)`)
       .run(activity.session, activity.kind, activity.id, activity.thread, activity.turn ?? null, activity.checkout ?? null, activity.cwd ?? null,
         activity.label ?? null, JSON.stringify(activity.named), activity.record ?? null, activity.start, activity.end, activity.effects ? JSON.stringify(activity.effects) : null,
         activity.status ?? null, activity.run ?? null)
-    if (key !== undefined && (reopen || activity.end !== null)) this.estimatedEnds.delete(key)
   }
 
   private activityOf(value: Row): StoredActivity {
@@ -1386,8 +1393,13 @@ export class JournalStore {
 
   /** Close what a host that stopped left open: it ran until the host was last seen. */
   closeOpenActivity(at: number): void {
-    const rows = this.statement("UPDATE activity SET ended_at=max(started_at, ?) WHERE ended_at IS NULL RETURNING session, kind, id").all(at)
-    for (const row of rows) this.estimatedEnds.add(JSON.stringify([row.session, row.kind, row.id]))
+    // A second owner may exit before the follower reconnects. Keep the estimate with the end in one commit.
+    this.transaction(() => {
+      const rows = this.statement("UPDATE activity SET ended_at=max(started_at, ?) WHERE ended_at IS NULL RETURNING session, kind, id").all(at)
+      const estimate = this.statement(`INSERT INTO estimated_activity_ends (seq)
+        SELECT seq FROM activity_changes WHERE session=? AND kind=? AND id=?`)
+      for (const row of rows) estimate.run(row.session, row.kind, row.id)
+    })
   }
 
   openGap(root: string, from: number, reason: Gap["reason"]): number {
