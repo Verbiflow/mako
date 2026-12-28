@@ -174,6 +174,16 @@ try {
   await batch.restart()
   await batch.settle(300, 10_000, "ignore")
   check(0)
+  // A sibling's information can start a turn while the original work is still pending.
+  const peer = producers.get("worker-codex")!
+  const sender = batch.caller(producers.get("explicit")!.conversation)
+  const sent = await batch.agents.send(sender, { to: "fin:worker-codex", text: "The fixture is ready.", clientKey: "fixture" })
+  assert.ok(!("refused" in sent))
+  await batch.settle(300, 10_000, "ignore")
+  assert.equal(batch.prompts.filter(prompt => prompt.conversation === peer.conversation && prompt.text.includes("The fixture is ready.")).length, 1)
+  assert.deepEqual(batch.store.reportsOf(peer.child).map(report => report.status), ["progress"])
+  check(0)
+
   // Acknowledging a direct note and answering one exact question leave the timer's work outstanding.
   const reply = producers.get("reply")!
   const ids = []
