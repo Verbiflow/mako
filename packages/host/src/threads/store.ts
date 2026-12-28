@@ -316,6 +316,12 @@ const JsonText = z.string().transform((text, context) => {
     return z.NEVER
   }
 })
+const WaitStartSchema = z.lazy(() => z.object({
+  digest: z.string(),
+  dispatched: z.union([z.literal(0), z.literal(1)]),
+  jobs: JsonText.pipe(z.array(z.object({ job: z.string(), device: z.string().optional() }))),
+  answer: JsonText.pipe(z.object({ outcome: z.literal("already-done"), met: z.array(z.string()), next: z.string() })).nullable(),
+}))
 const ArrivedOwnersSchema = z.lazy(() => JsonText.pipe(z.tuple([z.number().int(), z.string()])))
 const ArrivedHandoffSchema = z.lazy(() => JsonText.pipe(HandoffSchema))
 /**
@@ -2550,6 +2556,30 @@ export class ThreadStore {
   /** Drops the settled messages sent by `counted`, which no limit counts any more, and those still owed a reply sent by `owed`. */
   pruneApexMessages(counted: number, owed: number): void {
     this.write(() => this.sql("DELETE FROM apex_messages WHERE at <= ? AND (heard_at IS NOT NULL OR at <= ?)").run(counted, owed))
+  }
+
+  /** A start can finish inline without ever creating a turn_waits row. Keep its identity independently. */
+  waitStart(id: string) {
+    this.syncVersion()
+    const row = this.sql("SELECT digest, dispatched, jobs, answer FROM wait_starts WHERE id = ?").get(id)
+    return row ? WaitStartSchema.parse(row) : undefined
+  }
+
+  /** Approval binds the intent but only dispatch consumes it. Two hosts cannot both win this write. */
+  reserveWaitStart(id: string, digest: string, dispatch: boolean): boolean {
+    return this.write(() => {
+      this.sql("INSERT OR IGNORE INTO wait_starts (id, digest, dispatched) VALUES (?, ?, 0)").run(id, digest)
+      if (!dispatch) return this.sql("SELECT 1 FROM wait_starts WHERE id = ? AND digest = ? AND dispatched = 0").get(id, digest) !== undefined
+      return this.sql("UPDATE wait_starts SET dispatched = 1 WHERE id = ? AND digest = ? AND dispatched = 0").run(id, digest).changes === 1
+    })
+  }
+
+  recordWaitJob(id: string, job: { job: string; device?: string }): void {
+    this.write(() => this.sql("UPDATE wait_starts SET jobs = json_insert(jobs, '$[#]', json(?)) WHERE id = ?").run(JSON.stringify({ job: job.job, device: job.device }), id))
+  }
+
+  finishWaitStart(id: string, answer: { outcome: "already-done"; met: string[]; next: string }): void {
+    this.write(() => this.sql("UPDATE wait_starts SET answer = ? WHERE id = ?").run(JSON.stringify(answer), id))
   }
 
   /**
