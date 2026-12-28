@@ -498,6 +498,52 @@ test("an eviction while a newer page downloads cannot strand the shared prefix o
   assert.deepEqual(await restarted.read(), await next.read())
 })
 
+test("an unrelated open can evict shared chunks during a restore without breaking offline restart", async () => {
+  const store = new MemoryCopyStore()
+  const bodies = new Map()
+  const chunk = value => {
+    const body = Buffer.from(JSON.stringify(value) + "\n")
+    const hash = createHash("sha256").update(body).digest("hex")
+    bodies.set(hash, { hash, body, codec: 0, size: body.length })
+    return hash
+  }
+  const shared = chunk(turn(1))
+  const remote = {
+    head: async (_provider, nativeId) => {
+      const header = chunk({ copy: 1, harness: "claude", nativeId, translator: "t", total: 1, stamp: "one", at: 1 })
+      const chunks = header + (nativeId === "other" ? chunk(turn(2)) : shared)
+      return { through: 1, units: [{ key: "session.copy", versions: [{ kind: "replace", size: 64 * 1024 * 1024, chunks }] }] }
+    },
+    readChunks: async hashes => hashes.map(hash => bodies.get(hash)),
+  }
+  const create = () => new CopyReader({ store, remote: () => remote, decode: frame => frame, digest: async body => createHash("sha256").update(body).digest("hex") })
+  const reader = create()
+  const open = name => reader.open("studio", "claude", name, { fresh: true })
+  await open("first")
+  await open("second")
+  const started = Promise.withResolvers()
+  const resume = Promise.withResolvers()
+  const keep = store.keepChunks.bind(store)
+  store.keepChunks = async chunks => {
+    store.keepChunks = keep
+    await keep(chunks)
+    started.resolve()
+    await resume.promise
+  }
+  const restoring = open("first")
+  await started.promise
+  // All other operations, including hashing, complete within this turn.
+  const other = await Promise.race([open("other"), new Promise(resolve => setImmediate(resolve))])
+  resume.resolve()
+  assert.ok(other, "the unrelated open waited behind the restore")
+  assert.deepEqual((await other.read()).entries, [turn(2)])
+  await restoring
+  assert.deepEqual((await store.manifests()).map(([key]) => key), ["studio\nclaude\nfirst"])
+  remote.head = remote.readChunks = async () => { throw new Error("offline") }
+  const restarted = await create().open("studio", "claude", "first")
+  assert.deepEqual((await restarted.read()).entries, [turn(1)])
+})
+
 test("a late background check cannot replace a demanded copy, even when the check loses its link", async () => {
   for (const outcome of ["old", "offline", "missing"]) {
     const store = new MemoryCopyStore()
