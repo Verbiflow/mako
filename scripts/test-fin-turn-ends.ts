@@ -372,6 +372,65 @@ async function promiseAfterWake(): Promise<void> {
   await f.w.close()
 }
 
+async function commandCheckIn(): Promise<void> {
+  let offset = 0
+  const held = Promise.withResolvers<void>()
+  const f = await world("command-check-in", async (turn) => {
+    const { conversation, world, caller } = turn
+    if (turn.text.includes("You're fin:")) {
+      await held.promise
+      await world.agents.report(caller, { status: "progress", summary: "Running checks.", clientKey: "checks" })
+      const armed = world.agents.turnWaits.arm({
+        conversation, thread: world.store.journalPlacement(conversation)!.thread,
+        originRequest: world.live.snapshot(conversation)!.requests.at(-1)!.id,
+        description: "Running verification", clientKey: "verify",
+        items: [{ kind: "process", job: "verification", command: "npm run lint" }],
+      })
+      assert.ok("wait" in armed)
+      return "Waiting for verification."
+    }
+    if (turn.text.includes("Running verification")) {
+      await world.agents.report(caller, { status: "done", summary: "Checks passed.", clientKey: "passed" })
+    }
+    return "ok"
+  }, { harness: "codex", now: () => Date.now() + offset })
+  const child = await f.start("checks", "Run checks")
+  const checkIn = () => f.w.store.armedTurnWaitOf(f.apex.conversation)
+  f.w.say(f.apex.conversation, "Wait for checks")
+  await until("parent check-in", () => checkIn()?.armedBy === "mako")
+  const original = checkIn()!.id
+  held.resolve()
+  await f.w.settle()
+  assert.equal(checkIn()?.id, original, "ending the turn on a running command keeps the parent's check-in")
+  const waiting = await f.state("checks")
+  assert.equal(waiting.state.kind, "working")
+  assert.match(JSON.stringify(waiting.state), /Running verification/)
+  assert.equal(f.w.prompts.filter(prompt => prompt.conversation === f.apex.conversation).length, 1)
+  const status = await f.w.agents.status(f.apex.caller, {})
+  assert.ok("fins" in status)
+  assert.equal(status.fins.working, 1)
+  assert.equal(status.list[0]?.why, "Running verification")
+  const advance = async () => {
+    offset = checkIn()!.endsBy! - Date.now() + 1
+    f.w.agents.turnWaits.check()
+    await f.w.agents.turnWaits.settled()
+    await f.w.settle()
+  }
+  await advance()
+  assert.notEqual(checkIn()?.id, original, "progress resets the check-in")
+  assert.doesNotMatch(f.heard(), /hour passed/)
+  await advance()
+  assert.match(f.heard(), /hour passed[\s\S]*Running verification.*quiet/)
+  const explicit = await f.w.agents.turnWait(f.apex.caller, { on: [{ fin: "checks" }], description: "Waiting for checks", clientKey: "explicit" })
+  assert.ok("outcome" in explicit && explicit.outcome === "armed")
+  assert.equal(f.w.agents.turnWaits.metWhere(item => item.kind === "process", "exit 0"), 1)
+  await f.w.settle()
+  assert.deepEqual(f.reports(child).map(report => report.status), ["progress", "done"])
+  assert.equal(f.results(child).length, 1)
+  assert.equal(checkIn(), undefined)
+  await f.w.close()
+}
+
 async function queuedNotification(): Promise<void> {
   const held = Promise.withResolvers<void>()
   const f = await world("queued-notification", async (turn) => {
@@ -620,7 +679,7 @@ async function leadWaitingOn(): Promise<void> {
 try {
   const only = process.argv.slice(2)
   const cases = {
-    monitorArmed, monitorDied, monitorDropped, lateNotification, oneCeilingTimer, monitorPastCeiling, promiseAfterWake, queuedNotification, failedAfterProgress, lostMonitor, unfinished, unfinishedHoldsAfter, finishedWithoutReport, askedReports, askedAtStop, gatheredThread, leadWaitingOn,
+    monitorArmed, monitorDied, monitorDropped, lateNotification, oneCeilingTimer, monitorPastCeiling, promiseAfterWake, commandCheckIn, queuedNotification, failedAfterProgress, lostMonitor, unfinished, unfinishedHoldsAfter, finishedWithoutReport, askedReports, askedAtStop, gatheredThread, leadWaitingOn,
     wakeAfterEnd: async () => { for (const harness of ["claude", "cursor", "devin", "grok", "opencode"] as const) await wakeAfterEnd(harness) },
     noWakeAfterGrace: () => noWakeAfterGrace("codex"),
   }

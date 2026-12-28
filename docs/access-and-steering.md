@@ -419,7 +419,9 @@ ones become Threads beside it (`splitApex`). A Thread that leads Fins of its own
 Fins coming along as the Apex's grandchildren. A `+` or fork on a Fin is that Fin's sibling, under the same parent
 (`placeBesideFin`). Mako's own check-in ("Waiting for the Shiver") stays only on the conversation that leads Fins, so
 an Apex's earlier conversation is never woken by it. `test:fin-ownership`, `test:orch-front-door` and `test:apexes`
-hold it. The check-in waits on a Shiver at work, so it ends with that work: once none of the Thread's Fins is at
+hold it. A Fin with a command still running under `wait` stays at work after its turn ends. Its parent sees the
+wait description and keeps the check-in. The command's exit wakes the Fin, whose result then wakes the parent.
+The check-in waits on a Shiver at work, so it ends with that work: once none of the Thread's Fins is at
 work, queued or waiting on the person, it fires as met and passes quietly (`FinWaits.checkInsPast`), and its line leaves
 the transcript then rather than at its hour. Each Fin's result woke its Apex already. A host's start ends one whose
 Shiver finished while no host ran. On 2026-12-10 "Waiting for the Shiver · until 7:28 PM" stood under a Shiver whose

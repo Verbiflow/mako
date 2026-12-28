@@ -317,6 +317,7 @@ export class FinViews {
         ...(runsOn && { runsOn }),
         ...(edge.placed && edge.asked.place && { where: edge.asked.place }),
         startedAt: edge.createdAt,
+        ...(reading.awaiting && { awaiting: reading.step }),
         ...(state.kind === "working" && reading.quiet && { quietSince: reading.quiet.since }),
         ...(latest && { report: { status: latest.status, ...(latest.unfinished && { unfinished: true as const }), line: latest.unfinished ? latest.summary.split("\n", 1)[0] : reportPhase(latest) ?? latest.summary.split("\n", 1)[0], at: latest.at } }),
         ...(pulls.length && { prs: pulls }),
