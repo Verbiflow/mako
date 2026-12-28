@@ -38,6 +38,8 @@ export interface DeviceAccountAdapter {
   /** Fields a renewal actually replaces when profile metadata lives separately. */
   access?(payload: CloudSignInPayload): JsonValue
   create(name: string, signIn: CloudSignInExport): Promise<void>
+  /** Additional identity requirements before handing renewal to another owner. */
+  offlineEligible?(payload: CloudSignInPayload): boolean
   /** Under the caller's account lease, take the native lock and replace only the exact source login. */
   writeAccess?(name: string, expected: CloudSignInChain, next: CloudSignInExport): Promise<boolean>
   update?(name: string, signIn: CloudSignInExport): Promise<void>
