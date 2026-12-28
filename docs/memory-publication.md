@@ -1,0 +1,39 @@
+# Saving an editable memory
+
+[Saved lessons](storage.md#saved-lessons) describes the Markdown format. The host keeps
+transaction state in the private rules folder. It never adds transaction markers to lessons.
+
+The index lock serializes Mako writers. Editors can still save or delete a document at any time.
+The host journals the proposed and previous text in `memory-pending.json`, then moves each old
+entry to `MEMORY.md.<transaction>` beside it and compares the captured bytes with the read.
+It links a complete, synced `.next` file into the vacant name. An editor saving in that gap wins.
+There can be a brief interval when the public name is absent. A filesystem without hard links
+cannot publish this change.
+
+The index commits last. Before commit, rollback can withdraw an unpublished document only if
+it still shares its file identity with the private link and its bytes match. It moves that entry
+to `.rollback` and checks again before restoring through an exclusive link from `.restore`.
+A replacement with identical words still belongs to the editor. Older journals lack a file
+identity, so recovery uses their recorded digest and checks the displaced bytes again.
+An older host cannot interpret a new journal and must leave recovery to a current build.
+
+## Resolving a conflict
+
+If an editor wins and rollback completes, the editor's document stays in place. One
+`memory-conflict.json` keeps the journal for comparison. Review the previous and proposed
+text against the live document and move the conflict file out of the rules folder after review.
+Keep those copies private. A second conflict cannot overwrite the first.
+
+When a deletion is ambiguous, the index changed unexpectedly, or two competing edits cannot
+both be restored, recovery leaves the pending journal and any unresolved captures in place.
+It still attempts the other scopes. Back up the entire rules folder while writers are stopped.
+Compare the index, live Markdown, pending changes and captured files. Restore the missing
+document from the intended version or reconcile the conflicting copies before retrying.
+A blank document explicitly clears a scope. Deleting the file does not.
+
+The host assumes its private transaction names and parent directories are under its control.
+A writer that keeps an old descriptor open after its name is retired can continue writing to
+an unlinked file. No pathname protocol can recover those later writes.
+
+Run `node --import tsx scripts/test-memory-publication.ts` for deterministic editor and
+interruption cases in disposable folders.
