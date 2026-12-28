@@ -1,3 +1,5 @@
+import { randomUUID } from "node:crypto"
+import { waitInputError } from "./wait-admission.js"
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { z } from "zod"
 import type { MethodTable } from "../base/methods.js"
@@ -335,6 +337,7 @@ function builtThreadToolSchema(tool: ThreadToolDefinition): z.ZodType {
   }
   if (tool.channel !== "mako:turn-wait") return schema
   // A loose union accepts the first matching event and silently drops the rest, even a command's destination.
+  const wait = hostCallSchema("mako:turn-wait").def.items[1]
   const on = generated.properties?.on
   const items = on && on !== true ? on.items : undefined
   if (!items || items === true || Array.isArray(items) || !items.anyOf) throw new Error("wait needs a union of events")
@@ -342,7 +345,10 @@ function builtThreadToolSchema(tool: ThreadToolDefinition): z.ZodType {
   const event = z.union(events, {
     error: 'Use one event per object in on, e.g. {run: "npm test"}. For a remote command include device in that object. Choose fin, pull, check, device with ask, run, job or passes.',
   })
-  return schema.strict().extend({ on: z.array(event).optional().describe(tool.mcp.fields.on!) })
+  return schema.strict().extend({ on: z.array(event).optional().describe(tool.mcp.fields.on!) }).superRefine((value, context) => {
+    const message = waitInputError(wait.parse(value))
+    if (message) context.addIssue({ code: "custom", message })
+  })
 }
 
 /** A move's answer as a door relays it: the JSON the host sent, a refusal named by `refused`. */
@@ -376,7 +382,10 @@ export function registerThreadTools(server: McpServer, door: ThreadToolDoor, rol
     const { mcp } = tool
     server.registerTool(mcp.name, { description: mcp.description, inputSchema: threadToolSchema(tool), annotations: mcp.annotations, ...toolMeta(mcp.name) }, async (input) => {
       try {
-        const answer = await door.invoke(tool.channel, [door.caller(), ToolArgumentsSchema.parse(input)])
+        const args = ToolArgumentsSchema.parse(input)
+        // A transport retry of this call keeps its key. A new call from a legacy client gets a new one.
+        if (tool.channel === "mako:turn-wait" && (args.action ?? "start") === "start") args.clientKey ??= randomUUID()
+        const answer = await door.invoke(tool.channel, [door.caller(), args])
         return { ...(answer.refused !== undefined && { isError: true }), content: [{ type: "text" as const, text: threadToolText(answer) }] }
       } catch (error) {
         return { isError: true, content: [{ type: "text" as const, text: error instanceof Error ? error.message : String(error) }] }

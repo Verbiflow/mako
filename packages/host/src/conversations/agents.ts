@@ -455,6 +455,7 @@ export class Agents implements AgentOperations, ConversationChildren {
       },
       changed: (conversation) => {
         this.pulls.refresh()
+        this.finWaits.settleEvents(conversation)
         this.waitScripts.settle(conversation)
         this.deps.live.waitChanged?.(conversation)
       },
@@ -1100,6 +1101,7 @@ export class Agents implements AgentOperations, ConversationChildren {
     this.awayStops.stopStopsWatch()
     this.stopPullWatch()
     this.finPulls.stop()
+    this.finWaits.stopEvents()
     this.turnWaits.stop()
     this.waitScripts.close()
     this.questions.stopDeciding()
@@ -1709,7 +1711,7 @@ export class Agents implements AgentOperations, ConversationChildren {
     return this.door.ruleLines(conversation)
   }
 
-  frontDoor(conversation: string, request: Pick<LiveRequest, "actor"> & Partial<Pick<LiveRequest, "id">>, includeGuidance?: boolean, whole?: boolean, forgot?: boolean, reminders?: ReminderCadence): string[] {
+  frontDoor(conversation: string, request: Pick<LiveRequest, "actor"> & Partial<Pick<LiveRequest, "id" | "nativeDelivery">>, includeGuidance?: boolean, whole?: boolean, forgot?: boolean, reminders?: ReminderCadence): string[] {
     return this.door.frontDoor(conversation, request, includeGuidance, whole, forgot, reminders)
   }
 
@@ -1717,8 +1719,12 @@ export class Agents implements AgentOperations, ConversationChildren {
     this.door.compacted(conversation, how)
   }
 
-  keptNotes(conversation: string): string | undefined {
-    return this.door.keptNotes(conversation)
+  keptNotes(conversation: string, binding: string) {
+    return this.door.keptNotes(conversation, binding)
+  }
+
+  keptNotesAnswered(conversation: string, attempt: string): void {
+    this.door.keptNotesAnswered(conversation, attempt)
   }
 
   // ── Reading Fins (`FinViews`) ──

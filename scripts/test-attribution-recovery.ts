@@ -1,4 +1,5 @@
 import "./lib/scratch-git.mjs"
+import "./test-attribution-rollback.ts"
 import assert from "node:assert/strict"
 import { execFileSync } from "node:child_process"
 import { mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync, chmodSync } from "node:fs"

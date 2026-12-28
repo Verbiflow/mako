@@ -419,7 +419,7 @@ export class ThreadProcesses {
   /** The apps' overview, shared as the table is (`overview`). */
   private sharedOverview: { at: number; apps: Promise<AppOverview[]> } | undefined
   private readonly containers: () => Promise<ContainerLook | undefined>
-  private readonly exitListeners = new Set<(app: AppKey, key: string) => void>()
+  private readonly exitListeners = new Set<(app: AppKey, key: string, startedAt?: number) => void>()
   private readonly changeListeners = new Set<() => void>()
   /** By `runTag`: a run's process that SIGKILL didn't end (`unending`). */
   private readonly unended = new Map<string, string>()
@@ -484,7 +484,7 @@ export class ThreadProcesses {
   }
 
   /** Hears each run this host started once its whole process tree is gone, as soon as it can tell: a build slot it held goes then. */
-  onExit(listener: (app: AppKey, key: string) => void): () => void {
+  onExit(listener: (app: AppKey, key: string, startedAt?: number) => void): () => void {
     this.exitListeners.add(listener)
     return () => this.exitListeners.delete(listener)
   }
@@ -1221,7 +1221,7 @@ export class ThreadProcesses {
     if (run) await this.untilGone(app, key, run)
     const taken = (await this.runs(app).catch(() => undefined))?.[key]
     if (taken && taken.pid !== pid) return
-    for (const listener of this.exitListeners) listener(app, key)
+    for (const listener of this.exitListeners) listener(app, key, run?.at)
   }
 
   /** Until a run the last host left, or one this host started, has nothing left of it (`untilGone`). */

@@ -1,8 +1,8 @@
 import assert from "node:assert/strict"
 import { randomUUID } from "node:crypto"
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs"
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
-import { join } from "node:path"
+import { dirname, join } from "node:path"
 import { LOSS_HEAD, notesAfterLoss, parseSharedNotes, withSharedNotes } from "@mako/host/contracts/shared-notes"
 import { CONTEXT_COMPACTED } from "@mako/sessions/events"
 import { conversationGateAnswer, PendingNotes } from "@mako/host/harnesses/call-gate"
@@ -40,11 +40,29 @@ try {
   assert.ok(cut.length < 1_900 && cut.includes("Message 59 ") && !cut.includes("Message 1 "), "the newest of them, within a fixed size")
 
   const heard: string[] = []
+  let hookTaken = false
   const script: Script = async (turn) => {
     heard.push(turn.text)
-    return "ok"
+    if (turn.text.endsWith("Check the tool hook.")) {
+      hookTaken = true
+      turn.world.agents.compacted(turn.conversation, "said")
+      assert.equal(turn.world.agents.keptNotes(turn.conversation, "other"), undefined)
+      assert.match(turn.world.agents.keptNotes(turn.conversation, turn.conversation)?.take()!, /vendored fonts/)
+      assert.equal(turn.world.agents.keptNotes(turn.conversation, turn.conversation), undefined)
+    }
+    return turn.text.endsWith("stale output.") ? "" : "ok"
   }
-  const world = new AgentsWorld({ root, script })
+  let refuse = false
+  const world = new AgentsWorld({ root, script, refusePrompt: () => refuse ? "Prompt refused" : undefined,
+    heard: ({ conversation, text }) => {
+      if (text.endsWith("Repeated stale output.")) {
+        const prior = world.live.snapshot(conversation)?.requests.findLast((item) => item.status === "completed" && item.nativeRun)
+        assert.ok(prior?.nativeRun)
+        world.live.observe({ type: "live-session", session: { ...world.live.session(conversation)!, status: "running", nativeRunId: prior.nativeRun.runId } })
+      }
+      if (text.endsWith("stale output.")) world.live.observe({ type: "live-update", id: conversation, update: { kind: "text", text: "Previous turn" } })
+    },
+  })
   const usage = (conversation: string, used: number) => world.live.observe({ type: "live-session", session: { ...world.live.session(conversation)!, usage: { used, size: 1_000_000 } } })
   const compact = (conversation: string) => {
     usage(conversation, 300_000)
@@ -63,34 +81,57 @@ try {
   compact(one.conversation)
   const kept = parseSharedNotes(readFileSync(notesOf(one.conversation), "utf8"))
   assert.deepEqual(kept.map(({ kind, by, text }) => [kind, by, text]).slice(-1), [["asked", "person", "Call the new flag --quiet, never --silent."]], "an answer that says nothing alone isn't kept")
-  assert.equal(world.agents.keptNotes(one.conversation), undefined, "its summary still holds what was just said")
   await say(one.conversation, "Leave the legacy folder as it is, please.")
   assert.ok(!heard.at(-1)!.includes(LOSS_HEAD))
 
   compact(one.conversation)
-  const due = world.agents.keptNotes(one.conversation)
+  await say(one.conversation, "Go ahead.")
+  const due = heard.at(-1)
   assert.match(due!, /person: Call the new flag --quiet, never --silent\./)
   assert.ok(!due!.includes("legacy folder"), "what was said since the last one isn't repeated")
-  assert.equal(world.agents.keptNotes(one.conversation), undefined, "said once")
 
   // Its harness says so and its context shrinks: one compaction, whichever came first, and from then on its word alone counts.
   await say(one.conversation, "Ship it on Thursday, not before that.")
   const announce = () => world.live.observe({ type: "live-update", id: one.conversation, update: { kind: "event", label: CONTEXT_COMPACTED } })
   compact(one.conversation)
   announce()
-  assert.ok(!world.agents.keptNotes(one.conversation)!.includes("Thursday"))
+  await say(one.conversation, "Continue.")
+  assert.ok(!heard.at(-1)!.includes("Thursday"))
   announce()
   compact(one.conversation)
-  assert.match(world.agents.keptNotes(one.conversation)!, /Thursday/)
-  assert.equal(world.agents.keptNotes(one.conversation), undefined)
+  await say(one.conversation, "Continue.")
+  assert.match(heard.at(-1)!, /Thursday/)
   await say(one.conversation, "Leave the vendored fonts alone too.")
   announce()
-  assert.ok(world.agents.keptNotes(one.conversation))
 
   // With no tool call to say it on, the next message carries it.
   announce()
+  refuse = true
+  const count = heard.length
+  await say(one.conversation, "A message refused before submission.")
+  assert.equal(heard.length, count)
+  refuse = false
   await say(one.conversation, "Go on with the next part now.")
   assert.match(heard.at(-1)!, /Leave the vendored fonts alone too\./)
+
+  await say(one.conversation, "Check the result again.")
+  assert.ok(!heard.at(-1)!.includes(LOSS_HEAD), "the model answered the previous reminder")
+
+  await say(one.conversation, "Check the tool hook.")
+  assert.ok(hookTaken)
+  await say(one.conversation, "Continue after the hook.")
+  assert.ok(!heard.at(-1)!.includes(LOSS_HEAD), "an answer after a hook retires the reminder too")
+
+  announce()
+  await say(one.conversation, "Only stale output.")
+  assert.ok(heard.at(-1)!.includes(LOSS_HEAD))
+  await say(one.conversation, "Retry the ambiguous delivery.")
+  assert.ok(heard.at(-1)!.includes(LOSS_HEAD), "text before the new run starts cannot confirm delivery")
+
+  announce()
+  await say(one.conversation, "Repeated stale output.")
+  await say(one.conversation, "Retry after an old run.")
+  assert.ok(heard.at(-1)!.includes(LOSS_HEAD), "a prior run reported again cannot confirm this attempt")
 
   // A Fin's are what its lead told it.
   const started = await world.agents.start(one.caller, { brief: { objective: "Port the router to the new sockets" }, harness: "codex", name: "router", clientKey: "r", cwd: world.root })
@@ -98,11 +139,12 @@ try {
   await world.settle(300)
   compact(started.conversation)
   compact(started.conversation)
-  assert.match(world.agents.keptNotes(started.conversation)!, /lead: Port the router to the new sockets/)
+  await say(started.conversation, "Continue.")
+  assert.match(world.prompts.findLast((item) => item.conversation === started.conversation)!.text, /lead: Port the router to the new sockets/)
 
   // Where a harness's hooks post, its next call's answer carries it: never one refused, nor before a call where the model wouldn't read it.
   let said = 0
-  const context = { thread: { folder: root, recipe: { kind: "none" as const } }, conversation: "c", binding: "b", notes: new CallNotes(), pending: new PendingNotes(), holds: new WriteHolds(), keptNotes: () => (said++ ? undefined : "kept") }
+  const context = { thread: { folder: root, recipe: { kind: "none" as const } }, conversation: "c", binding: "b", notes: new CallNotes(), pending: new PendingNotes(), holds: new WriteHolds(), keptNotes: { key: "a", take: () => (said++ ? undefined : "kept") } }
   const call = { tool_name: "Bash", tool_input: { command: "ls" } }
   assert.deepEqual(await conversationGateAnswer("pre", call, context), {})
   assert.deepEqual(await conversationGateAnswer("post", call, context), { hookSpecificOutput: { hookEventName: "PostToolUse", additionalContext: "kept" } })
@@ -114,16 +156,107 @@ try {
   await conversationGateAnswer("hook", { hookEventName: "PostToolUse", ...named, conversationId: "child" }, context)
   assert.equal(said, 0, "a subagent's own context lost nothing")
   await conversationGateAnswer("hook", { hookEventName: "PostToolUse", ...named }, context)
+  assert.equal(said, 0)
+  assert.equal(await conversationGateAnswer("hook", { hookEventName: "PostInvocation", ...named }, { ...context, keptNotes: { ...context.keptNotes, key: "b" } }), undefined)
   assert.deepEqual(await conversationGateAnswer("hook", { hookEventName: "PostInvocation", ...named }, context), { injectSteps: [{ systemMessage: { systemMessage: "kept" } }] })
   // Going on in another harness, it hears all of them with its first message there, but not that message itself.
   const requests = ["Keep the old exports until the spring.", "Go on over there with the exports."].map((text, index): LiveRequest => ({ id: `r${index}`, text, attachments: [], status: index ? "dispatching" : "completed", createdAt: index, actor: { kind: "person", principal: PrincipalIdSchema.parse(randomUUID()) } }))
-  const moving = new KeptNotes({ notes: new LeadNotes(join(root, "moved")), threadOf: () => "6c6a04b2-8dc7-4fb5-b206-9f8383cbdd1c", snapshot: () => ({ requests }), ledBy: () => false, pullsOf: () => [], now: () => 1 })
-  moving.prompted("c", "claude")
-  assert.equal(moving.take("c"), undefined)
+  const notes = new LeadNotes(join(root, "moved"))
+  const thread = randomUUID()
+  const restart = (target = thread) => new KeptNotes({ notes, threadOf: () => target, snapshot: () => ({ requests, session: { status: "running", nativeRunId: "run" } }), ledBy: () => false, pullsOf: () => [], now: () => 1 })
+  const request = requests[1]!
+  const running = (attemptId: string) => {
+    request.nativeRun = { bindingId: "b", runId: "run" }
+    request.nativeDelivery = { bindingId: "b", attemptId, ownerEpoch: "epoch", evidence: { kind: "submitted", source: "transport-call" } }
+  }
+  restart().prompted("c", "claude")
+  const moving = restart()
+  assert.equal(moving.take("c", "check"), undefined)
   moving.prompted("c", "codex")
-  const there = moving.take("c")
+  const there = restart().take("c", "first")
   assert.match(there!, /person: Keep the old exports until the spring\./)
   assert.ok(!there!.includes("over there"))
+  assert.match(there!, /harness changed/)
+  assert.ok(!there!.includes(LOSS_HEAD))
+  const folder = dirname(notes.path(thread))
+  const state = readdirSync(folder).find((file) => file.startsWith(".kept-"))
+  assert.ok(state)
+  assert.ok(!readFileSync(join(folder, state), "utf8").includes("old exports"))
+  assert.equal(restart().take("another", "check"), undefined)
+  const retry = restart()
+  assert.equal(retry.take("c", "first"), undefined)
+  retry.prompted("c", "codex")
+  assert.equal(retry.take("c", "retry"), there, "an unanswered attempt is retried")
+  retry.answered("c", "first")
+  assert.equal(restart().take("c", "next"), there, "a late answer cannot retire the retry")
+  running("next")
+  restart().answered("c", "next")
+  assert.equal(restart().take("c", "check"), undefined)
+  restart().compacted("c", "said")
+  const compacted = restart().take("c", "older")
+  assert.ok(compacted?.includes(LOSS_HEAD))
+  restart().compacted("c", "said")
+  restart().answered("c", "older")
+  assert.match(restart().take("c", "newer")!, /over there/)
+  running("newer")
+  restart().answered("c", "newer")
+  assert.equal(restart().take("c", "check"), undefined)
+  restart().compacted("c", "said")
+  const prepared = { bindingId: "b", attemptId: randomUUID(), ownerEpoch: "epoch", evidence: { kind: "prepared" as const } }
+  request.nativeDelivery = prepared
+  request.nativeRun = { bindingId: "b", runId: "run" }
+  assert.equal(restart().hook("c", "b"), undefined)
+  request.nativeDelivery = { ...prepared, evidence: { kind: "not-accepted", source: "preflight", reason: "refused" } }
+  assert.equal(restart().hook("c", "b"), undefined)
+  request.nativeDelivery = { ...prepared, evidence: { kind: "submitted", source: "transport-call" } }
+  const delayed = restart().hook("c", "b")
+  assert.ok(delayed)
+  request.nativeDelivery = { ...request.nativeDelivery, attemptId: randomUUID() }
+  assert.equal(delayed.take(), undefined)
+  const deferred = { ...context, keptNotes: restart().hook("c", "b") }
+  assert.ok(deferred.keptNotes)
+  await conversationGateAnswer("hook", { hookEventName: "PostToolUse", ...named }, deferred)
+  rmSync(notes.path(thread))
+  assert.equal(await conversationGateAnswer("hook", { hookEventName: "PostInvocation", ...named }, { ...deferred, keptNotes: restart().hook("c", "b") }), undefined)
+  assert.equal(restart().take("c", "check"), undefined, "removing the file withdraws pending lines")
+  requests.push({ ...requests[0]!, id: "new", text: "Keep the new exports for another year." })
+  restart().prompted("c", "claude")
+  const switched = restart().take("c", "switched")
+  assert.match(switched!, /new exports/)
+  assert.ok(!switched!.includes("old exports"))
+  requests.push({ ...requests[0]!, id: "repeat" })
+  restart().prompted("c", "codex")
+  assert.match(restart().take("c", "repeat")!, /old exports/, "a new request can say the same thing")
+
+  // Every processed request counts, even if the file kept only the most recent lines or folded duplicates.
+  const history = randomUUID()
+  const original = requests[0]!
+  requests.length = 0
+  for (let i = 0; i < 120; i++)
+    requests.push({ ...original, id: String(i), createdAt: i * 1000, text: `Please remember instruction number ${i}` })
+  restart(history).prompted("c", "claude")
+  const sizes = new Set<number>()
+  for (const harness of ["codex", "claude", "codex"]) {
+    restart(history).prompted("c", harness)
+    const retained = parseSharedNotes(notes.read(history)!)
+    assert.deepEqual(retained.map((note) => note.text), requests.slice(60).map((item) => item.text))
+    assert.equal(retained.at(-1)?.text, requests[119]!.text, "trimmed requests stay retired after a switch")
+    assert.match(restart(history).take("c", randomUUID())!, /number 119/)
+    sizes.add(readFileSync(join(dirname(notes.path(history)), state)).length - harness.length)
+  }
+  assert.equal(sizes.size, 1, "repeated switches over the same history do not grow reminder state")
+  requests.push({ ...original, id: "duplicate", text: "PLEASE REMEMBER INSTRUCTION NUMBER 119!" })
+  restart(history).prompted("c", "claude")
+  rmSync(notes.path(history))
+  restart(history).prompted("c", "codex")
+  assert.equal(notes.read(history), undefined, "a normalized duplicate cannot restore a deleted line")
+
+  mkdirSync(notes.path(history))
+  requests.push({ ...original, id: "retry-write" })
+  restart(history).prompted("c", "claude")
+  rmSync(notes.path(history), { recursive: true })
+  restart(history).prompted("c", "codex")
+  assert.deepEqual(parseSharedNotes(notes.read(history)!).map((note) => note.text), [original.text], "a failed write leaves the request eligible")
   assert.deepEqual(GROK_CALL_HOOKS.withWords!({}, "kept"), { additionalContext: "kept" })
   assert.deepEqual(GROK_CALL_HOOKS.withWords!({ additionalContext: "a route" }, "kept"), { additionalContext: "a route\n\nkept" })
   await world.close()

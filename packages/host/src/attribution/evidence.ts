@@ -597,31 +597,45 @@ function readOnlyReport(report: ReportedCall): boolean {
   return found
 }
 
-/** Which effect, if any, a reported call's effects claim for this change, and whether the content proves it. */
-export function claim(effects: readonly ReportedEffect[], change: ObservedChange): { effect: "create" | "modify" | "write" | "delete" | "rename"; proven: boolean } | undefined {
+interface Claim {
+  effect: "create" | "modify" | "write" | "delete" | "rename"
+  proven: boolean
+  conflict?: boolean
+}
+
+/** Which effect, if any, a reported call claims for this change, and whether the content proves it. */
+export function claim(effects: readonly ReportedEffect[], change: ObservedChange, status: ReportedCall["status"]): Claim | undefined {
   for (const effect of effects) {
     if (seen(effect)) continue
     switch (effect.kind) {
       case "create":
       case "write": {
-        if (effect.path !== change.path || (change.kind !== "create" && change.kind !== "modify")) break
+        if (effect.path !== change.path) break
+        if (change.kind !== "create" && change.kind !== "modify") return { effect: effect.kind, proven: false, conflict: true }
         const proven = effect.content !== undefined && change.after === effect.content
         // A harness's add-file over a path that exists overwrites it: its whole content proves that, and nothing less does.
         if (effect.kind === "create" && change.kind !== "create") {
           if (proven) return { effect: "write", proven }
+          if (effect.content !== undefined) return { effect: "write", proven, conflict: true }
           break
         }
-        return { effect: effect.kind, proven }
+        return { effect: effect.kind, proven, conflict: !proven && effect.content !== undefined }
       }
-      case "modify":
-        if (effect.path !== change.path || change.kind !== "modify") break
-        return { effect: "modify", proven: change.before !== undefined && change.before !== null && change.after !== undefined && provenModify(effect, change.before, change.after) }
+      case "modify": {
+        if (effect.path !== change.path) break
+        if (change.kind !== "modify") return { effect: "modify", proven: false, conflict: true }
+        const proven = change.before !== undefined && change.before !== null && change.after !== undefined && provenModify(effect, change.before, change.after)
+        return { effect: "modify", proven, conflict: !proven && (effect.patch !== undefined || Boolean(effect.edits?.length)) }
+      }
       case "delete":
-        if (effect.path === change.path && change.kind === "delete") return { effect: "delete", proven: true }
+        if (effect.path === change.path) {
+          const proven = change.kind === "delete" && status === "completed"
+          return { effect: "delete", proven, conflict: !proven }
+        }
         break
       case "rename":
-        if (change.kind === "rename" && effect.to === change.path && effect.from === change.from) return { effect: "rename", proven: true }
-        if ((change.kind === "delete" && effect.from === change.path) || (change.kind === "create" && effect.to === change.path)) return { effect: "rename", proven: true }
+        if (change.kind === "rename" && effect.to === change.path && effect.from === change.from) return { effect: "rename", proven: status === "completed", conflict: status !== "completed" }
+        if ((change.kind === "delete" && effect.from === change.path) || (change.kind === "create" && effect.to === change.path)) return { effect: "rename", proven: status === "completed", conflict: status !== "completed" }
         break
       case "read":
       case "command":
@@ -632,12 +646,13 @@ export function claim(effects: readonly ReportedEffect[], change: ObservedChange
 }
 
 /** A hook's own record of a file it saw the call change (`ExactBounds.files`): exactly this change, by content on both sides. */
-function hashed(report: ReportedCall, change: ObservedChange): { effect: "create" | "modify" | "delete"; proven: true } | undefined {
+function hashed(report: ReportedCall, change: ObservedChange): Claim | undefined {
   const refs = change.refs
   if (!refs || change.from) return undefined
   const file = report.exact?.files?.find((item) => item.path === change.path)
-  if (!file || file.before !== refs.before || file.after !== refs.after) return undefined
-  return { effect: refs.before === null ? "create" : refs.after === null ? "delete" : "modify", proven: true }
+  if (!file) return undefined
+  const proven = file.before === refs.before && file.after === refs.after
+  return { effect: refs.before === null ? "create" : refs.after === null ? "delete" : "modify", proven, conflict: !proven }
 }
 
 /** Whether the reported patch or edits, applied to `before`, give exactly `after`. */
@@ -797,31 +812,44 @@ export function attribute(change: ObservedChange, evidence: Evidence): Attributi
     const spent = (session: string, call: string) => (evidence.provedAt(session, call, change.path) ?? Infinity) < at
     const exact: { author: Author; effect: "create" | "modify" | "write" | "delete" | "rename"; start: number }[] = []
     const named: { author: Author; by: keyof typeof NAMING_RANK; start: number }[] = []
+    const uncertain: Author[] = []
     for (const report of evidence.calls()) {
       if (report.status === "refused") continue
       const span = evidence.callSpan(report)
       if (!span || !covers(span, change)) continue
       const author = authorOf(report, report.call)
-      const claimed = hashed(report, change) ?? claim(report.effects, change)
-      if (!claimed?.proven && spent(report.session, report.call)) continue
+      const claimed = hashed(report, change) ?? claim(report.effects, change, report.status)
+      // A failed tool may have finished some writes. Only matching content or a hook's
+      // before and after hashes can distinguish those from somebody else's changes.
       if (claimed?.proven) exact.push({ author, effect: claimed.effect, start: span.start })
+      else if (claimed && (report.status === "failed" || claimed.conflict)) uncertain.push(author)
+      else if (spent(report.session, report.call)) continue
       else if (claimed) named.push({ author, by: "effect", start: span.start })
       else if (!readOnlyReport(report)) {
         const by = naming(undefined, report, change) ?? echoed(report, change) ?? spelled(report, change, evidence.ranBy(report.session, report.call) ?? [])
-        if (by) named.push({ author, by, start: span.start })
+        if (by && report.status === "failed") uncertain.push(author)
+        else if (by) named.push({ author, by, start: span.start })
       }
     }
     for (const interval of evidence.all()) {
       if (interval.kind === "turn" || interval.readOnly || !covers(evidence.span(interval), change)) continue
       if (interval.kind === "call" && spent(interval.session, interval.id)) continue
       const by = naming(interval, undefined, change)
-      if (by) named.push({ author: authorOf(interval, interval.kind === "call" ? interval.id : undefined, interval.kind === "background" ? interval.id : undefined), by, start: interval.start })
+      if (!by) continue
+      const author = authorOf(interval, interval.kind === "call" ? interval.id : undefined, interval.kind === "background" ? interval.id : undefined)
+      if (interval.kind === "call" && evidence.reportOf(interval.session, interval.id)?.status === "failed") uncertain.push(author)
+      else named.push({ author, by, start: interval.start })
     }
     const threads = (found: readonly { author: Author }[]) => new Set(found.map((item) => item.author.thread))
     if (exact.length) {
       if (threads(exact).size > 1) return { certainty: "ambiguous", candidates: candidates(exact.map((item) => item.author)), reason: "several-threads" }
       const latest = exact.reduce((best, item) => (item.start >= best.start ? item : best))
       return { certainty: "exact", author: latest.author, effect: latest.effect }
+    }
+    // A target or a nearby call cannot explain bytes that disagree with the report.
+    if (uncertain.length) {
+      const possible = candidates([...uncertain, ...named.map(item => item.author)])
+      return { certainty: "ambiguous", candidates: possible, reason: new Set(possible.map(item => item.thread)).size > 1 ? "several-threads" : "outside-mako" }
     }
     if (named.length) {
       if (threads(named).size > 1) return { certainty: "ambiguous", candidates: candidates(named.map((item) => item.author)), reason: "several-threads" }
@@ -853,7 +881,9 @@ export function attribute(change: ObservedChange, evidence: Evidence): Attributi
   const inside = scoped.length ? scoped : holding
   if (inside.length === 1) {
     const interval = inside[0]!
-    if (change.outsider && !change.lost) return { certainty: "ambiguous", candidates: [author(interval)], reason: "outside-mako" }
+    // A failed call can reach a sibling file through its working folder. That alone cannot own the save.
+    const failed = interval.kind === "call" && evidence.reportOf(interval.session, interval.id)?.status === "failed"
+    if ((change.outsider || failed) && !change.lost) return { certainty: "ambiguous", candidates: [author(interval)], reason: "outside-mako" }
     const window: Extract<Attribution, { certainty: "window" }> = { certainty: "window", author: author(interval), during: interval.kind }
     if (interval.end !== null && to > interval.end) window.trailing = true
     if (interval.standing || (interval.kind === "call" && from - interval.start > STANDING_MS)) window.standing = true

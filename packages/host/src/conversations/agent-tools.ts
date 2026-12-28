@@ -1,3 +1,4 @@
+import type { AgentListPages } from "../base/agent-list-pages.js"
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { z } from "zod"
 import type { Json } from "@mako/protocol"
@@ -8,6 +9,8 @@ import { isStartPlace, START_PLACE_WORDS } from "../contracts/agents.js"
 import type { AgentCaller, AgentRefused, AgentsCancelInput, AgentsNoticeCall, AgentsPlaceInput, ApexFinRelayed, ApexCloudFinRelayed, ApexMailAcked, ApexMailCall } from "../contracts/agents.js"
 import {
   AGENT_TOOLS,
+  ANSWER_FIELDS,
+  validDecision,
   ROLE_HIDES,
   type AgentOperations,
   type AgentToolRole,
@@ -28,6 +31,7 @@ import {
   type AgentsWaitInput,
   type PlacementOperations,
 } from "../contracts/agent-tools.js"
+import { ReportDispositionSchema } from "../contracts/report-actions.js"
 import { hostCallSchema } from "../contracts/host-call-inputs.js"
 import type { TurnWaitInput, TurnWaitResult } from "../contracts/thread-tools.js"
 import { AgentListResults } from "./agent-list-results.js"
@@ -196,6 +200,10 @@ function builtAgentToolSchema(tool: AgentToolDefinition): z.ZodType {
   })
   const projected = z.fromJSONSchema({ ...generated, properties: Object.fromEntries(properties), required: generated.required?.filter((field) => asked(field) && field !== "clientKey") })
   if (!(projected instanceof z.ZodObject)) throw new Error(`${tool.channel}'s MCP schema isn't an object`)
+  if (tool.verb === "answer") return projected.refine(validDecision, ANSWER_FIELDS)
+  if (tool.verb === "settle") {
+    return projected.extend({ disposition: ReportDispositionSchema.describe(tool.mcp.fields.disposition!) })
+  }
   let schema = projected
   if (tool.verb === "start") {
     // Validate the model's own destination before adding compatibility prefixes or allocating a key.
@@ -205,6 +213,7 @@ function builtAgentToolSchema(tool: AgentToolDefinition): z.ZodType {
       error: (issue: z.core.$ZodRawIssue) => issue.code === "unrecognized_keys" ? `Unknown agents_start fields (${issue.keys.join(", ")}). ${START_PLACE_WORDS}` : undefined,
     }).extend({ place })
   }
+  if (tool.verb === "list") schema = projected.extend({ cursor: z.string().optional() })
   if (!advertisedValues.size) return schema
   // An aliased field is advertised as its own values alone and still takes its aliases (`AgentToolDefinition.aliases`).
   return schema.extend(Object.fromEntries([...advertisedValues].map(([field, values]) => {
@@ -240,9 +249,11 @@ export function agentToolText(answer: AgentAnswer, tool?: string): string {
 
 /** A model's arguments to a tool, as the MCP schema let them through. */
 const AccountTargetSchema = z.lazy(() => z.object({ account: z.string().min(1), harness: z.string().optional() }))
+const ListCursor = z.lazy(() => z.strictObject({ cursor: z.string() }))
 const ToolArgumentsSchema = z.lazy(() => z.record(z.string(), z.json()))
 
 export interface AgentToolDoor {
+  pages?: AgentListPages
   /** Calls the host as a client would (`HostMethods.invoke`), its answer parsed (`AgentAnswerSchema`). */
   invoke(channel: AgentToolDefinition["channel"], args: unknown[]): Promise<AgentAnswer>
   /** Who calls: in a Thread, its Session from the grant its server was opened with. */
@@ -277,8 +288,16 @@ export function registerAgentTools(server: McpServer, door: AgentToolDoor, role?
           }
           if (tool.verb === "start" && args.requires !== undefined) args.place = REQUIRED_PLACE + (args.place ?? "here")
           if (tool.mcp.fields.clientKey && args.clientKey === undefined) args.clientKey = keys.keyFor(JSON.stringify([door.caller(), tool.channel, args]))
-          const answer = await door.invoke(tool.channel, [door.caller(), { ...filled, ...args }])
+          const caller = door.caller()
+          const pages = tool.verb === "list" ? door.pages : undefined
+          if (tool.verb === "list" && args.cursor !== undefined) {
+            const page = ListCursor.safeParse(args)
+            if (!pages || !page.success) throw new Error("Pass the agents_list more object alone on the original grant.")
+            return { content: [{ type: "text" as const, text: pages.read(JSON.stringify([caller, role]), page.data.cursor) }] }
+          }
+          const answer = await door.invoke(tool.channel, [caller, { ...filled, ...args }])
           const text = tool.verb === "status" ? JSON.stringify(statusForModel(answer, args["detail"] === true)) : agentToolText(answer, tool.mcp.name)
+          if (pages && !answer.refused) return { content: [{ type: "text" as const, text: await pages.first(JSON.stringify([caller, role]), text) }] }
           return { ...(answer.refused !== undefined && { isError: true }), content: [{ type: "text" as const, text }] }
         } catch (error) {
           const message = error instanceof Error ? error.message : String(error)

@@ -158,10 +158,14 @@ assert.equal(routedMessage("x", "A swarm of 2 is 2 agents_start calls."), routed
   const bounds = new CallBounds("c")
   const before = bounds.before.bind(bounds)
   bounds.before = (id, paths) => { started.push(id); before(id, paths) }
-  const hooks = claudeCallHooks(bounds, routing)
+  const hooks = claudeCallHooks(bounds, { ...routing, calls: () => ({ folder: "/w" }) })
   const signal = new AbortController().signal
   const routed = await hooks.pre(call("Agent", { subagent_type: "general-purpose" }, "denied"), "denied", { signal })
   assert.equal(HookDecision.parse(routed).hookSpecificOutput?.permissionDecision, "deny")
+  const polling = "until test -f ready; do read -t 5 < <(tail -f /dev/null 2>/dev/null) || true; done"
+  const blocked = await hooks.pre(call("Bash", { command: polling, run_in_background: true }, "poll"), "poll", { signal })
+  assert.equal(HookDecision.parse(blocked).hookSpecificOutput?.permissionDecision, "deny")
+  assert.match(JSON.stringify(blocked), /mcp__mako__wait/)
   assert.deepEqual(await hooks.pre(call("Bash", { command: "ls" }, "kept"), "kept", { signal }), {})
   assert.deepEqual(started, ["kept"], "only the call that runs is bounded")
   assert.deepEqual(await claudeCallHooks(new CallBounds("c")).pre(call("Agent", {}, "x"), "x", { signal }), {}, "without routing nothing is denied")

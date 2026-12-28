@@ -26,23 +26,35 @@ export class LeadNotes {
     return join(this.#root, ThreadIdSchema.parse(thread), SHARED_NOTES_FILE)
   }
 
-  read(thread: string): string | undefined {
+  private existing(thread: string): string | undefined {
     try {
       return readFileSync(this.path(thread), "utf8")
+    } catch (error) {
+      if (error instanceof Error && "code" in error && error.code === "ENOENT") return undefined
+      throw error
+    }
+  }
+
+  read(thread: string): string | undefined {
+    try {
+      return this.existing(thread)
     } catch {
       return undefined
     }
   }
 
-  add(thread: string, notes: readonly SharedNote[]): void {
-    if (!notes.length) return
+  /** A successful batch includes lines folded into duplicates or dropped by the section limit. */
+  add(thread: string, notes: readonly SharedNote[]): boolean {
+    if (!notes.length) return true
     try {
-      const text = withSharedNotes(this.read(thread), notes)
-      if (text === undefined) return
+      const text = withSharedNotes(this.existing(thread), notes)
+      if (text === undefined) return true
       mkdirSync(join(this.#root, ThreadIdSchema.parse(thread)), { recursive: true })
       publishFileSync(this.path(thread), text, { foreignFolder: true })
+      return true
     } catch (error) {
       hostWarn("agents", "a shared note wasn't kept", { thread, error: errorMessage({ error }) })
+      return false
     }
   }
 }

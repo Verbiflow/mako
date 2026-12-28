@@ -80,6 +80,10 @@ In the desk’s Review, **matching lines** in a file header jumps between an exa
 
 A match says the lines are identical. It does not tell who moved them or why. Review compares changed runs in previews it has already loaded, in idle slices, without reading ahead. It needs at least four lines, 80 non-space characters and three distinctive lines unique on each side. A later duplicate can retire a match. It skips generated and limited previews, shows up to 64 pairs and drops the index past 512 previews, 20,000 changed lines or 1.5 million UTF-16 units.
 
+A failed call can still own a file when the reported content or edits produce the observed version, or a hook confirms both content hashes. A path or shared lines alone cannot prove that a failed call wrote anything. A delete or rename by path needs a completed call. When the observed change disagrees with a reported write, the ordinary move leaves it in place as uncertain unless another source proves who wrote it. This also covers an agent write and a person's save heard together. Reading the Session again can identify individual lines from successful writes.
+
+The journal pairs a missing file with a new one by a unique device and file ID when the content matches or at least half the lines survived. It then pairs unique matching bodies. Where Git supplied the old content without a file ID, edited text needs a unique best match in both directions. Ties stay separate deletions and creations.
+
 While a change waits to settle, the writer checks new evidence in journal order. Once a call names a change or proves it by content, a competing file report or mark must name the file or a folder containing it, including either side of a rename. The writer checks both edges of the call, the old and new effects and the files a hook observed. A command can prove a write by content alone, so the writer still checks its full time span when it could write or ran a script. Timing alone can still change the owner of a change nobody named.
 
 The journal's writer is a worker thread that needs nothing from the host's thread to record a change. Git runs in the worker. Its file events come from the watcher child over a socket of its own (`docs/files.md`), and a session's child agents from the catalog's reader over another (`catalog-port.ts`), when that reader is a process of its own; a host whose catalog runs in its own worker still relays them, as it does whenever either can't be reached. Only the sessions, which of them run, and the harnesses' stores are the host's to say: the writer holds the last answer, taken as it starts, and asks again behind it. An answer over 30 s old is waited for, but 250 ms at most; backfill, which nothing waits on, always waits for the latest. With the host's thread held for 6 s an edit is in the journal within 40 ms, where it waited for the thread before (`test-attribution-host-held.ts`).
@@ -89,6 +93,8 @@ The host sends its attribution writes through `SharedJournal`, even to its own w
 `applied()` drains through the number captured by its caller. The first rejection or lost receipt stays in that client's status and fails every drain covering it, even after later commits. The host reports incomplete evidence through `heard` and reports the error at shutdown after closing the worker. A new client starts a new sequence. The owner can keep accepting other writes and other clients. It tells every reader, including a client joining later, that evidence is incomplete. The gap follows connected hosts across handoff and ends when all those hosts close. A successful write on another client cannot certify a checkpoint or move. A mark or call report enters the tracker only after its merged activity row saves, so a refused start cannot give a later end its paths or time.
 
 A disconnect after sending leaves the outcome uncertain. There is no durable per-message identity to check against, and writing even an identical activity row again advances the change clock. The next owner gets current session placement, confirmed starts still open and writes queued offline. A rejected or uncertain start stays out of that handoff. Startup estimates an end time for work the former owner left open. The estimate and its activity revision commit together and survive another owner restart. A confirmed start or a running call report with no end can reopen that revision, whichever reaches the owner first. A real end, even one written by an older build at the same time, replaces the revision and clears the estimate. A restore or file history import with a lost reply cannot be tried again automatically. The journal socket uses version 4 for these receipts. The existing file and lock keep their version 3 folder name so upgrading in place needs no copy. A current host keeps its writes queued in memory while a version 3 owner holds the journal, and reports the owner unavailable. Closing before it can drain reports a failure. Once the old owner leaves, queued writes reach the shared file in order. A version 3 follower can use a current owner. Its cumulative acknowledgement stops before the first rejection and the owner stops taking writes from that connection. The previous build controls its own reconnect behavior.
+
+The writer publishes each slice’s entry numbers, file and stat changes, and evidence together after SQLite commits. If acknowledgement fails, the sole writer checks the durable sequence before publishing a numbered slice. It never replays a transaction. After a failed flush, the next settlement reads the missed paths from disk again. It can recover surviving content, not intermediate versions. Until then the checkout reports incomplete and a move or undo waiting on it cannot proceed. Other checkouts keep recording changes. `scripts/test-attribution-rollback.ts` exercises both sides of commit and a restart.
 
 What the journal keeps besides entries is bounded by what Git keeps already. A root's stat cache holds, per path, its last stat and, only while the file differs from its base, that content's reference: a clean tracked file's content is read from HEAD (`previous`), so a file journaled back to its base, or one an earlier build pinned (let go as its root goes to sleep, `unpinCommitted`, or while it sleeps, `unpinAsleep`), holds no copy past collection; on one person's journal such copies were 155 MB of blobs. The host's thread reads only small things from the journal (a turn's settle check, `running`, `head`, a Thread's `outside` paths, a rewind's writers); a stored view reads its roots once and a root's files only when asked. Everything that grows with a Thread's history or a checkout's changes (a partition, shares, a turn's count, changes made, a move's file history) is read on the journal's reader. `scripts/bench-attribution-host-reads.ts` times each on a copy of a real journal.
 
@@ -435,11 +441,20 @@ a millisecond, and under one a minute at rest reached GitHub.
 
 For a numbered pull request, job or run, `pull_request_status` needs one
 repository. If the project folder leaves that choice open, it lists the folder
-names before contacting GitHub. A log that GitHub says is still in progress
+names before contacting GitHub. A number can accompany either a job or a run.
+Supplying both log IDs is refused before a repository is selected. A log that GitHub says is still in progress
 returns `state: running`. With a pull request number, its running checks name
 the `wait` to use until checks settle. A running check linked to the requested
 job or run already answers the question, so Mako skips that log request.
 Read the log with the same repository and ID once the job or run finishes.
+
+When GitHub cannot answer, read `reason` and `next` alongside `github` in the
+YAML report or error text. The reasons are `setup`, `auth`, `missing-reference`,
+`rate-limited` and `unavailable`. A missing reference can also be hidden by
+permissions. Check the repository and IDs before trying again. When present,
+`retryAt` is the earliest retry time in Unix milliseconds. An individual
+failed log can carry these fields while the rest of the report remains usable.
+A failed lookup never establishes that a branch has no pull request.
 
 When a base uses GitHub's merge queue, the full pull request query reads the
 node ID and head commit alongside the checks. The Git sidebar and

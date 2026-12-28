@@ -20,7 +20,6 @@ const ProjectRulesAnswerSchema = z.lazy(() => z.object({
   youInProject: z.string().optional(),
   shared: z.string().optional(),
   memories: z.array(AccountMemorySchema).catch([]),
-  memoryPriority: z.array(z.number().int().nonnegative()).optional().catch(undefined),
   trusted: z.array(z.string()).catch([]).optional(),
   /** The person's own instruction files, when they keep them in the account (`@mako/protocol/account-home`). */
   home: MachineHomeSchema.optional().catch(undefined),
@@ -132,6 +131,6 @@ export class MachineRules {
     const answer = ProjectRulesAnswerSchema.parse(JSON.parse(text))
     // Written before the read is answered, so the turn that waited on it starts with them in place.
     if (answer.home) await this.#deps.home?.(answer.home).catch((error: Error) => hostWarn("apexes", "the person's instruction files couldn't be written under this machine's home", { error: error.message }))
-    return { ...answer.you && { you: answer.you }, ...answer.youInProject && { youInProject: answer.youInProject }, ...answer.shared && { shared: answer.shared }, memories: answer.memories, ...answer.memoryPriority?.length && { memoryPriority: answer.memoryPriority }, ...answer.trusted?.length && { trusted: answer.trusted } }
+    return { ...answer.you && { you: answer.you }, ...answer.youInProject && { youInProject: answer.youInProject }, ...answer.shared && { shared: answer.shared }, memories: answer.memories, ...answer.trusted?.length && { trusted: answer.trusted } }
   }
 }

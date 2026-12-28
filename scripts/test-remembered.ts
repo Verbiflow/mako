@@ -117,17 +117,17 @@ try {
   assert.equal(notes.finRules, "Open pull requests as drafts.")
   assert.equal(notes.rulesAt, statSync(join(root, "user", "apexes", mobile.thread, "RULES.md")).mtimeMs, "when its file changed")
 
-  // An agent's next note reads what Settings shows.
+  // Standing rules remain separate from saved lessons.
   const heard = (read: Set<string>) => service.standing(mobile.conversation, read)
   const first = heard(new Set())
-  assert.match(first["rules:you"]!, /Sentence case everywhere\.\n\nRemembered:\n- reports: Lead with the decision\./)
-  assert.match(first["rules:folder"]!, /npm run lint before every push\.[\s\S]*- tests: Run npm test first\./)
+  assert.match(first["rules:you"]!, /Sentence case everywhere\.$/)
+  assert.match(first["rules:folder"]!, /npm run lint before every push\.$/)
   assert.match(first["rules:apex"]!, /Run the landscape case too/)
 
   // Edit a lesson: kept by its id, in its scope; a topic that meets another of that scope replaces it, as a save would.
   const tests = read.memories.find((memory) => memory.topic === "tests")!
   assert.equal(service.putMemory({ ...tests, lesson: "Run npm test -w app first.", confirmedAt: clock }), true)
-  assert.match(heard(new Set())["rules:folder"]!, /- tests: Run npm test -w app first\./, "the edit is what agents read next")
+  assert.equal(heard(new Set())["rules:folder"], first["rules:folder"])
   const extra = service.saveMemory({ scope: "folder", folder, topic: "lint", lesson: "Lint first." })
   assert.ok(!("refused" in extra))
   service.putMemory({ ...tests, topic: "Lint" })
@@ -161,12 +161,10 @@ try {
   const replacedNow = service.remembered().memories
   assert.equal(replacedNow.find((memory) => memory.topic === "release notes")!.supersededBy, decided.id, "the older one is kept, replaced")
   assert.deepEqual([replacedNow.find((memory) => memory.topic === "changelog")!.kind, replacedNow.find((memory) => memory.topic === "changelog")!.saidBy], ["decision", "agent"])
-  const replacedNote = heard(new Set())["rules:folder"]!
-  assert.match(replacedNote, /- changelog: One CHANGELOG\.md at the root, written per release\. \(decided /, "a decision reads as decided")
-  assert.doesNotMatch(replacedNote, /RELEASES\.md/, "the replaced lesson isn't read")
+  assert.equal(heard(new Set())["rules:folder"], first["rules:folder"])
   assert.equal(service.forgetMemory(decided.id), true)
   assert.equal(service.remembered().memories.find((memory) => memory.topic === "release notes")!.supersededBy, undefined, "forgetting the newer one brings the older back")
-  assert.match(heard(new Set())["rules:folder"]!, /- release notes: Keep them in RELEASES\.md\./)
+  assert.equal(heard(new Set())["rules:folder"], first["rules:folder"])
 
   // Forget a layer: an agent that read it is told it no longer applies.
   service.saveRule("you", "", {})
@@ -218,7 +216,6 @@ try {
       you: "Account: sentence case everywhere.",
       youInProject: "Account: short reports in app.",
       shared: "Account: npm run lint before every push.",
-      memoryPriority: [0],
       memories: [
         { scope: "folder", project, topic: "deploy", lesson: "Ship with npm run ship.", savedAt: 1, confirmedAt: 2 },
         { scope: "you", topic: "reports", lesson: "Lead with the decision.", savedAt: 1, confirmedAt: 2 },
@@ -258,31 +255,27 @@ try {
       const web = await machine.create({ name: "Web", description: "The site", cwd: folder, harness: "claude", clientKey: "machine" }, "person")
       assert.ok(!("refused" in web))
       const lines = machine.standing(web.conversation, new Set())
-      assert.match(lines["rules:you"]!, /Account: sentence case everywhere\.\n\nRemembered:\n- reports: Lead with the decision\./, "the account's layer stands over the machine's own, with its lessons")
+      assert.match(lines["rules:you"]!, /Account: sentence case everywhere\.$/, "the account's layer stands over the machine's own")
       assert.doesNotMatch(lines["rules:you"]!, /stale/)
       assert.match(lines["rules:you-folder"]!, /Account: short reports in app\./)
-      assert.match(lines["rules:folder"]!, /Account: npm run lint before every push\.\n\nRemembered:\n- deploy: Ship with npm run ship\./, "and the project's, with its lessons")
-      for (let i = 0; i < 12; i++) answer.memories.push({ scope: "folder", project, topic: `newer ${i}`, lesson: "Ordinary.", savedAt: 3 + i, confirmedAt: 3 + i })
-      await rules.read(folder)
-      assert.match(machine.standing(web.conversation, new Set())["rules:folder"]!, /npm run ship/, "a priority lesson survives twelve newer machine candidates")
-      answer.memories.splice(2)
-      await rules.read(folder)
+      assert.match(lines["rules:folder"]!, /Account: npm run lint before every push\.$/, "and the project's")
+      const caller = { kind: "agent" as const, session: store.journalPlacement(web.conversation)!.session }
+      const recalled = async (query: string) => {
+        const answer = await machine.recall(caller, { query })
+        assert.ok(!("refused" in answer))
+        return answer.memories.map(item => [item.scope, item.lesson])
+      }
       machine.saveMemory({ scope: "folder", folder, topic: " Deploy ", lesson: "Use the release job." })
       machine.saveMemory({ scope: "you-folder", folder, topic: "reports", lesson: "Lead with the decision." })
-      const updated = machine.standing(web.conversation, new Set())
-      assert.match(updated["rules:folder"]!, /Use the release job/)
-      assert.doesNotMatch(updated["rules:folder"]!, /npm run ship/)
-      assert.match(updated["rules:you-folder"]!, /Lead with the decision/)
-      assert.match(updated["rules:you"]!, /Lead with the decision/)
-      assert.equal(machine.proseOf(web.conversation).memories.length, 3)
-      assert.deepEqual(rules.of(folder)?.memoryPriority, [0])
+      assert.deepEqual(await recalled("deploy"), [["folder", "Use the release job."]])
+      assert.deepEqual((await recalled("reports")).map(([scope]) => scope).sort(), ["you", "you-folder"])
       answer.memories[0]!.confirmedAt = now()
-      await rules.read(folder)
-      assert.deepEqual(machine.proseOf(web.conversation).memories.filter((line) => /deploy/i.test(line)), ["deploy: Ship with npm run ship."])
       answer.memories.pop()
       await rules.read(folder)
-      assert.doesNotMatch(machine.standing(web.conversation, new Set())["rules:you"]!, /Lead with the decision/)
-      assert.equal(machine.personLayers(folder).memories.length, 2, "account snapshots never enter the machine's local file")
+      assert.deepEqual(await recalled("deploy"), [["folder", "Ship with npm run ship."]])
+      assert.deepEqual(await recalled("reports"), [["you-folder", "Lead with the decision."]])
+      assert.deepEqual(machine.personLayers(folder).memories.map(item => item.lesson).sort(), ["Lead with the decision.", "Use the release job."])
+      assert.deepEqual(machine.standing(web.conversation, new Set()), lines, "snapshot edits leave standing rules unchanged")
     } finally {
       server.close()
     }

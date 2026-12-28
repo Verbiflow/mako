@@ -6,7 +6,7 @@ import { join } from "node:path"
 import { test } from "node:test"
 import { versionChunks } from "@mako/protocol/records"
 import { copyFile, CopyHeaderSchema, parseCopy, readCopyHeader, ReadingCopies, ReceivedCopies } from "../dist/reading-copies.js"
-import { CopyReader, HeldCopy, MemoryCopyStore } from "../dist/copy-reader.js"
+import { COPIES_KEPT, CopyReader, HeldCopy, MemoryCopyStore } from "../dist/copy-reader.js"
 import { ZstdFrames } from "../dist/zstd-frames.js"
 import { MemoryRemote } from "./memory-remote.mjs"
 
@@ -447,6 +447,122 @@ function watched(remote) {
   return { proxy, asked }
 }
 
+test("an eviction while a newer page downloads cannot strand the shared prefix offline", async () => {
+  const store = new MemoryCopyStore()
+  const bodies = new Map()
+  const makeHead = (nativeId, through, total) => {
+    const chunks = []
+    let size = 0
+    const add = value => {
+      const body = Buffer.from(JSON.stringify(value) + "\n")
+      const hash = createHash("sha256").update(body).digest("hex")
+      bodies.set(hash, { hash, body, codec: 0, size: body.length })
+      chunks.push(hash)
+      size += body.length
+    }
+    add({ copy: 1, harness: "claude", nativeId, translator: "t", total, stamp: String(through), at: through })
+    for (let i = 0; i < total; i++) add({ id: String(i), type: "text", text: (i < 9 ? "a" : String(through)).repeat(60_000) })
+    return { through, units: [{ key: "session.copy", versions: [{ kind: "replace", size: total ? size : 64 * 1024 * 1024, chunks: chunks.join("") }] }] }
+  }
+  const started = Promise.withResolvers()
+  const resume = Promise.withResolvers()
+  const large = makeHead("large", 1, 0)
+  let head = makeHead("session", 2, 19)
+  const remote = {
+    head: async (_provider, name) => name === "large" ? large : head,
+    readChunks: async hashes => hashes.map(hash => bodies.get(hash)),
+  }
+  const create = () => new CopyReader({ store, remote: () => remote, decode: frame => frame })
+  const reader = create()
+  const open = () => reader.open("studio", "claude", "session", { fresh: true })
+  await (await open()).fill()
+  head = makeHead("session", 3, 19)
+  const read = remote.readChunks
+  remote.readChunks = async hashes => {
+    remote.readChunks = read
+    started.resolve()
+    await resume.promise
+    return read(hashes)
+  }
+  const pending = open()
+  await started.promise
+  await reader.open("studio", "claude", "large")
+  assert.equal((await store.manifests()).length, 1)
+  resume.resolve()
+  const next = await pending
+  await next.fill()
+  assert.ok(next.whole)
+  assert.equal((await store.chunks(versionChunks(next.manifest))).size, 20)
+  remote.head = remote.readChunks = async () => { throw new Error("offline") }
+  const restarted = await create().open("studio", "claude", "session")
+  assert.deepEqual(await restarted.read(), await next.read())
+})
+
+test("a late background check cannot replace a demanded copy, even when the check loses its link", async () => {
+  for (const outcome of ["old", "offline", "missing"]) {
+    const store = new MemoryCopyStore()
+    const bodies = new Map()
+    const head = through => {
+      const header = { copy: 1, harness: "claude", nativeId: "session", translator: "t", total: 1, stamp: String(through), at: through }
+      const body = Buffer.from(JSON.stringify(header) + "\n" + JSON.stringify(turn(through)) + "\n")
+      const hash = createHash("sha256").update(body).digest("hex")
+      bodies.set(hash, { hash, body, codec: 0, size: body.length })
+      return { through, units: [{ key: "session.copy", versions: [{ kind: "replace", size: body.length, chunks: hash }] }] }
+    }
+    const stale = head(2)
+    await store.keepChunks(new Map([...bodies].map(([hash, chunk]) => [hash, chunk.body])))
+    const delayed = Promise.withResolvers()
+    const remote = { head: async () => head(1), readChunks: async hashes => hashes.map(hash => bodies.get(hash)) }
+    const changed = []
+    const reader = () => new CopyReader({ store, remote: () => remote, decode: frame => frame, changed: () => changed.push(true) })
+    const open = (from, how) => from.open("studio", "claude", "session", how)
+    const first = await open(reader())
+    remote.head = () => delayed.promise
+    const current = reader()
+    assert.equal((await open(current)).manifest.through, 1)
+    remote.head = async () => head(3)
+    assert.equal((await open(current, { minimum: 3 })).manifest.through, 3)
+    if (outcome === "offline") delayed.reject(new Error("offline"))
+    else delayed.resolve(outcome === "old" ? stale : null)
+    await new Promise(resolve => setImmediate(resolve))
+    assert.equal((await open(current)).manifest.through, 3)
+    assert.equal(current.reads()[0].through, 3)
+    assert.equal((await store.manifests())[0][1].through, 3)
+    assert.deepEqual(changed, [])
+    assert.equal((await store.chunks(versionChunks(first.manifest))).size, 1, "replacement cannot retire bytes shared with other readers")
+
+    const [[key, manifest]] = await store.manifests()
+    await store.forget([key], versionChunks(manifest))
+    remote.head = remote.readChunks = async () => { throw new Error("offline") }
+    await open(current, { fresh: true })
+    const reopened = await open(reader(), { fresh: true })
+    assert.deepEqual((await reopened.read()).entries, [turn(3)], "same head restores the evicted bytes before publishing its manifest")
+  }
+})
+
+test("opening Sessions in the same millisecond respects both cache bounds and keeps the newest", async () => {
+  const store = new MemoryCopyStore()
+  let heads = 0
+  const remote = {
+    head: async (_harness, nativeId) => {
+      heads++
+      const body = Buffer.from(JSON.stringify({ copy: 1, harness: "claude", nativeId, translator: "t", stamp: "1", at: 1, total: 0 }) + "\n")
+      const hash = createHash("sha256").update(body).digest("hex")
+      await store.keepChunks(new Map([[hash, body]]))
+      return { through: 1, units: [{ key: "session.copy", versions: [{ kind: "replace", size: body.length, chunks: hash }] }] }
+    },
+  }
+  const reader = new CopyReader({ store, remote: () => remote, decode: frame => frame, now: () => 1 })
+  const open = index => reader.open("studio", "claude", String(index))
+  for (let index = 0; index <= COPIES_KEPT; index++) await open(index)
+  assert.equal((await store.manifests()).length, COPIES_KEPT)
+  const before = heads
+  for (let index = COPIES_KEPT; index > COPIES_KEPT - 3; index--) await open(index)
+  assert.equal(heads, before, "three most recent views held")
+  await open(0)
+  assert.equal(heads, before + 1, "the oldest view must ask again")
+})
+
 test("paging back after a disconnect joins split characters and keeps the newest duplicate ID", async () => {
   const entries = ["old", "🌊", "middle", "new"].map((text, n) => ({ id: n === 3 ? "0" : String(n), type: "text", text: text + "x".repeat(512 * 1024) }))
   const header = { copy: 1, harness: "claude", nativeId: "s-1", translator: "t-1", stamp: "1", at: 1, total: entries.length }
@@ -536,22 +652,44 @@ test("every device reads a copy the same way: its current versions at once, the 
     assert.equal(await phone.open("d-studio", "claude", "s-1"), copy, "unchanged, the copy already held")
     assert.deepEqual([asked.head, asked.hashes], [2, hashes])
 
+    // A larger Session evicted this saved copy while the window held it. If the same
+    // head reinstates only the manifest, the next refresh can leave all shared bytes missing.
+    const [[savedKey]] = await store.manifests()
+    await store.forget([savedKey], versionChunks(copy.manifest))
+    assert.equal(await phone.open("d-studio", "claude", "s-1", { fresh: true }), copy)
+    assert.equal(asked.hashes, hashes)
+
     // Its next turn: a new version, read from the chunks it doesn't have yet.
     entries.push(turn(1000))
     stamp = "n:2"
     now += 10_000
     owner.scope(scope)
     await owner.settled()
+    const load = store.chunks.bind(store)
+    const lookedUp = []
+    store.chunks = hashes => {
+      lookedUp.push(...hashes)
+      return load(hashes)
+    }
     const next = await phone.open("d-studio", "claude", "s-1")
     assert.notEqual(next, copy)
     assert.equal((await next.page(undefined, 1)).entries[0].id, "e-1000")
     assert.equal(copy.total, 1000, "the version paged through stays as it was")
+    assert.equal(next.whole, false, "opening the newest page leaves earlier lines to the fill")
+    await next.fill()
+    assert.deepEqual((await next.read()).entries, entries)
+    assert.deepEqual((await copy.read()).entries, whole.entries)
+    const previous = versionChunks(copy.manifest)
+    const unchanged = versionChunks(next.manifest).filter((hash, index) => previous[index] === hash)
+    assert.ok(unchanged.length > copy.tailChunks)
+    assert.equal(lookedUp.filter(hash => unchanged.includes(hash)).length, 0, "unchanged chunks already held never cross storage again")
 
     // The account out of reach: a reader that's never read it opens what this one kept, as it was last read.
     asked.down = true
     const offline = await reader().open("d-studio", "claude", "s-1")
     assert.equal((await offline.page(undefined, 1)).entries[0].id, "e-1000")
     assert.equal(offline.manifest.through, next.manifest.through)
+    assert.deepEqual((await offline.read()).entries, entries, "all shared chunks survived eviction, refresh and offline restart")
     asked.down = false
 
     // A chunk that isn't what its hash says is refused, never kept or drawn.

@@ -8,9 +8,8 @@ import { CloudAccounts } from "@mako/host/usage/cloud-account"
 import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { AccountRulesWritesSchema, priorityEdit, rulesForProject, type AccountRules, type AccountRulesAnswer } from "@mako/protocol/account-rules"
+import { rulesForProject, type AccountRules, type AccountRulesAnswer } from "@mako/protocol/account-rules"
 import { applyPreferenceWrites } from "@mako/protocol/preferences"
-import { ruleParts } from "@mako/host/contracts/apexes"
 import { MemorySchema } from "@mako/host/contracts/memory"
 import { Apexes } from "@mako/host/conversations/apexes"
 import { RulesAccount, accountRulesRoot, type RulesScope, type PersonRules } from "@mako/host/tools/rules-account"
@@ -28,7 +27,6 @@ try {
   const store = {
     read: async () => account,
     write: async (rules: AccountRules) => {
-      AccountRulesWritesSchema.parse({ rules })
       const { preferences, changed } = applyPreferenceWrites(account.rules, rules, clock)
       if (Object.keys(changed).length) account = { rules: preferences, revision: account.revision + 1 }
       return account
@@ -130,20 +128,6 @@ try {
   assert.deepEqual(account.rules["memory:m-quoted"]?.value, { scope: "you", topic: "Reviews", lesson: "Ask for one reviewer.", savedAt: 4_000, confirmedAt: 4_000 }, "the account's lesson is as it was: no provenance leaves the Mac")
   const quoted = (mac: typeof first) => mac.file.memories.map((raw) => MemorySchema.parse(raw)).find((memory) => memory.id === "m-quoted")
   assert.equal(quoted(second)?.quote, undefined, "another Mac has the lesson, not where it came from")
-  const ranked = (mac: typeof first) => {
-    const memories = mac.file.memories.map((raw) => MemorySchema.parse(raw))
-    const text = ruleParts({ as: "thread", memories }).find((part) => part.layer === "you")!.text
-    return memories.filter((memory) => text.includes(`- ${memory.topic}: `)).map((memory) => memory.id).sort()
-  }
-  const fresh = device("fresh", {})
-  for (let i = 0; i < 12; i++) first.file.memories.push({ id: `later-${i}`, scope: "you", topic: `Later ${i}`, lesson: "Ordinary.", savedAt: 4_010 + i, confirmedAt: 4_010 + i })
-  await first.follow.follow()
-  await fresh.follow.follow()
-  assert.ok(ranked(first).includes("m-quoted"))
-  assert.deepEqual(ranked(fresh), ranked(first), "a fresh device picks the same twelve lessons")
-  assert.equal(quoted(fresh)?.saidBy, undefined)
-  assert.equal(quoted(fresh)?.kind, undefined)
-  assert.ok(!JSON.stringify(account).includes("one reviewer is enough"))
   // Confirmed on the other Mac: the same words come back, and the quote here stays.
   second.file.memories = second.file.memories.map((raw) => (MemorySchema.parse(raw).id === "m-quoted" ? { ...MemorySchema.parse(raw), confirmedAt: 4_500 } : raw))
   clock = 4_600
@@ -160,32 +144,6 @@ try {
   assert.ok(!second.file.memories.some((raw) => MemorySchema.parse(raw).id === "m-old"), "the other Mac no longer reads it")
   assert.equal(first.file.memories.map((raw) => MemorySchema.parse(raw)).find((memory) => memory.id === "m-old")?.supersededBy, "m-quoted", "this Mac keeps it, replaced")
   console.log("ok  provenance stays on its Mac, a confirmation elsewhere keeps it, and a replaced lesson leaves the account")
-
-  // An old writer knows only the words. An upgrade can restore the bonus from its local decision,
-  // but a concurrent removal or new wording must win over a metadata-only change.
-  const legacy = device("legacy", {})
-  const old = { scope: "you", topic: "Legacy", lesson: "Original.", savedAt: 4_701, confirmedAt: 4_701 }
-  account.rules["memory:legacy"] = { value: old, at: 4_701, op: randomUUID() }
-  await legacy.follow.follow()
-  await fresh.follow.follow()
-  legacy.file.memories = legacy.file.memories.map((raw) => MemorySchema.parse(raw).id === "legacy" ? { ...old, id: "legacy", kind: "decision" } : raw)
-  clock = 4_800
-  await legacy.follow.follow()
-  assert.ok(priorityEdit(account.rules["memory:legacy"]!.op))
-  assert.equal(account.rules["memory:legacy"]!.at, 4_701)
-  await fresh.follow.follow()
-  const onFresh = () => fresh.file.memories.map((raw) => MemorySchema.parse(raw)).find((memory) => memory.id === "legacy")
-  assert.ok(onFresh()?.priority)
-  account.rules["memory:legacy"] = { value: { ...old, lesson: "Updated.", confirmedAt: 4_801 }, at: 4_801, op: randomUUID() }
-  await fresh.follow.follow()
-  assert.equal(onFresh()?.priority, undefined)
-  assert.equal(onFresh()?.lesson, "Updated.")
-  fresh.file.memories = fresh.file.memories.map((raw) => MemorySchema.parse(raw).id === "legacy" ? { ...MemorySchema.parse(raw), kind: "decision" } : raw)
-  account.rules["memory:legacy"] = { value: null, at: 4_802, op: randomUUID() }
-  clock = 4_803
-  await fresh.follow.follow()
-  assert.equal(onFresh(), undefined)
-  assert.equal(account.rules["memory:legacy"]!.value, null)
 
   // A harness's trust in a project goes up for its repository, once; another Mac takes nothing of it into its own
   // harness, and a Mac whose harness doesn't trust it never takes it back.
@@ -276,7 +234,7 @@ try {
   local.saveRule("you-folder", "Private project.", { folder })
   local.saveRule("folder", "Shared project.", { folder })
   local.saveMemory({ scope: "folder", folder, topic: "Run", lesson: "Run the suite." })
-  local.saveMemory({ scope: "you", topic: "Reports", lesson: "Keep reports short.", kind: "decision" })
+  local.saveMemory({ scope: "you", topic: "Reports", lesson: "Keep reports short." })
   await twice()
   const original = owner()
   assert.deepEqual(writes, [original])
@@ -303,8 +261,6 @@ try {
   assert.equal(layers().folder, "Pending offline.")
   assert.equal(layers().youFolder, "Private project.")
   assert.equal(layers().memories.length, 2)
-  const decision = layers().memories.find((memory) => memory.topic === "Reports")
-  assert.ok(decision && priorityEdit(held.get(original)![`memory:${decision.id}`]!.op))
   assert.equal(held.get(original)?.[`shared:${PROJECT}`]?.value, "Pending offline.")
   assert.equal(writes.filter((id) => id === original).length, 2)
   console.log("ok  local, two accounts and two origins stay apart through restart, offline edits and re-enrollment")
@@ -336,7 +292,7 @@ try {
   const remote = held.get(original)!
   const key = `shared:${PROJECT}`
   remote[key] = { value: "Late old reply.", at: ++clock, op: "late" }
-  remote["memory:late"] = { value: { ...old, scope: "folder", project: PROJECT }, at: ++clock, op: randomUUID() }
+  remote["memory:late"] = { value: { topic: "Late", lesson: "Keep private.", savedAt: clock, confirmedAt: clock, scope: "folder", project: PROJECT }, at: ++clock, op: randomUUID() }
   during = async () => { resolving = () => { scope = b } }
   await follower().follow()
   assert.deepEqual(layers(), { ...empty, you: "Organization." }, "an account switch during final project validation cannot apply another account's answer")

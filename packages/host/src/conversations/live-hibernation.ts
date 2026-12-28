@@ -779,7 +779,7 @@ export class LiveHibernation {
         threadEnvironment,
         nativeRouting: launchRouting(dependencies, resident.snapshot.session.id, conversationTools),
         finStop: launchFinStop(dependencies, resident.snapshot.session.id, conversationTools),
-        keptNotes: launchKeptNotes(dependencies, resident.snapshot.session.id),
+        keptNotes: launchKeptNotes(dependencies, resident.snapshot.session.id, binding.id),
         promptSuggestions: launchSuggestions(dependencies, resident.snapshot.session.id),
         nativeCalls: launchCalls(dependencies, resident.snapshot.session.id, resident.snapshot.session.cwd, conversationTools, threadEnvironment),
         ...launchAccount(resident, binding.provider),

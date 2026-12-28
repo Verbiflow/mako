@@ -50,21 +50,6 @@ export const AccountMemorySchema = z.lazy(() => z.object({
 }).strict().refine((memory) => (memory.scope === "you") === (memory.project === undefined), "A project's lesson names its project, and only it"))
 export type AccountMemory = z.infer<typeof AccountMemorySchema>
 
-/**
- * Older readers reject the entire account for an extra field in a lesson. Its edit ID is opaque to them.
- * Extending the same UUID at the same timestamp also lets a device add rank to an existing agreement
- * without overtaking a newer edit or removal. The marker says nothing about who said the words.
- */
-const PRIORITY_SUFFIX = ":priority"
-
-export function memoryEdit(op: string, priority: boolean): string {
-  return priority ? op + PRIORITY_SUFFIX : op
-}
-
-export function priorityEdit(op: string): boolean {
-  return op.endsWith(PRIORITY_SUFFIX)
-}
-
 const RuleTextSchema = z.string().max(ACCOUNT_RULE_CHARS)
 
 /** Whether an entry's value is what its name says it holds. */
@@ -99,8 +84,6 @@ export interface ProjectRules {
   youInProject?: string
   shared?: string
   memories: AccountMemory[]
-  /** Indices in this snapshot. Older machines reject extra fields inside a lesson. */
-  memoryPriority?: number[]
   /** The harnesses the person trusted this project's repository for (`trust:<harness>:<repository>`). */
   trusted?: string[]
 }
@@ -119,7 +102,6 @@ export function repositoryOf(project: ProjectKey): string {
 export function rulesForProject(rules: AccountRules, project: ProjectKey | undefined): ProjectRules {
   const text = (key: string): string | undefined => RuleTextSchema.min(1).safeParse(rules[key]?.value).data
   const memories: AccountMemory[] = []
-  const memoryPriority: number[] = []
   const trusted: string[] = []
   const repository = project && repositoryOf(project)
   for (const [key, entry] of Object.entries(rules)) {
@@ -130,17 +112,13 @@ export function rulesForProject(rules: AccountRules, project: ProjectKey | undef
     }
     if (!key.startsWith("memory:") || entry.value === null) continue
     const memory = AccountMemorySchema.safeParse(entry.value).data
-    if (memory && (memory.project === undefined || memory.project === project)) {
-      if (priorityEdit(entry.op)) memoryPriority.push(memories.length)
-      memories.push(memory)
-    }
+    if (memory && (memory.project === undefined || memory.project === project)) memories.push(memory)
   }
   return {
     ...text("you") !== undefined && { you: text("you") },
     ...project && text(`you:${project}`) !== undefined && { youInProject: text(`you:${project}`) },
     ...project && text(`shared:${project}`) !== undefined && { shared: text(`shared:${project}`) },
     memories,
-    ...memoryPriority.length && { memoryPriority },
     ...trusted.length && { trusted },
   }
 }

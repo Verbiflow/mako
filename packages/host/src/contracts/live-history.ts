@@ -66,6 +66,8 @@ export const LiveHistoryReadSchema = z.lazy(() => z.discriminatedUnion("kind", [
     // Only an authenticated direct passive head can certify the live prefix of a prior view.
     prefix: z.union([z.literal(true), z.uuid()]).optional(),
     from: LiveHistoryCursorSchema.optional(), epoch: z.string().optional(),
+    // A pending saved page, distinct from the view already on screen. Older hosts ignore it.
+    confirmCopy: z.uuid().optional(),
     ifCurrent: z.object({ token: z.string().uuid(), revision: z.number().int().nonnegative() }).optional(),
     pack: HistoryPackSchema.optional(), lean: LeanPage.optional(), why: ReadCause.optional() }),
   z.object({ kind: z.literal("earlier"), passive: PassivePage.optional(), via: FinPath.optional(), token: z.string().uuid(), before: LiveHistoryCursorSchema,
