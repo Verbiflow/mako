@@ -812,6 +812,20 @@ A cancelled wait returns `cancelled`. A fired wait returns `already-done`
 with the events it met. A deadline can leave work unfinished. Retrying a
 stored command wait never launches its command again.
 
+Use a fresh key for each intended command, for example
+`{description: "Run the tests", clientKey: "test-1", on: [{run: "npm test"}]}`.
+Reuse the same request and key for a retry. The host checks all selectors, limits, local folders, shell syntax
+where available and existing jobs before reading pull requests or starting work. Two spellings of one pull count
+as the same event even with different `until` values. Cancel and list take no event or deadline filters.
+Hold accepts only Fins, a window of up to 30 seconds and a report cursor.
+
+The Thread store keeps a digest under the conversation and key in `wait_starts`. Approval binds the request
+without starting it. Before a command or condition runs, a single writer claims dispatch. Changed requests
+conflict. The host saves each acknowledged job ID and any inline completion, even if it never arms a wait.
+If the host loses the outcome, the retry reports uncertainty and known jobs. Check those jobs and the
+command's effects before doing anything else. The host never guesses whether to run the command again.
+This protection applies on the same store. Older waits without a digest still return their stored state.
+
 A start that names no place, on a device with no room, never goes to a place that would refuse it: another device
 works in its own checkout of the project's Git remote, or, for a project folder of several repositories with no origin
 of its own, in its own folder of that project when every member can be cloned and the device says it sets project

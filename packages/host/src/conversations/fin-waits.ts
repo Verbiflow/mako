@@ -389,7 +389,7 @@ export class FinWaits {
         if (!this.deps.commandAsk) return { refused: "access", why: "This Thread's access asks before a command, and this host can't ask for a wait's: run it in your shell instead." }
         return { outcome: "asked", ask: this.deps.commandAsk.raise(conversation, { kind: "command", why: description, commands: checked.ask, wait: JSON.stringify(input) }), next: AFTER_WAIT.asked }
       }
-      const running = await this.waitScripts.prepare(conversation, thread, scripts, { allowed, description, jobs: checked.jobs, started: receipt?.started })
+      const running = await this.waitScripts.prepare(conversation, thread, checked, { allowed, description, started: receipt?.started })
       if ("refused" in running) return running
       prepared = running
       for (const [index, item] of running.items) found.set(index, item)

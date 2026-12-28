@@ -43,6 +43,7 @@ try {
     { on: [pull, run, { job: "gone" }] },
     { on: [pull, run, { passes: " " }] },
     { on: [pull, run, run] },
+    { on: [pull, run, { ...run, cwd: "." }] },
     { on: [pull, run], seconds: 0 },
     { on: [pull, run], at: "invalid" },
   ]
