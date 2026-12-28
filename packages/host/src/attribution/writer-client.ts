@@ -32,7 +32,6 @@ interface Generation {
 }
 interface WriterClientOptions {
   entry?: string
-  applied?(): Promise<void>
   /** `stopMs`: how long a retired worker has to end itself before it is terminated (`StoppableWorker`). */
   timing?: { startMs?: number; askMs?: number; probeMs?: number; stopMs?: number }
   /** A read-back pass asked with `read-back` ended. */
@@ -46,7 +45,6 @@ export class AttributionWriter {
   private readonly deps: AttributionDeps
   private readonly settings: Omit<WriterSettings, "privateReason">
   private readonly entry: string
-  private readonly applied: (() => Promise<void>) | undefined
   private readonly said: Pick<WriterClientOptions, "readBack" | "settled">
   private generation: Generation | undefined
   private next = 0
@@ -59,7 +57,6 @@ export class AttributionWriter {
     this.deps = deps
     this.settings = settings
     this.entry = options.entry ?? defaultEntry()
-    this.applied = options.applied
     this.said = { readBack: options.readBack, settled: options.settled }
     this.timing = { startMs: options.timing?.startMs ?? START_MS, askMs: options.timing?.askMs ?? ASK_MS, probeMs: options.timing?.probeMs ?? PROBE_MS, stopMs: options.timing?.stopMs ?? STOP_GRACE_MS }
   }
@@ -117,7 +114,6 @@ export class AttributionWriter {
     }
     try {
       await generation.ready
-      await this.applied?.()
       if (!generation.closed) await this.ask(generation, { kind: "close" })
     } finally {
       this.retire(generation, new Error("The record of changes is closing."))

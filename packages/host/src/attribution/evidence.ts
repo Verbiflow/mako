@@ -181,29 +181,25 @@ export class Evidence {
     return this.touched
   }
 
-  mark(mark: ActivityMark): Interval {
-    this.workedMore(mark.thread, { cwd: mark.cwd, named: mark.named ?? [] })
+  // Publish only after the journal accepts the merged edge. Another follower can finish this same call.
+  mark(mark: ActivityMark, persist?: (interval: Interval) => void): Interval {
     const id = key(mark.session, `${mark.kind}:${mark.id}`)
-    let interval = this.intervals.get(id)
+    const previous = this.intervals.get(id)
     const call = mark.kind === "call" ? this.reports.get(key(mark.session, mark.id)) : undefined
-    const was = [...(interval ? this.extentsOf(interval) : []), call && this.callSpan(call)]
-    if (!interval) {
-      interval = {
-        kind: mark.kind,
-        id: mark.id,
-        thread: mark.thread,
-        session: mark.session,
-        turn: mark.turn ?? (mark.kind === "turn" ? mark.id : undefined),
-        checkout: mark.checkout,
-        cwd: mark.cwd,
-        label: mark.label,
-        named: mark.named ?? [],
-        record: mark.record,
-        start: mark.at,
-        end: null,
-      }
-      this.intervals.set(id, interval)
-      this.sessionOf(mark.session).intervals.set(id, interval)
+    const was = [...(previous ? this.extentsOf(previous) : []), call && this.callSpan(call)]
+    const interval: Interval = previous ? { ...previous } : {
+      kind: mark.kind,
+      id: mark.id,
+      thread: mark.thread,
+      session: mark.session,
+      turn: mark.turn ?? (mark.kind === "turn" ? mark.id : undefined),
+      checkout: mark.checkout,
+      cwd: mark.cwd,
+      label: mark.label,
+      named: mark.named ?? [],
+      record: mark.record,
+      start: mark.at,
+      end: null,
     }
     if (mark.named) interval.named = [...new Set([...interval.named, ...mark.named])]
     if (mark.checkout) interval.checkout = mark.checkout
@@ -214,16 +210,18 @@ export class Evidence {
     if (mark.standing) interval.standing = true
     if (mark.edge === "start") interval.start = Math.min(interval.start, mark.at)
     else interval.end = Math.max(mark.at, interval.start)
-    // Only this interval's span moved, and its call's, which reads its marks.
-    this.forget(interval, call)
+    persist?.(interval)
+    this.workedMore(mark.thread, { cwd: mark.cwd, named: mark.named ?? [] })
+    this.intervals.set(id, interval)
+    this.sessionOf(mark.session).intervals.set(id, interval)
+    this.forget(previous, call)
     // A mark alone competes with a named writer only where it names a path. Keep every name
     // from both edges. With a report the mark can also move the span of any of its effects.
     this.touch(mark.session, { interval, names: call ? this.competingPaths(interval, call) : interval.named, call: mark.kind === "call" ? mark.id : undefined }, [...was, ...this.extentsOf(interval), call && this.callSpan(call)])
     return interval
   }
 
-  report(call: ReportedCall): void {
-    if (call.status !== "refused") this.workedMore(call.thread, { named: [], effects: call.effects.filter((effect) => !seen(effect)) })
+  report(call: ReportedCall, persist?: (merged: ReportedCall) => void): void {
     const id = key(call.session, call.call)
     const known = this.reports.get(id)
     const marked = this.intervals.get(key(call.session, `call:${call.call}`))
@@ -234,6 +232,8 @@ export class Evidence {
     const merged: ReportedCall = known ? { ...known, ...call, effects: call.effects.length ? call.effects : known.effects } : { ...call }
     if (exact) merged.exact = exact
     if (known?.endedAt !== undefined && merged.endedAt !== undefined) merged.endedAt = Math.max(known.endedAt, merged.endedAt)
+    persist?.(merged)
+    if (call.status !== "refused") this.workedMore(call.thread, { named: [], effects: call.effects.filter((effect) => !seen(effect)) })
     this.reports.set(id, merged)
     const own = this.sessionOf(call.session)
     own.reports.set(id, merged)
