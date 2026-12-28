@@ -1,3 +1,4 @@
+import "./test-usage-events.ts"
 import assert from "node:assert/strict"
 import { providerTextEvidence } from "@mako/host/contracts/provider-failure"
 import { mock } from "node:test"

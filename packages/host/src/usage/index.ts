@@ -115,7 +115,7 @@ export function spendWatch(
   accountOf?: (conversation: string) => string | undefined,
 ): (event: HostEvent) => HostEvent | undefined {
   /** Live sessions mid-turn, by id, with the harness that is spending. */
-  const spending = new Map<string, string>()
+  const spending = new Map<string, { harness: string; name?: string }>()
   return (event) => {
     let ended: string | undefined
     let name: string | undefined
@@ -124,12 +124,16 @@ export function spendWatch(
     const status = session?.status
     if (event.type === "live-batch" && status) {
       const harness = event.batch.session?.harness ?? harnessOf(event.batch.id)
-      if (status === "running" && harness) spending.set(event.batch.id, harness)
-      else if (status !== "running") {
-        ended = spending.get(event.batch.id)
+      const launch = session.executionContext?.account
+      const started = spending.get(event.batch.id)
+      if (status === "running" && harness) {
+        name = started?.name ?? (launch?.kind === "configured" ? launch.name : accountOf?.(event.batch.id))
+        spending.set(event.batch.id, { harness, name })
+      } else if (status !== "running" && started) {
+        ended = started.harness
         spending.delete(event.batch.id)
-        if (ended) name = accountOf?.(event.batch.id)
-        if (ended) turnEnded?.(ended, status === "failed" && planRefused(session.error, session.failureEvidence), {
+        name = started.name ?? (launch?.kind === "configured" ? launch.name : accountOf?.(event.batch.id))
+        turnEnded?.(ended, status === "failed" && planRefused(session.error, session.failureEvidence), {
           conversation: event.batch.id,
           status,
           ...(status === "failed" && { limited: classifyProviderFailure(session.error, undefined, session.failureEvidence).kind === "rate-limited" }),

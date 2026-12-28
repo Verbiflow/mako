@@ -27,9 +27,11 @@ const start = performance.now()
 for (const harness of harnesses) {
   await Promise.all(names.map(name => usage.read(harness, name)))
   calls.length = 0
-  const watch = spendWatch(() => harness, (...args) => usage.spent(...args), undefined, undefined, () => "team")
+  let launched = "team"
+  const watch = spendWatch(() => harness, (...args) => usage.spent(...args), undefined, undefined, () => launched)
   const batch = (status: "running" | "ready") => watch({ type: "live-batch", batch: { id: "fixture", revision: 1, updates: [], sessionChanges: { status } } })
   batch("running")
+  launched = "other"
   const event = batch("ready")
   assert.ok(event?.type === "account-usage-spent")
   await Promise.all(names.map(name => usage.read(harness, name)))
