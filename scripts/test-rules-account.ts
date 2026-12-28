@@ -330,6 +330,12 @@ try {
   const remote = held.get(original)!
   const key = `shared:${PROJECT}`
   remote[key] = { value: "Late old reply.", at: ++clock, op: "late" }
+  remote["memory:late"] = { value: { ...old, scope: "folder", project: PROJECT }, at: ++clock, op: randomUUID() }
+  during = async () => { resolving = () => { scope = b } }
+  await follower().follow()
+  assert.deepEqual(layers(), { ...empty, you: "Organization." }, "an account switch during final project validation cannot apply another account's answer")
+  delete remote["memory:late"]
+  scope = a
   const next = "github.com/another/app/web"
   during = async () => { project = next }
   await follower().follow()
