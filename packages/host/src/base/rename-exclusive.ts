@@ -1,8 +1,9 @@
 import { randomUUID } from "node:crypto"
-import type { BigIntStats } from "node:fs"
+import { existsSync, realpathSync, type BigIntStats } from "node:fs"
 import { diskFiles } from "./physical-files.js"
 import { hostCommand } from "./host-command.js"
 import { basename, dirname, join, resolve, toNamespacedPath } from "node:path"
+import { fileURLToPath } from "node:url"
 import { getSystemErrorName } from "node:util"
 import { applyMacEntry } from "@mako/lazy/clone-file"
 import { onLinux, onMac, onWindows } from "./platform.js"
@@ -32,6 +33,29 @@ elif move is None:
 else:
     result = move(-100, os.fsencode(sys.argv[1]), -100, os.fsencode(sys.argv[2]), 1)
     print(ctypes.get_errno() if result else 0)`
+
+// The bundle preserves this module's URL. Never resolve an executable from the caller's cwd or PATH.
+export function macPublicationHelper(here = fileURLToPath(import.meta.url)): string | undefined {
+  const shipped = "/Contents/Resources/app.asar/node_modules/@mako/host/dist/base"
+  const base = dirname(here)
+  if (base.endsWith(shipped)) return join(base.slice(0, -shipped.length), "Contents/MacOS/mako-publish")
+  // Development bundles name the workspace link. A standalone npm installation has no checkout helper.
+  const local = base.endsWith("/node_modules/@mako/host/dist/base") && existsSync(base) ? realpathSync(base) : base
+  if (/\/packages\/host\/(src|dist)\/base$/.test(local)) return resolve(local, "../../../../build/mako-publish")
+  return undefined
+}
+
+async function publishMac(from: string, to: string, source: BigIntStats, parent: BigIntStats): Promise<void> {
+  const helper = macPublicationHelper()
+  // Older apps and unbuilt checkouts use the original exclusive move. Once launched, never try another path.
+  if (!helper || !existsSync(helper)) return applyMacEntry(from, to, { operation: "publish", source, parent })
+  const { stdout } = await hostCommand(helper, [
+    "publish-v1", resolve(from), basename(to), String(parent.dev), String(parent.ino), String(source.dev), String(source.ino),
+  ], { cwd: dirname(resolve(to)) })
+  if (stdout === "0\n") return
+  const code = /^[1-9]\d{0,2}\n$/.test(stdout) ? getSystemErrorName(-Number(stdout)) : "EIO"
+  throw Object.assign(new Error(`Cannot publish ${to} (${code}).`), { code })
+}
 
 // An older helper must never receive permission to move. A single ready byte
 // keeps capability negotiation and execution in the same process.
@@ -93,6 +117,7 @@ export const claimFiles = {
 
 async function applyEntry(operation: Operation, from: string, to: string, expected: BigIntStats, parent: BigIntStats): Promise<void> {
   const remove = operation === "remove"
+  if (onMac() && operation === "publish") return publishMac(from, to, expected, parent)
   if (onMac()) return applyMacEntry(from, to, { parent, source: expected, operation })
   let code = "ENOTSUP"
   if (onLinux()) {

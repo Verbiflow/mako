@@ -5,13 +5,16 @@ import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
 import { mock } from "node:test"
 import { processRunner } from "@mako/git/process-runner"
-import { publishStaged } from "@mako/host/base/rename-exclusive"
+import { macPublicationHelper, publishStaged } from "@mako/host/base/rename-exclusive"
 
 if (process.platform === "darwin") {
   const root = await mkdtemp(join(tmpdir(), "publication-"))
   const stage = join(root, "stage")
   const to = join(root, "-output")
   const helper = resolve(import.meta.dirname, "../build/mako-publish")
+  const app = join(root, "Mako.app/Contents")
+  assert.equal(macPublicationHelper(join(app, "Resources/app.asar/node_modules/@mako/host/dist/base/rename-exclusive.js")), join(app, "MacOS/mako-publish"))
+  assert.equal(macPublicationHelper(join(root, "unrelated/rename-exclusive.js")), undefined)
   const spawn = processRunner.spawn
   const calls: string[] = []
   let interrupt = ""
