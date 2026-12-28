@@ -215,6 +215,14 @@ through `more_tools` and `call_tool`, listed on demand. HTTP and SSE listings
 with request headers are measured separately because one URL can serve
 different grants.
 
+The fitter reserves 1,800 bytes for the two discovery tools, including the
+JSON-escaped server summary. `more_tools` shows up to 24 matches at a time.
+Repeat the same `words` and `server` with the returned numeric `cursor` for
+the next page. The total counts matches on reachable servers. A miss suggests
+a few names. Use the exact name as `words` and select its `server` for the
+full schema, including schemas too large for a search preview. `call_tool`
+still accepts the server, tool and arguments directly.
+
 `npm run bench:mcp-lazy -- --threads 7` stands in for that setup with pinned
 Claude Code against the scripted model: 7 idle sessions held 7 server
 processes, 542 MB (77 MB a Thread), before; none after. The first call, start
