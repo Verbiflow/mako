@@ -1,4 +1,6 @@
 import assert from "node:assert/strict"
+import { mock } from "node:test"
+import { FinStates } from "@mako/host/conversations/fin-states"
 import { randomUUID } from "node:crypto"
 import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
@@ -209,7 +211,13 @@ const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
       assert.ok(!("refused" in answer), JSON.stringify(answer))
     }
     await pause(500)
+    const readings = mock.method(FinStates.prototype, "childReading")
     const first = await world.agents.list(apex.caller, {})
+    const listedReads = readings.mock.callCount()
+    readings.mock.resetCalls()
+    await world.agents.status(apex.caller, {})
+    readings.mock.restore()
+    assert.deepEqual([listedReads, readings.mock.callCount()], [2, 2], "each tool reads each working Fin once")
     assert.ok("children" in first, JSON.stringify(first))
     assert.ok(first.children.every((strip) => strip.state.kind === "working" || strip.state.kind === "starting"), JSON.stringify(first.children.map((strip) => strip.state)))
     assert.equal(first.next, "Their reports wake you. End your turn or keep working; don't poll.", "a list of Fins at work says their reports wake you")
