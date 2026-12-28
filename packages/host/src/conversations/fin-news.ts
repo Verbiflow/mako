@@ -54,8 +54,11 @@ export function prepareNews(notes: LeadNotes, parent: string, child: string, req
     const batch = newsBatch(candidates.filter(note => !heard.has(note.id)))
     result.heard = candidates.filter(note => heard.has(note.id)).map(note => note.id)
     result.block = sharedBlock(batch.map(note => note.line))
-    if (!result.block || receipts.pending.some(item => item.request === request)) return false
-    receipts.pending.push({ request, block: namedUuid(result.block), ids: batch.map(note => note.id) })
+    if (!result.block) return false
+    // A retry can carry a different batch under the same request. Either version may reach the harness.
+    const block = namedUuid(result.block)
+    if (receipts.pending.some(item => item.request === request && item.block === block)) return false
+    receipts.pending.push({ request, block, ids: batch.map(note => note.id) })
     receipts.pending = receipts.pending.slice(-LIMIT)
     return true
   })
@@ -66,9 +69,10 @@ export function prepareNews(notes: LeadNotes, parent: string, child: string, req
 export function hearNews(notes: LeadNotes, child: string, request: string, text: string): void {
   if (!text.includes(SHARED_HEAD)) return
   update(notes, child, receipts => {
-    const attempt = receipts.pending.find(item => item.request === request)
-    if (!attempt || !text.split("\n\n").some(part => namedUuid(part) === attempt.block)) return false
-    receipts.pending = receipts.pending.filter(item => item !== attempt)
+    const blocks = new Set(text.split("\n\n").filter(part => part.startsWith(SHARED_HEAD)).map(namedUuid))
+    const attempt = receipts.pending.find(item => item.request === request && blocks.has(item.block))
+    if (!attempt) return false
+    receipts.pending = receipts.pending.filter(item => item.request !== request)
     receipts.heard = [...new Set([...receipts.heard, ...attempt.ids])].slice(-LIMIT)
     return true
   })

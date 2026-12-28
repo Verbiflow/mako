@@ -117,6 +117,20 @@ try {
   assert.equal(prepareNews(service(), parent, randomUUID(), "other", fresh).block, original)
   assert.doesNotMatch(readFileSync(`${service().path(child)}.receipts`, "utf8"), /apricot|plum|pear/)
 
+  // A refused send can reuse its request after another line arrives. Either prepared version may win.
+  for (const newer of [true, false]) {
+    const target = randomUUID()
+    const lines = ["- one", "- two"].map(line => ({ at, line }))
+    const firstBlock = prepareNews(service(), parent, target, "same", lines.slice(0, 1)).block
+    const secondBlock = prepareNews(service(), parent, target, "same", lines).block
+    hearNews(service(), target, "same", newer ? secondBlock : firstBlock)
+    hearNews(service(), target, "same", newer ? firstBlock : secondBlock)
+    assert.equal(prepareNews(service(), parent, target, "next", lines).block, newer ? "" : sharedBlock(["- two"]))
+  }
+  const learned = withSharedNotes(undefined, [note("gateway sockets green!")])
+  const broadcast = withSharedNotes(learned, [note("Gateway sockets green.", "everyone", "lead")])
+  assert.deepEqual(notesSince(broadcast, at - 1, "gateway sockets", "fin:b", ""), ["- Gateway sockets green."])
+
   const reports = new Map<string, AgentsReportInput[]>()
   const script: Script = async (turn) => {
     if (turn.text.includes("Port the icons, but keep the old names.") && turn.conversation === lead.conversation)

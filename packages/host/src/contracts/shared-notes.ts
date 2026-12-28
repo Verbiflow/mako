@@ -148,6 +148,12 @@ export function sharedBlock(lines: readonly string[]): string {
   return kept.length ? [SHARED_HEAD, ...kept].join("\n") : ""
 }
 
+/** A lead's broadcast supersedes an equivalent learned line, without changing the original on disk. */
+function preferBroadcast(notes: SharedNote[]): SharedNote[] {
+  const everyone = new Set(notes.filter(note => note.kind === "everyone").map(note => sameKey(note.text)))
+  return notes.filter(note => note.kind === "everyone" || !everyone.has(sameKey(note.text)))
+}
+
 /**
  * The notes a new Fin's brief carries: what every Fin is told, then those that share words with the brief, most first,
  * within a fixed size; never one the brief says itself. `path` closes them when there's more, where it can read it.
@@ -157,11 +163,10 @@ export function notesForBrief(file: string | undefined, brief: string, path?: st
   if (!notes.length) return []
   const said = sameKey(brief)
   const about = wordsOf(brief)
-  const unsaid = notes.filter((note) => !said.includes(sameKey(note.text)))
-  const everyone = new Set(unsaid.filter(note => note.kind === "everyone").map(note => sameKey(note.text)))
+  const unsaid = preferBroadcast(notes.filter((note) => !said.includes(sameKey(note.text))))
   const chosen = [
     ...unsaid.filter((note) => note.kind === "everyone"),
-    ...unsaid.filter((note) => !everyone.has(sameKey(note.text))).map((note) => ({ note, score: bearing(note.text, about) })).filter(({ score }) => score >= BEARS).sort((a, b) => b.score - a.score).map(({ note }) => note),
+    ...unsaid.filter((note) => note.kind !== "everyone").map((note) => ({ note, score: bearing(note.text, about) })).filter(({ score }) => score >= BEARS).sort((a, b) => b.score - a.score).map(({ note }) => note),
   ]
   const lines = within(chosen, BRIEF_CHARS)
   if (path && lines.length < unsaid.length) lines.push(`${unsaid.length - lines.length} more in ${path}`)
@@ -173,7 +178,7 @@ export function newsForFin(file: string | undefined, since: number, brief: strin
   if (!file) return []
   const about = wordsOf(brief)
   const said = sameKey(`${brief}\n${message}`)
-  const fresh = parseSharedNotes(file).flatMap(note => {
+  const fresh = preferBroadcast(parseSharedNotes(file)).flatMap(note => {
     if (note.at === undefined || note.at < since || note.by === from || note.kind === "files" || OWN.has(note.kind) || said.includes(sameKey(note.text))) return []
     if (note.kind !== "everyone" && bearing(note.text, about) < BEARS) return []
     return [{ at: note.at, line: saidLine(note) }]
