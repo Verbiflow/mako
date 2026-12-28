@@ -40,7 +40,7 @@ even when an imported login goes away. A name collision gets a fresh local name.
 organization or workspace identify a login across renewals. Codex requires both a user ID and a workspace ID.
 Two different saved keys remain distinct, even when they belong to the same email address.
 
-The source shares access and keeps its refresh token. It checks expiring access even while Settings is closed.
+By default the source shares access and keeps its refresh token. It checks expiring access even while Settings is closed.
 If the source is offline when access expires, that copy stops working until the source renews and shares access
 again. The receiving device reserves the pin after expiry. Only the same identity from the same enrollment
 can reclaim it.
@@ -604,5 +604,18 @@ Each computer publishes its own additions as a complete set. A write names the r
 proposes a new one. After a lost reply the next read shows whether that revision landed. A missing
 endpoint on an older gateway leaves imports alone. An empty set withdraws the sender’s copies.
 
-If the source stays offline past expiry, a rotating login becomes unavailable on the other computers
-until renewed access arrives. Cloud Threads still use their own sign-in and pin rules.
+### Offline renewal
+
+A source can separately approve offline renewal for an eligible named Claude or Codex login.
+The choice applies to the exact login on that enrollment. An imported copy, an existing machine grant,
+or merely turning on account sharing cannot authorize it. Cloud Threads still use their own sign-in and pin rules.
+
+The source stages the refresh token in encrypted storage, verifies the staged grant by reading it back,
+then replaces its own matching login with access alone under the provider’s locks. Only a second publication
+can activate renewal. A device asking for access near or after expiry can now get fresh access while the
+source is offline. The source checks both its local credential and the provider identity before applying
+renewed access on reconnect. No peer receives a refresh token.
+
+Turning renewal off withdraws the grant on the next successful publication. This can require a fresh
+sign-in because the local store no longer has a refresh token. If a refresh outcome is uncertain, the
+grant stays on hold. Sign in again to replace it. Older gateways continue with access-only sharing.
