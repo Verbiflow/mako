@@ -3184,8 +3184,9 @@ mode records that coverage gap explicitly, never as a successful zero-byte readi
 Other measurement failures still fail the check. The native sampler is test tooling,
 compiled with the installed Command Line Tools, not an application dependency.
 
-Native defaults need no catalogue. An explicit model requires a current listing,
-even when `nativeModelIds` keeps the selected ID unchanged.
+Native defaults need no catalogue. A new model choice requires a current listing.
+With `nativeModelIds`, an unchanged local session model can go back to its own
+provider for validation without another discovery process (see `docs/providers.md`).
 Option-bearing settings still require the provider's launch catalogue, and legacy
 preferences still need their authoritative option-name migration. Full default
 probes run behind that catalogue without mutating it. Account and real workspace

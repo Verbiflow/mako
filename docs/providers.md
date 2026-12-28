@@ -39,9 +39,15 @@ environment until that check finishes. An account switch drops the previous choi
 harness's labels for an explicitly selected model and effort while its login loads. Search stays local and keeps
 its query during discovery and retry. An unanswered bridge call expires after 45 seconds.
 
-A failed refresh leaves the saved models visible and marks their cache entry stale across restarts. The next
-explicit launch needs a current catalog with that model available. This includes native model IDs. OpenCode
-keeps its original `provider/model` ID after validation. A model-free start can still use native defaults.
+A failed refresh leaves saved models visible and marks their cache entry stale across restarts. A new model
+choice requires a current listing. A model-free start can use native defaults.
+
+A local session on a loader declaring `nativeModelIds` can keep its own model without another discovery
+process. The host matches the ID against its live session or the settings it recorded for a verified resume.
+OpenCode resolves `provider/model` when the turn runs, after plugins can register providers. Its Zen restriction
+still applies. Claude Code takes the model through its SDK. A pin must still be available. Options, new picks,
+moves, remote calls and agent calls require catalog validation. No client field can declare a native session ID.
+`scripts/test-opencode-settings.ts` checks both loaders and OpenCode's native model parser.
 Run `npx tsx scripts/bench-model-catalog.ts` for synthetic cold, warm, switch, restart, failure and search timings.
 
 Every harness's launch, and so every command its agent runs, starts from the person's login shell's `PATH`
