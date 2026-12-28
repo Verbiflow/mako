@@ -210,7 +210,9 @@ export interface CopyScan {
   suffix: Uint8Array
 }
 
-type Held = { copy: HeldCopy | null; readAt: number; used: number }
+type BackgroundCheck = { writing?: Promise<void> }
+
+type Held = { copy: HeldCopy | null; readAt: number }
 
 export class CopyReader {
   readonly #options: CopyReaderOptions
@@ -219,6 +221,8 @@ export class CopyReader {
   readonly #digest: (bytes: Uint8Array) => Promise<string>
   readonly #held = new Map<string, Held>()
   readonly #reading = new Map<string, { answer: Promise<HeldCopy | null>; minimum?: number }>()
+  #writing = Promise.resolve()
+  readonly #checks = new Map<string, BackgroundCheck>()
   readonly #reads = new Map<string, CopyRead>()
 
   constructor(options: CopyReaderOptions) {
@@ -238,7 +242,7 @@ export class CopyReader {
     const key = copyKey(device, harness, nativeId)
     const held = this.#held.get(key)
     if (held && !how.fresh && (!how.minimum || (held.copy?.manifest.through ?? 0) >= how.minimum) && this.#now() - held.readAt < READ_EVERY_MS) {
-      held.used = this.#now()
+      this.#remember(key, held)
       return Promise.resolve(held.copy)
     }
     const reading = this.#reading.get(key)
@@ -271,7 +275,7 @@ export class CopyReader {
       const hashes = currentVersions(unit.versions).flatMap(versionChunks)
       if (!hashes.length || hashes.length > 16_384) return null
       // What it reads is kept, under the store's bounds, so the next open reads only what changed.
-      await this.#keep(key, this.#manifestOf(head.through, currentVersions(unit.versions)), true)
+      await this.#publish(() => this.#keep(key, this.#manifestOf(head.through, currentVersions(unit.versions)), true))
       const { chunks } = await this.#chunks(remote, [hashes[0]!])
       const first = chunks.get(hashes[0]!)!
       const newline = first.indexOf(NEWLINE)
@@ -302,6 +306,13 @@ export class CopyReader {
 
   async #read(key: string, device: string, harness: string, nativeId: string, fresh: boolean): Promise<HeldCopy | null> {
     const began = this.#now()
+    // Supersede the old check without waiting for its network request. If it already
+    // started publishing, finish that write before reading the same key again.
+    const checking = this.#checks.get(key)
+    if (checking) {
+      this.#checks.delete(key)
+      if (checking.writing) await checking.writing.catch(() => undefined)
+    }
     const held = this.#held.get(key)?.copy
     const kept = held?.manifest ?? (await this.#store.manifest(key))
     // Opened from the store at once, where a newer one can be said once the account's word comes: a phone opening a
@@ -312,11 +323,16 @@ export class CopyReader {
         return undefined
       })
       if (opened) {
-        void this.#fromAccount(key, device, harness, nativeId, kept, this.#now())
+        const check: BackgroundCheck = {}
+        this.#checks.set(key, check)
+        void this.#fromAccount(key, device, harness, nativeId, kept, this.#now(), check)
           .then((copy) => {
-            if (copy?.manifest.chunks !== opened.manifest.chunks) this.#options.changed?.(device, harness, nativeId)
+            if (this.#checks.get(key) === check && copy?.manifest.chunks !== opened.manifest.chunks) this.#options.changed?.(device, harness, nativeId)
           })
           .catch((error: Error) => this.#log("warn", "a kept copy couldn't be checked against the account's", { device, harness, nativeId, error: error.message }))
+          .finally(() => {
+            if (this.#checks.get(key) === check) this.#checks.delete(key)
+          })
         return opened
       }
     }
@@ -332,7 +348,7 @@ export class CopyReader {
     copy.counting(fetched)
     await copy.ready()
     copy.counting(undefined)
-    this.#remember(key, copy)
+    this.#remember(key, { copy, readAt: this.#now() })
     const read: CopyRead = { ...fields, via: "kept", through: kept.through, size: kept.size, chunks: copy.chunkCount, fetched: fetched.chunks, fetchedBytes: fetched.bytes, ms: this.#now() - began, at: this.#now() }
     this.#reads.set(key, read)
     this.#log("info", "a copy was opened from what this device kept; the account's is read after", { ...read })
@@ -340,7 +356,7 @@ export class CopyReader {
   }
 
   /** The copy as the account holds it now; `kept`, what this store last read, answers when the account doesn't. */
-  async #fromAccount(key: string, device: string, harness: string, nativeId: string, kept: CopyManifest | undefined, began: number): Promise<HeldCopy | null> {
+  async #fromAccount(key: string, device: string, harness: string, nativeId: string, kept: CopyManifest | undefined, began: number, check?: BackgroundCheck): Promise<HeldCopy | null> {
     let manifest: CopyManifest | null
     let via: CopyRead["via"]
     let error: string | undefined
@@ -362,19 +378,31 @@ export class CopyReader {
       via = "kept"
       error = failure instanceof Error ? failure.message : String(failure)
     }
+    if (check && this.#checks.get(key) !== check) return null
     if (!manifest) {
-      this.#remember(key, null)
+      this.#remember(key, { copy: null, readAt: this.#now() })
       this.#log("info", "a copy was asked for that the account doesn't hold", { device, harness, nativeId, via })
       return null
     }
     const held = this.#held.get(key)?.copy
-    const copy = held && held.manifest.through === manifest.through && held.manifest.chunks === manifest.chunks ? held : new HeldCopy(manifest, (hashes) => this.#chunks(remote, hashes), (level, message, fields) => this.#log(level, message, { device, harness, nativeId, ...fields }))
+    const copy = held && held.manifest.through === manifest.through && held.manifest.chunks === manifest.chunks
+      ? held
+      : new HeldCopy(manifest, hashes => this.#chunks(remote, hashes),
+        (level, message, fields) => this.#log(level, message, { device, harness, nativeId, ...fields }), held ?? undefined)
     const fetched = { chunks: 0, bytes: 0 }
     copy.counting(fetched)
     await copy.ready()
     copy.counting(undefined)
-    this.#remember(key, copy)
-    await this.#keep(key, { ...manifest, readAt: this.#now() })
+    if (check && this.#checks.get(key) !== check) return null
+    this.#remember(key, { copy, readAt: this.#now() })
+    const writing = this.#publish(async () => {
+      // Another Session may evict the previous version during ready(). Check after
+      // downloading, with no other local eviction between the check and publication.
+      if (held && (await this.#store.manifest(key))?.chunks !== held.manifest.chunks) await copy.restore(this.#store)
+      await this.#keep(key, { ...manifest, readAt: this.#now() })
+    })
+    if (check) check.writing = writing
+    await writing
     const read: CopyRead = { device, harness, nativeId, via, through: manifest.through, size: manifest.size, chunks: copy.chunkCount, fetched: fetched.chunks, fetchedBytes: fetched.bytes, ms: this.#now() - began, at: this.#now(), ...trace.correlationId && { correlationId: trace.correlationId }, ...error && { error } }
     this.#reads.set(key, read)
     this.#log(via === "kept" ? "warn" : "info", via === "kept" ? "a copy was read from what this device kept: the account didn't answer" : "a copy was read", { ...read })
@@ -409,9 +437,18 @@ export class CopyReader {
     return chunks ? { through: after, chunks, size, readAt: this.#now() } : null
   }
 
-  #remember(key: string, copy: HeldCopy | null): void {
-    this.#held.set(key, { copy, readAt: this.#now(), used: this.#now() })
-    for (const [other] of [...this.#held].sort((left, right) => right[1].used - left[1].used).slice(HELD_COPIES)) if (other !== key) this.#held.delete(other)
+  #remember(key: string, held: Held): void {
+    // Map order distinguishes rapid switches even when the clock hasn’t advanced.
+    this.#held.delete(key)
+    this.#held.set(key, held)
+    if (this.#held.size > HELD_COPIES) this.#held.delete(this.#held.keys().next().value!)
+  }
+
+  /** Only changes to this reader’s saved manifests and evictions wait on each other. */
+  #publish(change: () => Promise<void>): Promise<void> {
+    const writing = this.#writing.then(change)
+    this.#writing = writing.catch(() => undefined)
+    return writing
   }
 
   /**
@@ -427,11 +464,13 @@ export class CopyReader {
 
   /** Lets go of the copies not opened for `keptFor` (`CopyReaderOptions.keptFor`): one Mako calls as it starts. */
   async tidy(): Promise<void> {
-    await this.#letGo()
+    await this.#publish(() => this.#letGo())
   }
 
   async #letGo(key?: string, orphans: readonly string[] = []): Promise<void> {
-    const all = (await this.#store.manifests()).sort((left, right) => right[1].readAt - left[1].readAt)
+    // Reserve the newest copy's space first, even when other timestamps tie it.
+    const all = (await this.#store.manifests()).sort((left, right) =>
+      Number(right[0] === key) - Number(left[0] === key) || right[1].readAt - left[1].readAt)
     const since = this.#options.keptFor === undefined ? -Infinity : this.#now() - this.#options.keptFor
     let bytes = 0
     const staying: CopyManifest[] = []
@@ -510,11 +549,13 @@ export class HeldCopy {
   #counted: { chunks: number; bytes: number } | undefined
   #filling: Promise<void> | undefined
 
-  constructor(manifest: CopyManifest, load: CopyChunks, log: CopyLog) {
+  constructor(manifest: CopyManifest, load: CopyChunks, log: CopyLog, previous?: HeldCopy) {
     this.manifest = manifest
     this.#hashes = versionChunks(manifest)
     this.#from = this.#hashes.length
-    this.#bodies = this.#hashes.map(() => undefined)
+    // A growing Session usually changes only the header and the last few chunks. Share
+    // immutable bytes at matching hashes, never the old header, line offsets or parsed text.
+    this.#bodies = this.#hashes.map((hash, index) => previous && previous.#hashes[index] === hash ? previous.#bodies[index] : undefined)
     this.#load = load
     this.#log = log
   }
@@ -544,6 +585,18 @@ export class HeldCopy {
     return this.#from === 0
   }
 
+  /** Restores only chunks this view already holds, including when the account is offline. */
+  async restore(store: CopyStore): Promise<void> {
+    for (let start = 0; start < this.#bodies.length; start += FILL_CHUNKS) {
+      const chunks = new Map<string, Uint8Array>()
+      for (let i = start; i < Math.min(start + FILL_CHUNKS, this.#bodies.length); i++) {
+        const body = this.#bodies[i]
+        if (body) chunks.set(this.#hashes[i]!, body)
+      }
+      if (chunks.size) await store.keepChunks(chunks)
+    }
+  }
+
   /** Counts what the reads from now fetch, into `into`; undefined stops. */
   counting(into: { chunks: number; bytes: number } | undefined): void {
     this.#counted = into
@@ -553,7 +606,8 @@ export class HeldCopy {
   async ready(): Promise<void> {
     if (this.#header) return
     const last = this.#hashes.length
-    await this.#hold([0, ...range(Math.max(0, last - this.tailChunks), last)])
+    const from = Math.max(0, last - this.tailChunks)
+    await this.#hold([0, ...range(from, last)])
     // A header longer than its first chunk (a long title): the chunks after it until its line ends.
     let through = 0
     while (!this.#bodies[through]!.includes(NEWLINE) && through + 1 < last) await this.#hold([++through])
@@ -561,7 +615,8 @@ export class HeldCopy {
     const end = head.indexOf(NEWLINE)
     this.#header = CopyHeaderSchema.parse(JSON.parse(decoder.decode(end < 0 ? head : head.subarray(0, end))))
     this.#total = this.#header.total
-    this.#indexTail()
+    // Even when the previous version was filled, only index the newest page on open.
+    this.#indexTail(from <= through + 1 ? 0 : from)
   }
 
   /** The entries ending before `before` (the newest when it isn't given), at most `limit`: chunks read back as far as it reaches. */
@@ -627,14 +682,14 @@ export class HeldCopy {
       const from = this.#from
       const to = Math.max(0, from - step)
       for (let at = to; at < from; at += RECORD_ASK_HASHES) await this.#hold(range(at, Math.min(from, at + RECORD_ASK_HASHES)))
-      this.#indexTail()
+      this.#indexTail(to === 1 ? 0 : to)
       step *= 2
     }
   }
 
   /** A fill and a page may finish in either order. Index only newly contiguous chunks, once, from the end. */
-  #indexTail(): void {
-    while (this.#from > 0 && this.#bodies[this.#from - 1]) {
+  #indexTail(until: number): void {
+    while (this.#from > until && this.#bodies[this.#from - 1]) {
       const chunk = --this.#from
       const body = this.#bodies[chunk]!
       this.#text = undefined
