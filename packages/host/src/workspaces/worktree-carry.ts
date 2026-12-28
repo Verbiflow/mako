@@ -501,21 +501,32 @@ function claimIdentity(info: BigIntStats): string {
 export async function recoverCarryClaim(checkout: string, claim: CarryClaim): Promise<void> {
   if (!claim.name.startsWith(".carry-claim-") || basename(claim.name) !== claim.name) throw new Error("Invalid carry claim folder.")
   const folder = join(dirname(checkout), claim.name)
-  const held = join(folder, "entry")
+  const lookup = async (path: string) => lstat(path, { bigint: true }).catch((error: NodeJS.ErrnoException) => {
+    if (error.code !== "ENOENT") throw error
+    return undefined
+  })
+  const directory = await lookup(folder)
+  if (!directory?.isDirectory() || claimIdentity(directory) !== claim.folder) return
+  // A prior recovery can itself have stopped between the private rename and unlink.
+  for (const name of await readdir(folder)) {
+    if (name !== "entry" && !name.startsWith("retiring-")) continue
+    const path = join(folder, name)
+    const current = await lookup(path)
+    if (!current?.isSymbolicLink() || claimIdentity(current) !== claim.link) continue
+    const isolated = join(folder, `retiring-${randomUUID()}`)
+    await renameExclusive(path, isolated, current, directory)
+    const captured = await lookup(isolated)
+    if (captured?.isSymbolicLink() && claimIdentity(captured) === claim.link) await diskFiles.unlink(isolated)
+  }
   try {
-    const directory = await lstat(folder, { bigint: true })
-    if (!directory.isDirectory() || claimIdentity(directory) !== claim.folder) return
-    const current = await lstat(held, { bigint: true }).catch((error: NodeJS.ErrnoException) => {
-      if (error.code !== "ENOENT") throw error
-      return undefined
-    })
-    if (current) {
-      if (!current.isSymbolicLink() || claimIdentity(current) !== claim.link) return
-      await diskFiles.unlink(held)
-    }
     await diskFiles.rmdir(folder)
   } catch (error) {
-    if (!(error instanceof Error && "code" in error && (error.code === "ENOENT" || error.code === "ENOTEMPTY"))) throw error
+    if (!(error instanceof Error && "code" in error && error.code === "ENOTEMPTY")) throw error
+    // A helper still running after its host exited may have installed the link since the listing.
+    for (const name of await readdir(folder)) {
+      const remaining = await lookup(join(folder, name))
+      if (remaining?.isSymbolicLink() && claimIdentity(remaining) === claim.link) throw error
+    }
   }
 }
 

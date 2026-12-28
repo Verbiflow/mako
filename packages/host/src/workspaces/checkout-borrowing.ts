@@ -1,10 +1,11 @@
 import { writeFileAtomically } from "@mako/lazy/atomic-file"
+import { z } from "zod"
 import { createHash } from "node:crypto"
 import { isAbsolute, join, relative } from "node:path"
 import type { Git } from "@mako/git"
 import type { BorrowAnswer, BorrowPush, Borrower, Grant, Kind, Mode, Need, Refusal, SourceAnswer, SourceAsk } from "@mako/protocol/borrow"
 import { LocalBorrowing, type LocalBorrowingOptions, type SourceFn } from "../base/local-borrowing.js"
-import { type CarryClaim, recoverCarryClaim, LINKED_MARK, bringFiles, carryFiles, withInstructionFiles, ignoredEntries, matchedEntries, type BringEntry, type BringReport, type Staged } from "./worktree-carry.js"
+import { recoverCarryClaim, LINKED_MARK, bringFiles, carryFiles, withInstructionFiles, ignoredEntries, matchedEntries, type BringEntry, type BringReport, type Staged } from "./worktree-carry.js"
 import { PROJECT_CHECKOUT_FILE } from "../contracts/thread-worktrees.js"
 import { readProjectRecipe, recipeFingerprint, type CarryEntry, type RecipeApprovalCheck } from "./thread-recipe.js"
 import { diskFiles } from "../base/physical-files.js"
@@ -72,7 +73,21 @@ type Owned = { path: string; dev: number; ino: number; born?: number; folder: bo
 const bornOf = (info: { birthtimeMs: number }): { born?: number } => (info.birthtimeMs > 0 ? { born: info.birthtimeMs } : {})
 
 /** A placement: the lease, where it landed and what Mako made there; `removing` once its removal has begun. */
-type Placed = { claim?: CarryClaim; lease: string; checkout: string; root: string; entry: string; link: boolean; thread: string; generation: number; removing?: true; placing?: true }
+const placements = z.lazy(() => z.array(z.object({
+  lease: z.string(), checkout: z.string(), root: z.string(), entry: z.string(), link: z.boolean(),
+  thread: z.string(), generation: z.number(), removing: z.literal(true).optional(), placing: z.literal(true).optional(),
+  claim: z.object({ name: z.string(), folder: z.string(), link: z.string() }).optional(),
+}).passthrough()))
+type Placed = z.infer<typeof placements>[number]
+
+/** Only a missing file means the broker has nothing recorded. An unreadable file may own live links. */
+async function recorded(path: string): Promise<string> {
+  try { return await diskFiles.readFile(path, "utf8") }
+  catch (error) {
+    if (error instanceof Error && "code" in error && error.code === "ENOENT") return "[]"
+    throw error
+  }
+}
 
 /** What the source says of an entry of a main checkout: a version from what it is now, never what it holds. */
 export async function checkoutSource(ask: SourceAsk): Promise<SourceAnswer> {
@@ -406,7 +421,7 @@ export class CheckoutBorrowing {
     const folder = this.borrowing.folder
     if (!folder) return this.#manifests.get(lease) ?? []
     // SAFETY: only #writeManifest writes it, whole and by rename, from survey().
-    return JSON.parse((await readFile(join(folder, "placed", `${lease}.json`), "utf8").catch(() => "")) || "[]") as Owned[]
+    return JSON.parse(await recorded(join(folder, "placed", `${lease}.json`))) as Owned[]
   }
 
   async #dropManifest(lease: string): Promise<void> {
@@ -493,8 +508,7 @@ export class CheckoutBorrowing {
   /** `#edit`, for a caller already holding the broker's lock. */
   async #editHeld<T>(change: (placed: Placed[]) => { keep: Placed[]; value: T } | Promise<{ keep: Placed[]; value: T }>): Promise<T> {
     const folder = this.borrowing.folder
-    // SAFETY: only this method writes the file, whole and by rename, under the folder's lock.
-    const placed = folder ? (JSON.parse((await readFile(join(folder, "placed.json"), "utf8").catch(() => "")) || "[]") as Placed[]) : this.#memory
+    const placed = folder ? placements.parse(JSON.parse(await recorded(join(folder, "placed.json")))) : this.#memory
     // A claim and its move share this lock. The next holder may have inherited a stopped move.
     let recovered = false
     for (const entry of placed) {
