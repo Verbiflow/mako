@@ -560,6 +560,17 @@ export function refreshAfterGap(id: string): void {
 /** Refreshes that must run again once the one in flight lands, over the window on screen by then, and why. */
 const rereads = new Map<string, LiveReadCause>()
 
+/** A notification can overtake the snapshot that opened this copy. Recheck focus
+ * after that read lands, and let the normal read choose the best available source. */
+export function refreshSelectedCopy(id: string): void {
+  const { activeKey, conversations } = acpStore.get()
+  const held = conversations[id]
+  if (activeKey !== id || held?.kind !== "live" || held.readRefusal || !document.hasFocus() || document.visibilityState !== "visible") return
+  if (fetching.has(id)) {
+    if (!rereads.has(id)) rereads.set(id, "copy-changed")
+  } else if (held.copy) void hydrateLive(id, false, false, false, "copy-changed")
+}
+
 function rereadLive(id: string, why: LiveReadCause): void {
   if (fetching.has(id)) rereads.set(id, why)
   else void hydrateLive(id, false, false, false, why)
@@ -813,6 +824,7 @@ export async function hydrateLive(id: string, quiet = false, checkHold = false, 
             stuck.delete(id)
             return
           }
+          if (queued === "copy-changed" && !waiting) return refreshSelectedCopy(id)
           if (acpStore.get().conversations[id]) void hydrateLive(id, false, false, false, queued ?? (waiting === "listing" ? "listing" : "behind"))
         }
         if (tries === 0) queueMicrotask(again)

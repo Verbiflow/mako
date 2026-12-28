@@ -195,7 +195,7 @@ type HostEventBody =
    * Conversations the account lists that this host doesn't run (another device's in the cloud): each listed as one is
    * at boot, unopened, or listed again as it changed. Opening one reads it where it runs.
    */
-  | { type: "live-listed"; summaries: LiveListing[]; ownerBack?: true }
+  | { type: "live-listed"; summaries: LiveListing[]; ownerBack?: true; copyChanged?: string }
   /** Conversations the account no longer lists here: gone from every window. */
   | { type: "live-unlisted"; ids: string[] }
   /**

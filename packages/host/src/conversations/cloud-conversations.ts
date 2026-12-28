@@ -1,3 +1,5 @@
+import { displayBinding } from "./copy-binding.js"
+import { SelectedCopies } from "./selected-copies.js"
 import type { MethodTable } from "../base/methods.js"
 import { absolutePath, insideOf } from "../base/path-style.js"
 import { pathInside, plainPath } from "../contracts/worktree-paths.js"
@@ -423,7 +425,7 @@ export type CloudConversationsOptions = {
 
 /** Copies another device keeps of its Sessions in the account (`ReadingCopies`), by that device, read here (`HostCatalog.copyPage`). */
 export type CloudCopies = {
-  page(device: string, harness: string, nativeId: string, before: number | undefined, limit: number): Promise<CopyPage | null>
+  page(device: string, harness: string, nativeId: string, before: number | undefined, limit: number, demand?: { scope: string; minimum?: number }): Promise<CopyPage | null>
 }
 
 /** What a conversation begun in a moved Thread reads and records of this Mac's Thread store. */
@@ -814,6 +816,7 @@ export class CloudConversations {
    */
   readonly #startedOn = new Map<string, number>()
   /** The windows' reads of copies, answered as every client answers them (`CopyHistory`). */
+  readonly #selected = new SelectedCopies()
   readonly #copyHistory = new CopyHistory()
   /** Never broadcast passive access changes for rows no window has opened. */
   readonly #openedHistory = new WeakSet<Entry>()
@@ -890,6 +893,7 @@ export class CloudConversations {
         if (readRefusal) this.refreshWorktrees()
         const entry = this.#entries.get(id)
         if (!entry) return
+        if (readRefusal) this.#selected.release(entry)
         const workspace = this.#workspaceReads.has(entry)
         if (workspace) this.#workspaceReads.set(entry, { refusal: readRefusal ? PEER_REFUSALS[readRefusal] : undefined })
         const restored = !readRefusal && this.#shownRefusals.delete(entry)
@@ -1114,6 +1118,7 @@ export class CloudConversations {
   }
 
   disconnected(client: string): void {
+    this.#selected.blur(client)
     this.#reading?.disconnected(client)
   }
 
@@ -1360,6 +1365,7 @@ export class CloudConversations {
     if (!id) return { handled: false }
     await this.start()
     if (id.startsWith(VIEW_PREFIX) && hostClient().startsWith(GATEWAY_CLIENT)) return this.#localView(channel, id, args)
+    if (channel === "mako:live-close" || channel === "mako:thread-watched" && !args[1]) this.#selected.blur(hostClient(), id)
     const entry = await this.#current(id)
     if (!entry) return { handled: false }
     if (here) return { handled: false, elsewhere: true }
@@ -1377,6 +1383,7 @@ export class CloudConversations {
       return { handled: true, value: await this.#offCall(entry, channel, args) }
     }
     if (channel === "mako:thread-watched") {
+      if (args[1] && entry.runtime && !entry.finOf && !hostClient().startsWith(GATEWAY_CLIENT)) this.#selected.focus(hostClient(), entry)
       if (!entry.capture && !(entry.runtime && (this.#peers.get(entry.runtime)?.off?.until ?? 0) > Date.now()))
         await this.#call(entry, channel, args, true)
       return { handled: true, value: undefined }
@@ -1948,6 +1955,7 @@ export class CloudConversations {
     const off = peer.off
     if (!off) return
     peer.off = undefined
+    this.#selected.reconcile()
     this.#reading?.reconnect(runtime.slice(2))
     off.checking?.abort()
     const summaries: LiveSummary[] = []
@@ -2216,19 +2224,52 @@ export class CloudConversations {
         await this.#afterRepair(reading, entry.conversationId)
         if (!reading.authorized(row)) throw changed()
       }
-      if (captured) return captured
+      if (captured) {
+        this.#selected.release(entry)
+        return captured
+      }
     }
     if (interrupted) throw interrupted
     if (entry.finOf?.finOf && !row?.rosterOnly) throw new Error(copyRefusals.none(entry.summary?.elsewhere ?? "Its computer"))
-    const device = entry.runtime.slice("d-".length)
-    const { nativeId, harness } = entry
+    const { nativeId, harness, runtime } = entry
+    const device = runtime.slice("d-".length)
+    const off = this.#peers.get(runtime)?.off
+    const enrollment = account.sessionEnrollment?.()
+    const owner = this.#accountId
+    const listed = session && this.#list.sessions().get(session)
+    const binding = owner && enrollment && listed && listed.nativeId === nativeId && listed.harness === harness && nativeId
+      ? displayBinding(owner, device, listed) : undefined
+    const client = hostClient()
+    // A relist may replace the row in place. Compare placement, enrollment and the
+    // actual outage across a network read.
+    const current = () => {
+      const now = session && this.#list.sessions().get(session)
+      return !!(owner && binding && now && this.#accountId === owner && account.sessionEnrollment?.() === enrollment &&
+        this.#waitingSession(entry) === session && this.#peers.get(runtime)?.off === off &&
+        (!reading || this.#continuable && (!row || reading.refusable(row) && !reading.denied(entry.conversationId))) &&
+        displayBinding(owner, device, now).tag === binding.tag)
+    }
+    const minimum = binding && this.#selected.minimum(entry, client, binding)
+    const scope = binding && enrollment && createHash("sha256").update(enrollment).update(binding.tag).digest("hex")
     const source: CopySource = { page: async (before, limit) => {
       const copies = this.#options.copies
       if (row?.rosterOnly || !copies || !nativeId || (this.#reading && !this.#continuable)) return null
-      const page = await copies.page(device, harness, nativeId, before, limit)
+      if (binding && !current()) throw new Error("This Session has changed. Open it again from its Thread.")
+      const demand = scope ? { scope, minimum: before === undefined ? minimum : undefined } : undefined
+      const page = await copies.page(device, harness, nativeId, before, limit, demand)
+      const drawn = page?.header.display
+      if (binding && (!current() || (drawn ? drawn.tag !== binding.tag || drawn.session !== binding.session :
+          demand?.minimum && page && (page.through ?? 0) >= demand.minimum)))
+        throw new Error("This Session has changed. Open it again from its Thread.")
       return page?.header.harness === harness && page.header.nativeId === nativeId ? page : null
     } }
     const page = await source.page(undefined, COPY_PAGE)
+    if (binding && off && account.watchDisplay && current() && !client.startsWith(GATEWAY_CLIENT) && !row?.rosterOnly && this.#options.copies) {
+      this.#selected.read(entry, {
+        binding, current, watch: account.watchDisplay, through: page?.through ?? 0,
+        changed: () => this.#options.emit(encodeRuntimeEvent({ type: "live-listed", summaries: [], copyChanged: entry.conversationId })),
+      }, minimum)
+    }
     if (this.#entries.get(entry.conversationId) !== entry || session !== this.#waitingSession(entry))
       throw new Error("This Session has changed. Open it again from its Thread.")
     if (!page && !entry.finOf && !(session && account.waitMessage && account.editWaiting && account.unwaitMessage)) {
@@ -2724,6 +2765,7 @@ export class CloudConversations {
    */
   dispose(): Promise<void> {
     this.#closed = true
+    this.#selected.close()
     this.#writes.close()
     clearTimeout(this.#listFailure?.wait?.timer)
     this.#suspendProjects()
@@ -3381,6 +3423,7 @@ export class CloudConversations {
     const row = this.#reading?.current(entry.conversationId)
     if (row) this.#reading?.remove(row)
     this.#entries.delete(entry.conversationId)
+    this.#selected.release(entry)
     for (const child of this.#entries.values()) if (child.finOf === entry) this.#forget(child)
     this.#copyHistory.released(entry.conversationId)
     this.#ended.delete(entry.conversationId)
@@ -4109,6 +4152,7 @@ export class CloudConversations {
     this.#waking = undefined
     for (const peer of this.#peers.values()) peer.off?.checking?.abort()
     this.#peers.clear()
+    this.#selected.reconcile()
     this.#lookups = new WeakMap()
   }
 
@@ -5156,6 +5200,7 @@ export class CloudConversations {
     this.#reading?.listed(everyRow, only, device => !!this.#list.quietSince(device), this.#views.active ? row => this.#views.project(row) : undefined)
     this.#reconcileFins()
     if (this.#list.known) this.#reading?.restored(everyRow, this.#completeListing && !this.#pendingCatalog.size && !undecided.size, this.#finIndex.suspended())
+    this.#selected.reconcile()
     if (this.#recent && !this.#awaitingRoster) this.#recentRows(rows, only)
     // A Session that moved (another device's to the cloud, or back) is listed where it runs now, never unlisted on the way.
     const relisted = new Set(listed.map((summary) => summary.session.id))

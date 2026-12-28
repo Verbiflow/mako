@@ -62,7 +62,7 @@ import { cloudAccountStore, heardAccountEvent, receivedAccount } from "@/state/c
 import { offerCloudProjects } from "@/state/cloud-projects"
 import { cloudTurnOn } from "@/state/cloud-turn-on"
 import { simulatorSetup } from "@/state/simulator-setup"
-import { applyLiveAhead, applyLiveBatch, refreshAfterGap, hydrateLiveSummaries, hydrateLive, refreshReconnectedOwner, retryLiveRead, listLive, markLiveOwnerDisconnected, unlistLive } from "@/state/live-recovery"
+import { applyLiveAhead, applyLiveBatch, refreshAfterGap, hydrateLiveSummaries, hydrateLive, refreshReconnectedOwner, retryLiveRead, refreshSelectedCopy, listLive, markLiveOwnerDisconnected, unlistLive } from "@/state/live-recovery"
 import { heldMessagesChanged, recoverPendingPrompts, restorePendingMessages } from "@/state/acp-queue"
 import { watchPendingMessages } from "@/state/message-outbox"
 import { createHook, createStore, shallowEqual } from "@/state/store"
@@ -552,6 +552,7 @@ function apply(event: HostEvent) {
     return
   }
   if (event.type === "live-listed") {
+    if ("copyChanged" in event && event.copyChanged) return refreshSelectedCopy(event.copyChanged)
     listLive(event.summaries, "ownerBack" in event && event.ownerBack === true)
     return
   }

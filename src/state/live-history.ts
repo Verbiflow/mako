@@ -36,7 +36,7 @@ export async function readLiveValue<T>(id: string, input: LiveHistoryRead, check
  * a person opening or retrying it, the link coming back, or what a batch said that this window couldn't merge.
  */
 export type LiveReadCause =
-  | "asked" | "open" | "retry" | "reconnect" | "superseded" | "stop" | "status-check" | "timed-out" | "after-read"
+  | "copy-changed" | "asked" | "open" | "retry" | "reconnect" | "superseded" | "stop" | "status-check" | "timed-out" | "after-read"
   | "gap" | "unplaced" | "stale" | "narrower" | "listed-again" | "listing" | "behind" | "permission"
   | "roster-unsealed" | "missed-batches" | "native-changed" | "moved" | "focus" | "inbox" | "send" | "pane"
   | "unhydrated" | "epoch" | "unread-form" | "history-changed" | "released-turns" | "base-changed" | "before-window"
