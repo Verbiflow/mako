@@ -428,6 +428,8 @@ try {
       ["a third name, in no commit", { "a.TXT": "third" }, "edited", "third"],
       ["a third name and another of the three, in no commit", { "a.TXT": "third", "A.txt": "new upper" }, "edited", { rename: ["A.txt", "a.TXT", "a.txt"] }],
       ["a third name in the commit, no longer staged", { "b.txt": "x" }, "edited", { rename: ["A.txt", "a.TXT", "a.txt"] }, { "a.TXT": "third" }, { "a.TXT": null }],
+      // Committing those two, the way out were they alone, would leave three tracked: renamed once is the one thing asked.
+      ["a third name and an edit, the other deleted, in no commit", { "a.TXT": "third", "A.txt": "new upper", "a.txt": null }, "edited", { rename: ["A.txt", "a.TXT", "a.txt"] }],
       ["one of two alike deleted", { "a.txt": null }, "edited", "alike", { "A.txt": "alike", "a.txt": "alike" }],
       ["a second name for one, in no commit", { "B.txt": "new" }, "edited", "lower"],
     ]

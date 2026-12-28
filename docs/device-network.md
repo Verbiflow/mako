@@ -768,7 +768,8 @@ Opening or revealing one of its files opens the copy here (`CloudFollow.here`).
   text. Only a file put back by hand and edited again with neither Git nor a capture between can't be told from an edit.
   The texts it names are held from Git's clean-up by a ref of the worktree's own.
 - Three names for one file are refused even on a Mac's disk (`checkShared`): `git add --all` fails in a checkout that
-  tracks them. Nothing is written, and the window offers to ask the agent there to rename all but one.
+  tracks them, and so would one that committed the two texts it can't hold beside a third name. Nothing is written, and
+  the window offers to ask the agent there to rename all but one.
 
 An older host writes such a plan back without its other root. The next one works it out again (`placedInCloud`); a root
 that is recorded goes first, since a repository can be renamed.

@@ -494,7 +494,9 @@ async function sharedLays(git: Git, checkout: string, env: RunOptions["env"], fr
     const texts = new Set(only.map((path) => next!.get(path)!.object))
     const onDisk = held.get(paths[0]!)
     // Untouched, a name this can't steer is as it was found; any other must have its one uncommitted text on disk.
-    if (texts.size > 1 && there.length > 2) throw new SharedNamesError(there)
+    // Committing them, the way out of two such texts, would leave Git here three names it tracks.
+    const tracked = paths.filter((path) => there.includes(path) || committed.some((tree) => tree.has(path)))
+    if (texts.size > 1 && tracked.length > 2) throw new SharedNamesError(tracked)
     if (texts.size > 1 || whole.has(key) && changed.length && texts.size && there.length > 1) throw new SharedTextsError(there)
     if (whole.has(key)) continue
     const kept = only[0]
