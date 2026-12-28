@@ -115,6 +115,8 @@ interface ShellLine {
   segments: ShellSegment[]
   /** A `while`, `until` or `for` loop on the line. */
   loop: boolean
+  /** A loop starts a silent follower on each timed read. */
+  tailTimer: boolean
 }
 
 const SEPARATORS = new Set([";", "&&", "||", "|", "&", "\n", "|&"])
@@ -230,6 +232,17 @@ function innerLine(argv: readonly string[], program: string): { line: string; sh
   return flag > 0 && argv.length > flag + 1 ? { line: argv.slice(flag + 1).join(" "), shell: powershell ? "powershell" : "posix" } : undefined
 }
 
+/** A timed read returns while the silent follower in its input process substitution keeps running. */
+function readsSilentTail(argv: string[], words: string[], open: number): boolean {
+  if (argv[0] !== "read" || argv.at(-2) !== "<" || argv.at(-1) !== "<") return false
+  if (!argv.some(word => /^-[a-zA-Z]*t(?:\d.*)?$/.test(word))) return false
+  if (basename(words[open + 1] ?? "") !== "tail" || words[open + 2] !== "-f" || words[open + 3] !== "/dev/null") return false
+  // Following another file as well can supply real input.
+  const next = words[open + 4]
+  if (next === "2>") return words[open + 5] === "/dev/null" && words[open + 6] === ")"
+  return next === ")" || ((next === "2>/dev/null" || next === "2>&1") && words[open + 5] === ")")
+}
+
 /**
  * A shell line as simple commands, each with the folder `cd` left it in and what it finds in its environment from the
  * line; `bash -c '…'` and `powershell -Command …` are read inside.
@@ -239,12 +252,14 @@ export function shellLine(line: string, cwd?: string, shell: CallShell = "posix"
   const words = powershell ? powershellWords(line) : shellWords(line)
   const segments: ShellSegment[] = []
   let loop = false
+  let loopDepth = 0
+  let tailTimer = false
   let folder = cwd
   let current: string[] = []
   // PowerShell's `$env:NAME=…` holds for the rest of the line.
   const set: Record<string, string> = {}
   const left: (string | undefined)[] = []
-  const close = (separator: string | undefined) => {
+  const close = (separator: string | undefined, index: number) => {
     let argv = current
     current = []
     const env = { ...set }
@@ -260,6 +275,7 @@ export function shellLine(line: string, cwd?: string, shell: CallShell = "posix"
       if (SHELL_KEYWORDS.has(first!) || first === ")") argv = argv.slice(1)
       else if (LOOP_WORDS.has(first!)) {
         loop = true
+        loopDepth += 1
         argv = first === "for" || first === "foreach" ? [] : argv.slice(1)
       } else if (ASSIGNMENT.test(first!)) {
         const at = first!.indexOf("=")
@@ -273,8 +289,10 @@ export function shellLine(line: string, cwd?: string, shell: CallShell = "posix"
         argv = argv.slice(1)
       } else break
     }
+    if (argv[0] === "done" && loopDepth) loopDepth -= 1
     if (argv[0] === "done" || argv[0] === "fi" || argv[0] === "}" || argv[0] === "esac") argv = []
     if (!argv.length) return
+    if (!powershell && loopDepth && separator === "(" && readsSilentTail(argv, words, index)) tailTimer = true
     if (FOLDER_IN.has(argv[0]!.toLowerCase())) {
       const target = argv.slice(1).find((word) => !word.startsWith("-"))
       if (/^push/i.test(argv[0]!)) left.push(folder)
@@ -289,21 +307,23 @@ export function shellLine(line: string, cwd?: string, shell: CallShell = "posix"
     if (inner) {
       const nested = shellLine(inner.line, folder, inner.shell, depth + 1)
       loop ||= nested.loop
+      if (nested.tailTimer) tailTimer = true
       for (const segment of nested.segments) segments.push({ ...segment, env: { ...env, ...segment.env }, background: segment.background || background })
       return
     }
     segments.push({ argv, env, ...(folder !== undefined && { cwd: folder }), background })
   }
-  for (const word of words) {
+  for (let index = 0; index < words.length; index += 1) {
+    const word = words[index]!
     if (SEPARATORS.has(word) || word === "(" || word === ")") {
-      close(word)
+      close(word, index)
       continue
     }
     current.push(word)
   }
-  close(undefined)
+  close(undefined, words.length)
   if (words.includes("disown")) for (const segment of segments) segment.background = true
-  return { segments, loop }
+  return { segments, loop, tailTimer }
 }
 
 /** A program's own name: its folder, and Windows' end of it (`gh.exe`, `npm.cmd`), say nothing more. */
@@ -465,6 +485,10 @@ export function routeShellCall(thread: CallThread, call: { command: string; cwd?
   const findings: Finding[] = []
   const n = names
   const overridden = line.segments.some((segment) => segment.env.MAKO_NATIVE === "1")
+  if (line.tailTimer) {
+    const wait = exactCall(n, "wait", { on: [{ passes: "<what the loop checks>" }] })
+    return { kind: "deny", family: "polling", rule: "sleep-loop", message: `Each timed read leaves another tail process running. Call ${wait} and end your turn. Mako wakes you when the check passes.` }
+  }
   const sleeps = line.segments.map((segment) => sleepSeconds(segment.argv))
   // A loop of short sleeps polling something else (a server coming up) is a readiness check, which stays a note.
   if (line.loop && line.segments.some((segment) => basename(segment.argv[0]!) === "sleep")) {
