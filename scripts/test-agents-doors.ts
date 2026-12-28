@@ -133,7 +133,9 @@ try {
     for (const tool of visible) {
       const schema = listed[door]!.find((listedTool) => listedTool.name === tool.mcp.name)!.inputSchema
       const fields = generatedFields(tool)
-      assert.deepEqual(Object.keys(schema.properties ?? {}).sort(), fields.names, `${door}'s ${tool.mcp.name} takes its host call's fields`)
+      // A cursor belongs to the MCP grant and must never become a host list argument.
+      const expected = tool.verb === "list" ? [...fields.names, "cursor"].sort() : fields.names
+      assert.deepEqual(Object.keys(schema.properties ?? {}).sort(), expected, `${door}'s ${tool.mcp.name} takes its host fields and any MCP continuation`)
       assert.deepEqual([...(schema.required ?? [])].sort(), fields.required.filter((field) => field !== "clientKey"), `${door}'s ${tool.mcp.name} requires what its host call requires, but a key, which Mako makes`)
     }
   }
