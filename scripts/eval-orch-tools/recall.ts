@@ -138,9 +138,10 @@ export async function proveRecall(stub: StubMako) {
       }
     })
   }
+  const traces = []
   for (const test of recallCases) {
     const sample = await scripted(test)
-    assert.deepEqual(grade(test, sample), [])
+    traces.push({ test, sample })
     assert.equal(sample.recall.calls, 1)
     assert.ok(sample.recall.firstCallMs !== undefined && sample.recall.firstCallMs + sample.recall.lookupMs[0]! <= sample.recall.elapsedMs)
   }
@@ -152,7 +153,7 @@ export async function proveRecall(stub: StubMako) {
   assert.deepEqual(grade(excluded!, await scripted(excluded!, 1, sibling)), ["incorrect answer", "sibling leakage"])
   assert.deepEqual(grade(absent!, await scripted(absent!, 1, "BIRD-101")), ["incorrect answer"])
   assert.deepEqual(grade(absent!, await scripted(absent!, 1, "UNKNOWN", "Orchid")), ["missing evidence"])
-  console.log("Recall fixture: 3 scripted cases passed, 7 deliberate failures detected, model choice unmeasured")
+  return traces
 }
 
 export function summary(results: import("./cases.ts").CaseResult[]) {

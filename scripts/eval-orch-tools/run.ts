@@ -152,11 +152,11 @@ async function gitHistory(project: string): Promise<void> {
 }
 
 /** Two samples, and a third when they disagree. */
-async function sampled(run: () => Promise<Sample & { seconds?: number; tokens?: { input: number; output: number } }>, orchCase: OrchCase) {
+async function sampled(run: () => Promise<Sample & { seconds?: number; tokens?: { input: number; output: number } }>, orchCase: OrchCase, wanted = samplesWanted) {
   const passes: boolean[] = [], failures: string[][] = [], samples: Sample[] = [], errored: string[] = []
   const tokens = { input: 0, output: 0 }
   let seconds = 0
-  while (passes.length + errored.length < samplesWanted || needsThird(passes)) {
+  while (passes.length + errored.length < wanted || needsThird(passes)) {
     const began = Date.now()
     // A sample that errors (a turn that didn't settle) is left out; the others still count.
     const outcome = await run().catch((error: Error) => error)
@@ -225,7 +225,16 @@ try {
   assert.ok(described.tools.some((tool) => tool.name === "thread_move"), "the mako server lists thread_move")
   assert.match(described.instructions, /^thread_move: /m, "the mako server says what thread_move is for")
   if (recallEval && flag("--dry-run")) {
-    await recallEval.proveRecall(stub)
+    const results: CaseResult[] = []
+    for (const { test, sample } of await recallEval.proveRecall(stub)) {
+      const graded = await sampled(async () => sample, test, 1)
+      assert.deepEqual(graded.failures, [[]])
+      results.push({ id: test.id, area: test.area, kind: test.kind, harness: "scripted", model: "fixture", routing: "on", ...graded })
+    }
+    const rows = recallEval.summary(results).slice(2)
+    assert.equal(rows.length, 3)
+    for (const row of rows) assert.ok(row.includes("| 1/1 | 0 | 1/1 | 0/1 | 0/1 |"))
+    console.log("Recall fixture: 3 scripted cases passed, 7 deliberate failures detected, model choice unmeasured")
   } else if (heldOut) {
     const { runHeldOut } = await import("./held-out.ts")
     await runHeldOut({ described, ids: list("--case"), out, dry: flag("--dry-run"), live: list("--live"),
