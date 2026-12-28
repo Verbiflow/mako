@@ -489,6 +489,8 @@ export interface AgentsSendInput {
   clientKey: string
 }
 export interface AgentsSent {
+  /** Between hosts only. Identities from the offered window previously taken on the receiving host. */
+  heardNews?: string[]
   /** How this local message reached its Fin. A fresh session carries the existing Thread's transcript. */
   continuity?: "reuse" | "reopen" | "fresh" | "pending" | "uncertain"
   child: string

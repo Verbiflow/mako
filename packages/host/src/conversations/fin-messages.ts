@@ -25,7 +25,7 @@ import type { FinIndex } from "./fin-index.js"
 import type { FinRows } from "./fin-rows.js"
 import type { FinCallers } from "./fin-callers.js"
 import type { FinHandoffs } from "./fin-handoff.js"
-import { prepareNews } from "./fin-news.js"
+import { newsId, prepareNews } from "./fin-news.js"
 import type { FinNotes } from "./fin-notes.js"
 import { asHost, type ThreadReach } from "./thread-reach.js"
 import type { PlacedFins } from "./placed-fins.js"
@@ -103,6 +103,8 @@ export class FinMessages {
   private readonly rows: FinRows
   private readonly callers: FinCallers
   private readonly handoffs: FinHandoffs
+  /** A hint only. After a restart the device running the Fin still filters against its durable receipts. */
+  private readonly heardAway = new Map<string, Set<string>>()
   private readonly notes: FinNotes
   private readonly reach: ThreadReach
   private readonly placed: PlacedFins
@@ -282,8 +284,8 @@ export class FinMessages {
     if (open.length) text = `${text}\n\n${closesNote(open)}`
     this.placed.toldBy(apex, edge, true)
     if (input.note?.trim() && !edge.remote) this.deps.notes?.add(edge.parent, [{ kind: "everyone", at: this.now(), by: "lead", text: input.note }])
-    const news = this.deps.notes ? prepareNews(this.deps.notes, edge.parent, edge.child, request, carriedNews ?? this.notes.news(edge, text)) : ""
-    if (news) text = `${text}\n\n${news}`
+    const news = this.deps.notes ? prepareNews(this.deps.notes, edge.parent, edge.child, request, carriedNews ?? this.notes.news(edge, text)) : undefined
+    if (news?.block) text = `${text}\n\n${news.block}`
     const pictures = pictureNote(attachments)
     if (pictures) text = `${text}\n\n${pictures}`
     const full = this.handoffs.fullNote(edge, input)
@@ -292,6 +294,7 @@ export class FinMessages {
     this.placed.heardFrom(apex, edge)
     if (full) this.handoffs.told(edge)
     const answer: AgentsSent = { child: edge.child, name: edge.name, request, ...sent, hears: sent.hears + full, ...(closes.length && !sent.deduped && { closes }) }
+    if (carriedNews && news?.heard.length) answer.heardNews = news.heard
     this.sent.set(op, answer)
     if (sent.delivery === "steer") this.steered.set(request, { text, attachments })
     if (input.forward) this.routes.forwarded += 1
@@ -320,7 +323,10 @@ export class FinMessages {
     const carried = why ? [] : await carriedFiles([...persons, ...files])
     // The person's words are theirs alone: what Mako adds goes beneath the lead's.
     // Older hosts ignore news and still get a bounded block. A newer one selects against its own receipts.
-    const news = input.peer ? [] : this.notes.news(edge, input.text ?? "")
+    // One batch may already have arrived since the last reply. Offer two, so this message can carry the next.
+    const heard = this.heardAway.get(edge.child)
+    const fresh = input.peer ? [] : this.notes.news(edge, input.text ?? "")
+    const news = fresh.filter(note => !heard?.has(newsId(edge.parent, note))).slice(0, 6)
     const fallback = input.text?.trim() ? sharedBlock(newsBatch(news).map(note => note.line)) : ""
     const { answer: sent, epoch } = await this.placed.touchPlaced<AgentsSent>(apex, edge, "mako:agents-send", { ...input, files: undefined, ...(carried.length && { carried }), ...(news.length && { news }), ...(fallback && { text: `${input.text}\n\n${fallback}` }), to: edge.child }, "deliver a message", asked && ownWords(asked))
     if ("refused" in sent) {
@@ -331,6 +337,16 @@ export class FinMessages {
         if (kept) this.rows.childMoved(kept, false)
       }
       return refuse(op, sent.refused, sent.why)
+    }
+    if (Array.isArray(sent.heardNews)) {
+      const confirmed = new Set(sent.heardNews)
+      const known = this.heardAway.get(edge.child) ?? new Set<string>()
+      for (const note of news) {
+        const id = newsId(edge.parent, note)
+        if (confirmed.has(id)) known.add(id)
+      }
+      this.heardAway.set(edge.child, new Set([...known].slice(-300)))
+      delete sent.heardNews
     }
     if (why && persons.length) sent.hears = `${sent.hears} What the person attached (${persons.map((file) => file.name).join(", ")}) didn't go: ${why}`
     this.sent.set(op, sent)

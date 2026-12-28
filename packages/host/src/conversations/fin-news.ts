@@ -39,20 +39,27 @@ function update(notes: LeadNotes, child: string, change: (receipts: Receipts) =>
   }
 }
 
-export function prepareNews(notes: LeadNotes, parent: string, child: string, request: string, fresh: readonly { at: number; line: string }[]): string {
-  if (!fresh.length) return ""
-  const candidates = fresh.map(({ at, line }) => ({ line, id: namedUuid(JSON.stringify([parent, at, line])) }))
-  let block = ""
+type Candidate = { at: number; line: string }
+
+export function newsId(parent: string, note: Candidate): string {
+  return namedUuid(JSON.stringify([parent, note.at, note.line]))
+}
+
+export function prepareNews(notes: LeadNotes, parent: string, child: string, request: string, fresh: readonly Candidate[]): { block: string; heard: string[] } {
+  const result = { block: "", heard: new Array<string>() }
+  if (!fresh.length) return result
+  const candidates = fresh.map(note => ({ line: note.line, id: newsId(parent, note) }))
   update(notes, child, receipts => {
     const heard = new Set(receipts.heard)
     const batch = newsBatch(candidates.filter(note => !heard.has(note.id)))
-    block = sharedBlock(batch.map(note => note.line))
-    if (!block || receipts.pending.some(item => item.request === request)) return false
-    receipts.pending.push({ request, block: namedUuid(block), ids: batch.map(note => note.id) })
+    result.heard = candidates.filter(note => heard.has(note.id)).map(note => note.id)
+    result.block = sharedBlock(batch.map(note => note.line))
+    if (!result.block || receipts.pending.some(item => item.request === request)) return false
+    receipts.pending.push({ request, block: namedUuid(result.block), ids: batch.map(note => note.id) })
     receipts.pending = receipts.pending.slice(-LIMIT)
     return true
   })
-  return block
+  return result
 }
 
 /** Only a block actually taken on this request counts. Editing it out or canceling leaves every line eligible. */
