@@ -1,6 +1,7 @@
 import assert from "node:assert/strict"
 import { AdmissionRefusedError, HostCallTimeoutError, OwnerUnavailableError } from "@mako/host/contracts/host-connection"
 import type { HeldWrite, WriteOf } from "@mako/host/contracts/held-writes"
+import type { LiveHistoryRead, LiveHistorySnapshot } from "@mako/host/contracts/live-history"
 import { copySnapshot } from "@mako/host/contracts/copy-history"
 import { setImmediate as turn } from "node:timers/promises"
 import { createElement } from "react"
@@ -178,6 +179,40 @@ async function through(what: string, id: string, act: () => void | Promise<void>
   answer = undefined
   letGoLive(id, () => removeAcpConversation(id))
 }
+
+// The first saved page stays off screen until an independent read confirms it or gives a better answer.
+for (const outcome of ["confirmed", "updated", "owner", "unlisted", "legacy"]) {
+  const id = "copy-" + outcome
+  const token = crypto.randomUUID()
+  const page = { ...snapshot(id, "copy-200", 200), copy: { at: 200 },
+    history: { token, blockStart: 0, blockEnd: 0, turnStart: 0, earlierRequests: [], before: null } }
+  recovery.applyLiveSnapshot({ ...snapshot(id, "copy-100", 100), copy: { at: 100 } })
+  const confirm = Promise.withResolvers<LiveHistorySnapshot>()
+  const asked: LiveHistoryRead[] = []
+  const bridge = { ...legacy, liveRead: async (_id: string, input: LiveHistoryRead) => {
+    asked.push(input)
+    const data = JSON.stringify(asked.length === 1 ? page : await confirm.promise)
+    return { record: token, offset: 0, data, next: null, total: data.length }
+  } }
+  Object.assign(globalThis.window, { mako: bridge })
+  await recovery.hydrateLive(id, false, false, false, "copy-changed")
+  await settle()
+  assert.equal(held(id)?.revision, 100)
+  assert.equal(asked.length, 2)
+  const second = asked[1]
+  assert.ok(second?.kind === "snapshot" && second.why === "unplaced")
+  assert.equal(second.confirmCopy, token)
+  assert.equal(second.epoch, "copy-100")
+  if (outcome === "unlisted") recovery.unlistLive([id])
+  confirm.resolve(outcome === "owner" ? { ...snapshot(id, "", 1), epoch: undefined }
+    : outcome === "updated" ? { ...snapshot(id, "copy-201", 201), copy: { at: 201 } }
+    : outcome === "legacy" ? page : { kind: "unchanged", token, epoch: "copy-200", revision: 200 })
+  await settle()
+  assert.equal(held(id)?.revision, outcome === "owner" ? 1 : outcome === "updated" ? 201 : outcome === "unlisted" ? undefined : 200, outcome)
+  assert.equal(asked.length, 2)
+  recovery.unlistLive([id])
+}
+Object.assign(globalThis.window, { mako: legacy })
 
 // A stale approval button can outlive its owner. A copy has no permission and never sends a choice.
 {

@@ -355,6 +355,20 @@ While a first read is in flight, a change to the list of Fins alone can update t
 sidebar without restarting that read. The owner, placement and live version must still
 match. A reconnect requires confirmation again.
 
+A change notice for the selected account copy can bring a page from an epoch the window
+cannot order against its current view. The window keeps that page off screen and asks again.
+The second read checks the owner and access as usual. If the same desktop window asks over
+the same range, the host can confirm the pending view with a short `unchanged` answer.
+It checks the original outage and compares a digest of the enrollment scope, display binding,
+committed sequence and full captured head, including the waiting queue. An equal timestamp
+alone cannot confirm the page. The window checks the token, epoch and revision and applies
+the usual retirement and ordering checks before displaying it. A returning owner can replace
+the copy even without an epoch.
+
+The optional `confirmCopy` field needs no wire version change. The desktop removes it before
+asking the owner, older hosts ignore it, and the answer uses the existing history format.
+An older window never requests confirmation of a pending view.
+
 Returning to a loaded Thread can skip that check when its live view token, epoch and revision
 match a confirmed answer on the same uninterrupted numbered subscription. A Fin also needs
 its original parent and roster evidence. This is a desktop selection hint, stripped before
