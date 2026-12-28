@@ -64,6 +64,8 @@ test("open Fins, an uncertain device and work in another Session keep the Thread
   const read = () => restActivity(item, acpStore.get(), EMPTY_FOLD, times)
   listLive([summary])
   assert.equal(read(), old)
+  listLive([{ ...summary, hasSessionQuestions: true, revision: ++summary.revision }])
+  assert.equal(read(), undefined, "a saved question still needs an answer")
   for (const kind of ["working", "needs", "idle", "failed", "queued"]) {
     const children = { total: 1, working: 0, needs: 0, queued: 0, idle: 0, failed: 0, done: 0, [kind]: 1 }
     listLive([{ ...summary, children, revision: ++summary.revision }])

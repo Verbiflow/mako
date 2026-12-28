@@ -17,9 +17,10 @@ interface Row {
 // Session, including one whose unread answer isn't the folded row's leading status.
 function quietActivity(row: ProjectRow, state: AcpState, statuses?: Readonly<Record<string, ThreadStatus>>): number | undefined {
   const live = "path" in row ? acpForThread(state, row) : state.conversations[row.key]
-  if (live && (live.kind === "starting" || live.permission || live.waitingOn || live.waitingFor ||
+  if (live && (live.kind === "starting" || live.permission || live.waitingOn || live.waitingFor || live.turnWait ||
+    live.control?.questions?.length || (!live.hydrated && live.hasSessionQuestions) || live.readRefusal ||
     live.quietSince !== undefined || live.copy || live.sending || live.canceling || live.pendingPrompts?.length ||
-    live.queued.length || live.session.status === "running" || live.session.status === "starting" ||
+    live.queued.length || (live.session.status === "failed" && !live.failureSeen) || live.session.status === "running" || live.session.status === "starting" ||
     live.requests?.at(-1)?.status === "uncertain" || live.session.connection === "disconnected")) return
   if ("path" in row) {
     let reviewed = 0
