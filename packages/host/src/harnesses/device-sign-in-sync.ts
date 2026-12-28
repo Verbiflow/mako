@@ -33,10 +33,13 @@ export class DeviceSignInSync {
     if (await this.local.apply([])) this.#changed()
   }
 
-  async withdraw(): Promise<void> {
+  async withdraw(hasGrants = false): Promise<void> {
     const held = await this.#store.deviceSignIns("mine")
     // Also fence an in-flight first publication that hasn't reached the gateway yet.
-    if (held) await this.#publish(held.mine, [], held.renewals ? [] : undefined)
+    // The mine-only route predates negotiation. A persisted grant proves support even
+    // when this response omits the capability, including after a restart.
+    if (!held && hasGrants) throw new Error("Cannot confirm withdrawal")
+    if (held) await this.#publish(held.mine, [], hasGrants || held.renewals ? [] : undefined)
   }
 
   async check(

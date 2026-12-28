@@ -611,7 +611,7 @@ export class CloudSignInSync {
     } else {
       this.#machineEnrollment = undefined
       this.#deviceEnrollment = undefined
-      this.#offline.receipts = []
+      for (const receipt of this.#offline.receipts) if (receipt.enrollment === enrollment) receipt.withdrawing = true
       this.#offline.reset()
       this.#rest()
       if (enrollment) {
@@ -646,8 +646,9 @@ export class CloudSignInSync {
     try {
       await this.#saving
       if (this.#devices && this.#deviceWithdrawal !== enrollment) {
-        await this.#devices.withdraw()
+        await this.#devices.withdraw(this.#offline.receipts.some(row => row.enrollment === enrollment))
         if (!this.#sameCheck()) return
+        if (this.#offline.confirmed(enrollment, [])) await this.#save()
         this.#deviceWithdrawal = enrollment
       }
       // A revoked compute grant cannot prevent a device withdrawal. Keep the machine work pending for a later grant.

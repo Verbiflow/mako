@@ -53,9 +53,9 @@ const make = () => new CloudSignInSync({
       }] }
     }, put: forbidden, remove: forbidden, putAccount: forbidden, removeAccount: forbidden,
     share: forbidden, pull: forbidden, refresh: forbidden, join: forbidden, takeKey: forbidden, disconnect: async () => { released = true },
-    deviceSignIns: async () => {
+    deviceSignIns: async known => {
       if (failRead) throw new Error("Offline")
-      return { mine, revision: mine, peers: [], ...(compatible && { renewals: structuredClone(renewals) }) }
+      return { mine, revision: mine, peers: [], ...(compatible && known !== "mine" && { renewals: structuredClone(renewals) }) }
     },
     publishDeviceSignIns: async write => {
       if (!compatible && write.renewals !== undefined) legacyRenewals = true
@@ -157,6 +157,20 @@ try {
   enrolled = "another"
   await sync.setOfflineRenewal(prior.approval, true)
   assert.equal(staged, 1)
+  enrolled = "first"
+  const again = (await sync.check()).offlineRenewals?.[0]
+  assert.ok(again)
+  assert.ok((await sync.setOfflineRenewal(again.approval, true)).offlineRenewals?.[0]?.enabled)
+  const globalBefore = withdrawals
+  failRead = true
+  await assert.rejects(sync.share(false), /Reconnect/)
+  sync.stop()
+  sync = make()
+  failRead = false
+  await sync.check()
+  assert.equal(withdrawals, globalBefore + 1, "mine-only read still withdraws known grants explicitly")
+  assert.equal(renewals.length, 0)
+  await sync.share(true, enrollment)
   sync.stop()
   const pending = chainFingerprint(randomUUID())
   const other = chainFingerprint(randomUUID())
@@ -183,7 +197,6 @@ try {
   reachable = true
   await sync.check()
   assert.ok(released)
-  assert.ok(withdrawals >= 2, "global withdrawal also explicitly releases the renewal set")
   assert.equal(capability.usageProbes?.mayRefresh?.(machineGrant), true)
   console.log("ok  machine ownership survives offline withdrawal and restart until disconnect")
   console.log("ok  explicit grant, old gateway, replacement, lost reply, restart, owner CAS, hold, withdrawal and enrollment")
