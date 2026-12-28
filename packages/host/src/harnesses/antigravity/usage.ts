@@ -147,11 +147,13 @@ export function parseAgyUsage(stdout: string): AgyUsageReading {
 type AgyUsageRun = { stdout: string } | { failed: string; stderr: string }
 
 /** `agy usage --json` under the account's environment, with agy's own updater held back: Mako installs agy's updates. */
-export function runAgyUsage(executable: string, env: NodeJS.ProcessEnv): Promise<AgyUsageRun> {
+export async function runAgyUsage(executable: string, env: NodeJS.ProcessEnv, claim?: () => Promise<boolean>): Promise<AgyUsageRun> {
   // A sealed host reads no account's usage unless agy's model is a stand-in, outside the user's own home.
   try { assertSealedSpawn(executable, ["usage", "--json"], env, homedir()) } catch (refusal) {
-    return Promise.resolve({ failed: refusal instanceof Error ? refusal.message : String(refusal), stderr: "" })
+    if (claim) throw refusal
+    return { failed: refusal instanceof Error ? refusal.message : String(refusal), stderr: "" }
   }
+  if (claim && !await claim()) return { failed: "The login changed", stderr: "" }
   return new Promise((resolve) => {
     const child = hostExecFile(executable, ["usage", "--json"], {
       env: { ...env, AGY_CLI_DISABLE_AUTO_UPDATE: "true" }, cwd: homedir(), timeout: 20_000,

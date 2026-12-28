@@ -113,6 +113,20 @@ try {
   }
   console.log("ok  startup, wake, exact expiry leads, cloud ownership, access-only copies, pending logins and overdue restart")
 
+  for (const capability of [claude, grok, agy]) {
+    await save(capability.provider, "held", now - 1000)
+    const pair = await capability.renewal?.inspect("held")
+    const owner = capability.usageProbes
+    assert.ok(pair && owner)
+    await owner.read("held", pair.revision, pair.fingerprint, async () => null)
+    assert.equal((await capability.accountUsage("held")).status, "missing-credentials")
+    await save(capability.provider, "held", now + 3600_000)
+    const late = await capability.renewal?.inspect("held")
+    assert.ok(late && !await owner.held(late.fingerprint))
+    assert.ok(await owner.held(pair.fingerprint))
+  }
+  console.log("ok  expired local holds request this login, late native replacements leave old grants fenced")
+
   const probes = new UsageProbes("fixture", root)
   let calls = 0
   const uncertain = async () => { calls++; throw new Error("Interrupted") }

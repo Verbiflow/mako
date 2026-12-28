@@ -656,7 +656,7 @@ async function usageCredential(env: NodeJS.ProcessEnv): Promise<ClaudeCredential
 async function probeUsage(probes: UsageProbes, env: NodeJS.ProcessEnv, rejected?: string): Promise<AccountUsage | null> {
   const current = await usageCredential(env)
   if (!current.revision || !current.fingerprint || (rejected && current.accessToken !== rejected)) return null
-  return probes.read(credentialScope(env).dir, current.revision, current.fingerprint, () => claudeProbeUsage(childProcessEnv(env), parseClaudeUsage),
+  return probes.prepare(credentialScope(env).dir, current.revision, current.fingerprint, claim => claudeProbeUsage(childProcessEnv(env), parseClaudeUsage, claim),
     async () => (await usageCredential(env)).revision === current.revision)
 }
 
@@ -665,6 +665,8 @@ async function usageForEnv(env: NodeJS.ProcessEnv, probes?: UsageProbes): Promis
   let credential = await usageCredential(env)
   const token = credential.accessToken
   if (!token) return { status: "missing-credentials" }
+  if (credential.fingerprint && credential.expiresAt && credential.expiresAt <= Date.now() && await probes?.needsSignIn(credential.fingerprint))
+    return { status: "missing-credentials" }
   let usage = await claudeOAuthUsage(token, "Claude Code")
   if (usage.status === "stale-token" && probes) {
     const reading = credential.revision ? await probeUsage(probes, env, token) : null
@@ -673,7 +675,8 @@ async function usageForEnv(env: NodeJS.ProcessEnv, probes?: UsageProbes): Promis
     if (!credential.accessToken) return { status: "missing-credentials" }
     if (reading?.status === "ok") usage = reading
     else if (credential.accessToken !== token) usage = await claudeOAuthUsage(credential.accessToken, "Claude Code")
-    if (usage.status === "stale-token") return { status: "missing-credentials" }
+    if (usage.status === "stale-token" && (!credential.fingerprint || await probes.needsSignIn(credential.fingerprint)))
+      return { status: "missing-credentials" }
   }
   return usage.plan === undefined && credential.plan !== undefined
     ? { ...usage, plan: credential.plan }

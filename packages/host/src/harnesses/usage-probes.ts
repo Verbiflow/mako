@@ -9,6 +9,12 @@ import { readOptionalFile, type AccountRoot } from "./accounts-common.js"
 
 type PrepareProbe = (claim: () => Promise<boolean>) => Promise<AccountUsage | null>
 
+interface NativePair {
+  revision: string
+  fingerprint: string
+  expiresAt?: number
+}
+
 interface Probe {
   dir: string
   revision: string
@@ -93,6 +99,22 @@ export class UsageProbes {
   private async receipt(file: string) {
     const previous = await readOptionalFile(file)
     return previous === null ? null : Receipt.parse(JSON.parse(previous))
+  }
+
+  /** Some harnesses report usage only by starting a process that can rotate the grant. */
+  async nativeUsage(dir: string, pair: NativePair, start: PrepareProbe, inspect: () => Promise<NativePair | null>): Promise<AccountUsage | null> {
+    const current = async () => (await inspect())?.revision === pair.revision
+    const expired = () => pair.expiresAt !== undefined && pair.expiresAt <= Date.now()
+    const result = await this.prepare(dir, pair.revision, pair.fingerprint, async claim => {
+      const usage = await start(claim)
+      if (expired() && (usage?.status === "ok" || usage?.status === "unavailable") && await current()) return null
+      return usage
+    }, current)
+    if (result?.status === "ok") return result
+    if (!await current()) return null
+    if (expired() && await this.needsSignIn(pair.fingerprint))
+      return { status: "missing-credentials" }
+    return result
   }
 
   async read(dir: string, revision: string, fingerprint: string, start: () => Promise<AccountUsage | null>, current?: () => Promise<boolean>): Promise<AccountUsage | null> {
