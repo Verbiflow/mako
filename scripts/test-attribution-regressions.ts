@@ -2268,6 +2268,25 @@ test("a report on another path leaves a named writer alone until the call change
   assert.ok(report({ kind: "command", command: "python3 generate.py" }).some((reach) => reaches(reach, change, author)))
 })
 
+test("a proven write still sees a second writer and both sides of a competing rename", () => {
+  const evidence = new Evidence()
+  const change = { path: "/w/b", from: "/w/a", kind: "rename" as const, changedAt: 1000 }
+  const report = (session: string, effect: ReportedEffect) =>
+    evidence.report({ session, thread: session, call: "move", startedAt: 950, status: "running", effects: [effect] })
+  const move = { kind: "rename" as const, from: "/w/a", to: "/w/b" }
+  report("one", move)
+  const author = attribute(change, evidence)
+  assert.equal(author.certainty, "exact")
+  evidence.takeReaches()
+  report("two", { kind: "modify", path: "/w/c" })
+  assert.ok(!evidence.takeReaches().some((reach) => reaches(reach, change, author)))
+  report("two", { kind: "rename", from: "/w/a", to: "/w/c" })
+  assert.ok(evidence.takeReaches().some((reach) => reaches(reach, change, author)))
+  report("two", move)
+  assert.ok(evidence.takeReaches().some((reach) => reaches(reach, change, author)))
+  assert.equal(attribute(change, evidence).certainty, "ambiguous")
+})
+
 test("a late mark can time a reported write even when the mark names another file", () => {
   const evidence = new Evidence()
   const change = { path: "/w/a", kind: "modify" as const, changedAt: 1000, after: "written" }

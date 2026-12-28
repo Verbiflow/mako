@@ -110,7 +110,7 @@ const key = (session: string, id: string) => `${session}\u0000${id}`
 /**
  * The changes new evidence can give another author: those heard between
  * `from` and `to` (by any of their times), only on or under `paths` when
- * given. The `names` limit applies only to named writes.
+ * given. The `names` limit applies only to named or proven writes.
  * When a Thread works on more paths, reconsider the changes there that
  * timing alone puts on that Thread.
  */
@@ -126,7 +126,7 @@ export function reaches(reach: Reach, change: ObservedChange, author: Attributio
     const from = Math.min(change.changedAt, heard, change.lost?.from ?? heard)
     const to = Math.max(change.changedAt, heard, change.lost?.to ?? heard)
     if (from > reach.to || to < reach.from) return false
-    if (author?.certainty === "named") paths ??= reach.names
+    if (author?.certainty === "named" || author?.certainty === "exact") paths ??= reach.names
   }
   return !paths || paths.some((folder) => within(folder, change.path) || (change.from !== undefined && within(folder, change.from)))
 }
@@ -246,7 +246,7 @@ export class Evidence {
     if (exactBefore !== this.exactSession(call.session)) this.touchTurns(call.session)
   }
 
-  /** A named change can only gain or lose a competitor on a path the call names.
+  /** A named or proven change can only gain or lose a competitor on a path the call names.
    * Commands and the scripts they ran can name a file by its contents alone. */
   private competingPaths(marked: Interval | undefined, call: ReportedCall, previous?: ReportedCall): string[] | undefined {
     if (this.ranBy(call.session, call.call)?.length) return undefined
