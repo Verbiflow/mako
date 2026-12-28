@@ -22,7 +22,16 @@ const signIns: CloudSignInsState = { sharing: true, deviceSharing: true, enrollm
 const calls = { devices: 0, browsers: 0, signIns: 0, share: 0 }
 let deviceReply: Promise<{ devices: CloudDevice[]; current: string }> | undefined
 let browserFault: Error | false | undefined
+const renewal = { harness: "fixture", account: "work", approval: "fixture-choice", enabled: false, reconnect: false }
+const offered = { ...signIns, offlineRenewals: [renewal] }
+const approved = { ...signIns, offlineRenewals: [{ ...renewal, enabled: true }] }
+let renewalReply = async (): Promise<CloudSignInsState> => approved
+const choices: [string, boolean][] = []
 const bridge = {
+  cloudSignInsOfflineRenewal: async (approval: string, enabled: boolean) => {
+    choices.push([approval, enabled])
+    return renewalReply()
+  },
   cloudDevices: async () => { calls.devices++; return deviceReply ?? { devices: [device], current: device.id } },
   cloudBrowserSessions: async () => { calls.browsers++; if (browserFault !== undefined) throw browserFault; return [browser] },
   cloudSignIns: async () => { calls.signIns++; return signIns },
@@ -31,7 +40,7 @@ const bridge = {
     calls.share++
     return { ...signIns, sharing, deviceSharing: sharing }
   },
-} satisfies Pick<MakoBridge, "cloudDevices" | "cloudBrowserSessions" | "cloudSignIns" | "cloudSignInsShare">
+} satisfies Pick<MakoBridge, "cloudDevices" | "cloudBrowserSessions" | "cloudSignIns" | "cloudSignInsShare" | "cloudSignInsOfflineRenewal">
 Object.assign(page, { mako: bridge })
 const { cloudAccount, cloudAccountStore, heardAccountEvent, receivedAccount, watchAccountDetail } = await import("../src/state/cloud-account")
 const { pageRefetch } = await import("../src/state/view-refetch")
@@ -146,6 +155,39 @@ try {
   cloudAccountStore.set({ signIns: { enrollment: "replacement", sharing: false, deviceSharing: false, harnesses: [] } })
   await pending
   assert.equal(cloudAccountStore.get().signIns?.deviceSharing, false, "an older enrollment’s reply cannot turn sharing on")
+
+  cloudAccountStore.set({ signIns: offered })
+  const enable = () => cloudAccount.offlineRenewal(device.id, renewal.approval, true)
+  await cloudAccount.offlineRenewal("other", renewal.approval, true)
+  await cloudAccount.offlineRenewal(device.id, "expired", true)
+  cloudAccountStore.set({ signIns: { ...offered, deviceSharing: false } })
+  await enable()
+  cloudAccountStore.set({ signIns: { ...offered, offlineRenewals: [{ ...renewal, reconnect: true }] } })
+  await enable()
+  assert.deepEqual(choices, [])
+  cloudAccountStore.set({ signIns: offered })
+  const enabling = enable()
+  assert.equal(cloudAccountStore.get().signIns, offered, "no optimistic approval")
+  await enable()
+  await enabling
+  assert.equal(cloudAccountStore.get().signIns, approved)
+  renewalReply = async () => offered
+  await cloudAccount.offlineRenewal(device.id, renewal.approval, false)
+  assert.deepEqual(choices, [[renewal.approval, true], [renewal.approval, false]])
+  assert.equal(cloudAccountStore.get().signIns, offered)
+  renewalReply = async () => { throw new Error("internal fixture error") }
+  assert.equal(await enable(), false)
+  assert.doesNotMatch(cloudAccountStore.get().failure?.message ?? "", /internal fixture/)
+  assert.equal(cloudAccountStore.get().busy, undefined)
+  renewalReply = async () => ({ ...approved, enrollment: "other" })
+  assert.equal(await enable(), false)
+  assert.equal(cloudAccountStore.get().signIns, offered)
+  renewalReply = async () => approved
+  const lateChoice = enable()
+  const replaced = { ...offered, offlineRenewals: [{ ...renewal, approval: "replacement" }] }
+  cloudAccountStore.set({ signIns: replaced })
+  await lateChoice
+  assert.equal(cloudAccountStore.get().signIns, replaced)
 
   console.log(JSON.stringify({ baseline, candidate, proof: "controlled five-minute hidden schedule across three actual account detail loaders, not measured host CPU/latency or simultaneous Settings tabs" }))
   console.log("account detail reads: shared keys, hidden timers/events, return, explicit action, account change and teardown pass")

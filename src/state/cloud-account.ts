@@ -86,7 +86,7 @@ export function receivedAccount(account: CloudAccount) {
   const before = previous?.state
   const after = account.state
   const same = before?.status === "signed-in" && after.status === "signed-in" &&
-    previous.cloud === account.cloud && before.account.id === after.account.id &&
+    previous?.cloud === account.cloud && before.account.id === after.account.id &&
     before.device.id === after.device.id && before.device.createdAt === after.device.createdAt
   cloudAccountStore.set(same ? { account } : { account, signIns: undefined })
 }
@@ -220,6 +220,25 @@ export const cloudAccount = {
     run("share-sign-ins", async () => {
       const signIns = await getMako().cloudSignInsShare(sharing, enrollment)
       if (cloudAccountStore.get().signIns?.enrollment === enrollment) cloudAccountStore.set({ signIns })
+    }),
+
+  offlineRenewal: (enrollment: string, approval: string, enabled: boolean) =>
+    run("share-sign-ins", async () => {
+      const before = cloudAccountStore.get().signIns
+      const row = before?.offlineRenewals?.find((entry) => entry.approval === approval)
+      if (!before?.deviceSharing || !enrollment || before.enrollment !== enrollment || !row ||
+          row.enabled === enabled || (enabled && row.reconnect)) return
+      const result = await getMako().cloudSignInsOfflineRenewal(approval, enabled).catch(() => undefined)
+      // A host event can publish the new state before the call returns. Never roll it back.
+      if (cloudAccountStore.get().signIns !== before) return
+      if (!result || result.enrollment !== enrollment) {
+        throw new Error("Mako couldn’t confirm offline renewal. Reopen Devices & sync to check the account.")
+      }
+      cloudAccountStore.set({ signIns: result })
+      const updated = result.offlineRenewals?.find((entry) => entry.harness === row.harness && entry.account === row.account)
+      if (updated && !updated.reconnect && updated.enabled !== enabled) {
+        throw new Error("Offline renewal didn’t change. Check the account and try again.")
+      }
     }),
 
   /** Signs this Mac's harness in with the sign-in the account has from another device. */
