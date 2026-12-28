@@ -3,10 +3,12 @@ import { spawn } from "node:child_process"
 import { once } from "node:events"
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs"
 import { createInterface } from "node:readline"
-import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
+import { testScratch } from "./lib/test-scratch.mjs"
 
-const scratch = mkdtempSync(join(process.env.MAKO_THREAD_SCRATCH_DIR ?? tmpdir(), "build-guard-"))
+const scratch = process.env.MAKO_THREAD_SCRATCH_DIR
+  ? mkdtempSync(join(process.env.MAKO_THREAD_SCRATCH_DIR, "build-guard-"))
+  : testScratch("build-guard-")
 const entry = "scripts/build-parallel.mjs"
 
 function fixture(name) {
