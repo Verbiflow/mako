@@ -6,7 +6,7 @@ import { join } from "node:path"
 import { test } from "node:test"
 import { versionChunks } from "@mako/protocol/records"
 import { copyFile, CopyHeaderSchema, parseCopy, readCopyHeader, ReadingCopies, ReceivedCopies } from "../dist/reading-copies.js"
-import { CopyReader, MemoryCopyStore } from "../dist/copy-reader.js"
+import { CopyReader, HeldCopy, MemoryCopyStore } from "../dist/copy-reader.js"
 import { ZstdFrames } from "../dist/zstd-frames.js"
 import { MemoryRemote } from "./memory-remote.mjs"
 
@@ -386,6 +386,39 @@ function watched(remote) {
   })
   return { proxy, asked }
 }
+
+test("paging back after a disconnect joins split characters and keeps the newest duplicate ID", async () => {
+  const entries = ["old", "🌊", "middle", "new"].map((text, n) => ({ id: n === 3 ? "0" : String(n), type: "text", text: text + "x".repeat(512 * 1024) }))
+  const header = { copy: 1, harness: "claude", nativeId: "s-1", translator: "t-1", stamp: "1", at: 1, total: entries.length }
+  const line = n => Buffer.from(JSON.stringify(entries[n]))
+  const split = line(1).indexOf("🌊") + 1
+  for (const ending of ["", "\n"]) {
+    const bodies = [
+      Buffer.from(JSON.stringify(header) + "\n"), line(0),
+      Buffer.concat([Buffer.from("\n"), line(1).subarray(0, split)]),
+      line(1).subarray(split, split + 1), line(1).subarray(split + 1),
+      Buffer.concat([Buffer.from("\n"), line(2), Buffer.from("\n")]), Buffer.concat([line(3), Buffer.from(ending)]),
+    ]
+    const chunks = new Map(bodies.map(body => [createHash("sha256").update(body).digest("hex"), body]))
+    const manifest = { chunks: [...chunks.keys()].join(""), size: bodies.reduce((sum, body) => sum + body.length, 0) }
+    let offline = false
+    const copy = new HeldCopy(manifest, async hashes => {
+      if (offline) throw new Error("offline")
+      return { chunks: new Map(hashes.map(hash => [hash, chunks.get(hash)])), fetched: hashes.length, bytes: 0 }
+    }, () => {})
+    assert.deepEqual((await copy.page(undefined, 2)).entries, entries.slice(2))
+    assert.equal(copy.whole, false)
+    offline = true
+    await assert.rejects(copy.page(2, 2), /offline/)
+    assert.deepEqual(await copy.entry("0"), entries[3])
+    offline = false
+    const [older] = await Promise.all([copy.page(2, 2), copy.fill()])
+    assert.deepEqual(older.entries, entries.slice(0, 2))
+    assert.deepEqual((await copy.read()).entries, entries)
+    assert.deepEqual(await copy.entry("1"), entries[1])
+    assert.deepEqual(await copy.entry("0"), entries[3])
+  }
+})
 
 test("every device reads a copy the same way: its current versions at once, the newest page from a few chunks at the end, earlier pages and entries by ID as asked, and what it read kept for when the account's out of reach", async () => {
   const folder = await mkdtemp(join(tmpdir(), "mako-copy-reader-"))
