@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto"
 import { hostLog, hostWarn } from "../base/host-log.js"
-import type { AgentsAnswered, AgentsAnswerInput, AgentsAnswerResult } from "../contracts/agent-tools.js"
+import { ANSWER_FIELDS, validDecision, type AgentsAnswered, type AgentsAnswerInput, type AgentsAnswerResult } from "../contracts/agent-tools.js"
 import { isLimitAsk } from "../contracts/fin-fallback.js"
 import { errorMessage } from "../base/error-message.js"
 import { reportAsk, reportSubject, unwrapReviewed, decisionOn, reportRoute, STARTED_IT, FIN_WORD, type AgentCaller, type AgentRefused, type AgentsRespondInput, type FinDelivery, type ChildState, type Report, type ThreadParent, closedFinished, edgeStopped } from "../contracts/agents.js"
@@ -152,6 +152,7 @@ export class FinQuestions {
     const began = performance.now()
     const apex = this.callers.apexOf(caller)
     if ("refused" in apex) return apex
+    if (!validDecision(input)) return { refused: "conflict", why: ANSWER_FIELDS }
     // A surviving supervisor may answer only the retained, public decision it inherited. It cannot
     // approve a tool, address a helper by a possibly repeated name, or redirect its work.
     const direct = this.callers.resolve(apex, input.to, false)

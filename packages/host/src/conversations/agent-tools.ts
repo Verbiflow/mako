@@ -8,6 +8,8 @@ import { isStartPlace, START_PLACE_WORDS } from "../contracts/agents.js"
 import type { AgentCaller, AgentRefused, AgentsCancelInput, AgentsNoticeCall, AgentsPlaceInput, ApexFinRelayed, ApexCloudFinRelayed, ApexMailAcked, ApexMailCall } from "../contracts/agents.js"
 import {
   AGENT_TOOLS,
+  ANSWER_FIELDS,
+  validDecision,
   ROLE_HIDES,
   type AgentOperations,
   type AgentToolRole,
@@ -196,6 +198,12 @@ function builtAgentToolSchema(tool: AgentToolDefinition): z.ZodType {
   })
   const projected = z.fromJSONSchema({ ...generated, properties: Object.fromEntries(properties), required: generated.required?.filter((field) => asked(field) && field !== "clientKey") })
   if (!(projected instanceof z.ZodObject)) throw new Error(`${tool.channel}'s MCP schema isn't an object`)
+  if (tool.verb === "answer") return projected.refine(validDecision, ANSWER_FIELDS)
+  if (tool.verb === "settle") {
+    const disposition = projected.shape.disposition
+    if (!(disposition instanceof z.ZodUnion)) throw new Error("Expected the disposition alternatives")
+    return projected.extend({ disposition: disposition.clone({ ...disposition.def, error: () => 'Use disposition {kind:"resolve",evidence:"<what shows it is done>"} for verified work, or supply the fields of another disposition.' }) })
+  }
   let schema = projected
   if (tool.verb === "start") {
     // Validate the model's own destination before adding compatibility prefixes or allocating a key.

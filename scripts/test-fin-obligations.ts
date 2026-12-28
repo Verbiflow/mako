@@ -59,6 +59,10 @@ try {
     }
     assert.equal(kept(await world.agents.answer(apex.caller, { ...decision, answer: " Review " })).deduped, true)
   }
+  for (const extra of [{ allow: false }, { person: true }]) {
+    assert.ok("refused" in await world.agents.answer(apex.caller, { ...decision, ...extra }))
+    assert.equal(world.store.answerOf(decision.ask), undefined)
+  }
   const firstAnswer = world.agents.answer(apex.caller, decision)
   const changed = await world.agents.answer(apex.caller, { ...decision, answer: "Park" })
   const answer = kept(await firstAnswer)
