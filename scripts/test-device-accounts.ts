@@ -203,6 +203,13 @@ else process.exit(1)
     return { harness: entry.harness, name, choice }
   })
   assert.equal(new Set(choices.map(item => item.choice)).size, entries.length)
+  for (const harness of new Set(choices.map(item => item.harness))) {
+    const scoped = await source.accounts.catalog(harness)
+    for (const { name, choice } of choices.filter(item => item.harness === harness)) {
+      const row = scoped.accounts.find(item => item.name === name)
+      assert.ok(row && finLogin(row) === choice, harness + " lost a saved choice on scoped refresh")
+    }
+  }
   function choiceFor(harness: string, name: string) {
     const saved = choices.find(item => item.harness === harness && item.name === name)
     assert.ok(saved)
@@ -285,7 +292,7 @@ else process.exit(1)
   assert.equal(await source.accounts.finLoginName("antigravity", choiceFor("antigravity", first)), undefined, "same email and method cannot authorize a replacement")
   process.env.GEMINI_HOME = targetGemini
   unsubscribe()
-  assert.deepEqual(edits, ["claude:" + second], "only the changed peer login needs a fresh reading")
+  assert.deepEqual(edits.sort(), ["antigravity:" + first, "claude:" + second], "each changed peer login needs one fresh reading")
   await assert.rejects(destination.sync("first", () => false).apply([]))
   assert.ok(await target.isImported("claude", second))
   await destination.keys.store(first).save({ ...saved, apiKey: key() })

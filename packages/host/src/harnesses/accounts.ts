@@ -297,7 +297,7 @@ export class HarnessAccounts {
 
   async catalog(harness?: string): Promise<AccountCatalog> {
     if (harness !== undefined) {
-      const accounts = await this.harnessAccounts(harness)
+      const accounts = await this.harnessAccounts(harness, "catalog")
       this.usage.noteIdentities(accounts)
       return { providers: [], accounts }
     }
@@ -1079,9 +1079,9 @@ export class HarnessAccounts {
       : accounts
   }
 
-  private async harnessAccounts(harness: AccountHarness): Promise<HarnessAccount[]> {
+  private async harnessAccounts(harness: AccountHarness, portable?: "catalog"): Promise<HarnessAccount[]> {
     const capability = this.capabilities.get(harness)
-    return capability ? this.capabilityAccounts(capability) : []
+    return capability ? this.capabilityAccounts(capability, portable) : []
   }
 
   /**
