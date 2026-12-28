@@ -32,13 +32,23 @@ let lost = true
 let mine: string | null = null
 let renewals: NonNullable<DeviceSignInsRead["renewals"]> = []
 let enrolled = "first"
+let machine = false
+let reachable = false
+let released = false
+const machineGrant = chainFingerprint(randomUUID())
 const forbidden = async (): Promise<never> => { throw new Error("Unexpected machine operation") }
 const make = () => new CloudSignInSync({
   accounts, capabilities, dataRoot, onChange: () => {},
   store: {
-    enrollment: () => enrolled, blocked: async () => "no-cloud",
-    list: forbidden, put: forbidden, remove: forbidden, putAccount: forbidden, removeAccount: forbidden,
-    share: forbidden, pull: forbidden, refresh: forbidden, join: forbidden, takeKey: forbidden, disconnect: forbidden,
+    enrollment: () => enrolled, blocked: async () => machine ? undefined : "no-cloud",
+    list: async () => {
+      if (!reachable) throw new Error("Offline")
+      return { signIns: [], kept: released ? [] : [{
+        harness: "codex", source: "shared", mine: true, token: machineGrant, state: "connected",
+        label: null, expiresAt: null, connectedAt: "", refreshedAt: null, problem: null,
+      }] }
+    }, put: forbidden, remove: forbidden, putAccount: forbidden, removeAccount: forbidden,
+    share: forbidden, pull: forbidden, refresh: forbidden, join: forbidden, takeKey: forbidden, disconnect: async () => { released = true },
     deviceSignIns: async () => ({ mine, revision: mine, peers: [], ...(compatible && { renewals: structuredClone(renewals) }) }),
     publishDeviceSignIns: async write => {
       assert.equal(write.expected, mine)
@@ -113,6 +123,23 @@ try {
   await sync.current()
   assert.equal(capability.usageProbes?.mayRefresh?.(pending), false)
   assert.equal(capability.usageProbes?.mayRefresh?.(other), true)
+  sync.stop()
+  // The preceding successful machine listing cleared the transient offer. Only the
+  // fingerprint in the durable shared receipt identifies the still-owned login.
+  await writeFile(path, JSON.stringify({ ...saved, inStep: { codex: { token: machineGrant, at: new Date().toISOString() } } }))
+  machine = true
+  sync = make()
+  await assert.rejects(sync.share(false), /Reconnect/)
+  sync.stop()
+  sync = make()
+  await sync.check()
+  assert.equal(capability.usageProbes?.mayRefresh?.(machineGrant), false)
+  assert.equal(capability.usageProbes?.mayRefresh?.(other), true)
+  reachable = true
+  await sync.check()
+  assert.ok(released)
+  assert.equal(capability.usageProbes?.mayRefresh?.(machineGrant), true)
+  console.log("ok  machine ownership survives offline withdrawal and restart until disconnect")
   console.log("ok  explicit grant, old gateway, replacement, lost reply, restart, owner CAS, hold, withdrawal and enrollment")
 } finally {
   sync.stop()

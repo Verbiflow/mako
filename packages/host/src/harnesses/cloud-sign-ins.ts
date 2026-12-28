@@ -175,6 +175,7 @@ const ChoiceSchema = z.lazy(() => z.union([
     offered: z.record(z.string(), z.string()).optional(),
     /** Enrollments still owed a fresh ownership check after sharing was turned off. */
     withdrawing: z.array(z.string()).optional(),
+    releasing: z.array(z.object({ enrollment: z.string(), harness: z.string(), token: z.string() })).optional(),
     /**
      * A cloud this Mac doesn't keep in step with (a proof's own, gone when it ends) is sent each sign-in's access alone,
      * never a chain it would keep and refresh: a refresh there rotates the token this Mac and Mako Cloud hold, and
@@ -234,6 +235,7 @@ export class CloudSignInSync {
   #checkedScope: string | undefined
   #checkedEnrollment: string | undefined
   #withdrawing = new Set<string>()
+  #releasing: { enrollment: string; harness: string; token: string }[] = []
   #deviceWithdrawal?: string
   #choice = 0
   #checkedChoice = 0
@@ -388,6 +390,7 @@ export class CloudSignInSync {
         if ("machineEnrollment" in choice) this.#machineEnrollment = choice.machineEnrollment
         if ("deviceEnrollment" in choice) this.#deviceEnrollment = choice.deviceEnrollment
         if ("shared" in choice) this.#machineEnrollment ??= choice.shared?.enrollment
+        if ("releasing" in choice) this.#releasing = choice.releasing ?? []
         if ("withdrawing" in choice) this.#withdrawing = new Set(choice.withdrawing)
         this.#accessOnly = "accessOnly" in choice && choice.accessOnly === true
         this.#inStep = choice.inStep
@@ -410,6 +413,7 @@ export class CloudSignInSync {
 
   #available(harness: string, fingerprint: string): boolean {
     if (!this.#ownershipReady || this.#held.has(harness) || this.#offered.get(harness) === fingerprint || this.#inStep[harness]?.token === fingerprint) return false
+    if (this.#releasing.some(row => row.harness === harness && row.token === fingerprint)) return false
     const kept = this.#listedNow?.kept.find(row => row.harness === harness && row.source === "shared")
     return !kept || (!!kept.token && kept.token !== fingerprint)
   }
@@ -418,7 +422,7 @@ export class CloudSignInSync {
   async #mayRenew(harness: string, account: string): Promise<boolean> {
     if (!this.#ownershipReady || this.#held.has(harness)) return false
     if (this.#offline.receipts.some(row => row.harness === harness && row.account === account)) return false
-    if (!this.#offered.has(harness) && !this.#inStep[harness] && !this.#listedNow?.kept.some(row => row.harness === harness && row.source === "shared")) return true
+    if (!this.#releasing.some(row => row.harness === harness) && !this.#offered.has(harness) && !this.#inStep[harness] && !this.#listedNow?.kept.some(row => row.harness === harness && row.source === "shared")) return true
     const capability = this.#capabilities.get(harness)
     const adapter = capability?.cloudSignIn
     if (!capability || !adapter?.chain || !adapter.mirror) return false
@@ -609,7 +613,18 @@ export class CloudSignInSync {
       this.#offline.receipts = []
       this.#offline.reset()
       this.#rest()
-      if (enrollment) this.#withdrawing.add(enrollment)
+      if (enrollment) {
+        this.#withdrawing.add(enrollment)
+        // Turning sharing off is intent. An offline withdrawal must survive restart and
+        // another enrollment's successful listing without releasing this grant.
+        const reserve = (harness: string, token: string) => {
+          if (!this.#releasing.some(row => row.enrollment === enrollment && row.harness === harness && row.token === token))
+            this.#releasing.push({ enrollment, harness, token })
+        }
+        for (const [harness, step] of Object.entries(this.#inStep)) reserve(harness, step.token)
+        for (const [harness, token] of this.#offered) reserve(harness, token)
+        for (const kept of this.#listedNow?.kept ?? []) if (kept.mine && kept.source === "shared" && kept.token) reserve(kept.harness, kept.token)
+      }
       this.#inStep = {}
       this.#sent.clear()
       this.#accountsSent.clear()
@@ -642,6 +657,7 @@ export class CloudSignInSync {
       for (const kept of listed.kept) if (kept.source === "shared" && kept.mine) await this.#store.disconnect(kept.harness)
       if (!this.#sameCheck()) return
       this.#withdrawing.delete(enrollment)
+      this.#releasing = this.#releasing.filter(row => row.enrollment !== enrollment)
       this.#listedNow = undefined
       this.#offered.clear()
       await this.#save()
@@ -709,6 +725,7 @@ export class CloudSignInSync {
     if (this.#sharing !== undefined) choice.sharing = this.#sharing
     if (this.#machineEnrollment) choice.machineEnrollment = this.#machineEnrollment
     if (this.#deviceEnrollment) choice.deviceEnrollment = this.#deviceEnrollment
+    if (this.#releasing.length) choice.releasing = this.#releasing
     if (this.#withdrawing.size) choice.withdrawing = [...this.#withdrawing]
     if (this.#accessOnly) choice.accessOnly = true
     if (this.#declined.size) choice.declined = [...this.#declined].sort()
@@ -777,6 +794,13 @@ export class CloudSignInSync {
       this.#ownershipTracked = true
       this.#listedNow = listed
       this.#offered.clear()
+      // Re-enabled before withdrawal finished. Only this enrollment can confirm release.
+      const remaining = this.#releasing.filter(row => row.enrollment !== enrollment || listed.kept.some(kept =>
+        kept.source === "shared" && kept.harness === row.harness && (!kept.token || kept.token === row.token)))
+      if (remaining.length !== this.#releasing.length) {
+        this.#releasing = remaining
+        await this.#save()
+      }
     }
     const connected = enrollment && blocked !== "signed-out"
     const devices = this.#devices ??= this.#makeDevices?.(enrollment ?? "signed-out")
