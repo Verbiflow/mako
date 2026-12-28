@@ -10,6 +10,7 @@ const checks: Array<(words: string) => void> = []
 const signals: AbortSignal[] = []
 const answers: Array<(words: string) => void> = []
 let duringRead = () => {}
+let running: number | undefined
 let offline = false
 let duringAsk = (_signal: AbortSignal) => {}
 let now = Date.now()
@@ -18,7 +19,9 @@ const world = new AgentsWorld({
   root,
   now: () => now,
   script: async () => "ok",
-  watchCheck: async (_, _tier, end, signal) => {
+  watchCheck: async (_, _tier, end, signal, item) => {
+    if (item.startedAt !== undefined && item.startedAt !== running) return false
+    if (running !== undefined) item.startedAt = running
     signals.push(signal)
     checks.push(end)
     return true
@@ -108,29 +111,56 @@ try {
   assert.equal(fired?.state, "fired")
   assert.match(fired!.fired!.text, /reviewer approved/)
   assert.doesNotMatch(fired!.fired!.text, /duplicate/)
-  const failures: string[] = []
   for (const when of ["any", "all"] as const) {
+    running = 101
     const count = checks.length
-    duringAsk = () => checks[count]?.("finished before device read")
+    duringAsk = () => {
+      checks[count]?.("original finished")
+      running = 202
+    }
     const result = await start([ask, check], when)
-    if (when === "any" && !("outcome" in result && result.outcome === "already-done")) failures.push(when)
-    if (when === "all" && !current()?.met["check:quick"]) failures.push(when)
+    checks[count]!("successor finished")
+    assert.equal(checks.length, count + 1)
+    if (when === "any") {
+      assert.ok("outcome" in result && result.outcome === "already-done")
+      assert.deepEqual(result.met, ["original finished"])
+    } else {
+      assert.equal(current()?.met["check:quick"]?.words, "original finished")
+      assert.deepEqual(current()?.items[1], { kind: "check", tier: "quick", startedAt: 101 })
+      await world.agents.turnWait(apex.caller, { action: "cancel" })
+    }
   }
-  await world.agents.turnWait(apex.caller, { action: "cancel" })
-  const queued = await start([check])
-  assert.ok("outcome" in queued && queued.outcome === "armed")
+  const named = { check: "full", target: "desk" } as const
+  for (const item of [check, named]) {
+    running = undefined
+    const queued = await start([item])
+    assert.ok("outcome" in queued && queued.outcome === "armed")
+    const count = checks.length
+    // The queued request started after arm. With no stored identity even a surviving named run is uncertain.
+    running = 202
+    await world.restart()
+    await world.agents.turnWaits.settled()
+    assert.equal(checks.length, count, "no subscription to an unverified run")
+    assert.match(world.store.turnWait(queued.wait)!.fired!.text, /unknown/)
+  }
+  const bound = await start([named])
+  assert.ok("outcome" in bound && bound.outcome === "armed")
   const count = checks.length
   await world.restart()
+  assert.equal(checks.length, count + 1, "a named survivor with its saved identity is watched again")
+  assert.deepEqual(current()?.items, [{ kind: "check", tier: "full", target: "desk", startedAt: 202 }])
+  checks.at(-1)!("confirmed")
   await world.agents.turnWaits.settled()
-  if (checks.length !== count || !world.store.turnWait(queued.wait)?.fired?.text.includes("unknown")) failures.push("unbound restore")
+  assert.match(world.store.turnWait(bound.wait)!.fired!.text, /confirmed/)
   let pending: AbortSignal | undefined
   duringAsk = signal => {
     pending = signal
     world.agents.dispose()
   }
   const stopped = await start([ask])
-  if (!pending?.aborted || !("refused" in stopped) || current()) failures.push("shutdown")
-  assert.deepEqual(failures, [])
+  assert.ok(pending?.aborted)
+  assert.ok("refused" in stopped)
+  assert.equal(current(), undefined)
   console.log("Wait setup preserves early events and isolates replaced, cancelled and refused subscriptions")
 } finally {
   await world.close()
