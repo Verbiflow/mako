@@ -209,6 +209,22 @@ try {
   await mkdir(sessions, { recursive: true })
   const provider = new CodexProvider(new NativeStores(false), root)
   const path = join(sessions, "rollout-2026-12-22T01-00-00-01a20000-0000-7000-8000-00000000f1f1.jsonl")
+  const messages = [
+    { type: "session_meta", payload: { id: "01a20000-0000-7000-8000-00000000f1f1", cwd: "/work/app", cli_version: "0.160.0" } },
+    { type: "response_item", payload: { type: "message", role: "user", content: [{ type: "input_text", text: "Begin" }] } },
+    ...Array.from({ length: 40 }, (_, index) => ({
+      timestamp: new Date(1_700_000_000_000 + index * 1000).toISOString(), type: "response_item",
+      payload: { type: "message", role: "assistant", content: [{ type: "output_text", text: "Part " + index }] },
+    })),
+  ]
+  const replay = Buffer.from(text(messages))
+  const repeated = await checkChain("message history", provider, path, replay, cutsOf(replay, 1, Infinity, 0), 1)
+  assert.ok(median(repeated) < 350, "only the final message needs replaying")
+  const withUsage = Buffer.from(text([...messages,
+    { type: "event_msg", payload: { type: "token_count", info: { last_token_usage: { input_tokens: 21, output_tokens: 5 } } } },
+    messages.at(-1),
+  ]))
+  await checkCuts("usage after messages", provider, path, withUsage, cutsOf(withUsage, 1, Infinity, 0))
   for (const [label, rows] of Object.entries(reachBacks())) {
     const body = Buffer.from(text(rows))
     const { resets } = await checkCuts(label, provider, path, body, cutsOf(body, 1, Infinity, 0))
