@@ -1,4 +1,5 @@
 import assert from "node:assert/strict"
+import { spawnSync } from "node:child_process"
 import fs from "node:fs"
 import { syncBuiltinESMExports } from "node:module"
 import { tmpdir } from "node:os"
@@ -13,6 +14,49 @@ const editor = "## Reports\n\nEditor\n"
 const proposed = "## Reports\n\nAfter\n"
 const read = (path: string) => fs.readFileSync(path, "utf8")
 const { renameSync, linkSync } = fs
+// Exercise the actual crash window. Throwing here would still run the writer's finally block.
+if (process.argv[2] === "--interrupt-link") {
+  const root = process.argv[3]!
+  const index = join(root, "rule-layers.json")
+  const before = read(index)
+  const writer = new MemoryFiles(root, before)
+  writer.read(JSON.parse(before))
+  mock.method(fs, "renameSync", (source: string, destination: string) => {
+    if (destination === index) throw new Error("Interrupt commit to force rollback")
+    renameSync(source, destination)
+  })
+  mock.method(fs, "linkSync", (source: string, destination: string) => {
+    linkSync(source, destination)
+    if (source.endsWith(process.argv[4]!)) process.kill(process.pid, "SIGKILL")
+  })
+  syncBuiltinESMExports()
+  writer.write({ memories: [changed] })
+  assert.fail("Missed interrupt")
+}
+
+for (const suffix of [".next", ".restore"]) {
+  const root = fs.mkdtempSync(join(process.env.MAKO_THREAD_SCRATCH_DIR ?? tmpdir(), "memory-interrupt-"))
+  try {
+    new MemoryFiles(root, undefined).write({ memories: [original] })
+    const target = memoryPath(root, home)
+    const index = join(root, "rule-layers.json")
+    const before = read(index)
+    const crash = spawnSync(process.execPath, [...process.execArgv, process.argv[1]!, "--interrupt-link", root, suffix])
+    if (crash.error) throw crash.error
+    assert.notEqual(crash.status, 0)
+    assert.equal(fs.statSync(target).nlink, 2, suffix)
+    assert.equal(read(target), suffix === ".next" ? proposed : "## Reports\n\nBefore\n")
+    recoverMemoryWrite(root)
+    assert.equal(fs.statSync(target).nlink, 1)
+    assert.equal(read(index), before)
+    assert.deepEqual(new MemoryFiles(root, before).read(JSON.parse(before)), [original])
+    linkSync(target, join(root, "unrelated"))
+    assert.throws(() => new MemoryFiles(root, before).read(JSON.parse(before)), /regular private file/)
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true })
+  }
+}
+
 const scenarios = ["capture", "placement", "identical", "delete", "rollback", "restore", "commit", "partial", "open handle"] as const
 
 for (const scenario of scenarios) {
