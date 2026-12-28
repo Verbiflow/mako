@@ -560,39 +560,38 @@ if (process.argv[2] === "owner-child") {
     }
   })
 
-  test("a host with legacy acknowledgements keeps its own journal", async () => {
-    const folder = mkdtempSync(join(tmpdir(), "mako-shared-journal-folder-"))
+  test("a legacy follower gets no cumulative success past a rejected write", rawSocket, async () => {
+    const folder = mkdtempSync(join(tmpdir(), "mako-legacy-"))
     const first = recorder()
-    const second = recorder()
-    let alone = ""
-    const owner = await SharedJournal.open({ folder, host: { pid: process.pid, dataRoot: "/a", label: "a" }, own: async () => first.owned, follow: quiet, alone: async () => first.owned, log: quiet })
-    const other = await SharedJournal.open({
-      folder,
-      host: { pid: process.pid, dataRoot: "/b", label: "b" },
-      own: async () => second.owned,
-      follow: quiet,
-      alone: async (why) => {
-        alone = why
-        return second.owned
-      },
-      log: quiet,
-      format: SHARED_FORMAT, // The previous build used the folder name as its handshake.
-    })
+    first.owned.writes.activity = mark => {
+      if (mark.id === "bad") throw new Error("refused")
+      first.heard.push(mark.id)
+    }
+    const host = { pid: process.pid, dataRoot: folder, label: "legacy" }
+    const owner = await SharedJournal.open({ folder, host, own: async () => first.owned, follow: quiet, alone: async () => first.owned, log: quiet })
+    const socket = connect(ownerAddress(folder))
+    let replies = ""
+    socket.setEncoding("utf8")
+    socket.on("data", chunk => { replies += chunk })
+    const send = (message: unknown) => socket.write(JSON.stringify(message) + "\n")
     try {
-      assert.equal(owner.role().kind, "owner")
-      assert.equal(other.role().kind, "private")
-      assert.match(alone, /refused/)
-      other.writes.activity(mark("turn", "t1", "start"))
-      assert.deepEqual(second.heard, ["turn t1 start"], "it writes its own journal")
-      assert.deepEqual(first.heard, [], "and never the shared one")
+      send({ t: "hello", format: SHARED_FORMAT, host })
+      await until("legacy welcome", () => replies.includes('"welcome"'))
+      for (const [i, id] of ["first", "bad", "last"].entries())
+        send({ t: "send", n: i + 1, m: { kind: "activity", mark: mark("call", id, "start") } })
+      send({ t: "call", id: 1, m: { kind: "settled" } })
+      await until("settled reply", () => replies.includes('"reply"'))
+      assert.deepEqual(first.heard, ["first"])
+      assert.deepEqual(replies.split("\n").filter(line => line.includes('"ack"')), [JSON.stringify({ t: "ack", n: 1 })])
+      assert.match(replies, /"complete":false/)
     } finally {
-      await other.close()
+      socket.destroy()
       await owner.close()
       removeScratch(folder)
     }
   })
 
-  test("a current host opens its private writer before returning when the owner uses legacy acknowledgements", async () => {
+  test("a current host queues writes behind a legacy owner and sees the same rows after restart", async () => {
     const root = mkdtempSync(join(tmpdir(), "mako-journal-upgrade-"))
     const folder = sharedJournalFolder(root)
     const legacy = recorder()
@@ -600,17 +599,36 @@ if (process.argv[2] === "owner-child") {
       folder, format: SHARED_FORMAT, host: { pid: process.pid, dataRoot: root, label: "legacy" },
       own: async () => legacy.owned, follow: quiet, alone: async () => legacy.owned, log: quiet,
     })
-    let current: Attribution | undefined
+    const start = (label: string) => openAttribution({
+      dataRoot: join(root, label), userRoot: root, label, git, watch: handWatcher().watch, jobs: new HostJobs(),
+      stores: () => [], placement: () => undefined, session: () => undefined,
+    })
+    const move = (client: Attribution, files: number) => client.moved({ thread: "T1", kind: "move", files, guessed: 0, offered: 0 })
+    const first = await start("first")
+    let second: Attribution | undefined, restarted: Attribution | undefined
     try {
-      current = await host(root, root, "T1", handWatcher().watch, "current")
-      assert.equal(current.sharing().role, "private")
-      current.moved({ thread: "T1", kind: "move", files: 1, guessed: 0, offered: 0 })
-      assert.equal(await current.heard([root]), true)
+      move(first, 11)
+      assert.match(first.failure() ?? "", /older writing owner/)
+      assert.ok(first.sharing().unsent > 0)
       assert.deepEqual(legacy.heard, [])
-      assert.equal(owner.followers().length, 0)
-    } finally {
-      await current?.close()
       await owner.close()
+      second = await start("second")
+      move(second, 12)
+      move(first, 13)
+      assert.equal(await second.heard([root]), true)
+      assert.equal(await first.heard([root]), true)
+      assert.equal(first.sharing().path, second.sharing().path)
+      await first.close()
+      restarted = await start("first")
+      assert.equal(await restarted.heard([root]), true)
+      const db = new DatabaseSync(restarted.sharing().path, { readOnly: true })
+      try { assert.deepEqual(db.prepare("SELECT files FROM moves ORDER BY files").all().map(row => row.files), [11, 12, 13]) }
+      finally { db.close() }
+    } finally {
+      await owner.close()
+      await restarted?.close()
+      await first.close()
+      await second?.close()
       removeScratch(root)
     }
   })

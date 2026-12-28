@@ -42,7 +42,7 @@ import type { CarryResult } from "./thread-history.js"
  * - On handoff only confirmed open work and writes queued offline reach
  *   the next owner. A lost receipt cannot distinguish a commit from a loss.
  * - The folder identifies the database layout. Owners and followers with
- *   incompatible receipts refuse to share the socket before sending writes.
+ *   different receipts share only when the owner can report a safe prefix.
  */
 
 // Keep the existing database and lock. Only the socket handshake changes with write receipts.
@@ -225,6 +225,9 @@ const ToFollowerSchema = z.lazy(() => z.union([
   z.object({ t: z.literal("reply"), id: z.number().int().positive(), ok: z.literal(false), error: z.string() }),
 ]))
 type ToFollower = z.infer<typeof ToFollowerSchema>
+// Only for a previous build following this owner. A current follower never trusts a legacy receipt.
+type LegacyReceipt = { t: "ack"; n: number }
+type FollowResult = "following" | "lost" | { why: string; legacy?: boolean }
 
 /** Where a host leaves a Thread's history for the owner to carry in, inside the journal's folder. */
 const CARRY_FOLDER = "carry"
@@ -324,6 +327,8 @@ interface Connection {
   socket: Socket
   host?: JournalHost
   welcomed: boolean
+  legacy: boolean
+  legacyBlocked?: boolean
   placed: Map<string, { thread: string; session: string }>
   live: Map<string, number>
   /** Each receipt covers the next range. Only the numbers outside rejected succeeded. */
@@ -349,7 +354,7 @@ function readLines(socket: Socket, line: (text: string) => void): void {
   })
 }
 
-const send = (socket: Socket, message: ToOwner | ToFollower) => {
+const send = (socket: Socket, message: ToOwner | ToFollower | LegacyReceipt) => {
   if (!socket.destroyed) socket.write(`${JSON.stringify(message)}\n`)
 }
 
@@ -633,6 +638,7 @@ export class SharedJournal {
       if (socket) {
         const outcome = await this.follow(socket)
         if (outcome === "following" || this.closed) return
+        if (outcome !== "lost" && outcome.legacy) throw new Error(outcome.why)
         if (outcome !== "lost") return this.keepOwn(outcome.why)
         continue
       }
@@ -652,10 +658,11 @@ export class SharedJournal {
   private async electWriter(start: NonNullable<SharedJournalOptions["startOwner"]>): Promise<void> {
     const retry = this.options.timing?.retryMs ?? 25
     const maxRetry = this.options.timing?.maxRetryMs ?? 30_000
+    let legacy = false
     for (let attempt = 0; !this.closed; attempt++) {
       try {
         // The first connection can follow an existing host without starting a local worker.
-        let socket = attempt === 0 && !this.privateReason ? await tryConnect(this.address) : null
+        let socket = (attempt === 0 || legacy) && !this.privateReason ? await tryConnect(this.address) : null
         if (!socket) {
           this.address = await start(this.privateReason)
           if (this.closed) return
@@ -665,8 +672,10 @@ export class SharedJournal {
         if (!socket) throw new Error("The record of changes' writing owner is not reachable.")
         const outcome = await this.follow(socket)
         if (outcome === "following" || this.closed) return
-        // An incompatible socket is an expected upgrade path. Open the private writer before returning a
-        // client so its first read has a store. A refusal there still uses the normal recovery backoff.
+        // A private fork would hide these writes on the next shared open. Keep them offline until
+        // the old owner leaves. No write was submitted on a refused connection.
+        legacy = outcome !== "lost" && Boolean(outcome.legacy)
+        if (legacy) throw new Error("The journal is waiting for an older writing owner to close.")
         if (outcome !== "lost" && !this.privateReason) {
           this.privateReason = outcome.why
           continue
@@ -752,7 +761,7 @@ export class SharedJournal {
   }
 
   private accept(socket: Socket): void {
-    const connection: Connection = { socket, welcomed: false, placed: new Map(), live: new Map(), processed: 0, rejected: [], ackQueued: false }
+    const connection: Connection = { socket, welcomed: false, legacy: false, placed: new Map(), live: new Map(), processed: 0, rejected: [], ackQueued: false }
     this.connections.add(connection)
     socket.on("error", () => undefined)
     socket.on("close", () => {
@@ -773,7 +782,12 @@ export class SharedJournal {
 
   private received(connection: Connection, message: ToOwner): void {
     if (message.t === "hello") {
-      if (message.format !== this.format) {
+      if (connection.host) {
+        connection.socket.destroy()
+        return
+      }
+      connection.legacy = this.format === WIRE_FORMAT && message.format === SHARED_FORMAT
+      if (!connection.legacy && message.format !== this.format) {
         send(connection.socket, { t: "refuse", format: this.format, why: `it reads the journal as ${message.format}, this owner as ${this.format}` })
         connection.socket.end()
         return
@@ -788,10 +802,18 @@ export class SharedJournal {
     const owned = this.owned
     if (!connection.welcomed || !owned) return
     if (message.t === "send") {
-      if (message.n <= connection.processed) return
+      if (connection.legacyBlocked || message.n <= connection.processed) return
       if (message.m.kind === "sessions") connection.placed = new Map(message.m.sessions.map((session) => [session.path, { thread: session.thread, session: session.session }]))
-      else if (!this.apply(owned.writes, message.m)) connection.rejected.push(message.n)
-      else if (message.m.kind === "activity" && message.m.mark.record) connection.live.set(message.m.mark.record, Date.now())
+      else if (!this.apply(owned.writes, message.m)) {
+        if (connection.legacy) {
+          // An older follower can resend its whole unacknowledged suffix. Stop before accepting
+          // any later writes whose success we could never safely acknowledge.
+          this.receipt(connection)
+          connection.legacyBlocked = true
+          return
+        }
+        connection.rejected.push(message.n)
+      } else if (message.m.kind === "activity" && message.m.mark.record) connection.live.set(message.m.mark.record, Date.now())
       if (message.m.kind === "sessions" || message.m.kind === "activity") for (const listener of this.followerListeners) listener()
       connection.processed = message.n
       if (!connection.ackQueued) {
@@ -812,7 +834,8 @@ export class SharedJournal {
   private receipt(connection: Connection): void {
     if (!connection.ackQueued) return
     connection.ackQueued = false
-    send(connection.socket, { t: "processed", n: connection.processed, rejected: connection.rejected })
+    if (connection.legacy) send(connection.socket, { t: "ack", n: connection.processed })
+    else send(connection.socket, { t: "processed", n: connection.processed, rejected: connection.rejected })
     connection.rejected = []
   }
 
@@ -820,12 +843,12 @@ export class SharedJournal {
   private markIncomplete(): void {
     if (this.incomplete) return
     this.incomplete = true
-    for (const peer of this.connections) if (peer.welcomed) send(peer.socket, { t: "incomplete" })
+    for (const peer of this.connections) if (peer.welcomed && !peer.legacy) send(peer.socket, { t: "incomplete" })
   }
 
   private welcome(connection: Connection): void {
     connection.welcomed = true
-    send(connection.socket, { t: "welcome", format: this.format, host: this.options.host, incomplete: this.incomplete })
+    send(connection.socket, { t: "welcome", format: connection.legacy ? SHARED_FORMAT : this.format, host: this.options.host, incomplete: this.incomplete })
     this.options.log("a follower joined", { pid: connection.host!.pid, label: connection.host!.label })
   }
 
@@ -876,7 +899,7 @@ export class SharedJournal {
 
   // The follower's side.
 
-  private follow(socket: Socket): Promise<"following" | "lost" | { why: string }> {
+  private follow(socket: Socket): Promise<FollowResult> {
     // A connection made while this journal closed is nobody's to close later: it ends here, or it keeps the process alive.
     if (this.closed) {
       socket.destroy()
@@ -884,7 +907,7 @@ export class SharedJournal {
     }
     this.following = socket
     return new Promise((settle) => {
-      const finish = (outcome: "following" | "lost" | { why: string }) => {
+      const finish = (outcome: FollowResult) => {
         clearTimeout(timer)
         if (this.following === socket) this.following = undefined
         settle(outcome)
@@ -921,7 +944,7 @@ export class SharedJournal {
         if (message.t === "refuse") {
           welcomed = true
           socket.destroy()
-          finish({ why: `the owner refused this Mako: ${message.why}` })
+          finish({ why: `the owner refused this Mako: ${message.why}`, legacy: message.format === SHARED_FORMAT && this.format === WIRE_FORMAT })
         } else if (message.t === "welcome") {
           if (welcomed || message.format !== this.format) {
             socket.destroy()
