@@ -148,7 +148,8 @@ a Thread shares, nor a clone or a folder put in their place. Sources, uncommitte
 
 A Thread is looked at every five minutes once it has been Done ten minutes (a merge marks it Done as its agent's turn
 ends, and a mistaken Done is undone in seconds); an archived one, since it went quiet; a finished Fin, since it
-finished and went quiet. Nothing goes while its turn runs
+finished and went quiet. If a scan finds no build output while a Thread is still running, Mako checks again after
+the Thread comes to rest and the grace period ends. Nothing goes while its turn runs
 or one is queued, while it continues elsewhere, while a provider, app, kept server or another Thread at work has its
 checkout open, or while any process has a file or its working folder anywhere in the checkout or scratch, as worktree
 retirement reads it (on Windows, which has no open-file reading, the rename is refused instead). A Fin that only
