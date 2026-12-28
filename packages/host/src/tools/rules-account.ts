@@ -111,6 +111,8 @@ const StateSchema = z.lazy(() => z.object({
   pending: z.boolean().optional(),
   /** Match a first save even when its reply was lost and Forget has since removed the local copy. */
   memorySaves: z.record(z.string(), z.string()).optional(),
+  /** Unconfirmed removals keep their original ordering against the baseline in agreed. */
+  memoryRemovals: z.record(z.string(), z.object({ at: z.number(), op: z.string(), value: z.null() })).optional(),
   /** Each folder's project; null for a folder with no GitHub remote. */
   projects: z.record(z.string(), ProjectKeySchema.nullable()),
   /** The person's rules from before the account was followed were taken in (`adoptLegacy`). */
@@ -356,11 +358,20 @@ export class RulesAccount {
       if (project && previous.has(project) && !before.has(key)) delete state.agreed[key]
     }
     const writes = this.#changes(before, state.agreed, homes, removed)
+    const removals = { ...state.memoryRemovals }
+    for (const [key, entry] of Object.entries(removals)) {
+      if (writes[key]?.value === null) writes[key] = entry
+      else if (before.has(key) || !state.agreed[key]) delete removals[key]
+    }
     const sending = !state.pending && Object.keys(writes).length > 0
     if (sending) {
-      state.memorySaves = Object.fromEntries(Object.entries(writes)
-        .filter(([key, entry]) => key.startsWith("memory:") && entry.value !== null)
-        .map(([key, entry]) => [key, entry.op]))
+      state.memorySaves = {}
+      for (const [key, entry] of Object.entries(writes)) {
+        if (!key.startsWith("memory:")) continue
+        if (entry.value === null) removals[key] = { ...entry, value: null }
+        else state.memorySaves[key] = entry.op
+      }
+      state.memoryRemovals = removals
     }
     if (sending || changedBinding) {
       await this.#keep(path, { ...state, projects: known, pending: sending || state.pending })
@@ -420,7 +431,13 @@ export class RulesAccount {
           continue
         }
         // A lost response or a sign-out interrupted the previous send. Keep an edit the account hasn't received.
-        if (state.pending && writes[key] && said(before.get(key)?.value) !== said(value)) continue
+        if (state.pending && writes[key] && said(before.get(key)?.value) !== said(value)) {
+          // Only retry Forget against the exact entry we saw. The account may have accepted
+          // the removal and received a new save before we could read back its answer.
+          const baseline = state.agreed[key]
+          if (writes[key].value !== null || !key.startsWith("memory:") || (baseline?.op === entry.op && baseline.at === entry.at)) continue
+        }
+        delete removals[key]
         agreed[key] = entry
         if (said(fresh.get(key)?.value) === said(value)) continue
         apply(now, key, value, entry.at, homes)
@@ -434,7 +451,7 @@ export class RulesAccount {
     })
     // A file that couldn't be read just now keeps what was agreed, so nothing reads as removed here.
     if (!read) return fail("rules-unreadable")
-    await this.#keep(path, { version: 1, projects: known, agreed, ...(state.adopted && { adopted: true }) })
+    await this.#keep(path, { version: 1, projects: known, agreed, ...(Object.keys(removals).length > 0 && { memoryRemovals: removals }), ...(state.adopted && { adopted: true }) })
     this.#revision = Math.max(this.#revision, answer.revision)
     return undefined
   }

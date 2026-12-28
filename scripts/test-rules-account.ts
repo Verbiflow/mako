@@ -204,12 +204,13 @@ try {
     await wait?.()
     return result
   }
-  const follower = () => new RulesAccount({
+  const follower = (attempt?: (delta: AccountRules) => void) => new RulesAccount({
     scope: () => scope,
     trusted: () => ["example"],
     store: {
       read: () => exchange(),
       write: async (delta) => {
+        attempt?.(delta)
         const answer = await exchange(delta)
         if (!answer) throw new Error("Offline")
         return answer
@@ -404,6 +405,38 @@ try {
     }
   }
   console.log("ok  Forget during a first save survives delayed and lost replies without deleting a newer edit")
+
+  for (const received of [true, false]) {
+    scope = { ...a, account: received ? "lost-forget" : "offline-forget" }
+    const created = local.saveMemory({ scope: "you", topic: "First", lesson: "Initial." })
+    assert.ok("id" in created)
+    const key = `memory:${created.id}`
+    await follower().follow()
+    assert.ok(local.forgetMemory(created.id))
+    const attempts: AccountRules[] = []
+    const retry = () => follower((delta) => {
+      attempts.push(delta)
+      if (!received && attempts.length === 1) throw new Error("Offline")
+    }).follow()
+    if (received) during = async () => { throw new Error("Lost Forget reply") }
+    await retry()
+    if (received) {
+      const remote = held.get(owner())!
+      assert.equal(remote[key]?.value, null)
+      remote[key] = { op: randomUUID(), at: ++clock, value: { topic: "First", lesson: "Newer.", scope: "you", savedAt: clock, confirmedAt: clock } }
+    }
+    await retry()
+    await retry()
+    if (received) {
+      assert.equal(attempts.length, 1, "a new remote save must survive the lost Forget reply")
+      assert.equal(layers().memories[0]?.lesson, "Newer.")
+    } else {
+      assert.equal(attempts.length, 2)
+      assert.deepEqual(attempts[1], attempts[0], "an unchanged account receives the original timestamp and operation")
+      assert.equal(held.get(owner())?.[key]?.value, null)
+    }
+  }
+  console.log("ok  a lost Forget reply cannot delete a newer save")
 
   await delayedRefusal()
   console.log("ok  a delayed refusal cannot resend rules with the next enrollment")

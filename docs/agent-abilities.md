@@ -243,6 +243,8 @@ wire schema and older readers accept it. A rules PATCH with an unmarked memory r
 as a whole, even for a small account, because the older device may have edited offline. Other edits in
 that batch stay local until the device updates. If Forget races a first save, its pending operation ID
 identifies the accepted save after a lost reply without treating a different device's edit as that save.
+After a lost Forget reply, retry only against the same agreed entry and reuse the original operation ID
+and timestamp. A new save from another device survives reconciliation.
 
 **Format.** `@mako/protocol/account-rules`: one record of entries, each a `PreferenceEntry` (value, `at`, `op`), the
 later edit winning by `applyPreferenceWrites`, `null` for one removed:
