@@ -80,6 +80,10 @@ requires a Gemini API key for Antigravity.
 
 ## Account health
 
+The spend event names a harness. Any of its accounts can have run the turn, so the desk asks the host for each
+listed account's cached usage and cooldowns. A live reading supersedes an outstanding probe. Withdrawing a login
+drops its readings before another import can reuse its name. Cooldowns stop counting at their reset or retry time.
+
 Every account is in exactly one state. Each state names the one action that fixes it, and every surface uses the same
 words: the model picker's accounts table, Settings › Accounts, the composer line and the Needs you notice.
 
