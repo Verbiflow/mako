@@ -90,7 +90,7 @@ export function daemonSocketPath(): string {
  * without it forever. Clients that see an older daemon retire it and let a
  * fresh one take the socket.
  */
-export const PROTOCOL_VERSION = 37
+export const PROTOCOL_VERSION = 38
 /**
  * The resident memory past which a host retires its sync daemon: a daemon whose own guard (`MemoryGuard`, which sheds
  * its uploads first and retires itself at a lower mark only once they've drained) couldn't bring it down.
@@ -534,7 +534,7 @@ function catalogService(
             reply({ id: frame.id, ok: true, result: await catalog.stageRecords(frame.link, frame.sessions) })
             return
           case "copy-page":
-            reply({ id: frame.id, ok: true, result: await catalog.copyPage(frame.link, frame.harness, frame.nativeId, frame.before, frame.limit) })
+            reply({ id: frame.id, ok: true, result: await catalog.copyPage(frame.link, frame.harness, frame.nativeId, frame.before, frame.limit, frame.minimum) })
             return
           case "retire": {
             // A newer client wants this vintage gone. Answer, then leave —
@@ -752,7 +752,7 @@ export interface DaemonClient {
   /** Pulls sessions' records from a remote store into this one ahead of a move (`SessionCatalog.stageRecords`). */
   stageRecords(link: RecordsLink, sessions: ReceivingSession[]): Promise<StagedRecords[]>
   /** A page of the copy another device keeps of a Session (`SessionCatalog.copyPage`). */
-  copyPage(link: RecordsLink, harness: string, nativeId: string, before: number | undefined, limit: number): Promise<CopyPage | null>
+  copyPage(link: RecordsLink, harness: string, nativeId: string, before: number | undefined, limit: number, minimum?: number): Promise<CopyPage | null>
   onEvent(listener: (event: DaemonEvent) => void): () => void
   /**
    * Fires once if the daemon goes away, with why: `closed here` when this
@@ -1136,12 +1136,12 @@ async function connectDaemonLink(
       send({ id, op: "stage-records", link, sessions })
     })
 
-  const requestCopyPage = (link: RecordsLink, harness: string, nativeId: string, before: number | undefined, limit: number): Promise<CopyPage | null> =>
+  const requestCopyPage = (link: RecordsLink, harness: string, nativeId: string, before: number | undefined, limit: number, minimum?: number): Promise<CopyPage | null> =>
     new Promise((resolve, reject) => {
       const id = nextId++
       const timer = requestTimer(id, reject, Math.max(timeoutMs, HOLD_TIMEOUT_MS))
       pending.set(id, { kind: "copy-page", resolve, reject, timer })
-      send(before === undefined ? { id, op: "copy-page", link, harness, nativeId, limit } : { id, op: "copy-page", link, harness, nativeId, before, limit })
+      send({ id, op: "copy-page", link, harness, nativeId, before, limit, minimum })
     })
 
   const requestSyncStatus = (): Promise<CatalogSyncStatus> =>

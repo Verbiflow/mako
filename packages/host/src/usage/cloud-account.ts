@@ -1,3 +1,4 @@
+import { DisplayWatches } from "./display-watches.js"
 import { deviceSignInsPath, DeviceSignInsReadSchema, type DeviceSignInsRead, type DeviceSignInsWrite } from "@mako/protocol/device-sign-ins"
 import { RETAINED_HISTORY_PATH, RetainedAnswerSchema, type RetainedRequest } from "@mako/protocol/retained-history"
 import { DESKTOP_GIT_READ, DESKTOP_PROJECT_READ, DesktopGitReadSchema, DesktopProjectRequestSchema } from "@mako/protocol/desktop-git"
@@ -82,7 +83,7 @@ import {
   type ThreadClaim,
   WireError,
   decodeGatewayClientFrame,
-  encodeClientFrame,
+  COPY_WATCH_PARAM, COPY_WATCH_VERSION, encodeClientFrame,
   problemType,
   renewal,
   renewAtMs,
@@ -662,6 +663,7 @@ export class CloudAccounts {
   #networkWatch: AbortController | undefined
   #networkBurst: NodeJS.Timeout | undefined
   #networkQuietUntil = 0
+  readonly displays = new DisplayWatches()
   #accountLink: CloudLink | undefined
   #runtimeLink: CloudLink | undefined
   /**
@@ -2843,6 +2845,7 @@ export class CloudAccounts {
 
   async #forget(notice?: CloudSignedOutNotice): Promise<void> {
     this.#stored = undefined
+    this.displays.clear()
     this.#enrollment = undefined
     this.#projectRead = undefined
     this.#options.onPreferencesAccount?.(undefined)
@@ -3294,7 +3297,7 @@ export class CloudAccounts {
   #connect(): void {
     const stored = this.#stored
     if (this.#closed || !stored || this.#options.links === false) return
-    this.#accountLink ??= this.#link("account", `/v1/accounts/${encodeURIComponent(stored.account.id)}/connect`, (socket, end) => this.#attachAccount(socket, end))
+    this.#accountLink ??= this.#link("account", `/v1/accounts/${encodeURIComponent(stored.account.id)}/connect?${COPY_WATCH_PARAM}=${COPY_WATCH_VERSION}`, (socket, end) => this.#attachAccount(socket, end))
     this.#accountLink.start()
     this.#syncRuntime()
     if (this.#options.watchNetwork && !this.#networkWatch) {
@@ -3364,6 +3367,7 @@ export class CloudAccounts {
     const renewing = renewal(this.#credential(), (token) => {
       if (socket.readyState === WebSocket.OPEN) socket.send(encodeClientFrame({ type: "renew", token }))
     })
+    let open = true
     const enrollment = this.#enrollment
     const following = this.#stored
     if (following && socket.readyState === WebSocket.OPEN) {
@@ -3371,7 +3375,7 @@ export class CloudAccounts {
       this.#options.onAccountLinked?.()
     }
     socket.addEventListener("message", (event) => {
-      if (enrollment !== this.#enrollment) return
+      if (!open || enrollment !== this.#enrollment) return
       const text = TextSchema.safeParse(event.data)
       if (!text.success) return
       let frame
@@ -3384,9 +3388,15 @@ export class CloudAccounts {
       if (frame.type === "renewed") renewing.renewed()
       else if (frame.type === "closing") end(endingOf(frame.problem))
       else if (frame.type === "event") this.#heard(frame.event)
+      else if (frame.type === "copy-ready") this.displays.ready(socket)
+      else if (frame.type === "copy-changed") this.displays.changed(socket, frame.watch, frame.through)
       else if (frame.type === "pong") this.#options.onAccountAnswered?.()
     })
-    return { close: () => renewing.stop() }
+    return { close: () => {
+      open = false
+      this.displays.detach(socket)
+      renewing.stop()
+    } }
   }
 
   /**

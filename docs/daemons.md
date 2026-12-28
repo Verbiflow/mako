@@ -436,3 +436,21 @@ losses of its reader with the reason it saw (`threads/reader-history.ts`),
 shown in Settings › Maintenance with the reader's log. Once a reader restarted
 every 20 to 60 s for an hour and nothing said why. `test/syncd-log.mjs` and
 `test-reader-history.ts` cover these.
+
+### Refreshing a selected display
+
+Sync daemon version 38 accepts an optional placement binding in the upload scope and a minimum
+version on a newest-page read. The binding goes into the display header and the file version's
+detail at capture. Queued uploads keep their original binding. A previous writer's unbound
+display still opens on demand. A changed placement on a tagged copy forces a redraw even
+when the records and translator match, including after restart.
+
+A focused window reading records subscribes through its host while the owner is off. Multiple
+windows share the watch. The last window to leave, a refused reading, a move or an owner
+return releases it. When a focus lease lapses, the next heartbeat can resume from the last
+read if the source still matches. A focused display beyond the four on one account socket
+waits for a slot and leaves the queue on blur. A reconnect asks from the version read, so a lost notification can catch up.
+The desk rereads through the usual route, giving live and peer history their usual priority.
+Only if the read reaches records does the minimum bypass a younger cache entry. A head taken
+before the commit can be followed by one shared demand. A kept answer waits for another
+notification or a real read. Paging still checks the original stamp.

@@ -145,6 +145,7 @@ function sizeInterval(bytes: number): number {
 
 /** The busy interval is for one Session. The number sharing it can change between looks. */
 type Copied = {
+  display?: Wanted["display"]
   stamp: string
   at: number
   bytes: number
@@ -154,6 +155,11 @@ type Copied = {
 }
 type Wanted = SyncScope["sessions"][number]
 const keyOf = (session: { harness: string; nativeId: string }) => `${session.harness}\n${session.nativeId}`
+
+// A legacy file has no placement to contradict. Leave it until its records change.
+function moved(copied: Copied, session: Pick<Wanted, "display">): boolean {
+  return !!copied.display && !!session.display && (copied.display.tag !== session.display.tag || copied.display.session !== session.display.session)
+}
 
 export class ReadingCopies {
   readonly #folder: string
@@ -324,7 +330,7 @@ export class ReadingCopies {
   current(session: Wanted): boolean {
     const records = this.#views.stamp(session.path)
     const copied = this.#copied.get(keyOf(session))
-    return !records || !copied || copied.stamp === `${records}\n${this.#views.translator(session.harness)}`
+    return !records || !copied || !moved(copied, session) && copied.stamp === `${records}\n${this.#views.translator(session.harness)}`
   }
 
   /**
@@ -461,7 +467,7 @@ export class ReadingCopies {
       const stamp = `${records}\n${this.#views.translator(session.harness)}`
       const file = copyFile(this.#folder, session.harness, session.nativeId)
       const copied = this.#copied.get(key) ?? (await this.#fromFile(session, file))
-      if (copied?.stamp === stamp) continue
+      if (copied?.stamp === stamp && !moved(copied, session)) continue
       const now = this.#now()
       // One at work, or worked in today, goes again within seconds of a change: a turn that just ended is the one another
       // device opens next. Older ones changing again wait a minute. A large one, either way, as its size allows, and every
@@ -471,7 +477,7 @@ export class ReadingCopies {
         sizeInterval((session.busy ? copied?.busyBytes : undefined) ?? copied?.bytes ?? 0),
         session.busy ? (copied?.busyIntervalMs ?? 0) * busy : 0
       )
-      if (copied && now - copied.at < every) {
+      if (copied && !moved(copied, session) && now - copied.at < every) {
         // Changed before its turn: it goes once its turn comes, not at the next look over the scope.
         this.#waiting.set(key, copied.at + every)
         continue
@@ -532,17 +538,22 @@ export class ReadingCopies {
     const header = await readCopyHeader(file)
     if (!header || header.harness !== session.harness || header.nativeId !== session.nativeId) return undefined
     const bytes = (await stat(file).catch(() => null))?.size ?? 0
-    const copied = { stamp: header.stamp, at: header.at, bytes }
+    const copied = { display: header.display, stamp: header.stamp, at: header.at, bytes }
     this.#copied.set(keyOf(session), copied)
     return copied
   }
 
-  async #copy(session: Pick<Wanted, "harness" | "nativeId" | "path">, key: string, file: string, stamp: string, signal?: AbortSignal): Promise<void> {
+  async #copy(session: Pick<Wanted, "harness" | "nativeId" | "path" | "display">, key: string, file: string, stamp: string, signal?: AbortSignal): Promise<void> {
     const uploads = this.#uploads
-    const stopped = () => this.#stopped || !uploads || this.#uploads !== uploads ||
-      (signal ? signal.aborted : uploads.wanted(key)?.path !== session.path)
+    const stopped = () => {
+      if (this.#stopped || !uploads || this.#uploads !== uploads) return true
+      if (signal) return signal.aborted
+      const wanted = uploads.wanted(key)
+      return wanted?.path !== session.path || wanted.display?.tag !== session.display?.tag || wanted.display?.session !== session.display?.session
+    }
     while (this.#drawing.has(key)) await this.#drawing.get(key)
-    if (stopped() || this.#copied.get(key)?.stamp === stamp) return
+    const copied = this.#copied.get(key)
+    if (stopped() || copied?.stamp === stamp && !moved(copied, session)) return
     const cpuBefore = this.#cpuMs()
     const draw = async () => {
       await mkdir(dirname(file), { recursive: true })
@@ -561,9 +572,9 @@ export class ReadingCopies {
     if (!signal && !stopped() && this.#copied.get(key)?.stamp === stamp) uploads?.look()
   }
 
-  async #write(session: Pick<Wanted, "harness" | "nativeId">, key: string, file: string, stamp: string, { view, ref }: CopySource, stopped: () => boolean, cpuBefore: number): Promise<void> {
+  async #write(session: Pick<Wanted, "harness" | "nativeId" | "display">, key: string, file: string, stamp: string, { view, ref }: CopySource, stopped: () => boolean, cpuBefore: number): Promise<void> {
     if (ref.harness !== session.harness || ref.nativeId !== session.nativeId || ref.archived || ref.nativeArchived || ref.copyOnly) return
-    const header: CopyHeader = { copy: COPY_FORMAT, harness: session.harness, nativeId: session.nativeId, translator: view.translator, total: view.total, stamp, at: this.#now() }
+    const header: CopyHeader = { display: session.display, copy: COPY_FORMAT, harness: session.harness, nativeId: session.nativeId, translator: view.translator, total: view.total, stamp, at: this.#now() }
     if (ref.title) header.title = ref.title
     if (ref.cwd) header.cwd = ref.cwd
     if (ref.model) header.model = ref.model
@@ -622,7 +633,7 @@ export class ReadingCopies {
     const is = written.kept ? await statRecord(file) : null
     const rewritten = written.kept && is ? { path: file, ...written.kept, is } : undefined
     if (stopped()) return
-    await this.#open().capture({ harness: session.harness, nativeId: session.nativeId, home: root, records: { roots: [{ name: "copy", path: root }], files: [file], databases: [] }, ...rewritten && { rewritten } })
+    await this.#open().capture({ display: session.display, harness: session.harness, nativeId: session.nativeId, home: root, records: { roots: [{ name: "copy", path: root }], files: [file], databases: [] }, ...rewritten && { rewritten } })
     await rm(uncaptured, { force: true })
     // Creating the view and capturing every chunk can take tens of seconds. Charging that as a recurring
     // cost left changes arriving during creation waiting many minutes. For the first refresh only, cap the
@@ -630,7 +641,7 @@ export class ReadingCopies {
     const measured = Math.max(0, this.#cpuMs() - cpuBefore) / COPIES_SHARE
     const busyIntervalMs = this.#copied.has(key) ? measured : Math.min(measured, Math.max(BUSY_EVERY_MS, sizeInterval(written.bytes)))
     this.#copied.set(key, {
-      stamp, at: header.at, bytes: written.bytes, busyIntervalMs, busyBytes: written.bytes - skipped,
+      display: header.display, stamp, at: header.at, bytes: written.bytes, busyIntervalMs, busyBytes: written.bytes - skipped,
       ...prefix && identity && { prefix: { ...prefix, identity, bytes: prefixBytes } },
     })
   }
@@ -671,25 +682,25 @@ export class ReceivedCopies {
   }
 
   /** A page of it, newest first (`ThreadPage`'s paging): entries ending before `before`. */
-  async page(link: RecordsLink, harness: string, nativeId: string, before: number | undefined, limit: number): Promise<CopyPage | null> {
-    const copy = await this.#copy(link, harness, nativeId)
+  async page(link: RecordsLink, harness: string, nativeId: string, before: number | undefined, limit: number, minimum?: number): Promise<CopyPage | null> {
+    const copy = await this.#copy(link, harness, nativeId, before === undefined ? minimum : undefined)
     if (!copy) return null
     const page = await copy.page(before, limit)
     void copy.fill()
-    return page
+    return { ...page, through: copy.manifest.through }
   }
 
   close(): void {
     this.#frames.close()
   }
 
-  #copy(link: RecordsLink, harness: string, nativeId: string): Promise<HeldCopy | null> {
+  #copy(link: RecordsLink, harness: string, nativeId: string, minimum?: number): Promise<HeldCopy | null> {
     const held = this.#links.get(link.id)
     if (held) held.holder.current = link
     else {
       const holder = { current: link }
       this.#links.set(link.id, { holder, remote: this.#remote(holder) })
     }
-    return this.#reader.open(link.id, harness, nativeId)
+    return this.#reader.open(link.id, harness, nativeId, { minimum })
   }
 }

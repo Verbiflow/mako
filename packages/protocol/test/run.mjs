@@ -3897,3 +3897,23 @@ describe("a Session continued in the cloud while its device is off", () => {
     assert.deepEqual(again.operations.map((text) => decodeOperation(text).id), operations.map((each) => each.id), "the same IDs each time")
   })
 })
+
+test("copy watches bind a Session and disclose only the newer version", async () => {
+  const { copyBinding, copyPlacementText } = await import("../dist/records.js")
+  const watch = crypto.randomUUID()
+  const binding = { session: crypto.randomUUID(), tag: "c".repeat(64) }
+  const row = { session: binding.session, thread: crypto.randomUUID(), generation: 1, harness: "h", nativeId: "n", conversation: "c" }
+  const identity = copyPlacementText("a", "d", row)
+  for (const key of Object.keys(row)) assert.notEqual(identity, copyPlacementText("a", "d", { ...row, [key]: 2 }))
+  assert.notEqual(identity, copyPlacementText("b", "d", row))
+  assert.notEqual(identity, copyPlacementText("a", "e", row))
+  assert.deepEqual(copyBinding(JSON.stringify({ path: "file", display: binding })), binding)
+  for (const detail of [null, "{", '{"path":"file"}']) assert.equal(copyBinding(detail), undefined)
+  for (const frame of [{ type: "copy-watch", watch, binding, after: 0 }, { type: "copy-unwatch", watch }])
+    assert.deepEqual(decodeClientFrame(encodeClientFrame(frame)), frame)
+  const change = { type: "copy-changed", watch, through: 2 }
+  for (const frame of [change, { type: "copy-ready", version: 1 }])
+    assert.deepEqual(decodeGatewayClientFrame(encodeGatewayClientFrame(frame)), frame)
+  assert.throws(() => decodeGatewayClientFrame(encodeGatewayClientFrame({ ...change, binding })))
+  assert.throws(() => decodeClientFrame(encodeClientFrame({ type: "copy-watch", watch, after: 1 })))
+})

@@ -72,7 +72,7 @@ import { LiveHistoryReader } from "@mako/host/conversations/live-history-reader"
 import { createMakoBridge } from "@mako/host/contracts/renderer-bridge"
 import { LiveHistoryChunkSchema, LiveHistoryReadSchema, readHistoryParts } from "@mako/host/contracts/live-history"
 import { listedSummary } from "@mako/host/contracts/listed-conversations"
-import { finsAsChildren } from "@mako/host/contracts/children"
+import { finsAsChildren, THREAD_WATCHED_LEASE_MS } from "@mako/host/contracts/children"
 import { declareConversationMethods } from "@mako/host/conversations/index"
 import type { LiveBatch, LiveSummary, LiveSnapshot, LiveStartOptions } from "@mako/host/contracts/live-conversations"
 import { TURN_CHANGES_VERSION } from "@mako/host/contracts/turn-changes"
@@ -6138,10 +6138,25 @@ test("a device whose Mako quits keeps every Thread listed here, marked quiet sin
   let tell: ((heard: AccountListHeard | "account-changed") => void) | undefined
   machine.account.onThreadListings = (listener) => ((tell = listener), () => {})
   const at = Date.parse("2026-12-19T03:39:00.000Z")
+  const watches: Parameters<NonNullable<CloudAccount["watchDisplay"]>>[0][] = []
+  let stopped = 0
+  machine.account.watchDisplay = request => {
+    watches.push(request)
+    return () => { stopped++ }
+  }
+  const demands: (number | undefined)[] = []
+  const pendingPage = Promise.withResolvers<void>()
+  const askedPage = Promise.withResolvers<void>()
   const copies: CloudCopies = {
-    page: async (_device, harness, nativeId, before, limit) => {
-      const entries = [{ id: "e-0", type: "text" as const, text: "The key now syncs." }]
-      return { header: { copy: 1, harness, nativeId, title: "Fix the key sync", cwd: CLONE, translator: "t-1", total: 1, stamp: "n:1", at }, entries: entries.slice(0, before ?? limit), start: 0, total: 1 }
+    page: async (_device, harness, nativeId, before, limit, demand) => {
+      demands.push(demand?.minimum)
+      if (demand?.minimum === 4) {
+        askedPage.resolve()
+        await pendingPage.promise
+      }
+      const through = demand?.minimum ?? 1
+      const entries = [{ id: "e-0", type: "text" as const, text: through > 1 ? "New text." : "The key now syncs." }]
+      return { through, header: { display: watches.at(-1)?.binding, copy: 1, harness, nativeId, title: "Fix the key sync", cwd: CLONE, translator: "t-1", total: 1, stamp: "n:" + through, at: at + through - 1 }, entries: entries.slice(0, before ?? limit), start: 0, total: 1 }
     },
   }
   // The Studio's link to the account hasn't dropped yet: any call this device made it would answer, and is counted.
@@ -6180,6 +6195,54 @@ test("a device whose Mako quits keeps every Thread listed here, marked quiet sin
   assert.deepEqual([snapshot.copy, snapshot.elsewhere], [{ at }, "Studio"], "read from the copy the Studio keeps in the account")
   assert.deepEqual(snapshot.base?.entries.map((entry) => entry.text), ["The key now syncs."], "with its transcript")
   assert.deepEqual(studioCalls, [], "no call to the Studio first, nor one that waits for it")
+  assert.equal(watches.length, 0, "reading in the background does not subscribe")
+  const id = rows[0]!.conversation
+  const focus = (client: string, shown: boolean) => withHostClient(client, () => router.route("mako:thread-watched", [id, shown]))
+  await focus("one", true)
+  await focus("two", true)
+  assert.equal(watches.length, 1)
+  const first = watches[0]!
+  assert.equal(first.after(), 1)
+  const hints = () => events.filter(event => event.type === "live-listed" && "copyChanged" in decodeRuntimeEvent(event.payload))
+  first.changed(2)
+  first.changed(2)
+  first.changed(1)
+  assert.equal(hints().length, 1)
+  await focus("one", false)
+  assert.equal(stopped, 0)
+  const refreshed = await withHostClient("two", () => router.route("mako:live-snapshot", [id]))
+  assert.ok(refreshed.handled)
+  assert.match(String(refreshed.value), /New text/)
+  assert.deepEqual(demands, [undefined, 2])
+  router.disconnected("two")
+  assert.equal(stopped, 1)
+  first.changed(3)
+  assert.equal(hints().length, 1)
+  mock.timers.enable({ apis: ["setTimeout"] })
+  try {
+    await focus("one", true)
+    await focus("two", true)
+    assert.equal(watches.length, 2, "refocus resumes without a new read")
+    mock.timers.tick(THREAD_WATCHED_LEASE_MS)
+    assert.equal(stopped, 2)
+  } finally {
+    mock.timers.reset()
+  }
+  await focus("one", true)
+  assert.equal(watches.length, 3)
+  assert.equal(watches[2]!.after(), 2)
+  watches[1]!.changed(4)
+  assert.equal(hints().length, 1, "expired watch")
+  await withHostClient("one", () => router.route("mako:live-snapshot", [id]))
+  watches[2]!.changed(4)
+  const obsolete = withHostClient("one", () => router.route("mako:live-snapshot", [id]))
+  await askedPage.promise
+  tell?.({ seq: 3, event: { type: "device-quiet", deviceId: studio, since: null } })
+  pendingPage.resolve()
+  await assert.rejects(obsolete, /changed/)
+  assert.equal(stopped, 3)
+  watches[2]!.changed(5)
+  assert.equal(hints().length, 2, "a late notice cannot reclaim a live owner")
 })
 
 test("another Mac's conversation while that Mac is off reads from the copy it keeps in the account, saying so, a page at a time; anything else is refused, saying why", async () => {

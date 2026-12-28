@@ -351,6 +351,8 @@ test("another device reads a copy as it stands: the newest version, a page at a 
     const owner = new ReadingCopies(join(folder, "studio"), views, () => {}, { now: () => ownerNow, remote: () => remote })
     const scope = { sessions: [{ harness: "claude", nativeId: "s-1", path: "/rail/s-1.jsonl", thread: "t-1", busy: true, tier: "now" }], paused: false }
     const link = { id: "https://cloud.test/v1/devices/studio/records", base: "https://cloud.test/v1/devices/studio/records", authorization: "Bearer b" }
+    const display = { session: crypto.randomUUID(), tag: "b".repeat(64) }
+    scope.sessions[0].display = display
     owner.scope(scope)
     owner.link(link)
     await owner.settled()
@@ -374,9 +376,51 @@ test("another device reads a copy as it stands: the newest version, a page at a 
     assert.deepEqual(remote.versions.map((each) => each.version.kind), ["replace", "replace"], "a copy is taken whole each time, never as an append")
     now += 9_000
     assert.equal((await reader.page(link, "claude", "s-1", undefined, 10)).total, 250, "within 10 s of the last read: as it was")
+    assert.deepEqual(JSON.parse(remote.versions.at(-1).version.detail).display, display)
+    assert.deepEqual(newest.header.display, display)
+    const before = pulls
+    const both = await Promise.all([1, 2].map(() => reader.page(link, "claude", "s-1", undefined, 10, newest.through + 1)))
+    assert.deepEqual(both.map(page => page.total), [251, 251])
+    assert.equal(pulls, before + 1)
+    assert.ok(both[0].through > newest.through)
+    await reader.page(link, "claude", "s-1", undefined, 10, both[0].through)
+    assert.equal(pulls, before + 1, "a repeated notice uses the same copy")
     now += 1_000
     assert.equal((await reader.page(link, "claude", "s-1", undefined, 10)).total, 251, "then the newest")
     assert.equal(await reader.page(link, "claude", "nobody", undefined, 10), null)
+
+    // An old demand was already on the wire when a newer version committed.
+    remote.answersHead = true
+    const arrived = Promise.withResolvers()
+    const release = Promise.withResolvers()
+    const head = remote.head.bind(remote)
+    let heads = 0
+    remote.head = async (...args) => {
+      heads++
+      const held = await head(...args)
+      if (heads === 1) {
+        arrived.resolve()
+        await release.promise
+      }
+      return held
+    }
+    now += 10_000
+    const inFlight = reader.page(link, "claude", "s-1", undefined, 10)
+    await arrived.promise
+    entries.push(turn(251))
+    stamp = "n:3"
+    ownerNow += 10_000
+    owner.scope(scope)
+    await owner.settled()
+    const demand = minimum => reader.page(link, "claude", "s-1", undefined, 10, minimum)
+    const waiting = [demand(3), demand(3)]
+    release.resolve()
+    assert.equal((await inFlight).through, 2)
+    assert.deepEqual((await Promise.all(waiting)).map(page => page.through), [3, 3])
+    assert.equal(heads, 2, "one shared trailing head")
+    remote.head = async () => { heads++; throw new Error("offline") }
+    assert.deepEqual((await Promise.all([demand(4), demand(4)])).map(page => page.through), [3, 3])
+    assert.equal(heads, 3, "a kept result does not retry")
     owner.stop()
     reader.close()
   } finally {
@@ -1241,4 +1285,43 @@ test("a continued view skips only the immutable entries still in the same copy",
     cache.close()
     await rm(folder, { recursive: true, force: true })
   }
+})
+
+test("a new placement redraws unchanged tagged records on the same path even across restart or an outstanding view", async t => {
+  const folder = await mkdtemp(join(tmpdir(), "copy-placement-"))
+  t.after(() => rm(folder, { recursive: true, force: true }))
+  const remote = new MemoryRemote("gateway/studio")
+  const link = { id: "studio", base: "https://cloud.test/v1/devices/studio/records", authorization: "Bearer b" }
+  const entered = Promise.withResolvers(), finish = Promise.withResolvers()
+  let delay = false
+  const views = { stamp: () => "same", translator: () => "t-1", view: async () => {
+    if (delay) {
+      entered.resolve()
+      await finish.promise
+    }
+    return sessionView("s", [turn(1)])
+  } }
+  const open = () => new ReadingCopies(folder, views, () => {}, { remote: () => remote })
+  const session = crypto.randomUUID()
+  const scope = (letter) => ({ paused: false, sessions: [{ harness: "claude", nativeId: "s", path: "/rail/s.jsonl", thread: "t", busy: true, tier: "now",
+    display: { session, tag: letter.repeat(64) } }] })
+  let copies = open()
+  t.after(() => copies.stop())
+  copies.scope(scope("a"))
+  copies.link(link)
+  await copies.settled()
+  copies.scope(scope("b"))
+  await copies.settled()
+  copies.stop()
+  copies = open()
+  copies.scope(scope("c"))
+  copies.link(link)
+  await copies.settled()
+  delay = true
+  copies.scope(scope("d"))
+  await entered.promise
+  copies.scope(scope("e"))
+  finish.resolve()
+  await copies.settled()
+  assert.deepEqual(remote.versions.map(each => JSON.parse(each.version.detail).display.tag[0]), ["a", "b", "c", "e"])
 })

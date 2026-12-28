@@ -168,6 +168,8 @@ async function fakeCloud({ runtimeEnrolled, finLimits, preferences, tree = true,
   const following = new Set<ServerSocket>()
   /** Each subscription to the account's stream: `<stream> after <n>`. */
   const subscribes: string[] = []
+  const displays: Array<{ type: string; watch: string; after?: number }> = []
+  const offers: Array<string | null> = []
   const pings = { account: 0, runtime: 0 }
   const clientPings = new Map<ServerSocket, number>()
   const silentClients = new Set<ServerSocket>()
@@ -499,6 +501,7 @@ async function fakeCloud({ runtimeEnrolled, finLimits, preferences, tree = true,
     wss.handleUpgrade(request, socket, head, (ws) => {
       if (runtime) return bridgeRuntime(ws, device.id)
       if (calling) return bridgeClient(ws, device.id)
+      offers.push(new URL(request.url ?? "/", "http://cloud").searchParams.get("copyWatch"))
       sockets.set(ws, { device: device.id, kind: "account" })
       ws.on("close", () => sockets.delete(ws))
       ws.on("message", (data) => {
@@ -506,6 +509,7 @@ async function fakeCloud({ runtimeEnrolled, finLimits, preferences, tree = true,
         // Answered by the cloud's edge without waking anything.
         if (text === PING) { pings.account += 1; return ws.send(PONG) }
         const frame = decodeClientFrame(text)
+        if (frame.type === "copy-watch" || frame.type === "copy-unwatch") displays.push(frame)
         if (frame.type === "subscribe") {
           subscribes.push(`${frame.stream} after ${frame.after}`)
           following.add(ws)
@@ -609,7 +613,7 @@ async function fakeCloud({ runtimeEnrolled, finLimits, preferences, tree = true,
     bases,
     options,
     refreshedWith,
-    subscribes,
+    subscribes, displays, offers,
     pings,
     clientPings,
     silentClients,
@@ -4221,4 +4225,46 @@ test("a device posts its Fin's notice and keeps a Fin's record on its own sign-i
   assert.equal(await there.accounts.treeEvidence({ edge: { ...edge, place: { kind: "cloud", thread: "t-aaaaaaaaaaaaaaaa" } }, session: randomUUID() }), null)
   assert.equal(await there.accounts.treeEdge({ ask: "end", op: edge.op }), "unserved")
   assert.equal(await there.accounts.postTreeNotice(notice("one")), "unserved")
+})
+
+test("selected display watches require negotiation on each account socket and catch up after reconnect", async () => {
+  const cloud = await fakeCloud()
+  const mac = await signedIn(cloud)
+  try {
+    const changed: number[] = []
+    let shown = 2
+    const stop = mac.accounts.displays.add({ binding: { session: randomUUID(), tag: "a".repeat(64) },
+      after: () => shown, changed: through => changed.push(through) })
+    await waitFor(() => cloud.subscribes.length === 1, "account subscribed")
+    assert.deepEqual(cloud.offers, ["1"])
+    assert.equal(cloud.displays.length, 0, "no watch sent to a legacy account")
+    const ready = () => cloud.sockets()[0]!.send(encodeGatewayClientFrame({ type: "copy-ready", version: 1 }))
+    ready()
+    ready()
+    await waitFor(() => cloud.displays.length === 1, "watch sent once")
+    const watch = cloud.displays[0]!.watch
+    const send = (through: number) => cloud.sockets()[0]!.send(encodeGatewayClientFrame({ type: "copy-changed", watch, through }))
+    send(4)
+    await waitFor(() => changed.length === 1, "new version")
+    shown = 3
+    cloud.dropAll()
+    await waitFor(() => cloud.subscribes.length === 2, "account relinked")
+    assert.equal(cloud.displays.length, 1)
+    ready()
+    await waitFor(() => cloud.displays.length === 2, "watch restored")
+    assert.deepEqual(cloud.displays.map(each => each.after), [2, 3])
+    stop()
+    await waitFor(() => cloud.displays.length === 3, "watch released")
+    assert.deepEqual(cloud.displays[2], { type: "copy-unwatch", watch })
+    send(5)
+    const stops = Array.from({ length: 6 }, (_, i) => mac.accounts.displays.add({
+      binding: { session: randomUUID(), tag: String(i).repeat(64) }, after: () => i, changed: () => {},
+    }))
+    stops[4]!()
+    stops[0]!()
+    await waitFor(() => cloud.displays.length >= 9, "a waiting display takes the free slot")
+    assert.deepEqual(cloud.displays.slice(3).map(each => each.after), [0, 1, 2, 3, undefined, 5])
+    await mac.accounts.signOut()
+    assert.deepEqual(changed, [4])
+  } finally { await mac.accounts.close() }
 })

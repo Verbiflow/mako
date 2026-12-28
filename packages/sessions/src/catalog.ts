@@ -2430,8 +2430,8 @@ export class SessionCatalog {
    * A page of the copy another device keeps of one of its Sessions, at that device's records in the account (`link`),
    * as of now: what a window reads while that device is off. Null when it keeps none, or this catalog writes nothing.
    */
-  async copyPage(link: RecordsLink, harness: string, nativeId: string, before?: number, limit = 100): Promise<CopyPage | null> {
-    return (await this.received()?.page(link, harness, nativeId, before, limit)) ?? null
+  async copyPage(link: RecordsLink, harness: string, nativeId: string, before?: number, limit = 100, minimum?: number): Promise<CopyPage | null> {
+    return (await this.received()?.page(link, harness, nativeId, before, limit, minimum)) ?? null
   }
 
   private received(): ReceivedCopies | null {
