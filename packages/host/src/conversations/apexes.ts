@@ -2060,20 +2060,34 @@ function finRole(apex: string): string {
 }
 
 /**
- * A folder's lessons with those the account keeps for it (`ProjectRules.memories`), each once: one this host already
- * keeps (the same topic and lesson) isn't said twice. An account's lesson has no ID here; it's named by its text.
+ * Both inputs already belong to the current project. Keep one live answer per scope and topic.
+ * A newer confirmation wins, with local words first on a tie. Local replacement history stays private.
  */
 function withAccountMemories(local: Memory[], account: ProjectRules | undefined, folder: string | undefined): Memory[] {
   if (!account?.memories.length) return local
-  const known = new Set(local.map((memory) => `${memory.topic}\0${memory.lesson}`))
-  const added = account.memories.filter((memory) => !known.has(`${memory.topic}\0${memory.lesson}`)).map((memory) => accountMemory(memory, folder))
-  return [...local, ...added]
+  const priority = new Set(account.memoryPriority)
+  const key = (memory: Memory) => `${memory.scope}\0${memory.topic.trim().toLowerCase()}`
+  const chosen = new Map<string, Memory>()
+  const replaced = new Set<string>()
+  for (const memory of local) {
+    if (liveMemory(memory)) chosen.set(key(memory), memory)
+    else replaced.add(key(memory))
+  }
+  for (const [index, lesson] of account.memories.entries()) {
+    const memory = accountMemory(lesson, folder, priority.has(index))
+    const topic = key(memory)
+    const held = chosen.get(topic)
+    if (!held && replaced.has(topic)) continue
+    if (!held || memory.confirmedAt > held.confirmedAt) chosen.set(topic, memory)
+  }
+  return [...local.filter((memory) => !liveMemory(memory)), ...chosen.values()]
 }
 
-function accountMemory(memory: AccountMemory, folder: string | undefined): Memory {
+function accountMemory(memory: AccountMemory, folder: string | undefined, priority: boolean): Memory {
   return {
-    id: `account-${createHash("sha256").update(`${memory.topic}\0${memory.lesson}\0${memory.savedAt}`).digest("hex").slice(0, 16)}`,
+    id: `account-${createHash("sha256").update(`${memory.scope}\0${memory.project ?? ""}\0${memory.topic}\0${memory.lesson}\0${memory.savedAt}`).digest("hex").slice(0, 16)}`,
     scope: memory.scope,
+    ...(priority && { priority: true }),
     ...(memory.scope !== "you" && folder && { folder }),
     topic: memory.topic,
     lesson: memory.lesson,

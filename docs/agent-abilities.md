@@ -256,6 +256,12 @@ later edit and answers them all. Stored in the account's object under one key, a
 and writes; a cloud machine reads its own Thread's slice through `GET /v1/machines/<m>/rules?project=<key>`, answered
 with `rulesForProject` (the instruction-files work builds the machine half and its reader).
 
+**On a machine.** A snapshot may include `memoryPriority`, the indices of priority lessons after project filtering.
+Older readers ignore the list and older snapshots supply no bonus. A machine keeps its own saves locally. It reads
+the latest confirmation for each scope and trimmed, case-insensitive topic in the current project, preferring the
+local save on a tie. A local replacement hides the superseded topic. Removing a lesson from the account removes
+it from the next snapshot. Independent local saves remain until removed locally.
+
 **On a device.** A turn reads the local layers by path. A look (`RulesAccount.follow`) runs when the account says
 its rules changed (`rules-changed` on the account's stream, at the revision the write made; a device skips one at or
 before the revision it last read or wrote), three seconds after an edit here (`Apexes` calls `rulesEdited`; the

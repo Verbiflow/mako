@@ -99,6 +99,8 @@ export interface ProjectRules {
   youInProject?: string
   shared?: string
   memories: AccountMemory[]
+  /** Indices in this snapshot. Older machines reject extra fields inside a lesson. */
+  memoryPriority?: number[]
   /** The harnesses the person trusted this project's repository for (`trust:<harness>:<repository>`). */
   trusted?: string[]
 }
@@ -117,6 +119,7 @@ export function repositoryOf(project: ProjectKey): string {
 export function rulesForProject(rules: AccountRules, project: ProjectKey | undefined): ProjectRules {
   const text = (key: string): string | undefined => RuleTextSchema.min(1).safeParse(rules[key]?.value).data
   const memories: AccountMemory[] = []
+  const memoryPriority: number[] = []
   const trusted: string[] = []
   const repository = project && repositoryOf(project)
   for (const [key, entry] of Object.entries(rules)) {
@@ -127,13 +130,17 @@ export function rulesForProject(rules: AccountRules, project: ProjectKey | undef
     }
     if (!key.startsWith("memory:") || entry.value === null) continue
     const memory = AccountMemorySchema.safeParse(entry.value).data
-    if (memory && (memory.project === undefined || memory.project === project)) memories.push(memory)
+    if (memory && (memory.project === undefined || memory.project === project)) {
+      if (priorityEdit(entry.op)) memoryPriority.push(memories.length)
+      memories.push(memory)
+    }
   }
   return {
     ...text("you") !== undefined && { you: text("you") },
     ...project && text(`you:${project}`) !== undefined && { youInProject: text(`you:${project}`) },
     ...project && text(`shared:${project}`) !== undefined && { shared: text(`shared:${project}`) },
     memories,
+    ...memoryPriority.length && { memoryPriority },
     ...trusted.length && { trusted },
   }
 }

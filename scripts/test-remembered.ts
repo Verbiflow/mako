@@ -218,6 +218,7 @@ try {
       you: "Account: sentence case everywhere.",
       youInProject: "Account: short reports in app.",
       shared: "Account: npm run lint before every push.",
+      memoryPriority: [0],
       memories: [
         { scope: "folder", project, topic: "deploy", lesson: "Ship with npm run ship.", savedAt: 1, confirmedAt: 2 },
         { scope: "you", topic: "reports", lesson: "Lead with the decision.", savedAt: 1, confirmedAt: 2 },
@@ -261,6 +262,27 @@ try {
       assert.doesNotMatch(lines["rules:you"]!, /stale/)
       assert.match(lines["rules:you-folder"]!, /Account: short reports in app\./)
       assert.match(lines["rules:folder"]!, /Account: npm run lint before every push\.\n\nRemembered:\n- deploy: Ship with npm run ship\./, "and the project's, with its lessons")
+      for (let i = 0; i < 12; i++) answer.memories.push({ scope: "folder", project, topic: `newer ${i}`, lesson: "Ordinary.", savedAt: 3 + i, confirmedAt: 3 + i })
+      await rules.read(folder)
+      assert.match(machine.standing(web.conversation, new Set())["rules:folder"]!, /npm run ship/, "a priority lesson survives twelve newer machine candidates")
+      answer.memories.splice(2)
+      await rules.read(folder)
+      machine.saveMemory({ scope: "folder", folder, topic: " Deploy ", lesson: "Use the release job." })
+      machine.saveMemory({ scope: "you-folder", folder, topic: "reports", lesson: "Lead with the decision." })
+      const updated = machine.standing(web.conversation, new Set())
+      assert.match(updated["rules:folder"]!, /Use the release job/)
+      assert.doesNotMatch(updated["rules:folder"]!, /npm run ship/)
+      assert.match(updated["rules:you-folder"]!, /Lead with the decision/)
+      assert.match(updated["rules:you"]!, /Lead with the decision/)
+      assert.equal(machine.proseOf(web.conversation).memories.length, 3)
+      assert.deepEqual(rules.of(folder)?.memoryPriority, [0])
+      answer.memories[0]!.confirmedAt = now()
+      await rules.read(folder)
+      assert.deepEqual(machine.proseOf(web.conversation).memories.filter((line) => /deploy/i.test(line)), ["deploy: Ship with npm run ship."])
+      answer.memories.pop()
+      await rules.read(folder)
+      assert.doesNotMatch(machine.standing(web.conversation, new Set())["rules:you"]!, /Lead with the decision/)
+      assert.equal(machine.personLayers(folder).memories.length, 2, "account snapshots never enter the machine's local file")
     } finally {
       server.close()
     }

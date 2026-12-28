@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
-import { AccountRulesSchema, AccountRulesWritesSchema, accountRulesPath, projectKey, rulesForProject, trustKey } from "../dist/account-rules.js"
+import { AccountRulesSchema, AccountRulesWritesSchema, accountRulesPath, memoryEdit, projectKey, rulesForProject, trustKey } from "../dist/account-rules.js"
 import { applyPreferenceWrites } from "../dist/preferences.js"
 
 const APP = "github.com/acme/app"
@@ -38,6 +38,17 @@ test("a Thread reads the person's layers, its project's, and the lessons for eit
   const read = rulesForProject(rules, APP)
   assert.deepEqual({ ...read, memories: read.memories.map((memory) => memory.topic) }, { you: "Be brief.", youInProject: "Run the suite.", memories: ["everywhere", "app"] })
   assert.deepEqual(rulesForProject(rules, undefined).memories.map((memory) => memory.topic), ["everywhere"])
+})
+
+test("priority follows the filtered snapshot without changing legacy lesson values", () => {
+  const rules = {
+    "memory:hidden": entry(lesson("folder", WEB, "web"), 1, memoryEdit(crypto.randomUUID(), true)),
+    "memory:old": entry(lesson("you", undefined, "old")),
+    "memory:new": entry(lesson("folder", APP, "app"), 1, memoryEdit(crypto.randomUUID(), true)),
+  }
+  const read = rulesForProject(AccountRulesSchema.parse(rules), APP)
+  assert.deepEqual(read.memoryPriority, [1])
+  assert.deepEqual(read.memories, [rules["memory:old"].value, rules["memory:new"].value])
 })
 
 test("a removal is an entry, so a device that still holds it doesn't put it back", () => {
