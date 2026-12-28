@@ -2587,3 +2587,28 @@ test("a failed call cannot own a nearby save by timing and a reported write cann
   const deleted = attribute({ kind: "delete", path, after: null, changedAt: 100 }, evidence)
   assert.equal(side(deleted, call.thread), "uncertain")
 })
+
+test("missing folders share one cache walk and keep deletions in observation order", async (t) => {
+  const clock = new FakeClock()
+  const events = new FakeEventSource()
+  // Deliver only the folder notifications and explicit leaves below.
+  const fs = new FakeFileSystem(clock, new FakeEventSource())
+  const storage = mkdtempSync(join(tmpdir(), "mako-missing-folders-"))
+  const tracker = await LaptopTracker.open({ fs, events, clock, storage, device: "folders" }, {})
+  t.after(async () => {
+    await tracker.close()
+    removeScratch(storage)
+  })
+  const paths = ["a/first", "a/sub/one", "a/sub/two", "ab/other", "A/other", "middle"]
+  for (const path of paths) fs.write(`/w/${path}`, path)
+  await tracker.track({ id: "w", path: "/w", kind: "attached" })
+  const stats = tracker.rootStates().get("w")!.stats
+  const walks = t.mock.method(stats, "keys")
+  for (const path of paths) fs.remove(`/w/${path}`)
+  for (const path of ["a\\sub", "middle", "a", "a/sub/one", "absent"]) events.changed(`/w/${path}`)
+  await tracker.settled()
+  const changes = tracker.changes(0)
+  assert.deepEqual(changes.map((change) => change.path), ["a/sub/one", "a/sub/two", "middle", "a/first"])
+  assert.ok(changes.every((change) => change.author.certainty === "person"))
+  assert.equal(walks.mock.callCount(), 1)
+})
