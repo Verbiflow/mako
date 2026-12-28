@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto"
 import type { BigIntStats } from "node:fs"
-import { link, readFile, rename, unlink, writeFile } from "node:fs/promises"
+import { link, readFile, rename, unlink } from "node:fs/promises"
+import { stageFile } from "@mako/lazy/atomic-file"
 import { withFileLock } from "../base/file-lock.js"
 import { entryAt, pointsTo } from "../base/links.js"
 import { publishFile } from "../base/published-files.js"
@@ -50,32 +51,30 @@ export async function windowsAccountFile(
     if (text !== null) options.check?.(text)
     if (own && text !== null && text === await readAccountFile(at)) return text
 
-    // Claim free names only. If an editor replaced the file between inspection
-    // and rename, put its file back instead of overwriting it.
-    if (own) {
-      const previous = `${at}.mako-previous-${randomUUID()}`
-      await rename(at, previous)
-      const moved = await entryAt(previous)
-      if (!moved || !moved.isFile() || stamp(moved) !== stamp(own)) {
-        await link(previous, at)
-        await unlink(previous)
-        return readAccountFile(at)
-      }
-      await unlink(previous)
-    }
-    if (text === null) return null
-
-    const next = `${at}.mako-next-${randomUUID()}`
-    await writeFile(next, text, { flag: "wx", mode: 0o600 })
+    const next = text === null ? null : await stageFile(at, text)
     try {
-      const staged = await entryAt(next)
-      if (!staged) throw new Error(`The staged account file disappeared: ${next}`)
+      // Claim free names only. If an editor replaced the file between inspection
+      // and rename, put its file back instead of overwriting it.
+      if (own) {
+        const previous = `${at}.mako-previous-${randomUUID()}`
+        await rename(at, previous)
+        const moved = await entryAt(previous)
+        if (!moved || !moved.isFile() || stamp(moved) !== stamp(own)) {
+          await link(previous, at)
+          await unlink(previous)
+          return readAccountFile(at)
+        }
+        await unlink(previous)
+      }
+      if (!next) return null
+      const staged = await entryAt(next.temporary)
+      if (!staged) throw new Error("The staged account file disappeared.")
       await publishFile(receipt, stamp(staged), { foreignFolder: true, mode: 0o600 })
-      try { await link(next, at) }
+      try { await next.commit({ exclusive: true }) }
       catch (error) { if (code(error) !== "EEXIST") throw error }
       return readAccountFile(at)
     } finally {
-      await unlink(next)
+      await next?.discard()
     }
   })
 }
