@@ -179,6 +179,7 @@ export type CloudSignInsState = {
   /** Settings echoes this enrollment when approving device sharing. */
   enrollment?: string
   deviceSharing?: boolean
+  offlineRenewals?: { harness: string; account: string; approval: string; enabled: boolean; reconnect: boolean }[]
   /** The person's choice, kept on this Mac. */
   sharing: boolean
   /** Why nothing is sent while sharing is on. */
