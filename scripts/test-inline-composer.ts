@@ -1,5 +1,7 @@
 import assert from "node:assert/strict"
 import { favoritesSchema, toggleFavorite, type Favorite } from "../src/lib/model-favorites"
+import { inlineOptions } from "../src/components/composer/inline-options"
+import type { ModelOption } from "@mako/sessions/settings"
 
 const entries = [
   { harness: "first", model: "shared" },
@@ -11,9 +13,6 @@ assert.deepEqual(favorites, entries)
 assert.deepEqual(entries.reduce(toggleFavorite, favorites), [])
 assert.deepEqual(favoritesSchema.parse({ a: favorites, b: [] }), { a: entries, b: [] })
 assert.equal(favoritesSchema.safeParse({ a: [{ harness: "default" }] }).success, false)
-
-import { inlineOptions } from "../src/components/composer/inline-options"
-import type { ModelOption } from "@mako/sessions/settings"
 
 const effort: ModelOption = {
   kind: "select", role: "reasoning", label: "Think", id: "mode",

@@ -11,7 +11,7 @@ export function InlineControls({ view }: { view: ComposerSettingsView }) {
   const { effort, fast } = inlineOptions(view.options, view.resolved.options)
   return (
     <>
-      {effort && <Effort key={JSON.stringify([settingsTargetKey(view.target), view.model?.id, effort.id])} {...effort}
+      {effort && <Effort key={JSON.stringify([settingsTargetKey(view.target), view.model?.id, effort.id, effort.values.map((entry) => entry.value)])} {...effort}
         choose={(value) => chooseComposerOption(view.target, effort.id, value)} />}
       {fast && (
         <button type="button" role="switch" aria-checked={fast.on} data-fast

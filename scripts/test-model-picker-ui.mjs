@@ -273,6 +273,7 @@ async function checkWindow() {
     await click(star)
     await expect("a star stays in the catalog", `document.querySelector('${star}').ariaChecked === 'true'`)
     await click('[aria-label="Back to favorites"]')
+    await expect("Back returns focus to All models", "document.activeElement.hasAttribute('data-all-models')")
     await expect("the current and starred models both appear", "document.querySelectorAll('[data-model-choice]').length === 2")
     await press("Escape")
     await until("!document.querySelector('[data-all-models]')", "favorites close")
@@ -282,6 +283,7 @@ async function checkWindow() {
       await click("[data-all-models]")
       await until("document.querySelector('[data-model-settings]') !== null", "the catalog opens")
       await click("[data-model-settings]")
+      await expect("keyboard focus stays in model settings", "Boolean(document.activeElement.closest('[role=menu]'))")
     }
     await openSettings()
     await until(`document.querySelector('${ROWS}') !== null`, "the composer's picker opens on Your models")

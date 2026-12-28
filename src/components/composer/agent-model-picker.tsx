@@ -42,6 +42,7 @@ import { harnessLabel } from "@/components/rail/harness-meta"
 import {
   chooseComposerModel,
   composerAccount,
+  composerProfile,
   chooseComposerOption,
   replaceUnusableModel,
   stepComposerReasoning,
@@ -117,6 +118,10 @@ export function AgentModelPicker({ view }: { view: ComposerSettingsView }) {
 function HereAgentModelPicker({ view }: { view: ComposerSettingsView }) {
   const [open, setOpen] = useState(false)
   const [advanced, setAdvanced] = useState(false)
+  const panel = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    if (advanced) panel.current?.querySelector<HTMLElement>('[role="menuitem"]:not([data-disabled])')?.focus()
+  }, [advanced])
   const harness = view.target.harness
   const issues = view.resolved.issues
 
@@ -154,7 +159,7 @@ function HereAgentModelPicker({ view }: { view: ComposerSettingsView }) {
           <ChevronDownIcon className="size-3 shrink-0 text-faint/70" />
         </button>
       </MenuTrigger>
-      <MenuContent side="top" align="start" className="w-[22rem]">
+      <MenuContent ref={panel} side="top" align="start" className="w-[22rem]">
         {advanced ? (
           <>
             <YourModelRows view={view} />
@@ -164,9 +169,7 @@ function HereAgentModelPicker({ view }: { view: ComposerSettingsView }) {
             <PlanModeRow view={view} />
             <MenuSeparator />
             <MenuItem
-              onSelect={() =>
-                openSettings("models")
-              }
+              onSelect={() => openSettings("models")}
               className="text-muted-foreground"
             >
               <Settings2Icon className="size-3.5 shrink-0" />
@@ -268,6 +271,8 @@ function reasoningKeys(step: (by: -1 | 1) => boolean) {
 function ComposerModels({ view, advanced }: { view: ComposerSettingsView; advanced(): void }) {
   useHarnessIdentity()
   const [catalog, setCatalog] = useState(false)
+  const allModels = useRef<HTMLDivElement>(null)
+  const returning = useRef(false)
   const [query, setQuery] = useState("")
   const { favorites, toggle } = useModelFavorites()
   const order = useHarnessOrder()
@@ -278,7 +283,14 @@ function ComposerModels({ view, advanced }: { view: ComposerSettingsView; advanc
   useModelSearch(list, search, catalog)
   useLayoutEffect(() => {
     if (catalog) search.current?.focus()
+    else if (returning.current) allModels.current?.focus()
   }, [catalog])
+
+  function showCatalog(event: Event) {
+    event.preventDefault()
+    returning.current = true
+    setCatalog(true)
+  }
 
   const current = view.model && { harness: view.target.harness, model: view.model.id }
   const starred = (entry: Favorite) => favorites.some((item) => matchesFavorite(item, entry))
@@ -287,7 +299,7 @@ function ComposerModels({ view, advanced }: { view: ComposerSettingsView; advanc
     if (harness === view.target.harness) return view.profile
     const target = harnessTarget(view, harness)
     const account = composerAccount(target)
-    return contexts[providerProfileKey(harness, target.cwd, account)] ?? (account ? undefined : profiles[harness])
+    return composerProfile(contexts[providerProfileKey(harness, target.cwd, account)], account ? undefined : profiles[harness])
   }
   function row(entry: Favorite, label: string, profile: HarnessProfile | undefined, reason?: string) {
     const { harness, model } = entry
@@ -327,7 +339,7 @@ function ComposerModels({ view, advanced }: { view: ComposerSettingsView; advanc
     <>
       <div className="flex items-center justify-between px-2 text-label text-faint">
         {includeCurrent ? (favorites.length ? "Current and favorites" : "Current model") : "Favorites"}
-        <MenuItem className="font-medium text-muted-foreground" onSelect={(event) => { event.preventDefault(); setCatalog(true) }}>Edit</MenuItem>
+        <MenuItem className="font-medium text-muted-foreground" onSelect={showCatalog}>Edit</MenuItem>
       </div>
       {(includeCurrent ? [current, ...favorites] : favorites).map((entry) => {
         const profile = profileFor(entry.harness)
@@ -335,7 +347,7 @@ function ComposerModels({ view, advanced }: { view: ComposerSettingsView; advanc
         return row(entry, status.label, profile, status.kind === "unavailable" ? status.reason : undefined)
       })}
       <MenuSeparator />
-      <MenuItem data-all-models className="text-muted-foreground" onSelect={(event) => { event.preventDefault(); setCatalog(true) }}>
+      <MenuItem ref={allModels} data-all-models className="text-muted-foreground" onSelect={showCatalog}>
         <SearchIcon className="size-4" />
         <span className="flex-1">All models</span>
         <ChevronRightIcon className="size-3.5" />
@@ -363,13 +375,14 @@ function ComposerModels({ view, advanced }: { view: ComposerSettingsView; advanc
           className="h-10 min-w-0 flex-1 placeholder:text-faint focus:outline-none"
           onChange={(event) => { setQuery(event.target.value); list.current?.scrollTo(0, 0) }}
           onKeyDown={(event) => {
+            if (event.nativeEvent.isComposing) return
             if (event.key === "ArrowDown" || event.key === "Enter") {
               event.preventDefault()
               const first = list.current?.querySelector<HTMLElement>("[data-model-choice]:not([data-disabled])")
               if (event.key === "Enter") first?.click()
               else first?.focus()
             }
-            if (event.key !== "Escape") event.stopPropagation()
+            if (event.key !== "Escape" && event.key !== "Tab") event.stopPropagation()
           }} />
         <MenuItem aria-label="Back to favorites" onSelect={(event) => { event.preventDefault(); setCatalog(false); setQuery("") }}>
           <XIcon className="size-4" />
@@ -1036,7 +1049,7 @@ function SwitchOption({ picker, option }: { picker: ModelChoice; option: ModelOp
   )
 }
 
-/** Plan mode beside the model's own options; the composer shows it only while it is on. */
+/** Plan mode beside the model’s own options. */
 function PlanModeRow({ view }: { view: ComposerSettingsView }) {
   const context = usePlanContext(view)
   const { control } = context
