@@ -717,6 +717,7 @@ By project keeps the New thread (+) button and project menu visible beside each 
 devices without hover. Long names fade before the buttons. A folded project can still show its attention dot.
 Ordinary Thread titles line up under the project even when they lead Fins. Choose Show Fins or Hide Fins
 from the row menu (long press on touch), or press → or ← on the focused row. Apexes keep their avatar.
+The Show Fins view keeps every group open and leaves the other views’ fold choices alone.
 
 A project row wears a 16 px avatar (`rail-avatars.tsx`): its GitHub owner's public picture when its `origin` is on
 GitHub (`repo-avatars.ts` asks `mako:repo-avatar` with the owner alone; the host fetches

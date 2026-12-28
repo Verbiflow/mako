@@ -270,7 +270,7 @@ function useSought(): string {
 function foldByKey(event: ReactKeyboardEvent<HTMLElement>): void {
   if (!(event.target instanceof HTMLElement) || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return
   const open = event.key === "ArrowRight"
-  const row = event.target.closest<HTMLElement>("[data-thread-row][data-apex-row]")
+  const row = event.target.closest<HTMLElement>("[data-thread-row][data-apex-open]")
   if (row === event.target && row.dataset.threadId) {
     event.preventDefault()
     toggleApexOpen(row.dataset.threadId, open)
