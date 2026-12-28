@@ -48,6 +48,7 @@ import { FinIndex } from "./fin-index.js"
 import { FinStates } from "./fin-states.js"
 import { FinRows } from "./fin-rows.js"
 import { FinCallers } from "./fin-callers.js"
+import { hearNews } from "./fin-news.js"
 import { FinNotes } from "./fin-notes.js"
 import { FinHandoffs } from "./fin-handoff.js"
 import { ThreadReach } from "./thread-reach.js"
@@ -1243,6 +1244,7 @@ export class Agents implements AgentOperations, ConversationChildren {
     this.active(conversation)
     const child = this.index.childOfConversation(conversation)
     const taken = child ? this.store()?.edges().of(child) : undefined
+    if (taken && this.deps.notes) hearNews(this.deps.notes, taken.child, request, input.text)
     // Whatever it is and whoever sent it, a Fin closed as finished that takes input is at work, so it's open again:
     // its turn reports and wakes its Apex, and nothing that asks of open Fins passes it over.
     const edge = taken && closedFinished(taken) ? this.deliveries.reopen(taken, "input its harness took") : taken

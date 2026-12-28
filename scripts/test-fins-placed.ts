@@ -1660,17 +1660,22 @@ async function filesCross(): Promise<void> {
 
     const text = join(root, "notes.txt")
     writeFileSync(text, "Use the darker blue.\n")
-    const sent = await mac.world.agents.send(apex.caller, { to: "match", text: "And these.", files: [text], clientKey: "more" })
+    const sent = await mac.world.agents.send(apex.caller, { to: "match", text: "And these.", note: "Avoid slate backgrounds.", files: [text], clientKey: "more" })
     assert.ok(!("refused" in sent), JSON.stringify(sent))
     await until("the file there", () => last().attachments[0]?.name === "notes.txt")
     assert.equal(readFileSync(last().attachments[0]!.path!, "utf8"), "Use the darker blue.\n")
 
+    assert.equal(last().text.match(/Avoid slate backgrounds/g)?.length, 1)
+    await studio.world.settle()
+
     // What the person attached goes with their words; what can't is said to the lead, and their words go all the same.
     mac.world.live.submit(apex.conversation, randomUUID(), "Like this one.", [{ name: "shot.png", mimeType: "image/png", path: shot, size: 70 }, { name: "notes.txt", mimeType: "text/plain", path: text, size: 21 }])
     await mac.world.settle(100)
-    const forwarded = await mac.world.agents.send(apex.caller, { to: "match", forward: true, clientKey: "fwd" })
+    const forwarded = await mac.world.agents.send(apex.caller, { to: "match", forward: true, note: "Use an ivory background.", clientKey: "fwd" })
     assert.ok(!("refused" in forwarded), JSON.stringify(forwarded))
     await until("the person's files there", () => last().text.includes("Like this one.") && last().attachments.length === 2)
+    assert.match(last().text, /Use an ivory background/)
+    assert.doesNotMatch(last().text, /Avoid slate backgrounds/)
     const offers = studio.world.agents.capabilities.bind(studio.world.agents)
     studio.world.agents.capabilities = () => ({ ...offers(), files: undefined })
     assert.match(refused(await mac.world.agents.send(apex.caller, { to: "match", text: "Again.", files: [shot], clientKey: "old" })).why, /from before messages carried files/)

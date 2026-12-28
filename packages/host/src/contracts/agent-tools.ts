@@ -479,6 +479,8 @@ export interface AgentsSendInput {
   note?: string
   /** From a lead's device alone: the Fin of its whose words these are (`Agents.reachPeer`). */
   peer?: string
+  /** Only the lead host supplies the lines eligible for this placed Fin. */
+  news?: { at: number; line: string }[]
   /** Files on this computer that go with the message, by path. */
   files?: string[]
   /** From a lead's device alone: those files' bytes, for a Fin that has none of its paths. */
@@ -839,6 +841,8 @@ export interface AgentToolFilled {
   cwd?: string
   /** Whose words a message passed between devices is: no door knows one either. */
   peer?: string
+  /** Only the lead host supplies the lines eligible for this placed Fin. */
+  news?: { at: number; line: string }[]
   /** Files between devices: Mako reads them from the paths an agent names. */
   carried?: CarriedFile[]
   /** Mako's own reason for a place it chose (`DoorFilled.placedBecause`): no door knows one, so the model's schema leaves it out. */
@@ -1236,7 +1240,7 @@ export const AGENT_TOOLS: readonly AgentToolDefinition[] = [
     verb: "send",
     channel: "mako:agents-send",
     replay: "replay",
-    filled: ["peer", "carried"],
+    filled: ["peer", "carried", "news"],
     mcp: {
       name: "agents_send",
       description: [

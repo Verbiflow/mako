@@ -17,7 +17,7 @@ import { type AgentPlaces, placeName } from "./agent-places.js"
 import { ownWords } from "../contracts/own-words.js"
 import { arrivedFiles, carriedFiles } from "./sent-files.js"
 import { PeersSaid } from "./peers-said.js"
-import { noteLine as sharedLine, pictureNote } from "../contracts/shared-notes.js"
+import { noteLine as sharedLine, pictureNote, newsBatch, sharedBlock } from "../contracts/shared-notes.js"
 import type { AgentsDeps } from "./agent-deps.js"
 import { type Apex, placeOf } from "./queued-starts.js"
 import { refuse, unknownFin } from "./fin-words.js"
@@ -25,6 +25,7 @@ import type { FinIndex } from "./fin-index.js"
 import type { FinRows } from "./fin-rows.js"
 import type { FinCallers } from "./fin-callers.js"
 import type { FinHandoffs } from "./fin-handoff.js"
+import { prepareNews } from "./fin-news.js"
 import type { FinNotes } from "./fin-notes.js"
 import { asHost, type ThreadReach } from "./thread-reach.js"
 import type { PlacedFins } from "./placed-fins.js"
@@ -54,8 +55,9 @@ function closesNote(reports: readonly Report[]): string {
 /** A start as its caller asked it, without the reason only Mako fills in. */
 /** Whose words a message is, which only a lead's device says for a Fin it holds (`reachPeer`), never a caller of its own. */
 function ownWordsOnly(input: AgentsSendInput): AgentsSendInput {
-  if (input.peer === undefined && input.carried === undefined) return input
+  if (input.peer === undefined && input.carried === undefined && input.news === undefined) return input
   const asked = { ...input }
+  delete asked.news
   delete asked.peer
   delete asked.carried
   return asked
@@ -238,7 +240,12 @@ export class FinMessages {
     const kept = this.sent.get(op)
     if (kept) return kept.child === edge.child ? { ...kept, deduped: true } : { refused: "conflict", why: "This send key already addressed another Fin." }
     if (edge.placed) return this.sendAway(apex, edge, ownWordsOnly(input), op, began)
-    const own = input.text?.trim()
+    const carriedNews = apex.away && edge.remote ? input.news : undefined
+    let own = input.text?.trim()
+    if (own && carriedNews?.length) {
+      const fallback = `\n\n${sharedBlock(newsBatch(carriedNews).map(note => note.line))}`
+      if (own.endsWith(fallback)) own = own.slice(0, -fallback.length)
+    }
     // Its lead's device passes on another Fin's words (`reachPeer`): they're that Fin's, never the lead's.
     if (apex.away && input.peer && own) {
       const peers = await this.deliverPeer(edge, request, input.peer, own, input, arrivedFiles(input.carried), SessionIdSchema.parse(apex.session))
@@ -275,7 +282,7 @@ export class FinMessages {
     if (open.length) text = `${text}\n\n${closesNote(open)}`
     this.placed.toldBy(apex, edge, true)
     if (input.note?.trim() && !edge.remote) this.deps.notes?.add(edge.parent, [{ kind: "everyone", at: this.now(), by: "lead", text: input.note }])
-    const news = this.notes.notesNews(edge, text)
+    const news = this.deps.notes ? prepareNews(this.deps.notes, edge.parent, edge.child, request, carriedNews ?? this.notes.news(edge, text)) : ""
     if (news) text = `${text}\n\n${news}`
     const pictures = pictureNote(attachments)
     if (pictures) text = `${text}\n\n${pictures}`
@@ -312,8 +319,10 @@ export class FinMessages {
     if (why && files.length) return refuse(op, "conflict", why)
     const carried = why ? [] : await carriedFiles([...persons, ...files])
     // The person's words are theirs alone: what Mako adds goes beneath the lead's.
-    const news = input.text?.trim() ? this.notes.notesNews(edge, input.text) : ""
-    const { answer: sent, epoch } = await this.placed.touchPlaced<AgentsSent>(apex, edge, "mako:agents-send", { ...input, files: undefined, ...(carried.length && { carried }), ...(news && { text: `${input.text}\n\n${news}` }), to: edge.child }, "deliver a message", asked && ownWords(asked))
+    // Older hosts ignore news and still get a bounded block. A newer one selects against its own receipts.
+    const news = input.peer ? [] : this.notes.news(edge, input.text ?? "")
+    const fallback = input.text?.trim() ? sharedBlock(newsBatch(news).map(note => note.line)) : ""
+    const { answer: sent, epoch } = await this.placed.touchPlaced<AgentsSent>(apex, edge, "mako:agents-send", { ...input, files: undefined, ...(carried.length && { carried }), ...(news.length && { news }), ...(fallback && { text: `${input.text}\n\n${fallback}` }), to: edge.child }, "deliver a message", asked && ownWords(asked))
     if ("refused" in sent) {
       // No answer came, so whether it reached its Fin isn't known: it counts as at work until its device says.
       if (sent.lost) {

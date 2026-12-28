@@ -6,6 +6,7 @@ import type { AgentsReportInput, AgentsStartInput } from "@mako/host/contracts/a
 import { agentWords, fromAgent, YOUR_LEAD } from "@mako/host/contracts/children"
 import { noteLine, notesForBrief, notesSince, parseSharedNotes, personLines, pictureNote, SHARED_HEAD, SHARED_NOTE_CHARS, sharedBlock, siblingLines, withoutShared, withSharedNotes, type SharedNote } from "@mako/host/contracts/shared-notes"
 import { newPeerSends } from "@mako/host/threads"
+import { LeadNotes } from "@mako/host/conversations/lead-notes"
 import { briefGaps } from "@mako/host/conversations/brief-gaps"
 import { AgentsWorld, type Script } from "./lib/agents-world.ts"
 
@@ -162,6 +163,24 @@ try {
   assert.ok(!("refused" in await world.agents.send(lead.caller, { to: "fin:fourth", text: "Use red.", clientKey: "s3" })))
   await heardTimes(fourth.conversation, 3)
   assert.ok(!heard(fourth.conversation).at(-1)!.includes(said), "and not again")
+
+  const notes = new LeadNotes(join(root, "user"))
+  const stamp = Date.now()
+  const batch = Array.from({ length: 5 }, (_, i) => ({ ...note(`Batch ${i}`, "everyone", "lead"), at: stamp }))
+  notes.add(thread, batch)
+  const next = async (clientKey: string) => {
+    const count = heard(fourth.conversation).length
+    const sent = await world.agents.send(world.caller(lead.conversation), { to: "fin:fourth", text: "Continue.", clientKey })
+    assert.ok(!("refused" in sent), JSON.stringify(sent))
+    await heardTimes(fourth.conversation, count + 1)
+    return heard(fourth.conversation).at(-1)!
+  }
+  assert.deepEqual((await next("batch1")).match(/Batch \d/g), ["Batch 0", "Batch 1", "Batch 2"])
+  await world.settle()
+  await world.restart()
+  notes.add(thread, [{ ...note("Batch 5", "everyone", "lead"), at: stamp }])
+  assert.deepEqual((await next("batch2")).match(/Batch \d/g), ["Batch 3", "Batch 4", "Batch 5"])
+  assert.doesNotMatch(await next("batch3"), /Batch|Main moved/)
 
   // Three new messages an hour go from one Fin to another; what answers the other's question isn't one of them.
   assert.deepEqual(newPeerSends([{ mine: true, at: 1 }, { mine: false, at: 2 }, { mine: false, at: 3 }, { mine: true, at: 4 }], 0), { recent: [1], answers: false }, "an answer opens nothing to answer")

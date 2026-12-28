@@ -168,14 +168,35 @@ export function notesForBrief(file: string | undefined, brief: string, path?: st
   return lines
 }
 
-/** What the notes gained since `since` that a Fin at work should hear with its next message: `from` is its own name. */
-export function notesSince(file: string | undefined, since: number, brief: string, from: string, message: string): string[] {
-  const notes = file ? parseSharedNotes(file) : []
-  if (!notes.length) return []
+/** Filter at the lead, before any words leave its device. An older file can only locate a line to the second. */
+export function newsForFin(file: string | undefined, since: number, brief: string, from: string, message: string): { at: number; line: string }[] {
+  if (!file) return []
   const about = wordsOf(brief)
   const said = sameKey(`${brief}\n${message}`)
-  const fresh = notes.filter((note) => note.at !== undefined && note.at > since && note.by !== from && note.kind !== "files" && !OWN.has(note.kind) && !said.includes(sameKey(note.text)) && (note.kind === "everyone" || bearing(note.text, about) >= BEARS))
-  return within(fresh.sort((a, b) => (a.at ?? 0) - (b.at ?? 0)).slice(0, NEWS_LINES), NEWS_CHARS)
+  const fresh = parseSharedNotes(file).flatMap(note => {
+    if (note.at === undefined || note.at < since || note.by === from || note.kind === "files" || OWN.has(note.kind) || said.includes(sameKey(note.text))) return []
+    if (note.kind !== "everyone" && bearing(note.text, about) < BEARS) return []
+    return [{ at: note.at, line: saidLine(note) }]
+  })
+  return fresh.sort((a, b) => a.at - b.at)
+}
+
+/** Take an oldest prefix. The remainder is still eligible when the next message goes. */
+export function newsBatch<T extends { line: string }>(fresh: readonly T[]): T[] {
+  const chosen: T[] = []
+  let left = NEWS_CHARS
+  for (const note of fresh) {
+    if (note.line.length > NEWS_CHARS) continue
+    if (chosen.length === NEWS_LINES || note.line.length > left) break
+    chosen.push(note)
+    left -= note.line.length + 1
+  }
+  return chosen
+}
+
+/** What a message can carry after a known time, without an individual Fin's delivery history. */
+export function notesSince(file: string | undefined, since: number, brief: string, from: string, message: string): string[] {
+  return newsBatch(newsForFin(file, since + 1, brief, from, message)).map(note => note.line)
 }
 
 /** Heads what a Thread hears of its notes once its context was compacted. */

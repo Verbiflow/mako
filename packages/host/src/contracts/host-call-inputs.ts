@@ -1404,6 +1404,9 @@ const inputs = {
         context: z.array(z.object({ thread: z.string() })).optional(),
         note: z.string().optional(),
         peer: z.string().optional(),
+        news: z
+          .array(z.object({ at: z.number(), line: z.string() }))
+          .optional(),
         files: z.array(z.string()).optional(),
         carried: z
           .array(
