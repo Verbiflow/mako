@@ -186,6 +186,12 @@ export async function openCoreConversations({ late, workspaces, controlSessions,
     sessionProof: (session) => shell.sessionProofs?.prove(session),
     rulesRoot,
     memoryDevice: () => config.machineAgentFd === undefined ? late.cloud?.rules?.scope()?.device : undefined,
+    memoryDevices: async () => {
+      const before = enrollment()
+      if (!before || config.machineAgentFd !== undefined) return undefined
+      const listed = await late.cloud?.devices?.()
+      return listed && listed.current === late.cloud?.rules?.scope()?.device && before === enrollment() ? listed.devices : undefined
+    },
     rulesEdited: () => rulesEdited?.(),
     rulesStaying: () => rulesAccount?.staying() ?? [],
     ruleProposals: () => late.ruleProposals,

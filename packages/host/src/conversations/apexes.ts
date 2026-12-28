@@ -1,3 +1,4 @@
+import { WritersSchema, writerKey } from "../base/memory-writers.js"
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs"
 import type { ListedApex } from "@mako/protocol/thread-listing"
 import { basename, isAbsolute, join } from "node:path"
@@ -154,6 +155,7 @@ export interface ApexesDeps {
   rulesRoot?(): string
   /** A signed-in device can recognize its own memory edits without naming the device to a Thread. */
   memoryDevice?(): string | undefined
+  memoryDevices?(): Promise<readonly { id: string; name: string }[] | undefined>
   /** The person or an agent changed the rules file here: the account hears it soon (`RulesAccount`). */
   rulesEdited?(): void
   /** The folders whose rules and lessons stay on this device: neither a repository nor a project folder of them. */
@@ -216,7 +218,7 @@ interface ConversationReading {
 const RuleLayersFileSchema = z.lazy(() => z.looseObject({
   version: z.literal(1),
   memoryFiles: MemoryFilesSchema.optional(),
-  writers: z.record(z.string(), z.object({ original: z.string().optional(), editor: z.string().optional(), revision: z.string().optional() })).optional(),
+  writers: WritersSchema.optional(),
   you: z.string().max(RULE_LAYER_CHARS).optional(),
   /** When each layer was last saved (absent from a build before Settings › Rules & skills): what that page says of it. */
   youAt: z.number().optional().catch(undefined),
@@ -233,13 +235,6 @@ const RuleLayersFileSchema = z.lazy(() => z.looseObject({
 type RuleLayersFile = z.infer<typeof RuleLayersFileSchema>
 /** `rule-layers.json` as the account follow reads and changes it (`tools/rules-account.ts`). */
 export type PersonRulesFile = RuleLayersFile
-
-/** Private comparisons only. A changed enrollment, a machine snapshot or a manual edit proves no device identity. */
-function writerKey(memory: Memory, device?: string, edit = false): string {
-  return createHash("sha256").update(JSON.stringify([
-    memory.id, memory.scope, memory.folder, memory.savedAt, device, ...(edit ? [memory.topic, memory.lesson, memory.confirmedAt] : []),
-  ])).digest("hex")
-}
 
 const RULES_FILE = "RULES.md"
 const FIN_RULES_FILE = "FIN-RULES.md"
@@ -2007,13 +2002,23 @@ export class Apexes {
     const answer = recallAnswer(memories, input, (id) => this.titleOf(id))
     if ("refused" in answer) return answer
     const device = this.deps.memoryDevice?.()
-    for (const item of answer.memories) {
+    const items = answer.memories.map(item => {
       const local = device && !item.account && memories.find(memory => memory.id === item.id && memory.scope === item.scope && liveMemory(memory))
       const marks = local ? file.writers?.[writerKey(local)] : undefined
-      item.devices = {
-        original: local && marks?.original === writerKey(local, device) ? "this-device" : "unknown",
-        editor: local && marks?.editor === writerKey(local, device, true) ? "this-device" : "unknown",
+      return { item, local, marks }
+    })
+    const directory = items.some(row => row.marks) ? await this.deps.memoryDevices?.().catch(() => undefined) : undefined
+    if (device !== this.deps.memoryDevice?.() || root !== (this.deps.rulesRoot?.() ?? this.deps.userRoot)) {
+      return { refused: "failed", why: "The account changed. Recall again with the current account." }
+    }
+    for (const { item, local, marks } of items) {
+      const name = (mark: string | undefined, edit: boolean) => {
+        if (!mark || !local) return "unknown"
+        const match = directory?.find(row => writerKey(local, row.id, edit) === mark)
+        if (match) return displayDevice(match.name)
+        return !directory && mark === writerKey(local, device, edit) ? "this-device" : "unknown"
       }
+      item.devices = { original: name(marks?.original, false), editor: name(marks?.editor, true) }
     }
     return { ...answer, files: docs.map(doc => ({ scope: doc.scope, path: memoryPath(root, doc) })) }
   }
@@ -2161,4 +2166,11 @@ function accountMemory(memory: AccountMemory, folder: string | undefined): Memor
     confirmedAt: memory.confirmedAt,
     ...(memory.by && { by: memory.by }),
   }
+}
+
+
+/** A device label is data. Never substitute an identifier or a multiline instruction for a name. */
+function displayDevice(name: string): string {
+  const label = name.trim()
+  return label.length <= 80 && !/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]|[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}/iu.test(label) && label ? label : "unknown"
 }

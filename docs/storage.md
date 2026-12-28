@@ -904,13 +904,16 @@ Account sync continues to exchange individual lessons through the existing rules
 Manual edits are visible on the next read. A host refreshes the compatibility copy before
 advancing its sync agreement, even if no incoming changes apply.
 
-A signed-in host records private fingerprints when it creates or changes the words of a lesson.
-On demand, `memory_recall` reports `devices.original` and `devices.editor` separately. Each is
-`this-device` only for a matching local observation and `unknown` otherwise. Resaving the
-same words does not transfer authorship. A manual edit can keep the original writer while the
-latest editor becomes unknown. A new heading starts a new topic. No device IDs or names go
-into Markdown, the answer or account rule values. The current account format carries no
-authoring device, so a receiver cannot identify another device from a synced copy. A lesson's
+A signed-in host keeps private fingerprints for the original device and latest editor.
+The account identifies the desktop from its connection when an observed save wins sync.
+Older clients and manual changes supply no editor. Confirming unchanged words keeps the
+previous editor. Restoring earlier words through a new edit credits the device that restored them.
+Device IDs travel separately from lesson values and stay out of Markdown and machine snapshots.
+
+Only explicit `memory_recall` looks up the current names for `devices.original` and
+`devices.editor`. A rename follows the device. A missing device or an unobserved writer
+reads as `unknown`. Without a directory, a matching local fingerprint reads as `this-device`.
+A lesson's
 scope says where it applies. Verify any local paths it mentions on the current device.
 
 While updating documents the host keeps a temporary private journal. If interrupted, it checks

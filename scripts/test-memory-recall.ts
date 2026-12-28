@@ -3,7 +3,7 @@ import { createHash, randomUUID } from "node:crypto"
 import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import type { AccountRules, AccountRulesAnswer } from "@mako/protocol/account-rules"
+import { memoryWriters, type AccountRules, type AccountRulesAnswer } from "@mako/protocol/account-rules"
 import { applyPreferenceWrites } from "@mako/protocol/preferences"
 import { RulesAccount } from "@mako/host/tools/rules-account"
 import { agentAskLine, personOnlyAsk, type AgentAskWant } from "@mako/host/contracts/agent-asks"
@@ -129,22 +129,34 @@ try {
   assert.equal(again.keptMemories().find(item => item.id === "you-1")?.priority, true)
   // Reverting the words on a different device must not revive an obsolete editor mark.
   let snapshot: AccountRulesAnswer = { rules: {}, revision: 0 }
-  function replica(device: string) {
+  const deskId = randomUUID()
+  const laptopId = randomUUID()
+  const directory = new Map([[deskId, "Desk"], [laptopId, "Laptop"]])
+  function replica(device: string, onLookup?: () => void) {
     const userRoot = join(root, device)
-    const host = new Apexes({ ...deps, userRoot, memoryDevice: () => device })
+    let signedIn = true
+    const host = new Apexes({ ...deps, userRoot, memoryDevice: () => signedIn ? device : undefined,
+      memoryDevices: async () => {
+        onLookup?.()
+        return Array.from(directory, ([id, name]) => ({ id, name }))
+      },
+    })
     const sync = new RulesAccount({
+      scope: () => ({ device, cloud: "example.com", account: "test", createdAt: "today" }),
       file: join(userRoot, "rules-account.json"),
       projectOf: async () => undefined,
       store: {
         read: async () => snapshot,
         write: async (rules: AccountRules) => {
-          snapshot = { rules: applyPreferenceWrites(snapshot.rules, rules, now()).preferences, revision: snapshot.revision + 1 }
+          const { preferences, changed } = applyPreferenceWrites(snapshot.rules, rules, now())
+          snapshot = { rules: preferences, revision: snapshot.revision + 1, writers: memoryWriters(snapshot, changed, device) }
           return snapshot
         },
       },
       rules: { read: () => host.personRulesFile(), change: change => host.changePersonRules(change), folders: () => [] },
     })
     return {
+      signOut: () => { signedIn = false },
       follow: () => sync.follow(),
       write: async (lesson: string) => {
         accepted(host.saveMemory({ scope: "you", topic: "Writer", lesson }))
@@ -153,16 +165,31 @@ try {
       devices: async () => accepted(await host.recall(caller, { query: "Writer" })).memories[0]?.devices,
     }
   }
-  const firstHost = replica("first-host")
-  const secondHost = replica("second-host")
+  const firstHost = replica(deskId)
+  const secondHost = replica(laptopId)
   await firstHost.write("First")
   await secondHost.follow()
-  assert.deepEqual(await secondHost.devices(), { original: "unknown", editor: "unknown" })
+  assert.deepEqual(await secondHost.devices(), { original: "Desk", editor: "Desk" })
   for (const lesson of ["Second", "First"]) {
     await secondHost.write(lesson)
     await firstHost.follow()
-    assert.deepEqual(await firstHost.devices(), { original: "this-device", editor: "unknown" })
+    assert.deepEqual(await firstHost.devices(), { original: "Desk", editor: "Laptop" })
   }
+  directory.set(deskId, "Office")
+  assert.deepEqual(await replica(laptopId).devices(), { original: "Office", editor: "Laptop" })
+  directory.delete(deskId)
+  assert.deepEqual(await secondHost.devices(), { original: "unknown", editor: "Laptop" })
+  directory.set(laptopId, laptopId)
+  assert.deepEqual(await firstHost.devices(), { original: "unknown", editor: "unknown" })
+  directory.set(laptopId, "Laptop")
+  const interrupted = replica(laptopId, () => interrupted.signOut())
+  await assert.rejects(interrupted.devices(), /account changed/)
+  const markdown = join(root, laptopId, "memory", "you", "MEMORY.md")
+  assert.equal(readFileSync(markdown, "utf8").trim(), "## Writer\n\nFirst")
+  writeFileSync(markdown, "## Writer\n\nManual edit\n")
+  await secondHost.follow()
+  await firstHost.follow()
+  assert.deepEqual(await firstHost.devices(), { original: "unknown", editor: "unknown" })
   // Older hosts treat these topics as distinct. Both must survive rendering, in either order.
   const topics = ["Build\r\nnotes", "Build\nnotes"]
   for (const [index, names] of [topics, [...topics].reverse()].entries()) {
