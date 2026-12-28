@@ -1,6 +1,7 @@
 import assert from "node:assert/strict"
 import { randomUUID } from "node:crypto"
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
+import { mock } from "node:test"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import type { DeviceSignInsRead } from "@mako/protocol/device-sign-ins"
@@ -81,7 +82,14 @@ try {
   const row = renewals[0]!
   row.entry.signIn.payload = { auth: { tokens: { account_id: "team", access_token: next, refresh_token: "" } } }
   row.entry.signIn.expiresAt = new Date((expiry + 3600) * 1000).toISOString()
-  await sync.check()
+  // The owner stayed offline beyond its old access lifetime. It must keep the grant while
+  // reconciling, even though this credential is no longer eligible for normal publication.
+  const clock = mock.method(Date, "now", () => (expiry + 60) * 1000)
+  try {
+    await sync.check()
+  } finally {
+    clock.mock.restore()
+  }
   assert.ok((await current()).includes(next))
   renewals[0]!.state = "held"
   const held = (await sync.check()).offlineRenewals?.[0]
