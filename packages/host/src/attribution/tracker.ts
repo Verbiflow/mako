@@ -334,6 +334,16 @@ interface Observed {
   text?: boolean
 }
 
+/** A repeated key stays in the index as a tie, regardless of stat completion order. */
+function uniqueFiles(items: readonly Observed[], key: (item: Observed) => string | null | undefined): Map<string, Observed | null> {
+  const found = new Map<string, Observed | null>()
+  for (const item of items) {
+    const id = key(item)
+    if (id) found.set(id, found.has(id) ? null : item)
+  }
+  return found
+}
+
 const sameFile = (one: TrackerFileStat, other: TrackerFileStat) =>
   one.dev === other.dev && one.ino === other.ino && one.size === other.size && one.mtimeNs === other.mtimeNs && one.ctimeNs === other.ctimeNs
 /** The same content as the stat cache recorded: a status change alone (a `chmod`) leaves these as they were. */
@@ -1090,24 +1100,66 @@ export class LaptopTracker implements AttributionTracker {
     }
   }
 
-  /** A file moved and edited in one burst whose file ID isn't held, found as Git finds it: the file that went it shares most of its lines with. */
-  private pairByLines(state: RootState, observed: readonly Observed[], previous: ReadonlyMap<string, { ref: ContentRef | null; bytes?: Uint8Array }>, renamed: Map<string, string>): void {
-    const paired = new Set(renamed.values())
-    const went = observed.filter((item) => item.kind === "gone" && unlooked(state.stats.get(item.path)) && !paired.has(item.path) && !state.moved?.has(item.path))
-    const came = observed.filter((item) => item.kind === "file" && item.text && item.bytes && !state.stats.has(item.path) && !renamed.has(item.path) && !state.moved?.has(item.path))
-    if (!went.length || !came.length || went.length * came.length > MOVED_PAIRS) return
-    for (const item of came) {
-      let best: { path: string; share: number } | undefined
-      for (const { path } of went) {
-        const bytes = paired.has(path) ? undefined : previous.get(path)?.bytes
-        if (!bytes || !isText(bytes)) continue
-        const share = sharedLines(bytes, item.bytes!)
-        if (share >= MOVED_SHARE && share > (best?.share ?? 0)) best = { path, share }
-      }
-      if (!best) continue
-      renamed.set(item.path, best.path)
-      paired.add(best.path)
+  /** Match each side only once. A tie on either side says nothing about which file moved. */
+  private renames(state: RootState, observed: readonly Observed[], previous: ReadonlyMap<string, { ref: ContentRef | null; bytes?: Uint8Array }>): Map<string, string> {
+    const renamed = new Map<string, string>()
+    const gone = observed.filter(item => item.kind === "gone" && state.stats.has(item.path) && !state.moved?.has(item.path))
+    if (!gone.length) return renamed
+    const added = observed.filter(item => item.kind === "file" && !state.stats.has(item.path) && !state.moved?.has(item.path))
+    if (!added.length) return renamed
+    const paired = new Set<string>()
+    const pair = (from: string, to: string) => {
+      renamed.set(to, from)
+      paired.add(from)
     }
+    const ref = (item: Observed) => item.kind === "gone" ? previous.get(item.path)?.ref : item.ref
+    const identity = (item: Observed) => {
+      const stat = item.kind === "gone" ? state.stats.get(item.path) : item.stat
+      if (!stat || stat.dev === NO_STAT || !stat.ino || !Number.isSafeInteger(stat.dev) || !Number.isSafeInteger(stat.ino)) return
+      return `${stat.dev}:${stat.ino}`
+    }
+    // A file ID can be reused after unlink. Require the same body or enough shared lines to corroborate it.
+    const sources = uniqueFiles(gone, identity)
+    for (const [id, to] of uniqueFiles(added, identity)) {
+      const from = sources.get(id)
+      if (!from || !to) continue
+      const before = previous.get(from.path)
+      if ((before?.ref && before.ref === to.ref) || (before?.bytes && to.text && to.bytes && isText(before.bytes) && sharedLines(before.bytes, to.bytes) >= MOVED_SHARE)) pair(from.path, to.path)
+    }
+    const remaining = gone.filter(item => !paired.has(item.path))
+    const arrivals = added.filter(item => !renamed.has(item.path))
+    const bodies = uniqueFiles(remaining, ref)
+    const destinations = uniqueFiles(arrivals, ref)
+    for (const [body, to] of destinations) {
+      const from = bodies.get(body)
+      if (from && to) pair(from.path, to.path)
+    }
+
+    // A clean Git file may have no recorded ID. Compare edited text only where no exact body competed.
+    const went = remaining.filter(item => unlooked(state.stats.get(item.path)) && !destinations.has(ref(item) ?? ""))
+    const came = arrivals.filter(item => item.text && item.bytes && !bodies.has(item.ref ?? ""))
+    if (!went.length || !came.length || went.length * came.length > MOVED_PAIRS) return renamed
+    const best = new Map<string, { path?: string; share: number }>()
+    const consider = (path: string, other: string, share: number) => {
+      const match = best.get(path)
+      if (!match || share > match.share) best.set(path, { path: other, share })
+      else if (share === match.share) best.set(path, { share })
+    }
+    for (const from of went) {
+      const bytes = previous.get(from.path)?.bytes
+      if (!bytes || !isText(bytes)) continue
+      for (const to of came) {
+        const share = sharedLines(bytes, to.bytes!)
+        if (share < MOVED_SHARE) continue
+        consider(from.path, to.path, share)
+        consider(to.path, from.path, share)
+      }
+    }
+    for (const { path } of came) {
+      const from = best.get(path)?.path
+      if (from && best.get(from)?.path === path) pair(from, path)
+    }
+    return renamed
   }
 
   /** The file's content before this change, as the journal knows it. */
@@ -1224,36 +1276,7 @@ export class LaptopTracker implements AttributionTracker {
       const same = item.kind === "file" && before.bytes && before.ref !== item.ref && unlooked(state.stats.get(item.path)) && !state.files.has(item.path) && checkedOutAs(before.bytes, item)
       previous.set(item.path, same ? { ref: item.ref!, bytes: item.bytes } : before)
     })
-    // Same content gone from one path and come at another, in one burst: a rename.
-    const gone = new Map<ContentRef, Observed>()
-    // What a HEAD move wrote is taken as the new base, path by path: never a rename.
-    for (const item of observed) {
-      const ref = previous.get(item.path)?.ref
-      if (item.kind === "gone" && state.stats.has(item.path) && ref && !state.moved?.has(item.path)) gone.set(ref, item)
-    }
-    const renamed = new Map<string, string>()
-    for (const item of observed)
-      if (item.kind === "file" && !state.stats.has(item.path) && item.ref && gone.has(item.ref) && !state.moved?.has(item.path)) {
-        renamed.set(item.path, gone.get(item.ref)!.path)
-        gone.delete(item.ref)
-      }
-    // The same file at a new path by the file ID the stat cache keeps, though its content changed in the same burst (`git mv`, then an edit).
-    const goneFiles = new Map<string, Observed>()
-    const paired = new Set(renamed.values())
-    for (const item of observed) {
-      const row = state.stats.get(item.path)
-      if (item.kind === "gone" && row && !unlooked(row) && !paired.has(item.path) && !state.moved?.has(item.path)) goneFiles.set(`${row.dev}:${row.ino}`, item)
-    }
-    if (goneFiles.size)
-      for (const item of observed) {
-        if (item.kind !== "file" || !item.stat || state.stats.has(item.path) || renamed.has(item.path) || state.moved?.has(item.path)) continue
-        const id = `${item.stat.dev}:${item.stat.ino}`
-        const from = goneFiles.get(id)
-        if (!from) continue
-        renamed.set(item.path, from.path)
-        goneFiles.delete(id)
-      }
-    this.pairByLines(state, observed, previous, renamed)
+    const renamed = this.renames(state, observed, previous)
     const consumed = new Set(renamed.values())
     started = performance.now()
     const prepared: { item: Observed; how: ObservationSource; before: { ref: ContentRef | null; bytes?: Uint8Array } }[] = []
@@ -2127,7 +2150,7 @@ export class LaptopTracker implements AttributionTracker {
       if (change.before === undefined || change.after === undefined) continue
       for (const { call, effect } of found) {
         if (!withinCall(call, entry.changedAt, this.now())) continue
-        const claimed = claim([effect], change)
+        const claimed = claim([effect], change, call.status)
         if (!claimed?.proven) continue
         this.reauthor(batch, entry.seq, { certainty: "exact", author: callAuthor(call), effect: claimed.effect })
         count++
@@ -2162,7 +2185,11 @@ export class LaptopTracker implements AttributionTracker {
       return changedAt !== undefined && (call.startedAt === undefined || changedAt >= call.startedAt - LEAD_MS)
     }
     const claimedBy = new Map<number, ReportedCall>()
-    for (const { call, effect } of found) for (const line of writtenLines(effect, current)) if (eligible(line, call)) claimedBy.set(line, call)
+    for (const { call, effect } of found) {
+      // A failed call may have written a whole version (checked above), but shared lines alone cannot prove it ran.
+      if (call.status === "failed") continue
+      for (const line of writtenLines(effect, current)) if (eligible(line, call)) claimedBy.set(line, call)
+    }
     const byCall = new Map<ReportedCall, Set<number>>()
     for (const [line, call] of claimedBy) byCall.set(call, (byCall.get(call) ?? new Set()).add(line))
     let count = 0
