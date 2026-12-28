@@ -802,8 +802,10 @@ A write is right when it is in proportion to what changed. What wasn't, and what
   On macOS, Node writes the bytes, so from 256 KiB up we use `cp -c` and publish the completed temporary
   file exclusively. Windows also refreshes the time on a private file before publication. If the
   volume cannot link that completed copy into place, we copy it exclusively. Folder copies use
-  a private sibling stage. The final move refuses existing directories, even empty ones, with
-  renamex_np and RENAME_EXCL on macOS, GNU mv -nT on Linux and a directory rename on Windows.
+  a private sibling stage in the Mac updater. Only macOS implements this exclusive folder
+  publication with renamex_np and RENAME_EXCL. Other platforms reject it before staging.
+  Even a no-clobber mv on Linux can fall back to ordinary rename and replace an empty
+  directory. Cross-platform copies into caller-owned stages use copyTree instead.
   Only the private stage is cleaned. The source and copy always have
   separate identities. A write through either leaves
   the other alone. Checkpoint bundles still have to hash correctly on readback. Attachment retention

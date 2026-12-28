@@ -4,7 +4,7 @@ import * as promises from "node:fs/promises"
 import { randomUUID } from "node:crypto"
 import { dirname, join, resolve } from "node:path"
 import { getSystemErrorName, promisify } from "node:util"
-import { onLinux, onMac, onWindows } from "./platform.js"
+import { onMac, onWindows } from "./platform.js"
 
 /**
  * How every package copies a file it doesn't want to write again: a copy-on-write clone where the volume makes one
@@ -115,41 +115,33 @@ const renameExclusive = `function run(argv) {
   return $.renamex_np(argv[0], argv[1], 4) === 0 ? 0 : errno[0]
 }`
 
-async function publishFolder(tree: string, to: string, files: typeof promises): Promise<void> {
-  // Windows refuses a directory rename over another directory.
-  if (onWindows()) return files.rename(tree, to)
-  if (onMac()) {
-    const { stdout } = await run("/usr/bin/osascript", ["-l", "JavaScript", "-e", renameExclusive, resolve(tree), resolve(to)])
-    if (stdout.trim() === "0") return
-    const errno = Number(stdout)
-    const code = Number.isSafeInteger(errno) && errno > 0 ? getSystemErrorName(-errno) : "EIO"
-    throw Object.assign(new Error(`Cannot publish ${to} (${code}).`), { code })
-  }
-  if (!onLinux()) throw new Error("Exclusive folder publication is unavailable on this platform.")
-  // GNU mv uses renameat2 with RENAME_NOREPLACE. -T prevents nesting.
-  // A skipped move also exits successfully, leaving our private tree.
-  await run("/bin/mv", ["-nT", "--", resolve(tree), resolve(to)])
-  if (lstatSync(tree, { throwIfNoEntry: false })) throw Object.assign(new Error(`${to} exists already.`), { code: "EEXIST" })
+async function publishFolder(tree: string, to: string): Promise<void> {
+  const { stdout } = await run("/usr/bin/osascript", ["-l", "JavaScript", "-e", renameExclusive, resolve(tree), resolve(to)])
+  if (stdout.trim() === "0") return
+  const errno = Number(stdout)
+  const code = Number.isSafeInteger(errno) && errno > 0 ? getSystemErrorName(-errno) : "EIO"
+  throw Object.assign(new Error(`Cannot publish ${to} (${code}).`), { code })
 }
 
 /**
- * Copies the folder at `from`, links as they are, to `to`, where nothing is yet. `files` does what `cp` can't: an
+ * Mac updater only. Copies the folder at `from`, links as they are, to `to`, where nothing is yet. `files` does what `cp` can't: an
  * Electron process copying an app gives its unpatched file system, which reads an archive as the file it is.
  */
 export async function cloneFolder(from: string, to: string, files = promises): Promise<void> {
+  // A no-clobber mv can silently fall back to ordinary rename on Linux.
+  // Refuse before staging where we have no exclusive directory operation.
+  if (!onMac()) throw Object.assign(new Error("Exclusive folder publication requires macOS."), { code: "ENOTSUP" })
   if (lstatSync(to, { throwIfNoEntry: false })) throw Object.assign(new Error(`${to} exists already.`), { code: "EEXIST" })
   const stage = await files.mkdtemp(join(dirname(to), ".copy-"))
   const tree = join(stage, "tree")
   try {
-    if (onMac()) {
-      try {
-        await run("/bin/cp", ["-c", "-R", resolve(from), resolve(tree)])
-      } catch {
-        await files.rm(tree, { recursive: true, force: true })
-        await copyTree(from, tree, files)
-      }
-    } else await copyTree(from, tree, files)
-    await publishFolder(tree, to, files)
+    try {
+      await run("/bin/cp", ["-c", "-R", resolve(from), resolve(tree)])
+    } catch {
+      await files.rm(tree, { recursive: true, force: true })
+      await copyTree(from, tree, files)
+    }
+    await publishFolder(tree, to)
   } finally {
     await files.rm(stage, { recursive: true, force: true })
   }

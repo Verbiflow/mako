@@ -90,10 +90,13 @@ test("a cloned file or folder is a new file of its own, and nothing is written o
     mkdirSync(join(tree, "inner"), { recursive: true })
     writeFileSync(join(tree, "inner", "file"), "text", { mode: 0o755 })
     symlinkSync("inner/file", join(tree, "link"))
-    await cloneFolder(tree, join(folder, "copy"))
+    if (process.platform !== "darwin") {
+      await assert.rejects(cloneFolder(tree, join(folder, "copy")), { code: "ENOTSUP" })
+      await copyTree(tree, join(folder, "copy"), files)
+    } else await cloneFolder(tree, join(folder, "copy"))
     assert.equal(readFileSync(join(folder, "copy", "inner", "file"), "utf8"), "text")
     assert.equal(readlinkSync(join(folder, "copy", "link")), "inner/file", "links stay as they are")
-    await assert.rejects(cloneFolder(tree, join(folder, "copy")), { code: "EEXIST" })
+    if (process.platform === "darwin") await assert.rejects(cloneFolder(tree, join(folder, "copy")), { code: "EEXIST" })
   } finally {
     rmSync(folder, { recursive: true, force: true })
   }
@@ -190,7 +193,7 @@ test("a failed Mac publication falls back only when unsupported", { skip: proces
   assert.deepEqual((await files.readdir(root)).sort(), ["dest", "source"])
 })
 
-test("racing folder copies never merge or nest their trees", async (t) => {
+test("racing folder copies never merge or nest their trees", { skip: process.platform !== "darwin" }, async (t) => {
   const root = await files.mkdtemp(join(tmpdir(), "mako-folders-"))
   t.after(() => files.rm(root, { recursive: true, force: true }))
   const dest = join(root, "dst")
@@ -208,7 +211,7 @@ test("racing folder copies never merge or nest their trees", async (t) => {
   assert.deepEqual((await files.readdir(root)).sort(), ["dst", "first", "second"])
 })
 
-test("a competing empty or populated folder keeps its identity and a failed copy can retry", async (t) => {
+test("a competing empty or populated folder keeps its identity and a failed copy can retry", { skip: process.platform !== "darwin" }, async (t) => {
   const root = await files.mkdtemp(join(tmpdir(), "mako-folder-failure-"))
   t.after(() => files.rm(root, { recursive: true, force: true }))
   const from = join(root, "tree")
@@ -240,27 +243,32 @@ test("a competing empty or populated folder keeps its identity and a failed copy
   assert.deepEqual((await files.readdir(root)).sort(), ["false", "tree", "true"])
 })
 
-test("a staging failure cleans only the private tree and permits immediate retry", async (t) => {
+test("a staging failure cleans only the private tree and permits immediate retry", { skip: process.platform !== "darwin" }, async (t) => {
   const root = await files.mkdtemp(join(tmpdir(), "mako-retry-"))
   t.after(() => files.rm(root, { recursive: true, force: true }))
-  const platform = Object.getOwnPropertyDescriptor(process, "platform")
   const from = join(root, "tree")
   const dest = join(root, "dest")
   await files.mkdir(from)
   await files.writeFile(join(from, "file"), "input")
-  try {
-    Object.defineProperty(process, "platform", { ...platform, value: "linux" })
-    const disk = { ...files, async cp(...args) {
-      await files.cp(...args)
-      throw Object.assign(new Error("failed"), { code: "EIO" })
-    } }
-    await assert.rejects(cloneFolder(from, dest, disk), { code: "EIO" })
-  } finally {
-    Object.defineProperty(process, "platform", platform)
-  }
+  // A missing input makes cp -c hand off to the fallback. Fail after
+  // creating a partial tree so cleanup and retry both have work to do.
+  const disk = { ...files, async cp(_, target) {
+    await files.mkdir(target)
+    throw Object.assign(new Error("failed"), { code: "EIO" })
+  } }
+  await assert.rejects(cloneFolder(join(root, "absent"), dest, disk), { code: "EIO" })
   assert.deepEqual(await files.readdir(root), ["tree"])
   await cloneFolder(from, dest)
   assert.equal(await files.readFile(join(dest, "file"), "utf8"), "input")
+})
+
+test("unsupported folder publication refuses before touching the destination", async (t) => {
+  const platform = Object.getOwnPropertyDescriptor(process, "platform")
+  t.after(() => Object.defineProperty(process, "platform", platform))
+  for (const value of ["linux", "win32"]) {
+    Object.defineProperty(process, "platform", { ...platform, value })
+    await assert.rejects(cloneFolder("input", "winner", {}), { code: "ENOTSUP" })
+  }
 })
 
 test("Windows timestamp failures leave another writer's file alone", async (t) => {
