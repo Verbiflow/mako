@@ -120,7 +120,7 @@ async function readStatus<T>(target: StatusOptions, read: () => Promise<T>): Pro
     return await read()
   } catch (error) {
     const issue = statusIssue(error instanceof Error ? error : undefined)
-    throw new Error(await toolText({ ...target, ...issue }))
+    throw new Error(await toolText({ ...target, ...issue }), { cause: error })
   }
 }
 
