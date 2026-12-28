@@ -69,3 +69,8 @@ export function saveRoleRules(role: RoleRules, text: string, scope = preferenceS
 export function saveFinPolicy(policy: FinPolicy, scope = preferenceScope.get()): Promise<void> {
   return saveReading(scope, (before) => ({ ...before, policy }), () => getMako().saveFinPolicy(policy, scope.localScope))
 }
+
+export function limitApproval(scope: PreferenceScope, edit?: import("@mako/host/contracts/limit-policy").LimitApproval) {
+  if (scope !== preferenceScope.get() || !scope.localScope) return Promise.reject(new Error("Reopen Settings to check the account."))
+  return getMako().limitApproval(scope.localScope, edit)
+}
