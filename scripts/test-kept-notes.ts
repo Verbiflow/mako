@@ -49,10 +49,14 @@ try {
       assert.match(turn.world.agents.keptNotes(turn.conversation)!, /vendored fonts/)
       assert.equal(turn.world.agents.keptNotes(turn.conversation), undefined)
     }
-    return "ok"
+    return turn.text.endsWith("Only stale output.") ? "" : "ok"
   }
   let refuse = false
-  const world = new AgentsWorld({ root, script, refusePrompt: () => refuse ? "Prompt refused" : undefined })
+  const world = new AgentsWorld({ root, script, refusePrompt: () => refuse ? "Prompt refused" : undefined,
+    heard: ({ conversation, text }) => {
+      if (text.endsWith("Only stale output.")) world.live.observe({ type: "live-update", id: conversation, update: { kind: "text", text: "Previous turn" } })
+    },
+  })
   const usage = (conversation: string, used: number) => world.live.observe({ type: "live-session", session: { ...world.live.session(conversation)!, usage: { used, size: 1_000_000 } } })
   const compact = (conversation: string) => {
     usage(conversation, 300_000)
@@ -112,6 +116,12 @@ try {
   assert.ok(hookTaken)
   await say(one.conversation, "Continue after the hook.")
   assert.ok(!heard.at(-1)!.includes(LOSS_HEAD), "an answer after a hook retires the reminder too")
+
+  announce()
+  await say(one.conversation, "Only stale output.")
+  assert.ok(heard.at(-1)!.includes(LOSS_HEAD))
+  await say(one.conversation, "Retry the ambiguous delivery.")
+  assert.ok(heard.at(-1)!.includes(LOSS_HEAD), "text before the new run starts cannot confirm delivery")
 
   // A Fin's are what its lead told it.
   const started = await world.agents.start(one.caller, { brief: { objective: "Port the router to the new sockets" }, harness: "codex", name: "router", clientKey: "r", cwd: world.root })
