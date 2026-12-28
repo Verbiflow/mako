@@ -26,6 +26,19 @@ test("a six-day-old Thread can rest early, until its activity changes", () => {
   assert.equal(restsInRail(old, old, now, { activity: old, showUntil: now + QUIET_WEEK }), false)
 })
 
+test("a fresh prompt or Fin report keeps a formerly quiet row visible while its order is held", () => {
+  const key = "held"
+  const row = { key, thread: "t", at: new Date(old).toISOString(), row: { path: key, harness: "test", nativeId: key } }
+  const choices = new Map([["t", { activity: old, showUntil: 0 }]])
+  const current = new Map([[key, { at: now, source: "Last message" as const }]])
+  const result = railResting([row], [], {}, now, choices, 40, false,
+    item => restActivity(item, acpStore.get(), EMPTY_FOLD, current))
+  assert.equal(result.settledKeys, "")
+  assert.equal(result.visible.get("t")?.activity, now)
+  assert.equal(restsInRail(old, now, now), false)
+  assert.equal(restsInRail(old, now - QUIET_WEEK, now), false)
+})
+
 test("only visible quiet Threads can change, even across a page boundary", () => {
   const rows = ["pin", "review", "unread", "busy", "rest", "quiet", "next"].map(thread => ({
     key: thread + "-row", thread, at: new Date(recent).toISOString(),

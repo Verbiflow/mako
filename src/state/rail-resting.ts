@@ -4,7 +4,7 @@ import type { ProjectRow, RailTimes } from "@/lib/thread-folders"
 import { acpForThread, threadChildren, type AcpState } from "@/state/acp-state"
 import { threadRollup } from "@/state/fin-rollup"
 import { threadStatus, type ThreadStatus } from "@/state/thread-status"
-import { restsInRail, type Choice, type SettleRow } from "@/state/rail-settle"
+import { QUIET_WEEK, restsInRail, type Choice, type SettleRow } from "@/state/rail-settle"
 
 interface Row {
   key: string
@@ -63,15 +63,19 @@ export function railResting(
   limit: number, expanded: boolean, activityOf: (row: Row) => number | undefined
 ) {
   const pinned = new Set(pins)
+  const cutoff = new Date(now - QUIET_WEEK).toISOString()
   const visible = new Map<string, SettleRow>()
   let settledKeys = ""
   let open = 0
   for (const item of rows) {
     const { key, thread } = item
+    const kept = thread ? choices.get(thread) : undefined
+    // An unshown recent row cannot fold automatically, even if its live clock is newer.
+    if (open >= limit && !kept && item.at >= cutoff) continue
     const mark = thread && marks[thread]
     const activity = pinned.has(key) || (mark && (mark.status || mark.unreadAt != null)) ? undefined : activityOf(item)
     const at = Date.parse(item.at)
-    const settled = activity !== undefined && restsInRail(at, activity, now, thread ? choices.get(thread) : undefined)
+    const settled = activity !== undefined && restsInRail(at, activity, now, kept)
     if (settled) settledKeys += key + "\n"
     else open++
     if (thread && activity !== undefined && (settled ? expanded : open <= limit)) visible.set(thread, { key, thread, activity, settled })

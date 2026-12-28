@@ -15,7 +15,7 @@ type Choices = ReadonlyMap<string, Choice>
 export function restsInRail(at: number, activity: number, now: number, kept?: Choice): boolean {
   if (!Number.isFinite(activity)) return false
   if (kept?.activity === activity) return kept.showUntil <= now
-  return at < now - QUIET_WEEK
+  return Math.max(at, activity) < now - QUIET_WEEK
 }
 
 function storageKey(): string | undefined {

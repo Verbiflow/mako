@@ -1,3 +1,5 @@
+import { railResting, restActivity } from "../src/state/rail-resting"
+import { EMPTY_FOLD } from "../src/lib/thread-fold"
 import assert from "node:assert/strict"
 import { randomUUID } from "node:crypto"
 import { test } from "node:test"
@@ -139,6 +141,33 @@ test("a streamed batch of an unopened conversation wakes no rail reader and buil
   assert.equal(after.sources, before.sources, "the Fin sources are the same index")
   assert.equal(after.counts, before.counts, "the listed counts are the same index")
   assert.equal(threadLiveKey(railAcpStore.get(), { harness: "codex", nativeId: "n-7", path: "/Users/ana/.codex/sessions/rollout-7.jsonl" }), "connected|ready|||||0", "what the rail holds of it is still true")
+})
+
+test("streamed text never rescans a large rail for quiet Threads", () => {
+  boot()
+  const at = new Date(T).toISOString()
+  const rows = Array.from({ length: 20_000 }, (_, i) => {
+    const key = "history-" + i
+    return { key, thread: key, at, row: { harness: "test", nativeId: key, path: key, updatedAt: at } }
+  })
+  const times = new Map<string, never>()
+  let reads = 0
+  const select = () => railResting(rows, [], {}, T, new Map(), 40, false, row => {
+    reads++
+    return restActivity(row, railAcpStore.get(), EMPTY_FOLD, times, {})
+  })
+  assert.equal(select().visible.size, 40)
+  assert.equal(reads, 40, "only the visible page needs live activity checks for recent rows")
+  reads = 0
+  const stop = railAcpStore.subscribe(select)
+  try {
+    for (let revision = 2; revision <= 101; revision++)
+      applyLiveBatch(batch("c-7", revision, { activityAt: T + revision, updates: [{ kind: "text", text: " word" }] }))
+    assert.equal(live("c-7").revision, 101)
+    assert.equal(reads, 0)
+  } finally {
+    stop()
+  }
 })
 
 test("an unopened Apex's roster is read once, whoever asks for it", () => {
