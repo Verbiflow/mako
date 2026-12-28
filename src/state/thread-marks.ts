@@ -109,7 +109,7 @@ export function markedUnread(thread: string | undefined): boolean {
 }
 
 /** Split before paging, so Done never uses a visible slot. Keep the original order on both sides. */
-export function splitDone<T>(rows: readonly T[], marks: ThreadMarksState["byThread"], threadOf: (row: T) => string | undefined): { open: T[]; done: T[] } {
+export function splitDone<T>(rows: readonly T[], marks: ThreadMarksState["byThread"], threadOf: (row: T) => string | undefined) {
   const open: T[] = []
   const done: T[] = []
   for (const row of rows) {
