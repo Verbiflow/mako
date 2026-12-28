@@ -282,7 +282,9 @@ export class CopyReader {
       // A scan must still publish after any earlier restore of this Session.
       const saving = this.#saving.get(key)
       if (saving) await saving.catch(() => undefined)
-      await this.#publish(() => this.#keep(key, this.#manifestOf(head.through, currentVersions(unit.versions)), ++this.#sequence, true))
+      const order = ++this.#sequence
+      const manifest = this.#manifestOf(head.through, currentVersions(unit.versions))
+      await this.#publish(() => this.#keep(key, manifest, order, true))
       const { chunks } = await this.#chunks(remote, [hashes[0]!])
       const first = chunks.get(hashes[0]!)!
       const newline = first.indexOf(NEWLINE)

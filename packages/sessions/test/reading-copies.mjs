@@ -498,7 +498,7 @@ test("an eviction while a newer page downloads cannot strand the shared prefix o
   assert.deepEqual(await restarted.read(), await next.read())
 })
 
-async function interleavedRestore(firstSize) {
+function restoreFixture(firstSize) {
   const store = new MemoryCopyStore()
   const bodies = new Map()
   const chunk = value => {
@@ -518,6 +518,34 @@ async function interleavedRestore(firstSize) {
     readChunks: async hashes => hashes.map(hash => bodies.get(hash)),
   }
   const create = () => new CopyReader({ store, now: () => 1, remote: () => remote, decode: frame => frame, digest: async body => createHash("sha256").update(body).digest("hex") })
+  return { store, remote, create }
+}
+
+test("a queued scan cannot take offline space from a later open", async () => {
+  const { store, create } = restoreFixture(64 * 1024 * 1024)
+  const reader = create()
+  const started = Promise.withResolvers()
+  const resume = Promise.withResolvers()
+  const keep = store.keepManifest.bind(store)
+  store.keepManifest = async (...args) => {
+    store.keepManifest = keep
+    started.resolve()
+    await resume.promise
+    await keep(...args)
+  }
+  const first = reader.open("studio", "claude", "first")
+  await started.promise
+  const scan = reader.scan("studio", "claude", "second")
+  const last = reader.open("studio", "claude", "other")
+  // Let the in-memory scan and open both queue behind the first save.
+  await new Promise(resolve => setImmediate(resolve))
+  resume.resolve()
+  await Promise.all([first, scan, last])
+  assert.deepEqual((await store.manifests()).map(([key]) => key), ["studio\nclaude\nother"])
+})
+
+async function interleavedRestore(firstSize) {
+  const { store, remote, create } = restoreFixture(firstSize)
   const reader = create()
   const open = name => reader.open("studio", "claude", name, { fresh: true })
   await open("first")
