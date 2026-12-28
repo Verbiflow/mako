@@ -56,8 +56,7 @@ export type ChildRole = z.infer<typeof ChildRoleSchema>
 export const LEAD_ROLE = "lead" satisfies ChildRole
 
 /**
- * Where a child runs: this Mac (`here`), another of the person's devices by
- * its name (`device:<name>`), or a cloud machine. Absent: where its parent runs.
+ * An explicit Fin destination pins the start. Without one, Mako can choose a host with room.
  */
 export const PlaceSchema = z.union([z.literal("here"), z.literal("cloud"), z.templateLiteral(["device:", z.string().min(1).max(120)])])
 export type Place = z.infer<typeof PlaceSchema>
@@ -66,6 +65,12 @@ const PLACE_TEXT = /^(here|cloud|device:.{1,120})$/s
 /** The device a `device:<name>` place names; undefined for any other place. */
 export function placeDevice(place: string | undefined): string | undefined {
   return place?.startsWith("device:") ? place.slice("device:".length) : undefined
+}
+
+export const START_PLACE_WORDS = 'Use place: "here", place: "device:<name>" or place: "cloud". Omit place for automatic placement.'
+
+export function isStartPlace(place: string): place is Place {
+  return PlaceSchema.safeParse(place).success && placeDevice(place)?.trim() !== ""
 }
 
 /**

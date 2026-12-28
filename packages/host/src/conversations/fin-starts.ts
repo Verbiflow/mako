@@ -7,7 +7,7 @@ import { meetings, overlapWhy, touchesRefusal, touchPath, type OverlapMate } fro
 import { FinRequirementsSchema } from "../contracts/fin-requirements.js"
 import { sameRequirements } from "./fin-requirements.js"
 import { accessModeId } from "../contracts/access.js"
-import { childAccess, ruleWords, childMode, type Brief, PlaceSchema, type CarriedFile, type PlacedRules, LEAD_ROLE, STARTED_IT, FIN_WORD, type AgentCaller, type ChildStart, type ChildSpec, type Report, type ThreadParent, edgeStopped } from "../contracts/agents.js"
+import { childAccess, ruleWords, childMode, type Brief, isStartPlace, START_PLACE_WORDS, type CarriedFile, type PlacedRules, LEAD_ROLE, STARTED_IT, FIN_WORD, type AgentCaller, type ChildStart, type ChildSpec, type Report, type ThreadParent, edgeStopped } from "../contracts/agents.js"
 import { capitalized, mergeDecisionPacket, briefText, finName } from "../contracts/children.js"
 import { askedRefusal, fitBrief } from "../contracts/brief-fit.js"
 import type { KeyedAdmission } from "../base/keyed-admission.js"
@@ -53,9 +53,6 @@ const OVERLAP_RETRY_MS = 15 * 60_000
 
 /** Keys held for that per conversation: past it the oldest goes. */
 const OVERLAP_RETRIES_KEPT = 32
-
-/** What a start refused for a place no host speaks is told: the places there are. */
-const PLACE_WORDS = "place is here, device:<name> or cloud."
 
 /** A `wait` start holding for its Fin: the Apex's conversation whose turn made the call, and how it hears the Fin move. */
 interface Hold {
@@ -175,6 +172,8 @@ export class FinStarts {
   admitOnce(caller: AgentCaller, input: AgentsStartInput, prepared?: { source: CommittedFinSource; root: string }, placed?: { rules?: PlacedRules; shared?: string; files?: CarriedFile[] }): Promise<AgentsStartResult> {
     const apex = this.callers.apexOf(caller)
     if ("refused" in apex) return Promise.resolve(apex)
+    // Check before joining an in-flight key. An invalid destination must never answer as a successful retry.
+    if (input.place !== undefined && !isStartPlace(input.place)) return Promise.resolve(refuse(input.clientKey, "place-unavailable", START_PLACE_WORDS))
     if (prepared) { apex.source = prepared.source; apex.sourceRoot = prepared.root }
     if (placed?.rules && apex.away) apex.away.rules = placed.rules
     if (placed?.shared && apex.away) apex.away.shared = placed.shared
@@ -432,9 +431,6 @@ export class FinStarts {
     const fitted = fitBrief(this.inheritedBrief(apex, rawInput.brief))
     if ("refused" in fitted) return refuse(rawInput.clientKey, "conflict", fitted.refused)
     const input: AgentsStartInput = { ...rawInput, brief: fitted.brief }
-    // A place no host speaks (such as an older host's view of a gated start) is a place refusal, before the record's
-    // check would call it a conflict.
-    if (input.place !== undefined && !PlaceSchema.safeParse(input.place).success) return refuse(rawInput.clientKey, "place-unavailable", PLACE_WORDS)
     const unkept = askedRefusal(askedOf(input))
     if (unkept) return refuse(rawInput.clientKey, "conflict", unkept)
     const answer = await this.admitFitted(apex, input, start)
@@ -443,7 +439,7 @@ export class FinStarts {
 
   private async admitFitted(apex: Apex, input: AgentsStartInput, start: StartRecord): Promise<AgentsStartResult> {
     const store = this.store()!
-    const place = input.place === undefined ? HERE : PlaceSchema.safeParse(input.place).data
+    const place = input.place ?? HERE
     if (input.requires !== undefined) {
       const needs = FinRequirementsSchema.safeParse(input.requires)
       if (!needs.success || needs.data.length + (input.after?.length ?? 0) > AFTER_LIMIT)
@@ -451,7 +447,6 @@ export class FinStarts {
       if (apex.away || place !== HERE) return refuse(input.clientKey, "unsupported", "Evidence requires the local host. Start this Fin here with local prerequisites.")
       input.requires = needs.data
     }
-    if (!place) return refuse(input.clientKey, "place-unavailable", PLACE_WORDS)
     const op = `start:${apex.session}:${input.clientKey}`
     // Asked by a turn answering an API run's message: the start keeps that binding, so it launches bound even after the
     // turn ends.

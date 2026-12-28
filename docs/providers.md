@@ -1271,7 +1271,11 @@ A Fin can run on another of the person's devices: `agents_start` with
 `place: device:<name>` (`conversations/agent-places.ts`). The name is
 resolved among the account's devices that run Threads, whatever its case;
 none or several of that name is refused with the names there are, and this
-device's own name is `here`. The Apex's host asks the device what it offers
+device's own name pins the start just like `place: "here"`. If this host is full,
+the start waits here or returns a budget refusal with `queue: false`. Only
+omitting `place` lets Mako choose another host. Both MCP and the host reject
+unknown top-level start fields, including `device` alongside a valid `place`,
+before admission. A corrected call can reuse its key. The Apex's host asks the device what it offers
 (`mako:agents-capabilities`: the version of placement it speaks, its slots
 used of how many, its harnesses; a stand-in for the runtime link's
 `advertise` frame, whose `slots` these are, until that lands and the probe
