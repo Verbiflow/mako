@@ -110,19 +110,25 @@ const key = (session: string, id: string) => `${session}\u0000${id}`
 /**
  * The changes new evidence can give another author: those heard between
  * `from` and `to` (by any of their times), only on or under `paths` when
- * given; or, for a Thread's work reaching more paths, the changes timing
- * alone puts on that Thread on or under `paths`.
+ * given. A mark's `names` limit only changes already attributed by name.
+ * When a Thread works on more paths, reconsider the changes there that
+ * timing alone puts on that Thread.
  */
-export type Reach = { from: number; to: number; paths?: readonly string[] } | { thread: string; paths: readonly string[] }
+export type Reach = { from: number; to: number; paths?: readonly string[]; names?: readonly string[] } | { thread: string; paths: readonly string[] }
 
 /** Whether `reach` takes in `change`, whose author stands at `author`. */
 export function reaches(reach: Reach, change: ObservedChange, author: Attribution | null): boolean {
-  if (reach.paths && !reach.paths.some((folder) => within(folder, change.path) || (change.from !== undefined && within(folder, change.from)))) return false
-  if ("thread" in reach) return author?.certainty === "window" && author.author.thread === reach.thread
-  const heard = change.heard ?? change.changedAt
-  const from = Math.min(change.changedAt, heard, change.lost?.from ?? heard)
-  const to = Math.max(change.changedAt, heard, change.lost?.to ?? heard)
-  return from <= reach.to && to >= reach.from
+  let paths = reach.paths
+  if ("thread" in reach) {
+    if (author?.certainty !== "window" || author.author.thread !== reach.thread) return false
+  } else {
+    const heard = change.heard ?? change.changedAt
+    const from = Math.min(change.changedAt, heard, change.lost?.from ?? heard)
+    const to = Math.max(change.changedAt, heard, change.lost?.to ?? heard)
+    if (from > reach.to || to < reach.from) return false
+    if (author?.certainty === "named") paths ??= reach.names
+  }
+  return !paths || paths.some((folder) => within(folder, change.path) || (change.from !== undefined && within(folder, change.from)))
 }
 
 /** When something could have written, as far as any rule reads it: an open end runs on. */
@@ -210,7 +216,9 @@ export class Evidence {
     else interval.end = Math.max(mark.at, interval.start)
     // Only this interval's span moved, and its call's, which reads its marks.
     this.forget(interval, call)
-    this.touch(mark.session, { interval, call: mark.kind === "call" ? mark.id : undefined }, [...was, ...this.extentsOf(interval), call && this.callSpan(call)])
+    // A mark alone competes with a named writer only where it names a path. Keep every name
+    // from both edges. With a report the mark can also move the span of any of its effects.
+    this.touch(mark.session, { interval, names: call ? undefined : interval.named, call: mark.kind === "call" ? mark.id : undefined }, [...was, ...this.extentsOf(interval), call && this.callSpan(call)])
     return interval
   }
 
@@ -281,7 +289,7 @@ export class Evidence {
     // A later change there that the call's span covers is now someone else's write.
     const report = this.reports.get(key(author.session, author.call))
     const marked = this.intervals.get(key(author.session, `call:${author.call}`))
-    this.touchTimes([report && this.callSpan(report), ...(marked ? this.extentsOf(marked) : [])], [path])
+    this.touchTimes([report && this.callSpan(report), ...(marked ? this.extentsOf(marked) : [])], { paths: [path] })
   }
 
   /** When this call's effect on `path` proved a change, if it did. */
@@ -375,7 +383,7 @@ export class Evidence {
   }
 
   /** The changes something spanning `extents` could cover, on or under `paths` when given. */
-  private touchTimes(extents: readonly (Extent | undefined | false)[], paths?: readonly string[]): { from: number; to: number } | undefined {
+  private touchTimes(extents: readonly (Extent | undefined | false)[], scope?: { paths?: readonly string[]; names?: readonly string[] }): { from: number; to: number } | undefined {
     let from = Infinity
     let to = -Infinity
     for (const extent of extents) {
@@ -384,7 +392,7 @@ export class Evidence {
       to = Math.max(to, extent.end ?? Infinity)
     }
     if (from === Infinity) return undefined
-    this.touched.push({ from: from - LEAD_MS, to: to + TRAIL_MS, ...(paths && { paths }) })
+    this.touched.push({ from: from - LEAD_MS, to: to + TRAIL_MS, ...scope })
     return { from, to }
   }
 
@@ -395,8 +403,8 @@ export class Evidence {
    * the calls either side of a change, so a call moves the answer from the
    * start of the call before it on.
    */
-  private touch(session: string, moved: { interval?: Interval; call?: string }, extents: readonly (Extent | undefined | false)[]): void {
-    const times = this.touchTimes(extents)
+  private touch(session: string, moved: { interval?: Interval; call?: string; names?: readonly string[] }, extents: readonly (Extent | undefined | false)[]): void {
+    const times = this.touchTimes(extents, moved.names && { names: moved.names })
     if (!times || !this.exactSession(session)) return
     const turns = this.turnsOf(session)
     if (!turns) return
