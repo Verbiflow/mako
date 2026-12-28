@@ -37,6 +37,42 @@ function readDocument(root: string, path: string) {
   return { text: new TextDecoder("utf-8", { fatal: true }).decode(readFileSync(path)), at: Math.floor(info.mtimeMs) }
 }
 
+const PendingSchema = z.lazy(() => z.object({
+  before: z.string(), after: z.string(),
+  writes: z.array(z.object({
+    scope: z.enum(MEMORY_SCOPES), folder: z.string().optional(),
+    previous: z.string().optional(), digest: z.string(),
+  })),
+}))
+
+/** The index is committed last. Roll back only our exact unpublished bytes, never another editor's work. */
+function recover(root: string): void {
+  const pending = join(root, "memory-pending.json")
+  const info = lstatSync(pending, { throwIfNoEntry: false })
+  if (!info) return
+  if (!info.isFile() || info.nlink !== 1) throw new Error("Invalid memory journal.")
+  const record = PendingSchema.parse(JSON.parse(readFileSync(pending, "utf8")))
+  const current = hash(readFileSync(join(root, "rule-layers.json"), "utf8"))
+  if (current !== record.after) {
+    if (current !== record.before) throw new Error("Resolve interrupted memory changes before syncing.")
+    for (const item of record.writes) {
+      const target = memoryPath(root, item)
+      const text = readDocument(root, target)?.text
+      if (text === item.previous) continue
+      if (text === undefined || hash(text) !== item.digest) throw new Error("MEMORY.md changed during recovery.")
+      if (item.previous === undefined) rmSync(target)
+      else publishFileSync(target, item.previous, privateFile)
+    }
+  }
+  rmSync(pending)
+}
+
+export function recoverMemoryWrite(root: string): void {
+  if (lstatSync(join(root, "memory-pending.json"), { throwIfNoEntry: false })) {
+    withFileLockSync(join(root, "rule-layers.json.lock"), () => recover(resolve(root)))
+  }
+}
+
 function section(memory: Memory): string {
   const topic = memory.topic.replaceAll("\\", "\\\\").replaceAll("\n", "\\n")
   const body = memory.lesson.replace(/^(\\*## )/gm, "\\$1")
@@ -86,6 +122,7 @@ export class MemoryFiles {
   }
 
   read(file: Layers): Memory[] {
+    if (lstatSync(join(this.#root, "memory-pending.json"), { throwIfNoEntry: false })) throw new Error("Memory publication in progress.")
     const memories: Memory[] = []
     const pending = new Map<string, Memory[]>()
     for (const raw of file.memories) {
@@ -126,6 +163,7 @@ export class MemoryFiles {
   write(file: Layers): void {
     const path = join(this.#root, "rule-layers.json")
     withFileLockSync(path + ".lock", () => {
+      recover(this.#root)
       const current = lstatSync(path, { throwIfNoEntry: false }) ? readFileSync(path, "utf8") : undefined
       if (current !== this.#index) throw new Error("Saved rules changed. Read them again before editing.")
       if (!this.needsProjection && this.#original === JSON.stringify(file.memories)) {
@@ -161,21 +199,28 @@ export class MemoryFiles {
     for (const target of new Set([...this.#read.keys(), ...writes.keys()])) {
       if (readDocument(this.#root, target)?.text !== this.#read.get(target)) throw new Error("MEMORY.md changed. Read it again before editing.")
     }
-    const published: string[] = []
+    const output = JSON.stringify(next, null, 2) + "\n"
+    const pending = join(this.#root, "memory-pending.json")
+    if (writes.size) {
+      const before = this.#index ?? JSON.stringify({ version: 1, folders: {}, memories: [] })
+      if (this.#index === undefined) publishFileSync(path, before, { ...privateFile, exclusive: true })
+      const journal = {
+        before: hash(before), after: hash(output),
+        writes: [...writes].map(([target, text]) => ({ ...groups.get(target)!.home, previous: this.#read.get(target), digest: hash(text) })),
+      }
+      publishFileSync(pending, JSON.stringify(journal), { ...privateFile, exclusive: true })
+    }
     try {
       for (const [target, text] of writes) {
+        if (readDocument(this.#root, target)?.text !== this.#read.get(target)) throw new Error("MEMORY.md changed while saving.")
         publishFileSync(target, text, { ...privateFile, exclusive: !this.#read.has(target) })
-        published.push(target)
       }
-      publishFileSync(path, JSON.stringify(next, null, 2) + "\n", privateFile)
-    } catch (error) {
-      for (const target of published) {
-        if (readDocument(this.#root, target)?.text !== writes.get(target)) continue
-        const prior = this.#read.get(target)
-        if (prior === undefined) rmSync(target)
-        else publishFileSync(target, prior, privateFile)
+      for (const [target, text] of writes) {
+        if (readDocument(this.#root, target)?.text !== text) throw new Error("Check the edited MEMORY.md before saving.")
       }
-      throw error
+      publishFileSync(path, output, privateFile)
+    } finally {
+      if (writes.size) recover(this.#root)
     }
   }
 }

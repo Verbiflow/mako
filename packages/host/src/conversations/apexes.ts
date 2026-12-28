@@ -8,7 +8,7 @@ import { hostLog } from "../base/host-log.js"
 import { ApiRunBoundSchema, type ApiRunBound } from "@mako/protocol/device-runs"
 import { boundTreeOf } from "./api-runs.js"
 import { publishFileSync, publisherFile } from "../base/published-files.js"
-import { MemoryFiles, MemoryFilesSchema, memoryPath } from "../base/memory-files.js"
+import { MemoryFiles, MemoryFilesSchema, memoryPath, recoverMemoryWrite } from "../base/memory-files.js"
 import { realPath, sameFolder } from "../base/real-folders.js"
 import { sessionAccessTier, type AccessTier } from "../contracts/access.js"
 import { ACCESS_LADDER, APEX_WORD, FIN_WORD, parentChange, type AgentCaller, type ThreadParent } from "../contracts/agents.js"
@@ -1271,6 +1271,7 @@ export class Apexes {
     const root = this.deps.rulesRoot?.() ?? this.deps.userRoot
     const path = join(root, "rule-layers.json")
     try {
+      if (includeMemories) recoverMemoryWrite(root)
       const index = lstatSync(path, { throwIfNoEntry: false })
       if (index && !index.isFile()) throw new Error("Use a regular rule-layers.json file.")
       if (!index && lstatSync(join(root, "memory"), { throwIfNoEntry: false })) throw new Error("Restore the missing memory index.")

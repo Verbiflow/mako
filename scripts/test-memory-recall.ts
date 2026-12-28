@@ -140,6 +140,16 @@ try {
   assert.match(readFileSync(join(root, "files", "rule-layers.json"), "utf8"), /Send a brief summary/, "older hosts read the derived copy")
   assert.equal(original.file, path)
   assert.equal(original.sync, "unknown")
+  // A process dies after replacing Markdown but before committing the index.
+  const digest = (value: string) => createHash("sha256").update(value).digest("hex")
+  const index = readFileSync(join(root, "files", "rule-layers.json"), "utf8")
+  const staged = "## Partial\n\nInterrupted.\n"
+  const previous = readFileSync(path, "utf8")
+  const journal = join(root, "files", "memory-pending.json")
+  writeFileSync(journal, JSON.stringify({ before: digest(index), after: digest("next"), writes: [{ scope: "you", previous, digest: digest(staged) }] }))
+  writeFileSync(path, staged)
+  assert.equal(files.personRulesFile()?.memories.length, 1)
+  assert.equal(readFileSync(path, "utf8"), previous)
   appendFileSync(path, "\n## Tea\n\nUse jasmine.\n")
   const reopened = new Apexes({ ...deps, userRoot: join(root, "files") })
   assert.equal(accepted(await reopened.recall(caller, { query: "Tea" })).memories[0]?.lesson, "Use jasmine.")
