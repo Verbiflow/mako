@@ -14,7 +14,7 @@ import { harnessLabel } from "@/lib/harness-label"
 import type { LiveAcpConversation } from "@/state/acp-state"
 import { useLimitBack, type LimitBack } from "@/state/limit-back"
 import { loadFinDefaults, useFinDefaults } from "@/state/fin-defaults"
-import { usageLimitWait } from "@/state/usage-limit-wait"
+import { useThreadAccount } from "@/state/thread-account"
 import { limitTime } from "@/lib/account-health"
 import { accountIdentity } from "@/lib/account-identity"
 import { shallowEqual } from "@/state/store"
@@ -164,18 +164,12 @@ function resetNoticeAction(reset: ResetOffer, primary: boolean): ComposerNoticeA
   }
 }
 
-/** The account a Thread in view runs on: the one it's pinned to, else the harness's account in use. */
-function useThreadAccount(harness: string | undefined): string | undefined {
-  const pinned = useAcp((state) => pinnedAccount(activeLiveAcp(state)))
-  const selected = useAccounts((state) => harness ? state.accounts.find((account) => account.harness === harness && account.active)?.name : undefined)
-  return pinned ?? selected
-}
-
 /** A notice producer (`registerNotice`). */
 export function useLimitContinueNotice(): ComposerNotice | null {
   const line = useLimitLine()
   const label = useAccounts((state) => line ? state.providers.find((provider) => provider.provider === line.harness)?.label : undefined)
-  const name = useThreadAccount(line?.harness)
+  const thread = useThreadAccount(line?.harness)
+  const name = thread.pinned ?? thread.account?.name
   const reset = useResetOffer(line && !line.throttle ? line.harness : undefined, name, label ?? (line ? harnessLabel(line.harness) : ""))
   return line && limitLineNotice(line, label ?? harnessLabel(line.harness), undefined, reset)
 }
@@ -258,17 +252,9 @@ function noticeText(reading: AccountReading, session: LiveSessionState, label: s
  * A notice producer (`registerNotice`).
  */
 export function useAccountLimitNotice(): ComposerNotice | null {
-  const waiting = useAcp(state => {
-    const live = activeLiveAcp(state)
-    return Boolean(live && !live.copy && usageLimitWait(live.requests ?? []))
-  })
-  const harness = useAcp((state) => activeLiveAcp(state)?.harness)
-  const conversation = useAcp((state) => activeLiveAcp(state)?.key)
-  // A Thread pinned to its account is about that account, whatever Settings selects for new Threads.
-  const pinned = useAcp((state) => pinnedAccount(activeLiveAcp(state)))
-  const offer = useAccounts((state) => harness ? state.limitOffers[harness] : undefined)
-  const selected = useAccounts((state) => harness ? state.accounts.find((account) => account.harness === harness && account.active)?.name : undefined)
-  const active = pinned ?? selected
+  const { conversation, waiting, unavailable, running, elsewhere, harness, pinned, account } = useThreadAccount()
+  const offer = useAccounts((state) => conversation && !elsewhere && !unavailable ? state.limitOffers[harness] : undefined)
+  const active = pinned ?? account?.name
   const label = useAccounts((state) => state.providers.find((provider) => provider.provider === harness)?.label)
   const busy = useAccounts((state) => Boolean(state.busy))
   const reset = useResetOffer(offer?.because === "refused" ? harness : undefined, offer?.from.name, label ?? "")
@@ -286,9 +272,7 @@ export function useAccountLimitNotice(): ComposerNotice | null {
   if (roomBack) return null
   const text = limitText(offer, label, onward)
   const to = offer.to && offerName(offer.to)
-  const go = offer.to && (conversation
-    ? () => void switchThreadAccount(conversation, offer.to!.name)
-    : () => void accounts.select(harness, offer.to!.name))
+  const go = offer.to && conversation && (() => void switchThreadAccount(conversation, offer.to!.name))
   return {
     id: "account-limit",
     tone: offer.because === "refused" ? "caution" : "info",
@@ -296,7 +280,7 @@ export function useAccountLimitNotice(): ComposerNotice | null {
     title: text.title,
     description: text.description,
     actions: [
-      ...(go ? [{ label: `Continue on ${to}`, primary: true, disabled: busy, title: conversation ? "This Thread goes on there with its whole conversation, and stays there" : `New ${label} Threads start on ${to}`, onClick: go }] : []),
+      ...(go ? [{ label: `Continue on ${to}`, primary: true, disabled: busy || running, title: "This Thread goes on there with its whole conversation, and stays there", onClick: go }] : []),
       ...(reset ? [resetNoticeAction(reset, !go)] : []),
       { label: "Not now", onClick: () => accounts.declineOffer(harness) },
     ],

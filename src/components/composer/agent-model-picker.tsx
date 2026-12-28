@@ -285,6 +285,7 @@ function YourModelRows({ view }: { view: ComposerSettingsView }) {
           key={`${row.entry.harness}:${row.entry.model ?? ""}`}
           row={row}
           cwd={view.target.cwd}
+          composer={view}
           current={row.entry.harness === harness ? current : undefined}
           effort={row.entry.harness === harness ? currentEffort(view) : undefined}
           onStep={(model, step, profile) => stepHarnessModel(view, row.entry.harness, model, step, profile)}
@@ -319,6 +320,7 @@ function currentEffort(view: Pick<ModelChoice, "resolved" | "options">) {
 }
 
 function YourModelRow({
+  composer,
   row,
   cwd,
   current,
@@ -326,6 +328,7 @@ function YourModelRow({
   onStep,
   onChoose,
 }: {
+  composer: ComposerSettingsView
   row: ListedRow
   cwd: string
   /** The composer's model, when it's on this row's harness. */
@@ -337,7 +340,7 @@ function YourModelRow({
 }) {
   useHarnessIdentity()
   const { entry, slot } = row
-  const profile = useProviders((state) => state.contexts[providerProfileKey(entry.harness, cwd)] ?? state.profiles[entry.harness])
+  const profile = useProviders((state) => entry.harness === composer.target.harness ? composer.profile : state.contexts[providerProfileKey(entry.harness, cwd)] ?? state.profiles[entry.harness])
   const availability = rowAvailability(entry, profile)
   const label = availability.label
   const active = current !== undefined && availability.kind === "ready" && availability.model === current
@@ -989,7 +992,10 @@ function AccountPicker({ harness }: { harness: string }) {
     else if (!elsewhere) accounts.load()
   }, [device, elsewhere, unavailable])
   if (unavailable) return null
-  if (elsewhere ? !remote || remote.length < 2 || remote.filter((entry) => entry.active).length !== 1 : !selectable || listed.length < 2) return null
+  const choices = elsewhere ? remote : listed
+  const withdrawn = thread.pinned !== undefined && !choices?.some((entry) => entry.name === thread.pinned)
+  if (!choices || choices.length < (withdrawn ? 1 : 2)) return null
+  if (elsewhere ? choices.filter((entry) => entry.active).length !== 1 : !selectable) return null
   const inUse = thread.account
   const there = remote?.find((entry) => thread.pinned !== undefined ? entry.name === thread.pinned : entry.active)
   const selected = listed.find((entry) => entry.active)

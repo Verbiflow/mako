@@ -6,6 +6,8 @@ import type { LimitLine } from "../src/state/limit-continue"
 import { ProducedNotice } from "../src/components/composer/composer-notices"
 import { accountReading, stopSwitches, waitText } from "../src/lib/account-switch"
 import type { FinChoicesReading, RunOut } from "@mako/host/contracts/fin-tuning"
+import { ConversationScopeContext } from "@/state/conversation-scope"
+import { useThreadAccount } from "@/state/thread-account"
 import { finDefaultsStore } from "@/state/fin-defaults"
 import { accountsStore, type ProviderAccount } from "../src/state/accounts"
 import { acpStore, type LiveAcpConversation } from "../src/state/acp-state"
@@ -14,8 +16,7 @@ import type { LiveRequest } from "@mako/host/contracts/live-conversations"
 import type { LiveSessionState } from "@mako/host/contracts/providers-acp"
 
 /**
- * Accounts switch globally and never stick to a session: what the line above
- * the composer says for each state, rendered from fixture stores.
+ * The account the composer shows and the notices for each state, rendered from fixture stores.
  */
 
 const accounts: ProviderAccount[] = [
@@ -88,6 +89,25 @@ accountsStore.set({
   accounts,
   loadedAt: Date.now(),
 })
+// A history pane keeps its own Thread for the account picker and the line before sending.
+{
+  const here = live(session(onPersonal))
+  const ref = { path: "/repo/other", harness: "codex", nativeId: "other" }
+  const other = live(session(onDefault, { nativeId: ref.nativeId, id: "other" }))
+  other.key = "other"
+  other.threadPath = ref.path
+  other.control = { activeBindingId: "other", bindings: [{ id: "other", provider: "codex", account: "default", coveredBlocks: 0, includesBase: true }], transfers: [], merges: [], actions: [] }
+  acpStore.set({ activeKey: here.key, conversations: { [here.key]: here, other } })
+  function Target() {
+    const thread = useThreadAccount()
+    return <span>{thread.conversation} {thread.pinned} {thread.account?.name}</span>
+  }
+  const history = () => renderToStaticMarkup(<ConversationScopeContext.Provider value={{ kind: "history", ref, thread: null }}><Target /></ConversationScopeContext.Provider>)
+  assert.match(history(), /other default default/)
+  accountsStore.set({ accounts: accounts.filter((entry) => entry.active) })
+  assert.match(history(), /other default <\/span>/, "a withdrawn account never falls through to the default")
+  accountsStore.set({ accounts })
+}
 function render(conversation: LiveAcpConversation): string {
   acpStore.set({ activeKey: conversation.key, conversations: { [conversation.key]: conversation } })
   return renderToStaticMarkup(<ProducedNotice use={useAccountSwitchNotice} />)

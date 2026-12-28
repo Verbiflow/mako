@@ -27,7 +27,11 @@ try {
     defaults: { work: [] },
     transport: "sdk",
     cacheKey: () => "signed-out",
-    load: async () => {
+    load: async (env) => {
+      if (env.FIXTURE_ACCOUNT) {
+        const model = env.FIXTURE_ACCOUNT
+        return { id: harness, label: "Follow test", available: true, transport: "sdk", models: [{ id: model, label: model, options: [] }], settings: { model } }
+      }
       loads++
       throw new Error(refusal)
     },
@@ -49,6 +53,22 @@ try {
   const asked = await profiles.get(harness, true, folder)
   assert.equal(asked.error, refusal, "a person asking again gets the same answer")
 
+  // The same loader and folder, even with an identical cache key, must not leak a pin's models to the default.
+  mock.method(providerHost.accounts, "deviceAccountReady", async (_harness: string, name: string) => name === "work")
+  mock.method(providerHost.accounts, "launch", async (_harness: string, _base: NodeJS.ProcessEnv, { account }: { account: string }) => ({
+    env: { FIXTURE_ACCOUNT: account }, account: { name: account }, selection: { kind: "selectable", name: account },
+  }))
+  mock.method(providerHost.accounts.root, "readSelection", async () => null)
+  const events: string[] = []
+  const off = profiles.onProfile(({ profile }) => events.push(profile.id))
+  assert.equal((await profiles.get(harness, true, folder, "work")).models[0]?.id, "work")
+  assert.equal((await profiles.resolveLaunch(harness, folder, { model: "work" }, { account: "work" }))?.model, "work")
+  assert.deepEqual(events, [], "a pin never publishes a default profile")
+  assert.equal((await profiles.get(harness, false, folder)).available, false)
+  await assert.rejects(profiles.get(harness, true, folder, "missing"), /signed-in account/)
+  off()
+  mock.restoreAll()
+  mock.method(providerHost.profiles, "list", () => [providerHost.profiles.get(harness)!])
   // A refresh that keeps replacing the discovery is followed a few times, never forever.
   checks = 0
   mock.method(providerHost.accounts, "signedIn", async (asked: string) => {
