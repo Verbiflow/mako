@@ -8,7 +8,7 @@ import { useThreadAccount } from "@/state/thread-account"
 import { readLive } from "@/state/live-recovery"
 import { readLiveSnapshot } from "@/state/live-history"
 import { providers } from "@/state/providers"
-import { accounts, useAccounts } from "@/state/accounts"
+import { accounts, accountsStore, useAccounts } from "@/state/accounts"
 import { chooseStartAccount } from "@/state/start-account"
 
 /**
@@ -82,7 +82,8 @@ export async function switchThreadAccount(conversation: string, account: string)
     }
     if (!current.elsewhere) {
       accounts.load(true)
-      void providers.refreshAccount(current.harness).catch(() => {})
+      const selected = accountsStore.get().accounts.find((each) => each.harness === current.harness && each.active)
+      void providers.load(current.harness, true, current.cwd, selected?.name === account ? undefined : account).catch(() => {})
     }
     // The reply can beat the binding event. Use the normal revision checks without resending the move.
     const updated = acpStore.get().conversations[conversation]
