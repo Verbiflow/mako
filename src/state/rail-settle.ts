@@ -1,5 +1,6 @@
 import { toast } from "sonner"
 import { z } from "zod"
+import { ACTION_TOAST_MS } from "@/lib/toast-duration"
 import { preferenceScope } from "@/state/preference"
 import { createHook, createStore } from "@/state/store"
 
@@ -117,6 +118,7 @@ export function settleRows(rows: readonly SettleRow[]): void {
   save(next)
   const count = changed.size
   toast(`${rows[0]?.settled ? "Unsettled" : "Settled"} ${count} Thread${count === 1 ? "" : "s"}`, {
+    duration: ACTION_TOAST_MS,
     action: {
       label: "Undo",
       onClick: () => {
