@@ -4,7 +4,7 @@ import { hostLog, hostWarn } from "../base/host-log.js"
 import type { AgentsListInput, AgentsListResult, AgentsReadInput, AgentsReadResult, AgentsAnswerInput, AgentsAnswerResult, AgentsSendInput, AgentsSendResult, AgentsStopInput, AgentsStopResult } from "../contracts/agent-tools.js"
 import { errorMessage } from "../base/error-message.js"
 import { z } from "zod"
-import { childAccess, ACCOUNT_PLACEMENT_VERSION, ORCHESTRATION_VERSION, ReportSchema, type AgentsCancelInput, type AgentsCancelled, type AgentsNoticed, type AgentsNoticeCall, type AgentsNoticeFrom, type AgentsPlaced, type AgentsPlaceInput, PlacedRulesSchema, type PlacedRules, type ApexCaller, type ApexFinRelayed, type ApexCloudFinRelayed, STARTED_IT, FIN_WORD, type AgentCaller, type AgentRefused, type Report, type ThreadParent } from "../contracts/agents.js"
+import { childAccess, quietProgress, ACCOUNT_PLACEMENT_VERSION, ORCHESTRATION_VERSION, ReportSchema, type AgentsCancelInput, type AgentsCancelled, type AgentsNoticed, type AgentsNoticeCall, type AgentsNoticeFrom, type AgentsPlaced, type AgentsPlaceInput, PlacedRulesSchema, type PlacedRules, type ApexCaller, type ApexFinRelayed, type ApexCloudFinRelayed, STARTED_IT, FIN_WORD, type AgentCaller, type AgentRefused, type Report, type ThreadParent } from "../contracts/agents.js"
 import { capitalized } from "../contracts/children.js"
 import type { KeyedAdmission } from "../base/keyed-admission.js"
 import { hostCallSchema } from "../contracts/host-call-inputs.js"
@@ -473,7 +473,7 @@ export class FinsHere {
       if (edge && !edge.placed && !edge.remote && edge.child === input.child && edge.parent === input.parent.thread) {
         const id = ReportSchema.safeParse(input.report).data?.id
         const own = id === undefined ? undefined : store.undeliveredReports().find(({ report }) => report.child === edge.child && report.id === id)
-        if (own && own.report.status !== "progress") this.engine.noticeOf(edge, own.report, own.wake, "off-the-call")
+        if (own && !quietProgress(own.report)) this.engine.noticeOf(edge, own.report, own.wake, "off-the-call")
         if (own || store.reportsOf(edge.child).some((report) => report.id === id)) return { heard: true, deduped: true }
       }
       const wrong = edge ? deliveredAmiss(edge, input, from) : "another start made that Fin"
