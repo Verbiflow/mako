@@ -15,6 +15,29 @@ exception is allowed only when the owning external API makes a typed boundary
 impossible, and it must include a precise safety invariant plus a regression
 test. Existing debt is never a reason to add new debt.
 
+## One build per checkout
+
+`npm run build` creates `.mako-build.lock` at the checkout root before patching
+the SDKs or pruning output. A second build exits immediately. Retry when the
+first finishes, or use another checkout. Standalone build steps, installs,
+type checks and Git updates don't take this lock. Keep them separate from a
+full build in the same checkout.
+
+Ordinary failures release the lock after all running steps finish. An abrupt
+exit can leave it behind. Pause new builds and check the reported PID and UTC
+start time against the original terminal or job and the process tree (Task
+Manager on Windows, Activity Monitor on macOS, or `ps` on Linux). Verify that
+the build and its children, including npm, tsgo and Vite, have all stopped
+writing in that checkout. A missing PID, old timestamp or empty lock alone
+proves nothing. If unsure, use another checkout.
+
+Once verified, rename only that checkout's `.mako-build.lock` directory to
+a fresh unused name, then retry `npm run build`. Delete the renamed directory
+after confirming it contains only the empty owner directory or is empty itself.
+
+Run `node scripts/test-build-parallel.mjs` to exercise contention and recovery
+with stub builds.
+
 ## Disk space
 
 Scratch copies of the checkout, scratch builds, packaged apps, test homes and
