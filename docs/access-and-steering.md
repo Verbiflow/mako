@@ -623,10 +623,16 @@ A compaction or harness change updates the Thread's notes (`KeptNotes`, `convers
   otherwise, as on Cursor, with its next message (`Agents.frontDoor`). Claude Code's hook reads `ProviderStartOptions.keptNotes`, Grok's
   goes over ACP, and the others post to the call gate.
 - **Delivery**. Beside the notes, a local file per conversation remembers the last harness, the loss reason, a revision,
-  fingerprints of eligible lines and the dispatch attempt that offered them. A restart reads the lines from `NOTES.md`
-  again. A harness change includes recent instructions and skips the message being dispatched. A canceled or refused
-  attempt leaves the reminder for the next prompt. The first model output observed after the offer on the same
-  handed-off attempt retires that revision. For a hook this is a proxy for delivery. It cannot prove the model read it.
+  fingerprints of eligible lines and recorded request IDs, and the dispatch attempt that offered them. A restart reads the lines from `NOTES.md`
+  again. Removing a recorded line withdraws it even on a switch. A new request may repeat it. Older files without
+  request history cannot distinguish a deletion before the upgrade from a request that was never recorded.
+  A harness change includes recent instructions and skips the message being dispatched.
+- **Receipt**. The prompt names its attempt. Hooks require a matching running turn on their binding. Where injection
+  waits for PostInvocation, only the attempt and revision marker wait, and the hook reads the file at injection.
+  A canceled or refused attempt leaves the reminder for the next prompt. Model output retires an offer only on
+  a submitted or accepted attempt with a matching native run. Missing, mismatched or reused run IDs leave it
+  eligible for retry. Output without its own turn ID that arrives during an otherwise matching new run cannot
+  be distinguished from that run's output. A hook receipt is a proxy and cannot prove the model read it.
 - **Known by** the harness's own word for it, "Context compacted". One that never says so is known by its context
   suddenly holding much less (`ContextRoom`), which misses a compaction that left a lot and a model with no known window.
 

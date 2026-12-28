@@ -19,7 +19,7 @@ const TELLING = 24
 export interface KeptNotesDeps {
   notes: LeadNotes
   threadOf(conversation: string): string | undefined
-  snapshot(conversation: string): Pick<LiveSnapshot, "requests"> | undefined
+  snapshot(conversation: string): (Pick<LiveSnapshot, "requests"> & { session: Pick<LiveSnapshot["session"], "nativeRunId" | "status"> }) | undefined
   /** Whether a session is of the Thread that leads this one: a sibling's words instruct nobody. */
   ledBy(thread: string, session: string): boolean
   /** The pull requests of the Thread's own branches, as last read. */
@@ -110,22 +110,30 @@ export class KeptNotes {
     this.#save(record)
   }
 
+  /** An old run can announce itself again even after the next submission on this binding. */
+  #running(conversation: string, binding?: string): string | undefined {
+    const snapshot = this.#deps.snapshot(conversation)
+    if (!snapshot || snapshot.session.status !== "running") return undefined
+    const request = snapshot.requests.find((item) => item.status === "dispatching")
+    const delivery = request?.nativeDelivery
+    const run = request?.nativeRun
+    if (!delivery || !run || run.bindingId !== delivery.bindingId || run.runId !== snapshot.session.nativeRunId) return undefined
+    if (binding !== undefined && binding !== run.bindingId) return undefined
+    if (delivery.evidence.kind !== "submitted" && delivery.evidence.kind !== "accepted") return undefined
+    if (snapshot.requests.some((other) => other !== request && other.nativeRun?.bindingId === run.bindingId && other.nativeRun.runId === run.runId)) return undefined
+    return delivery.attemptId
+  }
+
   /** Capture the attempt before any hook waits. A later turn must never inherit the offer. */
   hook(conversation: string, binding: string) {
     const record = this.#records.get(conversation) ?? this.#record(conversation)
     const pending = record?.state.pending
     if (!record || !pending) return undefined
-    const current = () => {
-      const request = this.#deps.snapshot(conversation)?.requests.find((item) => item.status === "dispatching")
-      const delivery = request?.nativeDelivery
-      if (delivery?.bindingId !== binding || request?.nativeRun?.bindingId !== binding) return undefined
-      return delivery.evidence.kind === "submitted" || delivery.evidence.kind === "accepted" ? delivery.attemptId : undefined
-    }
-    const attempt = current()
+    const attempt = this.#running(conversation, binding)
     if (!attempt || pending.attempt === attempt) return undefined
     return {
       key: JSON.stringify([binding, attempt, pending.revision]),
-      take: () => current() === attempt && record.state.pending === pending ? this.take(conversation, attempt) : undefined,
+      take: () => this.#running(conversation, binding) === attempt && record.state.pending === pending ? this.take(conversation, attempt) : undefined,
     }
   }
 
@@ -150,7 +158,7 @@ export class KeptNotes {
   answered(conversation: string, attempt: string): void {
     // Streaming updates after the first answer need no placement lookup.
     const record = this.#records.get(conversation) ?? this.#record(conversation)
-    if (record?.state.pending?.attempt !== attempt) return
+    if (record?.state.pending?.attempt !== attempt || this.#running(conversation) !== attempt) return
     delete record.state.pending
     this.#save(record)
     hostLog("agents", "a Thread answered after its reminder", { conversation })

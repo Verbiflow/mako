@@ -432,12 +432,9 @@ export class LiveEvents {
     if (dispatching && prepared.some(modelAnswered)) {
       this.noteAnswered(resident, dispatching)
       // A hook can offer a reminder mid-turn, long after the standing note was answered.
-      // Late output from the previous turn can arrive after submission but before this run starts.
-      const { nativeDelivery, nativeRun } = dispatching
-      const { session } = resident.snapshot
-      if (nativeDelivery && (nativeDelivery.evidence.kind === "submitted" || nativeDelivery.evidence.kind === "accepted") &&
-          nativeRun && nativeRun.bindingId === nativeDelivery.bindingId && session.status === "running" && nativeRun.runId === session.nativeRunId)
-        this.access.dependencies.agents?.()?.keptNotesAnswered?.(session.id, nativeDelivery.attemptId)
+      // KeptNotes checks the running turn only when this attempt has an outstanding reminder.
+      if (!resident.opening && dispatching.nativeDelivery && handedOver(dispatching))
+        this.access.dependencies.agents?.()?.keptNotesAnswered?.(resident.snapshot.session.id, dispatching.nativeDelivery.attemptId)
     }
     // Where nothing holds the turn's writes, its first tool is the earliest Mako knows it may have written.
     if (dispatching && prepared.some((update) => update.kind === "tool" || update.kind === "tool-update")) this.parts.checkpoints.acted(resident, dispatching.id)

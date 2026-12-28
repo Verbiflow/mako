@@ -50,12 +50,17 @@ try {
       assert.match(turn.world.agents.keptNotes(turn.conversation, turn.conversation)?.take()!, /vendored fonts/)
       assert.equal(turn.world.agents.keptNotes(turn.conversation, turn.conversation), undefined)
     }
-    return turn.text.endsWith("Only stale output.") ? "" : "ok"
+    return turn.text.endsWith("stale output.") ? "" : "ok"
   }
   let refuse = false
   const world = new AgentsWorld({ root, script, refusePrompt: () => refuse ? "Prompt refused" : undefined,
     heard: ({ conversation, text }) => {
-      if (text.endsWith("Only stale output.")) world.live.observe({ type: "live-update", id: conversation, update: { kind: "text", text: "Previous turn" } })
+      if (text.endsWith("Repeated stale output.")) {
+        const prior = world.live.snapshot(conversation)?.requests.findLast((item) => item.status === "completed" && item.nativeRun)
+        assert.ok(prior?.nativeRun)
+        world.live.observe({ type: "live-session", session: { ...world.live.session(conversation)!, status: "running", nativeRunId: prior.nativeRun.runId } })
+      }
+      if (text.endsWith("stale output.")) world.live.observe({ type: "live-update", id: conversation, update: { kind: "text", text: "Previous turn" } })
     },
   })
   const usage = (conversation: string, used: number) => world.live.observe({ type: "live-session", session: { ...world.live.session(conversation)!, usage: { used, size: 1_000_000 } } })
@@ -123,6 +128,11 @@ try {
   await say(one.conversation, "Retry the ambiguous delivery.")
   assert.ok(heard.at(-1)!.includes(LOSS_HEAD), "text before the new run starts cannot confirm delivery")
 
+  announce()
+  await say(one.conversation, "Repeated stale output.")
+  await say(one.conversation, "Retry after an old run.")
+  assert.ok(heard.at(-1)!.includes(LOSS_HEAD), "a prior run reported again cannot confirm this attempt")
+
   // A Fin's are what its lead told it.
   const started = await world.agents.start(one.caller, { brief: { objective: "Port the router to the new sockets" }, harness: "codex", name: "router", clientKey: "r", cwd: world.root })
   assert.ok(!("refused" in started) && started.conversation)
@@ -153,7 +163,12 @@ try {
   const requests = ["Keep the old exports until the spring.", "Go on over there with the exports."].map((text, index): LiveRequest => ({ id: `r${index}`, text, attachments: [], status: index ? "dispatching" : "completed", createdAt: index, actor: { kind: "person", principal: PrincipalIdSchema.parse(randomUUID()) } }))
   const notes = new LeadNotes(join(root, "moved"))
   const thread = randomUUID()
-  const restart = () => new KeptNotes({ notes, threadOf: () => thread, snapshot: () => ({ requests }), ledBy: () => false, pullsOf: () => [], now: () => 1 })
+  const restart = () => new KeptNotes({ notes, threadOf: () => thread, snapshot: () => ({ requests, session: { status: "running", nativeRunId: "run" } }), ledBy: () => false, pullsOf: () => [], now: () => 1 })
+  const request = requests[1]!
+  const running = (attemptId: string) => {
+    request.nativeRun = { bindingId: "b", runId: "run" }
+    request.nativeDelivery = { bindingId: "b", attemptId, ownerEpoch: "epoch", evidence: { kind: "submitted", source: "transport-call" } }
+  }
   restart().prompted("c", "claude")
   const moving = restart()
   assert.equal(moving.take("c", "check"), undefined)
@@ -174,6 +189,7 @@ try {
   assert.equal(retry.take("c", "retry"), there, "an unanswered attempt is retried")
   retry.answered("c", "first")
   assert.equal(restart().take("c", "next"), there, "a late answer cannot retire the retry")
+  running("next")
   restart().answered("c", "next")
   assert.equal(restart().take("c", "check"), undefined)
   restart().compacted("c", "said")
@@ -181,14 +197,14 @@ try {
   assert.ok(compacted?.includes(LOSS_HEAD))
   restart().compacted("c", "said")
   restart().answered("c", "older")
-  assert.equal(restart().take("c", "newer"), compacted)
+  assert.match(restart().take("c", "newer")!, /over there/)
+  running("newer")
   restart().answered("c", "newer")
   assert.equal(restart().take("c", "check"), undefined)
   restart().compacted("c", "said")
-  const request = requests[1]!
   const prepared = { bindingId: "b", attemptId: randomUUID(), ownerEpoch: "epoch", evidence: { kind: "prepared" as const } }
   request.nativeDelivery = prepared
-  request.nativeRun = { bindingId: "b", runId: "old" }
+  request.nativeRun = { bindingId: "b", runId: "run" }
   assert.equal(restart().hook("c", "b"), undefined)
   request.nativeDelivery = { ...prepared, evidence: { kind: "not-accepted", source: "preflight", reason: "refused" } }
   assert.equal(restart().hook("c", "b"), undefined)
