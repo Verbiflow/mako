@@ -353,7 +353,8 @@ try {
   assert.deepEqual(await profiles.resolveLaunch(profile.id, workspace("one"), tuned, { fromDevice: true }), tuned)
   await assert.rejects(profiles.resolveLaunch(profile.id, workspace("one"), { model: "retired" }, { fromDevice: true }), /Choose another model/)
   const beforeNativeSelection = launchLoads
-  const nativeSelection = { model: "provider-native-id", options: {} }
+  await assert.rejects(profiles.resolveLaunch(profile.id, workspace("native-selection"), { model: "retired" }), /Choose another model/)
+  const nativeSelection = { model: "fixture-model", options: {} }
   assert.equal(
     await profiles.resolveLaunch(
       profile.id,
@@ -429,8 +430,8 @@ try {
   assert.equal(loads, failedLoads + 1, "however long it has failed, a read asks again within the cap")
   await until(() => reported.at(-1) === workspace("flaky"))
   failedLoads = loads
-  // A send during the failure validates against the last catalogue at once
-  // instead of waiting on another 30 s discovery, and retries it behind.
+  // A failed refresh keeps the labels, but cannot authorize a model that may have been withdrawn.
+  await assert.rejects(profiles.resolveLaunch(profile.id, workspace("flaky"), { model: "account-model" }), /Refresh/)
   delete loader.nativeModelIds
   now += FAILED_DISCOVERY_MAX_MS + 1
   failWith = null
@@ -438,13 +439,10 @@ try {
   const reportedBeforeSend = reported.length
   const sendGate = Promise.withResolvers<void>()
   hold = sendGate.promise
-  const sent = await Promise.race([
-    profiles.resolveLaunch(profile.id, workspace("flaky"), { model: "account-model" }),
-    new Promise<"waited">((resolve) => setTimeout(() => resolve("waited"), 200)),
-  ])
-  assert.deepEqual(sent, { model: "account-model" }, "a send never waits on a refresh while a catalogue is known")
-  assert.equal(loads, sendLoads + 1, "the failed catalogue is retried behind the send")
+  const sent = profiles.resolveLaunch(profile.id, workspace("flaky"), { model: "account-model" })
+  await until(() => loads === sendLoads + 1)
   sendGate.resolve()
+  assert.deepEqual(await sent, { model: "account-model" })
   hold = null
   await until(() => reported.length > reportedBeforeSend)
   const healed = await profiles.forSend(profile.id, workspace("flaky"))
@@ -758,6 +756,7 @@ try {
     "Send discovery: a window's start, the heartbeat, a send and a Fin's start read what is held (memory, disk, the account's list) and discover nothing; the picker asks once; nothing crosses accounts; a runtime change is one discovery; failures back off; a send in a new folder launches on what the folder configures (parsed, lent by a worktree with the same project file, or discovered); a project's own models are its own; option validation, concurrent launches, aliases and the revision fence are preserved"
   )
 } finally {
+  await profiles.stop()
   await rm(workspaceRoot, { recursive: true, force: true })
   stopReporting()
   only.mock.restore()

@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto"
 import { readFile, realpath } from "node:fs/promises"
 import { dirname, join, relative, sep } from "node:path"
 import { existsSync } from "node:fs"
@@ -118,7 +119,7 @@ class DiscoverySuperseded extends Error {
  * `display` and `send` answer from what is held and refresh behind it when it is due; `asked` is a person asking
  * (the picker opening), which discovers unless the folder just was; `refresh` always discovers; `held` never does.
  */
-type Mode = "display" | "asked" | "refresh" | "send" | "held"
+type Mode = "display" | "asked" | "refresh" | "send" | "validate" | "held"
 
 interface ProfilePin {
   name: string
@@ -283,7 +284,7 @@ export class HarnessProfiles {
     return newest?.profile
   }
 
-  /** Sending validates the selection against what is held; discovery is not a per-turn tax. */
+  /** Defaults and recommendations can use the last reading. resolveLaunch validates the final selection. */
   forSend(harness: string, cwd?: string): Promise<HarnessProfile> {
     return this.following(() => this.loadProfile(harness, cwd, "send"))
   }
@@ -397,35 +398,29 @@ export class HarnessProfiles {
   }
 
   async resolveLaunch(harness: string, cwd: string | undefined, tuning: SessionSettings | undefined, target?: { fromDevice?: true; account?: string }): Promise<SessionSettings | undefined> {
-    if (target?.fromDevice && target.account !== undefined && !await this.host.accounts.deviceAccountReady(harness, target.account))
+    if (target?.account !== undefined && !await this.host.accounts.deviceAccountReady(harness, target.account))
       throw new Error("The selected account is unavailable on this device. Choose another account and send again.")
     if (!tuning?.model) return tuning
-    if (!target?.fromDevice && this.host.profiles.get(harness)?.nativeModelIds && !Object.keys(tuning.options ?? {}).length) return tuning
     const pin = target?.account
     const separate = pin !== undefined && (await this.host.accounts.root.readSelection(harness) ?? "default") !== pin
     // A pin's display read can borrow the account's list. Launch keeps the folder check an explicit ask makes.
-    const profile = separate ? await this.get(harness, true, cwd, pin) : await this.forSend(harness, cwd)
-    // Another device picked from a published catalogue. Even a native ID has to be available here at launch.
-    if (target?.fromDevice) {
-      const model = modelByIdentity(profile.models, tuning.model)
-      if (!profile.available || profile.signInRequired || !model || model.unavailable)
-        throw new Error("The selected model is unavailable on this device. Choose another model and send again.")
-    }
-    // A send needs the catalogue, not this minute's defaults. A profile whose
-    // refresh failed or whose defaults went unreported still lists the models
-    // the selection is validated against; the provider itself rejects a model
-    // the account has since lost. Cursor's model listing is a network call to
-    // its API, and a stall there once refused every send for 30 s at a time.
-    // Signed out, the harness lists nothing; the session it opens asks for the sign-in, so the send goes ahead.
-    if (profile.available && profile.signInRequired && !profile.models.length) return tuning
+    const profile = separate
+      ? await this.get(harness, true, cwd, pin)
+      : await this.following(() => this.loadProfile(harness, cwd, "validate"))
+    // Only an unpinned local session can open the provider's own sign-in flow.
+    if (!target?.fromDevice && !pin && profile.available && profile.signInRequired && !profile.models.length) return tuning
+    if (profile.stale || profile.pending || profile.signInRequired)
+      throw new Error(`Refresh ${profile.label} models before sending.`)
     if (!profile.available || !profile.models.length) {
       const reason = profile.error ?? profile.configurationError ?? `${profile.label} model discovery is unavailable. Refresh its settings before sending.`
       hostWarn("discovery", "send refused", { harness, model: tuning.model, error: reason })
       throw new Error(reason)
     }
-    if (profile.configurationError)
-      hostWarn("discovery", "send used the last discovered catalogue", { harness, model: tuning.model, error: profile.configurationError })
     try {
+      const model = modelByIdentity(profile.models, tuning.model)
+      if (!model || model.unavailable)
+        throw new Error("The selected model is unavailable on this device. Choose another model and send again.")
+      if (this.host.profiles.get(harness)?.nativeModelIds && !Object.keys(tuning.options ?? {}).length) return tuning
       return resolveHarnessTuning(profile, tuning)
     } catch (error) {
       // The catalogue refused the selection, and it may be the catalogue that is old: the send fails now, and the
@@ -476,9 +471,14 @@ export class HarnessProfiles {
 
   private async scopeOf(loader: ProviderProfileLoader, cwd: string | undefined, revision: number, pin?: ProfilePin): Promise<ProfileScope> {
     const harness = loader.provider
-    const env = pin?.env ?? await this.host.accounts.env(harness, process.env)
+    const launch = pin ?? await this.host.accounts.launch(harness, process.env, { trackCredential: false })
+    const env = launch.env
+    const login = "account" in launch ? launch.account.name : launch.name
     this.assertRevision(harness, revision)
-    const accountKey = loader.cacheKey(env)
+    // A login can be replaced in the same config directory, including while the host is down.
+    // Keep only a digest of the loader's account scope and the sign-in store metadata.
+    const stamp = await loader.signIn?.stamp(env)
+    const accountKey = createHash("sha256").update(JSON.stringify([login, loader.cacheKey(env), stamp])).digest("hex")
     let folder = cwd
     if (cwd) {
       try {
@@ -491,7 +491,7 @@ export class HarnessProfiles {
         folder = undefined
       }
     }
-    const account = pin ? `${harness}:pin:${JSON.stringify([pin.name, accountKey])}:` : `${harness}:${accountKey}:`
+    const account = pin ? `${harness}:pin:${accountKey}:` : `${harness}:${accountKey}:`
     this.assertRevision(harness, revision)
     return { loader, env, account, ...pin && { pinned: true }, key: `${account}${folder ?? ""}`, folder, cwd }
   }
@@ -512,16 +512,24 @@ export class HarnessProfiles {
       if (!held) return pendingProviderProfile(loader)
       return held.due ? { ...held.profile, stale: true } : held.profile
     }
+    if (mode === "validate") {
+      // The picker can paint an expired catalog. A launch waits for its replacement.
+      if (held?.due && (!held.borrowed || !this.listsOwnModels(loader, scope.folder))) return this.awaited(scope)
+      if (held?.failed) return { ...held.profile, stale: true }
+      mode = "send"
+    }
     const usable = held !== undefined && held.profile.available && held.profile.models.length > 0
     if (pin && mode === "display") {
       // Pins publish no events and release their account environment when this read ends. Reuse this account's
       // current list across folders, but await any discovery it needs before returning the environment.
-      if (held && !held.due && (!held.borrowed || !this.listsOwnModels(loader, scope.folder))) return held.profile
+      if (held && usable && (!held.borrowed || !this.listsOwnModels(loader, scope.folder)))
+        return held.due ? { ...held.profile, stale: true } : held.profile
+      if (held?.failed && !held.due) return held.profile
       return this.awaited(scope)
     }
     if (mode === "asked") {
       // Opening the picker twice in a minute reads the harness once.
-      if (held && usable && !held.borrowed && !held.failed && Date.now() - held.loadedAt < ASKED_AGAIN_MS) return held.profile
+      if (held && usable && !held.due && !held.borrowed && !held.failed && Date.now() - held.loadedAt < ASKED_AGAIN_MS) return held.profile
       return this.awaited(scope)
     }
     if (mode === "send" && held?.borrowed && usable && this.listsOwnModels(loader, scope.folder)) {
@@ -544,12 +552,10 @@ export class HarnessProfiles {
       }
       return this.awaited(scope)
     }
-    // Stale beats blank, for a picker and for a send alike: the catalogue
-    // answers at once, and the refresh behind it lands as an event. A send
-    // validates against what is held, and its next one against what landed.
+    // Suggestions can answer while a refresh runs. Explicit launches checked freshness above.
     if (held && (usable || mode === "display")) {
       if (held.due && !this.discovering.get(scope.account)) this.startLoad(scope, true)
-      return held.profile
+      return mode === "display" && held.due ? { ...held.profile, stale: true } : held.profile
     }
     // A harness that just failed or said it is unavailable is the answer for
     // a moment, not for the whole hold: a person sending again later is
@@ -675,7 +681,7 @@ export class HarnessProfiles {
     const held = this.catalogs.get(scope.account)
     if (!kept?.profile.available || (held && held.loadedAt >= kept.savedAt)) return held
     // An earlier discovery this host invalidated (`refresh`) stays due whatever the file says of its age.
-    const staleAt = held?.staleAt === 0 ? 0 : kept.savedAt + DISPLAY_TTL_MS
+    const staleAt = held?.staleAt === 0 || (!held && this.revision(scope.loader.provider) > 0) ? 0 : kept.savedAt + DISPLAY_TTL_MS
     const models: AccountModels = { harness: scope.loader.provider, profile: kept.profile, loadedAt: kept.savedAt, staleAt }
     if (kept.stamp !== undefined) models.stamp = kept.stamp
     this.catalogs.set(scope.account, models)
@@ -693,8 +699,9 @@ export class HarnessProfiles {
   }
 
   /** Drops every list held for `scope`'s account, here and on disk, but `scope`'s own answer, about to be replaced. */
-  private async forgetAccount(scope: ProfileScope): Promise<void> {
-    this.catalogs.delete(scope.account)
+  private async forgetAccount(scope: ProfileScope, empty?: AccountModels): Promise<void> {
+    if (empty) this.catalogs.set(scope.account, empty)
+    else this.catalogs.delete(scope.account)
     for (const [key, entry] of this.cache) if (entry.account === scope.account && key !== scope.key) this.cache.delete(key)
     await this.store.clear(scope.account).catch(() => {})
   }
@@ -722,6 +729,7 @@ export class HarnessProfiles {
       const before = entry.profile
       let next: HarnessProfile = { ...before, ...models.profile }
       if (models.profile.defaultModel === undefined) delete next.defaultModel
+      delete next.stale
       delete next.error
       // A failure there was a failure to read this list, which has now been read.
       if (entry.retryAt !== undefined) delete next.configurationError
@@ -774,8 +782,7 @@ export class HarnessProfiles {
         failed = true
         const message = error instanceof Error ? error.message : String(error)
         // The models an account had a minute ago are still its models; the
-        // picker keeps them and says the refresh failed, and a send validates
-        // against them while the refresh is retried behind it. Not once its
+        // picker keeps them for display only until a discovery succeeds. Not once its
         // sign-in moved: a logout in a terminal then read as a failed refresh
         // of the account it ended.
         const moved = this.signInMoved.has(loader.provider)
@@ -783,11 +790,11 @@ export class HarnessProfiles {
         if (moved) await this.forgetAccount(scope)
         // With none, whether the harness has a sign-in here says what the person can do: sign in, or ask again.
         profile = last
-          ? { ...last, pending: false, configurationError: `${sentence(message)} Showing the last discovered settings.` }
+          ? { ...last, stale: true, pending: false, configurationError: `${sentence(message)} Showing the last discovered settings.` }
           : unavailableProviderProfile(loader, message, await this.host.accounts.signedIn(loader.provider).catch(() => false))
       }
-      if (!scope.pinned) this.signInMoved.delete(loader.provider)
       this.assertRevision(loader.provider, revision)
+      if (!scope.pinned) this.signInMoved.delete(loader.provider)
       const loadedAt = Date.now()
       if (failed) {
         const count = (this.failures.get(key) ?? 0) + 1
@@ -806,14 +813,14 @@ export class HarnessProfiles {
       } else if (!failed) {
         const models: AccountModels = { harness: loader.provider, profile: accountCatalog(profile), loadedAt, staleAt: loadedAt + DISPLAY_TTL_MS }
         if (stamp !== undefined) models.stamp = stamp
-        this.catalogs.set(scope.account, models)
-        if (profile.available) {
+        if (profile.available && !profile.signInRequired && profile.models.length) {
+          this.catalogs.set(scope.account, models)
           this.shareModels(scope, models)
           await this.store.put(scope.account, key, profile, stamp).catch(() => {})
         } else {
           // The harness answered that this account lists nothing (signed out): the list kept for it would greet the
           // next host as its models, with no discovery at a window's start to correct it.
-          await this.store.clear(scope.account).catch(() => {})
+          await this.forgetAccount(scope, models)
         }
       }
       this.assertRevision(loader.provider, revision)
