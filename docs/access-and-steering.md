@@ -767,6 +767,18 @@ whole backlog, including deferred work. Custody reminders keep the owner and req
 running process remembers which rows it showed. A restart, failed send, compaction, rewind or switch to
 another harness restores detail from the store. Reading a reminder never answers or settles anything.
 
+On the next real need to check children, tree or all, pass the last `agents_list` mark as `since`
+with the same scope and filters. The host counts unchanged Fins and still lists open decisions.
+Omit `since` for a complete refresh. Shiver, Apex and Thread searches have no change mark.
+
+When a list exceeds 32,000 characters on a conversation's MCP server, read `overflow.file` for the
+complete original answer or pass each `more` object alone to `agents_list`. Finish those pages before
+using the mark. They show open decisions first and keep the original mark while other Fins work.
+Rows marked `truncated` give references for details in the file. If storage failed, `overflow.unkept`
+says why. The original caller and role can page on that grant for up to 30 minutes, subject to an
+eight-list and two-million-character cache limit. For an expired cursor, use the file or refresh
+without `since`. Paging makes no host list call and never reads a path from the caller.
+
 For the oldest pending action, call `agents_status` and pass `actions.oldest.agents_read` to `agents_read`.
 This works even when the latest changes push that action out of the reminder. For an overview by Fin,
 `agents_list` gives pending counts. For each Fin, `agents_read` returns questions and actions.
