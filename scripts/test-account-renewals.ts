@@ -193,6 +193,15 @@ try {
   assert.equal(await probes.held("taken"), true)
   assert.equal(await restarted.needsSignIn("taken"), false)
   restarted.mayRefresh = () => true
+  let moves = 0
+  const move = async () => { moves++ }
+  const grant = randomUUID()
+  await restarted.transfer("offline", grant, move)
+  await probes.transfer("offline", grant, move)
+  await assert.rejects(probes.transfer("offline", randomUUID(), move), /another owner/)
+  await assert.rejects(probes.transfer("taken", grant, move), /another owner/)
+  assert.equal(moves, 2)
+  assert.equal(await probes.recovery("offline"), "transferred")
   const retry = now + 120_000
   const deferred = () => restarted.read("local", "last", "busy", async () => { calls++; throw new ProbeDeferred(retry) })
   await deferred()

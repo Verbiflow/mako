@@ -34,6 +34,7 @@ const Receipt = z.lazy(() => z.discriminatedUnion("state", [
   z.object({ state: z.literal("uncertain") }),
   z.object({ state: z.literal("refused") }),
   z.object({ state: z.literal("replaced") }),
+  z.object({ state: z.literal("transferred"), grant: z.uuid() }),
   z.object({ state: z.literal("deferred"), retryAt: z.number(), delay: z.number() }),
 ]))
 
@@ -71,6 +72,22 @@ export class UsageProbes {
       if (error instanceof FileLockBusyError) return null
       throw error
     }
+  }
+
+  /** Offline activation follows the native write. Fence the original grant across
+   * profiles first, even when resuming after a crash between the two writes. */
+  async transfer(fingerprint: string, grant: string, move: () => Promise<void>): Promise<void> {
+    await mkdir(this.folder, { recursive: true, mode: 0o700 })
+    const file = this.file(fingerprint)
+    const done = await this.exclusive(file, async () => {
+      const last = await this.receipt(file)
+      if (last && last.state !== "deferred" && (last.state !== "transferred" || last.grant !== grant)) return false
+      await move()
+      if (last?.state !== "transferred")
+        await publishFile(file, JSON.stringify({ state: "transferred", grant }), { mode: 0o600 })
+      return true
+    })
+    if (!done) throw new Error("The renewal grant has another owner")
   }
 
   /** A live claim or a retry delay is not a reason to replace a login. */

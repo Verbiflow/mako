@@ -138,21 +138,27 @@ export class OfflineRenewals {
         continue
       }
       if (receipt.withdrawing || receipt.id !== id) continue
-      if (access !== receipt.access && access !== receipt.previous) continue
       const { grant, fingerprint } = receipt
       const remote = held.renewals.find(row => row.grant === grant)
-      if (token && (digest(token) !== receipt.credential || await probes?.held(fingerprint) || probes?.refreshing(fingerprint))) continue
+      if (token && digest(token) !== receipt.credential) continue
+      // A restored copy of the exact grant belongs to its existing service owner.
+      // Never interpret its older access as a new login or an implicit withdrawal.
+      const restored = token && remote && remote.state !== "staged"
+      if (!restored && access !== receipt.access && access !== receipt.previous) continue
       if (!current()) throw new Error("Sharing changed")
       if (!remote) {
-        if (!token || !valid || !available(harness, fingerprint)) continue
+        if (!token || !valid || await probes?.held(fingerprint) || probes?.refreshing(fingerprint) || !available(harness, fingerprint)) continue
         renewals.push({ index, grant, stage: token })
       } else {
         const next = remote.entry
-        if (next.id !== id || next.account !== account || next.signIn.harness !== harness || next.kind !== kind || (token && remote.state !== "staged")) throw new Error("Renewal grant changed")
+        if (next.id !== id || next.account !== account || next.signIn.harness !== harness || next.kind !== kind) throw new Error("Renewal grant changed")
         const identity = adapter.identity(next.signIn.payload)
         if (!identity || identity.kind !== kind || identity.expiresAt !== next.signIn.expiresAt || digest([harness, kind, identity.principal]) !== id) throw new Error("Renewal identity changed")
         const updated = digest(identity.payload)
-        if (token || access !== updated) {
+        if (updated !== access && valid && signIn.expiresAt && !(Date.parse(next.signIn.expiresAt ?? "") >= Date.parse(signIn.expiresAt)))
+          throw new Error("The service returned older access")
+        const move = async () => {
+          if (!token && access === updated) return
           // Save both sides of the CAS. A crash before or after the native write can resume from either.
           receipt.previous = access
           receipt.access = updated
@@ -162,6 +168,8 @@ export class OfflineRenewals {
           delete receipt.previous
           await save()
         }
+        if (probes) await probes.transfer(fingerprint, grant, move)
+        else await move()
         entries[index] = { ...next, signIn: { ...next.signIn, payload: identity.payload } }
         renewals.push({ index, grant })
       }

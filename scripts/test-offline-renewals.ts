@@ -25,7 +25,7 @@ capabilities.register({ ...capability, listAccounts: async () => [{ name: accoun
 const accounts = new HarnessAccounts(capabilities, root)
 const token = (sub: string, exp: number) => "test." + Buffer.from(JSON.stringify({ sub, exp, chatgpt_account_id: "team" })).toString("base64url") + ".example"
 const expiry = Math.floor(Date.now() / 1000) + 3600
-const login = async (sub: string) => writeFile(file, JSON.stringify({ tokens: { account_id: "team", access_token: token(sub, expiry), refresh_token: randomUUID() } }))
+const login = async (sub: string, grant = randomUUID()) => writeFile(file, JSON.stringify({ tokens: { account_id: "team", access_token: token(sub, expiry), refresh_token: grant } }))
 let compatible = false
 let staged = 0
 let lost = true
@@ -88,7 +88,8 @@ try {
   compatible = true
   const old = (await sync.check()).offlineRenewals?.[0]
   assert.ok(old && !old.enabled)
-  await login("second")
+  const handedOff = randomUUID()
+  await login("second", handedOff)
   await sync.setOfflineRenewal(old.approval, true)
   assert.equal(staged, 0)
   const choice = (await sync.check()).offlineRenewals?.[0]
@@ -126,6 +127,23 @@ try {
     clock.mock.restore()
   }
   assert.ok((await current()).includes(next))
+  await login("second", handedOff)
+  sync.stop()
+  sync = make()
+  await sync.check()
+  assert.ok((await current()).includes(next), "an old copy of a transferred grant takes the service replacement")
+  assert.equal(renewals.length, 1)
+  assert.equal(withdrawals, 0)
+  const newer = structuredClone(renewals[0]!.entry.signIn)
+  renewals[0]!.entry.signIn = {
+    ...newer,
+    payload: { auth: { tokens: { account_id: "team", access_token: token("second", expiry), refresh_token: "" } } },
+    expiresAt: new Date(expiry * 1000).toISOString(),
+  }
+  await sync.check()
+  assert.ok((await current()).includes(next), "an older service answer cannot roll back live access")
+  assert.equal(withdrawals, 0)
+  renewals[0]!.entry.signIn = newer
   const priorIdentity = renewals[0]!.entry.id
   renewals[0]!.entry.id = randomUUID()
   await sync.check()
@@ -155,6 +173,7 @@ try {
   sync = make()
   assert.equal((await sync.current()).offlineRenewals?.[0]?.pending, "disable")
   assert.equal((await sync.check()).offlineRenewals, undefined)
+  assert.ok(await capability.usageProbes?.held(chainFingerprint(handedOff)), "withdrawal cannot make a transferred grant reusable")
   console.log("ok  pending choices survive failed reads, failed writes, lost replies and restart")
   await login("third")
   const prior = (await sync.check()).offlineRenewals?.[0]

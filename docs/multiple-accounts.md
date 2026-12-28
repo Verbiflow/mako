@@ -397,6 +397,10 @@ same login can be in use on the Mac, on a cloud machine, and in the person's own
   observed replacement have separate receipts. All three keep the old grant out of later probes and
   transfers. The next read uses the current native store, so a late replacement with a new grant
   works without clearing the old receipt. A second copy of the old grant stays blocked.
+- **Check access as well as the grant.** If a mirror reports a successful refresh with the same
+  grant and a later access expiry, the host pulls it and checks local expiry again before writing.
+  A setup failure before the native process can renew backs off without asking the person to sign in.
+  After access expires, an unresolved local renewal offers **Sign in again** on the affected login.
 
 For a named Codex login, Mako reads ordinary limits and reset credits in a temporary Codex home
 with access only. A failed limits read cannot block the next renewal. Within ten minutes of expiry,
@@ -666,6 +670,10 @@ renewed access on reconnect. No peer receives a refresh token.
 confirms it, including after a restart. A staged grant cannot renew. Turning renewal off withdraws
 the grant on the next successful publication. This can require a fresh
 sign-in because the local store no longer has a refresh token.
+Once the native store relinquishes an offline grant, a receipt shared by profiles keeps it out of
+local renewal even after withdrawal. Restoring that same grant while its service owner is active
+takes the owner's access again. A different login cannot inherit the approval.
+
 A machine grant stays reserved against local renewal throughout a pending withdrawal. If a refresh outcome is uncertain, the
 grant stays on hold. Sign in again to replace it. Older gateways continue with access-only sharing.
 
