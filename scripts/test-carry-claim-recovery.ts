@@ -2,6 +2,7 @@ import "./lib/scratch-git.mjs"
 import assert from "node:assert/strict"
 import { execFileSync, spawnSync } from "node:child_process"
 import { promises as files } from "node:fs"
+import { mock } from "node:test"
 import { tmpdir } from "node:os"
 import { basename, dirname, join } from "node:path"
 import { Git } from "@mako/git"
@@ -58,10 +59,50 @@ async function recover(root: string, mode: string) {
   }
   const broker = CheckoutBorrowing.open(git, join(root, "broker"))
   try {
+    const index = join(root, "broker", "placed.json")
+    if (mode === "read") {
+      const original = await files.readFile(index)
+      for (const value of ["", "{", "{}"]) {
+        await files.writeFile(index, value)
+        await assert.rejects(broker.keep(checkout))
+        assert.equal(await files.readFile(index, "utf8"), value)
+      }
+      await files.writeFile(index, original)
+      const read = files.readFile
+      const failure = mock.method(files, "readFile", async (path: string, options: BufferEncoding) => {
+        if (path === index) throw Object.assign(new Error("journal read"), { code: "EIO" })
+        return read(path, options)
+      })
+      try { await assert.rejects(broker.keep(checkout), /journal read/) }
+      finally { failure.mock.restore() }
+      assert.deepEqual(await files.readFile(index), original)
+    }
+    if (mode === "late") {
+      const pending = join(root, "pending")
+      await files.rename(entry, pending)
+      const remove = files.rmdir
+      const late = mock.method(files, "rmdir", async (path: string) => {
+        if (path === join(root, held)) await files.rename(pending, entry)
+        return remove(path)
+      })
+      try { await assert.rejects(broker.keep(checkout), { code: "ENOTEMPTY" }) }
+      finally { late.mock.restore() }
+    }
+    if (mode === "swap") {
+      const unlink = files.unlink
+      files.unlink = async path => {
+        if (path === entry) await files.rename(entry, join(root, "saved"))
+        if (dirname(String(path)) === join(root, held)) await files.writeFile(entry, "replacement", { flag: "wx" })
+        return unlink(path)
+      }
+      try { await broker.keep(checkout) }
+      finally { files.unlink = unlink }
+      assert.equal(await files.readFile(entry, "utf8"), "replacement")
+    }
     if (mode === "error") {
       const unlink = files.unlink
       files.unlink = async path => {
-        if (claim(String(path))) throw Object.assign(new Error("retry cleanup"), { code: "EIO" })
+        if (dirname(String(path)) === join(root, held)) throw Object.assign(new Error("retry cleanup"), { code: "EIO" })
         return unlink(path)
       }
       try { await assert.rejects(broker.keep(checkout), /retry cleanup/) }
@@ -75,7 +116,7 @@ async function recover(root: string, mode: string) {
     assert.equal((await broker.borrowing.leases()).length, 0)
     assert.equal(await files.readFile(join(checkout, "cache", "item"), "utf8"), "writer")
     assert.equal(await files.readFile(join(root, "main", "cache", "item", "data"), "utf8"), mode === "missing" ? "recreated" : "original")
-    if (mode === "replace") assert.equal(await files.readFile(entry, "utf8"), "replacement")
+    if (mode === "replace" || mode === "swap") assert.equal(await files.readFile(entry, "utf8"), "replacement")
     else if (mode === "folder") assert((await files.lstat(entry)).isSymbolicLink())
     else await assert.rejects(files.lstat(entry), { code: "ENOENT" })
   } finally {
@@ -84,7 +125,7 @@ async function recover(root: string, mode: string) {
 }
 
 if (process.argv[2] === "--child") await convert(process.argv[3], process.argv[4])
-else for (const mode of ["missing", "before", "error", "after", "replace", "folder"]) {
+else for (const mode of ["read", "late", "swap", "missing", "before", "error", "after", "replace", "folder"]) {
   const root = await files.realpath(await files.mkdtemp(join(tmpdir(), "carry-recovery-")))
   try { await recover(root, mode) }
   finally { await files.rm(root, { recursive: true, force: true }) }
