@@ -333,7 +333,7 @@ export async function settingsForSend(
     if (!prefsStore.get().settingsOverrides[settingsTargetKey(target)]) return settingsSession(target) ?? {}
   } else {
     const cached = providerStore.get().contexts[composerProfileKey(target)]
-    // A catalogue kept through a failed refresh still validates the send. Its retry has its own clock.
+    // The host validates the final selection, even when the picker still shows an expired list.
     if (!cached?.available || !cached.models.length) void providers.load(target.harness, false, target.cwd, composerAccount(target)).catch(() => {})
   }
   const { resolved } = composerSettingsInput(target)

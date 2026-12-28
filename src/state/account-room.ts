@@ -113,7 +113,7 @@ async function moveAccount(current: LiveAcpConversation, account: string): Promi
     if (!current.elsewhere) {
       accounts.load(true)
       const selected = accountsStore.get().accounts.find((each) => each.harness === current.harness && each.active)
-      void providers.load(current.harness, true, current.cwd, selected?.name === account ? undefined : account).catch(() => {})
+      void providers.load(current.harness, false, current.cwd, selected?.name === account ? undefined : account).catch(() => {})
     }
     // The reply can beat the binding event. Use the normal revision checks without resending the move.
     const updated = acpStore.get().conversations[conversation]
