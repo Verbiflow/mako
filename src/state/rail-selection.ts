@@ -1,3 +1,4 @@
+import { settleCandidate, type SettleRow } from "@/state/rail-settle"
 import { toast } from "sonner"
 import { ARCHIVE_BUSY } from "@mako/host/contracts/thread-lifecycle"
 import { createHook, createStore } from "@/state/store"
@@ -17,6 +18,7 @@ export interface PickedRow {
   archiveBlocked?: boolean
   archived?: boolean
   target: ThreadTarget
+  settle?: SettleRow
 }
 
 interface RailSelection {
@@ -55,10 +57,16 @@ export function pickByClick(row: PickedRow, event: { metaKey: boolean; ctrlKey: 
   return true
 }
 
+// A Thread that works or becomes eligible after the click wasn't picked for that activity.
+function pickedNow(row: PickedRow): PickedRow {
+  const settle = settleCandidate(row.key, row.thread)
+  return settle ? { ...row, settle } : row
+}
+
 /** ⌘-click: picks the row, or drops it if it's picked. */
 export function togglePicked(row: PickedRow): void {
   const { picked } = railSelectionStore.get()
-  railSelectionStore.set({ picked: picked.some((each) => each.key === row.key) ? picked.filter((each) => each.key !== row.key) : [...picked, row] })
+  railSelectionStore.set({ picked: picked.some((each) => each.key === row.key) ? picked.filter((each) => each.key !== row.key) : [...picked, pickedNow(row)] })
 }
 
 /**
@@ -71,14 +79,14 @@ export function pickRange(row: PickedRow, order: readonly PickedRow[]): void {
   const from = anchor ? order.findIndex((each) => each.key === anchor.key) : -1
   const to = order.findIndex((each) => each.key === row.key)
   if (from < 0 || to < 0) {
-    railSelectionStore.set({ picked: [row] })
+    railSelectionStore.set({ picked: [pickedNow(row)] })
     return
   }
   const [low, high] = from < to ? [from, to] : [to, from]
   const range = order.slice(low, high + 1)
   const held = new Set(picked.map((each) => each.key))
   // The row clicked is the next range's anchor.
-  railSelectionStore.set({ picked: [...picked, ...range.filter((each) => !held.has(each.key) && each.key !== row.key), ...(held.has(row.key) ? [] : [row])] })
+  railSelectionStore.set({ picked: [...picked, ...range.filter((each) => !held.has(each.key) && each.key !== row.key).map(pickedNow), ...(held.has(row.key) ? [] : [pickedNow(row)])] })
 }
 
 export function clearPicked(): void {

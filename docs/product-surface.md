@@ -782,8 +782,19 @@ the rail the drag is the row's own `pressTab`). Folders stand above the Apexes i
 to the top. Equal dates break ties by Thread ID, and moving one Apex in Manual preserves the relative order of
 the others, including pinned and filtered Apexes. All of it is `rail.apexes` (`contracts/apex-places.ts`), kept in prefs and following the account like the
 theme (`account-preferences.ts`); a folded folder is remembered there, and deleting one puts its Apexes back at the
-top level. `test-apex-places.ts` holds it. In Apexes & Threads, a Thread at rest (quiet for a week
-with nothing waiting, unread or given a Status, and not pinned) waits under one "N settled" line at the foot.
+top level. `test-apex-places.ts` holds it.
+
+In Apexes & Threads and Show Fins, quiet Threads fold under “N settled” after seven days. Choose Fold away
+in a Thread’s menu to fold it immediately, even a minute after work ends. For several, ⌘/Ctrl-click rows or
+Shift-click a range and choose Fold away in the footer. A partial count shows how many can fold. Only visible
+Threads with a stable ID can be folded by hand. Pinned, unread, status-marked, busy and uncertain work stays
+out of the fold, including work waiting in another Session or an open Fin. Apexes keep their places.
+New activity brings a Thread back. Undo reverses the batch. Expand the fold and choose Show in Threads for another
+seven quiet days in the list.
+
+Fold away only changes this desk’s list. It keeps up to 1,000 recent choices per account on this device,
+keyed by Thread ID and activity. Done records completion immediately. Folding never marks work Done,
+archives a Thread or stops work. Disk retention is separate from these rail actions.
 
 A Thread's workflow status (Backlog, In progress, In review, Done) and Mark as unread are the Thread store's
 (`thread_marks`, `contracts/thread-marks.ts`, `mako:thread-mark`, replayed by its operation id), told to windows as

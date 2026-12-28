@@ -1,8 +1,9 @@
+import { settleRows, SETTLE_HINT, SHOW_THREADS_HINT, useRailRest } from "@/state/rail-settle"
 import { useRef, useState, type ReactElement } from "react"
 import type { TranscriptSource } from "@mako/host/contracts/transcript-document"
 import { toast } from "sonner"
 import { ArchiveIcon, ArchiveRestoreIcon, ClipboardCopyIcon, RefreshCwIcon, ClipboardListIcon, CopyIcon, FolderOpenIcon, HistoryIcon, MoreHorizontalIcon, PencilLineIcon, PinIcon, PinOffIcon, ScrollTextIcon, Share2Icon, SquareIcon, Trash2Icon, WorkflowIcon } from "lucide-react"
-import { CheckIcon, CircleCheckIcon, Undo2Icon, CircleDashedIcon, FolderPlusIcon, MailIcon, MailOpenIcon } from "lucide-react"
+import { ChevronsDownIcon, CheckIcon, CircleCheckIcon, Undo2Icon, CircleDashedIcon, FolderPlusIcon, MailIcon, MailOpenIcon } from "lucide-react"
 import { ContextMenuContent, ContextMenuOnDemand, MenuContent, MenuItem, MenuLabel, MenuOnDemand, MenuSeparator, MenuSub, MenuSubContent, MenuSubTrigger } from "@/components/ui/menu"
 import { WORK_STATUSES, WORK_STATUS_WORDS } from "@mako/host/contracts/thread-marks"
 import { chatFolderOf } from "@mako/host/contracts/chat-folders"
@@ -280,6 +281,7 @@ function HostThreadMenuItems({ props, menu }: { props: ThreadMenuProps; menu: Re
  * that has no project, Turn into project…. Kept in the Thread store and shown on every device (`thread-marks.ts`).
  */
 function ThreadMarkItems({ thread, title, cwd }: { thread: string; title: string; cwd?: string }) {
+  const rest = useRailRest(state => state.visible.get(thread))
   const unread = useThreadMarks((state) => state.byThread[thread]?.unreadAt != null)
   const status = useThreadMarks((state) => state.byThread[thread]?.status ?? null)
   const chat = useChatFolders((state) => {
@@ -292,6 +294,12 @@ function ThreadMarkItems({ thread, title, cwd }: { thread: string; title: string
         {status === "done" ? <Undo2Icon className="size-3.5" /> : <CircleCheckIcon className="size-3.5" />}
         {status === "done" ? "Reopen" : "Mark as done"}
       </MenuItem>
+      {rest ? (
+        <MenuItem data-thread-action={rest.settled ? "show-in-threads" : "fold-away"} title={rest.settled ? SHOW_THREADS_HINT : SETTLE_HINT} onSelect={() => settleRows([rest])}>
+          {rest.settled ? <Undo2Icon className="size-3.5" /> : <ChevronsDownIcon className="size-3.5" />}
+          {rest.settled ? "Show in Threads" : "Fold away"}
+        </MenuItem>
+      ) : null}
       <MenuItem data-thread-action="unread" onSelect={() => void markThreads([thread], { unread: !unread })}>
         {unread ? <MailOpenIcon className="size-3.5" /> : <MailIcon className="size-3.5" />}
         {unread ? "Mark as read" : "Mark as unread"}
