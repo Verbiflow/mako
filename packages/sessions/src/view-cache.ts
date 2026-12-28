@@ -805,7 +805,9 @@ export class ViewCache {
     if (this.memory.has(path)) return null
     const previous = await this.opened(path)
     const from = previous?.meta.resume
-    if (!(previous instanceof View) || !from || previous.meta.translator !== this.translator(previous.meta.ref.harness) || stamp.bytes < previous.meta.bytes || sameStamp(previous.meta, stamp)) return null
+    // The seal checks just the tail of an append-only record. A changed stamp without growth
+    // can be an edit before that tail and needs a whole decode.
+    if (!(previous instanceof View) || !from || previous.meta.translator !== this.translator(previous.meta.ref.harness) || stamp.bytes <= previous.meta.bytes) return null
     const started = performance.now()
     const tail = await read(from, from.entry > 0 ? previous.at(from.entry - 1)?.id : undefined)
     if (!tail || previous.closed || previous.holdsBefore(tail.entries, from.entry)) return null

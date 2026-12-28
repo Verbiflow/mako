@@ -120,6 +120,12 @@ bench:view-continue`; `test/<harness>-resume.mjs` check the result is a whole
 decode's at every cut). A Codex history replayed as messages alone may have
 neither turns nor message IDs. Its final text block is read again with the
 reply's original timestamp so subsequent usage can still attach to it.
+Continuation assumes append-only records. A changed stamp without growth
+requires a full decode because an edit can precede the sealed tail.
+On growth the decoder checks file identity and the last 4 KiB before the
+old newline. Like capture of append-only JSONL originals, this cannot
+detect a writer changing earlier bytes in the same file and appending
+before the next observation while preserving that tail.
 
 A continued view can keep its first SQLite file as an immutable part. Its
 optional `firstFile` ID survives only while that part does. The copy writer
