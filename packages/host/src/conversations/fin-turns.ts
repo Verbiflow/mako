@@ -133,11 +133,14 @@ export class FinTurns {
     const held = this.deps.live.held(conversation)
     const requests = (held ?? ((this.deps.live.tookWorkAt(conversation) ?? 0) > since ? this.deps.live.snapshot(conversation) : undefined))?.requests
     if (!requests || this.restarts.has(conversation) || this.deps.live.atWork(conversation) || this.deps.archived?.(conversation)) return
-    const newest = requests.filter((request) => request.status !== "canceled").at(-1)
+    // An informational turn can finish while the preceding turn's background work is still pending.
+    const newest = requests.filter(request => request.status !== "canceled" && !(request.notification && request.status === "completed")).at(-1)
     if (!newest || (newest.status !== "completed" && newest.status !== "failed") || newest.signIn || !takesWork(newest)) return
     if ((newest.dispatchedAt ?? newest.createdAt ?? 0) <= since) return
     // A later message its harness never took was refused where it was sent, and its last report still stands.
     if (last && newest.status === "failed" && newest.dispatchedAt === undefined) return
+    // Stop waiting deliberately left this turn without a result. Only a later turn can resume it.
+    if (last?.status === "progress" && this.store()?.stoppedWaitingFrom(conversation, newest.id)) return
     this.stopAsked.add(newest.id)
     this.turnEnded(edge, conversation, newest.id)
   }
