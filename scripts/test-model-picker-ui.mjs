@@ -255,7 +255,14 @@ async function checkWindow() {
     await until(`document.querySelector('.composer-box [data-model-picker]') !== null`, "the composer draws its model picker", 30_000)
     const PICKER = `.composer-box [data-model-picker]`
     const ROWS = `[role=menu] [data-your-model]`
-    await click(PICKER)
+    const openSettings = async () => {
+      await click(PICKER)
+      await until("document.querySelector('[data-all-models]') !== null", "the picker opens on favorites")
+      await click("[data-all-models]")
+      await until("document.querySelector('[data-model-settings]') !== null", "the catalog opens")
+      await click("[data-model-settings]")
+    }
+    await openSettings()
     await until(`document.querySelector('${ROWS}') !== null`, "the composer's picker opens on Your models")
     await until(`document.querySelector('[role=menu] [data-model-quota]') !== null`, "the accounts' readings arrive", 5_000).catch(() => undefined)
     await capture("07-composer-picker.png")
@@ -282,7 +289,7 @@ async function checkWindow() {
       const down = await evaluate(effortOf(ACTIVE))
       await expect(`← again lowers it (${before} → ${down})`, `${JSON.stringify(down)} !== ${JSON.stringify(before)}`)
       await capture("08-effort-stepped.png")
-      await expect("the composer's chip says the new effort", `document.querySelector('${PICKER}').textContent.includes(${JSON.stringify(down)})`)
+      await expect("the composer's chip says the new effort", `document.querySelector('.composer-routing').textContent.includes(${JSON.stringify(down)})`)
     }
 
     guard.at("another model's row")
@@ -306,7 +313,7 @@ async function checkWindow() {
     await until(GONE, "Escape closes the composer's picker", 3_000).catch(() => undefined)
 
     guard.at("a harness's list")
-    await click(PICKER)
+    await openSettings()
     await until(`document.querySelector('${ROWS}') !== null`, "the picker opens again")
     const harnessRow = `[role=menu] [role=menuitem][aria-haspopup=menu][data-state]`
     await evaluate(`(() => { const rows = [...document.querySelectorAll('${harnessRow}')]; const row = rows.find((each) => each.querySelector('.font-medium')) ?? rows[0]; row.dataset.harnessRow = ''; row.focus(); return true })()`)
@@ -329,7 +336,7 @@ async function checkWindow() {
       for (let step = 0; step < 8 && (await evaluate(`document.querySelectorAll('[role=menu]').length`)) === 2; step += 1) await press("ArrowLeft")
       await until(`document.querySelectorAll('[role=menu]').length === 1`, "← past the lowest level closes the list", 3_000).catch(() => undefined)
       await expect("← past the lowest level closes the harness's list", `document.querySelectorAll('[role=menu]').length === 1`)
-      await expect("the composer's chip ends on the lowest level", `document.querySelector('${PICKER}').textContent.includes('Low')`)
+      await expect("the composer's chip ends on the lowest level", `document.querySelector('.composer-routing').textContent.includes('Low')`)
     }
     await press("Escape")
   } finally {
