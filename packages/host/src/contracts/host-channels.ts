@@ -177,6 +177,7 @@ export const HOST_CHANNELS = [
   "mako:cloud-sign-in-holders",
   "mako:cloud-sign-in-take-back",
   "mako:cloud-sign-ins",
+  "mako:cloud-sign-ins-offline-renewal",
   "mako:cloud-sign-ins-share",
   "mako:cloud-sign-ins-take",
   "mako:cloud-sign-out",

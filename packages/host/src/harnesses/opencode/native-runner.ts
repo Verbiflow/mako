@@ -1,4 +1,5 @@
 import type { NativeStores } from "@mako/sessions/read-only-sqlite"
+import { requireZenModel } from "./catalog.js"
 import { openCodeExecutable, verifyOpenCodeSession, resolveOpenCodeInstallation, OpenCodeVersions } from "./installation.js"
 import {
   CLI_OWNED_CREDENTIALS,
@@ -11,7 +12,8 @@ import {
 
 const CARRIES = ["effort"] as const
 
-function tuningArgs(tuning: CommandTuning) {
+function tuningArgs(tuning: CommandTuning, env: NodeJS.ProcessEnv) {
+  if (env.MAKO_OPENCODE_ZEN === "1") requireZenModel(tuning.model)
   if (!tuning.model) return []
   return ["--model", tuning.cliEffort ? `${tuning.model}#${tuning.cliEffort}` : tuning.model]
 }
@@ -36,7 +38,7 @@ export function openCodeNativeRunner(stores: NativeStores, versions = new OpenCo
           "--auto",
           "--session",
           id,
-          ...tuningArgs(commandTuning(options)),
+          ...tuningArgs(commandTuning(options), env),
         ],
         prompt: { text: prompt },
       }
@@ -48,7 +50,7 @@ export function openCodeNativeRunner(stores: NativeStores, versions = new OpenCo
         args: [
           "run",
           "--auto",
-          ...tuningArgs(commandTuning(options)),
+          ...tuningArgs(commandTuning(options), env),
         ],
         prompt: { text: prompt },
       }

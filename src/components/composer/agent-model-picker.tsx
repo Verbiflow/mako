@@ -56,7 +56,8 @@ import { accounts, usageKey, useAccounts, type ProviderAccount } from "@/state/a
 import { switchThreadAccount } from "@/state/account-room"
 import { useThreadAccount } from "@/state/thread-account"
 import { accountHealth, accountLabel, healthAction, healthLoud, healthWords, limitTime } from "@/lib/account-health"
-import { activeLiveAcp, useAcp } from "@/state/acp"
+import { chooseStartAccount } from "@/state/start-account"
+import { readDeviceHarnesses, useDeviceHarnesses } from "@/state/device-harnesses"
 import type { AccountConfirmation } from "@mako/host/contracts/execution-context"
 import { usePrefs } from "@/state/prefs"
 import { profileUnread, providerProfileKey, providers, useProviders } from "@/state/providers"
@@ -103,7 +104,12 @@ import { openSettings } from "@/lib/open-settings"
 export function AgentModelPicker({ view }: { view: ComposerSettingsView }) {
   const fresh = view.target.kind === "new"
   const device = useRunPlace((state) => (fresh ? state.device : undefined))
-  if (!device) return <HereAgentModelPicker view={view} />
+  if (!device) return (
+    <>
+      <HereAgentModelPicker view={view} />
+      <AccountPicker harness={view.target.harness} />
+    </>
+  )
   return (
     <CodePiece code={cloudStartCode} what="The device's harnesses" fallback={null}>
       {({ DeviceChip }) => <DeviceChip device={device} />}
@@ -145,7 +151,6 @@ function HereAgentModelPicker({ view }: { view: ComposerSettingsView }) {
         >
           <HarnessIcon harness={harness} tinted={false} className="size-3.5 text-muted-foreground" />
           <ModelSummary choice={composerChoice(view)} label={view.modelLabel} />
-          <TriggerAccount harness={harness} />
           <ChevronDownIcon className="size-3 shrink-0 text-faint/70" />
         </button>
       </MenuTrigger>
@@ -155,7 +160,6 @@ function HereAgentModelPicker({ view }: { view: ComposerSettingsView }) {
         <HarnessRows view={view} />
         <ModelOptionRows choice={composerChoice(view)} />
         <PlanModeRow view={view} />
-        <AccountRow harness={harness} />
         <MenuSeparator />
         <MenuItem
           onSelect={() =>
@@ -281,6 +285,7 @@ function YourModelRows({ view }: { view: ComposerSettingsView }) {
           key={`${row.entry.harness}:${row.entry.model ?? ""}`}
           row={row}
           cwd={view.target.cwd}
+          composer={view}
           current={row.entry.harness === harness ? current : undefined}
           effort={row.entry.harness === harness ? currentEffort(view) : undefined}
           onStep={(model, step, profile) => stepHarnessModel(view, row.entry.harness, model, step, profile)}
@@ -315,6 +320,7 @@ function currentEffort(view: Pick<ModelChoice, "resolved" | "options">) {
 }
 
 function YourModelRow({
+  composer,
   row,
   cwd,
   current,
@@ -322,6 +328,7 @@ function YourModelRow({
   onStep,
   onChoose,
 }: {
+  composer: ComposerSettingsView
   row: ListedRow
   cwd: string
   /** The composer's model, when it's on this row's harness. */
@@ -333,7 +340,7 @@ function YourModelRow({
 }) {
   useHarnessIdentity()
   const { entry, slot } = row
-  const profile = useProviders((state) => state.contexts[providerProfileKey(entry.harness, cwd)] ?? state.profiles[entry.harness])
+  const profile = useProviders((state) => entry.harness === composer.target.harness ? composer.profile : state.contexts[providerProfileKey(entry.harness, cwd)] ?? state.profiles[entry.harness])
   const availability = rowAvailability(entry, profile)
   const label = availability.label
   const active = current !== undefined && availability.kind === "ready" && availability.model === current
@@ -965,129 +972,128 @@ function PlanModeRow({ view }: { view: ComposerSettingsView }) {
   )
 }
 
-/**
- * The account this harness runs on, and every other with its room: one row each, its usage bar, what's left or until
- * when it's out, and its health with the one action that fixes it (`docs/multiple-accounts.md`). A pick moves the Thread
- * in view there, and it stays; with no Thread in view it chooses where new Threads start. Shown when there's a choice.
- */
-function AccountRow({ harness }: { harness: string }) {
+/** The account beside the model belongs to this composer. Settings owns the default. */
+function AccountPicker({ harness }: { harness: string }) {
   useHarnessIdentity()
-  const listed = useAccounts(
-    (state) => state.accounts.filter((account) => account.harness === harness && !account.missing),
-    shallowEqual
-  )
-  const selectable = useAccounts((state) =>
-    state.providers.some((provider) => provider.provider === harness && provider.mode === "selectable")
-  )
+  const thread = useThreadAccount(harness)
+  const { device, elsewhere, conversation, unavailable } = thread
+  const listed = useAccounts((state) => state.accounts.filter((entry) => entry.harness === harness && !entry.missing), shallowEqual)
+  const selectable = useAccounts((state) => state.providers.some((entry) => entry.provider === harness && entry.mode === "selectable"))
   const busy = useAccounts((state) => state.busy)
   const usage = useAccounts((state) => state.usage)
   const cooldowns = useAccounts((state) => state.cooldowns)
   const warnAt = usePrefs((state) => state.accountWarnAt)
-  const thread = useThreadAccount(harness)
-  const confirmation = useAcp((state) => {
-    const live = activeLiveAcp(state)
-    return live?.harness === harness ? live.session.executionContext?.confirmation : undefined
-  })
-  // Read as the menu opens; it opens afresh each time.
-  const [now] = useState(() => Date.now())
+  const remote = useDeviceHarnesses((state) => device ? state.byDevice[device]?.harnesses.find((entry) => entry.harness === harness)?.accounts : undefined)
+  const [now, setNow] = useState(() => Date.now())
   const [moving, setMoving] = useState<string>()
-  useEffect(() => { if (!thread.elsewhere) accounts.load() }, [thread.elsewhere])
-  if (thread.elsewhere || !selectable || listed.length < 2) return null
+  useEffect(() => {
+    if (unavailable) return
+    if (device) void readDeviceHarnesses(device)
+    else if (!elsewhere) accounts.load()
+  }, [device, elsewhere, unavailable])
+  if (unavailable) return null
+  const choices = elsewhere ? remote : listed
+  const withdrawn = thread.pinned !== undefined && !choices?.some((entry) => entry.name === thread.pinned)
+  if (!choices || choices.length < (withdrawn ? 1 : 2)) return null
+  if (elsewhere ? choices.filter((entry) => entry.active).length !== 1 : !selectable) return null
   const inUse = thread.account
-  const selected = listed.find((account) => account.active)
+  const there = remote?.find((entry) => thread.pinned !== undefined ? entry.name === thread.pinned : entry.active)
+  const selected = listed.find((entry) => entry.active)
   const label = harnessLabel(harness)
-  const pick = (account: ProviderAccount) => {
-    if (account.name === inUse?.name) return
-    if (!thread.conversation) return void accounts.select(harness, account.name)
-    setMoving(account.name)
-    void switchThreadAccount(thread.conversation, account.name).finally(() => setMoving(undefined))
+  const confirmation = confirmationText(label, thread.confirmation)
+  const key = inUse && usageKey(harness, inUse.name)
+  const health = key && inUse ? accountHealth({ account: inUse, usage: usage[key], cooldowns: cooldowns[key], warnAt: warnAt[key], now }) : undefined
+  const title = conversation ? "Switch account for this Thread" : "Choose account for the next Thread"
+  const identity = there?.label ?? (inUse ? accountLabel(inUse, listed) : "Choose account")
+  const move = (id: string, name: string) => {
+    setMoving(name)
+    void switchThreadAccount(id, name).finally(() => setMoving(undefined))
   }
   return (
-    <>
-      <MenuSeparator />
-      <MenuSub>
-        <MenuSubTrigger data-account-picker>
-          <UserRoundIcon className="size-3.5 shrink-0 text-muted-foreground" />
-          <span className="flex-1 truncate">Account</span>
-          <span className="min-w-0 truncate text-label text-faint">
-            {inUse ? accountWithPlan(inUse, usage[usageKey(inUse.harness, inUse.name)], listed) : "Not chosen"}
-          </span>
-        </MenuSubTrigger>
-        <MenuSubContent className="w-[20rem]" data-accounts-table>
-          <MenuLabel>{label} accounts</MenuLabel>
-          {listed.map((account) => {
-            const key = usageKey(account.harness, account.name)
-            const health = accountHealth({ account, usage: usage[key], cooldowns: cooldowns[key], warnAt: warnAt[key], now })
-            const quota = accountQuota(usage[key], now)
-            const signIn = healthAction(health) === "sign-in"
-            const using = account.name === inUse?.name
-            const working = busy === key || moving === account.name
-            return (
-              <MenuItem
-                key={account.name}
-                data-account-row={account.name}
-                data-account-health={health.kind}
-                data-account-in-use={using || undefined}
-                disabled={Boolean(busy) || moving !== undefined || account.removing}
-                onSelect={(event) => {
-                  if (signIn) return void accounts.signIn(account.harness, account.name)
-                  if (using) return event.preventDefault()
-                  pick(account)
-                }}
-                className="flex-col items-stretch gap-1 py-1.5"
-              >
-                <span className="flex items-center gap-2">
-                  <span className="min-w-0 flex-1 truncate">{accountWithPlan(account, usage[key], listed)}</span>
-                  {working ? <Shimmer text="Moving…" className="text-label" />
-                    : signIn ? <span className="shrink-0 text-label text-foreground/80">Sign in again</span> : null}
-                  <CheckIcon aria-label={using ? "In use" : undefined} className={cn("size-3.5 shrink-0", using ? "opacity-100" : "opacity-0")} />
-                </span>
-                {quota ? <UsageBar quota={quota} now={now} /> : null}
-                {signIn ? null : (
-                  <span data-account-left className={cn("truncate text-label tabular-nums", healthLoud(health) ? "text-caution" : "text-faint")}>
-                    {health.kind === "connected" ? quota ? roomWords(quota, now) : "Connected" : healthWords(health, (at) => limitTime(at, now))}
-                  </span>
-                )}
+    <Menu modal={false} onOpenChange={(open) => {
+      if (!open) return
+      setNow(Date.now())
+      if (device) void readDeviceHarnesses(device)
+      else accounts.load()
+    }}>
+      <MenuTrigger asChild>
+        <button type="button" data-account-picker data-picker-account={there?.name ?? inUse?.name} data-account-health={health?.kind}
+          aria-label={`${title}, ${identity}`} title={`${title} · ${identity}`} disabled={moving !== undefined}
+          className={cn("pressable no-drag flex h-7 min-w-0 max-w-[12rem] items-center gap-1 px-1.5 text-ui hover:bg-fill-hover data-[state=open]:bg-fill-selected", health && healthLoud(health) ? "text-caution" : "text-muted-foreground")}>
+          <UserRoundIcon className="size-3.5 shrink-0" />
+          <span className="truncate">{moving ? "Switching…" : identity}</span>
+          <ChevronDownIcon className="size-3 shrink-0 text-faint" />
+        </button>
+      </MenuTrigger>
+      <MenuContent side="top" align="start" className="w-[20rem]" data-accounts-table>
+        <MenuLabel>{conversation ? "Account for this Thread" : "Account for the next Thread"}</MenuLabel>
+        {remote && conversation ? (
+          <>
+            {remote.map((entry) => (
+              <MenuItem key={entry.name} disabled={thread.running || entry.signedOut || entry === there} onSelect={() => move(conversation, entry.name)}>
+                <span className="min-w-0 flex-1 truncate">{entry.label}</span>
+                {entry === there && <CheckIcon aria-label="In use" className="size-3.5" />}
               </MenuItem>
-            )
-          })}
-          <p className="px-2 pt-1 pb-1.5 text-label text-faint">
-            {confirmationText(label, confirmation) ?? (thread.conversation
-              ? `This Thread moves to the account you pick and stays there, its conversation with it. New ${label} Threads start on ${selected ? accountLabel(selected) : "the one Settings selects"}.`
-              : `New ${label} Threads start on the account you pick. A Thread stays on the account it runs on.`)}
-          </p>
-          <MenuItem
-            onSelect={() => openSettings("agents")}
-            className="text-muted-foreground"
-          >
-            <Settings2Icon className="size-3.5 shrink-0" />
-            <span className="flex-1">Manage accounts</span>
-          </MenuItem>
-        </MenuSubContent>
-      </MenuSub>
-    </>
-  )
-}
-
-/**
- * The account the composer runs on, beside the model, once the harness has more than one: which login a message goes
- * out on is then as much the choice as the model. Its health's hue when it's out or near its limit.
- */
-function TriggerAccount({ harness }: { harness: string }) {
-  const peers = useAccounts((state) => state.accounts.filter((account) => account.harness === harness && !account.missing), shallowEqual)
-  const several = peers.length > 1
-  const { account } = useThreadAccount(harness)
-  const key = account ? usageKey(account.harness, account.name) : ""
-  const usage = useAccounts((state) => state.usage[key])
-  const cooldowns = useAccounts((state) => state.cooldowns[key])
-  const warnAt = usePrefs((state) => state.accountWarnAt[key])
-  const [now] = useState(() => Date.now())
-  if (!several || !account) return null
-  const health = accountHealth({ account, usage, cooldowns, warnAt, now })
-  return (
-    <span data-picker-account={account.name} data-account-health={health.kind} className={cn("min-w-0 max-w-[11rem] truncate font-normal", healthLoud(health) ? "text-caution" : "text-faint")}>
-      · {accountLabel(account, peers)}
-    </span>
+            ))}
+            <p className="px-2 py-1 text-label text-faint">{thread.running ? "Switch accounts when this turn finishes." : `Only this Thread switches on ${elsewhere}.`}</p>
+          </>
+        ) : (
+          <>
+            {listed.map((account) => {
+              const key = usageKey(account.harness, account.name)
+              const health = accountHealth({ account, usage: usage[key], cooldowns: cooldowns[key], warnAt: warnAt[key], now })
+              const quota = accountQuota(usage[key], now)
+              const signIn = healthAction(health) === "sign-in"
+              const using = account.name === inUse?.name
+              const working = busy === key || moving === account.name
+              return (
+                <MenuItem
+                  key={account.name}
+                  data-account-row={account.name}
+                  data-account-health={health.kind}
+                  data-account-in-use={using || undefined}
+                  disabled={thread.running || Boolean(busy) || moving !== undefined || account.removing}
+                  onSelect={(event) => {
+                    if (signIn) return void accounts.signIn(account.harness, account.name)
+                    if (using) return event.preventDefault()
+                    if (!thread.conversation) {
+                      chooseStartAccount(harness, { name: account.name, label: accountLabel(account, listed) })
+                      return
+                    }
+                    move(thread.conversation, account.name)
+                  }}
+                  className="flex-col items-stretch gap-1 py-1.5"
+                >
+                  <span className="flex items-center gap-2">
+                    <span className="min-w-0 flex-1 truncate">{accountWithPlan(account, usage[key], listed)}</span>
+                    {working ? <Shimmer text="Moving…" className="text-label" />
+                      : signIn ? <span className="shrink-0 text-label text-foreground/80">Sign in again</span> : null}
+                    <CheckIcon aria-label={using ? "In use" : undefined} className={cn("size-3.5 shrink-0", using ? "opacity-100" : "opacity-0")} />
+                  </span>
+                  {quota ? <UsageBar quota={quota} now={now} /> : null}
+                  {signIn ? null : (
+                    <span data-account-left className={cn("truncate text-label tabular-nums", healthLoud(health) ? "text-caution" : "text-faint")}>
+                      {health.kind === "connected" ? quota ? roomWords(quota, now) : "Connected" : healthWords(health, (at) => limitTime(at, now))}
+                    </span>
+                  )}
+                </MenuItem>
+              )
+            })}
+            <p className="px-2 pt-1 pb-1.5 text-label text-faint">
+              {thread.running ? "Switch accounts when this turn finishes." : thread.conversation
+                ? "Only this Thread switches. Its conversation stays with it."
+                : "This choice applies to the next Thread only."}
+              {selected && ` New ${label} Threads default to ${accountLabel(selected, listed)}.`}
+            </p>
+            {confirmation && <p className="px-2 pb-1.5 text-label text-faint">{confirmation}</p>}
+            <MenuItem onSelect={() => openSettings("agents")} className="text-muted-foreground">
+              <Settings2Icon className="size-3.5 shrink-0" />
+              <span className="flex-1">Manage accounts</span>
+            </MenuItem>
+          </>
+        )}
+      </MenuContent>
+    </Menu>
   )
 }
 
@@ -1129,7 +1135,7 @@ function confirmationText(label: string, confirmation: AccountConfirmation | und
   if (confirmation?.kind === "matches") return `${label} confirmed this session runs as ${confirmation.principal}.`
   if (confirmation?.kind === "differs") return `${label} reports ${confirmation.principal}, not ${confirmation.expected}.`
   if (confirmation?.kind === "unavailable")
-    return `${label} doesn’t say which account it runs as, so Mako can’t confirm it. Every session still uses the one chosen here.`
+    return `${label} doesn’t say which account it runs as, so Mako can’t confirm it.`
   return undefined
 }
 

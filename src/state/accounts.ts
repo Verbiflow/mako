@@ -158,15 +158,27 @@ function setUsage(harness: AccountProvider, name: string, value: AccountUsage) {
   scheduleResets()
 }
 
+// A focus refresh and a switch can overlap. A live usage event also supersedes the probe in flight.
+let catalogRead = 0
+const probes = new Map<string, { observed: boolean }>()
+
 function readUsage(account: ProviderAccount) {
+  const key = usageKey(account.harness, account.name)
+  const probe = { observed: false }
+  probes.set(key, probe)
   void getMako()
     .accountUsage(account.harness, account.name)
-    .then((value) => setUsage(account.harness, account.name, value))
+    .then((value) => {
+      if (probes.get(key) === probe && !probe.observed) setUsage(account.harness, account.name, value)
+    })
     .catch(() => {})
   // An older host has no cooldowns to read: its accounts read as held to nothing.
   void getMako()
     .accountCooldowns(account.harness, account.name)
-    .then((readings) => accountsStore.set((state) => ({ cooldowns: { ...state.cooldowns, [usageKey(account.harness, account.name)]: readings.length ? readings : NO_COOLDOWNS } })))
+    .then((readings) => {
+      if (probes.get(key) !== probe) return
+      accountsStore.set((state) => ({ cooldowns: { ...state.cooldowns, [key]: readings.length ? readings : NO_COOLDOWNS } }))
+    })
     .catch(() => {})
 }
 
@@ -219,12 +231,16 @@ export const accounts = {
 
   /** Read the list now; resolves once it, or its failure, is on screen. */
   async reload() {
+    const read = ++catalogRead
+    probes.clear()
     accountsStore.set({ loadedAt: Date.now() })
     try {
       const catalog = await quietly("accounts", () => getMako().accounts())
+      if (read !== catalogRead) return
       accountsStore.set(catalog)
       for (const account of catalog.accounts) readUsage(account)
     } catch (error) {
+      if (read !== catalogRead) return
       // Keep whatever list is already on screen — a transient refresh
       // failure must not blank two surfaces. Re-arm the staleness guard.
       // The next look at accounts reads them again; the host's words go to its log.
@@ -269,6 +285,8 @@ export const accounts = {
   /** A live session reported its account's limits; no request needed. */
   observed(harness: AccountProvider, name: string, usage: AccountUsage) {
     if (accountsStore.get().loadedAt === undefined) return
+    const probe = probes.get(usageKey(harness, name))
+    if (probe) probe.observed = true
     setUsage(harness, name, usage)
   },
 
@@ -302,10 +320,13 @@ export const accounts = {
     accountsStore.set({ busy: key })
     try {
       await getMako().selectAccount(harness, name === "default" ? null : name)
+      accountsStore.set((state) => ({
+        accounts: state.accounts.map((account) => account.harness === harness ? { ...account, active: account.name === name } : account),
+      }))
       toast.dismiss(addedToast(key))
       accounts.declineOffer(harness)
       accounts.load(true)
-      await providers.refreshAccount(harness)
+      void providers.refreshAccount(harness).catch(() => {})
       return true
     } catch (error) {
       toast.error("Account was not switched", {
@@ -444,7 +465,7 @@ export const accounts = {
         toast(title, {
           duration: ACTION_TOAST_MS,
           description,
-          action: { label: "Use it", onClick: () => void accounts.select(harness, result.name) },
+          action: { label: "Use for new Threads", onClick: () => void accounts.select(harness, result.name) },
         })
       else toast(title, { description })
       return
@@ -454,8 +475,8 @@ export const accounts = {
     toast.success(`Added ${result.email ?? added?.label ?? "the account"}`, {
       id: addedToast(usageKey(harness, result.name)),
       duration: ACTION_TOAST_MS,
-      description: "Use it now to switch every session; open ones follow with their next message.",
-      action: { label: "Use it now", onClick: () => void accounts.select(harness, result.name) },
+      description: "Choose the default for new Threads. To move an existing Thread, choose its account beside the model.",
+      action: { label: "Use for new Threads", onClick: () => void accounts.select(harness, result.name) },
     })
   },
 

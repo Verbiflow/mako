@@ -588,6 +588,17 @@ async function check() {
       await until("window.apexScene.switches().length === 1", "accounts: the Thread moves")
       assert.deepEqual(await evaluate("window.apexScene.switches()"), [{ conversation: key, account: "account-work" }], "this Thread, to work, once")
       await evaluate("window.apexScene.accountRoom(null)")
+      await until("Boolean(document.querySelector('[data-picker-account=account-work]'))", "accounts: the composer follows the pin")
+      // The pin was withdrawn and only the active login remains. The picker must still let us move there.
+      await evaluate("import('/src/state/accounts.ts').then(({ accountsStore }) => accountsStore.set(state => ({ accounts: state.accounts.filter(entry => entry.harness !== 'claude' || entry.active) })))")
+      await until("Boolean(document.querySelector('[data-account-picker]:not([data-picker-account])'))", "accounts: no silent fallback")
+      await click(".composer-input")
+      await page.debugger.sendCommand("Input.insertText", { text: "Keep my draft" })
+      await click("[data-account-picker]")
+      await click("[data-account-row=default]")
+      await until("Boolean(document.querySelector('[data-picker-account=default]'))", "accounts: back to personal")
+      assert.equal(await evaluate("window.apexScene.switches().length"), 2)
+      assert.equal(await evaluate("document.querySelector('.composer-input').value"), "Keep my draft")
 
       // The offer is about the account this Thread runs on, as the store lists it.
       await evaluate("Promise.all([import('/src/state/accounts.ts'), import('/src/state/acp.ts')]).then(([{ accountsStore }, { acpStore, activeAcp }]) => { const harness = activeAcp(acpStore.get()).harness; const state = accountsStore.get(); const active = state.accounts.find((account) => account.harness === harness && account.active); accountsStore.set({ accounts: active ? state.accounts : [...state.accounts, { harness, name: 'personal', dir: '', active: true }], limitOffers: { [harness]: { harness, because: 'overage', from: { name: active?.name ?? 'personal', ...(active?.email && { email: active.email }) }, to: { name: 'account-work', email: 'work@example.com' } } } }) })")
@@ -612,9 +623,7 @@ async function check() {
       // The model picker says the account in use, and its accounts table every account's room and health.
       await evaluate("import('/src/state/accounts.ts').then(async ({ accounts }) => { await accounts.reload(); return true })")
       await until("Boolean(document.querySelector('[data-picker-account]'))", "accounts: the picker's account")
-      await evaluate("(() => { const trigger = document.querySelector('[data-model-picker]'); trigger.focus(); trigger.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })); return true })()")
-      await until("Boolean(document.querySelector('[data-account-picker]'))", "accounts: the picker's Account row")
-      await evaluate("(() => { const row = document.querySelector('[data-account-picker]'); row.focus(); row.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true })); return true })()")
+      await click("[data-account-picker]")
       await until("document.querySelectorAll('[data-accounts-table] [data-account-row]').length >= 2", "accounts: the accounts table")
       assert.ok(await evaluate("Boolean(document.querySelector('[data-accounts-table] [data-account-in-use]'))"), "the account in use is marked")
       assert.ok(await evaluate("Boolean(document.querySelector('[data-accounts-table] [data-account-health=signed-out]'))"), "a signed-out account says so, with Sign in again")

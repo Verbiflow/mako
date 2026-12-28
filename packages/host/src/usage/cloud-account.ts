@@ -1435,7 +1435,7 @@ export class CloudAccounts {
   /** A gateway before device sharing has no such route. Its absence never means a peer signed out. */
   async deviceSignIns(known?: string): Promise<DeviceSignInsRead | undefined> {
     const path = deviceSignInsPath(this.#accountId())
-    const response = await this.#call("sign-ins.devices", "GET", known ? `${path}?known=${known}` : path, undefined, false, [404])
+    const response = await this.#call("sign-ins.devices", "GET", `${path}?renewals=1${known ? `&known=${known}` : ""}`, undefined, false, [404])
     if (response.status === 404) return undefined
     return DeviceSignInsReadSchema.parse(await response.json())
   }

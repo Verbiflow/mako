@@ -40,7 +40,7 @@ even when an imported login goes away. A name collision gets a fresh local name.
 organization or workspace identify a login across renewals. Codex requires both a user ID and a workspace ID.
 Two different saved keys remain distinct, even when they belong to the same email address.
 
-The source shares access and keeps its refresh token. It checks expiring access even while Settings is closed.
+By default the source shares access and keeps its refresh token. It checks expiring access even while Settings is closed.
 If the source is offline when access expires, that copy stops working until the source renews and shares access
 again. The receiving device reserves the pin after expiry. Only the same identity from the same enrollment
 can reclaim it.
@@ -592,6 +592,10 @@ through the device's own membership. Each request and reply must still
 belong to that enrollment and sharing choice. A replacement sign-in cannot
 retry the old device's request.
 
+When another device still shares the same login, the service keeps renewing it. The departing
+device remembers that ownership across restarts so it cannot spend the same refresh token.
+A new login with a different token can renew independently.
+
 After a lost reply, the next check reads the list again before removing
 anything. A restart or reconnect resumes unfinished work for the same
 enrollment once it has permission. Re-enabling sharing cancels the pending
@@ -604,5 +608,21 @@ Each computer publishes its own additions as a complete set. A write names the r
 proposes a new one. After a lost reply the next read shows whether that revision landed. A missing
 endpoint on an older gateway leaves imports alone. An empty set withdraws the sender’s copies.
 
-If the source stays offline past expiry, a rotating login becomes unavailable on the other computers
-until renewed access arrives. Cloud Threads still use their own sign-in and pin rules.
+### Offline renewal
+
+A source can separately approve offline renewal for an eligible named Claude or Codex login.
+The choice applies to the exact login on that enrollment. An imported copy, an existing machine grant,
+or merely turning on account sharing cannot authorize it. Cloud Threads still use their own sign-in and pin rules.
+
+The source stages the refresh token in encrypted storage, verifies the staged grant by reading it back,
+then replaces its own matching login with access alone under the provider’s locks. Only a second publication
+can activate renewal. A device asking for access near or after expiry can now get fresh access while the
+source is offline. The source checks both its local credential and the provider identity before applying
+renewed access on reconnect. No peer receives a refresh token.
+
+[Settings](offline-renewal.md) shows a pending change until a publication or a subsequent read
+confirms it, including after a restart. A staged grant cannot renew. Turning renewal off withdraws
+the grant on the next successful publication. This can require a fresh
+sign-in because the local store no longer has a refresh token.
+A machine grant stays reserved against local renewal throughout a pending withdrawal. If a refresh outcome is uncertain, the
+grant stays on hold. Sign in again to replace it. Older gateways continue with access-only sharing.
