@@ -72,11 +72,16 @@ type Owned = { path: string; dev: number; ino: number; born?: number; folder: bo
 /** When `info`'s file was made, where its file system records it. */
 const bornOf = (info: { birthtimeMs: number }): { born?: number } => (info.birthtimeMs > 0 ? { born: info.birthtimeMs } : {})
 
+const claimId = z.lazy(() => z.string().regex(/^-?\d+:[1-9]\d*:-?\d+$/))
+
 /** A placement: the lease, where it landed and what Mako made there; `removing` once its removal has begun. */
 const placements = z.lazy(() => z.array(z.object({
   lease: z.string(), checkout: z.string(), root: z.string(), entry: z.string(), link: z.boolean(),
   thread: z.string(), generation: z.number(), removing: z.literal(true).optional(), placing: z.literal(true).optional(),
-  claim: z.object({ name: z.string(), folder: z.string(), link: z.string(), marker: z.string().optional() }).optional(),
+  claim: z.object({
+    name: z.string().regex(/^\.carry-claim-[a-zA-Z0-9_-]+$/),
+    folder: claimId, link: claimId, marker: z.string().regex(/^-?\d+:\d+$/).optional(),
+  }).optional(),
 }).passthrough()))
 type Placed = z.infer<typeof placements>[number]
 

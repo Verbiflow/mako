@@ -67,7 +67,7 @@ async function recover(root: string, mode: string) {
     const index = join(root, "broker", "placed.json")
     if (mode === "read") {
       const original = await files.readFile(index)
-      for (const value of ["", "{", "{}"]) {
+      for (const value of ["", "{", "{}", original.toString().replace(/"folder":"[^"]+"/, '"folder":"bogus"')]) {
         await files.writeFile(index, value)
         await assert.rejects(broker.keep(checkout))
         assert.equal(await files.readFile(index, "utf8"), value)
