@@ -862,6 +862,13 @@ interface MissingEntries {
   dependencies: string[]
 }
 
+/** A recipe covers the path itself, its contents or a glob match. Avoid compiling a glob per ignored file for ordinary paths. */
+export function recipeCovers(patterns: readonly string[]): (entry: string) => boolean {
+  const globs = patterns.filter((pattern) => /[^a-zA-Z0-9_./ -]/.test(pattern))
+  return (entry) => patterns.some((pattern) => entry === pattern || entry.startsWith(`${pattern}/`))
+    || globs.some((pattern) => matchesGlob(entry, pattern))
+}
+
 /**
  * The main checkout's ignored credentials files (by name) and dependency
  * folders that a new checkout wouldn't get from `recipe`, or, with
@@ -869,12 +876,12 @@ interface MissingEntries {
  * to the main checkout. A Python virtual environment is left out: each
  * checkout's install makes its own.
  */
-export async function missingEntries(git: Git, main: string, recipe: Pick<Recipe, "carry" | "prepare" | "leave"> | undefined, checkout?: string): Promise<MissingEntries> {
-  const ignored = await ignoredEntries(git, main).catch((): string[] => [])
+export async function missingEntries(git: Git, main: string, recipe: Pick<Recipe, "carry" | "prepare" | "leave"> | undefined, checkout?: string, listed?: readonly string[]): Promise<MissingEntries> {
+  const ignored = listed ?? await ignoredEntries(git, main).catch((): string[] => [])
   const patterns = [...(recipe?.leave ?? []), ...(checkout ? [] : [...(recipe?.carry ?? []).map((entry) => entry.path), ...(recipe?.prepare ?? []).flatMap((step) => step.outputs ?? [])])]
-  const covered = (entry: string) => patterns.some((pattern) => entry === pattern || entry.startsWith(`${pattern}/`) || matchesGlob(entry, pattern))
+  const covered = recipeCovers(patterns)
   const dependency = (entry: string) => DEPENDENCY_FOLDERS.has(basename(entry))
-  const asked = ignored.filter((entry) => !covered(entry) && (holdsCredentials(entry) || dependency(entry)))
+  const asked = ignored.filter((entry) => (holdsCredentials(entry) || dependency(entry)) && !covered(entry))
   const found = checkout ? await presentOnly(asked, (entry) => join(checkout, entry)) : []
   const missing = asked.filter((entry) => !found.includes(entry))
   const environments = await virtualEnvironments(main, missing.filter(dependency))

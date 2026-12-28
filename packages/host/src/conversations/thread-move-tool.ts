@@ -326,7 +326,23 @@ function builtThreadToolSchema(tool: ThreadToolDefinition): z.ZodType {
   const { definitions, $defs, ...rest } = generated
   // Shared schemas that only a field left out or listed as an object referred to go with it.
   const shared = JSON.stringify(properties).includes("\"$ref\"") ? { definitions, $defs } : {}
-  return z.fromJSONSchema({ ...rest, ...shared, properties: Object.fromEntries(properties), required: generated.required?.filter(asked) })
+  const schema = z.fromJSONSchema({ ...rest, ...shared, properties: Object.fromEntries(properties), required: generated.required?.filter(asked) })
+  if (!(schema instanceof z.ZodObject)) throw new Error(`${tool.channel} needs an object schema`)
+  if (tool.channel === "mako:threads-move") {
+    return schema.strict().refine((move) => move.device === undefined || move.to === "device", {
+      message: 'Use to: "device" with device, or omit device for cloud or back.',
+    })
+  }
+  if (tool.channel !== "mako:turn-wait") return schema
+  // A loose union accepts the first matching event and silently drops the rest, even a command's destination.
+  const on = generated.properties?.on
+  const items = on && on !== true ? on.items : undefined
+  if (!items || items === true || Array.isArray(items) || !items.anyOf) throw new Error("wait needs a union of events")
+  const events = items.anyOf.map((option) => z.fromJSONSchema({ ...option, additionalProperties: false }))
+  const event = z.union(events, {
+    error: 'Use one event per object in on, e.g. {run: "npm test"}. For a remote command include device in that object. Choose fin, pull, check, device with ask, run, job or passes.',
+  })
+  return schema.strict().extend({ on: z.array(event).optional().describe(tool.mcp.fields.on!) })
 }
 
 /** A move's answer as a door relays it: the JSON the host sent, a refusal named by `refused`. */

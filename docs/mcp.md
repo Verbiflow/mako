@@ -41,11 +41,28 @@ anyway (lengths, numbers, item counts) and `additionalProperties: false`
 were 2.3 KB of a Fin's 43 KB on agy. Put conditions that the schema cannot express
 in the tool description. For example, `worktree_bring` takes at most one of
 `entries`, `stayed` and `putBack`. Starting a `wait` needs a description even
-though listing and cancelling a wait do not. All three require a `clientKey`.
+though listing and cancelling a wait do not. Use one event per object, such
+as `on: [{run: "npm test", device: "studio"}, {fin: "docs"}]`. A run starts
+a command. Use `job` to follow one already running. The optional `clientKey`
+identifies one request. End the turn on `armed` or `asked` and continue on
+`already-done`. A short `hold` answers in the same call.
 
-Use `worktree_status.editsIn` to decide whether to move. A Session already
-in this Thread's worktree gets its folder and branch before `worktree_move`
-validates a requested branch or base. A Session in another Thread's worktree
+For new work, `agents_start` chooses a destination automatically when
+`place` is absent. Pin execution with `"here"` for this host, `"device:<name>"`
+for a named device or `"cloud"` for the cloud. These choices appear in the
+tool description even when a harness omits field guidance.
+
+Both `wait` and `thread_move` reject unknown arguments before calling the host,
+including extra fields in individual wait events. This prevents a misspelled
+destination from running a command locally. For a Thread handoff, supply
+`device` only with `to: "device"`. Follow the result's `next` for approval or
+handoff. A worktree move changes the checkout and leaves execution in place.
+
+Use `worktree_status.editsIn` to decide whether to move. The default status
+uses one fresh inventory of ignored paths for the count, carried paths and
+missing files. Literal recipe paths and their descendants match directly.
+If already in this Thread's worktree, continue there. To switch branches,
+commit tracked changes and call `worktree_move` with an unused branch name. A Session in another Thread's worktree
 can still move out. For a move across several repositories omit `base` so
 each starts at its own commit.
 

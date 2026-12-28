@@ -43,7 +43,7 @@ export interface AgentsStartInput extends DoorFilled {
   rule?: number
   /** At most the caller's tier; absent means the caller's. */
   access?: AccessTier
-  /** `here`, `device:<name>` or `cloud`, from what the person said; absent means where the caller runs. */
+  /** Pin execution to this host (`here`), a named device (`device:<name>`) or the cloud (`cloud`). Omit for automatic placement. */
   place?: string
   /** Its own Git worktree of the caller's repository: on `branch` if it exists, else a new branch from `base` (default: the newest). Absent: the caller's folder. */
   workspace?: { branch?: string; base?: string }
@@ -895,8 +895,8 @@ export const ORCHESTRATION_INSTRUCTIONS = [
   `agents_*: Threads this Thread starts are its ${FIN_WORD}s, and it leads them.`,
   `If you're a ${FIN_WORD}, call \`agents_report\` when you finish, are blocked, or need a decision; finished work that leaves a decision is done with its question, options and \`decides\`. Ready for review, or waiting on your lead or the person, is done with an \`action\`, never progress: a turn ending on progress nothing will wake tells your lead it ended unfinished.`,
   "Parallel, background, cross-harness or remote work goes through `agents_start`, not your harness's own subagent tools, which are off in Mako, nor an agent CLI with nohup, which can't report or ask; behind a tool search, search for it. Separate pieces of work start in one turn, one Fin each; nothing under 15 minutes, and one feature or bug is one Fin, or yours.",
-  `After starting, end your turn: reports wake you. When your next step needs a ${FIN_WORD}'s result, start it with \`mode: "wait"\`.`,
-  "To wait on a pull request, call `wait` on it, never gh --watch (a Fin may report progress with `waitingOn` instead) and end your turn: Mako wakes you. If you poll gh yourself: at most once a minute per repository; after a 403/429 stop all GitHub calls until Retry-After.",
+  `After background starts, end your turn unless wake is never. For a result you need now use \`mode: "wait"\`. Follow next.`,
+  "For a PR call `wait`, never gh --watch (a Fin may report progress with `waitingOn` instead). End your turn if armed. If you poll gh yourself: at most once a minute per repository; after a 403/429 stop all GitHub calls until Retry-After.",
   `The person writes to this Thread: a message for a ${FIN_WORD} goes there with \`agents_send\` (\`forward: true\`) as your first call, then end your turn. Answer a ${FIN_WORD}'s question with \`agents_answer\` within your access, or \`person: true\` when it's theirs.`,
   `A ${FIN_WORD} whose harness runs out or should change moves with \`agents_move\`; never start a new one to take over.`,
   `The person's Apexes own areas (\`agents_list\` \`scope: apexes\`, which wakes nobody): read it before editing shared files or branches, and if this work is one's, say so and offer to send it. Message one only when the person asked or it alone can give or decide what you need: one message with everything, never for status or thanks.`,
@@ -1012,9 +1012,9 @@ export function ago(at: number, now: number): string {
 
 const START = [
   `Start a ${FIN_WORD}, an agent the person can steer, for long, independent or reading-heavy work, or a requested agent, subagent, harness or model.`,
-  `Use the requested place ("cloud agent" → cloud, or here or device:<name>), harness, model and reasoning ("on high" → high). For a model alone choose its maker's harness. Leave other choices open.`,
+  `Omit place for automatic placement, which may run elsewhere. Pin execution with place: "here" for this host, "device:<name>" for a named device or "cloud" for cloud. Honor the requested destination, harness, model and reasoning. For a model alone choose its maker's harness.`,
   `Give a self-contained brief, paths to edit in touches, and parallel writers separate workspace branches. To choose a local ${FIN_WORD}'s starting point, pair workspace.base with workspace.branch. Existing branches keep their tips. Quick questions and small changes are yours unless asked to delegate.`,
-  `End your turn after background starts: reports wake you. Use mode wait only when your next step can't go on without its result. Still pending after ${WAIT_WORDS}: end your turn. Never poll.`,
+  `End your turn after background starts unless wake is never. Use mode wait only when you need the result now. Continue on an inline result. Still pending after ${WAIT_WORDS}: end your turn. Never poll.`,
   `Start pieces worth 15+ minutes each in one turn. Link dependencies with after, merge in order and check the whole. One feature or shared file gets one ${FIN_WORD}; new work, also what builds on it, a new one.`,
   `Never duplicate its work or run an agent CLI instead. Use agents_move to change its harness, thread_move for this Thread.`,
   APEX_QUIET,
@@ -1063,7 +1063,7 @@ export const AGENT_TOOLS: readonly AgentToolDefinition[] = [
         rule: "The number of the person's rule in Mako's note that fits; then leave harness, model, reasoning and fast out unless the person named them.",
         fast: "Only when the person asked: true for the fast lane.",
         access: "plan, chat, ask, edits, auto, full or deny, at most yours (the default).",
-        place: "here, device:<name> or cloud (\"in the cloud\", \"keep it going while my Mac sleeps\"; only on a harness that runs there: agents_status room.cloud). Absent: where there's room, said in the answer.",
+        place: "Omit for automatic placement. Pin with here (this host), device:<name> (named device) or cloud (requires a harness in agents_status room.cloud). Check the destination in the answer.",
         workspace: "Its own worktree on branch, made from base if new. Absent: your folder and branch, for reading or one writer. In the cloud: it starts at branch's pushed tip in each repository (push it first), or with no branch at base's, a pushed branch; absent, at your folder's committed, pushed source.",
         title: "A few words the person sees for it.",
         role: `worker (default), reviewer, verifier, researcher, or lead: a ${FIN_WORD} that starts its own.`,

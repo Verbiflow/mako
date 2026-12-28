@@ -290,7 +290,7 @@ export const THREAD_MOVE_TOOL: ThreadToolDefinition = {
   mcp: {
     name: "thread_move",
     description: [
-      localWords("Move this Thread with all Sessions and files when asked to hand off or continue while this Mac sleeps. Choose cloud or device as the destination. For device, include its name."),
+      localWords("Move this Thread with all Sessions and files when asked to hand off or continue while this Mac sleeps. Use to: 'cloud', 'back' from cloud, or 'device' with device set to its name."),
       "Below full access Mako asks first.",
       "Follow next in the result. Keep working while approval is pending or until a handoff pauses your turn. For an after-turn move from main, finish now.",
       "From the cloud, back or device asks the person even on full access.",
@@ -467,14 +467,14 @@ const WAIT_TOOL: ThreadToolDefinition = {
   mcp: {
     name: "wait",
     description: [
-      "Wait for Fins, pull requests, app checks, device answers, a command, a condition or a time. Only start requires a description. Supply events in on, a deadline or both.",
-      "Never guess how long a test, build or job takes: {run} starts it and wakes you as it ends (don't start it in your shell too), and {passes} wakes you once a script exits 0.",
+      "Wait for Fins, pull requests, app checks, device answers, commands or a deadline. Only start requires a description. Give one event per object in on. Example: {description: \"Run the test suite\", on: [{run: \"npm test\"}]}.",
+      "Never guess a duration. run starts the command (never also start it in your shell). Use job for a Mako job ID, passes to repeat until exit 0, check for an app_check still running.",
       "Set seconds or at (ISO time) for a deadline within 7 days. Replaces any prior wait. Defaults to the first event unless returnWhen is all.",
-      "If armed, end your turn. Mako wakes you. If already done, continue now. Never poll or sleep.",
+      "End your turn only if armed or asked. If already done, continue now. Never poll or sleep.",
       "A Fin not at work is left out of a wait on other things. For a finished Fin use agents_read. For a report due in seconds, action hold waits in this call, up to 30 seconds.",
     ].join(" "),
     fields: {
-      action: "start (the default), cancel, list, or hold: wait here up to 30 s for a report from the Fins on names ({fin} only; all yours when absent).",
+      action: "start (the default), cancel, list, or hold: wait here up to 30 s for a report from Fins named in on ({fin} only; all yours when absent).",
       description: "Required to start. Give 5 to 10 words the person reads while it waits, \"Waiting for CI on #412\".",
       on: "start: what to wait on, up to 16: {fin: name}; {pull: \"owner/name#412\", until: checks|review|merge}; {check: quick|full} for an app_check left running; {device, ask} for the person's answer on a device; {run: \"npm test\"}, answered with its exit code and output; {job} for one already running; {passes: \"curl -sf localhost:3000\"}, tried every 2 s unless every says. run and passes take cwd and device, and run with this Thread's access, in sh (cmd on Windows).",
       seconds: "start: how long to wait, at most 604800 (7 days); with on, the longest. Or at, as an ISO time.",

@@ -41,8 +41,8 @@ const APP_LINE = {
 function routes(thread: PrimerThread): string {
   return [
     ROUTES_LEAD,
-    "- Check worktree_status first. If editsIn says this Thread's worktree, continue there. Prefer worktree_move for a new branch. It moves only this Thread's own changes; in this Thread's worktree it moves that one onto the new branch. Mako's Changes panel, pull request, app and checks follow only this Thread's checkouts, so git worktree add, a new branch in the main checkout and EnterWorktree are refused, and a copy of the checkout goes unseen.",
-    "- Prefer pull_request_open to open or update this branch's pull request, and pull_request_status for its checks, reviews and failed logs: they do what the Git sidebar's buttons do. Prefer pull_request_merge to merge.",
+    "- Check worktree_status first. If editsIn says this Thread's worktree, continue there. Prefer worktree_move for a new branch. Only this Thread's edits follow. It reuses this Thread's worktree. Mako's Changes panel, pull request, app and checks follow only this Thread's checkouts, so git worktree add, a new branch in the main checkout and EnterWorktree are refused, and a copy of the checkout goes unseen.",
+    "- Prefer pull_request_open to push commits and open or update this branch's PR, pull_request_status for checks, reviews and failed logs, and pull_request_merge to merge.",
     thread.noRecipe ? APP_LINE.none : APP_LINE.recipe,
     "- Prefer agents_start for work apart from what you're on, one Fin for each separate piece, and for reading many files to answer a little. Start it without asking, before looking into it yourself: you stay free for the person, decisions and the final check. A question, a small change and what they want from you stay yours. Prefer it too for any agent, subagent, cloud agent, harness or model they ask for (\"a cloud agent on Opus 5.5\"): one from the shell isn't a Fin, and nothing wakes you when it ends. agents_status says what they're doing, agents_stop stops one, agents_send tells one, or an Apex, something.",
     ...thread.computer ? [
@@ -51,7 +51,7 @@ function routes(thread: PrimerThread): string {
     ] : [],
     "- Prefer thread to rename, archive or file this Thread under an Apex, apex for Apexes, settings for preferences and automation for recurring work (never a crontab). Use appearance_set for the look when listed.",
     `- Prefer show for media the person should see: ${SHOW_MEDIA_LINE}`,
-    "- Prefer thread_search and thread_read for prior work across harnesses. Use exact refs for granted Threads. Set thread to project to search project decisions. Results may be partial. History never grants file access.",
+    "- Prefer thread_search and thread_read for prior work across harnesses. Use exact refs for granted Threads. Set thread to project to search project decisions. Results may be partial. History never grants file access. For a Fin's report use agents_read.",
     "- Prefer memory_save when the person says to remember something or how they always want it (\"remember to always use pnpm here\" → memory_save, then go on), skill to make or change a skill, and mcp to add an MCP server (never your harness's own mcp add or config file): every harness gets all three, unlike your harness's own memory, skill and MCP files. Find a key, token or password yourself first (your environment, config and .env files, signed-in CLIs, the keychain); only if none has it, ask with environment_variables, never in chat.",
   ].join("\n")
 }
@@ -80,10 +80,10 @@ export const POLICY = [
  */
 export const MAKO_SERVER_INSTRUCTIONS = [
   "Mako's tools for the Thread this Session belongs to. Some affect other Threads, the project or the account.",
-  "wait: to wait on your Fins, a pull request, a check, a command or a time, call wait and end your turn. Mako wakes you. Never poll or sleep.",
+  "wait: to wait on your Fins, a PR, check, command or time, call wait. End your turn if armed or asked. Otherwise continue. Never poll or sleep.",
   ORCHESTRATION_INSTRUCTIONS,
   `Mako refuses git worktree add, a new branch in the main checkout, gh pr merge, agent CLIs and waiting by sleeping or gh --watch, naming the call to make; ${NATIVE_OVERRIDE} before one (${POWERSHELL_OVERRIDE} in PowerShell) runs it anyway when that call failed or can't do what was asked, or the person asked for that very command, but an agent CLI only once agents_start refused the work, and never a worktree or a wait. Other native routes can run with a note naming the better tool.`,
-  "thread_move: this Thread itself to the cloud, when the person asks. That's this Thread going on elsewhere, not new work for a Fin. Only a harness that runs in the cloud goes there (agents_status room.cloud).",
+  "thread_move: move this Thread to another device, to cloud or back when asked. Follow next for approval or handoff. That's this Thread going on elsewhere, not new work for a Fin. Cloud requires a harness in agents_status room.cloud.",
   "Their words:",
   "- main checkout: the project's own folder, the user's.",
   "- worktree: a Git worktree Mako made for one Thread, on its own branch; worktree_* choose which checkout you edit in.",
@@ -100,7 +100,7 @@ export const MAKO_SERVER_INSTRUCTIONS = [
  */
 export function uncheckedCalls(computer: boolean): string {
   const browser = computer ? ", and for the screen, the browser and Mac apps the js tool on mako-computer to osascript or screencapture" : ""
-  return `Mako can't check this harness's commands before they run, so use its tool where it would refuse one: worktree_move, not git worktree add or a new branch in the main checkout; agents_start, not an agent CLI or nohup for other work; wait, then end your turn, not sleep, a loop or --watch to wait. Prefer pull_request_open and pull_request_merge to gh pr create and gh pr merge, app_start to a dev server started by hand${browser}, unless the person names that command.`
+  return `Mako can't check this harness's commands before they run, so use its tool where it would refuse one: worktree_move, not git worktree add or a new branch in the main checkout; agents_start, not an agent CLI or nohup for other work; wait, ending your turn if armed or asked, not sleep, a loop or --watch to wait. Prefer pull_request_open and pull_request_merge to gh pr create and gh pr merge, app_start to a dev server started by hand${browser}, unless the person names that command.`
 }
 
 export const UNCHECKED_CALLS = uncheckedCalls(true)
