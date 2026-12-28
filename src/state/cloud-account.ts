@@ -210,7 +210,7 @@ export const cloudAccount = {
       const before = cloudAccountStore.get()
       const signIns = await getMako().cloudSignIns()
       const now = cloudAccountStore.get()
-      if (current() && before.account === now.account && before.signIns === now.signIns) cloudAccountStore.set({ signIns })
+      if (current() && now.busy !== "share-sign-ins" && before.account === now.account && before.signIns === now.signIns) cloudAccountStore.set({ signIns })
     } catch {
       // The section shows the share switch either way; its rows come with the next event.
     }
@@ -226,17 +226,27 @@ export const cloudAccount = {
     run("share-sign-ins", async () => {
       const before = cloudAccountStore.get().signIns
       const row = before?.offlineRenewals?.find((entry) => entry.approval === approval)
-      if (!before?.deviceSharing || !enrollment || before.enrollment !== enrollment || !row ||
-          row.enabled === enabled || (enabled && row.reconnect)) return
-      const result = await getMako().cloudSignInsOfflineRenewal(approval, enabled).catch(() => undefined)
+      if (!before?.deviceSharing || !enrollment || before.enrollment !== enrollment || !row) return
+      if (row.pending === "disable" || (enabled && row.reconnect)) return
+      if (row.pending === "enable" ? enabled : row.enabled === enabled) return
+      const pending: CloudSignInsState = {
+        ...before,
+        offlineRenewals: before.offlineRenewals?.map((entry) =>
+          entry === row ? { ...entry, pending: enabled ? "enable" : "disable" } : entry),
+      }
+      cloudAccountStore.set({ signIns: pending })
+      const bridge = getMako()
+      // The host may have saved the choice before the reply was lost. Read it back without replaying.
+      const result = await bridge.cloudSignInsOfflineRenewal(approval, enabled)
+        .catch(() => bridge.cloudSignIns("current").catch(() => undefined))
       // A host event can publish the new state before the call returns. Never roll it back.
-      if (cloudAccountStore.get().signIns !== before) return
+      if (cloudAccountStore.get().signIns !== pending) return
       if (!result || result.enrollment !== enrollment) {
         throw new Error("Mako couldn’t confirm offline renewal. Reopen Devices & sync to check the account.")
       }
       cloudAccountStore.set({ signIns: result })
       const updated = result.offlineRenewals?.find((entry) => entry.harness === row.harness && entry.account === row.account)
-      if (updated && !updated.reconnect && updated.enabled !== enabled) {
+      if (updated && !updated.pending && !updated.reconnect && updated.enabled !== enabled) {
         throw new Error("Offline renewal didn’t change. Check the account and try again.")
       }
     }),

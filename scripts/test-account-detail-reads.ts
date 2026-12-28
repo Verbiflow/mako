@@ -26,6 +26,7 @@ const renewal = { harness: "fixture", account: "work", approval: "fixture-choice
 const offered = { ...signIns, offlineRenewals: [renewal] }
 const approved = { ...signIns, offlineRenewals: [{ ...renewal, enabled: true }] }
 let renewalReply = async (): Promise<CloudSignInsState> => approved
+let saved: CloudSignInsState | undefined
 const choices: [string, boolean][] = []
 const bridge = {
   cloudSignInsOfflineRenewal: async (approval: string, enabled: boolean) => {
@@ -34,7 +35,12 @@ const bridge = {
   },
   cloudDevices: async () => { calls.devices++; return deviceReply ?? { devices: [device], current: device.id } },
   cloudBrowserSessions: async () => { calls.browsers++; if (browserFault !== undefined) throw browserFault; return [browser] },
-  cloudSignIns: async () => { calls.signIns++; return signIns },
+  cloudSignIns: async (mode?: "current") => {
+    calls.signIns++
+    if (!mode) return signIns
+    if (!saved) throw new Error("read unavailable")
+    return saved
+  },
   cloudSignInsShare: async (sharing: boolean, enrollment?: string) => {
     assert.equal(enrollment, device.id)
     calls.share++
@@ -167,7 +173,9 @@ try {
   assert.deepEqual(choices, [])
   cloudAccountStore.set({ signIns: offered })
   const enabling = enable()
-  assert.equal(cloudAccountStore.get().signIns, offered, "no optimistic approval")
+  const currentRow = () => cloudAccountStore.get().signIns?.offlineRenewals?.[0]
+  assert.equal(currentRow()?.enabled, false, "no optimistic approval")
+  assert.equal(currentRow()?.pending, "enable")
   await enable()
   await enabling
   assert.equal(cloudAccountStore.get().signIns, approved)
@@ -179,9 +187,28 @@ try {
   assert.equal(await enable(), false)
   assert.doesNotMatch(cloudAccountStore.get().failure?.message ?? "", /internal fixture/)
   assert.equal(cloudAccountStore.get().busy, undefined)
+  assert.equal(currentRow()?.pending, "enable", "a failed read cannot claim the change was rejected")
+  const beforeCancel = choices.length
+  await enable()
+  assert.equal(choices.length, beforeCancel, "a pending enable cannot be replayed")
+  saved = { ...offered, offlineRenewals: [{ ...renewal, pending: "disable" }] }
+  await cloudAccount.offlineRenewal(device.id, renewal.approval, false)
+  assert.deepEqual(choices.slice(beforeCancel), [[renewal.approval, false]], "cancel the unconfirmed request")
+  assert.equal(currentRow()?.pending, "disable")
+  assert.equal(cloudAccountStore.get().failure, undefined)
+  cloudAccountStore.set({ signIns: approved })
+  saved = { ...approved, offlineRenewals: [{ ...renewal, enabled: true, pending: "disable", reconnect: true }] }
+  await cloudAccount.offlineRenewal(device.id, renewal.approval, false)
+  assert.equal(currentRow()?.pending, "disable", "read back the saved withdrawal after a lost response")
+  assert.equal(currentRow()?.reconnect, true)
+  const attempts = choices.length
+  await cloudAccount.offlineRenewal(device.id, renewal.approval, false)
+  assert.equal(choices.length, attempts, "do not replay a pending withdrawal")
+  cloudAccountStore.set({ signIns: offered })
   renewalReply = async () => ({ ...approved, enrollment: "other" })
   assert.equal(await enable(), false)
-  assert.equal(cloudAccountStore.get().signIns, offered)
+  assert.equal(currentRow()?.pending, "enable", "another enrollment cannot settle this request")
+  cloudAccountStore.set({ signIns: offered })
   renewalReply = async () => approved
   const lateChoice = enable()
   const replaced = { ...offered, offlineRenewals: [{ ...renewal, approval: "replacement" }] }

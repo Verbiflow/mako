@@ -207,9 +207,10 @@ export function mockCloudAccount(emit: (event: HostEvent) => void, titleOf: (con
       key("devin", null, null),
     ]
   }
-  const renewals = () => [
-    { harness: "claude", account: "account-team", approval: "fixture-team", enabled: false, reconnect: false },
-    { harness: "codex", account: "personal", approval: "fixture-personal", enabled: false, reconnect: refused },
+  const pending = params.has("renewal-pending")
+  const renewals = (): NonNullable<CloudSignInsState["offlineRenewals"]> => [
+    { harness: "claude", account: "account-team", approval: "fixture-team", enabled: false, reconnect: false, ...(pending && { pending: "enable" }) },
+    { harness: "codex", account: "personal", approval: "fixture-personal", enabled: pending || refused, reconnect: refused, ...(pending && { pending: "disable" }) },
   ]
   const deviceSharing = params.has("sharing") && !params.has("unshared")
   let signIns: CloudSignInsState = {
@@ -280,8 +281,12 @@ export function mockCloudAccount(emit: (event: HostEvent) => void, titleOf: (con
     },
     cloudSignInsOfflineRenewal: async (approval: string, enabled: boolean) => {
       if (!signIns.deviceSharing || !signIns.offlineRenewals) return signIns
-      const offlineRenewals = signIns.offlineRenewals.map((row) =>
-        row.approval === approval && !row.reconnect ? { ...row, enabled, reconnect: !enabled } : row)
+      const offlineRenewals = signIns.offlineRenewals.map((row) => {
+        if (row.approval !== approval || row.pending === "disable" || (enabled && row.reconnect)) return row
+        const updated = { ...row, enabled, reconnect: !enabled && row.enabled }
+        delete updated.pending
+        return updated
+      })
       signIns = { ...signIns, offlineRenewals }
       return changed()
     },

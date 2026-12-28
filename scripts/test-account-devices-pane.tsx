@@ -485,7 +485,7 @@ accountsStore.set({ accounts: [
   { harness: "cursor", name: "work", email: "work@example.com", active: false },
   { harness: "cursor", name: "team", email: "team@example.com", active: true },
 ] })
-function accountPane(entitlements: string[], kind: "desktop" | "browser" = "desktop", kept: "keychain" | "fixture" = "keychain", deviceSharing = true) {
+function accountPane(entitlements: string[], kind: "desktop" | "browser" = "desktop", kept: "keychain" | "fixture" = "keychain", deviceSharing = true, pending = false) {
   cloudAccountStore.set({
     account: {
       cloud: "cloud.example.com",
@@ -496,8 +496,8 @@ function accountPane(entitlements: string[], kind: "desktop" | "browser" = "desk
       },
     },
     signIns: { sharing: true, enrollment: MAC, deviceSharing, offlineRenewals: [
-      { harness: "cursor", account: "work", approval: "opaque-work", enabled: false, reconnect: true },
-      { harness: "cursor", account: "team", approval: "opaque-team", enabled: true, reconnect: false },
+      { harness: "cursor", account: "work", approval: "opaque-work", enabled: false, reconnect: true, ...(pending && { pending: "enable" }) },
+      { harness: "cursor", account: "team", approval: "opaque-team", enabled: true, reconnect: false, ...(pending && { pending: "disable" }) },
     ], harnesses: [{ harness: "cursor", status: "sent", label: "Shared sign-in", expiresAt: null }] },
   })
   return renderToStaticMarkup(<TooltipProvider><AccountSection /></TooltipProvider>)
@@ -517,6 +517,13 @@ for (const entitlements of [[], ["cloud"]]) {
   for (const detail of ["also controls sharing with cloud Threads", "Shared sign-in", "Handing off"]) {
     assert.equal(text(pane).includes(detail), entitlements.includes("cloud"), detail)
   }
+  const waiting = accountPane(entitlements, "desktop", "keychain", true, true)
+  assert.match(text(waiting), /Waiting for Mako to confirm offline renewal/)
+  assert.match(text(waiting), /Waiting for Mako to confirm that renewal has stopped/)
+  assert.match(waiting, /Sign in again to .*? for work@example.com/)
+  assert.doesNotMatch(waiting, /aria-label="Offline renewal for/)
+  assert.match(waiting, /Cancel offline renewal request for [^"]+ · work@example.com/)
+  assert.equal(waiting.match(/Cancel offline renewal request/g)?.length, 1)
   const legacy = accountPane(entitlements, "desktop", "keychain", false)
   assert.doesNotMatch(legacy, /Offline renewal/)
   assert.match(legacy, /aria-label="Share agent accounts" aria-checked="false"/)

@@ -29,18 +29,38 @@ const login = async (sub: string) => writeFile(file, JSON.stringify({ tokens: { 
 let compatible = false
 let staged = 0
 let lost = true
+let failRead = false
+let failWrite = false
+let withdrawals = 0
+let legacyRenewals = false
 let mine: string | null = null
 let renewals: NonNullable<DeviceSignInsRead["renewals"]> = []
 let enrolled = "first"
+let machine = false
+let reachable = false
+let released = false
+const machineGrant = chainFingerprint(randomUUID())
 const forbidden = async (): Promise<never> => { throw new Error("Unexpected machine operation") }
 const make = () => new CloudSignInSync({
   accounts, capabilities, dataRoot, onChange: () => {},
   store: {
-    enrollment: () => enrolled, blocked: async () => "no-cloud",
-    list: forbidden, put: forbidden, remove: forbidden, putAccount: forbidden, removeAccount: forbidden,
-    share: forbidden, pull: forbidden, refresh: forbidden, join: forbidden, takeKey: forbidden, disconnect: forbidden,
-    deviceSignIns: async () => ({ mine, revision: mine, peers: [], ...(compatible && { renewals: structuredClone(renewals) }) }),
+    enrollment: () => enrolled, blocked: async () => machine ? undefined : "no-cloud",
+    list: async () => {
+      if (!reachable) throw new Error("Offline")
+      return { signIns: [], kept: released ? [] : [{
+        harness: "codex", source: "shared", mine: true, token: machineGrant, state: "connected",
+        label: null, expiresAt: null, connectedAt: "", refreshedAt: null, problem: null,
+      }] }
+    }, put: forbidden, remove: forbidden, putAccount: forbidden, removeAccount: forbidden,
+    share: forbidden, pull: forbidden, refresh: forbidden, join: forbidden, takeKey: forbidden, disconnect: async () => { released = true },
+    deviceSignIns: async known => {
+      if (failRead) throw new Error("Offline")
+      return { mine, revision: mine, peers: [], ...(compatible && known !== "mine" && { renewals: structuredClone(renewals) }) }
+    },
     publishDeviceSignIns: async write => {
+      if (!compatible && write.renewals !== undefined) legacyRenewals = true
+      if (failWrite) throw new Error("Not delivered")
+      if (write.renewals?.length === 0) withdrawals++
       assert.equal(write.expected, mine)
       assert.ok(!JSON.stringify(write.entries).match(/"refresh_token":"[^"]+"/))
       mine = write.revision
@@ -59,6 +79,7 @@ try {
   const enrollment = (await sync.check()).enrollment
   assert.ok(enrollment)
   assert.equal((await sync.share(true, enrollment)).offlineRenewals, undefined)
+  assert.equal(legacyRenewals, false)
   compatible = true
   const old = (await sync.check()).offlineRenewals?.[0]
   assert.ok(old && !old.enabled)
@@ -67,13 +88,22 @@ try {
   assert.equal(staged, 0)
   const choice = (await sync.check()).offlineRenewals?.[0]
   assert.ok(choice && !choice.enabled)
-  await sync.setOfflineRenewal(choice.approval, true)
+  failWrite = true
+  const requested = (await sync.setOfflineRenewal(choice.approval, true)).offlineRenewals?.[0]
+  assert.equal(staged, 0)
+  assert.ok(requested?.pending === "enable" && !requested.enabled)
+  sync.stop()
+  sync = make()
+  assert.equal((await sync.current()).offlineRenewals?.[0]?.pending, "enable")
+  failWrite = false
+  const uncertain = (await sync.check()).offlineRenewals?.[0]
+  assert.ok(uncertain?.pending === "enable" && !uncertain.enabled)
   assert.equal(staged, 1)
   assert.equal(renewals[0]?.state, "staged")
   sync.stop()
   sync = make()
   const active = (await sync.check()).offlineRenewals?.[0]
-  assert.ok(active?.enabled)
+  assert.ok(active?.enabled && !active.pending)
   assert.equal(staged, 1)
   assert.equal(renewals[0]?.state, "active")
   const current = () => readFile(file, "utf8")
@@ -91,17 +121,67 @@ try {
     clock.mock.restore()
   }
   assert.ok((await current()).includes(next))
+  const priorIdentity = renewals[0]!.entry.id
+  renewals[0]!.entry.id = randomUUID()
+  await sync.check()
+  assert.equal(withdrawals, 0)
+  assert.equal(renewals.length, 1)
+  renewals[0]!.entry.id = priorIdentity
   renewals[0]!.state = "held"
   const held = (await sync.check()).offlineRenewals?.[0]
   assert.ok(held?.reconnect)
-  await sync.setOfflineRenewal(held.approval, false)
+  failRead = true
+  const withdrawing = (await sync.setOfflineRenewal(held.approval, false)).offlineRenewals?.[0]
+  assert.ok(withdrawing?.enabled && withdrawing.pending === "disable" && withdrawing.reconnect)
+  sync.stop()
+  sync = make()
+  assert.equal((await sync.current()).offlineRenewals?.[0]?.pending, "disable")
+  failRead = false
+  failWrite = true
+  const refused = (await sync.check()).offlineRenewals?.[0]
+  assert.ok(refused?.enabled && refused.pending === "disable")
+  assert.equal(renewals.length, 1)
+  failWrite = false
+  lost = true
+  assert.equal((await sync.check()).offlineRenewals?.[0]?.pending, "disable")
   assert.equal(renewals.length, 0)
+  assert.equal(withdrawals, 1)
+  sync.stop()
+  sync = make()
+  assert.equal((await sync.current()).offlineRenewals?.[0]?.pending, "disable")
+  assert.equal((await sync.check()).offlineRenewals, undefined)
+  console.log("ok  pending choices survive failed reads, failed writes, lost replies and restart")
   await login("third")
   const prior = (await sync.check()).offlineRenewals?.[0]
   assert.ok(prior)
   enrolled = "another"
   await sync.setOfflineRenewal(prior.approval, true)
   assert.equal(staged, 1)
+  enrolled = "first"
+  const cancelling = (await sync.check()).offlineRenewals?.[0]
+  assert.ok(cancelling)
+  const beforeCancel = await current()
+  lost = true
+  const stagedChoice = (await sync.setOfflineRenewal(cancelling.approval, true)).offlineRenewals?.[0]
+  assert.ok(stagedChoice?.pending === "enable")
+  assert.equal(renewals[0]?.state, "staged")
+  await sync.setOfflineRenewal(stagedChoice.approval, false)
+  assert.equal(renewals.length, 0)
+  assert.ok(await current() === beforeCancel)
+  console.log("ok  cancelling an unconfirmed transfer keeps the original source login")
+  const again = (await sync.check()).offlineRenewals?.[0]
+  assert.ok(again)
+  assert.ok((await sync.setOfflineRenewal(again.approval, true)).offlineRenewals?.[0]?.enabled)
+  const globalBefore = withdrawals
+  failRead = true
+  await assert.rejects(sync.share(false), /Reconnect/)
+  sync.stop()
+  sync = make()
+  failRead = false
+  await sync.check()
+  assert.equal(withdrawals, globalBefore + 1, "mine-only read still withdraws known grants explicitly")
+  assert.equal(renewals.length, 0)
+  await sync.share(true, enrollment)
   sync.stop()
   const pending = chainFingerprint(randomUUID())
   const other = chainFingerprint(randomUUID())
@@ -113,6 +193,23 @@ try {
   await sync.current()
   assert.equal(capability.usageProbes?.mayRefresh?.(pending), false)
   assert.equal(capability.usageProbes?.mayRefresh?.(other), true)
+  sync.stop()
+  // The preceding successful machine listing cleared the transient offer. Only the
+  // fingerprint in the durable shared receipt identifies the still-owned login.
+  await writeFile(path, JSON.stringify({ ...saved, inStep: { codex: { token: machineGrant, at: new Date().toISOString() } } }))
+  machine = true
+  sync = make()
+  await assert.rejects(sync.share(false), /Reconnect/)
+  sync.stop()
+  sync = make()
+  await sync.check()
+  assert.equal(capability.usageProbes?.mayRefresh?.(machineGrant), false)
+  assert.equal(capability.usageProbes?.mayRefresh?.(other), true)
+  reachable = true
+  await sync.check()
+  assert.ok(released)
+  assert.equal(capability.usageProbes?.mayRefresh?.(machineGrant), true)
+  console.log("ok  machine ownership survives offline withdrawal and restart until disconnect")
   console.log("ok  explicit grant, old gateway, replacement, lost reply, restart, owner CAS, hold, withdrawal and enrollment")
 } finally {
   sync.stop()

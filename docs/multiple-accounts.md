@@ -616,6 +616,9 @@ can activate renewal. A device asking for access near or after expiry can now ge
 source is offline. The source checks both its local credential and the provider identity before applying
 renewed access on reconnect. No peer receives a refresh token.
 
-Turning renewal off withdraws the grant on the next successful publication. This can require a fresh
-sign-in because the local store no longer has a refresh token. If a refresh outcome is uncertain, the
+[Settings](offline-renewal.md) shows a pending change until a publication or a subsequent read
+confirms it, including after a restart. A staged grant cannot renew. Turning renewal off withdraws
+the grant on the next successful publication. This can require a fresh
+sign-in because the local store no longer has a refresh token.
+A machine grant stays reserved against local renewal throughout a pending withdrawal. If a refresh outcome is uncertain, the
 grant stays on hold. Sign in again to replace it. Older gateways continue with access-only sharing.

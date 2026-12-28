@@ -19,6 +19,12 @@ The host supplies the eligible rows and a separate opaque approval for each logi
 harness and account name to look up the label in Accounts. Only the approval and the requested switch
 value go back to the host. The enrollment, credentials and choice must still match there.
 
-Settings waits for host confirmation. A newer sign-in report supersedes a pending response. Changing
+Until Mako confirms a change, Settings replaces the switch with a waiting message.
+Choose **Cancel request** to withdraw an unconfirmed request to start renewal. While a request
+to stop renewal is pending, the service may still renew the account. A connection failure prompts a
+read of the saved choice without repeating the request. A pending choice can appear alongside **Sign
+in again** and remains pending until the host confirms the outcome.
+
+A newer sign-in report supersedes a pending response. Changing
 devices or signing out clears the previous enrollment’s rows. If a change cannot be confirmed, check
 the current switch in Devices & sync before deciding whether to try again.

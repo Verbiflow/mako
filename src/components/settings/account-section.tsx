@@ -344,6 +344,13 @@ function OfflineRenewals({ enrollment, rows, busy }: {
             <div className="min-w-0 flex-1">
               <div className="text-ui font-medium">{name}</div>
               <p className="text-label wrap-anywhere text-muted-foreground">{label}</p>
+              {row.pending ? (
+                <p role="status" className="mt-0.5 text-label text-muted-foreground">
+                  {row.pending === "enable"
+                    ? "Waiting for Mako to confirm offline renewal."
+                    : "Waiting for Mako to confirm that renewal has stopped. It may still renew this account."}
+                </p>
+              ) : null}
             </div>
             {row.reconnect ? (
               <Action tone="tonal" size="xs" disabled={busy || signingIn}
@@ -355,9 +362,18 @@ function OfflineRenewals({ enrollment, rows, busy }: {
                 Sign in again
               </Action>
             ) : null}
-            <Toggle label={`Offline renewal for ${name} · ${label}`} on={row.enabled}
-              disabled={busy || (!row.enabled && (row.reconnect || !account))}
-              onChange={() => void cloudAccount.offlineRenewal(enrollment, row.approval, !row.enabled)} />
+            {row.pending === "enable" ? (
+              <Action tone="tonal" size="xs" disabled={busy}
+                aria-label={`Cancel offline renewal request for ${name} · ${label}`}
+                onClick={() => void cloudAccount.offlineRenewal(enrollment, row.approval, false)}>
+                Cancel request
+              </Action>
+            ) : null}
+            {row.pending ? null : (
+              <Toggle label={`Offline renewal for ${name} · ${label}`} on={row.enabled}
+                disabled={busy || (!row.enabled && (row.reconnect || !account))}
+                onChange={() => void cloudAccount.offlineRenewal(enrollment, row.approval, !row.enabled)} />
+            )}
           </ListCardRow>
         )
       })}
