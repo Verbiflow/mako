@@ -1,8 +1,8 @@
 import assert from "node:assert/strict"
 import { randomUUID } from "node:crypto"
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs"
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
-import { join } from "node:path"
+import { dirname, join } from "node:path"
 import { LOSS_HEAD, notesAfterLoss, parseSharedNotes, withSharedNotes } from "@mako/host/contracts/shared-notes"
 import { CONTEXT_COMPACTED } from "@mako/sessions/events"
 import { conversationGateAnswer, PendingNotes } from "@mako/host/harnesses/call-gate"
@@ -117,13 +117,42 @@ try {
   assert.deepEqual(await conversationGateAnswer("hook", { hookEventName: "PostInvocation", ...named }, context), { injectSteps: [{ systemMessage: { systemMessage: "kept" } }] })
   // Going on in another harness, it hears all of them with its first message there, but not that message itself.
   const requests = ["Keep the old exports until the spring.", "Go on over there with the exports."].map((text, index): LiveRequest => ({ id: `r${index}`, text, attachments: [], status: index ? "dispatching" : "completed", createdAt: index, actor: { kind: "person", principal: PrincipalIdSchema.parse(randomUUID()) } }))
-  const moving = new KeptNotes({ notes: new LeadNotes(join(root, "moved")), threadOf: () => "6c6a04b2-8dc7-4fb5-b206-9f8383cbdd1c", snapshot: () => ({ requests }), ledBy: () => false, pullsOf: () => [], now: () => 1 })
-  moving.prompted("c", "claude")
+  const notes = new LeadNotes(join(root, "moved"))
+  const thread = randomUUID()
+  const restart = () => new KeptNotes({ notes, threadOf: () => thread, snapshot: () => ({ requests }), ledBy: () => false, pullsOf: () => [], now: () => 1 })
+  restart().prompted("c", "claude")
+  const moving = restart()
   assert.equal(moving.take("c"), undefined)
   moving.prompted("c", "codex")
-  const there = moving.take("c")
+  const there = restart().take("c", "first")
   assert.match(there!, /person: Keep the old exports until the spring\./)
   assert.ok(!there!.includes("over there"))
+  assert.match(there!, /harness changed/)
+  assert.ok(!there!.includes(LOSS_HEAD))
+  const folder = dirname(notes.path(thread))
+  const state = readdirSync(folder).find((file) => file.startsWith(".kept-"))
+  assert.ok(state)
+  assert.ok(!readFileSync(join(folder, state), "utf8").includes("old exports"))
+  assert.equal(restart().take("another"), undefined)
+  const retry = restart()
+  assert.equal(retry.take("c", "first"), undefined)
+  retry.prompted("c", "codex")
+  assert.equal(retry.take("c", "retry"), there, "an unanswered attempt is retried")
+  retry.answered("c", "first")
+  assert.equal(restart().take("c", "next"), there, "a late answer cannot retire the retry")
+  restart().answered("c", "next")
+  assert.equal(restart().take("c"), undefined)
+  restart().compacted("c", "said")
+  const compacted = restart().take("c", "older")
+  assert.ok(compacted?.includes(LOSS_HEAD))
+  restart().compacted("c", "said")
+  restart().answered("c", "older")
+  assert.equal(restart().take("c", "newer"), compacted)
+  restart().answered("c", "newer")
+  assert.equal(restart().take("c"), undefined)
+  restart().compacted("c", "said")
+  rmSync(notes.path(thread))
+  assert.equal(restart().take("c"), undefined, "removing the file withdraws pending lines")
   assert.deepEqual(GROK_CALL_HOOKS.withWords!({}, "kept"), { additionalContext: "kept" })
   assert.deepEqual(GROK_CALL_HOOKS.withWords!({ additionalContext: "a route" }, "kept"), { additionalContext: "a route\n\nkept" })
   await world.close()

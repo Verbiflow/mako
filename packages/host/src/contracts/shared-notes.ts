@@ -182,10 +182,10 @@ export const LOSS_HEAD = "From Mako: your context was compacted, and its summary
  * and loses what the one before it held (a third by the second). `after` holds its pull requests, each said with how it
  * stands now (`stateOf`), which no summary knows.
  */
-export function notesAfterLoss(before: string | undefined, after: string | undefined, path: string, stateOf: (ref: string) => string | undefined): string {
-  const pulls = after ? parseSharedNotes(after).filter((note) => note.kind === "pulls").slice(-LOSS_PULLS) : []
-  const said = before ? parseSharedNotes(before).filter((note) => note.kind !== "pulls" && note.kind !== "files") : []
-  const pullLines = pulls.map((note) => {
+export function notesAfterLoss(before: string | undefined, after: string | undefined, path: string, stateOf: (ref: string) => string | undefined, reason: "compaction" | "switch" = "compaction", eligible: (note: SharedNote) => boolean = () => true): string {
+  const heading = reason === "switch" ? "From Mako: your harness changed. The excerpt may lack these earlier notes from this Thread. Where two differ, the later one holds:" : LOSS_HEAD
+  const said = parseSharedNotes(before ?? "").filter((note) => note.kind !== "pulls" && note.kind !== "files" && eligible(note))
+  const pullLines = parseSharedNotes(after ?? "").filter((note) => note.kind === "pulls" && eligible(note)).slice(-LOSS_PULLS).map((note) => {
     const state = stateOf(note.text.split(" ")[0]!)
     return `- ${note.text}${state ? ` · ${state} now` : ""}`
   })
@@ -198,7 +198,7 @@ export function notesAfterLoss(before: string | undefined, after: string | undef
     left -= length
   }
   if (!kept.length && !pullLines.length) return ""
-  return [LOSS_HEAD, ...kept.reverse().map(datedLine), ...pullLines, `All of it: ${path}`].join("\n")
+  return [heading, ...kept.reverse().map(datedLine), ...pullLines, `All of it: ${path}`].join("\n")
 }
 
 function datedLine(note: SharedNote): string {
