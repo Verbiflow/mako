@@ -144,6 +144,9 @@ On refresh the receiver shares unchanged chunks with the previous in-memory view
 same Session if its manifest is still saved. Each byte range must match the new manifest
 by position and hash. The new view reads its own header and indexes only the tail on
 open. A window paging back through the previous view keeps its original lines.
+If the store evicted a view still in memory, an unchanged head restores the held
+bytes before saving its manifest again. A newer demand supersedes an outstanding
+background check, including one that falls back to its old copy offline.
 Even when several opens
 share a timestamp, the reader holds at most three views in memory and keeps
 at most eight manifests, reserving space for the latest open first.

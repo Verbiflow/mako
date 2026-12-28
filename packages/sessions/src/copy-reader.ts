@@ -210,6 +210,8 @@ export interface CopyScan {
   suffix: Uint8Array
 }
 
+type BackgroundCheck = { writing?: Promise<void> }
+
 type Held = { copy: HeldCopy | null; readAt: number }
 
 export class CopyReader {
@@ -219,6 +221,7 @@ export class CopyReader {
   readonly #digest: (bytes: Uint8Array) => Promise<string>
   readonly #held = new Map<string, Held>()
   readonly #reading = new Map<string, { answer: Promise<HeldCopy | null>; minimum?: number }>()
+  readonly #checks = new Map<string, BackgroundCheck>()
   readonly #reads = new Map<string, CopyRead>()
 
   constructor(options: CopyReaderOptions) {
@@ -302,6 +305,13 @@ export class CopyReader {
 
   async #read(key: string, device: string, harness: string, nativeId: string, fresh: boolean): Promise<HeldCopy | null> {
     const began = this.#now()
+    // Supersede the old check without waiting for its network request. If it already
+    // started publishing, finish that write before reading the same key again.
+    const checking = this.#checks.get(key)
+    if (checking) {
+      this.#checks.delete(key)
+      if (checking.writing) await checking.writing.catch(() => undefined)
+    }
     const held = this.#held.get(key)?.copy
     const kept = held?.manifest ?? (await this.#store.manifest(key))
     // Opened from the store at once, where a newer one can be said once the account's word comes: a phone opening a
@@ -312,11 +322,16 @@ export class CopyReader {
         return undefined
       })
       if (opened) {
-        void this.#fromAccount(key, device, harness, nativeId, kept, this.#now())
+        const check: BackgroundCheck = {}
+        this.#checks.set(key, check)
+        void this.#fromAccount(key, device, harness, nativeId, kept, this.#now(), check)
           .then((copy) => {
-            if (copy?.manifest.chunks !== opened.manifest.chunks) this.#options.changed?.(device, harness, nativeId)
+            if (this.#checks.get(key) === check && copy?.manifest.chunks !== opened.manifest.chunks) this.#options.changed?.(device, harness, nativeId)
           })
           .catch((error: Error) => this.#log("warn", "a kept copy couldn't be checked against the account's", { device, harness, nativeId, error: error.message }))
+          .finally(() => {
+            if (this.#checks.get(key) === check) this.#checks.delete(key)
+          })
         return opened
       }
     }
@@ -340,7 +355,7 @@ export class CopyReader {
   }
 
   /** The copy as the account holds it now; `kept`, what this store last read, answers when the account doesn't. */
-  async #fromAccount(key: string, device: string, harness: string, nativeId: string, kept: CopyManifest | undefined, began: number): Promise<HeldCopy | null> {
+  async #fromAccount(key: string, device: string, harness: string, nativeId: string, kept: CopyManifest | undefined, began: number, check?: BackgroundCheck): Promise<HeldCopy | null> {
     let manifest: CopyManifest | null
     let via: CopyRead["via"]
     let error: string | undefined
@@ -362,27 +377,30 @@ export class CopyReader {
       via = "kept"
       error = failure instanceof Error ? failure.message : String(failure)
     }
+    if (check && this.#checks.get(key) !== check) return null
     if (!manifest) {
       this.#remember(key, { copy: null, readAt: this.#now() })
       this.#log("info", "a copy was asked for that the account doesn't hold", { device, harness, nativeId, via })
       return null
     }
     const held = this.#held.get(key)?.copy
-    let copy: HeldCopy
-    if (held && held.manifest.through === manifest.through && held.manifest.chunks === manifest.chunks) copy = held
-    else {
-      // A large Session opened elsewhere in the window can evict the saved manifest before
-      // the in-memory view. In that case refill storage too so the new copy opens offline.
-      const previous = held && (await this.#store.manifest(key))?.chunks === held.manifest.chunks ? held : undefined
-      copy = new HeldCopy(manifest, hashes => this.#chunks(remote, hashes),
-        (level, message, fields) => this.#log(level, message, { device, harness, nativeId, ...fields }), previous)
-    }
+    const saved = held && (await this.#store.manifest(key))?.chunks === held.manifest.chunks
+    const copy = held && held.manifest.through === manifest.through && held.manifest.chunks === manifest.chunks
+      ? held
+      : new HeldCopy(manifest, hashes => this.#chunks(remote, hashes),
+        (level, message, fields) => this.#log(level, message, { device, harness, nativeId, ...fields }), saved ? held : undefined)
+    // A larger copy can evict the saved manifest while its view is still open. A
+    // same-version refresh must put its bytes back before another refresh can reuse it.
+    if (copy === held && !saved) await copy.restore(this.#store)
     const fetched = { chunks: 0, bytes: 0 }
     copy.counting(fetched)
     await copy.ready()
     copy.counting(undefined)
+    if (check && this.#checks.get(key) !== check) return null
     this.#remember(key, { copy, readAt: this.#now() })
-    await this.#keep(key, { ...manifest, readAt: this.#now() })
+    const writing = this.#keep(key, { ...manifest, readAt: this.#now() })
+    if (check) check.writing = writing
+    await writing
     const read: CopyRead = { device, harness, nativeId, via, through: manifest.through, size: manifest.size, chunks: copy.chunkCount, fetched: fetched.chunks, fetchedBytes: fetched.bytes, ms: this.#now() - began, at: this.#now(), ...trace.correlationId && { correlationId: trace.correlationId }, ...error && { error } }
     this.#reads.set(key, read)
     this.#log(via === "kept" ? "warn" : "info", via === "kept" ? "a copy was read from what this device kept: the account didn't answer" : "a copy was read", { ...read })
@@ -556,6 +574,18 @@ export class HeldCopy {
   /** Whether every chunk is held: all paging back and reading offline need. */
   get whole(): boolean {
     return this.#from === 0
+  }
+
+  /** Restores only chunks this view already holds, including when the account is offline. */
+  async restore(store: CopyStore): Promise<void> {
+    for (let start = 0; start < this.#bodies.length; start += FILL_CHUNKS) {
+      const chunks = new Map<string, Uint8Array>()
+      for (let i = start; i < Math.min(start + FILL_CHUNKS, this.#bodies.length); i++) {
+        const body = this.#bodies[i]
+        if (body) chunks.set(this.#hashes[i]!, body)
+      }
+      if (chunks.size) await store.keepChunks(chunks)
+    }
   }
 
   /** Counts what the reads from now fetch, into `into`; undefined stops. */

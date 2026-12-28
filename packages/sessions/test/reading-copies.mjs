@@ -447,6 +447,48 @@ function watched(remote) {
   return { proxy, asked }
 }
 
+test("a late background check cannot replace a demanded copy, even when the check loses its link", async () => {
+  for (const outcome of ["old", "offline", "missing"]) {
+    const store = new MemoryCopyStore()
+    const bodies = new Map()
+    const head = through => {
+      const header = { copy: 1, harness: "claude", nativeId: "session", translator: "t", total: 1, stamp: String(through), at: through }
+      const body = Buffer.from(JSON.stringify(header) + "\n" + JSON.stringify(turn(through)) + "\n")
+      const hash = createHash("sha256").update(body).digest("hex")
+      bodies.set(hash, { hash, body, codec: 0, size: body.length })
+      return { through, units: [{ key: "session.copy", versions: [{ kind: "replace", size: body.length, chunks: hash }] }] }
+    }
+    const stale = head(2)
+    await store.keepChunks(new Map([...bodies].map(([hash, chunk]) => [hash, chunk.body])))
+    const delayed = Promise.withResolvers()
+    const remote = { head: async () => head(1), readChunks: async hashes => hashes.map(hash => bodies.get(hash)) }
+    const changed = []
+    const reader = () => new CopyReader({ store, remote: () => remote, decode: frame => frame, changed: () => changed.push(true) })
+    const open = (from, how) => from.open("studio", "claude", "session", how)
+    const first = await open(reader())
+    remote.head = () => delayed.promise
+    const current = reader()
+    assert.equal((await open(current)).manifest.through, 1)
+    remote.head = async () => head(3)
+    assert.equal((await open(current, { minimum: 3 })).manifest.through, 3)
+    if (outcome === "offline") delayed.reject(new Error("offline"))
+    else delayed.resolve(outcome === "old" ? stale : null)
+    await new Promise(resolve => setImmediate(resolve))
+    assert.equal((await open(current)).manifest.through, 3)
+    assert.equal(current.reads()[0].through, 3)
+    assert.equal((await store.manifests())[0][1].through, 3)
+    assert.deepEqual(changed, [])
+    assert.equal((await store.chunks(versionChunks(first.manifest))).size, 1, "replacement cannot retire bytes shared with other readers")
+
+    const [[key, manifest]] = await store.manifests()
+    await store.forget([key], versionChunks(manifest))
+    remote.head = remote.readChunks = async () => { throw new Error("offline") }
+    await open(current, { fresh: true })
+    const reopened = await open(reader(), { fresh: true })
+    assert.deepEqual((await reopened.read()).entries, [turn(3)], "same head restores the evicted bytes before publishing its manifest")
+  }
+})
+
 test("opening Sessions in the same millisecond respects both cache bounds and keeps the newest", async () => {
   const store = new MemoryCopyStore()
   let heads = 0
@@ -559,6 +601,13 @@ test("every device reads a copy the same way: its current versions at once, the 
     assert.equal(await phone.open("d-studio", "claude", "s-1"), copy, "unchanged, the copy already held")
     assert.deepEqual([asked.head, asked.hashes], [2, hashes])
 
+    // A larger Session evicted this saved copy while the window held it. If the same
+    // head reinstates only the manifest, the next refresh can leave all shared bytes missing.
+    const [[savedKey]] = await store.manifests()
+    await store.forget([savedKey], versionChunks(copy.manifest))
+    assert.equal(await phone.open("d-studio", "claude", "s-1", { fresh: true }), copy)
+    assert.equal(asked.hashes, hashes)
+
     // Its next turn: a new version, read from the chunks it doesn't have yet.
     entries.push(turn(1000))
     stamp = "n:2"
@@ -589,6 +638,7 @@ test("every device reads a copy the same way: its current versions at once, the 
     const offline = await reader().open("d-studio", "claude", "s-1")
     assert.equal((await offline.page(undefined, 1)).entries[0].id, "e-1000")
     assert.equal(offline.manifest.through, next.manifest.through)
+    assert.deepEqual((await offline.read()).entries, entries, "all shared chunks survived eviction, refresh and offline restart")
     asked.down = false
 
     // A chunk that isn't what its hash says is refused, never kept or drawn.
