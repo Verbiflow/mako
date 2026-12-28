@@ -23,7 +23,7 @@
 //                                       fits the box: a video's poster, with no FFmpeg; exits 0 once it is written.
 //                                       With `--picture last`, the last one, once its input ends.
 //   mako-video composite [options]      a recording's own H.264 under the transparent pictures on its input (its pointer):
-//                                       each 'F' RGBA picture is drawn over the newest 'V' unit decoded before it
+//                                       each 'F' sprite layout or RGBA sheet is drawn over the newest 'V' unit decoded before it
 //   options: --fps N (30)  --bitrate BPS (from the size)  --box WxH (none)  --keyint N (0: only when asked)
 //            --quality Q (0–100: a constant quantizer for recordings, instead of a bitrate)  --threads N (from the size)
 //            --content screen (OpenH264's screen-content tools: fewer bits, more CPU; default camera)
@@ -42,11 +42,11 @@
 //   'K' (0)    the next unit is a key frame, of the picture shown now if nothing changes
 //   'B' (4)    the viewers' box: u16 width, u16 height; 0 0 for the source's own size
 //   'R' (4)    the bitrate, u32 bits a second
-//   'F' (13+)  a picture (frames and draw): u8 format (0 JPEG, 1 RGB, 2 RGBA), u32 sequence, f64 capture time in ms
+//   'F' (13+)  a picture (frames, draw and composite): u8 format (0 JPEG, 1 RGB, 2 RGBA), u32 sequence, f64 capture time in ms
 //              since 1970, then for RGB and RGBA u16 width and u16 height, then the bytes. Format 3 is a recording's
 //              picture to compose from its screencast's JPEG and the sprites it was given, format 4 the last picture
 //              again at a later time (native/video-composite/composite.h)
-//   'S', 'X'   frames and draw: a sprite for composed pictures kept, and let go (composite.h)
+//   'S', 'X'   frames, draw and composite: a sprite for composed pictures kept, and let go (composite.h)
 //   'V' (3+)   composite only: one unit of the video underneath, u16 avcC length, the avcC (a key unit's), then the
 //              unit as length-prefixed NAL units, as a ControlVideoPacket carries them
 // The end of stdin ends it. A source that went away ends it with "ended: <why>" on stderr; the last line on stderr is
@@ -1228,28 +1228,42 @@ static int write_poster(void) {
   return 0;
 }
 
-/** An RGBA picture drawn over the newest decoded unit, scaled to the picture's size, and encoded at its time. */
+/** Draw placements or an older host's RGBA sheet over the newest decoded unit at the requested size. */
 static int composite(const uint8_t *body, uint32_t length) {
-  if (length < 17 || body[0] != 2) return -1;
-  uint32_t frame_sequence = get32(body + 1);
-  uint64_t bits = 0;
-  for (int i = 0; i < 8; i++) bits = bits << 8 | body[5 + i];
-  double captured_at;
-  memcpy(&captured_at, &bits, 8);
-  int width = body[13] << 8 | body[14], height = body[15] << 8 | body[16];
-  body += 17;
-  length -= 17;
-  if (!width || !height || (size_t)width * height * 4 != length) return -1;
+  if (length < 17) return -1;
+  mv_picture picture;
+  if (body[0] == 3) {
+    if (mv_picture_read(body, length, &picture) || picture.jpeg_length) return -1;
+  } else if (body[0] == 2) {
+    picture.sequence = get32(body + 1);
+    uint64_t bits = 0;
+    for (int i = 0; i < 8; i++) bits = bits << 8 | body[5 + i];
+    memcpy(&picture.captured_at, &bits, sizeof bits);
+    picture.width = body[13] << 8 | body[14];
+    picture.height = body[15] << 8 | body[16];
+    if ((size_t)picture.width * picture.height * 4 != length - 17) return -1;
+  } else {
+    return -1;
+  }
+  // OpenH264 may need more units before it has a picture for a stream with reordered frames.
   if (!base) return 0;
+  int width = picture.width, height = picture.height;
+  if (!width || !height || width > LIMIT * 2 || height > LIMIT * 2) return -1;
   size_t size = (size_t)width * height * 4;
   if (base_scaled_capacity < size) base_scaled = realloc(base_scaled, base_scaled_capacity = size);
-  if (overlay_capacity < size) overlay = realloc(overlay, overlay_capacity = size);
-  ARGBScale(base, base_width * 4, base_width, base_height, base_scaled, width * 4, width, height, kFilterBox);
-  // libyuv blends a premultiplied foreground over the background: R,G,B,A bytes to B,G,R,A, then premultiplied.
-  ABGRToARGB(body, width * 4, overlay, width * 4, width, height);
-  ARGBAttenuate(overlay, width * 4, overlay, width * 4, width, height);
-  ARGBBlend(overlay, width * 4, base_scaled, width * 4, base_scaled, width * 4, width, height);
-  return encode_argb(base_scaled, width * 4, width, height, frame_sequence, captured_at);
+  if (!base_scaled || ARGBScale(base, base_width * 4, base_width, base_height, base_scaled, width * 4, width, height, kFilterBox))
+    return -1;
+  if (body[0] == 3) {
+    if (mv_blend(&picture, base_scaled, width * 4)) return -1;
+  } else {
+    if (overlay_capacity < size) overlay = realloc(overlay, overlay_capacity = size);
+    if (!overlay) return -1;
+    // libyuv blends a premultiplied foreground over the background: R,G,B,A bytes to B,G,R,A, then premultiplied.
+    ABGRToARGB(body + 17, width * 4, overlay, width * 4, width, height);
+    ARGBAttenuate(overlay, width * 4, overlay, width * 4, width, height);
+    ARGBBlend(overlay, width * 4, base_scaled, width * 4, base_scaled, width * 4, width, height);
+  }
+  return encode_argb(base_scaled, width * 4, width, height, picture.sequence, picture.captured_at);
 }
 
 /** Runs every complete command read so far; returns -1 to stop. */
@@ -1282,9 +1296,9 @@ static int commands(void) {
       set_bitrate(get32(body));
     } else if (type == 'F' && (options.source == FRAMES_SOURCE || options.source == DRAW_SOURCE)) {
       result = picture(body, length);
-    } else if (type == 'S' && (options.source == FRAMES_SOURCE || options.source == DRAW_SOURCE)) {
+    } else if (type == 'S' && (options.source == COMPOSITE_SOURCE || options.source == FRAMES_SOURCE || options.source == DRAW_SOURCE)) {
       if (mv_sprite_put(body, length)) result = refuse("A sprite was malformed or past the limits");
-    } else if (type == 'X' && (options.source == FRAMES_SOURCE || options.source == DRAW_SOURCE)) {
+    } else if (type == 'X' && (options.source == COMPOSITE_SOURCE || options.source == FRAMES_SOURCE || options.source == DRAW_SOURCE)) {
       if (mv_sprite_release(body, length)) result = refuse("A sprite release was malformed");
     } else if (type == 'F' && options.source == COMPOSITE_SOURCE) {
       result = composite(body, length);
@@ -1345,9 +1359,9 @@ int main(int argc, char **argv) {
   int arg = 2;
   if (!strcmp(argv[1], "features")) {
 #ifdef MAKO_PORTAL
-    printf("{\"x11\":true,\"portal\":true,\"composite\":%d,\"reduce\":%d}\n", MV_COMPOSITE_VERSION, MV_COMPOSITE_REDUCE);
+    printf("{\"x11\":true,\"portal\":true,\"composite\":%d,\"reduce\":%d,\"overlay\":%d}\n", MV_COMPOSITE_VERSION, MV_COMPOSITE_REDUCE, MV_COMPOSITE_VERSION);
 #else
-    printf("{\"x11\":true,\"portal\":false,\"composite\":%d,\"reduce\":%d}\n", MV_COMPOSITE_VERSION, MV_COMPOSITE_REDUCE);
+    printf("{\"x11\":true,\"portal\":false,\"composite\":%d,\"reduce\":%d,\"overlay\":%d}\n", MV_COMPOSITE_VERSION, MV_COMPOSITE_REDUCE, MV_COMPOSITE_VERSION);
 #endif
     return 0;
   }
