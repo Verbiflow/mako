@@ -21,7 +21,7 @@ let told: ThreadMarkEntry[] | null = null
 function merge(byThread: Readonly<Record<string, ThreadMarkEntry>>, entries: readonly ThreadMarkEntry[]): Readonly<Record<string, ThreadMarkEntry>> {
   let next: Record<string, ThreadMarkEntry> | undefined
   for (const entry of entries) {
-    const current = byThread[entry.thread]
+    const current = (next ?? byThread)[entry.thread]
     if (marksNothing(entry)) {
       if (!current) continue
       next ??= { ...byThread }
@@ -35,7 +35,11 @@ function merge(byThread: Readonly<Record<string, ThreadMarkEntry>>, entries: rea
   return next ?? byThread
 }
 
+// Only the latest request may settle its optimistic mark, and only until the owner speaks.
+const pending = new Map<string, symbol>()
+
 export function applyThreadMarks(entries: readonly ThreadMarkEntry[]): void {
+  for (const entry of entries) pending.delete(entry.thread)
   told?.push(...entries)
   threadMarksStore.set((state) => ({ byThread: merge(state.byThread, entries) }))
 }
@@ -69,15 +73,25 @@ export async function markThreads(threads: readonly string[], change: ThreadMark
   const now = Date.now()
   applyThreadMarks(ids.map((thread) => changed(before[thread], thread, change, now)))
   if (!hasBridge()) return
+  const request = Symbol()
+  for (const thread of ids) pending.set(thread, request)
   const results = await Promise.allSettled(ids.map((thread) => getMako().markThread(crypto.randomUUID(), thread, change)))
-  const kept = results.flatMap((result) => (result.status === "fulfilled" ? [result.value] : []))
-  applyThreadMarks(kept)
-  const failed = ids.filter((_, index) => results[index]?.status === "rejected")
-  if (!failed.length) return
-  applyThreadMarks(failed.map((thread) => before[thread] ?? { thread, status: null, statusAt: null, by: null, unreadAt: null }))
-  const reason = results.find((result) => result.status === "rejected")
+  const failed: PromiseRejectedResult[] = []
+  const settled: ThreadMarkEntry[] = []
+  for (const [index, result] of results.entries()) {
+    const thread = ids[index]!
+    if (pending.get(thread) !== request) continue
+    if (result.status === "fulfilled") settled.push(result.value)
+    else {
+      failed.push(result)
+      settled.push(before[thread] ?? { thread, status: null, statusAt: null, by: null, unreadAt: null })
+    }
+  }
+  if (settled.length) applyThreadMarks(settled)
+  const reason = failed[0]
+  if (!reason) return
   toast.error(failed.length === 1 ? "The thread kept its mark" : `${failed.length} threads kept their marks`, {
-    description: reason?.status === "rejected" && reason.reason instanceof Error ? reason.reason.message : undefined,
+    description: reason.reason instanceof Error ? reason.reason.message : undefined,
   })
 }
 

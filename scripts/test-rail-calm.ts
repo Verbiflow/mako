@@ -18,7 +18,7 @@ import { HANDLE_ALPHABET, HANDLE_LENGTH, handleCode, threadCode } from "@mako/ho
 import { codeOfThread, handleOfThread, handleSearchKey } from "@/lib/thread-handle"
 import { fuzzy } from "@/lib/fuzzy"
 import { JUMP_HINT_MS, jumpHintsStart, jumpRow } from "@/components/rail/rail-keys"
-import { applyThreadMarks, splitDone, markedUnread, markThreads, readThreadMark, setWorkStatus, threadMarksStore } from "@/state/thread-marks"
+import { applyThreadMarks, loadThreadMarks, splitDone, markedUnread, markThreads, readThreadMark, setWorkStatus, threadMarksStore } from "@/state/thread-marks"
 
 /**
  * The calm rail's rules that hold without a window (project icons are `test-project-icons.ts`'s): a row's title tone, the GitHub owner a
@@ -230,6 +230,39 @@ assert.deepEqual(prefsStore.get().openApexes, ["apex-1"], "→ opens it")
 toggleApexOpen("apex-1")
 assert.deepEqual(prefsStore.get().openApexes, [], "← folds it again")
 assert.equal(finNeedsYou("Which group gets the build?"), "A Fin needs you: Which group gets the build?")
+
+const done = { thread: "boot", status: "done" as const, by: "person" as const, statusAt: 1, unreadAt: null }
+const cleared = { ...done, status: null, by: null, statusAt: null }
+const writes: Array<ReturnType<typeof Promise.withResolvers<typeof done | typeof cleared>>> = []
+Object.assign(globalThis, { window: { mako: {
+  threadMarks: async () => [],
+  markThread: () => {
+    const write = Promise.withResolvers<typeof done | typeof cleared>()
+    writes.push(write)
+    return write.promise
+  },
+} } })
+try {
+  const boot = loadThreadMarks()
+  applyThreadMarks([done])
+  applyThreadMarks([cleared])
+  await boot
+  assert.equal(threadMarksStore.get().byThread.boot, undefined, "Done then clear during initial load")
+  const first = setWorkStatus("boot", "done")
+  const second = setWorkStatus("boot", null)
+  writes[1]!.resolve(cleared)
+  await second
+  writes[0]!.resolve(done)
+  await first
+  assert.equal(threadMarksStore.get().byThread.boot, undefined, "an older reply cannot restore Done")
+  const failed = setWorkStatus("boot", "done")
+  applyThreadMarks([{ ...done, status: "in-review" }])
+  writes[2]!.reject(new Error("refused"))
+  await failed
+  assert.equal(threadMarksStore.get().byThread.boot?.status, "in-review", "a late refusal cannot roll back an owner event")
+} finally {
+  Reflect.deleteProperty(globalThis, "window")
+}
 
 // A folder without a stable Session stays local.
 const sent: Array<[string, readonly string[]]> = []
