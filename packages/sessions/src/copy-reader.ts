@@ -1,6 +1,6 @@
 import { z } from "zod"
 import type { GatewayCallTrace } from "@mako/protocol/gateway-http"
-import { currentVersions, RECORD_ASK_HASHES, versionChunks, type RecordRemote, type RecordUnit } from "@mako/protocol/records"
+import { CopyBindingSchema, currentVersions, RECORD_ASK_HASHES, versionChunks, type RecordRemote, type RecordUnit } from "@mako/protocol/records"
 import { EntrySchema, type Entry } from "./entries.js"
 
 /**
@@ -23,6 +23,7 @@ export const COPY_FORMAT = 1
 /** A copy's first line: what it's a copy of, drawn by which decoder build, from which state of its records, and when. */
 export const CopyHeaderSchema = z.lazy(() => z.object({
   copy: z.literal(COPY_FORMAT),
+  display: CopyBindingSchema.optional(),
   harness: z.string(),
   nativeId: z.string(),
   title: z.string().optional(),
@@ -41,6 +42,7 @@ export type ReadCopy = { header: CopyHeader; entries: Entry[] }
 /** A run of a copy's entries ending before `before` (the newest when it isn't given), with the copy's header. */
 export const CopyPageSchema = z.lazy(() => z.object({
   header: CopyHeaderSchema,
+  through: z.number().int().nonnegative().optional(),
   entries: z.array(EntrySchema),
   start: z.number().int().nonnegative(),
   total: z.number().int().nonnegative(),
@@ -232,16 +234,21 @@ export class CopyReader {
    * copy this store kept answers, said so in its read (`via: "kept"`); with none kept the failure is thrown. Where the
    * reader can say a copy changed (`changed`), one this store kept answers first, and the account's is read after.
    */
-  open(device: string, harness: string, nativeId: string, how: { fresh?: boolean } = {}): Promise<HeldCopy | null> {
+  open(device: string, harness: string, nativeId: string, how: { fresh?: boolean; minimum?: number } = {}): Promise<HeldCopy | null> {
     const key = copyKey(device, harness, nativeId)
     const held = this.#held.get(key)
-    if (held && !how.fresh && this.#now() - held.readAt < READ_EVERY_MS) {
+    if (held && !how.fresh && (!how.minimum || (held.copy?.manifest.through ?? 0) >= how.minimum) && this.#now() - held.readAt < READ_EVERY_MS) {
       held.used = this.#now()
       return Promise.resolve(held.copy)
     }
     let reading = this.#reading.get(key)
+    // A head already in flight may have been taken before the commit. Join it, then share
+    // one more demand if it fell short. An unavailable account must never start a retry loop.
+    const minimum = how.minimum
+    if (reading && minimum) return reading.then(copy => (copy?.manifest.through ?? 0) >= minimum ? copy :
+      this.open(device, harness, nativeId, { fresh: true }))
     if (!reading) {
-      reading = this.#read(key, device, harness, nativeId, how.fresh ?? false).finally(() => this.#reading.delete(key))
+      reading = this.#read(key, device, harness, nativeId, how.fresh || !!minimum).finally(() => this.#reading.delete(key))
       this.#reading.set(key, reading)
     }
     return reading
@@ -360,7 +367,7 @@ export class CopyReader {
       return null
     }
     const held = this.#held.get(key)?.copy
-    const copy = held && held.manifest.chunks === manifest.chunks ? held : new HeldCopy(manifest, (hashes) => this.#chunks(remote, hashes), (level, message, fields) => this.#log(level, message, { device, harness, nativeId, ...fields }))
+    const copy = held && held.manifest.through === manifest.through && held.manifest.chunks === manifest.chunks ? held : new HeldCopy(manifest, (hashes) => this.#chunks(remote, hashes), (level, message, fields) => this.#log(level, message, { device, harness, nativeId, ...fields }))
     const fetched = { chunks: 0, bytes: 0 }
     copy.counting(fetched)
     await copy.ready()

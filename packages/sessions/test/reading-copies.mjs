@@ -351,6 +351,8 @@ test("another device reads a copy as it stands: the newest version, a page at a 
     const owner = new ReadingCopies(join(folder, "studio"), views, () => {}, { now: () => ownerNow, remote: () => remote })
     const scope = { sessions: [{ harness: "claude", nativeId: "s-1", path: "/rail/s-1.jsonl", thread: "t-1", busy: true, tier: "now" }], paused: false }
     const link = { id: "https://cloud.test/v1/devices/studio/records", base: "https://cloud.test/v1/devices/studio/records", authorization: "Bearer b" }
+    const display = { session: crypto.randomUUID(), tag: "b".repeat(64) }
+    scope.sessions[0].display = display
     owner.scope(scope)
     owner.link(link)
     await owner.settled()
@@ -374,6 +376,15 @@ test("another device reads a copy as it stands: the newest version, a page at a 
     assert.deepEqual(remote.versions.map((each) => each.version.kind), ["replace", "replace"], "a copy is taken whole each time, never as an append")
     now += 9_000
     assert.equal((await reader.page(link, "claude", "s-1", undefined, 10)).total, 250, "within 10 s of the last read: as it was")
+    assert.deepEqual(JSON.parse(remote.versions.at(-1).version.detail).display, display)
+    assert.deepEqual(newest.header.display, display)
+    const before = pulls
+    const both = await Promise.all([1, 2].map(() => reader.page(link, "claude", "s-1", undefined, 10, newest.through + 1)))
+    assert.deepEqual(both.map(page => page.total), [251, 251])
+    assert.equal(pulls, before + 1)
+    assert.ok(both[0].through > newest.through)
+    await reader.page(link, "claude", "s-1", undefined, 10, both[0].through)
+    assert.equal(pulls, before + 1, "a repeated notice uses the same copy")
     now += 1_000
     assert.equal((await reader.page(link, "claude", "s-1", undefined, 10)).total, 251, "then the newest")
     assert.equal(await reader.page(link, "claude", "nobody", undefined, 10), null)

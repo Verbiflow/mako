@@ -1313,14 +1313,14 @@
   },
   "syncd": {
     "versions": {
-      "PROTOCOL_VERSION": 37
+      "PROTOCOL_VERSION": 38
     },
-    "sha256": "be7b2fcdef36b7d83e80a2cbfd7547e03172ae50b9f3d6f7a900c0e9c6c78fce",
+    "sha256": "d92dfd1c17287846e315c94d067bd8512bfd46c2bcb69c3a90c660d9511aeb81",
     "keys": {
       "daemon-wire:frames.answers.CatalogSyncStatusSchema": "0853f0d7d2475690",
       "daemon-wire:frames.answers.ChildTranscriptsSchema": "f6bc93031e00a15c",
       "daemon-wire:frames.answers.ColdOutcomeList": "b4df24fb1bb73f80",
-      "daemon-wire:frames.answers.CopyPageSchema": "f8c363d86eea02ca",
+      "daemon-wire:frames.answers.CopyPageSchema": "dcc2d086d00daa5c",
       "daemon-wire:frames.answers.EntryOriginalSchema": "4dbcf26f0a1837e0",
       "daemon-wire:frames.answers.EntrySchema": "057eb18c7caa60fc",
       "daemon-wire:frames.answers.ForeignWritesSchema": "dd367ca6f95de978",
@@ -1361,20 +1361,15 @@
       "daemon-wire:frames.ops[9]": "35ff74aeea25311f",
       "daemon-wire:frames.requests.cold-records": "b819b4a3de55ea1b",
       "daemon-wire:frames.requests.copies": "5bbcb8c9abbd8970",
-      "daemon-wire:frames.requests.copy-page": "c406ffc4f83c9b74",
+      "daemon-wire:frames.requests.copy-page": "ee0ede8cef8aee99",
       "daemon-wire:frames.requests.originals": "5bbcb8c9abbd8970",
       "daemon-wire:frames.requests.receive-records": "f2aec8997aa1bd80",
       "daemon-wire:frames.requests.records": "5bbcb8c9abbd8970",
       "daemon-wire:frames.requests.send-records": "dfdc52cd607af5d8",
       "daemon-wire:frames.requests.stage-records": "4b4429c2053f6f3b",
-      "daemon-wire:frames.requests.sync-scope": "1b1164abbf0cce27",
+      "daemon-wire:frames.requests.sync-scope": "9c783b29df6532b1",
       "daemon-wire:frames.requests.verify-held": "41ff8f43291ea1d9"
     },
-    "compatibleChanges": [
-      {
-        "sha256": "be7b2fcdef36b7d83e80a2cbfd7547e03172ae50b9f3d6f7a900c0e9c6c78fce",
-        "reason": "The cold check's stamp fields (HeldQuery.known, ColdOutcome.stamp and unchanged) are optional, and each side's zod object drops keys it doesn't know; packages/sessions/test/cold-records.mjs, 'the cold check's stamp crosses builds either way', proves both directions."
-      }
-    ]
+    "compatibleChanges": []
   }
 }
