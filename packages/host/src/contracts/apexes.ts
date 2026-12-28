@@ -1137,7 +1137,7 @@ export interface RecalledMemory {
 }
 
 export type MemoryRecallResult =
-  | { outcome: "recalled"; memories: RecalledMemory[]; more?: number; next?: string }
+  | { outcome: "recalled"; files?: { scope: MemoryScope; path: string }[]; memories: RecalledMemory[]; more?: number; next?: string }
   | ApexRefused
 
 /** What each answer tells an agent to do next. */

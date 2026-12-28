@@ -871,3 +871,29 @@ captures, which the next start takes again from the harnesses' own files; a cras
   junction, and counts a file with several hard links once per walk, as `du` does. It leaves out what vanished or
   couldn't be read, and after five minutes it answers with what it has counted.
 - `usage/cold-records.ts`, `SessionCatalog.evictCold`: cold Threads' records.
+
+## Saved lessons
+
+Use `memory_recall` for the paths in the current Thread. The active account's rules folder holds
+`memory/you/MEMORY.md` and one `memory/<scope>/<folder hash>/MEMORY.md` per project scope
+(`you-folder` or `folder`). They stay outside the checkout. Standing rules stay separate.
+Each topic has one section, for example
+
+```md
+## Release notes
+
+Keep changes in chronological order.
+```
+
+Append a section, edit its body, or remove the whole section. Leave an empty file to clear it.
+Use unique headings of up to 80 characters and bodies of up to 600 characters. Escape a literal
+second-level heading in the body with `\## `. Use `memory_save` to create the first section.
+A missing, linked or malformed file blocks memory writes. A save based on a stale read fails
+so the caller can reread the file and apply the edit again.
+
+Old profiles keep their lessons in `rule-layers.json` until a memory changes. That write moves
+active text to Markdown. Version 2 of the index keeps topic hashes, identity, provenance, undo
+history and detached project data. Older hosts cannot read the upgraded index, including its
+standing rules. Keep the files and index together when backing up or restoring a profile.
+Account sync continues to exchange individual lessons through the existing rules service.
+Manual edits are visible on the next read and can sync on a later account check.

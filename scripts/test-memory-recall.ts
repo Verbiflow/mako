@@ -50,7 +50,7 @@ try {
   }
   assert.equal(recallMemories(full, { query: "ZZ" }).found.length, 0)
   const found = recallMemories(full, { query: "migrations rule" })
-  assert.equal(found.found[0]?.id, "folder-40", "the lesson past the cap is found first: the most specific scope, then the newest, winning a tie")
+  assert.equal(found.found[0]?.id, "folder-40", "the matching lesson is found first: the most specific scope, then the newest, winning a tie")
   assert.deepEqual(recallMemories(full, { query: "migrations", scope: "you" }).found.map((memory) => memory.id), ["you-40", "you-10"], "one scope")
   const limited = recallMemories(full, { query: "rule", limit: 3 })
   assert.equal(limited.found.length, 3)
@@ -144,7 +144,14 @@ try {
   assert.match(readFileSync(path, "utf8"), /Keep this edit/)
   assert.ok(reopened.forgetMemory(original.id))
   assert.doesNotMatch(readFileSync(path, "utf8"), /Reports/)
+  const local = accepted(reopened.saveMemory({ scope: "you-folder", folder, topic: "Palette", lesson: "Use green." }))
+  accepted(reopened.saveMemory({ scope: "folder", folder: join(root, "elsewhere"), topic: "Palette", lesson: "Use red." }))
+  const palette = accepted(await reopened.recall(caller, { query: "Palette" }))
+  assert.deepEqual(palette.memories.map(item => item.lesson), ["Use green."])
+  assert.deepEqual(palette.files, [{ scope: "you", path }, { scope: "you-folder", path: local.file }])
+  assert.deepEqual(accepted(await reopened.recall(caller, { scope: "folder" })).files, [])
   writeFileSync(path, "## Incomplete\n")
+  assert.ok("refused" in await reopened.recall(caller, {}))
   assert.equal(reopened.personRulesFile(), undefined, "a partial editor save must never become account deletions")
   assert.throws(() => reopened.saveMemory({ scope: "you", topic: "Other", lesson: "Safe" }))
   assert.equal(readFileSync(path, "utf8"), "## Incomplete\n")
@@ -153,7 +160,7 @@ try {
   assert.equal(service.standing(conversation, new Set())["rules:folder"], undefined, "no standing memory block")
   const recalled: MemoryRecallResult = await service.recall(caller, { query: "squash database changes" })
   const first = accepted(recalled).memories[0]!
-  assert.equal(first.topic, "migrations 40", "recall finds the lesson the note left out")
+  assert.equal(first.topic, "migrations 40", "explicit recall finds the lesson")
   assert.equal(first.lesson, SQUASH)
   assert.equal(first.saidBy, "agent")
   assert.equal(first.thread, "Fix the login crash", "with the Thread that saved it")
@@ -164,7 +171,7 @@ try {
   assert.equal(persons.quote, "migrations go in their own pull request, always", "with the person's own words")
   assert.equal(persons.inNote, undefined, "quoted lessons are also read on demand")
   assert.ok("refused" in await service.recall(caller, { query: "x".repeat(401) }), "a query is a few words")
-  console.log("ok  memory_recall finds a lesson past the note's cap, with who said it, when, and the Thread that saved it")
+  console.log("ok  memory_recall finds a saved lesson on demand, with who said it, when, and the Thread that saved it")
 
   // A merge is proposed, never saved; approved, the older lessons are kept and marked replaced.
   const ids = (["migrations 10", "migrations 40"] as const).map((topic) => service!.keptMemories().find((memory) => memory.topic === topic)!.id)

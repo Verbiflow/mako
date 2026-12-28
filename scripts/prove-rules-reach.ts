@@ -22,7 +22,7 @@ import { scriptedModel } from "./scripted-model.ts"
 import { scriptedWindsurf } from "./scripted-windsurf.ts"
 
 /**
- * The person's rules and a lesson that reach this Mac from their account reach every harness's model, on Mako's own
+ * The person's rules reach every harness's model while lessons stay available on demand, on Mako's own
  * pinned builds (`docs/pinned-harness-builds.md`), and an edit and a Forget made on another Mac reach the next turn.
  *
  * For each harness: a host of this checkout's build in a scratch home, its harness pointed at the scripted model (no
@@ -32,7 +32,7 @@ import { scriptedWindsurf } from "./scripted-windsurf.ts"
  * `GET`/`PATCH /v1/accounts/<id>/rules` as `@mako/protocol/account-rules` says (staging's answers are proven by
  * `prove-rules-account.ts`). This Mac's follow, the code its host runs every ten minutes, takes them into the host's
  * `rule-layers.json`; the host isn't signed in, so its own follow takes nothing. A Thread's first request to the model
- * must carry all four. Then the other Mac changes the project's rules and forgets the lesson; after this Mac's next
+ * must carry only the three rules. Then the other Mac changes the project's rules and forgets the lesson; after this Mac's next
  * follow, the Thread's next request carries the new rules and doesn't say the lesson again.
  *
  * Cursor's model sits behind Cursor's service, so it has no sealed run here, as in `harness:layer`.
@@ -149,7 +149,7 @@ interface Evidence {
   executable: string
   /** What the harness's processes ran from, as `ps` saw them under this proof: Mako's copy, or the proof fails. */
   ran: string[]
-  first: { you: boolean; youInProject: boolean; shared: boolean; lesson: boolean }
+  first: { you: boolean; youInProject: boolean; shared: boolean; lessonOmitted: boolean }
   /** `historyResent`: the request carried the first turn too, as Anthropic's and Gemini's wires do. */
   next: { sharedAfter: boolean; lessonNotSaidAgain: boolean; historyResent: boolean }
   ok: boolean
@@ -167,7 +167,7 @@ for (const harness of harnesses) {
   }
   const model = harness === "devin" ? await scriptedWindsurf({ reply, allowsMcp: true }) : await scriptedModel({ reply, answers: SCRIPTED_GETS, aside: "Rules proof" })
   const build = pinned.builds[harness]!
-  const row: Evidence = { harness, version: build.version, executable: build.executable, ran: [], first: { you: false, youInProject: false, shared: false, lesson: false }, next: { sharedAfter: false, lessonNotSaidAgain: false, historyResent: false }, ok: false }
+  const row: Evidence = { harness, version: build.version, executable: build.executable, ran: [], first: { you: false, youInProject: false, shared: false, lessonOmitted: false }, next: { sharedAfter: false, lessonNotSaidAgain: false, historyResent: false }, ok: false }
   let host: ReturnType<typeof startBenchHost> | undefined
   const watch = pinned.watch()
   try {
@@ -214,7 +214,7 @@ for (const harness of harnesses) {
     await call("mako:open-tab", { cwd: project })
     await call("mako:live-start", harness, project, { conversationId, modeId: MODES.get(harness) ?? accessModeId("full"), title: "Rules proof", initialRequest: { id: randomUUID(), text: `Say OK. RR-TURN-1-${harness}`, attachments: [] } })
     const first = await settled(`RR-TURN-1-${harness}`)
-    row.first = { you: first.includes(token(SAID.you)), youInProject: first.includes(token(SAID.youInProject)), shared: first.includes(token(SAID.shared)), lesson: first.includes(token(SAID.lesson)) }
+    row.first = { you: first.includes(token(SAID.you)), youInProject: first.includes(token(SAID.youInProject)), shared: first.includes(token(SAID.shared)), lessonOmitted: !first.includes(token(SAID.lesson)) }
 
     // The other Mac changes the project's rules and forgets the lesson; this Mac's next follow takes both.
     other.file.folders[other.folder] = { ...other.file.folders[other.folder], shared: SAID.sharedAfter, sharedAt: Date.now() }
@@ -247,7 +247,7 @@ for (const harness of harnesses) {
   evidence.push(row)
 }
 
-const report = { proof: "rules and a lesson from the account reach each harness's model, and an edit and a Forget reach its next turn", builds: pinned.folder, cursor: "no sealed run: its model is behind Cursor's service", harnesses: evidence }
+const report = { proof: "account rules reach each harness while lessons stay outside standing instructions", builds: pinned.folder, cursor: "no sealed run: its model is behind Cursor's service", harnesses: evidence }
 mkdirSync(resolve(out, ".."), { recursive: true })
 writeFileSync(out, `${JSON.stringify(report, null, 2)}\n`)
 for (const row of evidence)

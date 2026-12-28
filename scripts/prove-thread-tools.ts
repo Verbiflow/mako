@@ -27,8 +27,8 @@ import { openCodeStandIn } from "./scripted-harness-env.ts"
  * - `thread_search {thread: "project"}` finds words in another Thread of the same project, names it by its
  *   ID, `read` opens it, and another project's Thread stays out of reach;
  * - a turn that ends with a Fin started `wake: never` at work, and no wait, is told so once at its next turn's start;
- * - `memory_save` keeps the person's words and a decision, `replaces` an older lesson, and the next prompt's rules
- *   read the decision and never the replaced lesson.
+ * - `memory_save` keeps the person's words and a decision, `replaces` an older lesson, and explicit recall reads the
+ *   decision while standing rules include neither lesson.
  *
  *   npx tsx --tsconfig tsconfig.scripts.json scripts/prove-thread-tools.ts --root <empty folder> [--report <file>] [--keep]
  *
@@ -195,7 +195,9 @@ async function runProof() {
   const decided = await tool(lead, "memory_save", { scope: "folder", topic: "changelog", lesson: "One CHANGELOG.md at the root, per release.", kind: "decision", replaces: "release notes", clientKey: "m2" })
   check("a decision replaces the older lesson", decided.includes("\"superseded\":\"release notes\""), decided)
   const ruled = await say(lead, "What do the rules say?")
-  check("the next prompt reads the decision as decided", /- changelog: One CHANGELOG\.md at the root, per release\. \(decided /.test(ruled), ruled.slice(0, 1500))
+  check("the decision stays out of standing rules", !ruled.includes("One CHANGELOG.md at the root"), ruled.slice(0, 1500))
+  const recalled = await tool(lead, "memory_recall", { query: "changelog" })
+  check("recall reads the decision", recalled.includes("One CHANGELOG.md at the root"), recalled)
   check("and never the lesson it replaced", !ruled.includes("Keep them in RELEASES.md"), ruled.slice(0, 1500))
 }
 

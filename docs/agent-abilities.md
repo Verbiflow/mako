@@ -367,19 +367,19 @@ reach their Apex and the person once.
 17. **Memory provenance and recall.** Standing instructions contain the person's rules. Saved lessons are
     read on demand through `memory_recall`. Every harness gets the same reminder to check for a saved
     preference before asking again. An exact topic, including a short or non-Latin name, takes priority.
-    No query returns recent saves. A query without a match returns nothing.
+    Without a query the tool returns recent saves. A query without a match returns no lessons.
+    It also lists the local `MEMORY.md` paths for the requested scopes in this Thread.
+    `memory_save` adds a topic or edits it in place by name. Its receipt identifies the file and scope.
+    A local save doesn't confirm sync or tell us what an agent understood. See [storage](storage.md#saved-lessons).
     `memory_save {merges}` folds older lessons into one as a proposal the person approves (`MemoryProposals`, kind
     `memory`): approving keeps the new lesson and marks each folded one `supersededBy` it in the same write. A
-    replaced lesson stays on disk, outside recall, the note and the 60 a scope keeps. The card includes the current
+    replaced lesson stays on disk, outside recall and the standing note. The card includes the current
     lesson on the destination topic even if the agent left its id out. A destination created or edited while the card
     is open makes the proposal stale. Each approved merge has its own id, so Forget unwinds nested merges one at a
     time. If A and B became C and someone saved a new A, forgetting C restores B and keeps the new A. Forgetting
     that A brings back the original. When two merges release versions of one topic in the same scope and folder,
     the most recently confirmed stays live. Settings keeps a displaced version the same way on edit or Undo.
-    Tidy memories (`docs/automations.md`) proposes these merges weekly once the person turns it on. With 60 lessons in each of three scopes, the note's memory lines went from 7,797
-    tokens to 1,587 (o200k_base). None of this weighs on a host's start: recall's ranking and the lookalike grouping
-    (`contracts/memory-recall.ts`) and the merge proposals (`MemoryMerges`) load at their first use, and only what
-    writes the note loads with the host. `test-memory-recall.ts` holds it.
+    Tidy memories (`docs/automations.md`) proposes these merges weekly once the person turns it on.
 18. **What will this agent load?** The composer's + popover lists, for the selected harness, the skills (native or
     listed), MCP servers, rule layers and the primer, each with its size, from the same reach functions a launch uses.
 

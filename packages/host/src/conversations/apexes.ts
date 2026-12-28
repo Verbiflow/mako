@@ -1944,7 +1944,22 @@ export class Apexes {
     if ("refused" in own) return own
     // Recall loads at its first call, not as the host starts.
     const { recallAnswer } = await import("../contracts/memory-recall.js")
-    return recallAnswer(this.reading(own.conversation).reading.memories, input, (id) => this.titleOf(id))
+    const folder = this.folderOf(own.conversation)
+    const file = this.layers(false)
+    if (file.unreadable || (file.version === 2 && !file.memoryFiles)) return { refused: "failed", why: "Check the saved rule-layers.json file before recalling memories." }
+    const root = this.deps.rulesRoot?.() ?? this.deps.userRoot
+    const docs = (file.memoryFiles ?? []).filter(doc =>
+      (!input.scope || doc.scope === input.scope) && (doc.scope === "you" || sameFolder(doc.folder, folder)))
+    try {
+      file.memories = new MemoryFiles(root, undefined).read({ memories: file.memories, memoryFiles: docs })
+    } catch {
+      return { refused: "failed", why: "Check that each MEMORY.md exists and each ## topic has a lesson." }
+    }
+    const account = folder ? this.deps.accountRules?.(folder) : undefined
+    const memories = withAccountMemories(this.memories(file, folder), account, folder)
+    const answer = recallAnswer(memories, input, (id) => this.titleOf(id))
+    if ("refused" in answer) return answer
+    return { ...answer, files: docs.map(doc => ({ scope: doc.scope, path: memoryPath(root, doc) })) }
   }
 
   memoryAct(caller: AgentCaller, input: MemorySaveInput): LessonSaveResult {

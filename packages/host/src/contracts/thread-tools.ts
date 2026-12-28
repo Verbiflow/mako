@@ -553,7 +553,7 @@ const MEMORY_RECALL_TOOL: ThreadToolDefinition = {
   filled: ["conversation"],
   mcp: {
     name: "memory_recall",
-    description: "Read saved lessons by topic, including where each came from.",
+    description: "Read saved lessons by topic and get this Thread’s local MEMORY.md paths.",
     fields: {
       query: "A few words of what to find; absent, the newest.",
       scope: "you, you-folder or folder only.",
