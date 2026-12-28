@@ -62,7 +62,10 @@ export function hostRoute({ staged, withHost, workspaceClients, cloudConversatio
       const opened = channel === "mako:open-in-editor" || channel === "mako:reveal" ? OPENED_PATH.safeParse(args) : undefined
       if (opened?.success && within(tab.workspace, opened.data[0])) {
         const cloudThread = await cloudConversations?.cloudThreadOf({ conversationId: elsewhere.conversation })
-        if (cloudThread === undefined || !(await late.cloudFollow?.state(cloudThread))) throw new Error(openElsewhereWords(elsewhere.where))
+        const [path, ...rest] = opened.data
+        const copy = cloudThread === undefined ? undefined : await late.cloudFollow?.here(cloudThread, path)
+        if (copy === undefined) throw new Error(openElsewhereWords(elsewhere.where))
+        return { handled: false, args: [copy, ...rest] }
       }
       if (answeredElsewhere(channel, args, tab.workspace) || ((channel === "mako:board-pull" || channel === "mako:board-issue") && cloudBoards.opens(args, tab.workspace))) {
         const answered = await elsewhere.call(channel, args)

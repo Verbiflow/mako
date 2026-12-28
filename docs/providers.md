@@ -3117,7 +3117,10 @@ A session can go on in a folder of another system. Each harness that
 resumes elsewhere names the run that showed it going on, outside Windows,
 with a session recorded in a Windows folder (`resume.elsewhere.fromWindows`,
 `scripts/prove-windows-records.ts`), and a machine getting ready for a move
-names those harnesses (`mako:move-ready`'s `foreignFolder`). What the first
+names those harnesses (`mako:move-ready`'s `foreignFolder`). One that comes back
+opens here with every turn (`scripts/prove-cloud-return.ts` runs each harness
+there and back); Grok finds a session only under its folder, so its records are
+filed under this device's as they land (`resume.refile`). What the first
 turns said and did keeps the Windows paths, and each harness tells the model
 the folder it is in now. Grok says its folder once, so Mako rewrites what it
 replays (`harnesses/moved-folder.ts`): every whole path under the first

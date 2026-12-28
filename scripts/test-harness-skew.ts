@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import type { CloudHarnesses } from "@mako/host/contracts/cloud-harnesses"
-import { HarnessSkewLog, harnessSkew, skewText } from "@mako/host/conversations/harness-skew"
+import { CloudImage, HarnessSkewLog, harnessSkew, skewText } from "@mako/host/conversations/harness-skew"
 import type { InstalledRuntime } from "@mako/host/conversations/kept-resume"
 
 /**
@@ -34,7 +34,7 @@ const installed = (harness: string): InstalledRuntime => here.get(harness) ?? { 
 // Named once per image and version here, each harness as a Thread moves on it.
 {
   const said: Array<{ image: string; skew: string }> = []
-  const log = new HarnessSkewLog({ account: () => ({ cloudHarnesses: async () => cloud }), installed, skewed: (skew, there) => void said.push({ image: there.image, skew: skewText(skew) }) })
+  const log = new HarnessSkewLog({ image: async () => cloud, installed, skewed: (skew, there) => void said.push({ image: there.image, skew: skewText(skew) }) })
   assert.deepEqual(await log.said(["codex", "claude"]), [{ harness: "codex", here: "0.159.3", cloud: "0.164.0" }])
   assert.deepEqual(said, [{ image: cloud.image, skew: "codex 0.159.3 here, 0.164.0 in the cloud" }])
   await log.said(["codex"])
@@ -50,12 +50,37 @@ const installed = (harness: string): InstalledRuntime => here.get(harness) ?? { 
 {
   const said: string[] = []
   const skewed = (skew: readonly { harness: string }[]) => void said.push(skew.map((each) => each.harness).join())
-  assert.deepEqual(await new HarnessSkewLog({ account: () => ({ cloudHarnesses: async () => null }), installed, skewed }).said(["codex"]), [])
-  assert.deepEqual(await new HarnessSkewLog({ account: () => undefined, installed, skewed }).said(["codex"]), [])
-  const failing = new HarnessSkewLog({ account: () => ({ cloudHarnesses: async () => { throw new Error("The Mako cloud refused that.") } }), installed, skewed })
+  assert.deepEqual(await new HarnessSkewLog({ image: async () => null, installed, skewed }).said(["codex"]), [])
+  const failing = new HarnessSkewLog({ image: async () => { throw new Error("The Mako cloud refused that.") }, installed, skewed })
   assert.doesNotThrow(() => failing.note(["codex"]), "a move hands the harnesses over and goes on")
   await new Promise((resolve) => setImmediate(resolve))
   assert.deepEqual(said, [])
+}
+
+// The cloud's word on its image is asked once in a while, not once a Thread; a failed ask is asked again, and another
+// account's isn't this one's.
+{
+  let now = 0, asked = 0, fails = false
+  const account = () => ({ cloudHarnesses: async () => {
+    asked += 1
+    if (fails) throw new Error("The network connection was lost.")
+    return { ...cloud, foreignFolder: ["codex"] }
+  } })
+  let signedIn: ReturnType<typeof account> | undefined
+  const image = new CloudImage(() => signedIn, () => now)
+  assert.equal(await image.read(), null, "signed out")
+  signedIn = account()
+  assert.deepEqual((await Promise.all([image.read(), image.read()])).map((each) => each?.foreignFolder), [["codex"], ["codex"]])
+  assert.equal(asked, 1)
+  now += 6 * 60_000
+  fails = true
+  await assert.rejects(image.read(), /connection was lost/)
+  fails = false
+  assert.deepEqual((await image.read())?.foreignFolder, ["codex"])
+  assert.equal(asked, 3, "a new image is heard within minutes, a failure at once")
+  signedIn = account()
+  await image.read()
+  assert.equal(asked, 4)
 }
 
 console.log("PASS: this Mac's harness builds beside the cloud's: a build older or newer than the image's named in the log by harness, once per image; nothing said for the same build or an unknown one; a cloud that doesn't say, or can't be read, says nothing and holds up no move")

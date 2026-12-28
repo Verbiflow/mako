@@ -659,6 +659,49 @@ Each ready device names where the worktree and sessions go and whether the devic
 During the move the location button names the destination, including for screen readers.
 Keep both devices online until the destination answers. The owner carries the move through.
 
+### A folder with another path in the cloud
+
+A cloud machine makes the Thread's folder at this device's own path when that is under `/Users/<name>` or
+`/home/<name>` (`CloudFinFolderSchema`). It can't make a Windows folder, or one on another disk of a Mac's or outside
+home on Linux, so such a checkout goes where its repository's name says: `/home/mako/repos/<owner>/<repository>`, or
+`/home/mako/projects/<owner>/<first repository>` around a project's repositories, each at its place in the project
+(`cloudRootOf` in `contracts/cloud-folder.ts`).
+
+Only the device knows both places. A move's plan names this device's folders and keeps the other root beside them
+(`MovePlan.cloudRoot`); `conversations/cloud-place.ts` goes between the two. What's sent names the machine's folders: the
+cloud Thread kept ready or made, every call of the move, the carry and the file history in it (`historyFor`). A Session
+in a folder inside goes by that folder's name as the disk spells it, since Windows and most Macs open `SRC` for `src`
+and the machine doesn't. What comes back is read into this device's: a follow and a return ask the machine for its
+folder and lay each repository in the worktree it left, and the history takes the paths here. A device that takes the
+Thread without having moved it there reads the history into its own folders the same way (`takenPlaces`). A harness that
+files its Sessions by folder has each filed under the one here (`NativeResume.refile`), or it couldn't open it again.
+Opening or revealing one of its files opens the copy here (`CloudFollow.here`).
+
+- Files outside the folder go only where both ends keep them at one path, so a Windows device's all stay. The move
+  names them.
+- The cloud must go on with each harness's Sessions from another folder. The record of the image it makes machines from
+  says so (`foreignFolder` in `GET /v1/cloud/harnesses`), and the device reads it before anything changes: a Thread it
+  can't take isn't put on its own branch, no cloud Thread is made or kept ready for it, and a quit doesn't pause it. The
+  popover says so in place of its offer, and offers the move by itself once the image does. The machine says it again as
+  it gets ready (`mako:move-ready`), which stops a move to one made from an older image before anything is released.
+- A going-away's note names one folder for both places, so it names no checkpoint of such a Thread: it waits for this
+  device rather than being continued from the note. A project of several repositories on Windows isn't kept ready
+  either, and moves only when asked.
+- A checkout in a Windows folder takes no name the cloud added that its disk can't hold: one that differs only by case
+  from another, a reserved one (`aux.ts`), one ending in a dot or space, or one with a character Windows refuses
+  (`newNames` in `workspaces/shared-names.ts`). It's read before anything is written, the merge with the person's own
+  changes too, so a follow lays nothing and a return gives the Thread back to the cloud. The window then offers to ask
+  the agent there to rename the file, and to bring the Thread back. When the other file is the person's own, the agent
+  hears so: its machine has only one of the two.
+- A name the checkout had already stops nothing. Git on Windows, and on a Mac's usual disk, keeps both `A.txt` and
+  `a.txt` in its index and one of them on disk. A capture reads such a pair as Git has it while the disk holds either,
+  and a lay writes the one that changed: the one in no commit or index when there is one, since Git keeps the others.
+  With two such texts, uncommitted there or left by the merge with the person's own changes, nothing is written
+  (`sharedLays`). The Thread stays in the cloud, and the window offers to ask the agent there to commit its changes.
+
+An older host writes such a plan back without its other root. The next one works it out again (`placedInCloud`); a root
+that is recorded goes first, since a repository can be renamed.
+
 ### Moving selected Fins
 
 Choose individual local Fins in the Thread’s picker. The selection names exact child IDs in

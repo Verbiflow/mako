@@ -80,6 +80,16 @@ try {
   }
   assert.equal(helped.activity().running.length, 0, "nothing left running")
 
+  // Output taken as it arrives is all of it, whatever `maxBytes` says, and none is kept; a taker that throws ends the run.
+  for (const git of [plain, helped]) {
+    const taken: Buffer[] = []
+    const args = ["cat-file", "-p", "HEAD:a.txt"]
+    const result = await git.run({ cwd: repo, args, maxBytes: 1000, onOutput: (chunk) => void taken.push(chunk) })
+    assert.deepEqual([result.truncated, result.stdout.length], [false, 0])
+    assert.equal(Buffer.concat(taken).toString("utf8"), (await git.run({ cwd: repo, args })).stdout.toString("utf8"))
+    await assert.rejects(git.run({ cwd: repo, args, onOutput: () => { throw new Error("no room for it") } }), /no room for it/)
+  }
+
   // Many at once, as a pass over worktrees runs them.
   const many = await Promise.all(Array.from({ length: 40 }, () => helped.text({ cwd: repo, args: ["rev-parse", "HEAD"] })))
   assert.equal(new Set(many).size, 1)

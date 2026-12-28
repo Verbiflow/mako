@@ -70,9 +70,11 @@ function world(options: { roots?: string[]; captureMs?: number; deaf?: boolean; 
   const sent: { cloudThread: string; sha256: string }[] = []
   /** Each time the cloud is asked for a Thread standing by, and what it answers instead of making one. */
   const asks: { folder: string | undefined; branch: string | undefined }[] = []
+  const standing = new Set<string>()
   let refusal: Error | undefined
+  let made = 0
   /** Where the Thread's move would put it, and its branch: the test moves it. */
-  const place: Pick<ReadyPlan, "folder" | "repository"> = { folder: "/home/ada/worktrees/fix", repository }
+  const place: Pick<ReadyPlan, "folder" | "repository" | "cloudRoot"> = { folder: "/home/ada/worktrees/fix", repository }
   let failSends = 0
   let enabled = true
   const hear = async () => {
@@ -101,7 +103,8 @@ function world(options: { roots?: string[]; captureMs?: number; deaf?: boolean; 
     return { checkpoint, file, took: ["a.ts"], versions: [{ path: "a.ts", ref: `sha256:${sha256}` }], left: [], unpushed: 2, ms: 1 }
   }
   const account: ReadinessAccount = {
-    createThread: async (_cloudThread, asked, making) => {
+    createThread: async (cloudThread, asked, making) => {
+      standing.add(cloudThread)
       asks.push({ folder: making?.folder, branch: asked.branch })
       if (refusal) throw refusal
       return { ready: false }
@@ -127,7 +130,7 @@ function world(options: { roots?: string[]; captureMs?: number; deaf?: boolean; 
     leaving: () => false,
     plan: async () => ({ thread: "local-1", ...place, paths: [], harness: "codex", planned: true, repositories: roots.map((root) => ({ root, branch: "mako/fix" })) }),
     sendRecords: async () => [],
-    newCloudThread: () => "t-standby",
+    newCloudThread: () => `t-standby${made++ || ""}`,
     ledger: () => ledger,
     capture,
     timing: { afterWriteMs: AFTER_WRITE_MS, everyMs: EVERY_MS, retryMs: 60 },
@@ -140,7 +143,7 @@ function world(options: { roots?: string[]; captureMs?: number; deaf?: boolean; 
     else unheard.set(root, content)
   }
   return {
-    readiness, journal, working, captures, sent, asks, place, dir, write,
+    readiness, journal, working, captures, sent, asks, standing, place, dir, write,
     /** The cloud answers `error` to every ask for a Thread standing by, or makes one again. */
     refuse: (error?: Error) => (refusal = error),
     heardCalls: () => heardCalls,
@@ -375,20 +378,33 @@ async function works(w: ReturnType<typeof world>): Promise<void> {
   w.working.push(working)
 }
 
-test("a folder the cloud can't keep is never asked about, and said once", async () => {
-  const w = world()
-  for (const folder of ["C:\\Users\\ada\\worktrees\\fix", "C:/Users/ada/worktrees/fix", "/root/worktrees/fix"]) {
-    w.place.folder = folder
-    const lines = await logged(() => works(w))
-    assert.deepEqual(w.asks, [], `${folder}: no request, whatever asks for a round`)
-    assert.ok(lines.length <= 1, `said once at most: ${lines.join("; ")}`)
-    assert.ok(lines.every((line) => !line.includes(folder)), "without the folder's own path")
+test("a folder no machine can make is kept ready where the cloud holds it, one cloud Thread over every round", async () => {
+  const there = "/home/mako/repos/octocat/hello-world"
+  for (const folder of ["C:\\Users\\ada\\worktrees\\fix", "/Volumes/work/fix"]) {
+    const w = world()
+    Object.assign(w.place, { folder, cloudRoot: there })
+    await works(w)
+    assert.ok(w.asks.length > 1, "asked again each round, which keeps it")
+    assert.deepEqual([...new Set(w.asks.map((ask) => ask.folder))], [there], "never at this device's own path")
+    assert.deepEqual([...w.standing], ["t-standby"], "one cloud Thread")
+    assert.ok(w.sent.length > 0, "its changes go as any Thread's do")
+    // A continue from a going-away's note names one folder for both places, so this one names nothing to continue from.
+    assert.deepEqual([await settling(w.readiness.noteCheckpoint("local-1")), await settling(w.readiness.noteOthers("local-1")), await settling(w.readiness.noteProject("local-1")), await settling(w.readiness.noteProjectFrom("local-1"))], [undefined, [], undefined, undefined])
+    // A move takes it only for the folder it stands by at, in both places.
+    assert.equal(await settling(w.readiness.take("local-1", folder, repository, folder)), undefined, "not for one at this device's path")
+    assert.equal(await settling(w.readiness.take("local-1", "/Volumes/work/other", repository, there)), undefined, "nor for another folder here")
+    assert.equal((await settling(w.readiness.take("local-1", folder, repository, there)))?.cloudThread, "t-standby")
   }
-  assert.deepEqual([w.captures.length, w.sent.length], [0, 0], "nothing captured or sent for it")
-  // Once it works where the cloud can keep it, it stands by as any Thread.
-  w.place.folder = "/home/ada/worktrees/fix"
+})
+
+test("a cloud Thread standing by at another place there is left for a new one", async () => {
+  const w = world()
+  w.place.folder = "/Volumes/work/fix"
   await settling(w.readiness.refresh())
-  assert.deepEqual(w.asks, [{ folder: "/home/ada/worktrees/fix", branch: undefined }])
+  w.place.cloudRoot = "/home/mako/repos/octocat/hello-world"
+  await settling(w.readiness.refresh())
+  assert.deepEqual([...w.standing], ["t-standby", "t-standby1"])
+  assert.equal(w.asks.at(-1)?.folder, "/home/mako/repos/octocat/hello-world")
 })
 
 test("a plan the cloud refuses as asked is asked once, and again only when the plan changes", async () => {

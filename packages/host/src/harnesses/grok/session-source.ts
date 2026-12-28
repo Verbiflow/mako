@@ -1,5 +1,5 @@
 import { existsSync, readdirSync } from "node:fs"
-import { mkdir, readFile, rename } from "node:fs/promises"
+import { mkdir, readFile, rename, rmdir } from "node:fs/promises"
 import { dirname, join } from "node:path"
 import { z } from "zod"
 import { publishFile } from "../../base/published-files.js"
@@ -38,8 +38,14 @@ export function grokSessionSource(
  * Moves a session's folder under `to`'s workspace, where Grok's
  * `session/load` looks when launched there: Grok refuses a session saved
  * under another directory. Then points what Grok replays to the model at
- * `to` (`retargetGrokSession`). Returns its transcript's new path, or
- * nothing when no saved session has this ID or one is already saved under `to`.
+ * `to` (`retargetGrokSession`). Returns its transcript's path there, or
+ * nothing when no saved session has this ID.
+ *
+ * `to` may already have the session's folder, with no transcript in it: a
+ * session that ran on another computer comes back under the folder it had
+ * there, and the files it left here go as it does, but their folder stays.
+ * Grok reads that one and answers "Path not found", so the session takes its
+ * place. Whatever else was in it goes along, in a folder of its own.
  */
 export async function relocateGrokSession(input: { nativeId: string; to: string; root: string }): Promise<string | undefined> {
   const current = grokSessionSource(input.nativeId, input.to, input.root)
@@ -47,8 +53,9 @@ export async function relocateGrokSession(input: { nativeId: string; to: string;
   const folder = dirname(current)
   const target = join(input.root, encodeURIComponent(input.to), input.nativeId)
   if (folder !== target) {
-    if (existsSync(target)) return undefined
     await mkdir(dirname(target), { recursive: true, mode: 0o700 })
+    // Emptied first, as Windows renames nothing onto a folder that's there.
+    if (existsSync(target)) await rmdir(target).catch(() => rename(target, join(folder, `set-aside-${Date.now()}`)))
     await rename(folder, target)
   }
   await retargetGrokSession(target, input.to)

@@ -3620,7 +3620,7 @@ export class CloudConversations {
           return active.result
         }
         if (!entry) {
-          // Back on this Mac, in the folder it moved from, which a moved Thread's machine had at the same path.
+          // Back on this Mac, in the folder it moved from: the window opens the one here, and this host answers it.
           if (this.#options.threads?.()?.journalPlacement(conversationId)) return "here"
           throw new Error("This conversation's folder isn't in the cloud any more.")
         }

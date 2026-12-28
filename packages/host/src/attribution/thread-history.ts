@@ -1,4 +1,4 @@
-import { absoluteFrom, movedPath, under } from "../base/path-style.js"
+import { absoluteFrom, movedPath, under, windowsStyle } from "../base/path-style.js"
 import {
   CarriedActivitySchema,
   ThreadFileHistorySchema,
@@ -71,6 +71,39 @@ export function carryHistory(store: JournalStore, history: ThreadFileHistory, ma
       if (store.mergeChoice({ thread: history.thread, spelling: choice.spelling, path: rebase(choice.path), at: choice.at })) result.choices++
   })
   return result
+}
+
+/**
+ * `history` as another computer reads it, its paths put where `map` says, for a sender whose folders the receiver
+ * never hears of. A Windows path outside the map names nothing there, so what's about it alone stays here.
+ */
+export function historyFor(history: ThreadFileHistory, map: PathMap): ThreadFileHistory {
+  const rebase = rebaser(map)
+  const goes = (path: string | undefined) => path === undefined || !windowsStyle(path)
+  const parts = history.parts.map((part) => {
+    const moved = rebasePart(part, rebase)
+    return {
+      ...moved,
+      roots: moved.roots.filter((root) => goes(root.path)),
+      activity: moved.activity.map(({ checkout, cwd, effects, ...item }): CarriedActivity => ({
+        ...item,
+        ...(checkout && goes(checkout) && { checkout }),
+        ...(cwd && goes(cwd) && { cwd }),
+        named: item.named.filter(goes),
+        ...(effects && {
+          effects: effects.flatMap((effect): CarriedEffect[] => {
+            if (effect.kind === "rename") return goes(effect.from) && goes(effect.to) ? [effect] : []
+            if (effect.kind === "command") return [{ kind: "command", ...(effect.cwd && goes(effect.cwd) && { cwd: effect.cwd }), ...(effect.named && { named: effect.named.filter(goes) }) }]
+            return goes(effect.path) ? [effect] : []
+          }),
+        }),
+      })),
+      writes: moved.writes.filter((write) => goes(write.path)),
+      names: moved.names.filter((name) => goes(name.path) && goes(name.to)),
+    }
+  })
+  const choices = history.choices.map((choice) => ({ ...choice, path: rebase(choice.path) })).filter((choice) => goes(choice.path) && goes(choice.spelling))
+  return { ...history, parts, choices }
 }
 
 /** This journal's part: the Thread's activity, its certain writes, and the last entry along every path it used. */

@@ -61,6 +61,11 @@ try {
       ["/state.json", "file", "write"],
     ])
     assert.deepEqual(outside.left.map((each) => [each.path.replace(tmp, ""), each.why]), [["/big.bin", "too-large"], ["/credentials", "secret"]])
+    // A Thread whose folder has another path in the cloud takes only what both ends keep at one path. `/home/node` is the
+    // machine's own user there, so what's in that home here is told as left; `/tmp` is `/tmp` on both.
+    const elsewhere = await readOutside([{ path: "/home/node/notes.md", access: "write" }, { path: t("spec.md"), access: "write" }], "/home/node/app", false, "/home/mako/repos/acme/app")
+    assert.deepEqual(elsewhere.left, [{ path: "/home/node/notes.md", why: "elsewhere" }])
+    assert.deepEqual(elsewhere.read.map((each) => each.entry.path), [t("spec.md")])
 
     const history = ThreadFileHistorySchema.parse({ format: 1, thread: "00000000-0000-4000-8000-000000000001", from: "00000000-0000-4000-8000-000000000002", parts: [], choices: [] })
     const repositories = [{ path: thread, checkpoint: { version: 1 as const, sha256: "a".repeat(64), bytes: 10, head: "b".repeat(40), index: "c".repeat(40), work: "d".repeat(40) } }]

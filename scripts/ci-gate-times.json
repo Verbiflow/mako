@@ -613,6 +613,7 @@
   "tsx scripts/test-cloud-key-sign-ins.ts": 2,
   "tsx scripts/test-cloud-link.ts": 16,
   "tsx scripts/test-cloud-moves.ts": 22,
+  "tsx scripts/test-cloud-place.ts": 1,
   "tsx scripts/test-cloud-previews.ts": 1,
   "tsx scripts/test-cloud-pushed-reads.ts": 1,
   "tsx scripts/test-cloud-returns.ts": 14,

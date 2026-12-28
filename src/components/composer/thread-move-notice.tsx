@@ -1,9 +1,10 @@
 import { useEffect } from "react"
-import type { ReturnProjectMissing, ThreadMoveStep, ThreadReturnStep } from "@mako/host/contracts/cloud-threads"
+import type { ReturnFix, ReturnProjectMissing, ThreadMoveStep, ThreadReturnStep } from "@mako/host/contracts/cloud-threads"
 import type { ComposerNotice } from "@/extend/notices"
 import { MoveSteps as Steps } from "./move-steps"
 import { activeAcp, useAcp } from "@/state/acp"
-import { askReturnAgain, bringBack, fixFailedMove, giveMoveAccess, bringBackFromChosenProject, checkMoveAgain, dismissCheckoutStayed, dismissFailedMove, dismissFollowStopped, loadAwayHeld, runHereAnyway, dismissMissingProject, retryFailedMove, useCloudMoves, whileAwaySentence } from "@/state/cloud-moves"
+import { askReturnAgain, bringBack, fixFailedMove, giveMoveAccess, bringBackFromChosenProject, checkMoveAgain, dismissCheckoutStayed, dismissFailedMove, dismissFollowStopped, dismissFix, loadAwayHeld, runHereAnyway, dismissMissingProject, fixAsk, retryFailedMove, useCloudMoves, whileAwaySentence } from "@/state/cloud-moves"
+import { askAgent } from "@/state/git-actions"
 import { localWords } from "@mako/protocol/computer-words"
 import { cloudStepWords, handoffProgress, comingBackWords, MOVE_WORDS, moveHere, returnStepWords, stillOnWords } from "@/lib/move-words"
 
@@ -61,6 +62,7 @@ export function useThreadMoveNotice(): ComposerNotice | null {
   const failed = useCloudMoves((state) => (key ? state.failedMoves[key] : undefined))
   const returning = useCloudMoves((state) => (key ? state.returning[key] : undefined))
   const missing = useCloudMoves((state) => (key ? state.missing[key] : undefined))
+  const fix = useCloudMoves((state) => (key ? state.fixes[key] : undefined))
   const stopped = useCloudMoves((state) => (key ? state.followStopped[key] : undefined))
   const held = useCloudMoves((state) => (key ? state.awayHeld[key] === true : false))
   const stayed = useCloudMoves((state) => (key ? state.checkoutStayed[key] : undefined))
@@ -119,6 +121,7 @@ export function useThreadMoveNotice(): ComposerNotice | null {
       data: { "data-thread-move": "kept-here", "data-thread-move-failed": true, "data-thread-move-access": failed.access ? true : undefined, "data-thread-move-fix": failed.fix ? "install" : undefined },
     }
     if (missing) return missingProject(key, missing)
+    if (fix) return fixNotice(key, fix)
     return stopped ? followStoppedNotice(key, stopped) : null
   }
   const step = returning.step
@@ -205,6 +208,32 @@ function followStoppedNotice(conversationId: string, stopped: { folders: string[
     onDismiss: () => dismissFollowStopped(conversationId),
     dismissLabel: "Keep in the cloud",
     data: { "data-thread-follow": "stopped" },
+  }
+}
+
+/**
+ * A way back refused because this computer can't hold the cloud's files as they are named or left: the host's words, and
+ * its agent asked to rename or commit them there. Once asked, the one thing left is bringing it back.
+ */
+function fixNotice(conversationId: string, { fix, reason, asked }: { fix: ReturnFix; reason: string; asked?: true }): ComposerNotice {
+  const commits = fix.kind === "commit"
+  const label = commits ? "Ask the agent to commit" : fix.there.length > 1 ? "Ask the agent to rename one" : "Ask the agent to rename it"
+  const ask = () => {
+    const prompt = fixAsk(conversationId)
+    if (prompt) void askAgent(prompt)
+  }
+  return {
+    id: "thread-move",
+    tone: "caution",
+    title: asked ? `Bring it back once it's ${commits ? "committed" : "renamed"}` : commits ? "Changes in no commit keep it in the cloud" : "A file name keeps it in the cloud",
+    description: "Still in the cloud",
+    detail: <p>{reason}</p>,
+    actions: [asked
+      ? { label: "Bring back", primary: true, onClick: () => void bringBack(conversationId) }
+      : { label, primary: true, onClick: ask }],
+    onDismiss: () => dismissFix(conversationId),
+    dismissLabel: "Keep in the cloud",
+    data: { "data-thread-return": asked ? "fixing" : fix.kind },
   }
 }
 

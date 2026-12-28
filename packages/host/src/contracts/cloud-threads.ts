@@ -253,6 +253,17 @@ export type ThreadReturnOptions = { project?: string; to?: { name: string } }
  */
 export type ReturnWaitsOn = "cloud" | "here"
 
+/**
+ * What a Thread's agent does in the cloud so its files can come: `rename` one whose name this computer can't hold, or
+ * holds as one with another the cloud has or with a file of the person's (`here`); `commit` its changes to files this
+ * computer holds as one, which would leave only the last of them.
+ */
+export const ReturnFixSchema = z.lazy(() => z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("rename"), there: z.array(z.string()).min(1), here: z.array(z.string()).optional() }),
+  z.object({ kind: z.literal("commit"), there: z.array(z.string()).min(1) }),
+]))
+export type ReturnFix = z.infer<typeof ReturnFixSchema>
+
 /** A Thread coming back from the cloud, step by step, as the window it was asked from shows it. */
 export type ThreadReturnStep =
   /** Its machine stops taking work and packs the checkout and the records. */
@@ -263,9 +274,9 @@ export type ThreadReturnStep =
   | { kind: "back"; conversations: string[]; landed?: ReturnLanded }
   /**
    * `missing`: its project isn't on this Mac; choosing where it is now lets it come. A harness's version never keeps
-   * it: a session the build here can't read goes on from Mako's transcript.
+   * it: a session the build here can't read goes on from Mako's transcript. `fix`: what its agent does there first.
    */
-  | { kind: "stayed"; reason: string; missing?: ReturnProjectMissing }
+  | { kind: "stayed"; reason: string; missing?: ReturnProjectMissing; fix?: ReturnFix }
   | { kind: "unsettled"; reason: string; waitsOn: ReturnWaitsOn }
 
 /**
@@ -293,7 +304,7 @@ export type ReturnLanded = {
 /** What `mako:thread-return` came to: the Thread runs here again, or it stayed in the cloud, and why. */
 export type ThreadReturnOutcome =
   | { kind: "back"; landed?: ReturnLanded }
-  | { kind: "stayed"; reason: string; missing?: ReturnProjectMissing }
+  | { kind: "stayed"; reason: string; missing?: ReturnProjectMissing; fix?: ReturnFix }
   | { kind: "unsettled"; reason: string; waitsOn: ReturnWaitsOn }
 
 /** What a start reads of the cloud host's boot: the folder of its tab in front, which is the clone. */
