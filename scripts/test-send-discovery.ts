@@ -168,6 +168,7 @@ try {
     // Nothing of one account answers for another.
     account = "two"
     const otherBoot = await restarted.snapshots(workspace("one"))
+    assert.equal(restarted.held(profile.id), undefined, "summary readers never see the outgoing login")
     assert.equal(otherBoot[0]?.pending, true, "Another account has no snapshot to paint")
     assert.equal(otherBoot[0]?.models.length, 0, "and never the first account's models")
     await quiet()
@@ -406,6 +407,8 @@ try {
   assert.equal(kept.configurationError, "cursor-agent discovery timed out during cursor/list_available_models after 30000 ms. Showing the last discovered settings.", "the failure and what is shown read as two sentences")
   const afterFailure = new HarnessProfiles(providerHost, new ProviderProfileCache(storePath))
   assert.equal((await afterFailure.snapshots(workspace("flaky")))[0]?.configurationError, undefined, "a failed discovery is never persisted")
+  assert.equal((await afterFailure.snapshots(workspace("flaky")))[0]?.stale, true, "restarting cannot authorize a failed refresh")
+  await assert.rejects(afterFailure.resolveLaunch(profile.id, workspace("flaky"), { model: "account-model" }), /Refresh/)
   await afterFailure.stop()
   let failedLoads = loads
   await profiles.get(profile.id, false, workspace("flaky"))

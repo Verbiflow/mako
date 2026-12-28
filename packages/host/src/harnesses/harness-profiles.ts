@@ -189,6 +189,8 @@ interface Answer {
  */
 export class HarnessProfiles {
   private readonly cache = new Map<string, FolderProfile>()
+  /** Only this login can furnish labels for the unpinned harness. */
+  private readonly active = new Map<string, string>()
   private readonly catalogs = new Map<string, AccountModels>()
   /** Consecutive failed discoveries of each folder, which lengthen its hold. */
   private readonly failures = new Map<string, number>()
@@ -276,11 +278,13 @@ export class HarnessProfiles {
    * reads its labels from. Undefined until one was read.
    */
   held(harness: string): HarnessProfile | undefined {
+    const account = this.active.get(harness)
+    if (!account) return undefined
     let newest: { profile: HarnessProfile; loadedAt: number } | undefined
-    for (const [key, entry] of this.cache)
-      if (key.startsWith(`${harness}:`) && !key.startsWith(`${harness}:pin:`) && entry.profile.available && entry.profile.models.length && (!newest || entry.loadedAt > newest.loadedAt)) newest = entry
-    for (const [key, entry] of this.catalogs)
-      if (entry.harness === harness && !key.startsWith(`${harness}:pin:`) && entry.profile.models.length && (!newest || entry.loadedAt > newest.loadedAt)) newest = entry
+    for (const entry of this.cache.values())
+      if (entry.account === account && entry.profile.available && entry.profile.models.length && (!newest || entry.loadedAt > newest.loadedAt)) newest = entry
+    const catalog = this.catalogs.get(account)
+    if (catalog?.profile.models.length && (!newest || catalog.loadedAt > newest.loadedAt)) newest = catalog
     return newest?.profile
   }
 
@@ -316,6 +320,7 @@ export class HarnessProfiles {
    */
   async refresh(harness: string): Promise<void> {
     this.assertDiscoveryAdmission()
+    this.active.delete(harness)
     const prefix = `${harness}:`
     this.revisions.set(harness, this.revision(harness) + 1)
     for (const [owner, entry] of this.discoveryOwners)
@@ -493,6 +498,7 @@ export class HarnessProfiles {
     }
     const account = pin ? `${harness}:pin:${accountKey}:` : `${harness}:${accountKey}:`
     this.assertRevision(harness, revision)
+    if (!pin) this.active.set(harness, account)
     return { loader, env, account, ...pin && { pinned: true }, key: `${account}${folder ?? ""}`, folder, cwd }
   }
 
@@ -681,7 +687,7 @@ export class HarnessProfiles {
     const held = this.catalogs.get(scope.account)
     if (!kept?.profile.available || (held && held.loadedAt >= kept.savedAt)) return held
     // An earlier discovery this host invalidated (`refresh`) stays due whatever the file says of its age.
-    const staleAt = held?.staleAt === 0 || (!held && this.revision(scope.loader.provider) > 0) ? 0 : kept.savedAt + DISPLAY_TTL_MS
+    const staleAt = kept.stale || held?.staleAt === 0 || (!held && this.revision(scope.loader.provider) > 0) ? 0 : kept.savedAt + DISPLAY_TTL_MS
     const models: AccountModels = { harness: scope.loader.provider, profile: kept.profile, loadedAt: kept.savedAt, staleAt }
     if (kept.stamp !== undefined) models.stamp = kept.stamp
     this.catalogs.set(scope.account, models)
@@ -799,6 +805,12 @@ export class HarnessProfiles {
       if (failed) {
         const count = (this.failures.get(key) ?? 0) + 1
         this.failures.set(key, count)
+        if (profile.stale && !this.listsOwnModels(loader, scope.folder)) {
+          const catalog = this.catalogs.get(scope.account)
+          if (catalog) catalog.staleAt = 0
+          await this.store.expire(scope.account).catch(() => {})
+          this.assertRevision(loader.provider, revision)
+        }
         this.cache.set(key, { account: scope.account, profile, loadedAt, retryAt: loadedAt + this.failureHold(count) })
       } else {
         this.failures.delete(key)

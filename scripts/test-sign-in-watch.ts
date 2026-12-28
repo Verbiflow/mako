@@ -173,7 +173,8 @@ try {
       assert.equal(loads, 1, "a signed-out answer isn't asked again within the minute")
       now += SIGNED_OUT_RECHECK_MS
       await profiles.recheck("watch-test", SIGNED_OUT_RECHECK_MS)
-      await quiet()
+      // Wait for the signed-out discovery to finish clearing its disk snapshot before advancing the clock.
+      await until(() => events.length === 2)
       assert.equal(loads, 2, "it is after it")
       now += SIGNED_OUT_RECHECK_MS
       await profiles.recheck("watch-test", SIGNED_OUT_RECHECK_MS)
