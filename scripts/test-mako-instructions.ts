@@ -281,7 +281,7 @@ try {
     try {
       handed.length = 0
       const start = { description: "Run this project's tests" }
-      const invalid = async (name: string, args: Record<string, unknown>, hint: RegExp) => {
+      const invalid = async (name: string, args: Record<string, z.core.util.JSONType>, hint: RegExp) => {
         const result = await client.callTool({ name, arguments: args })
         assert.equal(result.isError, true)
         assert.match(JSON.stringify(result.content), hint)
