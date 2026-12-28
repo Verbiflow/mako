@@ -6219,7 +6219,7 @@ test("a device whose Mako quits keeps every Thread listed here, marked quiet sin
   const read = (client: string, confirmCopy?: string, base = 0) => withHostClient(client, () =>
     readHistoryParts<LiveHistorySnapshot>({ kind: "snapshot", epoch: "copy-" + at, from: { blocks: 0, base },
       why: confirmCopy ? "unplaced" : "copy-changed", ...confirmCopy && { confirmCopy } }, async part => {
-      const answer = await router.route("mako:live-read", [id, part])
+      const answer = await router.route("mako:live-read", hostCallSchema("mako:live-read").parse([id, part]))
       assert.ok(answer.handled)
       return LiveHistoryChunkSchema.parse(decodeRuntimeValue(answer.value))
     }))
