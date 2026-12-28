@@ -1,4 +1,4 @@
-import { closeSync, mkdirSync, openSync, readSync } from "node:fs"
+import { type BigIntStats, closeSync, constants, fstatSync, ftruncateSync, lstatSync, mkdirSync, openSync, readSync } from "node:fs"
 import { DatabaseSync } from "node:sqlite"
 import { dirname } from "node:path"
 import { z } from "zod"
@@ -15,8 +15,14 @@ import { StoppableWorker } from "./worker-stop.js"
  * The file, and the journal SQLite keeps beside it while the lock is held,
  * stay on disk: removing a lock file another process has open would let two
  * processes each lock a file of their own.
+ *
+ * The file is always empty, so bytes in it are damage, and every lock on it would fail for as long as they were there.
+ * They're cut away in place (`beginLock`), which keeps it the one file every process locks. A link there is never
+ * followed to do it: some locks are in the person's repository, which may bring one that leads to any file of theirs.
  */
 const SQLITE_BUSY = 5
+/** A damaged database, and a file that isn't one. */
+const DAMAGED = z.lazy(() => z.object({ errcode: z.union([z.literal(11), z.literal(26)]) }))
 const SQLITE_IOERR_READ = 266
 /** How long a caller waits for another holder by default. */
 const WAIT_MS = 30_000
@@ -36,6 +42,51 @@ export class FileLockBusyError extends Error {
 
 const busy = (cause: unknown) => cause instanceof Error && "errcode" in cause && cause.errcode === SQLITE_BUSY
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))
+
+/**
+ * Empties the file at `path` and says whether it did. Only a file that reads as having no other name is emptied, through
+ * the handle it was checked by: where the system can't refuse to follow a link as it opens (Windows), the file opened
+ * must be the one that was there, and no link.
+ *
+ * On Linux a program on this machine that swaps hard links here as fast as it can may still win: for a moment, a file
+ * whose link is being replaced opens by the old name with its count already at one. That gains it nothing. Git carries
+ * no hard links, so no repository can do it, and a program that can make the link could already empty the file.
+ */
+function emptied(path: string): boolean {
+  const own = (info: BigIntStats) => info.isFile() && info.nlink === 1n
+  let fd: number | undefined
+  try {
+    const there = lstatSync(path, { bigint: true })
+    if (!own(there)) return false
+    fd = openSync(path, constants.O_RDWR | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0))
+    const opened = fstatSync(fd, { bigint: true })
+    if (!own(opened) || opened.dev !== there.dev || opened.ino !== there.ino) return false
+    ftruncateSync(fd)
+    return true
+  } catch {
+    // The lock stays damaged, and its own error says so.
+    return false
+  } finally {
+    if (fd !== undefined) closeSync(fd)
+  }
+}
+
+/**
+ * Takes the lock on `db`, open on Mako's own lock file at `path`. A holder is met before the file is read, so one that
+ * reads as damaged has none, and is emptied.
+ *
+ * On Mac and Linux, closing any handle on a file drops every lock this process has on it. So if one thread empties a
+ * file whose lock another thread of the same host holds, that lock is gone. Nothing locks one path from two threads
+ * today (`FileLocks` has its paths to itself); keep it so.
+ */
+export function beginLock(db: DatabaseSync, path: string): void {
+  try {
+    db.exec("BEGIN EXCLUSIVE")
+  } catch (cause) {
+    if (!DAMAGED.safeParse(cause).success || !emptied(path)) throw cause
+    db.exec("BEGIN EXCLUSIVE")
+  }
+}
 
 function open(path: string, timeout: number): DatabaseSync {
   mkdirSync(dirname(path), { recursive: true })
@@ -70,7 +121,9 @@ export async function withFileLock<T>(
     for (let delay = 5; ; delay = Math.min(delay * 2, 50)) {
       try {
         db ??= open(path, 0)
-        db.exec("BEGIN EXCLUSIVE")
+        // A whole-file lock is another program's file, which is never written.
+        if (options.wholeFileLock) db.exec("BEGIN EXCLUSIVE")
+        else beginLock(db, path)
         break
       } catch (cause) {
         if (db) {
@@ -110,7 +163,7 @@ export async function withFileLockBriefly<T>(path: string, work: () => T, option
     const deadline = Date.now() + (options.waitMs ?? WAIT_MS)
     for (let delay = 5; ; delay = Math.min(delay * 2, 50)) {
       try {
-        db.exec("BEGIN EXCLUSIVE")
+        beginLock(db, path)
       } catch (cause) {
         if (!busy(cause)) throw cause
         if (Date.now() > deadline) throw new FileLockBusyError(path)
@@ -133,7 +186,7 @@ export function withFileLockSync<T>(path: string, work: () => T, options: FileLo
   const db = open(path, options.waitMs ?? WAIT_MS)
   try {
     try {
-      db.exec("BEGIN EXCLUSIVE")
+      beginLock(db, path)
     } catch (cause) {
       throw busy(cause) ? new FileLockBusyError(path) : cause
     }
