@@ -386,6 +386,10 @@ try {
     const remote = held.get(owner())!
     assert.ok(remote[key]?.value)
     if (mode !== "in flight") assert.ok(local.forgetMemory(created.id))
+    // Each follow opens a new journal reader. The restart begins offline.
+    offline = true
+    await follower().follow()
+    offline = false
     if (mode === "newer remote edit") {
       remote[key] = { op: randomUUID(), at: ++clock, value: { topic: "First", lesson: "Updated.", scope: "you", savedAt: clock, confirmedAt: clock } }
     }
