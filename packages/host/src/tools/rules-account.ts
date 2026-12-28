@@ -2,14 +2,14 @@ import { createHash, randomUUID } from "node:crypto"
 import { readdir, readFile } from "node:fs/promises"
 import { basename, dirname, join } from "node:path"
 import { z } from "zod"
-import { AccountMemorySchema, ProjectKeySchema, repositoryOf, trustKey, type AccountMemory, type AccountRules, type AccountRulesAnswer, type ProjectKey } from "@mako/protocol/account-rules"
+import { AccountMemorySchema, ProjectKeySchema, memoryEdit, priorityEdit, repositoryOf, trustKey, type AccountMemory, type AccountRules, type AccountRulesAnswer, type ProjectKey } from "@mako/protocol/account-rules"
 import { PreferenceEntrySchema, type PreferenceEntry } from "@mako/protocol/preferences"
 import type { FailureBoundary } from "../base/error-message.js"
 import { logOutcome } from "../base/host-log.js"
 import { syncArea } from "../base/sync-areas.js"
 import { publishFile } from "../base/published-files.js"
 import { sameFolder } from "../base/real-folders.js"
-import { MemorySchema, memoryProvenance, type Memory } from "../contracts/memory.js"
+import { MemorySchema, memoryPriority, memoryProvenance, type Memory } from "../contracts/memory.js"
 import { isProjectFolderIdentity } from "../contracts/project-identity.js"
 import { projectPathKey } from "../contracts/worktree-paths.js"
 
@@ -114,17 +114,19 @@ const StateSchema = z.lazy(() => z.object({
 type State = z.infer<typeof StateSchema>
 
 /** An entry as this device reads it: a layer's words, a lesson, or a harness's trust in a repository. */
-type Value = { text: string } | { memory: AccountMemory } | { trusted: true }
+type Value = { text: string } | { memory: AccountMemory; priority: boolean } | { trusted: true }
 type Local = Map<string, { value: Value; at: number }>
 
+const OriginalEditSchema = z.uuid()
 const TextSchema = z.string().min(1)
 
 /** An account entry's value, read by what its name says it holds; undefined for one removed. */
-function valueOf(key: string, raw: PreferenceEntry["value"] | undefined): Value | undefined {
+function valueOf(key: string, entry: PreferenceEntry | undefined): Value | undefined {
+  const raw = entry?.value
   if (key.startsWith("trust:")) return raw === true ? { trusted: true } : undefined
   if (key.startsWith("memory:")) {
     const memory = AccountMemorySchema.safeParse(raw).data
-    return memory && { memory }
+    return memory && entry && { memory, priority: priorityEdit(entry.op) }
   }
   const text = TextSchema.safeParse(raw).data
   return text === undefined ? undefined : { text }
@@ -161,7 +163,7 @@ function entriesOf(file: PersonRules, projectOf: (folder: string) => ProjectKey 
     const project = memory.scope === "you" ? undefined : memory.folder ? projectOf(memory.folder) : undefined
     if (memory.scope !== "you" && !project) continue
     const lesson: AccountMemory = { scope: memory.scope, ...(project && { project }), topic: memory.topic, lesson: memory.lesson, savedAt: memory.savedAt, confirmedAt: memory.confirmedAt, ...(memory.by && { by: memory.by }) }
-    put(`memory:${memory.id}`, { memory: lesson }, Math.max(memory.savedAt, memory.confirmedAt))
+    put(`memory:${memory.id}`, { memory: lesson, priority: memoryPriority(memory) }, Math.max(memory.savedAt, memory.confirmedAt))
   }
   return local
 }
@@ -361,7 +363,7 @@ export class RulesAccount {
     if (!current()) return skip("account-changed")
     const used = projectsIn(writes, homes)
     for (const [key, entry] of Object.entries(answer.rules)) {
-      if (said(valueOf(key, entry.value)) === said(before.get(key)?.value)) continue
+      if (said(valueOf(key, entry)) === said(before.get(key)?.value)) continue
       for (const project of projectsIn({ [key]: entry }, homes)) used.add(project)
     }
     if (!(await this.#unchanged(projects, used))) return skip("folder-changed")
@@ -383,7 +385,7 @@ export class RulesAccount {
       read = true
       const fresh = withTrust(entriesOf(now, projectOf), trust)
       for (const [key, entry] of Object.entries(rules)) {
-        const value = valueOf(key, entry.value)
+        const value = valueOf(key, entry)
         if (!homed(key, value)) continue
         // Trust the account holds is agreed on, never put into a harness here: the person trusts on each device.
         if (key.startsWith("trust:")) {
@@ -398,7 +400,9 @@ export class RulesAccount {
         // A lost response or a sign-out interrupted the previous send. Keep an edit the account hasn't received.
         if (state.pending && writes[key] && said(before.get(key)?.value) !== said(value)) continue
         agreed[key] = entry
-        if (said(fresh.get(key)?.value) === said(value)) continue
+        const local = fresh.get(key)?.value
+        const promoted = value && "memory" in value && value.priority && local && "memory" in local && !local.priority
+        if (!promoted && said(local) === said(value)) continue
         apply(now, key, value, entry.at, homes)
         outcome.taken++
       }
@@ -505,11 +509,16 @@ export class RulesAccount {
       const held = agreed[key]
       const project = projectFor(key, held)
       if (project && !homes.has(project)) continue
-      if (said(here?.value) === said(valueOf(key, held?.value))) continue
+      const priority = !!here && "memory" in here.value && here.value.priority
+      if (said(here?.value) === said(valueOf(key, held))) {
+        // Only extend an original UUID. Never promote stale words with a fresh timestamp.
+        if (priority && held && OriginalEditSchema.safeParse(held.op).success) writes[key] = { ...held, op: memoryEdit(held.op, true) }
+        continue
+      }
       // Trust another device gave, or this one's harness no longer holds, isn't taken back from here.
       if (!here && key.startsWith("trust:")) continue
       const value = here ? ("trusted" in here.value ? true : "text" in here.value ? here.value.text : here.value.memory) : null
-      writes[key] = { value, at: Math.max(here?.at ?? now, (held?.at ?? 0) + 1), op: randomUUID() }
+      writes[key] = { value, at: Math.max(here?.at ?? now, (held?.at ?? 0) + 1), op: memoryEdit(randomUUID(), priority) }
     }
     return writes
   }
@@ -630,12 +639,13 @@ function apply(file: PersonRules, key: string, value: Value | undefined, at: num
     const id = key.slice("memory:".length)
     const held = file.memories.map((raw) => MemorySchema.safeParse(raw).data).find((memory) => memory?.id === id)
     const memories = file.memories.filter((raw) => MemorySchema.safeParse(raw).data?.id !== id)
-    const lesson = value && "memory" in value ? value.memory : undefined
+    const incoming = value && "memory" in value ? value : undefined
+    const lesson = incoming?.memory
     const folder = lesson?.project ? homes.get(lesson.project)?.[0] : undefined
     if (lesson && (lesson.scope === "you" || folder)) {
       // The account keeps no provenance: this device's stays while the lesson's words are the same.
       const kept = held && held.lesson === lesson.lesson ? memoryProvenance(held) : {}
-      const memory: Memory = { id, scope: lesson.scope, ...(folder && { folder }), topic: lesson.topic, lesson: lesson.lesson, savedAt: lesson.savedAt, confirmedAt: lesson.confirmedAt, ...(lesson.by && { by: lesson.by }), ...kept }
+      const memory: Memory = { id, scope: lesson.scope, ...(folder && { folder }), topic: lesson.topic, lesson: lesson.lesson, savedAt: lesson.savedAt, confirmedAt: lesson.confirmedAt, ...(lesson.by && { by: lesson.by }), ...(incoming?.priority && { priority: true }), ...kept }
       memories.push(memory)
     }
     file.memories = memories

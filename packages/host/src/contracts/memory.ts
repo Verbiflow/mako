@@ -42,6 +42,8 @@ export const MemorySchema = z.lazy(() => z.object({
   by: z.string().uuid().optional(),
   /** What it is; absent: a lesson. */
   kind: z.enum(MEMORY_KINDS).optional(),
+  /** The ranking bonus another device sent without its private provenance. */
+  priority: z.literal(true).optional(),
   /** The person's own words it came from, as they said them: then `saidBy` is the person. */
   quote: z.string().trim().min(1).max(MEMORY_QUOTE_CHARS).optional(),
   /** Who stated it: the person, in `quote`, or the agent, which drew it from the work. Absent from before: unknown. */
@@ -55,8 +57,8 @@ export const MemorySchema = z.lazy(() => z.object({
 export type Memory = z.infer<typeof MemorySchema>
 
 /** What of a lesson says where it came from: kept with it when it's saved again in the same words, or arrives from the account. */
-export function memoryProvenance(memory: Memory): Pick<Memory, "kind" | "quote" | "saidBy"> {
-  return { ...(memory.kind && { kind: memory.kind }), ...(memory.quote && { quote: memory.quote }), ...(memory.saidBy && { saidBy: memory.saidBy }) }
+export function memoryProvenance(memory: Memory): Pick<Memory, "kind" | "quote" | "saidBy" | "priority"> {
+  return { ...(memory.priority && { priority: memory.priority }), ...(memory.kind && { kind: memory.kind }), ...(memory.quote && { quote: memory.quote }), ...(memory.saidBy && { saidBy: memory.saidBy }) }
 }
 
 /** Words of three letters or more, lowercased: what a topic and a turn are matched by. */
@@ -70,6 +72,10 @@ export function wordSet(text: string): Set<string> {
  */
 const ESSENTIAL_BONUS_MS = 30 * 24 * 3_600_000
 
+export function memoryPriority(memory: Memory): boolean {
+  return memory.priority === true || memory.saidBy === "person" || memory.kind === "decision"
+}
+
 /** Whether a lesson is read at all: one another replaced (`supersededBy`) never is. */
 export function liveMemory(memory: Memory): boolean {
   return !memory.supersededBy
@@ -81,7 +87,7 @@ export function liveMemory(memory: Memory): boolean {
  * note's line for the scope isn't sent again for nothing.
  */
 export function notedMemories(memories: readonly Memory[], scope: MemoryScope): Memory[] {
-  const rank = (memory: Memory) => memory.confirmedAt + (memory.saidBy === "person" || memory.kind === "decision" ? ESSENTIAL_BONUS_MS : 0)
+  const rank = (memory: Memory) => memory.confirmedAt + (memoryPriority(memory) ? ESSENTIAL_BONUS_MS : 0)
   const live = memories.filter((memory) => memory.scope === scope && liveMemory(memory))
   const chosen = new Set(live.sort((a, b) => rank(b) - rank(a)).slice(0, MEMORY_NOTED))
   return live.filter((memory) => chosen.has(memory)).sort((a, b) => b.confirmedAt - a.confirmedAt)

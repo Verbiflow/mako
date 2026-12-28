@@ -245,6 +245,12 @@ later edit winning by `applyPreferenceWrites`, `null` for one removed:
 with no GitHub remote keeps its rules on its device. Role rules for Fins and Apexes (`fins.forFins`,
 `fins.forApexes`) are already account preferences and stay there.
 
+The edit ID of a priority lesson ends in `:priority`. This carries only the ranking bonus. Quotes, attribution
+and the distinction between a decision and a quoted lesson stay local. Older readers treat the edit ID as opaque
+and accept the unchanged lesson shape. A device that knows the priority can extend a legacy UUID at its original
+timestamp. This wins against that exact edit and loses to later edits and removals. An older writer can omit the
+bonus again. A device with only the words cannot recover it.
+
 **API.** `GET /v1/accounts/<id>/rules` answers `{rules, revision}`; `PATCH` with `{rules}` keeps each entry that's a
 later edit and answers them all. Stored in the account's object under one key, at most 4,000 entries. A desktop reads
 and writes; a cloud machine reads its own Thread's slice through `GET /v1/machines/<m>/rules?project=<key>`, answered
