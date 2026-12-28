@@ -1,11 +1,11 @@
 import assert from "node:assert/strict"
 import { randomUUID } from "node:crypto"
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs"
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs"
 import { homedir, tmpdir } from "node:os"
 import { join } from "node:path"
 import type { AgentsReportInput, AgentsStartInput } from "@mako/host/contracts/agent-tools"
 import { agentWords, fromAgent, YOUR_LEAD } from "@mako/host/contracts/children"
-import { noteLine, notesForBrief, notesSince, parseSharedNotes, personLines, pictureNote, SHARED_HEAD, SHARED_NOTE_CHARS, sharedBlock, siblingLines, withoutShared, withSharedNotes, type SharedNote } from "@mako/host/contracts/shared-notes"
+import { newsForFin, noteLine, notesForBrief, notesSince, parseSharedNotes, personLines, pictureNote, SHARED_HEAD, SHARED_NOTE_CHARS, sharedBlock, siblingLines, withoutShared, withSharedNotes, type SharedNote } from "@mako/host/contracts/shared-notes"
 import { newPeerSends } from "@mako/host/threads"
 import { hearNews, prepareNews } from "@mako/host/conversations/fin-news"
 import { LeadNotes } from "@mako/host/conversations/lead-notes"
@@ -100,6 +100,25 @@ try {
   const child = randomUUID()
   const fresh = ["apricot", "plum"].map(word => ({ at, line: `- ${word} ${"x".repeat(300)}` }))
   const service = () => new LeadNotes(join(root, "user"))
+  // A failed write leaves the batch retryable. Retention and normalized duplicates are successful writes.
+  const retained = randomUUID()
+  const recipient = randomUUID()
+  const rules = Array.from({ length: 31 }, (_, i) => note(`Palette ${i}`, "everyone", "lead"))
+  const pathToRules = service().path(retained)
+  assert.equal(service().add(retained, []), true)
+  mkdirSync(pathToRules, { recursive: true })
+  assert.equal(service().add(retained, rules), false)
+  rmSync(pathToRules, { recursive: true })
+  assert.equal(service().add(retained, rules), true)
+  assert.equal(service().add(retained, [note("PALETTE 30!", "everyone", "lead")]), true)
+  const retainedNews = () => newsForFin(service().read(retained), at, "", "fin:b", "")
+  assert.equal(retainedNews().length, 30)
+  const sent = prepareNews(service(), retained, recipient, "retained", retainedNews())
+  assert.equal(sent.block, sharedBlock(["- Palette 1", "- Palette 2", "- Palette 3"]))
+  assert.equal(service().add(retained, [note("Palette 31", "everyone", "lead")]), true)
+  hearNews(service(), recipient, "retained", sent.block)
+  assert.equal(prepareNews(service(), retained, recipient, "later", retainedNews()).block, sharedBlock(["- Palette 4", "- Palette 5", "- Palette 6"]))
+
   const attempt = (request: string) => prepareNews(service(), parent, child, request, fresh)
   const original = attempt("cancel").block
   assert.match(original, /apricot/)
