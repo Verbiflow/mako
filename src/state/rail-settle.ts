@@ -53,7 +53,7 @@ interface RailRest {
 export const railRestStore = createStore<RailRest>({ choices: readChoices(), visible: new Map() })
 export const useRailRest = createHook(railRestStore)
 preferenceScope.subscribe(() => railRestStore.set({ choices: readChoices(), visible: new Map() }))
-if (typeof window !== "undefined") window.addEventListener("storage", event => {
+globalThis.window?.addEventListener?.("storage", event => {
   if (event.key === storageKey()) railRestStore.set({ choices: readChoices() })
 })
 
