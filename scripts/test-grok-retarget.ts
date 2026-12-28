@@ -338,6 +338,44 @@ for (const text of [
   assert.equal(await linesMoved(`nested-${rowsRun++}`, pc, ran(text), work), ran(there), text)
   assert.equal(await linesMoved(`nested-${rowsRun++}`, pc, ran(text), work, pc), ran(text.replaceAll("C:/work/app/src", `${pc}\\src`).replaceAll("C:/work/app", pc)), `${text}, there and back`)
 }
+// Which quotes open a string a program printed, whose `\n` and `\t` are its characters, and which are a shell's or a sentence's.
+for (const [text, want] of [
+  // A stray quote first: the next of its kind is followed by what it holds, so it opens a string.
+  [String.raw`oops " Result: ["C:/work/app\npackage.json"]`, String.raw`oops " Result: ["/work/acme/app\npackage.json"]`],
+  [String.raw`'tis Result: ['C:/work/app\npackage.json']`, String.raw`'tis Result: ['/work/acme/app\npackage.json']`],
+  [String.raw`5 " of { out: "/bin: C:/work/app\npackage.json"}`, String.raw`5 " of { out: "/bin: /work/acme/app\npackage.json"}`],
+  [String.raw`oops " Result: ["Größe: C:/work/app\npackage.json"] C:/work/app\tsconfig.json`, String.raw`oops " Result: ["Größe: /work/acme/app\npackage.json"] /work/acme/app/tsconfig.json`],
+  // One that closes a shell's or a script's words is followed by a space, a mark or the line's end.
+  [String.raw`tr '[' ']' < C:/work/app\tsconfig.json`, `tr '[' ']' < ${work}/tsconfig.json`],
+  [String.raw`bash -c "cut -d',' -f1 C:/work/app\tsconfig.json"`, `bash -c "cut -d',' -f1 ${work}/tsconfig.json"`],
+  // A string of the words' own quote shows theirs was a stray one, so the strings after it open as they start.
+  ["oops ' Result: ['a', '\"x\" C:/work/app\\npackage.json']", "oops ' Result: ['a', '\"x\" /work/acme/app\\npackage.json']"],
+  [String.raw`oops ' Result: ["it's 1", '- C:/work/app\npackage.json']`, String.raw`oops ' Result: ["it's 1", '- /work/acme/app\npackage.json']`],
+  [String.raw`awk -F':' '{print $1}' C:/work/app\tsconfig.json`, `awk -F':' '{print $1}' ${work}/tsconfig.json`],
+  [String.raw`print(','.join(a), C:/work/app\tsconfig.json)`, `print(','.join(a), ${work}/tsconfig.json)`],
+  [String.raw`echo '{"a":'"$A" C:/work/app\tsconfig.json`, `echo '{"a":'"$A" ${work}/tsconfig.json`],
+  [`oops "\n${String.raw`["C:/work/app\npackage.json"] and`}`, `oops "\n${String.raw`["/work/acme/app\npackage.json"] and`}`],
+  ...[...",;:.)]}|&+\"'"].map((mark) => [`f '['${mark} C:/work/app\\tsconfig.json`, `f '['${mark} ${work}/tsconfig.json`] as const),
+  [String.raw`echo "["'x' C:/work/app\tsconfig.json`, `echo "["'x' ${work}/tsconfig.json`],
+  // Words end at their own quote, with what's in them, and at the line's end. An escape is no quote.
+  [String.raw`sed 's' of: ['.git C:/work/app\npackage.json']`, String.raw`sed 's' of: ['.git /work/acme/app\npackage.json']`],
+  [String.raw`echo "it 's" | cut -d',' -f1 C:/work/app\tsconfig.json`, `echo "it 's" | cut -d',' -f1 ${work}/tsconfig.json`],
+  [`oops '\n${String.raw`cut -d',' -f1 C:/work/app\tsconfig.json`}`, `oops '\ncut -d',' -f1 ${work}/tsconfig.json`],
+  [String.raw`grep [\d] C:/work/app\tsconfig.json`, `grep [\\d] ${work}/tsconfig.json`],
+  // A line before that ends as a key or a list does opens nothing on the next, where only an apostrophe follows.
+  ...["Files:", "one,", "a [", "b {", "Files:\nthree"].map((before) => [`${before}\nit's ${String.raw`C:/work/app\tsconfig.json`}`, `${before}\nit's ${work}/tsconfig.json`] as const),
+  [String.raw`Files:` + "\n" + String.raw`it's { stdout: 'C:/work/app\npackage.json' }`, String.raw`Files:` + "\n" + String.raw`it's { stdout: '/work/acme/app\npackage.json' }`],
+  // A key's string on the line after it, as Node prints a long one.
+  [`{ stdout:\n    ${String.raw`'C:/work/app\npackage.json'`} }`, `{ stdout:\n    ${String.raw`'/work/acme/app\npackage.json'`} }`],
+  // Node prints a string that holds both quotes in backticks. Any other in backticks is code in a sentence.
+  ["{ stdout: `it's \"x\" C:/work/app\\npackage.json` }", "{ stdout: `it's \"x\" /work/acme/app\\npackage.json` }"],
+  ["[ `\"x\" isn't\\nC:/work/app\\npackage.json`, 'C:/work/app\\npackage.json' ]", "[ `\"x\" isn't\\n/work/acme/app\\npackage.json`, '/work/acme/app\\npackage.json' ]"],
+  ["{ stdout: `it's \"x\"` } C:/work/app\\tsconfig.json", `{ stdout: \`it's "x"\` } ${work}/tsconfig.json`],
+  ["Files: `C:/work/app\\tsconfig.json`, `it's C:/work/app\\tsconfig.json`, `\"x\" C:/work/app\\tsconfig.json`", `Files: \`${work}/tsconfig.json\`, \`it's ${work}/tsconfig.json\`, \`"x" ${work}/tsconfig.json\``],
+  ["it's \"x\", ` C:/work/app\\tsconfig.json", `it's "x", \` ${work}/tsconfig.json`],
+  ["one, `it's \"x\" C:/work/app\\tsconfig.json", `one, \`it's "x" ${work}/tsconfig.json`],
+  ["run `it's \"x\" C:/work/app\\tsconfig.json`", `run \`it's "x" ${work}/tsconfig.json\``],
+] as const) assert.equal(await said(`quotes-${rowsRun++}`, pc, text, work), want, text)
 // A crash cut a line short: the lines after it still move.
 for (const torn of ['{"type":"assistant","content":"half', '{"type":"assistant","content":"half\\', '{"type":"assistant","con'])
   assert.equal(await linesMoved(`torn-${torn.length}`, "/w/app", `${torn}\n${line({ type: "user", content: "Workspace Path: /w/app" })}`, "/w/tree"),

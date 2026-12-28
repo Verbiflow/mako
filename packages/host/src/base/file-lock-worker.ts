@@ -4,6 +4,7 @@ import { DatabaseSync } from "node:sqlite"
 import { parentPort, workerData } from "node:worker_threads"
 import { z } from "zod"
 import { errorMessage } from "./error-message.js"
+import { beginLock } from "./file-lock.js"
 import { exitWhenStopped } from "./worker-stop.js"
 
 /**
@@ -44,7 +45,7 @@ if (parentPort && started.success) {
     try {
       mkdirSync(dirname(ask.path), { recursive: true })
       db = new DatabaseSync(ask.path, { timeout: 0 })
-      db.exec("BEGIN EXCLUSIVE")
+      beginLock(db, ask.path)
       held.set(ask.id, db)
       port.postMessage({ id: ask.id, taken: true })
     } catch (error) {
