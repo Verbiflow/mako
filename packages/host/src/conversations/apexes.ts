@@ -216,6 +216,7 @@ interface ConversationReading {
 const RuleLayersFileSchema = z.lazy(() => z.looseObject({
   version: z.literal(1),
   memoryFiles: MemoryFilesSchema.optional(),
+  removedMemories: z.array(z.string()).optional(),
   writers: z.record(z.string(), z.object({ original: z.string().optional(), editor: z.string().optional(), revision: z.string().optional() })).optional(),
   you: z.string().max(RULE_LAYER_CHARS).optional(),
   /** When each layer was last saved (absent from a build before Settings › Rules & skills): what that page says of it. */
@@ -1286,7 +1287,17 @@ export class Apexes {
       const file: RuleLayersFile = raw === undefined ? { version: 1, folders: {}, memories: [] } : RuleLayersFileSchema.parse(JSON.parse(raw))
       if (includeMemories) {
         const documents = new MemoryFiles(root, raw)
-        file.memories = documents.read(file)
+        const current = documents.read(file)
+        // Only a section removed from an indexed document proves a Markdown deletion.
+        // An older build may already have evicted a lesson from the index itself.
+        if (documents.needsProjection) {
+          const present = new Set(current.map((item) => item.id))
+          for (const raw of file.memories) {
+            const { id } = MemorySchema.parse(raw)
+            if (!present.has(id)) (file.removedMemories ??= []).push(id)
+          }
+        }
+        file.memories = current
         this.memoryFiles.set(file, documents)
       }
       return file
@@ -1327,6 +1338,11 @@ export class Apexes {
         present.add(key)
       }
       for (const key of Object.keys(file.writers)) if (!present.has(key)) delete file.writers[key]
+    }
+    if (file.removedMemories) {
+      const removed = new Set(file.removedMemories)
+      for (const item of file.memories) removed.delete(MemorySchema.parse(item).id)
+      file.removedMemories = removed.size ? [...removed] : undefined
     }
     documents.write(file)
     if (edited) this.deps.rulesEdited?.()
@@ -1612,6 +1628,8 @@ export class Apexes {
         if (current) current.supersededBy = older.id
       }
     }
+    file.removedMemories ??= []
+    file.removedMemories.push(id)
     file.memories = remaining.map(({ raw, memory }) => memory ?? raw)
     this.saveLayers(file)
     this.deps.emit({ type: "apex-rules" })
