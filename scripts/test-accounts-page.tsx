@@ -14,7 +14,7 @@ Object.defineProperty(globalThis, "window", { value: { mako: bridge, dispatchEve
 const { renderToStaticMarkup } = await import("react-dom/server")
 const { AccountRows } = await import("../src/components/settings/account-rows")
 const { accountRowKeys, checkedModelsWords, harnessSlot, meterName, rowEnd, setUpSteps, webRowEnd } = await import("../src/lib/account-rows")
-const { accountsStore } = await import("../src/state/accounts")
+const { accounts, accountsStore } = await import("../src/state/accounts")
 const { accountHealth } = await import("../src/lib/account-health")
 const { listConnectionModels } = await import("@mako/host/harnesses/model-connections")
 
@@ -135,6 +135,31 @@ const base = { renewable: true, several: true, inUseShort: false, switching: fal
   assert.deepEqual(webRowEnd({ name: "team", label: "team@example.com", active: false }, false, undefined, now), { kind: "quiet" })
   assert.deepEqual(webRowEnd({ name: "work", label: "work@example.com", active: false, signedOut: true }, true, undefined, now), { kind: "signed-out" }, "one signed out there isn't offered")
   assert.deepEqual([meterName({ windowMinutes: 300 }), meterName({ windowMinutes: 10_080 }), meterName({ windowMinutes: 10_080, scope: "Opus" })], ["5h", "Week", "Opus"])
+}
+
+// A focus read can arrive after a switch. A live meter can also beat its own earlier probe.
+{
+  const catalog = (name: string) => ({ providers: [], accounts: [account(name, { active: true, dir: "" })] })
+  const late = Promise.withResolvers<ReturnType<typeof catalog>>()
+  const meter = Promise.withResolvers<Awaited<ReturnType<MakoBridge["accountUsage"]>>>()
+  const cooldown = Promise.withResolvers<Awaited<ReturnType<MakoBridge["accountCooldowns"]>>>()
+  bridge.accounts = () => late.promise
+  bridge.accountUsage = () => meter.promise
+  bridge.accountCooldowns = () => cooldown.promise
+  const first = accounts.reload()
+  bridge.accounts = async () => catalog("team")
+  await accounts.reload()
+  bridge.accountUsage = async () => ({ status: "unavailable" })
+  bridge.accountCooldowns = async () => []
+  await accounts.reload()
+  accounts.observed("codex", "team", { status: "ok", windows: [] })
+  late.resolve(catalog("personal"))
+  meter.resolve({ status: "missing-credentials" })
+  cooldown.resolve([{ reading: { state: "out", until: null } }])
+  await first
+  assert.equal(accountsStore.get().accounts[0]?.name, "team")
+  assert.equal(accountsStore.get().usage["codex:team"]?.status, "ok")
+  assert.deepEqual(accountsStore.get().cooldowns["codex:team"], [])
 }
 
 console.log("Accounts page: each row's one end, the header's state, Set up all's steps, ↑↓ and Return, a key's models before it's kept, the web's rows")
