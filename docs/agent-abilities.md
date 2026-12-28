@@ -231,6 +231,21 @@ no recorded owner stay there, including unsent edits. Signing back in to the sam
 even after the device has enrolled again. A response from an earlier enrollment cannot fill the new one's files.
 After an interrupted write, the device reads the account before sending any outstanding changes.
 
+**Upgrading older devices.** Earlier builds could silently drop the oldest lesson when saving past 60.
+Update those devices before editing lessons. If a removal was refused, let the updated device sync and
+use Forget again for any lesson you still want removed. An already accepted deletion cannot be recovered
+from the account this way.
+
+A missing lesson alone is never sent as a removal. The local index records Forget, sections removed from
+Markdown and duplicate topics resolved here until the account agrees. A replaced lesson carries its own
+replacement ID. These removals use a `:forget` suffix on the existing operation ID. This fits the existing
+wire schema and older readers accept it. A rules PATCH with an unmarked memory removal can be rejected
+as a whole, even for a small account, because the older device may have edited offline. Other edits in
+that batch stay local until the device updates. If Forget races a first save, its pending operation ID
+identifies the accepted save after a lost reply without treating a different device's edit as that save.
+After a lost Forget reply, retry only against the same agreed entry and reuse the original operation ID
+and timestamp. A new save from another device survives reconciliation.
+
 **Format.** `@mako/protocol/account-rules`: one record of entries, each a `PreferenceEntry` (value, `at`, `op`), the
 later edit winning by `applyPreferenceWrites`, `null` for one removed:
 

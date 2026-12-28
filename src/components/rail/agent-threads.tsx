@@ -4,6 +4,7 @@ import { preferenceScope, usePreferenceScope } from "@/state/preference"
 import { claimOpen } from "@/state/screen-origin"
 import { OlderProjectRows } from "@/components/search/cloud-history"
 import { useCloudProjects } from "@/state/cloud-history"
+import { PagedRows } from "@/components/rail/paged-rows"
 import { useDoneFold } from "@/components/rail/use-done-fold"
 import { DoneRows } from "@/components/rail/done-rows"
 import { IndexedSearchResults, OlderThreads } from "@/components/rail/indexed-threads"
@@ -24,7 +25,7 @@ import { freedBy, useDoneBuilds } from "@/state/done-builds"
 import { formatBytes } from "@/lib/format"
 import { BUILD_CACHE_MIN_BYTES } from "@mako/host/contracts/done-builds"
 import { rowStarted, rowThread } from "@/state/thread-groups"
-import { JUMP_HINT_MS, jumpHintsStart, jumpRow, railThreadRows } from "@/components/rail/rail-keys"
+import { JUMP_HINT_MS, jumpHintsStart, jumpRow, railThreadRows, visibleRailRow } from "@/components/rail/rail-keys"
 import { moreFoldersWords, projectHints, railAge, RAIL_GROUPING_WORDS } from "@/lib/rail-marks"
 import { offerDone } from "@/state/rail-done"
 import { selectQuietThreads, archivePicked, clearPicked, markPickedRead, pickableRows, railSelectionStore, togglePicked } from "@/state/rail-selection"
@@ -269,7 +270,7 @@ function useSought(): string {
 function foldByKey(event: ReactKeyboardEvent<HTMLElement>): void {
   if (!(event.target instanceof HTMLElement) || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return
   const open = event.key === "ArrowRight"
-  const row = event.target.closest<HTMLElement>("[data-thread-row][data-apex-row]")
+  const row = event.target.closest<HTMLElement>("[data-thread-row][data-apex-open]")
   if (row === event.target && row.dataset.threadId) {
     event.preventDefault()
     toggleApexOpen(row.dataset.threadId, open)
@@ -880,8 +881,9 @@ export function AgentThreads() {
         if (!current) return
         const rows = [
           ...(rail.current?.querySelectorAll<HTMLElement>(ROWS) ?? []),
-        ].filter((row) => row.offsetParent !== null)
+        ].filter(visibleRailRow)
         const at = rows.indexOf(current)
+        if (at < 0) return
         const next = rows[at + (event.key === "ArrowDown" ? 1 : -1)]
         if (!next) return
         event.preventDefault()
@@ -937,7 +939,7 @@ export function AgentThreads() {
               />
             )
           ) : organised && sections ? (
-            <>
+            <ApexesOpen value={grouping === "apex-fins"}>
               <OrganisedList
                 sections={sections}
                 times={rowTimes}
@@ -951,7 +953,7 @@ export function AgentThreads() {
                 onMore={() => setThreadPages((count) => count + 1)}
               />
               <DoneRows rows={done} render={({ row }) => railRow(row, fold, rowTimes, now, "top")} />
-            </>
+            </ApexesOpen>
           ) : !byProject ? (
             <div className="pt-1">
               {!searchActive && grouping !== "archived" ? <DraftThreads /> : null}
@@ -1547,7 +1549,9 @@ const FolderSection = memo(function FolderSection({
   // A reveal opens it for this view alone; folding it hands it back to the stored choice, closed.
   const closed = folderClosed(cold, collapsed, revealed)
   const rows = useFoldAway(closed)
+  const toggleButton = useRef<HTMLButtonElement>(null)
   const onToggle = () => {
+    if (!closed && document.getElementById(contentId)?.contains(document.activeElement)) toggleButton.current?.focus()
     rows.fold()
     const press = folderPress(cold, collapsed, revealed)
     if (press.release) releaseRevealedFolder(folder.key)
@@ -1587,6 +1591,7 @@ const FolderSection = memo(function FolderSection({
     <div data-flip-key={`folder:${folder.key}`} data-folder-hidden={hidden || undefined} className="rail-folder rail-calm group/folder relative flex h-7 w-full items-center transition-colors duration-100 hover:bg-fill-hover data-[state=open]:bg-fill-hover">
       <button
         type="button"
+        ref={toggleButton}
         data-folder-toggle={folder.key}
         onPointerDown={movable && project ? (event) => startProjectDrag(event, { key: folder.key, name: folder.name, folder: project.cwd }) : undefined}
         data-tip={[folder.remote ? folder.name : folder.cwd ?? folder.name, head ? (head.kind === "branch" ? `On ${checkoutSentence(head)}` : checkoutSentence(head)) : undefined, folder.pinned ? "Pinned" : undefined].filter(Boolean).join("\n")}
@@ -1654,6 +1659,7 @@ const FolderSection = memo(function FolderSection({
       ) : header}
       <div
         id={contentId}
+        inert={closed}
         className={cn(
           "grid transition-[grid-template-rows] duration-200 ease-out",
           closed ? "grid-rows-[0fr]" : "grid-rows-[1fr]"
@@ -1708,8 +1714,7 @@ const FolderSection = memo(function FolderSection({
               ) : null}
             </button>
           ) : null}
-          {/* The Done Threads it holds, under it, all of them: they're out of the project's paging. */}
-          {doneRefs.map(renderRow)}
+          {showDone ? <PagedRows rows={doneRefs} render={renderRow} /> : null}
           </> : null}
         </div>
       </div>
@@ -1781,7 +1786,6 @@ function OrganisedList({ sections, fold, times, now, finsShown, settled, showSet
   // An Apex dragged over the title goes to the top level, out of any folder.
   const dropOnTop = useApexDrag((state) => state.drag?.into === "")
   return (
-    <ApexesOpen value={finsShown}>
     <div className="pt-0.5" data-organised={finsShown ? "apex-fins" : "apexes"}>
       <DraftThreads />
       <SectionTitle
@@ -1835,10 +1839,9 @@ function OrganisedList({ sections, fold, times, now, finsShown, settled, showSet
             {rested.length} settled
             <ChevronRightIcon className={cn("size-3 transition-transform duration-200 ease-out", showSettled && "rotate-90")} />
           </button>
-          {showSettled ? rested.map((row) => render(row, "top")) : null}
+          {showSettled ? <PagedRows rows={rested} render={(row) => render(row, "top")} /> : null}
         </>
       ) : null}
     </div>
-    </ApexesOpen>
   )
 }

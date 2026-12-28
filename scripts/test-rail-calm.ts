@@ -317,3 +317,7 @@ try {
   projectOrderStore.set({ order: [] })
 }
 console.log("Calm rail checks clean: avatars, title tones, GitHub owners, project order, picking rows, phones, failed automations, top rows, tips, handles, ⌘ keys, marks, Finish setting up, Apex Fins")
+
+assert.equal(finDisclosure(false, true, true, true), "fixed", "Show Fins leaves the Apex avatar in place without a fold")
+assert.equal(finDisclosure(true, false, true, true), "fixed", "Show Fins never offers a menu fold")
+assert.equal(finDisclosure(false, false, false, true), undefined, "Show Fins leaves plain Threads alone")

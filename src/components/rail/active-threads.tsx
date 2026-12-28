@@ -90,11 +90,11 @@ export const LiveAgentRow = memo(function LiveAgentRow({
   const madeApex = useIsMadeApex(thread)
   const leads = useLeadsFins(thread)
   // Fins hang under an Apex and under any Thread that leads them; the avatar, the drop and the drag are an Apex's alone.
-  const disclosure = finDisclosure(indent, madeApex, leads)
+  const allOpen = use(ApexesOpen)
+  const disclosure = finDisclosure(indent, madeApex, leads, allOpen)
   const withFins = disclosure !== undefined
   // An Apex here takes a Thread dragged onto it (Move into Apex), softly lit while one is over it.
   const dropping = useTabDrag((state) => Boolean(madeApex && thread && state.zone && "apex" in state.zone && state.zone.apex === thread))
-  const allOpen = use(ApexesOpen)
   const shownFins = useApexFins(thread, withFins)
   const fins = allOpen && withFins ? { ...shownFins, open: true } : shownFins
   const work = useThreadMarks((state) => (thread ? state.byThread[thread]?.status : undefined)) ?? null
@@ -259,7 +259,7 @@ export const LiveAgentRow = memo(function LiveAgentRow({
         data-made-apex={madeApex || undefined}
         data-apex-drop={madeApex && thread && !presence.elsewhere ? thread : undefined}
         data-apex-dropping={dropping || undefined}
-        data-apex-open={withFins ? fins.open : undefined}
+        data-apex-open={withFins && !allOpen ? fins.open : undefined}
         data-fin-counts={fins.label}
         data-thread-purpose={setup ? "setup" : undefined}
         data-work-status={work ?? undefined}
@@ -267,8 +267,8 @@ export const LiveAgentRow = memo(function LiveAgentRow({
         data-row-detailed={twoLines || undefined}
         className={cn("pressable", ROW_SURFACE, twoLines && "h-11 gap-2.5", disclosure !== "mark" && indent && "pl-2.5", dropping && "bg-fill-selected hover:bg-fill-selected")}
       >
-        {disclosure === "mark" && thread ? (
-          <ApexFold thread={thread} open={fins.open} label={markLabel}>
+        {(disclosure === "mark" || disclosure === "fixed") && thread ? (
+          <ApexFold thread={disclosure === "fixed" ? undefined : thread} open={fins.open} label={markLabel}>
             {madeApex ? <ApexAvatar project={apexProject} size={twoLines ? 22 : 16} /> : <span data-row-project className="flex opacity-85">{projectMark}</span>}
           </ApexFold>
         ) : !indent ? (

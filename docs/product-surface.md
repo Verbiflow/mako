@@ -715,8 +715,10 @@ home directory, a number distinguishes the rows instead. Where another device li
 this device's one heading of a name is never "Local · #4". The hint is only for display.
 By project keeps the New thread (+) button and project menu visible beside each project name, even on
 devices without hover. Long names fade before the buttons. A folded project can still show its attention dot.
+Keyboard jumps, arrow navigation and range selection skip its rows as soon as it starts closing.
 Ordinary Thread titles line up under the project even when they lead Fins. Choose Show Fins or Hide Fins
 from the row menu (long press on touch), or press → or ← on the focused row. Apexes keep their avatar.
+The Show Fins view keeps every group open and leaves the other views’ fold choices alone.
 
 A project row wears a 16 px avatar (`rail-avatars.tsx`): its GitHub owner's public picture when its `origin` is on
 GitHub (`repo-avatars.ts` asks `mako:repo-avatar` with the owner alone; the host fetches
@@ -825,6 +827,9 @@ device’s marks at startup and hears changes even while following the open conv
 the owner through the existing thread-mark call. The desk and phone require a single owner across all listed Sessions. A transfer or conflicting owners block the change. The browser also refuses an ambiguous conversation ID before opening a terminal Session.
 Those listed marks never enter this computer’s cleanup store. Transfers carry no marks. A successful claim clears
 the old status and unread flag on the receiving computer, so an earlier Done cannot hide new work on return.
+
+The desk shows Done and settled groups 20 Threads at a time. Show more moves focus to the first new row.
+Closing a group resets its page. Reopening one Thread keeps its siblings visible.
 
 Done changes the rail and leaves files in place. The rail can show historical savings from older builds. Work that starts in a Done Thread ends its Done
 (`doneEndsAtWork`): its status clears, not back to the one before, so it reads as at work on every surface. It's heard
