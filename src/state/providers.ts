@@ -136,10 +136,12 @@ function clearRetry(key: string): void {
 /** One provider's discovery landed, from a request or a host event. */
 export function admitProfile(profile: HarnessProfile, cwd: string): void {
   const key = providerProfileKey(profile.id, cwd)
-  if (!profile.pending) admitted.set(key, (sent.get(key) ?? 0) + 1)
+  if (!profile.pending) {
+    // The host can publish before the matching RPC returns. Its event owns freshness and retry from here.
+    admitted.set(key, (sent.get(key) ?? 0) + 1)
+    requests.delete(key)
+  }
   admit(profile, cwd)
-  if (profile.available && !profile.configurationError && !profile.pending)
-    clearRetry(providerProfileKey(profile.id, cwd))
 }
 
 function admit(profile: HarnessProfile, cwd: string, account?: string): void {
@@ -148,6 +150,15 @@ function admit(profile: HarnessProfile, cwd: string, account?: string): void {
   // A borrowed catalog answers while discovery runs; it never replaces the
   // workspace's own report if that has already landed.
   if (profile.pending && previous && !previous.pending) return
+  if (!profile.pending && scopes.has(key)) {
+    if (profile.available && !profile.configurationError && !profile.stale) {
+      loadedAt.set(key, Date.now())
+      clearRetry(key)
+    } else {
+      loadedAt.delete(key)
+      scheduleRetry(key, profile.id, cwd)
+    }
+  }
   // The host knows which login produced the previous list. Only it can decide to keep that list on failure.
   const contextErrors = { ...providerStore.get().contextErrors }
   delete contextErrors[key]
@@ -293,14 +304,6 @@ export const providers = {
         if (profile.pending) {
           if (profileUnread(providerStore.get().contexts[key])) throw new Error("Models haven’t loaded yet.")
           return
-        }
-        if (profile.available && !profile.configurationError && !profile.stale) {
-          loadedAt.set(key, Date.now())
-          clearRetry(key)
-        } else {
-          // What was reused is no longer what the host holds: the retry's read must reach it.
-          loadedAt.delete(key)
-          scheduleRetry(key, provider, cwd)
         }
       })
       .catch((error) => {

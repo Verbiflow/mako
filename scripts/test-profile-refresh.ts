@@ -130,13 +130,14 @@ console.log("Profile refresh: a borrowed catalog is provisional and yields to th
 // A failed discovery asks again on its own, backing off, and stops once the
 // provider answers; the composer never waits for a window focus to recover.
 const timedOut = providers.load("test", true, "/retry")
-requests[9]!.resolve({
+admitProfile({
   ...profile,
   available: false,
   models: [],
   settings: undefined,
   error: "cursor-agent discovery timed out",
-})
+}, "/retry")
+requests[9]!.resolve(profile)
 await timedOut
 const retryKey = providerProfileKey("test", "/retry")
 assert.equal(providerStore.get().contexts[retryKey]?.available, false)
