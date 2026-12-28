@@ -80,12 +80,23 @@ export function watchAccountDetail(detail: "devices" | "browsers" | "sign-ins", 
   return () => lease.release()
 }
 
+/** An approval belongs to one enrollment, even when the same person signs back in. */
+export function receivedAccount(account: CloudAccount) {
+  const previous = cloudAccountStore.get().account
+  const before = previous?.state
+  const after = account.state
+  const same = before?.status === "signed-in" && after.status === "signed-in" &&
+    previous.cloud === account.cloud && before.account.id === after.account.id &&
+    before.device.id === after.device.id && before.device.createdAt === after.device.createdAt
+  cloudAccountStore.set(same ? { account } : { account, signIns: undefined })
+}
+
 async function run(action: Action, work: () => Promise<CloudAccount | void>): Promise<boolean> {
   if (cloudAccountStore.get().busy) return false
   cloudAccountStore.set({ busy: action, failure: undefined })
   try {
     const account = await work()
-    if (account) cloudAccountStore.set({ account })
+    if (account) receivedAccount(account)
     return true
   } catch (error) {
     cloudAccountStore.set({ failure: { action, message: error instanceof Error ? error.message : String(error) } })
@@ -100,7 +111,7 @@ export const cloudAccount = {
     if (!hasBridge() || cloudAccountStore.get().account) return
     loading ??= getMako()
       .cloudAccount()
-      .then((account) => cloudAccountStore.set({ account }))
+      .then(receivedAccount)
       .catch(() => undefined)
       .finally(() => (loading = undefined))
   },
@@ -196,8 +207,10 @@ export const cloudAccount = {
   async loadSignIns(current: () => boolean = () => true) {
     if (!hasBridge()) return
     try {
+      const before = cloudAccountStore.get()
       const signIns = await getMako().cloudSignIns()
-      if (current()) cloudAccountStore.set({ signIns })
+      const now = cloudAccountStore.get()
+      if (current() && before.account === now.account && before.signIns === now.signIns) cloudAccountStore.set({ signIns })
     } catch {
       // The section shows the share switch either way; its rows come with the next event.
     }

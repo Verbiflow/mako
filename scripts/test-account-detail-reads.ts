@@ -33,7 +33,7 @@ const bridge = {
   },
 } satisfies Pick<MakoBridge, "cloudDevices" | "cloudBrowserSessions" | "cloudSignIns" | "cloudSignInsShare">
 Object.assign(page, { mako: bridge })
-const { cloudAccount, cloudAccountStore, heardAccountEvent, watchAccountDetail } = await import("../src/state/cloud-account")
+const { cloudAccount, cloudAccountStore, heardAccountEvent, receivedAccount, watchAccountDetail } = await import("../src/state/cloud-account")
 const { pageRefetch } = await import("../src/state/view-refetch")
 const flush = async () => { for (let i = 0; i < 40; i++) await Promise.resolve() }
 const tick = async (ms: number) => { mock.timers.tick(ms); await flush(); mock.timers.tick(0); await flush() }
@@ -132,6 +132,15 @@ try {
   assert.deepEqual(candidate, { total: 6, hidden: 0 })
   assert.equal(pageRefetch().readings().pending, 0)
   assert.equal(pageRefetch().readings().activeKeys, 0)
+  cloudAccountStore.set({ signIns })
+  const reading = cloudAccount.loadSignIns()
+  cloudAccountStore.set({ signIns: { ...signIns, sharing: false, deviceSharing: false } })
+  await reading
+  assert.equal(cloudAccountStore.get().signIns?.sharing, false)
+  const late = cloudAccount.loadSignIns()
+  receivedAccount(account("next"))
+  await late
+  assert.equal(cloudAccountStore.get().signIns, undefined, "changing accounts drops approvals and outstanding reads")
   cloudAccountStore.set({ signIns })
   const pending = cloudAccount.shareSignIns(true, device.id)
   cloudAccountStore.set({ signIns: { enrollment: "replacement", sharing: false, deviceSharing: false, harnesses: [] } })
