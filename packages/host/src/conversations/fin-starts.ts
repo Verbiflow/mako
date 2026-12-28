@@ -65,8 +65,8 @@ interface Hold {
   end(): void
 }
 
-function waitedReport(report: Report): WaitedReport {
-  return { status: report.status, ...(report.unfinished && { unfinished: true as const }), summary: report.summary, ...(report.artifacts?.length && { artifacts: report.artifacts }), ...(report.question && { question: report.question }), ...(report.decides && { decides: report.decides }) }
+function waitedReport(store: ThreadStore, report: Report): WaitedReport {
+  return { status: report.status, ...(report.action && { action: report.action }), ...(report.followUp && { followUp: store.reportAction(report.id) }), ...(report.unfinished && { unfinished: true as const }), summary: report.summary, ...(report.artifacts?.length && { artifacts: report.artifacts }), ...(report.question && { question: report.question }), ...(report.decides && { decides: report.decides }) }
 }
 
 function withoutPlacedBecause(input: AgentsStartInput): AgentsStartInput {
@@ -827,10 +827,10 @@ export class FinStarts {
     const edge = store?.edges().of(child)
     if (!store || !edge) return { outcome: "result", report: { status: "failed", summary: "Its Thread is gone from this device." } }
     const last = store.reportsOf(child, 0).filter((report) => report.status !== "progress").at(-1)
-    if (last && (last.status === "done" || last.status === "failed")) return { outcome: "result", report: waitedReport(last) }
+    if (last && (last.status === "done" || last.status === "failed")) return { outcome: "result", report: waitedReport(store, last) }
     const state = this.states.stateOf(edge)
     if (state.kind === "blocked") {
-      const asking = last && (last.status === "blocked" || last.status === "needs-input") ? waitedReport(last) : undefined
+      const asking = last && (last.status === "blocked" || last.status === "needs-input") ? waitedReport(store, last) : undefined
       return { outcome: "question", question: state.question, answers: state.on === "lead" ? "you" : "the person", ...(asking && { report: asking }) }
     }
     // A turn's end writes its report just after it shows as ended; only a closed delegation ends without one.
