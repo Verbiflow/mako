@@ -44,6 +44,7 @@ const store = join(root, "store")
 const INSTALLER = `
 const fs = require("node:fs"), path = require("node:path")
 if (process.env.INSTALL_FAIL) { console.error("registry unreachable"); process.exit(3) }
+if (process.platform !== "win32" && fs.readFileSync("line\\nbreak", "utf8") !== "input") throw Error("missing staged input")
 const lock = JSON.parse(fs.readFileSync("package-lock.json", "utf8"))
 fs.mkdirSync("node_modules/.bin", { recursive: true })
 for (const [name, entry] of Object.entries(lock.packages)) {
@@ -88,6 +89,7 @@ git(main, "config", "core.autocrlf", "false")
 write(join(main, ".gitignore"), "node_modules/\n")
 write(join(main, "package.json"), JSON.stringify({ name: "shop", workspaces: ["packages/*"], scripts: { postinstall: "node install.cjs" } }))
 write(join(main, "install.cjs"), INSTALLER)
+if (process.platform !== "win32") write(join(main, "line\nbreak"), "input")
 write(join(main, "packages", "ui", "package.json"), JSON.stringify({ name: "@shop/ui", description: "the shop's components" }))
 write(join(main, "packages", "ui", "index.js"), "module.exports = 'main ui'\n")
 write(join(main, "package-lock.json"), lockfile({ "left-pad": "1.0.0", "right-pad": "2.0.0" }))

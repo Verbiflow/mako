@@ -17,13 +17,13 @@ import type { CheckoutBorrowing } from "./checkout-borrowing.js"
 import { errorMessage } from "../base/error-message.js"
 import { hostWarn } from "../base/host-log.js"
 import { mapLimit } from "@mako/protocol/map-limit"
-import { cloneFile } from "@mako/lazy/clone-file"
+import { cloneFile, copyTree } from "@mako/lazy/clone-file"
 import { linkEntry as linkTo } from "../base/links.js"
 
 // The disk as it is (`base/physical-files.ts`): under Electron's Node, `node:fs` opens an `.asar` it meets (every
 // `node_modules/electron` holds one) as a folder, and keeps it open.
 const { constants } = disk
-const { copyFile, cp, link, lstat, mkdir, readdir, readFile, readlink, realpath, rename, rm, symlink, writeFile } = diskFiles
+const { copyFile, link, lstat, mkdir, readdir, readFile, readlink, realpath, rename, rm, symlink, writeFile } = diskFiles
 
 const execute = hostCommand
 
@@ -200,6 +200,7 @@ export async function cloneTrees(pairs: Array<[string, string]>, background: boo
     const codes: unknown = JSON.parse(stdout.trim())
     return pairs.map((_, index) => Array.isArray(codes) && codes[index] === 0)
   }
+  if (!onLinux()) return pairs.map(() => false)
   // A clone that can't be made leaves nothing, as `clonefile` doesn't: `cp --reflink=always` makes the folder, then
   // fails on its first file where the volume can't share blocks (ext4), and a copy into what it left was refused.
   const results: boolean[] = []
@@ -215,9 +216,19 @@ export async function cloneTrees(pairs: Array<[string, string]>, background: boo
 /** Clones each pair in a list file, `clonefile` itself: Node's copy reports success on macOS and writes every byte. */
 const CLONE_LISTED = `function run(argv) {
   ObjC.bindFunction("clonefile", ["int", ["char *", "char *", "unsigned int"]])
-  const paths = ObjC.unwrap($.NSString.stringWithContentsOfFileEncodingError(argv[0], $.NSUTF8StringEncoding, null)).split("\\n")
+  const paths = JSON.parse(ObjC.unwrap($.NSString.stringWithContentsOfFileEncodingError(argv[0], $.NSUTF8StringEncoding, null)))
   for (let i = 0; i + 1 < paths.length; i += 2) $.clonefile(paths[i], paths[i + 1], 1)
 }`
+
+/** Required copies, unlike optional Git and install hints. Keep the fast
+ * whole-tree Mac batch. Elsewhere ask once per file, even in a mixed tree. */
+export async function stageTrees(pairs: Array<[string, string]>, filter?: (path: string) => Promise<boolean>): Promise<void> {
+  if (!pairs.length) return
+  const cloned = onMac() && !filter ? await cloneTrees(pairs, false) : []
+  for (const [index, [from, to]] of pairs.entries()) {
+    if (!cloned[index]) await copyTree(from, to, diskFiles, filter)
+  }
+}
 
 /** Clones single files, each to a place that doesn't exist yet. One that can't be cloned is left out, for Git to write. */
 export async function cloneFiles(pairs: readonly (readonly [string, string])[], list: string, background: boolean): Promise<void> {
@@ -225,7 +236,7 @@ export async function cloneFiles(pairs: readonly (readonly [string, string])[], 
     await mapLimit(pairs, 16, ([from, to]) => copyFile(from, to, constants.COPYFILE_FICLONE_FORCE).catch(() => {}))
     return
   }
-  await writeFile(list, pairs.flat().join("\n"), { mode: 0o600 })
+  await writeFile(list, JSON.stringify(pairs.flat()), { mode: 0o600 })
   try {
     const script = ["-l", "JavaScript", "-e", CLONE_LISTED, list]
     const [command, args] = background ? belowAgents("/usr/bin/osascript", script) : ["/usr/bin/osascript", script]
@@ -505,13 +516,14 @@ async function ownLinked(checkout: string, entry: string, told?: Staged): Promis
   const live = await presentOnly(links, ({ source }) => source)
   for (const item of links) if (!live.includes(item)) await rm(item.link, { force: true })
   const staged = live.map((item) => ({ ...item, clone: join(staging, randomUUID()) }))
-  const cloned = staged.length ? await cloneTrees(staged.map(({ source, clone }) => [source, clone]), false) : []
-  for (const [index, { source, link, clone }] of staged.entries()) {
-    if (!cloned[index]) await cp(source, clone, { recursive: true, verbatimSymlinks: true })
-    const land = () => rename(clone, link).then(() => true)
-    if (await (told ? told(relative(checkout, link), clone, land) : land())) continue
-    await Promise.all(staged.map(({ clone: left }) => rm(left, { recursive: true, force: true })))
-    return false
+  try {
+    await stageTrees(staged.map(({ source, clone }) => [source, clone]))
+    for (const { link, clone } of staged) {
+      const land = () => rename(clone, link).then(() => true)
+      if (!await (told ? told(relative(checkout, link), clone, land) : land())) return false
+    }
+  } finally {
+    await Promise.all(staged.map(({ clone }) => rm(clone, { recursive: true, force: true })))
   }
   if (folder) await rm(join(to, LINKED_MARK), { force: true })
   return true
@@ -603,12 +615,9 @@ async function placeLink(repoRoot: string, checkout: string, entry: string, stag
 /** A copy of `from` made at `to`, which doesn't exist yet: cloned where the volume can. */
 async function copyInto(from: string, info: Awaited<ReturnType<typeof lstat>>, to: string, keepLink: boolean): Promise<void> {
   if (info.isSymbolicLink() && keepLink) await symlink(await readlink(from), to)
-  else if (info.isSymbolicLink()) await copyFile(from, to, constants.COPYFILE_EXCL)
-  else if (info.isFile()) await cloneFile(from, to)
-  else if (info.isDirectory()) {
-    const [cloned] = await cloneTrees([[from, to]], false)
-    if (!cloned) await cp(from, to, { recursive: true, verbatimSymlinks: true, force: false, errorOnExist: true })
-  } else throw new Error(`${from} isn't a file or folder.`)
+  else if (info.isFile() || info.isSymbolicLink()) await cloneFile(from, to, diskFiles)
+  else if (info.isDirectory()) await stageTrees([[from, to]])
+  else throw new Error(`${from} isn't a file or folder.`)
 }
 
 /** Entries `entries` match in the main checkout, each copied or linked; one a linking entry matches links. */

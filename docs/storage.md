@@ -795,8 +795,24 @@ A write is right when it is in proportion to what changed. What wasn't, and what
   link, which writes nothing. It folds in the newest parts that hold no more than it does, so a view is a handful of
   files, at most eight, and what a part holds is written again only about as many times as the parts double. 30
   continuations of a 126 MB view wrote 3.8 GB on NTFS and ext4 and now 2 MB; on APFS 18 MB and now 9 MB.
-- **Clones.** Node's `COPYFILE_FICLONE` is a clone only on Linux: on macOS it writes every byte and says nothing.
-  `@mako/lazy/clone-file` starts `cp -c` there. Use it for any copy that needn't be written again.
+- **Independent copies.** `@mako/lazy/clone-file` asks for a new file for each source and destination.
+  Linux tries FICLONE and falls back to copying bytes. Windows uses the system copy through CopyFileW, so
+  sharing on ReFS is up to Windows. Budget for a full copy on NTFS and across volumes. A successful copy
+  alone never proves shared blocks. There is no cached verdict for a failed pair.
+  On macOS, Node writes the bytes, so from 256 KiB up we use `cp -c` and publish the completed temporary
+  file exclusively. Windows also refreshes the time on a private file before publication. If the
+  volume cannot link that completed copy into place, we copy it exclusively. Folder copies use
+  a private sibling stage in the Mac updater. Only macOS implements this exclusive folder
+  publication with renamex_np and RENAME_EXCL. Other platforms reject it before staging.
+  Even a no-clobber mv on Linux can fall back to ordinary rename and replace an empty
+  directory. Cross-platform copies into caller-owned stages use copyTree instead.
+  Only the private stage is cleaned. The source and copy always have
+  separate identities. A write through either leaves
+  the other alone. Checkpoint bundles still have to hash correctly on readback. Attachment retention
+  still hashes the bytes actually staged. Each caller keeps its own rename, verification and rollback rules.
+  For private trees, `copyTree` preserves link text and accepts the caller's filter and disk implementation.
+  Worktree carries and shared installs try whole-tree Mac clones first. The filtered Mac updater batches
+  selected inputs. Git spare seeding remains clone-only because Git fills any gaps itself.
 - **The borrowing record** (`borrowing-snapshot.ts`) is written only when it changed. What a device says of itself, its
   room above all, is in `devices.json`, which names the very `state.json` it was said over and counts over no other.
   A lease's answer is written as the lease's ID alone (`slimAnswers`): whole, every lease was in the record twice, and

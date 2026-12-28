@@ -1,7 +1,8 @@
 import { createHash, randomUUID } from "node:crypto"
-import { constants, createWriteStream } from "node:fs"
-import { copyFile, lstat, mkdir, readdir, readFile, readlink, rename, rm, stat, symlink, utimes, writeFile } from "node:fs/promises"
+import { createWriteStream } from "node:fs"
+import { lstat, mkdir, readdir, readFile, readlink, rename, rm, stat, symlink, utimes, writeFile } from "node:fs/promises"
 import { basename, dirname, isAbsolute, join, matchesGlob, relative, sep } from "node:path"
+import { copyNewFile } from "@mako/lazy/clone-file"
 import type { Git } from "@mako/git"
 import { z } from "zod"
 import { mapLimit } from "@mako/protocol/map-limit"
@@ -15,7 +16,7 @@ import { processRunner } from "@mako/git/process-runner"
 import { shellCommand } from "../base/shell-command.js"
 import { discoverRepositories } from "../git/index.js"
 import { inputsDigest, type PrepareStep } from "./thread-recipe.js"
-import { CARRYING, cloneFiles, cloneTrees, linkEntry, LINKED_MARK, matchedEntries, prepareClone, removeBelowAgents } from "./worktree-carry.js"
+import { CARRYING, cloneFiles, stageTrees, linkEntry, LINKED_MARK, matchedEntries, prepareClone, removeBelowAgents } from "./worktree-carry.js"
 
 /**
  * Installed packages shared by every checkout whose install inputs are the same.
@@ -251,17 +252,32 @@ async function sourceFiles(git: Git, checkout: string): Promise<string[]> {
   return files.flat()
 }
 
+async function presentSource(path: string) {
+  return diskFiles.lstat(path).catch((error: NodeJS.ErrnoException) => {
+    if (error.code !== "ENOENT") throw error
+    return undefined
+  })
+}
+
 /** `files` copied from `from` into `to`, cloned where the volume shares blocks; a file the tree no longer has is left out. */
 async function copySource(from: string, to: string, files: readonly string[], scratch: string): Promise<void> {
   const disk = diskFiles
   await Promise.all([...new Set(files.map((file) => dirname(file)))].map((folder) => mkdir(join(to, folder), { recursive: true })))
-  const kinds = await mapLimit(files, 32, async (file) => ({ file, info: await disk.lstat(join(from, file)).catch(() => undefined) }))
-  for (const { file, info } of kinds) if (info?.isSymbolicLink()) await symlink(await readlink(join(from, file)), join(to, file)).catch(() => {})
+  const kinds = await mapLimit(files, 32, async (file) => ({ file, info: await presentSource(join(from, file)) }))
+  for (const { file, info } of kinds) {
+    if (!info?.isSymbolicLink()) continue
+    await symlink(await readlink(join(from, file)), join(to, file)).catch((error: NodeJS.ErrnoException) => {
+      if (!onWindows() || error.code !== "EPERM") throw error
+    })
+  }
   const regular = kinds.filter(({ info }) => info?.isFile()).map(({ file }) => file)
   if (onMac()) await cloneFiles(regular.map((file) => [join(from, file), join(to, file)] as const), scratch, false)
   await mapLimit(regular, 32, async (file) => {
-    if (await disk.lstat(join(to, file)).then(() => true, () => false)) return
-    await disk.copyFile(join(from, file), join(to, file), constants.COPYFILE_FICLONE).catch(() => {})
+    const target = join(to, file)
+    if (onMac() && await presentSource(target)) return
+    await copyNewFile(join(from, file), target, disk).catch((error: NodeJS.ErrnoException) => {
+      if (error.code !== "ENOENT") throw error
+    })
   })
 }
 
@@ -359,7 +375,6 @@ export interface SharedInstallsOptions {
  */
 export class SharedInstalls {
   private readonly building = new Map<string, Promise<InstallStamp>>()
-  private clones: Promise<boolean> | undefined
 
   readonly root: string
   private readonly options: SharedInstallsOptions
@@ -384,27 +399,6 @@ export class SharedInstalls {
   async stamp(key: string): Promise<InstallStamp | undefined> {
     const stamp = await readParsed(join(this.folder(key), STAMP), StampSchema)
     return stamp?.key === key ? stamp : undefined
-  }
-
-  /** Whether this volume clones a tree for the cost of its folders: APFS, Btrfs, XFS. Elsewhere a seed is a full copy. */
-  sharesBlocks(): Promise<boolean> {
-    this.clones ??= (async () => {
-      if (onMac()) return true
-      if (onWindows()) return false
-      await mkdir(this.root, { recursive: true })
-      const probe = join(this.root, `.probe-${randomUUID()}`)
-      try {
-        await writeFile(probe, "probe")
-        await copyFile(probe, `${probe}.clone`, constants.COPYFILE_FICLONE_FORCE)
-        return true
-      } catch {
-        return false
-      } finally {
-        await rm(probe, { force: true })
-        await rm(`${probe}.clone`, { force: true })
-      }
-    })()
-    return this.clones
   }
 
   /** What `checkout`'s outputs of `step` hold: links into an install here, links elsewhere, or its own. */
@@ -517,14 +511,13 @@ export class SharedInstalls {
       if (!sources.length) continue
       const pairs = sources.map(({ entry, source }): [string, string] => [source, join(folder, entry)])
       await Promise.all(pairs.map(([, to]) => mkdir(dirname(to), { recursive: true })))
-      const cloned = await this.sharesBlocks() ? await cloneTrees(pairs, false) : pairs.map(() => false)
-      for (const [index, { entry, source }] of sources.entries()) {
+      // A seed replaces any tracked output. Windows installs recreate workspace
+      // junctions, which may require Developer Mode to reproduce directly.
+      for (const [, to] of pairs) await diskFiles.rm(to, { recursive: true, force: true })
+      const filter = onWindows() ? async (source: string) => !(await diskFiles.lstat(source)).isSymbolicLink() : undefined
+      await stageTrees(pairs, filter)
+      for (const { entry, source } of sources) {
         const to = join(folder, entry)
-        if (!cloned[index]) {
-          // A full copy: only where the volume can't share blocks, and once per install, never per checkout.
-          await diskFiles.rm(to, { recursive: true, force: true })
-          await cpTree(source, to)
-        }
         const lockfile = step.inputs.find((input) => basename(input) === "package-lock.json" && `${dirname(input)}/node_modules`.replace(/^\.\//, "") === entry)
         const stale = lockfile ? await staleIn(source, join(folder, lockfile), dirname(lockfile)) : undefined
         await prepareClone(to, source, entry, stale ?? [])
@@ -696,14 +689,4 @@ export class SharedInstalls {
     if (removed.length) hostLog("installs", "removed shared installs no checkout uses", { count: removed.length })
     return removed
   }
-}
-
-/**
- * A plain recursive copy keeping links as they are, for a volume that can't clone. Windows can't copy a junction
- * without Developer Mode, so links are left out there: the step's install makes its workspace links again.
- */
-async function cpTree(from: string, to: string): Promise<void> {
-  const disk = diskFiles
-  const filter = onWindows() ? async (source: string) => !(await disk.lstat(source)).isSymbolicLink() : undefined
-  await disk.cp(from, to, { recursive: true, verbatimSymlinks: true, force: false, errorOnExist: true, ...filter && { filter } })
 }
