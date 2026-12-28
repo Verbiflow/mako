@@ -515,6 +515,14 @@ function checkClaimDirectory(directory: BigIntStats): void {
     throw new Error("The carry claim folder is no longer private to this user.")
 }
 
+// A failed capture or a completed unlink can leave the original name pointing at someone else's empty folder.
+async function removeClaimFolder(folder: string, directory: BigIntStats): Promise<void> {
+  const current = await lstat(folder, { bigint: true })
+  if (!current.isDirectory() || claimIdentity(current) !== claimIdentity(directory)) return
+  checkClaimDirectory(current)
+  await diskFiles.rmdir(folder)
+}
+
 /** Called under the broker lock after a stopped conversion. Leave a reused name or folder untouched. */
 export async function recoverCarryClaim(checkout: string, claim: CarryClaim): Promise<void> {
   if (!claim.name.startsWith(".carry-claim-") || basename(claim.name) !== claim.name) throw new Error("Invalid carry claim folder.")
@@ -538,8 +546,9 @@ export async function recoverCarryClaim(checkout: string, claim: CarryClaim): Pr
     if (captured && matchesClaim(captured, claim)) await claimFiles.unlink(isolated, captured, directory)
   }
   try {
-    await diskFiles.rmdir(folder)
+    await removeClaimFolder(folder, directory)
   } catch (error) {
+    if (error instanceof Error && "code" in error && error.code === "ENOENT") return
     if (!(error instanceof Error && "code" in error && error.code === "ENOTEMPTY")) throw error
     // A helper still running after its host exited may have installed the link since the listing.
     for (const name of await readdir(folder)) {
@@ -582,7 +591,7 @@ async function takeLinked(checkout: string, path: string, expected: BigIntStats,
     if (await lstat(held).catch(() => undefined)) throw new Error(`Conversion stopped. The previous entry remains at ${held}.`, { cause: error })
     throw error
   } finally {
-    await diskFiles.rmdir(folder).catch(() => undefined)
+    await removeClaimFolder(folder, directory).catch(() => undefined)
   }
 }
 
