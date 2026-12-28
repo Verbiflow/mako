@@ -372,6 +372,40 @@ async function promiseAfterWake(): Promise<void> {
   await f.w.close()
 }
 
+async function failedAfterProgress(): Promise<void> {
+  const f = await world("failed-progress", async (turn) => {
+    if (!turn.text.includes("You're fin:")) return "ok"
+    await turn.world.agents.report(turn.caller, { status: "progress", summary: "Running checks.", clientKey: "checks" })
+    turn.world.endWith(turn.conversation, { fail: "The runner failed." })
+    return ""
+  })
+  const child = await f.start("checks", "Run checks")
+  await f.w.settle()
+  assert.deepEqual(f.reports(child).map(report => report.status), ["progress", "failed"])
+  assert.match(f.heard(), /The runner failed/)
+  await f.w.close()
+}
+
+async function lostMonitor(): Promise<void> {
+  const f = await world("lost-monitor", async (turn) => {
+    if (!turn.text.includes("You're fin:")) return "ok"
+    await turn.world.agents.report(turn.caller, { status: "progress", summary: "Running checks.", clientKey: "checks" })
+    turn.world.live.observe({ type: "live-agent", id: turn.conversation, agent: monitor({ kind: "working" }) })
+    return "Waiting for checks."
+  })
+  const child = await f.start("checks", "Run checks")
+  await f.w.settle()
+  assert.deepEqual(f.reports(child).map(report => report.status), ["progress"])
+  await f.w.crashed()
+  await f.w.settle()
+  assert.equal(f.reports(child).at(-1)?.unfinished, true)
+  assert.match(f.heard(), /ended without a result/)
+  await f.w.restart()
+  await f.w.settle()
+  assert.deepEqual(f.reports(child).map(report => report.status), ["progress", "failed"])
+  await f.w.close()
+}
+
 async function unfinished(): Promise<void> {
   const f = await world("unfinished", async (turn) => {
     if (turn.text.includes("You're fin:")) {
@@ -563,7 +597,7 @@ async function leadWaitingOn(): Promise<void> {
 try {
   const only = process.argv.slice(2)
   const cases = {
-    monitorArmed, monitorDied, monitorDropped, lateNotification, oneCeilingTimer, monitorPastCeiling, promiseAfterWake, unfinished, unfinishedHoldsAfter, finishedWithoutReport, askedReports, askedAtStop, gatheredThread, leadWaitingOn,
+    monitorArmed, monitorDied, monitorDropped, lateNotification, oneCeilingTimer, monitorPastCeiling, promiseAfterWake, failedAfterProgress, lostMonitor, unfinished, unfinishedHoldsAfter, finishedWithoutReport, askedReports, askedAtStop, gatheredThread, leadWaitingOn,
     wakeAfterEnd: async () => { for (const harness of ["claude", "cursor", "devin", "grok", "opencode"] as const) await wakeAfterEnd(harness) },
     noWakeAfterGrace: () => noWakeAfterGrace("codex"),
   }
