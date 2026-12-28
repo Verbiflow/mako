@@ -20,6 +20,11 @@ async function convert(root: string, mode: string) {
   await files.writeFile(join(main, ".gitignore"), "cache/\n")
   await files.writeFile(join(main, "cache", "item", "data"), "original")
   const broker = CheckoutBorrowing.open(git, join(root, "broker"))
+  if (mode === "other") {
+    const other = join(root, "other")
+    await files.mkdir(other)
+    await broker.bring("other", main, other, [{ path: "cache", link: true }])
+  }
   await broker.bring("test", main, checkout, [{ path: "cache", link: true }])
   if (mode === "missing" || mode === "later") await files.rm(join(main, "cache", "item"), { recursive: true })
   const unlink = claimFiles.unlink
@@ -71,6 +76,19 @@ async function recover(root: string, mode: string) {
   const broker = CheckoutBorrowing.open(git, join(root, "broker"))
   try {
     const index = join(root, "broker", "placed.json")
+    if (mode === "other") {
+      const other = join(root, "other")
+      await files.chmod(join(root, held), 0o750)
+      await assert.rejects(broker.keep(checkout), /private/)
+      for (const grant of [CHECKOUT_GRANTS.live, CHECKOUT_GRANTS.copy])
+        await broker.borrowing.revoke(grant, { kind: "person", account: LOCAL_ACCOUNT })
+      await broker.keep(other)
+      await broker.keep()
+      await assert.rejects(files.lstat(join(other, "cache", "item")), { code: "ENOENT" })
+      assert((await files.lstat(entry)).isSymbolicLink())
+      await assert.rejects(broker.keep(checkout), /private/)
+      await files.chmod(join(root, held), 0o700)
+    }
     if (mode === "before" && process.platform !== "win32") {
       const original = await files.readFile(index)
       await files.chmod(join(root, held), 0o755)
@@ -178,7 +196,8 @@ async function recover(root: string, mode: string) {
 }
 
 if (process.argv[2] === "--child") await convert(process.argv[3], process.argv[4])
-else for (const mode of ["final-parent", "final-leaf", "later", "marker", "edited-marker", "read", "late", "swap", "missing", "before", "error", "after", "replace", "folder"]) {
+else for (const mode of ["other", "final-parent", "final-leaf", "later", "marker", "edited-marker", "read", "late", "swap", "missing", "before", "error", "after", "replace", "folder"]) {
+  if (mode === "other" && process.platform === "win32") continue
   const root = await files.realpath(await files.mkdtemp(join(tmpdir(), "carry-recovery-")))
   try { await recover(root, mode) }
   finally { await files.rm(root, { recursive: true, force: true }) }
