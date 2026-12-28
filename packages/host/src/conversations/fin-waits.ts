@@ -323,7 +323,7 @@ export class FinWaits {
       // A review during another lookup counts, even if it predates the eventual arm.
       if (!on.until || on.until === "review") item.since = since
       const reading = await this.pullWaits.readOnce(item, conversation)
-      if (reading === undefined) return { refused: "unavailable", why: `This host can't watch ${item.pull}. Read its state with pull_request_status and number ${ref.number}.` }
+      if (reading === "unavailable") return { refused: "unavailable", why: `This host can't watch ${item.pull}. Read its state with pull_request_status and number ${ref.number}.` }
       if (!reading) notices.push(`Couldn't read ${item.pull}. Mako retries and reports an unknown outcome after ${PULL_READ_FAILED_MS / 60_000} minutes of continuous read failures.`)
       else if (reading.state === "open" && !reading.checks.length && (!item.until || item.until === "checks"))
         notices.push(`No checks yet on ${item.pull}. Mako reports missing checks after ${NO_CHECKS_MS / 60_000} minutes on the same head.`)
@@ -476,7 +476,7 @@ export class FinWaits {
       : `Can't observe ${turnWaitItemWords(item)}. Check app_status and retry the wait.` } as const
     return { refused: "never", why: item.kind === "device"
       ? `No pending ask ${item.ask} on ${item.device}. Verify the outcome before taking further action.`
-      : `No active ${item.tier} check${item.target ? ` for ${item.target}` : ""}. Check app_status for this Thread's running checks.` } as const
+      : `No active ${item.tier} check${item.target ? ` for ${item.target}` : ""}. Check app_status. If needed, start it with app_check ${JSON.stringify({ tier: item.tier, target: item.target })} and wait on that run.` } as const
   }
 
   /** Also called for replacements and automatic waits, which don't go through startWait. */

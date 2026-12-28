@@ -290,16 +290,16 @@ export class PullWaits {
     hostLog("agents", "pull request wake retired", { child: kept.child, wait: kept.wait, outcome: kept.outcome })
   }
 
-  /** A pull request's state as a wait arms on it; null for a failed read, undefined when this host has no reader. */
-  async readOnce(item: Extract<TurnWaitItem, { kind: "pull" }>, conversation: string): Promise<PullReading | null | undefined> {
+  /** A pull request's state as a wait arms on it; a failed read can be retried only if this host has a reader. */
+  async readOnce(item: Extract<TurnWaitItem, { kind: "pull" }>, conversation: string): Promise<PullReading | null | undefined | "unavailable"> {
     const read = this.deps.readPull
     const ref = pullRef(item.pull)
-    if (!read || !ref) return undefined
+    if (!read || !ref) return "unavailable"
     const cwd = this.deps.live.session(conversation)?.cwd || homedir()
     try {
       return await read({ ...(ref.repository && { repository: ref.repository }), number: ref.number, cwd })
     } catch {
-      return null
+      return undefined
     }
   }
 }

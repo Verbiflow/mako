@@ -293,7 +293,7 @@ try {
 
   // An app check: none running is never; one running is heard as it ends, and a restart watches it again.
   const noCheck = await world.agents.turnWait(apex.caller, { description: "Waiting for the quick check", on: [{ check: "quick" }], clientKey: "no-check" })
-  assert.ok("refused" in noCheck && noCheck.refused === "never", JSON.stringify(noCheck))
+  assert.ok("refused" in noCheck && noCheck.refused === "never" && noCheck.why.includes('app_check {"tier":"quick"}'), JSON.stringify(noCheck))
   checkRunning = true
   armed(await world.agents.turnWait(apex.caller, { description: "Waiting for the quick check", on: [{ check: "quick" }], clientKey: "check" }))
   assert.equal(checkEnds.length, 1)
