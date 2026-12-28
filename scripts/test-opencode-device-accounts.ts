@@ -54,7 +54,8 @@ try {
   assert.equal(entry.kind, "key")
   assert.deepEqual(Object.keys(entry.signIn.payload), ["savedApiKey"])
   assert.ok(!JSON.stringify(await owner.capability.listAccounts(null)).includes(key))
-  for (const extra of [{ provider: "openai" }, { path }, { server: "https://example.com" }]) {
+  const overrides: Record<string, string>[] = [{ provider: "openai" }, { path }, { server: "https://example.com" }]
+  for (const extra of overrides) {
     assert.equal(await peer.sync.apply([{ ...entry, signIn: { ...entry.signIn, payload: { ...entry.signIn.payload, ...extra } } }]), false)
   }
   assert.ok(await peer.sync.apply(entries))
