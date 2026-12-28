@@ -525,13 +525,20 @@ async function accountUsage(root: AccountRoot, processes: DiscoveryProcesses, pr
         return codexAppServerUsage(processes, env, executables, claim)
       })
       if (result === undefined) throw new ProbeDeferred()
-      return result
+      // Limits can succeed on cached access. Only a changed store confirms the explicit refresh.
+      const saved = await readCodexCredentials(dir)
+      const pair = saved && parseCodexAuth(saved)
+      if (!pair || pair.revision === revision) return null
+      const expires = jwtExpiry(pair.accessToken)
+      return expires && Date.parse(expires) > Date.now() ? result : null
     }, current)
     if (limits?.status === "ok" && (renew || await current())) return limits
   }
   // Codex can save a new pair before failing to report the limits.
   const usage = await usageForDir(dir, probes)
-  return usage.status === "stale-token" ? { status: "missing-credentials" } : usage
+  if (usage.status !== "stale-token") return usage
+  if (fingerprint && (probes.mayRefresh?.(fingerprint) === false || (await probes.held(fingerprint) && !await probes.needsSignIn(fingerprint)))) return usage
+  return { status: "missing-credentials" }
 }
 
 /** The native limits reader supplies reset credits that HTTP omits. Give it only access,
