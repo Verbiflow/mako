@@ -40,3 +40,45 @@ for (const harness of harnesses) {
   assert.equal((await usage.read(harness, "key")).status, "unavailable")
 }
 console.log("Seven fixtures in ms", performance.now() - start)
+
+// An external read started before the live signal must not cause a second, older notification.
+const events: AccountUsage[] = []
+usage.onChange((_harness, _name, value) => events.push(value))
+const pending = Promise.withResolvers<AccountUsage>()
+const entered = Promise.withResolvers<void>()
+usage.forget("codex", "team")
+const background = usage.readElsewhere("codex", "team", () => {
+  entered.resolve()
+  return pending.promise
+})
+await entered.promise
+const live = reading(90)
+usage.observe("codex", "team", () => live)
+pending.resolve(reading(2))
+await background
+assert.deepEqual(events, [live])
+assert.equal(usage.heldOf("codex", "team")?.usage, live)
+
+// Windows can stand still as the last prepaid credit is spent.
+for (const remaining of [1, 0, 0]) {
+  usage.spent("codex", 0, undefined, "team")
+  await usage.readElsewhere("codex", "team", async () => ({
+    status: "ok", windows: [{ usedPercent: 100, windowMinutes: 300, resetsAt: null }],
+    balances: [{ label: "Credits", unit: "credits", remaining, prepaid: true }],
+  }))
+}
+assert.equal(events.length, 3, "only the two distinct balances are news")
+
+// A login replacement can race a read even before the endpoint request starts.
+const capability = registry.get("grok")!
+const revision = Promise.withResolvers<string>()
+capability.credentialRevision = () => revision.promise
+const delayed = usage.read("grok", "team")
+usage.forget("grok", "team")
+capability.credentialRevision = async () => "replacement"
+const newer = await usage.read("grok", "team")
+revision.resolve("fixture")
+assert.equal((await delayed).status, "error")
+usage.observe("grok", "team", () => reading(99), "fixture")
+assert.equal(usage.heldOf("grok", "team")?.usage, newer)
+assert.equal(events.at(-1), newer, "a full read also reaches other windows")

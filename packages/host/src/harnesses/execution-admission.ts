@@ -34,7 +34,7 @@ export function accountAdmission(accounts: HarnessAccounts): AccountAdmission {
     assertCurrent: (provider, launch, pinned) => accounts.assertLaunch(provider, launch, pinned),
     principal: async (provider, launch) => launch.selection.kind === "unavailable" ? undefined : accounts.principal(provider, launch.account.name),
     mismatch: (principal, expected) => new ExecutionIdentityMismatch(principal, expected),
-    observeUsage: (provider, launch, amend) => accounts.usage.observe(provider, launch.account.name, amend),
+    observeUsage: (provider, launch, amend) => accounts.usage.observe(provider, launch.account.name, amend, launch.credential?.revision),
   }
 }
 
