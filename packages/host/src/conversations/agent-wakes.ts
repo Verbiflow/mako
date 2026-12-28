@@ -429,7 +429,10 @@ export class AgentWakes {
     // What a turn wait ends with is that wait's note's to carry, queued in the same step as the report: it waits for the
     // note, which takes it along the moment it's queued, as one turn. `RESULT_COALESCE_MS` is only the most it waits if
     // no note comes. A failure or a question went ahead of its note before, and the note was a second turn saying it again.
-    const awaited = notices.some((notice) => (notice.settledOnly ? this.deps.awaited?.(notice) === true : endsTurn(notice) && this.need(conversation, notice) === "its wait ends"))
+    // After a start's inline wait expires the parent can still arm a separate wait on that Fin.
+    const awaited = notices.some((notice) =>
+      (notice.settledOnly && this.deps.awaited?.(notice) === true) ||
+      (endsTurn(notice) && this.need(conversation, notice) === "its wait ends"))
     // An Apex on its way to another harness, its own run out, hears it there: sent at once, it meets the limit it is
     // leaving, and that knock stops the move.
     const moving = ready === "idle" && this.deps.moving?.(conversation) === true

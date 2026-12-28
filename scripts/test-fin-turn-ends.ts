@@ -372,6 +372,14 @@ async function promiseAfterWake(): Promise<void> {
   await f.w.close()
 }
 
+async function pendingChecks(f: Awaited<ReturnType<typeof world>>): Promise<string> {
+  const started = await f.w.agents.start(f.apex.caller, {
+    brief: { objective: "Run checks" }, name: "checks", harness: "codex", cwd: f.w.root, clientKey: "checks", mode: "wait", timeoutMs: 1,
+  })
+  assert.ok(!("refused" in started) && started.child && started.waited?.outcome === "pending")
+  return started.child
+}
+
 async function commandCheckIn(): Promise<void> {
   let offset = 0
   const held = Promise.withResolvers<void>()
@@ -394,7 +402,7 @@ async function commandCheckIn(): Promise<void> {
     }
     return "ok"
   }, { harness: "codex", now: () => Date.now() + offset })
-  const child = await f.start("checks", "Run checks")
+  const child = await pendingChecks(f)
   const checkIn = () => f.w.store.armedTurnWaitOf(f.apex.conversation)
   f.w.say(f.apex.conversation, "Wait for checks")
   await until("parent check-in", () => checkIn()?.armedBy === "mako")
@@ -427,6 +435,7 @@ async function commandCheckIn(): Promise<void> {
   await f.w.settle()
   assert.deepEqual(f.reports(child).map(report => report.status), ["progress", "done"])
   assert.equal(f.results(child).length, 1)
+  assert.equal(f.w.prompts.filter(prompt => prompt.conversation === f.apex.conversation).length, 3, "the result and explicit wait wake the parent together")
   assert.equal(checkIn(), undefined)
   await f.w.close()
 }
@@ -439,16 +448,13 @@ async function queuedNotification(): Promise<void> {
     await held.promise
     return "Still checking."
   }, { harness: "codex" })
-  const start = await f.w.agents.start(f.apex.caller, {
-    brief: { objective: "Run checks" }, name: "checks", harness: "codex", cwd: f.w.root, clientKey: "checks", mode: "wait", timeoutMs: 1,
-  })
-  assert.ok(!("refused" in start) && start.child && start.waited?.outcome === "pending")
-  await until("progress", () => f.reports(start.child!).length === 1)
+  const child = await pendingChecks(f)
+  await until("progress", () => f.reports(child).length === 1)
   const sent = await f.w.agents.send(f.apex.caller, { to: "checks", text: "FYI only", reply: "none", clientKey: "note" })
   assert.ok(!("refused" in sent))
   held.resolve()
   await f.w.settle()
-  assert.equal(f.reports(start.child).at(-1)?.unfinished, true)
+  assert.equal(f.reports(child).at(-1)?.unfinished, true)
   assert.equal(f.w.prompts.filter(prompt => prompt.conversation === f.apex.conversation).length, 1)
   assert.match(f.heard(), /Still checking/)
   await f.w.close()

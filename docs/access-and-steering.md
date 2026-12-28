@@ -421,6 +421,8 @@ Fins coming along as the Apex's grandchildren. A `+` or fork on a Fin is that Fi
 an Apex's earlier conversation is never woken by it. `test:fin-ownership`, `test:orch-front-door` and `test:apexes`
 hold it. A Fin with a command still running under `wait` stays at work after its turn ends. Its parent sees the
 wait description and keeps the check-in. The command's exit wakes the Fin, whose result then wakes the parent.
+If a start's inline wait expires and the parent explicitly waits for the same Fin, the wait note carries the result
+in one turn. An inline answer carries any pending action with its exact target and version.
 The check-in waits on a Shiver at work, so it ends with that work: once none of the Thread's Fins is at
 work, queued or waiting on the person, it fires as met and passes quietly (`FinWaits.checkInsPast`), and its line leaves
 the transcript then rather than at its hour. Each Fin's result woke its Apex already. A host's start ends one whose
