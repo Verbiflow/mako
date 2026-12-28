@@ -131,7 +131,8 @@ export function RowEnd({ status, updatedAt, finsWorking, work, dot, children }: 
  * An Apex's avatar or a Thread's project tile turns into the fold control on hover or focus.
  * Ordinary Threads under a project header put the control in the row menu instead.
  */
-export function ApexFold({ thread, open, label, children }: { thread: string; open: boolean; label: string; children: ReactNode }) {
+export function ApexFold({ thread, open, label, children }: { thread: string | undefined; open: boolean; label: string; children: ReactNode }) {
+  if (!thread) return <span role="img" aria-label={label} className="flex shrink-0 items-center justify-center">{children}</span>
   return (
     <span role="img" aria-label={label} className="relative flex min-h-[18px] min-w-[18px] shrink-0 items-center justify-center">
       <span data-apex-mark className="flex transition-opacity duration-100">{children}</span>
@@ -250,9 +251,9 @@ export const ThreadRow = memo(function ThreadRow({
   const madeApex = useIsMadeApex(thread)
   const leads = useLeadsFins(thread)
   // Fins hang under an Apex and under any Thread that leads them; the avatar, the drop and the drag are an Apex's alone.
-  const disclosure = finDisclosure(indent, madeApex, leads)
-  const withFins = disclosure !== undefined
   const allOpen = use(ApexesOpen)
+  const disclosure = finDisclosure(indent, madeApex, leads, allOpen)
+  const withFins = disclosure !== undefined
   const shownFins = useApexFins(thread, withFins)
   const fins = allOpen && withFins ? { ...shownFins, open: true } : shownFins
   // What a deliberate Apex holds, owes and queues: a few faint marks on its row, and its tip in words (design §33.4).
@@ -369,9 +370,9 @@ export const ThreadRow = memo(function ThreadRow({
   const mark = apexMark(unreadMark ? "unread" : ask && !twoLines ? "needs" : threadMarkState(status), ask && !twoLines ? finNeedsYou(ask.text) : statusLabel, fins.counts, waitingCount(status))
   const dot = <StatusDot state={mark.state} label={mark.label} fins={mark.fins === "dot"} />
   const projectMark = showFolder && ref.cwd && projectName ? <ProjectAvatar name={projectName} folder={project ?? ref.cwd} className="size-3.5" /> : null
-  const lead = disclosure === "mark" && thread ? (
-    <ApexFold thread={thread} open={fins.open} label={statusLabel}>
-      {madeApex ? <ApexAvatar project={apexProject} size={twoLines ? 22 : 16} /> : projectMark ? <span data-row-project className="flex opacity-85">{projectMark}</span> : <FoldChevron open={fins.open} />}
+  const lead = (disclosure === "mark" || disclosure === "fixed") && thread ? (
+    <ApexFold thread={disclosure === "fixed" ? undefined : thread} open={fins.open} label={statusLabel}>
+      {madeApex ? <ApexAvatar project={apexProject} size={twoLines ? 22 : 16} /> : projectMark ? <span data-row-project className="flex opacity-85">{projectMark}</span> : allOpen ? null : <FoldChevron open={fins.open} />}
     </ApexFold>
   ) : projectMark ? (
     <span data-row-project className="flex size-[18px] shrink-0 items-center justify-center opacity-85">
@@ -478,7 +479,7 @@ export const ThreadRow = memo(function ThreadRow({
         data-made-apex={madeApex || undefined}
         data-apex-drop={madeApex && thread ? thread : undefined}
         data-apex-dropping={dropping || undefined}
-        data-apex-open={withFins ? fins.open : undefined}
+        data-apex-open={withFins && !allOpen ? fins.open : undefined}
         data-fin-counts={fins.label}
         data-thread-purpose={setup ? "setup" : undefined}
         data-thread-worktree={branch}
