@@ -571,24 +571,39 @@ async function checkDestination(checkout: string, entry: string, create = false)
  */
 export type Staged = (relative: string, staged: string, land: () => Promise<boolean>) => Promise<boolean>
 
+/** Claim the old name in a fresh private folder before removing it. A replacement stays for inspection. */
+async function discardStaged(temporary: string, original: import("node:fs").BigIntStats): Promise<void> {
+  const current = await lstat(temporary, { bigint: true }).catch(() => undefined)
+  if (!current || !sameEntry(original, current)) return
+  const folder = await diskFiles.mkdtemp(join(dirname(dirname(temporary)), ".carry-discard-"))
+  const claimed = join(folder, "entry")
+  try {
+    await rename(temporary, claimed)
+    if (!sameEntry(original, await lstat(claimed, { bigint: true }))) throw new Error(`Staging changed during cleanup. The entry remains at ${claimed}.`)
+    await rm(claimed, { recursive: true, force: true })
+  } finally {
+    await diskFiles.rmdir(folder).catch(() => undefined)
+  }
+}
+
 /** Capture identity before the grant callback. A stopped publication may leave the old name free for reuse. */
 async function landStaged(checkout: string, relative: string, temporary: string, staged?: Staged): Promise<boolean> {
   const original = await lstat(temporary, { bigint: true })
   let moved = false
   const land = async () => {
     await checkDestination(checkout, relative, true)
+    const to = join(checkout, relative)
+    const parent = original.isFile() ? undefined : await diskFiles.stat(dirname(to), { bigint: true })
+    if (parent) await checkDestination(checkout, relative)
     if (staged && !sameEntry(original, await lstat(temporary, { bigint: true }))) throw new Error("The staged entry changed before publication.")
-    const placed = await publishStaged(temporary, join(checkout, relative), original)
+    const placed = await publishStaged(temporary, to, original, undefined, parent)
     moved = placed && !original.isFile()
     return placed
   }
   try {
     return await (staged ? staged(relative, temporary, land) : land())
   } finally {
-    if (!moved) {
-      const current = await lstat(temporary, { bigint: true }).catch(() => undefined)
-      if (current && sameEntry(original, current)) await rm(temporary, { recursive: true, force: true })
-    }
+    if (!moved) await discardStaged(temporary, original)
   }
 }
 

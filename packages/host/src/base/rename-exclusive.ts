@@ -1,17 +1,22 @@
 import type { BigIntStats } from "node:fs"
 import { diskFiles } from "./physical-files.js"
 import { hostCommand } from "./host-command.js"
-import { resolve, toNamespacedPath } from "node:path"
+import { basename, dirname, resolve, toNamespacedPath } from "node:path"
 import { getSystemErrorName } from "node:util"
 import { renameExclusiveMac } from "@mako/lazy/clone-file"
 import { onLinux, onMac, onWindows } from "./platform.js"
-import { windowsHelper, windowsHelperLines } from "./windows-helper.js"
+import { windowsHelper } from "./windows-helper.js"
 import { windowsPowerShell } from "./system-tools.js"
 
 // AT_FDCWD and RENAME_NOREPLACE. Never fall back to mv, which can check then replace.
 const linux = `import ctypes, os, sys
 move = getattr(ctypes.CDLL(None, use_errno=True), "renameat2", None)
-if move is None:
+def identity(path):
+    entry = os.lstat(path)
+    return entry.st_dev, entry.st_ino
+if identity(".") + identity(sys.argv[1]) != tuple(map(int, sys.argv[3:])):
+    print(5)
+elif move is None:
     print("ENOTSUP")
 else:
     result = move(-100, os.fsencode(sys.argv[1]), -100, os.fsencode(sys.argv[2]), 1)
@@ -28,9 +33,17 @@ public static int Publish(string source, string destination) {
 '@
 [Carry.Native]::Publish($env:MAKO_MOVE_FROM, $env:MAKO_MOVE_TO)`
 
-// Choose once before dispatch. A missing reply can mean the move succeeded.
-async function windowsMove(from: string, to: string): Promise<string | undefined> {
-  if (windowsHelper()) return (await windowsHelperLines(["publish", from, to]))?.[0]
+// Only the old helper's explicit usage refusal proves it never attempted a move.
+async function windowsMove(from: string, to: string): Promise<string> {
+  const helper = windowsHelper()
+  if (helper) {
+    try {
+      return (await hostCommand(helper, ["publish", from, to], { windowsHide: true })).stdout.trim()
+    } catch (error) {
+      if (!(error instanceof Error && "code" in error && error.code === 2 && "stderr" in error &&
+        typeof error.stderr === "string" && error.stderr.startsWith("usage: mako-windows sid | machine | holders "))) throw error
+    }
+  }
   const { stdout } = await hostCommand(windowsPowerShell(), ["-NoProfile", "-NonInteractive", "-Command", windows], {
     windowsHide: true,
     env: { ...process.env, MAKO_MOVE_FROM: from, MAKO_MOVE_TO: to },
@@ -39,11 +52,15 @@ async function windowsMove(from: string, to: string): Promise<string | undefined
 }
 
 /** Move one staged entry on the same volume. Missing helpers or filesystem support leave it unpublished. */
-export async function renameExclusive(from: string, to: string): Promise<void> {
-  if (onMac()) return renameExclusiveMac(from, to)
+export async function renameExclusive(from: string, to: string, source?: BigIntStats, checkedParent?: BigIntStats): Promise<void> {
+  // The child's working directory pins the parent while the helper starts. Verify it before using a relative target.
+  const cwd = dirname(resolve(to))
+  const parent = checkedParent ?? await diskFiles.stat(cwd, { bigint: true })
+  const expected = source ?? await diskFiles.lstat(from, { bigint: true })
+  if (onMac()) return renameExclusiveMac(from, to, { parent, source: expected })
   let code = "ENOTSUP"
   if (onLinux()) {
-    const { stdout } = await hostCommand("/usr/bin/python3", ["-IS", "-c", linux, resolve(from), resolve(to)])
+    const { stdout } = await hostCommand("/usr/bin/python3", ["-IS", "-c", linux, resolve(from), basename(to), String(parent.dev), String(parent.ino), String(expected.dev), String(expected.ino)], { cwd })
     const result = stdout.trim()
     if (result === "0") return
     if (result !== "ENOTSUP") code = /^\d+$/.test(result) ? getSystemErrorName(-Number(result)) : "EIO"
@@ -64,12 +81,12 @@ export async function renameExclusive(from: string, to: string): Promise<void> {
 
 /** After an interrupted move, only the original entry at its new name proves success. Never retry. */
 export async function publishStaged(
-  from: string, to: string, original: BigIntStats, move = renameExclusive,
+  from: string, to: string, original: BigIntStats, move = renameExclusive, parent?: BigIntStats,
 ): Promise<boolean> {
   const file = original.isFile()
   try {
     if (file) await diskFiles.link(from, to)
-    else await move(from, to)
+    else await move(from, to, original, parent)
     return true
   } catch (error) {
     if (error instanceof Error && "code" in error && error.code === "EEXIST") return false

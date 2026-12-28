@@ -2,7 +2,7 @@ import { execFile, execFileSync } from "node:child_process"
 import { type CopyOptions, constants, copyFileSync, existsSync, linkSync, lstatSync, rmSync, statSync, utimesSync } from "node:fs"
 import * as promises from "node:fs/promises"
 import { randomUUID } from "node:crypto"
-import { dirname, join, resolve } from "node:path"
+import { basename, dirname, join, resolve } from "node:path"
 import { getSystemErrorName, promisify } from "node:util"
 import { onMac, onWindows } from "./platform.js"
 
@@ -111,12 +111,23 @@ export async function copyTree(from: string, to: string, files: Pick<typeof prom
 const renameExclusive = `function run(argv) {
   ObjC.bindFunction("renamex_np", ["int", ["char *", "char *", "unsigned int"]])
   ObjC.bindFunction("__error", ["int *", []])
+  if (argv.length === 6) {
+    const matches = (path, dev, ino) => {
+      const attrs = $.NSFileManager.defaultManager.attributesOfItemAtPathError(path, null)
+      return attrs && ObjC.unwrap(attrs.objectForKey($.NSFileSystemNumber).stringValue) === dev &&
+        ObjC.unwrap(attrs.objectForKey($.NSFileSystemFileNumber).stringValue) === ino
+    }
+    if (!matches(".", argv[2], argv[3]) || !matches(argv[0], argv[4], argv[5])) return 5
+  }
   const errno = $.__error()
   return $.renamex_np(argv[0], argv[1], 4) === 0 ? 0 : errno[0]
 }`
 
-export async function renameExclusiveMac(tree: string, to: string): Promise<void> {
-  const { stdout } = await run("/usr/bin/osascript", ["-l", "JavaScript", "-e", renameExclusive, resolve(tree), resolve(to)])
+export async function renameExclusiveMac(tree: string, to: string, expected?: { parent: import("node:fs").BigIntStats; source: import("node:fs").BigIntStats }): Promise<void> {
+  const args = expected
+    ? ["./" + basename(to), String(expected.parent.dev), String(expected.parent.ino), String(expected.source.dev), String(expected.source.ino)]
+    : [resolve(to)]
+  const { stdout } = await run("/usr/bin/osascript", ["-l", "JavaScript", "-e", renameExclusive, resolve(tree), ...args], { cwd: expected ? dirname(resolve(to)) : undefined })
   if (stdout.trim() === "0") return
   const errno = Number(stdout)
   const code = Number.isSafeInteger(errno) && errno > 0 ? getSystemErrorName(-errno) : "EIO"

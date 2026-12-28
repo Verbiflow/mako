@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { lstat, mkdir, mkdtemp, readlink, rm, symlink, writeFile } from "node:fs/promises"
+import { lstat, mkdir, mkdtemp, readlink, rename, rm, symlink, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { publishStaged, renameExclusive } from "@mako/host/base/rename-exclusive"
@@ -37,6 +37,21 @@ try {
     assert.equal((await lstat(to, { bigint: true })).ino, staged.ino)
     if (source === "link") assert.equal(await readlink(to), join(root, "missing"))
     await rm(to, { recursive: true })
+  }
+  if (process.platform !== "win32") {
+    const parent = join(root, "parent")
+    await mkdir(parent)
+    const checked = await lstat(parent, { bigint: true })
+    await rename(parent, join(root, "away"))
+    await symlink(root, parent)
+    await mkdir(from)
+    const source = await lstat(from, { bigint: true })
+    await assert.rejects(renameExclusive(from, join(parent, "outside"), source, checked), { code: "EIO" })
+    await assert.rejects(lstat(join(root, "outside")), { code: "ENOENT" })
+    await rename(from, join(root, "saved"))
+    await writeFile(from, "writer")
+    await assert.rejects(renameExclusive(from, to, source), { code: "EIO" })
+    await rm(from)
   }
   await mkdir(from)
   const original = await lstat(from, { bigint: true })
