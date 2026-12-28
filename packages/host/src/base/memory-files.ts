@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto"
-import { linkSync, lstatSync, readFileSync, renameSync, rmSync } from "node:fs"
+import { linkSync, lstatSync, readdirSync, readFileSync, renameSync, rmSync } from "node:fs"
 import { dirname, join, resolve } from "node:path"
 import { z } from "zod"
 import { MEMORY_SCOPES, MemorySchema, type Memory, type MemoryScope } from "../contracts/memory.js"
@@ -80,12 +80,34 @@ function place(target: string, staged: string, text: string) {
   syncFolderSync(dirname(target))
 }
 
-function restore(root: string, target: string, text: string, restoring: string) {
-  if (readDocument(root, target) === undefined) {
-    place(target, restoring, text)
-    rmSync(restoring)
+// Keep the displaced inode through the next save. An editor can finish an in-place
+// write after we commit. Only rotate a retired copy whose bytes are still ours.
+function retire(root: string, saved: string, previous: string) {
+  const folder = dirname(saved)
+  const prefix = ".memory-previous-"
+  const retired = join(folder, prefix + hash(previous))
+  for (const name of readdirSync(folder)) {
+    if (!name.startsWith(prefix)) continue
+    const old = join(folder, name)
+    const copy = readDocument(root, old)
+    if (!copy || prefix + hash(copy.text) !== name) throw conflict()
+    rmSync(old)
   }
-  if (readDocument(root, target)?.text !== text) throw conflict()
+  capture(saved, retired)
+  if (readDocument(root, retired)?.text !== previous) throw conflict()
+}
+
+// Reattach the actual editor inode so a descriptor opened before rollback still works.
+function restore(root: string, target: string, restoring: string, source?: string, legacy?: string) {
+  if (source) capture(source, restoring)
+  else if (legacy !== undefined) publishFileSync(restoring, legacy, { ...privateFile, foreignFolder: true })
+  const current = readDocument(root, target, restoring)
+  if (!current) {
+    linkSync(restoring, target)
+    syncFolderSync(dirname(target))
+  } else if (!current.linked) throw conflict()
+  if (!readDocument(root, target, restoring)?.linked) throw conflict()
+  rmSync(restoring)
 }
 
 function paths(target: string, transaction: string) {
@@ -99,15 +121,13 @@ function recoverDocument(root: string, target: string, item: Write, committed: b
   const { saved, staged, removed, restoring } = paths(target, transaction ?? hash(before))
   // A kill immediately after the restore link leaves two names for the same file.
   // Drop only our transaction's staging name before checking the public entry again.
-  if (lstatSync(restoring, { throwIfNoEntry: false })) {
-    readDocument(root, target, restoring)
-    rmSync(restoring)
-  }
+  const resumed = readDocument(root, restoring, target)
+  if (resumed) restore(root, target, restoring)
   const prior = transaction ? readDocument(root, saved) : undefined
   const peer = transaction ? staged : undefined
   let displaced = readDocument(root, removed, peer)
   const ours = (copy: NonNullable<typeof displaced>) => (!transaction || copy.linked) && hash(copy.text) === item.digest
-  if (!committed) {
+  if (!committed && !resumed) {
     if (!displaced) {
       const current = readDocument(root, target, peer)
       if (current && ours(current)) {
@@ -117,12 +137,17 @@ function recoverDocument(root: string, target: string, item: Write, committed: b
       } else if (!current && item.previous !== undefined) {
         // Staging follows capture. Once staged, an absent name could also mean an editor deleted it.
         if (!prior || lstatSync(staged, { throwIfNoEntry: false })) throw conflict()
-        restore(root, target, prior.text, restoring)
+        restore(root, target, restoring, saved)
       }
     }
     if (displaced) {
-      const text = ours(displaced) ? prior?.text ?? item.previous : displaced.text
-      if (text !== undefined) restore(root, target, text, restoring)
+      if (!ours(displaced)) {
+        if (displaced.linked && peer) rmSync(peer)
+        restore(root, target, restoring, removed)
+      } else if (prior) restore(root, target, restoring, saved)
+      else if (item.previous !== undefined && !readDocument(root, target)) {
+        restore(root, target, restoring, undefined, item.previous)
+      }
     }
   }
   // An editor may still have had the old inode open. Keep both copies if the names now disagree.
@@ -133,8 +158,9 @@ function recoverDocument(root: string, target: string, item: Write, committed: b
     const stagedCopy = readDocument(root, peer)
     if (stagedCopy && hash(stagedCopy.text) !== item.digest && stagedCopy.text !== final?.text) throw conflict()
   }
-  if (prior) rmSync(saved)
-  if (displaced) rmSync(removed)
+  if (!committed && item.previous === undefined && final) throw conflict()
+  if (prior && lstatSync(saved, { throwIfNoEntry: false })) retire(root, saved, prior.text)
+  if (displaced) rmSync(removed, { force: true })
   if (peer) rmSync(peer, { force: true })
   return !committed && final?.text !== item.previous
 }

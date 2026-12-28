@@ -13,6 +13,7 @@ cannot publish this change.
 The index commits last. Before commit, rollback can withdraw an unpublished document only if
 it still shares its file identity with the private link and its bytes match. It moves that entry
 to `.rollback` and checks again before restoring through an exclusive link from `.restore`.
+Rollback reattaches the original inode so open descriptors keep working.
 A replacement with identical words still belongs to the editor. Older journals lack a file
 identity, so recovery uses their recorded digest and checks the displaced bytes again.
 An older host cannot interpret a new journal and must leave recovery to a current build.
@@ -30,6 +31,16 @@ It still attempts the other scopes. Back up the entire rules folder while writer
 Compare the index, live Markdown, pending changes and captured files. Restore the missing
 document from the intended version or reconcile the conflicting copies before retrying.
 A blank document explicitly clears a scope. Deleting the file does not.
+
+A first save that collides with a new editor document leaves a pending journal. Move
+the unindexed document to a safe private location, retry recovery and reconcile its text
+after creating the first section.
+
+Each scope keeps one retired document named `.memory-previous-<digest>`. This may include
+a recently removed lesson. A late write through the old file descriptor changes that copy.
+Rotation stops if the contents no longer match its name. Compare and move the edited copy
+to safety before retrying. The protection lasts one generation. A descriptor still open
+through another rotation can outlive the last link to its file.
 
 The host assumes its private transaction names and parent directories are under its control.
 A writer that keeps an old descriptor open after its name is retired can continue writing to
