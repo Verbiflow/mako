@@ -396,6 +396,15 @@ export function openWorkspaces(deps: WorkspacesDeps): Workspaces {
     return openFilePaths(stdout)
   }
 
+  // A handle opened after the first inspection follows the checkout into its private holding folder.
+  const checkoutGuard = (path: string, thread: ThreadId, activity: () => number | undefined) => {
+    const at = activity()
+    return async (hold: string) => {
+      if (at === undefined || !deps.retirementUsers || (await openFiles()).some(file => pathInside(hold, file) || pathInside(path, file)) ||
+        (await deps.retirementUsers(path, thread)).length || (await deps.retirementUsers(hold, thread)).length || activity() !== at)
+        throw new Error("The Thread resumed or its checkout is open. Its files were kept.")
+    }
+  }
   // The retention passes' walks of whole trees share one worker, off the main thread.
   const walks = new TreeWalks()
   const retention = !deps.readOnly && store && shared && worktrees ? new WorktreeRetention({
@@ -427,7 +436,7 @@ export function openWorkspaces(deps: WorkspacesDeps): Workspaces {
       // to retire by itself.
       if (finished && !person && !closedFinished(store.edges().of(member.thread)) && !threadArchived(store, deps.archived, member.thread))
         throw new Error("The Fin was opened again or the Thread brought back; its checkout was kept.")
-      await worktrees.remove(member.path, finished ? "finished" : true)
+      await worktrees.remove(member.path, finished ? "finished" : true, undefined, checkoutGuard(path, member.thread, () => deps.finished?.(member.thread)))
     },
     walks,
   }) : null
@@ -535,7 +544,7 @@ export function openWorkspaces(deps: WorkspacesDeps): Workspaces {
     retire: async (path, checkpoints) => {
       const member = store.worktrees().find((row) => worktreeCheckout(row) === path)
       if (!member) throw new Error("The checkout is no longer registered.")
-      await worktrees.remove(member.path, "finished", checkpoints)
+      await worktrees.remove(member.path, "finished", checkpoints, checkoutGuard(path, member.thread, () => deps.scratchOwner?.(member.thread)?.quietAt))
     },
     scratch: join(shared, "cold-checkpoints"),
     retries: join(shared, "cold-worktree-retries.json"),

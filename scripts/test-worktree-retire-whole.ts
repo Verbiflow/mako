@@ -220,6 +220,19 @@ try {
     assert.equal(existsSync(join(members.app, "docs", "private.md")), true, "and they stay")
     await rm(join(members.app, "docs"), { recursive: true })
 
+    const runGit = git.output.bind(git)
+    const writing = mock.method(git, "output", async (cwd: string, args: readonly string[], background?: boolean) => {
+      const result = await runGit(cwd, args, background)
+      if (args[1] === "move" && args.at(-2) === members.app) await writeFile(join(args.at(-1)!, "notes.md"), "after rename")
+      return result
+    })
+    try {
+      await assert.rejects(service.remove(members.app, "finished"))
+    } finally { writing.mock.restore(); await service.settled() }
+    assert.equal(await readFile(join(members.app, "notes.md"), "utf8"), "after rename")
+    assert.deepEqual(world.store.retiredWorktrees(), [])
+    await rm(join(members.app, "notes.md"))
+
     await service.remove(members.app, "finished")
     await service.settled()
     assert.equal(existsSync(checkout), false, "the whole checkout goes")
@@ -324,6 +337,21 @@ try {
     assert.deepEqual(world.store.retiredWorktrees(), [])
     await output(members.api, ["restore", "README.md"])
     await rm(join(members.api, "loose"))
+
+    // Even a write after Git verified both checkpoints and started pinning their commits must survive.
+    let movedApp = ""
+    const pinning = mock.method(git, "output", async (cwd: string, args: readonly string[], background?: boolean) => {
+      const result = await output(cwd, args, background)
+      if (args[1] === "move" && args[2] === members.app) movedApp = args[3]!
+      if (args[0] === "update-ref" && args[1] === retiredRef(thread) && cwd === repos.api)
+        await writeFile(join(movedApp, "later"), "after verification")
+      return result
+    })
+    try { await assert.rejects(service.remove(members.app, "finished", checkpoints), /changed/) }
+    finally { pinning.mock.restore() }
+    assert.equal(await readFile(join(members.app, "later"), "utf8"), "after verification")
+    assert.deepEqual(world.store.retiredWorktrees(), [])
+    await rm(join(members.app, "later"))
 
     // A reservation in one repository cannot overwrite a prior ref in another.
     await output(repos.api, ["update-ref", retiredRef(thread), heads.api, ""])

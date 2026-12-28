@@ -43,6 +43,15 @@ export async function retirementTree(path: string): Promise<Entry> {
   return read(path, root)
 }
 
+/** Git rewrites the registration during a move. Its contents are verified against the source afterwards. */
+export async function movedRegistration(path: string, tree: Entry): Promise<void> {
+  const info = await diskFiles.lstat(join(path, ".git"), { bigint: true })
+  if (!info.isFile() || !tree.children?.has(".git")) throw changed()
+  // Keep the registration readable until the other files have gone.
+  tree.children.delete(".git")
+  tree.children.set(".git", { stamp: stamp(info, false) })
+}
+
 /** Check the whole move before deleting anything. Check each entry again as it goes. Never recursively
  * delete a name that appeared after inspection. Even a last instant addition keeps its directory. */
 export async function visitRetirement(path: string, tree: Entry, remove: boolean): Promise<void> {
