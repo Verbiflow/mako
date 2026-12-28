@@ -66,6 +66,12 @@ try {
   await owner.start("fixture", root, {conversationId:id})
   await owner.start("fixture", root, {conversationId:other})
   await wait(()=>owner.snapshot(id)?.session.status === "ready" && owner.snapshot(other)?.session.status === "ready")
+  const ready = states.get(id)!
+  owner.observe({ type: "live-session", session: { ...ready, backgroundTasks: 2 } })
+  const background = { id: randomUUID(), target: { kind: "live" as const, id }, archived: true }
+  assert.throws(() => lifecycle.archive(background), /Wait for this Thread/)
+  owner.observe({ type: "live-session", session: ready })
+  assert.equal(lifecycle.archived(background.target), false)
   const requestId=randomUUID()
   owner.submit(id,requestId,"first")
   owner.submit(other,randomUUID(),"other")
