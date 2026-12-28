@@ -1,10 +1,10 @@
 import { createHash, randomUUID } from "node:crypto"
-import { lstatSync, readFileSync, rmSync } from "node:fs"
+import { lstatSync, readFileSync, renameSync, rmSync } from "node:fs"
 import { dirname, join, resolve } from "node:path"
 import { z } from "zod"
 import { MEMORY_SCOPES, MemorySchema, type Memory, type MemoryScope } from "../contracts/memory.js"
 import { withFileLockSync } from "./file-lock.js"
-import { publishFileSync } from "./published-files.js"
+import { publishFileSync, syncFolderSync } from "./published-files.js"
 
 /** Keep sync identity and provenance outside the editable document. A digest distinguishes an older host’s edits from the generated copy. */
 export const MemoryFilesSchema = z.lazy(() => z.array(z.object({
@@ -43,18 +43,69 @@ function readDocument(root: string, path: string) {
   const info = lstatSync(path, { throwIfNoEntry: false })
   if (!info) return undefined
   if (!info.isFile() || info.nlink !== 1) throw new Error("Use a regular private file for MEMORY.md.")
-  return { text: new TextDecoder("utf-8", { fatal: true }).decode(readFileSync(path)), at: Math.floor(info.mtimeMs) }
+  return { text: new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(readFileSync(path)), at: Math.floor(info.mtimeMs) }
 }
 
-const PendingSchema = z.lazy(() => z.object({
-  before: z.string(), after: z.string(),
-  writes: z.array(z.object({
-    scope: z.enum(MEMORY_SCOPES), folder: z.string().optional(),
-    previous: z.string().optional(), digest: z.string(),
-  })),
+const WriteSchema = z.lazy(() => z.object({
+  scope: z.enum(MEMORY_SCOPES), folder: z.string().optional(),
+  previous: z.string().optional(), digest: z.string(),
 }))
+type Write = z.infer<typeof WriteSchema>
 
-/** The index is committed last. Roll back only our exact unpublished bytes, never another editor's work. */
+// Older hosts must stop on a new journal. They would replace the editor's file during rollback.
+const PendingSchema = z.lazy(() => {
+  const index = { before: z.string(), after: z.string() }
+  return z.union([
+    z.object({ ...index, writes: z.array(WriteSchema) }),
+    z.object({ ...index, transaction: z.uuid(), changes: z.array(WriteSchema.and(z.object({ next: z.string() }))) }),
+  ])
+})
+
+const exclusive = { ...privateFile, exclusive: true }
+const conflict = () => new Error("Compare MEMORY.md with memory-pending.json and the captured copies before resuming memory edits.")
+
+// The index lock serializes Mako, but an editor can replace a document at any instant.
+// Move the actual entry aside before inspecting it. Only ever fill a vacant public name.
+function capture(root: string, target: string, saved: string): string {
+  if (lstatSync(saved, { throwIfNoEntry: false })) throw conflict()
+  renameSync(target, saved)
+  syncFolderSync(dirname(target))
+  const copy = readDocument(root, saved)
+  if (!copy) throw conflict()
+  return copy.text
+}
+
+function restore(root: string, target: string, text: string) {
+  if (readDocument(root, target) === undefined) publishFileSync(target, text, exclusive)
+  if (readDocument(root, target)?.text !== text) throw conflict()
+}
+
+function rollback(root: string, target: string, item: Write, saved: string | undefined, removed: string) {
+  const previous = saved && readDocument(root, saved)
+  const displaced = readDocument(root, removed)
+  const current = readDocument(root, target)
+  if (displaced) {
+    // We died after taking the unpublished document away, possibly after restoring its predecessor.
+    if (hash(displaced.text) !== item.digest) restore(root, target, displaced.text)
+    else if (item.previous !== undefined) restore(root, target, item.previous)
+    return
+  }
+  if (previous && previous.text !== item.previous) {
+    restore(root, target, previous.text)
+    return
+  }
+  if (current?.text === item.previous) return
+  if (!current) {
+    // A missing name can also mean an editor deleted our publication. Never undo that by guessing.
+    throw conflict()
+  }
+  if (hash(current.text) !== item.digest || (saved && item.previous !== undefined && !previous)) return
+  const text = capture(root, target, removed)
+  if (hash(text) !== item.digest) restore(root, target, text)
+  else if (item.previous !== undefined) restore(root, target, item.previous)
+}
+
+/** Keep the entire journal until every scope has recovered. A retry can resume after any capture. */
 function recover(root: string): void {
   const pending = join(root, "memory-pending.json")
   const info = lstatSync(pending, { throwIfNoEntry: false })
@@ -62,17 +113,23 @@ function recover(root: string): void {
   if (!info.isFile() || info.nlink !== 1) throw new Error("Invalid memory journal.")
   const record = PendingSchema.parse(JSON.parse(readFileSync(pending, "utf8")))
   const current = hash(readFileSync(join(root, "rule-layers.json"), "utf8"))
-  if (current !== record.after) {
-    if (current !== record.before) throw new Error("Resolve interrupted memory changes before syncing.")
-    for (const item of record.writes) {
-      const target = memoryPath(root, item)
-      const text = readDocument(root, target)?.text
-      if (text === item.previous) continue
-      if (text === undefined || hash(text) !== item.digest) throw new Error("MEMORY.md changed during recovery.")
-      if (item.previous === undefined) rmSync(target)
-      else publishFileSync(target, item.previous, privateFile)
+  if (current !== record.after && current !== record.before) throw conflict()
+  const cleanup: string[] = []
+  for (const item of "changes" in record ? record.changes : record.writes) {
+    const target = memoryPath(root, item)
+    const saved = "transaction" in record ? target + "." + record.transaction : undefined
+    const removed = (saved ?? target + "." + hash(record.before)) + ".rollback"
+    if (current !== record.after) rollback(root, target, item, saved, removed)
+    if (saved) {
+      const prior = readDocument(root, saved)
+      if (prior && prior.text !== item.previous && readDocument(root, target)?.text !== prior.text) throw conflict()
+      if (prior) cleanup.push(saved)
     }
+    const displaced = readDocument(root, removed)
+    if (displaced && hash(displaced.text) !== item.digest && readDocument(root, target)?.text !== displaced.text) throw conflict()
+    if (displaced) cleanup.push(removed)
   }
+  for (const file of cleanup) rmSync(file)
   rmSync(pending)
 }
 
@@ -236,21 +293,27 @@ export class MemoryFiles {
     }
     const output = JSON.stringify(next, null, 2) + "\n"
     const pending = join(this.#root, "memory-pending.json")
+    const transaction = randomUUID()
     if (writes.size) {
       const before = this.#index ?? JSON.stringify({ version: 1, folders: {}, memories: [] })
-      if (this.#index === undefined) publishFileSync(path, before, { ...privateFile, exclusive: true })
+      if (this.#index === undefined) publishFileSync(path, before, exclusive)
       const journal = {
         before: hash(before), after: hash(output),
-        writes: [...writes].map(([target, text]) => ({ ...groups.get(target)!.home, previous: this.#read.get(target), digest: hash(text) })),
+        transaction,
+        changes: [...writes].map(([target, text]) => ({ ...groups.get(target)!.home, previous: this.#read.get(target), next: text, digest: hash(text) })),
       }
-      publishFileSync(pending, JSON.stringify(journal), { ...privateFile, exclusive: true })
+      publishFileSync(pending, JSON.stringify(journal), exclusive)
     }
     try {
       for (const [target, text] of writes) {
         if (readDocument(this.#root, target)?.text !== this.#read.get(target)) throw new Error("MEMORY.md changed while saving.")
-        publishFileSync(target, text, { ...privateFile, exclusive: !this.#read.has(target) })
+        if (this.#read.has(target) && capture(this.#root, target, target + "." + transaction) !== this.#read.get(target)) {
+          throw new Error("MEMORY.md changed while saving.")
+        }
+        publishFileSync(target, text, exclusive)
       }
-      for (const [target, text] of writes) {
+      for (const [target, text] of new Map([...this.#read, ...writes])) {
+        if (writes.has(target) && this.#read.has(target) && readDocument(this.#root, target + "." + transaction)?.text !== this.#read.get(target)) throw conflict()
         if (readDocument(this.#root, target)?.text !== text) throw new Error("Check the edited MEMORY.md before saving.")
       }
       publishFileSync(path, output, privateFile)
