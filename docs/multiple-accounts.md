@@ -637,3 +637,23 @@ the grant on the next successful publication. This can require a fresh
 sign-in because the local store no longer has a refresh token.
 A machine grant stays reserved against local renewal throughout a pending withdrawal. If a refresh outcome is uncertain, the
 grant stays on hold. Sign in again to replace it. Older gateways continue with access-only sharing.
+
+### Choosing an account for Fins
+
+In Settings › Models, choose an account beside a harness’s Fin model or on a rule’s target.
+Changing the model keeps the account. Changing the harness clears the rule’s account.
+A start uses the account the person named, then the matching rule’s account, then the
+Fin default for that harness. With none it uses the destination’s normal launch selection.
+These choices leave existing Threads and the harness’s own default alone.
+
+Use `agents_start` or `agents_move` with the harness and `account` only when the person
+chose that login. The CLI takes `--account` on both commands. Use the saved account name,
+never its credentials. To change only the account, move to the same harness and omit
+the model. A model change alone keeps the current pin. Open a Fin’s Thread to switch it
+directly in the composer.
+
+The host running the Fin checks the login there. An unavailable or spent choice does
+not authorize another login. A move keeps the Thread and checkout. The harness either
+resumes its session or takes the history on its next message. A stopped Fin stays stopped.
+Account-specific placements use version 2 so earlier hosts refuse them instead of dropping
+the choice. Placements without an account still use version 1.

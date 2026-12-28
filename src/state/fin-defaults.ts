@@ -1,5 +1,4 @@
-import type { SessionSettings } from "@mako/sessions/settings"
-import type { FinChoicesReading, FinPolicy, RoleRules, RunOut } from "@mako/host/contracts/fin-tuning"
+import type { FinDefault, FinChoicesReading, FinPolicy, RoleRules, RunOut } from "@mako/host/contracts/fin-tuning"
 import { getMako } from "@/lib/bridge"
 import { preferenceScope, type PreferenceScope } from "./preference"
 import { createHook, createStore } from "./store"
@@ -47,7 +46,7 @@ async function saveReading(
 }
 
 /** Fins on `harness` run on `settings`, or with null, on what the person uses there. */
-export function chooseFinDefault(harness: string, settings: SessionSettings | null, scope = preferenceScope.get()): Promise<void> {
+export function chooseFinDefault(harness: string, settings: FinDefault | null, scope = preferenceScope.get()): Promise<void> {
   return saveReading(scope, (before) => {
     const chosen = { ...before.chosen }
     if (settings) chosen[harness] = settings

@@ -1,8 +1,9 @@
-import { useEffect, useMemo, useState } from "react"
+import { PlaceHarnessesSchema, type PlaceHarness } from "@mako/host/contracts/place-harnesses"
+import { createContext, useContext, useEffect, useMemo, useState } from "react"
 import { CheckIcon, ChevronRightIcon, PlusIcon } from "lucide-react"
 import { errorMessage } from "@mako/host/contracts/error-message"
 import { ROLE_PREFERENCE } from "@mako/host/contracts/preferences"
-import { cloudWords, FIN_RULE_CHARS, FIN_RULE_ROLES, FIN_RULES_LIMIT, finTuningLine, finTuningWords, newRoleRule, resolveFinTuning, ROLE_READERS, ROLE_RULE_LABELS, ROLE_RULES, ROLE_RULES_CHARS, roleRulesPreview, runOutOf, type FinChoicesReading, type FinPolicy, type FinRule, type FinRuleRole, type FinTarget, type RoleRules } from "@mako/host/contracts/fin-tuning"
+import { cloudWords, FIN_RULE_CHARS, FIN_RULE_ROLES, FIN_RULES_LIMIT, finTuningLine, finTuningWords, newRoleRule, resolveFinTuning, ROLE_READERS, ROLE_RULE_LABELS, ROLE_RULES, ROLE_RULES_CHARS, roleRulesPreview, runOutOf, type FinDefault, type FinChoicesReading, type FinPolicy, type FinRule, type FinRuleRole, type FinTarget, type RoleRules } from "@mako/host/contracts/fin-tuning"
 import { ROLE_FIELDS, roleLabel, roughTokens } from "@/lib/role-rules"
 import { useSyncedText } from "@/lib/synced-text"
 import type { HarnessProfile } from "@mako/host/contracts/providers-acp"
@@ -76,6 +77,7 @@ export function FinsGroup({ mac, call, preferences, opened }: { mac?: string; ca
   const [local, setReading] = useState<FinChoicesReading | undefined>(undefined)
   const account = useWebPreferences((state) => state)
   const reading = local ? withAccount(local, account) : call ? undefined : withAccount(NO_MAC, account)
+  const [places, setPlaces] = useState<PlaceHarness[]>([])
   const [profiles, setProfiles] = useState<Record<string, HarnessProfile>>({})
   const [open, setOpen] = useState<string | undefined>(opened)
   const [failure, setFailure] = useState<string | undefined>(undefined)
@@ -83,6 +85,9 @@ export function FinsGroup({ mac, call, preferences, opened }: { mac?: string; ca
   useEffect(() => {
     if (!call) return
     let current = true
+    void call<unknown>("mako:place-harnesses", []).then((value) => {
+      if (current) setPlaces(PlaceHarnessesSchema.safeParse(value).data?.harnesses ?? [])
+    }, () => { if (current) setPlaces([]) })
     call<FinChoicesReading>("mako:fin-defaults", []).then(
       (found) => current && setReading(found),
       (error) => current && setFailure(errorMessage({ error }))
@@ -98,7 +103,7 @@ export function FinsGroup({ mac, call, preferences, opened }: { mac?: string; ca
   }, [call])
 
   // The person's Fin settings follow their account: each change goes there, in effect here at once, and every Mac hears it.
-  const choose = (harness: string, settings: SessionSettings | null) => {
+  const choose = (harness: string, settings: FinDefault | null) => {
     if (!reading) return
     const chosen = { ...reading.chosen }
     if (settings) chosen[harness] = settings
@@ -110,7 +115,7 @@ export function FinsGroup({ mac, call, preferences, opened }: { mac?: string; ca
 
   const signedIn = WEB_HARNESSES.filter((harness) => profiles[harness]?.available)
   return (
-    <>
+    <FinLogins.Provider value={places}>
       {reading ? <RulesGroup policy={reading.policy} profiles={profiles} signedIn={signedIn} onSave={savePolicy} {...(opened?.startsWith("rule:") && { opened: opened.slice(5) })} /> : null}
       {reading ? <RoleRulesGroups policy={reading.policy} target={(target) => targetWords(target, profiles)} onSave={saveRoleRules} /> : null}
       <Group
@@ -121,7 +126,7 @@ export function FinsGroup({ mac, call, preferences, opened }: { mac?: string; ca
       {!mac
         ? WEB_HARNESSES.map((harness) => {
             const chosen = reading?.chosen[harness]
-            return <Row key={harness} label={webHarnessLabel(harness)} detail={chosen ? chosen.model : "Same as you"} />
+            return <Row key={harness} label={webHarnessLabel(harness)} detail={chosen?.model ?? "Same as you"} />
           })
         : null}
       {signedIn.map((harness) => {
@@ -133,8 +138,8 @@ export function FinsGroup({ mac, call, preferences, opened }: { mac?: string; ca
             <WebHarnessIcon harness={harness} className="size-4 shrink-0" />
             <span className="min-w-0 flex-1">
               <span className="block text-ui">{webHarnessLabel(harness)}</span>
-              <span className={cn("block truncate text-label", chosen && !words ? "text-caution" : "text-faint")}>
-                {chosen ? (words ? finTuningLine(words) : `${chosen.model} isn't listed anymore: same as you`) : "Same as you"}
+              <span className={cn("block truncate text-label", chosen?.model && !words ? "text-caution" : "text-faint")}>
+                {chosen?.model ? (words ? finTuningLine(words) : `${chosen.model} isn't listed anymore: same as you`) : "Same as you"}
               </span>
             </span>
             <ChevronRightIcon className="size-4 shrink-0 text-faint" />
@@ -157,18 +162,41 @@ export function FinsGroup({ mac, call, preferences, opened }: { mac?: string; ca
           <Row label="Your plan" detail="A machine per Fin, so your plan and daily spend ceiling set how many run" end={<span className="shrink-0 text-ui text-faint">{cloudWords(reading.cloud)}</span>} />
         </Group>
       ) : null}
-    </>
+    </FinLogins.Provider>
   )
 }
 
-function FinSheet({ harness, profile, chosen, used, onDismiss, onChoose }: {
+const FinLogins = createContext<PlaceHarness[]>([])
+
+function AccountChoices({ harness, account, set }: { harness: string; account?: string; set(name?: string): void }) {
+  const entries = useContext(FinLogins).find((entry) => entry.harness === harness)?.accounts ?? []
+  if (!account && !entries.length) return null
+  return (
+    <div className="flex flex-col gap-1">
+      <span className="text-label text-faint">Account for Fins</span>
+      <button type="button" aria-pressed={!account} className="web-choice" onClick={() => set()}>
+        Default account{account && !entries.some((entry) => entry.name === account) ? " · Saved account unavailable" : ""}
+      </button>
+      {entries.map((entry) => (
+        <button key={entry.name} type="button" aria-pressed={account === entry.name} disabled={entry.signedOut} className="web-choice" onClick={() => set(entry.name)}>
+          <span className="min-w-0 flex-1 truncate">{entry.label}{entry.signedOut ? " · Signed out" : entry.active ? " · In use" : ""}</span>
+          {account === entry.name ? <CheckIcon className="size-4" /> : null}
+        </button>
+      ))}
+    </div>
+  )
+}
+
+function FinSheet({ harness, profile, chosen: saved, used, onDismiss, onChoose: save }: {
   harness: string
   profile: HarnessProfile
-  chosen: SessionSettings | undefined
+  chosen: FinDefault | undefined
   used: SessionSettings | undefined
   onDismiss: () => void
-  onChoose: (settings: SessionSettings | null) => void
+  onChoose: (settings: FinDefault | null) => void
 }) {
+  const chosen = saved?.model ? saved : undefined
+  const onChoose = (settings: SessionSettings | null) => save(saved?.account ? { ...settings, account: saved.account } : settings)
   const label = webHarnessLabel(harness)
   const models = profile.models.filter((model) => !model.unavailable)
   const expanded = chosen ? settingsWithVariant(profile.models, chosen) : undefined
@@ -185,6 +213,7 @@ function FinSheet({ harness, profile, chosen, used, onDismiss, onChoose }: {
     <Sheet open onDismiss={onDismiss} label={`${label}'s Fins`} tall>
       <h3 className="web-sheet-title">{label}'s Fins</h3>
       <SheetScroll className="flex flex-col gap-3 px-2 pb-[calc(var(--safe-bottom,env(safe-area-inset-bottom))+12px)]">
+        <AccountChoices harness={harness} account={saved?.account} set={(account) => save(chosen || account ? { ...chosen, account } : null)} />
         <button type="button" aria-pressed={!chosen} onClick={() => onChoose(null)} className="web-choice">
           <span className="flex min-w-0 flex-1 flex-col">
             <span className="truncate">Same as you</span>
@@ -484,7 +513,7 @@ function RuleSheet({ title, when: start, done = "Done", target: initial, apexOwn
   const expanded = target?.settings ? settingsWithVariant(profile?.models ?? [], target.settings) : undefined
   const model = modelByIdentity(profile?.models ?? [], expanded?.model)
   const value = (option: ModelOption) => expanded?.options?.[option.id] ?? optionDefault(option)
-  const set = (option: ModelOption, next: SettingValue) => harness && model && setTarget({ harness, settings: { model: model.id, options: { ...expanded?.options, [option.id]: next } } })
+  const set = (option: ModelOption, next: SettingValue) => harness && model && setTarget({ ...target, harness, settings: { model: model.id, options: { ...expanded?.options, [option.id]: next } } })
   const reasoning = model?.options.find((option) => option.role === "reasoning" && !option.disabledReason && option.kind === "select")
   const speed = model?.options.find((option) => option.role === "speed" && !option.disabledReason)
   const fastValue = (on: boolean): SettingValue | undefined => !speed ? undefined : speed.kind === "boolean" ? on : speed.booleanValues ? (on ? speed.booleanValues.on : speed.booleanValues.off) : undefined
@@ -520,7 +549,7 @@ function RuleSheet({ title, when: start, done = "Done", target: initial, apexOwn
               </button>
             ) : null}
             {signedIn.map((each) => (
-              <button key={each} type="button" role="radio" aria-checked={harness === each} onClick={() => setTarget({ harness: each })} className="web-chip web-chip-tab shrink-0">
+              <button key={each} type="button" role="radio" aria-checked={harness === each} onClick={() => setTarget(each === harness ? target : { harness: each })} className="web-chip web-chip-tab shrink-0">
                 <WebHarnessIcon harness={each} className="size-4" />
                 {webHarnessLabel(each)}
               </button>
@@ -529,7 +558,8 @@ function RuleSheet({ title, when: start, done = "Done", target: initial, apexOwn
         </div>
         {harness ? (
           <div className="-mx-2 flex flex-col">
-            <button type="button" aria-pressed={!target?.settings} onClick={() => setTarget({ harness })} className="web-choice">
+            <AccountChoices harness={harness} account={target?.account} set={(account) => setTarget({ ...target, harness, account })} />
+            <button type="button" aria-pressed={!target?.settings} onClick={() => setTarget({ harness, account: target?.account })} className="web-choice">
               <span className="flex min-w-0 flex-1 flex-col">
                 <span className="truncate">As you use it</span>
                 <span className="truncate text-label text-faint">The model of the Thread that starts it there, or the one you last used</span>
@@ -538,7 +568,7 @@ function RuleSheet({ title, when: start, done = "Done", target: initial, apexOwn
             </button>
             {(profile?.models ?? []).filter((each) => !each.unavailable).map((each) => (
               <div key={each.id} className={cn(model?.id === each.id && "bg-fill-hover")}>
-                <button type="button" aria-pressed={model?.id === each.id} onClick={() => setTarget({ harness, settings: { model: each.id } })} className="web-choice">
+                <button type="button" aria-pressed={model?.id === each.id} onClick={() => setTarget({ ...target, harness, settings: { model: each.id } })} className="web-choice">
                   <span className="min-w-0 flex-1 truncate">{each.label}</span>
                   <CheckIcon aria-hidden className={cn("size-4 shrink-0", model?.id !== each.id && "invisible")} />
                 </button>

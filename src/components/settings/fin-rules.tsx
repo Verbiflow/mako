@@ -16,6 +16,7 @@ import { saveFinPolicy, useFinDefaults } from "@/state/fin-defaults"
 import { threadsStore } from "@/state/thread-store"
 import { defaultHarness } from "@mako/host/contracts/harness-defaults"
 import { SEA_MARK } from "@/lib/sea-mark"
+import { FinAccount } from "./fin-account"
 import { targetLine } from "./agent-reads"
 
 /** What people tend to write first: tapped, it becomes a rule to edit. */
@@ -273,11 +274,12 @@ function StartOnChosen() {
  * it, and only the chosen one sits on a fill, so what the pointer is on never reads as what is chosen.
  * The menu opens with focus on what's chosen, and fits the window as every menu does (`MenuContent`).
  */
-export function TargetPicker({ target, profiles, signedIn, apexOwn = false, asUsed = "The model of the Thread that starts it there, or the one you last used", onChoose }: {
+export function TargetPicker({ target, profiles, signedIn, apexOwn = false, forApex = false, asUsed = "The model of the Thread that starts it there, or the one you last used", onChoose }: {
   target: FinTarget | undefined
   profiles: Readonly<Record<string, HarnessProfile>>
   signedIn: readonly string[]
   apexOwn?: boolean
+  forApex?: boolean
   /** What "as you use it" means where the picker is: a Fin's rule takes its Apex's model, a new Apex the person's last. */
   asUsed?: string
   onChoose(target: FinTarget | undefined): void
@@ -286,7 +288,7 @@ export function TargetPicker({ target, profiles, signedIn, apexOwn = false, asUs
   const profile = shown ? profiles[shown] : undefined
   const here = target && target.harness === shown ? target : undefined
   const { resolved, model, options } = harnessDefaults(shown ?? "", profile, here?.settings ? { source: "saved", settings: here.settings } : undefined)
-  const choose = (settings: SessionSettings | undefined) => shown && onChoose({ harness: shown, ...(settings && { settings }) })
+  const choose = (settings: SessionSettings | undefined) => shown && onChoose({ harness: shown, ...(here?.account && { account: here.account }), ...(settings && { settings }) })
   const choice: ModelChoice = {
     harness: shown ?? "",
     models: profile?.models ?? [],
@@ -305,6 +307,8 @@ export function TargetPicker({ target, profiles, signedIn, apexOwn = false, asUs
   const words = target?.settings && finTuningWords(profiles[target.harness]?.models ?? [], target.settings)
   const summary: ModelChoice | undefined = target?.settings ? { ...choice, ...harnessDefaults(target.harness, profiles[target.harness], { source: "saved", settings: target.settings }), harness: target.harness } : undefined
   return (
+    <>
+    {target && !forApex ? <FinAccount harness={target.harness} account={target.account} onChoose={(account) => onChoose({ ...target, account })} /> : null}
     <Menu modal={false}>
       <MenuTrigger asChild>
         <button
@@ -381,5 +385,6 @@ export function TargetPicker({ target, profiles, signedIn, apexOwn = false, asUs
         )}
       </MenuContent>
     </Menu>
+    </>
   )
 }

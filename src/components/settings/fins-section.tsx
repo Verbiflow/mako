@@ -3,11 +3,12 @@ import { useEffect, useState, type ReactNode } from "react"
 import { STARTED_IT } from "@mako/host/contracts/agents"
 import { notSaved } from "@/lib/quiet-retry"
 import { targetLine } from "./agent-reads"
+import { FinAccount } from "./fin-account"
 import { FinRules } from "./fin-rules"
 import { RoleRules } from "./role-rules"
 import { AlertCircleIcon, CheckIcon, ChevronDownIcon, ZapIcon } from "lucide-react"
 import type { ResolvedSetting, SessionSettings } from "@mako/sessions/settings"
-import { CLOUD_SPEND_DEFAULT_CENTS, cloudWords, finTuningLine, finTuningWords, resolveFinTuning, type FinTuningSource } from "@mako/host/contracts/fin-tuning"
+import { CLOUD_SPEND_DEFAULT_CENTS, cloudWords, finTuningLine, finTuningWords, resolveFinTuning, type FinDefault, type FinTuningSource } from "@mako/host/contracts/fin-tuning"
 import { ModelList, ModelOptionRows, ModelSummary, type ModelChoice } from "@/components/composer/agent-model-picker"
 import { Field } from "@/components/ui/kit"
 import { Menu, MenuContent, MenuItem, MenuLabel, MenuTrigger } from "@/components/ui/menu"
@@ -154,7 +155,13 @@ const SOURCE_WORDS = {
 } satisfies Record<FinTuningSource, (harness: string) => string>
 
 function FinRow({ harness, profile }: { harness: string; profile: HarnessProfile | undefined }) {
-  const chosen = useFinDefaults((state) => state.reading?.chosen[harness])
+  const saved = useFinDefaults((state) => state.reading?.chosen[harness])
+  const chosen = saved?.model ? saved : undefined
+  const scope = usePreferenceScope()
+  const save = (settings: FinDefault | null) => {
+    const again = () => chooseFinDefault(harness, settings, scope)
+    void again().catch((error: Error) => notSaved("That choice wasn't saved", { error }, { retry: again }))
+  }
   const used = useFinDefaults((state) => state.reading?.used[harness])
   const signedIn = Boolean(profile?.available)
   const pending = !profile || Boolean(profile.pending && !profile.available)
@@ -182,17 +189,13 @@ function FinRow({ harness, profile }: { harness: string; profile: HarnessProfile
                   : `The model of the Thread that starts it, or ${words && elsewhere ? `${finTuningLine(words)} (${SOURCE_WORDS[elsewhere.source](harness)})` : `${harnessLabel(harness)}'s own default`}`}
         </p>
       </div>
-      {signedIn && profile ? <FinPicker harness={harness} profile={profile} chosen={chosen} /> : null}
+      <FinAccount harness={harness} account={saved?.account} onChoose={(account) => save(account || chosen ? { ...chosen, account } : null)} />
+      {signedIn && profile ? <FinPicker harness={harness} profile={profile} chosen={chosen} save={(settings) => save(saved?.account ? { ...settings, account: saved.account } : settings)} /> : null}
     </div>
   )
 }
 
-function FinPicker({ harness, profile, chosen }: { harness: string; profile: HarnessProfile; chosen: SessionSettings | undefined }) {
-  const scope = usePreferenceScope()
-  const save = (settings: SessionSettings | null) => {
-    const again = () => chooseFinDefault(harness, settings, scope)
-    void again().catch((error: Error) => notSaved("That choice wasn't saved", { error }, { retry: again }))
-  }
+function FinPicker({ harness, profile, chosen, save }: { harness: string; profile: HarnessProfile; chosen: SessionSettings | undefined; save(settings: SessionSettings | null): void }) {
   const { resolved, model, options } = harnessDefaults(harness, profile, chosen ? { source: "saved", settings: chosen } : undefined)
   const choice: ModelChoice = {
     harness,
