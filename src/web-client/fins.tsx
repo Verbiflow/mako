@@ -3,7 +3,7 @@ import { createContext, useContext, useEffect, useMemo, useState } from "react"
 import { CheckIcon, ChevronRightIcon, PlusIcon } from "lucide-react"
 import { errorMessage } from "@mako/host/contracts/error-message"
 import { ROLE_PREFERENCE } from "@mako/host/contracts/preferences"
-import { finLogin, cloudWords, FIN_RULE_CHARS, FIN_RULE_ROLES, FIN_RULES_LIMIT, finTuningLine, finTuningWords, newRoleRule, resolveFinTuning, ROLE_READERS, ROLE_RULE_LABELS, ROLE_RULES, ROLE_RULES_CHARS, roleRulesPreview, runOutOf, type FinDefault, type FinChoicesReading, type FinPolicy, type FinRule, type FinRuleRole, type FinTarget, type RoleRules } from "@mako/host/contracts/fin-tuning"
+import { finLogin, finLoginName, cloudWords, FIN_RULE_CHARS, FIN_RULE_ROLES, FIN_RULES_LIMIT, finTuningLine, finTuningWords, newRoleRule, resolveFinTuning, ROLE_READERS, ROLE_RULE_LABELS, ROLE_RULES, ROLE_RULES_CHARS, roleRulesPreview, runOutOf, type FinDefault, type FinChoicesReading, type FinPolicy, type FinRule, type FinRuleRole, type FinTarget, type RoleRules } from "@mako/host/contracts/fin-tuning"
 import { ROLE_FIELDS, roleLabel, roughTokens } from "@/lib/role-rules"
 import { useSyncedText } from "@/lib/synced-text"
 import type { HarnessProfile } from "@mako/host/contracts/providers-acp"
@@ -115,7 +115,7 @@ export function FinsGroup({ mac, call, preferences, opened }: { mac?: string; ca
 
   const signedIn = WEB_HARNESSES.filter((harness) => profiles[harness]?.available)
   return (
-    <FinLogins.Provider value={places}>
+    <FinLogins.Provider value={{ places, call }}>
       {reading ? <RulesGroup policy={reading.policy} profiles={profiles} signedIn={signedIn} onSave={savePolicy} {...(opened?.startsWith("rule:") && { opened: opened.slice(5) })} /> : null}
       {reading ? <RoleRulesGroups policy={reading.policy} target={(target) => targetWords(target, profiles)} onSave={saveRoleRules} /> : null}
       <Group
@@ -132,14 +132,14 @@ export function FinsGroup({ mac, call, preferences, opened }: { mac?: string; ca
       {signedIn.map((harness) => {
         const profile = profiles[harness]!
         const chosen = reading?.chosen[harness]
-        const words = chosen ? finTuningWords(profile.models, chosen) : undefined
+        const words = chosen && !chosen.account ? finTuningWords(profile.models, chosen) : undefined
         return (
           <button key={harness} type="button" onClick={() => setOpen(harness)} className="web-row flex min-h-12 w-full items-center gap-3 px-4 py-2.5 text-left">
             <WebHarnessIcon harness={harness} className="size-4 shrink-0" />
             <span className="min-w-0 flex-1">
               <span className="block text-ui">{webHarnessLabel(harness)}</span>
-              <span className={cn("block truncate text-label", chosen?.model && !words ? "text-caution" : "text-faint")}>
-                {chosen?.model ? (words ? finTuningLine(words) : `${chosen.model} isn't listed anymore: same as you`) : "Same as you"}
+              <span className={cn("block truncate text-label", chosen?.model && !chosen.account && !words ? "text-caution" : "text-faint")}>
+                {chosen?.model ? chosen.account ? chosen.model : (words ? finTuningLine(words) : `${chosen.model} isn't listed anymore: same as you`) : "Same as you"}
               </span>
             </span>
             <ChevronRightIcon className="size-4 shrink-0 text-faint" />
@@ -166,28 +166,49 @@ export function FinsGroup({ mac, call, preferences, opened }: { mac?: string; ca
   )
 }
 
-const FinLogins = createContext<PlaceHarness[]>([])
+const FinLogins = createContext<{ places: PlaceHarness[]; call?: MacCall }>({ places: [] })
+
+function useFinProfile(harness: string | undefined, account: string | undefined, fallback: HarnessProfile | undefined) {
+  const { places, call } = useContext(FinLogins)
+  const entries = places.find((entry) => entry.harness === harness)?.accounts ?? []
+  const name = account && finLoginName(entries, account)
+  const [loaded, setLoaded] = useState<{ call: MacCall; account: string; name: string; profile: HarnessProfile }>()
+  useEffect(() => {
+    if (!call || !harness || !name || !account) return
+    let current = true
+    void call<HarnessProfile>("mako:harness-tuning", [harness, undefined, true, name]).then(
+      (profile) => current && setLoaded({ call, account, name, profile }),
+      () => current && setLoaded(undefined)
+    )
+    return () => { current = false }
+  }, [harness, account, name, call])
+  if (!account) return fallback
+  return loaded && loaded.call === call && loaded.profile.id === harness && loaded.account === account && loaded.name === name ? loaded.profile : undefined
+}
 
 function AccountChoices({ harness, account, set }: { harness: string; account?: string; set(name?: string): void }) {
-  const entries = useContext(FinLogins).find((entry) => entry.harness === harness)?.accounts ?? []
+  const entries = useContext(FinLogins).places.find((entry) => entry.harness === harness)?.accounts ?? []
   if (!account && !entries.length) return null
   return (
     <div className="flex flex-col gap-1">
       <span className="text-label text-faint">Account for Fins</span>
       <button type="button" aria-pressed={!account} className="web-choice" onClick={() => set()}>
-        Default account{account && !entries.some((entry) => finLogin(entry) === account) ? " · Saved account unavailable" : ""}
+        Default account{account && !finLoginName(entries, account) ? " · Saved account unavailable" : ""}
       </button>
-      {entries.map((entry) => (
-        <button key={entry.name} type="button" aria-pressed={Boolean(account && account === finLogin(entry))} disabled={!finLogin(entry) || entry.signedOut} className="web-choice" onClick={() => set(finLogin(entry))}>
-          <span className="min-w-0 flex-1 truncate">{entry.label}{!finLogin(entry) ? " · Cannot verify login" : entry.signedOut ? " · Signed out" : entry.active ? " · In use" : ""}</span>
-          {Boolean(account && account === finLogin(entry)) ? <CheckIcon className="size-4" /> : null}
+      {entries.map((entry) => {
+        const login = finLogin(entry)
+        const verified = login && finLoginName(entries, login)
+        const selected = Boolean(verified && account === login)
+        return <button key={entry.name} type="button" aria-pressed={selected} disabled={!verified || entry.signedOut} className="web-choice" onClick={() => set(login)}>
+          <span className="min-w-0 flex-1 truncate">{entry.label}{!verified ? " · Cannot verify login" : entry.signedOut ? " · Signed out" : entry.active ? " · In use" : ""}</span>
+          {selected ? <CheckIcon className="size-4" /> : null}
         </button>
-      ))}
+      })}
     </div>
   )
 }
 
-function FinSheet({ harness, profile, chosen: saved, used, onDismiss, onChoose: save }: {
+function FinSheet({ harness, profile: fallback, chosen: saved, used, onDismiss, onChoose: save }: {
   harness: string
   profile: HarnessProfile
   chosen: FinDefault | undefined
@@ -195,14 +216,16 @@ function FinSheet({ harness, profile, chosen: saved, used, onDismiss, onChoose: 
   onDismiss: () => void
   onChoose: (settings: FinDefault | null) => void
 }) {
+  const profile = useFinProfile(harness, saved?.account, fallback)
   const chosen = saved?.model ? saved : undefined
   const onChoose = (settings: SessionSettings | null) => save(saved?.account ? { ...settings, account: saved.account } : settings)
   const label = webHarnessLabel(harness)
-  const models = profile.models.filter((model) => !model.unavailable)
-  const expanded = chosen ? settingsWithVariant(profile.models, chosen) : undefined
-  const model = modelByIdentity(profile.models, expanded?.model)
-  const elsewhere = resolveFinTuning({ label, models: profile.models, asked: {}, ...(used && { used }), ...(profile.settings && { recommended: profile.settings }) })
-  const mine = !("refused" in elsewhere) && elsewhere.settings ? finTuningWords(profile.models, elsewhere.settings) : undefined
+  const catalog = profile?.models ?? []
+  const models = catalog.filter((model) => !model.unavailable)
+  const expanded = chosen ? settingsWithVariant(catalog, chosen) : undefined
+  const model = modelByIdentity(catalog, expanded?.model)
+  const elsewhere = resolveFinTuning({ label, models: catalog, asked: {}, ...(used && { used }), ...(profile?.settings && { recommended: profile.settings }) })
+  const mine = !("refused" in elsewhere) && elsewhere.settings ? finTuningWords(catalog, elsewhere.settings) : undefined
   const value = (option: ModelOption) => expanded?.options?.[option.id] ?? optionDefault(option)
   const set = (option: ModelOption, next: SettingValue) => model && onChoose({ model: model.id, options: { ...expanded?.options, [option.id]: next } })
   const reasoning = model?.options.find((option) => option.role === "reasoning" && !option.disabledReason && option.kind === "select")
@@ -483,7 +506,7 @@ function moved(rules: readonly FinRule[], index: number, by: number): FinRule[] 
 
 /** A target in a row's words: the harness, then its model's words or "as you use it". */
 function targetWords(target: FinTarget, profiles: Readonly<Record<string, HarnessProfile>>): string {
-  const words = target.settings && finTuningWords(profiles[target.harness]?.models ?? [], target.settings)
+  const words = !target.account && target.settings && finTuningWords(profiles[target.harness]?.models ?? [], target.settings)
   return `${webHarnessLabel(target.harness)} · ${words ? finTuningLine(words) : (target.settings?.model ?? "as you use it")}`
 }
 
@@ -509,7 +532,7 @@ function RuleSheet({ title, when: start, done = "Done", target: initial, apexOwn
   const [target, setTarget] = useState<FinTarget | undefined>(initial)
   const worded = start === undefined || when.trim().length > 0
   const harness = target?.harness
-  const profile = harness ? profiles[harness] : undefined
+  const profile = useFinProfile(harness, target?.account, harness ? profiles[harness] : undefined)
   const expanded = target?.settings ? settingsWithVariant(profile?.models ?? [], target.settings) : undefined
   const model = modelByIdentity(profile?.models ?? [], expanded?.model)
   const value = (option: ModelOption) => expanded?.options?.[option.id] ?? optionDefault(option)

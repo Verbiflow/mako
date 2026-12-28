@@ -1,4 +1,6 @@
-import { finLogin } from "@mako/host/contracts/fin-tuning"
+import { providerProfileKey, providers, useProviders } from "@/state/providers"
+import type { HarnessProfile } from "@/lib/types"
+import { finLogin, finLoginName } from "@mako/host/contracts/fin-tuning"
 import { CheckIcon, ChevronDownIcon } from "lucide-react"
 import { useEffect, useState } from "react"
 import { Menu, MenuContent, MenuItem, MenuLabel, MenuTrigger } from "@/components/ui/menu"
@@ -6,6 +8,15 @@ import { harnessLabel } from "@/lib/harness-label"
 import { accountHealth, accountLabel, healthWords, limitTime } from "@/lib/account-health"
 import { accounts, usageKey, useAccounts } from "@/state/accounts"
 import { shallowEqual } from "@/state/store"
+
+export function useFinProfile(harness: string | undefined, account: string | undefined, fallback: HarnessProfile | undefined) {
+  const name = useAccounts((state) => account ? finLoginName(state.accounts.filter((entry) => entry.harness === harness), account) : undefined)
+  const profile = useProviders((state) => harness && name ? state.contexts[providerProfileKey(harness, "", name)] : undefined)
+  useEffect(() => {
+    if (harness && name) void providers.load(harness, false, "", name).catch(() => {})
+  }, [harness, name])
+  return account ? profile : fallback
+}
 
 interface Choice {
   harness: string
@@ -21,7 +32,8 @@ export function FinAccount({ harness, account, onChoose }: Choice) {
   const [now, setNow] = useState(() => Date.now())
   useEffect(() => { accounts.load() }, [harness])
   if (!account && (!selectable || !listed.length)) return null
-  const picked = account && listed.find((entry) => finLogin(entry) === account)
+  const pickedName = account && finLoginName(listed, account)
+  const picked = listed.find((entry) => entry.name === pickedName)
   const label = !account ? "Default account" : picked && selectable && !picked.missing ? accountLabel(picked, listed) : "Unavailable account"
   return (
     <Menu modal={false} onOpenChange={(open) => {
@@ -47,14 +59,15 @@ export function FinAccount({ harness, account, onChoose }: Choice) {
           const key = usageKey(harness, entry.name)
           const health = accountHealth({ account: entry, usage: usage[key], cooldowns: cooldowns[key], now })
           const login = finLogin(entry)
-          const selected = Boolean(login && login === account)
+          const selected = entry.name === pickedName
+          const verified = login && finLoginName(listed, login)
           return (
             <MenuItem key={entry.name} role="menuitemradio" aria-checked={selected}
-              disabled={!login || ["off", "signed-out", "out", "throttled"].includes(health.kind)}
+              disabled={!verified || ["off", "signed-out", "out", "throttled"].includes(health.kind)}
               onSelect={() => onChoose(login)}>
               <span className="flex min-w-0 flex-1 flex-col">
                 <span className="truncate">{accountLabel(entry, listed)}</span>
-                <span className="text-label text-faint">{login ? healthWords(health, limitTime) : "Cannot verify this login across devices"}{entry.active ? " · In use" : ""}</span>
+                <span className="text-label text-faint">{verified ? healthWords(health, limitTime) : "Cannot verify this login across devices"}{entry.active ? " · In use" : ""}</span>
               </span>
               {selected ? <CheckIcon className="size-3.5" /> : null}
             </MenuItem>

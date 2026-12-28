@@ -168,6 +168,15 @@ try {
   const start = calls.length
   await providers.askShown("/work", "one")
   assert.ok(!calls.slice(start).some((call) => call.provider === "one"), "the composer already asks its own account")
+  const first = Promise.withResolvers<HarnessProfile>()
+  reply = first.promise
+  const oldFin = providers.load("switch", false, "", "personal")
+  reply = Promise.resolve(profile("switch", "team-model"))
+  await providers.load("switch", false, "", "team")
+  first.resolve(profile("switch", "personal-model"))
+  await oldFin
+  assert.equal(providerStore.get().contexts[providerProfileKey("switch", "", "team")]?.settings?.model, "team-model", "a late account reading cannot replace a Fin picker’s selected catalog")
+  assert.equal(providerStore.get().profiles.switch?.settings?.model, "current")
   console.log("provider readers: a window's start asks no harness, the picker asks each once, nothing reads on a clock or a focus, failed reads back off unforced, and explicit calls, reconnect and the account fence pass")
 } finally {
   reads.dispose(); mock.timers.reset(); mock.restoreAll()

@@ -30,7 +30,6 @@ import {
  * apply to whichever model the layers chose.
  */
 
-/** The person's choice of model and options for Fins on each harness; a harness without one runs Fins on what they use. */
 export const FIN_LOGIN_PREFIX = "login:"
 
 /** Saved choices travel between devices. A local slot such as default says nothing about its owner. */
@@ -40,7 +39,7 @@ export function finLogin(entry: { identity?: string }): string | undefined {
 }
 
 export function finLoginName(entries: readonly { name: string; identity?: string }[], choice: string): string | undefined {
-  if (!choice.startsWith(FIN_LOGIN_PREFIX)) return choice
+  if (!choice.startsWith(FIN_LOGIN_PREFIX)) return undefined
   const matches = entries.filter((entry) => finLogin(entry) === choice)
   return matches.length === 1 ? matches[0]?.name : undefined
 }

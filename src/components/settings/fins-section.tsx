@@ -3,7 +3,7 @@ import { useEffect, useState, type ReactNode } from "react"
 import { STARTED_IT } from "@mako/host/contracts/agents"
 import { notSaved } from "@/lib/quiet-retry"
 import { targetLine } from "./agent-reads"
-import { FinAccount } from "./fin-account"
+import { FinAccount, useFinProfile } from "./fin-account"
 import { FinRules } from "./fin-rules"
 import { RoleRules } from "./role-rules"
 import { AlertCircleIcon, CheckIcon, ChevronDownIcon, ZapIcon } from "lucide-react"
@@ -154,8 +154,9 @@ const SOURCE_WORDS = {
   connection: () => "a connection's model",
 } satisfies Record<FinTuningSource, (harness: string) => string>
 
-function FinRow({ harness, profile }: { harness: string; profile: HarnessProfile | undefined }) {
+function FinRow({ harness, profile: fallback }: { harness: string; profile: HarnessProfile | undefined }) {
   const saved = useFinDefaults((state) => state.reading?.chosen[harness])
+  const profile = useFinProfile(harness, saved?.account, fallback)
   const chosen = saved?.model ? saved : undefined
   const scope = usePreferenceScope()
   const save = (settings: FinDefault | null) => {
@@ -179,7 +180,7 @@ function FinRow({ harness, profile }: { harness: string; profile: HarnessProfile
         <p className="text-ui font-medium">{harnessLabel(harness)}</p>
         <p className={cn("truncate text-label", gone ? "text-caution" : "text-faint")}>
           {pending
-            ? "Asking for its models…"
+            ? saved?.account ? "Choose an available account to see its models" : "Asking for its models…"
             : !signedIn
               ? "Not signed in"
               : gone

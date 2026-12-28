@@ -14,7 +14,7 @@ import type { AccountContinuation, FallbackConnection } from "@mako/host/contrac
 import type { UsageLimit } from "@mako/sessions/events"
 import { ExecutionAccountChanged, ExecutionIdentityMismatch } from "@mako/host/harnesses/accounts"
 import { withExecutionAdmission, type AccountAdmission } from "@mako/host/harnesses/execution-admission"
-import { finLoginName, type FinPolicy, type RunOut } from "@mako/host/contracts/fin-tuning"
+import { FIN_LOGIN_PREFIX, finLoginName, type FinPolicy, type RunOut } from "@mako/host/contracts/fin-tuning"
 import type { LiveStartOptions } from "@mako/host/contracts/live-conversations"
 import { HostJobs } from "@mako/host/base/host-jobs"
 import { HostCallInputs } from "@mako/host/contracts/host-call-inputs"
@@ -526,7 +526,7 @@ export class AgentsWorld {
       catalogOf: (harness) => this.options.catalogs?.[harness],
       ...((this.options.limits || this.options.accounts) && { limited: async (harness: string) => this.options.limits?.[harness] ?? this.selectedLimit(harness) }),
       ...(this.options.accounts && {
-        finLoginName: async (harness, choice) => finLoginName(this.options.accounts?.[harness] ?? [], choice),
+        finLoginName: async (harness, choice) => choice.startsWith(FIN_LOGIN_PREFIX) ? finLoginName(this.options.accounts?.[harness] ?? [], choice) : choice,
         accounts: async (harness: string, _on?: string, all = false, model?: string) => {
           await this.options.readingAccounts?.(harness, all)
           return (this.options.accounts?.[harness] ?? []).map((account) => ({

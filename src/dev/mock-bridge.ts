@@ -4155,7 +4155,11 @@ export function installMockBridge() {
     threadIndexSearch: async (query: ThreadIndexQuery) => mockIndexSearch(mockThreads().threads.map(withThreadId), query),
     threadIndexOlder: async (query: ThreadIndexOlder) => mockIndexOlder(query),
     threadIndexOpen: async (thread: string) => mockIndexOpen(mockThreads().threads.map(withThreadId), thread),
-    harnessTuning: async (harness: string, _cwd?: string, force?: boolean) => {
+    harnessTuning: async (harness: string, _cwd?: string, force?: boolean, account?: string) => {
+      if (harness === "claude" && account === "account-team") {
+        const team = { id: "team-model", label: "Team model", options: [] }
+        return { id: harness, label: "Claude Code", available: true, transport: "acp" as const, models: [team], settings: { model: team.id } }
+      }
       // The new account's models take a discovery to list, a few seconds on a real host.
       if (force && Date.now() - (accountSwitchedAt.get(harness) ?? 0) < 5_000) await new Promise((resolve) => setTimeout(resolve, 2_500))
       return profiles().find((profile) => profile.id === harness) ?? {

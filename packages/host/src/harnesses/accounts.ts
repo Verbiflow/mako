@@ -1,4 +1,4 @@
-import { finLoginName } from "../contracts/fin-tuning.js"
+import { FIN_LOGIN_PREFIX, finLoginName } from "../contracts/fin-tuning.js"
 import { AccountRenewals } from "./account-renewals.js"
 import { listConnectionModels } from "./model-connections.js"
 import { hostFetch } from "../base/host-fetch.js"
@@ -273,7 +273,7 @@ export class HarnessAccounts {
     const capability = this.capabilities.get(harness)
     if (capability?.mode !== "selectable") return undefined
     const entries = await this.capabilityAccounts(capability)
-    const name = finLoginName(entries, choice)
+    const name = choice.startsWith(FIN_LOGIN_PREFIX) ? finLoginName(entries, choice) : choice
     return entries.some((entry) => entry.name === name && usableAccount(entry)) ? name : undefined
   }
 

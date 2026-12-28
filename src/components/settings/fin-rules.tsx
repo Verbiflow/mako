@@ -16,7 +16,7 @@ import { saveFinPolicy, useFinDefaults } from "@/state/fin-defaults"
 import { threadsStore } from "@/state/thread-store"
 import { defaultHarness } from "@mako/host/contracts/harness-defaults"
 import { SEA_MARK } from "@/lib/sea-mark"
-import { FinAccount } from "./fin-account"
+import { FinAccount, useFinProfile } from "./fin-account"
 import { targetLine } from "./agent-reads"
 
 /** What people tend to write first: tapped, it becomes a rule to edit. */
@@ -285,7 +285,7 @@ export function TargetPicker({ target, profiles, signedIn, apexOwn = false, forA
   onChoose(target: FinTarget | undefined): void
 }) {
   const shown = target?.harness ?? signedIn[0]
-  const profile = shown ? profiles[shown] : undefined
+  const profile = useFinProfile(shown, target?.account, shown ? profiles[shown] : undefined)
   const here = target && target.harness === shown ? target : undefined
   const { resolved, model, options } = harnessDefaults(shown ?? "", profile, here?.settings ? { source: "saved", settings: here.settings } : undefined)
   const choose = (settings: SessionSettings | undefined) => shown && onChoose({ harness: shown, ...(here?.account && { account: here.account }), ...(settings && { settings }) })
@@ -304,8 +304,8 @@ export function TargetPicker({ target, profiles, signedIn, apexOwn = false, forA
     const carried = Object.fromEntries(Object.entries(here?.settings?.options ?? {}).filter(([option]) => next?.options.some((entry) => entry.id === option && entry.role === "speed")))
     choose({ model: id, options: carried })
   }
-  const words = target?.settings && finTuningWords(profiles[target.harness]?.models ?? [], target.settings)
-  const summary: ModelChoice | undefined = target?.settings ? { ...choice, ...harnessDefaults(target.harness, profiles[target.harness], { source: "saved", settings: target.settings }), harness: target.harness } : undefined
+  const words = target?.settings && finTuningWords(profile?.models ?? [], target.settings)
+  const summary: ModelChoice | undefined = target?.settings ? { ...choice, ...harnessDefaults(target.harness, profile, { source: "saved", settings: target.settings }), harness: target.harness } : undefined
   return (
     <>
     {target && !forApex ? <FinAccount harness={target.harness} account={target.account} onChoose={(account) => onChoose({ ...target, account })} /> : null}
