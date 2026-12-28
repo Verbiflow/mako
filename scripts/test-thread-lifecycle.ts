@@ -79,10 +79,10 @@ try {
   const queued=randomUUID()
   owner.submit(id,queued,"queued")
   const target={kind:"live",id} as const
-  const command={id:randomUUID(),target,archived:true}
+  const refused={id:randomUUID(),target,archived:true}
   const beforeRun = archives.snapshot()
-  assert.throws(() => lifecycle.archive(command), /Wait for this Thread/)
-  assert.throws(() => lifecycle.archive({ ...command, id: randomUUID(), target: {kind:"native",provider:"fixture",nativeId:id} }), /Wait for this Thread/)
+  assert.throws(() => lifecycle.archive(refused), /Wait for this Thread/)
+  assert.throws(() => lifecycle.archive({ ...refused, id: randomUUID(), target: {kind:"native",provider:"fixture",nativeId:id} }), /Wait for this Thread/)
   assert.deepEqual(archives.snapshot(), beforeRun)
   assert.equal(lifecycle.controls(target).stop?.kind,"live")
   assert.equal(await lifecycle.stop({kind:"live",id,requestId:randomUUID()}),false)
@@ -109,13 +109,15 @@ try {
   await wait(
     () => owner.snapshot(other)?.session.connection === "hibernated"
   )
+  assert.throws(() => lifecycle.archive(refused), /Wait for this Thread/, "an earlier refusal cannot turn into an archive")
+  const command = { ...refused, id: randomUUID() }
   const beforeFamily = archives.snapshot()
   const rootThread = randomUUID()
   const child = randomUUID()
   const idle = owner.summaries().find(row => row.session.id === id)!
   const parent = { ...idle, threadId: rootThread }
-  const fin = { ...idle, session: { ...idle.session, id: randomUUID() }, threadId: child, parent: { thread: rootThread, session: id } }
-  const descendant = { ...fin, session: { ...fin.session, id: randomUUID(), status: "running" as const }, threadId: randomUUID(), parent: { thread: child, session: fin.session.id } }
+  const fin = { ...idle, threadPath: undefined, nativePaths: [], nativeIds: [], session: { ...idle.session, id: randomUUID(), nativeId: randomUUID() }, threadId: child, parent: { thread: rootThread, session: id } }
+  const descendant = { ...fin, session: { ...fin.session, id: randomUUID(), nativeId: randomUUID(), status: "running" as const }, threadId: randomUUID(), parent: { thread: child, session: fin.session.id } }
   const family = [parent, fin, descendant]
   let ended = 0
   const guarded = new ThreadLifecycle({
@@ -123,10 +125,19 @@ try {
     archives, native: {list:()=>[],editQueued:()=>[]}, threads:()=>[], nativeToken:()=>null, abortNative:()=>{}, external:()=>false,
     archivedThread: () => { ended++ },
   })
-  assert.throws(() => guarded.archive(command), /Wait for this Thread/, "an idle Fin can have a working Fin of its own")
+  assert.throws(() => guarded.archive({ ...command, id: randomUUID() }), /Wait for this Thread/, "an idle Fin can have a working Fin of its own")
   family.pop()
   family[0] = { ...parent, children: { total: 2, working: 2, needs: 0, queued: 0, idle: 0, done: 0, failed: 0 } }
-  assert.throws(() => guarded.archive(command), /Wait for this Thread/, "two working Fins listed without their own Sessions")
+  assert.throws(() => guarded.archive({ ...command, id: randomUUID() }), /Wait for this Thread/, "two working Fins listed without their own Sessions")
+  const alias = { provider: "fixture", nativeId: "shared" }
+  family[0] = { ...parent, nativeIds: [alias], nativePaths: ["/shared"] }
+  family[1] = { ...descendant, parent: undefined, nativeIds: [alias], nativePaths: ["/shared"] }
+  for (const shared of [target, { kind: "native" as const, ...alias }, { kind: "file" as const, path: "/shared" }]) {
+    if (shared.kind !== "live") assert.deepEqual(guarded.identity(shared), {})
+    assert.equal(guarded.controls(shared).archiveBlocked, true)
+    assert.throws(() => guarded.archive({ ...command, target: shared, id: randomUUID() }), /Wait for this Thread/)
+  }
+  assert.equal(guarded.archived({ kind: "live", id: descendant.session.id }), false)
   assert.equal(ended, 0)
   assert.deepEqual(archives.snapshot(), beforeFamily)
   lifecycle.archive(command)

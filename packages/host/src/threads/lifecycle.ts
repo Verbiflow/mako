@@ -4,7 +4,7 @@ import type { LiveSummary } from "../contracts/live-conversations.js"
 import type { NativeRequest } from "../contracts/native-requests.js"
 import type { QueuedPromptEdit } from "../contracts/live-queue.js"
 import type { ThreadRef } from "../contracts/conversation-session.js"
-import { ARCHIVE_BUSY, busyFins, archivedByKeys, liveArchiveKeys, staleShownMarkers, threadArchiveKey, type ThreadTarget, type ThreadControls, type ArchiveCommand, type StopTarget, type ThreadArchiveSnapshot } from "../contracts/thread-lifecycle.js"
+import { busyFins, archivedByKeys, liveArchiveKeys, staleShownMarkers, threadArchiveKey, type ThreadTarget, type ThreadControls, type ArchiveCommand, type StopTarget, type ThreadArchiveSnapshot } from "../contracts/thread-lifecycle.js"
 
 /** The conversation and the Session a lifecycle target names, as far as this host knows them. */
 export type TargetIdentity = { conversationId?: string; sessionId?: string }
@@ -88,7 +88,10 @@ export class ThreadLifecycle {
 
   /** The conversation and the Session a target names, as far as this host knows them: what finds its cloud Thread. */
   identity(target: ThreadTarget): TargetIdentity {
-    const owner = this.owner(target)
+    const rows = this.dependencies.live.summaries()
+    const owner = this.owner(target, false, rows)
+    // Never route by whichever matching Session happened to be listed first.
+    if (target.kind !== "live" && this.ambiguous(owner, rows, this.keys(target))) return {}
     const identity: TargetIdentity = {}
     const sessionId = this.ref(target)?.sessionId ?? owner?.sessionId
     const conversationId = target.kind === "live" ? target.id : owner?.session.id
@@ -104,22 +107,38 @@ export class ThreadLifecycle {
 
   controls(target: ThreadTarget): ThreadControls {
     const hidden = this.dependencies.archives.hidden()
-    const archived = archivedByKeys(this.keys(target), hidden, this.ref(target))
-    const owner = this.owner(target)
+    const ref = this.ref(target)
+    const keys = this.keys(target, ref)
+    const archived = archivedByKeys(keys, hidden, ref)
+    const rows = this.dependencies.live.summaries()
+    const owner = this.owner(target, false, rows)
+    const archiveBlocked = this.blocksArchive(target, owner, ref, rows, keys)
     const requestId = owner && this.dependencies.live.activeRequest(owner.session.id)
-    if (owner && requestId) return { archived, stop: { kind: "live", id: owner.session.id, requestId }, external: false }
+    if (owner && requestId) return { archiveBlocked, archived, stop: { kind: "live", id: owner.session.id, requestId }, external: false }
     const identity = target.kind === "native" ? target : { provider: owner?.session.harness, nativeId: owner?.session.nativeId }
     const one = this.dependencies.thread
-    const ref = one
+    const record = one
       ? (target.kind === "file" ? one({ path: target.path }) : identity.provider && identity.nativeId ? one({ harness: identity.provider, nativeId: identity.nativeId }) : undefined)
       : this.dependencies.threads().find((ref) => target.kind === "file" ? ref.path === target.path : ref.harness === identity.provider && ref.nativeId === identity.nativeId)
-    const token = ref && this.dependencies.nativeToken(ref.path)
-    return { archived, stop: ref && token ? { kind: "native", path: ref.path, token } : null, external: Boolean(owner?.session.connection === "disconnected" && ref && (ref.locked || ref.active || this.dependencies.external(ref.path))) }
+    const token = record && this.dependencies.nativeToken(record.path)
+    return { archiveBlocked, archived, stop: record && token ? { kind: "native", path: record.path, token } : null, external: Boolean(owner?.session.connection === "disconnected" && record && (record.locked || record.active || this.dependencies.external(record.path))) }
+  }
+
+  private ambiguous(owner: LiveSummary | undefined, rows: LiveSummary[], keys: string[]): boolean {
+    const touched = new Set(keys)
+    // A Session can still own keys from a previous harness. Hiding another conversation through one is ambiguous.
+    for (const row of rows) {
+      if (row === owner) continue
+      if (liveArchiveKeys(row).some(key => touched.has(key))) return true
+      if (row.threadPath && touched.has(threadArchiveKey({ kind: "file", path: row.threadPath }))) return true
+    }
+    return false
   }
 
   /** Check every Session and descendant before any archive key, wait or Fin is changed. */
-  private assertIdle(target: ThreadTarget, owner: LiveSummary | undefined, ref: ThreadRef | undefined, rows: LiveSummary[]) {
+  private blocksArchive(target: ThreadTarget, owner: LiveSummary | undefined, ref: ThreadRef | undefined, rows: LiveSummary[], keys: string[]): boolean {
     const { live, native, nativeToken, external } = this.dependencies
+    if (this.ambiguous(owner, rows, keys)) return true
     const root = owner?.threadId ?? ref?.threadId
     const family = new Set<string>()
     if (root) {
@@ -136,31 +155,33 @@ export class ThreadLifecycle {
     const paths = new Set<string>()
     if (ref) paths.add(ref.path)
     if (target.kind === "file") paths.add(target.path)
-    if (target.kind === "live" && !owner && live.blocksArchive(target.id)) throw new Error(ARCHIVE_BUSY)
+    if (target.kind === "live" && !owner && live.blocksArchive(target.id)) return true
     for (const row of rows) {
       if (row !== owner && !(row.threadId && family.has(row.threadId))) continue
       if (row.session.status === "starting" || row.session.status === "running" || row.waitingOn ||
-          busyFins(row.children) || live.blocksArchive(row.session.id)) throw new Error(ARCHIVE_BUSY)
+          busyFins(row.children) || live.blocksArchive(row.session.id)) return true
       if (row.threadPath) paths.add(row.threadPath)
       for (const path of row.nativePaths ?? []) paths.add(path)
     }
-    if (ref?.active) throw new Error(ARCHIVE_BUSY)
-    if (!paths.size) return
+    if (ref?.active) return true
+    if (!paths.size) return false
     for (const request of native.list())
-      if (paths.has(request.input.path) && (request.status === "dispatching" || request.status === "queued")) throw new Error(ARCHIVE_BUSY)
+      if (paths.has(request.input.path) && (request.status === "dispatching" || request.status === "queued")) return true
     for (const path of paths) {
       const activity = external(path)
-      if (nativeToken(path) || activity === "active" || activity === "needs-input") throw new Error(ARCHIVE_BUSY)
+      if (nativeToken(path) || activity === "active" || activity === "needs-input") return true
     }
+    return false
   }
 
   archive(command: ArchiveCommand) {
     const rows = this.dependencies.live.summaries()
     const owner = this.owner(command.target, false, rows)
     const ref = this.ref(command.target)
-    if (command.archived) this.assertIdle(command.target, owner, ref, rows)
     const keys = this.keys(command.target, ref)
-    const receipt = this.dependencies.archives.set(command, keys, ref)
+    const blocked = command.archived && this.blocksArchive(command.target, owner, ref, rows, keys)
+    const receipt = this.dependencies.archives.set(command, keys, ref, blocked)
+    if (!receipt) return this.dependencies.archives.snapshot()
     const hidden = keys.some(key => receipt.keys.includes(key))
     if (owner) this.dependencies.live.setArchived(owner.session.id, hidden)
     if (command.archived && hidden) this.dependencies.archivedThread?.(this.identity(command.target))
