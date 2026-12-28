@@ -1,3 +1,4 @@
+import { noFallback, type LimitApproval } from "@mako/host/contracts/limit-policy"
 import type { PinTarget } from "@/lib/frozen-pins"
 import type { LifecycleBackground, LifecycleState, LifecycleWork } from "@mako/host/contracts/app-lifecycle"
 import { suggestionTurn, type PromptSuggestion } from "@mako/host/contracts/prompt-suggestions"
@@ -1396,6 +1397,7 @@ export function installMockBridge() {
     emit({ type: "preferences", values: preferenceValues })
   })
   // Codex's Fins chosen in Settings › Models; the rest as the person uses each harness.
+  let approval: LimitApproval = noFallback
   let finChoices: FinChoicesReading = {
     chosen: { codex: { model: "gpt-6.1-sol", options: { effort: "high", fast: true } } },
     used: { claude: { model: "claude-opus-5-5", options: { effort: "high" } }, cursor: { model: "composer-2.5", options: { fast: true } }, devin: { model: "swe-2", options: { effort: "max" } } },
@@ -1705,6 +1707,10 @@ export function installMockBridge() {
       emit({ type: "preferences", values: preferenceValues })
       preferenceWindows?.postMessage(preferenceValues)
       return preferenceValues
+    },
+    limitApproval: async (_scope, edit) => {
+      if (edit) approval = { ...edit, revision: crypto.randomUUID() }
+      return approval
     },
     finDefaults: async () => finChoices,
     chooseFinDefault: async (harness, settings) => {

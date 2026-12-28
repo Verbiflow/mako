@@ -1,3 +1,5 @@
+import { createHash, randomUUID } from "node:crypto"
+import { LimitPolicySchema, noFallback, type LimitApproval } from "../contracts/limit-policy.js"
 import type { CloudFinLimits } from "../contracts/fin-tuning.js"
 import { readFileSync, statSync } from "node:fs"
 import { publishFileSync } from "../base/published-files.js"
@@ -103,6 +105,28 @@ export class FinDefaultsStore {
   constructor(file: string, preferences?: FinPreferences) {
     this.#file = file
     this.#preferences = preferences
+  }
+
+  /** Kept outside synced preferences. Only the desktop editor can grant this device permission. */
+  limitApproval(edit?: LimitApproval): LimitApproval {
+    const owner = this.#preferences?.owner
+    if (!owner || owner === "local") {
+      if (edit) throw new Error("Sign in to Mako to approve automatic moves.")
+      return noFallback
+    }
+    const file = this.#file + ".limits-" + createHash("sha256").update(owner).digest("hex")
+    let current = noFallback
+    try {
+      current = LimitPolicySchema.extend({ revision: z.uuid() }).parse(JSON.parse(readFileSync(file, "utf8")))
+    } catch (error) {
+      if (edit && !(error instanceof Error && "code" in error && error.code === "ENOENT"))
+        throw new Error("Couldn’t read the last approval. Reopen Settings and try again.")
+    }
+    if (!edit) return current
+    if (current.revision !== edit.revision) throw new Error("These choices changed. Reopen Settings to review them.")
+    const next = { ...LimitPolicySchema.parse({ interchangeable: edit.interchangeable, fins: edit.fins }), revision: randomUUID() }
+    publishFileSync(file, JSON.stringify(next))
+    return next
   }
 
   reading(): FinChoicesReading {
@@ -323,7 +347,12 @@ export class FinDefaultsStore {
 }
 
 /** Settings › Models on every window and the web app's Macs: read, with how many Fins this device and the cloud run at once, and chosen. */
-export function declareFinDefaultMethods(methods: MethodTable, store: FinDefaultsStore, capacity?: () => FinCapacityReading | undefined, cloud?: () => CloudFinLimits): void {
+export function declareFinDefaultMethods(methods: MethodTable, store: FinDefaultsStore, capacity?: () => FinCapacityReading | undefined, cloud?: () => CloudFinLimits, desktop = false): void {
+  methods.handle("mako:limit-approval", (scope: string, edit?: LimitApproval) => {
+    if (!scope || !desktop) throw new Error("Choose automatic moves on this device.")
+    return store.forScope(scope).limitApproval(edit)
+  })
+
   const read = (reading: FinChoicesReading): FinChoicesReading => {
     const held = capacity?.()
     return { ...reading, ...(held && { capacity: held }), ...(cloud && { cloud: cloud() }) }

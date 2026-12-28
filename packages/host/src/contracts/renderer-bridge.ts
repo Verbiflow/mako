@@ -1,3 +1,4 @@
+import type { LimitApproval } from "./limit-policy.js"
 import type { LandCancelled } from "./native-agents.js"
 import type { CloudHistoryAnswer, CloudHistoryRequest } from "./cloud-history.js"
 import type { ThreadIndexAnswer, ThreadIndexOlder, ThreadIndexOpen, ThreadIndexPage, ThreadIndexQuery } from "./thread-index.js"
@@ -426,6 +427,7 @@ export function createMakoBridge(transport: BridgeTransport) {
     /** The person's standing rules for every agent of one role, saved alone: everything else in the policy stays. */
     saveRoleRules: (role: RoleRules, text: string, scope?: string) => invokeTrustedHost<FinChoicesReading>("mako:fin-role-rules-save", role, text, ...scopeArgument(scope)),
     /** When a plan runs out mid-work, for every Thread, Apex and Fin: Settings › Models' row (the desk's or the web's). */
+    limitApproval: (scope: string, edit?: LimitApproval) => invokeTrustedHost<LimitApproval>("mako:limit-approval", scope, ...(edit ? [edit] : [])),
     chooseRunOut: (choice: RunOut, scope?: string) => invokeTrustedHost<FinChoicesReading>("mako:fin-on-run-out", choice, ...scopeArgument(scope)),
     planBuilds: () => invokeTrustedHost<PlanBuilds>("mako:plan-builds"),
     recordPlanBuild: (planId: string, build: PlanBuild) => invokeTrustedHost<void>("mako:plan-build-record", planId, build),
