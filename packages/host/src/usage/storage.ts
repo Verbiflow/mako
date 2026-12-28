@@ -68,7 +68,7 @@ const KNOWN = new Map([
     label: "Session records",
     detail: "Every version of every session, compressed and shared between versions, so a conversation reads as it was at any turn and syncs. After each sync pass, what a deleted session alone used is removed, and a pack is rewritten once a fifth of it is no longer used.",
   }],
-  ["worktrees", { label: "Thread worktrees", detail: "Checkouts of Threads on their own branch. A finished Fin's or an archived Thread's installed packages go after a quiet day; the checkout goes once it's clean, pushed and quiet for a week, and comes back with the next message." }],
+  ["worktrees", { label: "Thread worktrees", detail: "Checkouts of Threads on their own branch. Ignored files and installed packages can keep a checkout here after its quiet period." }],
   ["thread-data", { label: "Thread data and scratch", detail: "What agents keep for each Thread. Mako removes none of it by itself unless you turn that on in \"Thread scratch and Fins' data\": then scratch goes some quiet days after its Thread finishes, or once it's archived, and over its budget (5% of the disk, 10 to 64 GB) the longest quiet Threads' goes first." }],
   ["archive", { label: "Archived Threads", detail: "What an archived Thread kept, to bring it back." }],
   ["transcripts", { label: "Transcripts", detail: "Readable copies of sessions, written for agents to read." }],
@@ -154,8 +154,6 @@ interface StorageDeps {
   threads?: () => Promise<readonly ThreadFootprint[]>
   /** Where the step of free space last noticed is kept, so a restart doesn't notice it again. */
   noticesFile?: string
-  /** What the person's Remove of Done Threads' build output would free now; the low-disk warning offers it. */
-  doneBuilds?: () => number
   emit: (event: HostEvent) => void
   /** The system Mako measures and words its notices for: `du` where there is one, a walk on a worker on Windows. */
   platform?: ProcessPlatform
@@ -340,11 +338,6 @@ export class MakoStorage {
     return outcome
   }
 
-  /** A removal made elsewhere (Done Threads' build output), listed with the rest in Settings › Maintenance. */
-  record(outcome: ReclaimOutcome): void {
-    this.#reclaims = [outcome, ...this.#reclaims].slice(0, KEPT_OUTCOMES)
-  }
-
   /**
    * The disk budget: under the low line, what is expendable now goes, oldest first, one item at a time, until the disk
    * is back over the line. Only `now` items: never anything in use, holding uncommitted work, or needing the person's
@@ -433,16 +426,11 @@ export class MakoStorage {
     }
     if (disk.freeBytes >= low || last !== undefined) return
     hostWarn("storage", "the disk is nearly full", { free: disk.freeBytes, total: disk.totalBytes })
-    // Done Threads' build output, still held, is the one press that frees space; else the person is asked for the rest
-    // in the one place that shows what's kept and what needs their OK.
-    const builds = this.#deps.doneBuilds?.() ?? 0
     this.#deps.emit({
       type: "notice",
       level: "error",
       message: diskNoticeWords(disk.freeBytes, await this.#biggest(), this.#computerWords()),
-      action: builds > 0
-        ? { label: `Remove ${gigabytes(builds)} of build output`, does: "free-done-builds" }
-        : { label: `Free ${gigabytes(low - disk.freeBytes)}`, does: "open-storage" },
+      action: { label: `Free ${gigabytes(low - disk.freeBytes)}`, does: "open-storage" },
     })
   }
 

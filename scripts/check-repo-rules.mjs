@@ -48,7 +48,6 @@ const DISK_READERS = new Set([
   "packages/host/src/usage/storage-measure-worker.ts",
   "packages/host/src/usage/storage.ts",
   "packages/host/src/workspaces/app-data-retention.ts",
-  "packages/host/src/workspaces/build-caches.ts",
   "packages/host/src/workspaces/checkout-borrowing.ts",
   "packages/host/src/workspaces/cloud-carry-read.ts",
   "packages/host/src/workspaces/cold-removal.ts",

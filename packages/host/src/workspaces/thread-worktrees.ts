@@ -15,10 +15,9 @@ import type { ThreadStore } from "../threads/index.js"
 import { SessionIdSchema, type ThreadId } from "../contracts/thread-identity.js"
 import { WORKTREE_BRANCH_PREFIX as BRANCH_PREFIX, PROJECT_CHECKOUT_FILE, projectCheckoutText, retiredRef, worktreeCheckout, worktreeSlug, type RetiredRepository, type RetiredWork } from "../contracts/thread-worktrees.js"
 import { liveSource, sourcePresent, verifySource, WorktreeSources } from "./worktree-sources.js"
-import { keptIgnored } from "./worktree-rebuildable.js"
 import { applyMoveCheckpoint, verifyReturningWorktree } from "./move-checkpoint.js"
 import { coldHolding, removeCold, retirementPending } from "./cold-removal.js"
-import { captureColdRepository, coveredCheckout, verifyColdRepository, type ColdCapture } from "./cold-worktree-checkpoint.js"
+import { captureColdRepository, coveredCheckout, ignoredEntries, verifyColdRepository, type ColdCapture } from "./cold-worktree-checkpoint.js"
 import { isDeepStrictEqual } from "node:util"
 import type { MoveCheckpoint } from "@mako/protocol/moves"
 import type { GitDiff } from "../contracts/git-workspace-search.js"
@@ -2416,8 +2415,7 @@ export class ThreadWorktreeService {
    * How current HEAD's work survives the worktree: `remote` when a fetched remote ref holds it (even detached or
    * switched); `landed` when merging it into a remote's default branch changes nothing (a squash merge); `empty` when the
    * branch has no commit of its own; `local` when its commits are only in this Mac's repository, where a ref of Mako's
-   * keeps them once the worktree goes. `ignored` is what only this worktree holds of its ignored files: not installed
-   * packages, a build's output, or the same bytes as in the main checkout.
+   * keeps them once the worktree goes. Every ignored entry keeps a checkout without a checkpoint.
    */
   async retirementRepository(worktree: ThreadWorktree, refresh: (common: string) => Promise<void>): Promise<{ head: string; blocked: string | null; remote: boolean; kept: RetiredWork; ignored: string[] }> {
     const head = await this.git.readOutput(worktree.path, ["rev-parse", "HEAD"])
@@ -2427,15 +2425,10 @@ export class ThreadWorktreeService {
     await refresh(common)
     const remotes = (await this.git.readOutput(worktree.path, ["remote"])).split("\n").filter(Boolean)
     const refs = remotes.length ? await this.git.readOutput(worktree.path, ["for-each-ref", "--contains", head, "--format=%(refname)", ...remotes.map(remote => `refs/remotes/${remote}/`)]) : ""
-    const entries = await this.ignoredEntries(worktree.path)
+    const entries = await ignoredEntries(this.git, worktree.path)
     if (entries.length) await verifySource(this.git, worktree)
-    const ignored = keptIgnored(entries)
     const kept: RetiredWork = refs ? "remote" : head === worktree.base ? "empty" : await this.landedOnRemote(worktree.path, remotes, head) ? "landed" : "local"
-    return { head, blocked: null, remote: kept !== "local", kept, ignored }
-  }
-
-  private async ignoredEntries(path: string): Promise<string[]> {
-    return (await this.git.readOutput(path, ["ls-files", "--others", "--ignored", "--exclude-standard", "--directory", "-z"])).split("\0").slice(0, -1)
+    return { head, blocked: null, remote: kept !== "local", kept, ignored: entries }
   }
 
   /** Whether merging `head` into a remote's default branch, as fetched, would leave that branch's tree as it is. */
@@ -2511,11 +2504,10 @@ export class ThreadWorktreeService {
     const dependency = this.sources.dependency(checkout, together)
     if (dependency) throw new Error(dependency)
     for (const member of together) if (retirement || await present(member.path)) await verifySource(this.git, member)
-    // Retirement without a checkpoint keeps nothing but commits, so an ignored file that isn't on the rebuildable list
-    // (an .env, a local database, notes) keeps the checkout, however the retention pass judged it.
+    // Only commits survive this retirement. An ignored install can hold the sole copy of a patch.
     if (retirement && !checkpoints) {
       for (const member of together) {
-        if (await present(member.path) && keptIgnored(await this.ignoredEntries(member.path)).length)
+        if (await present(member.path) && (await ignoredEntries(this.git, member.path)).length)
           throw new Error("Ignored files only this worktree holds keep it.")
       }
     }

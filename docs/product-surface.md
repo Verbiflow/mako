@@ -802,11 +802,9 @@ without a status stay separate under "N settled". The owner keeps the status. A 
 device’s marks at startup and hears changes even while following the open conversation. It sends a change to
 the owner through the existing thread-mark call. The desk and phone require a single owner across all listed Sessions. A transfer or conflicting owners block the change. The browser also refuses an ambiguous conversation ID before opening a terminal Session.
 Those listed marks never enter this computer’s cleanup store. Transfers carry no marks. A successful claim clears
-the old status and unread flag on the receiving computer, so an earlier Done cannot start cleanup on return.
+the old status and unread flag on the receiving computer, so an earlier Done cannot hide new work on return.
 
-Once Done ten minutes and idle, a Thread gives back its
-tagged build caches and ignored `node_modules` (`docs/storage.md`, "Build output of Done Threads"); the "N done" line says what its Threads freed,
-faintly at its end ("60.1 GB freed"), and nothing else tells of it. Work that starts in a Done Thread ends its Done
+Done changes the rail and leaves files in place. The rail can show historical savings from older builds. Work that starts in a Done Thread ends its Done
 (`doneEndsAtWork`): its status clears, not back to the one before, so it reads as at work on every surface. It's heard
 at each turn's start and each steer here (`core-conversations.ts`'s `turnStarted` and `steered`), and for a Thread running on the
 cloud or another device, from its batches as they reach this Mac (`CloudConversations`' `workStarted`: once a turn,
