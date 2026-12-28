@@ -312,7 +312,19 @@ export class CheckoutBorrowing {
   }
 
   #selection(granted: readonly Granted[], stopped: Map<string, Refusal>) {
-    return { granted: granted.map(({ entry, link }) => ({ path: entry, link })), staged: this.#told(granted, stopped) }
+    // A parent and a child can have different grants. Bind the lease before a linked folder expands into children.
+    const links = new Map<string, Granted>()
+    const copies = new Map<string, Granted>()
+    for (const item of granted) {
+      const byPath = item.link ? links : copies
+      byPath.set(item.entry, item)
+    }
+    const stage = (path: string, link: boolean) => {
+      const item = (link ? links : copies).get(path)
+      if (!item) throw new Error(`No checkout lease for ${path}.`)
+      return this.#told(item, stopped)
+    }
+    return { granted: granted.map(({ entry, link }) => ({ path: entry, link })), stage }
   }
 
   /**
@@ -321,10 +333,9 @@ export class CheckoutBorrowing {
    * it lands, all in one hold of the broker's lock and only while its lease stands. One whose lease has ended is
    * named in `stopped` and never lands. A file the person makes anywhere, at any moment, is never in a manifest.
    */
-  #told(granted: ReadonlyArray<Granted>, stopped: Map<string, Refusal>): Staged {
+  #told(item: Granted, stopped: Map<string, Refusal>): Staged {
     return async (relative, staged, land) => {
-      const item = granted.find((entry) => relative === entry.entry || relative.startsWith(`${entry.entry}/`))
-      if (!item) return land()
+      if (relative !== item.entry && !relative.startsWith(`${item.entry}/`)) throw new Error(`${relative} is outside its checkout lease.`)
       const inner = relative === item.entry ? "" : relative.slice(item.entry.length + 1)
       const owned = (await survey(staged)).map((entry) => ({ ...entry, path: entry.path ? (inner ? `${inner}/${entry.path}` : entry.path) : inner }))
       await this.#beforeLanding?.(item.checkout)

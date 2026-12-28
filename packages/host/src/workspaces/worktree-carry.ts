@@ -538,7 +538,7 @@ async function ownLinked(checkout: string, entry: string, told?: Staged): Promis
     await stageTrees(staged.map(({ source, clone }) => [source, clone]))
     for (const { link, clone } of staged) {
       const land = () => rename(clone, link).then(() => true)
-      if (!await (told ? told(relative(checkout, link), clone, land) : land())) return false
+      if (!await (told ? told(relative(checkout, link).split(sep).join("/"), clone, land) : land())) return false
     }
   } finally {
     await Promise.all(staged.map(({ clone }) => rm(clone, { recursive: true, force: true })))
@@ -639,7 +639,7 @@ async function copyInto(from: string, info: Awaited<ReturnType<typeof lstat>>, t
 }
 
 /** Only the broker supplies resolved names. Each placement then goes through its lease check. */
-type Selection<T> = readonly T[] | { granted: readonly T[]; staged: Staged }
+type Selection<T> = readonly T[] | { granted: readonly T[]; stage: (path: string, link: boolean) => Staged }
 
 /** Entries `entries` match in the main checkout, each copied or linked; one a linking entry matches links. */
 async function carriedEntries(git: Git, repoRoot: string, entries: readonly CarryEntry[], granted = false): Promise<Map<string, boolean>> {
@@ -660,7 +660,6 @@ async function carriedEntries(git: Git, repoRoot: string, entries: readonly Carr
  * are already granted paths. Returns the entries it placed.
  */
 export async function carryFiles(git: Git, repoRoot: string, checkout: string, selection: Selection<CarryEntry>): Promise<string[]> {
-  const staged = "granted" in selection ? selection.staged : undefined
   const entries = "granted" in selection ? selection.granted : selection
   const placed: string[] = []
   for (const [entry, link] of await carriedEntries(git, repoRoot, entries, "granted" in selection)) {
@@ -670,6 +669,7 @@ export async function carryFiles(git: Git, repoRoot: string, checkout: string, s
     const info = await lstat(from).catch(() => undefined)
     if (!info || (info.isDirectory() && await virtualEnvironment(from))) continue
     if (!info.isFile() && !info.isDirectory() && !info.isSymbolicLink()) continue
+    const staged = "granted" in selection ? selection.stage(entry, link) : undefined
     const landed = link
       ? await placeLink(repoRoot, checkout, entry, staged)
       // Another caller may place it meanwhile; landing never replaces what's there.
@@ -700,7 +700,6 @@ export interface BringReport {
  * The broker passes concrete grants with its staging callback.
  */
 export async function bringFiles(git: Git, repoRoot: string, checkout: string, selection: Selection<BringEntry>) {
-  const staged = "granted" in selection ? selection.staged : undefined
   const entries = "granted" in selection ? selection.granted : selection
   const report: BringReport = { copied: [], linked: [], owned: [], existing: [], missing: [] }
   const selected = new Map<string, boolean>()
@@ -721,6 +720,7 @@ export async function bringFiles(git: Git, repoRoot: string, checkout: string, s
     await checkDestination(checkout, path)
   }
   for (const [path, link] of selected) {
+    const staged = "granted" in selection ? selection.stage(path, link) : undefined
     const to = join(checkout, path)
     if (await lstat(to).catch(() => undefined)) {
       if (!link && (await ownLinked(checkout, path, staged))) report.owned.push(path)

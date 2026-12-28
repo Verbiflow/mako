@@ -79,6 +79,26 @@ writeFileSync(join(main, "models", "weights.bin"), "weights\n")
   await broker.borrowing.close()
 }
 
+// A child link needs its own live lease even when a parent copy was granted first.
+for (const operation of ["bring", "carry"] as const) {
+  const target = join(root, operation)
+  mkdirSync(join(target, "models"), { recursive: true })
+  const local = new LocalBorrowing({ device: LOCAL_DEVICE, account: LOCAL_ACCOUNT, sources: CHECKOUT_SOURCES })
+  const broker: CheckoutBorrowing = new CheckoutBorrowing({
+    git,
+    borrowing: local,
+    beforeLanding: async () => {
+      await local.revoke(CHECKOUT_GRANTS.live, { kind: "person", account: LOCAL_ACCOUNT })
+      await broker.keep()
+    },
+  })
+  const result = await broker[operation](operation, main, target, [{ path: "models", link: false }, { path: "models/weights.bin", link: true }])
+  assert.deepEqual(readdirSync(join(target, "models")), [], "the parent's copy grant cannot publish the revoked child link")
+  assert.deepEqual(result.refused, ["models/weights.bin: the grant for it was revoked"])
+  assert.deepEqual(await local.leases(), [])
+  await local.close()
+}
+
 const worktree = join(root, "worktrees", "shop-1")
 run(main, "worktree", "add", "-q", "-b", "mako/one", worktree)
 const folder = join(root, "borrowing")
