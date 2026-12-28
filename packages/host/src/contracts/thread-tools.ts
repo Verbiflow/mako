@@ -530,10 +530,10 @@ const MEMORY_TOOL: ThreadToolDefinition = {
   filled: ["conversation"],
   mcp: {
     name: "memory_save",
-    description: "Keep a lesson so the person never says it twice: when they correct you or say how they want something; every Thread in its scope reads it.",
+    description: "Save a lasting preference or correction locally for on-demand recall.",
     fields: {
       scope: "you (everywhere), you-folder (you, in this folder) or folder (every Thread here).",
-      topic: "A few words to file it under: saving a topic again replaces it, confirmed today.",
+      topic: "A few words to file it under: saving a topic again replaces it.",
       lesson: "A sentence or two.",
       kind: "lesson (the default) or decision, for what was settled.",
       quote: "The person's own words it comes from, when they said it.",
@@ -553,7 +553,7 @@ const MEMORY_RECALL_TOOL: ThreadToolDefinition = {
   filled: ["conversation"],
   mcp: {
     name: "memory_recall",
-    description: "Find kept lessons by topic, with who said each and when; the note has only each scope's newest.",
+    description: "Read saved lessons by topic and get this Thread’s local MEMORY.md paths.",
     fields: {
       query: "A few words of what to find; absent, the newest.",
       scope: "you, you-folder or folder only.",

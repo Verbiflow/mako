@@ -293,6 +293,8 @@ export interface ConversationsDeps {
   sessionProof?(session: string): string | undefined
   /** The active account's layers and lessons, or the local files when signed out. */
   rulesRoot?(): string
+  /** A signed-in device can recognize its own memory edits without naming the device to a Thread. */
+  memoryDevice?(): string | undefined
   /** The rules file changed here: the account's rules look runs soon. */
   rulesEdited?(): void
   /** The folders whose rules stay on this device, for Settings to say so. */
@@ -959,6 +961,7 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
       ...(deps.archived && { archived: deps.archived }),
       userRoot: environment.userRoot,
       rulesRoot: deps.rulesRoot,
+      memoryDevice: deps.memoryDevice,
       ...(deps.rulesEdited && { rulesEdited: deps.rulesEdited }),
       ...(deps.rulesStaying && { rulesStaying: deps.rulesStaying }),
       emit,

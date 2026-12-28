@@ -871,3 +871,48 @@ captures, which the next start takes again from the harnesses' own files; a cras
   junction, and counts a file with several hard links once per walk, as `du` does. It leaves out what vanished or
   couldn't be read, and after five minutes it answers with what it has counted.
 - `usage/cold-records.ts`, `SessionCatalog.evictCold`: cold Threads' records.
+
+## Saved lessons
+
+Use `memory_recall` for the paths in the current Thread. The active account's rules folder holds
+`memory/you/MEMORY.md` and one `memory/<scope>/<folder hash>/MEMORY.md` per project scope
+(`you-folder` or `folder`). They stay outside the checkout. Standing rules stay separate.
+Each topic has one section, for example
+
+```md
+## Release notes
+
+Keep changes in chronological order.
+```
+
+Append a section, edit its body, or remove the whole section. Leave an empty file to clear it.
+Use unique headings of up to 80 characters and bodies of up to 600 characters.
+For legacy multiline topics the host escapes carriage returns as `\r` and line feeds as `\n`
+so distinct titles keep their original identity. Escape a literal
+second-level heading in the body with `\## `. Use `memory_save` to create the first section.
+A missing, linked or malformed file blocks memory writes. A save based on a stale read fails
+so the caller can reread the file and apply the edit again.
+
+Old profiles keep their lessons in `rule-layers.json` until a memory changes. The host writes
+scoped Markdown and keeps a version 1 copy for older builds alongside identity, provenance,
+undo history and detached project data. A private digest per scope identifies changes to the
+generated copy. An edit made in an older build updates the document on the next reconciliation.
+If both versions changed differently, reconciliation stops and leaves both intact.
+Back up and restore the folder and index together.
+
+Account sync continues to exchange individual lessons through the existing rules service.
+Manual edits are visible on the next read. A host refreshes the compatibility copy before
+advancing its sync agreement, even if no incoming changes apply.
+
+A signed-in host records private fingerprints when it creates or changes the words of a lesson.
+On demand, `memory_recall` reports `devices.original` and `devices.editor` separately. Each is
+`this-device` only for a matching local observation and `unknown` otherwise. Resaving the
+same words does not transfer authorship. A manual edit can keep the original writer while the
+latest editor becomes unknown. A new heading starts a new topic. No device IDs or names go
+into Markdown, the answer or account rule values. The current account format carries no
+authoring device, so a receiver cannot identify another device from a synced copy. A lesson's
+scope says where it applies. Verify any local paths it mentions on the current device.
+
+While updating documents the host keeps a temporary private journal. If interrupted, it checks
+the index and restores only the exact unfinished writes before the next local sync read.
+A conflicting edit pauses recovery. Editors that ignore the host lock can still race a rename.
