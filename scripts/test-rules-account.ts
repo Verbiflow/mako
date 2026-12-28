@@ -10,7 +10,8 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { AccountRulesWritesSchema, priorityEdit, rulesForProject, type AccountRules, type AccountRulesAnswer } from "@mako/protocol/account-rules"
 import { applyPreferenceWrites } from "@mako/protocol/preferences"
-import { MemorySchema, notedMemories } from "@mako/host/contracts/memory"
+import { ruleParts } from "@mako/host/contracts/apexes"
+import { MemorySchema } from "@mako/host/contracts/memory"
 import { Apexes } from "@mako/host/conversations/apexes"
 import { RulesAccount, accountRulesRoot, type RulesScope, type PersonRules } from "@mako/host/tools/rules-account"
 
@@ -129,7 +130,11 @@ try {
   assert.deepEqual(account.rules["memory:m-quoted"]?.value, { scope: "you", topic: "Reviews", lesson: "Ask for one reviewer.", savedAt: 4_000, confirmedAt: 4_000 }, "the account's lesson is as it was: no provenance leaves the Mac")
   const quoted = (mac: typeof first) => mac.file.memories.map((raw) => MemorySchema.parse(raw)).find((memory) => memory.id === "m-quoted")
   assert.equal(quoted(second)?.quote, undefined, "another Mac has the lesson, not where it came from")
-  const ranked = (mac: typeof first) => notedMemories(mac.file.memories.map((raw) => MemorySchema.parse(raw)), "you").map((memory) => memory.id)
+  const ranked = (mac: typeof first) => {
+    const memories = mac.file.memories.map((raw) => MemorySchema.parse(raw))
+    const text = ruleParts({ as: "thread", memories }).find((part) => part.layer === "you")!.text
+    return memories.filter((memory) => text.includes(`- ${memory.topic}: `)).map((memory) => memory.id).sort()
+  }
   const fresh = device("fresh", {})
   for (let i = 0; i < 12; i++) first.file.memories.push({ id: `later-${i}`, scope: "you", topic: `Later ${i}`, lesson: "Ordinary.", savedAt: 4_010 + i, confirmedAt: 4_010 + i })
   await first.follow.follow()
