@@ -592,6 +592,10 @@ through the device's own membership. Each request and reply must still
 belong to that enrollment and sharing choice. A replacement sign-in cannot
 retry the old device's request.
 
+When another device still shares the same login, the service keeps renewing it. The departing
+device remembers that ownership across restarts so it cannot spend the same refresh token.
+A new login with a different token can renew independently.
+
 After a lost reply, the next check reads the list again before removing
 anything. A restart or reconnect resumes unfinished work for the same
 enrollment once it has permission. Re-enabling sharing cancels the pending

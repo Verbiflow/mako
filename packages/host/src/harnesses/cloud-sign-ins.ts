@@ -624,7 +624,7 @@ export class CloudSignInSync {
         }
         for (const [harness, step] of Object.entries(this.#inStep)) reserve(harness, step.token)
         for (const [harness, token] of this.#offered) reserve(harness, token)
-        for (const kept of this.#listedNow?.kept ?? []) if (kept.mine && kept.source === "shared" && kept.token) reserve(kept.harness, kept.token)
+        for (const kept of this.#listedNow?.kept ?? []) if (kept.source === "shared" && kept.token) reserve(kept.harness, kept.token)
       }
       this.#inStep = {}
       this.#sent.clear()
@@ -639,6 +639,11 @@ export class CloudSignInSync {
     if (choice === this.#choice && enrollment && enrollment === this.#enrollment() && this.#withdrawing.has(enrollment) && !(result.blocked === "no-cloud" && this.#deviceWithdrawal === enrollment))
       throw new Error("Sharing is off here. Reconnect this device to its account to finish removing its shared sign-ins.")
     return result
+  }
+
+  #stillShared(enrollment: string | undefined, kept: CloudKeptSignIn[]) {
+    return this.#releasing.filter(row => row.enrollment !== enrollment || kept.some(entry =>
+      entry.source === "shared" && entry.harness === row.harness && (!entry.token || entry.token === row.token)))
   }
 
   /** A lost reply can mean that a withdrawal succeeded. Always read ownership again before resuming. */
@@ -656,10 +661,15 @@ export class CloudSignInSync {
       const listed = await this.#store.list()
       for (const listing of listed.signIns) if (listing.mine) await this.#store.remove(listing.harness)
       for (const listing of listed.accounts ?? []) if (listing.mine) await this.#store.removeAccount(listing.harness, listing.account)
-      for (const kept of listed.kept) if (kept.source === "shared" && kept.mine) await this.#store.disconnect(kept.harness)
+      const leaving = listed.kept.filter(kept => kept.source === "shared" && kept.mine)
+      for (const kept of leaving) await this.#store.disconnect(kept.harness)
+      if (!this.#sameCheck()) return
+      // Leaving a shared login can leave another device holding the same grant. A lost
+      // disconnect reply also comes through here, with that peer already the sole holder.
+      const remaining = leaving.length ? (await this.#store.list()).kept : listed.kept
       if (!this.#sameCheck()) return
       this.#withdrawing.delete(enrollment)
-      this.#releasing = this.#releasing.filter(row => row.enrollment !== enrollment)
+      this.#releasing = this.#stillShared(enrollment, remaining)
       this.#listedNow = undefined
       this.#offered.clear()
       await this.#save()
@@ -797,8 +807,7 @@ export class CloudSignInSync {
       this.#listedNow = listed
       this.#offered.clear()
       // Re-enabled before withdrawal finished. Only this enrollment can confirm release.
-      const remaining = this.#releasing.filter(row => row.enrollment !== enrollment || listed.kept.some(kept =>
-        kept.source === "shared" && kept.harness === row.harness && (!kept.token || kept.token === row.token)))
+      const remaining = this.#stillShared(enrollment, listed.kept)
       if (remaining.length !== this.#releasing.length) {
         this.#releasing = remaining
         await this.#save()
