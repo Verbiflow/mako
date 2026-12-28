@@ -99,11 +99,15 @@ try {
         assert.ok(file)
         assert.match(readFileSync(file, "utf8"), /blue door/)
       }
+      const stopped = id()
+      w.live.submit(conversation, stopped, "Leave this paused", [], undefined, undefined, undefined, undefined, { pause: "stop" })
       logins.pop()
       assert.equal(await move("personal"), true, "a withdrawn pin can move to the sole remaining default")
       await w.settle()
       assert.equal(w.live.pinnedAccount(conversation, "claude"), "personal")
       assert.equal(prompts(w, conversation).length, 2)
+      const kept = w.live.snapshot(conversation)?.requests.filter((row) => row.id === stopped)
+      assert.deepEqual(kept?.map((row) => [row.status, row.pause, row.text]), [["held", "stop", "Leave this paused"]])
     } finally {
       await w.close()
     }
