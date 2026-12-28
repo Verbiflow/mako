@@ -135,6 +135,7 @@ try {
   function replica(device: string, onLookup?: () => void) {
     const userRoot = join(root, device)
     let signedIn = true
+    let loseReply = false
     const host = new Apexes({ ...deps, userRoot, memoryDevice: () => signedIn ? device : undefined,
       memoryDevices: async () => {
         onLookup?.()
@@ -150,12 +151,21 @@ try {
         write: async (rules: AccountRules) => {
           const { preferences, changed } = applyPreferenceWrites(snapshot.rules, rules, now())
           snapshot = { rules: preferences, revision: snapshot.revision + 1, writers: memoryWriters(snapshot, changed, device) }
+          if (loseReply) {
+            loseReply = false
+            throw new Error("Lost Forget reply")
+          }
           return snapshot
         },
       },
       rules: { read: () => host.personRulesFile(), change: change => host.changePersonRules(change), folders: () => [] },
     })
     return {
+      forget: async () => {
+        loseReply = true
+        assert.ok(host.forgetMemory(host.keptMemories()[0]!.id))
+        await sync.follow()
+      },
       signOut: () => { signedIn = false },
       follow: () => sync.follow(),
       write: async (lesson: string) => {
@@ -190,6 +200,17 @@ try {
   await secondHost.follow()
   await firstHost.follow()
   assert.deepEqual(await firstHost.devices(), { original: "unknown", editor: "unknown" })
+  directory.set(deskId, "Office")
+  await firstHost.forget()
+  assert.match(Object.values(snapshot.rules)[0]!.op, /:forget$/)
+  await secondHost.follow()
+  await secondHost.write("Replacement")
+  const replacement = structuredClone(snapshot)
+  const restarted = replica(deskId)
+  await restarted.follow()
+  await restarted.follow()
+  assert.deepEqual(snapshot, replacement, "a lost Forget reply cannot erase another device's replacement")
+  assert.deepEqual(await restarted.devices(), { original: "Laptop", editor: "Laptop" })
   // Older hosts treat these topics as distinct. Both must survive rendering, in either order.
   const topics = ["Build\r\nnotes", "Build\nnotes"]
   for (const [index, names] of [topics, [...topics].reverse()].entries()) {
