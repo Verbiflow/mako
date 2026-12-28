@@ -42,12 +42,17 @@ const { port } = gateway.address() as AddressInfo
 const env: NodeJS.ProcessEnv = Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith("MAKO_") || name === "MAKO_SEALED"))
 Object.assign(env, { HOME: join(root, "home"), MAKO_DATA_ROOT: join(root, "data"), MAKO_WEB_SOCKET: socket, MAKO_TELEMETRY: "off", MAKO_MACHINE_AGENT_FD: "3", [MACHINE_RUNTIME_ENV]: "m-1.g1" })
 const host = spawn(process.execPath, [...process.execArgv, HOST_MAIN], { env, stdio: ["ignore", "pipe", "pipe", "pipe"], detached: true })
+/** Whether the host is gone, by itself or by a signal. */
+const gone = () => host.exitCode !== null || host.signalCode !== null
 let said = ""
 for (const stream of [host.stdout, host.stderr]) stream?.on("data", (chunk: Buffer) => (said += chunk))
 try {
   // SAFETY: fd 3 was opened above as a pipe, which Node gives both ways.
   const agent = host.stdio[3] as Writable
-  const linked = once(gateway, "preferences", { signal: AbortSignal.timeout(60_000) })
+  const linked = Promise.race([
+    once(gateway, "preferences", { signal: AbortSignal.timeout(60_000) }),
+    once(host, "exit").then(([code, signal]) => Promise.reject(new Error(`The host ended before it linked: ${signal ?? code}`))),
+  ])
   for (const message of [{ type: "workspace", path: folder }, { type: "link", gatewayUrl: `http://127.0.0.1:${port}`, runtimeId: "m-1.g1", credential: "machine-credential-for-a-test", machine: "m-1", generation: 1 }])
     agent.write(`${JSON.stringify(message)}\n`)
   await linked
@@ -57,11 +62,16 @@ try {
         return await invokeRuntime(socket, randomUUID(), "mako:move-ready", [{ folder }])
       } catch (error) {
         // Not listening yet; any answer of its own, a refusal too, ends the wait.
-        if (!(error instanceof RuntimeDisconnectedError) || host.exitCode !== null || Date.now() > deadline) throw error
+        if (!(error instanceof RuntimeDisconnectedError) || gone() || Date.now() > deadline) throw error
       }
   })()
   const { foreignFolder } = z.object({ foreignFolder: z.array(z.string()).optional() }).loose().parse(answer)
   assert.deepEqual([...foreignFolder ?? []].sort(), ["antigravity", "claude", "codex", "cursor", "devin", "grok", "opencode"])
+  // The clean-up below then meets what a crash leaves, a host gone by a signal, and mustn't fail over it: that would
+  // hide why the test did.
+  const ended = once(host, "exit")
+  host.kill("SIGKILL")
+  await ended
   console.log("PASS: a machine's own host names the harnesses that go on there from a Windows folder")
 } catch (error) {
   console.error(said.slice(-4_000))
@@ -70,5 +80,5 @@ try {
   // The host and anything it began: the group is this test's own.
   gateway.close()
   gateway.closeAllConnections()
-  if (host.exitCode === null) process.kill(-host.pid!, "SIGKILL")
+  try { process.kill(-host.pid!, "SIGKILL") } catch { /* None of them is left. */ }
 }
