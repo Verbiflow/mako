@@ -362,7 +362,7 @@ export class LiveLaunches {
           keptNotes: launchKeptNotes(dependencies, conversation),
           promptSuggestions: launchSuggestions(dependencies, conversation),
           nativeCalls: launchCalls(dependencies, conversation, cwd, conversationTools, threadEnvironment),
-          pinnedAccount: launchAccount(resident, provider),
+          ...launchAccount(resident, provider),
           unattended: dependencies.unattended,
         }))
       })

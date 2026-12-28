@@ -7,13 +7,13 @@ each harness declares about it in the contract. The PRs that build it are listed
 
 ## The person's rules
 
-1. **Mako never switches accounts by itself.** When an account hits a limit, the composer shows one line, "Continue on
+1. **Account switches require approval.** By default, when an account hits a limit, the composer shows one line, "Continue on
    work · personal is out until 5:00 PM", and the person clicks it. Fins wait until that click. A tree of Fins gets one
    notice in Needs you, with "Switch all" and an action per Fin.
 2. **Mako never rotates accounts to spread usage.**
 3. **Resuming on the same account when it resets is not a switch.** A held message goes again at the reset without
    asking.
-4. **Moving to another harness or model is also a click.** It is never automatic.
+4. **Only unattended Fins can change harnesses automatically**, along an explicitly approved list.
 5. **No variable in the environment chooses the account.** A harness runs on the account its row names: the one
    selected, or the default, which is the harness's own sign-in. A key, token or key file that the host's environment
    carries for a harness never reaches its launch. Mako drops each harness's credential variables (`AUTH_ENV` in Claude
@@ -23,9 +23,39 @@ each harness declares about it in the contract. The PRs that build it are listed
    `GEMINI_API_KEY` and so names the key it runs on, and Cursor's `CURSOR_API_KEY`, which its default row verifies.
    Since #2077 the login shell gives a launch only its `PATH`.
 
-Settings › Models' "When a model runs out" keeps two choices: **Ask me** (the default) and **Wait for the reset**. Both
+Settings › Models' "When a model runs out" keeps two choices: **Ask me** (the default) and **Wait for the reset**. When no approved move applies, both
 hold the work and show the one-click line. Only Ask me also raises the notice in Needs you. "Continue with the next" is
 gone; how that is migrated is under [Migrations](#migrations).
+
+## Automatic moves at a plan limit
+
+In desktop Settings › Models, open **Automatic moves** and choose **Configure**. Both lists start empty.
+Only **Approve moves** grants permission. To revoke everything, choose **Clear all** and **Save**.
+This device keeps the lists for the signed-in Mako account. They do not sync. The web, agents’ settings tool,
+machines and other devices cannot grant permission here. A stale editor must reopen Settings.
+Changing Ask me or Wait only changes how the remaining holds are presented. Legacy `continue` grants nothing.
+
+- **Same model, another login** applies to local Threads and their Mako-started Fins. Select two or more verified
+  logins per harness. Any one may continue on another in that harness’s Accounts order, on the exact model in use.
+- **Another harness for unattended Fins** is a separate, ordered list of harness, login and model choices.
+  Include the starting choice. Each harness appears once. Only a Fin currently on an exact entry can go forward
+  to a later one, after trying the same-model list. After a same-model switch, that new login must itself appear
+  in the ordered list to go further. Person-authored turns in a Fin, external work and remotely placed Fins stay put.
+  The receiving harness can see the conversation and use the chosen plan or prepaid credits. Access cannot increase.
+
+A start first tries the requested account. Automatic moves require a single held plan retry for a refused message
+or Mako’s continuation of a cut turn, a pinned launch, and a fresh, spent usage window for that model.
+A pending reset takes priority. An eligible automatic reset or remaining prepaid room prevents the move.
+Short throttles, sign-in errors, ambiguous deliveries, extra usage, API keys, unknown usage, unverified identities
+and unsupported models never authorize it. All harnesses use the same checks. A label, local slot or model family
+cannot stand in for the login or model. Only a harness offering the required evidence can participate.
+
+The host checks the approval revision, wait, Stop, binding and access again when admitting and committing the
+move. A manual choice or a changed queue can cancel it. The normal move claim records visited logins before
+the switch so a restart cannot cycle back. If a move cannot be verified, the usual manual controls remain.
+The model comes from the held request or the interrupted turn it continues. A canceled queue entry cannot authorize a move.
+The binding keeps the approved login identity. Mako checks it again before launch and dispatch, including after restart.
+A move changes only this Thread. It stays on the new login until another approved move or an explicit switch.
 
 ## Accounts from another device
 
@@ -204,7 +234,7 @@ process then doesn't find the thread "open in another Codex client".
   offers "Back to personal" (`useLimitBack`) once personal has room. When clicked, the Thread shows "Back on personal".
   The automatic way back (`goBack` under continue) is removed.
 - **What moves a Thread:** the person's click on a limit, on a login failure ("Continue on work · personal is signed
-  out"), or on the model picker. Nothing else.
+  out"), on the model picker, or a previously approved move at a plan limit.
 - **Only a sign-in change restarts a session's account.** Each prompt and steer checks that the launch's sign-in is
   still the one it started on (`assertLaunch`, compared by `credentialRevision`). A harness's revision covers who is
   signed in and what can choose the sign-in or backend, not the preferences the harness writes itself: Claude Code's
@@ -244,7 +274,7 @@ same switch. With no other account, the existing notice stands.
 
 ### A tree of Fins
 
-Fins that hit the limit hold (`holdLimit`) and do nothing until the person acts. Needs you shows one notice per tree
+Fins without an approved move hold (`holdLimit`) until the reset or the person acts. Needs you shows one notice per tree
 and episode (`limitNoticeId`): "personal is out until 5:00 PM PST · it hit its 5-hour limit · 3 Fins wait", the host's
 line (`limitNoticeWords`) in the row's own words, its count from the list the row draws (`noticeWaits`), as the
 Apex's digest, Needs you, the phone and the Inbox read it. Today that notice is a row in the Shiver card

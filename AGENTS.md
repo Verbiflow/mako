@@ -43,7 +43,7 @@ provider's folder. `docs/adding-a-harness.md` walks through a new one.
 - Errors fix themselves, offer the one action that fixes them, or stay in the logs. No dead-end notices.
 - Agents do things through tools. No agent-facing words send the person to the app for what a tool does; an agent
   asks the person only for a decision that's theirs.
-- Never switch a harness account automatically: the person switches with one click.
+- Switch accounts only by click or explicit desktop approval for a verified plan hold (docs/multiple-accounts.md).
 - Never send a secret's value over IPC, into logs, tests or snapshots.
 
 ## This repository is public

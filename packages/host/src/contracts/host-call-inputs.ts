@@ -3351,6 +3351,27 @@ const inputs = {
       ]),
     ]),
   "mako:lifecycle-state": () => z.tuple([]),
+  "mako:limit-approval": () =>
+    z.tuple([
+      z.string(),
+      z
+        .intersection(
+          z.object({
+            interchangeable: z.array(
+              z.object({ harness: z.string(), login: z.string() })
+            ),
+            fins: z.array(
+              z.object({
+                harness: z.string(),
+                login: z.string(),
+                model: z.string(),
+              })
+            ),
+          }),
+          z.object({ revision: z.string() })
+        )
+        .optional(),
+    ]),
   "mako:list-files": () => z.tuple([]),
   "mako:list-models": () => z.tuple([]),
   "mako:list-plugins": () => z.tuple([]),
@@ -6817,6 +6838,7 @@ const domains = /* @__PURE__ */ new Map<HostChannel, HostMethodDomain>([
   ["mako:launch-prewarm", "tools"],
   ["mako:lifecycle-command", "application"],
   ["mako:lifecycle-state", "application"],
+  ["mako:limit-approval", "harnesses"],
   ["mako:list-files", "workspaces"],
   ["mako:list-models", "workspaces"],
   ["mako:list-plugins", "tools"],

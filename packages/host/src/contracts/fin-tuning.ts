@@ -340,7 +340,7 @@ export interface FinChoicesReading {
 
 /**
  * When a harness's plan runs out in the middle of work, for every Thread, Apex and Fin alike (Settings › Models, a
- * setting, never asked). Mako never moves work by itself (`docs/multiple-accounts.md`): both hold the work and offer the
+ * setting, never asked). Without a separate local approval, both choices hold the work and offer the
  * person's one click to another account, model or harness; `ask` also raises the notice in Needs you, `wait` holds it
  * quietly until the reset. `continue` stays in the schema only so an older build's value, or the web's, still parses;
  * it reads as `ask` (`runOutOf`).

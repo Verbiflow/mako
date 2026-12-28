@@ -395,7 +395,8 @@ export interface ConversationsDeps {
   /** Calls this host's own methods, as a client would: a child starts through `mako:live-start`. */
   invoke: HostMethods["invoke"]
   /** The person's model choices for Fins (Settings › Models) and what they use on each harness. */
-  finDefaults?: Pick<FinDefaultsStore, "reading">
+  finDefaults?: Pick<FinDefaultsStore, "reading"> & Partial<Pick<FinDefaultsStore, "limitApproval">>
+  autoResetEnabled?(): boolean
   /** The person's own prices for models no list names (the `usage.prices` preference), as each figure is worked out. */
   prices?(): OwnPrices | undefined
   /** On a cloud machine: the person's rules and lessons for a folder's project, from their account (`ApexesDeps.accountRules`). */
@@ -834,6 +835,11 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
         }))
       },
       accountContinuation: (harness) => host.liveDrivers.get(harness)?.accountContinuation,
+      ...(!deps.unattended && deps.finDefaults?.limitApproval && {
+        limitApproval: () => deps.finDefaults!.limitApproval!(),
+        verifyLimitAccount: (harness, account, login, model, source) =>
+          harnesses.accounts.verifyLimitAccount(harness, account, login, model, source, deps.autoResetEnabled?.() !== false),
+      }),
       runOut: () => deps.finDefaults?.reading().onRunOut ?? "ask",
       harnessOrder: personHarnessOrder,
       exiting: () => deps.admission.closed || deps.stopping?.() === true,

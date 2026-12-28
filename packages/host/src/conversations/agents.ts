@@ -229,6 +229,10 @@ export class Agents implements AgentOperations, ConversationChildren {
       stopped: () => this.stopped,
       generation: this.generation,
       moves: accounts && new FinMoves({
+        approval: deps.limitApproval,
+        verify: deps.verifyLimitAccount,
+        login: deps.finLoginName,
+        choices: deps.finChoices,
         runOut: () => deps.runOut?.() ?? "ask",
         accounts,
         ...(deps.limitWindow && { window: deps.limitWindow }),
@@ -245,6 +249,7 @@ export class Agents implements AgentOperations, ConversationChildren {
       harnessLabel: deps.harnessLabel,
       movedNote: (apex, line) => this.news.movedNote(apex, line),
       entryStale: (child) => this.rows.entryStale(child),
+      local: (conversation) => !deps.movePending?.(conversation) && !deps.archived?.(conversation),
       inTurn: (conversation) => this.states.inTurn(conversation),
       conversationOf: (thread) => this.index.conversationOf(thread),
       frontOf: (thread, started) => this.index.frontOf(thread, started),

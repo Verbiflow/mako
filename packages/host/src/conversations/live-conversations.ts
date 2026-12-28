@@ -2214,7 +2214,7 @@ export class LiveConversations {
     const wanted = () => !(move.unlessStopped && resident.snapshot.requests.some((request) => request.status === "held" && request.pause === "stop")) && (stillDecided?.() ?? true)
     if (!wanted()) return undefined
     const { to } = move
-    if (!stays) return this.transfers.accept(id, { id: move.id, provider: to.harness, text: "", attachments: [], ...(to.tuning && { tuning: to.tuning }), ...(to.modeId && { modeId: to.modeId }), ...(to.account && { account: to.account }) }, this.threads.actor(actor), undefined, { wanted, ...(move.first !== undefined && { first: move.first }) })
+    if (!stays) return this.transfers.accept(id, { id: move.id, provider: to.harness, text: "", attachments: [], ...(to.tuning && { tuning: to.tuning }), ...(to.modeId && { modeId: to.modeId }), ...(to.account && { account: to.account }) }, this.threads.actor(actor), undefined, { wanted, approvedLogin: to.approvedLogin, ...(move.first !== undefined && { first: move.first }) })
     const previous = resident.snapshot
     const control = conversationControl(resident)
     // A move that names a model on the harness it's on retunes the session: its binding and settings take it, so a
@@ -2223,7 +2223,7 @@ export class LiveConversations {
     // A session re-pinned to another account remembers the one it ran on: if the provider refuses its history under the
     // new one, its message goes on once in a new session with the conversation (`continueWithHistory`).
     const pinned = (binding: ProviderBinding): ProviderBinding => binding.id !== control.activeBindingId ? binding
-      : { ...binding, ...(to.account && { account: to.account }), ...(to.account && binding.nativeId && to.account !== (binding.account ?? binding.accountFrom) && { accountFrom: binding.account ?? "default" }), ...(retune && { tuning: retune }) }
+      : { ...binding, ...(to.account && { account: to.account, approvedLogin: to.approvedLogin }), ...(to.account && binding.nativeId && to.account !== (binding.account ?? binding.accountFrom) && { accountFrom: binding.account ?? "default" }), ...(retune && { tuning: retune }) }
     resident.snapshot = {
       ...previous,
       requests: arriving(previous.requests, { harness: to.harness, account: to.account, tuning: to.tuning }, false, move.first),

@@ -1,3 +1,4 @@
+import { noFallback, type LimitApproval } from "@mako/host/contracts/limit-policy"
 import type { PinTarget } from "@/lib/frozen-pins"
 import type { LifecycleBackground, LifecycleState, LifecycleWork } from "@mako/host/contracts/app-lifecycle"
 import { suggestionTurn, type PromptSuggestion } from "@mako/host/contracts/prompt-suggestions"
@@ -35,7 +36,7 @@ import type { TurnUndoScope } from "@mako/host/contracts/turn-review"
 import type { WorkspaceMoves } from "@mako/host/contracts/workspace-moves"
 import type { PlanBuilds } from "@mako/host/contracts/plan-builds"
 import type { AccessChoices } from "@mako/host/contracts/access-choices"
-import { readPreference, type PreferenceValues } from "@mako/host/contracts/preferences"
+import { readPreference, type PreferenceSnapshot, type PreferenceValues } from "@mako/host/contracts/preferences"
 import { CLOUD_SPEND_DEFAULT_CENTS, type FinChoicesReading } from "@mako/host/contracts/fin-tuning"
 import { SessionIdSchema, ThreadIdSchema, type ThreadId, type ThreadPlacement } from "@mako/host/contracts/thread-identity"
 import type { ThreadOrigin } from "@mako/host/contracts/thread-origins"
@@ -1387,7 +1388,7 @@ export function installMockBridge() {
   let workspaceMoves: WorkspaceMoves = { requests: [], alwaysAllowed: [] }
   let planBuilds: PlanBuilds = {}
   let accessChoices: AccessChoices = {}
-  let preferenceValues: PreferenceValues = scene === PROJECT_IDENTITY_SCENE && oneProjectScene() ? { "projects.folders": ONE_PROJECT_RECORDS, "rail.grouping": "project" } : {}
+  let preferenceValues: PreferenceSnapshot = scene === PROJECT_IDENTITY_SCENE && oneProjectScene() ? { "projects.folders": ONE_PROJECT_RECORDS, "rail.grouping": "project" } : { localScope: "mock" }
   // Every mock window of this page is one host's: a preference set in one is announced in each, as the host announces it.
   // A page's alone: in Node (the tests that load this mock) an open channel would hold the process up.
   const preferenceWindows = "document" in globalThis ? new BroadcastChannel("mako.mock.preferences") : undefined
@@ -1396,6 +1397,7 @@ export function installMockBridge() {
     emit({ type: "preferences", values: preferenceValues })
   })
   // Codex's Fins chosen in Settings › Models; the rest as the person uses each harness.
+  let approval: LimitApproval = noFallback
   let finChoices: FinChoicesReading = {
     chosen: { codex: { model: "gpt-6.1-sol", options: { effort: "high", fast: true } } },
     used: { claude: { model: "claude-opus-5-5", options: { effort: "high" } }, cursor: { model: "composer-2.5", options: { fast: true } }, devin: { model: "swe-2", options: { effort: "max" } } },
@@ -1705,6 +1707,10 @@ export function installMockBridge() {
       emit({ type: "preferences", values: preferenceValues })
       preferenceWindows?.postMessage(preferenceValues)
       return preferenceValues
+    },
+    limitApproval: async (_scope, edit) => {
+      if (edit) approval = { ...edit, revision: crypto.randomUUID() }
+      return approval
     },
     finDefaults: async () => finChoices,
     chooseFinDefault: async (harness, settings) => {
@@ -2606,7 +2612,7 @@ export function installMockBridge() {
           source: "mako",
           route: "managed",
         },
-        { harness: "codex", name: "default", email: "codex@example.com", dir: "~/.codex", active: false, route: "native" },
+        { harness: "codex", name: "default", portableIdentity: "d".repeat(64), email: "codex@example.com", dir: "~/.codex", active: false, route: "native" },
         {
           harness: "codex",
           name: "personal",

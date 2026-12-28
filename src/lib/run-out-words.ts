@@ -2,7 +2,7 @@ import { runOutOf, type RunOut } from "@mako/host/contracts/fin-tuning"
 
 /**
  * When a plan runs out mid-work (`RunOut`): one control under Your models in Settings › Models, on the desk and the
- * web, in the same words. Mako never moves work by itself: either way the work waits, and the person's one click takes
+ * web, in the same words. Without an approved move the work waits, and the person’s one click takes
  * it to another account, model or harness (`docs/multiple-accounts.md`).
  */
 export const RUN_OUT_TITLE = "When a model runs out"

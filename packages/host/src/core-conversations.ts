@@ -278,6 +278,7 @@ export async function openCoreConversations({ late, workspaces, controlSessions,
     // Only a proof's isolated host opens cloud Fins (`HostConfig.cloudFinProof`); every other host refuses `place: cloud`.
     ...(!fixtureDesk && config.cloudFinProof && { cloudFinProof: () => late.cloud }),
     finDefaults,
+    autoResetEnabled: () => preferences.value("limits.autoReset") !== false,
     prices: () => preferences.value("usage.prices"),
     ...(machineRules && { accountRules: (folder: string) => machineRules.of(folder) }),
     ...(globalInstructions && { globalInstructions: () => globalInstructions.carried() }),

@@ -343,6 +343,7 @@ export const HOST_CHANNELS = [
   "mako:launch-prewarm",
   "mako:lifecycle-command",
   "mako:lifecycle-state",
+  "mako:limit-approval",
   "mako:list-files",
   "mako:list-models",
   "mako:list-plugins",

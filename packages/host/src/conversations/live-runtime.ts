@@ -398,11 +398,13 @@ export function startableDriver(dependencies: Pick<Dependencies, "driver" | "sta
 }
 
 /** What a launch on `harness` reads its account from, each time: the binding's pin (`LiveConversations.pinnedAccount`), else the selected account. */
-export function launchAccount(resident: Resident, harness: string): () => string | undefined {
-  return () => {
+export function launchAccount(resident: Resident, harness: string, pending?: { id: string; account?: string; approvedLogin?: string }) {
+  const pin = () => {
     const binding = activeBinding(resident)
-    return binding?.provider === harness ? binding.account : undefined
+    if (pending && resident.transferPhase?.id === pending.id && resident.transferPhase.phase === "opening") return pending
+    return binding?.provider === harness ? binding : undefined
   }
+  return { pinnedAccount: () => pin()?.account, approvedLogin: () => pin()?.approvedLogin }
 }
 export interface Dependencies {
   /** Other work sharing this provider's checkout or machine. */

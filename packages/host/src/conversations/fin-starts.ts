@@ -534,8 +534,7 @@ export class FinStarts {
     if (!allowed) return refuse(op, "access", `A ${FIN_WORD} runs at most at its lead's access: this Thread is on ${own}, so ${input.access} is refused.`)
     const fit = await this.models.fitAccess(apex, asked, allowed, own, input, ruled)
     if ("refused" in fit) return refuse(op, "access", fit.refused)
-    // A Fin starts where it was asked, its account at its limit or not: Mako never moves work by itself. One on an
-    // account that's out waits for the reset in its tree's notice, where the person's click takes it elsewhere.
+    // A warning at start is only a reading. An approved move requires a real held request.
     const harness = fit.harness
     const fitted = fit
     const account = this.models.startAccount(harness, input, ruled?.target)

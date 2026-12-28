@@ -1,3 +1,5 @@
+import { autoResetFor } from "../contracts/reset-credits.js"
+import { scopeCovers } from "../contracts/limit-cooldown.js"
 import { FIN_LOGIN_PREFIX, finLoginName } from "../contracts/fin-tuning.js"
 import { AccountRenewals } from "./account-renewals.js"
 import { listConnectionModels } from "./model-connections.js"
@@ -287,6 +289,37 @@ export class HarnessAccounts {
     const entries = await this.capabilityAccounts(capability, choice.startsWith(FIN_LOGIN_PREFIX) ? "fin" : undefined)
     const name = choice.startsWith(FIN_LOGIN_PREFIX) ? finLoginName(entries, choice) : choice
     return entries.some((entry) => entry.name === name && usableAccount(entry)) ? name : undefined
+  }
+
+  readonly pendingResets = new Map<string, Promise<void>>()
+  private readonly spendingResets = new Map<string, number>()
+  private accountGeneration = 0
+
+  /** Automatic moves require positive plan evidence on both sides. A cooldown alone can be a throttle. */
+  async verifyLimitAccount(harness: string, account: string, login: string, model: string, source: boolean, resets: boolean): Promise<(() => boolean) | undefined> {
+    const generation = this.accountGeneration
+    if (this.machine || isApiKeyAccount(account) || this.underWay.has(harness)) return
+    if (await this.finLoginName(harness, login) !== account) return
+    const key = `${harness}\0${account}`
+    await this.pendingResets.get(key)
+    if (this.spendingResets.has(key)) return
+    // A display reading may be a last good result retained after a failed refresh.
+    const before = this.usage.heldOf(harness, account)?.usage
+    const usage = await this.usage.readShown(harness, account, 0)
+    const cooldown = await this.cooldowns.holding(harness, account, model)
+    if (usage?.status !== "ok" || usage === before) return
+    const windows = usage.windows.filter(window => scopeCovers(window.scope, model))
+    if (!windows.length || windows.some(window => !Number.isFinite(window.usedPercent) || window.overage)) return
+    if (await this.finLoginName(harness, login) !== account) return
+    const valid = () => {
+      if (this.spendingResets.has(key) || this.pendingResets.has(key) || this.accountGeneration !== generation || this.underWay.has(harness) || this.usage.heldOf(harness, account)?.usage !== usage) return false
+      const now = Date.now()
+      if (windows.some(window => window.resetsAt !== null && window.resetsAt <= now)) return false
+      const spent = spentUntil(usage, now, model)
+      if (!source) return !spent && !cooldown
+      return !!spent && !(resets && autoResetFor(usage, now, model))
+    }
+    return valid() ? valid : undefined
   }
 
   /** A move can pin the CLI login even when another account is selected. */
@@ -786,7 +819,7 @@ export class HarnessAccounts {
    * does not prove the principal reported by native code or OAuth refresh health.
    * `pinned` is the account the conversation runs on now instead of the selected one; a pin set or cleared since
    * the launch changes it as a selection would. */
-  async assertLaunch(provider: string, launch: AccountLaunch, pinned?: string): Promise<void> {
+  async assertLaunch(provider: string, launch: AccountLaunch, pinned?: string, approvedLogin?: string): Promise<void> {
     const capability = this.capabilities.get(provider)
     const wanted = pinned !== undefined && capability?.mode === "selectable" ? selectionOf(pinned) : undefined
     const selected = async () => launch.selection.kind !== "selectable" || (wanted !== undefined ? wanted : await this.root.readSelection(provider)) === launch.selection.name
@@ -802,6 +835,9 @@ export class HarnessAccounts {
         continue
       }
       if (!await selected()) throw new ExecutionAccountChanged("selection")
+      if (approvedLogin !== undefined && (!approvedLogin.startsWith(FIN_LOGIN_PREFIX) || pinned !== launch.account.name ||
+          pinned !== account || await this.finLoginName(provider, approvedLogin) !== pinned))
+        throw new Error("The approved login changed. Choose an account to continue.")
       if (!launch.credential) break
       if (!capability || await capability.credentialRevision(launch.credential.name, launch.env, this.revisions.holder(provider)) !== launch.credential.revision)
         throw new ExecutionAccountChanged("credentials")
@@ -895,9 +931,19 @@ export class HarnessAccounts {
    * its cooldowns end and what waits on it goes at once (`AccountCooldowns.restored`), not at the limit's own reset.
    */
   async useResetCredit(harness: string, name: string, attempt: string, credit?: string): Promise<ResetCreditOutcome> {
-    const outcome = await this.usage.useResetCredit(harness, name, attempt, credit)
-    if (outcome === "reset" || outcome === "already-used") await this.cooldowns.restored(harness, name)
-    return outcome
+    // Fence a click immediately, including when automatic resets are off. Overlapping attempts
+    // keep the fence until the last answer has invalidated the old usage reading.
+    const key = `${harness}\0${name}`
+    this.spendingResets.set(key, (this.spendingResets.get(key) ?? 0) + 1)
+    try {
+      const outcome = await this.usage.useResetCredit(harness, name, attempt, credit)
+      if (outcome === "reset" || outcome === "already-used") await this.cooldowns.restored(harness, name)
+      return outcome
+    } finally {
+      const left = this.spendingResets.get(key)! - 1
+      if (left) this.spendingResets.set(key, left)
+      else this.spendingResets.delete(key)
+    }
   }
 
   /**
@@ -1092,6 +1138,7 @@ export class HarnessAccounts {
    * every pin, so it sets `all` before it reads the profiles under the lease.
    */
   changing<T>(provider: string, account: string | null, run: () => Promise<T>, all = false): Promise<T> {
+    this.accountGeneration++
     const task = this.mutate(provider, async () => {
       this.revisions.forget(provider)
       try {
