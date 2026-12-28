@@ -1,4 +1,5 @@
 import { hostCommand } from "../base/host-command.js"
+import { windowsAccountFile } from "./windows-account-files.js"
 import { lock } from "proper-lockfile"
 import { z } from "zod"
 import { createHmac, randomBytes, randomUUID } from "node:crypto"
@@ -347,6 +348,7 @@ export async function managedAccountHome(dir: string, fallback: string, store: s
 export interface SharedEntry {
   name: string
   store?: true
+  textFile?: { check?: (text: string) => void }
 }
 
 /**
@@ -382,6 +384,11 @@ export async function shareEntries(
 async function shareEntry(realHome: string, dir: string, entry: SharedEntry, declared: boolean): Promise<void> {
   const target = join(realHome, entry.name)
   const at = join(dir, entry.name)
+  if (entry.textFile && onWindows()) {
+    const text = await windowsAccountFile(target, at, entry.textFile)
+    if (text !== null) entry.textFile.check?.(text)
+    return
+  }
   try {
     if (entry.store) await mkdir(target, { recursive: true, mode: 0o700 })
     const shared = await stat(target).catch(() => null)
