@@ -38,7 +38,8 @@ import { CLOUD_FOLDER_WHERE, listedContinueChoice, listedOwner, listedPromptedAt
 import { laterPrompt, promptedAfter } from "../contracts/worked-at.js"
 import type { FollowRecorder, SyncRecorder } from "../contracts/sync-readings.js"
 import { listedArchiveInputs, type ArchiveInputs } from "../contracts/cloud-archive.js"
-import { GATEWAY_CLIENT, hostClient, hostCorrelation, hostHistoryPaging, withCorrelation, withHostClient } from "../base/host-client.js"
+import type { ThreadMarkEntry } from "../contracts/thread-marks.js"
+import { GATEWAY_CLIENT, hostClient, hostSocketCall, hostCorrelation, hostHistoryPaging, withCorrelation, withHostClient } from "../base/host-client.js"
 import { hostLog, hostWarn, logOutcome } from "../base/host-log.js"
 import { bootFolder, CloudRepositorySchema, githubRepositoryUrl, type CloudPrepareLaunch, type CloudPrepareOutcome, type CloudProjectsOffer, type CloudRepository, type CloudStartStep } from "../contracts/cloud-threads.js"
 import { deferredWhenAsleep, hostCallReplay } from "../contracts/host-call-policy.js"
@@ -782,6 +783,7 @@ export class CloudConversations {
   /** An older peer can still forward its own, unrelated journal to this device. */
   readonly #otherJournals = new Map<string, Set<string>>()
   readonly #pendingCatalog = new Map<string, ReadingKey>()
+  #listedMarks = new Map<string, ThreadMarkEntry>()
   readonly #finOwners = new Map<string, string | null>()
   readonly #peers = new Map<string, Peer>()
   /** The next look at whether a device found off is back, while a window has one of its conversations open. */
@@ -1261,6 +1263,22 @@ export class CloudConversations {
    * said `elsewhere`, unsent.
    */
   async route(channel: string, args: unknown[], here?: true): Promise<ConversationRoutingResult> {
+    // A window can mark an unopened Thread. An incoming call already reached its owner and must never bounce.
+    if (channel === "mako:thread-mark" && !here && !hostClient().startsWith(GATEWAY_CLIENT) && !hostSocketCall()?.sessionProof) {
+      const thread = args[1]
+      let selected: ListedSession | undefined
+      for (const row of this.#list.sessions().values()) {
+        if (row.thread !== thread) continue
+        if (row.runsOn.kind === "device" && row.runsOn.deviceId === this.#device) return { handled: false }
+        if (!selected || row.activityAt > selected.activityAt) selected = row
+      }
+      if (!selected) return { handled: false }
+      const entry = await this.#current(this.#views.id(selected))
+      if (!entry?.summary || entry.finOf || entry.summary.threadId !== thread || entry.summary.sessionId !== selected.session ||
+          this.#list.sessions().get(selected.session) !== selected || selected.move || selected.state === "moving")
+        throw new Error("This Thread changed computers. Open it again to change its status.")
+      return { handled: true, value: await this.#call(entry, channel, args) }
+    }
     if (channel === "mako:remote-fin") {
       // SAFETY: the dispatcher checked both IDs against the remote-fin argument schema.
       const [parent, thread] = args as [string, string]
@@ -3454,6 +3472,11 @@ export class CloudConversations {
     return row && this.#list.sessions().get(row.session)
   }
 
+  /** A new window needs the same marks as one that heard the list arrive. They stay out of local cleanup. */
+  listedMarks(): readonly ThreadMarkEntry[] {
+    return [...this.#listedMarks.values()]
+  }
+
   /** Every Session the account lists now. */
   listedRows(): Iterable<ListedSession> {
     return this.#list.sessions().values()
@@ -5061,11 +5084,33 @@ export class CloudConversations {
       listed.push(fact ? { ...summary, attention: { kind: fact.kind, key: fact.key } } : summary)
     }
     this.#finOwners.clear()
+    const listedMarks = new Map<string, ThreadMarkEntry>()
     for (const row of everyRow) {
+      if ((row.workStatus || row.markedUnread) && (row.runsOn.kind !== "device" || row.runsOn.deviceId !== this.#device) &&
+          this.#entries.get(this.#views.id(row))?.summary?.sessionId === row.session) {
+        const held = listedMarks.get(row.thread)
+        const newer = row.workStatus && (held?.statusAt ?? -1) < (row.workStatusAt ?? 0)
+        listedMarks.set(row.thread, {
+          thread: row.thread, by: null, status: newer ? row.workStatus ?? null : held?.status ?? null,
+          statusAt: newer ? row.workStatusAt ?? 0 : held?.statusAt ?? null,
+          unreadAt: row.markedUnread ? 0 : held?.unreadAt ?? null,
+        })
+      }
       const owner = row.runsOn.kind === "device" && !row.capture && !row.move ? `d-${row.runsOn.deviceId}` : null
       const previous = this.#finOwners.get(row.thread)
       this.#finOwners.set(row.thread, previous === undefined || previous === owner ? owner : null)
     }
+    // A status can change without a live update, including on the Thread a window is already following.
+    const marks: ThreadMarkEntry[] = []
+    for (const [thread, mark] of listedMarks) {
+      const old = this.#listedMarks.get(thread)
+      if (old?.status !== mark.status || old.statusAt !== mark.statusAt || old.unreadAt !== mark.unreadAt) marks.push(mark)
+    }
+    for (const thread of this.#listedMarks.keys()) {
+      if (!listedMarks.has(thread)) marks.push({ thread, status: null, statusAt: null, by: null, unreadAt: null })
+    }
+    this.#listedMarks = listedMarks
+    if (marks.length) this.#options.emit(encodeRuntimeEvent({ type: "thread-marks", marks }))
     // A cold catalog can still recognize a Session kept here. Until it answers there is no
     // entry to open. Keep the prior placement only while all its other evidence agrees.
     if (this.#reading && this.#accountId) {

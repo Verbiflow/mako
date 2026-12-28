@@ -2911,10 +2911,10 @@ test("every Session the account lists is listed here, unopened and waking nothin
     ...extra,
   })
   const inCloud = (state: ListedState, extra: Partial<ListedSession> = {}) => row(cloudConversation, { kind: "cloud", threadId: theirs }, state, extra)
-  const onStudio = (state: ListedState, extra: Partial<ListedSession> = {}) => row(studioConversation, { kind: "device", deviceId: studio }, state, extra)
+  const onStudio = (state: ListedState, extra: Partial<ListedSession> = {}) => row(studioConversation, { kind: "device", deviceId: studio }, state, { thread: studioConversation, ...extra })
   const mine = row(randomUUID(), { kind: "device", deviceId: myDevice! }, "working")
   const listeners = new Set<(heard: AccountListHeard | "account-changed") => void>()
-  let answer: SessionListings = { sessions: [inCloud("working"), onStudio("waiting", { waitingOn: "Approve: npm test" }), mine], seq: 5 }
+  let answer: SessionListings = { sessions: [inCloud("working"), onStudio("waiting", { waitingOn: "Approve: npm test", workStatus: "done", workStatusAt: 123 }), mine], seq: 5 }
   let reads = 0
   machine.account.sessionListings = async () => (reads++, answer)
   machine.account.devices = async () => ({ devices: [{ id: studio, name: "Studio" }], current: myDevice! })
@@ -2948,6 +2948,14 @@ test("every Session the account lists is listed here, unopened and waking nothin
   assert.equal(shown(studioConversation)?.waitingFor, "approval", "what it waits for, read once by the account's rule")
   assert.deepEqual([machine.calls.length, studioCalls.length], [0, 0], "listing them called nothing anywhere")
 
+  assert.equal(router.listedMarks().find(mark => mark.thread === studioConversation)?.status, "done")
+  assert.equal(told("thread-marks").at(-1).marks[0].status, "done", "open windows hear the same mark")
+  const change = [randomUUID(), studioConversation, { status: null }]
+  assert.ok((await router.route("mako:thread-mark", change)).handled)
+  assert.deepEqual(studioCalls, ["mako:thread-mark"], "Reopen goes to the owner without opening a Session")
+  studioCalls.length = 0
+  assert.equal((await router.route("mako:thread-mark", change, true)).handled, false, "a local-only call stays local")
+
   // A rail menu can ask the owner about a Session before anyone opens its transcript.
   assert.ok((await router.route("mako:thread-controls", [{ kind: "live", id: studioConversation }])).handled)
   assert.deepEqual(studioCalls, ["mako:thread-controls"])
@@ -2958,6 +2966,8 @@ test("every Session the account lists is listed here, unopened and waking nothin
   assert.equal(shown(cloudConversation)?.session.status, "running", "a change from before the list read changes nothing")
   say({ seq: 6, event: { type: "sessions-listed", sessions: [onStudio("idle", { title: "Retry the webhooks with backoff" })] } })
   assert.deepEqual([shown(studioConversation)?.session.status, shown(studioConversation)?.waitingOn, shown(studioConversation)?.session.title], ["ready", undefined, "Retry the webhooks with backoff"])
+  assert.equal(router.listedMarks().length, 0)
+  assert.equal(told("thread-marks").at(-1).marks[0].status, null, "the owner cleared Done")
   const finished = told("live-listed").at(-1).summaries.find((summary: LiveSummary) => summary.session.id === studioConversation)
   assert.deepEqual(finished?.attention, { kind: "finished", key: attentionKey(onStudio("idle")) }, "the Studio's turn ended: what the account would tell the phone, under its key")
   assert.equal(shown(studioConversation)?.attention, undefined, "said on that listing alone, so a window reloaded since never hears it again")

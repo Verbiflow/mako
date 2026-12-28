@@ -797,7 +797,11 @@ issues all closing do once per closing (`issueRead`), and a Done
 Thread folds immediately under "N done" in the rail, including Recent and search results. Hover a row and click the
 check to mark it Done, or use Mark as done in its menu. Open the count to find a Thread and use Reopen to clear its
 status. The conversation stays open if selected, with its draft intact. A pin returns on reopening. Quiet Threads
-without a status stay separate under "N settled". The status sets the cleanup clock independently of the rail. Once Done ten minutes and idle, a Thread gives back its
+without a status stay separate under "N settled". The owner keeps the status. A native window lists another
+device’s marks at startup and hears changes even while following the open conversation. It sends a change to
+the owner through the existing thread-mark call. Those listed marks never enter this computer’s cleanup store.
+
+Once Done ten minutes and idle, a Thread gives back its
 tagged build caches and ignored `node_modules` (`docs/storage.md`, "Build output of Done Threads"); the "N done" line says what its Threads freed,
 faintly at its end ("60.1 GB freed"), and nothing else tells of it. Work that starts in a Done Thread ends its Done
 (`doneEndsAtWork`): its status clears, not back to the one before, so it reads as at work on every surface. It's heard

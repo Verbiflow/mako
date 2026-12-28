@@ -78,6 +78,10 @@ export function hostRoute({ staged, withHost, workspaceClients, cloudConversatio
         }
       }
     }
+    if (channel === "mako:thread-marks" && cloudConversations) {
+      const remote = cloudConversations.listedMarks()
+      if (remote.length) return { handled: true, value: encodeRuntimeValue([...(threads.store?.marks() ?? []), ...remote]) }
+    }
     if (channel === "mako:thread-archive" && cloudArchives && cloudConversations && cloudReturns) {
       // A cloud Thread's archive is its own object's, never a key here: archived or restored there, for every device.
       // SAFETY: the dispatcher parsed this call's arguments with `mako:thread-archive`'s schema before routing it.
