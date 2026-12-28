@@ -84,9 +84,22 @@ batch of a 342,965-row Cursor chat 1.4 s, and between them they timed out the
 host's 3 s status request 31 times in a day and a half. A copy waits for its
 turn by the work it costs (`MS_PER_MIB`, 100 ms a MiB: 15 s for 146 MB), and a
 Session changed before its turn goes when the turn comes, not at the next look.
-The copies of Sessions at work also share one budget (`COPIES_SHARE`, a twentieth
-of a core between them): each waits its last copy's time, times the Sessions at
-work, over that share. A Fin's transcript is one long turn, and a view's decode
+
+For busy Sessions, the first refresh after creating a copy has a different
+cost from creating it. Building the view and capturing every chunk can take
+tens of seconds. Charging that time again at a twentieth of a core delayed
+the first new lines by minutes. For this one refresh, the scheduler caps
+the wait per busy Session at 100 ms per MiB with a one-second minimum,
+then multiplies by the number of busy Sessions. A cheaper measured cost
+still wins, subject to the normal size and one-second floors.
+
+After that, busy refreshes target a twentieth of a core between them
+(`COPIES_SHARE`). Each waits its last refresh's elapsed time multiplied by
+the number of busy Sessions and divided by that share. A restart retains
+the header time and size on disk. The next successful refresh supplies
+a new measurement.
+
+A Fin's transcript is one long turn, and a view's decode
 started again only where a turn began, so each copy cost the whole decode, about
 4.6 ms a MiB. Paced by size alone each Session at work took a twentieth of a core:
 ten Fins at work on 20 MiB transcripts held the daemon at 33 to 46% of a core,
