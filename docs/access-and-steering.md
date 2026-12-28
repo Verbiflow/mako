@@ -797,6 +797,11 @@ On the next real need to check children, tree or all, pass the last `agents_list
 with the same scope and filters. The host counts unchanged Fins and still lists open decisions.
 Omit `since` for a complete refresh. Shiver, Apex and Thread searches have no change mark.
 
+The host reads a local Fin once for its row and its wait mark before asking other devices. If a wait
+starts while another device answers, the next list shows that change. Status uses the same reading
+for state and activity. Only direct Fins have spend rows, while role totals include descendants.
+Each Apex list resolves worktrees afresh for handles and shows the first branch for each Thread.
+
 When a list exceeds 32,000 characters on a conversation's MCP server, read `overflow.file` for the
 complete original answer or pass each `more` object alone to `agents_list`. Finish those pages before
 using the mark. They show open decisions first and keep the original mark while other Fins work.
