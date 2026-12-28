@@ -5,7 +5,7 @@ import { threadName } from "@mako/host/contracts/thread-names"
 import { useApexes, useIsMadeApex } from "@/state/apexes"
 import { clearPicked, offerPick, pickByClick, useRailSelection } from "@/state/rail-selection"
 import { railThreadRowKeys } from "@/components/rail/rail-keys"
-import { memo, use, useCallback, useEffect, useMemo, useRef, useState, type PointerEvent, type ReactNode } from "react"
+import { memo, use, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react"
 import { healthWords } from "@mako/host/contracts/apexes"
 import { HealthMarks } from "@/components/rail/health-marks"
 import { ChevronRightIcon, XIcon } from "lucide-react"
@@ -32,7 +32,8 @@ import {
   type FoldRow,
 } from "@/lib/thread-fold"
 import { apexMark, threadMarkState, threadStatusLabel, waitingCount } from "@/lib/live-mark-state"
-import { finDisclosure, finNeedsYou } from "@/lib/rail-marks"
+import { finDisclosure, keepFinMenuOpen } from "@/components/rail/fin-disclosure"
+import { finNeedsYou } from "@/lib/rail-marks"
 import { rowThread, useThreadGroups } from "@/state/thread-groups"
 import { useThreadPurposes } from "@/state/thread-purposes"
 import { loadOrigin, ORIGIN_WORDS, useKnownThreadOrigin, useThreadName } from "@/state/thread-origins"
@@ -63,14 +64,6 @@ import { keptSessionText } from "@/lib/kept-session"
 import { sameThreadStatus, threadStatus, threads, useThreads, type ThreadStatus } from "@/state/threads"
 import type { ThreadsState } from "@/state/thread-state"
 import { threadLiveKey } from "@/state/thread-status"
-
-/** The synthetic tap after a long press would dismiss the menu and open the Thread underneath.
- * React's touch listeners are passive, so cancel just this release on the row itself. */
-export function keepFinMenuOpen(event: PointerEvent<HTMLElement>) {
-  if (event.pointerType === "touch" && event.currentTarget.dataset.state === "open") {
-    event.currentTarget.addEventListener("touchend", (end) => end.preventDefault(), { once: true, passive: false })
-  }
-}
 
 /** The detach control for an attached background tab; lives in the row's hover pill. */
 const Detach = memo(function Detach({ path }: { path: string }) {

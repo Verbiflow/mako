@@ -5,13 +5,6 @@ import { WORK_STATUS_WORDS, type WorkStatus } from "@mako/host/contracts/thread-
 import type { RailGrouping } from "@/state/prefs"
 import type { ThreadStatus } from "@/state/threads"
 
-/** Under a project header, ordinary titles line up whether or not the Thread has Fins. */
-export function finDisclosure(indent: boolean | undefined, madeApex: boolean, leads: boolean) {
-  if (madeApex) return "mark"
-  if (!leads) return undefined
-  return indent ? "menu" : "mark"
-}
-
 /** An app's state in words, for its mark's tip and a row's. */
 export function appMarkLabel(state: AppMark["state"], port: number | undefined): string {
   if (state === "running") return port === undefined ? "App running" : `App running on port ${port}`
