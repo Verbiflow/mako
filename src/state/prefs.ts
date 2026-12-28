@@ -1,3 +1,4 @@
+import { favoritesSchema, type Favorite } from "../lib/model-favorites"
 import { RAIL_DENSITIES, RAIL_GROUPINGS, RAIL_SCOPES, RAIL_SORTS, type RailDensity, type RailGrouping, type RailScope, type RailSortBy } from "@mako/host/contracts/rail-choices"
 import { z } from "zod"
 import { ThreadIdSchema } from "@mako/host/contracts/thread-identity"
@@ -55,6 +56,7 @@ export interface Prefs {
   apexCompanions: PreferenceStringMap
   /** `provider/id` keys, most recent first. */
   recentModels: string[]
+  modelFavorites: Record<string, Favorite[]>
   showThinking: boolean
   denseTools: boolean
   /**
@@ -216,6 +218,7 @@ const defaults: Prefs = {
   lastCompanion: "changes",
   apexCompanions: {},
   recentModels: [],
+  modelFavorites: {},
   showThinking: true,
   denseTools: false,
   chatStyle: "reader",
@@ -487,6 +490,7 @@ function parsePrefs(value: JsonValue): Prefs | null {
     surfaceHeights: readNumberRecord(value.surfaceHeights),
     lastCompanion: readLastCompanion(value),
     apexCompanions: readStringRecord(value.apexCompanions),
+    modelFavorites: favoritesSchema.safeParse(value.modelFavorites).data ?? {},
     recentModels: readStringList(value.recentModels, defaults.recentModels),
     showThinking: readBoolean(value.showThinking, defaults.showThinking),
     denseTools: readBoolean(value.denseTools, defaults.denseTools),
