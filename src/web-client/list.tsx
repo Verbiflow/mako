@@ -4,7 +4,7 @@ import { finsWord } from "@mako/host/contracts/agents"
 import { listedPromptedAt } from "@mako/host/contracts/listed-conversations"
 import { useExit } from "@/components/ui/exit-motion"
 import { observeVisibleAnimation } from "@/lib/visible-animation"
-import { lazy, Suspense, useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react"
+import { lazy, Suspense, useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react"
 import { ArchiveIcon, ArrowDownIcon, ArrowUpIcon, CheckIcon, ChevronRightIcon, CloudIcon, InboxIcon, MessagesSquareIcon, MoonIcon, SearchIcon, ServerIcon, SquarePenIcon } from "lucide-react"
 import { loadWebSettings, paletteThreads, useThreadOpener } from "./palette-threads"
 import { rowMenuChunk } from "./chunks"
@@ -249,11 +249,12 @@ export function ThreadList({ selected, onOpen, onNew, onSettings, onInbox, wide,
                     Projects
                   </h2>
                   {groups.map((group) => (
-                    <ProjectGroup key={group.key} group={group} rowProps={rowProps} apexes={apexIds} placedByApex={placedByApex} onOpen={onOpen} />
+                    <ProjectGroup wide={wide} key={group.key} group={group} rowProps={rowProps} apexes={apexIds} placedByApex={placedByApex} onOpen={onOpen} />
                   ))}
                 </>
               ) : (
                 <FlatList
+                  wide={wide}
                   view={view}
                   threads={[...threads, ...unplaced]}
                   apexes={apexIds}
@@ -331,22 +332,55 @@ export function ThreadList({ selected, onOpen, onNew, onSettings, onInbox, wide,
   )
 }
 
+// Two phone screens of rows. Mounting the whole account also makes every tick of a working Thread redraw it.
+const ROWS_PER_BATCH = 32
+
+/** Keep the rows already reached for Back. Search and the Inbox still read the whole account. */
+function ThreadRows({ wide, threads, children }: { wide: boolean; threads: readonly WebThread[]; children: (thread: WebThread) => ReactNode }) {
+  const [limit, setLimit] = useState(ROWS_PER_BATCH)
+  const more = !wide && threads.length > limit
+  const next = useRef<HTMLButtonElement>(null)
+  useEffect(() => {
+    const button = next.current
+    if (!button || !more || !("IntersectionObserver" in window)) return
+    // Watch inside the scroller so the margin reaches beyond its clipping edge. Observe again after each batch,
+    // including when the next one still fits on screen. The button also works with a keyboard or a screen reader.
+    const watch = new IntersectionObserver((entries) => {
+      if (entries.some((entry) => entry.isIntersecting)) setLimit(limit + ROWS_PER_BATCH)
+    }, { root: button.closest(".web-scroll"), rootMargin: "0px 0px 640px" })
+    watch.observe(button)
+    return () => watch.disconnect()
+  }, [limit, more])
+  return (
+    <>
+      {(more ? threads.slice(0, limit) : threads).map(children)}
+      {more ? (
+        <li>
+          <button ref={next} type="button" className="web-project-row text-faint" onClick={() => setLimit(limit + ROWS_PER_BATCH)}>
+            Show more Threads
+          </button>
+        </li>
+      ) : null}
+    </>
+  )
+}
+
 type RowProps = Parameters<typeof ThreadRow>[0]
 
 /**
  * One project: its row (the project's tile and name, a tap folding its Threads away, a dot while folded if one needs
  * the person), its Threads with each Apex's Fins under it, and its Done Threads past three days as one "N done" line.
  */
-function ProjectGroup({ group, rowProps, apexes, placedByApex, onOpen }: { group: RailGroup; rowProps: (thread: WebThread) => RowProps; apexes: ReadonlySet<string>; placedByApex: ReadonlyMap<string, readonly WebThread[]>; onOpen: (thread: WebThread) => void }) {
+function ProjectGroup({ wide, group, rowProps, apexes, placedByApex, onOpen }: { wide: boolean; group: RailGroup; rowProps: (thread: WebThread) => RowProps; apexes: ReadonlySet<string>; placedByApex: ReadonlyMap<string, readonly WebThread[]>; onOpen: (thread: WebThread) => void }) {
   const closed = useFolds((state) => state.closedProjects.has(group.key))
   const doneShown = useFolds((state) => state.shownDone.has(group.key))
   const needs = group.threads.some((thread) => thread.standing === "waiting" && !thread.quietSince)
   const rows = (threads: readonly WebThread[]) =>
-    threads.map((thread) => (
+    <ThreadRows wide={wide} threads={threads}>{(thread) => (
       <li key={thread.id} data-flip-key={thread.id}>
         <ListedThread {...rowProps(thread)} made={apexes.has(thread.id)} placed={placedByApex.get(thread.id)} onOpenThread={onOpen} />
       </li>
-    ))
+    )}</ThreadRows>
   return (
     <section data-project-group={group.key || "chats"} aria-label={group.name} className="web-project">
       <button type="button" data-project-row aria-expanded={!closed} onClick={() => toggleFold("closedProjects", group.key)} className="web-project-row">
@@ -906,7 +940,8 @@ function ViewSwitch({ view, wide }: { view: ListView; wide: boolean }) {
  * every other Thread in the list's order, each led by its project's tile; newest first, every Thread so. Threads Done
  * for three days rest under one "N done" line at the foot.
  */
-function FlatList({ view, threads, apexes, rowProps, placedByApex, onOpen, onNewApex, rests }: {
+function FlatList({ wide, view, threads, apexes, rowProps, placedByApex, onOpen, onNewApex, rests }: {
+  wide: boolean
   view: Exclude<ListView, "project">
   threads: readonly WebThread[]
   apexes: ReadonlySet<string>
@@ -921,11 +956,11 @@ function FlatList({ view, threads, apexes, rowProps, placedByApex, onOpen, onNew
   const open = rest.filter((thread) => !rests(thread))
   const done = rest.filter(rests)
   const rows = (list: readonly WebThread[], flat: boolean) =>
-    list.map((thread) => (
+    <ThreadRows wide={wide} threads={list}>{(thread) => (
       <li key={thread.id} data-flip-key={thread.id}>
         <ListedThread {...rowProps(thread)} made={apexes.has(thread.id)} flat={flat && !apexes.has(thread.id)} projectShown placed={placedByApex.get(thread.id)} onOpenThread={onOpen} />
       </li>
-    ))
+    )}</ThreadRows>
   return (
     <>
       {view === "apexes" ? (

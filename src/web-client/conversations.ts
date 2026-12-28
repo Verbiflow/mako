@@ -17,6 +17,7 @@ import { OwnerUnavailableError } from "@mako/host/contracts/host-connection"
 import type { ListedSession } from "@mako/protocol/thread-listing"
 import { z } from "zod"
 import { JsonSchema } from "@mako/protocol/ids"
+import { answerLiveApproval } from "@/state/live-approvals"
 import { applyLiveBatch, hydrateLive, keepLivePages, listLive, previewKeptPage, unloadLive } from "@/state/live-recovery"
 import { keepPage, keptPage } from "./kept-pages"
 import { watchLiveResidency } from "@/state/live-residency"
@@ -517,6 +518,9 @@ export class WebConversations {
       if (acpStore.get().activeKey === conversation) acp.deactivate(personNow())
     }
   }
+
+  // A list card can only answer after peek has loaded the conversation. Keep live recovery out of the list bundle.
+  readonly answerLiveApproval = answerLiveApproval
 
   /**
    * Follows a Session that waits on the person without opening it: listed as `open` lists it, its owner's stream

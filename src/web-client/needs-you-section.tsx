@@ -3,7 +3,6 @@ import { ChevronRightIcon, CheckIcon, XIcon } from "lucide-react"
 import { bareCommand } from "@mako/sessions/tool-identity"
 import { useExit } from "@/components/ui/exit-motion"
 import { useAcp } from "@/state/acp-state"
-import { answerLiveApproval } from "@/state/live-approvals"
 import { formatRelative } from "@/lib/format"
 import { ProjectAvatar } from "@/components/rail/rail-avatars"
 import { StatusDot } from "@/components/rail/status-dot"
@@ -192,6 +191,7 @@ function usePeek(session: WebSession, on: boolean): void {
  * it, and the card leaves once the Thread stops waiting; refused, it's there to answer again.
  */
 export function NeedCard({ thread, peek, onOpen }: { thread: WebThread; peek: boolean; onOpen: () => void }) {
+  const client = useWebClient()
   const session = waitingSession(thread)
   const conversation = session.row.conversation
   usePeek(session, peek)
@@ -212,7 +212,7 @@ export function NeedCard({ thread, peek, onOpen }: { thread: WebThread; peek: bo
     if (answers.kind === "open" || sent) return
     setSent(choice.label)
     noteAnswered()
-    void answerLiveApproval(conversation, answers.id, choice.response).then((taken) => {
+    void client.conversations().then((conversations) => conversations.answerLiveApproval(conversation, answers.id, choice.response)).then((taken) => {
       if (!taken) setSent(undefined)
     })
   }
