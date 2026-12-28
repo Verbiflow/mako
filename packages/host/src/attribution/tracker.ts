@@ -2052,7 +2052,7 @@ export class LaptopTracker implements AttributionTracker {
       if (change.before === undefined || change.after === undefined) continue
       for (const { call, effect } of found) {
         if (!withinCall(call, entry.changedAt, this.now())) continue
-        const claimed = claim([effect], change)
+        const claimed = claim([effect], change, call.status)
         if (!claimed?.proven) continue
         this.reauthor(entry.seq, { certainty: "exact", author: callAuthor(call), effect: claimed.effect })
         count++
@@ -2087,7 +2087,11 @@ export class LaptopTracker implements AttributionTracker {
       return changedAt !== undefined && (call.startedAt === undefined || changedAt >= call.startedAt - LEAD_MS)
     }
     const claimedBy = new Map<number, ReportedCall>()
-    for (const { call, effect } of found) for (const line of writtenLines(effect, current)) if (eligible(line, call)) claimedBy.set(line, call)
+    for (const { call, effect } of found) {
+      // A failed call may have written a whole version (checked above), but shared lines alone cannot prove it ran.
+      if (call.status === "failed") continue
+      for (const line of writtenLines(effect, current)) if (eligible(line, call)) claimedBy.set(line, call)
+    }
     const byCall = new Map<ReportedCall, Set<number>>()
     for (const [line, call] of claimedBy) byCall.set(call, (byCall.get(call) ?? new Set()).add(line))
     let count = 0
