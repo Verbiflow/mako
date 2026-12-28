@@ -9,7 +9,7 @@ import { NeedsRow, SettledLine, ShiverCard, ShiverLineRow } from "@/components/v
 import { FinReports } from "@/components/transcript/fin-report"
 import { TranscriptSourceContext } from "@/components/transcript/source-context"
 import { APEX_CONVERSATION, APEX_THREAD, APEX_TITLE, apexFin, apexFins, apexSnapshot, apexSummaries, benchApexes } from "@/dev/mock-apex-thread"
-import { buildRows } from "@/lib/shiver-rows"
+import { buildRows, shiverRowKey } from "@/lib/shiver-rows"
 import { stopFins } from "@/state/live-stop"
 import { acpStore, threadChildren } from "@/state/acp-state"
 import { answerFin, personAsks } from "@/state/fin-asks"
@@ -71,6 +71,21 @@ const rank = (group: ChildGroup) => CHILD_GROUPS.indexOf(group)
 opened.forEach((row, index) => index && assert.ok(rank(row.group) >= rank(opened[index - 1]!.group), `row ${index} (${row.group}) follows ${opened[index - 1]!.group}`))
 assert.equal(opened[0]!.group, "needs", "a need stands first")
 assert.equal(opened.filter((row) => row.group === "idle").length, 1, "the idle Fin stands under Idle, not Done")
+
+// Both Idle and Done can appear on either side of the fold. Reordering live rows must leave each heading intact.
+{
+  const waiting = apexFin(0, { kind: "idle", waitingOn: [{ kind: "pull-request", ref: "you/mako#368", repository: "you/mako", number: 368, until: "checks" }] })
+  const landing = apexFin(1, { kind: "ended", outcome: "done" })
+  landing.child!.landing = { pull: "#371", phase: "queued" }
+  const fins = [waiting, apexFin(2, { kind: "idle" }), landing, apexFin(3, { kind: "ended", outcome: "done" })]
+  const expanded = buildRows(fins, true)
+  assert.deepEqual(expanded.flatMap(row => row.kind === "heading" ? [row.group] : []), ["idle", "done", "idle", "done"])
+  const keys = expanded.map(shiverRowKey)
+  assert.equal(new Set(keys).size, keys.length, "no heading shares a React key or measurement")
+  const working = apexFin(4, { kind: "working" })
+  assert.deepEqual(buildRows([working, ...fins], true).slice(2).map(shiverRowKey), keys)
+  assert.deepEqual(buildRows(fins, false).map(shiverRowKey), keys.slice(0, 5))
+}
 
 // A finished Fin whose pull request Mako is landing stays listed, says so in place of its line, and offers Cancel without
 // a hover, on a phone too; once GitHub is merging it's too late, and Cancel is gone.
