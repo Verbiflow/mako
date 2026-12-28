@@ -1,4 +1,3 @@
-import type { ReclaimResult } from "./storage.js"
 import { readFileSync } from "node:fs"
 import { z } from "zod"
 import { ColdStateSchema, type ColdOutcome, type HeldQuery } from "@mako/sessions/scoped-uploads"
@@ -7,6 +6,7 @@ import { hostWarn, logOutcome } from "../base/host-log.js"
 import { publishFile } from "../base/published-files.js"
 import { syncArea } from "../base/sync-areas.js"
 import type { ReclaimItem } from "../contracts/storage.js"
+import { PartialReclaim, type ReclaimResult } from "./storage.js"
 
 /** The account verifies one Session at a time. A Thread can have many Sessions. */
 const PASS_SESSIONS = 3
@@ -280,7 +280,7 @@ export class ColdRecords {
     const bytes = went.reduce((total, each) => total + each.bytes, 0)
     const kept = sessions.length - went.length
     logOutcome({ area: "cold-records", op: "move records", outcome: "ok", ids: { thread }, fields: { sessions: went.length, bytes, kept } })
-    return kept ? { removedBytes: bytes, keptReason: why } : true
+    return kept ? new PartialReclaim(bytes, why) : true
   }
 
   /** A short slice while a backlog remains, at most one new round per hour. */
@@ -362,8 +362,9 @@ export class ColdRecords {
       if (!session) continue
       attempted++
       const result = await this.#take(thread, [session], beforeMs, days, true)
-      this.#verdicts.set(key, typeof result !== "string" ? { thread, state: "evicted", at: this.#now() } : { thread, state: "kept", why: result, at: this.#now() })
-      if (typeof result !== "string") went.add(thread)
+      const evicted = result === true || result instanceof PartialReclaim
+      this.#verdicts.set(key, evicted ? { thread, state: "evicted", at: this.#now() } : { thread, state: "kept", why: result, at: this.#now() })
+      if (evicted) went.add(thread)
       else logOutcome({ area: "cold-records", op: "move records", outcome: "skipped", reason: "kept", ids: { thread, session: session.nativeId }, fields: { why: result } })
     }
     await this.#save()

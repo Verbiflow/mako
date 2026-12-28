@@ -111,7 +111,17 @@ export interface HarnessStorage {
 }
 
 /** A grouped item can lose some Sessions before another one must stay. */
-export type ReclaimResult = true | string | { removedBytes: number; keptReason: string }
+export class PartialReclaim {
+  readonly removedBytes: number
+  readonly keptReason: string
+
+  constructor(removedBytes: number, keptReason: string) {
+    this.removedBytes = removedBytes
+    this.keptReason = keptReason
+  }
+}
+
+export type ReclaimResult = true | string | PartialReclaim
 
 /**
  * A store of Mako's whose folders belong to Threads, projects or turns, and which knows when each is expendable
@@ -307,12 +317,11 @@ export class MakoStorage {
       for (const item of items) {
         const result = results.get(item.id) ?? "Its store is unavailable on this host."
         if (result === true) outcome.removed.push(item)
-        else if (typeof result === "string") outcome.kept.push({ ...item, class: "keep", reason: result })
-        else {
+        else if (result instanceof PartialReclaim) {
           // Keep the original item in the plan. Only the completed part counts toward freed space.
           outcome.removed.push({ ...item, id: `${item.id}:removed`, bytes: result.removedBytes })
           outcome.kept.push({ ...item, class: "keep", bytes: null, reason: result.keptReason })
-        }
+        } else outcome.kept.push({ ...item, class: "keep", reason: result })
       }
     }
     for (const path of outcome.removed.flatMap((item) => item.parts ?? [item.path])) this.#sizes.delete(path)
