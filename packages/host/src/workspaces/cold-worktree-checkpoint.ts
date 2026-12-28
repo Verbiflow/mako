@@ -90,8 +90,7 @@ export function ignoredEntries(git: Git, path: string): Promise<string[]> {
   return listing(git, path, ["--ignored", "--directory"])
 }
 
-/** An exclusion from the checkpoint is a reason to keep the checkout, even after a move aside. */
-async function ignoredFiles(git: Git, { path }: Repository, outputs: readonly string[]): Promise<string[]> {
+export async function verifyRetiringIndex(git: Git, path: string): Promise<void> {
   // A gitlink represents a commit, never the files in its working directory.
   // Git add also skips assume-unchanged and sparse entries. Keep those checkouts.
   for (const item of await listing(git, path, ["--stage", "-v"])) {
@@ -99,6 +98,11 @@ async function ignoredFiles(git: Git, { path }: Repository, outputs: readonly st
     if (item.startsWith("M ")) throw new MoveCheckpointError("conflicts", "Resolve the Git conflicts before retiring this checkout.")
     if (!item.startsWith("H ") || item.startsWith("H 160000 ")) throw changed()
   }
+}
+
+/** An exclusion from the checkpoint is a reason to keep the checkout, even after a move aside. */
+async function ignoredFiles(git: Git, { path }: Repository, outputs: readonly string[]): Promise<string[]> {
+  await verifyRetiringIndex(git, path)
   const own = await ignoredEntries(git, path)
   if (own.some((entry) => rebuildable(entry, outputs))) throw changed()
   await checkIgnored(path, own)

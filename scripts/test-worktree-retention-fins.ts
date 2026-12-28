@@ -1,7 +1,7 @@
 import "./lib/scratch-git.mjs"
 import assert from "node:assert/strict"
 import { existsSync } from "node:fs"
-import { mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, utimes, writeFile } from "node:fs/promises"
+import { mkdir, mkdtemp, readFile, realpath, rename, rm, utimes, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { mock } from "node:test"
@@ -305,7 +305,7 @@ try {
     // Its project gone: said exactly, nothing changed, the record kept; back once the project is.
     await git.output(worktree, ["checkout", "-q", "fin/labels"])
     await retire()
-    assert.deepEqual(await readdir(join(root, "worktree", "mako", "trash")), [], "Git has released the project before it moves")
+    assert.equal((await git.output(repo, ["worktree", "list", "--porcelain"])).includes("refs/heads/fin/labels"), false, "Git released the retired branch")
     await rename(repo, `${repo}.moved`)
     const gone = await service.restoreRetired(worktree)
     assert.deepEqual(gone, { kind: "failed", path: worktree, why: localWords(`its project, ${repo}, isn't a repository on this Mac anymore: it was moved or deleted.`), project: repo })
