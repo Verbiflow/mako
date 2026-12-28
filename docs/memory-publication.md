@@ -43,7 +43,10 @@ the host do not trigger this cleanup. Conflicts, including late edits, stay priv
 reviewed and may still include forgotten words. A late write through the old file descriptor changes that copy.
 Rotation checks the contents before unlink and again through the open handle
 afterward. If the digest changes, it preserves the edited bytes and stops. Compare and move the edited copy
-to safety before retrying. The protection lasts one generation. A descriptor still open
+to safety before retrying. An exception after unlink can still be handled through the open descriptor.
+A process kill, power loss or read failure between the final unlink and durable rescue
+can lose an edit made after the last digest check. Filesystems here have no atomic
+operation to unlink only if the contents still match. The protection lasts one generation. A descriptor still open
 through another rotation can outlive the last link to its file.
 
 The host assumes its private transaction names and parent directories are under its control.

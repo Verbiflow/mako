@@ -88,20 +88,26 @@ function discard(root: string, path: string, digest: string) {
   const fd = openSync(path, "r")
   let bytes: Buffer
   try {
-    rmSync(path)
+    try {
+      rmSync(path)
+    } catch (error) {
+      // An exception can arrive after the entry vanished. The handle is then our last copy.
+      if (lstatSync(path, { throwIfNoEntry: false })) throw error
+    }
     bytes = readFileSync(fd)
   } finally {
     closeSync(fd)
   }
   if (createHash("sha256").update(bytes).digest("hex") !== digest) {
-    publishFileSync(path, bytes, exclusive)
+    publishFileSync(path, bytes, { ...exclusive, foreignFolder: true })
     throw conflict()
   }
 }
 
 function clearRetired(root: string, folder: string, prefix: string) {
   for (const name of readdirSync(folder)) {
-    if (name.startsWith(prefix)) discard(root, join(folder, name), name.slice(prefix.length))
+    const digest = name.slice(prefix.length)
+    if (name.startsWith(prefix) && /^[a-f0-9]{64}$/.test(digest)) discard(root, join(folder, name), digest)
   }
 }
 
