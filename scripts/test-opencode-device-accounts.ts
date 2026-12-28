@@ -56,28 +56,38 @@ try {
   assert.equal(entry.kind, "key")
   assert.deepEqual(Object.keys(entry.signIn.payload), ["savedApiKey"])
   assert.ok(!JSON.stringify(await owner.capability.listAccounts(null)).includes(key))
-  const row = (await owner.accounts.list()).find(account => account.name === entry.account)
+  const row = (await owner.accounts.list()).find(account => account.source === "mako")
   assert.ok(row)
+  const name = row.name
   const choice = finLogin(row)
   assert.ok(choice)
   const oldId = createHash("sha256").update(JSON.stringify(["opencode", "key", key])).digest("hex")
-  assert.ok(!JSON.stringify(entries).includes(oldId) && !choice.includes(oldId))
+  assert.ok(entry.id === oldId, "the sealed entry must pass the older receiver’s digest check")
+  assert.ok(!JSON.stringify([await owner.accounts.catalog(), choice, entry.account]).includes(oldId))
+  assert.ok(entry.account.startsWith("shared.") && entry.account.endsWith("." + name))
+  const prior = [{ ...entry, account: name }]
+  for (const account of ["shared.", "shared.wrong." + name, entry.account + ".extra", "shared." + randomUUID() + ".default"]) {
+    assert.equal(await peer.sync.apply([{ ...entry, account }]), false)
+  }
+  assert.equal(await peer.sync.apply([{ ...entry, id: randomUUID() }]), false)
   assert.equal(await peer.accounts.finLoginName("opencode", choice), undefined)
   const overrides: Record<string, string>[] = [{ provider: "openai" }, { path }, { server: "https://example.com" }]
   for (const extra of overrides) {
     assert.equal(await peer.sync.apply([{ ...entry, signIn: { ...entry.signIn, payload: { ...entry.signIn.payload, ...extra } } }]), false)
   }
   // An older owner publishes a digest. It cannot authorize a saved choice until the new owner proves continuity.
-  assert.ok(await peer.sync.apply([{ ...entry, id: oldId }]))
+  assert.ok(await peer.sync.apply(prior))
+  await peer.accounts.select("opencode", name)
   assert.equal(await peer.accounts.finLoginName("opencode", choice), undefined)
   assert.ok(await peer.sync.apply(entries))
-  assert.equal(await peer.accounts.finLoginName("opencode", choice), entry.account)
-  assert.equal(await peer.sync.apply(entries), false)
-  assert.equal(await peer.root.readSelection("opencode"), null)
+  for (const snapshot of [entries, prior, entries]) {
+    assert.equal(await peer.sync.apply(snapshot), false, "upgrading and downgrading must preserve the mirror in place")
+    assert.equal(await peer.accounts.finLoginName("opencode", choice), name)
+    assert.equal(await peer.root.readSelection("opencode"), name)
+    assert.ok(!JSON.stringify(await peer.accounts.catalog()).includes(oldId))
+  }
   assert.equal((await peer.sync.list()).length, 0)
   await assert.rejects(peer.accounts.select("opencode", "openai"))
-  const name = entry.account
-  await peer.accounts.select("opencode", name)
   const base = { OPENCODE_DB: path, OPENCODE_AUTH_CONTENT: file, OPENCODE_API_KEY: randomUUID() }
   const live = await peer.accounts.launch("opencode", base, { holder: { kind: "run" } })
   assert.ok(live.hold)
@@ -109,10 +119,11 @@ try {
   const replacement = randomUUID()
   assert.equal(await restarted.sync.apply([{ ...entry, signIn: { ...entry.signIn, payload: { savedApiKey: replacement } } }]), false)
   assert.equal(await restarted.accounts.finLoginName("opencode", choice), undefined)
-  await owner.capability.addApiKey!(entry.account, replacement)
+  await owner.capability.addApiKey!(name, replacement)
   assert.equal(await owner.accounts.finLoginName("opencode", choice), undefined)
   const changed = await owner.sync.list()
   assert.ok(changed.length === 1 && changed[0]?.id !== entry.id)
+  assert.equal(await restarted.sync.apply([{ ...changed[0]!, account: entry.account }]), false, "a valid new digest cannot reuse the old login ID")
   assert.ok(await restarted.sync.apply(changed))
   assert.equal(await restarted.accounts.finLoginName("opencode", choice), undefined)
   console.log("OpenCode device keys, terminal isolation, selection and held withdrawal passed")

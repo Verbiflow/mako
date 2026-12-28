@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { randomUUID } from "node:crypto"
+import { createHash, randomUUID } from "node:crypto"
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import { syncBuiltinESMExports } from "node:module"
 import os from "node:os"
@@ -172,13 +172,22 @@ else process.exit(1)
   const entries = await source.sync().list()
   assert.equal(entries.length, 15)
   for (const entry of entries) {
-    if (entry.kind !== "chain" || entry.harness === "antigravity") assert.match(entry.id, /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/)
+    if (entry.kind !== "chain" || entry.harness === "antigravity") {
+      assert.match(entry.account, /^shared\.[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}\./)
+      const capability = source.registry.get(entry.harness)
+      assert.ok(capability?.mode === "selectable")
+      const payload = entry.signIn.payload
+      const principal = payload.savedApiKey ?? capability.deviceAccounts?.identity(payload)?.principal
+      assert.ok(principal && createHash("sha256").update(JSON.stringify([entry.harness, entry.kind, principal])).digest("hex") === entry.id,
+        "an older receiver can verify the sealed entry")
+    }
     assert.ok(!("renewalFingerprint" in entry))
   }
   const catalog = await source.accounts.list()
   assert.equal(catalog.find(item => item.harness === "opencode" && item.name === "default")?.portableIdentity, undefined)
   const choices = entries.map(entry => {
-    const name = entry.account.startsWith("saved-") ? "default" : entry.account
+    const slot = entry.account.replace(/^shared\.[^.]+\./, "")
+    const name = slot === "saved" ? "default" : slot
     const row = catalog.find(item => item.harness === entry.harness && item.name === name)
     assert.ok(row)
     const choice = finLogin(row)
