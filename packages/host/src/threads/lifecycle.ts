@@ -142,8 +142,12 @@ export class ThreadLifecycle {
       if (row.session.status === "starting" || row.session.status === "running" || row.waitingOn ||
           busyFins(row.children) || live.blocksArchive(row.session.id)) throw new Error(ARCHIVE_BUSY)
       if (row.threadPath) paths.add(row.threadPath)
+      for (const path of row.nativePaths ?? []) paths.add(path)
     }
-    if (ref?.active || native.list().some(request => paths.has(request.input.path) && (request.status === "dispatching" || request.status === "queued"))) throw new Error(ARCHIVE_BUSY)
+    if (ref?.active) throw new Error(ARCHIVE_BUSY)
+    if (!paths.size) return
+    for (const request of native.list())
+      if (paths.has(request.input.path) && (request.status === "dispatching" || request.status === "queued")) throw new Error(ARCHIVE_BUSY)
     for (const path of paths) {
       const activity = external(path)
       if (nativeToken(path) || activity === "active" || activity === "needs-input") throw new Error(ARCHIVE_BUSY)
@@ -155,18 +159,11 @@ export class ThreadLifecycle {
     const owner = this.owner(command.target, false, rows)
     const ref = this.ref(command.target)
     if (command.archived) this.assertIdle(command.target, owner, ref, rows)
-    const keys = this.keys(command.target)
-    const receipt = this.dependencies.archives.set(
-      command,
-      keys,
-      ref
-    )
-    if (owner)
-      this.dependencies.live.setArchived(
-        owner.session.id,
-        keys.some((key) => receipt.keys.includes(key))
-      )
-    if (command.archived && keys.some(key => receipt.keys.includes(key))) this.dependencies.archivedThread?.(this.identity(command.target))
+    const keys = this.keys(command.target, ref)
+    const receipt = this.dependencies.archives.set(command, keys, ref)
+    const hidden = keys.some(key => receipt.keys.includes(key))
+    if (owner) this.dependencies.live.setArchived(owner.session.id, hidden)
+    if (command.archived && hidden) this.dependencies.archivedThread?.(this.identity(command.target))
     return receipt
   }
 
