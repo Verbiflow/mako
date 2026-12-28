@@ -40,7 +40,7 @@ function compactLevel(fits: (level: number) => boolean, max: number): number {
  * Whatever still overflows scrolls, and `data-overflow` names the hidden
  * edge for the fade.
  */
-/** The composer's control row: the model and its reasoning are never shortened, so nothing gives way. */
+/** The composer's control row: wrapping and label widths are handled in CSS. */
 export const ROUTING_COMPACT_LEVELS = 0
 
 /** The status line under the composer: where it runs and the access drop to their glyphs first, then the branch. */
