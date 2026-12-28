@@ -873,8 +873,14 @@ export class ThreadWorktreeService {
       entries.some(entry => entry.index || entry.conflicted) && "staged or conflicted changes",
       entries.some(entry => entry.worktree) && "unstaged changes",
     ].filter(Boolean).join(" and ")
-    const description = `${head.branch ?? "detached HEAD"} at ${head.oid} with ${changes || "a clean index and tracked files"}`
-    return { dir, branch: head.branch, tip: head.oid, dirty: entries.length > 0, description }
+    // Porcelain also spells a real branch named "(detached)" this way.
+    let branch = head.branch
+    if (branch === null) {
+      const ref = await this.git.run({ cwd: member.path, args: ["symbolic-ref", "--quiet", "HEAD"], codes: [1], read: true })
+      if (ref.code === 0) branch = ref.stdout.toString("utf8").trim().replace(/^refs\/heads\//, "")
+    }
+    const description = `${branch ?? "detached HEAD"} at ${head.oid} with ${changes || "a clean index and tracked files"}`
+    return { dir, branch, tip: head.oid, dirty: entries.length > 0, description }
   }
 
   /**

@@ -449,9 +449,12 @@ assert.equal(git(switchApi, "branch", "--show-current"), "fin/second")
 assert.equal(git(switchApi, "status", "--porcelain"), "D  return.txt")
 git(switchApi, "restore", "--source=HEAD", "--staged", "--worktree", "return.txt")
 
-git(switchApi, "switch", "-c", "other-owner")
-await assert.rejects(collisionMove("wrong-owner"), /other-owner/)
-git(switchApi, "switch", "fin/second")
+for (const owner of ["other-owner", "(detached)"]) {
+  git(switchApi, "switch", "-c", owner)
+  await assert.rejects(collisionMove("wrong-owner"), (error: Error) => error.message.includes(owner))
+  assert.equal(git(switchApi, "branch", "--show-current"), owner)
+  git(switchApi, "switch", "fin/second")
+}
 const savedApi = join(root, "saved-api")
 renameSync(switchApi, savedApi)
 try {
