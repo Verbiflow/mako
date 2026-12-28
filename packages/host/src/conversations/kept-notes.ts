@@ -33,7 +33,7 @@ function fingerprint(note: SharedNote): string {
   return createHash("sha256").update(JSON.stringify([note.kind, note.at, note.by, note.text])).digest("hex")
 }
 
-const ReminderState = z.object({
+const ReminderState = z.lazy(() => z.object({
   harness: z.string().optional(),
   heardOf: z.enum(["said", "seen"]).optional(),
   pending: z.object({
@@ -42,7 +42,7 @@ const ReminderState = z.object({
     lines: z.array(z.string()),
     attempt: z.string().optional(),
   }).optional(),
-})
+}))
 
 interface RecordOfLoss {
   path: string
@@ -71,7 +71,7 @@ export class KeptNotes {
     try {
       record.state = ReminderState.parse(JSON.parse(readFileSync(path, "utf8")))
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
+      if (!(error instanceof Error && "code" in error && error.code === "ENOENT")) {
         hostWarn("agents", "could not read a Thread's reminder state", { thread })
         return undefined
       }
