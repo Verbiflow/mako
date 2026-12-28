@@ -222,6 +222,8 @@ export class CopyReader {
   readonly #held = new Map<string, Held>()
   readonly #reading = new Map<string, { answer: Promise<HeldCopy | null>; minimum?: number }>()
   #writing = Promise.resolve()
+  readonly #saving = new Map<string, Promise<void>>()
+  readonly #restoring = new Set<Set<string>>()
   readonly #checks = new Map<string, BackgroundCheck>()
   readonly #reads = new Map<string, CopyRead>()
 
@@ -275,6 +277,9 @@ export class CopyReader {
       const hashes = currentVersions(unit.versions).flatMap(versionChunks)
       if (!hashes.length || hashes.length > 16_384) return null
       // What it reads is kept, under the store's bounds, so the next open reads only what changed.
+      // A scan must still publish after any earlier restore of this Session.
+      const saving = this.#saving.get(key)
+      if (saving) await saving.catch(() => undefined)
       await this.#publish(() => this.#keep(key, this.#manifestOf(head.through, currentVersions(unit.versions)), true))
       const { chunks } = await this.#chunks(remote, [hashes[0]!])
       const first = chunks.get(hashes[0]!)!
@@ -395,18 +400,41 @@ export class CopyReader {
     copy.counting(undefined)
     if (check && this.#checks.get(key) !== check) return null
     this.#remember(key, { copy, readAt: this.#now() })
-    const writing = this.#publish(async () => {
-      // Another Session may evict the previous version during ready(). Check after
-      // downloading, with no other local eviction between the check and publication.
-      if (held && (await this.#store.manifest(key))?.chunks !== held.manifest.chunks) await copy.restore(this.#store)
-      await this.#keep(key, { ...manifest, readAt: this.#now() })
-    })
+    const writing = this.#save(key, manifest, copy, held)
+    this.#saving.set(key, writing)
     if (check) check.writing = writing
-    await writing
+    try {
+      await writing
+    } finally {
+      this.#saving.delete(key)
+    }
     const read: CopyRead = { device, harness, nativeId, via, through: manifest.through, size: manifest.size, chunks: copy.chunkCount, fetched: fetched.chunks, fetchedBytes: fetched.bytes, ms: this.#now() - began, at: this.#now(), ...trace.correlationId && { correlationId: trace.correlationId }, ...error && { error } }
     this.#reads.set(key, read)
     this.#log(via === "kept" ? "warn" : "info", via === "kept" ? "a copy was read from what this device kept: the account didn't answer" : "a copy was read", { ...read })
     return copy
+  }
+
+  async #save(key: string, manifest: CopyManifest, copy: HeldCopy, held: HeldCopy | null | undefined): Promise<void> {
+    const keep = () => this.#keep(key, { ...manifest, readAt: this.#now() })
+    let dropped: Set<string> | undefined
+    await this.#publish(async () => {
+      // Check after downloading. Another Session could have evicted the shared prefix.
+      if (!held || (await this.#store.manifest(key))?.chunks === held.manifest.chunks) return keep()
+      dropped = new Set()
+      this.#restoring.add(dropped)
+    })
+    if (!dropped) return
+    try {
+      // Thousands of writes can run alongside other opens. Only redo chunks that
+      // an intervening eviction could have removed, this time under the queue.
+      await copy.restore(this.#store)
+      await this.#publish(async () => {
+        if (dropped?.size) await copy.restore(this.#store, dropped)
+        await keep()
+      })
+    } finally {
+      this.#restoring.delete(dropped)
+    }
   }
 
   #manifestOf(through: number, versions: ReturnType<typeof currentVersions>): CopyManifest {
@@ -483,6 +511,7 @@ export class CopyReader {
     if (!going.length && !orphans.length) return
     const named = new Set(staying.flatMap((kept) => versionChunks(kept)))
     const dropped = new Set([...all.filter(([each]) => going.includes(each)).flatMap(([, kept]) => versionChunks(kept)), ...orphans].filter((hash) => !named.has(hash)))
+    for (const removed of this.#restoring) for (const hash of dropped) removed.add(hash)
     await this.#store.forget(going, [...dropped])
   }
 
@@ -586,12 +615,13 @@ export class HeldCopy {
   }
 
   /** Restores only chunks this view already holds, including when the account is offline. */
-  async restore(store: CopyStore): Promise<void> {
+  async restore(store: CopyStore, only?: ReadonlySet<string>): Promise<void> {
     for (let start = 0; start < this.#bodies.length; start += FILL_CHUNKS) {
       const chunks = new Map<string, Uint8Array>()
       for (let i = start; i < Math.min(start + FILL_CHUNKS, this.#bodies.length); i++) {
         const body = this.#bodies[i]
-        if (body) chunks.set(this.#hashes[i]!, body)
+        const hash = this.#hashes[i]!
+        if (body && (!only || only.has(hash))) chunks.set(hash, body)
       }
       if (chunks.size) await store.keepChunks(chunks)
     }
