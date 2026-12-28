@@ -1,5 +1,7 @@
+import { execFileSync } from "node:child_process"
+import { ensurePrivateDirectory } from "@mako/host/base/private-directory"
 import assert from "node:assert/strict"
-import { lstat, mkdir, mkdtemp, readlink, rename, rm, symlink, writeFile } from "node:fs/promises"
+import { chmod, lstat, mkdir, mkdtemp, readlink, rename, rm, symlink, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { hostCommand } from "@mako/host/base/host-command"
@@ -70,7 +72,7 @@ try {
     await rm(from)
   }
   const privateFolder = join(root, "private")
-  await mkdir(privateFolder)
+  await ensurePrivateDirectory(privateFolder, "test claim")
   const directory = await lstat(privateFolder, { bigint: true })
   const held = join(privateFolder, "entry")
   await symlink(join(root, "missing-target"), held, "junction")
@@ -81,11 +83,27 @@ try {
   await assert.rejects(claimFiles.unlink(held, link, directory))
   assert((await lstat(join(root, "entry"))).isFile())
   const retained = join(root, "old-private", "entry")
+  const moved = join(root, "old-private")
+  if (process.platform !== "win32") {
+    await chmod(moved, 0o777)
+    await assert.rejects(claimFiles.unlink(retained, link, directory))
+    assert((await lstat(retained)).isSymbolicLink())
+    await chmod(moved, 0o700)
+  }
+  if (process.platform === "darwin") {
+    execFileSync("/bin/chmod", ["+a", "everyone allow add_file", moved])
+    await assert.rejects(claimFiles.unlink(retained, link, directory))
+    assert((await lstat(retained)).isSymbolicLink())
+    execFileSync("/bin/chmod", ["-N", moved])
+  }
   await claimFiles.unlink(retained, link, directory)
   await assert.rejects(lstat(retained), { code: "ENOENT" })
   await writeFile(retained, "writer")
   await assert.rejects(claimFiles.unlink(retained, link, directory))
   assert((await lstat(retained)).isFile())
+  const marker = await lstat(retained, { bigint: true })
+  await writeFile(retained, "changed marker")
+  await assert.rejects(claimFiles.unlink(retained, marker, directory))
   await claimFiles.unlink(retained, await lstat(retained, { bigint: true }), directory)
   await assert.rejects(lstat(retained), { code: "ENOENT" })
   await mkdir(from)
