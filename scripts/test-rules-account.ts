@@ -5,7 +5,7 @@ import { heavy } from "@mako/host/base/heavy-packages"
 import { memorySecrets } from "@mako/host/base/secrets"
 import { memoryAccountEventCursors } from "@mako/host/usage/account-event-cursor"
 import { CloudAccounts } from "@mako/host/usage/cloud-account"
-import { mkdtemp, rm } from "node:fs/promises"
+import { mkdtemp, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { rulesForProject, type AccountRules, type AccountRulesAnswer } from "@mako/protocol/account-rules"
@@ -77,9 +77,15 @@ try {
   assert.equal(Object.keys(second.file.folders).length, 1, "a project with no folder here waits in the account")
   console.log("ok  another Mac takes them into its own clone's folder; a project it hasn't opened waits")
 
+  // An older build can silently evict a lesson before an upgrade, even with an interrupted PATCH.
+  second.file.memories.splice(0)
+  await second.follow.follow()
+  assert.equal(second.file.memories.length, 1, "a missing lesson without a removal record comes back from the account")
+
   // A later edit wins wherever it was made, and a removal stays removed.
   second.file.you = "Answer in full."
   second.file.youAt = 2_100
+  second.file.removedMemories = ["m-first"]
   second.file.memories.splice(0)
   clock = 2_200
   await second.follow.follow()
@@ -87,6 +93,7 @@ try {
   assert.equal(first.file.you, "Answer in full.")
   assert.equal(first.file.memories.length, 0, "a lesson forgotten on one Mac is forgotten on the other")
   assert.equal(account.rules["memory:m-first"]?.value, null)
+  assert.match(account.rules["memory:m-first"]!.op, /^forget:/)
   console.log("ok  a later edit wins on every Mac, and a forgotten lesson stays forgotten")
 
   // The same topic saved apart on both Macs: one lesson stays, the one confirmed last.
@@ -342,6 +349,30 @@ try {
   await follower().keepTrust(folder, "example")
   assert.equal(writes.length, granted, "an approval cannot cross a switch during repository discovery")
   console.log("ok  a local harness's path trust is not an approval from another account")
+  scope = { ...a, account: "retention" }
+  const saved = local.saveMemory({ scope: "you", topic: "Seed", lesson: "Initial." })
+  assert.ok("file" in saved)
+  await writeFile(saved.file, Array.from({ length: 61 }, (_, i) => `## Rule ${i}\n\nFixture ${i}.\n`).join("\n"))
+  await twice()
+  const topics = layers().memories
+  assert.equal(topics.length, 61)
+  const firstId = topics.find((item) => item.topic === "Rule 0")!.id
+  const lastId = topics.find((item) => item.topic === "Rule 60")!.id
+  local.saveMemory({ scope: "you", topic: "Rule 60", lesson: "Edited." })
+  await twice()
+  assert.ok(held.get(owner())?.[`memory:${firstId}`]?.value)
+  offline = true
+  assert.ok(local.forgetMemory(firstId))
+  await follower().follow()
+  offline = false
+  await twice()
+  assert.equal(held.get(owner())?.[`memory:${firstId}`]?.value, null)
+  await writeFile(saved.file, "")
+  await twice()
+  assert.equal(held.get(owner())?.[`memory:${lastId}`]?.value, null)
+  assert.equal(local.personRulesFile()?.removedMemories, undefined)
+  console.log("ok  editing above 60 retains every topic, offline Forget and Markdown removals still sync")
+
   await delayedRefusal()
   console.log("ok  a delayed refusal cannot resend rules with the next enrollment")
 } finally {
