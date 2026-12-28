@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { randomUUID } from "node:crypto"
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs"
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { LOSS_HEAD, notesAfterLoss, parseSharedNotes, withSharedNotes } from "@mako/host/contracts/shared-notes"
@@ -163,7 +163,7 @@ try {
   const requests = ["Keep the old exports until the spring.", "Go on over there with the exports."].map((text, index): LiveRequest => ({ id: `r${index}`, text, attachments: [], status: index ? "dispatching" : "completed", createdAt: index, actor: { kind: "person", principal: PrincipalIdSchema.parse(randomUUID()) } }))
   const notes = new LeadNotes(join(root, "moved"))
   const thread = randomUUID()
-  const restart = () => new KeptNotes({ notes, threadOf: () => thread, snapshot: () => ({ requests, session: { status: "running", nativeRunId: "run" } }), ledBy: () => false, pullsOf: () => [], now: () => 1 })
+  const restart = (target = thread) => new KeptNotes({ notes, threadOf: () => target, snapshot: () => ({ requests, session: { status: "running", nativeRunId: "run" } }), ledBy: () => false, pullsOf: () => [], now: () => 1 })
   const request = requests[1]!
   const running = (attemptId: string) => {
     request.nativeRun = { bindingId: "b", runId: "run" }
@@ -227,6 +227,33 @@ try {
   requests.push({ ...requests[0]!, id: "repeat" })
   restart().prompted("c", "codex")
   assert.match(restart().take("c", "repeat")!, /old exports/, "a new request can say the same thing")
+
+  // Every processed request counts, even if the file kept only the most recent lines or folded duplicates.
+  const history = randomUUID()
+  const original = requests[0]!
+  requests.length = 0
+  for (let i = 0; i < 120; i++)
+    requests.push({ ...original, id: String(i), createdAt: i * 1000, text: `Please remember instruction number ${i}` })
+  restart(history).prompted("c", "claude")
+  for (const harness of ["codex", "claude", "codex"]) {
+    restart(history).prompted("c", harness)
+    const retained = parseSharedNotes(notes.read(history)!)
+    assert.equal(retained.length, 60)
+    assert.equal(retained.at(-1)?.text, requests[119]!.text, "trimmed requests stay retired after a switch")
+    assert.match(restart(history).take("c", randomUUID())!, /number 119/)
+  }
+  requests.push({ ...original, id: "duplicate", text: "PLEASE REMEMBER INSTRUCTION NUMBER 119!" })
+  restart(history).prompted("c", "claude")
+  rmSync(notes.path(history))
+  restart(history).prompted("c", "codex")
+  assert.equal(notes.read(history), undefined, "a normalized duplicate cannot restore a deleted line")
+
+  mkdirSync(notes.path(history))
+  requests.push({ ...original, id: "retry-write" })
+  restart(history).prompted("c", "claude")
+  rmSync(notes.path(history), { recursive: true })
+  restart(history).prompted("c", "codex")
+  assert.deepEqual(parseSharedNotes(notes.read(history)!).map((note) => note.text), [original.text], "a failed write leaves the request eligible")
   assert.deepEqual(GROK_CALL_HOOKS.withWords!({}, "kept"), { additionalContext: "kept" })
   assert.deepEqual(GROK_CALL_HOOKS.withWords!({ additionalContext: "a route" }, "kept"), { additionalContext: "a route\n\nkept" })
   await world.close()

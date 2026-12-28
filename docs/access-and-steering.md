@@ -624,7 +624,8 @@ A compaction or harness change updates the Thread's notes (`KeptNotes`, `convers
   goes over ACP, and the others post to the call gate.
 - **Delivery**. Beside the notes, a local file per conversation remembers the last harness, the loss reason, a revision,
   fingerprints of eligible lines and recorded request IDs, and the dispatch attempt that offered them. A restart reads the lines from `NOTES.md`
-  again. Removing a recorded line withdraws it even on a switch. A new request may repeat it. Older files without
+  again. A successful batch records even requests folded into duplicates or trimmed by the section limit.
+  A failed write leaves requests eligible for the next batch. Removing a recorded line withdraws it even on a switch. A new request may repeat it. Older files without
   request history cannot distinguish a deletion before the upgrade from a request that was never recorded.
   A harness change includes recent instructions and skips the message being dispatched.
 - **Receipt**. The prompt names its attempt. Hooks require a matching running turn on their binding. Where injection

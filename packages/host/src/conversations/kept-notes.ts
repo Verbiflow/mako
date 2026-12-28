@@ -9,7 +9,7 @@ import { hostLog, hostWarn } from "../base/host-log.js"
 import { pullKey, pullRef, type HeldPull } from "../contracts/agents.js"
 import { agentWords } from "../contracts/children.js"
 import type { LiveRequest, LiveSnapshot } from "../contracts/live-conversations.js"
-import { noteLine, notesAfterLoss, parseSharedNotes, SHARED_NOTE_CHARS, withoutShared, type SharedNote } from "../contracts/shared-notes.js"
+import { notesAfterLoss, parseSharedNotes, SHARED_NOTE_CHARS, withoutShared, type SharedNote } from "../contracts/shared-notes.js"
 import { delivery, excerpt } from "./handoff-transcript.js"
 import type { LeadNotes } from "./lead-notes.js"
 
@@ -178,12 +178,13 @@ export class KeptNotes {
       if (recorded.has(key)) return []
       return toldNote(request, (session) => ledBy(thread, session)).map((note) => ({ key, note }))
     })
-    notes.add(thread, [...additions.map(({ note }) => note), ...pullsOf(thread).map((pull) => pullNote(pull, now()))])
+    const processed = notes.add(thread, [...additions.map(({ note }) => note), ...pullsOf(thread).map((pull) => pullNote(pull, now()))])
     const after = notes.read(thread)
     const written = parseSharedNotes(after ?? "")
-    const words = new Set(written.map((note) => note.text))
-    for (const { key, note } of additions) if (words.has(noteLine(note.text))) recorded.add(key)
-    record.state.recorded = [...recorded]
+    if (processed) {
+      for (const { key } of additions) recorded.add(key)
+      record.state.recorded = [...recorded]
+    }
     const earlier = (reason === "switch" ? written : parseSharedNotes(before ?? "")).filter((note) => note.kind !== "pulls" && note.kind !== "files")
     const pulls = written.filter((note) => note.kind === "pulls")
     const lines = [...earlier, ...pulls].map(fingerprint)
