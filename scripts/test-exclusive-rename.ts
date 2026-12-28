@@ -71,6 +71,26 @@ try {
     await assert.rejects(renameExclusive(from, to, source), { code: "EIO" })
     await rm(from)
   }
+  if (process.platform === "darwin" || process.platform === "win32") {
+    const shared = join(root, "shared")
+    await mkdir(shared)
+    if (process.platform === "darwin")
+      execFileSync("/bin/chmod", ["+a", "everyone allow list,search,add_file,delete_child,directory_inherit", shared])
+    else execFileSync(windowsIcacls(), [shared, "/grant", "*S-1-1-0:(OI)(CI)M", "/q"])
+    const claim = await claimFiles.create(shared)
+    const source = join(root, "link-to-claim")
+    await symlink(join(root, "missing"), source, "junction")
+    const identity = await lstat(source, { bigint: true })
+    const destination = join(claim.folder, "entry")
+    if (process.platform === "darwin") {
+      await assert.rejects(claimFiles.capture(source, destination, identity, claim.directory), { code: "EACCES" })
+      assert.equal((await lstat(source, { bigint: true })).ino, identity.ino)
+      execFileSync("/bin/chmod", ["-N", claim.folder])
+    }
+    // Windows creates with a protected DACL even under an inheritable grant.
+    await claimFiles.capture(source, destination, identity, claim.directory)
+    await claimFiles.unlink(destination, identity, claim.directory)
+  }
   const { folder: privateFolder, directory } = await claimFiles.create(root)
   const held = join(privateFolder, "entry")
   await symlink(join(root, "missing-target"), held, "junction")

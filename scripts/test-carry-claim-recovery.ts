@@ -180,6 +180,7 @@ async function recover(root: string, mode: string) {
       await broker.keep(checkout)
     }
     assert.equal((await broker.borrowing.leases()).length, 0)
+    if (mode === "other") assert.deepEqual(JSON.parse(await files.readFile(index, "utf8")), [])
     if (mode === "later") {
       const source = join(root, "main", "cache", "item")
       await files.mkdir(source)
