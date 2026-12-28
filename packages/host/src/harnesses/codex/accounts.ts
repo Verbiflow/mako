@@ -1,3 +1,5 @@
+import { isDeepStrictEqual } from "node:util"
+import { writableSource } from "../device-accounts.js"
 import { ProbeDeferred, UsageProbes } from "../usage-probes.js"
 import { isApiKeyAccount } from "../api-key-accounts.js"
 import { HostFailureError } from "../../contracts/provider-failure.js"
@@ -782,6 +784,25 @@ export function codexAccountCapability(root: AccountRoot, processes: DiscoveryPr
           || (access.userId && id.userId && access.userId !== id.userId)
           || (access.subject && id.subject && access.subject !== id.subject)) return null
         return { kind: "chain", principal: JSON.stringify([workspace, user]), payload: { auth: parsed.data }, expiresAt: jwtExpiry(tokens.access_token) }
+      },
+      async writeAccess(name, expected, next) {
+        if (!await writableSource(root, "codex", name)) return false
+        const home = root.dir("codex", name)
+        const replacement = this.identity(next.payload)
+        if (replacement?.kind !== "chain") return false
+        return await withFolderLock(join(home, "auth.json.mako-usage.lock"), 60_000, async () => {
+          // Named Codex logins use file storage. A changed store may leave a second grant behind.
+          const store = await codexCredentialStore(home)
+          if (store?.kind !== "file") return false
+          const raw = await optionalFile(store.path)
+          const auth = raw && objectValue(JSON.parse(raw))
+          const tokens = auth && objectValue(auth.tokens)
+          if (!auth || !tokens || !isDeepStrictEqual({ auth }, expected.payload)) return false
+          const owner = this.identity({ auth: { ...auth, tokens: { ...tokens, refresh_token: WITHHELD } } })
+          if (owner?.principal !== replacement.principal) return false
+          await replaceFile(store.path, JSON.stringify(replacement.payload.auth))
+          return true
+        }) ?? false
       },
       create: (name, signIn) => root.imported("codex", name, async dir => {
         const home = join(homedir(), HOME)

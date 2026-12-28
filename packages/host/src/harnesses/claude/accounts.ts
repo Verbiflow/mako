@@ -1,3 +1,5 @@
+import { isDeepStrictEqual } from "node:util"
+import { writableSource } from "../device-accounts.js"
 import { unheld, type CredentialHold } from "../credential-revisions.js"
 import { fileStamps } from "../sign-in-watch.js"
 import type { SignInStores } from "../profile-loader.js"
@@ -911,6 +913,29 @@ export function claudeAccountCapability(root: AccountRoot): SelectableAccountCap
         if (!signIn.success || !principal || claudeRefreshToken(payload)) return null
         const organization = stringValue(signIn.data.account?.organizationUuid)
         return { kind: "chain", principal: JSON.stringify([organization, principal]), payload: signIn.data, expiresAt: instant(signIn.data.oauth.expiresAt) }
+      },
+      async writeAccess(name, expected, next) {
+        if (!await writableSource(root, "claude", name)) return false
+        const scope = credentialScope(accountBase(root, name))
+        const replacement = this.identity(next.payload)
+        if (replacement?.kind !== "chain") return false
+        return await withFolderLock(join(scope.dir, ".oauth_refresh.lock"), 60_000, async () =>
+          await withFolderLock(join(scope.dir, ".storage-write.lock"), 15_000, async () => {
+            const env = accountBase(root, name)
+            const source = await readCredentialSource(scope)
+            if (!source) return false
+            const current = objectValue(JSON.parse(source.contents))
+            const oauth = objectValue(current?.claudeAiOauth)
+            const state = await readOptionalFile(claudeState(env))
+            const account = state && ClaudeStateSchema.safeParse(JSON.parse(state)).data?.oauthAccount
+            if (!oauth || !account || !isDeepStrictEqual({ oauth, account }, expected.payload)) return false
+            const owner = this.identity({ oauth: without(oauth, "refreshToken", "refreshTokenExpiresAt"), account })
+            if (owner?.principal !== replacement.principal) return false
+            const saved = JSON.stringify({ ...current, claudeAiOauth: replacement.payload.oauth })
+            if (source.store === "file") await replaceFile(join(scope.dir, ".credentials.json"), saved)
+            else await writeKeychain(scope.service, saved, scope.account)
+            return true
+          }) ?? false) ?? false
       },
       create: (name, signIn) => root.imported("claude", name, async dir => {
         const env = accountBase(root, name)

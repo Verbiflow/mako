@@ -5,7 +5,7 @@ import { join } from "node:path"
 import { z } from "zod"
 import { publishFile } from "../base/published-files.js"
 import { stableJsonText } from "../contracts/automations.js"
-import { CloudSignInSchema, type CloudSignIn } from "../contracts/cloud-sign-ins.js"
+import { CloudSignInSchema, type CloudSignIn, type CloudSignInChain } from "../contracts/cloud-sign-ins.js"
 import type { JsonValue } from "../contracts/json.js"
 import type { HarnessAccount } from "../contracts/accounts.js"
 import type { ProviderAccountCapability, SelectableAccountCapability } from "./account-capability.js"
@@ -24,7 +24,7 @@ export interface DeviceAccount {
 }
 
 export interface DeviceAccounts {
-  list(mayRefresh?: (entry: DeviceAccount) => boolean | Promise<boolean>): Promise<DeviceAccount[]>
+  list(mayRefresh?: (entry: DeviceAccount) => boolean | Promise<boolean>, includeExpired?: boolean): Promise<DeviceAccount[]>
   clearForeign?(): Promise<boolean>
   apply(entries: DeviceAccount[]): Promise<boolean>
   isImported(harness: string, account: string): Promise<boolean>
@@ -38,6 +38,8 @@ export interface DeviceAccountAdapter {
   /** Fields a renewal actually replaces when profile metadata lives separately. */
   access?(payload: CloudSignInPayload): JsonValue
   create(name: string, signIn: CloudSignInExport): Promise<void>
+  /** Under the caller's account lease, take the native lock and replace only the exact source login. */
+  writeAccess?(name: string, expected: CloudSignInChain, next: CloudSignInExport): Promise<boolean>
   update?(name: string, signIn: CloudSignInExport): Promise<void>
 }
 
@@ -58,6 +60,13 @@ function originsPath(root: AccountRoot, harness: string) {
 export async function deviceOrigins(root: AccountRoot, harness: string) {
   const raw = await readOptionalFile(originsPath(root, harness))
   return raw === null ? [] : Origins.parse(JSON.parse(raw))
+}
+
+/** The account lease prevents a new import or removal during the native compare and write. */
+export async function writableSource(root: AccountRoot, provider: string, name: string): Promise<boolean> {
+  return name !== "default" && !isApiKeyAccount(name) && existsSync(root.dir(provider, name))
+    && !existsSync(join(root.removing(provider), name + ".json"))
+    && !(await deviceOrigins(root, provider)).some(origin => origin.account === name && origin.written)
 }
 
 function savedKey(payload: CloudSignInPayload): string | null {
@@ -123,7 +132,7 @@ export function deviceAccounts(
     return capability.deviceAccounts?.list?.() ?? capability.listAccounts(null)
   }
 
-  async function list(mayRefresh?: (entry: DeviceAccount) => boolean | Promise<boolean>): Promise<DeviceAccount[]> {
+  async function list(mayRefresh?: (entry: DeviceAccount) => boolean | Promise<boolean>, includeExpired = false): Promise<DeviceAccount[]> {
     if (scope === "signed-out") return []
     const result: DeviceAccount[] = []
     for (const capability of selectable()) {
@@ -152,7 +161,7 @@ export function deviceAccounts(
       }
       // The provider may have refreshed even after an ambiguous result. Publish only what its store now says.
       const fresh = renewed ? await local() : entries
-      result.push(...fresh.filter(entry => !entry.signIn.expiresAt || Date.parse(entry.signIn.expiresAt) > Date.now()))
+      result.push(...fresh.filter(entry => includeExpired || !entry.signIn.expiresAt || Date.parse(entry.signIn.expiresAt) > Date.now()))
     }
     ensureCurrent()
     return result
