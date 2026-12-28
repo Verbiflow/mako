@@ -85,7 +85,7 @@ export class FinNotes {
   noteStart(apex: Apex, input: AgentsStartInput, child: string): void {
     if (apex.away) return
     const earlier = this.store()!.edges().children(apex.thread).filter((edge) => edge.child !== child)
-    this.deps.notes?.add(apex.thread, notesOfStart(input.brief, earlier.map((edge) => ({ name: edge.name, boundaries: edge.asked.brief.boundaries })), this.now()))
+    this.deps.notes?.add(apex.thread, notesOfStart(input.brief, earlier.map((edge) => ({ name: edge.name, boundaries: edge.asked.brief.boundaries })), this.now()), true)
   }
 
   /**

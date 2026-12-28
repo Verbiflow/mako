@@ -1,5 +1,6 @@
-import { mkdirSync, readFileSync } from "node:fs"
+import { readFileSync } from "node:fs"
 import { join } from "node:path"
+import { withFileLockSync } from "../base/file-lock.js"
 import { errorMessage } from "../base/error-message.js"
 import { hostWarn } from "../base/host-log.js"
 import { publishFileSync } from "../base/published-files.js"
@@ -26,21 +27,31 @@ export class LeadNotes {
     return join(this.#root, ThreadIdSchema.parse(thread), SHARED_NOTES_FILE)
   }
 
-  read(thread: string): string | undefined {
+  private existing(thread: string): string | undefined {
     try {
       return readFileSync(this.path(thread), "utf8")
+    } catch (error) {
+      if (error instanceof Error && "code" in error && error.code === "ENOENT") return undefined
+      throw error
+    }
+  }
+
+  read(thread: string): string | undefined {
+    try {
+      return this.existing(thread)
     } catch {
       return undefined
     }
   }
 
-  add(thread: string, notes: readonly SharedNote[]): void {
+  add(thread: string, notes: readonly SharedNote[], inferred = false): void {
     if (!notes.length) return
     try {
-      const text = withSharedNotes(this.read(thread), notes)
-      if (text === undefined) return
-      mkdirSync(join(this.#root, ThreadIdSchema.parse(thread)), { recursive: true })
-      publishFileSync(this.path(thread), text, { foreignFolder: true })
+      const path = this.path(thread)
+      withFileLockSync(`${path}.lock`, () => {
+        const text = withSharedNotes(this.existing(thread), notes, inferred)
+        if (text !== undefined) publishFileSync(path, text, { foreignFolder: true })
+      })
     } catch (error) {
       hostWarn("agents", "a shared note wasn't kept", { thread, error: errorMessage({ error }) })
     }

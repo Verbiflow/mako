@@ -38,6 +38,20 @@ assert.ok(notesForBrief(wide, "Anything").join("\n").length <= 1_200, "however m
 assert.deepEqual(notesSince(kept, at - 1, "Fix the gateway router's idle sockets", "fin:a", "Go on"), ["- Commit in small steps."], "a Fin isn't told what it said itself")
 assert.deepEqual(notesSince(kept, at, "Fix the gateway router's idle sockets", "fin:b", "Go on"), [], "nor what it heard already")
 
+// A note written later in the same second survives a rewrite. Old timestamps still parse.
+const later = { ...note("Same second", "everyone", "lead"), at: at + 500 }
+const precise = withSharedNotes("## Learned\n\n- 2026-12-20T10:00:00Z lead: Earlier\n", [later])!
+assert.deepEqual(parseSharedNotes(precise).map(each => each.at), [at + 500, at])
+assert.deepEqual(notesSince(precise, at + 100, "", "fin:b", ""), ["- Same second"])
+const privateFile = withSharedNotes(undefined, [note("Keep the narrow scope", "asked", "person")])!
+assert.equal(withSharedNotes(privateFile, [note("Keep the narrow scope")]), undefined)
+assert.equal(withSharedNotes(privateFile, [note("Keep the narrow scope", "everyone", "lead")], true), undefined)
+const explicit = withSharedNotes(privateFile, [note("Keep the narrow scope!", "everyone", "lead")])!
+assert.deepEqual(notesForBrief(explicit, ""), ["- Keep the narrow scope!"])
+assert.equal(parseSharedNotes(explicit)[0]?.kind, "asked")
+const tied = withSharedNotes(undefined, Array.from({length: 5}, (_, i) => note(`Tie ${i}`, "everyone", "lead")))!
+assert.deepEqual(notesSince(tied, at - 1, "", "fin:b", ""), ["- Tie 0", "- Tie 1", "- Tie 2"])
+
 // Its siblings: those that share its files or that its brief names come first, and a long list is cut.
 const mates = siblingLines([{ name: "far", about: "Draw icons", touches: ["src/icons"] }, ...Array.from({ length: 6 }, (_, i) => ({ name: `other-${i}`, about: "Something else" })), { name: "near", about: "Port the router", branch: "near", touches: ["packages/router"] }], "Fix the router", ["packages/router/idle.ts"])
 assert.match(mates[1]!, /^- fin:near \(branch near\): Port the router Edits packages\/router$/)

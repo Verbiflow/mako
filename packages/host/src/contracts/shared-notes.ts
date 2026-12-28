@@ -41,7 +41,7 @@ const LOSS_PULLS = 8
 export const SHARED_CHARS = 6_000
 
 const INTRO = `Mako keeps this file for one Thread and its ${FIN_WORD}s, from what they are told, answer and report. A line you write stays.`
-const LINE = /^- (?:(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ) (\S+): )?(.+)$/
+const LINE = /^- (?:(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{3})?Z) (\S+): )?(.+)$/
 
 export function parseSharedNotes(file: string): SharedNote[] {
   let kind: SharedNoteKind | undefined
@@ -60,7 +60,7 @@ export function parseSharedNotes(file: string): SharedNote[] {
 }
 
 function writtenLine(note: SharedNote): string {
-  return note.at === undefined ? `- ${note.text}` : `- ${new Date(note.at).toISOString().slice(0, 19)}Z ${note.by ?? "lead"}: ${note.text}`
+  return note.at === undefined ? `- ${note.text}` : `- ${new Date(note.at).toISOString()} ${note.by ?? "lead"}: ${note.text}`
 }
 
 /** One line of prose, whatever it was written as. */
@@ -75,14 +75,18 @@ function sameKey(text: string): string {
 }
 
 /** The file with `added` in it, each once, or undefined when it holds them all already. */
-export function withSharedNotes(file: string | undefined, added: readonly SharedNote[]): string | undefined {
+export function withSharedNotes(file: string | undefined, added: readonly SharedNote[], inferred = false): string | undefined {
   const notes = file ? parseSharedNotes(file) : []
   const known = new Set(notes.map((note) => sameKey(note.text)))
+  const everyone = new Set(notes.filter(note => note.kind === "everyone").map(note => sameKey(note.text)))
   let changed = false
   for (const note of added) {
     const text = noteLine(note.text)
     const key = sameKey(text)
-    if (!key || known.has(key)) continue
+    // An explicit broadcast shares only its own wording. Never promote what a private line said by inference.
+    const broadcast = note.kind === "everyone" && !inferred
+    if (!key || (broadcast ? everyone : known).has(key)) continue
+    if (note.kind === "everyone") everyone.add(key)
     known.add(key)
     notes.push({ ...note, text })
     changed = true
@@ -154,9 +158,10 @@ export function notesForBrief(file: string | undefined, brief: string, path?: st
   const said = sameKey(brief)
   const about = wordsOf(brief)
   const unsaid = notes.filter((note) => !said.includes(sameKey(note.text)))
+  const everyone = new Set(unsaid.filter(note => note.kind === "everyone").map(note => sameKey(note.text)))
   const chosen = [
     ...unsaid.filter((note) => note.kind === "everyone"),
-    ...unsaid.filter((note) => note.kind !== "everyone").map((note) => ({ note, score: bearing(note.text, about) })).filter(({ score }) => score >= BEARS).sort((a, b) => b.score - a.score).map(({ note }) => note),
+    ...unsaid.filter((note) => !everyone.has(sameKey(note.text))).map((note) => ({ note, score: bearing(note.text, about) })).filter(({ score }) => score >= BEARS).sort((a, b) => b.score - a.score).map(({ note }) => note),
   ]
   const lines = within(chosen, BRIEF_CHARS)
   if (path && lines.length < unsaid.length) lines.push(`${unsaid.length - lines.length} more in ${path}`)
@@ -170,7 +175,7 @@ export function notesSince(file: string | undefined, since: number, brief: strin
   const about = wordsOf(brief)
   const said = sameKey(`${brief}\n${message}`)
   const fresh = notes.filter((note) => note.at !== undefined && note.at > since && note.by !== from && note.kind !== "files" && !OWN.has(note.kind) && !said.includes(sameKey(note.text)) && (note.kind === "everyone" || bearing(note.text, about) >= BEARS))
-  return within(fresh.slice(-NEWS_LINES), NEWS_CHARS)
+  return within(fresh.sort((a, b) => (a.at ?? 0) - (b.at ?? 0)).slice(0, NEWS_LINES), NEWS_CHARS)
 }
 
 /** Heads what a Thread hears of its notes once its context was compacted. */
