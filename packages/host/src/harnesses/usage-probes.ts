@@ -47,6 +47,24 @@ export class UsageProbes {
     return this.probes.has(fingerprint)
   }
 
+  /** A grant with a lost reply cannot be handed to another owner either. */
+  async held(fingerprint: string): Promise<boolean> {
+    try {
+      const last = await this.receipt(this.file(fingerprint))
+      return !!last && (last.state !== "deferred" || last.retryAt > Date.now())
+    } catch { return true }
+  }
+
+  private file(fingerprint: string): string {
+    if (!/^[a-zA-Z0-9_-]+$/.test(fingerprint)) throw new Error("Invalid sign-in fingerprint")
+    return join(this.folder, fingerprint + ".json")
+  }
+
+  private async receipt(file: string) {
+    const previous = await readOptionalFile(file)
+    return previous === null ? null : Receipt.parse(JSON.parse(previous))
+  }
+
   async read(dir: string, revision: string, fingerprint: string, start: () => Promise<AccountUsage | null>, current?: () => Promise<boolean>): Promise<AccountUsage | null> {
     if (this.mayRefresh?.(fingerprint) === false) return null
     const active = this.probes.get(fingerprint)
@@ -64,13 +82,11 @@ export class UsageProbes {
   }
 
   private async run(fingerprint: string, start: () => Promise<AccountUsage | null>, current?: () => Promise<boolean>): Promise<AccountUsage | null> {
-    if (!/^[a-zA-Z0-9_-]+$/.test(fingerprint)) return null
     await mkdir(this.folder, { recursive: true, mode: 0o700 })
-    const file = join(this.folder, fingerprint + ".json")
+    const file = this.file(fingerprint)
     const save = (receipt: z.infer<typeof Receipt>) => publishFile(file, JSON.stringify(receipt), { mode: 0o600 })
     return await withFolderLock(file + ".lock", 60_000, async () => {
-      const previous = await readOptionalFile(file)
-      const last = previous && Receipt.parse(JSON.parse(previous))
+      const last = await this.receipt(file)
       if (last && (last.state !== "deferred" || last.retryAt > Date.now())) return null
       await save({ state: "uncertain" })
       if ((current && !await current()) || this.mayRefresh?.(fingerprint) === false) {

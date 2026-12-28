@@ -1,3 +1,5 @@
+import { ProbeDeferred, UsageProbes } from "../usage-probes.js"
+import type { AccountUsage } from "../../contracts/accounts.js"
 import { existsSync } from "node:fs"
 import { readdir, readFile, rm, stat } from "node:fs/promises"
 import { homedir } from "node:os"
@@ -8,7 +10,7 @@ import { cloudKeyPayload, isApiKeyAccount, withApiKeyAccounts } from "../api-key
 import { readOptionalFile, cleanAccountName, credentialFingerprint, KeyTokens, loginPending, type AccountRoot } from "../accounts-common.js"
 import type { AccountLoginLaunch, AccountLoginTarget } from "../account-capability.js"
 import type { Secrets } from "../../base/secrets.js"
-import { instant, type CloudSignInCapability } from "../cloud-sign-in.js"
+import { chainFingerprint, instant, type CloudSignInCapability } from "../cloud-sign-in.js"
 import type { HarnessAccount } from "../../contracts/accounts.js"
 import { publishFile } from "../../base/published-files.js"
 import { HostFailureError } from "../../contracts/provider-failure.js"
@@ -74,6 +76,10 @@ async function signInEnv(name: string, base: NodeJS.ProcessEnv): Promise<NodeJS.
   await ensureAgyAccountDirectory(geminiFolder(env), agySignInDirectory(name))
   return env
 }
+
+const RenewableToken = z.lazy(() => z.object({
+  token: z.object({ access_token: z.string().min(1), refresh_token: z.string().min(1), expiry: z.string().optional() }),
+}))
 
 const DeviceSignIn = z.lazy(() => z.object({
   auth_method: z.enum(["consumer", "business"]),
@@ -181,6 +187,45 @@ export function antigravityAccounts(root: AccountRoot, secrets: Secrets) {
     unreadOutlines.add(seen)
     hostWarn("antigravity", "`agy usage --json` printed output Mako doesn't read", { seen })
   }
+  const probes = new UsageProbes("antigravity", root)
+  const inspect = async (name: string) => {
+    if (!name || name === "default" || (await readAccountKind(root.dir("antigravity", name)))?.kind === "agent-platform") return null
+    const raw = await readOptionalFile(signInFile(childProcessEnv(process.env), name))
+    if (!raw) return null
+    const token = RenewableToken.safeParse(JSON.parse(raw)).data?.token
+    if (!token) return null
+    const expires = instant(token.expiry)
+    return {
+      revision: credentialFingerprint([token.access_token, token.refresh_token]),
+      fingerprint: chainFingerprint(token.refresh_token),
+      expiresAt: expires ? Date.parse(expires) : undefined,
+    }
+  }
+  const usage = async (name: string): Promise<AccountUsage> => {
+    const base = childProcessEnv(process.env)
+    if (!name || name === "default") return readAgyUsage(base, unread)
+    const kind = await readAccountKind(root.dir("antigravity", name)).catch(() => undefined)
+    if (kind?.kind === "agent-platform") return { status: "unavailable", detail: "Agent Platform bills its use to your Google Cloud project." }
+    if (!existsSync(signInFile(base, name))) return { status: "missing-credentials" }
+    const own = withoutOtherSignIns(base)
+    return withAgyUsageHome(geminiFolder(own), agySignInDirectory(name), async (home) => {
+      const gemini = join(home, ".gemini")
+      if (kind) await writeAgySettings(join(gemini, AGY_CLI_DATA), kind)
+      // Find agy in the person's environment, but give it only this account's sign-in.
+      const env = { ...own, HOME: home, USERPROFILE: home, GEMINI_HOME: gemini, AGY_CLI_FORCE_FILE_TOKEN_STORAGE: "1" }
+      return readAgyUsage(own, unread, (executable) => runAgyUsage(executable, env))
+    })
+  }
+  const read = async (name: string, renewal = false): Promise<AccountUsage> => {
+    const pair = await inspect(name).catch(() => null)
+    if (!pair && !renewal) return usage(name)
+    const result = pair && await probes.read(name, pair.revision, pair.fingerprint, async () => {
+      if (!agyExecutable(withoutOtherSignIns(childProcessEnv(process.env)))) throw new ProbeDeferred()
+      const answer = await usage(name)
+      return answer.status === "error" ? { status: "error", detail: "Antigravity did not report quota." } : answer
+    }, async () => (await inspect(name))?.revision === pair.revision)
+    return result ?? { status: "unavailable", detail: "Antigravity did not report quota." }
+  }
   return withApiKeyAccounts({
     provider: "antigravity", label: "Antigravity", mode: "selectable", keyName: "Gemini API key",
     // Google's OpenAI-compatible surface lists the Gemini API's models for a key.
@@ -215,21 +260,15 @@ export function antigravityAccounts(root: AccountRoot, secrets: Secrets) {
       : credentialFingerprint([env.GEMINI_HOME ?? null, keyTokens.of(env.GEMINI_API_KEY)]),
     shownReads: { everyMs: 5 * 60_000, reason: "Each read of its limits starts agy, a binary of over 200 MB." },
     // A saved key's account never reaches here (`withApiKeyAccounts` answers for it).
-    async accountUsage(name) {
-      const base = childProcessEnv(process.env)
-      if (!name || name === "default") return readAgyUsage(base, unread)
-      const kind = await readAccountKind(root.dir("antigravity", name)).catch(() => undefined)
-      if (kind?.kind === "agent-platform") return { status: "unavailable", detail: "Agent Platform bills its use to your Google Cloud project." }
-      if (!existsSync(signInFile(base, name))) return { status: "missing-credentials" }
-      const own = withoutOtherSignIns(base)
-      return withAgyUsageHome(geminiFolder(own), agySignInDirectory(name), async (home) => {
-        const gemini = join(home, ".gemini")
-        if (kind) await writeAgySettings(join(gemini, AGY_CLI_DATA), kind)
-        // Find agy in the person's environment, but give it only this account's sign-in.
-        const env = { ...own, HOME: home, USERPROFILE: home, GEMINI_HOME: gemini, AGY_CLI_FORCE_FILE_TOKEN_STORAGE: "1" }
-        return readAgyUsage(own, unread, (executable) => runAgyUsage(executable, env))
-      })
+    accountUsage: name => read(name),
+    renewal: {
+      leadMs: 60_000,
+      async inspect(name) {
+        const pair = await inspect(name)
+        return pair?.expiresAt ? { ...pair, expiresAt: pair.expiresAt } : null
+      },
     },
+    refreshForExport: async name => { await read(name, true) },
     nativeLogin: true,
     loginKinds: ANTIGRAVITY_KINDS,
     prepareAccountLogin: (target) => prepareAccountLogin(root, target),

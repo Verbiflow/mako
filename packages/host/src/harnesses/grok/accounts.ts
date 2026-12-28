@@ -1,3 +1,4 @@
+import { ProbeDeferred, UsageProbes } from "../usage-probes.js"
 import { grokExecutable } from "./executable.js"
 import { HostFailureError } from "../../contracts/provider-failure.js"
 import { existsSync } from "node:fs"
@@ -12,6 +13,7 @@ import type {
 } from "../../contracts/accounts.js"
 import {
   principalFingerprint,
+  credentialFingerprint,
   readOptionalFile,
   jsonFields,
   loginPending,
@@ -278,11 +280,8 @@ async function accountUsage(root: AccountRoot, processes: DiscoveryProcesses, na
   }
   try {
     return parseGrokBilling(await readGrokBilling(processes, env))
-  } catch (error) {
-    return {
-      status: "error",
-      detail: error instanceof Error ? error.message : String(error),
-    }
+  } catch {
+    return { status: "error", detail: "Grok did not report billing." }
   }
 }
 
@@ -395,6 +394,33 @@ export const grokCloudSignIn: CloudSignInCapability = {
 
 /** Grok's accounts: its own login, and those Mako keeps in `root`. */
 export function grokAccountCapability(root: AccountRoot, processes: DiscoveryProcesses): SelectableAccountCapability {
+  const probes = new UsageProbes("grok", root)
+  const path = (name: string) => name === "default" ? grokAuthPath(process.env) : accountAuthPath(root, name)
+  const inspect = async (name: string) => {
+    const raw = await readOptionalFile(path(name))
+    if (!raw) return null
+    const auth = objectValue(JSON.parse(raw))
+    if (!auth) return null
+    const logins = xaiEntries(auth)
+    const entry = logins[0]?.entry
+    if (logins.length !== 1 || !entry?.refresh_token || typeof entry.key !== "string" || !entry.key) return null
+    const expires = instant(entry.expires_at)
+    return {
+      revision: credentialFingerprint([entry.key, entry.refresh_token]),
+      fingerprint: chainFingerprint(entry.refresh_token),
+      expiresAt: expires ? Date.parse(expires) : undefined,
+    }
+  }
+  const read = async (name: string, renewal = false): Promise<AccountUsage> => {
+    const pair = await inspect(name)
+    const start = () => accountUsage(root, processes, name)
+    if (!pair && !renewal) return start()
+    const result = pair && await probes.read(path(name), pair.revision, pair.fingerprint, async () => {
+      if (!grokExecutable(childProcessEnv(process.env))) throw new ProbeDeferred()
+      return start()
+    }, async () => (await inspect(name))?.revision === pair.revision)
+    return result ?? { status: "unavailable", detail: "Grok did not report billing." }
+  }
   return {
     provider: "grok",
     mode: "selectable",
@@ -424,7 +450,16 @@ export function grokAccountCapability(root: AccountRoot, processes: DiscoveryPro
     selectedAccount: (selection, env) => ({ name: selection ?? "default", dir: grokAuthPath(env) }),
     credentialRevision: async (name, env = process.env) =>
       principalFingerprint(await readOptionalFile(name === "default" ? grokAuthPath(env) : accountAuthPath(root, name)), GrokPrincipal),
-    accountUsage: (name) => accountUsage(root, processes, name),
+    accountUsage: name => read(name),
+    usageProbes: probes,
+    renewal: {
+      leadMs: 5 * 60_000,
+      async inspect(name) {
+        const pair = await inspect(name)
+        return pair?.expiresAt ? { ...pair, expiresAt: pair.expiresAt } : null
+      },
+    },
+    refreshForExport: async name => { await read(name, true) },
     shownReads: { everyMs: 5 * 60_000, reason: "Each read of its billing starts a Grok agent and opens a session on it." },
     deviceAccounts: {
       read: name => grokCloudSignIn.export(name === "default" ? process.env : { GROK_AUTH_PATH: accountAuthPath(root, name) }),
