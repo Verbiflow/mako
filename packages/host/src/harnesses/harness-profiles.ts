@@ -145,6 +145,8 @@ interface FolderProfile {
   account: string
   profile: HarnessProfile
   loadedAt: number
+  /** The runtime that listed a project's own models. Other folders cannot renew them. */
+  projectRevision?: number
   /** Set while the folder's last discovery failed: when it may run again. */
   retryAt?: number
 }
@@ -414,7 +416,7 @@ export class HarnessProfiles {
       : await this.following(() => this.loadProfile(harness, cwd, "validate"))
     // Only an unpinned local session can open the provider's own sign-in flow.
     if (!target?.fromDevice && !pin && profile.available && profile.signInRequired && !profile.models.length) return tuning
-    if (profile.stale || profile.pending || profile.signInRequired)
+    if (profile.stale || profile.pending || profile.signInRequired || profile.listingFailed)
       throw new Error(`Refresh ${profile.label} models before sending.`)
     if (!profile.available || !profile.models.length) {
       const reason = profile.error ?? profile.configurationError ?? `${profile.label} model discovery is unavailable. Refresh its settings before sending.`
@@ -520,7 +522,7 @@ export class HarnessProfiles {
     }
     if (mode === "validate") {
       // The picker can paint an expired catalog. A launch waits for its replacement.
-      if (held?.due && (!held.borrowed || !this.listsOwnModels(loader, scope.folder))) return this.awaited(scope)
+      if (held?.due) return this.awaited(scope)
       if (held?.failed) return { ...held.profile, stale: true }
       mode = "send"
     }
@@ -611,7 +613,10 @@ export class HarnessProfiles {
     const now = Date.now()
     const failed = own?.retryAt !== undefined
     // A folder's own defaults are read again when a person asks, never on a clock; the list they sit on is.
-    const due = failed ? now >= (own?.retryAt ?? 0) : !models || now >= models.staleAt
+    const due = failed ? now >= (own?.retryAt ?? 0)
+      : own?.projectRevision !== undefined
+        ? own.projectRevision !== this.revision(scope.loader.provider) || now - own.loadedAt >= DISPLAY_TTL_MS
+        : !models || now >= models.staleAt
     const listed = models?.profile.available === true && models.profile.models.length > 0
     if (own && ((own.profile.available && own.profile.models.length > 0) || !listed))
       return { profile: own.profile, loadedAt: own.loadedAt, due, borrowed: false, failed }
@@ -644,6 +649,7 @@ export class HarnessProfiles {
     for (const [key, entry] of this.cache) {
       if (entry.account !== scope.account || entry.retryAt !== undefined || key.length === scope.account.length) continue
       if (!entry.profile.available || entry.profile.configurationError || !entry.profile.models.length) continue
+      if (entry.projectRevision !== this.revision(loader.provider) || Date.now() - entry.loadedAt >= DISPLAY_TTL_MS) continue
       const lender = key.slice(scope.account.length)
       if (lender !== folder && await sameProjectConfiguration(folder, lender, loader.folder.files)) return entry.profile
     }
@@ -802,10 +808,11 @@ export class HarnessProfiles {
       this.assertRevision(loader.provider, revision)
       if (!scope.pinned) this.signInMoved.delete(loader.provider)
       const loadedAt = Date.now()
+      const project = this.listsOwnModels(loader, scope.folder)
       if (failed) {
         const count = (this.failures.get(key) ?? 0) + 1
         this.failures.set(key, count)
-        if (profile.stale && !this.listsOwnModels(loader, scope.folder)) {
+        if (profile.stale && !project) {
           const catalog = this.catalogs.get(scope.account)
           if (catalog) catalog.staleAt = 0
           await this.store.expire(scope.account).catch(() => {})
@@ -814,12 +821,12 @@ export class HarnessProfiles {
         this.cache.set(key, { account: scope.account, profile, loadedAt, retryAt: loadedAt + this.failureHold(count) })
       } else {
         this.failures.delete(key)
-        this.cache.set(key, { account: scope.account, profile, loadedAt })
+        this.cache.set(key, { account: scope.account, profile, loadedAt, ...(project && { projectRevision: revision }) })
       }
       // Only a working profile is worth answering with before discovery runs;
       // a transient failure must not greet the next launch as fact, and is
       // never the account's list.
-      if (!failed && this.listsOwnModels(loader, scope.folder)) {
+      if (!failed && project) {
         // A project's own providers are that project's: its list is neither the account's nor any other folder's.
         hostLog("discovery", "a folder's own models kept to it", { harness: loader.provider, models: profile.models.length })
       } else if (!failed) {

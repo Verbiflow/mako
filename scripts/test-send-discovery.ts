@@ -647,6 +647,11 @@ try {
       } finally {
         await next.stop()
       }
+      // A later account refresh in another folder cannot extend the life of withdrawn project models.
+      now += DISPLAY_TTL_MS + 1
+      await writeFile(join(project, "providers.json"), JSON.stringify({ models: [] }))
+      await profiles.get(id, true, elsewhere)
+      await assert.rejects(profiles.resolveLaunch(id, project, { model: "stand-in/project-model" }), /Choose another model/)
     } finally {
       unregister()
     }
