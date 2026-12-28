@@ -116,7 +116,7 @@ export async function markOnOwner(client: WebClient, thread: WebThread, change: 
     const current = list.rows.filter(row => row.thread === thread.id).reduce<ListedSession | null | undefined>(markOwner, undefined)
     if (list.phase !== "live" || list.accountId !== account || current !== source)
       throw new Error("This Thread changed. Open it from the current list and try again.")
-    await conversations.call(source.conversation, "mako:thread-mark", [crypto.randomUUID(), thread.id, change])
+    await conversations.call(source.conversation, "mako:thread-mark", [crypto.randomUUID(), thread.id, change], source)
   } catch (error) {
     if (entry && askedMarksStore.get().status[thread.id] === entry) forget(thread.id, "status")
     if (change.unread !== undefined && askedMarksStore.get().unread[thread.id] === change.unread) forget(thread.id, "unread")

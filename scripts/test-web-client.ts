@@ -3006,6 +3006,24 @@ test("the browser's Settings are the sections a browser reaches, under the deskt
     assert.equal(sectionForLink(sections, old)?.id, now, `${old} opens ${now}`)
 })
 
+test("a duplicate conversation never captures or marks the first device in the phone list", async t => {
+  const before = accountListStore.get()
+  t.after(() => accountListStore.set(before))
+  const gateway = new Gateway({ origin: "https://example.test", connect: async () => { throw Error("No network") } })
+  const sends = t.mock.method(gateway.session, "call", async () => { throw Error("wrong destination") })
+  const first = row(81, { thread: uuid(810), capture: { path: "/terminal" } })
+  const target = row(82, { thread: uuid(820), conversation: first.conversation, runsOn: { kind: "device", deviceId: STUDIO } })
+  const { markOnOwner } = await import("../src/web-client/thread-marks")
+  for (const rows of [[first, target], [target, first]]) {
+    accountListStore.set({ phase: "live", rows })
+    const web = new WebConversations({ gateway, deviceId: uuid(7), account: uuid(2), row: id => rows.find(each => each.conversation === id) })
+    const client = Object.assign(Object.create(WebClient.prototype), { conversations: async () => web })
+    const thread = foldThreads({ rows, devices, quiet: new Map(), waiting: new Map(), archived: [] }).threads.find(each => each.id === target.thread)!
+    await assert.rejects(markOnOwner(client, thread, { status: "done" }), /changed/)
+    assert.equal(sends.mock.callCount(), 0)
+  }
+})
+
 test("a phone's held row asks the Thread's owner for its marks, and opening one marked unread asks it to read it, once", async t => {
   const before = accountListStore.get()
   t.after(() => accountListStore.set(before))
