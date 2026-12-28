@@ -4,6 +4,7 @@ import { syncBuiltinESMExports } from "node:module"
 import os from "node:os"
 import { join } from "node:path"
 import { mock } from "node:test"
+import { mapLimit } from "@mako/protocol/map-limit"
 import { AccountRoot } from "@mako/host/harnesses/accounts-common"
 import { claudeAccountCapability } from "@mako/host/harnesses/claude/accounts"
 
@@ -41,7 +42,7 @@ try {
   await writeFile(join(dir, ".credentials.json"), JSON.stringify({ claudeAiOauth: { accessToken: "fixture" } }))
   await writeFile(join(home, "CLAUDE.md"), "instructions")
   await writeFile(source, "{}")
-  await Promise.all(Array.from({ length: 8 }, launch))
+  await mapLimit(Array.from({ length: 8 }), 8, launch)
   assert.equal(await readFile(at, "utf8"), "{}")
   assert.equal(await readFile(join(dir, "CLAUDE.md"), "utf8"), "instructions")
   const copy = await fs.stat(at, { bigint: true })

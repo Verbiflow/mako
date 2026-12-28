@@ -6,17 +6,13 @@ import { withFileLock } from "../base/file-lock.js"
 import { entryAt, pointsTo } from "../base/links.js"
 import { publishFile } from "../base/published-files.js"
 
-function code(error: unknown) {
-  return error instanceof Error && "code" in error ? error.code : undefined
-}
-
 /** Windows can deny an open while another process replaces the name. Each retry
  * opens the name afresh. A persistent denial is never evidence that settings are absent. */
 export async function readAccountFile(path: string): Promise<string | null> {
   for (let attempt = 0; ; attempt++) {
     try { return await readFile(path, "utf8") }
     catch (error) {
-      const reason = code(error)
+      const reason = error instanceof Error && "code" in error ? error.code : undefined
       if (reason === "ENOENT") return null
       if (attempt >= 2 || (reason !== "EPERM" && reason !== "EBUSY")) throw error
     }
@@ -71,7 +67,7 @@ export async function windowsAccountFile(
       if (!staged) throw new Error("The staged account file disappeared.")
       await publishFile(receipt, stamp(staged), { foreignFolder: true, mode: 0o600 })
       try { await next.commit({ exclusive: true }) }
-      catch (error) { if (code(error) !== "EEXIST") throw error }
+      catch (error) { if (!(error instanceof Error && "code" in error && error.code === "EEXIST")) throw error }
       return readAccountFile(at)
     } finally {
       await next?.discard()

@@ -497,7 +497,10 @@ the default Codex account under a temporary profile.
 
 Windows junctions share directories without elevation. For `settings.json` and `CLAUDE.md`, a named login gets a
 private copy on launch. Mako keeps an existing symbolic link to the same source. It never needs permission to make
-a file symlink. A file already in the account, or one edited there later, stays the account's own.
+a file symlink. Even a failed attempt can briefly block another reader. On Windows build 26300 with Node 24.22.3,
+concurrent reads of a missing test file returned both `EPERM` and `EBUSY` while file symlink attempts failed.
+Without the attempts all 1,000 reads returned `ENOENT`. A file already in the account, or one edited there later,
+stays the account's own.
 
 A receipt beside each copy records file identity, size and timestamps. While those still match, Mako follows
 changes to the original on the next launch, including replacement by rename and removal. Launches and sign-in
