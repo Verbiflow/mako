@@ -2,6 +2,7 @@ import assert from "node:assert/strict"
 import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js"
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
+import type { AgentsAnswerInput } from "@mako/host/contracts/agent-tools"
 import { registerAgentTools } from "@mako/host/conversations/agent-tools"
 import { compactToolLists } from "@mako/host/tools/compact-schema"
 
@@ -20,7 +21,7 @@ for (const fieldWords of [true, false]) {
     try {
       const { tools } = await client.listTools()
       assert.equal(tools.some(tool => tool.name === "agents_report"), role === "fin")
-      const answer = (args: Record<string, unknown>) => client.callTool({ name: "agents_answer", arguments: { to: "worker", ...args } })
+      const answer = (args: Pick<AgentsAnswerInput, "answer" | "allow" | "person">) => client.callTool({ name: "agents_answer", arguments: { to: "worker", ...args } })
       const words = { answer: "fixture words" }
       for (const args of [{}, { answer: " " }, { person: false }, { ...words, person: true }, { ...words, allow: false }, { allow: true, person: true }]) {
         const reply = await answer(args)

@@ -30,6 +30,7 @@ import {
   type AgentsWaitInput,
   type PlacementOperations,
 } from "../contracts/agent-tools.js"
+import { ReportDispositionSchema } from "../contracts/report-actions.js"
 import { hostCallSchema } from "../contracts/host-call-inputs.js"
 import type { TurnWaitInput, TurnWaitResult } from "../contracts/thread-tools.js"
 import { AgentListResults } from "./agent-list-results.js"
@@ -200,9 +201,7 @@ function builtAgentToolSchema(tool: AgentToolDefinition): z.ZodType {
   if (!(projected instanceof z.ZodObject)) throw new Error(`${tool.channel}'s MCP schema isn't an object`)
   if (tool.verb === "answer") return projected.refine(validDecision, ANSWER_FIELDS)
   if (tool.verb === "settle") {
-    const disposition = projected.shape.disposition
-    if (!(disposition instanceof z.ZodUnion)) throw new Error("Expected the disposition alternatives")
-    return projected.extend({ disposition: disposition.clone({ ...disposition.def, error: () => 'Use disposition {kind:"resolve",evidence:"<what shows it is done>"} for verified work, or supply the fields of another disposition.' }) })
+    return projected.extend({ disposition: ReportDispositionSchema.describe(tool.mcp.fields.disposition!) })
   }
   let schema = projected
   if (tool.verb === "start") {

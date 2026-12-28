@@ -525,9 +525,9 @@ export interface AgentsAnswerInput {
 }
 export const ANSWER_FIELDS = "Use exactly one of answer (nonblank text), allow (true or false), or person: true."
 
-export function validDecision(input: { answer?: unknown; allow?: unknown; person?: unknown }): boolean {
+export function validDecision(input: Pick<AgentsAnswerInput, "answer" | "allow" | "person">): boolean {
   return [input.answer, input.allow, input.person].filter(value => value !== undefined).length === 1 &&
-    ((typeof input.answer === "string" && !!input.answer.trim()) || typeof input.allow === "boolean" || input.person === true)
+    (!!input.answer?.trim() || input.allow === true || input.allow === false || input.person === true)
 }
 
 export interface AgentsAnswered {
