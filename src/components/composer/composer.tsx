@@ -1946,12 +1946,7 @@ function ComposerEditor({ here }: { here: ReturnType<typeof useOnScreen> }) {
                 }}
               />
             )}
-            {/*
-             * The model and its reasoning are what people read here, so they
-             * are never shortened; whatever does not fit scrolls behind a
-             * faded edge instead of being cut off with no sign that anything
-             * is missing.
-             */}
+            {/* Reader wraps these controls in a narrow pane. Console scrolls them behind a faded edge. */}
             <div ref={routingRow} className={COMPOSER_ROUTING}>
               {wordsOnly ? null : <StillComposerRouting plan={plan} onPlanning={setPlanning} />}
             </div>
@@ -1969,13 +1964,7 @@ function ComposerEditor({ here }: { here: ReturnType<typeof useOnScreen> }) {
               {draft.length > 0 || expanded ? <IconAction label={expanded ? "Collapse draft" : "Expand draft"} size="xs" side="top" onClick={() => { setExpanded((value) => !value); textarea.current?.focus({ preventScroll: true }) }}>
                 {expanded ? <Minimize2Icon /> : <Maximize2Icon />}
               </IconAction> : null}
-              {/*
-               * How full the context is sits beside the send it prices, inside
-               * the box. With the send it is the row's fixed end: short of
-               * room, the model chip scrolls behind its fade before the ring
-               * ever gives way. It once stood under the box at the status
-               * line's end, outside the thing it measures.
-               */}
+              {/* Keep the context ring beside the send it prices. */}
               {liveOwnsComposer && !wordsOnly ? <ContextMeter /> : null}
               {/*
                * What Enter does is said once, by the placeholder, and shown

@@ -918,12 +918,50 @@ after the person told its Apex, which passed the choice on with `agents_send`: a
 the card in Needs you, its quiet line once the Fin takes its Apex's message, and a stranded store settled at the next
 start.
 
+### The desktop composer
+
+The model button opens the current model and favorites. Edit or All models
+searches by model or harness. A star saves that exact pair for this account
+on this desktop. The list can be empty. Stars leave Your models, ⌃⌘1–5,
+harness defaults, accounts and fallback order alone. All models › Harnesses
+and model settings keeps setup, usage, pricing, pins and every provider option.
+
+The effort slider follows the pointer between stops. The label previews the
+nearest supported value. Known levels increase to the right. Release saves once. Losing capture,
+canceling a touch or switching models discards the preview. The arrow keys
+commit one step on the slider or a model row. A direct increase lifts the
+ticks in order, with a stronger lift at the final stop regardless of its
+name. Reduced motion skips this feedback. Restoring settings, typing and
+incoming replies never trigger it.
+
+Choosing a different model or account briefly moves its mark and sweeps
+color across the button. The label stays in place. A draft acknowledges
+its local choice. A live Thread waits for the confirmed account binding.
+Canceling or failing a switch leaves the button quiet. Reduced motion
+skips both effects.
+
+The selected account’s model profile supplies the choices. A running ACP
+session can narrow them. The desk needs a known level for a slider and a
+known two-way speed choice for Fast. Otherwise a menu offers the reported
+choices, including any additional speed tiers. The row omits disabled
+options and changes that cannot launch with the other selected values.
+A model’s name and an account’s subscription never add a control.
+
+| Harness | Effort and speed |
+| --- | --- |
+| Claude Code | The model must support effort and list its levels. Fast requires model support. Agent teams stays in model settings. |
+| Codex | The model lists reasoning levels and service tiers separately. Ultra and Persistent are efforts when listed. Fast and Ultrafast are speed choices when listed. |
+| Cursor | The SDK’s model parameters supply the reasoning choices and any Fast pair. |
+| OpenCode | The provider’s named variants supply the choices. Their names and order can be custom. |
+| Grok | Model metadata supplies reasoning values and labels. A Fast model name alone adds no switch. |
+| Devin | The choices must map to a real family variant, including the combination of effort and speed. |
+| Antigravity | The model’s reported thinking levels supply the choices. A model without them gets no slider. |
+
 ### Plan mode
 
 Plan is one composer control (Shift+Tab, the palette's "Toggle plan mode",
 the "Plan mode" row in the model menu) over two native shapes, resolved by
-`planControl` in `src/state/plan-mode.ts`. The composer's Plan pill shows
-only while plan mode is on, and clicking it turns plan mode off:
+`planControl` in `src/state/plan-mode.ts`. The Plan button shows whenever the harness supports it. Press it to toggle either form.
 
 - A **setting**: a boolean model option with `role: "plan"`, sent per turn
   and independent of access, so Plan with full access is valid. Codex sends
@@ -933,7 +971,7 @@ only while plan mode is on, and clicking it turns plan mode off:
   Cursor reports only its model back, so the driver carries `plan` beside
   each report or the chip turns itself off after one turn.
 - A **mode**: the access mode whose tier is `plan` (Claude, OpenCode, Devin,
-  Grok). Entering it replaces the access level; leaving returns to the one
+  Grok, Antigravity). Entering it replaces the access level; leaving returns to the one
   it replaced. The host keeps that one as the session's `planReturn`
   (`carriedPlanReturn`, applied as each change is written): taken from the
   mode left, or from a start's `launchModeId` beside Plan, kept while the

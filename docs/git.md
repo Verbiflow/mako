@@ -206,7 +206,7 @@ recommendation), and any model the person pins from the composer's picker or
 Add a model, a second of the same harness included. Its order is the harness
 order: a harness counts at its first row for the harness Mako picks and the
 next one work moves to when a model runs out, and the first five rows the
-person can use are ⌃⌘1–5 and the picker's first rows. A harness that isn't
+person can use are ⌃⌘1–5 and the first rows in Harnesses and model settings. A harness that isn't
 signed in keeps its rows, out of sight. One signed in whose models didn't load
 (`HarnessProfile.listingFailed`: the host found a sign-in when its listing
 failed) stays in sight with why and Try again, and the composer's harness row

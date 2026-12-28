@@ -140,6 +140,7 @@ export function useComposerSettings(provider?: string) {
     resolved,
     model,
     modelLabel,
+    accountName: thread.pinned ?? thread.chosen ?? thread.account?.name,
     summaryOptions: model ? options : summary.options,
     options,
     error,
