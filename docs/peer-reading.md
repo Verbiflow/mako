@@ -359,8 +359,10 @@ A change notice for the selected account copy can bring a page from an epoch the
 cannot order against its current view. The window keeps that page off screen and asks again.
 The second read checks the owner and access as usual. If the same desktop window asks over
 the same range, the host can confirm the pending view with a short `unchanged` answer.
-It checks the original outage and compares a digest of the enrollment scope, display binding,
-committed sequence and full captured head, including the waiting queue. An equal timestamp
+It checks the original outage, enrollment scope, display binding and committed sequence.
+It compares a digest of the full captured head, including the waiting queue. Ordinary reads
+compare the pinned head directly. Pages with truncated tool output keep the full preview
+response because hashing hidden output can cost more than the transfer. An equal timestamp
 alone cannot confirm the page. The window checks the token, epoch and revision and applies
 the usual retirement and ordering checks before displaying it. A returning owner can replace
 the copy even without an epoch.

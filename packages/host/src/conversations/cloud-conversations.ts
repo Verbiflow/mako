@@ -23,6 +23,7 @@ import { prepareFiles, type UploadCall } from "./prompt-files.js"
 import type { PromptAttachment } from "../contracts/providers-acp.js"
 import { remotePromptArgs } from "./remote-prompt.js"
 import { createHash, randomBytes, randomUUID } from "node:crypto"
+import { isDeepStrictEqual } from "node:util"
 import { mkdir, readFile, writeFile } from "node:fs/promises"
 import { dirname, join } from "node:path"
 import { writeFileAtomically } from "@mako/lazy/atomic-file"
@@ -2284,8 +2285,12 @@ export class CloudConversations {
     const snapshot = copySnapshot(conversation, page ? copyThreadPage(page, `copy:${entry.conversationId}`) : null)
     // Waiting messages and entries can change under the same timestamp. Bind the whole head
     // to this display version and recheck the original outage on a subsequent capture.
-    const proof = scope && off && !interrupted && !client.startsWith(GATEWAY_CLIENT) && page?.header.display && page.through !== undefined
-      ? { client, current, digest: createHash("sha256").update(scope).update(JSON.stringify([page.through, snapshot])).digest("hex") }
+    const proof: CopyCapture["proof"] = scope && off && !interrupted && !client.startsWith(GATEWAY_CLIENT) && page?.header.display && page.through !== undefined
+      ? {
+          client, current, version: `${scope}:${page.through}`,
+          sameHead: other => isDeepStrictEqual(snapshot, other),
+          digest: () => createHash("sha256").update(JSON.stringify(snapshot)).digest("hex"),
+        }
       : undefined
     return { snapshot, source, proof }
   }

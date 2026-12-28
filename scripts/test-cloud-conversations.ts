@@ -5633,6 +5633,35 @@ test("a listed Session without history shows only its own waiting messages and p
   assert.ok("requests" in removed && !removed.requests.length)
 })
 
+test("ordinary account reads skip the confirmation digest, including large hidden tool output", async () => {
+  const id = randomUUID()
+  const history = new CopyHistory()
+  const tool = { type: "tool" as const, id: "tool", title: "Read", status: "completed" as const, output: "x".repeat(100_000) }
+  let digests = 0
+  const capture = async () => ({
+    snapshot: copySnapshot({ conversationId: id, harness: "fixture", waiting: [], waitingChanges: 0, createdAt: 1 }, {
+      ref: { path: "/copy", harness: "fixture", nativeId: id, revision: "one", updatedAt: new Date(100).toISOString() },
+      entries: [tool], start: 0, total: 1, hasEarlier: false,
+    }),
+    source: { page: async () => null },
+    proof: { client: "one", version: "one", current: () => true, sameHead: () => true,
+      digest: () => { digests++; return tool.output } },
+  })
+  const read = (why: string, confirmCopy?: string) => readHistoryParts<LiveHistorySnapshot>(
+    { kind: "snapshot", epoch: "copy-50", why, confirmCopy },
+    part => history.read(id, part, { conversationId: id, where: "Studio", capture, retold: () => {} }))
+  const ordinary = await read("asked")
+  assert.ok(ordinary && !("kind" in ordinary) && JSON.stringify(ordinary).length < 5000)
+  assert.equal(digests, 0)
+  const pending = await read("copy-changed")
+  assert.ok(pending && !("kind" in pending) && pending.history)
+  assert.equal(digests, 0)
+  tool.output = tool.output.slice(0, -1) + "y"
+  const changed = await read("unplaced", pending.history.token)
+  assert.ok(changed && !("kind" in changed), "a change beyond the preview cannot confirm the pending view")
+  assert.equal(digests, 0)
+})
+
 test("an offline copy only accepts a new message for its own conversation and Session", async () => {
   const peer = await peerRoutes("lan")
   const calls: string[] = []
