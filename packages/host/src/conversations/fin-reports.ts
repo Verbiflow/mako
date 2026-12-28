@@ -488,7 +488,7 @@ export class FinReports {
     const edges = store.edges()
     const notices = store.undeliveredReports().flatMap(({ report, wake }) => {
       const child = edges.of(report.child)
-      const notice = child?.parent === edge.child && report.status !== "progress" ? this.noticeFor(child, report, wake) : undefined
+      const notice = child?.parent === edge.child && !quietProgress(report) ? this.noticeFor(child, report, wake) : undefined
       return notice ? [notice] : []
     })
     if (!notices.length) return
