@@ -1744,8 +1744,7 @@ export class LaptopTracker implements AttributionTracker {
 
   activity(input: ActivityMark): void {
     const mark = ActivityMarkSchema.parse(input)
-    const interval = this.evidence.mark(mark)
-    this.store.saveActivity({ ...storedActivity(interval), ...(mark.run && { run: mark.run }) })
+    this.evidence.mark(mark, interval => this.store.saveActivity({ ...storedActivity(interval), ...(mark.run && { run: mark.run }) }))
     this.footprints?.activity(mark)
     if (mark.edge === "start") this.wakeAround(mark.checkout ?? mark.cwd)
     if (mark.kind === "turn") {
@@ -1784,10 +1783,17 @@ export class LaptopTracker implements AttributionTracker {
 
   reported(input: ReportedCall): void {
     const parsed = ReportedCallSchema.parse(input)
-    this.evidence.report(parsed)
+    // Persist the merged bounds and effects before other clients can see them.
+    this.evidence.report(parsed, call => this.saveReport(call))
     this.footprints?.reported(parsed)
-    // A hook's bounds and the stream's effects for one call come apart; the activity keeps both.
     const call = this.evidence.reportOf(parsed.session, parsed.call) ?? parsed
+    this.shellCompleted(call)
+    this.adopt(parsed)
+    this.readScripts(call)
+    this.reattribute()
+  }
+
+  private saveReport(call: ReportedCall): void {
     const span = this.evidence.callSpan(call)
     this.store.saveActivity({
       kind: "call",
@@ -1806,10 +1812,6 @@ export class LaptopTracker implements AttributionTracker {
           : effect.kind === "command" ? { kind: "command", command: effect.command.slice(0, 500), cwd: effect.cwd, exitCode: effect.exitCode, ...effect.named?.length && { named: effect.named.slice(0, STORED_NAMED) } }
             : { kind: effect.kind, path: effect.path }),
     })
-    this.shellCompleted(call)
-    this.adopt(parsed)
-    this.readScripts(call)
-    this.reattribute()
   }
 
   /** Existing normalized command effects reach this owner from every harness; no new hook or wire field. */
