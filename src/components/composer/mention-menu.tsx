@@ -46,7 +46,8 @@ import { useWorkspaceFileSource } from "@/state/files"
 import { fileSuggestions } from "./file-suggestions"
 import { mcp, useMcp } from "@/state/mcp"
 import { useComposerAppView } from "@/state/project-setup"
-import { useProviders } from "@/state/providers"
+import { modelMentions } from "./model-mentions"
+import { providerProfileKey, useProviders } from "@/state/providers"
 import { useSession } from "@/state/session"
 import { skills, useSkills } from "@/state/skills"
 import { matchingPeers, usePeerReferences } from "@/state/peer-references"
@@ -240,6 +241,19 @@ export function MentionMenu({
     })
   }, [answer, request, changed])
 
+  const profiles = useProviders(state => state.profiles)
+  const contexts = useProviders(state => state.contexts)
+  const modelGroups = useMemo<Group[]>(() => {
+    if (kind !== "@") return []
+    const available = Object.values(profiles).map(profile =>
+      contexts[providerProfileKey(profile.id, workspaceCwd)] ?? profile)
+    const rows = modelMentions(available, query).map(({ value, title, harness, label, id }) => ({
+      value, key: value, title, indices: [], hint: id === title ? label : label + " · " + id,
+      icon: <HarnessIcon harness={harness} className="size-3.5" />,
+    }))
+    return rows.length ? [{ label: "Models · Mention only", rows }] : []
+  }, [contexts, kind, profiles, query, workspaceCwd])
+
   // A Fin of a host before direct messages has no `child.name`, and isn't offered.
   const apexThread = useAcp((state) => (kind === "@" ? activeLiveAcp(state)?.threadId : undefined))
   const fins = useThreadChildren(apexThread)
@@ -252,7 +266,7 @@ export function MentionMenu({
       icon: <HarnessIcon harness={fin.provider} className="size-3.5" />,
       key: `${fin.title} ${fin.name} fin`,
     })), query)
-    return rows.length ? [{ label: `${FIN_WORD}s`, rows }] : []
+    return rows.length ? [{ label: `Send to · ${FIN_WORD}s`, rows }] : []
   }, [fins, kind, query])
   // The person's Apexes, each with what it covers: picked, the message goes to that Apex instead.
   const apexes = useApexList()
@@ -265,7 +279,7 @@ export function MentionMenu({
       icon: <ApexMark />,
       key: `${apex.name} ${apex.purpose ?? ""} apex`,
     })), query)
-    return rows.length ? [{ label: `${APEX_WORD}es`, rows }] : []
+    return rows.length ? [{ label: `Send to · ${APEX_WORD}es`, rows }] : []
   }, [apexes, apexThread, kind, query])
 
   const referenceGroups = useMemo<Group[]>(() => {
@@ -496,9 +510,9 @@ export function MentionMenu({
   }, [commands, commandsHarness, kind, leading, query])
 
   const groups = useMemo(
-    () => (capabilities ? [...makoGroup, ...commandGroup, ...capabilityGroups] : kind === "#" ? pullGroups : [...finGroups, ...apexGroups, ...referenceGroups, ...indexGroups,
+    () => (capabilities ? [...makoGroup, ...commandGroup, ...capabilityGroups] : kind === "#" ? pullGroups : [...finGroups, ...apexGroups, ...modelGroups, ...referenceGroups, ...indexGroups,
       ...saved?.term === term && saved.revision === revision && saved.rows.length ? [{ label: "Saved Cloud copies", rows: saved.rows }] : []]),
-    [capabilities, kind, makoGroup, commandGroup, capabilityGroups, pullGroups, finGroups, apexGroups, referenceGroups, indexGroups, saved, term, revision]
+    [capabilities, kind, makoGroup, commandGroup, capabilityGroups, pullGroups, finGroups, apexGroups, modelGroups, referenceGroups, indexGroups, saved, term, revision]
   )
   const rows = useMemo(() => groups.flatMap((group) => group.rows), [groups])
 

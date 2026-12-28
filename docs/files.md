@@ -312,3 +312,9 @@ The desk includes their parent folders and ranks the shortlist alongside other c
 A matching folder comes before its descendants on a tie. Changing the query, workspace or
 owner retires the previous request. Reopening the menu makes a fresh request even after failure.
 Older local hosts use the Files view's compatibility index. Peer reads never fall back to listing the workspace.
+
+Two or more characters of a harness name, model name or alias can also show up to five
+**Models · Mention only** rows. Selecting one inserts plain text like `model:example/family%2Fsmall`.
+Each ID is encoded separately so a slash within an ID remains unambiguous. The reference
+survives copying and editing without a catalog lookup. It leaves the runner, account and
+recipient unchanged. Only the **Send to** groups address a Fin or Apex.
