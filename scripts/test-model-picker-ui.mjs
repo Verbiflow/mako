@@ -281,7 +281,9 @@ async function checkWindow() {
     const star = "[data-model-list] > div:nth-child(2) [role=menuitemcheckbox]"
     await click(star)
     await expect("a star stays in the catalog", `document.querySelector('${star}').ariaChecked === 'true'`)
-    await click('[aria-label="Back to favorites"]')
+    await send("Input.dispatchMouseEvent", { type: "mouseMoved", x: 1, y: 1 })
+    await evaluate(`document.querySelector('[aria-label="Back to favorites"]').focus()`)
+    await press("Enter")
     await expect("Back returns focus to All models", "document.activeElement.hasAttribute('data-all-models')")
     await expect("the current and starred models both appear", "document.querySelectorAll('[data-model-choice]').length === 2")
     await press("Escape")
@@ -347,6 +349,10 @@ async function checkWindow() {
     guard.at("a harness's list")
     await openSettings()
     await until(`document.querySelector('${ROWS}') !== null`, "the picker opens again")
+    // The settings button was replaced by menu rows under the pointer.
+    // Move clear so hovering a sibling cannot dismiss the keyboard submenu.
+    await send("Input.dispatchMouseEvent", { type: "mouseMoved", x: 1, y: 1 })
+    await frames()
     const harnessRow = `[role=menu] [role=menuitem][aria-haspopup=menu][data-state]`
     await evaluate(`(() => { const rows = [...document.querySelectorAll('${harnessRow}')]; const row = rows.find((each) => each.querySelector('.font-medium')) ?? rows[0]; row.dataset.harnessRow = ''; row.focus(); return true })()`)
     await press("ArrowRight")
@@ -364,6 +370,7 @@ async function checkWindow() {
       await expect("its rows say their price", `document.querySelector('${checked} [data-model-price]') !== null`)
       await expect("the list says its account's room once, at its head, not on every row", `document.querySelectorAll('[role=menu] [data-harness-quota]').length === 1 && document.querySelectorAll('[role=menu]:last-of-type [data-model-row] [data-model-quota]').length < 2`)
       await capture("10-harness-list-stepped.png")
+      await expect("the selected row keeps keyboard focus", `document.activeElement.matches('${checked}')`)
       // Past its lowest level ← is the menu's again, which closes the list as it always did.
       for (let step = 0; step < 8 && (await evaluate(`document.querySelectorAll('[role=menu]').length`)) === 2; step += 1) await press("ArrowLeft")
       await until(`document.querySelectorAll('[role=menu]').length === 1`, "← past the lowest level closes the list", 3_000).catch(() => undefined)
