@@ -806,11 +806,26 @@ action any other way ends the landing the same way. Tests: `npm run test:pull-la
 
 `wait` leaves a Fin that isn't at work out of a wait on other things and waits on the rest, naming the Fin it left
 out (`notWaitedOn`); a wait on such Fins alone is refused, as one that could never end. Its `clientKey` is optional:
-without one, each start is a wait of its own (`test-turn-waits-engine.ts`).
+without one, each start is a wait of its own (`test-turn-waits-engine.ts`). MCP supplies a key for that
+one invocation so a transport retry can recover it. A separate tool call needs an explicit key to match it.
 When a retry finds a stored wait, only a still-armed wait promises a wake.
 A cancelled wait returns `cancelled`. A fired wait returns `already-done`
 with the events it met. A deadline can leave work unfinished. Retrying a
 stored command wait never launches its command again.
+
+Use a fresh key for each intended command, for example
+`{description: "Run the tests", clientKey: "test-1", on: [{run: "npm test"}]}`.
+Reuse the same request and key for a retry. The host checks all selectors, limits, local folders, shell syntax
+where available and existing jobs before reading pull requests or starting work. Two spellings of one pull count
+as the same event even with different `until` values. Cancel and list take no event or deadline filters.
+Hold accepts only Fins, a window of up to 30 seconds and a report cursor.
+
+The Thread store keeps a digest under the conversation and key in `wait_starts`. Approval binds the request
+without starting it. Before a command or condition runs, a single writer claims dispatch. Changed requests
+conflict. The host saves each acknowledged job ID and any inline completion, even if it never arms a wait.
+If the host loses the outcome, the retry reports uncertainty and known jobs. Check those jobs and the
+command's effects before doing anything else. The host never guesses whether to run the command again.
+This protection applies on the same store. Older waits without a digest still return their stored state.
 
 A start that names no place, on a device with no room, never goes to a place that would refuse it: another device
 works in its own checkout of the project's Git remote, or, for a project folder of several repositories with no origin

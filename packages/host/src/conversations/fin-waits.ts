@@ -1,3 +1,4 @@
+import { duplicate, waitDigest, waitInputError } from "./wait-admission.js"
 import { isTurnStart, liveToolFinished } from "@mako/sessions/live-content"
 import { identifyTool } from "@mako/sessions/tool-identity"
 import { hostLog } from "../base/host-log.js"
@@ -83,6 +84,7 @@ class WaitEvents {
 
 /** `wait` and `agents_wait`: what a turn waits on, when each item is met, and the one note that wakes it. Mako's own check-in on a Shiver is one of them. */
 export class FinWaits {
+  private readonly starting = new Map<string, { digest: string; result: Promise<TurnWaitResult> }>()
   private readonly deps: FinWaitsParts["deps"]
   private readonly store: () => ThreadStore | undefined
   private readonly now: () => number
@@ -224,6 +226,8 @@ export class FinWaits {
     if (!conversation) return { refused: "no-thread", why: "Name the conversation that waits (--conversation), or call it from a Thread's shell, where MAKO_SESSION_ID names it." }
     const thread = apex?.thread ?? store.journalPlacement(conversation)?.thread
     if (!thread) return { refused: "no-thread", why: "Mako doesn't know that conversation here." }
+    const why = waitInputError(input)
+    if (why) return { refused: "invalid", why }
     const action = input.action ?? "start"
     if (action === "hold") return this.hold(caller, input)
     if (action === "list") {
@@ -239,14 +243,57 @@ export class FinWaits {
       return { outcome: "cancelled", ...(armed && { wait: armed.id }), ...(stopped?.length && { stopped }) }
     }
     const scripts = scriptsOf(input.on ?? [])
-    if (!scripts.length) return this.startWait(caller, apex, { conversation, thread }, input)
-    // What a wait runs has its Thread's access, which only its own agent's call stands for.
-    if (caller.kind !== "agent") return { refused: "access", why: "Only a Thread's own agent waits on a command or a condition: call it from its mako tools, or from its shell." }
-    if (input.clientKey === undefined) return this.startWait(caller, apex, { conversation, thread }, input)
-    // The same call again never runs its command twice: under way, it's the first one's answer; armed, the wait it armed.
-    const known = store.turnWait(turnWaitId(conversation, input.clientKey))
-    if (known) return this.waitResult(known, [], [])
-    return this.waitScripts.once(JSON.stringify([conversation, input.clientKey, input.on]), () => this.startWait(caller, apex, { conversation, thread }, input))
+    if (scripts.length && caller.kind !== "agent") return { refused: "access", why: "Only a Thread's own agent waits on a command or a condition: call it from its mako tools, or from its shell." }
+    return this.startOnce(caller, apex, { conversation, thread }, input, store)
+  }
+
+  /** Join in-flight work only. The store owns retries after this call, including after a host exit. */
+  private async startOnce(caller: AgentCaller, apex: Apex | undefined, place: { conversation: string; thread: string }, input: TurnWaitInput, store: ThreadStore, allowed = false): Promise<TurnWaitResult> {
+    if (input.clientKey === undefined) return this.startWait(caller, apex, place, input, allowed)
+    const id = turnWaitId(place.conversation, input.clientKey)
+    const digest = waitDigest(input)
+    const conflict = { refused: "invalid", why: "This clientKey belongs to a different wait. Use the original request to retry it." } as const
+    const running = this.starting.get(id)
+    if (running) return running.digest === digest ? running.result : conflict
+    const replay = (): TurnWaitResult | undefined => {
+      const start = store.waitStart(id)
+      if (start && start.digest !== digest) return conflict
+      const wait = store.turnWait(id)
+      if (wait) return this.waitResult(wait, [], [])
+      if (start?.answer) return start.answer
+      if (!start?.dispatched) return undefined
+      const jobs = start.jobs.map((job) => JSON.stringify(job)).join(", ")
+      return { refused: "failed", why: `Command outcome unknown. Do not run it again. ${jobs ? `Check known jobs with wait on ${jobs}. ` : ""}Inspect the command's effects before continuing.` }
+    }
+    const known = replay()
+    if (known) return known
+    let dispatched = false
+    const result = Promise.resolve().then(async () => {
+      try {
+        const answer = await this.startWait(caller, apex, place, input, allowed, {
+          reserve: (dispatch) => {
+            if (!store.reserveWaitStart(id, digest, dispatch)) return replay() ?? conflict
+            dispatched = dispatch
+          },
+          started: (item) => store.recordWaitJob(id, item),
+        })
+        if ("outcome" in answer && answer.outcome === "already-done") store.finishWaitStart(id, answer)
+        if (dispatched && "refused" in answer) {
+          const status = replay()
+          if (status && "refused" in status) return { ...answer, why: `${answer.why} ${status.why}` }
+        }
+        return answer
+      } catch (error) {
+        if (!dispatched) throw error
+        return replay() ?? { refused: "failed" as const, why: "Command outcome unknown. Check its effects. Do not run it again." }
+      }
+    })
+    this.starting.set(id, { digest, result })
+    try {
+      return await result
+    } finally {
+      this.starting.delete(id)
+    }
   }
 
   /**
@@ -256,8 +303,6 @@ export class FinWaits {
   private async hold(caller: AgentCaller, input: TurnWaitInput): Promise<TurnWaitResult> {
     const on = input.on ?? []
     const children = on.flatMap((item) => "fin" in item ? [item.fin] : [])
-    if (children.length < on.length) return { refused: "invalid", why: "hold waits on Fins alone: on takes only {fin} items. Start a wait for anything else." }
-    if (input.at !== undefined) return { refused: "invalid", why: `hold waits up to ${WAIT_LIMIT_MS / 1000} seconds: give seconds, not at.` }
     const answer = await this.wait(caller, {
       ...(children.length && { children }),
       ...(input.seconds !== undefined && { timeoutMs: input.seconds * 1000 }),
@@ -272,12 +317,14 @@ export class FinWaits {
    * why it couldn't be armed.
    */
   async waitAllowed(conversation: string, ask: string, call: string): Promise<void> {
-    const placed = this.store()?.journalPlacement(conversation)
-    if (!placed) throw new Error("Mako doesn't know that conversation here.")
+    const store = this.store()
+    const placed = store?.journalPlacement(conversation)
+    if (!store || !placed) throw new Error("Mako doesn't know that conversation here.")
     const caller: AgentCaller = { kind: "agent", session: placed.session }
     const [, wait] = hostCallSchema("mako:turn-wait").parse([caller, JSON.parse(call)])
     const apex = this.callers.apexOf(caller)
-    const answer = "refused" in apex ? { refused: apex.refused, why: apex.why } : await this.startWait(caller, apex, { conversation, thread: placed.thread }, wait, true)
+    const why = waitInputError(wait)
+    const answer = "refused" in apex ? apex : why ? { refused: "invalid", why } : await this.startOnce(caller, apex, { conversation, thread: placed.thread }, { ...wait, clientKey: wait.clientKey ?? ask }, store, true)
     const said = `"${wait.description ?? "your wait"}"`
     if ("refused" in answer) await this.deliveries.noteFromMako(conversation, namedUuid(`mako wait asked\0${ask}\0refused`), `Mako: the person allowed ${said}, and it couldn't start: ${answer.why}`)
     else if (answer.outcome === "already-done") await this.deliveries.noteFromMako(conversation, namedUuid(`mako wait asked\0${ask}\0done`), `Mako: the person allowed ${said}, and it's over already.\n${answer.met.join("\n")}`)
@@ -289,12 +336,14 @@ export class FinWaits {
   }
 
   /** Arms a start's wait, running what it names once the rest of it stands. `allowed`: the person allowed what it runs. */
-  private async startWait(caller: AgentCaller, apex: Apex | undefined, { conversation, thread }: { conversation: string; thread: string }, input: TurnWaitInput, allowed = false): Promise<TurnWaitResult> {
+  private async startWait(caller: AgentCaller, apex: Apex | undefined, { conversation, thread }: { conversation: string; thread: string }, input: TurnWaitInput, allowed: boolean, receipt?: {
+    reserve(dispatch: boolean): TurnWaitResult | undefined
+    started(item: { job: string; device?: string }): void
+  }): Promise<TurnWaitResult> {
     // A check or PR read can outlive the turn that made the call. Never lend its wait to a later turn.
     const originRequest = caller.kind === "agent" ? turnOf(this.deps.live.held(conversation)?.requests) : undefined
-    // Pull requests are read first and scripts run next, the only awaits; the Fins are checked after, with nothing
-    // between their check and the arm, so a Fin that ends while a read is pending can't leave a wait that never ends.
     const since = this.now()
+    // Resolve Fins before any reads, then check them again just before arming in case one ended meanwhile.
     const met: Record<string, TurnWaitMet> = {}
     const asked = input.on ?? []
     const found = new Map<number, TurnWaitItem>()
@@ -304,6 +353,23 @@ export class FinWaits {
       if (tiers.has(on.check)) return { refused: "invalid", why: `Only one ${on.check} check runs at a time. Wait on one target, then start the next.` }
       tiers.add(on.check)
     }
+    let at: number | undefined
+    if (input.at !== undefined) {
+      at = Date.parse(input.at)
+      if (!Number.isFinite(at)) return { refused: "invalid", why: `${input.at} isn't a time: give it as ISO 8601, such as 2026-11-16T09:00:00-08:00.` }
+    }
+    const scripts = scriptsOf(asked)
+    // One tried until it passes always has an end, so one that never does still wakes its agent.
+    const seconds = input.seconds ?? (at === undefined && scripts.some(([, on]) => "passes" in on) ? WAIT_CONDITION_LIFE_S : undefined)
+    const description = input.description ?? ""
+    const planned = this.waitNames(apex, asked, found)
+    if ("refused" in planned) return planned
+    const refused = this.turnWaits.refusal({ description, ...(seconds !== undefined && { seconds }), ...(at !== undefined && { at }) }, asked.length)
+    if (refused) return refused
+    const twice = scripts.find(([, on]) => "run" in on && on.device === undefined && this.runsInShell(conversation, on.run))?.[1]
+    if (twice && "run" in twice) return { refused: "invalid", why: `“${commandWords(twice.run)}” is running already, started in your shell, so it wasn't started again. Stop that one first and call this again, or wait with {passes: "<script>"} on what it leaves.` }
+    const checked = scripts.length ? await this.waitScripts.check(conversation, scripts, allowed) : undefined
+    if (checked && "refused" in checked) return checked
     using events = new WaitEvents()
     for (const [index, on] of asked.entries()) {
       if (!("check" in on || "ask" in on)) continue
@@ -338,30 +404,18 @@ export class FinWaits {
       if (reading && standing) met[turnWaitItemKey(item)] = { at: this.now(), words: clipped(pullWakeNote(item.pull, reading.url, standing).slice(`Mako: PR ${item.pull} `.length), MET_WORDS_MAX) }
       found.set(index, item)
     }
-    let at: number | undefined
-    if (input.at !== undefined) {
-      at = Date.parse(input.at)
-      if (!Number.isFinite(at)) return { refused: "invalid", why: `${input.at} isn't a time: give it as ISO 8601, such as 2026-11-16T09:00:00-08:00.` }
-    }
-    const scripts = scriptsOf(asked)
-    // One tried until it passes always has an end, so one that never does still wakes its agent.
-    const seconds = input.seconds ?? (at === undefined && scripts.some(([, on]) => "passes" in on) ? WAIT_CONDITION_LIFE_S : undefined)
-    const description = input.description ?? ""
-    const planned = this.waitNames(apex, asked, found)
-    if ("refused" in planned) return planned
+    const expired = this.turnWaits.refusal({ description, seconds, at }, asked.length)
+    if (expired) return expired
+    if (checked && !this.waitScripts.sameAccess(conversation, checked.tier)) return { refused: "access", why: "The Thread's access changed during the wait request. Check its access and try again." }
+    const replay = receipt?.reserve(!!checked && !checked.ask)
+    if (replay) return replay
     let prepared: PreparedScripts | undefined
-    if (scripts.length) {
-      const refused = this.turnWaits.refusal({ description, ...(seconds !== undefined && { seconds }), ...(at !== undefined && { at }) }, asked.length)
-      if (refused) return refused
-      const twice = scripts.find(([, on]) => "run" in on && on.device === undefined && this.runsInShell(conversation, on.run))?.[1]
-      if (twice && "run" in twice) return { refused: "invalid", why: `“${commandWords(twice.run)}” is running already, started in your shell, so it wasn't started again. Stop that one first and call this again, or wait with {passes: "<script>"} on what it leaves.` }
-      const held = await this.waitScripts.check(conversation, scripts, allowed)
-      if (held && "refused" in held) return held
-      if (held) {
+    if (checked) {
+      if (checked.ask) {
         if (!this.deps.commandAsk) return { refused: "access", why: "This Thread's access asks before a command, and this host can't ask for a wait's: run it in your shell instead." }
-        return { outcome: "asked", ask: this.deps.commandAsk.raise(conversation, { kind: "command", why: description, commands: held.ask, wait: JSON.stringify(input) }), next: AFTER_WAIT.asked }
+        return { outcome: "asked", ask: this.deps.commandAsk.raise(conversation, { kind: "command", why: description, commands: checked.ask, wait: JSON.stringify(input) }), next: AFTER_WAIT.asked }
       }
-      const running = await this.waitScripts.prepare(conversation, thread, scripts, { allowed, description })
+      const running = await this.waitScripts.prepare(conversation, thread, checked, { allowed, description, started: receipt?.started })
       if ("refused" in running) return running
       prepared = running
       for (const [index, item] of running.items) found.set(index, item)
@@ -443,6 +497,7 @@ export class FinWaits {
   private waitNames(apex: Apex | undefined, asked: NonNullable<TurnWaitInput["on"]>, found: ReadonlyMap<number, TurnWaitItem>): Extract<TurnWaitResult, { refused: string }> | { items: TurnWaitItem[]; idle: string[] } {
     const items: TurnWaitItem[] = []
     const idle: string[] = []
+    const fins = new Map<string, number>()
     for (const [index, on] of asked.entries()) {
       const item = found.get(index)
       if (item) items.push(item)
@@ -450,6 +505,9 @@ export class FinWaits {
       if (!apex) return { refused: "invalid", why: `Wait on a ${FIN_WORD} from its lead's own Thread.` }
       const edge = this.callers.resolve(apex, on.fin, false)
       if (!edge) return { refused: "unknown-fin", why: `${on.fin} isn't a ${FIN_WORD} of this Thread: agents_list names them.` }
+      const first = fins.get(edge.child)
+      if (first !== undefined) return { refused: "invalid", why: duplicate(first, index) }
+      fins.set(edge.child, index)
       if (edge.closedAt !== undefined || this.states.stateOf(edge).kind === "ended") idle.push(edge.name)
       else items.push({ kind: "fin", fin: edge.child, name: edge.name })
     }

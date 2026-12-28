@@ -12,6 +12,7 @@ import { turnWaitItemKey, WAIT_EVERY_S, type TurnWait, type TurnWaitCancel, type
 import { pause, tail, type WaitRuns, type WaitTry } from "../workspaces/index.js"
 import { clipped } from "./agent-tool-compact.js"
 import type { LeftWork } from "./unwaited-work.js"
+import { duplicate } from "./wait-admission.js"
 import type { TurnWaits } from "./turn-waits.js"
 
 /*
@@ -57,6 +58,13 @@ export interface WaitCommand { command: string; passes?: true; cwd: string }
 /** What a wait runs, as it stands before the wait is armed: its items by place, those met, and what undoes its starts. */
 export interface PreparedScripts { items: Map<number, ScriptItem>; met: Record<string, TurnWaitMet>; abandon(): Promise<void> }
 
+interface CheckedScripts {
+  tier: AccessTier | undefined
+  ask?: WaitCommand[]
+  jobs: Map<number, ScriptItem>
+  commands: (readonly [number, Exclude<TurnWaitScript, { job: string }>])[]
+}
+
 export interface WaitScriptsDeps {
   waits(): Pick<TurnWaits, "met" | "fireNow">
   /** The wait as the store has it now. */
@@ -86,38 +94,25 @@ export class WaitScripts {
   readonly #watching = new Map<string, { wait: string; conversation: string; item: ScriptItem; stop: AbortController }>()
   /** Each condition's last try, by wait and item: what a wait whose time ran out says of it. */
   readonly #lastTry = new Map<string, WaitTry>()
-  /** Starts under way or answered, by who asked and their key: a call made again never runs its command twice. */
-  readonly #started = new Map<string, Promise<TurnWaitResult>>()
 
   constructor(deps: WaitScriptsDeps) {
     this.#deps = deps
   }
 
-  /** One start under its caller's key: a repeat gets the first one's answer. One that armed nothing is forgotten, so it can be made again. */
-  async once(key: string, start: () => Promise<TurnWaitResult>): Promise<TurnWaitResult> {
-    const known = this.#started.get(key)
-    if (known) return known
-    const starting = start()
-    this.#started.set(key, starting)
-    if (this.#started.size > 256) this.#started.delete(this.#started.keys().next().value!)
-    const forget = () => void this.#started.delete(key)
-    return starting.then((answer) => {
-      if ("refused" in answer || answer.outcome === "asked") forget()
-      return answer
-    }, (error: Error) => {
-      forget()
-      throw error
-    })
+  sameAccess(conversation: string, tier: AccessTier | undefined): boolean {
+    return tier === this.#deps.tier(conversation)
   }
 
   /**
    * Whether the conversation may wait on these, before any of it runs: refused with why, or the commands the person has
    * to allow first, or nothing when they may go. `allowed`: the person did.
    */
-  async check(conversation: string, scripts: readonly (readonly [number, TurnWaitScript])[], allowed: boolean): Promise<Refused | { ask: WaitCommand[] } | undefined> {
+  async check(conversation: string, scripts: readonly (readonly [number, TurnWaitScript])[], allowed: boolean): Promise<Refused | CheckedScripts> {
     const tier = this.#deps.tier(conversation)
     const ask: WaitCommand[] = []
-    for (const [, on] of scripts) {
+    const commands: CheckedScripts["commands"] = []
+    const seen = new Map<string, number>()
+    for (const [index, on] of scripts) {
       if ("job" in on) continue
       const command = "run" in on ? on.run : on.passes
       if (!command.trim()) return { refused: "invalid", why: "The command is empty." }
@@ -128,6 +123,7 @@ export class WaitScripts {
         if (!this.#deps.device) return { refused: "unavailable", why: "This host doesn't reach your other devices." }
         // The person there allows each call below full access, which a script tried over and over would ask each time.
         if ("passes" in on && tier !== "full") return { refused: "access", why: `Below full access the person on ${on.device} allows each command, so a script can't be tried there again and again. Use {run, device} with a command that ends when it's true.` }
+        commands.push([index, on])
         continue
       }
       const runs = this.#deps.runs?.()
@@ -136,19 +132,34 @@ export class WaitScripts {
       if (!base) return { refused: "invalid", why: "This Thread has no folder here to run it in." }
       const found = await runs.folder(base, on.cwd)
       if ("why" in found) return { refused: "invalid", why: found.why }
+      if ("run" in on) {
+        const key = JSON.stringify([found.folder, command])
+        const first = seen.get(key)
+        if (first !== undefined) return { refused: "invalid", why: duplicate(first, index) }
+        seen.set(key, index)
+      } else if (found.folder.length > 4096) return { refused: "invalid", why: "The condition's folder path exceeds 4096 characters." }
+      commands.push([index, { ...on, cwd: found.folder }])
       const wrong = await runs.syntax(command)
       if (wrong) return { refused: "invalid", why: `The shell can't read ${commandWords(scrubRun(command))}: ${wrong}` }
       ask.push({ command, cwd: found.folder, ...("passes" in on && { passes: true as const }) })
     }
-    return !allowed && tier !== "full" && ask.length ? { ask } : undefined
+    // Resolve every existing job before a condition or another command can run, regardless of input order.
+    const jobs = new Map<number, ScriptItem>()
+    for (const [index, on] of scripts) {
+      if (!("job" in on)) continue
+      const item = await this.#process(conversation, on)
+      if ("refused" in item) return { ...item, why: `${item.why} Verify the job ID and device against the original result. Do not restart the command.` }
+      jobs.set(index, item)
+    }
+    return { tier, jobs, commands, ...(!allowed && tier !== "full" && ask.length && { ask }) }
   }
 
   /**
    * Tries each condition once and starts each command, after `check` let them go: what the wait names, and what's met
    * already. A script that can't run is refused with its error now, before any command starts.
    */
-  async prepare(conversation: string, thread: string, scripts: readonly (readonly [number, TurnWaitScript])[], options: { allowed: boolean; description: string }): Promise<Refused | PreparedScripts> {
-    const items = new Map<number, ScriptItem>()
+  async prepare(conversation: string, thread: string, checked: CheckedScripts, options: { allowed: boolean; description: string; started?(item: ProcessItem): void }): Promise<Refused | PreparedScripts> {
+    const { jobs: items, commands: scripts } = checked
     const met: Record<string, TurnWaitMet> = {}
     const began = this.#deps.now()
     const never = new AbortController().signal
@@ -158,7 +169,8 @@ export class WaitScripts {
         script: on.passes,
         said: scrubRun(on.passes).slice(0, WAIT_COMMAND_MAX),
         every: on.device === undefined ? on.every ?? WAIT_EVERY_S.usual : Math.max(on.every ?? 0, DEVICE_EVERY_S),
-        ...(on.device === undefined ? await this.#folder(conversation, on.cwd) : { device: on.device, ...(on.cwd && { cwd: on.cwd }) }),
+        ...(on.device && { device: on.device }),
+        ...(on.cwd && { cwd: on.cwd }),
         ...(options.allowed && { allowed: true as const }),
       }
       return { index, item, first: await this.#attempt(conversation, item, never) }
@@ -171,14 +183,15 @@ export class WaitScripts {
     const started: ProcessItem[] = []
     const abandon = async () => { await Promise.all(started.map((item) => this.#stop(conversation, item, "the wait it was started for couldn't be armed"))) }
     for (const [index, on] of scripts) {
-      if ("passes" in on) continue
-      const item = await this.#process(conversation, thread, on, options.description)
+      if (!("run" in on)) continue
+      const item = await this.#process(conversation, { ...on, thread, description: options.description })
       if ("refused" in item) {
         await abandon()
         return item
       }
       items.set(index, item)
-      if ("run" in on) started.push(item)
+      started.push(item)
+      options.started?.(item)
     }
     // One quick to end is answered now, with its output, rather than with another turn.
     const quick = AbortSignal.timeout(this.#deps.quickMs ?? QUICK_MS)
@@ -248,14 +261,8 @@ export class WaitScripts {
     for (const { stop } of this.#watching.values()) stop.abort()
   }
 
-  async #folder(conversation: string, cwd: string | undefined): Promise<{ cwd?: string }> {
-    const base = this.#deps.cwd(conversation)
-    const found = base ? await this.#deps.runs?.()?.folder(base, cwd) : undefined
-    return found && "folder" in found ? { cwd: found.folder } : {}
-  }
-
   /** A command as a wait keeps it: started, or one already running that's this Thread's own. */
-  async #process(conversation: string, thread: string, on: Exclude<TurnWaitScript, { passes: string }>, description: string): Promise<ProcessItem | Refused> {
+  async #process(conversation: string, on: Extract<TurnWaitScript, { job: string }> | (Extract<TurnWaitScript, { run: string }> & { thread: string; description: string })): Promise<ProcessItem | Refused> {
     const item = (job: string, command: string): ProcessItem => ({ kind: "process", job, command: scrubRun(command).slice(0, WAIT_COMMAND_MAX), ...(on.device !== undefined && { device: on.device }) })
     if (on.device !== undefined) {
       if (!this.#deps.device) return { refused: "unavailable", why: "This host doesn't reach your other devices." }
@@ -263,7 +270,7 @@ export class WaitScripts {
         // A job is read once now, so one that isn't this Thread's, or is long gone, is refused rather than waited on.
         const read = JobReadSchema.parse(await this.#deps.device(conversation, on.device, "job" in on
           ? { action: "exec-read", job: on.job, after: 0, waitMs: 0 }
-          : { action: "exec", cmd: on.run, waitMs: 0, reason: clipped(`To wait until it ends: ${description}`, 500), ...(on.cwd && { cwd: on.cwd }) }, AbortSignal.timeout(60_000)))
+          : { action: "exec", cmd: on.run, waitMs: 0, reason: clipped(`To wait until it ends: ${on.description}`, 500), ...(on.cwd && { cwd: on.cwd }) }, AbortSignal.timeout(60_000)))
         return item(read.job, "run" in on ? on.run : `job ${on.job}`)
       } catch (error) {
         return { refused: "failed", why: errorMessage({ error }) }
@@ -275,9 +282,9 @@ export class WaitScripts {
       const command = await runs.commandOf(conversation, on.job)
       return command === undefined ? { refused: "never", why: `This Thread has no job ${on.job} here.` } : item(on.job, command)
     }
-    const { cwd } = await this.#folder(conversation, on.cwd)
+    const { cwd } = on
     if (cwd === undefined) return { refused: "invalid", why: "This Thread has no folder here to run it in." }
-    const started = await runs.start({ conversation, thread, command: on.run, cwd })
+    const started = await runs.start({ conversation, thread: on.thread, command: on.run, cwd })
     return "why" in started ? { refused: "failed", why: started.why } : item(started.job, on.run)
   }
 
