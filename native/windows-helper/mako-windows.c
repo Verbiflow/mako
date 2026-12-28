@@ -16,6 +16,7 @@
 //                                        was named, every folder and link on the way beyond anyone else's repointing,
 //                                        deleting or renaming. Prints "trusted <real path> <volume serial>:<file index>"
 //                                        or "untrusted <why>".
+//   mako-windows publish-at             verify both identities and rename relative to the pinned parent, after host approval.
 //   mako-windows holders <path>         the processes with the file at <path> open, as Windows' Restart Manager knows
 //                                        them: "holder <pid>" a line, then "done". Short of a whole answer it prints
 //                                        "failed <step> <error>" and exits 1, so no part of a list reads as all of it.
@@ -707,11 +708,137 @@ static int machine(void) {
   return 0;
 }
 
+// The Win32 path-only move can follow a replaced junction. Name the source by its handle
+// and the destination relative to the verified directory handle. ReplaceIfExists stays zero.
+typedef struct { ULONG_PTR status; ULONG_PTR information; } RenameStatus;
+typedef LONG (NTAPI *SetInformation)(HANDLE, RenameStatus *, void *, ULONG, ULONG);
+typedef ULONG (NTAPI *DosError)(LONG);
+
+static BOOL matches_entry(HANDLE handle, const wchar_t *volume, const wchar_t *index) {
+  BY_HANDLE_FILE_INFORMATION info;
+  if (!GetFileInformationByHandle(handle, &info)) return FALSE;
+  ULONGLONG id = ((ULONGLONG)info.nFileIndexHigh << 32) | info.nFileIndexLow;
+  return id && id == _wcstoui64(index, NULL, 10) && info.dwVolumeSerialNumber == _wcstoui64(volume, NULL, 10);
+}
+
+// Claims use a protected directory owned by this account, with access only for it and SYSTEM.
+// Inspect the open directory rather than changing permissions by name during recovery.
+static BOOL private_claim(HANDLE parent) {
+  PSID user = user_sid(), owner = NULL;
+  PACL acl = NULL;
+  PSECURITY_DESCRIPTOR descriptor = NULL;
+  if (!user || GetSecurityInfo(parent, SE_FILE_OBJECT, OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION,
+      &owner, NULL, &acl, NULL, &descriptor) != ERROR_SUCCESS) return FALSE;
+  SECURITY_DESCRIPTOR_CONTROL control = 0;
+  DWORD revision = 0;
+  BOOL valid = owner && IsValidSid(owner) && EqualSid(owner, user) && acl && IsValidAcl(acl) &&
+    GetSecurityDescriptorControl(descriptor, &control, &revision) && (control & SE_DACL_PROTECTED);
+  for (DWORD i = 0; valid && i < acl->AceCount; i++) {
+    ACE_HEADER *header = NULL;
+    ACCESS_MASK mask = 0;
+    PSID sid = NULL;
+    valid = GetAce(acl, i, (LPVOID *)&header) && read_ace(header, &mask, &sid) == ACE_ALLOW &&
+      (EqualSid(user, sid) || sid_is(sid, L"S-1-5-18"));
+  }
+  LocalFree(descriptor);
+  return valid;
+}
+
+// Supply the protected DACL at creation. Never repair a possibly replaced folder by path.
+static int create_claim(const wchar_t *path) {
+  LPWSTR sid = NULL;
+  PSID user = user_sid();
+  if (!user || !ConvertSidToStringSidW(user, &sid)) return 1;
+  wchar_t sddl[512];
+  swprintf(sddl, 512, L"O:%lsD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;%ls)", sid, sid);
+  LocalFree(sid);
+  PSECURITY_DESCRIPTOR descriptor = NULL;
+  if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(sddl, SDDL_REVISION_1, &descriptor, NULL)) return 1;
+  SECURITY_ATTRIBUTES security = { (DWORD)sizeof(SECURITY_ATTRIBUTES), descriptor, FALSE };
+  BOOL made = CreateDirectoryW(path, &security);
+  LocalFree(descriptor);
+  if (!made) return 1;
+  HANDLE folder = CreateFileW(path, READ_CONTROL | FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL,
+    OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, NULL);
+  if (folder == INVALID_HANDLE_VALUE) return 1;
+  BY_HANDLE_FILE_INFORMATION info = { 0 };
+  BOOL verified = private_claim(folder) && GetFileInformationByHandle(folder, &info) &&
+    (info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) && !(info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT);
+  if (verified) {
+    ULONGLONG id = ((ULONGLONG)info.nFileIndexHigh << 32) | info.nFileIndexLow;
+    wprintf(L"%lu:%llu\n", info.dwVolumeSerialNumber, id);
+  }
+  CloseHandle(folder);
+  return verified ? 0 : 1;
+}
+
+static BOOL unchanged_claim(HANDLE source, wchar_t **args) {
+  BY_HANDLE_FILE_INFORMATION info;
+  if (!GetFileInformationByHandle(source, &info)) return FALSE;
+  if (info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) return TRUE;
+  ULONGLONG size = ((ULONGLONG)info.nFileSizeHigh << 32) | info.nFileSizeLow;
+  ULONGLONG ticks = ((ULONGLONG)info.ftLastWriteTime.dwHighDateTime << 32) | info.ftLastWriteTime.dwLowDateTime;
+  return size == _wcstoui64(args[7], NULL, 10) && ticks == _wcstoui64(args[8], NULL, 10) / 100 + 116444736000000000ULL;
+}
+
+static DWORD change_entry(wchar_t **args, BOOL claim, BOOL discard) {
+  HMODULE nt = GetModuleHandleW(L"ntdll.dll");
+  SetInformation assign = nt ? (SetInformation)(void *)GetProcAddress(nt, "NtSetInformationFile") : NULL;
+  DosError convert = nt ? (DosError)(void *)GetProcAddress(nt, "RtlNtStatusToDosError") : NULL;
+  if (!assign || !convert) return ERROR_NOT_SUPPORTED;
+  const wchar_t *leaf = args[2];
+  if (!*leaf || wcspbrk(leaf, L"/\\:") || !wcscmp(leaf, L".") || !wcscmp(leaf, L"..")) return ERROR_INVALID_NAME;
+  DWORD share = FILE_SHARE_READ | FILE_SHARE_WRITE;
+  HANDLE parent = CreateFileW(args[1], FILE_TRAVERSE | FILE_READ_ATTRIBUTES | (claim ? READ_CONTROL : 0), share, NULL, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, NULL);
+  if (parent == INVALID_HANDLE_VALUE) return GetLastError();
+  HANDLE source = CreateFileW(args[0], DELETE | FILE_READ_ATTRIBUTES, share, NULL, OPEN_EXISTING,
+    FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, NULL);
+  DWORD result = ERROR_INVALID_DATA;
+  if (source == INVALID_HANDLE_VALUE) result = GetLastError();
+  else {
+    if (matches_entry(source, args[3], args[4]) && matches_entry(parent, args[5], args[6]) &&
+        (!claim || (private_claim(parent) && unchanged_claim(source, args)))) {
+      if (discard) {
+        FILE_DISPOSITION_INFO disposition = { TRUE };
+        result = SetFileInformationByHandle(source, FileDispositionInfo, &disposition, (DWORD)sizeof(disposition)) ? ERROR_SUCCESS : GetLastError();
+        CloseHandle(source);
+        CloseHandle(parent);
+        return result;
+      }
+      DWORD bytes = (DWORD)(wcslen(leaf) * sizeof(wchar_t));
+      DWORD size = (DWORD)sizeof(FILE_RENAME_INFO) + bytes;
+      FILE_RENAME_INFO *name = (FILE_RENAME_INFO *)HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, size);
+      if (!name) result = ERROR_OUTOFMEMORY;
+      else {
+        name->RootDirectory = parent;
+        name->FileNameLength = bytes;
+        memcpy(name->FileName, leaf, bytes);
+        RenameStatus outcome = { 0, 0 };
+        LONG status = assign(source, &outcome, name, size, 10 /* FileRenameInformation */);
+        result = status == 0 ? ERROR_SUCCESS : convert(status);
+        HeapFree(GetProcessHeap(), 0, name);
+      }
+    }
+    CloseHandle(source);
+  }
+  CloseHandle(parent);
+  return result;
+}
+
 int wmain(int argc, wchar_t **argv) {
   if (argc == 2 && wcscmp(argv[1], L"watch-network") == 0) return watch_network();
   // Paths go out as UTF-8, whatever the console's code page.
   if (argc >= 4 && wcscmp(argv[1], L"run-in-job") == 0) return run_in_job();
   _setmode(_fileno(stdout), _O_U8TEXT);
+  if (argc == 3 && wcscmp(argv[1], L"create-claim") == 0) return create_claim(argv[2]);
+  if ((argc == 9 && wcscmp(argv[1], L"publish-at") == 0) ||
+      (argc == 11 && (wcscmp(argv[1], L"claim-at") == 0 || wcscmp(argv[1], L"remove-at") == 0))) {
+    wprintf(L"!");
+    fflush(stdout);
+    if (getchar() != '!') return 2;
+    wprintf(L"%lu\n", change_entry(argv + 2, argc == 11, wcscmp(argv[1], L"remove-at") == 0));
+    return 0;
+  }
   if (argc >= 2 && wcscmp(argv[1], L"sid") == 0) return print_sid();
   if (argc == 2 && wcscmp(argv[1], L"machine") == 0) return machine();
   if (argc == 3 && wcscmp(argv[1], L"holders") == 0) return holders(argv[2]);
@@ -727,6 +854,6 @@ int wmain(int argc, wchar_t **argv) {
     for (int at = 2; at < argc; at++) trusted(argv[at]);
     return 0;
   }
-  fwprintf(stderr, L"usage: mako-windows sid | machine | holders <path> | secure-pipe <pipe>... | trusted <path>... | trusted -\n");
+  fwprintf(stderr, L"usage: mako-windows sid | machine | publish-at <from> <parent> <leaf> <source-dev> <source-ino> <parent-dev> <parent-ino> | holders <path> | secure-pipe <pipe>... | trusted <path>... | trusted -\n");
   return 2;
 }
