@@ -96,6 +96,8 @@ async function checkWindows() {
     await until(window, "document.querySelector('[data-rail-threads-heading]') !== null", "the rail draws")
   }
   first.webContents.debugger.attach("1.3")
+  // Vite fills the resource timing buffer during startup. Measure only the picker and what it opens.
+  await evaluate(first, "performance.clearResourceTimings(); performance.setResourceTimingBufferSize(2000)")
   await evaluate(first, "import('/src/state/prefs.ts').then(({ prefsStore }) => (prefsStore.set({ theme: 'dark' }), true))")
   const mako = await shell(first)
   assert.equal(await shell(second), mako, "both start on Mako's own palette")
@@ -196,6 +198,35 @@ async function checkWindows() {
   await evaluate(first, "[...document.querySelectorAll('button')].find((button) => button.textContent === 'Reset to Dusk’s own').click(), true")
   await until(first, "document.querySelector('.window-backdrop') !== null", "Dusk's own glass back")
   console.log("PASS: glass shows the background through the chrome, stays when chosen under Reduce transparency, and Customize's Solid and Reset work")
+
+  // The gallery uses small prints. Only a choice or preview should load its full-size scene.
+  const fullPrints = String.raw`performance.getEntriesByType('resource').map(({name}) => new URL(name).pathname).filter(path => /^\/artwork\/(golden-gate|fjord|isles)\.webp$/.test(path))`
+  assert.deepEqual(await evaluate(first, fullPrints), [])
+  await press(first.webContents, '[data-theme-option="Golden Gate"]')
+  await until(first, "!!document.querySelector('.window-backdrop[data-background=golden-gate]')", "Golden Gate under glass")
+  await evaluate(first, "window.dispatchEvent(new CustomEvent('mako:close-settings')), true")
+  await press(first.webContents, '[data-rail-top-row="session.new"]')
+  await until(first, "!!document.querySelector('.ocean-scene .landscape')", "a landscape in an empty Thread")
+  for (const [theme, background] of [["Coral", "golden-gate"], ["Fern", "fjord"], ["Orchid", "isles"]]) {
+    await evaluate(first, `window.mako.setPreference("appearance", { theme: "${theme}", background: "${background}", sidebar: "glass" })`)
+    await until(first, `!!document.querySelector('.ocean-scene[data-background="${background}"] .landscape')`, theme)
+    await until(first, `${fullPrints}.includes("/artwork/${background}.webp")`, background)
+    for (const mode of ["dark", "light"]) {
+      await evaluate(first, `window.mako.setPreference("theme", "${mode}")`)
+      await until(first, `document.documentElement.classList.contains("light") === ${mode === "light"}`, mode)
+      assert.match(await evaluate(first, "getComputedStyle(document.querySelector('.landscape')).maskImage"), new RegExp(background + "[.]webp"))
+      assert.equal(await evaluate(first, "document.querySelector('.ocean-scene').hasAttribute('data-water-moving')"), false)
+      await capture(first, `${background}-${mode}.png`)
+      if (mode === "light") {
+        atSize(first, 520, 860)
+        await until(first, "innerWidth <= 520", "narrow pane")
+        await capture(first, `${background}-narrow.png`)
+        atSize(first, 1280, 860)
+        await until(first, "innerWidth >= 1200", "full desk")
+      }
+    }
+  }
+  console.log("PASS: still landscape prints load on demand in both modes")
 
   // A populated Thread has several nested surfaces. An opaque one would hide the engraving again.
   await navigate(first, "about:blank")

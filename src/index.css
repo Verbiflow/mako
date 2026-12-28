@@ -2743,17 +2743,24 @@ button.ref-token:hover { --ref-bg: var(--ref-fill-hover); }
 [data-theme-picker] {
   container-type: inline-size;
 }
-.theme-grid {
+.theme-grid, .background-grid {
   grid-template-columns: repeat(2, minmax(0, 1fr));
 }
 @container (min-width: 17rem) {
   .theme-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+@container (min-width: 20rem) {
+  .background-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }
 @container (min-width: 24rem) {
   .theme-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 }
 @container (min-width: 35rem) {
   .theme-grid { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+}
+.background-grid [role="option"] > span:first-child {
+  height: auto;
+  aspect-ratio: 2 / 1;
 }
 .theme-miniature {
   background-color: var(--shell);
@@ -2762,6 +2769,46 @@ button.ref-token:hover { --ref-bg: var(--ref-fill-hover); }
   background-image:
     radial-gradient(ellipse 80% 120% at 0% 0%, color-mix(in oklab, var(--sea) 50%, transparent), transparent),
     radial-gradient(ellipse 90% 75% at 100% 100%, color-mix(in oklab, var(--sea) 35%, transparent), transparent);
+}
+
+/* One monochrome print per scene. Only the picker uses the small plates.
+ * Keep the fin in frame at the same relative position even on tall or very wide panes. */
+[data-background="golden-gate"] {
+  --landscape-art: url("/artwork/golden-gate.webp");
+  --landscape-preview: url("/artwork/golden-gate-small.webp");
+}
+[data-background="fjord"] {
+  --landscape-art: url("/artwork/fjord.webp");
+  --landscape-preview: url("/artwork/fjord-small.webp");
+}
+[data-background="isles"] {
+  --landscape-art: url("/artwork/isles.webp");
+  --landscape-preview: url("/artwork/isles-small.webp");
+}
+.landscape,
+.background-tile:is([data-background="golden-gate"], [data-background="fjord"], [data-background="isles"])::after,
+.window-backdrop:is([data-background="golden-gate"], [data-background="fjord"], [data-background="isles"])::after {
+  mask:
+    linear-gradient(black, black) exclude,
+    var(--landscape-art) 70% 78% / cover no-repeat luminance;
+}
+.landscape {
+  position: absolute;
+  bottom: 0;
+  width: 100%;
+  aspect-ratio: 3 / 2;
+  max-height: 100%;
+  background: linear-gradient(145deg, var(--sea) 16%, var(--foreground) 64%, var(--sea) 96%);
+}
+.background-tile:is([data-background="golden-gate"], [data-background="fjord"], [data-background="isles"])::after {
+  --landscape-art: var(--landscape-preview);
+  background: linear-gradient(120deg, var(--sea), var(--foreground));
+  opacity: 0.85;
+}
+/* Stay within the two ink limits tested by glassHolds, even on the darkest cliffs. */
+.window-backdrop:is([data-background="golden-gate"], [data-background="fjord"], [data-background="isles"])::after {
+  background: linear-gradient(145deg, var(--glass-sea), var(--glass-ink) 66%);
+  opacity: 0.68;
 }
 
 .background-tile {
@@ -2966,6 +3013,19 @@ button.ref-token:hover { --ref-bg: var(--ref-fill-hover); }
 .light .ocean-scene {
   --ocean-opacity: 0.25;
   mix-blend-mode: multiply;
+}
+
+/* Leave clear paper behind the launcher. Keep the water visible to the edge of a narrow pane,
+ * where even the whole print may occupy just the bottom quarter of the scene. */
+.ocean-scene:has(> .landscape) {
+  --ocean-opacity: 0.42;
+  mask-image:
+    radial-gradient(ellipse 46% 42% at 50% 27%, transparent 48%, black),
+    linear-gradient(to bottom, transparent 10%, black 54%, black 95%, transparent);
+  mask-composite: intersect;
+}
+.light .ocean-scene:has(> .landscape) {
+  --ocean-opacity: 0.34;
 }
 
 .light .ocean-engraving {
