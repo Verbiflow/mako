@@ -48,7 +48,11 @@ export class FolderCopyStore implements CopyStore {
   }
 
   async forget(keys: readonly string[], chunks: readonly string[]): Promise<void> {
-    await Promise.all([...keys.map((key) => this.#manifestFile(key)), ...chunks.map((hash) => this.#chunkFile(hash))].map((file) => rm(file, { force: true })))
+    await Promise.all(keys.map(key => rm(this.#manifestFile(key), { force: true })))
+    // A replacement can retire thousands of chunks. Leave room for foreground reads.
+    for (let start = 0; start < chunks.length; start += 64) {
+      await Promise.all(chunks.slice(start, start + 64).map(hash => rm(this.#chunkFile(hash), { force: true })))
+    }
   }
 
   #manifestFile(key: string): string {
