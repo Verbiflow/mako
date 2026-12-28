@@ -26,21 +26,22 @@ const invoke = async () => {
   return reply
 }
 const endpoint = await startConversationMcp({ authorizeAgent() {} }, async () => null, [
-  (server, session, conversation) => {
+  (server, session, conversation, pages) => {
     const caller = () => ({ kind: "agent" as const, session: session() })
     const role = conversation === "missing" ? "fin" : "lead"
     registerThreadTools(server, { caller, invoke }, role)
-    registerAgentTools(server, { caller, invoke, filled: () => ({}) }, role)
+    registerAgentTools(server, { pages, caller, invoke, filled: () => ({}) }, role)
     new SimulatorTools(id => ({ session: id, thread: id, folder: root }), true).register(server, { caller, invoke })
     server.registerTool("call_tool", {}, async () => ({ content: [{ type: "text", text: JSON.stringify(reply) }] }))
   },
-], undefined, undefined, id => id === "missing" ? undefined : id === "blocked" ? blocked : root)
+], undefined, undefined, id => id === "missing" ? undefined : id === "blocked" ? blocked : root, undefined, undefined, id => id)
 
 const result = z.object({ isError: z.boolean().optional(), content: z.tuple([z.object({ text: z.string() })]) })
 const overflow = z.looseObject({ overflow: z.looseObject({ chars: z.number(), file: z.string().optional(), unkept: z.string().optional() }) })
 const problem = "The outcome is unknown. Do not retry."
 const huge = "🧪\n".repeat(12_000) + problem
 const move = { to: "cloud", clientKey: "example" }
+let otherGrant: string | undefined
 try {
   for (const storage of ["saved", "missing", "blocked"]) {
     const client = new Client({ name: storage, version: "1" })
@@ -52,6 +53,12 @@ try {
       await (await grant.makoServer!()).connect(a)
       await client.connect(b)
     }
+    const checkListing = async (reader: Client) => {
+      const tool = (await reader.listTools()).tools.find(tool => tool.name === "agents_list")
+      assert.ok(tool?.inputSchema.properties?.cursor)
+      assert.match(tool.description ?? "", /since/)
+    }
+    await checkListing(client)
     const call = async (name: string, args: Record<string, Json>, failed = false) => {
       const before = calls
       const answer = result.parse(await client.callTool({ name, arguments: args }))
@@ -135,6 +142,19 @@ try {
       assert.ok(start.more)
       assert.deepEqual(start.children.slice(0, 2).map(row => row.child), ["worker-181", "worker-182"])
       reply = { children: [], mark: "life:2" }
+      if (storage === "saved") {
+        const lean = new Client({ name: "lean", version: "1" })
+        const url = new URL(grant.makoUrl!)
+        url.searchParams.set("fields", "0")
+        await lean.connect(new StreamableHTTPClientTransport(url, { requestInit: { headers: { Authorization: `Bearer ${grant.token}` } } }))
+        try {
+          await checkListing(lean)
+          const answer = result.parse(await lean.callTool({ name: "agents_list", arguments: start.more }))
+          assert.equal(page.parse(JSON.parse(answer.content[0].text)).children[0]?.child, children[start.children.length - 2]?.child)
+        } finally {
+          await lean.close()
+        }
+      }
       const continued = async (args: Record<string, Json>, failed = false) => {
         const before = calls
         const answer = result.parse(await client.callTool({ name: "agents_list", arguments: args }))
@@ -144,6 +164,8 @@ try {
         assert.ok(text.length <= RETAINED_PREVIEW)
         return text
       }
+      if (otherGrant) await continued({ cursor: otherGrant }, true)
+      otherGrant = start.more.cursor
       await continued({ cursor: "bad" }, true)
       await continued({ ...start.more, scope: "shiver" }, true)
       const seen = [...start.children]
@@ -157,6 +179,13 @@ try {
       assert.equal(seen.length, children.length)
       assert.deepEqual(new Set(seen.map(row => row.child)), new Set(children.map(row => row.child)))
       assert.equal(seen.at(-1)?.child, "worker-183")
+
+      reply = { you: "review", shiver: children.map(({ name, state }) => ({ name, state })) }
+      const peers = await check("agents_list", { scope: "shiver" }, agentToolText(reply, "agents_list"))
+      assert.equal(peers.you, "review")
+      assert.ok(Array.isArray(peers.shiver) && peers.shiver.length)
+      assert.ok(peers.more && !peers.mark)
+      assert.doesNotMatch(String(peers.next), /since/)
 
       const reports = Array.from({ length: 122 }, (_, i) => ({
         child: "00000000-0000-4000-8000-" + String(i).padStart(12, "0"), name: "inspect-workspace-" + i,

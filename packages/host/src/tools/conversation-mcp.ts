@@ -1,3 +1,4 @@
+import { AgentListPages } from "../base/agent-list-pages.js"
 import type { ControlAgentOperation } from "@mako/control-runtime/mcp"
 import type { JsonValue } from "@mako/control"
 import type { ToolSteps } from "../contracts/tool-steps.js"
@@ -32,7 +33,7 @@ interface AgentOwner {
  * grant's conversation, read without authorizing (a server built as its agent launches has no turn yet), to shape what
  * the server lists and never to act on; a warmed server has none.
  */
-export type MakoTools = (server: McpServer, conversationId: () => string, conversation: string | undefined) => void
+export type MakoTools = (server: McpServer, conversationId: () => string, conversation: string | undefined, pages?: AgentListPages) => void
 
 /** A running agent's grant to Mako's servers, all opened with `token`; `makoUrl` when the host serves `mako`. */
 export interface ToolGrant {
@@ -73,6 +74,7 @@ function scopeAuthorizer(owner: AgentOwner, scope: Scope): () => string {
 }
 
 interface Scope {
+  pages: AgentListPages
   conversationId: string
   bindingId: string
   lifetime: AbortController
@@ -222,7 +224,7 @@ export async function startConversationMcp(
   }
   const serveMako = makoTools.length > 0
   /** The `mako` server's tools for a grant's conversation, each schema listed compact (`compactToolLists`). */
-  const registerMako = (mako: McpServer, conversationId: () => string, conversation: string | undefined, url?: string, scope?: Scope) => {
+  const registerMako = (mako: McpServer, conversationId: () => string, conversation: string | undefined, url?: string, scope?: Scope, pages = scope?.pages) => {
     compactToolLists(mako, { fieldWords: new URLSearchParams(url?.split("?", 2)[1]).get(FIELD_WORDS_PARAM) !== "0" })
     guardToolCalls(mako, conversationId, () => conversation === undefined ? undefined : outputs?.(conversation))
     if (conversation !== undefined && calls) heardToolCalls(mako, (tool, code) => {
@@ -232,7 +234,7 @@ export async function startConversationMcp(
     if (scope) noteListing(mako, scope)
     hideMergedTools(mako)
     const overflow = scope?.overflow
-    for (const register of makoTools) register(mako, conversationId, conversation)
+    for (const register of makoTools) register(mako, conversationId, conversation, pages)
     if (overflow?.names.length) registerOverflowTools(mako, overflow, conversationId)
   }
   /**
@@ -257,7 +259,7 @@ export async function startConversationMcp(
       template.handlers.push(installed)
       return set(...installed)
     }
-    registerMako(mako, authorized, scope.conversationId, url)
+    registerMako(mako, authorized, scope.conversationId, url, undefined, scope.pages)
     scope.templates.set(key, template)
     for (const old of scope.templates.keys()) if (scope.templates.size > TEMPLATES_KEPT) scope.templates.delete(old)
     return template
@@ -420,6 +422,7 @@ export async function startConversationMcp(
       void Promise.all([heavy.mcpServer.load("a harness's grant"), heavy.mcpTypes.load("a harness's grant")]).catch(() => undefined)
       const token = randomBytes(32).toString("base64url")
       const scope: Scope = {
+        pages: new AgentListPages(() => outputs?.(conversationId)),
         bindingId,
         conversationId,
         lifetime: new AbortController,

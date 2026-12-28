@@ -1,3 +1,4 @@
+import type { AgentListPages } from "../base/agent-list-pages.js"
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { z } from "zod"
 import type { Json } from "@mako/protocol"
@@ -196,7 +197,7 @@ function builtAgentToolSchema(tool: AgentToolDefinition): z.ZodType {
   })
   const projected = z.fromJSONSchema({ ...generated, properties: Object.fromEntries(properties), required: generated.required?.filter((field) => asked(field) && field !== "clientKey") })
   if (!(projected instanceof z.ZodObject)) throw new Error(`${tool.channel}'s MCP schema isn't an object`)
-  let schema = projected
+  let schema = tool.verb === "list" ? projected.extend({ cursor: z.string().optional() }) : projected
   if (tool.verb === "start") {
     // Validate the model's own destination before adding compatibility prefixes or allocating a key.
     const place = z.string({ error: START_PLACE_WORDS }).refine(isStartPlace, START_PLACE_WORDS).describe(tool.mcp.fields.place!).optional()
@@ -243,6 +244,7 @@ const AccountTargetSchema = z.lazy(() => z.object({ account: z.string().min(1), 
 const ToolArgumentsSchema = z.lazy(() => z.record(z.string(), z.json()))
 
 export interface AgentToolDoor {
+  pages?: AgentListPages
   /** Calls the host as a client would (`HostMethods.invoke`), its answer parsed (`AgentAnswerSchema`). */
   invoke(channel: AgentToolDefinition["channel"], args: unknown[]): Promise<AgentAnswer>
   /** Who calls: in a Thread, its Session from the grant its server was opened with. */
@@ -277,8 +279,15 @@ export function registerAgentTools(server: McpServer, door: AgentToolDoor, role?
           }
           if (tool.verb === "start" && args.requires !== undefined) args.place = REQUIRED_PLACE + (args.place ?? "here")
           if (tool.mcp.fields.clientKey && args.clientKey === undefined) args.clientKey = keys.keyFor(JSON.stringify([door.caller(), tool.channel, args]))
-          const answer = await door.invoke(tool.channel, [door.caller(), { ...filled, ...args }])
+          const caller = door.caller()
+          const pages = tool.verb === "list" ? door.pages : undefined
+          if (tool.verb === "list" && args.cursor !== undefined) {
+            if (!pages || typeof args.cursor !== "string" || Object.keys(args).length !== 1) throw new Error("Pass the agents_list more object alone on the original grant.")
+            return { content: [{ type: "text" as const, text: pages.read(JSON.stringify([caller, role]), args.cursor) }] }
+          }
+          const answer = await door.invoke(tool.channel, [caller, { ...filled, ...args }])
           const text = tool.verb === "status" ? JSON.stringify(statusForModel(answer, args["detail"] === true)) : agentToolText(answer, tool.mcp.name)
+          if (pages && !answer.refused) return { content: [{ type: "text" as const, text: await pages.first(JSON.stringify([caller, role]), text) }] }
           return { ...(answer.refused !== undefined && { isError: true }), content: [{ type: "text" as const, text }] }
         } catch (error) {
           const message = error instanceof Error ? error.message : String(error)
