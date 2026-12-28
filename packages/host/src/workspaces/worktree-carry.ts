@@ -153,11 +153,13 @@ async function ignoredIn(git: Git, root: string, grants?: readonly BringEntry[],
   const gitDir = await locateGitDir(root)
   if (!gitDir) throw new Error("Cannot locate the checkout index.")
   const stamp = async () => {
-    const info = await lstat(join(gitDir, "index"), { bigint: true }).catch((error: unknown) => {
-      if (error instanceof Error && "code" in error && error.code === "ENOENT") return undefined
+    try {
+      const info = await lstat(join(gitDir, "index"), { bigint: true })
+      return `${info.ino}:${info.size}:${info.ctimeNs}:${info.mtimeNs}`
+    } catch (error) {
+      if (error instanceof Error && "code" in error && error.code === "ENOENT") return "-"
       throw error
-    })
-    return info ? `${info.ino}:${info.size}:${info.ctimeNs}:${info.mtimeNs}` : "-"
+    }
   }
   let before = await stamp()
   for (let attempt = 0; attempt < 2; attempt++) {
