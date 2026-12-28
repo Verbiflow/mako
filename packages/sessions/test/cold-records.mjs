@@ -109,7 +109,7 @@ const until = async (done, what) => {
   assert.fail(`waited for ${what}`)
 }
 
-test("retirement verifies both destinations and restores by exact identity only on demand", async () => {
+test("retirement verifies both destinations and restores by exact identity only on demand", async t => {
   const root = await mkdtemp(join(tmpdir(), "mako-cold-records-"))
   const realFetch = globalThis.fetch
   const account = new Account()
@@ -330,11 +330,20 @@ test("retirement verifies both destinations and restores by exact identity only 
       renewals++
       catalog.syncOriginals({ ...link, authorization: "renewed fixture" })
     })
+    const listings = t.mock.method(RecordStore.prototype, "listings")
+    const added = []
+    catalog.onEvent(event => {
+      if (event.type === "added") added.push(event.ref)
+    })
     const beforeRead = performance.now()
     const [page, thread] = await Promise.all([catalog.page(file(2)), catalog.open(file(2))])
     assert.equal(page?.entries.at(-1)?.text, "Fix the login redirect, step 2")
     assert.equal(thread?.entries.length, 2)
     const read = performance.now()
+    assert.deepEqual(added, [{ ...listed, cold: true }])
+    assert.deepEqual(catalog.list().find(ref => ref.path === file(2)), added[0])
+    assert.equal(listings.mock.callCount(), 0, "opening one indexed Session leaves unrelated listings alone")
+    listings.mock.restore()
     assert.equal((await catalog.page(file(2)))?.entries.length, 2)
     const warm = performance.now()
     assert.equal(renewals, 1)
