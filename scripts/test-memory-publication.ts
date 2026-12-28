@@ -2,44 +2,101 @@ import assert from "node:assert/strict"
 import fs from "node:fs"
 import { syncBuiltinESMExports } from "node:module"
 import { tmpdir } from "node:os"
-import { join } from "node:path"
+import { dirname, join } from "node:path"
 import { mock } from "node:test"
 import { MemoryFiles, memoryPath, recoverMemoryWrite } from "@mako/host/base/memory-files"
 
 const home = { scope: "you" } as const
 const original = { ...home, id: "first", topic: "Reports", lesson: "Before", savedAt: 1, confirmedAt: 1, quote: "Before" }
+const changed = { ...original, lesson: "After", quote: "After" }
 const editor = "## Reports\n\nEditor\n"
-const root = fs.mkdtempSync(join(process.env.MAKO_THREAD_SCRATCH_DIR ?? tmpdir(), "memory-publication-"))
-const target = memoryPath(root, home)
-const index = join(root, "rule-layers.json")
+const proposed = "## Reports\n\nAfter\n"
 const read = (path: string) => fs.readFileSync(path, "utf8")
 const { renameSync, linkSync } = fs
-try {
-  new MemoryFiles(root, undefined).write({ memories: [original] })
-  const before = read(index)
-  const writer = new MemoryFiles(root, before)
-  writer.read(JSON.parse(before))
-  let injected = false
-  for (const [name, place] of [["renameSync", renameSync], ["linkSync", linkSync]] as const) {
-    mock.method(fs, name, (source: string, destination: string) => {
-      if (!injected && destination === target) {
+const scenarios = ["capture", "placement", "identical", "delete", "rollback", "restore", "commit", "partial", "open handle"] as const
+
+for (const scenario of scenarios) {
+  const root = fs.mkdtempSync(join(process.env.MAKO_THREAD_SCRATCH_DIR ?? tmpdir(), "memory-publication-"))
+  const target = memoryPath(root, home)
+  const index = join(root, "rule-layers.json")
+  const pending = join(root, "memory-pending.json")
+  const project = { ...original, scope: "folder" as const, folder: "example", id: "second" }
+  const other = memoryPath(root, project)
+  try {
+    new MemoryFiles(root, undefined).write({ memories: [original, project] })
+    const before = read(index)
+    const previous = read(target)
+    const writer = new MemoryFiles(root, before)
+    writer.read(JSON.parse(before))
+    let injected = false
+    const replace = (text: string) => {
+      const temp = join(dirname(target), "editor")
+      fs.writeFileSync(temp, text)
+      renameSync(temp, target)
+      injected = true
+    }
+    mock.method(fs, "renameSync", (source: string, destination: string) => {
+      if (source === target && scenario === "capture") replace(editor)
+      if (source === target && scenario === "delete") {
+        fs.unlinkSync(target)
         injected = true
-        fs.writeFileSync(target, editor)
       }
-      place(source, destination)
+      if (destination === index) {
+        if (scenario === "rollback" || scenario === "restore" || scenario === "partial") throw new Error("Interrupted index")
+        if (scenario === "commit") replace(editor)
+      }
+      if (destination.endsWith(".rollback") && scenario === "rollback") replace(editor)
+      renameSync(source, destination)
+      if (source === target && scenario === "open handle" && !destination.endsWith(".rollback")) {
+        fs.writeFileSync(destination, editor)
+        injected = true
+      }
     })
+    mock.method(fs, "linkSync", (source: string, destination: string) => {
+      if (destination === target && scenario === "placement") replace(editor)
+      if (destination === target && scenario === "identical") replace(proposed)
+      if (source.endsWith(".restore") && destination === target && scenario === "partial") {
+        injected = true
+        throw new Error("Interrupted rollback")
+      }
+      linkSync(source, destination)
+      if (source.endsWith(".restore") && scenario === "restore") {
+        injected = true
+        throw new Error("Interrupted restore cleanup")
+      }
+    })
+    syncBuiltinESMExports()
+    assert.throws(() => writer.write({ memories: [changed, { ...project, lesson: "New" }] }), scenario)
+    mock.restoreAll()
+    syncBuiltinESMExports()
+    assert.ok(injected, scenario)
+    if (scenario === "commit" || scenario === "delete") {
+      assert.throws(() => recoverMemoryWrite(root))
+      assert.match(read(pending), /After/)
+      if (scenario === "delete") assert.equal(fs.existsSync(target), false)
+      else assert.equal(read(target), editor)
+      continue
+    }
+    assert.equal(read(other), previous, scenario)
+    recoverMemoryWrite(root)
+    recoverMemoryWrite(root)
+    assert.equal(read(index), before)
+    assert.equal(fs.existsSync(pending), false)
+    assert.equal(fs.statSync(target).nlink, 1)
+    const [edited] = new MemoryFiles(root, before).read(JSON.parse(before))
+    assert.equal(edited?.id, original.id)
+    if (scenario === "partial" || scenario === "restore") {
+      assert.equal(read(target), previous)
+      assert.equal(edited?.quote, original.quote)
+    } else {
+      assert.equal(read(target), scenario === "identical" ? proposed : editor)
+      assert.equal(edited?.quote, undefined)
+      assert.match(read(join(root, "memory-conflict.json")), /After/)
+    }
+    assert.deepEqual(fs.readdirSync(dirname(target)).filter(name => name.startsWith("MEMORY.md.")), [])
+  } finally {
+    mock.restoreAll()
+    syncBuiltinESMExports()
+    fs.rmSync(root, { recursive: true, force: true })
   }
-  syncBuiltinESMExports()
-  assert.throws(() => writer.write({ memories: [{ ...original, lesson: "After" }] }))
-  assert.ok(injected)
-  assert.equal(read(target), editor)
-  assert.equal(read(index), before)
-  recoverMemoryWrite(root)
-  const [edited] = new MemoryFiles(root, before).read(JSON.parse(before))
-  assert.equal(edited?.id, original.id)
-  assert.equal(edited?.quote, undefined)
-} finally {
-  mock.restoreAll()
-  syncBuiltinESMExports()
-  fs.rmSync(root, { recursive: true, force: true })
 }
