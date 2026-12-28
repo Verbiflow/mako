@@ -7,6 +7,8 @@ import type { AccountUsage } from "../contracts/accounts.js"
 import { readOptionalFile, type AccountRoot } from "./accounts-common.js"
 import { withFolderLock } from "./cloud-sign-in.js"
 
+type PrepareProbe = (claim: () => Promise<boolean>) => Promise<AccountUsage | null>
+
 interface Probe {
   dir: string
   revision: string
@@ -54,6 +56,19 @@ export class UsageProbes {
     } catch { return true }
   }
 
+  /** A live claim or a retry delay is not a reason to replace a login. */
+  async needsSignIn(fingerprint: string): Promise<boolean> {
+    const file = this.file(fingerprint)
+    try {
+      const last = await this.receipt(file)
+      if (!last || last.state === "deferred" || this.refreshing(fingerprint)) return false
+      return await withFolderLock(file + ".lock", 60_000, async () => {
+        const current = await this.receipt(file)
+        return !!current && current.state !== "deferred" && this.mayRefresh?.(fingerprint) !== false
+      }, 0) ?? false
+    } catch { return false }
+  }
+
   private file(fingerprint: string): string {
     if (!/^[a-zA-Z0-9_-]+$/.test(fingerprint)) throw new Error("Invalid sign-in fingerprint")
     return join(this.folder, fingerprint + ".json")
@@ -65,13 +80,19 @@ export class UsageProbes {
   }
 
   async read(dir: string, revision: string, fingerprint: string, start: () => Promise<AccountUsage | null>, current?: () => Promise<boolean>): Promise<AccountUsage | null> {
+    return this.prepare(dir, revision, fingerprint, async claim => await claim() ? start() : null, current)
+  }
+
+  /** A provider with a separate handshake can wait until just before its first
+   * refresh-capable request to claim the grant. A failed handshake is safe to retry. */
+  async prepare(dir: string, revision: string, fingerprint: string, prepare: PrepareProbe, current?: () => Promise<boolean>): Promise<AccountUsage | null> {
     if (this.mayRefresh?.(fingerprint) === false) return null
     const active = this.probes.get(fingerprint)
     if (active) {
       const result = await active.reading
       return active.revision === revision && active.dir === dir ? result : null
     }
-    const reading = this.run(fingerprint, start, current).catch(() => {
+    const reading = this.run(fingerprint, prepare, current).catch(() => {
       hostWarn(this.provider, "Could not confirm a native renewal")
       return null
     })
@@ -80,27 +101,39 @@ export class UsageProbes {
     finally { this.probes.delete(fingerprint) }
   }
 
-  private async run(fingerprint: string, start: () => Promise<AccountUsage | null>, current?: () => Promise<boolean>): Promise<AccountUsage | null> {
+  private async run(fingerprint: string, prepare: PrepareProbe, current?: () => Promise<boolean>): Promise<AccountUsage | null> {
     await mkdir(this.folder, { recursive: true, mode: 0o700 })
     const file = this.file(fingerprint)
     const save = (receipt: z.infer<typeof Receipt>) => publishFile(file, JSON.stringify(receipt), { mode: 0o600 })
     return await withFolderLock(file + ".lock", 60_000, async () => {
       const last = await this.receipt(file)
       if (last && (last.state !== "deferred" || last.retryAt > Date.now())) return null
-      await save({ state: "uncertain" })
-      if ((current && !await current().catch(() => false)) || this.mayRefresh?.(fingerprint) === false) {
-        await rm(file)
-        return null
+      let claimed = false
+      let closed = false
+      let pending: Promise<boolean> | undefined
+      const claim = async () => {
+        if (closed || this.mayRefresh?.(fingerprint) === false) return false
+        await save({ state: "uncertain" })
+        if ((current && !await current().catch(() => false)) || closed || this.mayRefresh?.(fingerprint) === false) {
+          await rm(file)
+          return false
+        }
+        claimed = true
+        return true
       }
       try {
-        const result = await start()
+        const result = await prepare(() => pending ??= claim())
+        if (!claimed) return result
         if (result?.status === "missing-credentials" || result?.status === "stale-token") await save({ state: "refused" })
         else if (result && result.status !== "error") await rm(file)
         return result
       } catch (error) {
-        if (error instanceof ProbeDeferred) {
+        // A discovery deadline can end the process while the claim is still being written.
+        closed = true
+        await pending
+        if (!claimed || error instanceof ProbeDeferred) {
           const delay = Math.min(last ? last.delay * 2 : 30_000, 15 * 60_000)
-          await save({ state: "deferred", delay, retryAt: Math.max(Date.now() + delay, error.retryAt) })
+          await save({ state: "deferred", delay, retryAt: Math.max(Date.now() + delay, error instanceof ProbeDeferred ? error.retryAt : 0) })
         } else hostWarn(this.provider, "The harness did not confirm renewal. Waiting for a new sign-in.")
         return null
       }
