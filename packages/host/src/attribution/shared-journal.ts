@@ -42,16 +42,15 @@ import type { CarryResult } from "./thread-history.js"
  * - Nothing is lost when the owner changes: a follower numbers what it sends
  *   and keeps it until the owner says it's applied; it sends again whatever
  *   wasn't, after the turns and calls still open, to whoever owns it next.
- * - Hosts share a journal only when they read and write it alike: the folder
- *   is named for the format, so another build keeps its own and never starts
- *   this one over.
+ * - The folder identifies the database layout. Owners and followers with
+ *   incompatible receipts refuse to share the socket before sending writes.
  */
 
-/** Bumped when a message changes. 2: `carry`. 3: a reported call's `exact` bounds, and `counted`. */
-const WIRE_VERSION = 3
+// Keep the existing database and lock. Only the socket handshake changes with write receipts.
+const WIRE_VERSION = 4
 
-/** The journal format and the messages, as one name: the shared journal's folder. */
-export const SHARED_FORMAT = createHash("sha256").update(`${JOURNAL_FORMAT}\nwire ${WIRE_VERSION}`).digest("hex").slice(0, 16)
+export const SHARED_FORMAT = createHash("sha256").update(`${JOURNAL_FORMAT}\nwire 3`).digest("hex").slice(0, 16)
+export const WIRE_FORMAT = `${SHARED_FORMAT}/${WIRE_VERSION}`
 
 /** The device's shared journal folder in a user root (`HostEnvironment.userRoot`). */
 export function sharedJournalFolder(userRoot: string): string {
@@ -221,7 +220,7 @@ type ToOwner = z.infer<typeof ToOwnerSchema>
 const ToFollowerSchema = z.lazy(() => z.union([
   z.object({ t: z.literal("welcome"), format: z.string(), host: HostSchema }),
   z.object({ t: z.literal("refuse"), format: z.string(), why: z.string() }),
-  z.object({ t: z.literal("ack"), n: z.number().int().nonnegative() }),
+  z.object({ t: z.literal("processed"), n: z.number().int().positive(), rejected: z.array(z.number().int().positive()) }),
   z.object({ t: z.literal("reply"), id: z.number().int().positive(), ok: z.literal(true), value: ReplySchema }),
   z.object({ t: z.literal("reply"), id: z.number().int().positive(), ok: z.literal(false), error: z.string() }),
 ]))
@@ -327,8 +326,9 @@ interface Connection {
   welcomed: boolean
   placed: Map<string, { thread: string; session: string }>
   live: Map<string, number>
-  /** The last message applied, to acknowledge. */
-  applied: number
+  /** Each receipt covers the next range. Only the numbers outside rejected succeeded. */
+  processed: number
+  rejected: number[]
   ackQueued: boolean
 }
 
@@ -394,6 +394,8 @@ export class SharedJournal {
   private earlyRetryAt?: number
   private privateReason?: string
   private sent = 0
+  /** A drained queue alone cannot prove a successful prefix, even after a change of owner. */
+  private firstFailure?: { n: number; error: Error }
   /** What the owner hasn't applied yet, oldest first. */
   private unsent: { n: number; m: OneWay }[] = []
   /** Turns, calls and background work started and not ended, to tell the next owner. */
@@ -413,7 +415,7 @@ export class SharedJournal {
 
   private constructor(options: SharedJournalOptions) {
     this.options = options
-    this.format = options.format ?? SHARED_FORMAT
+    this.format = options.format ?? WIRE_FORMAT
     this.address = ownerAddress(options.folder)
     const oneWay = (message: OneWay) => this.oneWay(message)
     this.writes = {
@@ -446,7 +448,8 @@ export class SharedJournal {
         answer(await this.request({ kind: "track", root }), "track")
       },
       settled: async (options) => {
-        return answer(await this.request({ kind: "settled", ...(options?.rescans === false && { rescans: false }), ...(options?.checkouts && { checkouts: [...options.checkouts] }) }), "settled").complete
+        const reply = answer(await this.request({ kind: "settled", ...(options?.rescans === false && { rescans: false }), ...(options?.checkouts && { checkouts: [...options.checkouts] }) }), "settled")
+        return this.firstFailure ? false : reply.complete
       },
       readBack: async (checkout, budgetMs) => answer(await this.request({ kind: "read-back", checkout, budgetMs }), "read-back").result ?? undefined,
       lost: async (target) => answer(await this.request({ kind: "lost", target }), "lost").versions,
@@ -531,6 +534,7 @@ export class SharedJournal {
       ...(role.kind === "follower" && { owner: role.owner }),
       followers: this.followers().map((follower) => follower.host),
       unsent: this.unsent.length,
+      ...(this.firstFailure && { failure: this.firstFailure.error.message }),
       ...(role.kind === "failed" && { failure: role.why }),
     }
   }
@@ -543,11 +547,11 @@ export class SharedJournal {
    * acknowledgement nobody could send.
    */
   applied(): Promise<void> {
-    if (!this.unsent.length) return Promise.resolve()
+    if (!this.unsent.length) return this.firstFailure ? Promise.reject(this.firstFailure.error) : Promise.resolve()
     if (!this.link) return Promise.reject(new Error("The record of changes has no owner connected to acknowledge this Mako's writes."))
     const through = this.sent
     return new Promise((resolve, reject) => {
-      let waiting = this.unsent.length
+      let oldest = this.unsent[0]!.n
       let timer: ReturnType<typeof setTimeout> | undefined
       const finish = (error?: Error) => {
         clearTimeout(timer)
@@ -562,10 +566,11 @@ export class SharedJournal {
       }
       const check = () => {
         if (this.closed) finish(new Error("The journal closed before acknowledging its writes."))
-        else if (!this.unsent.some(message => message.n <= through)) finish()
+        else if (!this.unsent.length || this.unsent[0]!.n > through)
+          finish(this.firstFailure && this.firstFailure.n <= through ? this.firstFailure.error : undefined)
         else if (!this.link) finish(new Error("The record of changes' owner left before acknowledging this Mako's writes."))
-        else if (this.unsent.length < waiting) {
-          waiting = this.unsent.length
+        else if (this.unsent[0]!.n > oldest) {
+          oldest = this.unsent[0]!.n
           quiet()
         }
       }
@@ -708,7 +713,7 @@ export class SharedJournal {
     }
     this.owned = owned
     // What this host had sent a previous owner that never applied it, after what's still open.
-    this.replay((message) => this.apply(owned.writes, message))
+    this.replay((message) => this.applyLocal(owned.writes, message))
     this.setRole({ kind: "owner" })
     this.options.log("owns the record of changes", { folder: this.options.folder })
     for (const connection of this.connections) if (connection.host && !connection.welcomed) this.welcome(connection)
@@ -739,7 +744,7 @@ export class SharedJournal {
   }
 
   private accept(socket: Socket): void {
-    const connection: Connection = { socket, welcomed: false, placed: new Map(), live: new Map(), applied: 0, ackQueued: false }
+    const connection: Connection = { socket, welcomed: false, placed: new Map(), live: new Map(), processed: 0, rejected: [], ackQueued: false }
     this.connections.add(connection)
     socket.on("error", () => undefined)
     socket.on("close", () => {
@@ -774,26 +779,32 @@ export class SharedJournal {
     const owned = this.owned
     if (!connection.welcomed || !owned) return
     if (message.t === "send") {
-      if (message.n <= connection.applied) return
+      if (message.n <= connection.processed) return
       if (message.m.kind === "activity" && message.m.mark.record) connection.live.set(message.m.mark.record, Date.now())
       if (message.m.kind === "sessions") connection.placed = new Map(message.m.sessions.map((session) => [session.path, { thread: session.thread, session: session.session }]))
-      else this.apply(owned.writes, message.m)
+      else if (!this.apply(owned.writes, message.m)) connection.rejected.push(message.n)
       if (message.m.kind === "sessions" || message.m.kind === "activity") for (const listener of this.followerListeners) listener()
-      connection.applied = message.n
+      connection.processed = message.n
       if (!connection.ackQueued) {
         connection.ackQueued = true
-        setImmediate(() => {
-          connection.ackQueued = false
-          send(connection.socket, { t: "ack", n: connection.applied })
-        })
+        setImmediate(() => this.receipt(connection))
       }
       return
     }
+    // A settled read must see the outcome of every preceding write before it gets its answer.
+    if (message.m.kind === "settled") this.receipt(connection)
     const id = message.id
     this.perform(owned.writes, message.m).then(
       (value) => send(connection.socket, { t: "reply", id, ok: true, value }),
       (error: Error) => send(connection.socket, { t: "reply", id, ok: false, error: error.message }),
     )
+  }
+
+  private receipt(connection: Connection): void {
+    if (!connection.ackQueued) return
+    connection.ackQueued = false
+    send(connection.socket, { t: "processed", n: connection.processed, rejected: connection.rejected })
+    connection.rejected = []
   }
 
   private welcome(connection: Connection): void {
@@ -802,12 +813,14 @@ export class SharedJournal {
     this.options.log("a follower joined", { pid: connection.host!.pid, label: connection.host!.label })
   }
 
-  /** One message into the journal; one the journal refuses is logged and counted as applied, so it isn't sent again forever. */
-  private apply(writes: JournalWrites, message: OneWay): void {
+  /** Success means the synchronous handler returned. Some messages only update memory. */
+  private apply(writes: JournalWrites, message: OneWay): boolean {
     try {
       this.applyOne(writes, message)
+      return true
     } catch (error) {
       this.options.log("the record of changes refused a message", { kind: message.kind, error: error instanceof Error ? error.message : String(error) })
+      return false
     }
   }
 
@@ -886,6 +899,11 @@ export class SharedJournal {
           socket.destroy()
           finish({ why: `the owner refused this Mako: ${message.why}` })
         } else if (message.t === "welcome") {
+          if (welcomed || message.format !== this.format) {
+            socket.destroy()
+            if (!welcomed) finish({ why: "the journal owner uses a different message format" })
+            return
+          }
           welcomed = true
           try {
             this.options.follow(message.host)
@@ -901,8 +919,18 @@ export class SharedJournal {
           this.options.log("follows the owner of the record of changes", { pid: message.host.pid, label: message.host.label })
           for (const call of this.calls.values()) this.run(call)
           finish("following")
-        } else if (message.t === "ack") {
-          while (this.unsent.length && this.unsent[0]!.n <= message.n) this.unsent.shift()
+        } else if (message.t === "processed") {
+          if (this.link !== socket || message.n > this.sent) {
+            socket.destroy()
+            return
+          }
+          const rejected = message.rejected.length ? new Set(message.rejected) : undefined
+          let count = 0
+          while (count < this.unsent.length && this.unsent[count]!.n <= message.n) {
+            const item = this.unsent[count++]!
+            if (rejected?.has(item.n)) this.failed(item.n, item.m, "rejected")
+          }
+          this.unsent.splice(0, count)
           for (const check of this.acknowledgements) check()
         } else this.replied(message)
       })
@@ -910,7 +938,20 @@ export class SharedJournal {
     })
   }
 
-  /** What a new owner needs to hear first: what's still open, then whatever the last owner didn't apply. */
+  /** A failed start must not come back as open work at handoff. */
+  private failed(n: number, message: OneWay, outcome: "rejected" | "uncertain"): void {
+    if (message.kind === "activity" && this.open.get(openKey(message.mark)) === message.mark) this.open.delete(openKey(message.mark))
+    if (message.kind === "mako-start" && this.writing.get(message.id) === message) this.writing.delete(message.id)
+    const error = new Error(`Journal write ${n} (${message.kind}) was ${outcome}.`)
+    if (!this.firstFailure || n < this.firstFailure.n) this.firstFailure = { n, error }
+    this.options.log(error.message)
+  }
+
+  private applyLocal(writes: JournalWrites, message: OneWay): void {
+    const n = ++this.sent
+    if (!this.apply(writes, message)) this.failed(n, message, "rejected")
+  }
+
   private replay(deliver: (message: OneWay) => void): void {
     const backlog = this.unsent
     this.unsent = []
@@ -928,12 +969,14 @@ export class SharedJournal {
     // The owner drops a link that sends what isn't a message, and this host would send it again on the next: check it here.
     const checked = OneWaySchema.safeParse(message)
     if (!checked.success) {
+      this.failed(++this.sent, message, "rejected")
       this.options.log("a write isn't one the owner would take; dropping it", { kind: message.kind, error: checked.error.issues[0]?.message ?? "" })
       return
     }
     this.unsent.push({ n: ++this.sent, m: message })
     if (this.unsent.length > MAX_UNSENT) {
-      this.unsent.splice(0, this.unsent.length - MAX_UNSENT)
+      const dropped = this.unsent.shift()!
+      this.failed(dropped.n, dropped.m, socket ? "uncertain" : "rejected")
       this.options.log("no owner took the record of changes for a long while; the oldest unsent messages went", { kept: MAX_UNSENT })
     }
     if (socket && !keepOnly) send(socket, { t: "send", n: this.sent, m: message })
@@ -941,7 +984,7 @@ export class SharedJournal {
 
   private oneWay(message: OneWay): void {
     if (this.current.kind === "owner" || this.current.kind === "private") {
-      if (this.owned) this.apply(this.owned.writes, message)
+      if (this.owned) this.applyLocal(this.owned.writes, message)
       return
     }
     this.transmit(this.link, message, !this.link)
@@ -1018,7 +1061,7 @@ export class SharedJournal {
       this.address = this.options.privateAddress
       await this.listen()
     }
-    this.replay((message) => this.apply(owned.writes, message))
+    this.replay((message) => this.applyLocal(owned.writes, message))
     this.setRole({ kind: "private", why })
     for (const call of this.calls.values()) this.run(call)
   }

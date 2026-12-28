@@ -15,7 +15,7 @@ import { acquireHostLock } from "@mako/host/base/host-lock"
 import { HostJobs } from "@mako/host/base/host-jobs"
 import type { LiveBatch } from "@mako/host/contracts/live-conversations"
 import { openAttribution, type Attribution, type TreeWatcher } from "@mako/host/attribution/index"
-import { SHARED_FORMAT, SharedJournal, ownerAddress, sharedJournalFolder, type JournalWrites, type OwnedJournal } from "@mako/host/attribution/shared-journal"
+import { SHARED_FORMAT, WIRE_FORMAT, SharedJournal, ownerAddress, sharedJournalFolder, type JournalWrites, type OwnedJournal } from "@mako/host/attribution/shared-journal"
 import { JournalStore } from "@mako/host/attribution/journal-store"
 import { hunks, storedView } from "@mako/host/attribution/queries"
 import { ranOut } from "./lib/ran-out.ts"
@@ -393,7 +393,7 @@ if (process.argv[2] === "owner-child") {
       const replies: string[] = []
       socket.setEncoding("utf8")
       socket.on("data", (chunk: string) => replies.push(...chunk.split("\n").filter(Boolean)))
-      socket.write(`${JSON.stringify({ t: "hello", format: SHARED_FORMAT, host: { pid: process.pid, dataRoot: "/c", label: "c" } })}\n`)
+      socket.write(`${JSON.stringify({ t: "hello", format: WIRE_FORMAT, host: { pid: process.pid, dataRoot: "/c", label: "c" } })}\n`)
       await until("the owner welcomed the raw follower", () => replies.some((line) => line.includes('"welcome"')))
       socket.write(`${JSON.stringify({ t: "call", id: 1, m: { kind: "carry", file: outside } })}\n`)
       await until("the owner answered", () => replies.some((line) => line.includes('"reply"')))
@@ -410,6 +410,58 @@ if (process.argv[2] === "owner-child") {
   const mark = (kind: ActivityMark["kind"], id: string, edge: ActivityMark["edge"]): ActivityMark => ({ kind, id, edge, at: Date.now(), thread: "T1", session: "T1-session" })
   const call = (id: string): ReportedCall => ({ thread: "T1", session: "T1-session", call: id, status: "completed", effects: [] })
   const quiet = () => undefined
+
+  test("SQLITE_FULL rejects only the failed write and no later receipt clears the gap", async () => {
+    const folder = mkdtempSync(join(tmpdir(), "mako-journal-full-"))
+    const file = join(folder, "journal.sqlite")
+    const store = JournalStore.open(file, { device: "fixture" })
+    const db = store["db"]
+    db.exec(`PRAGMA max_page_count=${Number(db.prepare("PRAGMA page_count").get()?.page_count) + 8}`)
+    const first = recorder(), next = recorder()
+    const errors: unknown[] = []
+    first.owned.writes.activity = ({ id, session, thread, at, kind }) => {
+      try {
+        store.saveActivity({ id, session, thread, kind, named: [], start: at, end: null, label: id === "large" ? "x".repeat(500_000) : id })
+      } catch (error) {
+        if (error instanceof Error && "errcode" in error) errors.push(error.errcode)
+        throw error
+      }
+    }
+    first.owned.close = async () => store.close()
+    const open = (label: string, owned: OwnedJournal) => SharedJournal.open({
+      folder, host: { pid: process.pid, dataRoot: join(folder, label), label }, own: async () => owned, follow: quiet, alone: async () => owned, log: quiet,
+    })
+    const owner = await open("owner", first.owned)
+    const follower = await open("follower", next.owned)
+    const reader = new DatabaseSync(file, { readOnly: true })
+    try {
+      follower.writes.activity(mark("call", "first", "start"))
+      const prefix = follower.applied()
+      follower.writes.activity(mark("call", "large", "start"))
+      follower.writes.activity(mark("call", "last", "start"))
+      const all = assert.rejects(follower.applied(), /write 2 .*rejected/)
+      assert.equal(await follower.writes.settled(), false)
+      await Promise.all([prefix, all])
+      assert.deepEqual(errors, [13])
+      assert.equal(follower.status().unsent, 0)
+      assert.match(follower.status().failure ?? "", /rejected/)
+      assert.deepEqual(reader.prepare("SELECT id FROM activity ORDER BY id").all().map(row => row.id), ["first", "last"])
+      db.exec("PRAGMA max_page_count=1000000")
+      follower.writes.activity(mark("call", "later", "start"))
+      await assert.rejects(follower.applied(), /write 2 .*rejected/)
+      assert.equal(reader.prepare("SELECT count(*) AS n FROM activity").get()?.n, 3)
+      await owner.applied()
+      await owner.close()
+      await until("handoff", () => follower.role().kind === "owner")
+      assert.deepEqual(next.heard, ["call first start", "call last start", "call later start"])
+      await assert.rejects(follower.applied(), /rejected/)
+    } finally {
+      reader.close()
+      await follower.close()
+      await owner.close()
+      removeScratch(folder)
+    }
+  })
 
   test("what an owner heard but never applied reaches the next owner, after what's still running, and a request waiting on it is answered", rawSocket, async () => {
     const folder = mkdtempSync(join(tmpdir(), "mako-shared-journal-folder-"))
@@ -465,7 +517,7 @@ if (process.argv[2] === "owner-child") {
     }
   })
 
-  test("a host that reads the journal another way keeps its own rather than share it", async () => {
+  test("a host with legacy acknowledgements keeps its own journal", async () => {
     const folder = mkdtempSync(join(tmpdir(), "mako-shared-journal-folder-"))
     const first = recorder()
     const second = recorder()
@@ -481,7 +533,7 @@ if (process.argv[2] === "owner-child") {
         return second.owned
       },
       log: quiet,
-      format: "another-build",
+      format: SHARED_FORMAT, // The previous build used the folder name as its handshake.
     })
     try {
       assert.equal(owner.role().kind, "owner")

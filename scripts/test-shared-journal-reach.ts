@@ -188,7 +188,7 @@ test("a host waiting on its owner's acknowledgement stops when the owner goes, a
       }
     })
   })
-  const acknowledge = (n: number) => { for (const socket of sockets) socket.write(`${JSON.stringify({ t: "ack", n })}\n`) }
+  const acknowledge = (n: number) => { for (const socket of sockets) socket.write(`${JSON.stringify({ t: "processed", n, rejected: [] })}\n`) }
   const next = recorder()
   try {
     assert.equal(lock.kind, "held")
