@@ -42,7 +42,8 @@ import {
 import { cn } from "@/lib/utils"
 import { mcpTransportsFor } from "@mako/host/contracts/mcp-reach"
 import { UNIVERSAL_SKILL_PROVIDER } from "@mako/host/contracts/skill-reach"
-import { useWorkspaceFiles } from "@/state/files"
+import { useWorkspaceFileSource } from "@/state/files"
+import { fileSuggestions } from "./file-suggestions"
 import { mcp, useMcp } from "@/state/mcp"
 import { useComposerAppView } from "@/state/project-setup"
 import { useProviders } from "@/state/providers"
@@ -212,41 +213,32 @@ export function MentionMenu({
   const indexed = useThreadIndexSearch(kind === "@" && query.trim().length >= 2 ? query : "", { limit: INDEXED_MENTIONS, archived: "include" })
   const typed = handleCode(query)
   const appView = useComposerAppView()
-  const { files } = useWorkspaceFiles(kind === "@")
-  // Folders are every directory a listed file sits in; `@src/lib/` reads
-  // as the folder, the way agent CLIs take a directory mention.
-  const paths = useMemo(() => {
-    if (kind !== "@") return []
-    const seen = new Set<string>()
-    for (const file of files) {
-      let at = file.path.lastIndexOf("/")
-      while (at > 0) {
-        const folder = file.path.slice(0, at)
-        if (seen.has(folder)) break
-        seen.add(folder)
-        at = folder.lastIndexOf("/")
-      }
-    }
-    return [
-      ...files.map((file) => ({ ...file, key: file.path.toLowerCase(), folder: false })),
-      ...[...seen].sort().map((path) => ({ path, key: path.toLowerCase() + "/ folder directory", folder: true, changed: false })),
-    ]
-  }, [kind, files])
-
+  const source = useWorkspaceFileSource()
+  const request = useMemo(() => kind === "@" && source ? { source, query } : null, [kind, source, query])
+  const [answer, setAnswer] = useState<{ request: typeof request; paths: Awaited<ReturnType<typeof fileSuggestions>> }>()
+  useEffect(() => {
+    if (!request) return
+    let live = true
+    void fileSuggestions(request.source, request.query).then(
+      paths => { if (live) setAnswer({ request, paths }) },
+      () => { if (live) setAnswer({ request, paths: [] }) },
+    )
+    return () => { live = false }
+  }, [request])
+  const findingFiles = !!request && answer?.request !== request
+  const changed = useMemo(() => new Set(git?.files.map(file => file.path)), [git?.files])
   const fileMatches = useMemo(() => {
-    const score = mentionScorer(query)
-    return bestReferences(query.trim() ? paths : paths.slice(0, REFERENCE_LIMIT), (row) => score(row.key))
-      .map(({ item, score }) => {
-        const { path, folder } = item
-        const suffix = folder ? "/" : ""
-        return { score, item: {
-          value: fileToken(path + suffix), title: fileName(path) + suffix,
-          hint: fileDir(path), badge: item.changed ? "changed" : undefined, code: true,
-          icon: folder ? <FolderIcon className="size-3.5 text-muted-foreground" /> :
-            <FileIcon className={cn("size-3.5", fileKind(path) === "code" && "text-muted-foreground")} />,
-        } }
-      })
-  }, [paths, query])
+    if (!request || answer?.request !== request) return []
+    return answer.paths.map(({ path, folder, score, marked }) => {
+      const suffix = folder ? "/" : ""
+      return { score, item: {
+        value: fileToken(path + suffix), title: fileName(path) + suffix,
+        hint: fileDir(path), badge: marked || (!folder && changed.has(path)) ? "changed" : undefined, code: true,
+        icon: folder ? <FolderIcon className="size-3.5 text-muted-foreground" /> :
+          <FileIcon className={cn("size-3.5", fileKind(path) === "code" && "text-muted-foreground")} />,
+      } }
+    })
+  }, [answer, request, changed])
 
   // A Fin of a host before direct messages has no `child.name`, and isn't offered.
   const apexThread = useAcp((state) => (kind === "@" ? activeLiveAcp(state)?.threadId : undefined))
@@ -548,7 +540,7 @@ export function MentionMenu({
   useEffect(() => {
     // If a live update removes the selected row, even an empty menu
     // must consume the confirmation instead of sending the unfinished draft.
-    if (hidden && active >= 0) return
+    if (hidden && active >= 0 && !findingFiles) return
     const onKey = (event: KeyboardEvent) => {
       if (event.isComposing || event.shiftKey || event.metaKey || event.altKey || event.ctrlKey) return
       if (event.key === "Escape" || (active < 0 && (event.key === "Enter" || event.key === "Tab"))) {
@@ -557,7 +549,13 @@ export function MentionMenu({
         onDismiss()
         return
       }
-      if (rows.length === 0) return
+      if (rows.length === 0) {
+        if (findingFiles && (event.key === "Enter" || event.key === "Tab")) {
+          event.preventDefault()
+          event.stopPropagation()
+        }
+        return
+      }
       if (event.key === "ArrowDown" || event.key === "ArrowUp") {
         event.preventDefault()
         event.stopPropagation()
@@ -579,7 +577,7 @@ export function MentionMenu({
     }
     window.addEventListener("keydown", onKey, true)
     return () => window.removeEventListener("keydown", onKey, true)
-  }, [active, needsChoice, hidden, onDismiss, onPick, rows])
+  }, [active, needsChoice, findingFiles, hidden, onDismiss, onPick, rows])
 
   if (hidden) return null
 
