@@ -17,11 +17,23 @@ const Entry = z.lazy(() => z.strictObject({
   }),
 }))
 
+// A staged grant cannot rotate until its owner has removed the local refresh token.
+// Subsequent publications retain it by id alone. Omitting it withdraws the grant.
+const Renewal = z.lazy(() => z.strictObject({
+  index: z.int().nonnegative(),
+  grant: z.uuid(),
+  stage: z.string().min(1).max(16384).optional(),
+}))
+
 export const DeviceSignInsWriteSchema = z.lazy(() => z.strictObject({
   expected: z.uuid().nullable(),
   revision: z.uuid(),
   entries: z.array(Entry).max(128),
-}).refine(({ expected, revision, entries }) =>
+  renewals: z.array(Renewal).max(128).optional(),
+}).refine(({ expected, revision, entries, renewals = [] }) =>
+  new Set(renewals.map(row => row.index)).size === renewals.length &&
+  new Set(renewals.map(row => row.grant)).size === renewals.length &&
+  renewals.every(row => entries[row.index]?.kind === "chain") &&
   expected !== revision && new Set(entries.map(({ account, signIn }) => `${signIn.harness}:${account}`)).size === entries.length,
 ))
 export type DeviceSignInsWrite = z.infer<typeof DeviceSignInsWriteSchema>
@@ -31,5 +43,11 @@ export const DeviceSignInsReadSchema = z.lazy(() => z.strictObject({
   mine: z.uuid().nullable(),
   revision: z.uuid().nullable(),
   peers: z.array(Entry).optional(),
+  // Only in response to renewals=1. An older gateway cannot accept grants.
+  renewals: z.array(z.strictObject({
+    grant: z.uuid(),
+    state: z.enum(["staged", "active", "held"]),
+    entry: Entry,
+  })).optional(),
 }))
 export type DeviceSignInsRead = z.infer<typeof DeviceSignInsReadSchema>
