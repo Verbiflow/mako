@@ -646,6 +646,13 @@ host kept only in memory is read again as the next one starts: a last turn that 
 nothing coming, is reported then (`FinTurns.endUnsaid`). A harness that can't start fails its message before any turn
 began, and that failure is the Fin's report too (`FinTurns.startFailed`). `npm run test:silent-stops` holds these.
 
+A runnable follow-up continues the work without an intervening result. A held message or a notification that
+expects no reply cannot do that. When a started Fin leaves only a reply, Mako asks once if it can. Without a
+report the reply stays available as unconfirmed, even if it sounds final. The existing unfinished flag on a failed
+report keeps older clients from announcing success and holds dependent starts. Check the original work before
+resuming it. A gathered or linked Thread can still answer its person directly or give a reply without reporting tools.
+A followed run with a known outcome keeps that outcome.
+
 ### Notes and answers to a Fin
 
 A Fin can ask several questions in one turn. The Inbox on the desk and phone and the Shiver show each question
