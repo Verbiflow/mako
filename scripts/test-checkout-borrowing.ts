@@ -33,6 +33,46 @@ writeFileSync(join(main, ".env"), `API_KEY=${CANARY}\n`)
 writeFileSync(join(main, "local.json"), "{}\n")
 writeFileSync(join(main, "models", "weights.bin"), "weights\n")
 
+// A bring lists the source again after borrowing. One entry became tracked while the broker decided.
+{
+  const source = join(root, "inventory")
+  const target = join(root, "destination")
+  mkdirSync(source)
+  mkdirSync(target)
+  run(source, "init", "-q")
+  writeFileSync(join(source, ".gitignore"), "*.local\ncache/\n")
+  const entries = Array.from({ length: 12 }, (_, index) => ({ path: `file-${index}.local` }))
+  for (const { path } of entries) writeFileSync(join(source, path), path)
+  class CountingGit extends Git {
+    walks = 0
+
+    override async output(cwd: string, args: readonly string[], background = false) {
+      if (args.includes("--directory") && args.includes("--ignored") && ++this.walks === 2) run(source, "add", "-f", "file-7.local")
+      return super.output(cwd, args, background)
+    }
+  }
+  const runner = new CountingGit()
+  const broker = CheckoutBorrowing.inMemory(runner)
+  const report = await broker.bring("inventory", source, target, [...entries, { path: "absent" }])
+  assert.equal(runner.walks, 2, "one walk to decide and one to check every grant before placing")
+  assert.deepEqual(report.copied, entries.map(({ path }) => path).filter((path) => path !== "file-7.local"))
+  assert.deepEqual(report.missing, ["file-7.local", "absent"])
+  assert.ok(!existsSync(join(target, "file-7.local")))
+  assert.equal((await broker.borrowing.leases()).length, 11)
+
+  mkdirSync(join(source, "cache"))
+  writeFileSync(join(source, "cache", "[a]"), "wanted")
+  writeFileSync(join(source, "cache", "a"), "other")
+  const nested = await broker.bring("inventory", source, target, [{ path: "cache/???" }])
+  assert.deepEqual(nested.copied, ["cache/[a]"], "a granted filename is never expanded as a new pattern")
+  assert.ok(!existsSync(join(target, "cache", "a")))
+  await broker.borrowing.revoke(CHECKOUT_GRANTS.copy, { kind: "person", account: LOCAL_ACCOUNT })
+  const before = runner.walks
+  assert.equal((await broker.bring("inventory", source, target, entries)).refused.length, 11)
+  assert.equal(runner.walks, before + 1, "no placement scan when nothing was granted")
+  await broker.borrowing.close()
+}
+
 const worktree = join(root, "worktrees", "shop-1")
 run(main, "worktree", "add", "-q", "-b", "mako/one", worktree)
 const folder = join(root, "borrowing")

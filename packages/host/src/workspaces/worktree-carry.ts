@@ -177,6 +177,24 @@ export async function matchedEntries(git: Git, repoRoot: string, patterns: reado
   return [...found].sort()
 }
 
+/** One walk for one phase. A grant names an actual entry, even when its name contains glob syntax. */
+export async function ignoredSelection(git: Git, root: string, requests: readonly BringEntry[]) {
+  const listed = requests.length ? ignoredEntries(git, root).catch((): string[] => []) : Promise.resolve([])
+  const names = new Set(await listed)
+  return async (path: string, kind: "pattern" | "grant"): Promise<string[]> => {
+    if (kind === "pattern") {
+      if (!onWindows() && !/[^a-zA-Z0-9_./ -]/.test(path) && names.has(path)) return [path]
+      return matchedEntries(git, root, [path], listed)
+    }
+    if (names.has(path)) return [path]
+    // Git lists an ignored folder once. Check the concrete child without interpreting it as another pattern.
+    for (let slash = path.indexOf("/"); slash !== -1; slash = path.indexOf("/", slash + 1)) {
+      if (names.has(path.slice(0, slash))) return await present(join(root, path)) ? [path] : []
+    }
+    return []
+  }
+}
+
 /**
  * A Python virtual environment names its own folder in its scripts, so a
  * copy runs the main checkout's interpreter and packages without a word.
@@ -678,8 +696,9 @@ export interface BringReport {
 export async function bringFiles(git: Git, repoRoot: string, checkout: string, entries: readonly BringEntry[], staged?: Staged) {
   const report: BringReport = { copied: [], linked: [], owned: [], existing: [], missing: [] }
   const selected = new Map<string, boolean>()
+  const select = await ignoredSelection(git, repoRoot, entries)
   for (const request of entries) {
-    const matches = await matchedEntries(git, repoRoot, [request.path])
+    const matches = await select(request.path, staged ? "grant" : "pattern")
     if (!matches.length) report.missing.push(request.path)
     for (const path of matches) {
       if (selected.has(path) && selected.get(path) !== Boolean(request.link)) throw new Error(`Both copy and link were requested for ${path}. Choose one.`)
