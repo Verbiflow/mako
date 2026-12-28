@@ -121,8 +121,9 @@ export function AgentModelPicker({ view }: { view: ComposerSettingsView }) {
 type PickerView = ComposerSettingsView & { picked(scope: string, model: string): void }
 
 function HereAgentModelPicker({ view: settings }: { view: ComposerSettingsView }) {
-  const feedback = usePickerFeedback(settingsTargetKey(settings.target), settings.resolved.issues.length ? undefined : settings.model?.id)
-  const view: PickerView = { ...settings, picked: feedback.confirm }
+  const trigger = useRef<HTMLButtonElement>(null)
+  const picked = usePickerFeedback(trigger, settingsTargetKey(settings.target), settings.resolved.issues.length ? undefined : settings.model?.id)
+  const view: PickerView = { ...settings, picked }
   const [open, setOpen] = useState(false)
   const [advanced, setAdvanced] = useState(false)
   const panel = useRef<HTMLDivElement>(null)
@@ -149,7 +150,7 @@ function HereAgentModelPicker({ view: settings }: { view: ComposerSettingsView }
       <MenuTrigger asChild>
         <button
           type="button"
-          ref={feedback.trigger}
+          ref={trigger}
           data-model-picker
           data-harness={harness}
           aria-label={`Model: ${view.modelLabel}`}
@@ -1110,7 +1111,8 @@ function AccountPicker({ harness }: { harness: string }) {
   const there = remote?.find((entry) => thread.pinned !== undefined ? entry.name === thread.pinned : entry.active)
   const account = there?.name ?? thread.account?.name
   const scope = JSON.stringify([harness, conversation])
-  const feedback = usePickerFeedback(scope, account)
+  const trigger = useRef<HTMLButtonElement>(null)
+  const picked = usePickerFeedback(trigger, scope, account)
   if (unavailable) return null
   const choices = elsewhere ? remote : listed
   const named = thread.pinned ?? thread.chosen
@@ -1129,7 +1131,7 @@ function AccountPicker({ harness }: { harness: string }) {
     setMoving(name)
     void switchThreadAccount(id, name).then((confirmed) => {
       setMoving(undefined)
-      if (confirmed) feedback.confirm(scope, name)
+      if (confirmed) picked(scope, name)
     })
   }
   return (
@@ -1139,7 +1141,7 @@ function AccountPicker({ harness }: { harness: string }) {
       else accounts.load()
     }}>
       <MenuTrigger asChild>
-        <button ref={feedback.trigger} type="button" data-account-picker data-picker-account={account} data-account-health={health?.kind}
+        <button ref={trigger} type="button" data-account-picker data-picker-account={account} data-account-health={health?.kind}
           aria-label={`${title}, ${identity}`} title={`${title} · ${identity}`} disabled={moving !== undefined}
           className={cn("pressable no-drag relative flex h-7 min-w-0 max-w-[12rem] items-center gap-1 px-1.5 text-ui hover:bg-fill-hover data-[state=open]:bg-fill-selected", health && healthLoud(health) ? "text-caution" : "text-muted-foreground")}>
           <UserRoundIcon className="size-3.5 shrink-0" />
@@ -1181,7 +1183,7 @@ function AccountPicker({ harness }: { harness: string }) {
                     if (using) return event.preventDefault()
                     if (!thread.conversation) {
                       chooseStartAccount(harness, { name: account.name, label: accountLabel(account, listed) })
-                      feedback.confirm(scope, account.name)
+                      picked(scope, account.name)
                       return
                     }
                     move(thread.conversation, account.name)

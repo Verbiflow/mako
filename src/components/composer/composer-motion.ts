@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState } from "react"
+import { useLayoutEffect, useRef, useState, type RefObject } from "react"
 
 /** Play only on direct manipulation. Restoring a draft or receiving a setting stays silent. */
 export function acknowledge(node: Element | null, frames: Keyframe[], duration = 220) {
@@ -9,8 +9,7 @@ export function acknowledge(node: Element | null, frames: Keyframe[], duration =
 
 /** Consume a direct pick once, against the identity actually committed by React.
  * A failed switch or a later profile refresh cannot replay an old request. */
-export function usePickerFeedback(scope: string, value: string | undefined) {
-  const trigger = useRef<HTMLButtonElement>(null)
+export function usePickerFeedback(trigger: RefObject<HTMLButtonElement | null>, scope: string, value: string | undefined) {
   const [pick, setPick] = useState<{ scope: string; value: string }>()
   const consumed = useRef<typeof pick>(undefined)
   useLayoutEffect(() => {
@@ -32,9 +31,8 @@ export function usePickerFeedback(scope: string, value: string | undefined) {
       sweep?.cancel()
       mark?.cancel()
     }
-  }, [pick, scope, value])
-  function confirm(nextScope: string, nextValue: string) {
+  }, [trigger, pick, scope, value])
+  return function confirm(nextScope: string, nextValue: string) {
     if (scope !== nextScope || value !== nextValue) setPick({ scope: nextScope, value: nextValue })
   }
-  return { trigger, confirm }
 }
