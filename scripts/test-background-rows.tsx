@@ -10,7 +10,7 @@ import { join } from "node:path"
 import { renderToStaticMarkup } from "react-dom/server"
 import { z } from "zod"
 import { NativeAgentSchema } from "@mako/host/contracts/native-agents"
-import { identifyTool } from "@mako/sessions/tool-identity"
+import { identifyTool, type ToolArguments } from "@mako/sessions/tool-identity"
 import type { Entry } from "@mako/sessions/entries"
 import { installBuiltins } from "../src/desk/builtins"
 import { ToolRow } from "../src/components/transcript/tool-row"
@@ -71,12 +71,12 @@ function text(markup: string): string {
 }
 
 // A pending command can change while the later calls keep their identities.
-function checkLiveLinks(provider: string, shell: string, inputsFor: (command: string) => object, output: string, args: object) {
-  const message = (id: string, name: string, inputs: object): ChatMessage => ({
+function checkLiveLinks(provider: string, shell: string, inputsFor: (command: string) => ToolArguments, output: string, args: ToolArguments) {
+  const message = (id: string, name: string, inputs: ToolArguments): ChatMessage => ({
     id, provider, role: "assistant",
     blocks: [{
       type: "toolCall", id, name, arguments: inputs, at: id === "run" ? 1 : 2,
-      tool: identifyTool({ harness: provider, name, input: JSON.stringify(inputs) }),
+      tool: identifyTool({ harness: provider, name, args: inputs }),
     }],
   })
   const command = (words: string) => message("run", shell, inputsFor(words))
