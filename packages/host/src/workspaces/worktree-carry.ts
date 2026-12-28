@@ -1,4 +1,6 @@
 import { locateGitDir } from "../base/checkout-location.js"
+import type { BigIntStats } from "node:fs"
+import { claimFiles, publishStaged, renameExclusive, sameEntry } from "../base/rename-exclusive.js"
 import { hostCommand } from "../base/host-command.js"
 import { randomUUID } from "node:crypto"
 import { disk, diskFiles, removeTree } from "../base/physical-files.js"
@@ -24,7 +26,7 @@ import { linkEntry as linkTo } from "../base/links.js"
 // The disk as it is (`base/physical-files.ts`): under Electron's Node, `node:fs` opens an `.asar` it meets (every
 // `node_modules/electron` holds one) as a folder, and keeps it open.
 const { constants } = disk
-const { copyFile, link, lstat, mkdir, readdir, readFile, readlink, realpath, rename, rm, symlink, writeFile } = diskFiles
+const { copyFile, lstat, mkdir, readdir, readFile, readlink, realpath, rename, rm, symlink, writeFile } = diskFiles
 
 const execute = hostCommand
 
@@ -550,47 +552,164 @@ export async function ownPackages(git: Git, checkout: string, steps: readonly Pr
   return owned
 }
 
+/** Only identities and the private folder name are journaled. Neither link targets nor contents cross the broker. */
+export type CarryClaim = { name: string; folder: string; link: string; marker?: string }
+type RecordClaim = (claim: CarryClaim) => Promise<void>
+
+function claimIdentity(info: BigIntStats): string {
+  if (!info.ino) throw new Error("Cannot identify this carry entry.")
+  return `${info.dev}:${info.ino}:${info.birthtimeNs}`
+}
+
+function markerVersion(info: BigIntStats): string {
+  return `${info.mtimeNs}:${info.size}`
+}
+
+function matchesClaim(info: BigIntStats, claim: CarryClaim): boolean {
+  if (claimIdentity(info) !== claim.link) return false
+  return claim.marker === undefined ? info.isSymbolicLink() : info.isFile() && markerVersion(info) === claim.marker
+}
+
+/** POSIX unlink uses a private leaf for its last native check. Windows deletes by verified handle. */
+function checkClaimDirectory(directory: BigIntStats): void {
+  if (!directory.isDirectory() || directory.isSymbolicLink()) throw new Error("The carry claim folder was replaced.")
+  if (onWindows()) return
+  const owner = process.getuid?.()
+  if (owner === undefined || directory.uid !== BigInt(owner) || (directory.mode & 0o777n) !== 0o700n)
+    throw new Error("The carry claim folder is no longer private to this user.")
+}
+
+// A failed capture or a completed unlink can leave the original name pointing at someone else's empty folder.
+async function removeClaimFolder(folder: string, directory: BigIntStats): Promise<void> {
+  const current = await lstat(folder, { bigint: true })
+  if (!current.isDirectory() || claimIdentity(current) !== claimIdentity(directory)) return
+  checkClaimDirectory(current)
+  await diskFiles.rmdir(folder)
+}
+
+/** Called under the broker lock after a stopped conversion. Leave a reused name or folder untouched. */
+export async function recoverCarryClaim(checkout: string, claim: CarryClaim): Promise<void> {
+  if (!claim.name.startsWith(".carry-claim-") || basename(claim.name) !== claim.name) throw new Error("Invalid carry claim folder.")
+  const folder = join(dirname(checkout), claim.name)
+  const lookup = async (path: string) => lstat(path, { bigint: true }).catch((error: NodeJS.ErrnoException) => {
+    if (error.code !== "ENOENT") throw error
+    return undefined
+  })
+  const directory = await lookup(folder)
+  if (!directory?.isDirectory() || claimIdentity(directory) !== claim.folder) return
+  checkClaimDirectory(directory)
+  // A prior recovery can itself have stopped between the private rename and unlink.
+  for (const name of await readdir(folder)) {
+    if (name !== "entry" && !name.startsWith("retiring-")) continue
+    const path = join(folder, name)
+    const current = await lookup(path)
+    if (!current || !matchesClaim(current, claim)) continue
+    const isolated = join(folder, `retiring-${randomUUID()}`)
+    await claimFiles.capture(path, isolated, current, directory)
+    const captured = await lookup(isolated)
+    if (captured && matchesClaim(captured, claim)) await claimFiles.unlink(isolated, captured, directory)
+  }
+  try {
+    await removeClaimFolder(folder, directory)
+  } catch (error) {
+    if (error instanceof Error && "code" in error && error.code === "ENOENT") return
+    if (!(error instanceof Error && "code" in error && error.code === "ENOTEMPTY")) throw error
+    // A helper still running after its host exited may have installed the link since the listing.
+    for (const name of await readdir(folder)) {
+      const remaining = await lookup(join(folder, name))
+      if (remaining && matchesClaim(remaining, claim)) throw error
+    }
+  }
+}
+
+/** Claim only the observed link or marker. Never remove a writer's replacement to make room for our copy. */
+async function takeLinked(checkout: string, path: string, expected: BigIntStats, place?: () => Promise<boolean>, record?: RecordClaim): Promise<boolean> {
+  await checkDestination(checkout, relative(checkout, path))
+  const current = await lstat(path, { bigint: true }).catch(() => undefined)
+  if (!current || !sameEntry(expected, current) || current.ctimeNs !== expected.ctimeNs) return false
+  const { folder, directory } = await claimFiles.create(dirname(checkout))
+  const held = join(folder, "entry")
+  try {
+    checkClaimDirectory(directory)
+    if (record) await record({
+      name: basename(folder), folder: claimIdentity(directory), link: claimIdentity(expected),
+      ...(expected.isFile() && { marker: markerVersion(expected) }),
+    })
+    try {
+      await claimFiles.capture(path, held, expected, directory)
+    } catch (error) {
+      // A lost acknowledgement can still leave the verified live link outside its lease.
+      const captured = await lstat(held, { bigint: true }).catch(() => undefined)
+      if (captured?.isSymbolicLink() && sameEntry(expected, captured)) await claimFiles.unlink(held, captured, directory)
+      throw error
+    }
+    const claimed = await lstat(held, { bigint: true })
+    if (!sameEntry(expected, claimed) || claimed.mtimeNs !== expected.mtimeNs || claimed.size !== expected.size) {
+      await renameExclusive(held, path, claimed)
+      return false
+    }
+    // A claimed link is outside the checkout manifest. It must not survive a failed copy or a later revoke.
+    await claimFiles.unlink(held, claimed, directory)
+    return place ? await place() : true
+  } catch (error) {
+    if (await lstat(held).catch(() => undefined)) throw new Error(`Conversion stopped. The previous entry remains at ${held}.`, { cause: error })
+    throw error
+  } finally {
+    await removeClaimFolder(folder, directory).catch(() => undefined)
+  }
+}
+
 /**
  * A linked carry entry made this checkout's own, keeping whatever was made
  * in it here: each link to the main checkout's replaced by a clone of what
  * it reaches. Returns whether it was linked.
  */
 async function ownLinked(checkout: string, entry: string, told?: Staged): Promise<boolean> {
+  const to = join(checkout, entry)
+  const original = await lstat(to, { bigint: true })
+  const marker = original.isDirectory() ? await lstat(join(to, LINKED_MARK), { bigint: true }).catch(() => undefined) : undefined
+  if (!original.isSymbolicLink() && !marker?.isFile()) return false
   const from = await linkedTo(checkout, entry)
   if (!from) return false
-  const to = join(checkout, entry)
   const staging = join(dirname(checkout), CARRYING)
   await mkdir(staging, { recursive: true, mode: 0o700 })
-  const links: Array<{ source: string; link: string }> = []
-  const folder = !(await lstat(to)).isSymbolicLink()
-  if (!folder) links.push({ source: from, link: to })
+  const links: Array<{ source: string; link: string; identity: BigIntStats }> = []
+  if (!marker) links.push({ source: from, link: to, identity: original })
   else {
     const collect = async (inner: string, depth: number) => {
       for (const name of await readdir(join(to, inner))) {
         const link = join(to, inner, name)
-        const info = await lstat(link)
+        const info = await lstat(link, { bigint: true })
         const source = join(from, inner, name)
-        if (info.isSymbolicLink() && (await readlink(link)) === source) links.push({ source, link })
+        if (info.isSymbolicLink() && (await readlink(link)) === source) links.push({ source, link, identity: info })
         else if (info.isDirectory() && depth === 0 && packageFolder(entry) && name.startsWith("@")) await collect(name, 1)
       }
     }
     await collect("", 0)
   }
-  // A link whose main checkout entry is gone leads nowhere; it goes.
+  // A dangling link can resolve again. Journal every link under the same lease lock, even without a copy.
+  const claim = (item: Pick<typeof links[number], "link" | "identity">, stage?: string, land?: () => Promise<boolean>) => {
+    const take = (record?: RecordClaim) => takeLinked(checkout, item.link, item.identity, land, record)
+    if (!told) return take()
+    const path = relative(checkout, item.link).split(sep).join("/")
+    return stage ? told(path, stage, take) : told(path, item.link, take, "retire")
+  }
   const live = await presentOnly(links, ({ source }) => source)
-  for (const item of links) if (!live.includes(item)) await rm(item.link, { force: true })
+  for (const item of links) if (!live.includes(item) && !await claim(item)) return false
   const staged = live.map((item) => ({ ...item, clone: join(staging, randomUUID()) }))
+  let next = 0
   try {
     await stageTrees(staged.map(({ source, clone }) => [source, clone]))
-    for (const { link, clone } of staged) {
-      const land = () => rename(clone, link).then(() => true)
-      if (!await (told ? told(relative(checkout, link).split(sep).join("/"), clone, land) : land())) return false
+    while (next < staged.length) {
+      const item = staged[next++]
+      const convert: Staged = (_path, stage, land) => claim(item, stage, land)
+      if (!await landStaged(checkout, relative(checkout, item.link), item.clone, convert)) return false
     }
   } finally {
-    await Promise.all(staged.map(({ clone }) => rm(clone, { recursive: true, force: true })))
+    // landStaged owns the cleanup of every clone that reached the grant callback.
+    await Promise.all(staged.slice(next).map(({ clone }) => rm(clone, { recursive: true, force: true })))
   }
-  if (folder) await rm(join(to, LINKED_MARK), { force: true })
-  return true
+  return marker ? claim({ link: join(to, LINKED_MARK), identity: marker }) : true
 }
 
 function inside(path: string, root: string): boolean {
@@ -631,44 +750,58 @@ async function checkDestination(checkout: string, entry: string, create = false)
  * nothing else writes: `relative` is where in the checkout it will land, `staged` where it is now. What's recorded
  * here is exactly what Mako made, before anything else can add to it. `land` puts it in place and says whether it
  * did; the one told decides whether it's called at all, and answers with whether it landed.
+ * For retirement alone, the existing link is claimed under the lock but contributes no copy to the manifest.
  */
-export type Staged = (relative: string, staged: string, land: () => Promise<boolean>) => Promise<boolean>
+export type Staged = (relative: string, staged: string, land: (record?: RecordClaim) => Promise<boolean>, operation?: "retire") => Promise<boolean>
 
-/** An install can finish during a clone. A regular file lands only if we can create a new name for it. */
-async function landStaged(checkout: string, relative: string, temporary: string): Promise<boolean> {
-  const to = join(checkout, relative)
-  await checkDestination(checkout, relative, true)
-  const info = await lstat(temporary)
-  if (info.isFile()) {
-    try {
-      await link(temporary, to)
-    } catch (error) {
-      if (error instanceof Error && "code" in error && error.code === "EEXIST") return false
-      throw error
-    }
-    return true
+/** Claim the old name in a fresh private folder before removing it. A replacement stays for inspection. */
+async function discardStaged(temporary: string, original: BigIntStats): Promise<void> {
+  const current = await lstat(temporary, { bigint: true }).catch(() => undefined)
+  if (!current || !sameEntry(original, current)) return
+  const folder = await diskFiles.mkdtemp(join(dirname(dirname(temporary)), ".carry-discard-"))
+  const claimed = join(folder, "entry")
+  try {
+    await rename(temporary, claimed)
+    if (!sameEntry(original, await lstat(claimed, { bigint: true }))) throw new Error(`Staging changed during cleanup. The entry remains at ${claimed}.`)
+    await rm(claimed, { recursive: true, force: true })
+  } finally {
+    await diskFiles.rmdir(folder).catch(() => undefined)
   }
-  if (await lstat(to).catch(() => undefined)) return false
-  await rename(temporary, to)
-  return true
 }
 
-/**
- * Builds a placement in the staging folder, tells `staged` of it, then lands it at `relative` without replacing
- * anything: a file by a hard link, which fails if the path exists; a folder or a link by a rename, only while the
- * path is free. Returns whether it landed.
- */
+/** Capture identity before the grant callback. A stopped publication may leave the old name free for reuse. */
+async function landStaged(checkout: string, relative: string, temporary: string, staged?: Staged): Promise<boolean> {
+  const original = await lstat(temporary, { bigint: true })
+  let moved = false
+  const land = async () => {
+    await checkDestination(checkout, relative, true)
+    const to = join(checkout, relative)
+    const parent = original.isFile() ? undefined : await diskFiles.stat(dirname(to), { bigint: true })
+    if (parent) await checkDestination(checkout, relative)
+    if (staged && !sameEntry(original, await lstat(temporary, { bigint: true }))) throw new Error("The staged entry changed before publication.")
+    const placed = await publishStaged(temporary, to, original, undefined, parent)
+    moved = placed && !original.isFile()
+    return placed
+  }
+  try {
+    return await (staged ? staged(relative, temporary, land) : land())
+  } finally {
+    if (!moved) await discardStaged(temporary, original)
+  }
+}
+
+/** Stage beside the checkout. A nested mount that can't accept a same-volume move fails closed. */
 async function placeStaged(checkout: string, relative: string, build: (temporary: string) => Promise<void>, staged?: Staged): Promise<boolean> {
   const staging = join(dirname(checkout), CARRYING)
   await mkdir(staging, { recursive: true, mode: 0o700 })
   const temporary = join(staging, randomUUID())
-  const land = () => landStaged(checkout, relative, temporary)
   try {
     await build(temporary)
-    return await (staged ? staged(relative, temporary, land) : land())
-  } finally {
+  } catch (error) {
     await rm(temporary, { recursive: true, force: true })
+    throw error
   }
+  return landStaged(checkout, relative, temporary, staged)
 }
 
 /** `entry` of the main checkout linked into `checkout`, built beside it and renamed in, so a reader sees all of it or none. */
@@ -888,12 +1021,12 @@ export async function carryOutputs(git: Git, repoRoot: string, checkout: string,
         }
         try {
           await prepareClone(temporary, from, entry, stale)
-          if (await landStaged(checkout, entry, temporary)) entries.push(entry)
         } catch {
-          // The install will make any output we couldn't place.
-        } finally {
           await rm(temporary, { recursive: true, force: true })
+          continue
         }
+        // The install will make any output we couldn't place.
+        if (await landStaged(checkout, entry, temporary).catch(() => false)) entries.push(entry)
       }
       if (entries.length < staged.length) result.skipped.push(`${step.command}: ${staged.length - entries.length} of its outputs couldn't be cloned on this volume.`)
     }

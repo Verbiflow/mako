@@ -47,7 +47,9 @@ try {
       hookTaken = true
       turn.world.agents.compacted(turn.conversation, "said")
       assert.equal(turn.world.agents.keptNotes(turn.conversation, "other"), undefined)
-      assert.match(turn.world.agents.keptNotes(turn.conversation, turn.conversation)?.take()!, /vendored fonts/)
+      const notes = turn.world.agents.keptNotes(turn.conversation, turn.conversation)?.take()
+      assert.ok(notes, "the next tool call receives the kept notes")
+      assert.match(notes, /vendored fonts/)
       assert.equal(turn.world.agents.keptNotes(turn.conversation, turn.conversation), undefined)
     }
     return turn.text.endsWith("stale output.") ? "" : "ok"

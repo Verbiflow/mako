@@ -1,4 +1,5 @@
 import "./lib/scratch-git.mjs"
+import "./test-copy-install-seed.ts"
 import { Git } from "@mako/git"
 import assert from "node:assert/strict"
 import { execFileSync, spawn } from "node:child_process"

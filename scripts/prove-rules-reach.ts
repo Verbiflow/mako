@@ -218,6 +218,7 @@ for (const harness of harnesses) {
 
     // The other Mac changes the project's rules and forgets the lesson; this Mac's next follow takes both.
     other.file.folders[other.folder] = { ...other.file.folders[other.folder], shared: SAID.sharedAfter, sharedAt: Date.now() }
+    other.file.removedMemories = [`rules-reach-${harness}`]
     other.file.memories.splice(0)
     await other.follow.follow()
     assert.ok((await thisMac.follow()) >= 2, "this Mac takes the edit and the Forget")

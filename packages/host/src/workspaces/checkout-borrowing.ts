@@ -1,10 +1,11 @@
 import { writeFileAtomically } from "@mako/lazy/atomic-file"
+import { z } from "zod"
 import { createHash } from "node:crypto"
 import { isAbsolute, join, relative } from "node:path"
 import type { Git } from "@mako/git"
 import type { BorrowAnswer, BorrowPush, Borrower, Grant, Kind, Mode, Need, Refusal, SourceAnswer, SourceAsk } from "@mako/protocol/borrow"
 import { LocalBorrowing, type LocalBorrowingOptions, type SourceFn } from "../base/local-borrowing.js"
-import { bringFiles, carryFiles, withInstructionFiles, ignoredSelection, type BringEntry, type BringReport, type Staged } from "./worktree-carry.js"
+import { recoverCarryClaim, LINKED_MARK, bringFiles, carryFiles, withInstructionFiles, ignoredSelection, type BringEntry, type BringReport, type Staged } from "./worktree-carry.js"
 import { PROJECT_CHECKOUT_FILE } from "../contracts/thread-worktrees.js"
 import { readProjectRecipe, recipeFingerprint, type CarryEntry, type RecipeApprovalCheck } from "./thread-recipe.js"
 import { diskFiles } from "../base/physical-files.js"
@@ -71,8 +72,27 @@ type Owned = { path: string; dev: number; ino: number; born?: number; folder: bo
 /** When `info`'s file was made, where its file system records it. */
 const bornOf = (info: { birthtimeMs: number }): { born?: number } => (info.birthtimeMs > 0 ? { born: info.birthtimeMs } : {})
 
+const claimId = z.lazy(() => z.string().regex(/^-?\d+:[1-9]\d*:-?\d+$/))
+
 /** A placement: the lease, where it landed and what Mako made there; `removing` once its removal has begun. */
-type Placed = { lease: string; checkout: string; root: string; entry: string; link: boolean; thread: string; generation: number; removing?: true; placing?: true }
+const placements = z.lazy(() => z.array(z.object({
+  lease: z.string(), checkout: z.string(), root: z.string(), entry: z.string(), link: z.boolean(),
+  thread: z.string(), generation: z.number(), removing: z.literal(true).optional(), placing: z.literal(true).optional(),
+  claim: z.object({
+    name: z.string().regex(/^\.carry-claim-[a-zA-Z0-9_-]+$/),
+    folder: claimId, link: claimId, marker: z.string().regex(/^-?\d+:\d+$/).optional(),
+  }).optional(),
+}).passthrough()))
+type Placed = z.infer<typeof placements>[number]
+
+/** Only a missing file means the broker has nothing recorded. An unreadable file may own live links. */
+async function recorded(path: string): Promise<string> {
+  try { return await diskFiles.readFile(path, "utf8") }
+  catch (error) {
+    if (error instanceof Error && "code" in error && error.code === "ENOENT") return "[]"
+    throw error
+  }
+}
 
 /** What the source says of an entry of a main checkout: a version from what it is now, never what it holds. */
 export async function checkoutSource(ask: SourceAsk): Promise<SourceAnswer> {
@@ -242,7 +262,7 @@ export class CheckoutBorrowing {
 
   /** The worktree is gone: every lease it held ends, released. */
   async forget(checkout: string): Promise<void> {
-    await this.#letGo((item) => item.checkout === checkout)
+    await this.#letGo((item) => item.checkout === checkout, checkout)
   }
 
   /**
@@ -264,7 +284,7 @@ export class CheckoutBorrowing {
         return false
       }
     }
-    let held = (await this.#placed()).filter((item) => !checkout || item.checkout === checkout)
+    let held = await this.#placed(checkout)
     if (!checkout) {
       const gone = await goneCheckouts(held.filter((item) => !item.placing).map((item) => item.checkout))
       if (gone.size && (await tried(() => this.#letGo((item) => !item.placing && gone.has(item.checkout)))))
@@ -283,8 +303,9 @@ export class CheckoutBorrowing {
   }
 
   /** Placements whose worktree is gone, out of the index with their manifests, and their leases released. */
-  async #letGo(gone: (item: Placed) => boolean): Promise<void> {
-    const going = await this.#edit((placed) => ({ keep: placed.filter((item) => !gone(item)), value: placed.filter(gone) }))
+  async #letGo(gone: (item: Placed) => boolean, checkout?: string): Promise<void> {
+    const released = (item: Placed) => !item.claim && gone(item)
+    const going = await this.#edit((placed) => ({ keep: placed.filter((item) => !released(item)), value: placed.filter(released) }), checkout)
     for (const item of going) await this.#dropManifest(item.lease)
     await this.borrowing.releaseAll(going.map((item) => item.lease))
   }
@@ -334,19 +355,33 @@ export class CheckoutBorrowing {
    * named in `stopped` and never lands. A file the person makes anywhere, at any moment, is never in a manifest.
    */
   #told(item: Granted, stopped: Map<string, Refusal>): Staged {
-    return async (relative, staged, land) => {
+    return async (relative, staged, land, operation) => {
       if (relative !== item.entry && !relative.startsWith(`${item.entry}/`)) throw new Error(`${relative} is outside its checkout lease.`)
       const inner = relative === item.entry ? "" : relative.slice(item.entry.length + 1)
-      const owned = (await survey(staged)).map((entry) => ({ ...entry, path: entry.path ? (inner ? `${inner}/${entry.path}` : entry.path) : inner }))
-      await this.#beforeLanding?.(item.checkout)
+      const owned = operation === "retire" ? [] : (await survey(staged)).map((entry) => ({ ...entry, path: entry.path ? (inner ? `${inner}/${entry.path}` : entry.path) : inner }))
+      if (operation !== "retire") await this.#beforeLanding?.(item.checkout)
       const landed = await this.borrowing.whileLeased(item.lease, async () => {
         await this.#editHeld(async (placed) => {
           await this.#writeManifest(item.lease, [...(await this.#readManifest(item.lease)), ...owned])
           const known = placed.some((held) => held.lease === item.lease)
           const entry: Placed = { lease: item.lease, checkout: item.checkout, root: item.root, entry: item.entry, link: item.link, thread: item.thread, generation: item.generation, placing: true }
           return { keep: known ? placed : [...placed, entry], value: undefined }
+        }, item.checkout)
+        const published = await land(async claim => {
+          await this.#editHeld((placed) => {
+            const owner = placed.find(entry => entry.lease === item.lease)
+            if (!owner) throw new Error("A carry claim needs a recorded lease.")
+            return { keep: placed.map(entry => entry === owner ? { ...entry, claim } : entry), value: undefined }
+          }, item.checkout)
         })
-        return land()
+        // A later link or marker can lose a race. Keep the first copy revocable even if the folder never finishes.
+        if (published && inner && operation !== "retire") {
+          await this.#editHeld((placed) => ({
+            keep: placed.map((entry) => entry.lease === item.lease ? withoutPlacing(entry) : entry),
+            value: undefined,
+          }), item.checkout)
+        }
+        return published
       })
       if ("done" in landed) return landed.done
       stopped.set(item.entry, { refused: landed.ended === "expired" ? "expired" : "revoked" })
@@ -363,12 +398,12 @@ export class CheckoutBorrowing {
   async #settle(granted: ReadonlyArray<Granted>, placedEntries: readonly string[], stopped: ReadonlyMap<string, Refusal>): Promise<void> {
     for (const item of granted) {
       if (stopped.has(item.entry)) {
-        const held = (await this.#placed()).find((entry) => entry.lease === item.lease)
+        const held = (await this.#placed(item.checkout)).find((entry) => entry.lease === item.lease)
         if (held) await this.#unplace(held)
         continue
       }
       if (!placedEntries.includes(item.entry)) {
-        const held = (await this.#placed()).find((entry) => entry.lease === item.lease)
+        const held = (await this.#placed(item.checkout)).find((entry) => entry.lease === item.lease)
         if (held?.placing) {
           await this.#dropManifest(item.lease)
           await this.#edit(async (placed) => ({ keep: placed.filter((entry) => entry.lease !== item.lease), value: undefined }))
@@ -376,7 +411,7 @@ export class CheckoutBorrowing {
         if (!held || held.placing) await this.borrowing.release(item.lease)
         continue
       }
-      const placed = await this.#placed()
+      const placed = await this.#placed(item.checkout)
       if (!placed.some((entry) => entry.lease === item.lease)) continue
       const earlier = placed.filter((entry) => entry.lease !== item.lease && entry.checkout === item.checkout && entry.entry === item.entry)
       for (const old of earlier) {
@@ -405,7 +440,7 @@ export class CheckoutBorrowing {
     const folder = this.borrowing.folder
     if (!folder) return this.#manifests.get(lease) ?? []
     // SAFETY: only #writeManifest writes it, whole and by rename, from survey().
-    return JSON.parse((await readFile(join(folder, "placed", `${lease}.json`), "utf8").catch(() => "")) || "[]") as Owned[]
+    return JSON.parse(await recorded(join(folder, "placed", `${lease}.json`))) as Owned[]
   }
 
   async #dropManifest(lease: string): Promise<void> {
@@ -464,12 +499,14 @@ export class CheckoutBorrowing {
       try {
         const info = await lstat(path)
         if (info.dev !== owned.dev || info.ino !== owned.ino || (owned.born !== undefined && bornOf(info).born !== owned.born)) continue
+        // Editing a marker in place keeps its inode. The previous live lease no longer owns those bytes.
+        if (item.link && owned.path === LINKED_MARK && (!info.isFile() || await readFile(path, "utf8") !== `${join(item.root, item.entry)}\n`)) continue
         if (owned.folder) await rmdir(path)
         else await this.#remove(path, false)
       } catch (error) {
         // Gone already, or a folder that holds what the person added: done. Anything else, the removal stays written down.
         const why = error instanceof Error && "code" in error ? error.code : undefined
-        if (why === "ENOENT" || (owned.folder && (why === "ENOTEMPTY" || why === "EEXIST"))) continue
+        if (why === "ENOENT" || why === "ENOTDIR" || (owned.folder && (why === "ENOTEMPTY" || why === "EEXIST"))) continue
         failed ??= error
       }
     }
@@ -478,23 +515,42 @@ export class CheckoutBorrowing {
     await this.#edit((placed) => ({ keep: placed.filter((held) => held.lease !== item.lease), value: undefined }))
   }
 
-  async #placed(): Promise<Placed[]> {
-    return this.#edit((placed) => ({ keep: placed, value: placed }))
+  async #placed(checkout?: string): Promise<Placed[]> {
+    return this.#edit((placed) => ({
+      keep: placed,
+      value: placed.filter(item => !item.claim && (!checkout || item.checkout === checkout)),
+    }), checkout ?? true)
   }
 
   /** The index of placements, read, changed and written back under the broker's lock. */
-  #edit<T>(change: (placed: Placed[]) => { keep: Placed[]; value: T } | Promise<{ keep: Placed[]; value: T }>): Promise<T> {
-    return this.borrowing.locked(() => this.#editHeld(change))
+  #edit<T>(change: (placed: Placed[]) => { keep: Placed[]; value: T } | Promise<{ keep: Placed[]; value: T }>, recover?: string | true): Promise<T> {
+    return this.borrowing.locked(() => this.#editHeld(change, recover))
   }
 
   /** `#edit`, for a caller already holding the broker's lock. */
-  async #editHeld<T>(change: (placed: Placed[]) => { keep: Placed[]; value: T } | Promise<{ keep: Placed[]; value: T }>): Promise<T> {
+  async #editHeld<T>(change: (placed: Placed[]) => { keep: Placed[]; value: T } | Promise<{ keep: Placed[]; value: T }>, recover?: string | true): Promise<T> {
     const folder = this.borrowing.folder
-    // SAFETY: only this method writes the file, whole and by rename, under the folder's lock.
-    const placed = folder ? (JSON.parse((await readFile(join(folder, "placed.json"), "utf8").catch(() => "")) || "[]") as Placed[]) : this.#memory
+    const placed = folder ? placements.parse(JSON.parse(await recorded(join(folder, "placed.json")))) : this.#memory
+    // A claim and its move share this lock. The next holder may have inherited a stopped move.
+    let recovered = false
+    for (const entry of placed) {
+      if (!entry.claim || (recover !== true && entry.checkout !== recover)) continue
+      try {
+        await recoverCarryClaim(entry.checkout, entry.claim)
+      } catch (error) {
+        // A background pass can still revoke other leases. Explicit access to this checkout must stop.
+        if (recover !== true) throw error
+        continue
+      }
+      delete entry.claim
+      recovered = true
+    }
     const { keep, value } = await change(placed)
+    for (const entry of placed) {
+      if (entry.claim && !keep.some(item => item.claim === entry.claim)) throw new Error("An unresolved carry claim must keep its lease record.")
+    }
     if (!folder) this.#memory = keep
-    else if (keep !== placed) await writeFileAtomically(join(folder, "placed.json"), JSON.stringify(keep), { mode: 0o600 })
+    else if (recovered || keep !== placed) await writeFileAtomically(join(folder, "placed.json"), JSON.stringify(keep), { mode: 0o600 })
     return value
   }
 }

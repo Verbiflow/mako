@@ -9,12 +9,13 @@ import { mapLimit } from "@mako/protocol/map-limit"
 import { belowAgents } from "../base/background-priority.js"
 import { errorMessage } from "../base/error-message.js"
 import { hostLog, hostWarn } from "../base/host-log.js"
-import { nodePlatform, onMac, onWindows } from "../base/platform.js"
+import { nodePlatform, onLinux, onMac, onWindows } from "../base/platform.js"
 import { diskFiles } from "../base/physical-files.js"
 import { hostSpawn } from "../base/host-command.js"
 import { processRunner } from "@mako/git/process-runner"
 import { shellCommand } from "../base/shell-command.js"
 import { discoverRepositories } from "../git/index.js"
+import { copyInstallSeed } from "./copy-install-seed.js"
 import { inputsDigest, type PrepareStep } from "./thread-recipe.js"
 import { CARRYING, cloneFiles, stageTrees, linkEntry, LINKED_MARK, matchedEntries, prepareClone, removeBelowAgents } from "./worktree-carry.js"
 
@@ -515,7 +516,9 @@ export class SharedInstalls {
       // junctions, which may require Developer Mode to reproduce directly.
       for (const [, to] of pairs) await diskFiles.rm(to, { recursive: true, force: true })
       const filter = onWindows() ? async (source: string) => !(await diskFiles.lstat(source)).isSymbolicLink() : undefined
-      await stageTrees(pairs, filter)
+      if (onLinux()) {
+        for (const [from, to] of pairs) await copyInstallSeed(from, to)
+      } else await stageTrees(pairs, filter)
       for (const { entry, source } of sources) {
         const to = join(folder, entry)
         const lockfile = step.inputs.find((input) => basename(input) === "package-lock.json" && `${dirname(input)}/node_modules`.replace(/^\.\//, "") === entry)

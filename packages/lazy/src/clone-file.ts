@@ -2,7 +2,7 @@ import { execFile, execFileSync } from "node:child_process"
 import { type CopyOptions, constants, copyFileSync, existsSync, linkSync, lstatSync, rmSync, statSync, utimesSync } from "node:fs"
 import * as promises from "node:fs/promises"
 import { randomUUID } from "node:crypto"
-import { dirname, join, resolve } from "node:path"
+import { basename, dirname, join, resolve } from "node:path"
 import { getSystemErrorName, promisify } from "node:util"
 import { onMac, onWindows } from "./platform.js"
 
@@ -110,17 +110,48 @@ export async function copyTree(from: string, to: string, files: Pick<typeof prom
 // the move itself. Darwin's RENAME_EXCL is 4. Save errno before returning.
 const renameExclusive = `function run(argv) {
   ObjC.bindFunction("renamex_np", ["int", ["char *", "char *", "unsigned int"]])
+  ObjC.bindFunction("unlink", ["int", ["char *"]])
   ObjC.bindFunction("__error", ["int *", []])
+  if (argv.length === 9) {
+    if (argv[6] !== "publish") {
+      ObjC.bindFunction("geteuid", ["unsigned int", []])
+      // On Darwin acl_get_file returns a null pointer and ENOENT for no extended ACL.
+      // Read the pointer as a machine word to distinguish zero from an opaque JXA Ref.
+      ObjC.bindFunction("acl_get_file", ["unsigned long", ["char *", "int"]])
+      const directory = $.NSFileManager.defaultManager.attributesOfItemAtPathError(".", null)
+      if (ObjC.unwrap(directory.objectForKey($.NSFileOwnerAccountID)) !== Number($.geteuid()) ||
+          ObjC.unwrap(directory.objectForKey($.NSFilePosixPermissions)) !== 448) return 13
+      const error = $.__error()
+      error[0] = 0
+      const acl = $.acl_get_file(".", 256)
+      if (Number(acl) !== 0 || error[0] !== 2) return 13
+      if (argv[7] !== "") {
+        const item = $.NSFileManager.defaultManager.attributesOfItemAtPathError(argv[0], null)
+        const modified = item.objectForKey($.NSFileModificationDate).timeIntervalSince1970
+        if (ObjC.unwrap(item.objectForKey($.NSFileSize)) !== Number(argv[7]) || Math.abs(modified - Number(argv[8])) > 0.000001) return 5
+      }
+    }
+    const matches = (path, dev, ino) => {
+      const attrs = $.NSFileManager.defaultManager.attributesOfItemAtPathError(path, null)
+      return attrs && ObjC.unwrap(attrs.objectForKey($.NSFileSystemNumber).stringValue) === dev &&
+        ObjC.unwrap(attrs.objectForKey($.NSFileSystemFileNumber).stringValue) === ino
+    }
+    if (!matches(".", argv[2], argv[3]) || !matches(argv[0], argv[4], argv[5])) return 5
+  }
   const errno = $.__error()
-  return $.renamex_np(argv[0], argv[1], 4) === 0 ? 0 : errno[0]
+  const result = argv.length === 9 && argv[1] === "" ? $.unlink(argv[0]) : $.renamex_np(argv[0], argv[1], 4)
+  return result === 0 ? 0 : errno[0]
 }`
 
-async function publishFolder(tree: string, to: string): Promise<void> {
-  const { stdout } = await run("/usr/bin/osascript", ["-l", "JavaScript", "-e", renameExclusive, resolve(tree), resolve(to)])
+export async function applyMacEntry(tree: string, to: string, expected?: { operation: "publish" | "capture" | "remove"; parent: import("node:fs").BigIntStats; source: import("node:fs").BigIntStats }): Promise<void> {
+  const args = expected
+    ? [expected.operation === "remove" ? "" : "./" + basename(to), String(expected.parent.dev), String(expected.parent.ino), String(expected.source.dev), String(expected.source.ino), expected.operation, expected.source.isFile() ? String(expected.source.size) : "", String(Number(expected.source.mtimeNs) / 1e9)]
+    : [resolve(to)]
+  const { stdout } = await run("/usr/bin/osascript", ["-l", "JavaScript", "-e", renameExclusive, expected?.operation === "remove" ? "./" + basename(tree) : resolve(tree), ...args], { cwd: expected ? dirname(resolve(to)) : undefined })
   if (stdout.trim() === "0") return
   const errno = Number(stdout)
   const code = Number.isSafeInteger(errno) && errno > 0 ? getSystemErrorName(-errno) : "EIO"
-  throw Object.assign(new Error(`Cannot publish ${to} (${code}).`), { code })
+  throw Object.assign(new Error(`Cannot ${expected?.operation === "remove" ? "remove" : "publish"} ${to} (${code}).`), { code })
 }
 
 /**
@@ -141,7 +172,7 @@ export async function cloneFolder(from: string, to: string, files = promises): P
       await files.rm(tree, { recursive: true, force: true })
       await copyTree(from, tree, files)
     }
-    await publishFolder(tree, to)
+    await applyMacEntry(tree, to)
   } finally {
     await files.rm(stage, { recursive: true, force: true })
   }
