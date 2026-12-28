@@ -115,7 +115,10 @@ async function bound(root: AccountRoot, login: string, id: string) {
 
 async function sourceLogin(root: AccountRoot, entry: LocalEntry) {
   const binding = entry.kind === "chain" ? digest([entry.id, entry.renewalFingerprint ?? entry.signIn.payload]) : entry.id
-  const login = LoginId.parse(await bindOnce(join(root.path, ".device-logins", binding), randomUUID()))
+  // Filesystem errors include the path, whose private lookup key must stay out of logs.
+  const login = LoginId.parse(await bindOnce(join(root.path, ".device-logins", binding), randomUUID()).catch(() => {
+    throw new Error("The saved login could not be identified.")
+  }))
   if (!await bound(root, login, entry.id)) throw new Error("The shared login changed.")
   return login
 }
@@ -310,7 +313,7 @@ export function deviceAccounts(
         // for the exact same credential. A shared email cannot connect two rotating grants.
         if (!next && origin.scope === scope) {
           const matches = [...wanted.values()].filter(entry => entry.id === origin.id && (!origin.login || !entry.login)
-            && stampOf(capability, entry) === stamp)
+            && (entry.kind !== "chain" || stampOf(capability, entry) === stamp))
           if (matches.length === 1) next = matches[0]
         }
         if (next && !removing(harness, name)) {
@@ -364,13 +367,16 @@ export function deviceAccounts(
       const sameAccess = (other: DeviceAccount) => stampOf(capability, other) === stampOf(capability, entry)
       if ([...local.values()].some(other => other.id === entry.id && (!entry.login || entry.kind !== "chain" || sameAccess(other)))) continue
       const safe = entry.kind === "key" ? isApiKeyAccount(entry.account) : accountName.test(entry.account)
-      const reservation = owned.find(item => item.id === entry.id && item.login === entry.login && item.scope === scope && !item.written)
+      // For static credentials the legacy digest already proves the exact key, even after a
+      // withdrawal. A rotating grant needs its UUID too before it can reclaim a pinned slot.
+      const reservation = owned.find(item => item.id === entry.id && item.scope === scope && !item.written
+        && (item.login === entry.login || (entry.kind !== "chain" && (!item.login || !entry.login))))
       const preferred = reservation?.account ?? (safe ? entry.account : undefined)
       const name = preferred && free(preferred, reservation) ? preferred : entry.kind === "key" ? apiKeyAccountName() : "account-" + randomUUID().slice(0, 8)
       if (!free(name, reservation)) throw new Error("A device account name was taken.")
       // Record ownership before creating a visible profile, including across a crash between these writes.
       if (reservation) owned.splice(owned.indexOf(reservation), 1)
-      owned.push({ scope, account: name, id: entry.id, login: entry.login, written: stampOf(capability, entry) })
+      owned.push({ scope, account: name, id: entry.id, login: entry.login ?? reservation?.login, written: stampOf(capability, entry) })
       await save()
       ensureCurrent()
       const key = savedKey(entry.signIn.payload)

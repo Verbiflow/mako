@@ -111,6 +111,10 @@ try {
   await peer.accounts.completePendingRemovals()
   await assert.rejects(peer.accounts.launch("opencode", base), /missing/)
   assert.ok((await readFile(live.env.OPENCODE_DB)).length > 0)
+  assert.ok(await peer.sync.apply(prior), "a restored legacy publication can reclaim the same key’s reserved slot")
+  assert.equal(await peer.root.readSelection("opencode"), name)
+  assert.equal(await peer.accounts.finLoginName("opencode", choice), name)
+  assert.ok(await peer.sync.apply([]))
   await peer.accounts.select("opencode", null)
   assert.ok((await peer.accounts.env("opencode", base)).OPENCODE_API_KEY === base.OPENCODE_API_KEY)
   assert.ok((await readFile(path)).equals(before))
@@ -136,6 +140,11 @@ try {
   assert.equal(await restarted.sync.apply([{ ...changed[0]!, account: entry.account }]), false, "a valid new digest cannot reuse the old login ID")
   assert.ok(await restarted.sync.apply(changed))
   assert.equal(await restarted.accounts.finLoginName("opencode", choice), undefined)
+  const binding = join(owner.root.path, ".device-logins", oldId)
+  await rm(binding)
+  await mkdir(binding)
+  await owner.capability.addApiKey!(name, key)
+  await assert.rejects(owner.sync.list(), { message: "The saved login could not be identified." })
   console.log("OpenCode device keys, terminal isolation, selection and held withdrawal passed")
 } finally {
   process.env = saved
