@@ -1274,6 +1274,21 @@ export class SessionCatalog {
     return path
   }
 
+  private keptRecordRow(listing: string): ThreadRef | undefined {
+    // A damaged rail row cannot invalidate verified records or hide the rows that follow it.
+    let value: unknown
+    try {
+      value = JSON.parse(listing)
+    } catch {
+      return
+    }
+    // Only a session the harnesses no longer list is parsed whole: most rows are of live sessions.
+    const listed = RowPathSchema.safeParse(value)
+    if (!listed.success || this.byPath.has(listed.data.path)) return
+    const ref = ThreadRefSchema.safeParse(value)
+    if (ref.success) return { ...ref.data, locked: false, archived: true, ...this.recordWriter?.retiredAt(ref.data.path) && { cold: true } }
+  }
+
   /**
    * The rail's rows the record store keeps of sessions their harness
    * deleted (`RecordStore.listings`), by path: each read back from the
@@ -1288,13 +1303,8 @@ export class SessionCatalog {
     const rows = new Map<string, ThreadRef>()
     try {
       for (const listing of store.listings()) {
-        const value: unknown = JSON.parse(listing)
-        // Only a session the harnesses no longer list is parsed whole: most rows are of live sessions.
-        const listed = RowPathSchema.safeParse(value)
-        if (!listed.success || this.byPath.has(listed.data.path)) continue
-        const path = listed.data.path
-        const ref = ThreadRefSchema.safeParse(value)
-        if (ref.success) rows.set(path, { ...ref.data, locked: false, archived: true, ...this.recordWriter?.retiredAt(path) && { cold: true } })
+        const row = this.keptRecordRow(listing)
+        if (row) rows.set(row.path, row)
       }
     } catch (error) {
       console.warn("The record store's rows could not be read", error instanceof Error ? error.message : error)
@@ -2321,6 +2331,15 @@ export class SessionCatalog {
     try {
       await recoverCold(store, uploadRemote(link), mark, current)
       if (!await store.restoredCold(mark, current)) return false
+      // Indexed recovery keeps the same listing and retirement marker until native restore.
+      // Announce just that row even if the rail hasn't loaded the catalog yet.
+      if (mark.stub) {
+        const row = this.keptRecordRow(mark.stub.listing)
+        if (row?.harness === harness && row.nativeId === nativeId && mark.paths.includes(row.path)) {
+          this.emit({ type: "added", ref: row })
+        }
+        return current()
+      }
       this.recordRows = null
       this.orderedRefs = null
       const rows = this.keptRecordRows()
