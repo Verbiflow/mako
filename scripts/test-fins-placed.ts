@@ -15,7 +15,7 @@ import { createFakeGateway, type FakeGateway } from "@mako/protocol/fake-gateway
 import { unwatchedWork } from "@mako/host/base/event-loop"
 import type { AccessTier } from "@mako/host/contracts/access"
 import { listedUnderApex, ORCHESTRATION_VERSION, PlacedRulesSchema, type AgentCaller, type AgentRefused, type AgentsNoticed, type AgentsNoticeInput, type AgentsPlaced, type AgentsPlaceInput, type ThreadParent } from "@mako/host/contracts/agents"
-import type { AgentsMoveResult, AgentsReadResult, AgentsSendResult, AgentsStarted, AgentsStartResult, AgentsStopResult } from "@mako/host/contracts/agent-tools"
+import type { AgentsMoveResult, AgentsReadResult, AgentsSendResult, AgentsStarted, AgentsStartInput, AgentsStartResult, AgentsStopResult } from "@mako/host/contracts/agent-tools"
 import { gatewayHostCalls, sendWithRepeats } from "@mako/host/contracts/gateway-host-calls"
 import { RuntimeDisconnectedError, ThreadFencedError } from "@mako/host/contracts/host-connection"
 import { decodeRuntimeValue } from "@mako/host/contracts/runtime-value"
@@ -637,6 +637,9 @@ async function refusals(): Promise<void> {
   }
 }
 
+const McpStartAnswer = z.object({ error: z.string().optional(), state: z.string().optional(), child: z.string().optional(), place: z.string().optional(), deduped: z.boolean().optional() })
+const McpText = z.array(z.object({ text: z.string() }))
+
 /** With another host idle, only omission lets the scheduler choose it. Exercise the MCP and host parsers together. */
 async function pinnedStart(): Promise<void> {
   const cloud = account()
@@ -658,12 +661,11 @@ async function pinnedStart(): Promise<void> {
     const [host, peer] = InMemoryTransport.createLinkedPair()
     await server.connect(host)
     await client.connect(peer)
-    const answer = z.object({ error: z.string().optional(), state: z.string().optional(), child: z.string().optional(), place: z.string().optional(), deduped: z.boolean().optional() })
-    const ask = async (name: string, options: Record<string, unknown>) => {
+    const ask = async (name: string, options: Pick<AgentsStartInput, "place" | "queue">) => {
       const args = { brief: { objective: name === "first" ? "Hold this slot." : "Check " + name }, name, clientKey: name, harness: "codex", ...options }
       const result = await client.callTool({ name: "agents_start", arguments: args })
-      const text = z.array(z.object({ text: z.string() })).parse(result.content)[0]!.text
-      return answer.parse(result.isError ? { error: text } : JSON.parse(text))
+      const text = McpText.parse(result.content)[0]!.text
+      return McpStartAnswer.parse(result.isError ? { error: text } : JSON.parse(text))
     }
     const first = await ask("first", { place: "here" })
     assert.ok(first.child)

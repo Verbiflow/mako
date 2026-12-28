@@ -200,9 +200,10 @@ function builtAgentToolSchema(tool: AgentToolDefinition): z.ZodType {
   if (tool.verb === "start") {
     // Validate the model's own destination before adding compatibility prefixes or allocating a key.
     const place = z.string({ error: START_PLACE_WORDS }).refine(isStartPlace, START_PLACE_WORDS).describe(tool.mcp.fields.place!).optional()
-    schema = z.strictObject({ ...schema.shape, place }, {
-      error: issue => issue.code === "unrecognized_keys" ? `Unknown agents_start field(s) ${issue.keys.join(", ")}. ${START_PLACE_WORDS}` : undefined,
-    })
+    schema = projected.clone({
+      ...projected.def,
+      error: (issue: z.core.$ZodRawIssue) => issue.code === "unrecognized_keys" ? `Unknown agents_start fields (${issue.keys.join(", ")}). ${START_PLACE_WORDS}` : undefined,
+    }).extend({ place })
   }
   if (!advertisedValues.size) return schema
   // An aliased field is advertised as its own values alone and still takes its aliases (`AgentToolDefinition.aliases`).
