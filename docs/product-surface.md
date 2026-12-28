@@ -799,7 +799,7 @@ check to mark it Done, or use Mark as done in its menu. Open the count to find a
 status. The conversation stays open if selected, with its draft intact. A pin returns on reopening. Quiet Threads
 without a status stay separate under "N settled". The owner keeps the status. A native window lists another
 device’s marks at startup and hears changes even while following the open conversation. It sends a change to
-the owner through the existing thread-mark call. Those listed marks never enter this computer’s cleanup store.
+the owner through the existing thread-mark call. The desk and phone require a single owner across all listed Sessions. A transfer or conflicting owners block the change. Those listed marks never enter this computer’s cleanup store.
 
 Once Done ten minutes and idle, a Thread gives back its
 tagged build caches and ignored `node_modules` (`docs/storage.md`, "Build output of Done Threads"); the "N done" line says what its Threads freed,
@@ -838,9 +838,10 @@ without opening them; one already open, as the list stays under its open Thread,
 again over what its stream said, so its approval and model stay while its Mac sleeps); anything more (several
 questions, typed words, a sign-in) opens the Thread. The Fins asking
 follow as the Inbox's cards, then Finished, the turns that ended unread, newest first, then everything running as one
-"Working · 2" line that names its Threads and unfolds to their rows; the projects below still list every Thread. A
-finished or failed Thread not yet read swipes left to Done beside Archive: Done marks it read here and on its owner
-(`markRead`, as the hold menu's Mark as read), so it leaves Finished and stays listed, where Archive would put it away.
+"Working · 2" line that names its Threads and unfolds to their rows; the projects below still list every Thread. An
+idle or failed Thread swipes left to Done beside Archive. Done marks it read and sets its workflow status in
+one request to its owner. Hold a row to mark it Done or reopen it. A new completion closes the Done group.
+Phone Search uses the palette. Done Threads appear only for an explicit query and carry a Done label.
 Finish setting up is one row under them that unfolds; Search and the Inbox stand in the bar, so the Threads start right
 under that. The Inbox's waiting Threads are the same cards. An ask need not be answered to go: a card swipes left to
 Dismiss (with Undo), and Clear beside Needs you dismisses those waiting over a day, or all of them

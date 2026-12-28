@@ -3044,6 +3044,14 @@ test("a phone's held row asks the Thread's owner for its marks, and opening one 
   await assert.rejects(markOnOwner(client, stale, { status: "done" }), /changed/)
   rows.pop()
 
+  const { markDone } = await import("../src/web-client/thread-marks")
+  const { paletteThreads } = await import("../src/web-client/palette-threads")
+  await markDone(client, thread(810))
+  assert.deepEqual(calls.at(-1)?.args[2], { status: "done", unread: false }, "one swipe sets Done and reads it")
+  const [result] = paletteThreads([thread(810)], each => shownMarks(each, askedMarksStore.get()).workStatus === "done")
+  assert.equal(result?.queryOnly, true, "the phone finds Done only on an explicit search")
+  assert.match(result?.meta ?? "", /Done/)
+
   // Opened while its rows say it's marked unread: its owner is asked to read it, once however often it's drawn.
   calls.length = 0
   readOnOwnerWhenOpened(client, thread(820), true)

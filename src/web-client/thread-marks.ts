@@ -73,7 +73,7 @@ export function canMark(thread: WebThread): boolean {
 
 /**
  * Read: here at once, and on its owner for every device when it can be asked. The row menu's Mark as read and a
- * row's Done swipe both settle a Thread this way, so it leaves Needs you's Finished without being archived. A refusal
+ * opening a row both settle the unread mark this way. A refusal
  * leaves this device's mark and says so.
  */
 export async function markRead(client: WebClient, thread: WebThread): Promise<void> {
@@ -83,6 +83,16 @@ export async function markRead(client: WebClient, thread: WebThread): Promise<vo
     await markOnOwner(client, thread, { unread: false })
   } catch (error) {
     toast.error("Not marked as read on its computer", { description: error instanceof Error ? error.message : String(error) })
+  }
+}
+
+/** A Done swipe files the Thread and acknowledges the finished turn in the same owner operation. */
+export async function markDone(client: WebClient, thread: WebThread): Promise<void> {
+  try {
+    await markOnOwner(client, thread, { status: "done", unread: false })
+    markSeen(thread.id, thread.activityAt)
+  } catch (error) {
+    toast.error("The thread kept its status", { description: error instanceof Error ? error.message : String(error) })
   }
 }
 

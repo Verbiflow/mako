@@ -61,7 +61,8 @@ import { hungFins, listSections, type HungAsk, type HungFins } from "./hung-fins
 import { checkList, useListDiagnosis, useTryAgain } from "./trouble-state"
 import { CHATS_KEY, railGroups, type RailGroup } from "./rail-groups"
 import { SetupCard } from "./setup-card"
-import { markRead, settleAskedMarks, shownMarks, useAskedMarks, type ShownMarks } from "./thread-marks"
+import { useDoneFold } from "@/components/rail/use-done-fold"
+import { canMark, markDone, settleAskedMarks, shownMarks, useAskedMarks, type ShownMarks } from "./thread-marks"
 
 /**
  * What the person folded and unfolded in the list this visit: a project's rows put away, an Apex's Fins all shown, a
@@ -70,9 +71,8 @@ import { markRead, settleAskedMarks, shownMarks, useAskedMarks, type ShownMarks 
 interface ListFolds {
   closedProjects: ReadonlySet<string>
   openApexes: ReadonlySet<string>
-  shownDone: ReadonlySet<string>
 }
-const foldsStore = createStore<ListFolds>({ closedProjects: new Set(), openApexes: new Set(), shownDone: new Set() })
+const foldsStore = createStore<ListFolds>({ closedProjects: new Set(), openApexes: new Set() })
 const useFolds = createHook(foldsStore)
 
 function toggleFold(which: keyof ListFolds, key: string): void {
@@ -114,9 +114,9 @@ export function ThreadList({ selected, onOpen, onNew, onSettings, onInbox, wide,
   useThreadOpener(onOpen)
   // The palette's code loads the first time Search is pressed: a phone's list opens without it.
   const [searchAsked, setSearchAsked] = useState(0)
-  const searchRows = useMemo(() => (searchAsked ? paletteThreads([...threads, ...placed, ...archived]) : []), [searchAsked, threads, placed, archived])
-  const read = useReadState((state) => state)
   const asked = useAskedMarks((state) => state)
+  const searchRows = useMemo(() => (searchAsked ? paletteThreads([...threads, ...placed, ...archived], thread => shownMarks(thread, asked).workStatus === "done") : []), [searchAsked, threads, placed, archived, asked])
+  const read = useReadState((state) => state)
   // Threads listed here for the first time read as seen: only what happens from now on is news.
   useEffect(() => {
     if (list.phase === "live") noteListed(folded.threads)
@@ -158,8 +158,7 @@ export function ThreadList({ selected, onOpen, onNew, onSettings, onInbox, wide,
         setMenu((last) => ({ thread, anchor, open: true, serial: (last?.serial ?? 0) + 1 }))
       },
       onArchive: () => archiveWithUndo(client, thread),
-      // A finished or failed turn not yet read is Done with a swipe: read, out of Finished, and kept, not archived.
-      onDone: unread && (thread.standing === "idle" || thread.standing === "failed") ? () => void markRead(client, thread) : undefined,
+      onDone: canMark(thread) && marks.workStatus !== "done" && (thread.standing === "idle" || thread.standing === "failed") ? () => void markDone(client, thread) : undefined,
     }
   }
   // A phone's list starts with what waits on the person, answered in place, and the finished turns not yet read.
@@ -335,7 +334,7 @@ type RowProps = Parameters<typeof ThreadRow>[0]
  */
 function ProjectGroup({ group, rowProps, apexes, placedByApex, onOpen }: { group: RailGroup; rowProps: (thread: WebThread) => RowProps; apexes: ReadonlySet<string>; placedByApex: ReadonlyMap<string, readonly WebThread[]>; onOpen: (thread: WebThread) => void }) {
   const closed = useFolds((state) => state.closedProjects.has(group.key))
-  const doneShown = useFolds((state) => state.shownDone.has(group.key))
+  const { shown: doneShown, toggle: toggleDone } = useDoneFold(group.done.length)
   const needs = group.threads.some((thread) => thread.standing === "waiting" && !thread.quietSince)
   const rows = (threads: readonly WebThread[]) =>
     threads.map((thread) => (
@@ -363,7 +362,7 @@ function ProjectGroup({ group, rowProps, apexes, placedByApex, onOpen }: { group
           </ul>
           {group.done.length ? (
             <>
-              <button type="button" data-done-fold={group.done.length} aria-expanded={doneShown} onClick={() => toggleFold("shownDone", group.key)} className="web-done-line">
+              <button type="button" data-done-fold={group.done.length} aria-expanded={doneShown} onClick={toggleDone} className="web-done-line">
                 <WorkGlyph status="done" className="size-3.5" />
                 {group.done.length} done
                 <ChevronRightIcon aria-hidden className={cn("size-3.5 transition-transform duration-200 ease-[var(--ease-out)]", doneShown && "rotate-90")} />
@@ -911,9 +910,9 @@ function FlatList({ view, threads, apexes, rowProps, placedByApex, onOpen, onNew
   onNewApex: () => void
   rests: (thread: WebThread) => boolean
 }) {
-  const [doneShown, setDoneShown] = useState(false)
   const { leading, rest: open } = listSections(view, threads.filter(thread => !rests(thread)), apexes)
   const done = threads.filter(rests)
+  const { shown: doneShown, toggle: toggleDone } = useDoneFold(done.length)
   const rows = (list: readonly WebThread[], flat: boolean) =>
     list.map((thread) => (
       <li key={thread.id} data-flip-key={thread.id}>
@@ -942,7 +941,7 @@ function FlatList({ view, threads, apexes, rowProps, placedByApex, onOpen, onNew
         <ul role="list" className="web-rows">{rows(open, true)}</ul>
         {done.length ? (
           <>
-            <button type="button" data-done-fold={done.length} aria-expanded={doneShown} onClick={() => setDoneShown((shown) => !shown)} className="web-done-line">
+            <button type="button" data-done-fold={done.length} aria-expanded={doneShown} onClick={toggleDone} className="web-done-line">
               <WorkGlyph status="done" className="size-3.5" />
               {done.length} done
               <ChevronRightIcon aria-hidden className={cn("size-3.5 transition-transform duration-200 ease-[var(--ease-out)]", doneShown && "rotate-90")} />
