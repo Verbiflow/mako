@@ -125,7 +125,7 @@ Each entry: what it asks, the field that declares it, and what proves it on the 
 | Context meter | How full its context window is, and how big. | `usage.context`, `usage.window` | `test-usage-declarations.ts`; `test-harness-usage.ts` | proven | proven | proven | proven | proven | proven | proven |
 | Tokens spent | The tokens a session spent. | `usage.tokens` | `test-usage-declarations.ts`; `test-session-usage.ts` | proven | proven | proven | proven | proven | proven | proven |
 | Cost | What a session cost. | `usage.cost` | `test-usage-declarations.ts` | proven | none | none | proven | proven | proven | none |
-| Limits | Each account's limits, and another account offered as one nears its limit. | `usage.limitSwitch`, `accounts.accountUsage` | `scripts/test-limit-or-cut.ts`; the harness's usage tests | proven | proven | proven | none | proven | proven | proven |
+| Limits | Each account's limits, and another account offered as one nears its limit. | `usage.limitSwitch`, `accounts.accountUsage` | `scripts/test-limit-or-cut.ts`; the harness's usage tests | proven | proven | proven | proven | proven | proven | proven |
 | What the model saw | Each turn's context as its model received it, under the turn's debug view: the instruction layers with Mako's named, the words delivered, compactions with the verbatim tail kept, what was cut, and each response's metadata; and what it can't show, said rather than guessed. | `live.modelTrace` | `scripts/test-model-trace.ts` | proven | proven | none | proven | none | proven | none |
 | Context breakdown | What fills the context window, itemized. | `live.contextBreakdown` | the harness's live context test | proven | none | proven | none | none | none | none |
 | Limits kept current | Its accounts' limits read again by themselves: each minute while a usage surface is shown, as often as its read's cost allows, and every few minutes while a window is open where its plan is spent outside Mako too (its web app, its own CLI). | `accounts.usedElsewhere`, `accounts.shownReads` | `scripts/test-account-usage.ts` | proven | proven | default | default | default | default | default |
@@ -135,11 +135,11 @@ Each entry: what it asks, the field that declares it, and what proves it on the 
 
 | Entry | Asks | Declared in | Proven by | Claude Code | Codex | Cursor | OpenCode | Grok | Devin | Antigravity |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| Accounts | Which of the person's accounts a session runs as. | `accounts` | `scripts/test-account-threads.ts` | proven | proven | proven | default | proven | proven | proven |
-| Sign-in | Signing in from Mako: the harness's own login, a pasted key, another kind of account it signs in (`loginKinds`, each asking only for its own fields), or a connection Settings drives. | `accounts` (`prepareAccountLogin`, `loginKinds`, `addApiKey`, `keyModels`), `connection` | `scripts/test-sign-in-pause.ts`; the harness's account tests | proven | proven | proven | default | proven | proven | proven |
+| Accounts | Which of the person's accounts a session runs as. | `accounts` | `scripts/test-account-threads.ts` | proven | proven | proven | proven | proven | proven | proven |
+| Sign-in | Signing in from Mako: the harness's own login, a pasted key, another kind of account it signs in (`loginKinds`, each asking only for its own fields), or a connection Settings drives. | `accounts` (`prepareAccountLogin`, `loginKinds`, `addApiKey`, `keyModels`), `connection` | `scripts/test-sign-in-pause.ts`; the harness's account tests | proven | proven | proven | proven | proven | proven | proven |
 | Sign-ins made elsewhere | A sign-in or sign-out made outside Mako, in a terminal or another app, reaching the picker without anyone opening it: the stores it keeps one in, watched by their metadata alone. | `profile.signIn` | `scripts/test-sign-in-watch.ts` | proven | proven | proven | proven | proven | proven | proven |
-| Several accounts | More than one of the person's accounts of it, each login kept apart, and how. | `severalAccounts.several` | `scripts/prove-<harness>-account-switch.ts`; `scripts/test-account-profiles.ts` | proven | proven | proven | none | proven | proven | proven |
-| Account continuation | Its session going on under another of the person's accounts, when they click to continue there: resumed natively, or handed the conversation. | `live.accountContinuation` | `scripts/prove-<harness>-account-switch.ts`; `scripts/test-fin-fallback.ts` | proven | proven | proven | none | proven | proven | proven |
+| Several accounts | More than one of the person's accounts of it, each login kept apart, and how. | `severalAccounts.several` | `scripts/prove-<harness>-account-switch.ts`; `scripts/test-account-profiles.ts` | proven | proven | proven | proven | proven | proven | proven |
+| Account continuation | Its session going on under another of the person's accounts, when they click to continue there: resumed natively, or handed the conversation. | `live.accountContinuation` | `scripts/prove-<harness>-account-switch.ts`; `scripts/test-fin-fallback.ts` | proven | proven | proven | default | proven | proven | proven |
 | Limit detection | A turn refused at a limit recognized with its reset, each account's windows read, an account's limit told from one model's, and a short throttle from a plan's limit. | `severalAccounts.limits` | `scripts/test-provider-failure.ts`; `scripts/test-delivery-retry.ts`; the harness's usage tests | proven | proven | proven | proven | proven | proven | proven |
 
 ### The Mako layer
@@ -233,7 +233,7 @@ Every field of the definition's `usage`: `implemented(where)`, `harnessLacks(rea
 | Spend outside Mako | yes | yes | yes | yes | yes | yes | yes |
 | Reset credits | yes | yes | none | none | none | none | **gap** |
 | Balance | yes | yes | yes | none | **gap** | yes | **gap** |
-| Switching at a limit | yes | yes | yes | none | yes | yes | yes |
+| Switching at a limit | yes | yes | yes | yes | yes | yes | yes |
 
 ## Shared features
 
