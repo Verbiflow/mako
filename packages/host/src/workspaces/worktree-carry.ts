@@ -1,4 +1,5 @@
-import { publishStaged, sameEntry } from "../base/rename-exclusive.js"
+import type { BigIntStats } from "node:fs"
+import { publishStaged, renameExclusive, sameEntry } from "../base/rename-exclusive.js"
 import { hostCommand } from "../base/host-command.js"
 import { randomUUID } from "node:crypto"
 import { disk, diskFiles, removeTree } from "../base/physical-files.js"
@@ -487,27 +488,54 @@ export async function ownPackages(git: Git, checkout: string, steps: readonly Pr
   return owned
 }
 
+/** Claim only the observed link or marker. Never remove a writer's replacement to make room for our copy. */
+async function takeLinked(checkout: string, path: string, expected: BigIntStats, place?: () => Promise<boolean>): Promise<boolean> {
+  await checkDestination(checkout, relative(checkout, path))
+  const current = await lstat(path, { bigint: true }).catch(() => undefined)
+  if (!current || !sameEntry(expected, current)) return false
+  const folder = await diskFiles.mkdtemp(join(dirname(checkout), ".carry-claim-"))
+  const held = join(folder, "entry")
+  try {
+    await renameExclusive(path, held, expected)
+    const claimed = await lstat(held, { bigint: true })
+    if (!sameEntry(expected, claimed)) {
+      await renameExclusive(held, path, claimed)
+      return false
+    }
+    const placed = place ? await place() : true
+    await rm(held, { force: true })
+    return placed
+  } catch (error) {
+    if (await lstat(held).catch(() => undefined)) throw new Error(`Conversion stopped. The previous entry remains at ${held}.`, { cause: error })
+    throw error
+  } finally {
+    await diskFiles.rmdir(folder).catch(() => undefined)
+  }
+}
+
 /**
  * A linked carry entry made this checkout's own, keeping whatever was made
  * in it here: each link to the main checkout's replaced by a clone of what
  * it reaches. Returns whether it was linked.
  */
 async function ownLinked(checkout: string, entry: string, told?: Staged): Promise<boolean> {
+  const to = join(checkout, entry)
+  const original = await lstat(to, { bigint: true })
+  const marker = original.isDirectory() ? await lstat(join(to, LINKED_MARK), { bigint: true }).catch(() => undefined) : undefined
+  if (!original.isSymbolicLink() && !marker?.isFile()) return false
   const from = await linkedTo(checkout, entry)
   if (!from) return false
-  const to = join(checkout, entry)
   const staging = join(dirname(checkout), CARRYING)
   await mkdir(staging, { recursive: true, mode: 0o700 })
-  const links: Array<{ source: string; link: string }> = []
-  const folder = !(await lstat(to)).isSymbolicLink()
-  if (!folder) links.push({ source: from, link: to })
+  const links: Array<{ source: string; link: string; identity: BigIntStats }> = []
+  if (!marker) links.push({ source: from, link: to, identity: original })
   else {
     const collect = async (inner: string, depth: number) => {
       for (const name of await readdir(join(to, inner))) {
         const link = join(to, inner, name)
-        const info = await lstat(link)
+        const info = await lstat(link, { bigint: true })
         const source = join(from, inner, name)
-        if (info.isSymbolicLink() && (await readlink(link)) === source) links.push({ source, link })
+        if (info.isSymbolicLink() && (await readlink(link)) === source) links.push({ source, link, identity: info })
         else if (info.isDirectory() && depth === 0 && packageFolder(entry) && name.startsWith("@")) await collect(name, 1)
       }
     }
@@ -515,19 +543,24 @@ async function ownLinked(checkout: string, entry: string, told?: Staged): Promis
   }
   // A link whose main checkout entry is gone leads nowhere; it goes.
   const live = await presentOnly(links, ({ source }) => source)
-  for (const item of links) if (!live.includes(item)) await rm(item.link, { force: true })
+  for (const item of links) if (!live.includes(item) && !await takeLinked(checkout, item.link, item.identity)) return false
   const staged = live.map((item) => ({ ...item, clone: join(staging, randomUUID()) }))
+  let next = 0
   try {
     await stageTrees(staged.map(({ source, clone }) => [source, clone]))
-    for (const { link, clone } of staged) {
-      const land = () => rename(clone, link).then(() => true)
-      if (!await (told ? told(relative(checkout, link), clone, land) : land())) return false
+    while (next < staged.length) {
+      const { link, clone, identity } = staged[next++]
+      const convert: Staged = (path, stage, land) => {
+        const replace = () => takeLinked(checkout, link, identity, land)
+        return told ? told(path, stage, replace) : replace()
+      }
+      if (!await landStaged(checkout, relative(checkout, link), clone, convert)) return false
     }
   } finally {
-    await Promise.all(staged.map(({ clone }) => rm(clone, { recursive: true, force: true })))
+    // landStaged owns the cleanup of every clone that reached the grant callback.
+    await Promise.all(staged.slice(next).map(({ clone }) => rm(clone, { recursive: true, force: true })))
   }
-  if (folder) await rm(join(to, LINKED_MARK), { force: true })
-  return true
+  return marker ? takeLinked(checkout, join(to, LINKED_MARK), marker) : true
 }
 
 function inside(path: string, root: string): boolean {
@@ -572,7 +605,7 @@ async function checkDestination(checkout: string, entry: string, create = false)
 export type Staged = (relative: string, staged: string, land: () => Promise<boolean>) => Promise<boolean>
 
 /** Claim the old name in a fresh private folder before removing it. A replacement stays for inspection. */
-async function discardStaged(temporary: string, original: import("node:fs").BigIntStats): Promise<void> {
+async function discardStaged(temporary: string, original: BigIntStats): Promise<void> {
   const current = await lstat(temporary, { bigint: true }).catch(() => undefined)
   if (!current || !sameEntry(original, current)) return
   const folder = await diskFiles.mkdtemp(join(dirname(dirname(temporary)), ".carry-discard-"))

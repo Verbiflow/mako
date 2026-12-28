@@ -76,6 +76,26 @@ try {
     assert.equal(await files.readFile(item, "utf8"), "concurrent")
     assert.deepEqual(report.owned, [])
     assert.deepEqual(report.existing, ["output/data"])
+    await files.unlink(item)
+    await files.symlink(join(main, "output", "data"), item)
+    const link = files.link
+    const competitor = mock.method(files, "link", async (source: string, target: string) => {
+      if (target === item) await files.writeFile(item, "later", { flag: "wx" })
+      await link(source, target)
+    })
+    try {
+      const raced = await bringFiles(ignored, main, checkout, [{ path: "output/data" }])
+      assert.deepEqual(raced.existing, ["output/data"])
+      assert.equal(await files.readFile(item, "utf8"), "later")
+    } finally {
+      competitor.mock.restore()
+    }
+    await files.unlink(item)
+    await files.symlink(join(main, "output", "data"), item)
+    const converted = await bringFiles(ignored, main, checkout, [{ path: "output/data" }])
+    assert.deepEqual(converted.owned, ["output/data"])
+    assert((await files.lstat(item)).isFile())
+    assert.equal(await files.readFile(item, "utf8"), "staged")
   }
   // One move per linked output, independent of how many packages it contains.
   const packages = join(main, "node_modules")
