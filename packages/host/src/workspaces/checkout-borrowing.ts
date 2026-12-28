@@ -466,7 +466,7 @@ export class CheckoutBorrowing {
       } catch (error) {
         // Gone already, or a folder that holds what the person added: done. Anything else, the removal stays written down.
         const why = error instanceof Error && "code" in error ? error.code : undefined
-        if (why === "ENOENT" || (owned.folder && (why === "ENOTEMPTY" || why === "EEXIST"))) continue
+        if (why === "ENOENT" || why === "ENOTDIR" || (owned.folder && (why === "ENOTEMPTY" || why === "EEXIST"))) continue
         failed ??= error
       }
     }
