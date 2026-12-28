@@ -87,8 +87,10 @@ visible as a choice to replace, even with only one login left.
 
 ## Account health
 
-The spend event names a harness. Any of its accounts can have run the turn, so the desk asks the host for each
-listed account's cached usage and cooldowns. A live reading supersedes an outstanding probe. Withdrawing a login
+Live and headless turns report the login they launched on, even if the default changed since.
+Only that login's usage expires. Each login gets an immediate refresh and one trailing refresh for
+a burst within 20 seconds. A native store write or an older host without launch evidence still
+refreshes the harness. A live reading supersedes an outstanding probe. Withdrawing a login
 drops its readings before another import can reuse its name. Cooldowns stop counting at their reset or retry time.
 
 Every account is in exactly one state. Each state names the one action that fixes it, and every surface uses the same

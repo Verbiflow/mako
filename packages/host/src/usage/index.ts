@@ -109,14 +109,16 @@ export function declareUsageMethods(methods: MethodTable, { dataRoot, userRoot, 
  */
 export function spendWatch(
   harnessOf: (conversationId: string) => string | undefined,
-  spent: (harness: string, throttle?: number, later?: () => void) => boolean,
-  turnEnded?: (harness: string, refused: boolean, end: TurnEnd) => void,
+  spent: (harness: string, throttle?: number, later?: () => void, name?: string) => boolean,
+  turnEnded?: (harness: string, refused: boolean, end: TurnEnd, name?: string) => void,
   emitLater?: (event: HostEvent) => void,
+  accountOf?: (conversation: string) => string | undefined,
 ): (event: HostEvent) => HostEvent | undefined {
   /** Live sessions mid-turn, by id, with the harness that is spending. */
   const spending = new Map<string, string>()
   return (event) => {
     let ended: string | undefined
+    let name: string | undefined
     let throttle: number | undefined
     const session = event.type === "live-batch" ? event.batch.session ?? event.batch.sessionChanges : undefined
     const status = session?.status
@@ -126,24 +128,28 @@ export function spendWatch(
       else if (status !== "running") {
         ended = spending.get(event.batch.id)
         spending.delete(event.batch.id)
+        if (ended) name = accountOf?.(event.batch.id)
         if (ended) turnEnded?.(ended, status === "failed" && planRefused(session.error, session.failureEvidence), {
           conversation: event.batch.id,
           status,
           ...(status === "failed" && { limited: classifyProviderFailure(session.error, undefined, session.failureEvidence).kind === "rate-limited" }),
           ...(session.error !== undefined && { error: session.error }),
           ...(session.failureEvidence && { evidence: session.failureEvidence }),
-        })
+        }, name)
       }
     } else if (event.type === "thread-run" && event.run.status !== "running") {
       ended = event.run.harness
+      const account = event.run.executionContext?.account
+      if (account?.kind === "configured") name = account.name
     } else if (event.type === "thread-ref" && Date.now() - Date.parse(event.ref.updatedAt ?? "") < RECENT_WRITE_MS) {
       ended = event.ref.harness
       throttle = STORE_SPEND_THROTTLE_MS
     }
     if (ended === undefined) return undefined
     const harness = ended
-    const later = emitLater && (() => emitLater({ type: "account-usage-spent", harness }))
-    return spent(harness, throttle, later) ? { type: "account-usage-spent", harness } : undefined
+    const notice: HostEvent = { type: "account-usage-spent", harness, ...(name && { name }) }
+    const later = emitLater && (() => emitLater(notice))
+    return spent(harness, throttle, later, name) ? notice : undefined
   }
 }
 

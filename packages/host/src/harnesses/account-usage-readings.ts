@@ -207,33 +207,35 @@ export class AccountUsageReadings {
    * The harness was just used — a turn ended in Mako, or its session store
    * changed from anywhere — so its readings are old. Drops them and says
    * whether windows should read again: at most once per `throttleMs` per
-   * harness, so a busy session does not become a stream of requests. A use
+   * account (harness for unbound writes), so a busy session does not become a stream of requests. A use
    * inside the throttle isn't lost: with `later`, the readings are dropped
    * when it ends and `later` says so, once however many uses came between,
    * so the last turn of a run is read rather than left to the next one.
    */
-  spent(harness: string, throttleMs = SPENT_THROTTLE_MS, later?: () => void): boolean {
+  spent(harness: string, throttleMs = SPENT_THROTTLE_MS, later?: () => void, name?: string): boolean {
     if (!this.capabilities.get(harness)) return false
-    const last = this.spentAt.get(harness) ?? 0
+    const scope = name ? `${harness}:${name}` : harness
+    const last = this.spentAt.get(scope) ?? 0
     const wait = last + throttleMs - Date.now()
     if (wait > 0) {
-      if (later && !this.trailing.has(harness)) {
+      if (later && !this.trailing.has(scope)) {
         const timer = setTimeout(() => {
-          this.trailing.delete(harness)
+          this.trailing.delete(scope)
           // A timer can fire a millisecond before `Date.now()` says the throttle ended; handing `later` on waits out
           // that millisecond, where without it the turn's read was lost.
-          if (this.spent(harness, throttleMs, later)) later()
+          if (this.spent(harness, throttleMs, later, name)) later()
         }, wait)
         timer.unref?.()
-        this.trailing.set(harness, timer)
+        this.trailing.set(scope, timer)
       }
       return false
     }
-    clearTimeout(this.trailing.get(harness))
-    this.trailing.delete(harness)
-    this.spentAt.set(harness, Date.now())
-    for (const key of this.cache.keys())
-      if (key.startsWith(`${harness}:`)) this.cache.delete(key)
+    clearTimeout(this.trailing.get(scope))
+    this.trailing.delete(scope)
+    this.spentAt.set(scope, Date.now())
+    if (name) this.expire(scope)
+    else for (const key of new Set([...this.cache.keys(), ...this.reads.keys()]))
+      if (key.startsWith(`${harness}:`)) this.expire(key)
     return true
   }
 
@@ -324,9 +326,13 @@ export class AccountUsageReadings {
     }))
   }
 
-  private forgetKey(key: string): void {
+  private expire(key: string): void {
     this.cache.delete(key)
     this.reads.delete(key)
+  }
+
+  private forgetKey(key: string): void {
+    this.expire(key)
     this.lastGood.delete(key)
   }
 }

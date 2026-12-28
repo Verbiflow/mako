@@ -322,10 +322,10 @@ export const accounts = {
    * again. Only once something has asked for accounts, so a desk that never
    * opens them never polls providers for them.
    */
-  spent(harness: AccountProvider) {
+  spent(harness: AccountProvider, name?: string) {
     if (!hasBridge() || accountsStore.get().loadedAt === undefined) return
     for (const account of accountsStore.get().accounts) {
-      if (account.harness !== harness || account.missing || account.removing) continue
+      if (account.harness !== harness || (name && account.name !== name) || account.missing || account.removing) continue
       readUsage(account)
     }
   },

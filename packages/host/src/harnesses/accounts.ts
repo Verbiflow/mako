@@ -820,11 +820,11 @@ export class HarnessAccounts {
    * (`firstWarning`). Offers near a limit come at most once an hour per
    * harness, since a nag repeated is a nag ignored; a refused turn always asks.
    */
-  async limitOffer(harness: string, refused = false): Promise<AccountLimitOffer | null> {
+  async limitOffer(harness: string, refused = false, name?: string): Promise<AccountLimitOffer | null> {
     if (this.capabilities.get(harness)?.mode !== "selectable") return null
     if (!refused && Date.now() - (this.suggestedAt.get(harness) ?? 0) < SUGGEST_THROTTLE_MS) return null
     const accounts = (await this.harnessAccounts(harness)).filter((account) => !account.missing && !account.removing)
-    const active = accounts.find((account) => account.active)
+    const active = accounts.find((account) => name ? account.name === name : account.active)
     if (!active || (refused && accounts.length < 2)) return null
     if (accounts.length < 2) {
       if (Date.now() - (this.soleReadAt.get(harness) ?? 0) < SOLE_ACCOUNT_READ_MS) return null
@@ -835,7 +835,7 @@ export class HarnessAccounts {
     if (!refused && (spentPercent(usage) ?? 0) < LIMIT_NEAR_PERCENT) return null
     const readings = []
     for (const account of accounts)
-      readings.push({ ...account, usage: account === active ? usage : await this.usage.read(harness, account.name) })
+      readings.push({ ...account, active: account === active, usage: account === active ? usage : await this.usage.read(harness, account.name) })
     const offer = limitOffer(harness, readings, Date.now(), refused)
     if (offer && !refused) this.suggestedAt.set(harness, Date.now())
     if (offer && !refused && !offer.to && !await this.firstWarning(offer)) return null

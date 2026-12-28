@@ -408,7 +408,7 @@ function apply(event: HostEvent) {
     return
   }
   if (event.type === "account-usage-spent") {
-    accounts.spent(event.harness)
+    accounts.spent(event.harness, event.name)
     return
   }
   if (event.type === "account-usage") {
