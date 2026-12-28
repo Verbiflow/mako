@@ -41,7 +41,9 @@ export function answerGrew(before: readonly Exchange[], after: readonly Exchange
   for (let index = 0; index < is.response.length - 1; index++) if (was.response[index] !== is.response[index]) return undefined
   const message = was.response.at(-1)
   const next = is.response.at(-1)
-  if (!message || !next || message.id !== next.id || message.blocks.length !== next.blocks.length) return undefined
+  // Only a live part reads its own words between draws. A refreshed snapshot may extend a settled prefix, or
+  // settle a stream with its last words. In either case the turn itself must deliver the new text and formatting.
+  if (!message?.streaming || !next?.streaming || message.id !== next.id || message.blocks.length !== next.blocks.length) return undefined
   for (let index = 0; index < next.blocks.length - 1; index++) if (message.blocks[index] !== next.blocks[index]) return undefined
   const drawn = growing(was)
   const now = growing(is)
