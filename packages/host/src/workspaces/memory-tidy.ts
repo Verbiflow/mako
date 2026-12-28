@@ -2,6 +2,7 @@ import { createHash } from "node:crypto"
 import { readFile } from "node:fs/promises"
 import { join } from "node:path"
 import { z } from "zod"
+import { MemoryFiles, MemoryFilesSchema } from "../base/memory-files.js"
 import { MemorySchema, type Memory, type MemoryScope } from "../contracts/memory.js"
 import { memoryCandidates } from "../contracts/memory-recall.js"
 
@@ -31,11 +32,11 @@ const GROUPS_A_RUN = 6
 const LESSONS_A_GROUP = 4
 
 /** `rule-layers.json` as far as this reads it: its lessons, each parsed on its own so one bad entry passes over. */
-const LayersFileSchema = z.lazy(() => z.looseObject({ memories: z.array(z.unknown()).catch([]) }))
+const LayersFileSchema = z.lazy(() => z.looseObject({ memories: z.array(z.unknown()).default([]), memoryFiles: MemoryFilesSchema.optional() }))
 
 export async function readMemoryTidy(userRoot: string): Promise<MemoryTidyReading> {
   const raw = await readFile(join(userRoot, "rule-layers.json"), "utf8").catch(() => undefined)
-  const list = raw ? LayersFileSchema.safeParse(JSON.parse(raw)).data?.memories ?? [] : []
+  const list = raw ? new MemoryFiles(userRoot, raw).read(LayersFileSchema.parse(JSON.parse(raw))) : []
   const memories: Memory[] = list.flatMap((each) => MemorySchema.safeParse(each).data ?? [])
   const live = memories.filter((memory) => !memory.supersededBy)
   const byId = new Map(live.map((memory) => [memory.id, memory]))

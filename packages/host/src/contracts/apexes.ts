@@ -1097,7 +1097,7 @@ export interface MemorySaveInput {
   clientKey: string
 }
 /** A lesson kept (`memory_save` without `rule`). */
-export type LessonSaveResult = { outcome: "saved"; id: string; replaced?: true; superseded?: string; scope: MemoryScope; next: string } | ApexRefused
+export type LessonSaveResult = { outcome: "saved"; file: string; sync: "local-only" | "unknown"; id: string; replaced?: true; superseded?: string; scope: MemoryScope; next: string } | ApexRefused
 export type MemorySaveResult =
   | LessonSaveResult
   | { outcome: "ruled"; scope: ProposedLayer; chars: number; next: string }

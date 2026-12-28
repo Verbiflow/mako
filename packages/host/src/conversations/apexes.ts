@@ -8,6 +8,7 @@ import { hostLog } from "../base/host-log.js"
 import { ApiRunBoundSchema, type ApiRunBound } from "@mako/protocol/device-runs"
 import { boundTreeOf } from "./api-runs.js"
 import { publishFileSync, publisherFile } from "../base/published-files.js"
+import { MemoryFiles, MemoryFilesSchema, memoryPath } from "../base/memory-files.js"
 import { realPath, sameFolder } from "../base/real-folders.js"
 import { sessionAccessTier, type AccessTier } from "../contracts/access.js"
 import { ACCESS_LADDER, APEX_WORD, FIN_WORD, parentChange, type AgentCaller, type ThreadParent } from "../contracts/agents.js"
@@ -92,7 +93,7 @@ import {
   type RuleReading,
   type Remembered,
 } from "../contracts/apexes.js"
-import { MEMORY_KEPT, MEMORY_QUOTE_CHARS, MemorySchema, liveMemory, memoryProvenance, type Memory, type MemoryKind, type MemoryScope } from "../contracts/memory.js"
+import { MEMORY_QUOTE_CHARS, MemorySchema, liveMemory, memoryProvenance, type Memory, type MemoryKind, type MemoryScope } from "../contracts/memory.js"
 import type { ProseReads } from "../contracts/prose-guard.js"
 import { ApexMailHeldSchema, ApexMailSchema } from "@mako/protocol/apex-mail"
 import type { HostEvent } from "../contracts/host-events-boot.js"
@@ -211,7 +212,8 @@ interface ConversationReading {
 
 /** `rule-layers.json`: the person's own layers, by folder, and the lessons agents saved. Unknown fields stay. */
 const RuleLayersFileSchema = z.lazy(() => z.looseObject({
-  version: z.literal(1),
+  version: z.union([z.literal(1), z.literal(2)]),
+  memoryFiles: MemoryFilesSchema.optional(),
   you: z.string().max(RULE_LAYER_CHARS).optional(),
   /** When each layer was last saved (absent from a build before Settings › Rules & skills): what that page says of it. */
   youAt: z.number().optional().catch(undefined),
@@ -221,7 +223,7 @@ const RuleLayersFileSchema = z.lazy(() => z.looseObject({
     youAt: z.number().optional().catch(undefined),
     sharedAt: z.number().optional().catch(undefined),
   })).catch({}),
-  memories: z.array(z.unknown()).catch([]),
+  memories: z.array(z.unknown()).default([]),
   detached: z.array(z.object({ folder: z.string(), project: z.string().nullable(), layers: z.unknown().optional(), memories: z.array(z.unknown()) })).optional(),
   trusted: z.array(z.string()).optional(),
 }))
@@ -1259,27 +1261,36 @@ export class Apexes {
 
   // ── Layers ──
 
+  private readonly memoryFiles = new WeakMap<RuleLayersFile, MemoryFiles>()
+
   /**
    * The file as it stands; none yet is empty. One that can't be read (a newer build's, or broken) reads as empty and
    * is never written over (`unreadable`), so nothing the person wrote is lost to this build.
    */
-  private layers(): RuleLayersFile & { unreadable?: true } {
-    const path = join(this.deps.rulesRoot?.() ?? this.deps.userRoot, "rule-layers.json")
-    if (!existsSync(path)) return { version: 1, folders: {}, memories: [] }
+  private layers(includeMemories = true): RuleLayersFile & { unreadable?: true } {
+    const root = this.deps.rulesRoot?.() ?? this.deps.userRoot
+    const path = join(root, "rule-layers.json")
     try {
-      const parsed = RuleLayersFileSchema.safeParse(JSON.parse(readFileSync(path, "utf8")))
-      if (parsed.success) return parsed.data
-      hostLog("apexes", "rule layers unreadable", { error: parsed.error.message.slice(0, 200) })
-    } catch (error) {
-      hostLog("apexes", "rule layers unreadable", { error: error instanceof Error ? error.message : String(error) })
+      const raw = existsSync(path) ? readFileSync(path, "utf8") : undefined
+      const file: RuleLayersFile = raw === undefined ? { version: 1, folders: {}, memories: [] } : RuleLayersFileSchema.parse(JSON.parse(raw))
+      if (includeMemories) {
+        if (file.version === 2 && !file.memoryFiles) throw new Error("Missing memory file index.")
+        const documents = new MemoryFiles(root, raw)
+        file.memories = documents.read(file)
+        this.memoryFiles.set(file, documents)
+      }
+      return file
+    } catch {
+      hostLog("apexes", "rules or memories unreadable", {})
+      return { version: 1, folders: {}, memories: [], unreadable: true }
     }
-    return { version: 1, folders: {}, memories: [], unreadable: true }
   }
 
-  /** `edited`: a change made here, which the account hears soon; the account's own change isn't sent back. */
+  /** The account hears a local write only after the files are in place. */
   private saveLayers(file: RuleLayersFile & { unreadable?: true }, edited = true): void {
-    if (file.unreadable) throw new Error("Mako can't read your saved rules file (rule-layers.json), so it won't write over it. A newer Mako may have written it: update Mako.")
-    publishFileSync(join(this.deps.rulesRoot?.() ?? this.deps.userRoot, "rule-layers.json"), `${JSON.stringify(file, null, 2)}\n`, { mode: 0o600, dirMode: 0o700 })
+    const documents = this.memoryFiles.get(file)
+    if (!documents || file.unreadable) throw new Error("Mako can't read your saved rules or MEMORY.md. Check each ## topic has a lesson before editing.")
+    documents.write(file)
     if (edited) this.deps.rulesEdited?.()
   }
 
@@ -1296,7 +1307,7 @@ export class Apexes {
     const store = this.store()
     const thread = this.threadOf(conversation)
     const folder = this.folderOf(conversation)
-    const file = this.layers()
+    const file = this.layers(includeMemories)
     const own = folder ? file.folders[folderKey(file.folders, folder)] : undefined
     // On a cloud machine, the account's copy of each layer stands over this host's, and its lessons join this host's.
     const account = folder ? this.deps.accountRules?.(folder) : undefined
@@ -1489,7 +1500,7 @@ export class Apexes {
   }
 
   /** A lesson an agent keeps for the person; the same topic in the same scope replaces the last and is confirmed today. */
-  saveMemory(input: { scope: MemoryScope; topic: string; lesson: string; folder?: string; by?: string; kind?: MemoryKind; quote?: string; replaces?: string; merges?: readonly string[] }): { id: string; replaced: boolean; superseded?: string } | ApexRefused {
+  saveMemory(input: { scope: MemoryScope; topic: string; lesson: string; folder?: string; by?: string; kind?: MemoryKind; quote?: string; replaces?: string; merges?: readonly string[] }): { id: string; file: string; replaced: boolean; superseded?: string } | ApexRefused {
     const topic = input.topic.trim()
     const lesson = input.lesson.trim()
     const quote = input.quote?.trim() || undefined
@@ -1502,7 +1513,7 @@ export class Apexes {
     const memories = file.memories.flatMap((raw) => MemorySchema.safeParse(raw).data ?? [])
     const before = currentLesson(memories, input)
     // A merge can reuse an older topic. Keep that lesson under its own id so Forget can restore it.
-    const folder = input.scope === "you" ? undefined : input.folder
+    const folder = input.scope === "you" ? undefined : before?.folder ?? memories.find(memory => memory.scope === input.scope && sameFolder(memory.folder, input.folder))?.folder ?? input.folder
     const original = namedUuid(`memory:${input.scope}:${folder ?? ""}:${topic.toLowerCase()}`)
     const reusable = input.merges ? undefined : before
     // The same topic at a reused path must never overwrite the other project's account lesson.
@@ -1515,16 +1526,12 @@ export class Apexes {
     // Saved again in the same words with nothing new said of it: where it came from stays.
     const provenance = before && before.lesson === lesson && !quote && input.kind === undefined ? memoryProvenance(before) : said
     const next: Memory = { id, scope: input.scope, ...(folder && { folder }), topic, lesson, savedAt: reusable?.savedAt ?? now, confirmedAt: now, ...(input.by && { by: input.by }), ...provenance }
-    // An approved merge (`merges`) marks the lessons it folds in, in the same write, so the cap counts them replaced.
+    // An approved merge (`merges`) marks the lessons it folds in, in the same write.
     const merged = new Set(input.merges)
-    let kept = [...memories.filter((memory) => memory !== reusable).map((memory) => (memory === older || merged.has(memory.id) ? { ...memory, supersededBy: id } : memory)), next]
-    // A lesson another replaced isn't counted, and is never the one dropped: it says where the newer came from.
-    const scoped = kept.filter((memory) => liveMemory(memory) && memory.scope === next.scope && (memory.folder === next.folder || sameFolder(memory.folder, next.folder))).sort((a, b) => a.confirmedAt - b.confirmedAt)
-    if (scoped.length > MEMORY_KEPT) kept = kept.filter((memory) => memory !== scoped[0])
-    file.memories = kept
+    file.memories = [...memories.filter((memory) => memory !== reusable).map((memory) => (memory === older || merged.has(memory.id) ? { ...memory, supersededBy: id } : memory)), next]
     this.saveLayers(file)
     this.deps.emit({ type: "apex-rules" })
-    return { id, replaced: before !== undefined, ...(older && { superseded: older.topic }) }
+    return { id, file: memoryPath(this.deps.rulesRoot?.() ?? this.deps.userRoot, next), replaced: before !== undefined, ...(older && { superseded: older.topic }) }
   }
 
   /**
@@ -1947,7 +1954,7 @@ export class Apexes {
     const folder = this.folderOf(own.conversation)
     const saved = this.saveMemory({ scope: input.scope, topic: input.topic, lesson: input.lesson, ...(folder && { folder }), by: own.thread, ...(input.kind && { kind: input.kind }), ...(input.quote && { quote: input.quote }), ...(input.replaces && { replaces: input.replaces }) })
     if ("refused" in saved) return saved
-    return { outcome: "saved", id: saved.id, ...(saved.replaced && { replaced: true as const }), ...(saved.superseded && { superseded: saved.superseded }), scope: input.scope, next: AFTER_APEX.memorySaved }
+    return { outcome: "saved", file: saved.file, sync: this.deps.accountRules ? "local-only" : "unknown", id: saved.id, ...(saved.replaced && { replaced: true as const }), ...(saved.superseded && { superseded: saved.superseded }), scope: input.scope, next: AFTER_APEX.memorySaved }
   }
 }
 

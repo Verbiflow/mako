@@ -1,7 +1,7 @@
 import { z } from "zod"
 
 /**
- * What `memory_save` keeps for the person (`conversations/apexes.ts`, `rule-layers.json`): one lesson, by scope and
+ * What `memory_save` keeps for the person (`conversations/apexes.ts`, `MEMORY.md`): one lesson, by scope and
  * topic, with where it came from. Its own module, apart from `apexes.ts`, so what reads the rail and the composer at a
  * window's first paint doesn't carry its schema: only the host, Settings › Rules & skills and the account's follow parse one.
  */
@@ -15,11 +15,6 @@ export const MEMORY_QUOTE_CHARS = 400
 /** What a kept item is: a lesson (how to work), or a decision (what was settled). */
 const MEMORY_KINDS = ["lesson", "decision"] as const
 export type MemoryKind = (typeof MEMORY_KINDS)[number]
-/**
- * Lessons kept in one scope (one folder's, for a folder's); a save past it drops the one confirmed longest ago. One a
- * newer one replaced (`supersededBy`) isn't counted and never dropped: it's kept for where the newer came from.
- */
-export const MEMORY_KEPT = 60
 /** How many older lessons one `memory_save` with `merges` may fold into its lesson. */
 export const MERGES_MAX = 12
 
@@ -31,7 +26,7 @@ export const MemorySchema = z.lazy(() => z.object({
   topic: z.string().trim().min(1).max(MEMORY_TOPIC_CHARS),
   lesson: z.string().trim().min(1).max(MEMORY_LESSON_CHARS),
   savedAt: z.number(),
-  /** When it was last said or saved again: a lesson nobody confirms for long is the first to go. */
+  /** When it was last said or saved again. */
   confirmedAt: z.number(),
   /** The Thread whose agent saved it, when an agent did. */
   by: z.string().uuid().optional(),

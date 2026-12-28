@@ -1,3 +1,4 @@
+import { MemoryFiles, MemoryFilesSchema } from "../base/memory-files.js"
 import { createHash, randomUUID } from "node:crypto"
 import { readdir, readFile } from "node:fs/promises"
 import { basename, dirname, join } from "node:path"
@@ -168,6 +169,7 @@ function entriesOf(file: PersonRules, projectOf: (folder: string) => ProjectKey 
 
 /** The person's rules file from before the account was followed, as far as taking it in needs. */
 const LegacyRulesSchema = z.lazy(() => z.object({
+  memoryFiles: MemoryFilesSchema.optional(),
   you: z.string().optional(),
   youAt: z.number().optional(),
   folders: z.record(z.string(), z.object({ you: z.string().optional(), shared: z.string().optional(), youAt: z.number().optional(), sharedAt: z.number().optional() })).default({}),
@@ -440,6 +442,7 @@ export class RulesAccount {
     let old: z.infer<typeof LegacyRulesSchema> | undefined
     try {
       old = LegacyRulesSchema.safeParse(JSON.parse(text)).data
+      if (old) old.memories = new MemoryFiles(dirname(legacy), text).read(old)
     } catch {
       old = undefined
     }

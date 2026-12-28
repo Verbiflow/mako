@@ -1,11 +1,11 @@
 import assert from "node:assert/strict"
 import { createHash, randomUUID } from "node:crypto"
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { agentAskLine, personOnlyAsk, type AgentAskWant } from "@mako/host/contracts/agent-asks"
 import { ruleParts, type MemoryRecallResult, type MemorySaveResult } from "@mako/host/contracts/apexes"
-import { MEMORY_KEPT, type Memory } from "@mako/host/contracts/memory"
+import type { Memory } from "@mako/host/contracts/memory"
 import type { Actor } from "@mako/host/contracts/thread-identity"
 import { memoryCandidates, recallMemories } from "@mako/host/contracts/memory-recall"
 import { ProposalCards, type ConfigProposalsDeps } from "@mako/host/base/config-proposals"
@@ -37,7 +37,7 @@ function lessonOf(n: number): string {
 try {
   // Standing rules and explicit recall are independent.
   const day = 24 * 3_600_000
-  const sixty = (scope: Memory["scope"]): Memory[] => Array.from({ length: MEMORY_KEPT }, (_, n): Memory => ({
+  const sixty = (scope: Memory["scope"]): Memory[] => Array.from({ length: 60 }, (_, n): Memory => ({
     id: `${scope}-${n}`, scope, ...(scope !== "you" && { folder: "/work/app" }), topic: `${TOPICS[n % TOPICS.length]} ${n}`, lesson: lessonOf(n),
     savedAt: Date.UTC(2026, 9, 1) + n * day, confirmedAt: Date.UTC(2026, 9, 1) + n * day, saidBy: n % 7 === 0 ? "person" : "agent",
   }))
@@ -108,7 +108,47 @@ try {
   }
   service = new Apexes(deps)
   const caller = { kind: "agent" as const, session: store.journalPlacement(conversation)!.session }
-  for (let n = 0; n < MEMORY_KEPT; n++)
+  const legacyRoot = join(root, "legacy")
+  mkdirSync(legacyRoot)
+  const legacyPath = join(legacyRoot, "rule-layers.json")
+  const legacy = JSON.stringify({ version: 1, you: "Keep this rule.", folders: {}, memories: sixty("you") })
+  writeFileSync(legacyPath, legacy)
+  const upgraded = new Apexes({ ...deps, userRoot: legacyRoot })
+  assert.equal(upgraded.keptMemories().length, 60)
+  assert.equal(readFileSync(legacyPath, "utf8"), legacy)
+  const extra = accepted(upgraded.saveMemory({ scope: "you", topic: "example", lesson: "Sample text\n## Nested heading" }))
+  const again = new Apexes({ ...deps, userRoot: legacyRoot })
+  assert.equal(again.keptMemories().length, 61)
+  assert.equal(again.keptMemories().find(item => item.id === extra.id)?.lesson, "Sample text\n## Nested heading")
+  assert.deepEqual(again.keptMemories().find(item => item.id === "you-0"), full[0])
+  assert.match(again.standing(conversation, new Set())["rules:you"] ?? "", /Keep this rule/)
+  const files = new Apexes({ ...deps, userRoot: join(root, "files") })
+  const original = accepted(files.memoryAct(caller, { scope: "you", topic: "Reports", lesson: "Send a brief summary.", clientKey: "first" }))
+  const path = join(root, "files", "memory", "you", "MEMORY.md")
+  assert.equal(readFileSync(path, "utf8"), "## Reports\n\nSend a brief summary.\n")
+  assert.doesNotMatch(readFileSync(join(root, "files", "rule-layers.json"), "utf8"), /Send a brief summary/)
+  assert.equal(original.file, path)
+  assert.equal(original.sync, "unknown")
+  appendFileSync(path, "\n## Tea\n\nUse jasmine.\n")
+  const reopened = new Apexes({ ...deps, userRoot: join(root, "files") })
+  assert.equal(accepted(await reopened.recall(caller, { query: "Tea" })).memories[0]?.lesson, "Use jasmine.")
+  writeFileSync(path, "## Reports\n\nUse one paragraph.\n")
+  assert.equal(reopened.keptMemories().length, 1)
+  assert.equal(reopened.keptMemories()[0]?.id, original.id)
+  assert.equal(reopened.keptMemories()[0]?.lesson, "Use one paragraph.")
+  assert.throws(() => reopened.changePersonRules(file => {
+    appendFileSync(path, "\n## Midflight\n\nKeep this edit.\n")
+    file.memories = []
+    return true
+  }), /changed/)
+  assert.match(readFileSync(path, "utf8"), /Keep this edit/)
+  assert.ok(reopened.forgetMemory(original.id))
+  assert.doesNotMatch(readFileSync(path, "utf8"), /Reports/)
+  writeFileSync(path, "## Incomplete\n")
+  assert.equal(reopened.personRulesFile(), undefined, "a partial editor save must never become account deletions")
+  assert.throws(() => reopened.saveMemory({ scope: "you", topic: "Other", lesson: "Safe" }))
+  assert.equal(readFileSync(path, "utf8"), "## Incomplete\n")
+  for (let n = 0; n < 60; n++)
     accepted(service.memoryAct(caller, { scope: "folder", topic: `${TOPICS[n % TOPICS.length]} ${n}`, lesson: n === 40 ? SQUASH : lessonOf(n), ...(n === 10 && { quote: "migrations go in their own pull request, always" }), clientKey: `m${n}` }))
   assert.equal(service.standing(conversation, new Set())["rules:folder"], undefined, "no standing memory block")
   const recalled: MemoryRecallResult = await service.recall(caller, { query: "squash database changes" })
@@ -157,7 +197,7 @@ try {
   assert.equal((await cards.decide("memory", stale.proposal, true))?.status, "stale")
   assert.equal(service.keptMemories().filter((memory) => memory.supersededBy).length, 0, "a stale merge replaces nothing")
   // A replaced lesson isn't counted toward the cap, and is never the one a save drops.
-  assert.equal(service.keptMemories().length, MEMORY_KEPT)
+  assert.equal(service.keptMemories().length, 60)
   console.log("ok  a merge is the person's to approve; approved, older lessons stay, marked replaced; changed since, it's stale")
 
   // The topic the agent chooses for the result is itself part of the change.
