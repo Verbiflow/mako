@@ -47,6 +47,11 @@ async function recover(root: string, mode: string) {
   const held = (await files.readdir(root)).find(name => name.startsWith(".carry-claim-"))
   assert(held)
   const entry = join(root, held, "entry")
+  if (process.platform !== "win32") {
+    const info = await files.lstat(join(root, held))
+    assert.equal(info.uid, process.getuid?.())
+    assert.equal(info.mode & 0o777, 0o700)
+  }
   if (mode === "missing") {
     const source = join(root, "main", "cache", "item")
     await files.mkdir(source)
@@ -66,6 +71,14 @@ async function recover(root: string, mode: string) {
   const broker = CheckoutBorrowing.open(git, join(root, "broker"))
   try {
     const index = join(root, "broker", "placed.json")
+    if (mode === "before" && process.platform !== "win32") {
+      const original = await files.readFile(index)
+      await files.chmod(join(root, held), 0o755)
+      await assert.rejects(broker.keep(checkout), /private/)
+      assert.deepEqual(await files.readFile(index), original)
+      assert((await files.lstat(entry)).isSymbolicLink())
+      await files.chmod(join(root, held), 0o700)
+    }
     if (mode === "read") {
       const original = await files.readFile(index)
       for (const value of ["", "{", "{}", original.toString().replace(/"folder":"[^"]+"/, '"folder":"bogus"')]) {

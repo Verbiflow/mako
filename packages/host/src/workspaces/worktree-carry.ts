@@ -1,5 +1,6 @@
 import type { BigIntStats } from "node:fs"
 import { claimFiles, publishStaged, renameExclusive, sameEntry } from "../base/rename-exclusive.js"
+import { ensurePrivateDirectory } from "../base/private-directory.js"
 import { hostCommand } from "../base/host-command.js"
 import { randomUUID } from "node:crypto"
 import { disk, diskFiles, removeTree } from "../base/physical-files.js"
@@ -506,6 +507,15 @@ function matchesClaim(info: BigIntStats, claim: CarryClaim): boolean {
   return claim.marker === undefined ? info.isSymbolicLink() : info.isFile() && markerVersion(info) === claim.marker
 }
 
+/** POSIX unlink uses a private leaf for its last native check. Windows deletes by verified handle. */
+function checkClaimDirectory(directory: BigIntStats): void {
+  if (!directory.isDirectory() || directory.isSymbolicLink()) throw new Error("The carry claim folder was replaced.")
+  if (onWindows()) return
+  const owner = process.getuid?.()
+  if (owner === undefined || directory.uid !== BigInt(owner) || (directory.mode & 0o777n) !== 0o700n)
+    throw new Error("The carry claim folder is no longer private to this user.")
+}
+
 /** Called under the broker lock after a stopped conversion. Leave a reused name or folder untouched. */
 export async function recoverCarryClaim(checkout: string, claim: CarryClaim): Promise<void> {
   if (!claim.name.startsWith(".carry-claim-") || basename(claim.name) !== claim.name) throw new Error("Invalid carry claim folder.")
@@ -516,6 +526,7 @@ export async function recoverCarryClaim(checkout: string, claim: CarryClaim): Pr
   })
   const directory = await lookup(folder)
   if (!directory?.isDirectory() || claimIdentity(directory) !== claim.folder) return
+  checkClaimDirectory(directory)
   // A prior recovery can itself have stopped between the private rename and unlink.
   for (const name of await readdir(folder)) {
     if (name !== "entry" && !name.startsWith("retiring-")) continue
@@ -548,6 +559,9 @@ async function takeLinked(checkout: string, path: string, expected: BigIntStats,
   const held = join(folder, "entry")
   try {
     const directory = await lstat(folder, { bigint: true })
+    checkClaimDirectory(directory)
+    // A new Windows folder inherits its parent's ACL. Cut inheritance before it holds a live link.
+    if (onWindows()) await ensurePrivateDirectory(folder, "carry claim")
     if (record) await record({
       name: basename(folder), folder: claimIdentity(directory), link: claimIdentity(expected),
       ...(expected.isFile() && { marker: markerVersion(expected) }),
