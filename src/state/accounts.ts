@@ -163,11 +163,11 @@ function setUsage(harness: AccountProvider, name: string, value: AccountUsage) {
 
 // A focus refresh and a switch can overlap. A live usage event also supersedes the probe in flight.
 let catalogRead = 0
-const probes = new Map<string, object>()
+const probes = new Map<string, symbol>()
 
 function readUsage(account: ProviderAccount) {
   const key = usageKey(account.harness, account.name)
-  const probe = {}
+  const probe = Symbol()
   probes.set(key, probe)
   void getMako()
     .accountUsage(account.harness, account.name)
@@ -176,7 +176,7 @@ function readUsage(account: ProviderAccount) {
       setUsage(account.harness, account.name, value)
       // A fresh reading can end a refusal before its original reset.
       if (accountsStore.get().cooldowns[key]?.length) {
-        const fresh = {}
+        const fresh = Symbol()
         probes.set(key, fresh)
         readCooldowns(account.harness, account.name, fresh)
       }
@@ -185,7 +185,7 @@ function readUsage(account: ProviderAccount) {
   readCooldowns(account.harness, account.name, probe)
 }
 
-function readCooldowns(harness: string, name: string, probe: object) {
+function readCooldowns(harness: string, name: string, probe: symbol) {
   const key = usageKey(harness, name)
   // An older host has no cooldowns to read: its accounts read as held to nothing.
   void getMako()
@@ -311,7 +311,7 @@ export const accounts = {
   observed(harness: AccountProvider, name: string, usage: AccountUsage) {
     const state = accountsStore.get()
     if (!state.accounts.some((entry) => entry.harness === harness && entry.name === name && !entry.missing)) return
-    const probe = {}
+    const probe = Symbol()
     probes.set(usageKey(harness, name), probe)
     setUsage(harness, name, usage)
     readCooldowns(harness, name, probe)
