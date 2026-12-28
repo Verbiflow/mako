@@ -1,4 +1,4 @@
-import { isSwitch } from "./inline-options"
+import { isSwitch } from "@/lib/inline-options"
 import { InlineControls } from "./inline-controls"
 import { matchesFavorite, type Favorite } from "@/lib/model-favorites"
 import { useModelFavorites } from "@/state/model-favorites"

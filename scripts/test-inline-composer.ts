@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { favoritesSchema, toggleFavorite, type Favorite } from "../src/lib/model-favorites"
-import { inlineOptions } from "../src/components/composer/inline-options"
+import { inlineOptions } from "../src/lib/inline-options"
 import type { ModelOption } from "@mako/sessions/settings"
 
 const entries = [

@@ -1,10 +1,11 @@
+import { recordedCatalog } from "./model-catalogs"
 import assert from "node:assert/strict"
 import { normalizeClaudeModels, normalizeCodexModels, normalizeDevinModels, normalizeGrokModels, normalizeOpenCodeModels, normalizeAcpOptions } from "@mako/sessions/model-catalog"
 import { normalizeCursorSdkModels, cursorSdkSelection } from "@mako/sessions"
 import { resolveModelLaunch, resolveSessionSettings, type SessionModel } from "@mako/sessions/settings"
 import { codexCollaborationMode, codexWireSettings } from "@mako/host/harnesses/codex/settings"
 import { ClaudeTuningSchema } from "@mako/host/harnesses/claude/input"
-import { inlineOptions } from "../src/components/composer/inline-options"
+import { inlineOptions } from "../src/lib/inline-options"
 
 function controls(model: SessionModel) {
   const resolved = resolveSessionSettings({ models: [model], context: "new", phase: "launch", overrides: { model: model.id } })
@@ -46,3 +47,9 @@ const [thinking] = normalizeAcpOptions([{ id: "thought_level", name: "Thinking",
 assert.equal(thinking.wireId, "thought_level")
 assert.equal(thinking.role, "reasoning")
 assert.equal(controls({ id: "seven", label: "Seven", options: [thinking] }).effort?.level, 0)
+
+const reversed = recordedCatalog("grok")!.models.find(model => model.id === "grok-4.7")!
+assert.deepEqual(controls(reversed).effort?.values.map(item => item.value), ["low", "medium", "high", "xhigh"])
+assert.equal(controls(reversed).effort?.level, 2)
+const persistent = recordedCatalog("codex")!.models.find(model => model.id === "gpt-6.3-astra")!
+assert.equal(controls(persistent).effort?.values.at(-1)?.value, "persistent")

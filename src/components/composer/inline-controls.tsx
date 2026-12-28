@@ -5,7 +5,7 @@ import { Menu, MenuContent, MenuRadioGroup, MenuRadioItem, MenuTrigger } from "@
 import { ChevronDownIcon, ZapIcon } from "lucide-react"
 import { chooseComposerOption, settingsTargetKey } from "@/state/composer-settings"
 import { cn } from "@/lib/utils"
-import { inlineOptions } from "./inline-options"
+import { inlineOptions } from "@/lib/inline-options"
 import type { ComposerSettingsView } from "./use-composer-settings"
 import "./inline-controls.css"
 

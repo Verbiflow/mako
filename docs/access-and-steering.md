@@ -927,7 +927,7 @@ harness defaults, accounts and fallback order alone. All models › Harnesses
 and model settings keeps setup, usage, pricing, pins and every provider option.
 
 The effort slider follows the pointer between stops. The label previews the
-nearest supported value in catalog order. Release saves once. Losing capture,
+nearest supported value. Known levels increase to the right. Release saves once. Losing capture,
 canceling a touch or switching models discards the preview. The arrow keys
 commit one step on the slider or a model row. A direct increase lifts the
 ticks in order, with a stronger lift at the final stop regardless of its
@@ -944,7 +944,7 @@ A model’s name and an account’s subscription never add a control.
 | Harness | Effort and speed |
 | --- | --- |
 | Claude Code | The model must support effort and list its levels. Fast requires model support. Agent teams stays in model settings. |
-| Codex | The model lists reasoning levels and service tiers separately. Ultra is an effort when listed. Fast and Ultrafast are speed choices when listed. |
+| Codex | The model lists reasoning levels and service tiers separately. Ultra and Persistent are efforts when listed. Fast and Ultrafast are speed choices when listed. |
 | Cursor | The SDK’s model parameters supply the reasoning choices and any Fast pair. |
 | OpenCode | The provider’s named variants supply the choices. Their names and order can be custom. |
 | Grok | Model metadata supplies reasoning values and labels. A Fast model name alone adds no switch. |

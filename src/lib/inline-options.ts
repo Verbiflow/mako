@@ -1,5 +1,9 @@
 import { resolveModelLaunch, type ModelOption, type ResolvedSessionSettings, type SessionModel, type SettingValue } from "@mako/sessions/settings"
 
+// Some catalogs list the most expensive choice first. Directional controls
+// increase to the right. Leave custom scales in their reported order.
+const ascending = ["none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra", "persistent"]
+
 export function isSwitch(option: ModelOption) {
   return option.kind === "boolean" || (option.values.length === 2 && (Boolean(option.booleanValues) || option.presentation === "toggle"))
 }
@@ -30,6 +34,9 @@ export function inlineOptions(options: ModelOption[], resolved: ResolvedSessionS
     ]
     const current = resolved[option.id]
     const allowed = values.filter((entry) => available(option.id, entry.value))
+    if (option.role === "reasoning" && allowed.every((entry) => ascending.includes(String(entry.value)))) {
+      allowed.sort((a, b) => ascending.indexOf(String(a.value)) - ascending.indexOf(String(b.value)))
+    }
     const level = current?.kind === "known" ? allowed.findIndex((entry) => entry.value === current.value) : -1
     if (!allowed.length || (allowed.length === 1 && level === 0)) return
     return { id: option.id, level, values: allowed }
