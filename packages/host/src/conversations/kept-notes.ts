@@ -9,7 +9,7 @@ import { hostLog, hostWarn } from "../base/host-log.js"
 import { pullKey, pullRef, type HeldPull } from "../contracts/agents.js"
 import { agentWords } from "../contracts/children.js"
 import type { LiveRequest, LiveSnapshot } from "../contracts/live-conversations.js"
-import { notesAfterLoss, parseSharedNotes, SHARED_NOTE_CHARS, withoutShared, type SharedNote } from "../contracts/shared-notes.js"
+import { noteLine, notesAfterLoss, parseSharedNotes, SHARED_NOTE_CHARS, withoutShared, type SharedNote } from "../contracts/shared-notes.js"
 import { delivery, excerpt } from "./handoff-transcript.js"
 import type { LeadNotes } from "./lead-notes.js"
 
@@ -35,6 +35,7 @@ function fingerprint(note: SharedNote): string {
 
 const ReminderState = z.lazy(() => z.object({
   harness: z.string().optional(),
+  recorded: z.array(z.string()).optional(),
   heardOf: z.enum(["said", "seen"]).optional(),
   pending: z.object({
     revision: z.string(),
@@ -161,10 +162,22 @@ export class KeptNotes {
     const requests = snapshot(conversation)?.requests.filter((request) => reason !== "switch" || request.status !== "dispatching")
     if (!requests) return
     const before = notes.read(thread)
-    notes.add(thread, [...requests.flatMap((request) => toldNote(request, (session) => ledBy(thread, session))), ...pullsOf(thread).map((pull) => pullNote(pull, now()))])
+    // The transcript still holds withdrawn lines. Revisit only requests not yet recorded, including
+    // ones that were still queued at the last compaction and new requests repeating the same words.
+    const recorded = new Set(record.state.recorded)
+    const additions = requests.flatMap((request) => {
+      const key = createHash("sha256").update(request.id).digest("hex")
+      if (recorded.has(key)) return []
+      return toldNote(request, (session) => ledBy(thread, session)).map((note) => ({ key, note }))
+    })
+    notes.add(thread, [...additions.map(({ note }) => note), ...pullsOf(thread).map((pull) => pullNote(pull, now()))])
     const after = notes.read(thread)
-    const earlier = parseSharedNotes((reason === "switch" ? after : before) ?? "").filter((note) => note.kind !== "pulls" && note.kind !== "files")
-    const pulls = parseSharedNotes(after ?? "").filter((note) => note.kind === "pulls")
+    const written = parseSharedNotes(after ?? "")
+    const words = new Set(written.map((note) => note.text))
+    for (const { key, note } of additions) if (words.has(noteLine(note.text))) recorded.add(key)
+    record.state.recorded = [...recorded]
+    const earlier = (reason === "switch" ? written : parseSharedNotes(before ?? "")).filter((note) => note.kind !== "pulls" && note.kind !== "files")
+    const pulls = written.filter((note) => note.kind === "pulls")
     const lines = [...earlier, ...pulls].map(fingerprint)
     if (lines.length) record.state.pending = { revision: randomUUID(), reason, lines }
   }
