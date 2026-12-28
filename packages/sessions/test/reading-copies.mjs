@@ -498,7 +498,7 @@ test("an eviction while a newer page downloads cannot strand the shared prefix o
   assert.deepEqual(await restarted.read(), await next.read())
 })
 
-test("an unrelated open can evict shared chunks during a restore without breaking offline restart", async () => {
+async function interleavedRestore(firstSize) {
   const store = new MemoryCopyStore()
   const bodies = new Map()
   const chunk = value => {
@@ -512,11 +512,12 @@ test("an unrelated open can evict shared chunks during a restore without breakin
     head: async (_provider, nativeId) => {
       const header = chunk({ copy: 1, harness: "claude", nativeId, translator: "t", total: 1, stamp: "one", at: 1 })
       const chunks = header + (nativeId === "other" ? chunk(turn(2)) : shared)
-      return { through: 1, units: [{ key: "session.copy", versions: [{ kind: "replace", size: 64 * 1024 * 1024, chunks }] }] }
+      const size = nativeId === "second" ? 64 * 1024 * 1024 : nativeId === "first" ? firstSize : 5000
+      return { through: 1, units: [{ key: "session.copy", versions: [{ kind: "replace", size, chunks }] }] }
     },
     readChunks: async hashes => hashes.map(hash => bodies.get(hash)),
   }
-  const create = () => new CopyReader({ store, remote: () => remote, decode: frame => frame, digest: async body => createHash("sha256").update(body).digest("hex") })
+  const create = () => new CopyReader({ store, now: () => 1, remote: () => remote, decode: frame => frame, digest: async body => createHash("sha256").update(body).digest("hex") })
   const reader = create()
   const open = name => reader.open("studio", "claude", name, { fresh: true })
   await open("first")
@@ -538,10 +539,20 @@ test("an unrelated open can evict shared chunks during a restore without breakin
   assert.ok(other, "the unrelated open waited behind the restore")
   assert.deepEqual((await other.read()).entries, [turn(2)])
   await restoring
-  assert.deepEqual((await store.manifests()).map(([key]) => key), ["studio\nclaude\nfirst"])
   remote.head = remote.readChunks = async () => { throw new Error("offline") }
-  const restarted = await create().open("studio", "claude", "first")
-  assert.deepEqual((await restarted.read()).entries, [turn(1)])
+  return { store, restart: name => create().open("studio", "claude", name) }
+}
+
+test("a late restoration cannot displace the more recent open offline, even when clocks tie", async () => {
+  const { store, restart } = await interleavedRestore(64 * 1024 * 1024)
+  assert.deepEqual((await store.manifests()).map(([key]) => key), ["studio\nclaude\nother"])
+  assert.deepEqual((await (await restart("other")).read()).entries, [turn(2)])
+})
+
+test("an unrelated open can evict shared chunks during a restore without breaking offline restart", async () => {
+  const { restart } = await interleavedRestore(5000)
+  assert.deepEqual((await (await restart("first")).read()).entries, [turn(1)])
+  assert.deepEqual((await (await restart("other")).read()).entries, [turn(2)])
 })
 
 test("a late background check cannot replace a demanded copy, even when the check loses its link", async () => {
