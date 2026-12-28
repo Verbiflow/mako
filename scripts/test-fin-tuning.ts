@@ -103,10 +103,13 @@ function refused(harness: string, input: Partial<Omit<FinTuningInput, "label" | 
   const used = ran("codex", { used: { model: "gpt-6-luna", options: { effort: "low" } }, asked: { reasoning: "high", fast: true } })
   assert.deepEqual(used.settings, { model: "gpt-6-luna", options: { effort: "high", serviceTier: "priority" } }, "the person's last Codex model, on high and the fast lane")
   assert.equal(used.source, "used")
-  const chosen = ran("codex", { chosen: { model: "gpt-5.6-terra", options: { effort: "max" } }, apex, used: { model: "gpt-6-luna" } })
+  const chosen = ran("codex", { chosen: { model: "gpt-6.1-terra", options: { effort: "max" } }, apex, used: { model: "gpt-6-luna" } })
   assert.equal(chosen.source, "fins", "Settings › Models outranks what the person uses, even on the Apex's harness")
-  assert.deepEqual(chosen.settings, { model: "gpt-5.6-terra", options: { effort: "max" } })
-  refused("codex", { asked: { model: "daybreak", fast: true } }, /Daybreak Blue on Codex has no fast lane.*GPT-6\.1-Sol/)
+  assert.deepEqual(chosen.settings, { model: "gpt-6.1-terra", options: { effort: "max" } })
+  // Every model in the current catalog has a speed option. Keep a standard-only model for this refusal.
+  const standard = resolveFinTuning({ label: "Codex", models: [...catalog("codex"), { id: "standard", label: "Standard", options: [] }], asked: { model: "standard", fast: true } })
+  assert.ok("refused" in standard)
+  assert.match(standard.refused, /Standard on Codex has no fast lane.*GPT-6\.1-Sol/)
   assert.deepEqual(ran("codex", { asked: { model: "GPT-6.1-Sol", reasoning: "Ultra" } }).settings, { model: "gpt-6.1-sol", options: { effort: "ultra" } }, "ids and levels in any case")
 }
 
