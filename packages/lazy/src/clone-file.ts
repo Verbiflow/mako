@@ -110,20 +110,25 @@ export async function copyTree(from: string, to: string, files: Pick<typeof prom
  * Copies the folder at `from`, links as they are, to `to`, where nothing is yet. `files` does what `cp` can't: an
  * Electron process copying an app gives its unpatched file system, which reads an archive as the file it is.
  */
-export async function cloneFolder(from: string, to: string, files: Pick<typeof promises, "cp" | "rm"> = promises): Promise<void> {
+export async function cloneFolder(from: string, to: string, files = promises): Promise<void> {
   if (lstatSync(to, { throwIfNoEntry: false })) throw Object.assign(new Error(`${to} exists already.`), { code: "EEXIST" })
-  if (onMac()) {
-    try {
-      await run("/bin/cp", ["-c", "-R", from, to])
-      return
-    } catch {
-      await files.rm(to, { recursive: true, force: true })
-    }
-  }
+  const stage = await files.mkdtemp(join(dirname(to), ".copy-"))
+  const tree = join(stage, "tree")
   try {
-    await copyTree(from, to, files)
-  } catch (error) {
-    await files.rm(to, { recursive: true, force: true })
-    throw error
+    if (onMac()) {
+      try {
+        await run("/bin/cp", ["-c", "-R", resolve(from), resolve(tree)])
+      } catch {
+        await files.rm(tree, { recursive: true, force: true })
+        await copyTree(from, tree, files)
+      }
+    } else await copyTree(from, tree, files)
+    // POSIX rename can replace an empty directory. Reserve the name first.
+    // Windows already refuses to rename a directory onto another directory.
+    // Never remove the final path on failure. A replacement could own it.
+    if (!onWindows()) await files.mkdir(to, { mode: 0o700 })
+    await files.rename(tree, to)
+  } finally {
+    await files.rm(stage, { recursive: true, force: true })
   }
 }

@@ -182,3 +182,46 @@ test("a failed Mac publication falls back only when unsupported", { skip: proces
   assert.equal(await files.readlink(dest), "missing")
   assert.deepEqual((await files.readdir(root)).sort(), ["dest", "source"])
 })
+
+test("racing folder copies never merge or nest their trees", async (t) => {
+  const root = await files.mkdtemp(join(tmpdir(), "mako-folders-"))
+  t.after(() => files.rm(root, { recursive: true, force: true }))
+  const dest = join(root, "dst")
+  const sources = ["first", "second"]
+  for (const source of sources) {
+    await files.mkdir(join(root, source))
+    await files.writeFile(join(root, source, "file"), source)
+  }
+  const results = await Promise.allSettled(sources.map(source => cloneFolder(join(root, source), dest)))
+  const winner = results.findIndex(result => result.status === "fulfilled")
+  assert.notEqual(winner, -1)
+  assert.equal(results[1 - winner].status, "rejected")
+  assert.deepEqual(await files.readdir(dest), ["file"])
+  assert.equal(await files.readFile(join(dest, "file"), "utf8"), sources[winner])
+  assert.deepEqual((await files.readdir(root)).sort(), ["dst", "first", "second"])
+})
+
+test("a competing folder survives both failed staging and failed publication", async (t) => {
+  const root = await files.mkdtemp(join(tmpdir(), "mako-folder-failure-"))
+  t.after(() => files.rm(root, { recursive: true, force: true }))
+  const platform = Object.getOwnPropertyDescriptor(process, "platform")
+  t.after(() => Object.defineProperty(process, "platform", platform))
+  Object.defineProperty(process, "platform", { ...platform, value: "linux" })
+  const from = join(root, "tree")
+  await files.mkdir(from)
+  await files.writeFile(join(from, "file"), "input")
+  for (const fail of [true, false]) {
+    const dest = join(root, String(fail))
+    const disk = { ...files, async cp(...args) {
+      await files.mkdir(dest)
+      await files.writeFile(join(dest, "file"), "winner")
+      await files.writeFile(join(dest, "other"), "unrelated")
+      await files.cp(...args)
+      if (fail) throw Object.assign(new Error("full"), { code: "ENOSPC" })
+    } }
+    await assert.rejects(cloneFolder(from, dest, disk), { code: fail ? "ENOSPC" : "EEXIST" })
+    assert.equal(await files.readFile(join(dest, "file"), "utf8"), "winner")
+    assert.equal(await files.readFile(join(dest, "other"), "utf8"), "unrelated")
+  }
+  assert.deepEqual((await files.readdir(root)).sort(), ["false", "tree", "true"])
+})
