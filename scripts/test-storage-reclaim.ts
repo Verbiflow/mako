@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { randomUUID } from "node:crypto"
-import { access, mkdir, mkdtemp, readdir, realpath, rm, utimes, writeFile } from "node:fs/promises"
+import { access, mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, utimes, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { after, test } from "node:test"
@@ -179,6 +179,46 @@ test("old app data: an archived Thread's goes, its registered scratch and anythi
   assert.equal(approved.get(by(join(data, folder, "pool")).id), true, "with the person's OK the shared folder goes")
   assert.equal(await exists(join(data, kept, "t3bench")), true, "a .keep holds even with the OK")
   assert.equal(await exists(join(data, fresh, "t3bench", "new")), true, "so does a write from today")
+})
+
+test("old app data: replacing a part or opening its moved folder cancels removal", async () => {
+  const data = join(root, "app-race")
+  const folder = join(data, thread()), part = join(folder, "build")
+  const old = new Date(Date.now() - 10 * DAY)
+  await mkdir(part, { recursive: true })
+  await writeFile(join(part, "payload"), "original")
+  await utimes(join(part, "payload"), old, old)
+  await utimes(part, old, old)
+  let replace = false
+  const retention = new AppDataRetention({
+    root: data, title: () => undefined, known: () => true, owner: () => ({ quietAt: 1 }),
+    archived: () => true, fin: () => false, ancestorsClosed: () => true, whose: () => undefined,
+    runningApps: async () => [], using: async () => [], idleDays: async () => 3,
+    openFiles: async () => (await readdir(folder)).filter(name => name.startsWith(".app-data-retiring-")).map(name => join(folder, name, "payload")),
+    removing: async () => {
+      if (replace) {
+        replace = false
+        await rename(part, join(folder, "previous"))
+        await mkdir(part)
+        await writeFile(join(part, "only"), "replacement")
+        await writeFile(join(folder, ".keep"), "")
+      }
+      return true
+    },
+  })
+  const items = await retention.items()
+  assert.equal(items[0]?.class, "now")
+  replace = true
+  assert.notEqual((await retention.reclaim(items, "now")).get(items[0]!.id), true)
+  assert.equal(await readFile(join(part, "only"), "utf8"), "replacement")
+  await rm(join(folder, ".keep"))
+  await rm(part, { recursive: true })
+  await rename(join(folder, "previous"), part)
+  const fresh = await retention.items()
+  assert.notEqual((await retention.reclaim(fresh, "now")).get(fresh[0]!.id), true)
+  const aside = (await readdir(folder)).find(name => name.startsWith(".app-data-retiring-"))
+  assert.ok(aside)
+  assert.equal(await readFile(join(folder, aside, "payload"), "utf8"), "original")
 })
 
 test("app data: a scratch folder an agent made itself, never registered, goes with the Thread's data", async () => {
