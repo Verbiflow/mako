@@ -123,9 +123,17 @@ try {
     const lines = ["- one", "- two"].map(line => ({ at, line }))
     const firstBlock = prepareNews(service(), parent, target, "same", lines.slice(0, 1)).block
     const secondBlock = prepareNews(service(), parent, target, "same", lines).block
-    hearNews(service(), target, "same", newer ? secondBlock : firstBlock)
+    lines.push({ at, line: "- three" })
+    const taken = newer ? secondBlock : firstBlock
+    hearNews(service(), target, "same", taken)
+    const expected = sharedBlock(newer ? ["- three"] : ["- two", "- three"])
+    assert.equal(prepareNews(service(), parent, target, "next", lines).block, expected)
+    // Neither a duplicate nor a late callback for the losing version can retire the next request.
+    hearNews(service(), target, "same", taken)
     hearNews(service(), target, "same", newer ? firstBlock : secondBlock)
-    assert.equal(prepareNews(service(), parent, target, "next", lines).block, newer ? "" : sharedBlock(["- two"]))
+    assert.equal(prepareNews(service(), parent, target, "next", lines).block, expected)
+    hearNews(service(), target, "next", expected)
+    assert.equal(prepareNews(service(), parent, target, "after", lines).block, "")
   }
   const learned = withSharedNotes(undefined, [note("gateway sockets green!")])
   const broadcast = withSharedNotes(learned, [note("Gateway sockets green.", "everyone", "lead")])
