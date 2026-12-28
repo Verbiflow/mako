@@ -1,3 +1,4 @@
+import { finLogin } from "@mako/host/contracts/fin-tuning"
 import { CheckIcon, ChevronDownIcon } from "lucide-react"
 import { useEffect, useState } from "react"
 import { Menu, MenuContent, MenuItem, MenuLabel, MenuTrigger } from "@/components/ui/menu"
@@ -20,7 +21,7 @@ export function FinAccount({ harness, account, onChoose }: Choice) {
   const [now, setNow] = useState(() => Date.now())
   useEffect(() => { accounts.load() }, [harness])
   if (!account && (!selectable || !listed.length)) return null
-  const picked = listed.find((entry) => entry.name === account)
+  const picked = account && listed.find((entry) => finLogin(entry) === account)
   const label = !account ? "Default account" : picked && selectable && !picked.missing ? accountLabel(picked, listed) : "Unavailable account"
   return (
     <Menu modal={false} onOpenChange={(open) => {
@@ -45,14 +46,15 @@ export function FinAccount({ harness, account, onChoose }: Choice) {
         {selectable && listed.map((entry) => {
           const key = usageKey(harness, entry.name)
           const health = accountHealth({ account: entry, usage: usage[key], cooldowns: cooldowns[key], now })
-          const selected = entry.name === account
+          const login = finLogin(entry)
+          const selected = Boolean(login && login === account)
           return (
             <MenuItem key={entry.name} role="menuitemradio" aria-checked={selected}
-              disabled={["off", "signed-out", "out", "throttled"].includes(health.kind)}
-              onSelect={() => onChoose(entry.name)}>
+              disabled={!login || ["off", "signed-out", "out", "throttled"].includes(health.kind)}
+              onSelect={() => onChoose(login)}>
               <span className="flex min-w-0 flex-1 flex-col">
                 <span className="truncate">{accountLabel(entry, listed)}</span>
-                <span className="text-label text-faint">{healthWords(health, limitTime)}{entry.active ? " · In use" : ""}</span>
+                <span className="text-label text-faint">{login ? healthWords(health, limitTime) : "Cannot verify this login across devices"}{entry.active ? " · In use" : ""}</span>
               </span>
               {selected ? <CheckIcon className="size-3.5" /> : null}
             </MenuItem>

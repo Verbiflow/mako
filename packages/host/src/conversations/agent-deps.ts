@@ -143,7 +143,7 @@ export interface AgentsDeps {
   /** The person's rules for which work goes to which harness and model (Settings › Models). */
   finPolicy?(): FinPolicy | undefined
   /** Whether the destination supports selecting this login for a single Thread. */
-  accountReady?(harness: string, account: string): Promise<boolean>
+  finLoginName?(harness: string, choice: string): Promise<string | undefined>
   /**
    * A harness's accounts in the person's order as a Fin's fallback order reads them (`HarnessAccounts.standing`):
    * with it, a Fin whose account runs out starts on, or goes on at, the next step of its order (`FinMoves`).

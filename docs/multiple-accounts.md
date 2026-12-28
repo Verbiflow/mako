@@ -673,3 +673,8 @@ the choice. Placements without an account still use version 1.
 An Apex running in the cloud cannot use `agents_move` to change a Fin on a device,
 including an account-only change. The relay supports listing, reading, messaging,
 answering and stopping those Fins. Open the Fin’s Thread to change its account there.
+
+Settings saves the login’s provider identity. The destination must find exactly one
+matching login, even if its local name differs. A missing or ambiguous identity or
+an older name-only preference requires choosing the login again. An explicit account
+name on a start or move refers to the destination’s own named login.

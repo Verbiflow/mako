@@ -4,7 +4,7 @@ import { errorMessage } from "../base/error-message.js"
 import type { AccessTier } from "../contracts/access.js"
 import { childMode, modeWithin, type ChildRole, type AgentRefused, FIN_WORD } from "../contracts/agents.js"
 import { resetWords, type HarnessLimit } from "../contracts/account-usage.js"
-import { finPolicyNote, roleRule, finTuningLine, finTuningWords, resolveFinTuning, type FinPolicy, type FinRule, type FinTarget } from "../contracts/fin-tuning.js"
+import { FIN_LOGIN_PREFIX, finPolicyNote, roleRule, finTuningLine, finTuningWords, resolveFinTuning, type FinPolicy, type FinRule, type FinTarget } from "../contracts/fin-tuning.js"
 import type { ThreadStore } from "../threads/index.js"
 import type { AgentsDeps, FinChoices } from "./agent-deps.js"
 import type { Apex, Tuned } from "./queued-starts.js"
@@ -23,7 +23,7 @@ export interface Ruled {
 
 /** What `FinModels` is built on. */
 interface FinModelsParts {
-  deps: Pick<AgentsDeps, "accounts" | "accountReady" | "finAccount" | "catalogOf" | "finChoices" | "finPolicy" | "harnessLabel" | "harnessOrder" | "harnesses" | "limited" | "live" | "modes">
+  deps: Pick<AgentsDeps, "accounts" | "finLoginName" | "finAccount" | "catalogOf" | "finChoices" | "finPolicy" | "harnessLabel" | "harnessOrder" | "harnesses" | "limited" | "live" | "modes">
   store: () => ThreadStore | undefined
   now: () => number
   callers: FinCallers
@@ -158,15 +158,19 @@ export class FinModels {
 
   /** A rule only names a login on its own harness. An explicit start overrides both saved choices. */
   startAccount(harness: string, input: AgentsStartInput, target?: FinTarget): string | undefined {
-    return input.account ?? (target?.harness === harness ? target.account : undefined) ?? this.deps.finAccount?.(harness)
+    if (input.account !== undefined) return input.account
+    const saved = (target?.harness === harness ? target.account : undefined) ?? this.deps.finAccount?.(harness)
+    // An older preference naming only a local slot cannot authorize a different login on another host.
+    return saved === undefined || saved.startsWith(FIN_LOGIN_PREFIX) ? saved : FIN_LOGIN_PREFIX
   }
 
   /** Read the named login where the Fin runs. An absent login must never resolve to the active one. */
-  async accountFor(harness: string, name: string, model?: string): Promise<{ account: string } | AgentRefused> {
+  async accountFor(harness: string, choice: string, model?: string): Promise<{ account: string } | AgentRefused> {
     const unavailable = { refused: "unavailable" as const, why: `Choose an available ${this.deps.harnessLabel(harness)} account where the Fin runs.` }
-    if (!name.trim()) return unavailable
+    if (!choice.trim()) return unavailable
     try {
-      if (this.deps.accountReady && !await this.deps.accountReady(harness, name)) return unavailable
+      const name = this.deps.finLoginName ? await this.deps.finLoginName(harness, choice) : choice
+      if (!name) return unavailable
       const entries = await this.deps.accounts?.(harness, name, false, model)
       const entry = entries?.find((row) => row.name === name)
       if (!entry || entry.unusable) return unavailable

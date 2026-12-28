@@ -546,7 +546,7 @@ export class FinStarts {
     const mode = childMode(this.deps.modes(harness), fitted.tier)
     if (!mode) return refuse(op, "access", `${this.deps.harnessLabel(harness)} runs on ${offered(this.deps.modes(harness))}, each above ${fitted.tier}, the most this ${FIN_WORD} may have. Start it on another harness.`)
     const tier = mode.tier
-    const decided: Tuned | { refused: string } = await this.models.tuningOf(apex, harness, input, ruled)
+    const decided: Tuned | { refused: string } = await this.models.tuningOf(apex, harness, selected ? { ...input, account: selected.account } : input, ruled)
     if ("refused" in decided) return refuse(op, "unknown-model", decided.refused)
     if (account !== undefined && decided.settings?.model && decided.settings.model !== input.model) {
       const resolved = await this.models.accountFor(harness, account, decided.settings.model)
@@ -656,10 +656,7 @@ export class FinStarts {
     if (queued.away) return this.away.launchAway(op, queued, start)
     const store = this.store()!
     const { lead: apex, input, tier, harness } = queued
-    if (input.account !== undefined && (queued.why || queued.after)) {
-      const selected = await this.models.accountFor(harness, input.account, queued.tuned?.settings?.model)
-      if ("refused" in selected) return refuse(op, selected.refused, selected.why)
-    }
+
     const began = performance.now()
     const others = [...this.starts.values()].flatMap((other) => (other !== start && other.thread === apex.thread && other.name ? [other.name] : []))
     const name = uniqueName(input.name ?? input.title ?? input.brief.objective, new Set([...store.edges().children(apex.thread).map((edge) => edge.name), ...others]))
@@ -689,7 +686,9 @@ export class FinStarts {
       stages[`${name}Ms`] = Math.round(at - mark)
       mark = at
     }
-    const decided = queued.tuned ?? await this.models.tuningOf(apex, harness, input)
+    const selected = input.account !== undefined ? await this.models.accountFor(harness, input.account, queued.tuned?.settings?.model) : undefined
+    if (selected && "refused" in selected) return refuse(op, selected.refused, selected.why)
+    const decided = queued.tuned ?? await this.models.tuningOf(apex, harness, selected ? { ...input, account: selected.account } : input)
     stage("tuning")
     if ("refused" in decided) return refuse(op, "unknown-model", decided.refused)
     parent.tuned = { source: decided.source, ...(decided.settings?.model && decided.words && { model: decided.settings.model, words: decided.words }), ...(decided.note && { note: decided.note }), ...(decided.rerouted && { rerouted: decided.rerouted }), ...(decided.rule && { rule: decided.rule }) }
@@ -711,7 +710,7 @@ export class FinStarts {
       conversationId,
       ...(bound && { apiRun: bound }),
       ...(decided.rerouted?.to?.why === "account" && { account: decided.rerouted.to.account }),
-      ...(input.account !== undefined && { account: input.account }),
+      ...(selected && { account: selected.account }),
       // A lead Fin starts Fins too: it reads the person's rules with its brief.
       initialRequest: { id: namedUuid(`${op}\nbrief`), ...await this.reach.withContext([briefText(input.brief, name, input.role, edits, shared), ...(input.role === LEAD_ROLE ? [this.models.policyLines().join("\n")] : []), pictureNote(files)].filter(Boolean).join("\n\n"), attached), attachments: files },
       title: input.title ?? name,

@@ -1371,15 +1371,24 @@ async function apiRunTreeKeepsToItsPlaces(): Promise<void> {
 
 async function placedFinAccounts(): Promise<void> {
   const cloud = account()
-  const mac = await device(cloud, "MacBook", () => "Noted.", { accounts: { claude: [{ name: "local" }] } })
+  let saved = "login:personal"
+  const mac = await device(cloud, "MacBook", () => "Noted.", {
+    accounts: { claude: [{ name: "default", identity: "personal" }] },
+    policy: () => ({ rules: [{ id: "work", when: "Fix headers", target: { harness: "claude", account: saved } }] }),
+  })
   const studio = await device(cloud, "Studio", () => "Done.", {
-    accounts: { claude: [{ name: "default" }, { name: "team" }] },
+    accounts: { claude: [{ name: "default", identity: "other" }, { name: "team", identity: "team-id" }] },
     catalogs: { claude: recordedCatalog("claude")!.models },
   })
   try {
     const apex = await mac.world.apex("claude", "full")
     const start = { brief: { objective: "Fix the header." }, harness: "claude", name: "header", place: "device:Studio", cwd: mac.world.root }
-    const there = started(await mac.world.agents.start(apex.caller, { ...start, account: "team", clientKey: "placed-team" }))
+    const byRule = () => mac.world.agents.start(apex.caller, { ...start, rule: 1, clientKey: "rule-" + saved })
+    assert.equal(refused(await byRule()).refused, "unavailable", "a different default login cannot take a saved choice")
+    saved = "default"
+    assert.equal(refused(await byRule()).refused, "unavailable", "a preference without identity is unverifiable")
+    saved = "login:team-id"
+    const there = started(await byRule())
     await studio.world.settle(40, 20_000)
     assert.equal(studio.world.launches.at(-1)?.account, "team")
     const conversation = studio.world.launches.at(-1)!.conversation

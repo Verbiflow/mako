@@ -31,6 +31,20 @@ import {
  */
 
 /** The person's choice of model and options for Fins on each harness; a harness without one runs Fins on what they use. */
+export const FIN_LOGIN_PREFIX = "login:"
+
+/** Saved choices travel between devices. A local slot such as default says nothing about its owner. */
+export function finLogin(entry: { identity?: string }): string | undefined {
+  const key = entry.identity?.trim() && FIN_LOGIN_PREFIX + entry.identity
+  return key && key.length <= 256 ? key : undefined
+}
+
+export function finLoginName(entries: readonly { name: string; identity?: string }[], choice: string): string | undefined {
+  if (!choice.startsWith(FIN_LOGIN_PREFIX)) return choice
+  const matches = entries.filter((entry) => finLogin(entry) === choice)
+  return matches.length === 1 ? matches[0]?.name : undefined
+}
+
 const FinAccountSchema = z.string().min(1).max(256).optional()
 export const FinDefaultSchema = z.lazy(() => SessionSettingsSchema.extend({ account: FinAccountSchema }))
 export type FinDefault = z.infer<typeof FinDefaultSchema>

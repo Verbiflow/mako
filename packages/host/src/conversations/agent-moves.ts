@@ -213,6 +213,7 @@ export class AgentMoves {
     if (account !== undefined) {
       const chosen = await this.models.accountFor(input.harness, account, checkedModel)
       if ("refused" in chosen) return chosen
+      if (chosen.account !== account) return { refused: "unavailable", why: "Name the account where the Fin runs." }
     } else {
       const limit = await this.models.limitOf(input.harness)
       if (limit) {

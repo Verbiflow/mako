@@ -818,7 +818,7 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
       finPolicy: () => deps.finDefaults?.reading().policy,
       ...(deps.globalInstructions && { globalInstructions: deps.globalInstructions }),
       ...(deps.carryHome && { carryHome: deps.carryHome }),
-      accountReady: (harness, account) => harnesses.accounts.deviceAccountReady(harness, account),
+      finLoginName: (harness, choice) => harnesses.accounts.finLoginName(harness, choice),
       accounts: (harness, on, all, model) => harnesses.accounts.standing(harness, on, all, model),
       limitWindow: (harness, account, model, until) => harnesses.accounts.limitWindow(harness, account, model, until),
       connections: async (harness) => {

@@ -3,7 +3,7 @@ import { createContext, useContext, useEffect, useMemo, useState } from "react"
 import { CheckIcon, ChevronRightIcon, PlusIcon } from "lucide-react"
 import { errorMessage } from "@mako/host/contracts/error-message"
 import { ROLE_PREFERENCE } from "@mako/host/contracts/preferences"
-import { cloudWords, FIN_RULE_CHARS, FIN_RULE_ROLES, FIN_RULES_LIMIT, finTuningLine, finTuningWords, newRoleRule, resolveFinTuning, ROLE_READERS, ROLE_RULE_LABELS, ROLE_RULES, ROLE_RULES_CHARS, roleRulesPreview, runOutOf, type FinDefault, type FinChoicesReading, type FinPolicy, type FinRule, type FinRuleRole, type FinTarget, type RoleRules } from "@mako/host/contracts/fin-tuning"
+import { finLogin, cloudWords, FIN_RULE_CHARS, FIN_RULE_ROLES, FIN_RULES_LIMIT, finTuningLine, finTuningWords, newRoleRule, resolveFinTuning, ROLE_READERS, ROLE_RULE_LABELS, ROLE_RULES, ROLE_RULES_CHARS, roleRulesPreview, runOutOf, type FinDefault, type FinChoicesReading, type FinPolicy, type FinRule, type FinRuleRole, type FinTarget, type RoleRules } from "@mako/host/contracts/fin-tuning"
 import { ROLE_FIELDS, roleLabel, roughTokens } from "@/lib/role-rules"
 import { useSyncedText } from "@/lib/synced-text"
 import type { HarnessProfile } from "@mako/host/contracts/providers-acp"
@@ -175,12 +175,12 @@ function AccountChoices({ harness, account, set }: { harness: string; account?: 
     <div className="flex flex-col gap-1">
       <span className="text-label text-faint">Account for Fins</span>
       <button type="button" aria-pressed={!account} className="web-choice" onClick={() => set()}>
-        Default account{account && !entries.some((entry) => entry.name === account) ? " · Saved account unavailable" : ""}
+        Default account{account && !entries.some((entry) => finLogin(entry) === account) ? " · Saved account unavailable" : ""}
       </button>
       {entries.map((entry) => (
-        <button key={entry.name} type="button" aria-pressed={account === entry.name} disabled={entry.signedOut} className="web-choice" onClick={() => set(entry.name)}>
-          <span className="min-w-0 flex-1 truncate">{entry.label}{entry.signedOut ? " · Signed out" : entry.active ? " · In use" : ""}</span>
-          {account === entry.name ? <CheckIcon className="size-4" /> : null}
+        <button key={entry.name} type="button" aria-pressed={Boolean(account && account === finLogin(entry))} disabled={!finLogin(entry) || entry.signedOut} className="web-choice" onClick={() => set(finLogin(entry))}>
+          <span className="min-w-0 flex-1 truncate">{entry.label}{!finLogin(entry) ? " · Cannot verify login" : entry.signedOut ? " · Signed out" : entry.active ? " · In use" : ""}</span>
+          {Boolean(account && account === finLogin(entry)) ? <CheckIcon className="size-4" /> : null}
         </button>
       ))}
     </div>
