@@ -226,8 +226,9 @@ export const cloudAccount = {
     run("share-sign-ins", async () => {
       const before = cloudAccountStore.get().signIns
       const row = before?.offlineRenewals?.find((entry) => entry.approval === approval)
-      if (!before?.deviceSharing || !enrollment || before.enrollment !== enrollment || !row || row.pending ||
-          row.enabled === enabled || (enabled && row.reconnect)) return
+      if (!before?.deviceSharing || !enrollment || before.enrollment !== enrollment || !row) return
+      if (row.pending === "disable" || (enabled && row.reconnect)) return
+      if (row.pending === "enable" ? enabled : row.enabled === enabled) return
       const pending: CloudSignInsState = {
         ...before,
         offlineRenewals: before.offlineRenewals?.map((entry) =>

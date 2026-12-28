@@ -522,6 +522,8 @@ for (const entitlements of [[], ["cloud"]]) {
   assert.match(text(waiting), /Waiting for Mako to confirm that renewal has stopped/)
   assert.match(waiting, /Sign in again to .*? for work@example.com/)
   assert.doesNotMatch(waiting, /aria-label="Offline renewal for/)
+  assert.match(waiting, /Cancel offline renewal request for [^"]+ · work@example.com/)
+  assert.equal(waiting.match(/Cancel offline renewal request/g)?.length, 1)
   const legacy = accountPane(entitlements, "desktop", "keychain", false)
   assert.doesNotMatch(legacy, /Offline renewal/)
   assert.match(legacy, /aria-label="Share agent accounts" aria-checked="false"/)

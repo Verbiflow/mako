@@ -362,6 +362,13 @@ function OfflineRenewals({ enrollment, rows, busy }: {
                 Sign in again
               </Action>
             ) : null}
+            {row.pending === "enable" ? (
+              <Action tone="tonal" size="xs" disabled={busy}
+                aria-label={`Cancel offline renewal request for ${name} · ${label}`}
+                onClick={() => void cloudAccount.offlineRenewal(enrollment, row.approval, false)}>
+                Cancel request
+              </Action>
+            ) : null}
             {row.pending ? null : (
               <Toggle label={`Offline renewal for ${name} · ${label}`} on={row.enabled}
                 disabled={busy || (!row.enabled && (row.reconnect || !account))}
