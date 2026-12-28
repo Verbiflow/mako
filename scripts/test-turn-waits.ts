@@ -333,8 +333,10 @@ await withStore("a note the conversation couldn't take goes when it can take inp
   const clock = new Clock()
   const busy = host(store, clock, "later")
   const wait = armed(busy.waits.arm({ conversation: CONVERSATION, thread: THREAD, clientKey: "busy", description: "Waiting a minute", seconds: 60 }))
+  assert.equal(store.hasPendingTurnWait(CONVERSATION), true, "an armed timer blocks archive")
   clock.advance(60_000)
   await busy.waits.settled()
+  assert.equal(store.hasPendingTurnWait(CONVERSATION), true, "a fired but undelivered wake still blocks archive")
   assert.equal(busy.sent.length, 1)
   assert.equal(store.undeliveredTurnWaits().map((each) => each.id).join(), wait.id, "held, not lost")
   busy.waits.retry("conv-other")
@@ -349,6 +351,7 @@ await withStore("a note the conversation couldn't take goes when it can take inp
   busy.waits.retry(CONVERSATION)
   await busy.waits.settled()
   assert.equal(busy.sent.length, 2, "delivered: never again")
+  assert.equal(store.hasPendingTurnWait(CONVERSATION), false)
   store.close()
 })
 

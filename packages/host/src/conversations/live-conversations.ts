@@ -616,7 +616,7 @@ export class LiveConversations {
 
   /** An archive ends waits even after a turn has returned. Check the stored wait even for an unloaded Session. */
   blocksArchive(id: string): boolean {
-    if (this.atWork(id) || this.workOf(id) || this.dependencies.agents?.()?.turnWaitLine?.(id)) return true
+    if (this.atWork(id) || this.workOf(id) || this.dependencies.threads?.hasPendingTurnWait(id)) return true
     const held = this.held(id)
     const work = backgroundWork(held?.session, held?.nativeAgents)
     return Boolean(work && (work.unnamed || !onlyProcesses(work)))
