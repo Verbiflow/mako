@@ -88,7 +88,7 @@ import { errorMessage } from "../base/error-message.js"
 import { cloneableMembers, PlaceCheckoutSchema, unclonableLine, type FolderSource, type PlaceCheckoutInput } from "../contracts/place-checkout.js"
 
 /** A move's first argument: the conversation it moves. */
-const ConversationArgSchema = z.string()
+const IdentifierArgSchema = z.string()
 /** The newest this many are kept, and followed while they're open. */
 const KEPT = 50
 /** How many of a device's conversation's ended preview sources are remembered: a source's repeats arrive soon after it. */
@@ -1266,7 +1266,7 @@ export class CloudConversations {
   async route(channel: string, args: unknown[], here?: true): Promise<ConversationRoutingResult> {
     // A window can mark an unopened Thread. An incoming call already reached its owner and must never bounce.
     if (channel === "mako:thread-mark" && !here && !hostClient().startsWith(GATEWAY_CLIENT) && !hostSocketCall()?.sessionProof) {
-      const thread = z.string().parse(args[1])
+      const thread = IdentifierArgSchema.parse(args[1])
       const selected = this.#markOwners.get(thread)
       const account = this.#options.account()?.currentDevice?.()
       if (this.#closed || this.#repairThrough || selected === null ||
@@ -1833,7 +1833,7 @@ export class CloudConversations {
    * included. A cloud Thread's, or this device's own, is answered here.
    */
   async #ownerMove(channel: string, args: unknown[]): Promise<ConversationRoutingResult> {
-    const id = ConversationArgSchema.safeParse(args[0]).data
+    const id = IdentifierArgSchema.safeParse(args[0]).data
     if (id === undefined) return { handled: false }
     await this.start()
     if (id.startsWith(VIEW_PREFIX) && hostClient().startsWith(GATEWAY_CLIENT)) return this.#localView(channel, id, args)
