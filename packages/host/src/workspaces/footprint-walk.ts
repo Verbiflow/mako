@@ -1,5 +1,6 @@
 import { join } from "node:path"
-import { diskFiles } from "../base/physical-files.js"
+import { setImmediate } from "node:timers/promises"
+import { disk } from "../base/physical-files.js"
 import { onMac, onWindows } from "../base/platform.js"
 import { PrivateSizes } from "./private-sizes.js"
 import { FOOTPRINT_FIRST_STEP_BYTES, FOOTPRINT_PARTS, type FootprintParts } from "../contracts/thread-footprint.js"
@@ -24,16 +25,24 @@ export async function footprintWalk(roots: FootprintRoots, limit = MAX_ENTRIES, 
   const lengths = onWindows()
   let partial = false, visited = 0, logical = 0
   const visit = async (path: string, depth: number, skipGit: boolean): Promise<number> => {
-    if (visited >= limit || depth > MAX_DEPTH) {
+    if (visited >= limit) {
       partial = true
       return 0
     }
-    visited++
-    const info = await diskFiles.lstat(path, { bigint: true }).catch((error: NodeJS.ErrnoException) => {
-      if (depth || error.code !== "ENOENT") partial = true
-      return undefined
-    })
-    if (!info || info.isSymbolicLink() || (!depth && !info.isDirectory())) return 0
+    // Keep the stat on this worker, out of the host's libuv pool. Yield between batches for retention jobs.
+    if (++visited % 256 === 0) await setImmediate()
+    let info
+    try {
+      info = disk.lstatSync(path, { bigint: true, throwIfNoEntry: false })
+    } catch {
+      partial = true
+      return 0
+    }
+    if (!info) {
+      if (depth) partial = true
+      return 0
+    }
+    if (info.isSymbolicLink() || (!depth && !info.isDirectory())) return 0
     let bytes = footprintBytes(info.size, info.blocks, lengths)
     if (!info.isDirectory()) {
       if (!info.isFile()) return 0
@@ -51,9 +60,10 @@ export async function footprintWalk(roots: FootprintRoots, limit = MAX_ENTRIES, 
       return bytes
     }
     // Stream names so a single wide folder can't fill the heap before the entry limit takes effect.
+    let folder
     try {
-      const folder = await diskFiles.opendir(path)
-      for await (const entry of folder) {
+      folder = disk.opendirSync(path)
+      for (let entry = folder.readSync(); entry; entry = folder.readSync()) {
         if (!depth && skipGit && entry.name === ".git") continue
         if (visited >= limit || depth >= MAX_DEPTH) {
           partial = true
@@ -70,6 +80,8 @@ export async function footprintWalk(roots: FootprintRoots, limit = MAX_ENTRIES, 
       }
     } catch {
       partial = true
+    } finally {
+      folder?.closeSync()
     }
     return bytes
   }

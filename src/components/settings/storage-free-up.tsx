@@ -1,5 +1,5 @@
 import { useState } from "react"
-import { Trash2Icon } from "lucide-react"
+import { FolderOpenIcon, Trash2Icon } from "lucide-react"
 import type { ReclaimItem, ReclaimPlan } from "@mako/host/contracts/storage"
 import type { SyncStatus } from "@mako/host/contracts/sync-status"
 import { Action, ListCard, ListCardRow } from "@/components/ui/kit"
@@ -68,7 +68,7 @@ export function StorageFreeUp({ plan, busy, onFree, history }: {
             </ListCard>
           ) : (
             <Action tone="tonal" size="xs" disabled={busy} onClick={() => setConfirming(true)}>
-              <Trash2Icon className="size-3" />
+              <FolderOpenIcon className="size-3" />
               Review folders
             </Action>
           )}
