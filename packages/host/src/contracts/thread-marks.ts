@@ -1,3 +1,4 @@
+import { sameRunsOn, type ListedSession } from "@mako/protocol/thread-listing"
 import { z } from "zod"
 
 /**
@@ -41,4 +42,16 @@ export type ThreadMarkChange = z.infer<typeof ThreadMarkChangeSchema>
 /** Whether an entry marks nothing, so a window can drop it. */
 export function marksNothing(entry: ThreadMarkEntry): boolean {
   return entry.status === null && entry.unreadAt === null
+}
+
+/**
+ * Marks belong to the whole Thread. A transfer or conflicting owners leave nobody safe to ask.
+ * Within one owner the latest report wins, including a clear with no status timestamp.
+ */
+export function markOwner(held: ListedSession | null | undefined, row: ListedSession): ListedSession | null {
+  if (held === null || row.move || row.state === "moving" || (held && !sameRunsOn(held.runsOn, row.runsOn))) return null
+  if (!held || row.listedAt > held.listedAt) return row
+  if (held.listedAt > row.listedAt) return held
+  if (held.workStatus !== row.workStatus || held.markedUnread !== row.markedUnread) return null
+  return row.session < held.session ? row : held
 }

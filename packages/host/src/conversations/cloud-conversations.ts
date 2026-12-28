@@ -38,7 +38,7 @@ import { CLOUD_FOLDER_WHERE, listedContinueChoice, listedOwner, listedPromptedAt
 import { laterPrompt, promptedAfter } from "../contracts/worked-at.js"
 import type { FollowRecorder, SyncRecorder } from "../contracts/sync-readings.js"
 import { listedArchiveInputs, type ArchiveInputs } from "../contracts/cloud-archive.js"
-import type { ThreadMarkEntry } from "../contracts/thread-marks.js"
+import { markOwner, type ThreadMarkEntry } from "../contracts/thread-marks.js"
 import { GATEWAY_CLIENT, hostClient, hostSocketCall, hostCorrelation, hostHistoryPaging, withCorrelation, withHostClient } from "../base/host-client.js"
 import { hostLog, hostWarn, logOutcome } from "../base/host-log.js"
 import { bootFolder, CloudRepositorySchema, githubRepositoryUrl, type CloudPrepareLaunch, type CloudPrepareOutcome, type CloudProjectsOffer, type CloudRepository, type CloudStartStep } from "../contracts/cloud-threads.js"
@@ -783,6 +783,7 @@ export class CloudConversations {
   /** An older peer can still forward its own, unrelated journal to this device. */
   readonly #otherJournals = new Map<string, Set<string>>()
   readonly #pendingCatalog = new Map<string, ReadingKey>()
+  #markOwners = new Map<string, ListedSession | null>()
   #listedMarks = new Map<string, ThreadMarkEntry>()
   readonly #finOwners = new Map<string, string | null>()
   readonly #peers = new Map<string, Peer>()
@@ -1265,17 +1266,19 @@ export class CloudConversations {
   async route(channel: string, args: unknown[], here?: true): Promise<ConversationRoutingResult> {
     // A window can mark an unopened Thread. An incoming call already reached its owner and must never bounce.
     if (channel === "mako:thread-mark" && !here && !hostClient().startsWith(GATEWAY_CLIENT) && !hostSocketCall()?.sessionProof) {
-      const thread = args[1]
-      let selected: ListedSession | undefined
-      for (const row of this.#list.sessions().values()) {
-        if (row.thread !== thread) continue
-        if (row.runsOn.kind === "device" && row.runsOn.deviceId === this.#device) return { handled: false }
-        if (!selected || row.activityAt > selected.activityAt) selected = row
-      }
-      if (!selected) return { handled: false }
+      const thread = z.string().parse(args[1])
+      const selected = this.#markOwners.get(thread)
+      const account = this.#options.account()?.currentDevice?.()
+      if (this.#closed || this.#repairThrough || selected === null ||
+          (account && (!this.#list.known || account.account !== this.#accountId || account.device !== this.#device)))
+        throw new Error("Waiting for this Thread’s current computer. Try again after the list updates.")
+      // The local method verifies every Session still executes here, even when this listing has no row.
+      if (!selected || (selected.runsOn.kind === "device" && selected.runsOn.deviceId === this.#device)) return { handled: false }
       const entry = await this.#current(this.#views.id(selected))
+      const owner = listedOwner(selected)
       if (!entry?.summary || entry.finOf || entry.summary.threadId !== thread || entry.summary.sessionId !== selected.session ||
-          this.#list.sessions().get(selected.session) !== selected || selected.move || selected.state === "moving")
+          this.#markOwners.get(thread) !== selected || this.#list.sessions().get(selected.session) !== selected ||
+          (owner.kind === "device" ? entry.runtime !== owner.runtimeId : entry.runtime || entry.threadId !== owner.threadId))
         throw new Error("This Thread changed computers. Open it again to change its status.")
       return { handled: true, value: await this.#call(entry, channel, args) }
     }
@@ -3473,8 +3476,11 @@ export class CloudConversations {
   }
 
   /** A new window needs the same marks as one that heard the list arrive. They stay out of local cleanup. */
-  listedMarks(): readonly ThreadMarkEntry[] {
-    return [...this.#listedMarks.values()]
+  listedMarks(local: readonly ThreadMarkEntry[] = []): readonly ThreadMarkEntry[] {
+    return [...local.filter(mark => {
+      const owner = this.#markOwners.get(mark.thread)
+      return owner === undefined || (owner?.runsOn.kind === "device" && owner.runsOn.deviceId === this.#device)
+    }), ...this.#listedMarks.values()]
   }
 
   /** Every Session the account lists now. */
@@ -5084,23 +5090,23 @@ export class CloudConversations {
       listed.push(fact ? { ...summary, attention: { kind: fact.kind, key: fact.key } } : summary)
     }
     this.#finOwners.clear()
-    const listedMarks = new Map<string, ThreadMarkEntry>()
+    const owners = new Map<string, ListedSession | null>()
     for (const row of everyRow) {
-      if ((row.workStatus || row.markedUnread) && (row.runsOn.kind !== "device" || row.runsOn.deviceId !== this.#device) &&
-          this.#entries.get(this.#views.id(row))?.summary?.sessionId === row.session) {
-        const held = listedMarks.get(row.thread)
-        const newer = row.workStatus && (held?.statusAt ?? -1) < (row.workStatusAt ?? 0)
-        listedMarks.set(row.thread, {
-          thread: row.thread, by: null, status: newer ? row.workStatus ?? null : held?.status ?? null,
-          statusAt: newer ? row.workStatusAt ?? 0 : held?.statusAt ?? null,
-          unreadAt: row.markedUnread ? 0 : held?.unreadAt ?? null,
-        })
-      }
+      owners.set(row.thread, markOwner(owners.get(row.thread), row))
       const owner = row.runsOn.kind === "device" && !row.capture && !row.move ? `d-${row.runsOn.deviceId}` : null
       const previous = this.#finOwners.get(row.thread)
       this.#finOwners.set(row.thread, previous === undefined || previous === owner ? owner : null)
     }
     // A status can change without a live update, including on the Thread a window is already following.
+    const listedMarks = new Map<string, ThreadMarkEntry>()
+    for (const [thread, row] of owners) {
+      if (!row || (!row.workStatus && !row.markedUnread) || (row.runsOn.kind === "device" && row.runsOn.deviceId === this.#device) ||
+          this.#entries.get(this.#views.id(row))?.summary?.sessionId !== row.session) continue
+      listedMarks.set(thread, {
+        thread, by: null, status: row.workStatus ?? null, statusAt: row.workStatusAt ?? null, unreadAt: row.markedUnread ? 0 : null,
+      })
+    }
+    this.#markOwners = owners
     const marks: ThreadMarkEntry[] = []
     for (const [thread, mark] of listedMarks) {
       const old = this.#listedMarks.get(thread)

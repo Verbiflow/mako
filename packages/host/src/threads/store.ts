@@ -3118,7 +3118,7 @@ export class ThreadStore {
     for (const row of this.sql("SELECT thread_id, status, status_at, status_by, unread_at FROM thread_marks ORDER BY updated_at").all()) {
       const parsed = MarkRowSchema.parse(row)
       const thread = this.thread(ThreadIdSchema.parse(parsed.thread_id))
-      if (!thread) continue
+      if (!thread || !thread.sessions.every(session => this.executionState(session).state === "here")) continue
       const entry = markEntry(thread.id, parsed)
       if (entry.status !== null || entry.unreadAt !== null) found.set(thread.id, entry)
     }
@@ -3128,7 +3128,7 @@ export class ThreadStore {
   /** One Thread's marks, following merges; an entry of nulls when it has none. */
   markEntry(id: ThreadId): ThreadMarkEntry | undefined {
     const thread = this.thread(id)
-    if (!thread) return undefined
+    if (!thread || !thread.sessions.every(session => this.executionState(session).state === "here")) return undefined
     const row = this.sql("SELECT thread_id, status, status_at, status_by, unread_at FROM thread_marks WHERE thread_id = ?").get(thread.id)
     return row ? markEntry(thread.id, MarkRowSchema.parse(row)) : { thread: thread.id, status: null, statusAt: null, by: null, unreadAt: null }
   }
@@ -3139,6 +3139,9 @@ export class ThreadStore {
       const marked = this.receipt(input.operationId, "mark-thread", { thread: input.thread, marks: [input.change.status === undefined ? "" : `status:${input.change.status}`, input.change.unread === undefined ? "" : `unread:${input.change.unread}`].filter(Boolean).join(" ") }, input.actor, () => {
         const thread = this.thread(input.thread)
         if (!thread) throw new Error("That Thread no longer exists")
+        // An old journal can survive a transfer or withdrawal. Its existence cannot authorize cleanup here.
+        if (!thread.sessions.every(session => this.executionState(session).state === "here"))
+          throw new Error("This Thread moved. Open it on its current computer to change its status.")
         const now = this.now()
         this.sql("INSERT OR IGNORE INTO thread_marks (thread_id, updated_at) VALUES (?, ?)").run(thread.id, now)
         if (input.change.status !== undefined)

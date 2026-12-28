@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto"
 import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import { MoveIdSchema, RuntimeIdSchema } from "@mako/host/contracts/thread-execution"
 import type { Actor } from "@mako/host/contracts/thread-identity"
 import { ThreadMarkChangeSchema, marksNothing } from "@mako/host/contracts/thread-marks"
 import type { HostEvent } from "@mako/host/contracts/host-events-boot"
@@ -119,6 +120,14 @@ try {
 
   const reopened = new ThreadStore(path, { now })
   assert.equal(reopened.markEntry(second.thread)?.status, "done", "the marks outlive the store's closing")
+  const move = MoveIdSchema.parse(randomUUID())
+  reopened.beginMove({ move, thread: second.thread, target: { kind: "cloud", runtime: RuntimeIdSchema.parse(randomUUID()) }, actor: reopened.person() })
+  const markHere = () => reopened.markThread({ operationId: randomUUID(), thread: second.thread, change: { status: "done" }, actor: reopened.person() })
+  assert.throws(markHere, /moved/)
+  assert.ok(!reopened.marks().some(entry => entry.thread === second.thread), "a stale local Done cannot begin cleanup")
+  reopened.release({ operationId: randomUUID(), move, actor: reopened.person() })
+  assert.throws(markHere, /moved/, "even without a listing the retained journal is not the owner")
+  assert.equal(reopened.markEntry(second.thread), undefined, "the last cleanup check rejects a transferred Thread")
   reopened.close()
 
   // The wire's change.

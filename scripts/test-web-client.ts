@@ -3006,7 +3006,10 @@ test("the browser's Settings are the sections a browser reaches, under the deskt
     assert.equal(sectionForLink(sections, old)?.id, now, `${old} opens ${now}`)
 })
 
-test("a phone's held row asks the Thread's owner for its marks, and opening one marked unread asks it to read it, once", async () => {
+test("a phone's held row asks the Thread's owner for its marks, and opening one marked unread asks it to read it, once", async t => {
+  const before = accountListStore.get()
+  t.after(() => accountListStore.set(before))
+
   const { markOnOwner, readOnOwnerWhenOpened } = await import("../src/web-client/thread-marks")
   const calls: Array<{ conversation: string; channel: string; args: unknown[] }> = []
   let refuse = false
@@ -3016,6 +3019,7 @@ test("a phone's held row asks the Thread's owner for its marks, and opening one 
     calls.push({ conversation, channel, args })
   } }) } as never
   const rows = [row(81, { thread: uuid(810), workStatus: "in-progress", workStatusAt: 1 }), row(82, { thread: uuid(820), markedUnread: true }), row(83, { thread: uuid(830) })]
+  accountListStore.set({ phase: "live", rows })
   const listed = () => foldThreads({ rows, devices, quiet: new Map(), waiting: new Map(), archived: [] }).threads
   const thread = (id: number) => listed().find((each) => each.id === uuid(id))!
   askedMarksStore.set({ status: {}, unread: {} })
@@ -3029,6 +3033,16 @@ test("a phone's held row asks the Thread's owner for its marks, and opening one 
   await assert.rejects(markOnOwner(client, thread(810), { status: "done" }), /owner unreachable/)
   assert.equal(shownMarks(thread(810), askedMarksStore.get()).workStatus, "in-progress", "a refused ask puts the rows' word back")
   refuse = false
+
+  await markOnOwner(client, thread(810), { status: "done" })
+  rows[0] = row(81, { thread: uuid(810), listedAt: at(90) })
+  settleAskedMarks(listed())
+  assert.equal(shownMarks(thread(810), askedMarksStore.get()).workStatus, undefined, "a coalesced reopen wins")
+  const stale = thread(810)
+  rows.push(row(84, { thread: uuid(810), runsOn: { kind: "device", deviceId: STUDIO } }))
+  await assert.rejects(markOnOwner(client, thread(810), { status: "done" }), /finish updating/)
+  await assert.rejects(markOnOwner(client, stale, { status: "done" }), /changed/)
+  rows.pop()
 
   // Opened while its rows say it's marked unread: its owner is asked to read it, once however often it's drawn.
   calls.length = 0

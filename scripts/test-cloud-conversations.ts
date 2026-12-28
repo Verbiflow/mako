@@ -2914,7 +2914,8 @@ test("every Session the account lists is listed here, unopened and waking nothin
   const onStudio = (state: ListedState, extra: Partial<ListedSession> = {}) => row(studioConversation, { kind: "device", deviceId: studio }, state, { thread: studioConversation, ...extra })
   const mine = row(randomUUID(), { kind: "device", deviceId: myDevice! }, "working")
   const listeners = new Set<(heard: AccountListHeard | "account-changed") => void>()
-  let answer: SessionListings = { sessions: [inCloud("working"), onStudio("waiting", { waitingOn: "Approve: npm test", workStatus: "done", workStatusAt: 123 }), mine], seq: 5 }
+  const oldTab = row(randomUUID(), mine.runsOn, "idle", { thread: studioConversation, activityAt: "2026-10-20T20:00:00.000Z" })
+  let answer: SessionListings = { sessions: [inCloud("working"), onStudio("waiting", { waitingOn: "Approve: npm test", workStatus: "done", workStatusAt: 123 }), mine, oldTab], seq: 4 }
   let reads = 0
   machine.account.sessionListings = async () => (reads++, answer)
   machine.account.devices = async () => ({ devices: [{ id: studio, name: "Studio" }], current: myDevice! })
@@ -2948,6 +2949,10 @@ test("every Session the account lists is listed here, unopened and waking nothin
   assert.equal(shown(studioConversation)?.waitingFor, "approval", "what it waits for, read once by the account's rule")
   assert.deepEqual([machine.calls.length, studioCalls.length], [0, 0], "listing them called nothing anywhere")
 
+  await assert.rejects(router.route("mako:thread-mark", [randomUUID(), mine.thread, { status: "done" }]), /current computer/, "a local and cloud Session cannot choose an owner by activity")
+  await assert.rejects(router.route("mako:thread-mark", [randomUUID(), studioConversation, { status: "done" }]), /current computer/, "an older local tab must not silently take a Studio Thread")
+  assert.equal(router.listedMarks().length, 0, "conflicting ownership masks both reports")
+  say({ seq: 5, event: { type: "sessions-unlisted", sessions: [oldTab.session] } })
   assert.equal(router.listedMarks().find(mark => mark.thread === studioConversation)?.status, "done")
   assert.equal(told("thread-marks").at(-1).marks[0].status, "done", "open windows hear the same mark")
   const change = [randomUUID(), studioConversation, { status: null }]
@@ -2966,6 +2971,7 @@ test("every Session the account lists is listed here, unopened and waking nothin
   assert.equal(shown(cloudConversation)?.session.status, "running", "a change from before the list read changes nothing")
   say({ seq: 6, event: { type: "sessions-listed", sessions: [onStudio("idle", { title: "Retry the webhooks with backoff" })] } })
   assert.deepEqual([shown(studioConversation)?.session.status, shown(studioConversation)?.waitingOn, shown(studioConversation)?.session.title], ["ready", undefined, "Retry the webhooks with backoff"])
+  assert.deepEqual(router.listedMarks([{ thread: studioConversation, status: "done", statusAt: 1, by: "person", unreadAt: null }]), [], "an owner clear masks an old local Done on reload")
   assert.equal(router.listedMarks().length, 0)
   assert.equal(told("thread-marks").at(-1).marks[0].status, null, "the owner cleared Done")
   const finished = told("live-listed").at(-1).summaries.find((summary: LiveSummary) => summary.session.id === studioConversation)
