@@ -2,7 +2,7 @@ import { hostCommand } from "../base/host-command.js"
 import { windowsAccountFile } from "./windows-account-files.js"
 import { lock } from "proper-lockfile"
 import { z } from "zod"
-import { createHmac, randomBytes, randomUUID } from "node:crypto"
+import { createHash, createHmac, randomBytes, randomUUID } from "node:crypto"
 import { existsSync } from "node:fs"
 import {
   lstat,
@@ -42,6 +42,11 @@ const CredentialJsonSchema = z.string().transform((text, context) => {
 /** Host-only equality token; neither credentials nor an offline token hash crosses IPC. Never given a key: see `KeyTokens`. */
 export function credentialFingerprint(values: readonly (string | null)[]): string {
   return createHmac("sha256", credentialSalt).update(JSON.stringify(values)).digest("hex")
+}
+
+/** Only public provider IDs belong here. A local path, project or email cannot identify a login across devices. */
+export function portableIdentity(harness: string, user: string, scope: string | null): string {
+  return createHash("sha256").update(JSON.stringify([harness, user, scope])).digest("hex")
 }
 
 /**

@@ -26,6 +26,7 @@ import {
   credentialFingerprint,
   loginPending,
   principalFingerprint,
+  portableIdentity,
   clearLoginPending,
   markLoginPending,
   managedAccountHome,
@@ -34,6 +35,7 @@ import {
   ensureSharedLinks,
   jsonFields,
   jwtClaims,
+  type JwtClaims,
   stringValue,
   valueFields,
   writeKeychain,
@@ -254,16 +256,23 @@ function parseCodexAuth(contents: string): CodexAuth {
   return parseCodexAuthValue(value)
 }
 
-/**
- * Who signed in: the email, and the ChatGPT workspace (`account_id`) that tells a personal and a Team one under it apart.
- * A login on an API key has neither: its key's ending names it (`apiKeyLabel`).
- */
+function portablePrincipal(accountId: string | undefined, id: JwtClaims, access: JwtClaims) {
+  // A team has many users. A workspace alone can never identify a pinned login.
+  const workspace = accountId ?? id.workspace ?? access.workspace
+  const user = access.userId ?? id.userId ?? access.subject ?? id.subject
+  if (!workspace?.trim() || !user?.trim() || id.ambiguous || access.ambiguous
+    || [access.workspace, id.workspace].some(value => value && value !== workspace)
+    || (access.userId && id.userId && access.userId !== id.userId)
+    || (access.subject && id.subject && access.subject !== id.subject)) return null
+  return { workspace, user }
+}
+
 /**
  * A login's email, workspace and key label, read from its credentials; signed out when there are none to read and its
  * sessions need OpenAI's (the config names no other provider, and no key is in the environment). Codex lists its
  * models whatever its login, so this is what says it can't run.
  */
-async function accountLogin(dir: string): Promise<Pick<HarnessAccount, "email" | "identity" | "label" | "signedOut">> {
+async function accountLogin(dir: string): Promise<Pick<HarnessAccount, "email" | "identity" | "portableIdentity" | "label" | "signedOut">> {
   try {
     const credentials = await readCodexCredentials(dir)
     // A key in the host's environment doesn't sign it in: no session gets it (`nativeEnv`).
@@ -271,11 +280,13 @@ async function accountLogin(dir: string): Promise<Pick<HarnessAccount, "email" |
     const auth = credentials ? parseCodexAuth(credentials) : {}
     const claims = jwtClaims(auth.idToken)
     const access = jwtClaims(auth.accessToken)
+    const principal = auth.accessToken && portablePrincipal(auth.accountId, claims, access)
     const workspace = auth.accountId ?? claims.workspace ?? access.workspace ?? claims.accountId
     const user = access.userId ?? claims.userId ?? access.subject ?? claims.subject
     const key = credentials && !auth.accessToken ? stringValue(jsonFields(credentials).get("OPENAI_API_KEY")) : undefined
     return {
       ...(claims.email !== undefined && { email: claims.email }),
+      ...(principal && { portableIdentity: portableIdentity("codex", principal.user, principal.workspace) }),
       ...(workspace !== undefined && { identity: user ? "chatgpt:" + JSON.stringify([workspace, user]) : `chatgpt:${workspace}` }),
       ...(key && { label: apiKeyLabel(CODEX_KEY_NAME, key) }),
     }
@@ -802,14 +813,9 @@ export function codexAccountCapability(root: AccountRoot, processes: DiscoveryPr
         const { tokens } = parsed.data
         const access = jwtClaims(tokens.access_token)
         const id = jwtClaims(tokens.id_token)
-        // A team has many users. A workspace alone can never identify a pinned login.
-        const workspace = tokens.account_id ?? id.workspace ?? access.workspace
-        const user = access.userId ?? id.userId ?? access.subject ?? id.subject
-        if (!workspace?.trim() || !user?.trim() || id.ambiguous || access.ambiguous
-          || [access.workspace, id.workspace].some(value => value && value !== workspace)
-          || (access.userId && id.userId && access.userId !== id.userId)
-          || (access.subject && id.subject && access.subject !== id.subject)) return null
-        return { kind: "chain", principal: JSON.stringify([workspace, user]), payload: { auth: parsed.data }, expiresAt: jwtExpiry(tokens.access_token) }
+        const principal = portablePrincipal(tokens.account_id, id, access)
+        if (!principal) return null
+        return { kind: "chain", principal: JSON.stringify([principal.workspace, principal.user]), payload: { auth: parsed.data }, expiresAt: jwtExpiry(tokens.access_token) }
       },
       async writeAccess(name, expected, next) {
         if (!await writableSource(root, "codex", name)) return false

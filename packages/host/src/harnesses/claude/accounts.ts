@@ -35,6 +35,7 @@ import {
   recordAccountHome,
   credentialFingerprint,
   principalFingerprint,
+  portableIdentity,
   readOptionalFile,
   cleanAccountName,
   deleteKeychain,
@@ -168,13 +169,14 @@ export const CLAUDE_SHARED_ENTRIES: readonly SharedEntry[] = [
 ]
 
 /** Who signed in, from the state file: the email, and the organization and account that tell two orgs under it apart. */
-function parseClaudeLogin(contents: string): Pick<HarnessAccount, "email" | "identity"> {
+function parseClaudeLogin(contents: string): Pick<HarnessAccount, "email" | "identity" | "portableIdentity"> {
   const account = valueFields(jsonFields(contents).get("oauthAccount"))
   const email = stringValue(account?.get("emailAddress"))
   const organization = stringValue(account?.get("organizationUuid"))
   const user = stringValue(account?.get("accountUuid"))
   return {
     ...(email !== undefined && { email }),
+    ...(organization?.trim() && user?.trim() && { portableIdentity: portableIdentity("claude", user, organization) }),
     ...((organization ?? user) !== undefined && { identity: `claude:${organization ?? ""}:${user ?? ""}` }),
   }
 }
@@ -347,7 +349,7 @@ function identityDir(dir: string): string {
   return join(dir, "..")
 }
 
-async function accountLogin(dir: string): Promise<Pick<HarnessAccount, "email" | "identity">> {
+async function accountLogin(dir: string): Promise<Pick<HarnessAccount, "email" | "identity" | "portableIdentity">> {
   try {
     return parseClaudeLogin(await readFile(join(dir, ".claude.json"), "utf8"))
   } catch {

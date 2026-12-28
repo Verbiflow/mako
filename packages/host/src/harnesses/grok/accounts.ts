@@ -13,6 +13,7 @@ import type {
 } from "../../contracts/accounts.js"
 import {
   principalFingerprint,
+  portableIdentity,
   credentialFingerprint,
   readOptionalFile,
   jsonFields,
@@ -61,7 +62,8 @@ export function parseGrokAccounts(
   contents: string,
   path: string
 ): HarnessAccount[] {
-  for (const [, value] of jsonFields(contents)) {
+  const logins = jsonFields(contents)
+  for (const [, value] of logins) {
     const fields = valueFields(value)
     const email = stringValue(fields?.get("email"))
     if (email === undefined) continue
@@ -73,6 +75,7 @@ export function parseGrokAccounts(
         harness: "grok",
         name: "default",
         email,
+        ...(logins.size === 1 && user?.trim() && { portableIdentity: portableIdentity("grok", user, team ?? null) }),
         ...((user ?? team) !== undefined && { identity: `xai:${user ?? ""}:${team ?? ""}` }),
         dir: path,
         active: true,
@@ -223,6 +226,7 @@ async function managedAccounts(root: AccountRoot, selection: string | null): Pro
     }
     if (email !== undefined) account.email = email
     if (login?.identity !== undefined) account.identity = login.identity
+    if (login?.portableIdentity) account.portableIdentity = login.portableIdentity
     if (signedIn === undefined) account.signedOut = true
     accounts.push(account)
   }
