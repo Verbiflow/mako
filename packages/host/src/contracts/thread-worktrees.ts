@@ -279,7 +279,7 @@ export interface WorktreeStartPoint {
  */
 export interface WorktreeRetentionSettings {
   mode: "preview" | "packages" | "checkout"
-  /** Quiet days for checkout removal only; finished Threads' packages need no age or Git proof. */
+  /** Quiet days for checkout removal. Older settings can name packages, which now stay in place. */
   days: number
   /** Explicitly kept checkouts are never retired automatically. */
   kept: string[]

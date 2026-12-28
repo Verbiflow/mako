@@ -157,17 +157,16 @@ function scratchChoice(scratch: ThreadScratchSettings): (typeof SCRATCH_CHOICES)
 
 /**
  * Every worktree that's done with, said as one choice: finished Fins' and archived Threads' are retired once clean,
- * pushed and quiet (on unless the person keeps them), and a finished Thread's packages or checkout can go too.
+ * pushed and quiet (on unless the person keeps them), and a finished Thread's checkout can go too.
  */
 const WORKTREE_CHOICES = [
   { value: "keep", label: "Keep all", mode: "preview", finishedFins: false, description: "Nothing is removed by itself; What can go lists what could be." },
-  { value: "retire", label: "Retire Fins' and archived", mode: "preview", finishedFins: true, description: "After the quiet period above, Mako can remove clean, pushed worktrees of finished Fins and archived Threads. The next message restores the checkout." },
-  { value: "packages", label: "Also remove packages", mode: "packages", finishedFins: true, description: "As well, a finished Thread's installed packages go once nothing has its folder open. They come back on the next app start or check." },
+  { value: "retire", label: "Retire Fins' and archived", mode: "preview", finishedFins: true, description: "After the quiet period above, Mako can remove clean, pushed worktrees of finished Fins and archived Threads. Installed packages and ignored files can keep a checkout here." },
   { value: "checkout", label: "Also remove checkouts", mode: "checkout", finishedFins: true, description: "After the quiet period above, Mako can also remove clean, pushed checkouts of finished Threads. Their branches keep every commit." },
 ] as const satisfies ReadonlyArray<{ value: string; label: string; mode: WorktreeRetentionSettings["mode"]; finishedFins: boolean; description: string }>
 
 function worktreeChoice(settings: WorktreeRetentionSettings): (typeof WORKTREE_CHOICES)[number]["value"] {
-  if (settings.mode === "packages" || settings.mode === "checkout") return settings.mode
+  if (settings.mode === "checkout") return settings.mode
   return settings.finishedFins === false ? "keep" : "retire"
 }
 
