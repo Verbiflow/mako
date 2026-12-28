@@ -82,9 +82,9 @@ export class UsageProbes {
     const done = await this.exclusive(file, async () => {
       const last = await this.receipt(file)
       if (last && last.state !== "deferred" && (last.state !== "transferred" || last.grant !== grant)) return false
-      await move()
       if (last?.state !== "transferred")
         await publishFile(file, JSON.stringify({ state: "transferred", grant }), { mode: 0o600 })
+      await move()
       return true
     })
     if (!done) throw new Error("The renewal grant has another owner")

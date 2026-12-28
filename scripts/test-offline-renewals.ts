@@ -12,6 +12,7 @@ import { chainFingerprint } from "@mako/host/harnesses/cloud-sign-in"
 import { CloudSignInSync } from "@mako/host/harnesses/cloud-sign-ins"
 import { codexAccountCapability } from "@mako/host/harnesses/codex/accounts"
 import { DiscoveryProcesses } from "@mako/host/harnesses/discovery-process"
+import { UsageProbes } from "@mako/host/harnesses/usage-probes"
 import { ProviderRegistry } from "@mako/host/harnesses/registry"
 
 const dataRoot = await mkdtemp(join(tmpdir(), "offline-renewal-"))
@@ -108,6 +109,30 @@ try {
   assert.equal(renewals[0]?.state, "staged")
   sync.stop()
   sync = make()
+  const adapter = capability.deviceAccounts!
+  const writeAccess = adapter.writeAccess!
+  for (const afterWrite of [false, true]) {
+    let interrupted = false
+    adapter.writeAccess = async (...args) => {
+      if (afterWrite) assert.ok(await writeAccess.call(adapter, ...args))
+      interrupted = true
+      throw new Error("Stopped during transfer")
+    }
+    try { await sync.check() }
+    finally { adapter.writeAccess = writeAccess }
+    assert.ok(interrupted)
+    sync.stop()
+    const duplicate = new UsageProbes("codex", root)
+    const fingerprint = chainFingerprint(handedOff)
+    assert.ok(await duplicate.held(fingerprint), "both sides of the native write must fence a second profile")
+    let replayed = false
+    await duplicate.read("copy", "old", fingerprint, async () => { replayed = true; return null })
+    assert.equal(replayed, false)
+    assert.equal(renewals[0]?.state, "staged")
+    assert.equal(withdrawals, 0)
+    assert.equal(staged, 1)
+    sync = make()
+  }
   const active = (await sync.check()).offlineRenewals?.[0]
   assert.ok(active?.enabled && !active.pending)
   assert.equal(staged, 1)
