@@ -1467,7 +1467,7 @@ const inputs = {
   "mako:agents-start": () =>
     z.tuple([
       sharedInput1(),
-      z.object({
+      z.strictObject({
         brief: z.object({
           objective: z.string(),
           doneWhen: z.array(z.string()).optional(),

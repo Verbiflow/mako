@@ -4,6 +4,7 @@ import type { Json } from "@mako/protocol"
 import { accountCall, GATEWAY_CLIENT, hostClient, machineCall, NOT_THE_PERSON } from "../base/host-client.js"
 import type { MethodTable } from "../base/methods.js"
 import { toolMeta } from "../contracts/mcp-reach.js"
+import { isStartPlace, START_PLACE_WORDS } from "../contracts/agents.js"
 import type { AgentCaller, AgentRefused, AgentsCancelInput, AgentsNoticeCall, AgentsPlaceInput, ApexFinRelayed, ApexCloudFinRelayed, ApexMailAcked, ApexMailCall } from "../contracts/agents.js"
 import {
   AGENT_TOOLS,
@@ -193,9 +194,17 @@ function builtAgentToolSchema(tool: AgentToolDefinition): z.ZodType {
     const advertised: z.core.JSONSchema._JSONSchema = values ? { type: "string", enum: values } : schema
     return [[field, description && advertised !== true && advertised !== false ? { ...advertised, description } : advertised]]
   })
-  const schema = z.fromJSONSchema({ ...generated, properties: Object.fromEntries(properties), required: generated.required?.filter((field) => asked(field) && field !== "clientKey") })
+  const projected = z.fromJSONSchema({ ...generated, properties: Object.fromEntries(properties), required: generated.required?.filter((field) => asked(field) && field !== "clientKey") })
+  if (!(projected instanceof z.ZodObject)) throw new Error(`${tool.channel}'s MCP schema isn't an object`)
+  let schema = projected
+  if (tool.verb === "start") {
+    // Validate the model's own destination before adding compatibility prefixes or allocating a key.
+    const place = z.string({ error: START_PLACE_WORDS }).refine(isStartPlace, START_PLACE_WORDS).describe(tool.mcp.fields.place!).optional()
+    schema = z.strictObject({ ...schema.shape, place }, {
+      error: issue => issue.code === "unrecognized_keys" ? `Unknown agents_start field(s) ${issue.keys.join(", ")}. ${START_PLACE_WORDS}` : undefined,
+    })
+  }
   if (!advertisedValues.size) return schema
-  if (!(schema instanceof z.ZodObject)) throw new Error(`${tool.channel}'s MCP schema isn't an object`)
   // An aliased field is advertised as its own values alone and still takes its aliases (`AgentToolDefinition.aliases`).
   return schema.extend(Object.fromEntries([...advertisedValues].map(([field, values]) => {
     const accepted = new Set([...values, ...Object.keys(tool.aliases?.[field] ?? {})])
