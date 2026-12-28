@@ -230,6 +230,35 @@ const edgeOf = (r: Run) => r.world.store.edges().of(ThreadIdSchema.parse(r.world
 const noted = (r: Run, label: string) => (r.world.live.snapshot(r.fin())?.blocks ?? []).some((block) => block.type === "event" && block.label === label)
 
 try {
+  {
+    const held = accounts()
+    const choices = [held.claude[0]!, held.claude[1]!, held.codex[0]!].map((row, index) => {
+      row.portableIdentity = "abc"[index]!.repeat(64)
+      const harness = index === 2 ? "codex" : "claude"
+      return { harness, login: "login:" + row.portableIdentity, model: harness + "-model" }
+    })
+    const r = await run("approved", {
+      accounts: held, selected: { claude: "personal" }, person: false,
+      start: { harness: "claude", model: "claude-model" },
+      approval: () => ({ revision: "approved", interchangeable: choices.slice(0, 2), fins: choices.slice(1) }),
+      fin: (turn, end) => {
+        if (turn <= 2) {
+          held.claude[turn - 1]!.spentUntil = RESET
+          if (turn === 2) delete held.claude[0]!.spentUntil
+          end({ limit: { resetsAt: RESET }, fail: LIMIT })
+          return turn === 1 ? "" : "Partly done."
+        }
+        return "Complete."
+      },
+    })
+    assert.ok(!("refused" in r))
+    await until("approved continuation", () => r.finTurns().length === 3)
+    assert.deepEqual(r.world.launches.filter(item => item.conversation === r.fin()).map(item => [item.harness, item.account]),
+      [["claude", "personal"], ["claude", "work"], ["codex", "default"]])
+    assert.equal(r.world.starts.filter(item => item.conversation === r.fin()).at(-1)?.tuning?.model, "codex-model")
+    await r.world.close()
+    console.log("approved logins keep the exact model, then an unattended Fin goes forward once")
+  }
   // At its start: the selected account is at its limit, so the Fin starts there anyway and waits, named or not, with a
   // model or not: Mako picks no other account or harness for it. Its tree's notice offers the person's click.
   for (const start of [{}, { harness: "claude" }, { harness: "claude", model: "claude-model" }]) {

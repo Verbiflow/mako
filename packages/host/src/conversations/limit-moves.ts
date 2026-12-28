@@ -40,6 +40,7 @@ interface LimitMovesDeps {
   movedNote(apex: string, line: string): void
   /** A Fin's entry is read again (`FinRows.entryStale`): its limit notice changed. */
   entryStale(child: string): void
+  local(conversation: string): boolean
   inTurn(conversation: string): boolean
   conversationOf(thread: string): string | undefined
   frontOf(thread: string, started: string): string | undefined
@@ -148,6 +149,7 @@ export class LimitMoves {
     const origin = wait.continues ? requests.find((request) => request.id === wait.continues!.requestId) : wait
     if (!origin || origin.actor?.kind === "person") return
     this.holdLimit(edge, conversation, wait)
+    if (origin.actor) this.automatic(conversation, wait, edge)
   }
 
   /**
@@ -161,8 +163,74 @@ export class LimitMoves {
     if (!store || !requests) return
     const thread = store.journalPlacement(conversation)?.thread
     if (!thread || store.edges().of(thread)) return
-    if (requests.some(waitsOnLimit)) return
+    const wait = requests.find(waitsOnLimit)
+    if (wait) return this.automatic(conversation, wait)
     if (ended && requests.find((request) => request.id === ended)?.status === "completed" && store.finTurn(thread)) store.clearFinTurn(thread)
+  }
+
+  private readonly considered = new WeakSet<NonNullable<LiveRequest["retry"]>>()
+  private readonly deciding = new Map<string, string>()
+
+  /** Only a single local plan hold can move. Landing releases queued work, so a second row needs a person. */
+  private automatic(conversation: string, wait: LiveRequest, edge?: ThreadParent): void {
+    const { live, moves } = this.deps
+    const retry = wait.retry
+    if (!moves || !retry || retry.limit !== "plan" || retry.chosen !== undefined || this.considered.has(retry)) return
+    if (wait.editing || wait.ownerCheck || wait.signIn || wait.accountSwitch || wait.wake || wait.folder || wait.carried || (wait.continues && !wait.continues.auto)) return
+    if (edge && (edge.origin !== "started" || edge.run || edge.remote || edge.placed || !edge.asked.access)) return
+    const store = this.deps.store()
+    const placed = store?.journalPlacement(conversation)
+    const session = live.session(conversation)
+    const model = this.deps.settingsOf(conversation)?.model
+    const tier = this.deps.tierOfConversation(conversation)
+    const account = session && live.pinnedAccount(conversation, session.harness)
+    if (!store || !placed || !session?.cwd || !model || !account || !tier || this.deps.inTurn(conversation)) return
+    const policy = moves.approval()
+    if (!policy || this.deciding.has(conversation)) return
+    const thread = placed.thread
+    const harness = session.harness
+    const mark = live.stopMark(conversation)
+    const binding = live.held(conversation)?.control?.activeBindingId
+    const valid = () => {
+      const current = live.held(conversation)
+      const parent = store.edges().of(thread)
+      return !this.deps.stopped() && this.deps.local(conversation) && live.stopMark(conversation) === mark &&
+        !this.deps.inTurn(conversation) && this.deps.conversationOf(thread) === conversation &&
+        parent?.op === edge?.op && parent?.parent === edge?.parent && parent?.asked.access === edge?.asked.access &&
+        !parent?.remote && !parent?.placed && !parent?.run && parent?.closedAt === undefined &&
+        current?.session.harness === harness && current.session.cwd === session.cwd && current.control?.activeBindingId === binding &&
+        live.pinnedAccount(conversation, harness) === account && this.deps.settingsOf(conversation)?.model === model &&
+        this.deps.tierOfConversation(conversation) === tier && current.requests.includes(wait) && waitsOnLimit(wait) &&
+        !current.requests.some(row => row !== wait && (row.status === "queued" || row.status === "held" || row.status === "dispatching")) &&
+        retry.at > this.deps.now() && (retry.until === undefined || retry.until > this.deps.now())
+    }
+    if (!valid()) return
+    this.considered.add(retry)
+    const claim = namedUuid(`approved:${thread}:${wait.id}:${retry.since}:${retry.at}`)
+    this.deciding.set(conversation, claim)
+    const decide = async () => {
+      const visited = store.finTurn(thread)?.visited ?? []
+      const next = await moves.approved(policy, { harness, account, model }, session.cwd!, tier, !!edge, visited)
+      if (!next || !valid() || !next.valid() || this.deciding.get(conversation) !== claim || this.moving.has(wait.id)) return
+      const cross = next.step.why === "harness"
+      const mode = cross && childMode(this.deps.modes(next.step.harness), tier)
+      if (cross && (!mode || !edge || !childMode(this.deps.modes(next.step.harness), edge.asked.access!) ||
+        childMode(this.deps.modes(next.step.harness), edge.asked.access!)?.id !== mode.id)) return
+      const target = { harness: next.step.harness, account: next.account, tuning: cross ? { model: next.model } : this.deps.settingsOf(conversation), ...(mode && { modeId: mode.id }) }
+      const apex: Apex = { session: edge?.parentSession ?? placed.session, thread: edge?.parent ?? thread, conversation }
+      const turn = store.claimFinMove(thread, claim, this.deps.generation, this.deps.now(), [placeKey({ harness, account }), stepKey(next.step), ...next.visited])
+      if (!turn) return
+      this.moving.add(wait.id)
+      try {
+        await this.moveOn({ thread, edge, apex, tier }, conversation, harness, { limit: undefined, visited },
+          { wait, since: wait.createdAt }, () => {}, { place: stepKey(next.step), automatic: { ...next, target },
+            valid: () => this.deciding.get(conversation) === claim && valid() && next.valid() })
+      } finally {
+        this.moving.delete(wait.id)
+      }
+    }
+    void decide().catch(() => hostWarn("agents", "An approved move could not be verified. The Thread waits.", { thread }))
+      .finally(() => { this.deciding.delete(conversation) })
   }
 
   /**
@@ -187,7 +255,7 @@ export class LimitMoves {
    * waiting request carried there first with the move's words. Mako never decides one by itself. An Apex keeps the words
    * of anything but its own continuation.
    */
-  private async moveOn(mover: Mover, conversation: string, harness: string, spent: Spent, waiting: { wait: LiveRequest; since: number | undefined }, report: () => void, chosen: { place: string; valid(): boolean }): Promise<boolean | undefined> {
+  private async moveOn(mover: Mover, conversation: string, harness: string, spent: Spent, waiting: { wait: LiveRequest; since: number | undefined }, report: () => void, chosen: { place: string; valid(): boolean; automatic?: { step: FallbackStep; spent: FallbackAccount; target: ThreadTarget; label: string } }): Promise<boolean | undefined> {
     const { thread, edge, apex, tier } = mover
     const { limit, visited } = spent
     const wait = waiting.wait
@@ -200,14 +268,15 @@ export class LimitMoves {
     let moved = false
     try {
       const pinned = this.deps.live.pinnedAccount(conversation, harness)
-      const accounts = await moves.accounts(harness, pinned, true)
+      const auto = chosen.automatic
+      const accounts = auto ? [auto.spent] : await moves.accounts(harness, pinned, true)
       const from = accounts.find((account) => account.name === pinned) ?? accounts.find((account) => account.active)
       // The harness's own word for the limit, the words it refused with, or the account's reading has to say it ran out.
       if (!limit && wait.retry?.cause !== "rate-limited" && !from?.spent) return
       const session = this.deps.live.session(conversation)
       const model = this.deps.settingsOf(conversation)?.model
       const place: FinPlace = { harness, ...(from && { account: from.name }), ...(model && { model }) }
-      const order = await moves.order({ from: place, when: "mid-run", tier, ...(session?.cwd && { cwd: session.cwd }), visited, accounts })
+      const order = auto ? { steps: [auto.step] } : await moves.order({ from: place, when: "mid-run", tier, ...(session?.cwd && { cwd: session.cwd }), visited, accounts })
       const now = this.deps.now()
       const until = limit?.resetsAt ?? wait.retry?.until ?? from?.spent?.until ?? undefined
       const label = (name: string) => this.deps.harnessLabel(name)
@@ -215,16 +284,19 @@ export class LimitMoves {
       if (!step || !chosen.valid()) return
       const window = from && await moves.window(harness, from.name, model, until)
       const move: FinMove = { step, from: { harness, ...(from && { account: from.label }) }, ...(until !== undefined && { until }), ...(window && { window }) }
-      const where = movedWords(move, label, now).to.slice(CONTINUED_ON.length)
       const words = movedWords(move, label, now)
+      if (auto) {
+        words.why = `automatic fallback after ${from?.label ?? label(harness)} ran out`
+        if (step.why === "harness") words.to += ` (${auto.label}, ${auto.target.tuning?.model})`
+      }
+      const where = words.to.slice(CONTINUED_ON.length)
       const line = `${words.to}: ${words.why}`
-      // The person's click: theirs, as any move they make is.
-      const actor: Actor | undefined = undefined
-      const target = await this.targetOf(step, apex, tier, session?.cwd)
+      const actor: Actor | undefined = auto ? { kind: "service", name: "auto-continue" } : undefined
+      const target = auto?.target ?? await this.targetOf(step, apex, tier, session?.cwd)
       // What Mako says of the move goes on what's its to word: a Fin's waiting message, or a continuation of anyone's.
       // Never a digest, which is its Fins' reports, whatever failed under it.
       let said: string | undefined
-      if (!wait.digest && (edge || wait.continues)) {
+      if (!auto && !wait.digest && (edge || wait.continues)) {
         const checkout = session?.cwd ? await checkoutSince(session.cwd, waiting.since ?? now) : []
         const text = finMovedText({ from: from ? `${label(harness)} (${from.label})` : label(harness), to: words.to, why: words.why, session: step.why === "harness" ? "handed-over" : "same", checkout })
         // A message the harness never took goes on with its own words beneath the move's.
@@ -245,7 +317,7 @@ export class LimitMoves {
       if (!decided() || (said !== undefined && !worded)) return retire("what it was decided on no longer holds")
       const id = namedUuid(`moved:${claimed}:${stepKey(step)}`)
       const first = edge || wait.continues ? wait.id : undefined
-      const snapshot = await this.deps.continueOn(conversation, { kind: "move", move: { id, to: target, ...(first && { first }), unlessStopped: true } }, actor, decided)
+      const snapshot = await this.deps.continueOn(conversation, { kind: "move", move: { id, to: target, ...(auto && { exactModel: target.tuning?.model }), ...(first && { first }), unlessStopped: true } }, actor, decided)
       if (this.deps.stopped()) return
       if (!snapshot) return retire("what it was decided on no longer holds")
       const switching = snapshot.control?.transfers.some((transfer) => transfer.input.id === id && unsettled(transfer))
@@ -255,7 +327,7 @@ export class LimitMoves {
       const rerouted = edge && (store.rerouteEdge(edge.child, { from: harness, ...(until !== undefined && { until }), ...(from && { account: from.label }), ...(window && { window }), to: step, at: now, line }) ?? edge)
       moved = store.finishFinMove(thread, this.deps.generation, { visited: [placeKey(place), stepKey(step)] })
       // The way back, offered once the place it left has room: at its reset, or at the first reading with room.
-      this.keepBack(thread, { harness, ...(step.why === "account" && from && { account: from.name }), ...(model && { model }), words: backWords(step, harness, from, label), to: stepKey(step), until: until ?? now })
+      this.keepBack(thread, { harness, ...((auto || step.why === "account") && from && { account: from.name }), ...(model && { model }), words: backWords(step, harness, from, label), to: stepKey(step), until: until ?? now })
       if (edge) this.deps.movedNote(edge.parent, `"${edge.name}" ${line.charAt(0).toLowerCase()}${line.slice(1)}.`)
       // Its Apex's transcript says it too, where the person reads the Shiver, as a line of its own.
       const apexConversation = edge && this.deps.frontOf(edge.parent, edge.parentSession)
@@ -519,7 +591,9 @@ export class LimitMoves {
       const held = this.noticeWaits(conversation, choice.notice)
       let moved = false
       for (const item of held) {
-        if (!choice.waits.some(wait => wait.thread === item.edge.child && wait.request === item.wait.id) || this.moving.has(item.wait.id)) continue
+        if (!choice.waits.some(wait => wait.thread === item.edge.child && wait.request === item.wait.id)) continue
+        this.deciding.delete(item.conversation)
+        if (this.moving.has(item.wait.id)) continue
         const valid = () => this.noticeWaits(conversation, choice.notice).some(current => current.edge.op === item.edge.op && current.edge.parent === item.edge.parent && current.edge.child === item.edge.child && current.wait.id === item.wait.id && current.mark === item.mark)
         if (!valid()) continue
         const claim = `person:${id}:${item.wait.id}`
@@ -551,6 +625,7 @@ export class LimitMoves {
    * offered back (`backPlace`), never taken back by itself.
    */
   async continueAt(conversation: string, id: string, place?: string): Promise<boolean> {
+    this.deciding.delete(conversation)
     const mark = this.deps.live.stopMark(conversation)
     const found = await this.threadPlaces(conversation)
     const next = found && (place === undefined ? found.places[0] : found.places.find(each => stepKey(each.step) === place))
@@ -571,6 +646,7 @@ export class LimitMoves {
    * the conversation handed over. The transcript says "Running on work".
    */
   async switchAccount(conversation: string, id: string, account: string): Promise<boolean> {
+    this.deciding.delete(conversation)
     const session = this.deps.live.session(conversation)
     const moves = this.moves
     if (!session || !moves || this.deps.inTurn(conversation)) return false

@@ -1609,11 +1609,14 @@ export class ThreadStore {
    * Claims the move for `wait` for host generation `owner`: refused (undefined) when the turn moved for it already or
    * a newer host holds a move; an older host's claim, left by an exit, gives way. The turn as claimed.
    */
-  claimFinMove(child: string, wait: string, owner: number, at: number): FinTurn | undefined {
+  claimFinMove(child: string, wait: string, owner: number, at: number, reserve?: readonly string[]): FinTurn | undefined {
     return this.write(() => {
       const turn = this.finTurn(child) ?? { visited: [], handled: [] }
       if (turn.handled.includes(wait) || (turn.moving && turn.moving.owner > owner)) return undefined
-      const next: FinTurn = { ...turn, moving: { owner, wait, at } }
+      // Reserve automatic visits before switching. Even a crash between landing and recording the
+      // transcript must not send this turn back. A failed reservation still leaves manual moves open.
+      if (reserve && (turn.moving || turn.visited.length + reserve.length > 64)) return undefined
+      const next: FinTurn = { ...turn, ...(reserve && { visited: [...new Set([...turn.visited, ...reserve])] }), moving: { owner, wait, at } }
       this.sql("INSERT INTO fin_moves (child_thread, record) VALUES (?, ?) ON CONFLICT (child_thread) DO UPDATE SET record = excluded.record").run(child, JSON.stringify(next))
       return next
     })

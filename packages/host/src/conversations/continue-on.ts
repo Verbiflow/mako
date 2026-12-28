@@ -27,6 +27,7 @@ export interface ThreadMove {
   first?: string
   /** It yields to a Stop: an automatic move sets this, and is declined while the Stop's latch stands. */
   unlessStopped?: true
+  exactModel?: string
 }
 
 /** A reply to one of a conversation's dormant bindings: the person going back to a session they left. */
@@ -104,6 +105,7 @@ export function continueOn(deps: ContinueOnDeps): ContinueOn {
       const withTuning = { tuning }
       if (continuation.kind === "move") {
         const { move } = continuation
+        if (move.exactModel && tuning?.model !== move.exactModel) return undefined
         return live.moveOn(id, { ...move, to: { ...move.to, ...withTuning } }, stays(before?.harness, move.to), actor, () => !stoppedSince() && (stillDecided?.() ?? true))
       }
       // What Mako decided yields to the Stop. What someone asked for was asked first: it's accepted, and the Stop holds it.

@@ -1,3 +1,5 @@
+import { autoResetFor } from "../contracts/reset-credits.js"
+import { scopeCovers } from "../contracts/limit-cooldown.js"
 import { FIN_LOGIN_PREFIX, finLoginName } from "../contracts/fin-tuning.js"
 import { AccountRenewals } from "./account-renewals.js"
 import { listConnectionModels } from "./model-connections.js"
@@ -287,6 +289,30 @@ export class HarnessAccounts {
     const entries = await this.capabilityAccounts(capability, choice.startsWith(FIN_LOGIN_PREFIX) ? "fin" : undefined)
     const name = choice.startsWith(FIN_LOGIN_PREFIX) ? finLoginName(entries, choice) : choice
     return entries.some((entry) => entry.name === name && usableAccount(entry)) ? name : undefined
+  }
+
+  readonly pendingResets = new Map<string, Promise<void>>()
+  private accountGeneration = 0
+
+  /** Automatic moves require positive plan evidence on both sides. A cooldown alone can be a throttle. */
+  async verifyLimitAccount(harness: string, account: string, login: string, model: string, source: boolean, resets: boolean): Promise<(() => boolean) | undefined> {
+    const generation = this.accountGeneration
+    if (this.machine || isApiKeyAccount(account) || this.underWay.has(harness)) return
+    if (await this.finLoginName(harness, login) !== account) return
+    const key = `${harness}\0${account}`
+    await this.pendingResets.get(key)
+    const usage = await this.usage.read(harness, account)
+    const cooldown = await this.cooldowns.holding(harness, account, model)
+    if (usage.status !== "ok" || !usage.windows.some(window => scopeCovers(window.scope, model))) return
+    if (await this.finLoginName(harness, login) !== account) return
+    const valid = () => {
+      if (this.pendingResets.has(key) || this.accountGeneration !== generation || this.underWay.has(harness) || this.usage.heldOf(harness, account)?.usage !== usage) return false
+      const now = Date.now()
+      const spent = spentUntil(usage, now, model)
+      if (!source) return !spent && !cooldown
+      return !!spent && !(resets && autoResetFor(usage, now, model))
+    }
+    return valid() ? valid : undefined
   }
 
   /** A move can pin the CLI login even when another account is selected. */
@@ -1092,6 +1118,7 @@ export class HarnessAccounts {
    * every pin, so it sets `all` before it reads the profiles under the lease.
    */
   changing<T>(provider: string, account: string | null, run: () => Promise<T>, all = false): Promise<T> {
+    this.accountGeneration++
     const task = this.mutate(provider, async () => {
       this.revisions.forget(provider)
       try {

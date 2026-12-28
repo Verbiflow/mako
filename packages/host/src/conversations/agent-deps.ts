@@ -1,3 +1,4 @@
+import type { LimitApproval } from "../contracts/limit-policy.js"
 import type { GlobalInstructionFile } from "../contracts/cloud-global-instructions.js"
 import type { LastSleep } from "../base/machine-sleep.js"
 import type { CloudPlacement } from "../contracts/cloud-placement.js"
@@ -157,6 +158,8 @@ export interface AgentsDeps {
   accountContinuation?(harness: string): AccountContinuation | undefined
   /** When a plan runs out mid-work (`RunOut`, Settings › Models); absent, ask. */
   runOut?(): RunOut
+  limitApproval?(): LimitApproval
+  verifyLimitAccount?(harness: string, account: string, login: string, model: string, source: boolean): Promise<(() => boolean) | undefined>
   budget?: Partial<TreeBudget>
   /** The host is closing its conversations to quit, restart or update: what waits is the next host's to start. */
   exiting?(): boolean

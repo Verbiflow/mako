@@ -1,3 +1,5 @@
+import type { AgentsDeps } from "./agent-deps.js"
+import type { LimitApproval } from "../contracts/limit-policy.js"
 import { hostWarn } from "../base/host-log.js"
 import { errorMessage } from "../base/error-message.js"
 import type { AccessTier } from "../contracts/access.js"
@@ -8,8 +10,12 @@ import { fallbackOrder, fallbackSpent, placeKey, type AccountContinuation, type 
 interface FinMovesDeps {
   /** When a plan runs out mid-work (Settings › Models): wait or ask; an older build's continue reads ask. */
   runOut(): RunOut
+  approval: AgentsDeps["limitApproval"]
+  verify: AgentsDeps["verifyLimitAccount"]
+  login: AgentsDeps["finLoginName"]
+  choices: AgentsDeps["finChoices"]
   /** The harness's accounts in the person's order; `on` is the one the Fin runs on, `all` reads every one's room. */
-  accounts(harness: string, on?: string, all?: boolean): Promise<readonly FallbackAccount[]>
+  accounts(harness: string, on?: string, all?: boolean, model?: string): Promise<readonly FallbackAccount[]>
   /** The limit `account` is out on, as every line names it ("5-hour limit", `HarnessAccounts.limitWindow`). */
   window?(harness: string, account: string, model?: string, until?: number): Promise<string | undefined>
   /** The person's model connections as `harness`'s declared routes take them. */
@@ -62,6 +68,64 @@ export class FinMoves {
       return this.deps.runOut() === "wait" ? "wait" : "ask"
     } catch {
       return "ask"
+    }
+  }
+
+  approval(): LimitApproval | undefined {
+    const policy = this.deps.approval?.()
+    return policy && (policy.interchangeable.length || policy.fins.length) ? policy : undefined
+  }
+
+  /** Only named logins participate. The source must itself belong to each rule that could move it. */
+  async approved(policy: LimitApproval, from: Required<FinPlace>, cwd: string, tier: AccessTier, fin: boolean, visited: readonly string[]) {
+    const { login, verify, choices, continuation, harnesses, fits, accounts } = this.deps
+    if (!login || !verify || !choices || !continuation(from.harness) || continuation(from.harness)?.kind === "unsupported") return
+    const pool = policy.interchangeable.filter(item => item.harness === from.harness)
+    const route = fin ? policy.fins : []
+    const sources = [...pool, ...route.filter(item => item.harness === from.harness && item.model === from.model)]
+    let source: string | undefined
+    for (const item of sources) {
+      if (await login(from.harness, item.login) === from.account) {
+        source = item.login
+        break
+      }
+    }
+    if (!source) return
+    const exact = async (harness: string, account: string, model: string) => {
+      const catalog = await choices(harness, cwd, account)
+      return catalog.models.filter(entry => entry.id === model && !entry.unavailable).length === 1 &&
+        !(await this.deps.connections?.(harness))?.some(connection => connection.models.some(entry => entry.harnessModel === model))
+    }
+    if (!await exact(from.harness, from.account, from.model)) return
+    const sourceValid = await verify(from.harness, from.account, source, from.model, true)
+    if (!sourceValid) return
+    const own = await accounts(from.harness, from.account, true, from.model)
+    const spent = own.find(entry => entry.name === from.account)
+    if (!spent?.spent || spent.unusable || spent.unread) return
+    const start = route.findIndex(item => item.harness === from.harness && item.login === source && item.model === from.model)
+    const later = start < 0 ? [] : route.slice(start + 1).filter(item => item.harness !== from.harness && harnesses().includes(item.harness))
+    const steps = fallbackOrder({
+      from, when: "mid-run", on: true, visited, accounts: pool.some(item => item.login === source) ? own : [],
+      continuation: continuation(from.harness), connections: [],
+      harnesses: later.map(({ harness }) => ({ harness, fits: fits(harness, tier), signedIn: true, spent: false })),
+    })
+    for (const step of steps) {
+      if (step.why === "connection") continue
+      const harness = step.harness
+      const cross = step.why === "harness"
+      const next = cross ? later.find(item => item.harness === harness) : undefined
+      const model = next?.model ?? from.model
+      for (const item of next ? [next] : pool) {
+        if (item.login === source || visited.includes(item.login)) continue
+        const account = await login(harness, item.login)
+        if (!account || (step.why === "account" && account !== step.account) || visited.includes(placeKey({ harness, account }))) continue
+        const target = (cross ? await accounts(harness, account, true, model) : own).find(entry => entry.name === account)
+        if (!target || target.unread || target.unusable || target.spent || !await exact(harness, account, model)) continue
+        const targetValid = await verify(harness, account, item.login, model, false)
+        if (!targetValid || !sourceValid()) continue
+        return { step, spent, account, model, label: target.label, visited: [source, item.login, placeKey({ harness, account })],
+          valid: () => sourceValid() && targetValid() && this.approval()?.revision === policy.revision }
+      }
     }
   }
 

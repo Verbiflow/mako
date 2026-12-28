@@ -286,6 +286,7 @@ export interface WorldOptions {
   /** The person's model connections as each harness's routes take them. */
   connections?: Partial<Record<string, FallbackConnection[]>>
   /** When a plan runs out (`RunOut`), as it stands when read; absent, continue. */
+  approval?: AgentsDeps["limitApproval"]
   runOut?: () => RunOut
   /** Runs as a harness's catalog is read for a Fin, before it answers: a hand-off's preparation reads it. */
   readingChoices?: (harness: string) => Promise<void> | void
@@ -539,6 +540,14 @@ export class AgentsWorld {
         limitWindow: async (harness: string, account: string) => this.options.accounts?.[harness]?.find((each) => each.name === account)?.window,
         connections: async (harness: string) => this.options.connections?.[harness] ?? [],
         accountContinuation: (harness: string) => this.options.continuation?.[harness] ?? { kind: "resumes" as const, via: "Scripted model" },
+        ...(this.options.approval && {
+          limitApproval: this.options.approval,
+          verifyLimitAccount: async (harness, name, login, model, source) => () => {
+            const entries = this.options.accounts?.[harness] ?? []
+            const row = entries.find(entry => entry.name === name)
+            return finLoginName(entries, login) === name && (row?.spentUntil !== undefined && (!row.spentModel || row.spentModel === model)) === source
+          },
+        }),
         ...(this.options.runOut && { runOut: this.options.runOut }),
       }),
       ...(this.options.now && { now: this.options.now }),
