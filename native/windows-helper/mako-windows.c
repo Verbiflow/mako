@@ -16,7 +16,7 @@
 //                                        was named, every folder and link on the way beyond anyone else's repointing,
 //                                        deleting or renaming. Prints "trusted <real path> <volume serial>:<file index>"
 //                                        or "untrusted <why>".
-//   mako-windows publish <from> <to>    move without replacement or cross-volume copying. Prints zero or the Win32 error.
+//   mako-windows publish-at             verify both identities and rename relative to the pinned parent, after host approval.
 //   mako-windows holders <path>         the processes with the file at <path> open, as Windows' Restart Manager knows
 //                                        them: "holder <pid>" a line, then "done". Short of a whole answer it prints
 //                                        "failed <step> <error>" and exits 1, so no part of a list reads as all of it.
@@ -708,14 +708,65 @@ static int machine(void) {
   return 0;
 }
 
+// The Win32 path-only move can follow a replaced junction. Name the source by its handle
+// and the destination relative to the verified directory handle. ReplaceIfExists stays zero.
+typedef struct { ULONG_PTR status; ULONG_PTR information; } RenameStatus;
+typedef LONG (NTAPI *SetInformation)(HANDLE, RenameStatus *, void *, ULONG, ULONG);
+typedef ULONG (NTAPI *DosError)(LONG);
+
+static BOOL matches_entry(HANDLE handle, const wchar_t *volume, const wchar_t *index) {
+  BY_HANDLE_FILE_INFORMATION info;
+  if (!GetFileInformationByHandle(handle, &info)) return FALSE;
+  ULONGLONG id = ((ULONGLONG)info.nFileIndexHigh << 32) | info.nFileIndexLow;
+  return id && id == _wcstoui64(index, NULL, 10) && info.dwVolumeSerialNumber == _wcstoui64(volume, NULL, 10);
+}
+
+static DWORD publish_at(wchar_t **args) {
+  HMODULE nt = GetModuleHandleW(L"ntdll.dll");
+  SetInformation assign = nt ? (SetInformation)(void *)GetProcAddress(nt, "NtSetInformationFile") : NULL;
+  DosError convert = nt ? (DosError)(void *)GetProcAddress(nt, "RtlNtStatusToDosError") : NULL;
+  if (!assign || !convert) return ERROR_NOT_SUPPORTED;
+  const wchar_t *leaf = args[2];
+  if (!*leaf || wcspbrk(leaf, L"/\\:") || !wcscmp(leaf, L".") || !wcscmp(leaf, L"..")) return ERROR_INVALID_NAME;
+  DWORD share = FILE_SHARE_READ | FILE_SHARE_WRITE;
+  HANDLE parent = CreateFileW(args[1], FILE_TRAVERSE | FILE_READ_ATTRIBUTES, share, NULL, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, NULL);
+  if (parent == INVALID_HANDLE_VALUE) return GetLastError();
+  HANDLE source = CreateFileW(args[0], DELETE | FILE_READ_ATTRIBUTES, share, NULL, OPEN_EXISTING,
+    FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, NULL);
+  DWORD result = ERROR_INVALID_DATA;
+  if (source == INVALID_HANDLE_VALUE) result = GetLastError();
+  else {
+    if (matches_entry(source, args[3], args[4]) && matches_entry(parent, args[5], args[6])) {
+      DWORD bytes = (DWORD)(wcslen(leaf) * sizeof(wchar_t));
+      DWORD size = (DWORD)sizeof(FILE_RENAME_INFO) + bytes;
+      FILE_RENAME_INFO *name = (FILE_RENAME_INFO *)HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, size);
+      if (!name) result = ERROR_OUTOFMEMORY;
+      else {
+        name->RootDirectory = parent;
+        name->FileNameLength = bytes;
+        memcpy(name->FileName, leaf, bytes);
+        RenameStatus outcome = { 0, 0 };
+        LONG status = assign(source, &outcome, name, size, 10 /* FileRenameInformation */);
+        result = status == 0 ? ERROR_SUCCESS : convert(status);
+        HeapFree(GetProcessHeap(), 0, name);
+      }
+    }
+    CloseHandle(source);
+  }
+  CloseHandle(parent);
+  return result;
+}
+
 int wmain(int argc, wchar_t **argv) {
   if (argc == 2 && wcscmp(argv[1], L"watch-network") == 0) return watch_network();
   // Paths go out as UTF-8, whatever the console's code page.
   if (argc >= 4 && wcscmp(argv[1], L"run-in-job") == 0) return run_in_job();
   _setmode(_fileno(stdout), _O_U8TEXT);
-  if (argc == 4 && wcscmp(argv[1], L"publish") == 0) {
-    DWORD result = MoveFileExW(argv[2], argv[3], 0) ? ERROR_SUCCESS : GetLastError();
-    wprintf(L"%lu\n", result);
+  if (argc == 9 && wcscmp(argv[1], L"publish-at") == 0) {
+    wprintf(L"!");
+    fflush(stdout);
+    if (getchar() != '!') return 2;
+    wprintf(L"%lu\n", publish_at(argv + 2));
     return 0;
   }
   if (argc >= 2 && wcscmp(argv[1], L"sid") == 0) return print_sid();
@@ -733,6 +784,6 @@ int wmain(int argc, wchar_t **argv) {
     for (int at = 2; at < argc; at++) trusted(argv[at]);
     return 0;
   }
-  fwprintf(stderr, L"usage: mako-windows sid | machine | publish <from> <to> | holders <path> | secure-pipe <pipe>... | trusted <path>... | trusted -\n");
+  fwprintf(stderr, L"usage: mako-windows sid | machine | publish-at <from> <parent> <leaf> <source-dev> <source-ino> <parent-dev> <parent-ino> | holders <path> | secure-pipe <pipe>... | trusted <path>... | trusted -\n");
   return 2;
 }

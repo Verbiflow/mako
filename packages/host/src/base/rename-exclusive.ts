@@ -6,7 +6,7 @@ import { getSystemErrorName } from "node:util"
 import { renameExclusiveMac } from "@mako/lazy/clone-file"
 import { onLinux, onMac, onWindows } from "./platform.js"
 import { windowsHelper } from "./windows-helper.js"
-import { windowsPowerShell } from "./system-tools.js"
+import { endChildInput } from "@mako/sessions/child-input"
 
 // AT_FDCWD and RENAME_NOREPLACE. Never fall back to mv, which can check then replace.
 const linux = `import ctypes, os, sys
@@ -22,33 +22,18 @@ else:
     result = move(-100, os.fsencode(sys.argv[1]), -100, os.fsencode(sys.argv[2]), 1)
     print(ctypes.get_errno() if result else 0)`
 
-// Neither MOVEFILE_REPLACE_EXISTING nor MOVEFILE_COPY_ALLOWED. Keep path data out of the command.
-const windows = `$ErrorActionPreference = 'Stop'
-Add-Type -Name Native -Namespace Carry -MemberDefinition @'
-[System.Runtime.InteropServices.DllImport("kernel32.dll", CharSet=System.Runtime.InteropServices.CharSet.Unicode, SetLastError=true, ExactSpelling=true)]
-private static extern bool MoveFileExW(string source, string destination, uint flags);
-public static int Publish(string source, string destination) {
-  return MoveFileExW(source, destination, 0) ? 0 : System.Runtime.InteropServices.Marshal.GetLastWin32Error();
-}
-'@
-[Carry.Native]::Publish($env:MAKO_MOVE_FROM, $env:MAKO_MOVE_TO)`
-
-// Only the old helper's explicit usage refusal proves it never attempted a move.
-async function windowsMove(from: string, to: string): Promise<string> {
+// An older helper must never receive permission to move. A single ready byte
+// keeps capability negotiation and execution in the same process.
+async function windowsMove(from: string, to: string, source: BigIntStats, parent: BigIntStats): Promise<string> {
   const helper = windowsHelper()
-  if (helper) {
-    try {
-      return (await hostCommand(helper, ["publish", from, to], { windowsHide: true })).stdout.trim()
-    } catch (error) {
-      if (!(error instanceof Error && "code" in error && error.code === 2 && "stderr" in error &&
-        String(error.stderr).startsWith("usage: mako-windows sid | machine | holders "))) throw error
-    }
-  }
-  const { stdout } = await hostCommand(windowsPowerShell(), ["-NoProfile", "-NonInteractive", "-Command", windows], {
-    windowsHide: true,
-    env: { ...process.env, MAKO_MOVE_FROM: from, MAKO_MOVE_TO: to },
-  })
-  return stdout.trim()
+  if (!helper) return "50"
+  const command = hostCommand(helper, [
+    "publish-at", toNamespacedPath(resolve(from)), toNamespacedPath(dirname(resolve(to))), basename(to),
+    String(source.dev), String(source.ino), String(parent.dev), String(parent.ino),
+  ], { windowsHide: true })
+  command.child.stdout?.once("data", (chunk: string) => endChildInput(command.child, chunk === "!" ? "!\n" : ""))
+  const { stdout } = await command
+  return stdout.startsWith("!") ? stdout.slice(1).trim() : ""
 }
 
 /** Move one staged entry on the same volume. Missing helpers or filesystem support leave it unpublished. */
@@ -65,9 +50,10 @@ export async function renameExclusive(from: string, to: string, source?: BigIntS
     if (result === "0") return
     if (result !== "ENOTSUP") code = /^\d+$/.test(result) ? getSystemErrorName(-Number(result)) : "EIO"
   } else if (onWindows()) {
-    const result = await windowsMove(toNamespacedPath(resolve(from)), toNamespacedPath(resolve(to)))
+    const result = await windowsMove(from, to, expected, parent)
     if (result === "0") return
     switch (result) {
+      case "50": code = "ENOTSUP"; break
       case "80":
       case "183": code = "EEXIST"; break
       case "17": code = "EXDEV"; break
