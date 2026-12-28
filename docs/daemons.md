@@ -145,8 +145,12 @@ same Session. Each byte range must match the new manifest
 by position and hash. The new view reads its own header and indexes only the tail on
 open. A window paging back through the previous view keeps its original lines.
 After downloading, the reader checks whether the old manifest survived. If eviction
-took it, the reader writes back the bytes it holds before publishing. Other manifest
-changes in that reader wait for this step. Network reads remain concurrent. A newer demand supersedes an outstanding
+took it, the reader writes back the bytes it holds before publishing. Other Sessions can publish
+while those writes run. The reader tracks chunks removed by intervening evictions
+and rewrites any it holds before committing the manifest, with eviction excluded
+during that final step. Each save takes its place before yielding to another open,
+so a slow restore finishing last cannot displace a newer open. A scan records its order
+and read time when it receives the head, then waits for any save of the same Session. Network reads remain concurrent. A newer demand supersedes an outstanding
 background check, including one that falls back to its old copy offline.
 Even when several opens
 share a timestamp, the reader holds at most three views in memory and keeps

@@ -498,6 +498,109 @@ test("an eviction while a newer page downloads cannot strand the shared prefix o
   assert.deepEqual(await restarted.read(), await next.read())
 })
 
+function restoreFixture(firstSize, now = () => 1) {
+  const store = new MemoryCopyStore()
+  const bodies = new Map()
+  const chunk = value => {
+    const body = Buffer.from(JSON.stringify(value) + "\n")
+    const hash = createHash("sha256").update(body).digest("hex")
+    bodies.set(hash, { hash, body, codec: 0, size: body.length })
+    return hash
+  }
+  const shared = chunk(turn(1))
+  const remote = {
+    head: async (_provider, nativeId) => {
+      const header = chunk({ copy: 1, harness: "claude", nativeId, translator: "t", total: 1, stamp: "one", at: 1 })
+      const chunks = header + (nativeId === "other" ? chunk(turn(2)) : shared)
+      const size = nativeId === "second" ? 64 * 1024 * 1024 : nativeId === "first" ? firstSize : 5000
+      return { through: 1, units: [{ key: "session.copy", versions: [{ kind: "replace", size, chunks }] }] }
+    },
+    readChunks: async hashes => hashes.map(hash => bodies.get(hash)),
+  }
+  const create = () => new CopyReader({ store, now, remote: () => remote, decode: frame => frame, digest: async body => createHash("sha256").update(body).digest("hex") })
+  return { store, remote, create }
+}
+
+test("a queued scan cannot take offline space from a later open", async () => {
+  const { store, create } = restoreFixture(64 * 1024 * 1024)
+  const reader = create()
+  const started = Promise.withResolvers()
+  const resume = Promise.withResolvers()
+  const keep = store.keepManifest.bind(store)
+  store.keepManifest = async (...args) => {
+    store.keepManifest = keep
+    started.resolve()
+    await resume.promise
+    await keep(...args)
+  }
+  const first = reader.open("studio", "claude", "first")
+  await started.promise
+  const scan = reader.scan("studio", "claude", "second")
+  const last = reader.open("studio", "claude", "other")
+  // Let the in-memory scan and open both queue behind the first save.
+  await new Promise(resolve => setImmediate(resolve))
+  resume.resolve()
+  await Promise.all([first, scan, last])
+  assert.deepEqual((await store.manifests()).map(([key]) => key), ["studio\nclaude\nother"])
+})
+
+async function interleavedRestore(firstSize, { scanDuringRestore = false } = {}) {
+  let clock = 1
+  const { store, remote, create } = restoreFixture(firstSize, () => clock)
+  const reader = create()
+  const open = name => reader.open("studio", "claude", name, { fresh: true })
+  await open("first")
+  await open("second")
+  const started = Promise.withResolvers()
+  const resume = Promise.withResolvers()
+  const keep = store.keepChunks.bind(store)
+  store.keepChunks = async chunks => {
+    store.keepChunks = keep
+    await keep(chunks)
+    started.resolve()
+    await resume.promise
+  }
+  const restoring = open("first")
+  await started.promise
+  const scan = scanDuringRestore ? reader.scan("studio", "claude", "first") : undefined
+  // Let the scan read its head and wait on the save of the same Session.
+  if (scan) {
+    await new Promise(resolve => setImmediate(resolve))
+    clock++
+  }
+  // All other operations, including hashing, complete within this turn.
+  const other = await Promise.race([open("other"), new Promise(resolve => setImmediate(resolve))])
+  resume.resolve()
+  assert.ok(other, "the unrelated open waited behind the restore")
+  assert.deepEqual((await other.read()).entries, [turn(2)])
+  await Promise.all([restoring, scan])
+  remote.head = remote.readChunks = async () => { throw new Error("offline") }
+  return { store, restart: name => create().open("studio", "claude", name) }
+}
+
+test("a late restoration cannot displace the more recent open offline, even when clocks tie", async () => {
+  const { store, restart } = await interleavedRestore(64 * 1024 * 1024)
+  assert.deepEqual((await store.manifests()).map(([key]) => key), ["studio\nclaude\nother"])
+  assert.deepEqual((await (await restart("other")).read()).entries, [turn(2)])
+})
+
+test("a scan waiting for its own restore cannot evict a later open offline", async () => {
+  const { restart } = await interleavedRestore(64 * 1024 * 1024, { scanDuringRestore: true })
+  assert.deepEqual((await (await restart("other")).read()).entries, [turn(2)])
+})
+
+test("a delayed scan keeps the timestamp of its head for offline retention", async () => {
+  const { store } = await interleavedRestore(5000, { scanDuringRestore: true })
+  assert.equal((await store.manifest("studio\nclaude\nfirst")).readAt, 1)
+  assert.equal((await store.manifest("studio\nclaude\nother")).readAt, 2)
+})
+
+test("an unrelated open can evict shared chunks during a restore without breaking offline restart", async () => {
+  const { restart } = await interleavedRestore(5000)
+  assert.deepEqual((await (await restart("first")).read()).entries, [turn(1)])
+  assert.deepEqual((await (await restart("other")).read()).entries, [turn(2)])
+})
+
 test("a late background check cannot replace a demanded copy, even when the check loses its link", async () => {
   for (const outcome of ["old", "offline", "missing"]) {
     const store = new MemoryCopyStore()
