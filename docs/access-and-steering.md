@@ -419,7 +419,11 @@ ones become Threads beside it (`splitApex`). A Thread that leads Fins of its own
 Fins coming along as the Apex's grandchildren. A `+` or fork on a Fin is that Fin's sibling, under the same parent
 (`placeBesideFin`). Mako's own check-in ("Waiting for the Shiver") stays only on the conversation that leads Fins, so
 an Apex's earlier conversation is never woken by it. `test:fin-ownership`, `test:orch-front-door` and `test:apexes`
-hold it. The check-in waits on a Shiver at work, so it ends with that work: once none of the Thread's Fins is at
+hold it. A Fin with a command still running under `wait` stays at work after its turn ends. Its parent sees the
+wait description and keeps the check-in. The command's exit wakes the Fin, whose result then wakes the parent.
+If a start's inline wait expires and the parent explicitly waits for the same Fin, the wait note carries the result
+in one turn. An inline answer carries any pending action with its exact target and version.
+The check-in waits on a Shiver at work, so it ends with that work: once none of the Thread's Fins is at
 work, queued or waiting on the person, it fires as met and passes quietly (`FinWaits.checkInsPast`), and its line leaves
 the transcript then rather than at its hour. Each Fin's result woke its Apex already. A host's start ends one whose
 Shiver finished while no host ran. On 2026-12-10 "Waiting for the Shiver · until 7:28 PM" stood under a Shiver whose
@@ -515,6 +519,10 @@ with what's decided in its brief. Nothing depends on it. `test-context-room.ts` 
 and numbers, what it checked and what it didn't (`FINAL_REPORT`). Long evidence goes in a file. Progress is only for an
 answer, a handoff or a wait, since the lead already sees it at work: in the 3,000 reports before December 21, 2026, 61%
 were progress and 54 of those 1,840 woke a lead. The brief of 21 of 260 Fins had asked for any.
+
+Progress alone cannot keep a turn open. If the turn fails with nothing left to wake it, its parent hears the failure.
+On restart the host checks the turn that reported progress, even when the report came after dispatch. A surviving wait
+keeps it quiet. If its background work vanished, the parent hears once that the Fin ended without a result.
 
 **What it changed.** `npm run eval:choices` gives a cheap model the same asks on two builds ([eval-orch-tools.md](eval-orch-tools.md)).
 In December 2026, before and after, with four runs a case on Haiku 4.5 and three on gpt-5.6-luna:
