@@ -573,7 +573,11 @@ if (process.argv[2] === "owner-child") {
     let replies = ""
     socket.setEncoding("utf8")
     socket.on("data", chunk => { replies += chunk })
-    const send = (message: unknown) => socket.write(JSON.stringify(message) + "\n")
+    type LegacyMessage =
+      | { t: "hello"; format: string; host: typeof host }
+      | { t: "send"; n: number; m: { kind: "activity"; mark: ActivityMark } }
+      | { t: "call"; id: number; m: { kind: "settled" } }
+    const send = (message: LegacyMessage) => socket.write(JSON.stringify(message) + "\n")
     try {
       send({ t: "hello", format: SHARED_FORMAT, host })
       await until("legacy welcome", () => replies.includes('"welcome"'))
