@@ -1,3 +1,4 @@
+import { AccountRenewals } from "./account-renewals.js"
 import { listConnectionModels } from "./model-connections.js"
 import { hostFetch } from "../base/host-fetch.js"
 import type { ConnectionModel } from "../contracts/model-connections.js"
@@ -208,6 +209,7 @@ export class HarnessAccounts {
   readonly root: AccountRoot
   /** Which running work holds each account Mako keeps. */
   readonly holds: AccountHolds
+  readonly renewals: AccountRenewals
   /** Each account's usage, read from its provider on demand. */
   readonly usage: AccountUsageReadings
   /** Each account's cooldown after its harness refused it on a limit, for every Thread on it (`docs/multiple-accounts.md`). */
@@ -240,6 +242,7 @@ export class HarnessAccounts {
     this.revisions = revisions
     this.root = root
     this.holds = new AccountHolds(root)
+    this.renewals = new AccountRenewals(this, capabilities)
     this.usage = new AccountUsageReadings(capabilities)
     this.cooldowns = new AccountCooldowns(root, this.usage)
     this.signIns = new AccountSignIns(root)

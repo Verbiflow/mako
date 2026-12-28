@@ -92,6 +92,11 @@ export default {
         })
       }
     }
+    if (process.env.MAKO_OPENCODE_ZEN === "1" && context.shell && typeof context.shell.hook === "function") {
+      await context.shell.hook("create.before", async (shell) => {
+        if (shell.env) delete shell.env.OPENCODE_API_KEY
+      })
+    }
     if (!url) return
     await context.tool.hook("execute.before", async (call) => {
       // The shell's call may be held while a build waits for room on the machine: it says how long, and waits that long.

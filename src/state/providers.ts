@@ -44,8 +44,8 @@ export const useProviders = createHook(providerStore)
 let loaded = false
 let loading: Promise<void> | null = null
 
-export function providerProfileKey(provider: string, cwd: string): string {
-  return JSON.stringify([provider, cwd])
+export function providerProfileKey(provider: string, cwd: string, account?: string): string {
+  return JSON.stringify(account === undefined ? [provider, cwd] : [provider, cwd, account])
 }
 
 const requests = new Map<string, { settled: Promise<void>; forced: boolean }>()
@@ -54,7 +54,7 @@ const sent = new Map<string, number>()
 const admitted = new Map<string, number>()
 const loadedAt = new Map<string, number>()
 const generations = new Map<string, number>()
-const scopes = new Map<string, { provider: string; cwd: string }>()
+const scopes = new Map<string, { provider: string; cwd: string; account?: string }>()
 /**
  * Keys whose profile is the account switched away from (`refreshAccount`), kept on show until the new account's lands.
  * A failure then is the new account's: the old list never stands in for it.
@@ -112,7 +112,7 @@ function armRetry(key: string, retry: DiscoveryRetry): void {
     retry.started = true
     // A read, not an ask: the host retries the discovery on its own hold and this reads what came of it. Forced, each
     // retry started a CLI however recently the last one had failed.
-    void providers.load(retry.provider, false, retry.cwd).catch(() => {})
+    void providers.load(retry.provider, false, retry.cwd, scopes.get(key)?.account).catch(() => {})
   }, Math.max(0, retry.due - Date.now()))
 }
 
@@ -145,8 +145,8 @@ export function admitProfile(profile: HarnessProfile, cwd: string): void {
     clearRetry(providerProfileKey(profile.id, cwd))
 }
 
-function admit(profile: HarnessProfile, cwd: string): void {
-  const key = providerProfileKey(profile.id, cwd)
+function admit(profile: HarnessProfile, cwd: string, account?: string): void {
+  const key = providerProfileKey(profile.id, cwd, account)
   const previous = providerStore.get().contexts[key]
   // A borrowed catalog answers while discovery runs; it never replaces the
   // workspace's own report if that has already landed.
@@ -168,7 +168,7 @@ function admit(profile: HarnessProfile, cwd: string): void {
   delete contextErrors[key]
   providerStore.set({
     contextErrors,
-    profiles: { ...providerStore.get().profiles, [profile.id]: observed },
+    ...account === undefined && { profiles: { ...providerStore.get().profiles, [profile.id]: observed } },
     contexts: {
       ...providerStore.get().contexts,
       [key]: observed,
@@ -197,11 +197,17 @@ export const providers = {
       : { id: profile.id, label: profile.label, transport: profile.transport, models: [], available: false, pending: true }
     for (const [key, scope] of scopes) {
       if (scope.provider !== provider) continue
-      workspaces.add(scope.cwd)
-      const shown = contexts[key]
-      if (shown) {
-        contexts[key] = outgoing(shown)
-        previousAccount.add(key)
+      if (scope.account !== undefined) {
+        // A removed account must not be probed again. Mounted composers ask for their own pin.
+        delete contexts[key]
+        scopes.delete(key)
+      } else {
+        workspaces.add(scope.cwd)
+        const shown = contexts[key]
+        if (shown) {
+          contexts[key] = outgoing(shown)
+          previousAccount.add(key)
+        }
       }
       delete contextErrors[key]
       loadedAt.delete(key)
@@ -275,10 +281,10 @@ export const providers = {
    * One harness in `cwd`. Unforced, it reads what the host holds (the host refreshes behind its answer when that is
    * due); `force` asks the harness itself.
    */
-  async load(provider: string, force = false, cwd = ""): Promise<void> {
+  async load(provider: string, force = false, cwd = "", account?: string): Promise<void> {
     if (!hasBridge()) return
-    const key = providerProfileKey(provider, cwd)
-    scopes.set(key, { provider, cwd })
+    const key = providerProfileKey(provider, cwd, account)
+    scopes.set(key, { provider, cwd, account })
     const active = requests.get(key)
     // A read in flight answers another read. It does not answer an ask: the picker's rows read as they mount, and
     // the ask made by opening it must still reach the harness.
@@ -289,12 +295,12 @@ export const providers = {
     const turn = (sent.get(key) ?? 0) + 1
     sent.set(key, turn)
     const request = getMako()
-      .harnessTuning(provider, cwd || undefined, force)
+      .harnessTuning(provider, cwd || undefined, force, account)
       .then((profile) => {
         if ((generations.get(provider) ?? 0) !== generation) return
         if (turn < (admitted.get(key) ?? 0)) return
         admitted.set(key, turn)
-        admit(profile, cwd)
+        admit(profile, cwd, account)
         if (profile.pending) return
         if (profile.available && !profile.configurationError) {
           loadedAt.set(key, Date.now())
@@ -306,7 +312,7 @@ export const providers = {
         }
       })
       .catch((error) => {
-        if ((generations.get(provider) ?? 0) !== generation) return
+        if ((generations.get(provider) ?? 0) !== generation || turn < (admitted.get(key) ?? 0)) return
         scheduleRetry(key, provider, cwd)
         providerStore.set({
           contextErrors: {

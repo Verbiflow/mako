@@ -1,4 +1,5 @@
 import type { SDKUserMessage } from "@anthropic-ai/claude-agent-sdk"
+import { ProbeDeferred } from "../usage-probes.js"
 import { tmpdir } from "node:os"
 import type { AccountUsage } from "../../contracts/accounts.js"
 import { claudeRuntime } from "./runtime.js"
@@ -25,7 +26,7 @@ export async function claudeProbeUsage(
   const runtime = claudeRuntime(env)
   if (!runtime) {
     hostWarn("claude", "Claude Code was unavailable to renew the login")
-    return null
+    throw new ProbeDeferred()
   }
   let release: () => void = () => {}
   const idle = new Promise<void>((resolve) => { release = resolve })

@@ -56,3 +56,14 @@ test("a harness's trust is kept by repository, read by every folder of it, and o
   assert.equal(rulesForProject(rules, undefined).trusted, undefined)
   assert.equal(rulesForProject({}, APP).trusted, undefined)
 })
+
+test("device renewals are negotiated and absent on the original strict wire", async () => {
+  const { DeviceSignInsReadSchema, DeviceSignInsWriteSchema } = await import("../dist/device-sign-ins.js")
+  const oldRead = { revision: null, mine: null, peers: [] }
+  const oldWrite = { expected: null, revision: crypto.randomUUID(), entries: [] }
+  assert.deepEqual(DeviceSignInsReadSchema.parse(oldRead), oldRead)
+  assert.deepEqual(DeviceSignInsWriteSchema.parse(oldWrite), oldWrite)
+  const grant = crypto.randomUUID()
+  assert.ok(!DeviceSignInsWriteSchema.safeParse({ ...oldWrite, renewals: [{ index: 0, grant }] }).success)
+  assert.ok(!DeviceSignInsReadSchema.safeParse({ ...oldRead, renewals: [{ grant, stage: grant }] }).success)
+})
