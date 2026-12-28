@@ -470,15 +470,14 @@ export class FinQuestions {
 
   private async answerOnce(by: Answerer, edge: ThreadParent, op: string, input: Pick<AgentsAnswerInput, "answer" | "allow" | "person" | "ask">, reserve?: () => boolean): Promise<AgentsAnswered | AgentRefused> {
     const open = this.openQuestion(edge, input.ask)
-    if (!input.ask && !open && this.pendingReports(edge).length > 1) return { refused: "conflict", why: `${edge.name} has several pending report questions. agents_read lists their exact IDs; pass ask to answer only one.` }
-    // An ID copied a letter wrong, or answered already: what does wait is named, so the lead's next call can answer it.
-    if (!open?.ask && input.ask) {
+    if (!open?.ask) {
       const reports = this.pendingReports(edge)
-      const waiting = reports.length ? reports.map((report) => report.id) : [this.openQuestion(edge)?.ask?.id].filter((id) => id !== undefined)
-      if (waiting.length) return { refused: "conflict", why: `${edge.name} has no open question ${input.ask}. It waits on ${waiting.join(" and ")}: answer with that exact ID as ask.` }
+      const waiting = reports.length ? reports.slice(0, 8).map(report => report.id) : [this.openQuestion(edge)?.ask?.id].filter(id => id !== undefined)
+      const why = !input.ask && reports.length > 1 ? "has several pending report questions"
+        : input.ask !== undefined ? "has no open question with that ID" : "has no open question or approval"
+      const review = `Check agents_read ${JSON.stringify({ child: edge.child })}.`
+      return { refused: "conflict", why: `${edge.name} ${why}. ${waiting.length ? `It waits on ${waiting.join(" and ")}: verify the question before using its exact ID as ask. ` : ""}${review} A message with agents_send can close other questions.` }
     }
-    if (!open?.ask)
-      return { refused: "conflict", why: `${edge.name} isn't waiting on a question, an approval or a decision: agents_send gives it a message.` }
     const { ask } = open
     const done = (answered: AgentsAnswered["answered"], delivery?: FinDelivery): AgentsAnswered => ({ child: edge.child, name: edge.name, answered, ...(ask.kind === "report" && { ask: ask.id }), ...(delivery && { delivery }) })
     const source = ask.kind === "report" ? this.store()!.reportsOf(edge.child).find((report) => report.id === ask.id) : undefined

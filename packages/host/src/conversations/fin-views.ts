@@ -1,3 +1,4 @@
+import { pendingReportAction, settleCall } from "../contracts/report-actions.js"
 import { hostLog } from "../base/host-log.js"
 import { APEX_DIGEST_FINS, LIST_ENDED_FOR_MS, type AgentsApexes, type AgentsShiver, type OtherApex, type AgentStrip, type ShiverMate, type AgentsListInput, type AgentsListed, type AgentsListResult, type AgentsStatusInput, type AgentsStatusResult, type AgentsReadInput, type AgentsReadResult, type ThreadSpend, type FrontDoorChild, LEGACY_SHIVER_SCOPE } from "../contracts/agent-tools.js"
 import { errorMessage } from "../base/error-message.js"
@@ -572,7 +573,12 @@ export class FinViews {
     ].join("\n") : unconfirmed && !reports.length ? "No report has reached this device." : away ? `${away}\n${local}` : local
     const bounded = readWithArtifacts(text, unconfirmed && !reports.length ? [] : artifacts ?? [], limit, input.view === "transcript" && !away ? "end" : "start")
     const atWork = state.kind === "working" || state.kind === "starting" || state.kind === "queued"
+    const followUp = selected?.followUp ? store.reportAction(selected.id) : undefined
     let next: string | undefined
+    if (followUp && pendingReportAction(followUp) && !followUp.landing && !apex.away && !edge.placed && !edge.remote &&
+      followUp.parent === apex.thread && followUp.child === edge.child && edge.parent === apex.thread) {
+      next = `After verifying this target, use ${settleCall({ to: edge.child, ...followUp })}.`
+    }
     if (!unconfirmed && atWork && !asks.length && !actions.items.length && input.report === undefined && input.view !== "pulls") {
       // Its step too: a read that shows a Fin further on isn't unchanged, though it still hears its report wakes it.
       const facts = JSON.stringify([state.kind, state.kind === "working" ? state.phase ?? state.step ?? null : null, reports.at(-1)?.id ?? null])
@@ -589,7 +595,7 @@ export class FinViews {
       state,
       ...(unconfirmed && { unconfirmed }),
       ...((actions.items.length || input.afterAction !== undefined) && { actions }),
-      ...(selected?.followUp && { followUp: this.store()!.reportAction(selected.id) }),
+      ...(followUp && { followUp }),
       ...(asks.length && { pending: { asks, ...(pending.length > asks.length && { more: pending.length - asks.length, next: asks.at(-1)!.id }) } }),
       text: bounded.text,
       ...(bounded.truncated && { truncated: true as const }),

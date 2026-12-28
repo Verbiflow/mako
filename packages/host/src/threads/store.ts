@@ -2028,11 +2028,12 @@ export class ThreadStore {
       const edge = this.edges().of(input.child)
       const mismatch = (why: string) => new ReportActionMismatchError(input.op, why)
       if (!current || current.parent !== input.parent || current.child !== input.child || edge?.parent !== input.parent)
-        throw mismatch(`${input.report} isn't a follow-up this Fin left this Thread: take report and version from its report's followUp or agents_read view actions.`)
+        throw mismatch(`${input.report} isn't a follow-up this Fin left this Thread. Check agents_read ${JSON.stringify({ child: input.child })} for pending actions.`)
       if (!pendingReportAction(current)) throw mismatch(`${input.report} is settled already (${current.disposition.kind}); nothing is left to do with it.`)
-      if (current.version !== input.version) throw mismatch(`${input.report} is at version ${current.version}, not ${input.version}: settle it again with version ${current.version}.`)
+      const review = () => `Review the current action with agents_read ${JSON.stringify({ child: input.child, report: input.report })} before deciding.`
+      if (current.version !== input.version) throw mismatch(`${input.report} is at version ${current.version}, not ${input.version}. ${review()}`)
       if (current.target.ref !== target.ref || current.target.version !== target.version)
-        throw mismatch(`${input.report}'s target is ref ${JSON.stringify(current.target.ref)} at version ${JSON.stringify(current.target.version)}; pass exactly that as target.`)
+        throw mismatch(`${input.report}'s target is ref ${JSON.stringify(current.target.ref)} at version ${JSON.stringify(current.target.version)}. ${review()}`)
       if (current.landing?.phase === "merging") throw mismatch(`Mako is merging ${current.target.ref} now: what comes of it settles this, or brings it back to you.`)
       if (disposition.kind === "supersede") {
         const next = this.reportAction(disposition.report)
