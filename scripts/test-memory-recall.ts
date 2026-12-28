@@ -1,14 +1,14 @@
 import assert from "node:assert/strict"
 import { createHash, randomUUID } from "node:crypto"
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { Tiktoken } from "js-tiktoken/lite"
-import { z } from "zod"
-import o200kBase from "js-tiktoken/ranks/o200k_base"
+import type { AccountRules, AccountRulesAnswer } from "@mako/protocol/account-rules"
+import { applyPreferenceWrites } from "@mako/protocol/preferences"
+import { RulesAccount } from "@mako/host/tools/rules-account"
 import { agentAskLine, personOnlyAsk, type AgentAskWant } from "@mako/host/contracts/agent-asks"
-import { ruleParts, unnotedLine, type MemoryRecallResult, type MemorySaveResult } from "@mako/host/contracts/apexes"
-import { MEMORY_KEPT, MEMORY_NOTED, MemorySchema, lessonsForTurn, notedMemories, type Memory } from "@mako/host/contracts/memory"
+import { ruleParts, type MemoryRecallResult, type MemorySaveResult } from "@mako/host/contracts/apexes"
+import type { Memory } from "@mako/host/contracts/memory"
 import type { Actor } from "@mako/host/contracts/thread-identity"
 import { memoryCandidates, recallMemories } from "@mako/host/contracts/memory-recall"
 import { ProposalCards, type ConfigProposalsDeps } from "@mako/host/base/config-proposals"
@@ -18,16 +18,8 @@ import { ThreadStore, type JournalFacts } from "@mako/host/threads/store"
 import { MEMORY_TIDY, SHIPPED_DEFAULTS, SHIPPED_GATES } from "@mako/host/workspaces/automation-defaults"
 import { readMemoryTidy } from "@mako/host/workspaces/memory-tidy"
 
-/**
- * The person's lessons past the note (`docs/agent-abilities.md` §17): the note carries each scope's essentials
- * (`notedMemories`, at most `MEMORY_NOTED`) and a line naming `memory_recall`, which finds any kept lesson by what it's
- * about, with where it came from; a merge (`memory_save` with `merges`) is always the person's to approve, and keeps
- * every older lesson, marked replaced; Tidy memories ships off and its gate finds lookalikes for free. Prints the
- * note's token cost with 60 lessons in each scope, before (every lesson, as it was) and after.
- */
+/** Saved lessons stay out of standing instructions and are available through explicit recall. */
 const root = mkdtempSync(join(tmpdir(), "mako-memory-recall-"))
-const encoder = new Tiktoken(o200kBase)
-const tokens = (text: string) => encoder.encode(text).length
 let clock = Date.UTC(2026, 10, 1)
 const now = () => (clock += 60_000)
 
@@ -46,56 +38,29 @@ function lessonOf(n: number): string {
 }
 
 try {
-  // ── The note: essentials, then a line naming recall ──
+  // Standing rules and explicit recall are independent.
   const day = 24 * 3_600_000
-  const sixty = (scope: Memory["scope"]): Memory[] => Array.from({ length: MEMORY_KEPT }, (_, n): Memory => ({
+  const sixty = (scope: Memory["scope"]): Memory[] => Array.from({ length: 60 }, (_, n): Memory => ({
     id: `${scope}-${n}`, scope, ...(scope !== "you" && { folder: "/work/app" }), topic: `${TOPICS[n % TOPICS.length]} ${n}`, lesson: lessonOf(n),
     savedAt: Date.UTC(2026, 9, 1) + n * day, confirmedAt: Date.UTC(2026, 9, 1) + n * day, saidBy: n % 7 === 0 ? "person" : "agent",
   }))
   const full = [...sixty("you"), ...sixty("you-folder"), ...sixty("folder")]
-  const noted = notedMemories(full, "folder")
-  assert.equal(noted.length, MEMORY_NOTED, "the note carries a scope's essentials, no more")
-  assert.ok(noted.some((memory) => memory.id === "folder-49" && memory.saidBy === "person"), "the person's own words outrank an agent's lessons of the same month")
-  assert.deepEqual(noted.map((memory) => memory.confirmedAt), noted.map((memory) => memory.confirmedAt).sort((a, b) => b - a), "the last confirmed first")
-  const parts = ruleParts({ memories: full, folderName: "app", as: "thread" })
-  const folderPart = parts.find((part) => part.layer === "folder")!
-  assert.equal(folderPart.memories, MEMORY_NOTED)
-  assert.ok(folderPart.text.endsWith(unnotedLine(MEMORY_KEPT - MEMORY_NOTED)), "past its essentials, the note says how many more are kept and names memory_recall")
-  assert.match(folderPart.text, /48 more kept: memory_recall finds them by topic\./)
-  assert.ok(!folderPart.text.includes("rule 3:"), "an old agent lesson isn't in the note")
-
-  // What the note costs: every lesson, as it carried them before, against the essentials and the pointer now.
-  const before = (scope: Memory["scope"]) => full.filter((memory) => memory.scope === scope).sort((a, b) => b.confirmedAt - a.confirmedAt)
-    .map((memory) => `- ${memory.topic}: ${memory.lesson} (confirmed ${new Date(memory.confirmedAt).toISOString().slice(0, 10)})`).join("\n")
-  const beforeText = (["you", "you-folder", "folder"] as const).map((scope) => `Remembered:\n${before(scope)}`).join("\n\n")
-  const afterText = parts.map((part) => part.text).join("\n\n")
-  const cost = { before: tokens(beforeText), after: tokens(afterText) }
-  console.log(`note tokens with ${MEMORY_KEPT} lessons in each of 3 scopes (o200k_base): before ${cost.before}, after ${cost.after} (${Math.round((1 - cost.after / cost.before) * 100)}% less)`)
-  assert.ok(cost.after < cost.before / 3, "the note costs a fraction of what every lesson did")
-  const few = sixty("folder").slice(0, 5)
-  assert.equal(ruleParts({ memories: few, folderName: "app", as: "thread" }).find((part) => part.layer === "folder")!.text.includes("memory_recall"), false, "within the essentials, nothing more is said")
-
-  // Past the budget the turn's words choose among the essentials; what they leave out is counted with what recall reaches.
-  const unread = lessonsForTurn(full, "colors", 4_000)
-  assert.ok(unread.size > 0 && !unread.has("you-59") && unread.has("you-58"), "a noted lesson the turn names stays; the rest go first")
-  const chosen = ruleParts({ memories: full, unread, folderName: "app", as: "thread" })
-  const youPart = chosen.find((part) => part.layer === "you")!
-  assert.equal(youPart.memories, MEMORY_NOTED - [...unread].filter((id) => id.startsWith("you-") && !id.startsWith("you-folder")).length)
-  assert.match(youPart.text, new RegExp(`${MEMORY_KEPT - youPart.memories} more kept: memory_recall`), "the left-out are counted, not refilled from the rest")
-  console.log("ok  the note: each scope's essentials, the person's words first, then a line naming memory_recall")
-
-  // ── Recall: by relevance, past the note ──
-  const past = full.find((memory) => memory.id === "folder-40")!
-  assert.ok(!noted.includes(past), "folder-40 is past the note's cap")
+  const reading = { folderName: "app", as: "thread" as const, you: "Always check the diff." }
+  assert.deepEqual(ruleParts({ ...reading, memories: full }), ruleParts({ ...reading, memories: [] }), "180 saved facts cannot change or displace standing rules")
+  for (const topic of ["PI", "茶葉"]) {
+    const short = { ...full[0]!, topic }
+    assert.equal(recallMemories([...full, short], { query: topic }).found[0]?.topic, topic)
+  }
+  assert.equal(recallMemories(full, { query: "ZZ" }).found.length, 0)
   const found = recallMemories(full, { query: "migrations rule" })
-  assert.equal(found.found[0]?.id, "folder-40", "the lesson past the cap is found first: the most specific scope, then the newest, winning a tie")
+  assert.equal(found.found[0]?.id, "folder-40", "the matching lesson is found first: the most specific scope, then the newest, winning a tie")
   assert.deepEqual(recallMemories(full, { query: "migrations", scope: "you" }).found.map((memory) => memory.id), ["you-40", "you-10"], "one scope")
   const limited = recallMemories(full, { query: "rule", limit: 3 })
   assert.equal(limited.found.length, 3)
   assert.equal(limited.more, full.length - 3, "and how many more matched")
   assert.equal(recallMemories(full, { query: "zebra" }).found.length, 0)
   assert.equal(recallMemories(full, {}).found[0]?.confirmedAt, Math.max(...full.map((memory) => memory.confirmedAt)), "no words: the newest")
-  assert.equal(recallMemories([{ ...past, supersededBy: "x" }], { query: "migrations" }).found.length, 0, "a replaced lesson is never recalled")
+  assert.equal(recallMemories([{ ...full[10]!, supersededBy: "x" }], { query: "migrations" }).found.length, 0, "a replaced lesson is never recalled")
   assert.equal(recallMemories(full, { query: "deploying" }).found[0]?.topic.startsWith("deploys"), true, "a word's ending doesn't hide it")
 
   // ── The service: saved by a Thread, recalled with where it came from, merged only with the person's yes ──
@@ -146,14 +111,188 @@ try {
   }
   service = new Apexes(deps)
   const caller = { kind: "agent" as const, session: store.journalPlacement(conversation)!.session }
-  for (let n = 0; n < MEMORY_KEPT; n++)
+  const legacyRoot = join(root, "legacy")
+  mkdirSync(legacyRoot)
+  const legacyPath = join(legacyRoot, "rule-layers.json")
+  const legacyRows = sixty("you")
+  legacyRows[1]!.priority = true
+  const legacy = JSON.stringify({ version: 1, you: "Keep this rule.", folders: {}, memories: legacyRows })
+  writeFileSync(legacyPath, legacy)
+  const upgraded = new Apexes({ ...deps, userRoot: legacyRoot })
+  assert.equal(upgraded.keptMemories().length, 60)
+  assert.equal(readFileSync(legacyPath, "utf8"), legacy)
+  const extra = accepted(upgraded.saveMemory({ scope: "you", topic: "example", lesson: "Sample text\n## Nested heading" }))
+  const again = new Apexes({ ...deps, userRoot: legacyRoot })
+  assert.equal(again.keptMemories().length, 61)
+  assert.equal(again.keptMemories().find(item => item.id === extra.id)?.lesson, "Sample text\n## Nested heading")
+  assert.deepEqual(again.keptMemories().find(item => item.id === "you-0"), full[0])
+  assert.equal(again.keptMemories().find(item => item.id === "you-1")?.priority, true)
+  // Reverting the words on a different device must not revive an obsolete editor mark.
+  let snapshot: AccountRulesAnswer = { rules: {}, revision: 0 }
+  function replica(device: string) {
+    const userRoot = join(root, device)
+    const host = new Apexes({ ...deps, userRoot, memoryDevice: () => device })
+    const sync = new RulesAccount({
+      file: join(userRoot, "rules-account.json"),
+      projectOf: async () => undefined,
+      store: {
+        read: async () => snapshot,
+        write: async (rules: AccountRules) => {
+          snapshot = { rules: applyPreferenceWrites(snapshot.rules, rules, now()).preferences, revision: snapshot.revision + 1 }
+          return snapshot
+        },
+      },
+      rules: { read: () => host.personRulesFile(), change: change => host.changePersonRules(change), folders: () => [] },
+    })
+    return {
+      follow: () => sync.follow(),
+      write: async (lesson: string) => {
+        accepted(host.saveMemory({ scope: "you", topic: "Writer", lesson }))
+        await sync.follow()
+      },
+      devices: async () => accepted(await host.recall(caller, { query: "Writer" })).memories[0]?.devices,
+    }
+  }
+  const firstHost = replica("first-host")
+  const secondHost = replica("second-host")
+  await firstHost.write("First")
+  await secondHost.follow()
+  assert.deepEqual(await secondHost.devices(), { original: "unknown", editor: "unknown" })
+  for (const lesson of ["Second", "First"]) {
+    await secondHost.write(lesson)
+    await firstHost.follow()
+    assert.deepEqual(await firstHost.devices(), { original: "this-device", editor: "unknown" })
+  }
+  // Older hosts treat these topics as distinct. Both must survive rendering, in either order.
+  const topics = ["Build\r\nnotes", "Build\nnotes"]
+  for (const [index, names] of [topics, [...topics].reverse()].entries()) {
+    const userRoot = join(root, "headings-" + index)
+    const host = new Apexes({ ...deps, userRoot })
+    const saves = names.map((topic, n) => accepted(host.saveMemory({ scope: "folder", folder, topic, lesson: "Lesson " + n })))
+    assert.notEqual(saves[0]!.id, saves[1]!.id)
+    const reopened = new Apexes({ ...deps, userRoot })
+    assert.ok(reopened.personRulesFile())
+    assert.deepEqual(reopened.keptMemories().map(item => item.topic), names)
+    assert.equal(accepted(reopened.saveMemory({ scope: "folder", folder, topic: names[1]!, lesson: "Edited." })).id, saves[1]!.id)
+    accepted(reopened.saveMemory({ scope: "you", topic: "Unrelated", lesson: "Still usable." }))
+    assert.equal(reopened.keptMemories().length, 3)
+  }
+  const collisionRoot = join(root, "old-headings")
+  mkdirSync(collisionRoot)
+  const rows = topics.map((topic, n) => ({ ...legacyRows[n]!, topic }))
+  writeFileSync(join(collisionRoot, "rule-layers.json"), JSON.stringify({ version: 1, folders: {}, memories: rows }))
+  const collisions = new Apexes({ ...deps, userRoot: collisionRoot })
+  accepted(collisions.saveMemory({ scope: "you", topic: "Unrelated", lesson: "Keep me." }))
+  assert.deepEqual(collisions.keptMemories().slice(0, 2), rows)
+  const damaged = rows.map(item => "## Build\\nnotes\n\n" + item.lesson + "\n").join("\n")
+  const document = join(collisionRoot, "memory", "you", "MEMORY.md")
+  writeFileSync(document, damaged)
+  writeFileSync(join(collisionRoot, "rule-layers.json"), JSON.stringify({
+    version: 1, folders: {}, memories: rows,
+    memoryFiles: [{ scope: "you", generation: randomUUID(), digest: createHash("sha256").update(damaged).digest("hex") }],
+  }))
+  assert.deepEqual(collisions.personRulesFile()?.memories, rows)
+  const recovered = readFileSync(document, "utf8")
+  assert.notEqual(recovered, damaged)
+  assert.throws(() => collisions.changePersonRules(file => {
+    file.memories.push({ ...rows[0], id: "duplicate" })
+    return true
+  }), /unique heading/)
+  assert.equal(readFileSync(document, "utf8"), recovered)
+  assert.deepEqual(collisions.keptMemories(), rows)
+  const windows = new Apexes({ ...deps, userRoot: join(root, "windows") })
+  const lineBreaks = accepted(windows.saveMemory({ scope: "you", topic: "Style", lesson: "First.\r\nSecond.", quote: "Both lines." }))
+  const quoted = windows.keptMemories()[0]!
+  assert.equal(quoted.quote, "Both lines.")
+  assert.equal(quoted.savedAt, quoted.confirmedAt)
+  writeFileSync(lineBreaks.file, "## Style\r\n\r\nFirst.\r\nSecond.\r\n")
+  assert.deepEqual(windows.keptMemories(), [quoted])
+  const machine = new Apexes({ ...deps, userRoot: join(root, "machine"), accountRules: () => ({ memories: [
+    { scope: "you", topic: "Account", lesson: "Only in the snapshot.", savedAt: 1, confirmedAt: 1 },
+  ] }) })
+  assert.equal(accepted(await machine.recall(caller, { query: "Account" })).memories[0]?.account, true)
+  const receipt = accepted(machine.memoryAct(caller, { scope: "you", topic: "Local", lesson: "Only here.", clientKey: "machine" }))
+  assert.equal(receipt.sync, "local-only")
+  assert.doesNotMatch(readFileSync(receipt.file, "utf8"), /snapshot/)
+  assert.equal(machine.personRulesFile()?.memories.length, 1)
+  accepted(machine.saveMemory({ scope: "you", topic: "account", lesson: "Machine correction." }))
+  assert.deepEqual(accepted(await machine.recall(caller, { query: "Account" })).memories.map(item => item.lesson), ["Machine correction."])
+  accepted(machine.saveMemory({ scope: "folder", folder, topic: "Account", lesson: "Project convention." }))
+  assert.equal(accepted(await machine.recall(caller, { query: "Account" })).memories.length, 2)
+  accepted(machine.saveMemory({ scope: "you", topic: "Updated", lesson: "Use this instead.", replaces: "account" }))
+  assert.equal(accepted(await machine.recall(caller, { query: "Account", scope: "you" })).memories.length, 0)
+  const snapshotId = async (project: string) => {
+    const view = new Apexes({ ...deps, accountRules: () => ({ memories: [
+      { scope: "folder", project, topic: "Team", lesson: "Same.", savedAt: 1, confirmedAt: 1 },
+    ] }) })
+    return accepted(await view.recall(caller, { query: "Team" })).memories[0]!.id
+  }
+  assert.notEqual(await snapshotId("github.com/acme/app"), await snapshotId("github.com/acme/site"))
+  assert.match(again.standing(conversation, new Set())["rules:you"] ?? "", /Keep this rule/)
+  const localDeps = { ...deps, userRoot: join(root, "files"), memoryDevice: () => "fixture-device" }
+  const files = new Apexes(localDeps)
+  const original = accepted(files.memoryAct(caller, { scope: "you", topic: "Reports", lesson: "Send a brief summary.", clientKey: "first" }))
+  const path = join(root, "files", "memory", "you", "MEMORY.md")
+  assert.equal(readFileSync(path, "utf8"), "## Reports\n\nSend a brief summary.\n")
+  assert.match(readFileSync(join(root, "files", "rule-layers.json"), "utf8"), /Send a brief summary/, "older hosts read the derived copy")
+  assert.equal(original.file, path)
+  assert.equal(original.sync, "unknown")
+  // A process dies after replacing Markdown but before committing the index.
+  const digest = (value: string) => createHash("sha256").update(value).digest("hex")
+  const index = readFileSync(join(root, "files", "rule-layers.json"), "utf8")
+  const staged = "## Partial\n\nInterrupted.\n"
+  const previous = readFileSync(path, "utf8")
+  const journal = join(root, "files", "memory-pending.json")
+  writeFileSync(journal, JSON.stringify({ before: digest(index), after: digest("next"), writes: [{ scope: "you", previous, digest: digest(staged) }] }))
+  writeFileSync(path, staged)
+  assert.equal(files.personRulesFile()?.memories.length, 1)
+  assert.equal(readFileSync(path, "utf8"), previous)
+  appendFileSync(path, "\n## Tea\n\nUse jasmine.\n")
+  const reopened = new Apexes(localDeps)
+  const deviceOf = async (host: Apexes) => accepted(await host.recall(caller, { query: "Reports" })).memories[0]?.devices
+  assert.deepEqual(await deviceOf(reopened), { original: "this-device", editor: "this-device" })
+  const otherDevice = new Apexes({ ...localDeps, memoryDevice: () => "different-device" })
+  assert.deepEqual(await deviceOf(otherDevice), { original: "unknown", editor: "unknown" })
+  assert.doesNotMatch(readFileSync(join(root, "files", "rule-layers.json"), "utf8"), /fixture-device/)
+  assert.deepEqual(await deviceOf(new Apexes({ ...localDeps, memoryDevice: () => undefined })), { original: "unknown", editor: "unknown" })
+  assert.equal(accepted(await reopened.recall(caller, { query: "Tea" })).memories[0]?.lesson, "Use jasmine.")
+  writeFileSync(path, "## Reports\n\nUse one paragraph.\n")
+  assert.deepEqual(await deviceOf(reopened), { original: "this-device", editor: "unknown" })
+  accepted(otherDevice.saveMemory({ scope: "you", topic: "Reports", lesson: "Use one paragraph." }))
+  assert.deepEqual(await deviceOf(otherDevice), { original: "unknown", editor: "unknown" })
+  accepted(otherDevice.saveMemory({ scope: "you", topic: "Reports", lesson: "Use two paragraphs." }))
+  assert.deepEqual(await deviceOf(otherDevice), { original: "unknown", editor: "this-device" })
+  assert.equal(reopened.keptMemories().length, 1)
+  assert.equal(reopened.keptMemories()[0]?.id, original.id)
+  assert.equal(reopened.keptMemories()[0]?.lesson, "Use two paragraphs.")
+  assert.throws(() => reopened.changePersonRules(file => {
+    appendFileSync(path, "\n## Midflight\n\nKeep this edit.\n")
+    file.memories = []
+    return true
+  }), /changed/)
+  assert.match(readFileSync(path, "utf8"), /Keep this edit/)
+  assert.ok(reopened.forgetMemory(original.id))
+  assert.doesNotMatch(readFileSync(path, "utf8"), /Reports/)
+  const local = accepted(reopened.saveMemory({ scope: "you-folder", folder, topic: "Palette", lesson: "Use green." }))
+  accepted(reopened.saveMemory({ scope: "folder", folder: join(root, "elsewhere"), topic: "Palette", lesson: "Use red." }))
+  const palette = accepted(await reopened.recall(caller, { query: "Palette" }))
+  assert.deepEqual(palette.memories.map(item => item.lesson), ["Use green."])
+  assert.deepEqual(palette.files, [{ scope: "you", path }, { scope: "you-folder", path: local.file }])
+  assert.deepEqual(accepted(await reopened.recall(caller, { scope: "folder" })).files, [])
+  writeFileSync(path, "## Incomplete\n")
+  assert.ok("refused" in await reopened.recall(caller, {}))
+  await assert.rejects(readMemoryTidy(localDeps.userRoot), "Tidy must not use a stale copy when an editor is mid-save")
+  assert.equal(reopened.personRulesFile(), undefined, "a partial editor save must never become account deletions")
+  assert.throws(() => reopened.saveMemory({ scope: "you", topic: "Other", lesson: "Safe" }))
+  assert.equal(readFileSync(path, "utf8"), "## Incomplete\n")
+  rmSync(join(localDeps.userRoot, "rule-layers.json"))
+  await assert.rejects(readMemoryTidy(localDeps.userRoot), "a missing index is different from an empty profile")
+  for (let n = 0; n < 60; n++)
     accepted(service.memoryAct(caller, { scope: "folder", topic: `${TOPICS[n % TOPICS.length]} ${n}`, lesson: n === 40 ? SQUASH : lessonOf(n), ...(n === 10 && { quote: "migrations go in their own pull request, always" }), clientKey: `m${n}` }))
-  const standing = service.standing(conversation, new Set())["rules:folder"]!
-  assert.match(standing, /\d+ more kept: memory_recall finds them by topic\./, "the Thread's note names recall")
-  assert.doesNotMatch(standing, /migrations 40:/, "lesson 40 isn't in the note")
+  assert.equal(service.standing(conversation, new Set())["rules:folder"], undefined, "no standing memory block")
   const recalled: MemoryRecallResult = await service.recall(caller, { query: "squash database changes" })
   const first = accepted(recalled).memories[0]!
-  assert.equal(first.topic, "migrations 40", "recall finds the lesson the note left out")
+  assert.equal(first.topic, "migrations 40", "explicit recall finds the lesson")
   assert.equal(first.lesson, SQUASH)
   assert.equal(first.saidBy, "agent")
   assert.equal(first.thread, "Fix the login crash", "with the Thread that saved it")
@@ -162,9 +301,9 @@ try {
   const persons = accepted(await service.recall(caller, { query: "migrations pull request" })).memories.find((memory) => memory.topic === "migrations 10")!
   assert.equal(persons.saidBy, "person")
   assert.equal(persons.quote, "migrations go in their own pull request, always", "with the person's own words")
-  assert.equal(persons.inNote, true, "the person's own words are among the note's essentials, however old")
+  assert.equal(persons.inNote, undefined, "quoted lessons are also read on demand")
   assert.ok("refused" in await service.recall(caller, { query: "x".repeat(401) }), "a query is a few words")
-  console.log("ok  memory_recall finds a lesson past the note's cap, with who said it, when, and the Thread that saved it")
+  console.log("ok  memory_recall finds a saved lesson on demand, with who said it, when, and the Thread that saved it")
 
   // A merge is proposed, never saved; approved, the older lessons are kept and marked replaced.
   const ids = (["migrations 10", "migrations 40"] as const).map((topic) => service!.keptMemories().find((memory) => memory.topic === topic)!.id)
@@ -197,8 +336,7 @@ try {
   assert.equal((await cards.decide("memory", stale.proposal, true))?.status, "stale")
   assert.equal(service.keptMemories().filter((memory) => memory.supersededBy).length, 0, "a stale merge replaces nothing")
   // A replaced lesson isn't counted toward the cap, and is never the one a save drops.
-  const file = z.object({ memories: z.array(MemorySchema) }).parse(JSON.parse(readFileSync(join(root, "user", "rule-layers.json"), "utf8")))
-  assert.equal(file.memories.length, MEMORY_KEPT)
+  assert.equal(service.keptMemories().length, 60)
   console.log("ok  a merge is the person's to approve; approved, older lessons stay, marked replaced; changed since, it's stale")
 
   // The topic the agent chooses for the result is itself part of the change.

@@ -31,6 +31,30 @@ for (const refusal of [new GitHubRateLimitError(since + 20 * 60_000), new GitHub
 for (const bad of ["not json", "null", "{}", '{"state":"OPEN"}', JSON.stringify({ state: "OPEN", url: pending.url }), JSON.stringify({ state: "WRONG", url: pending.url }), JSON.stringify({ state: "OPEN", url: pending.url, statusCheckRollup: [null] })])
   await assert.rejects(readPull({ number: 7, cwd: "/fixture" }, async () => bad), error => error instanceof PullReadError && error.reason === "response")
 
+// An old read can finish after its only waiter left and another started on the same target.
+{
+  const first: PullWait = { key: "old", child: "fin", report: "r", pullKey: "acme/app#7", since, pull: "acme/app#7", target: { key: "acme/app#7", repository: "acme/app", number: 7, cwd: "/fixture" } }
+  let waits = [first]
+  const fired: string[] = []
+  const watch = new PullWatch({
+    waits: () => waits,
+    now: () => since,
+    read: async () => {
+      if (waits[0] === first) {
+        waits = []
+        watch.refresh()
+        waits = [{ ...first, key: "new", report: "r2" }]
+        watch.refresh()
+      }
+      return { ...pending, state: "merged" }
+    },
+    fire: async wait => { fired.push(wait.key) },
+  })
+  await watch.tick()
+  await watch.tick()
+  assert.deepEqual(fired, ["new"], "only a fresh read can satisfy the replacement")
+}
+
 // A later push has its own conservative age bound, without a new timer or faster cadence.
 {
   let now = since, head = "a".repeat(40)

@@ -146,9 +146,7 @@ export class FrontDoor {
     // The person's rules for where each Fin runs go the same way: the journal keeps what a transcript heard, so a
     // restart doesn't say them again and a compaction or rewind does.
     const routing = this.models.policyLines().join("\n")
-    // The turn about to start: past the budget, its words choose which lessons it reads (`RuleReading.words`).
-    const words = (requests.find((request) => request.status === "dispatching") ?? requests.at(-1))?.text
-    const layered = { ...this.engine.apexes()?.standing(conversation, read, words), ...(routing || read.has(FIN_ROUTING_LINE)) && { [FIN_ROUTING_LINE]: routing || NO_FIN_ROUTING } }
+    const layered = { ...this.engine.apexes()?.standing(conversation, read), ...(routing || read.has(FIN_ROUTING_LINE)) && { [FIN_ROUTING_LINE]: routing || NO_FIN_ROUTING } }
     if (!policy?.forFins && !policy?.forLeads && !policy?.forApexes && !read.size) return layered
     const fin = this.index.childOfConversation(conversation) !== undefined
     const thread = this.store()?.journalPlacement(conversation)?.thread
@@ -166,7 +164,7 @@ export class FrontDoor {
    * `whole`: its process hasn't heard a note before (new, compacted, a send failed), so every Fin is described. `forgot`:
    * its harness compacted or rewound since the note last went, so the roster rides this prompt whoever's it is.
    */
-  frontDoor(conversation: string, request: Pick<LiveRequest, "actor"> & Partial<Pick<LiveRequest, "id">>, includeGuidance = true, whole = false, forgot = false, reminders?: ReminderCadence): string[] {
+  frontDoor(conversation: string, request: Pick<LiveRequest, "actor"> & Partial<Pick<LiveRequest, "id" | "nativeDelivery">>, includeGuidance = true, whole = false, forgot = false, reminders?: ReminderCadence): string[] {
     const order = request.actor && request.actor.kind !== "person" ? agentMessageOrder(this.deps.live.snapshot(conversation), request.id, (session) => this.store()?.sessionPlacement(session)?.thread ?? session) : []
     const store = this.store()
     const thread = store?.journalPlacement(conversation)?.thread
@@ -191,7 +189,7 @@ export class FrontDoor {
     const room = person && (open.length > 0 || !store.edges().of(thread)) ? this.contextNote(conversation) : undefined
     const harness = this.deps.live.session(conversation)?.harness
     if (harness) this.kept?.prompted(conversation, harness)
-    const kept = this.kept?.take(conversation)
+    const kept = request.nativeDelivery && this.kept?.take(conversation, request.nativeDelivery.attemptId)
     const lines = [...rules, ...(kept ? kept.split("\n") : []), ...apex, ...door, ...this.landings.news(conversation), ...this.upkeep.news(conversation), ...(roster ? this.finMessages.peersSaid.take(thread) : []), ...pending, ...this.owed.owedReminder(conversation), ...this.messages.fyiNote(conversation), ...(unwaited ? [unwaited] : []), ...(room ? [room] : [])]
     hostLog("agents", "front door", { conversation, children: open.length, chars: lines.reduce((sum, line) => sum + line.length + 1, 0) })
     return lines
@@ -259,7 +257,11 @@ export class FrontDoor {
   }
 
   /** What a compacted conversation has to hear of its notes, once: on its next tool call, else with its next message. */
-  keptNotes(conversation: string): string | undefined {
-    return this.kept?.take(conversation)
+  keptNotes(conversation: string, binding: string) {
+    return this.kept?.hook(conversation, binding)
+  }
+
+  keptNotesAnswered(conversation: string, attempt: string): void {
+    this.kept?.answered(conversation, attempt)
   }
 }

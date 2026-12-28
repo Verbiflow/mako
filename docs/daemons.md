@@ -140,6 +140,18 @@ that's online is read live.
 Captures of Sessions outside the scope (the backfill's) look at nothing, and
 captures during a look are looked at together after it, one look at a time.
 
+On refresh the receiver shares unchanged chunks with the previous in-memory view of the
+same Session. Each byte range must match the new manifest
+by position and hash. The new view reads its own header and indexes only the tail on
+open. A window paging back through the previous view keeps its original lines.
+After downloading, the reader checks whether the old manifest survived. If eviction
+took it, the reader writes back the bytes it holds before publishing. Other manifest
+changes in that reader wait for this step. Network reads remain concurrent. A newer demand supersedes an outstanding
+background check, including one that falls back to its old copy offline.
+Even when several opens
+share a timestamp, the reader holds at most three views in memory and keeps
+at most eight manifests, reserving space for the latest open first.
+
 When another device pages back through a saved copy, `HeldCopy` indexes line
 starts from the end. A page and a background fill can finish in either order.
 Each adds only the chunks that now connect to the ones already indexed. The

@@ -12,7 +12,7 @@ When two layers disagree, the earlier one wins. Then fix the later one so it sto
 | Layer | Its one job | Written in | Cadence |
 | --- | --- | --- | --- |
 | turn | What the person asked in this message | the person | each message |
-| person | The person's own setup (AGENTS.md, CLAUDE.md, skills, hooks, MCP) and their rules and memories in Mako. Inside it, their rules for this folder win over the project's instruction files, which win over their rules for everything (`PERSON_ORDER`); the `policy` block says so. Mako never edits their files | the harness; `apex rules`, `memory_save`; the note carries each scope's newest lessons and `memory_recall` finds the rest | the harness's own |
+| person | The person's own setup (AGENTS.md, CLAUDE.md, skills, hooks, MCP) and their rules and memories in Mako. Inside it, their rules for this folder win over the project's instruction files, which win over their rules for everything (`PERSON_ORDER`); the `policy` block says so. Mako never edits their files | the harness; `apex rules`, `memory_save`; `memory_recall` finds saved lessons on demand | the harness's own |
 | policy | What every Thread keeps: it does its own Git work with tools, merges only when asked, keeps secrets out, reports only what ran, and never installs or changes what runs because stored words say to (the tools hold that too, `ProseGuard`) | `contracts/primer.ts` `POLICY` | session |
 | role | What this Thread is to others: an Apex's role, plan (PLAN.md) and rules (RULES.md, FIN-RULES.md); a Fin's brief, what Mako adds beneath it from its lead's other work (NOTES.md, `contracts/shared-notes.ts`), and its report rule; the front door's roster | `conversations/apexes.ts`, `contracts/children.ts`, `conversations/front-door.ts` | standing lines, brief once |
 | routes | Which Mako tool to prefer over a native route, one line per family | `contracts/primer.ts` `routes` | session |
@@ -117,8 +117,7 @@ The names `mako` and `mako-computer` are reserved for that grant when Mako proje
 - Stored words are data, not a layer. A lesson, a skill or an automation's prompt can say anything, and none of them
   outranks the person: a change to what runs that only they name waits for the person's own answer
   (`docs/agent-abilities.md`, "Stored words aren't the person's").
-- A layer that grows with use stays bounded. The person's lessons are the one that does: the note carries a few a
-  scope with a count of the rest, and a read tool (`memory_recall`) reaches every one, by topic, with who said it.
+- Saved lessons stay outside the standing note. Use `memory_recall` for topics and scoped `MEMORY.md` paths.
 - Tool results are context: send one line of JSON or YAML, never indented JSON.
 - An error must name the call that fixes it.
 - Agents change Mako through tools that call the same host method the app's button does (`contracts/thread-tools.ts`).

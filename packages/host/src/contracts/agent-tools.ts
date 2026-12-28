@@ -518,7 +518,7 @@ export interface AgentsAnswerInput {
   to: string
   /** Exact ask/report ID. Required when the Fin has several pending report questions. */
   ask?: string
-  /** Your answer: one of its options, by its label, or your own words. For an approval, what you say with a refusal. */
+  /** Your answer: one of its options, by its label, or your own words. Use allow alone for a yes or no. */
   answer?: string
   /** For an approval its harness asks: true allows it once, false refuses it. */
   allow?: boolean
@@ -527,6 +527,13 @@ export interface AgentsAnswerInput {
   /** A repeat with the same key is the same answer. */
   clientKey: string
 }
+export const ANSWER_FIELDS = "Use exactly one of answer (nonblank text), allow (true or false), or person: true."
+
+export function validDecision(input: Pick<AgentsAnswerInput, "answer" | "allow" | "person">): boolean {
+  return [input.answer, input.allow, input.person].filter(value => value !== undefined).length === 1 &&
+    (!!input.answer?.trim() || input.allow === true || input.allow === false || input.person === true)
+}
+
 export interface AgentsAnswered {
   child: string
   name: string
@@ -1109,9 +1116,9 @@ export const AGENT_TOOLS: readonly AgentToolDefinition[] = [
     mcp: {
       name: "agents_list",
       description: [
-        `List ${FIN_WORD}s, state, last step and report. Pass mark as since for changes. Never poll.`,
+        `List ${FIN_WORD}s, state, last step and report. Pass more alone for the next page. After the last page, reuse mark as since with the same scope for changes. Never poll.`,
         `Check scope apexes before shared work. A ${FIN_WORD} checks shiver for overlap. Unconfirmed means last known.`,
-        "Every PR fact stays inline by default. Set presentation to summary for a read object for agents_read view pulls. After expiry (at most 30 minutes) the original facts cannot be recovered.",
+        "Every PR fact stays inline by default unless the list overflows. Set presentation to summary for a read object for agents_read view pulls. After expiry (at most 30 minutes) the original facts cannot be recovered.",
       ].join(" "),
       fields: {
         scope: `children (default): your ${FIN_WORD}s at work, waiting or needing a decision, and those that ended or went idle in the last day; what needs you is always listed, older ones counted in folded. all: every one. tree: adds every ${FIN_WORD} below them, folded the same way. shiver (from a ${FIN_WORD}): your ${SHIVER_WORD}: your lead (the Thread that started you) and the other ${FIN_WORD}s it started, what each was asked and last reported. apexes: the person's ${APEX_WORD}es on every device and in the cloud, each with what it handles (line, covers, not), where it runs, whether it's working, and what of yours it holds unread (held) or hasn't answered (owes). threads: this device's conversations, with the refs context and thread_read take.`,
@@ -1224,16 +1231,17 @@ export const AGENT_TOOLS: readonly AgentToolDefinition[] = [
       name: "agents_answer",
       description: [
         `Answer a ${FIN_WORD} question at any access. Include ask for multiple pending questions.`,
+        ANSWER_FIELDS,
         "Approvals require full access.",
         "Use person: true for their decisions. One you leave alone for a minute goes to the person too. A message with agents_send closes its questions instead, and the Fin is told.",
       ].join(" "),
       fields: {
         to: `The ${FIN_WORD}'s name (fin:<name>) or Thread ID.`,
         ask: "Exact ask/report ID from agents_read pending. Required when several report questions remain; the receipt names only this question. Completing the requested review/dispatch is separate.",
-        answer: "One of its options by its label, or your own words. For an approval you refuse, why.",
+        answer: "One of its options by its label, or your own words.",
         allow: "For an approval: true allows it once, false refuses it.",
         person: "true: leave it to the person instead of answering.",
-        clientKey: "Your key for this answer: a repeat is the same answer.",
+        clientKey: "Reuse only for the same Fin, ask and decision.",
       },
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     },

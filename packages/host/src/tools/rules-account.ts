@@ -1,3 +1,4 @@
+import { MemoryFiles, memoryProjection, MemoryFilesSchema } from "../base/memory-files.js"
 import { createHash, randomUUID } from "node:crypto"
 import { readdir, readFile } from "node:fs/promises"
 import { basename, dirname, join } from "node:path"
@@ -168,11 +169,12 @@ function entriesOf(file: PersonRules, projectOf: (folder: string) => ProjectKey 
 
 /** The person's rules file from before the account was followed, as far as taking it in needs. */
 const LegacyRulesSchema = z.lazy(() => z.object({
+  memoryFiles: MemoryFilesSchema.optional(),
   you: z.string().optional(),
   youAt: z.number().optional(),
   folders: z.record(z.string(), z.object({ you: z.string().optional(), shared: z.string().optional(), youAt: z.number().optional(), sharedAt: z.number().optional() })).default({}),
-  memories: z.array(z.unknown()).default([]),
-}))
+  memories: z.array(z.unknown()).optional(),
+}).transform((file, context) => memoryProjection(file, context)))
 const LegacyAgreedSchema = z.lazy(() => z.object({ agreed: z.record(z.string(), PreferenceEntrySchema) }))
 
 /** Where following the account's rules stands, in Settings › Diagnostics and as one `rules-sync look` line a look. */
@@ -285,7 +287,7 @@ export class RulesAccount {
     if (legacy && !state.adopted) {
       // Read first: what another device removed from the account since must not come back from this device's old file.
       const account = await this.#deps.store.read().catch(() => undefined)
-      const adopted = account && current() ? await this.#adopt(legacy, state, dirname(path), new Set(Object.keys(account.rules))) : undefined
+      const adopted = account && current() ? await this.#adopt(legacy, state, dirname(path), new Set(Object.keys(account.rules)), current) : undefined
       if (adopted !== undefined) {
         outcome.adopted = adopted
         state.adopted = true
@@ -351,6 +353,7 @@ export class RulesAccount {
       if (!current()) return skip("account-changed")
       if (!(await this.#unchanged(projects, projectsIn(writes, homes)))) return skip("folder-changed")
     }
+    if (!current()) return skip("account-changed")
     let answer: AccountRulesAnswer | undefined
     try {
       answer = sending ? await this.#deps.store.write(writes) : await this.#deps.store.read()
@@ -365,6 +368,7 @@ export class RulesAccount {
       for (const project of projectsIn({ [key]: entry }, homes)) used.add(project)
     }
     if (!(await this.#unchanged(projects, used))) return skip("folder-changed")
+    if (!current()) return skip("account-changed")
     if (sending) outcome.sent = Object.keys(writes).length
     const homed = (key: string, value: Value | undefined): boolean => {
       if (key === "you") return true
@@ -424,7 +428,7 @@ export class RulesAccount {
    * and was filled from the account, so a lesson only the old file holds was never shown here to forget, and one that
    * reached the account and was forgotten anywhere is a removal the account keeps.
    */
-  async #adopt(legacy: string, state: State, root: string, account: ReadonlySet<string>): Promise<number | undefined> {
+  async #adopt(legacy: string, state: State, root: string, account: ReadonlySet<string>, current: () => boolean): Promise<number | undefined> {
     // Unowned edits could be another person's on a shared device: taken in only where one account was ever followed.
     const others = (await readdir(dirname(root)).catch(() => [])).filter((owner) => owner !== basename(root))
     if (others.length) {
@@ -440,12 +444,13 @@ export class RulesAccount {
     let old: z.infer<typeof LegacyRulesSchema> | undefined
     try {
       old = LegacyRulesSchema.safeParse(JSON.parse(text)).data
+      if (old) old.memories = new MemoryFiles(dirname(legacy), text).read(old)
     } catch {
       old = undefined
     }
     if (!old) {
       logOutcome({ area: "rules-sync", op: "adopt older rules", outcome: "failed", reason: "unreadable" })
-      return 0
+      return undefined
     }
     const settled = new Set([...account, ...Object.keys(state.agreed), ...(await this.#legacyAgreed())])
     // A folder's own rules are the account's by its project: kept or removed there, they stay as the account says.
@@ -456,6 +461,7 @@ export class RulesAccount {
     }
     let taken = 0
     let read = false
+    if (!current()) return undefined
     const kept = old
     this.#deps.rules.change((file) => {
       read = true

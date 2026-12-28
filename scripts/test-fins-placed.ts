@@ -448,6 +448,11 @@ async function retainedQuestionCapability(): Promise<void> {
     assert.ok("refused" in page && page.refused === "unsupported")
     const answer = await mac.world.agents.answer(apex.caller, { to: fin.name, ask: report.id, answer: "Review", clientKey: "exact" })
     assert.ok("refused" in answer && answer.refused === "unsupported")
+    const target = { ref: "fixture:review", version: "first" }
+    const followUp = await studio.world.agents.report(caller, { status: "done", summary: "Review ready.", action: "Review it.", followUp: target, clientKey: "unsupported-action" })
+    assert.ok("refused" in followUp && followUp.refused === "unsupported" && followUp.why.includes("omit followUp"))
+    const settle = await mac.world.agents.settle(apex.caller, { to: fin.name, report: report.id, version: 1, target, disposition: { kind: "resolve", evidence: "Checked" }, clientKey: "unsupported-settle" })
+    assert.ok("refused" in settle && settle.refused === "unsupported")
     const person = await mac.world.agents.respond(apex.conversation, { fin: fin.child!, ask: report.id, answer: "Review", request: randomUUID() })
     assert.ok("refused" in person && person.refused === "unsupported", "person responses cannot bypass the unknown receiver capability")
     assert.equal(calls(), before, "no exact request was silently downgraded and sent to the receiver")

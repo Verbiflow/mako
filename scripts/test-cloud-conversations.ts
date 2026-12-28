@@ -70,7 +70,7 @@ import type { ThreadAppView } from "@mako/host/contracts/thread-app"
 import { finLocation } from "@mako/host/conversations/fin-location"
 import { LiveHistoryReader } from "@mako/host/conversations/live-history-reader"
 import { createMakoBridge } from "@mako/host/contracts/renderer-bridge"
-import { LiveHistoryChunkSchema, LiveHistoryReadSchema, readHistoryParts } from "@mako/host/contracts/live-history"
+import { type LiveHistorySnapshot, LiveHistoryChunkSchema, LiveHistoryReadSchema, readHistoryParts } from "@mako/host/contracts/live-history"
 import { listedSummary } from "@mako/host/contracts/listed-conversations"
 import { finsAsChildren, THREAD_WATCHED_LEASE_MS } from "@mako/host/contracts/children"
 import { declareConversationMethods } from "@mako/host/conversations/index"
@@ -5633,6 +5633,42 @@ test("a listed Session without history shows only its own waiting messages and p
   assert.ok("requests" in removed && !removed.requests.length)
 })
 
+for (const mixed of [false, true]) test(`account reads skip hashing tool output ${mixed ? "outside the page" : "behind a preview"}`, async () => {
+  const id = randomUUID()
+  const history = new CopyHistory()
+  const tool = { type: "tool" as const, id: "tool", title: "Read", status: "completed" as const, output: "x".repeat(100_000) }
+  const entries = mixed ? [
+    ...Array.from({ length: 10 }, (_, i) => ({ ...tool, id: `tool-${i}` })),
+    ...Array.from({ length: 80 }, (_, i) => ({ type: "text" as const, id: `text-${i}`, text: "x" })),
+  ] : [tool]
+  let digests = 0
+  const capture = async () => ({
+    snapshot: copySnapshot({ conversationId: id, harness: "fixture", waiting: [], waitingChanges: 0, createdAt: 1 }, {
+      ref: { path: "/copy", harness: "fixture", nativeId: id, revision: "one", updatedAt: new Date(100).toISOString() },
+      entries, start: 0, total: entries.length, hasEarlier: false,
+    }),
+    source: { page: async () => null },
+    proof: { client: "one", version: "one", current: () => true, sameHead: () => true,
+      digest: () => { digests++; return tool.output } },
+  })
+  const read = (why: string, confirmCopy?: string) => readHistoryParts<LiveHistorySnapshot>(
+    { kind: "snapshot", epoch: "copy-50", why, confirmCopy },
+    part => history.read(id, part, { conversationId: id, where: "Studio", capture, retold: () => {} }))
+  const ordinary = await read("asked")
+  assert.ok(ordinary && !("kind" in ordinary) && JSON.stringify(ordinary).length < 5000)
+  assert.equal(digests, 0)
+  const pending = await read("copy-changed")
+  assert.ok(pending && !("kind" in pending) && pending.history)
+  assert.equal(pending.base?.start, mixed ? 10 : 0)
+  assert.equal(digests, 0)
+  const first = entries[0]!
+  assert.ok(first.type === "tool")
+  first.output = first.output.slice(0, -1) + "y"
+  const changed = await read("unplaced", pending.history.token)
+  assert.ok(changed && !("kind" in changed), "a change beyond the preview cannot confirm the pending view")
+  assert.equal(digests, 0)
+})
+
 test("an offline copy only accepts a new message for its own conversation and Session", async () => {
   const peer = await peerRoutes("lan")
   const calls: string[] = []
@@ -6145,6 +6181,8 @@ test("a device whose Mako quits keeps every Thread listed here, marked quiet sin
     return () => { stopped++ }
   }
   const demands: (number | undefined)[] = []
+  let through = 1
+  let updated = "New text."
   const pendingPage = Promise.withResolvers<void>()
   const askedPage = Promise.withResolvers<void>()
   const copies: CloudCopies = {
@@ -6154,8 +6192,8 @@ test("a device whose Mako quits keeps every Thread listed here, marked quiet sin
         askedPage.resolve()
         await pendingPage.promise
       }
-      const through = demand?.minimum ?? 1
-      const entries = [{ id: "e-0", type: "text" as const, text: through > 1 ? "New text." : "The key now syncs." }]
+      through = demand?.minimum ?? through
+      const entries = [{ id: "e-0", type: "text" as const, text: through > 1 ? updated : "The key now syncs." }]
       return { through, header: { display: watches.at(-1)?.binding, copy: 1, harness, nativeId, title: "Fix the key sync", cwd: CLONE, translator: "t-1", total: 1, stamp: "n:" + through, at: at + through - 1 }, entries: entries.slice(0, before ?? limit), start: 0, total: 1 }
     },
   }
@@ -6214,6 +6252,31 @@ test("a device whose Mako quits keeps every Thread listed here, marked quiet sin
   assert.ok(refreshed.handled)
   assert.match(String(refreshed.value), /New text/)
   assert.deepEqual(demands, [undefined, 2])
+  const read = (client: string, confirmCopy?: string, base = 0) => withHostClient(client, () =>
+    readHistoryParts<LiveHistorySnapshot>({ kind: "snapshot", epoch: "copy-" + at, from: { blocks: 0, base },
+      why: confirmCopy ? "unplaced" : "copy-changed", ...confirmCopy && { confirmCopy } }, async part => {
+      const answer = await router.route("mako:live-read", hostCallSchema("mako:live-read").parse([id, part]))
+      assert.ok(answer.handled)
+      return LiveHistoryChunkSchema.parse(decodeRuntimeValue(answer.value))
+    }))
+  const pending = await read("two")
+  assert.ok(pending && !("kind" in pending) && pending.history)
+  const token = pending.history.token
+  assert.deepEqual(await read("two", token), { kind: "unchanged", token, epoch: pending.epoch, revision: pending.revision })
+  assert.equal(demands.length, 4, "confirmation read the account copy again")
+  await read("two")
+  assert.match(JSON.stringify(await read("one", token)), /New text/, "another window reads its own page")
+  await read("two")
+  assert.match(JSON.stringify(await read("two", token, 1)), /New text/, "another range gets a page")
+  await read("two")
+  updated = "Same stamp, different text."
+  assert.match(JSON.stringify(await read("two", token)), /different text/, "neither timestamp nor stamp proves equality")
+  updated = "New text."
+  await read("two")
+  machine.account.sessionEnrollment = () => studio
+  await assert.rejects(read("two", token), /changed/, "a changed enrollment cannot confirm a pending page")
+  machine.account.sessionEnrollment = () => myDevice!
+  assert.deepEqual(studioCalls, [])
   router.disconnected("two")
   assert.equal(stopped, 1)
   first.changed(3)

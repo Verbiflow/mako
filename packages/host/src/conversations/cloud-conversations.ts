@@ -23,6 +23,7 @@ import { prepareFiles, type UploadCall } from "./prompt-files.js"
 import type { PromptAttachment } from "../contracts/providers-acp.js"
 import { remotePromptArgs } from "./remote-prompt.js"
 import { createHash, randomBytes, randomUUID } from "node:crypto"
+import { isDeepStrictEqual } from "node:util"
 import { mkdir, readFile, writeFile } from "node:fs/promises"
 import { dirname, join } from "node:path"
 import { writeFileAtomically } from "@mako/lazy/atomic-file"
@@ -1500,6 +1501,11 @@ export class CloudConversations {
         this.#cloudTakes(input.provider)
       }
       let value: EncodedValue
+      // The pending account view belongs only to this desktop. An owner gets the ordinary read.
+      if (request?.kind === "snapshot" && request.confirmCopy) {
+        delete request.confirmCopy
+        args = [id, request]
+      }
       const asked = performance.now()
       try {
         value = await this.#call(entry, channel, args)
@@ -2276,7 +2282,17 @@ export class CloudConversations {
       if (this.#reading) throw new Error(copyRefusals.none(entry.summary?.elsewhere ?? "Its computer"))
       return null
     }
-    return { snapshot: copySnapshot(conversation, page ? copyThreadPage(page, `copy:${entry.conversationId}`) : null), source }
+    const snapshot = copySnapshot(conversation, page ? copyThreadPage(page, `copy:${entry.conversationId}`) : null)
+    // Waiting messages and entries can change under the same timestamp. Bind the whole head
+    // to this display version and recheck the original outage on a subsequent capture.
+    const proof: CopyCapture["proof"] = scope && off && !interrupted && !client.startsWith(GATEWAY_CLIENT) && page?.header.display && page.through !== undefined
+      ? {
+          client, current, version: `${scope}:${page.through}`,
+          sameHead: other => isDeepStrictEqual(snapshot, other),
+          digest: () => createHash("sha256").update(JSON.stringify(snapshot)).digest("hex"),
+        }
+      : undefined
+    return { snapshot, source, proof }
   }
 
   /** Another device changed a Session's waiting messages: a window reading one of its conversations from its copy reads it again. */

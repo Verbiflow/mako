@@ -3650,6 +3650,7 @@ const inputs = {
           prefix: z.union([z.string(), z.literal(true)]).optional(),
           from: z.object({ blocks: z.number(), base: z.number() }).optional(),
           epoch: z.string().optional(),
+          confirmCopy: z.string().optional(),
           ifCurrent: z
             .object({ token: z.string(), revision: z.number() })
             .optional(),

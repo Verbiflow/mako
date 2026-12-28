@@ -44,16 +44,19 @@ export class LeadNotes {
     }
   }
 
-  add(thread: string, notes: readonly SharedNote[], inferred = false): void {
-    if (!notes.length) return
+  /** A successful batch includes lines folded into duplicates or dropped by the section limit. */
+  add(thread: string, notes: readonly SharedNote[], inferred = false): boolean {
+    if (!notes.length) return true
     try {
       const path = this.path(thread)
       withFileLockSync(`${path}.lock`, () => {
         const text = withSharedNotes(this.existing(thread), notes, inferred)
         if (text !== undefined) publishFileSync(path, text, { foreignFolder: true })
       })
+      return true
     } catch (error) {
       hostWarn("agents", "a shared note wasn't kept", { thread, error: errorMessage({ error }) })
+      return false
     }
   }
 }

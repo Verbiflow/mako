@@ -225,7 +225,7 @@ and paragraphs, a server's or a hook's settings), never a line diff.
 
 ### 5. Rules and memory follow the account
 
-A signed-in device keeps `rule-layers.json` and its sync journal together under
+A signed-in device keeps scoped Markdown, the `rule-layers.json` compatibility copy and its sync journal under
 `rules/<hash of cloud origin and account ID>/`. Signing out returns to the separate local files. Older files with
 no recorded owner stay there, including unsent edits. Signing back in to the same account restores its own edits,
 even after the device has enrolled again. A response from an earlier enrollment cannot fill the new one's files.
@@ -248,7 +248,7 @@ with no GitHub remote keeps its rules on its device. Role rules for Fins and Ape
 **API.** `GET /v1/accounts/<id>/rules` answers `{rules, revision}`; `PATCH` with `{rules}` keeps each entry that's a
 later edit and answers them all. Stored in the account's object under one key, at most 4,000 entries. A desktop reads
 and writes; a cloud machine reads its own Thread's slice through `GET /v1/machines/<m>/rules?project=<key>`, answered
-with `rulesForProject` (the instruction-files work builds the machine half and its reader).
+with `rulesForProject`. For one topic within a scope, the machine reads the most recently confirmed lesson. A tie stays local. Snapshot words stay out of local Markdown.
 
 **On a device.** A turn reads the local layers by path. A look (`RulesAccount.follow`) runs when the account says
 its rules changed (`rules-changed` on the account's stream, at the revision the write made; a device skips one at or
@@ -364,25 +364,22 @@ reach their Apex and the person once.
     versions are replaced by it.
 16. **Background work left unwaited.** A turn that ends with an app check, a device job or a Fin running and no
     `wait` gets one note naming it (`conversations/mako-note.ts`).
-17. **Memory provenance and recall.** `Memory` gains `quote`, `saidBy`, `thread`, `kind: decision | lesson`,
-    `supersededBy`, `confirmedAt` (exists). Built: the note carries each scope's 12 newest lessons (`MEMORY_NOTED`;
-    the person's own words and decisions count a month newer, so they stay) and one line saying how many more are
-    kept. `memory_recall {query, scope, limit}` finds the rest by relevance: topic words weigh twice the lesson's, rare
-    words more than common ones, and the most specific scope wins a tie. Each comes back with who said it, when, the
-    Thread it came from, its quote and whether the note carries it, so a lesson past the note is one call away. Past
-    the rules budget, a turn leaves out the noted lessons its words don't name before cutting anything else.
+17. **Memory provenance and recall.** Standing instructions contain the person's rules. Saved lessons are
+    read on demand through `memory_recall`. Every harness gets the same reminder to check for a saved
+    preference before asking again. An exact topic, including a short or non-Latin name, takes priority.
+    Without a query the tool returns recent saves. A query without a match returns no lessons.
+    It also lists the local `MEMORY.md` paths for the requested scopes in this Thread.
+    `memory_save` adds a topic or edits it in place by name. Its receipt identifies the file and scope.
+    A local save doesn't confirm sync or tell us what an agent understood. See [storage](storage.md#saved-lessons).
     `memory_save {merges}` folds older lessons into one as a proposal the person approves (`MemoryProposals`, kind
     `memory`): approving keeps the new lesson and marks each folded one `supersededBy` it in the same write. A
-    replaced lesson stays on disk, outside recall, the note and the 60 a scope keeps. The card includes the current
+    replaced lesson stays on disk, outside recall and the standing note. The card includes the current
     lesson on the destination topic even if the agent left its id out. A destination created or edited while the card
     is open makes the proposal stale. Each approved merge has its own id, so Forget unwinds nested merges one at a
     time. If A and B became C and someone saved a new A, forgetting C restores B and keeps the new A. Forgetting
     that A brings back the original. When two merges release versions of one topic in the same scope and folder,
     the most recently confirmed stays live. Settings keeps a displaced version the same way on edit or Undo.
-    Tidy memories (`docs/automations.md`) proposes these merges weekly once the person turns it on. With 60 lessons in each of three scopes, the note's memory lines went from 7,797
-    tokens to 1,587 (o200k_base). None of this weighs on a host's start: recall's ranking and the lookalike grouping
-    (`contracts/memory-recall.ts`) and the merge proposals (`MemoryMerges`) load at their first use, and only what
-    writes the note loads with the host. `test-memory-recall.ts` holds it.
+    Tidy memories (`docs/automations.md`) proposes these merges weekly once the person turns it on.
 18. **What will this agent load?** The composer's + popover lists, for the selected harness, the skills (native or
     listed), MCP servers, rule layers and the primer, each with its size, from the same reach functions a launch uses.
 

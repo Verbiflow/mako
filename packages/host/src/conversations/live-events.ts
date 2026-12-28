@@ -429,7 +429,13 @@ export class LiveEvents {
     // The model answering again is the end of a retry's wait.
     if (resident.snapshot.nativeActivity?.kind === "retrying" && prepared.some((update) => update.kind !== "user"))
       resident.snapshot = { ...resident.snapshot, nativeActivity: undefined }
-    if (dispatching && prepared.some(modelAnswered)) this.noteAnswered(resident, dispatching)
+    if (dispatching && prepared.some(modelAnswered)) {
+      this.noteAnswered(resident, dispatching)
+      // A hook can offer a reminder mid-turn, long after the standing note was answered.
+      // KeptNotes checks the running turn only when this attempt has an outstanding reminder.
+      if (!resident.opening && dispatching.nativeDelivery && handedOver(dispatching))
+        this.access.dependencies.agents?.()?.keptNotesAnswered?.(resident.snapshot.session.id, dispatching.nativeDelivery.attemptId)
+    }
     // Where nothing holds the turn's writes, its first tool is the earliest Mako knows it may have written.
     if (dispatching && prepared.some((update) => update.kind === "tool" || update.kind === "tool-update")) this.parts.checkpoints.acted(resident, dispatching.id)
     const { requests } = resident.snapshot

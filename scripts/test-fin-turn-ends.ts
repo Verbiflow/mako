@@ -558,14 +558,101 @@ async function unfinished(): Promise<void> {
   await f.w.close()
 }
 
-async function finishedWithoutReport(): Promise<void> {
-  // A Fin that never reported progress and answers: its reply is its result, as before.
-  const f = await world("plain", async (turn) => turn.text.includes("You're fin:") ? "Labels finished." : "ok")
-  const child = await f.start("labels", "Label everything")
+async function unconfirmedReply(): Promise<void> {
+  for (const tool of [true, false]) {
+    // Even a confident answer is just prose. The reminder's acknowledgement must not replace it.
+    const text = tool ? "Labels finished." : "Build still running. I will report when it finishes."
+    const f = await world(`plain-${tool}`, async turn => turn.text.includes("You're fin:") ? text : "ok",
+      { toolsListed: () => new Set(tool ? ["agents_report"] : []) })
+    const child = await f.start("labels", "Label everything")
+    await f.w.settle()
+    assert.equal(f.w.prompts.filter(prompt => prompt.text.includes(FIN_REPORT_ASK)).length, Number(tool))
+    assert.deepEqual(f.reports(child).map(report => [report.status, report.implicit, report.unfinished, report.summary.includes(text)]),
+      [["failed", true, true, true]])
+    assert.equal(childWord((await f.state("labels")).state), "Ended without a result")
+    assert.doesNotMatch(f.heard(), /finished:|"labels" .* done/)
+    assert.deepEqual(f.results(child), [])
+    await f.w.restart()
+    await f.w.settle()
+    assert.equal(f.reports(child).length, 1)
+    await f.w.close()
+  }
+}
+
+async function queuedContinuation(): Promise<void> {
+  const first = Promise.withResolvers<void>()
+  const second = Promise.withResolvers<void>()
+  const f = await world("queued-continuation", async turn => {
+    if (turn.text.includes("You're fin:")) {
+      await first.promise
+      return "Build still running."
+    }
+    if (turn.text.includes("Verify the build")) {
+      await second.promise
+      await turn.world.agents.report(turn.caller, { status: "done", summary: "Verified.", clientKey: "verified" })
+    }
+    return "ok"
+  })
+  const child = await f.start("checks", "Run checks")
+  const sent = await f.w.agents.send(f.apex.caller, { to: "checks", text: "Verify the build", clientKey: "verify" })
+  assert.ok(!("refused" in sent))
+  first.resolve()
+  await until("follow-up", () => f.w.prompts.some(prompt => prompt.text.includes("Verify the build")))
+  assert.equal((await f.state("checks")).state.kind, "working")
+  assert.deepEqual(f.reports(child), [])
+  second.resolve()
   await f.w.settle()
-  assert.deepEqual(f.reports(child).map((report) => [report.status, report.summary]), [["done", "Labels finished."]])
-  assert.equal(f.w.prompts.filter((prompt) => prompt.text.includes(FIN_REPORT_ASK)).length, 1, "it was asked to report, once")
-  console.log("plain answer: asked once, then still its result")
+  assert.deepEqual(f.reports(child).map(report => [report.status, report.summary]), [["done", "Verified."]])
+  assert.equal(f.w.prompts.filter(prompt => prompt.text.includes(FIN_REPORT_ASK)).length, 0)
+  await f.w.close()
+}
+
+async function heldContinuation(): Promise<void> {
+  const first = Promise.withResolvers<void>()
+  const f = await world("held-continuation", async turn => {
+    if (!turn.text.includes("You're fin:")) return "ok"
+    await first.promise
+    return "Checking the build."
+  })
+  const child = await f.start("checks", "Run checks")
+  const conversation = f.conversationOf(child)
+  const sent = await f.w.agents.send(f.apex.caller, { to: "checks", text: "Verify the build", clientKey: "verify" })
+  assert.ok(!("refused" in sent))
+  const row = f.w.live.snapshot(conversation)!.requests.at(-1)!
+  f.w.live.editQueued(conversation, { requestId: row.id, expectedText: row.text, change: { kind: "pause" } })
+  first.resolve()
+  await f.w.settle()
+  assert.equal((await f.state("checks")).state.kind, "blocked")
+  assert.equal(f.reports(child).at(-1)?.unfinished, true)
+  assert.match(f.heard(), /follow-up is held/)
+  assert.equal(f.w.prompts.filter(prompt => prompt.conversation === conversation).length, 1)
+  await f.w.close()
+}
+
+async function earlierResult(): Promise<void> {
+  const next = Promise.withResolvers<void>()
+  const f = await world("earlier-result", async turn => {
+    if (turn.text.includes("You're fin:")) {
+      await turn.world.agents.report(turn.caller, { status: "done", summary: "First result.", clientKey: "first" })
+    } else if (turn.text.includes("Check again")) {
+      await next.promise
+      await turn.world.agents.report(turn.caller, { status: "done", summary: "Second result.", clientKey: "second" })
+    }
+    return "ok"
+  })
+  const child = await f.start("checks", "Run checks")
+  await f.w.settle()
+  const sent = await f.w.agents.send(f.apex.caller, { to: "checks", text: "Check again", clientKey: "again" })
+  assert.ok(!("refused" in sent))
+  await until("next check", () => f.w.prompts.some(prompt => prompt.text.includes("Check again")))
+  for (const view of ["report", "outcome"] as const) {
+    const read = await f.w.agents.read(f.apex.caller, { child, view })
+    assert.ok("text" in read)
+    assert.equal(read.text, "Currently working.\ndone:\nFirst result.")
+  }
+  next.resolve()
+  await f.w.settle()
+  assert.deepEqual(f.reports(child).map(report => report.summary), ["First result.", "Second result."])
   await f.w.close()
 }
 
@@ -600,7 +687,7 @@ async function askedAtStop(): Promise<void> {
   await f.w.settle()
   assert.deepEqual(answers, [FIN_STOP_ASK, undefined], "sent back once a turn")
   assert.equal(f.w.prompts.filter((prompt) => prompt.text.includes(FIN_REPORT_ASK)).length, 0, "no note after a turn its harness asked in")
-  assert.deepEqual(f.reports(child).map((report) => [report.status, report.summary]), [["done", "Labels finished."]], "its end, as before")
+  assert.equal(f.reports(child).at(-1)?.unfinished, true, "a Stop reminder also needs a report")
   // A turn that reported, or one whose harness holds work that wakes it, isn't sent back.
   const g = await world("at-stop-reported", async (turn) => {
     if (!turn.text.includes("You're fin:")) return "ok"
@@ -714,7 +801,7 @@ async function leadWaitingOn(): Promise<void> {
 try {
   const only = process.argv.slice(2)
   const cases = {
-    monitorArmed, monitorDied, monitorDropped, lateNotification, oneCeilingTimer, monitorPastCeiling, promiseAfterWake, commandCheckIn, queuedNotification, failedAfterProgress, unheardProgress, lostMonitor, unfinished, unfinishedHoldsAfter, finishedWithoutReport, askedReports, askedAtStop, gatheredThread, leadWaitingOn,
+    monitorArmed, monitorDied, monitorDropped, lateNotification, oneCeilingTimer, monitorPastCeiling, promiseAfterWake, commandCheckIn, queuedNotification, failedAfterProgress, unheardProgress, lostMonitor, unfinished, unfinishedHoldsAfter, unconfirmedReply, queuedContinuation, heldContinuation, earlierResult, askedReports, askedAtStop, gatheredThread, leadWaitingOn,
     wakeAfterEnd: async () => { for (const harness of ["claude", "cursor", "devin", "grok", "opencode"] as const) await wakeAfterEnd(harness) },
     noWakeAfterGrace: () => noWakeAfterGrace("codex"),
   }
