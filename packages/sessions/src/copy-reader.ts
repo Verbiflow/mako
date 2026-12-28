@@ -210,7 +210,7 @@ export interface CopyScan {
   suffix: Uint8Array
 }
 
-type Held = { copy: HeldCopy | null; readAt: number; used: number }
+type Held = { copy: HeldCopy | null; readAt: number }
 
 export class CopyReader {
   readonly #options: CopyReaderOptions
@@ -238,7 +238,7 @@ export class CopyReader {
     const key = copyKey(device, harness, nativeId)
     const held = this.#held.get(key)
     if (held && !how.fresh && (!how.minimum || (held.copy?.manifest.through ?? 0) >= how.minimum) && this.#now() - held.readAt < READ_EVERY_MS) {
-      held.used = this.#now()
+      this.#remember(key, held)
       return Promise.resolve(held.copy)
     }
     const reading = this.#reading.get(key)
@@ -332,7 +332,7 @@ export class CopyReader {
     copy.counting(fetched)
     await copy.ready()
     copy.counting(undefined)
-    this.#remember(key, copy)
+    this.#remember(key, { copy, readAt: this.#now() })
     const read: CopyRead = { ...fields, via: "kept", through: kept.through, size: kept.size, chunks: copy.chunkCount, fetched: fetched.chunks, fetchedBytes: fetched.bytes, ms: this.#now() - began, at: this.#now() }
     this.#reads.set(key, read)
     this.#log("info", "a copy was opened from what this device kept; the account's is read after", { ...read })
@@ -363,7 +363,7 @@ export class CopyReader {
       error = failure instanceof Error ? failure.message : String(failure)
     }
     if (!manifest) {
-      this.#remember(key, null)
+      this.#remember(key, { copy: null, readAt: this.#now() })
       this.#log("info", "a copy was asked for that the account doesn't hold", { device, harness, nativeId, via })
       return null
     }
@@ -383,7 +383,7 @@ export class CopyReader {
     copy.counting(fetched)
     await copy.ready()
     copy.counting(undefined)
-    this.#remember(key, copy)
+    this.#remember(key, { copy, readAt: this.#now() })
     await this.#keep(key, { ...manifest, readAt: this.#now() }, previous)
     const read: CopyRead = { device, harness, nativeId, via, through: manifest.through, size: manifest.size, chunks: copy.chunkCount, fetched: fetched.chunks, fetchedBytes: fetched.bytes, ms: this.#now() - began, at: this.#now(), ...trace.correlationId && { correlationId: trace.correlationId }, ...error && { error } }
     this.#reads.set(key, read)
@@ -419,9 +419,11 @@ export class CopyReader {
     return chunks ? { through: after, chunks, size, readAt: this.#now() } : null
   }
 
-  #remember(key: string, copy: HeldCopy | null): void {
-    this.#held.set(key, { copy, readAt: this.#now(), used: this.#now() })
-    for (const [other] of [...this.#held].sort((left, right) => right[1].used - left[1].used).slice(HELD_COPIES)) if (other !== key) this.#held.delete(other)
+  #remember(key: string, held: Held): void {
+    // Map order distinguishes rapid switches even when the clock hasn’t advanced.
+    this.#held.delete(key)
+    this.#held.set(key, held)
+    if (this.#held.size > HELD_COPIES) this.#held.delete(this.#held.keys().next().value!)
   }
 
   /**
@@ -440,7 +442,9 @@ export class CopyReader {
   }
 
   async #letGo(key?: string, orphans: readonly string[] = []): Promise<void> {
-    const all = (await this.#store.manifests()).sort((left, right) => right[1].readAt - left[1].readAt)
+    // Reserve the newest copy's space first, even when other timestamps tie it.
+    const all = (await this.#store.manifests()).sort((left, right) =>
+      Number(right[0] === key) - Number(left[0] === key) || right[1].readAt - left[1].readAt)
     // A failed directory read must never turn the new manifest’s own chunks into orphans.
     if (key && !all.some(([each]) => each === key)) return
     const since = this.#options.keptFor === undefined ? -Infinity : this.#now() - this.#options.keptFor

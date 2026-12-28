@@ -6,7 +6,7 @@ import { join } from "node:path"
 import { test } from "node:test"
 import { versionChunks } from "@mako/protocol/records"
 import { copyFile, CopyHeaderSchema, parseCopy, readCopyHeader, ReadingCopies, ReceivedCopies } from "../dist/reading-copies.js"
-import { CopyReader, HeldCopy, MemoryCopyStore } from "../dist/copy-reader.js"
+import { COPIES_KEPT, CopyReader, HeldCopy, MemoryCopyStore } from "../dist/copy-reader.js"
 import { ZstdFrames } from "../dist/zstd-frames.js"
 import { MemoryRemote } from "./memory-remote.mjs"
 
@@ -446,6 +446,29 @@ function watched(remote) {
   })
   return { proxy, asked }
 }
+
+test("opening Sessions in the same millisecond respects both cache bounds and keeps the newest", async () => {
+  const store = new MemoryCopyStore()
+  let heads = 0
+  const remote = {
+    head: async (_harness, nativeId) => {
+      heads++
+      const body = Buffer.from(JSON.stringify({ copy: 1, harness: "claude", nativeId, translator: "t", stamp: "1", at: 1, total: 0 }) + "\n")
+      const hash = createHash("sha256").update(body).digest("hex")
+      await store.keepChunks(new Map([[hash, body]]))
+      return { through: 1, units: [{ key: "session.copy", versions: [{ kind: "replace", size: body.length, chunks: hash }] }] }
+    },
+  }
+  const reader = new CopyReader({ store, remote: () => remote, decode: frame => frame, now: () => 1 })
+  const open = index => reader.open("studio", "claude", String(index))
+  for (let index = 0; index <= COPIES_KEPT; index++) await open(index)
+  assert.equal((await store.manifests()).length, COPIES_KEPT)
+  const before = heads
+  for (let index = COPIES_KEPT; index > COPIES_KEPT - 3; index--) await open(index)
+  assert.equal(heads, before, "three most recent views held")
+  await open(0)
+  assert.equal(heads, before + 1, "the oldest view must ask again")
+})
 
 test("paging back after a disconnect joins split characters and keeps the newest duplicate ID", async () => {
   const entries = ["old", "🌊", "middle", "new"].map((text, n) => ({ id: n === 3 ? "0" : String(n), type: "text", text: text + "x".repeat(512 * 1024) }))

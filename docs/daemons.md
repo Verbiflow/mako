@@ -145,7 +145,9 @@ same Session if its manifest is still saved. Each byte range must match the new 
 by position and hash. The new view reads its own header and indexes only the tail on
 open. A window paging back through the previous view keeps its original lines.
 When a saved manifest changes, the receiver releases chunks from the previous
-version only if no remaining manifest names them.
+version only if no remaining manifest names them. Even when several opens
+share a timestamp, the reader holds at most three views in memory and keeps
+at most eight manifests, reserving space for the latest open first.
 
 When another device pages back through a saved copy, `HeldCopy` indexes line
 starts from the end. A page and a background fill can finish in either order.
