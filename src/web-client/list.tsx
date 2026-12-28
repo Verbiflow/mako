@@ -342,7 +342,7 @@ function ThreadRows({ wide, threads, children }: { wide: boolean; threads: reado
   const next = useRef<HTMLButtonElement>(null)
   useEffect(() => {
     const button = next.current
-    if (!button || !more || typeof IntersectionObserver === "undefined") return
+    if (!button || !more || !("IntersectionObserver" in window)) return
     // Watch inside the scroller so the margin reaches beyond its clipping edge. Observe again after each batch,
     // including when the next one still fits on screen. The button also works with a keyboard or a screen reader.
     const watch = new IntersectionObserver((entries) => {
