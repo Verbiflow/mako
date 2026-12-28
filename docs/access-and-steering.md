@@ -475,9 +475,22 @@ Mako supplies what it already knows, and asks the lead only for what it can't:
 beside its plan and rules, and Mako alone writes it (`LeadNotes`), from what passes through it anyway: a brief's `packet` decisions, a boundary
 three briefs repeated word for word, a question's answer, a finished report's files, and the one line `note` on
 `agents_report` or `agents_send`. No agent is asked to maintain it, and one with nothing to say isn't written. It keeps
-each fact once and drops the oldest. A Fin at work reads what's new and bears on it beneath the next message it gets
-(`notesSince`); a note alone wakes nobody. The file moves with its Thread (`move-carry.ts`). It doesn't make a plain
-Thread the keeper of a plan (`Apexes.keeperOf`).
+the newest lines in each section. A lead can explicitly share its own wording even when a private line matches.
+An inferred boundary never makes that change. Only the lead selects news (`newsForFin`). It skips the Fin's own
+words, files, pull requests and the private Asked section. A note alone wakes nobody.
+
+A message carries up to three matching lines within 500 characters, oldest first. The host running the Fin
+records fingerprints of the batch and request beside the Fin's notes. Only the harness handoff
+(`Agents.inputDelivered`) confirms that block. Canceling the request or editing the block leaves those lines
+eligible. Tied timestamps and later appends have separate receipts. Two messages in flight can repeat a line.
+The receipts survive a host restart. They keep the last 300 attempts and 300 confirmed identities, without
+the text. A note that ages out of its section before delivery is gone.
+
+For a placed Fin, the lead offers up to six eligible lines and learns which the receiving host already
+confirmed. These optional fields stay between hosts. An older receiver ignores them and sees the first batch
+beneath the lead's text, which can repeat without confirmation. The notes file moves with its Thread
+(`move-carry.ts`). Receipts stay on the receiving host, so a move can repeat lines. Having notes doesn't make
+a plain Thread the keeper of a plan (`Apexes.keeperOf`).
 
 **Fin to Fin.** Fins of one lead write to each other by name on any device. Only the lead's device knows them all, so a
 Fin elsewhere sends its words up as a progress report that hands them on, and that device passes them to the sibling

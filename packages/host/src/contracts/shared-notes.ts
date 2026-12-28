@@ -41,7 +41,7 @@ const LOSS_PULLS = 8
 export const SHARED_CHARS = 6_000
 
 const INTRO = `Mako keeps this file for one Thread and its ${FIN_WORD}s, from what they are told, answer and report. A line you write stays.`
-const LINE = /^- (?:(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ) (\S+): )?(.+)$/
+const LINE = /^- (?:(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{3})?Z) (\S+): )?(.+)$/
 
 export function parseSharedNotes(file: string): SharedNote[] {
   let kind: SharedNoteKind | undefined
@@ -60,7 +60,7 @@ export function parseSharedNotes(file: string): SharedNote[] {
 }
 
 function writtenLine(note: SharedNote): string {
-  return note.at === undefined ? `- ${note.text}` : `- ${new Date(note.at).toISOString().slice(0, 19)}Z ${note.by ?? "lead"}: ${note.text}`
+  return note.at === undefined ? `- ${note.text}` : `- ${new Date(note.at).toISOString()} ${note.by ?? "lead"}: ${note.text}`
 }
 
 /** One line of prose, whatever it was written as. */
@@ -75,14 +75,18 @@ function sameKey(text: string): string {
 }
 
 /** The file with `added` in it, each once, or undefined when it holds them all already. */
-export function withSharedNotes(file: string | undefined, added: readonly SharedNote[]): string | undefined {
+export function withSharedNotes(file: string | undefined, added: readonly SharedNote[], inferred = false): string | undefined {
   const notes = file ? parseSharedNotes(file) : []
   const known = new Set(notes.map((note) => sameKey(note.text)))
+  const everyone = new Set(notes.filter(note => note.kind === "everyone").map(note => sameKey(note.text)))
   let changed = false
   for (const note of added) {
     const text = noteLine(note.text)
     const key = sameKey(text)
-    if (!key || known.has(key)) continue
+    // An explicit broadcast shares only its own wording. Never promote what a private line said by inference.
+    const broadcast = note.kind === "everyone" && !inferred
+    if (!key || (broadcast ? everyone : known).has(key)) continue
+    if (note.kind === "everyone") everyone.add(key)
     known.add(key)
     notes.push({ ...note, text })
     changed = true
@@ -144,6 +148,12 @@ export function sharedBlock(lines: readonly string[]): string {
   return kept.length ? [SHARED_HEAD, ...kept].join("\n") : ""
 }
 
+/** A lead's broadcast supersedes an equivalent learned line, without changing the original on disk. */
+function preferBroadcast(notes: SharedNote[]): SharedNote[] {
+  const everyone = new Set(notes.filter(note => note.kind === "everyone").map(note => sameKey(note.text)))
+  return notes.filter(note => note.kind === "everyone" || !everyone.has(sameKey(note.text)))
+}
+
 /**
  * The notes a new Fin's brief carries: what every Fin is told, then those that share words with the brief, most first,
  * within a fixed size; never one the brief says itself. `path` closes them when there's more, where it can read it.
@@ -153,7 +163,7 @@ export function notesForBrief(file: string | undefined, brief: string, path?: st
   if (!notes.length) return []
   const said = sameKey(brief)
   const about = wordsOf(brief)
-  const unsaid = notes.filter((note) => !said.includes(sameKey(note.text)))
+  const unsaid = preferBroadcast(notes.filter((note) => !said.includes(sameKey(note.text))))
   const chosen = [
     ...unsaid.filter((note) => note.kind === "everyone"),
     ...unsaid.filter((note) => note.kind !== "everyone").map((note) => ({ note, score: bearing(note.text, about) })).filter(({ score }) => score >= BEARS).sort((a, b) => b.score - a.score).map(({ note }) => note),
@@ -163,14 +173,35 @@ export function notesForBrief(file: string | undefined, brief: string, path?: st
   return lines
 }
 
-/** What the notes gained since `since` that a Fin at work should hear with its next message: `from` is its own name. */
-export function notesSince(file: string | undefined, since: number, brief: string, from: string, message: string): string[] {
-  const notes = file ? parseSharedNotes(file) : []
-  if (!notes.length) return []
+/** Filter at the lead, before any words leave its device. An older file can only locate a line to the second. */
+export function newsForFin(file: string | undefined, since: number, brief: string, from: string, message: string): { at: number; line: string }[] {
+  if (!file) return []
   const about = wordsOf(brief)
   const said = sameKey(`${brief}\n${message}`)
-  const fresh = notes.filter((note) => note.at !== undefined && note.at > since && note.by !== from && note.kind !== "files" && !OWN.has(note.kind) && !said.includes(sameKey(note.text)) && (note.kind === "everyone" || bearing(note.text, about) >= BEARS))
-  return within(fresh.slice(-NEWS_LINES), NEWS_CHARS)
+  const fresh = preferBroadcast(parseSharedNotes(file)).flatMap(note => {
+    if (note.at === undefined || note.at < since || note.by === from || note.kind === "files" || OWN.has(note.kind) || said.includes(sameKey(note.text))) return []
+    if (note.kind !== "everyone" && bearing(note.text, about) < BEARS) return []
+    return [{ at: note.at, line: saidLine(note) }]
+  })
+  return fresh.sort((a, b) => a.at - b.at)
+}
+
+/** Take an oldest prefix. The remainder is still eligible when the next message goes. */
+export function newsBatch<T extends { line: string }>(fresh: readonly T[]): T[] {
+  const chosen: T[] = []
+  let left = NEWS_CHARS
+  for (const note of fresh) {
+    if (note.line.length > NEWS_CHARS) continue
+    if (chosen.length === NEWS_LINES || note.line.length > left) break
+    chosen.push(note)
+    left -= note.line.length + 1
+  }
+  return chosen
+}
+
+/** What a message can carry after a known time, without an individual Fin's delivery history. */
+export function notesSince(file: string | undefined, since: number, brief: string, from: string, message: string): string[] {
+  return newsBatch(newsForFin(file, since + 1, brief, from, message)).map(note => note.line)
 }
 
 /** Heads what a Thread hears of its notes once its context was compacted. */

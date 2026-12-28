@@ -1,5 +1,6 @@
-import { mkdirSync, readFileSync } from "node:fs"
+import { readFileSync } from "node:fs"
 import { join } from "node:path"
+import { withFileLockSync } from "../base/file-lock.js"
 import { errorMessage } from "../base/error-message.js"
 import { hostWarn } from "../base/host-log.js"
 import { publishFileSync } from "../base/published-files.js"
@@ -44,13 +45,14 @@ export class LeadNotes {
   }
 
   /** A successful batch includes lines folded into duplicates or dropped by the section limit. */
-  add(thread: string, notes: readonly SharedNote[]): boolean {
+  add(thread: string, notes: readonly SharedNote[], inferred = false): boolean {
     if (!notes.length) return true
     try {
-      const text = withSharedNotes(this.existing(thread), notes)
-      if (text === undefined) return true
-      mkdirSync(join(this.#root, ThreadIdSchema.parse(thread)), { recursive: true })
-      publishFileSync(this.path(thread), text, { foreignFolder: true })
+      const path = this.path(thread)
+      withFileLockSync(`${path}.lock`, () => {
+        const text = withSharedNotes(this.existing(thread), notes, inferred)
+        if (text !== undefined) publishFileSync(path, text, { foreignFolder: true })
+      })
       return true
     } catch (error) {
       hostWarn("agents", "a shared note wasn't kept", { thread, error: errorMessage({ error }) })
