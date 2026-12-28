@@ -107,6 +107,13 @@ copy a few seconds further behind is never what a reader sees.
 Captures of Sessions outside the scope (the backfill's) look at nothing, and
 captures during a look are looked at together after it, one look at a time.
 
+When another device pages back through a saved copy, `HeldCopy` indexes line
+starts from the end. A page and a background fill can finish in either order.
+Each adds only the chunks that now connect to the ones already indexed. The
+reader joins a line across chunk boundaries before decoding it. It needs the
+whole text only for a lookup by ID. To measure paging with the chunks already
+on the device, run `npm run bench:copy-reader -- --entries 80000 --mb 80 --runs 3 --page-back`.
+
 A reading copy keeps its SQLite snapshot open between slices. The cache can
 evict the view immediately and closes its reader when the copy releases it.
 If a Session becomes active during a history read, both paths share one draw
