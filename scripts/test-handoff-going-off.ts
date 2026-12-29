@@ -297,6 +297,7 @@ async function host(name: string, options: { readyNever?: boolean; unserved?: bo
   })
   /** How many times this Mac asked its account whose its held Sessions are. */
   let ownerAsks = 0
+  let leftParked = false
   away = new AwayNotes({
     file: join(base, "cloud", "away.json"),
     owner: () => async (ask) => {
@@ -305,10 +306,21 @@ async function host(name: string, options: { readyNever?: boolean; unserved?: bo
       return ownerSays(ask)
     },
     deviceId: async () => randomUUID(),
-    join: (session) => void joined.push(session),
-    released: () => void cloudMoves.unpark(),
+    join: async (session) => {
+      joined.push(session)
+      return { kind: "moved", cloudThread: "t-cloud" }
+    },
+    released: () => {
+      if (!leftParked) void cloudMoves.unpark()
+    },
   })
   const awayNotes = away
+  /** Ends every hold with the parked turns left parked, as on the host a Thread goes on at, which never held them. */
+  const unheld = async () => {
+    leftParked = true
+    await awayNotes.runHere("all")
+    leftParked = false
+  }
   // Threads at work kept ready, as the host keeps them while handing off on sleep is on: a round runs when a test asks.
   const working = () => workingThreads({ live: world.live, threads: world.store, cloud: () => false })
   const readiness: CloudReadiness = new CloudReadiness({
@@ -397,7 +409,7 @@ async function host(name: string, options: { readyNever?: boolean; unserved?: bo
     await tracker.close?.()
   }
   const owner = (says: (ask: OwnerAsk) => OwnerAnswer) => (ownerSays = says)
-  return { ownerAsks: () => ownerAsks, roots, listed, rowReads: () => rowReads, duringNote: () => ({ queued: queuedDuringNote, ran: ranDuringNote }), base, project, world, worktrees, threadMoves, ownBranch, cloudMoves, readiness, handOffs, awayNotes, owner, joined, moved, made, checkpoints, acknowledged, notes, order, steps, personWrites, agentWrites, thread, working: startWork, close }
+  return { ownerAsks: () => ownerAsks, roots, listed, rowReads: () => rowReads, duringNote: () => ({ queued: queuedDuringNote, ran: ranDuringNote }), base, project, world, worktrees, threadMoves, ownBranch, cloudMoves, readiness, handOffs, awayNotes, unheld, owner, joined, moved, made, checkpoints, acknowledged, notes, order, steps, personWrites, agentWrites, thread, working: startWork, close }
 }
 
 type Host = Awaited<ReturnType<typeof host>>
@@ -586,7 +598,7 @@ try {
     const turn = h.notes[0]!.threads.find((each) => each.thread === placed.thread)!.parked![0]!
     // Both sends land on the host the Thread runs on, the cloud Thread's, which holds nothing for this Mac's going away:
     // here, the same host with that hold cleared, its parked turns left parked.
-    await h.awayNotes.noted(randomUUID(), [])
+    await h.unheld()
     const send = () => h.world.live.continueTurn(id, { requestId: turn.continuation, reason: "handed-off", continues: turn.request, actor: { kind: "service", name: "handoff" } })
     const before = h.world.prompts.length
     send() // the account's continue, from the note

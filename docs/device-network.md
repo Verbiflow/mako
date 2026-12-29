@@ -659,6 +659,42 @@ Each ready device names where the worktree and sessions go and whether the devic
 During the move the location button names the destination, including for screen readers.
 Keep both devices online until the destination answers. The owner carries the move through.
 
+### A continue joined on the way back
+
+This device sent nothing for a continue, so as it joins one it works out what a move of its own would have written
+down (`continued-checkout.ts`): every repository the Thread works in here, and the checkpoint the cloud began each
+from, which the account names (`applied`; `start` for a clone) and whose bundle it reads. From then each repository
+follows the cloud's and comes back merged from that checkpoint. One the cloud never had, since a clone brings the first
+repository alone, stays as it is here (`apart`).
+
+A checkpoint is matched to its repository by what it is, never by its place in the list, since the person may have
+added or taken away a repository meanwhile. This device's record of the going-away note says which repository each was
+of (`CloudReadiness.gave`), else the commits the bundle builds on do. What the Thread works in here is worked out again
+until all of it is known, so a repository put back, a disk connected again or a folder the person chose for a project
+that moved counts the next time. While one the cloud has is missing here, the Thread stays there and the reason names it.
+
+Where the account can't say what the cloud began from, that same record does: a machine handed checkpoints applies
+every one of them or takes nothing. With no record either, the machine says which repositories it has, and the two
+sides are weighed from the last commit they share. That base is a guess, so a file one side deleted may be back. What
+was here is then kept whole on a branch beside the Thread's, and the person and the agent are told to check
+(`ReturnLanded.guessed`).
+
+A Thread continued from the main checkout has no worktree here until it comes back. Then its worktrees are made on its
+own branch, reading as the cloud began them, before the machine is asked to let it go (`CloudMoves.home`); the cloud's
+work is laid there, and its conversations go on there. None of this writes the main checkout's files. If its folder or
+branch was taken meanwhile it gets the next free name. A conversation that can't go on in another folder stays in the
+main checkout, and it and the person are told where its work is (`ReturnLanded.apart`).
+
+The plan says where those worktrees will be before the first is made (`making`), and Git keeps each locked under words
+that name the return. So a try that failed, or a host that stopped, leaves nothing stray: the next one keeps them if
+they were whole, and takes them away otherwise. Taking one away never trusts an earlier check. It's checked, moved
+aside, checked again and only then removed, and one that something wrote in is kept and named (`discardWorktree`).
+
+The machine keeps a list of the repositories a continue brought (`mako-carry.json`), which a follow, a save and the way
+back read. One that arrived by an older Mako has none, so its host finds them around the first repository, leaving out
+any cloned since. A device whose Mako takes back only the first repository is refused while another holds work of the
+cloud's, because the return ends the machine.
+
 ### A folder with another path in the cloud
 
 A cloud machine makes the Thread's folder at this device's own path when that is under `/Users/<name>` or
@@ -684,9 +720,33 @@ Opening or revealing one of its files opens the copy here (`CloudFollow.here`).
   can't take isn't put on its own branch, no cloud Thread is made or kept ready for it, and a quit doesn't pause it. The
   popover says so in place of its offer, and offers the move by itself once the image does. The machine says it again as
   it gets ready (`mako:move-ready`), which stops a move to one made from an older image before anything is released.
-- A going-away's note names one folder for both places, so it names no checkpoint of such a Thread: it waits for this
-  device rather than being continued from the note. A project of several repositories on Windows isn't kept ready
-  either, and moves only when asked.
+- A going-away's note and a cloud checkpoint name both places: `project` is where the machine holds the folder the
+  Thread works in, and `projectFrom` that folder here, in this device's own spelling, by which the account places each
+  Session. A continue is made at the machine's, and this device joins it as its own move: its worktree here, or the one
+  the Thread's branch would have (`continuedPlace` in `continued-checkout.ts`). They go only to an account whose gateway
+  says it continues from them as this device's runtime links (`cloudPlace` in `enrolled`, on a link that agreed
+  `CLOUD_PLACE_LINK_VERSION`). The version alone isn't enough: a gateway built on the newer package agrees it without
+  the code, and would open a Session in the wrong folder. To any other a note names nothing to continue such a Thread
+  from, so it waits for this device, and a project's checkpoint on Windows isn't kept. Nor is any kept for a Thread with
+  a harness the image can't open from there.
+- A continue took the Thread while this device was away, so the device gives it up even when it can't name the folder it
+  comes back to, its disk not connected say. The move's plan keeps the machine's folder until then (`unplaced`), and
+  bringing the Thread back, or following it, names this device's (`CloudMoves.placed`).
+- A project moved while its Thread was away comes back once the person chooses where it is (`workspaces/return-ready.ts`).
+  A project of several repositories moves whole: the folder chosen is the project's or one of its repositories', and every
+  worktree goes to its own repository in it, or none does and it says which isn't there. A rename undone needs no choice.
+- A worktree whose folder was deleted while its Thread was away is made again. What it held in no commit went with the
+  folder, which isn't the person deleting each of those files, so the way back and the follow weigh what's here from the
+  worktree as it's made (`CloudFollow.relaid`), and the cloud's work is laid whole. Mako's folder of worktrees itself
+  deleted is made again too. On a disk that's away (`away` in `base/present.ts`: a link to nowhere, or nothing around
+  it), nothing is made and it says so.
+- A worktree a host was taking away when it was killed is taken away by the next: the dead host's lock on its index is
+  taken over, by its process, and the folder it was moved into goes too. A lock nobody can say is dead is left alone. The
+  Thread then comes back under another name, and that worktree goes once a host finds it free (`ContinuedHome.busy`): no start or return waits for it, one on a disk
+  that's away is kept in mind until it's back, and one on another branch than Mako gave it is someone's, and stays.
+- When neither the account nor this device's record says what the cloud began a project's repositories from, the machine
+  is asked which it has before it's asked to let the Thread go (`heldThere`). One on an older Mako names the first
+  whatever it has, and doesn't say those are `all`, so the Thread stays there until its machine starts again.
 - A checkout in a Windows folder takes no name the cloud added that its disk can't hold: one that differs only by case
   from another, a reserved one (`aux.ts`), one ending in a dot or space, or one with a character Windows refuses
   (`newNames` in `workspaces/shared-names.ts`). It's read before anything is written, the merge with the person's own

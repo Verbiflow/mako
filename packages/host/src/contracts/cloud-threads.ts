@@ -292,11 +292,16 @@ export type MoveCarried = { repositories: number; outside: number; left: MoveLef
  * place, removed, or `waiting`: the person changed them here since, so theirs stayed and the cloud's copies are kept apart.
  * `unsent`: files the cloud wrote outside the worktree that never left this Mac, kept apart and never put in place, since
  * only what this Mac sent forward comes back to its place. `failed`: each one that couldn't be written here, and why.
+ * `guessed`: nothing could say what the cloud began from, so something either side had undone may be back; `mine` is then
+ * the worktree as it was here before. `apart`: its conversations that couldn't go on in the folder its files are in, which
+ * still work in the project's own.
  */
 export type ReturnLanded = {
   merged: string[]
   conflicts: string[]
   mine?: string
+  guessed?: true
+  apart?: { folder: string; conversations: string[] }
   /** `kept`: the folder the cloud's copies of the `waiting` and `unsent` files are kept in, each at its own path beneath it. */
   outside: { placed: string[]; removed: string[]; waiting: string[]; unsent?: string[]; failed?: Array<{ path: string; why: string }>; kept?: string }
 }

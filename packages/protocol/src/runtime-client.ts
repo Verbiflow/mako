@@ -74,6 +74,8 @@ export type RuntimeOptions = {
 
 export type ServedRuntime = {
   version: number
+  /** Whether the gateway continues a Thread at the folders its device names on the machine (`enrolled`'s `cloudPlace`). */
+  cloudPlace: boolean
   /** The generation this runtime runs a Thread under, or undefined once it's fenced. */
   generation(threadId: string): number | undefined
   /** Every Thread it runs, and under which generation: what it claims when it enrols again on a new link. */
@@ -372,6 +374,7 @@ export async function serveRuntime(
 
   return {
     version: first.version,
+    cloudPlace: first.cloudPlace === true,
     generation: (threadId) => threads.generation(threadId),
     claims: () => threads.claims(),
     emit: (threadId, event, correlationId, compact) => threads.emit(threadId, event, correlationId, compact),

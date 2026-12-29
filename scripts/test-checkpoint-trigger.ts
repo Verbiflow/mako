@@ -1,9 +1,11 @@
 import assert from "node:assert/strict"
-import { createHash } from "node:crypto"
+import { createHash, randomUUID } from "node:crypto"
 import { readFileSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { afterEach, beforeEach, mock, test } from "node:test"
+import { z } from "zod"
 import { Git } from "@mako/git"
+import { autoContinueOp, QuietThreadSchema } from "@mako/protocol/handoff"
 import type { MoveCheckpoint } from "@mako/protocol/moves"
 import type { Partition } from "@mako/host/attribution/queries"
 import type { CloudRepository } from "@mako/host/contracts/cloud-threads"
@@ -23,6 +25,8 @@ import { testScratch } from "./lib/test-scratch.mjs"
  * cloud can't accept is never asked for again and again: a folder it can't keep not once, a plan it refused only once.
  */
 
+/** What readiness keeps on disk, each entry editable as an older version left it. */
+const KeptEntriesSchema = z.object({ version: z.literal(1), threads: z.record(z.string(), z.record(z.string(), z.json())) })
 const AFTER_WRITE_MS = 40
 const EVERY_MS = 300
 
@@ -74,7 +78,9 @@ function world(options: { roots?: string[]; captureMs?: number; deaf?: boolean; 
   let refusal: Error | undefined
   let made = 0
   /** Where the Thread's move would put it, and its branch: the test moves it. */
-  const place: Pick<ReadyPlan, "folder" | "repository" | "cloudRoot"> = { folder: "/home/ada/worktrees/fix", repository }
+  const place: Pick<ReadyPlan, "folder" | "repository" | "cloudRoot" | "project" | "projectFrom"> = { folder: "/home/ada/worktrees/fix", repository }
+  /** Each repository's worktree of its own branch, in the order of `roots`; the root itself with none. */
+  const folders: string[] = []
   let failSends = 0
   let enabled = true
   const hear = async () => {
@@ -120,21 +126,23 @@ function world(options: { roots?: string[]; captureMs?: number; deaf?: boolean; 
     },
     threadRecords: async (threadId: string) => ({ id: threadId, base: `https://gateway.test/v1/threads/${threadId}/records`, authorization: "Bearer t" }),
   }
-  const readiness = new CloudReadiness({
-    file: join(dir, "ready.json"),
+  const file = join(dir, "ready.json")
+  const open = () => new CloudReadiness({
+    file,
     git: new Git(),
     scratch: join(dir, "scratch"),
     account: () => account,
     enabled: async () => enabled,
     working: () => working,
     leaving: () => false,
-    plan: async () => ({ thread: "local-1", ...place, paths: [], harness: "codex", planned: true, repositories: roots.map((root) => ({ root, branch: "mako/fix" })) }),
+    plan: async () => ({ thread: "local-1", ...place, paths: [], harness: "codex", planned: true, repositories: roots.map((root, at) => ({ root, url: `https://github.com/octocat/${at ? "web" : "Hello-World"}`, branch: "mako/fix", ...folders[at] && { folder: folders[at] } })) }),
     sendRecords: async () => [],
     newCloudThread: () => `t-standby${made++ || ""}`,
     ledger: () => ledger,
     capture,
     timing: { afterWriteMs: AFTER_WRITE_MS, everyMs: EVERY_MS, retryMs: 60 },
   })
+  const readiness = open()
   current = readiness
   /** The Thread writes `content` in `root`: journaled at once, or heard only when the journal is waited for. */
   const write = (root: string, content: string, heard = true) => {
@@ -143,7 +151,9 @@ function world(options: { roots?: string[]; captureMs?: number; deaf?: boolean; 
     else unheard.set(root, content)
   }
   return {
-    readiness, journal, working, captures, sent, asks, standing, place, dir, write,
+    readiness, journal, working, captures, sent, asks, standing, place, folders, dir, file, write,
+    /** The readiness a host restarted now reads from what this one kept. */
+    fresh: () => (current = open()),
     /** The cloud answers `error` to every ask for a Thread standing by, or makes one again. */
     refuse: (error?: Error) => (refusal = error),
     heardCalls: () => heardCalls,
@@ -291,6 +301,29 @@ test("a project folder: each repository's own checkpoint, only the one that chan
   assert.deepEqual((await settling(w.readiness.acknowledged("local-1")))?.acknowledged.map((each) => each.root), ["/project/api", "/project/web"])
 })
 
+test("what a continue's note carried, each checkpoint with its repository while it's still the one acknowledged", async () => {
+  const roots = ["/project/api", "/project/web"]
+  const w = world({ roots })
+  Object.assign(w.place, { folder: "/worktrees/fix/api", project: "/worktrees/fix", projectFrom: "/project" })
+  Object.assign(w.folders, ["/worktrees/fix/api", "/worktrees/fix/web"])
+  w.readiness.wrote("c-1")
+  await pass(AFTER_WRITE_MS * 2)
+  const [api, web] = (await settling(w.readiness.acknowledged("local-1")))!.acknowledged.map((each) => each.checkpoint)
+  const note = randomUUID()
+  const sessions = [{ session: randomUUID(), generation: 3 }]
+  await settling(w.readiness.noted({ note, at: Date.now(), reason: "sleep", threads: [{ thread: "local-1", sessions, checkpoint: { ...api!, standby: "t-standby" }, others: [{ path: "web", url: "https://github.com/octocat/web", checkpoint: web! }] }] }))
+  const op = await settling(autoContinueOp("local-1", sessions, note))
+  const [first, second] = roots.map((root, at) => ({ sha256: [api, web][at]!.sha256, path: w.folders[at], root, url: `https://github.com/octocat/${at ? "web" : "Hello-World"}` }))
+  assert.deepEqual(await settling(w.readiness.gave("local-1", op)), { project: "/worktrees/fix", from: "/project", branch: "mako/fix", repositories: [first, second] })
+  assert.equal(await settling(w.readiness.gave("local-1", randomUUID())), undefined, "not by that note")
+  assert.equal(await settling(w.readiness.gave("local-9", op)), undefined)
+  // The next round acknowledged another checkpoint of web: the note's own is named still, its repository no longer known.
+  w.write("/project/web", "v1")
+  w.end()
+  await pass(100)
+  assert.deepEqual((await settling(w.fresh().gave("local-1", op)))?.repositories, [first, { sha256: web!.sha256 }])
+})
+
 test("a deadline between project sends never names the first repository alone", async () => {
   const w = world({ roots: ["/project/api", "/project/web"], sendMs: 300 })
   w.readiness.wrote("c-1")
@@ -388,13 +421,54 @@ test("a folder no machine can make is kept ready where the cloud holds it, one c
     assert.deepEqual([...new Set(w.asks.map((ask) => ask.folder))], [there], "never at this device's own path")
     assert.deepEqual([...w.standing], ["t-standby"], "one cloud Thread")
     assert.ok(w.sent.length > 0, "its changes go as any Thread's do")
-    // A continue from a going-away's note names one folder for both places, so this one names nothing to continue from.
-    assert.deepEqual([await settling(w.readiness.noteCheckpoint("local-1")), await settling(w.readiness.noteOthers("local-1")), await settling(w.readiness.noteProject("local-1")), await settling(w.readiness.noteProjectFrom("local-1"))], [undefined, [], undefined, undefined])
+    // A going-away's note names both places: where the machine holds the folder, and the one here its Sessions work in.
+    assert.equal((await settling(w.readiness.noteCheckpoint("local-1")))?.sha256, w.sent.at(-1)!.sha256)
+    assert.deepEqual([await settling(w.readiness.noteOthers("local-1")), await settling(w.readiness.noteProject("local-1")), await settling(w.readiness.noteProjectFrom("local-1"))], [[], there, "/project/api"], "the main checkout until its own branch is made")
     // A move takes it only for the folder it stands by at, in both places.
     assert.equal(await settling(w.readiness.take("local-1", folder, repository, folder)), undefined, "not for one at this device's path")
     assert.equal(await settling(w.readiness.take("local-1", "/Volumes/work/other", repository, there)), undefined, "nor for another folder here")
     assert.equal((await settling(w.readiness.take("local-1", folder, repository, there)))?.cloudThread, "t-standby")
   }
+})
+
+test("a project no machine can make is named by where the machine holds each repository, its own folder beside it", async () => {
+  const there = "/home/mako/projects/octocat/hello-world"
+  for (const [project, from, join] of [
+    ["C:\\Users\\ada\\worktrees\\shop", "C:\\Users\\ada\\shop", (...names: string[]) => names.join("\\")],
+    ["/Volumes/work/worktrees/shop", "/Volumes/work/shop", (...names: string[]) => names.join("/")],
+  ] as const) {
+    const roots = ["api", "web"].map((name) => join(from, name))
+    const w = world({ roots })
+    Object.assign(w.place, { folder: join(project, "api"), project, projectFrom: from, cloudRoot: there })
+    w.folders.push(join(project, "api"), join(project, "web"))
+    for (let i = 0; i < 3; i += 1) await settling(w.readiness.refresh())
+    w.write(roots[0]!, "changed")
+    w.readiness.wrote("c-1")
+    await pass(EVERY_MS + AFTER_WRITE_MS)
+    const others = await settling(w.readiness.noteOthers("local-1"))
+    assert.deepEqual(others.map((other) => other.path), [`${there}/web`])
+    assert.ok(QuietThreadSchema.safeParse({ thread: "local-1", sessions: [{ session: randomUUID(), generation: 1 }], checkpoint: await settling(w.readiness.noteCheckpoint("local-1")), project: there, projectFrom: from, others }).success, "as the account reads it")
+    assert.deepEqual([await settling(w.readiness.noteProject("local-1")), await settling(w.readiness.noteProjectFrom("local-1"))], [there, from])
+    assert.deepEqual([...new Set(w.asks.map((ask) => ask.folder))], [`${there}/api`])
+  }
+})
+
+test("a cloud Thread kept ready before both places were is named once its next round says where the machine holds it", async () => {
+  const w = world()
+  Object.assign(w.place, { folder: "C:\\Users\\ada\\worktrees\\fix", cloudRoot: "/home/mako/repos/octocat/hello-world" })
+  await works(w)
+  // As the version before this one kept it.
+  const kept = KeptEntriesSchema.parse(JSON.parse(readFileSync(w.file, "utf8")))
+  const entry = kept.threads["local-1"]
+  assert.ok(entry?.cloudRoot)
+  delete entry.cloudRoot
+  delete entry.projectFrom
+  writeFileSync(w.file, JSON.stringify(kept))
+  const later = w.fresh()
+  assert.deepEqual([await settling(later.noteCheckpoint("local-1")), await settling(later.noteOthers("local-1")), await settling(later.noteProject("local-1")), await settling(later.noteProjectFrom("local-1"))], [undefined, [], undefined, undefined], "never this device's folder as the machine's")
+  await settling(later.refresh())
+  assert.deepEqual([await settling(later.noteProject("local-1")), await settling(later.noteProjectFrom("local-1"))], ["/home/mako/repos/octocat/hello-world", "/project/api"])
+  assert.deepEqual([...w.standing], ["t-standby"], "the same cloud Thread")
 })
 
 test("a cloud Thread standing by at another place there is left for a new one", async () => {

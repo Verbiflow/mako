@@ -2,9 +2,9 @@
   "link": {
     "versions": {
       "PROTOCOL_VERSION": 1,
-      "LINK_VERSION": 46
+      "LINK_VERSION": 47
     },
-    "sha256": "ed19c6dbca472711a1b04169184f024406011ac55473e25636ec6e1331777a86",
+    "sha256": "3aa4d0ba078d0df69d67a5ac7376caffc809b17fd46cc58cb45e67c65499905f",
     "keys": {
       "access-choices:ACCESS_CHOICES_MAX": "e29c9c180c6279b0",
       "access-choices:ACCESS_CHOICES_PATH": "6760ec130fb00f9a",
@@ -423,8 +423,8 @@
       "device-checkpoints:DEVICE_CHECKPOINT_PROTECTED_MS": "e4ee343ddea0000d",
       "device-checkpoints:DeviceCheckpointAnswerSchema": "8ff345f81420e407",
       "device-checkpoints:DeviceCheckpointListSchema": "a110032133e384b9",
-      "device-checkpoints:DeviceCheckpointSchema": "892b8fe49d5d51a6",
-      "device-checkpoints:KeptDeviceCheckpointSchema": "3c92c2ce07701dcc",
+      "device-checkpoints:DeviceCheckpointSchema": "5fd9fcdf85cbf8d0",
+      "device-checkpoints:KeptDeviceCheckpointSchema": "a2b65110c5c29f7a",
       "device-checkpoints:ListedDeviceCheckpointSchema": "353713dcec816a32",
       "device-control:DEVICE_CALLER_TIERS[0]": "dbf9868785714c25",
       "device-control:DEVICE_CALLER_TIERS[1]": "dff0bd1de0982319",
@@ -599,11 +599,12 @@
       "handoff:QUIET_PROJECT_MAX": "8b926d75599a618e",
       "handoff:QUIET_THREADS_MAX": "e29c9c180c6279b0",
       "handoff:QuietAnswerSchema": "559c235d35c3d621",
-      "handoff:QuietNoteSchema": "519ebb4be893dd36",
+      "handoff:QuietNoteSchema": "c5b80cda774361e8",
+      "handoff:QuietProjectFromSchema": "44100b240bb316ac",
       "handoff:QuietProjectSchema": "ee8b15c19fd3878b",
       "handoff:QuietRefusalSchema": "083d535a6c635b93",
       "handoff:QuietRepositorySchema": "1cdbc8095ede1438",
-      "handoff:QuietThreadSchema": "16b8cf5ff753d7fd",
+      "handoff:QuietThreadSchema": "3a903375bc95a5ff",
       "heartbeat:PING": "d4585f2cb7124bde",
       "heartbeat:PONG": "09c5b919d1b2b99e",
       "ids:CorrelationIdSchema": "ef7752a0151a509a",
@@ -805,7 +806,7 @@
       "run-artifacts:Sha256Schema": "5fb4cce1fbe14e75",
       "run-artifacts:SkippedArtifactSchema": "917323cff28feca6",
       "runtime-frames:ACTIVITY_HEARTBEAT_MS": "d55d01d0341ed0ba",
-      "runtime-frames:GatewayFrameEnvelopeSchema": "574a1bcd2ccfa828",
+      "runtime-frames:GatewayFrameEnvelopeSchema": "d258e525a217b725",
       "runtime-frames:LiveFormSchema": "010fcabe5e6853b0",
       "runtime-frames:RuntimeFrameEnvelopeSchema": "b08246ac3d44ebc5",
       "runtime-outbox:MAX_EVENT_BYTES": "aa1e50acc912c068",
@@ -1040,6 +1041,7 @@
       "version:APEX_TREE_MOVE_LINK_VERSION": "76a50887d8f1c2e9",
       "version:ASKING_VERSION": "4ec9599fc203d176",
       "version:BORROW_LINK_VERSION": "6f4b6612125fb3a0",
+      "version:CLOUD_PLACE_LINK_VERSION": "31489056e0916d59",
       "version:COMPACT_LIVE_VERSION": "3fdba35f04dc8c46",
       "version:CONTINUE_VERSION": "b17ef6d19c7a5b1e",
       "version:DEVICE_CONTROL_LINK_VERSION": "aea92132c4cbeb26",
@@ -1052,7 +1054,7 @@
       "version:FORKS_VERSION": "4523540f1504cd17",
       "version:GRANTS_PUSH_LINK_VERSION": "c6f3ac57944a5314",
       "version:LEND_LINK_VERSION": "c2356069e9d1e79c",
-      "version:LINK_VERSION": "25fc0e7096fc6537",
+      "version:LINK_VERSION": "31489056e0916d59",
       "version:LOST_TURN_LINK_VERSION": "0b918943df0962bc",
       "version:MEDIA_VERSION": "4e07408562bedb8b",
       "version:MOVES_VERSION": "4fc82b26aecb47d2",
@@ -1073,7 +1075,7 @@
       "version:SESSIONS_VERSION": "ef2d127de37b942b",
       "version:SESSION_ORDER_VERSION": "785f3ec7eb32f30b",
       "version:SSH_VERSION": "e629fa6598d73276",
-      "version:SUPPORTED_VERSIONS.max": "25fc0e7096fc6537",
+      "version:SUPPORTED_VERSIONS.max": "31489056e0916d59",
       "version:SUPPORTED_VERSIONS.min": "6b86b273ff34fce1",
       "version:THREAD_MARKS_VERSION": "35135aaa6cc23891",
       "version:TIDY_VERSION": "25fc0e7096fc6537",
@@ -1101,12 +1103,7 @@
       "wake:WakeMediumSchema": "b4ebf49c01dad4a1",
       "wake:WakeSendAnswerSchema": "e147887a7baf014e"
     },
-    "compatibleChanges": [
-      {
-        "sha256": "ed19c6dbca472711a1b04169184f024406011ac55473e25636ec6e1331777a86",
-        "reason": "Output links use a separate strict creation variant and optional outputs alongside unchanged Thread listings. packages/protocol/test/shares.mjs covers both."
-      }
-    ]
+    "compatibleChanges": []
   },
   "public-api": {
     "versions": {

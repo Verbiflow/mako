@@ -51,7 +51,7 @@ The record, `DeviceCheckpoint` in `@mako/protocol/device-checkpoints`:
 | `base` | The pushed commit its delta starts from, and a ref on the remote that holds it |
 | `checkpoint` | The first repository's bundle (`MoveCheckpoint`) |
 | `others` | A project folder's other repositories (`QuietRepository`), as a going-away note names them |
-| `project`, `projectFrom` | The enclosing worktree on the machine and the project or worktree it mirrors on the device |
+| `project`, `projectFrom` | The enclosing worktree on the machine and the project or worktree it mirrors on the device. A Thread whose folder no machine can make always has both, and its `folder` and `others` are the machine's too ([A folder with another path in the cloud](device-network.md#a-folder-with-another-path-in-the-cloud)) |
 | `changed`, `unpushed` | How many files and commits it holds, for the words |
 | `left` | What stayed on the device and why (`MoveLeft`: too large, a secret's name, not pushed with LFS) |
 | `sessions` | Each Session at its generation, and the turn that was running, if one was (`SavedConversation.turn`) |

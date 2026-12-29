@@ -50,6 +50,11 @@ export class CloudWorktrees {
     return roots
   }
 
+  /** Whether the Thread has a worktree of its own here. */
+  has(thread: ThreadId): boolean {
+    return this.#registered()?.some((row) => row.thread === thread) === true
+  }
+
   /** Runs `work` once every write of `cloudThread` asked before it has settled; none asked after starts until it does. */
   write<Value>(cloudThread: string, work: () => Promise<Value>): Promise<Value> {
     const before = this.#tails.get(cloudThread) ?? Promise.resolve()

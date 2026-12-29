@@ -3,16 +3,16 @@ import assert from "node:assert/strict"
 import { execFileSync } from "node:child_process"
 import { randomUUID } from "node:crypto"
 import { createServer } from "node:http"
-import { existsSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs"
+import { existsSync, mkdtempSync, readFileSync, renameSync, rmSync, utimesSync, writeFileSync } from "node:fs"
 import { mkdtemp } from "node:fs/promises"
 import { tmpdir } from "node:os"
-import { join } from "node:path"
+import { dirname, join } from "node:path"
 import { z } from "zod"
 import { Git } from "@mako/git"
 import { ThreadFileHistorySchema, type ThreadFileHistory } from "@mako/protocol"
 import type { ReceivedRecords, SentRecords } from "@mako/sessions/record-sync"
 import { ARRIVED_CARRY, arriveMove, readyForMove, type MoveArrivalDeps } from "@mako/host/conversations/move-arrival"
-import { departMove, stayMove, type MoveDepartureDeps } from "@mako/host/conversations/move-departure"
+import { departMove, followMove, stayMove, type MoveDepartureDeps } from "@mako/host/conversations/move-departure"
 import { captureMoveCheckpoint } from "@mako/host/workspaces/move-checkpoint"
 import { captureCarry, cloneRepository, openCarry, readOutside } from "@mako/host/workspaces/move-carry"
 import { MoveIdSchema, RuntimeIdSchema } from "@mako/host/contracts/thread-execution"
@@ -26,7 +26,8 @@ import { ThreadStore, type JournalFacts } from "@mako/host/threads/store"
  * opens, and keeps the carry's manifest; asked again, it does none of it twice. Then in the cloud the Thread changes
  * the second repository and an outside file and removes another it carried; its departure, asked for a carry, packs
  * both checkouts, only the outside file it changed, the one it removed, and its history. A departure not asked for one
- * packs none, as for a device from before carries.
+ * packs none, as for a device from before carries. A continue's other repositories come without a carry, and are as much
+ * the Thread's: followed, and packed for the way back.
  */
 const root = mkdtempSync(join(tmpdir(), "mako-move-carry-trip-"))
 const outsideRoot = mkdtempSync("/tmp/mako-move-carry-trip-")
@@ -217,8 +218,69 @@ try {
 
   // Taken back, then packed for a device that asked for no carry: none.
   stayMove(departure, { move: leaving, device, reason: "the test goes on" })
-  const plain = await departMove(departure, { move: randomUUID(), folder: first, conversations: [conversation], device })
-  assert.equal(plain.carry, undefined, "a device that didn't ask for a carry gets none")
+  // It takes back the first repository alone, and its return ends this machine, so the other's work here holds it.
+  const here = () => threads.execution(threads.journalPlacement(conversation)!.session)?.state
+  assert.equal(here(), "here")
+  await assert.rejects(departMove(departure, { move: randomUUID(), folder: first, conversations: [conversation], device }), /changed more than one repository[\s\S]*Update Mako there, then bring the Thread back/)
+  assert.equal(here(), "here", "refused before anything is let go")
+  writeFileSync(join(second, "work.txt"), "api, the Thread's work on the Mac\n")
+  const again = randomUUID()
+  const plain = await departMove(departure, { move: again, folder: first, conversations: [conversation], device })
+  assert.equal(plain.carry, undefined, "a device that didn't ask for a carry gets none, once nothing would be left behind")
+
+  // A continue made while the device was off brings the other repositories' checkouts and no carry. The machine still
+  // knows them as the Thread's: what it did in each is there for a follow, and goes back.
+  rmSync(project, { recursive: true })
+  sh(root, "clone", "--quiet", `file://${remotes.app}`, first)
+  const url = "https://github.com/acme/api"
+  const quiet: MoveArrivalDeps = { ...arrival, clone: async ({ path }) => {
+    sh(root, "clone", "--quiet", `file://${remotes.api}`, path)
+    sh(path, "remote", "set-url", "origin", url)
+  } }
+  await readyForMove(quiet, { folder: first, repositories: [{ path: second, url }] })
+  await arriveMove(quiet, { move: randomUUID(), folder: first, checkpoint: app.checkpoint, others: [{ path: second, url, checkpoint: api.checkpoint }], sessions: [{ harness: "codex", nativeId: "n-1", holdings: {}, open: { conversationId: conversation } }] })
+  writeFileSync(join(second, "work.txt"), "api, continued in the cloud\n")
+  const followed = await followMove(departure, { folder: first })
+  assert.deepEqual([followed.repositories.map((repository) => repository.path), followed.all], [[first, second], true])
+  stayMove(departure, { move: again, device, reason: "the test goes on" })
+
+  // One that arrived by a Mako that kept no list, as machines still running had it, is followed and goes back the same:
+  // the project's repositories are found where its conversations work, or around the first. One the agent cloned since
+  // isn't the Thread's.
+  const list = join(first, ".git", ARRIVED_CARRY)
+  const kept = readFileSync(list)
+  rmSync(list)
+  const own = join(project, "agents-own")
+  sh(root, "clone", "--quiet", `file://${remotes.api}`, own)
+  const later = new Date(Date.now() + 60_000)
+  utimesSync(join(own, ".git", "description"), later, later)
+  for (const worksIn of [() => [project, first], () => [first], undefined]) {
+    const unlisted = { ...departure, worksIn }
+    assert.deepEqual((await followMove(unlisted, { folder: first })).repositories, followed.repositories)
+    await assert.rejects(departMove(unlisted, { move: randomUUID(), folder: first, conversations: [conversation], device }), /changed more than one repository/)
+    const leaves = randomUUID()
+    const { carry } = await departMove(unlisted, { move: leaves, folder: first, conversations: [conversation], device, carry: true })
+    const found = await opened(carry!.sha256)
+    assert.deepEqual([found.carry.folder, found.carry.repositories.map(({ path, url: from }) => [path, from])], [project, [[first, undefined], [second, url]]])
+    stayMove(unlisted, { move: leaves, device, reason: "the test goes on" })
+  }
+  rmSync(own, { recursive: true })
+  // It brought another, which isn't where it was: what's named isn't all of it, and the device is told so by its silence.
+  const home = process.env.HOME
+  process.env.HOME = dirname(project)
+  renameSync(second, join(root, "second-away"))
+  const partly = await followMove(departure, { folder: first })
+  assert.deepEqual([partly.repositories.map((repository) => repository.path), partly.all], [[first], undefined])
+  renameSync(join(root, "second-away"), second)
+  process.env.HOME = home
+  writeFileSync(list, kept)
+
+  const continued = await departMove(departure, { move: randomUUID(), folder: first, conversations: [conversation], device, carry: true })
+  const whole = await opened(continued.carry!.sha256)
+  assert.equal(whole.carry.folder, project)
+  assert.deepEqual(whole.carry.repositories.map(({ path, url: from }) => [path, from]), [[first, undefined], [second, url]])
+  assert.equal(whole.carry.repositories[1]?.checkpoint.sha256, followed.repositories[1]?.checkpoint.sha256)
+  assert.notEqual(whole.carry.repositories[1]?.checkpoint.sha256, api.checkpoint.sha256, "with what the cloud did there")
   threads.close()
   console.log("move carry, on the machine: a project's other repository cloned as it gets ready (one it can't, said), both checkouts, outside files and history arrived once before any session opened in its folder; packed back, both checkouts, only what changed outside it, what it removed, its history; none for a device that didn't ask: ok")
 } finally {

@@ -687,6 +687,22 @@ async function checkpointProject() {
   assert.equal(record.project, project)
   assert.equal(record.projectFrom, project)
   assert.deepEqual(record.others?.map(row => [row.path, row.url]), [[web.path, web.url]])
+  // Where no machine can make the project, each repository goes by where the machine holds it, with no bundle sent again.
+  const placed: DeviceCheckpoint[] = []
+  const held = "/home/mako/projects/example/api"
+  const takes: CheckpointAccount = {
+    ...account, sendCloudCheckpointBundle: async () => ({ sent: false }), takesCloudPlace: () => true,
+    keepCloudCheckpoint: async (each) => { placed.push(DeviceCheckpointSchema.parse(each)); return { kept: true } },
+  }
+  const elsewhere = new CloudCheckpoints({
+    git, now: () => now, off: async () => undefined, file: join(s.folder, "elsewhere.json"), scratch: join(s.folder, "scratch"),
+    account: () => takes,
+    threads: () => [{ thread: s.thread, conversation: s.conversation, sessions: [{ session: s.session, generation }], running: [], project: source, activityAt: now }],
+    threadOf: () => s.thread, plan: async (id) => ({ ...await s.moves.readyPlan(id), cloudRoot: held }),
+  })
+  await elsewhere.sweep()
+  assert.deepEqual(placed.map((each) => [each.folder, each.project, each.projectFrom, each.others?.map((other) => other.path)]), [[`${held}/packages/api`, held, project, [`${held}/packages/web`]]])
+  assert.deepEqual(placed[0]?.left, record.left, "what stayed is said by its path here")
   const here = (path: string) => join(s.folder, "machine", memberPath(project, path))
   const folder = here(api.path)
   const target = here(web.path)
@@ -1548,12 +1564,8 @@ try {
       const { cloudRoot: _anywhere, ...rest } = base
       return { ...rest, foreignFolder: async () => opens, ownBranch: async (each) => each, planned: async () => ({ folder: checkout, repository: checkout, branch: "mako/fix", repositories: members.map((folder) => ({ root: folder, folder })), ...project && { project, projectFrom: project } }) }
     } })
-    // A going-away's note names a project's folder only as `/` paths, so a project on Windows isn't kept ready yet.
-    if (windows && project) await assert.rejects(again.moves.readyPlan(again.conversation), /cannot be restored from a cloud checkpoint/)
-    else {
-      const planned = await again.moves.readyPlan(again.conversation)
-      assert.deepEqual([planned.folder, planned.cloudRoot], [checkout, top])
-    }
+    const planned = await again.moves.readyPlan(again.conversation)
+    assert.deepEqual([planned.folder, planned.project, planned.cloudRoot], [checkout, project, top])
     // To another device: this device's folder is told as before, and it gets no place in the cloud.
     const device = setup(`place-${name}-device`, { make: (base) => ({ ...base, cloudRoot: () => assert.fail("no cloud holds it"), git: Object.assign(new Git(), { succeeds: async () => true }), checkout: () => ({ path: checkout, worktrees: [{ path: checkout }] }), session: (each) => { const session = base.session(each); return session && { ...session, cwd: checkout } }, devices: { call: async () => null, adopt: async () => {} } }) })
     assert.equal(await device.moves.refusal(device.conversation, { device: randomUUID() }), undefined, "another device takes it")

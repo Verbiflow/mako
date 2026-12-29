@@ -36,6 +36,7 @@ import WebSocket, { WebSocketServer, type WebSocket as ServerSocket } from "ws"
 import { z } from "zod"
 import {
   CLOSE_CODES,
+  CLOUD_PLACE_LINK_VERSION,
   PING,
   PONG,
   PROTOCOL_VERSION,
@@ -123,7 +124,9 @@ type FakeDevice = CloudDevice & { credential: string; removed: boolean; successo
 type ListAnswer = { status: number; body: string; holdMs?: number; headers?: Record<string, string> }
 
 /** The gateway's identity API, in memory. */
-async function fakeCloud({ runtimeEnrolled, finLimits, preferences, tree = true, withdrawal, variableReply, listing, checkpointRead, reserving, answering }: {
+async function fakeCloud({ runtimeEnrolled, finLimits, preferences, tree = true, withdrawal, variableReply, listing, checkpointRead, reserving, answering, says }: {
+  /** What its gateway says as a runtime enrols, read each time. */
+  says?: { cloudPlace?: boolean }
   preferences?: (device: string) => Promise<number>
   /** Answers each `GET /v1/sessions` itself (its `nth` from 0), as a slow path delivers it; an empty list at once without. */
   listing?: (response: ServerResponse, nth: number) => Promise<void>
@@ -205,7 +208,7 @@ async function fakeCloud({ runtimeEnrolled, finLimits, preferences, tree = true,
   const askedHeads: unknown[] = []
   const account = { id: "u1", name: "Ada Lovelace", email: "ada@example.com", image: null, entitlements: ["cloud"] }
   /** The gateway a runtime's link reaches: the protocol's fake, which answers renewals with the same check. */
-  const gateway = createFakeGateway({ renew: (value) => (verify(value) ? Math.floor(Date.now() / 1000) + options.tokenSeconds : undefined) })
+  const gateway = createFakeGateway({ renew: (value) => (verify(value) ? Math.floor(Date.now() / 1000) + options.tokenSeconds : undefined), get cloudPlace() { return says?.cloudPlace ?? false } })
   const enrolments: Extract<RuntimeFrame, { type: "enroll" }>[] = []
   /** Why each runtime link said it was going quiet, in order. */
   const quiets: string[] = []
@@ -3359,6 +3362,67 @@ test("a going-away records the very note that goes, though the link agreed a low
   const before = cloud.notes.length
   await assert.rejects(mac.accounts.quiet(note, async () => { throw new Error("disk full") }), /disk full/)
   assert.equal(cloud.notes.length, before, "nothing sent")
+  await mac.accounts.close()
+})
+
+test("a quiet note names where a machine holds a folder it can't make only to a gateway that says it continues from there", async () => {
+  const checkpoint = { version: 1 as const, sha256: "e".repeat(64), bytes: 300, head: "f".repeat(40), branch: "mako/both-sides", index: "1".repeat(40), work: "2".repeat(40) }
+  const there = "/home/mako/projects/acme/api"
+  const sessions = () => [{ session: randomUUID(), generation: 1 }]
+  // Threads of one note: a Windows project of two, a repository outside home, and two whose folder both places share.
+  const note = (): QuietNote => ({ note: randomUUID(), reason: "sleep", at: 1, threads: [
+    { thread: "t-windows", checkpoint: { ...checkpoint, standby: "t-a" }, project: there, projectFrom: "C:\\Users\\ada\\shop", others: [{ path: `${there}/web`, url: "https://github.com/acme/web", checkpoint }], sessions: sessions() },
+    { thread: "t-volume", checkpoint: { ...checkpoint, standby: "t-b" }, project: "/home/mako/repos/acme/api", projectFrom: "/Volumes/work/api", sessions: sessions() },
+    { thread: "t-same", checkpoint: { ...checkpoint, standby: "t-c" }, project: "/Users/ada/trees/shop", projectFrom: "/Users/ada/shop", sessions: sessions() },
+    // This device's own folder, its user being `mako`: one path for both places, whatever it looks like.
+    { thread: "t-mako", checkpoint: { ...checkpoint, standby: "t-d" }, project: "/home/mako/projects/acme/api", projectFrom: "/home/mako/projects/acme/api", sessions: sessions() },
+  ] })
+  const says = { cloudPlace: false }
+  const cloud = await fakeCloud({ says })
+  let max = CLOUD_PLACE_LINK_VERSION - 1
+  const rolling: CloudRuntime = {
+    serve: (link, { runtimeId, credential, threads }) =>
+      serveRuntime(link, { runtimeId, build: "test", credential, threads, versions: { min: 1, max }, handle: async (operation) => ({ v: PROTOCOL_VERSION, id: operation.id, ok: true }) }),
+  }
+  let linked = 0
+  const mac = await signedIn(cloud, { runtime: rolling, onRuntimeLinked: () => { linked += 1 } })
+  const again = async (version: number) => {
+    max = version
+    mac.accounts.leaving("sleep")
+    await waitFor(() => cloud.runtimes().length === 0, "the link closed")
+    const next = linked + 1
+    mac.accounts.wake()
+    await waitFor(() => linked === next && cloud.runtimes().length === 1, `enrolled again, at ${version}`)
+  }
+  /** Any other gateway gets the two with nothing to continue from, so they wait for this device; the others whole. */
+  const without = async () => {
+    assert.equal(mac.accounts.takesCloudPlace(), false)
+    const sent = note()
+    const recorded: QuietNote[] = []
+    await mac.accounts.quiet(sent, async (each) => void recorded.push(each))
+    assert.deepEqual(cloud.notes.at(-1), { ...sent, threads: [...sent.threads.slice(0, 2).map(({ thread, sessions }) => ({ thread, sessions })), ...sent.threads.slice(2)] })
+    assert.deepEqual(recorded, [cloud.notes.at(-1)], "what a going-away records is the note as it went")
+  }
+  assert.equal(mac.accounts.takesCloudPlace(), false, "no link has agreed one yet")
+  await waitFor(() => linked === 1, "the older link enrolled")
+  await without()
+  // One built on this package agrees the version whether or not it has the code: it says so itself, or nothing's named.
+  await again(CLOUD_PLACE_LINK_VERSION)
+  await without()
+  says.cloudPlace = true
+  await again(CLOUD_PLACE_LINK_VERSION)
+  assert.equal(mac.accounts.takesCloudPlace(), true)
+  const whole = note()
+  await mac.accounts.quiet(whole)
+  assert.deepEqual(cloud.notes.at(-1), whole)
+  assert.ok(QuietNoteSchema.safeParse(cloud.notes.at(-1)).success, "a gateway reads it")
+  // One rolled back since the note was made, its code or its version.
+  says.cloudPlace = false
+  await again(CLOUD_PLACE_LINK_VERSION)
+  await without()
+  says.cloudPlace = true
+  await again(CLOUD_PLACE_LINK_VERSION - 1)
+  await without()
   await mac.accounts.close()
 })
 

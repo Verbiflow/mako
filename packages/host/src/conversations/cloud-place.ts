@@ -61,6 +61,11 @@ export function sessionThere(place: CloudPlace, members: readonly string[], cwd:
   return thereOf(place, cwd)
 }
 
+/** The folder here the Thread's Sessions work in, which what the machine holds mirrors: the main checkout's until its own branch is made. */
+export function mirroredFolder(plan: { folder: string; projectFrom?: string; repositories?: readonly { root: string }[] }): string {
+  return plain(plan.projectFrom ?? plan.repositories?.[0]?.root ?? plan.folder)
+}
+
 /** The folders of the checkout here, by where the machine holds each. */
 export function placesHere(place: CloudPlace, folders: readonly string[]): Map<string, string> {
   return new Map(folders.map((folder) => [thereOf(place, folder), folder]))

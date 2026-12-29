@@ -90,7 +90,7 @@ import {
   treeEdgeOfNotice,
   treeNoticeRateOpen,
 } from "./tree-notices.js"
-import { APEX_CLOUD_CONTROL_LINK_VERSION, COMPACT_LIVE_VERSION, LEND_LINK_VERSION, MEDIA_VERSION, NUMBERED_LIVE_VERSION, PROTOCOL_VERSION, SESSIONS_VERSION, SSH_VERSION, SUPPORTED_VERSIONS, negotiate, type VersionRange } from "./version.js"
+import { APEX_CLOUD_CONTROL_LINK_VERSION, CLOUD_PLACE_LINK_VERSION, COMPACT_LIVE_VERSION, LEND_LINK_VERSION, MEDIA_VERSION, NUMBERED_LIVE_VERSION, PROTOCOL_VERSION, SESSIONS_VERSION, SSH_VERSION, SUPPORTED_VERSIONS, negotiate, type VersionRange } from "./version.js"
 import { LINGER_MS, LiveTail, frameFor, logFor, streamNoticeText } from "./live-tail.js"
 import { type LiveForm, WHOLE_LIVE_FORM, linkLiveForm, readersForm, readsLiveForm } from "./live-form.js"
 import {
@@ -147,6 +147,8 @@ export type FakeGatewayOptions = {
   lingerMs?: number
   /** The link versions this gateway speaks (`SUPPORTED_VERSIONS` unless given): an older gateway's, to hold a runtime to it. */
   versions?: VersionRange
+  /** Whether it says it continues a Thread at the folders its device names on the machine (`enrolled`'s `cloudPlace`). */
+  cloudPlace?: boolean
   /** The account this gateway is: mail naming another is `forbidden`. Any, unless given. */
   account?: string
   /**
@@ -824,7 +826,7 @@ export function createFakeGateway(
       runtimeId: frame.runtimeId,
       correlationId: connection.correlationId,
     })
-    connection.deliver({ type: "enrolled", version, heartbeatMs })
+    connection.deliver({ type: "enrolled", version, heartbeatMs, ...options.cloudPlace && version >= CLOUD_PLACE_LINK_VERSION && { cloudPlace: true as const } })
     // What waited for this link goes on it, once: a repeat of one joins it there (`running`).
     const relink = relinking.get(frame.runtimeId)
     if (relink) {

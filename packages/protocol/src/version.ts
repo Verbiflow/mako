@@ -66,10 +66,13 @@ export const PROTOCOL_VERSION = 1
  * Session row (`DISPLAY_REVISION_VERSION`). 43 carries the project's identity on a Session row's project
  * (`PROJECT_IDENTITY_VERSION`), so every device files it under the same project. 44 lets the gateway open a WebSocket
  * to a device's shared port (`port-socket`, `PORT_SOCKET_LINK_VERSION`), so a phone's page keeps its live updates.
- * 45 carries live forms 3 and 4 (`BASE_PATCH_LIVE_VERSION`, in `live-form.ts`, which a window reads without zod).
+ * 45 carries live forms 3 and 4 (`BASE_PATCH_LIVE_VERSION`, in `live-form.ts`, which a window reads without zod). 46 carries
+ * completion proposals and explicit Done requests (`TIDY_VERSION`). 47 lets a device whose Thread's folder no machine
+ * can make name the machine's folders and its own, a Windows one too, in a quiet note and a cloud checkpoint
+ * (`CLOUD_PLACE_LINK_VERSION`), to a gateway that says it continues from them (`cloudPlace`).
  * Every envelope stays at `PROTOCOL_VERSION` on every link version.
  */
-export const LINK_VERSION = 46
+export const LINK_VERSION = 47
 
 /** Link 46 carries completion proposals and explicit Done requests. */
 export const TIDY_VERSION = 46
@@ -210,6 +213,15 @@ export const QUIET_OTHERS_LINK_VERSION = 26
  * carrying one, and places every Session outside the standby's folder at `project` itself.
  */
 export const QUIET_PROJECT_FROM_LINK_VERSION = 26
+
+/**
+ * The first link version whose gateway can be told of a Thread in a folder no machine can make (a Windows one, or one
+ * outside a home folder), at the folders its device names on the machine: `project` and `folder` there, and `projectFrom`
+ * the device's own, which may be a Windows path (`QuietProjectFromSchema`). A gateway before it refuses a note or a cloud
+ * checkpoint with a Windows one, so a device names such a Thread's places only once its link agreed this and the gateway
+ * says it continues from them (`enrolled`'s `cloudPlace`): the version alone says only that it can read them.
+ */
+export const CLOUD_PLACE_LINK_VERSION = 47
 
 /**
  * The first link version whose gateway takes an `ephemeral` live frame: a watched conversation's passing state (a

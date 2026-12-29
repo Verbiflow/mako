@@ -4,6 +4,7 @@ import { captureLeaving, checkoutWork, SecretScan, unpushedSecret } from "./clou
 import { mapThere, placedInCloud, sessionThere, thereOf } from "./cloud-place.js"
 import { cloudHolds, cloudRootOf } from "../contracts/cloud-folder.js"
 import { historyFor } from "../attribution/index.js"
+import { askingOf, bundled, ContinuedGaveSchema, ContinuedHomeSchema, ContinuedMemberSchema, continuedPlace, finishHome, heldThere, makeHome, putPlace, settleContinued, type ContinuedGave } from "./continued-checkout.js"
 import { memberPath, projectMembers } from "./placed-checkouts.js"
 import { checkProjectSlots } from "./device-project.js"
 import { MoveBases, moveHistory, moveAccount, moveProject, temporaryMove, TransferScope } from "./move-bytes.js"
@@ -22,7 +23,7 @@ import type { Git } from "@mako/git"
 import { writeFileAtomically } from "@mako/lazy/atomic-file"
 import { mapLimit } from "@mako/protocol/map-limit"
 import { encodeOperation, type ThreadFileHistory } from "@mako/protocol"
-import { autoContinueOp, QUIET_OTHERS_MAX, QuietProjectSchema, type QuietNote } from "@mako/protocol/handoff"
+import { autoContinueOp, QUIET_OTHERS_MAX, QuietProjectFromSchema, type QuietNote } from "@mako/protocol/handoff"
 import type { ContinueState, ListedContinue } from "@mako/protocol/continues"
 import { MOVE_HANDOFF_BYTES, MOVE_CHECKPOINT_MAX_BYTES, DEVICE_MOVES_TRANSFER, DEVICE_MOVES_PROJECTS, MOVE_ANSWER_WAIT_MS, MoveAnswerSchema, MoveCarryRefSchema, MoveCarrySchema, MoveCheckpointSchema, MoveLeftSchema, treeCut, treeCutWords, type MoveAnswer, type MoveCarryRepository, type MoveCheckpoint, type MoveHandOverRequest, type MoveLeft, type MoveTree, type TreeCut, type TreePlace } from "@mako/protocol/moves"
 import { RecordHoldingsSchema, withFreshLink, type RecordsLink, type SentRecords } from "@mako/sessions/record-sync"
@@ -272,6 +273,11 @@ export const MovePlanSchema = z.lazy(() => z.object({
    * machine's (`thereOf`), and what comes back is read into these.
    */
   cloudRoot: z.string().optional(),
+  /**
+   * A joined continue whose folder here couldn't be named yet, its disk not connected say: `folder` is the machine's until
+   * it's asked for (`CloudMoves.placed`). The Thread is the cloud's all the same.
+   */
+  unplaced: z.literal(true).optional(),
   /** The name of the project folder `project` mirrors, which another device clones the whole project under. */
   projectName: z.string().optional(),
   /** The Thread's other repositories: each cloned beside the first by the machine, and carried by its own checkpoint. */
@@ -334,6 +340,14 @@ export const MovePlanSchema = z.lazy(() => z.object({
     by: z.string(), at: z.string(), behind: z.boolean().default(false), finsLeft: z.number().int().positive().optional(),
     /** Keep receipts across a restart even if a restored local journal predates its carried marks. */
     waiting: z.array(z.string()).default([]),
+    /** The Thread's repositories here, by folder, and the worktree one in the main checkout comes back to (`continuedPlace`). */
+    members: z.array(ContinuedMemberSchema).optional(),
+    home: ContinuedHomeSchema.optional(),
+    /** What the note it came from carried, by this Mac's own record of it. */
+    gave: ContinuedGaveSchema.optional(),
+    /** The members the cloud never had, which stay as they are here; and whether the account said so (`settleContinued`). */
+    apart: z.array(z.string()).optional(),
+    whole: z.literal(true).optional(),
     sent: z.array(z.object({ conversationId: z.string(), id: z.string() })).default([]),
     pending: z.object({ conversationId: z.string(), id: z.string(), outcome: z.enum(["unknown", "not-applied"]) }).optional(),
   }).optional(),
@@ -408,11 +422,21 @@ const PARKED_KEPT_MS = 7 * 24 * 60 * 60_000
  * the machine stays on the branch it began on under the remote's name (`branch`), which another worktree here may
  * have checked out (a project's folder on `main`); a branch the machine went onto is laid as it's named.
  */
-export function onBranchHere(checkpoint: MoveCheckpoint, plan: Pick<Plan, "branch" | "checkpoint" | "repository">): MoveCheckpoint {
-  const began = plan.checkpoint?.branch ?? plan.repository.branch
-  if (!plan.branch || !checkpoint.branch || checkpoint.branch !== began || checkpoint.branch === plan.branch) return checkpoint
-  return { ...checkpoint, branch: plan.branch }
+export function onBranchHere(checkpoint: MoveCheckpoint, plan: Pick<Plan, "branch" | "checkpoint" | "repository" | "continued">, other?: Pick<Plan["others"][number], "checkpoint">): MoveCheckpoint {
+  const from = other ? other.checkpoint : plan.checkpoint
+  // One the account can't say the beginning of was on this Mac's branch there, or on the one the machine cloned.
+  const cloned = !from?.branch || !bundled(from) ? plan.repository.branch : undefined
+  // A project's others are on their own branches, but for one whose worktrees Mako makes: all on the Thread's.
+  const here = other && !plan.continued?.home ? undefined : plan.branch
+  if (!here || !checkpoint.branch || ![from?.branch, cloned].includes(checkpoint.branch) || checkpoint.branch === here) return checkpoint
+  return { ...checkpoint, branch: here }
 }
+
+/** A move's repositories here in the plan's order, those of a joined continue the cloud never had (`apart`) last. */
+export const repositoriesHere = (plan: Pick<Plan, "folder" | "others" | "continued">): string[] => [plan.folder, ...plan.others.map(({ path }) => path), ...plan.continued?.apart ?? []]
+
+/** A joined continue whose folder or beginning isn't known here yet, which `CloudMoves.placed` finds out. */
+export const unplaced = (plan: Pick<Plan, "unplaced" | "continued">): boolean => plan.unplaced === true || (plan.continued !== undefined && !plan.continued.whole)
 
 /** What a move needs of the host. */
 export type CloudMovesOptions = {
@@ -424,7 +448,7 @@ export type CloudMovesOptions = {
   joinedAway?(session: string, op: string): void
   /** Since when a Session waits for the account's word after a going-away the account took (`AwayNotes.holds`): its parked turns don't go on here meanwhile. */
   awayHeld?(session: string): number | undefined
-  threads(): Pick<ThreadStore, "assertMovePlace" | "worktrees"> & {
+  threads(): Pick<ThreadStore, "assertMovePlace" | "worktrees" | "attachWorktree"> & {
     journalPlacement(conversationId: string): { thread: ThreadId; session: SessionId } | undefined
     threadSessions(thread: ThreadId): Array<{ session: SessionId; journals: string[]; natives: Array<{ harness: string; nativeId: string }> }>
     execution(session: SessionId): SessionExecution | undefined
@@ -483,7 +507,9 @@ export type CloudMovesOptions = {
    * The worktree `ownBranch` would put the Thread of a conversation in the main checkout in now, with nothing made
    * (`ThreadWorktreeMoves.planned`): its folder, and the repository there it's a worktree of.
    */
-  planned?(conversationId: string): Promise<PlannedCheckout | undefined>
+  planned?(conversationId: string, project?: string): Promise<PlannedCheckout | undefined>
+  /** What the going-away note a continue (`op`) of the Thread came from carried, as this Mac recorded it (`CloudReadiness.gave`). */
+  gave?(thread: string, op: string): Promise<ContinuedGave | undefined>
   /** The folder every worktree made here goes in (`ThreadWorktreeService.root`), for one `planned` can't name. */
   worktreesIn?(): string | undefined
   /** Where a cloud machine holds a Thread's folder: `cloudRootOf`, which a test whose checkouts are temporary ones replaces. */
@@ -761,7 +787,7 @@ function checkCheckpointProject(project: string, source: string, members: { path
   checkProjectSlots(slots)
   if (members.length < 2 || members.length > QUIET_OTHERS_MAX + 1 ||
       members.some((member, at) => memberPath(source, member.repoRoot) !== slots[at]) ||
-      !QuietProjectSchema.safeParse(project).success || !QuietProjectSchema.safeParse(source).success)
+      ![project, source].every((folder) => QuietProjectFromSchema.safeParse(folder).success))
     throw new Error("This project layout cannot be restored from a cloud checkpoint.")
 }
 
@@ -809,8 +835,10 @@ export class CloudMoves {
    * Mac let go of the Thread; `handed`, once the cloud carries it through, so this Mac is no longer needed for it.
    */
   readonly #milestones = new Map<string, Record<Milestone, Reached>>()
-  /** Continues this host joined and settled (moved, or kept here): heard of again, nothing is read. */
-  readonly #joinedContinues = new Set<string>()
+  /** Continues this host joined and settled (moved, or kept here), and how: heard of again, nothing is read. */
+  readonly #joinedContinues = new Map<string, ThreadMoveOutcome>()
+  /** By move, the last change of a joined plan asked (`placed`, `home`), settled however it went. */
+  readonly #placings = new Map<string, Promise<void>>()
   /** By continue this host is joining now, the Sessions the account said it carries: none of them runs here meanwhile. */
   readonly #joining = new Map<string, Set<string>>()
   /** Writes of the parked turns, one at a time. */
@@ -1131,6 +1159,7 @@ export class CloudMoves {
       if (!plan || this.#running.has(plan.move) || this.#heldMoves.has(plan.move) || (plan.following && this.#running.has(plan.following.groupMove))) continue
       if (plan.group?.some((fin) => fin.at === "unconfirmed")) groups.push(plan)
       if (plan.phase === "started" || plan.phase === "kept-here") {
+        if (plan.continued?.home?.making || plan.continued?.home?.busy) await this.#finishHome(plan.move)
         await this.#cancelUnused(plan)
         if (plan.cleanupPending) await this.#cleanupPending(plan)
         else await this.#clearTemporary(plan)
@@ -1162,17 +1191,22 @@ export class CloudMoves {
    * work here waits for its turn to end (its row changes then, which joins it again). The Fins it leads don't hold it:
    * a continue of an Apex cut its tree already, so they stay here as they are, and the move's steps say how many
    * (`MoveWhileAway.finsLeft`), for the person to bring it back to them. A continue that failed changes nothing here. While it's joined, nothing of its Sessions runs here (`joining`); a message typed here meanwhile
-   * goes to the cloud Thread once it's claimed.
+   * goes to the cloud Thread once it's claimed. Answers how the join went, the one under way when there is: the Session is
+   * settled here or there unless that's `unsettled`.
    */
-  joinContinue(session: string, listed: ListedContinue): void {
-    if (listed.phase === "failed" || this.#joinedContinues.has(listed.op) || this.#heldMoves.has(listed.op)) return
+  joinContinue(session: string, listed: ListedContinue): Promise<ThreadMoveOutcome> {
+    if (listed.phase === "failed") return Promise.resolve({ kind: "kept-here", reason: "It didn't continue in the cloud." })
+    const settled = this.#joinedContinues.get(listed.op)
+    if (settled) return Promise.resolve(settled)
+    if (this.#heldMoves.has(listed.op)) return Promise.resolve({ kind: "unsettled", reason: "Its move waits to be checked." })
     this.#joining.get(listed.op)?.add(session)
-    if (this.#running.has(listed.op)) return
+    const running = this.#running.get(listed.op)
+    if (running) return running
     const move = MoveIdSchema.parse(listed.op)
     this.#joining.set(move, new Set([session]))
     this.#milestones.set(move, { released: deferred(), handed: deferred() })
     const work = this.#joined(session, move).then((outcome) => {
-      if (outcome.kind === "moved" || outcome.kind === "kept-here") this.#joinedContinues.add(move)
+      if (outcome.kind === "moved" || outcome.kind === "kept-here") this.#joinedContinues.set(move, outcome)
       if (outcome.kind === "moved") this.#options.joinedAway?.(session, listed.op)
       return outcome
     }, (error: Error): ThreadMoveOutcome => {
@@ -1180,6 +1214,7 @@ export class CloudMoves {
       return { kind: "unsettled", reason: errorMessage({ error }) }
     }).finally(() => this.#ended(move))
     this.#running.set(move, work)
+    return work
   }
 
   async #joined(session: string, move: MoveId): Promise<ThreadMoveOutcome> {
@@ -1241,17 +1276,25 @@ export class CloudMoves {
     }
     const left = this.#cut(thread)
     const finsLeft = left?.kind === "open-fins" ? left.open : undefined
-    const branch = await this.#options.git.run({ cwd: state.folder, args: ["symbolic-ref", "--short", "--quiet", "HEAD"], codes: [0, 1, 128] })
-      .then((read) => (read.code === 0 ? read.stdout.toString("utf8").trim() : undefined), () => undefined)
+    // The cloud has the Thread by now, so it's given up here whatever this device can say of its folder: only the way
+    // back and the follow need that, and ask for it then (`placed`).
+    const gave = await this.#options.gave?.(thread, move).catch(() => undefined)
+    const found = await continuedPlace(this.#options, { conversationId: state.sessions[0].conversation, there: state.folder, url: state.repository.url, gave }).catch((error: Error) => {
+      hostWarn("continues", "a Thread continued in the cloud is given up here before its folder here can be named", { correlationId: moveCorrelation(move), stage: "continue", outcome: "unplaced", reason: error.message })
+      return undefined
+    })
+    const { members, home, ...place } = found ?? { folder: state.folder, unplaced: true as const }
+    const apart = !found || found.cloudRoot !== undefined
+    const branch = home?.branch ?? await this.#branchOf(place.folder)
     const plan: Plan = {
-      move, thread, asked: state.sessions[0].conversation, cloudThread: state.cloudThread, folder: state.folder,
+      move, thread, asked: state.sessions[0].conversation, cloudThread: state.cloudThread, ...place,
       repository: CloudRepositorySchema.parse(state.repository), others: [], phase: "released", began: Date.now(), timings: {},
       sessions: state.sessions.map((carried) => {
         const session = this.#options.session(carried.conversation)
-        return { session: carried.session, conversationId: carried.conversation, harness: carried.harness, nativeId: carried.nativeId, path: session?.nativePath ?? "", ...carried.folder !== state.folder && { cwd: carried.folder }, ...carried.holdings && { holdings: carried.holdings } }
+        return { session: carried.session, conversationId: carried.conversation, harness: carried.harness, nativeId: carried.nativeId, path: session?.nativePath ?? "", ...carried.folder !== state.folder && (apart ? { ...session?.cwd && { cwd: session.cwd }, cwdThere: carried.folder } : { cwd: carried.folder }), ...carried.holdings && { holdings: carried.holdings } }
       }),
       queued,
-      continued: { waiting: state.waiting, sent: [], by: state.by, at: state.at, behind: state.sessions.some((carried) => carried.freshness?.behind === true), ...finsLeft && { finsLeft } },
+      continued: { waiting: state.waiting, sent: [], by: state.by, at: state.at, behind: state.sessions.some((carried) => carried.freshness?.behind === true), ...finsLeft && { finsLeft }, ...members && { members }, ...home && { home }, ...gave && { gave } },
       ...state.start && { checkpoint: state.start },
       ...branch && { branch },
     }
@@ -1272,6 +1315,77 @@ export class CloudMoves {
     })
     this.#reach(plan, "released")
     return this.#resume(plan, state)
+  }
+
+  /**
+   * The plan of a continue joined here as the way back and the follow need it: its folder here named, if it couldn't be
+   * then (`unplaced`), and what the cloud began each of its repositories from (`settleContinued`). Throws while the folder
+   * still can't be. `project`: the folder the person says its project is in now.
+   */
+  placed(move: string, project?: string): Promise<Plan> {
+    return this.#placing(move, async (plan) => {
+      if (!unplaced(plan)) return plan
+      const threads = this.#options.threads()
+      if (threads) await finishHome(plan, { ...this.#options, threads, write: (next) => this.#write(next) })
+      // Worked out afresh until it's known whole: a repository added, taken away or put back since it was joined counts.
+      const place = await continuedPlace(this.#options, askingOf(plan, project))
+      putPlace(plan, place)
+      delete plan.unplaced
+      const branch = place.home?.branch ?? await this.#branchOf(plan.folder)
+      if (branch) plan.branch = branch
+      this.#placeSessions(plan)
+      await this.#write(plan)
+      const state = await this.#account().continueState?.(plan.sessions[0].session, plan.move)
+      await settleContinued(plan, state, this.#reading(plan), project)
+      await this.#write(plan)
+      return plan
+    })
+  }
+
+  /**
+   * Makes the worktree a joined continue comes back to, for a Thread that was in the main checkout (`makeHome`); its plan
+   * then. `project`: the folder the person says its project is in now.
+   */
+  home(move: string, project?: string): Promise<Plan> {
+    return this.#placing(move, async (plan) => {
+      const threads = this.#options.threads()
+      if (!threads) throw new Error("The Thread store isn't open.")
+      const holds = async (at: Plan) =>
+        heldThere(await this.#options.cloud.callThread(at.cloudThread, "mako:move-follow", [{ folder: thereOf(at, at.folder) }]), at.continued?.members?.length ?? 1)
+      return await makeHome(plan, { ...this.#reading(plan), threads, write: (next) => this.#write(next), holds }, project) ?? plan
+    })
+  }
+
+  /** A worktree a stopped host was making for a Thread to come back to, kept as the Thread's if it's whole, or taken away. */
+  async #finishHome(move: string): Promise<void> {
+    const threads = this.#options.threads()
+    if (!threads) return
+    await this.#placing(move, async (plan) => {
+      await finishHome(plan, { ...this.#options, threads, write: (next) => this.#write(next) })
+      return plan
+    }).catch((error: Error) => hostWarn("returns", "a worktree a stopped host was making couldn't be settled yet; the way back tries again", { move, error: error.message }))
+  }
+
+  /** One change of a joined plan at a time, each on the plan as the last one left it. */
+  #placing(move: string, change: (plan: Plan) => Promise<Plan>): Promise<Plan> {
+    const run = (this.#placings.get(move) ?? Promise.resolve()).then(async () => change(await this.#read(MoveIdSchema.parse(move))))
+    const settled = run.then(() => undefined, () => undefined)
+    this.#placings.set(move, settled)
+    void settled.then(() => {
+      if (this.#placings.get(move) === settled) this.#placings.delete(move)
+    })
+    return run
+  }
+
+  #reading(plan: Plan) {
+    const account = this.#account()
+    return { ...this.#options, scratch: this.#options.folder, read: (sha256: string, file: string) => account.readCheckpoint(plan.cloudThread, sha256, file) }
+  }
+
+  /** The branch `folder` is on; undefined for one that's on none, or isn't a checkout yet. */
+  #branchOf(folder: string): Promise<string | undefined> {
+    return this.#options.git.run({ cwd: folder, args: ["symbolic-ref", "--short", "--quiet", "HEAD"], codes: [0, 1, 128] })
+      .then((read) => (read.code === 0 ? read.stdout.toString("utf8").trim() : undefined), () => undefined)
   }
 
   /** A move stopped running here: nothing of it is held, and whoever lists it hears so, however it ended. */
@@ -1962,6 +2076,8 @@ export class CloudMoves {
       plan.phase = "started"
       plan.timings.started = Date.now() - plan.began
       await this.#write(plan)
+      // What the cloud began each repository from, while the account surely still has it: the way back asks again if this can't.
+      if (plan.continued) void this.placed(plan.move).catch((error: Error) => hostWarn("continues", "what a continue in the cloud began from isn't known here yet", { correlationId: moveCorrelation(plan.move), stage: "continue", outcome: "unread", reason: error.message }))
       hostLog("moves", plan.to ? "a Thread moved to another device" : "a Thread moved to the cloud", { ...moveFields(plan, "start", "confirmed"), ...moveTimings(plan), sessions: plan.sessions.length })
     }
     const carried = carriedOf(plan)

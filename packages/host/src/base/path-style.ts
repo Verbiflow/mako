@@ -72,6 +72,17 @@ export function folderOf(path: string): string {
   return windowsStyle(path) ? win32.dirname(path) : posix.dirname(path)
 }
 
+/** The deepest folder holding every one of `paths`. */
+export function commonFolder(paths: readonly string[]): string {
+  let common = folderOf(paths[0] ?? "/")
+  while (!paths.every((path) => within(common, path))) {
+    const up = folderOf(common)
+    if (up === common) break
+    common = up
+  }
+  return common
+}
+
 /** The last name of `path`. */
 export function nameOf(path: string): string {
   return windowsStyle(path) ? win32.basename(path) : posix.basename(path)
