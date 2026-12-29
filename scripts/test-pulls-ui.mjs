@@ -154,6 +154,7 @@ async function check() {
   // opens the pull request as a tab, Escape goes back.
   await click('[data-rail-top-row="pulls"]')
   await until("document.querySelectorAll('[data-pulls-page] [data-pull]').length > 0", "the page's rows")
+  assert.equal(await evaluate("document.querySelector('[data-workbench]').offsetWidth"), 0, "Pull requests replaces the workbench")
   assert.match(await evaluate("document.querySelector('[data-pulls-page] [data-list-summary]').innerText"), /3 need you · 9 open · 3 repositories in \d+ projects/, "the page's summary")
   assert.deepEqual(
     await evaluate("[...document.querySelectorAll('[data-pulls-page] [data-list-section]')].map((section) => section.dataset.listSection).slice(0, 5)"),
