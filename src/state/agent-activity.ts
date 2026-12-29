@@ -1,4 +1,5 @@
 import type { Entry } from "@mako/sessions/entries"
+import { isTurnStart, liveToolFinished } from "@mako/sessions/live-content"
 import { entryToolIdentity } from "@/lib/tools"
 import { toolKindActivity, type ToolKind } from "@mako/sessions/tool-identity"
 import type { NativeActivity } from "@/lib/types"
@@ -137,9 +138,9 @@ export function agentActivity({ blocks, waiting, connecting, starting, switching
 function pendingTool(blocks: readonly Entry[]): Extract<Entry, { type: "tool" }> | undefined {
   for (let index = blocks.length - 1; index >= 0; index--) {
     const block = blocks[index]!
-    if (block.type === "tool" && block.status === "pending") return block
+    if (block.type === "tool" && !block.unfinished && !liveToolFinished(block.status)) return block
     // A steer lands inside the running turn; any other prompt began the turn.
-    if (block.type === "user" && !block.steeringFor) return undefined
+    if (isTurnStart(block)) return undefined
   }
   return undefined
 }
