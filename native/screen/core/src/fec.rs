@@ -6,7 +6,7 @@
 //! shards rebuild it.
 
 use std::collections::HashMap;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 use reed_solomon_erasure::galois_8::ReedSolomon;
 
@@ -17,14 +17,15 @@ pub const BLOCK: usize = 48;
 /// The most shards, data and parity, in one block: a NACK's bitmap covers them.
 pub const BLOCK_SHARDS: usize = 64;
 
-/// Coders by their shape, since making one inverts a matrix.
-fn coder(data: usize, parity: usize) -> ReedSolomon {
-    static CODERS: Mutex<Option<HashMap<(usize, usize), ReedSolomon>>> = Mutex::new(None);
+/// Cloning a ReedSolomon inverts its matrix again. Share the encoder across frames
+/// and release the map lock before computing parity.
+fn coder(data: usize, parity: usize) -> Arc<ReedSolomon> {
+    static CODERS: Mutex<Option<HashMap<(usize, usize), Arc<ReedSolomon>>>> = Mutex::new(None);
     let mut coders = CODERS.lock().unwrap();
     coders
         .get_or_insert_with(HashMap::new)
         .entry((data, parity))
-        .or_insert_with(|| ReedSolomon::new(data, parity).expect("data and parity within 1..=64"))
+        .or_insert_with(|| Arc::new(ReedSolomon::new(data, parity).expect("data and parity within 1..=64")))
         .clone()
 }
 
@@ -180,7 +181,11 @@ impl Assembly {
             return Added::Partial;
         }
         if block.shards[..block.data].iter().any(Option::is_none) {
-            coder(block.data, block.parity).reconstruct_data(&mut block.shards).expect("enough shards to rebuild");
+            // Keep the decoder's cache of missing shard combinations local to this repair.
+            ReedSolomon::new(block.data, block.parity)
+                .expect("valid shard counts")
+                .reconstruct_data(&mut block.shards)
+                .expect("enough shards to rebuild");
         }
         let mut bytes = Vec::with_capacity(block.data * block.size);
         for shard in block.shards.drain(..block.data) {
@@ -246,6 +251,13 @@ mod tests {
             done |= assembly.add(&shard, 1) == Added::Complete;
         }
         (assembly.unwrap(), done)
+    }
+
+    #[test]
+    fn same_shape_reuses_the_parity_matrix() {
+        let first = coder(48, 10);
+        let second = coder(48, 10);
+        assert!(Arc::ptr_eq(&first, &second));
     }
 
     #[test]
