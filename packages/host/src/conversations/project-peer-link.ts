@@ -1,0 +1,135 @@
+import { z } from "zod"
+import { callDigest, CarriedAuthSchema } from "@mako/protocol/device-trust"
+import { ProjectKeySchema } from "@mako/protocol/account-rules"
+import type { ListedSession } from "@mako/protocol/thread-listing"
+import { hostClient } from "../base/host-client.js"
+import { maskWritten } from "../base/written-mask.js"
+import type { MethodTable } from "../base/methods.js"
+import type { JsonValue } from "../contracts/json.js"
+import type { CloudAccount } from "../usage/index.js"
+import type { ControlConfig } from "../control/index.js"
+import { peerMessage, peerScope, type PeerAuthority, type PeerGrant, type ProjectPeers } from "./project-peers.js"
+
+const action = "mako:project-peer"
+const pin = z.strictObject({ thread: z.uuid(), device: z.uuid(), session: z.uuid(), generation: z.number().int().nonnegative() })
+const ask = z.strictObject({
+  project: ProjectKeySchema, enrollment: z.string().min(1).max(128), source: pin, target: pin,
+  direction: z.enum(["from", "to"]), message: peerMessage.optional(),
+})
+const found = z.strictObject({ title: z.string().max(200) })
+const receipt = z.enum(["access", "stored", "conflict", "replay", "coalesced", "full"])
+type Pin = z.infer<typeof pin>
+type Ask = z.infer<typeof ask>
+type Account = NonNullable<ReturnType<NonNullable<CloudAccount["projectAccount"]>>>
+type Trust = NonNullable<ControlConfig["deviceTrust"]>["trust"]
+
+interface Endpoint extends Pick<PeerAuthority, "read" | "canContact"> {
+  account(): Pick<Account, "device" | "owner" | "listings" | "current" | "direct"> | undefined
+  trust: Pick<Trust, "callerAuth" | "refresh" | "check">
+  placements(): readonly Pin[]
+  local(placement: Pin): PeerGrant | undefined
+}
+
+function matches(a: Pin | undefined, b: Pin) {
+  return a?.thread === b.thread && a.device === b.device && a.session === b.session && a.generation === b.generation
+}
+
+function present(rows: readonly ListedSession[], project: string, p: Pin) {
+  return rows.some(row => row.thread === p.thread && row.session === p.session && row.generation === p.generation &&
+    row.project?.identity === project && row.runsOn.kind === "device" && row.runsOn.deviceId === p.device &&
+    !row.via && !row.move && row.state !== "moving" && (!row.continued || row.continued.phase === "failed"))
+}
+
+function allowed(endpoint: Endpoint, request: Ask, local: Pin, account: ReturnType<Endpoint["account"]>) {
+  const { source, target, project, enrollment, direction } = request
+  const grant = endpoint.local(local)
+  if (!account?.current() || account.device !== local.device || grant?.threadId !== local.thread ||
+      grant.projectId !== project || grant.account !== JSON.stringify([account.owner]) || grant.enrollment !== enrollment ||
+      source.thread === target.thread || (request.message && (direction !== "from" || request.message.to !== target.thread))) return false
+  const pins = endpoint.placements()
+  return matches(pins.find(p => p.thread === source.thread), source) && matches(pins.find(p => p.thread === target.thread), target) &&
+    (direction === "from" ? endpoint.canContact(source.thread, target.thread) : endpoint.canContact(target.thread, source.thread))
+}
+
+/** An enrollment pins both ends. A signed request cannot follow a moved Session to another mailbox. */
+export function projectPeerLink(methods: MethodTable, mailbox: ProjectPeers, endpoint: Endpoint): NonNullable<PeerAuthority["link"]> {
+  const { trust } = endpoint
+  methods.handle("mako:project-peer", async (body: JsonValue, proof: JsonValue) => {
+    const request = ask.safeParse(body).data
+    const carried = CarriedAuthSchema.safeParse(proof).data
+    const account = endpoint.account()
+    if (!request || !account || !carried || hostClient() !== "gateway:desktop:" + request.source.device) return "access"
+    const { source, target, message, project } = request
+    if (source.device === target.device || !allowed(endpoint, request, target, account)) return "access"
+    await trust.refresh()
+    const checked = await trust.check({ via: "desktop:" + source.device, thread: source.thread, label: "Project mail",
+      action, existingOnly: true, needs: undefined, carried, digest: () => callDigest([request]) })
+    if (!checked.run || checked.trust !== "free") return "access"
+    const view = await endpoint.read(target.thread)
+    const rows = await account.listings()
+    const recipient = view.threads.find(row => row.threadId === target.thread)
+    const grant = endpoint.local(target)
+    if (!grant || !recipient || view.projectId !== project || !present(rows, project, source) || !present(rows, project, target) ||
+        !allowed(endpoint, request, target, account)) return "access"
+    if (!message) return { title: request.direction === "from" ? recipient.title.slice(0, 200) : "" }
+    return mailbox.send(peerScope({ ...grant, threadId: source.thread }, {
+      projectId: project, threads: [recipient, { threadId: source.thread, title: "" }], claims: [],
+    }), message)
+  })
+
+  async function contact(request: Ask, current: () => boolean) {
+    const account = endpoint.account()
+    const { source, target } = request
+    const valid = () => current() && allowed(endpoint, request, source, account)
+    if (!account || !valid() || maskWritten(JSON.stringify(request)) !== JSON.stringify(request)) return "access"
+    const proof = await trust.callerAuth(target.device, { thread: source.thread, action, digest: await callDigest([request]) })
+    if (!proof || !valid()) return "access"
+    const result = await account.direct(target.device, [request, proof], valid)
+    return valid() ? result : "unknown"
+  }
+
+  return {
+    async members(grant, direction, current, view, only) {
+      const members = new Map<string, string>()
+      const account = endpoint.account()
+      const pins = endpoint.placements().map(p => ({ ...p }))
+      const source = pins.find(p => p.thread === grant.threadId)
+      if (!source || !account || source.device !== account.device || !account.current()) return members
+      const project = grant.projectId
+      const rows = await account.listings()
+      if (!current() || !account.current() || !present(rows, project, source)) return members
+      const local = new Map(view.threads.map(row => [row.threadId, row.title]))
+      const self = local.get(source.thread)
+      if (self === undefined) return members
+      members.set(source.thread, self)
+      for (const target of pins) {
+        if (target.thread === source.thread || (only && !only.has(target.thread))) continue
+        const request = ask.safeParse({ source, target, project, enrollment: grant.enrollment, direction }).data
+        if (!request || !current() || !allowed(endpoint, request, source, account) || !present(rows, project, target)) continue
+        if (target.device === source.device) {
+          const title = local.get(target.thread)
+          if (title !== undefined && allowed(endpoint, request, target, account)) members.set(target.thread, title)
+        } else if (!local.has(target.thread)) {
+          const result = await contact(request, current).catch(() => undefined)
+          const peer = found.safeParse(result).data
+          if (peer && account.current() && allowed(endpoint, request, source, account)) members.set(target.thread, peer.title)
+          // Do not issue a cursor past mail we could not check after a disconnection.
+          if (!peer && result !== "access" && direction === "to") return new Map<string, string>()
+        }
+      }
+      const latest = new Map(endpoint.placements().map(p => [p.thread, p]))
+      for (const p of pins) if (!matches(latest.get(p.thread), p)) members.delete(p.thread)
+      if (!account.current()) members.clear()
+      return members
+    },
+    async send(grant, message, current) {
+      const pins = endpoint.placements()
+      const source = pins.find(p => p.thread === grant.threadId)
+      const target = pins.find(p => p.thread === message.to)
+      const request = ask.safeParse({ source, target, project: grant.projectId, enrollment: grant.enrollment, direction: "from", message }).data
+      if (!request || source?.device === target?.device) return "access"
+      const result = await contact(request, current).catch(() => "unknown")
+      return receipt.safeParse(result).data ?? "unknown"
+    },
+  }
+}
