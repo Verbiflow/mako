@@ -1634,6 +1634,7 @@ const FolderSection = memo(function FolderSection({
       <button
         type="button"
         data-open-project={project ? folder.key : undefined}
+        aria-label={folder.name}
         aria-current={selected ? "page" : undefined}
         onClick={openProject}
         onPointerDown={movable && project ? (event) => startProjectDrag(event, { key: folder.key, name: folder.name, folder: project.cwd }) : undefined}

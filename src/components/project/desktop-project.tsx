@@ -48,7 +48,7 @@ function Project({ project }: { project: ProjectPage }) {
   }
   const anchor = [...work.values()].find(row => !row.where)?.id
   const open = (thread: string) => void openIndexedThread({ thread })
-  return <ProjectView anchor={project.remote ? undefined : anchor} account={account} name={project.name} folder={project.remote ? undefined : project.cwd} work={[...work.values()]}
+  return <ProjectView anchor={project.remote ? undefined : anchor} account={account} name={project.name} work={[...work.values()]}
     onThread={open}
     onBack={() => {
       inboxView.close()

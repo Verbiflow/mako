@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react"
-import { ArrowLeftIcon, ChevronRightIcon, PlusIcon } from "lucide-react"
-import { ProjectAvatar } from "@/components/rail/rail-avatars"
+import { ChevronRightIcon, PlusIcon, XIcon } from "lucide-react"
+import { ListPage } from "@/components/ui/list"
 import { Action } from "@/components/ui/kit"
 import { ProjectRecord } from "./project-record"
 import { cn } from "@/lib/utils"
@@ -18,7 +18,6 @@ const standing = {
 
 interface ProjectProps {
   name: string
-  folder?: string
   work: ProjectWork[]
   onBack: () => void
   onNew: () => void
@@ -28,7 +27,7 @@ interface ProjectProps {
   children?: ReactNode
 }
 
-export function ProjectView({ name, folder, work, onBack, onNew, onThread, anchor, account, children }: ProjectProps) {
+export function ProjectView({ name, work, onBack, onNew, onThread, anchor, account, children }: ProjectProps) {
   const pane = useRef<HTMLElement>(null)
   const [more, setMore] = useState(false)
   useLayoutEffect(() => {
@@ -57,14 +56,17 @@ export function ProjectView({ name, folder, work, onBack, onNew, onThread, ancho
         onBack()
       }
     }}>
-      <header className="flex shrink-0 items-center gap-2 px-3 py-2 pt-[max(0.5rem,env(safe-area-inset-top))]">
-        <Action aria-label="Back" size="md" onClick={onBack} className="pointer-coarse:size-11"><ArrowLeftIcon /></Action>
-        <ProjectAvatar name={name} folder={folder} className="size-5" />
-        <h1 className="min-w-0 flex-1 truncate font-semibold">{name}</h1>
-        <Action tone="tonal" size="md" onClick={onNew} className="pointer-coarse:h-11"><PlusIcon />New thread</Action>
-      </header>
-      <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
-        <div className="@container mx-auto max-w-3xl space-y-6 px-4 pt-5 pb-16 sm:px-8">
+      <ListPage
+        title={name}
+        className="pt-[env(safe-area-inset-top)]"
+        actions={<div className="flex shrink-0 items-center gap-1">
+          <Action aria-label="New thread" onClick={onNew} className="pointer-coarse:h-11">
+            <PlusIcon />New<span className="-ml-0.5 hidden @sm/list:inline">thread</span>
+          </Action>
+          <Action aria-label="Back" title="Back (Esc)" onClick={onBack} className="pointer-coarse:size-11"><XIcon /></Action>
+        </div>}
+      >
+        <div className="@container max-w-[88ch] space-y-6 pt-5">
           {waiting.length > 0 && <section><h2 className="mb-1 px-2 font-semibold">Needs you</h2>{rows(waiting)}</section>}
           {anchor ? <ProjectRecord key={JSON.stringify([account, anchor])} anchor={anchor} onThread={onThread}>{current}</ProjectRecord> : current}
           {children}
@@ -75,7 +77,7 @@ export function ProjectView({ name, folder, work, onBack, onNew, onThread, ancho
           </section>}
           {!work.length && <p className="px-2 text-muted-foreground">No open threads in this project.</p>}
         </div>
-      </div>
+      </ListPage>
     </section>
   )
 }
