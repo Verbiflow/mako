@@ -160,6 +160,11 @@ checks them again and claims the generation once before removing anything.
 Only a local window with an active stream may approve. Calls from a Session,
 the gateway or an unknown client cannot authorize removal. This choice never
 changes a mark or retention setting. The call never replays after a disconnect.
+Before removal, Mako atomically records which fixture claim belongs to the
+latest manual approval for that Thread and Done mark. Refresh follows that
+claim even after the fixture disappears. A missing result stays unconfirmed.
+A new fixture needs its own approval, and a new Done has its own history.
+
 Mako checks each related Session’s local generation, pending work, keeps and
 move receipts before each unlink. A change leaves the remainder for review.
 

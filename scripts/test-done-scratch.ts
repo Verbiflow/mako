@@ -32,8 +32,8 @@ try {
   let active = false, held = false, interrupt = false
   const dirty = new Set<ThreadId>()
   const worktrees = { root: join(root, "worktrees") }
-  const make = () => new DoneRetirement({
-    root, current: id => store.markEntry(id),
+  const make = (current = (id: ThreadId) => store.markEntry(id)) => new DoneRetirement({
+    root, current,
     inspect: async () => { throw new Protection("No checkout") },
     scratch: (id, mark) => inspectDoneScratch({
       scratch, store, worktrees, finished: () => active ? undefined : 1, settled: async () => {}, using: async () => false,
@@ -161,6 +161,9 @@ try {
   assert.equal((await preview()).receipt?.state, "retired", "manual success replaces automatic keep after the files disappear")
   assert.equal((await restarted()).receipt?.state, "retired", "refresh after a lost reply reads the manual claim")
   await assert.rejects(make().approveScratch(thread, approved))
+  const distinct = { ...automatic, doneRequest: randomUUID() }
+  const sameTime = make(() => distinct)
+  assert.equal((await sameTime.preview([thread]))[0]?.scratch?.receipt, undefined, "the request distinguishes simultaneous marks")
   const another = fixture(path, thread)
   const next = (await restarted()).generation
   assert.ok(next && next !== approved)
@@ -172,6 +175,9 @@ try {
   const partial = await restarted()
   assert.equal(partial.receipt?.state, "uncertain", "the newest manual claim survives partial removal")
   assert.equal(partial.generation, undefined)
+  const resultFile = join(root, "done-retirement", "fixtures-" + next, "scratch.json")
+  await rm(resultFile)
+  assert.equal((await restarted()).receipt?.state, "uncertain", "a missing completion never falls back to the old success")
   const hold = (await readdir(path)).find(name => name.startsWith(".scratch-retiring-"))
   assert.ok(hold)
   await make().heard([automatic])
@@ -184,6 +190,13 @@ try {
   assert.equal((await restarted()).receipt, undefined, "another Done starts without a manual outcome")
   await done.heard([renewed])
   assert.equal((await restarted()).receipt?.state, "kept")
+  store.markThread({ operationId: randomUUID(), thread, actor: store.person(), change: { status: "done" } })
+  const historical = fixture(path, thread)
+  const historicalGeneration = (await restarted()).generation
+  assert.ok(historicalGeneration)
+  await make().approveScratch(thread, historicalGeneration)
+  await assert.rejects(readdir(historical), { code: "ENOENT" })
+  assert.equal((await restarted()).receipt?.state, "retired", "a historical mark has no automatic claim")
   await configure("remove")
   const live = await makeIndexFixture(path, 4096, thread)
   assert.equal((await preview()).eligible, false)

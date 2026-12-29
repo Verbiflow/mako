@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto"
 import { join } from "node:path"
 import { z } from "zod"
+import { writeFileAtomically } from "@mako/lazy/atomic-file"
 import { diskFiles } from "../base/physical-files.js"
 import type { DonePreview, DoneReceipt } from "../contracts/done-preview.js"
 import { ThreadIdSchema, type ThreadId } from "../contracts/thread-identity.js"
@@ -15,6 +16,7 @@ const Receipt = z.lazy(() => z.object({
   freeAfter: z.number().nullable(),
 }).strict())
 const Request = z.uuidv4()
+const Generation = /^[a-f0-9]{64}$/
 const unknown = "The previous retirement may have stopped partway. Check the saved checkout before continuing."
 const unavailable = "Mako couldn’t verify this checkout and its saved files."
 
@@ -86,18 +88,20 @@ export class DoneRetirement {
       if (this.#deps.scratch) {
         row.scratch = { eligible: false, allocatedBytes: null, reason: "Mako couldn’t verify this scratch." }
         try {
-          const id = request(this.#deps.current(thread))
-          if (id) row.scratch.receipt = await this.#read(join(this.#root, id), true)
+          const mark = this.#deps.current(thread)
+          const local = mark?.thread === thread && mark.by !== null && mark.status === "done" && mark.statusAt !== null
+          const manual = local ? await this.#latest(mark) : undefined
+          const id = request(mark)
+          row.scratch.receipt = manual ?? (id ? await this.#read(join(this.#root, id), true) : undefined)
           const item = await this.#deps.scratch(thread)
           row.scratch.allocatedBytes = item.allocatedBytes
           row.scratch.eligible = item.automatic
           row.scratch.reason = item.automatic ? "Only verified benchmark fixtures can go. Other outputs stay." : "Automatic scratch removal is off."
-          const mark = this.#deps.current(thread)
-          if (mark?.thread === thread && mark.by !== null && mark.status === "done" && mark.statusAt !== null) {
+          if (local) {
             const generation = approval(mark, item.generation)
             const claimed = await this.#read(join(this.#root, "fixtures-" + generation), true)
-            if (claimed) row.scratch.receipt = claimed
-            else row.scratch.generation = generation
+            if (claimed) row.scratch.receipt = manual ?? claimed
+            else if (row.scratch.receipt?.state !== "uncertain") row.scratch.generation = generation
           }
         } catch (error) {
           if (error instanceof Protection) row.scratch.reason = error.message
@@ -115,6 +119,29 @@ export class DoneRetirement {
       }
     }
     return result
+  }
+
+  #latestPath(mark: ThreadMarkEntry) {
+    return join(this.#root, "latest-fixtures-" + approval(mark, ""))
+  }
+
+  /** The fixture can be gone by the time the desk asks. Follow the last published claim, even if it never finished. */
+  async #latest(mark: ThreadMarkEntry): Promise<DoneReceipt | undefined> {
+    const file = this.#latestPath(mark)
+    const info = await lstat(file).catch((error: NodeJS.ErrnoException) => {
+      if (error.code !== "ENOENT") throw error
+    })
+    if (!info) return
+    try {
+      if (info.isFile() && info.nlink === 1 && info.size === 64 && await realpath(file) === file) {
+        const generation = await readFile(file, "utf8")
+        if (Generation.test(generation)) {
+          const receipt = await this.#read(join(this.#root, "fixtures-" + approval(mark, generation)), true)
+          if (receipt) return receipt
+        }
+      }
+    } catch { /* A claim that cannot be read must not reveal a previous success or keep. */ }
+    return { state: "uncertain", reason: "Scratch cleanup is unconfirmed.", at: info.mtimeMs, freeBefore: null, freeAfter: null }
   }
 
   async #read(folder: string, scratch = false): Promise<DoneReceipt | undefined> {
@@ -160,7 +187,7 @@ export class DoneRetirement {
   approveScratch(thread: ThreadId, generation: string): Promise<DoneReceipt> {
     const run = this.#tail.then(async () => {
       const inspect = this.#deps.scratch
-      if (!inspect || this.#closed || !/^[a-f0-9]{64}$/.test(generation)) throw new Protection("Refresh the scratch preview.")
+      if (!inspect || this.#closed || !Generation.test(generation)) throw new Protection("Refresh the scratch preview.")
       const item = await inspect(thread)
       const check = () => {
         const mark = this.#deps.current(thread)
@@ -168,9 +195,12 @@ export class DoneRetirement {
           approval(mark, item.generation) !== generation) throw new Protection("The preview changed. Review the files again.")
         return mark
       }
-      check()
+      const mark = check()
+      if ((await this.#latest(mark))?.state === "uncertain") throw new Protection("Check the previous scratch cleanup before continuing.")
       const folder = await this.#claim("fixtures-" + generation)
       if (!folder) throw new Protection("This cleanup was already requested. Check the result before continuing.")
+      // Publish before touching the fixture. Only the existing generation claim authorizes removal.
+      await writeFileAtomically(this.#latestPath(check()), item.generation, { durable: true })
       return this.#apply(thread, check, folder, async () => item, true)
     })
     this.#tail = run.then(() => {}, () => {})
