@@ -28,6 +28,23 @@ if (search.has("scratch") && window.mako) {
   const retired = { state: "retired", reason: "Verified benchmark copies were removed.", at: 1, freeBefore: null, freeAfter: null } as const
   let removed = false
   window.mako.localWindow = !search.has("remote") || undefined
+  const storage = window.mako.storage
+  const ids = threads.map(({ threadId }) => threadId)
+  const at = Date.now() - 600_000
+  const gib = 1024 ** 3
+  const tidy = {
+    at, remaining: 0, pending: 0,
+    threads: threads.map(({ threadId, title }, i) => ({
+      thread: threadId, title, family: ids[i === 1 ? 0 : i]!, familyDone: true,
+      familyTitle: i < 2 ? threads[0]!.title : title, done: true,
+      hold: i === 1 ? "Protected by .keep." : undefined,
+      parts: { scratch: (3 - i) * gib, data: gib / 2, worktree: gib }, measuredAt: at, bytes: (4.5 - i) * gib,
+    })),
+    caches: [{ name: "Example", consumers: 4, bytes: 12 * gib, incremental: 5 * gib, measuredAt: at, partial: false, lengths: false }],
+  }
+  window.mako.storage = async measure => ({ ...await storage(measure), tidy })
+  const plan = window.mako.planStorage
+  window.mako.planStorage = async () => ({ ...await plan(), tidy })
   window.mako.previewDone = async ids => ids.map(thread => ({
     thread, ...held,
     scratch: thread === threads[0]?.threadId

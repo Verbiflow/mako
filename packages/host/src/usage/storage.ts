@@ -128,6 +128,7 @@ export interface StorageReclaimer {
 }
 
 interface Relationships {
+  checkout?(path: string): string | undefined
   parent(thread: string): string | undefined
   title(thread: string): string | undefined
 }
@@ -135,7 +136,14 @@ interface Relationships {
 /** Read each edge once per preview, including ancestors without folders. Broken cycles stay ungrouped. */
 function groupFamilies(items: ReclaimItem[], edges: Relationships): void {
   const families = new Map<string, ReclaimItem["family"]>()
-  const titles = new Map(items.map(item => [item.thread, item.label]))
+  const titles = new Map(items.filter(item => item.thread).map(item => [item.thread, item.label]))
+  for (const item of items) {
+    if (item.store !== "snapshots" || item.thread) continue
+    const thread = edges.checkout?.(item.path)
+    if (!thread) continue
+    item.thread = thread
+    item.label = [item.label, edges.title(thread) ?? `Thread ${thread.slice(0, 8)}`].join(" · ")
+  }
   for (const item of items) {
     if (!item.thread) continue
     let thread = item.thread
@@ -156,6 +164,7 @@ function groupFamilies(items: ReclaimItem[], edges: Relationships): void {
 }
 
 interface StorageDeps {
+  tidy?: { report?: StorageReport["tidy"]; refresh(): Promise<void> }
   relationships?: () => Relationships
   /** `~/.mako` and the app's data folder: every part is a folder at the top of one. */
   roots: readonly string[]
@@ -225,6 +234,7 @@ export class MakoStorage {
   report(): StorageReport {
     const collectors = this.#deps.collectors(), scratch = this.#deps.scratch?.()
     return {
+      ...(this.#deps.tidy?.report && { tidy: this.#deps.tidy.report }),
       at: this.#at,
       disk: this.#disk,
       lowBytes: this.#disk ? storageLowBytes(this.#disk.totalBytes) : STORAGE_LOW_BYTES,
@@ -272,6 +282,7 @@ export class MakoStorage {
 
   async #makePlan(): Promise<ReclaimPlan> {
     const started = performance.now()
+    await this.#deps.tidy?.refresh().catch(error => hostWarn("storage", "Thread estimates unavailable", { error: errorMessage({ error }) }))
     const items: ReclaimItem[] = []
     for (const reclaimer of this.#deps.reclaimers?.() ?? []) {
       try {
@@ -364,10 +375,9 @@ export class MakoStorage {
     for (const path of outcome.removed.flatMap((item) => item.parts ?? [item.path])) this.#sizes.delete(path)
     const after = root ? await this.#readDisk(root) : null
     if (after) this.#disk = after
-    const counted = outcome.removed.reduce((sum, item) => sum + (item.bytes ?? 0), 0)
-    // The disk's own reading, so clones' shared blocks aren't counted as freed; what was removed when it can't be read.
+    // The items retain their estimates even when the volume cannot be measured.
     outcome.measuredFreeSpace = Boolean(outcome.removed.length && before && after)
-    outcome.freedBytes = outcome.removed.length && before && after ? Math.max(0, after.freeBytes - before.freeBytes) : counted
+    outcome.freedBytes = outcome.removed.length && before && after ? Math.max(0, after.freeBytes - before.freeBytes) : 0
     if (this.#plan) {
       const removed = new Set(outcome.removed.map((item) => item.id))
       const kept = new Map(outcome.kept.map((item) => [item.id, item]))
@@ -387,17 +397,19 @@ export class MakoStorage {
     const plan = await this.plan()
     const candidates = plan.items.filter((item) => item.class === "now").sort((a, b) => (a.usedAt ?? 0) - (b.usedAt ?? 0))
     const [root] = this.#deps.roots
+    const before = root ? await this.#readDisk(root) : null
     const total: ReclaimOutcome = { at: new Date().toISOString(), trigger: "low disk", consent: "now", freedBytes: 0, removed: [], kept: [] }
     for (const item of candidates) {
       const disk = root ? await this.#readDisk(root) : null
       if (!disk || disk.freeBytes >= lowBytes + REARM_BYTES) break
       const outcome = await this.reclaim("now", [item.id], "low disk")
-      total.measuredFreeSpace = total.measuredFreeSpace !== false && outcome.measuredFreeSpace === true
-      total.freedBytes += outcome.freedBytes
       total.removed.push(...outcome.removed)
       total.kept.push(...outcome.kept)
     }
     if (!total.removed.length) return undefined
+    const after = root ? await this.#readDisk(root) : null
+    total.measuredFreeSpace = Boolean(before && after)
+    if (before && after) total.freedBytes = Math.max(0, after.freeBytes - before.freeBytes)
     // The pass's removals read as one in Settings › Maintenance, not one line an item.
     this.#reclaims = [total, ...this.#reclaims.filter((outcome) => outcome.trigger !== "low disk" || outcome.at < total.at)].slice(0, KEPT_OUTCOMES)
     return total
@@ -458,7 +470,9 @@ export class MakoStorage {
         this.#deps.emit({
           type: "notice",
           level: "info",
-          message: `The disk was nearly full, so Mako freed about ${gigabytes(freed.freedBytes)}: ${describeRemoved(freed.removed)}.`,
+          message: freed.measuredFreeSpace
+            ? `Free space increased by ${gigabytes(freed.freedBytes)} after Mako removed ${describeRemoved(freed.removed)}.`
+            : `Mako removed ${describeRemoved(freed.removed)}. The change in free space is unknown.`,
           action: { label: "See what went", does: "open-storage" },
         })
       }

@@ -1,4 +1,5 @@
 import type { DoneReceipt } from "@mako/host/contracts/done-preview"
+import { formatBytes } from "@/lib/format"
 import { getMako } from "@/lib/bridge"
 import { preferenceScope } from "./preference"
 import { markPending, threadMarksStore } from "./thread-marks"
@@ -19,7 +20,11 @@ const unknown = "Removal is unconfirmed. Refresh to check the result."
 const attempted = new Set<string>()
 
 function outcome(receipt: DoneReceipt): string {
-  return receipt.state === "uncertain" ? unknown : receipt.reason
+  if (receipt.state === "uncertain") return unknown
+  if (receipt.allocatedBytes == null) return receipt.reason
+  const change = receipt.freeBefore == null || receipt.freeAfter == null ? "Free space change unknown."
+    : `Volume free space ${formatBytes(receipt.freeBefore)} → ${formatBytes(receipt.freeAfter)}.`
+  return `${receipt.reason} Reviewed allocation ${formatBytes(receipt.allocatedBytes)}. ${change}`
 }
 
 export async function previewScratch(thread: string): Promise<ScratchReview> {

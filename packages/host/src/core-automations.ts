@@ -110,6 +110,7 @@ export function openAutomations({ native, runs, config, fixtureDesk, automations
     ...(userAutomations && { user: userAutomations }),
     ...(userAutomations && { tidyFinishedWork: tidyReviewer({
       decisions: tidyDecisions(tidySources),
+      storage: workspaces.tidyStorage,
       file: join(automationsFolder, "tidy-finished-work.json"),
       days: sessionRetentionDays(workspaces.retention),
       excluded: id => !!automationStore.runByConversation(id) || !!apiRunOfConversation(id),

@@ -3,6 +3,7 @@ export interface DoneReceipt {
   state: "kept" | "retired" | "uncertain"
   reason: string
   at: number
+  allocatedBytes?: number | null
   freeBefore: number | null
   freeAfter: number | null
 }

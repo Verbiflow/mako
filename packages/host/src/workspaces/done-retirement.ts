@@ -12,6 +12,7 @@ const Receipt = z.lazy(() => z.object({
   state: z.enum(["kept", "retired", "uncertain"]),
   reason: z.string(),
   at: z.number(),
+  allocatedBytes: z.number().nullable().optional(),
   freeBefore: z.number().nullable(),
   freeAfter: z.number().nullable(),
 }).strict())
@@ -80,33 +81,39 @@ export class DoneRetirement {
     return this.#tail
   }
 
+  /** Storage review needn't inspect the entire checkout just to check named fixtures. */
+  async previewScratch(thread: ThreadId): Promise<DonePreview["scratch"]> {
+    if (!this.#deps.scratch) return
+    const scratch: DonePreview["scratch"] = { eligible: false, allocatedBytes: null, reason: "Mako couldn’t verify this scratch." }
+    try {
+      const mark = this.#deps.current(thread)
+      const local = mark?.thread === thread && mark.by !== null && mark.status === "done" && mark.statusAt !== null
+      const manual = local ? await this.#latest(mark) : undefined
+      const id = request(mark)
+      scratch.receipt = manual ?? (id ? await this.#read(join(this.#root, id), true) : undefined)
+      const item = await this.#deps.scratch(thread)
+      scratch.allocatedBytes = item.allocatedBytes
+      scratch.eligible = item.automatic
+      scratch.reason = item.automatic ? "Only verified benchmark fixtures can go. Other outputs stay." : "Automatic scratch removal is off."
+      if (local) {
+        const generation = approval(mark, item.generation)
+        const claimed = await this.#read(join(this.#root, "fixtures-" + generation), true)
+        if (claimed) scratch.receipt = manual ?? claimed
+        else if (scratch.receipt?.state !== "uncertain") scratch.generation = generation
+      }
+    } catch (error) {
+      if (error instanceof Protection) scratch.reason = error.message
+    }
+    return scratch
+  }
+
   async preview(threads: readonly ThreadId[]): Promise<DonePreview[]> {
     const result: DonePreview[] = []
     for (const thread of new Set(threads)) {
       const row: DonePreview = { thread, eligible: false, allocatedBytes: null, reason: unavailable }
       result.push(row)
-      if (this.#deps.scratch) {
-        row.scratch = { eligible: false, allocatedBytes: null, reason: "Mako couldn’t verify this scratch." }
-        try {
-          const mark = this.#deps.current(thread)
-          const local = mark?.thread === thread && mark.by !== null && mark.status === "done" && mark.statusAt !== null
-          const manual = local ? await this.#latest(mark) : undefined
-          const id = request(mark)
-          row.scratch.receipt = manual ?? (id ? await this.#read(join(this.#root, id), true) : undefined)
-          const item = await this.#deps.scratch(thread)
-          row.scratch.allocatedBytes = item.allocatedBytes
-          row.scratch.eligible = item.automatic
-          row.scratch.reason = item.automatic ? "Only verified benchmark fixtures can go. Other outputs stay." : "Automatic scratch removal is off."
-          if (local) {
-            const generation = approval(mark, item.generation)
-            const claimed = await this.#read(join(this.#root, "fixtures-" + generation), true)
-            if (claimed) row.scratch.receipt = manual ?? claimed
-            else if (row.scratch.receipt?.state !== "uncertain") row.scratch.generation = generation
-          }
-        } catch (error) {
-          if (error instanceof Protection) row.scratch.reason = error.message
-        }
-      }
+      const scratch = await this.previewScratch(thread)
+      if (scratch) row.scratch = scratch
       try {
         const id = request(this.#deps.current(thread))
         if (id) row.receipt = await this.#read(join(this.#root, id))
@@ -214,6 +221,7 @@ export class DoneRetirement {
     }
     try {
       const item = await inspect(thread, check())
+      receipt.allocatedBytes = item.allocatedBytes
       receipt.freeBefore = await available(item.path)
       try {
         check()

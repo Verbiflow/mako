@@ -37,7 +37,9 @@ try {
   await Promise.all([first.heard([current, current]), make().heard([current])])
   await make().heard([current])
   assert.equal(retired, 1)
-  assert.equal((await first.preview([thread]))[0]?.receipt?.state, "retired")
+  const receipt = (await first.preview([thread]))[0]?.receipt
+  assert.equal(receipt?.state, "retired")
+  assert.equal(receipt.allocatedBytes, 123)
   current = { ...current, doneRequest: randomUUID() }
   undo = true
   await first.heard([current])

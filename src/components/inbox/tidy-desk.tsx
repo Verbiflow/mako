@@ -1,10 +1,28 @@
+import { useEffect, useState } from "react"
+import type { TidyStorage } from "@mako/host/contracts/storage"
+import { localScratchAvailable } from "@/state/done-scratch"
+import { readStorage } from "@/state/storage"
 import { usePreferenceScope } from "@/state/preference"
 import { reviewTidy, useTidyProposals } from "@/state/tidy"
 import { useTidyDetails } from "@/state/tidy-details"
 import { tidyPreview } from "@/state/tidy-preview"
 import { TidyReview, type ReviewRow } from "./tidy-review"
 
-export function TidyDesk({ proposals, onOpenChange }: { proposals: ReturnType<typeof useTidyProposals>; onOpenChange?: (open: boolean) => void }) {
+export function useLocalTidyStorage(inbox = false, run?: number) {
+  const scope = usePreferenceScope()
+  const [read, setRead] = useState<{ scope: typeof scope; report?: TidyStorage }>()
+  useEffect(() => {
+    if (!localScratchAvailable()) return
+    let active = true
+    void readStorage(false).then(({ tidy }) => {
+      if (active && tidy && (tidy.threads.length || tidy.caches.length)) setRead({ scope, report: inbox && !tidy.choice?.inbox ? { ...tidy, choice: undefined } : tidy })
+    }, () => undefined)
+    return () => { active = false }
+  }, [scope, inbox, run])
+  return read?.scope === scope ? read.report : undefined
+}
+
+export function TidyDesk({ proposals, storage, onOpenChange }: { storage?: TidyStorage; proposals: ReturnType<typeof useTidyProposals>; onOpenChange?: (open: boolean) => void }) {
   const scope = usePreferenceScope()
   const details = useTidyDetails(proposals)
   const rows = proposals.map((proposal): ReviewRow => {
@@ -18,10 +36,11 @@ export function TidyDesk({ proposals, onOpenChange }: { proposals: ReturnType<ty
       blocked: detail?.blocked,
     }
   })
-  return <TidyReview key={scope.generation} rows={rows} decide={reviewTidy} preview={tidyPreview} onOpenChange={onOpenChange} />
+  return <TidyReview key={scope.generation} rows={rows} storage={storage} decide={reviewTidy} preview={tidyPreview} onOpenChange={onOpenChange} />
 }
 
-export function TidyResults() {
+export function TidyResults({ run }: { run?: number }) {
   const proposals = useTidyProposals()
-  return <TidyDesk proposals={proposals} />
+  const storage = useLocalTidyStorage(false, run)
+  return <TidyDesk proposals={proposals} storage={storage} />
 }

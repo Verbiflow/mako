@@ -201,7 +201,9 @@ function reclaimLine(outcome: ReclaimOutcome): string {
     : outcome.freedBytes ? `Free space increased by ${formatBytes(outcome.freedBytes)}` : "No increase in free space"
   const kept = outcome.kept.length ? ` ${count(outcome.kept)} left for review. ${outcome.kept[0]!.reason}` : ""
   const unmatched = outcome.unmatched ? ` ${plural(outcome.unmatched, "selection")} no longer matched. Choose Look again.` : ""
-  return `${change} ${when}. ${count(outcome.removed)} removed.${kept}${unmatched}`
+  const estimate = outcome.removed.length && outcome.removed.every(item => item.bytes !== null)
+    ? ` (${formatBytes(outcome.removed.reduce((sum, item) => sum + (item.bytes ?? 0), 0))} estimated)` : ""
+  return `${change} ${when}. ${count(outcome.removed)} removed${estimate}.${kept}${unmatched}`
 }
 
 /** The latest removals, the person's and the low-disk pass's, newest first. */

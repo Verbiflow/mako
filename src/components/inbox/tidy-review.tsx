@@ -3,6 +3,8 @@ import { CheckIcon, ChevronDownIcon, ShieldIcon } from "lucide-react"
 import type { TidyProposal } from "@mako/host/contracts/tidy"
 import type { DonePreview } from "@mako/host/contracts/done-preview"
 import { Popover } from "radix-ui"
+import type { TidyStorage } from "@mako/host/contracts/storage"
+import { TidyStorageList } from "@/components/tidy-storage"
 import { AutomationReview } from "./automation-review"
 import { Action } from "@/components/ui/kit"
 import { whenAgo } from "@/lib/automation-words"
@@ -31,6 +33,7 @@ type Item = Pick<DonePreview, "eligible" | "reason" | "allocatedBytes" | "receip
 type Preview = ReadonlyMap<string, DonePreview & { scratch?: Item }>
 interface Props {
   rows: ReviewRow[]
+  storage?: TidyStorage
   decide: typeof reviewTidy
   preview?: (threads: string[], after?: number) => Promise<Preview>
   onOpenChange?: (open: boolean) => void
@@ -38,7 +41,13 @@ interface Props {
 
 export function TidyReview({ onOpenChange, ...props }: Props) {
   return (
-    <AutomationReview kind="tidy" title="Tidy finished work" count={props.rows.length} onOpenChange={onOpenChange}>
+    <AutomationReview kind="tidy" title="Tidy finished work" count={props.rows.length + Number(!!props.storage?.choice)} onOpenChange={onOpenChange}>
+      {props.storage ? (
+        <details open={!props.rows.length} className="mx-5 mb-2 max-h-64 shrink-0 overflow-y-auto overscroll-contain text-label">
+          <summary className="cursor-pointer pb-2 font-medium">Review local storage separately</summary>
+          <TidyStorageList report={props.storage} />
+        </details>
+      ) : null}
       <Review {...props} />
     </AutomationReview>
   )
@@ -112,6 +121,7 @@ function Review({ rows, decide, preview }: Props) {
     setReading(undefined)
     setRevision(value => value + 1)
   }}>Refresh</Action>
+  if (!shown.length && !result) return null
   return (
     <>
       {result ? (
@@ -200,6 +210,7 @@ function CleanupResult({ label, item, at }: { label: string; item?: Item; at: nu
   return (
     <>
       <p>{label} · {receipt?.reason ?? "Waiting for cleanup results"}</p>
+      {receipt?.allocatedBytes != null ? <p>Reviewed allocation · {formatBytes(receipt.allocatedBytes)}</p> : null}
       {receipt?.freeBefore != null && receipt.freeAfter != null ? (
         <p>Volume free space · {formatBytes(receipt.freeBefore)} → {formatBytes(receipt.freeAfter)}</p>
       ) : null}

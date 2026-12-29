@@ -6,7 +6,7 @@ import { byCause, type InboxRow } from "@/components/inbox/inbox-causes"
 import { AskRow, AutomationFailRow, ClusterRow, DescriptionProposalRow, PlanRow, ReadRow } from "@/components/inbox/inbox-rows"
 import type { AutomationRunReport } from "@mako/host/contracts/automations"
 import { FindingsReview } from "./automation-review"
-import { TidyDesk } from "./tidy-desk"
+import { TidyDesk, useLocalTidyStorage } from "./tidy-desk"
 import { useTidyProposals } from "@/state/tidy"
 import { ListPage, ListRow, ListSection } from "@/components/ui/list"
 import { useListBulk } from "@/components/ui/use-list-bulk"
@@ -115,7 +115,8 @@ export function InboxPane() {
   const failedAutomations = useFailedAutomations()
   const tidy = useTidyProposals().filter(inTidyInbox)
   const [reviewing, setReviewing] = useState(false)
-  const showTidy = reviewing || tidy.length > 0
+  const storage = useLocalTidyStorage(true)
+  const showTidy = reviewing || tidy.length > 0 || storage?.choice?.inbox === true
   const clusters = useRouting((state) => state.clusters)
   const suggestions = useRouting((state) => state.suggestions)
   const proposing = useApexList().filter((apex) => apex.proposed)
@@ -250,7 +251,7 @@ export function InboxPane() {
           <ListSection label="Proposed" count={proposed} data-inbox-section="proposed">
             {showTidy ? (
               <ListRow rowKey="tidy" data-inbox-item="tidy" selected={selected === "tidy"} onFocus={() => select("tidy")}>
-                <TidyDesk proposals={tidy} onOpenChange={setReviewing} />
+                <TidyDesk proposals={tidy} storage={storage} onOpenChange={setReviewing} />
               </ListRow>
             ) : null}
             {proposing.map((apex) => (

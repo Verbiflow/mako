@@ -25,6 +25,7 @@ const JobSchema = z.lazy(() => z.object({
       folders: z.array(z.object({ path: z.string(), parts: z.array(z.object({ path: z.string(), saved: z.object({ entry: z.string(), newest: z.number() }).optional() })) })),
       limit: z.number(),
     }),
+    z.object({ kind: z.literal("cache"), path: z.string() }),
     z.object({ kind: z.literal("scratch"), path: z.string() }),
     z.object({ kind: z.literal("allocated"), paths: z.array(z.string()) }),
     z.object({ kind: z.literal("footprint"), roots: z.object({ scratch: z.string(), data: z.string(), worktree: z.string() }).partial() }),
@@ -151,6 +152,7 @@ function answer(job: Job): Promise<string | number | Found | FolderFacts[] | Foo
   if (job.kind === "scratch") return scratchTree(job.path, true).then(result => result.fingerprint)
   if (job.kind === "folders") return folderFacts(job)
   if (job.kind === "allocated") return allocatedBytes(job.paths)
+  if (job.kind === "cache") return footprintWalk({ data: job.path }, 100_000, undefined, true)
   if (job.kind === "footprint") return footprintWalk(job.roots)
   return checkoutWalk(job)
 }

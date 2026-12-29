@@ -89,7 +89,7 @@ export interface ReclaimOutcome {
   consent: "now" | "approve"
   /** Absent on older hosts. Only a disk reading shows a change in free space. */
   measuredFreeSpace?: boolean
-  /** The change in free space, falling back to the removed items' estimates when the disk couldn't be read. */
+  /** Observed increase in free space. Zero when unknown. Check measuredFreeSpace before showing a change. */
   freedBytes: number
   /** Choices no longer present or eligible in the active preview. */
   unmatched?: number
@@ -105,6 +105,7 @@ export interface StorageBudgetSettings {
 
 /** What Mako keeps on this Mac, part by part, and what its collectors last freed (`mako:storage`). */
 export interface StorageReport {
+  tidy?: TidyStorage
   /** When the parts were measured; null until the first measurement ends. */
   at: string | null
   /** The disk Mako's folders are on. */
@@ -160,4 +161,38 @@ export interface StorageCollection {
   skipped: number
   ms: number
   error?: string
+}
+
+/** Local estimates only. No row or family grants permission to remove a file. */
+export interface TidyCache {
+  name: string
+  bytes: number
+  incremental: number
+  consumers: number
+  lengths: boolean
+  partial: boolean
+  measuredAt: number
+}
+
+export interface TidyStorage {
+  /** A reason to offer review. A fresh, generation-bound preview is still required. */
+  choice?: { thread: string; allocatedBytes: number; inbox: boolean }
+  at: number
+  threads: {
+    thread: string
+    title?: string
+    family: string
+    familyTitle?: string
+    familyDone: boolean
+    done: boolean
+    hold?: string
+    parts: { scratch: number; data: number; worktree: number }
+    bytes: number
+    partial?: boolean
+    lengths?: boolean
+    measuredAt: number
+  }[]
+  caches: TidyCache[]
+  remaining: number
+  pending: number
 }

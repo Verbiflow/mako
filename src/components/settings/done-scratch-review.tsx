@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react"
-import { Action, ListCard, ListCardRow, Select } from "@/components/ui/kit"
-import { formatBytes } from "@/lib/format"
-import { localScratchAvailable, previewScratch, type ScratchReview } from "@/state/done-scratch"
+import { ListCard, ListCardRow, Select } from "@/components/ui/kit"
+import { ScratchChoice } from "@/components/tidy-storage"
+import { localScratchAvailable } from "@/state/done-scratch"
 import { usePreferenceScope } from "@/state/preference"
 import { useThreadMarks } from "@/state/thread-marks"
 import { useThreads } from "@/state/thread-store"
@@ -43,38 +43,5 @@ function LocalDoneThreads() {
         </ListCardRow>
       </ListCard>
     </section>
-  )
-}
-
-function ScratchChoice({ thread }: { thread: string }) {
-  const [review, setReview] = useState<ScratchReview>()
-  const [busy, setBusy] = useState(false)
-  async function read() {
-    setBusy(true)
-    setReview({ line: "Checking scratch…" })
-    setReview(await previewScratch(thread))
-    setBusy(false)
-  }
-  async function remove() {
-    if (!review?.approve) return
-    setBusy(true)
-    setReview({ line: "Removing verified copies…" })
-    setReview({ line: await review.approve() })
-    setBusy(false)
-  }
-  return (
-    <div className="flex flex-wrap items-center gap-2 pt-2">
-      <div role="status" className="min-w-0 basis-full text-label text-muted-foreground">
-        {review?.allocatedBytes ? (
-          <p className="text-foreground">
-            Remove only verified index benchmark copies ({formatBytes(review.allocatedBytes)} allocated)
-            from this Thread and its closed Fins on this device? Other files and cleanup settings stay as they are.
-          </p>
-        ) : null}
-        {review?.line}
-      </div>
-      <Action tone="tonal" size="xs" disabled={busy} onClick={read}>{review ? "Refresh" : "Preview copies"}</Action>
-      {review?.approve ? <Action tone="danger" size="xs" onClick={remove}>Remove copies</Action> : null}
-    </div>
   )
 }

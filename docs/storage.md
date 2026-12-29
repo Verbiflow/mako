@@ -977,6 +977,40 @@ npm run bench:host-load -- --scale tiny-person --working 3 --account \
 It leaves one JSON file a thread, with bytes by file, by kind (`file`, `copy`, SQLite's `log` and `checkpoint`) and by
 call site. The bench itself says what the host and its session reader wrote in all, and `--max-writes-mb` fails past it.
 
+## Tidy storage review
+
+Tidy finished work and Maintenance use the same local readings. The scheduled pass groups the
+footprint index by Thread and Fin ancestry, even when only Fins have files. It shows up to 100
+members in family size order. It checks the roots and largest direct children of the first twelve
+against their saved stamps. A deep write may leave a stamp unchanged. Estimates never prove
+ownership or that files can go. Missing, expired and invalidated readings wait for the next footprint
+pass. Settings can still inspect registered folders and historical Done Threads independently.
+
+Each pass measures at most one project in the build cache on the tree worker. It considers up to
+256 top-level entries and stops at 100,000 entries per project. A capped result is partial. The host
+reuses the reading for a day. Rust incremental folders beneath Cargo targets are part of the cache
+total. Launch bindings count distinct known consumers since startup. An idle or offline checkout can
+still depend on the cache, so even an unassigned cache stays. Windows reports file lengths.
+Shared blocks and links across separate walks can count more than once. These are overlapping views
+of the same storage. Do not add the Maintenance inventory to the Tidy estimates.
+
+The scheduled review checks one historical Done family at a time for verified index benchmark
+copies, rotating among the listed families. The person must preview the current copies and confirm
+removal on this device. That choice never marks work Done or changes retention settings. It uses the
+existing single-use generation check and the same ownership, contents, use and late-write checks
+as Maintenance. A family relationship grants no permission. Undo can reopen a Thread and cannot
+restore deleted files. Receipts distinguish reviewed allocation, the removal outcome and observed
+volume free space. Other writers can affect both readings.
+
+Maintenance matches Rewind scopes to unique registered checkouts for display only. Ambiguous
+scopes stay grouped by project. Its separate checkpoint selection still checks settlement and budget.
+The new local report and receipt fields are optional. Older desks can ignore them and no link,
+daemon or public API operation changes.
+
+After building the workspace, `npx tsx scripts/tidy-storage-dry-run.ts USER_ROOT` reads the immutable
+Threads checkpoint and cached footprint index. It prints the twenty largest families without titles,
+paths or IDs. It excludes uncheckpointed database changes and does no live verification or removal.
+
 ## Safety
 
 - Nothing in use, uncommitted, or kept on purpose goes.

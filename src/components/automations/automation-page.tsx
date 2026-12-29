@@ -97,7 +97,7 @@ export function AutomationPage({ project, id }: { project: string; id: string })
         <div className="flex w-full max-w-[1280px] flex-col gap-6 px-(--automation-gutter) pt-3 pb-10">
           {tidy ? (
             <section className="max-w-[800px] bg-raised px-4 py-2" aria-label="Review suggestions">
-              <TidyResults />
+              <TidyResults run={latest?.endedAt} />
               <p className="pb-1 text-label leading-relaxed text-muted-foreground">
                 {local.enabled ? "On allows scheduled checks." : "Scheduled checks are off by default. Run now checks once."}
                 {definition.notificationDelivery === "silent" ? " New suggestions stay here." : " New suggestions appear in Inbox under Proposed."}

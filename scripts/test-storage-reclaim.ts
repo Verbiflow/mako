@@ -478,7 +478,7 @@ test("the disk budget frees what is expendable now, oldest first, until the disk
   assert.equal(events.length, 1)
   const notice = events[0]
   assert.ok(notice?.type === "notice" && notice.level === "info", "told, not warned")
-  assert.match(notice.message, /Mako freed about 27\.0 GB: 1 worktree, 2 Threads' scratch/)
+  assert.match(notice.message, /Free space increased by 27\.0 GB after Mako removed 1 worktree, 2 Threads' scratch/)
   assert.deepEqual(notice.action, { label: "See what went", does: "open-storage" })
   const report = storage.report()
   assert.equal(report.reclaims[0]?.trigger, "low disk")
@@ -569,4 +569,23 @@ test("Settings › Maintenance measures each folder and file at the top of Mako'
   assert.deepEqual([...shown.keys()].sort(), ["big", "loose.bin", "rest"], "a folder and a file over 50 MB each, and what's smaller")
   assert.ok(shown.get("big")! >= chunk.length && shown.get("loose.bin")! >= chunk.length, "each counted in full")
   assert.ok(shown.get("rest")! > 0, "a hidden folder counts too")
+})
+
+test("Rewind uses only an unambiguous registered checkout for display and never books estimates as free space", async () => {
+  const snapshots = fakeStore("snapshots", [row("snapshots", "owned", 2, "now", 10), row("snapshots", "shared", 1, "keep", 5)], { free: 0 })
+  const storage = new MakoStorage({
+    roots: [], collectors: () => [], reclaimers: () => [snapshots], emit: () => {},
+    relationships: () => ({
+      checkout: path => path === "/owned" ? "child" : undefined,
+      title: id => id, parent: id => id === "child" ? "parent" : undefined,
+    }),
+  })
+  const { items } = await storage.plan()
+  assert.equal(items[0]?.family?.thread, "parent")
+  assert.equal(items[1]?.thread, undefined)
+  const outcome = await storage.reclaim("now", items.map(item => item.id))
+  assert.equal(outcome.removed.length, 1)
+  assert.equal(outcome.removed[0]?.bytes, 2 * GB)
+  assert.equal(outcome.measuredFreeSpace, false)
+  assert.equal(outcome.freedBytes, 0)
 })

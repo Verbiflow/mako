@@ -478,10 +478,14 @@ definitions and fingerprints unchanged. The account never receives these schedul
 slot to another device. A machine host has no personal defaults.
 
 Tidy uses the scheduler's approval, overlap and daily limits. The host reads eligible Threads directly. No shell
-gate, agent Thread or tool runs. The only action a review can take is to propose Done for a person to review.
+gate, agent Thread or tool runs. A review can suggest Done and separately surface a verified set of local benchmark copies from an
+already Done family. Neither suggestion authorizes removal. Storage measurements and ownership stay
+on the device and out of the classification prompt. The Inbox shows a storage-only suggestion even
+when no Thread needs a status change, unless delivery is silent. See [storage](storage.md#tidy-storage-review).
 
 A Thread first qualifies after one third of the worktree retention period, between six hours and three days.
-Review alternates between newly eligible work and the oldest backlog. A pass reads up to twelve local histories
+The largest recently measured eligible family gets the first read. Review then alternates between the
+oldest backlog and newly eligible work. A pass reads up to twelve local histories
 while agent work is idle. A direct confirmation can qualify without a model. Missing evidence, unfinished goals,
 unresolved requests and known blockers never qualify. Long or attachment-dependent requests are left alone.
 

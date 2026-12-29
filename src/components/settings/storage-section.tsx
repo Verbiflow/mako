@@ -8,6 +8,7 @@ import { Shimmer } from "@/components/ui/shimmer"
 import { formatBytes, formatRelative } from "@/lib/format"
 import { desktop } from "@/state/desktop"
 import { freeStorage, planStorage, readStorage, reclaimStorage, setStorageBudget, storageReads } from "@/state/storage"
+import { TidyStorageList } from "@/components/tidy-storage"
 import { StorageReview, ReclaimHistory } from "./storage-reclaim"
 import { LocalRetention, StorageRetention } from "./storage-retention"
 import type { SyncStatus } from "@mako/host/contracts/sync-status"
@@ -224,6 +225,7 @@ export function StorageSection() {
             Look again
           </Action>
         </div>
+        {report?.tidy ? <TidyStorageList key={report.tidy.at} report={report.tidy} /> : null}
         {report?.plan ? <StorageReview plan={report.plan} busy={submitting || report.reclaiming || report.planning} onRemove={remove} /> : null}
         {report ? <ReclaimHistory reclaims={report.reclaims} /> : null}
       </section>

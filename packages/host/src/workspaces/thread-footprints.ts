@@ -279,6 +279,12 @@ export class ThreadFootprints {
     this.#dirty.add(thread)
   }
 
+  /** Recheck the largest cached entries before highlighting them in Tidy. */
+  async current(thread: ThreadId): Promise<boolean> {
+    const entry = (await this.#load()).get(thread)
+    return !!entry?.stamp && !this.#dirty.has(thread) && entry.stamp === await stamp(this.#deps.roots(thread), entry.largest)
+  }
+
   /** Every measured Thread's footprint, biggest first. */
   async list(): Promise<ThreadFootprint[]> {
     const state = await this.#load()

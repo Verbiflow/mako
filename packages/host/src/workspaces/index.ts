@@ -1,3 +1,4 @@
+import { TidyStorageReview } from "./tidy-storage.js"
 import { declareDoneMethods } from "./done-methods.js"
 import { inspectDoneScratch } from "./done-scratch.js"
 import { inspectDone } from "./done-checkout.js"
@@ -185,6 +186,7 @@ export interface Workspaces {
   threadData: ThreadScratch | null
   /** Each Thread's own files here (scratch, data, worktree), measured while it works. */
   footprints: ThreadFootprints | null
+  tidyStorage?: TidyStorageReview
   done?: DoneRetirement
   /** Historical build totals only. */
   doneBuilds: string | undefined
@@ -295,6 +297,7 @@ export function openWorkspaces(deps: WorkspacesDeps): Workspaces {
   const buildCaches = shared ? join(shared, "build-cache") : undefined
   let scratch: ThreadScratch | null = null
   let threadData: ThreadScratch | null = null
+  let tidyStorage: TidyStorageReview | undefined
   let footprints: ThreadFootprints | null = null
   let appData: AppDataRetention | null = null
   const environments = store && shared
@@ -450,6 +453,10 @@ export function openWorkspaces(deps: WorkspacesDeps): Workspaces {
     },
     walks,
   }) : null
+  const changed = (id: ThreadId) => {
+    footprints?.changed(id)
+    tidyStorage?.invalidate()
+  }
   const done = deps.where?.place === "local" && retention && store && shared && worktrees ? new DoneRetirement({
     root: shared,
     current: thread => deps.currentMark?.(thread),
@@ -460,7 +467,7 @@ export function openWorkspaces(deps: WorkspacesDeps): Workspaces {
         finished: id => deps.finished?.(id),
         settled: async () => deps.settleJournals?.(),
         using: async (path, id) => Boolean((await usingCheckout(path, id)).length || (await deps.working(path)).length),
-        changed: id => footprints?.changed(id),
+        changed,
       }, thread, mark)
     },
     inspect: (thread, mark) => inspectDone({
@@ -470,7 +477,7 @@ export function openWorkspaces(deps: WorkspacesDeps): Workspaces {
       settled: async () => deps.settleJournals?.(),
       using: async (path, id) => Boolean((await usingCheckout(path, id)).length || (await deps.working(path)).length),
       kept: async id => (await scratch?.settings())?.kept.includes(id) ?? true,
-      changed: id => footprints?.changed(id),
+      changed,
       allocated: async path => {
         const result = await walks.footprint({ worktree: path })
         return result.partial || result.lengths ? null : result.parts.worktree
@@ -550,6 +557,38 @@ export function openWorkspaces(deps: WorkspacesDeps): Workspaces {
       measure: (roots) => walks.footprint(roots),
     })
     const measuring = footprints
+    if (deps.where?.place === "local" && buildCaches && environments) {
+      let kept = new Set<ThreadId>()
+      let working = new Set<ThreadId>()
+      let edges = store.edges()
+      tidyStorage = new TidyStorageReview({
+        root: buildCaches,
+        footprints: async () => {
+          kept = new Set((await owned.settings()).kept)
+          working = new Set(deps.workingThreads?.())
+          edges = store.edges()
+          return measuring.list()
+        },
+        measure: path => walks.cache(path),
+        consumers: () => environments.cacheUsers(),
+        copies: async thread => {
+          const item = await done?.previewScratch(thread)
+          return item?.generation ? item.allocatedBytes ?? undefined : undefined
+        },
+        parent: thread => edges.of(thread)?.parent,
+        title: thread => store.thread(thread)?.title,
+        done: thread => deps.currentMark?.(thread)?.status === "done",
+        hold: async ({ thread, parts }) => {
+          if (kept.has(thread)) return "Kept in retention settings."
+          if (working.has(thread)) return "Work is active."
+          if (!await measuring.current(thread)) return "Files changed. The cached size may be stale."
+          const reason = (parts.scratch ? await owned.storageHold(thread) : undefined) ??
+            (parts.data ? await data.storageHold(thread) : undefined)
+          if (reason) return reason
+          if (!deps.scratchOwner?.(thread)) return "Active, elsewhere or ownership unknown."
+        },
+      })
+    }
     // The person hears once per pass of the Threads that reached a step: one calm notice, whatever the number, with the
     // one place that shows each root and removes what they choose. Nothing is removed for them (#2920).
     deps.jobs.every("measure working Threads' footprints", FOOTPRINT_PASS_MS, async () => {
@@ -638,6 +677,7 @@ export function openWorkspaces(deps: WorkspacesDeps): Workspaces {
     scratch,
     threadData,
     footprints,
+    tidyStorage,
     done,
     doneBuilds,
     appData,

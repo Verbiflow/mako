@@ -398,6 +398,19 @@ export class ThreadEnvironments {
     return thread && this.dependencies.threadData ? [this.dependencies.threadData.path(thread), appData] : appData
   }
 
+  /** Launches here establish possible consumers, never an exhaustive list of readers. */
+  cacheUsers() {
+    const users = new Map<string, Set<string>>()
+    for (const { thread, buildCacheDir } of this.launched.values()) {
+      if (!thread || !buildCacheDir) continue
+      const name = basename(buildCacheDir)
+      const group = users.get(name) ?? new Set<string>()
+      group.add(thread)
+      users.set(name, group)
+    }
+    return users
+  }
+
   /** What the conversation's running agent process was started with. */
   launchedWith(conversationId: string): ThreadEnvironment | undefined {
     return this.launched.get(conversationId)

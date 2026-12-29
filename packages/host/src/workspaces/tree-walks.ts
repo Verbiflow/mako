@@ -24,7 +24,7 @@ const FootprintSchema = z.lazy(() => z.object({
   bytes: z.number(), parts: z.object({ scratch: z.number(), data: z.number(), worktree: z.number() }),
   largest: z.array(z.object({ path: z.string(), bytes: z.number() })).max(3),
   sharing: z.object({ covered: z.number(), privateBytes: z.number() }).optional(),
-  stamp: z.string().optional(), partial: z.boolean(), logical: z.number(), lengths: z.boolean(),
+  incremental: z.number().optional(), stamp: z.string().optional(), partial: z.boolean(), logical: z.number(), lengths: z.boolean(),
 }))
 export type MeasuredFootprint = z.infer<typeof FootprintSchema>
 const FolderFactsSchema = z.lazy(() => z.array(z.object({
@@ -71,6 +71,7 @@ interface Asked {
 }
 
 type Job =
+  | { kind: "cache"; path: string }
   | { kind: "scratch"; path: string }
   | { kind: "folders"; folders: FolderAsk[]; limit: number }
   | { kind: "allocated"; paths: string[] }
@@ -90,6 +91,10 @@ export class TreeWalks {
   #next = 0
 
   constructor(entry = new URL("./tree-walk-worker.js", import.meta.url)) { this.#entry = entry }
+
+  async cache(path: string): Promise<MeasuredFootprint> {
+    return this.#ask({ kind: "cache", path }, FootprintSchema)
+  }
 
   async scratchFingerprint(path: string): Promise<string> {
     return this.#ask({ kind: "scratch", path }, FingerprintSchema)

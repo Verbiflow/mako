@@ -231,6 +231,18 @@ export class ThreadScratch {
     return result.value
   }
 
+  /** A cheap hold for display. This cannot substitute for use checks or a reviewed generation. */
+  async storageHold(thread: ThreadId): Promise<string | undefined> {
+    try {
+      const record = await this.#record(thread)
+      if (!record || record.retiring || !removableFolder(record, await this.#folder(thread))) return "Ownership changed or is unknown."
+      if (await present(join(this.path(thread), ".keep")) || await present(join(dirname(this.path(thread)), ".keep"))) return "Protected by .keep."
+      if (!record.identity?.born) return "Legacy registration. No verified creation time."
+    } catch {
+      return "The registered folder could not be checked."
+    }
+  }
+
   /** Done may examine named fixtures only in a root whose launch record still matches. */
   async doneRoot(thread: ThreadId) {
     if (this.#closed || this.kind !== "scratch") return
