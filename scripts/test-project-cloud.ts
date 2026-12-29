@@ -14,7 +14,7 @@ const secrets = memorySecrets()
 await secrets.write("mako-sign-in", "fixture", JSON.stringify({ version: 1, cloud: url, credential: randomUUID(), device, account }))
 const http = await heavy.undici.load("in-process project replies")
 const projectId = "github.com/acme/app"
-const row = { session: randomUUID(), thread: randomUUID(), generation: 1, project: { identity: projectId } }
+const row = { session: randomUUID(), thread: randomUUID(), generation: 1, project: { identity: projectId, folder: "/project" } }
 const request = { projectId, threadId: row.thread, owner: JSON.stringify([url, account.id]) }
 const state = { version: 1, claims: [], decisions: [], evidence: [] }
 const entered = Promise.withResolvers<void>()
