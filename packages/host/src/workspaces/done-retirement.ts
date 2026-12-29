@@ -93,7 +93,7 @@ export class DoneRetirement {
           row.scratch.eligible = item.automatic
           row.scratch.reason = item.automatic ? "Only verified benchmark fixtures can go. Other outputs stay." : "Automatic scratch removal is off."
           const mark = this.#deps.current(thread)
-          if (mark?.thread === thread && mark.status === "done" && mark.statusAt !== null) {
+          if (mark?.thread === thread && mark.by !== null && mark.status === "done" && mark.statusAt !== null) {
             const generation = approval(mark, item.generation)
             const claimed = await this.#read(join(this.#root, "fixtures-" + generation), true)
             if (claimed) row.scratch.receipt = claimed
@@ -140,7 +140,11 @@ export class DoneRetirement {
     check()
     const folder = await this.#claim(id)
     if (!folder) return
-    if (this.#deps.scratch) await this.#apply(thread, check, folder, this.#deps.scratch, true)
+    if (this.#deps.scratch) await this.#apply(thread, () => {
+      const local = check()
+      if (local.by !== "person") throw new Protection("This device doesn’t own the Thread.")
+      return local
+    }, folder, this.#deps.scratch, true)
     await this.#apply(thread, check, folder, this.#deps.inspect, false)
   }
 
@@ -164,7 +168,7 @@ export class DoneRetirement {
       const item = await inspect(thread)
       const check = () => {
         const mark = this.#deps.current(thread)
-        if (this.#closed || mark?.thread !== thread || mark.status !== "done" || mark.statusAt === null ||
+        if (this.#closed || mark?.thread !== thread || mark.by === null || mark.status !== "done" || mark.statusAt === null ||
           approval(mark, item.generation) !== generation) throw new Protection("The preview changed. Review the files again.")
         return mark
       }

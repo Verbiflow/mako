@@ -88,6 +88,15 @@ try {
   await writeFile(join(c, ".keep"), "")
   assert.equal((await preview()).eligible, false)
   await rm(join(c, ".keep"))
+  const remoteMark = { ...approve(), by: null }
+  const remote = new DoneRetirement({
+    root, current: () => remoteMark,
+    inspect: async () => { throw new Protection("No checkout") },
+    scratch: async () => assert.fail("A remote mark cannot authorize local scratch"),
+  })
+  await remote.heard([remoteMark])
+  assert.match((await preview()).receipt?.reason ?? "", /own the Thread/)
+  await remote.close()
   const row = await preview()
   assert.ok(row.eligible, row.reason)
   assert.ok((row.allocatedBytes ?? 0) > 0)

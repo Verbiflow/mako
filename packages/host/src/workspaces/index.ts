@@ -456,7 +456,7 @@ export function openWorkspaces(deps: WorkspacesDeps): Workspaces {
       if (!scratch) throw new Error("Scratch is unavailable.")
       return inspectDoneScratch({
         store, scratch, openFiles, archived: deps.archived,
-        finished: id => mark?.by === null && id === thread ? deps.settledCopy?.(id) : deps.finished?.(id),
+        finished: id => deps.finished?.(id),
         settled: async () => deps.settleJournals?.(),
         using: async (path, id) => Boolean((await usingCheckout(path, id)).length || (await deps.working(path)).length),
         changed: id => footprints?.changed(id),
