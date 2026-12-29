@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto"
-import { ProjectQueueSchema, type ProjectChange, type ProjectCoordination } from "@mako/protocol/project-coordination"
+import { ProjectQueueSchema, type ProjectChange, type ProjectCoordination, type ProjectQueue } from "@mako/protocol/project-coordination"
 import type { IntegrationQueue } from "./integration-queue.js"
 
 /** The host binds an enrolled destination and project to the authenticated Thread. */
@@ -27,7 +27,7 @@ function membership(current: Snapshot, scope: Scope) {
  * Calling the store from inside its own queue reader would re-enter the same read. */
 export function integrationReader(queue: IntegrationQueue, binding: { owner: string; projectId: string; destination: string }) {
   const { owner, projectId, destination } = binding
-  return async (request: { owner: string | undefined; projectId: string }) => {
+  return async (request: { owner: string | undefined; projectId: string }): Promise<ProjectQueue | undefined> => {
     if (!owner || owner !== request.owner || projectId !== request.projectId) return undefined
     const { revision, changes, attempts, turn } = await queue.read()
     return ProjectQueueSchema.parse({ destination, revision, changes, attempts, active: turn })
