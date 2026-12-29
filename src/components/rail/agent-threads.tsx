@@ -1634,15 +1634,18 @@ const FolderSection = memo(function FolderSection({
       <button
         type="button"
         data-open-project={project ? folder.key : undefined}
+        aria-description={hint}
+        title={hint ? `${folder.name} · ${hint}` : folder.name}
         aria-label={folder.name}
         aria-current={selected ? "page" : undefined}
         onClick={openProject}
         onPointerDown={movable && project ? (event) => startProjectDrag(event, { key: folder.key, name: folder.name, folder: project.cwd }) : undefined}
         className={cn("flex min-w-0 flex-1 items-center self-stretch text-left", hidden && "opacity-55")}
       >
-        <span className={cn("rail-fade min-w-8 flex-1 text-ui font-medium", folder.current ? "text-foreground" : "text-foreground/80")}>
-          {folder.name}
-          {hint && <span className="ml-2 text-label font-normal text-muted-foreground">{hint}</span>}
+        {/* Keep one line. A hint that cannot fit wraps entirely out of view. */}
+        <span className="flex h-5 min-w-0 flex-1 flex-wrap items-center gap-x-2 overflow-clip">
+          <span className={cn("max-w-full truncate text-ui font-medium leading-5", folder.current ? "text-foreground" : "text-foreground/80")}>{folder.name}</span>
+          {hint && <span aria-hidden className="shrink-0 whitespace-nowrap text-label font-normal leading-5 text-muted-foreground">{hint}</span>}
         </span>
         {/* Folded away, a project says only that something inside needs the person. */}
         {closed && (folder.needsInput || folder.failed) ? <span data-folder-needs aria-label="Something here needs you" className="rail-attention-dot shrink-0" /> : null}

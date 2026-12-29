@@ -611,6 +611,12 @@ commit links for copying. Shared queue findings name the change and destination,
 test summary and revision under details. A passing test never implies publication. This projection has no
 write actions. A missing queue supplies no information about whether work is waiting.
 
+The project name no longer toggles its Threads. The chevron uses the existing fold preferences.
+If the device hint cannot fit, the button keeps it in its description and tooltip. A folder
+picker still chooses the destination for a draft. Project settings still edit the folder.
+Neither is a store for decisions. The page uses the existing list navigation and reads one
+snapshot through the Thread, without copying pending work into another store.
+
 Use `?mock&app=rail` for the desktop and `/scripts/web-desk.html?webapp&coordination` on the
 fixture server for the wide and phone forms. Both use synthetic queue results.
 
