@@ -755,7 +755,7 @@ export function installMockBridge() {
       return summaries
     }
     boot.live.push(...listed(search.has("quiet") ? Date.now() - 20 * 60_000 : undefined))
-    awayRepairing(search.has("repairing"))
+    awayRepairing(search.has("repairing"), search.has("missing-chart"))
     const repaired = () => {
       awayRepairing(false)
       emit({ type: "live-listed", summaries: listed(), ownerBack: true })

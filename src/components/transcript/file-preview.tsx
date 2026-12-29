@@ -2,8 +2,9 @@ import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, useC
 import { ChevronDownIcon, ExpandIcon, RotateCwIcon } from "lucide-react"
 import { FileIcon } from "@/components/ui/file-icon"
 import { ExpandedFilePreview } from "@/components/viewer/expanded-file-preview"
-import { heldTranscriptFile, readTranscriptFile } from "@/state/transcript-media"
+import { heldTranscriptFile, imageReadPoint, readTranscriptFile, whenImageAvailable } from "@/state/transcript-media"
 import { CATCH_UP_STALLED, CATCHING_UP, readBeganAt, useRepairStalled, whenReadAgain } from "@/state/transcript-owner"
+import { passing } from "@/lib/quiet-retry"
 import { hostWords } from "@/lib/mend"
 import { viewer } from "@/state/viewer"
 import { personNow } from "@/state/screen-origin"
@@ -14,7 +15,7 @@ import { AssetPreviewContext, useAssetPreview } from "@/components/viewer/asset-
 import { useGalleryItem } from "@/components/viewer/media-gallery-store"
 import { MediaTileContext } from "@/components/viewer/media-tile-context"
 import { PreviewRecoveryContext, type PreviewRecovery } from "@/components/viewer/preview-recovery"
-import type { FileReadPurpose } from "@mako/host/contracts/git-workspace-search"
+import { NO_TRANSCRIPT_COPY, OFFLINE_FILE, type FileReadPurpose } from "@mako/host/contracts/git-workspace-search"
 import { unrepairedRead } from "@mako/host/contracts/live-conversations"
 import { useTranscriptSource } from "./source-context"
 import { InlineMedia } from "./inline-media"
@@ -44,6 +45,7 @@ export function InlineFilePreview({
   resolvedFile,
   sizeKnown = true,
   onPreviewError,
+  recheck,
   purpose,
   size,
 }: {
@@ -54,6 +56,7 @@ export function InlineFilePreview({
   resolvedFile?: FileContents
   sizeKnown?: boolean
   onPreviewError?: () => void
+  recheck?(): void
   purpose?: FileReadPurpose
   /** A picture's pixels, known before it is read: its place is held at its shape. */
   size?: MediaSize
@@ -81,6 +84,7 @@ export function InlineFilePreview({
     context.liveId,
     context.owner,
     context.threadPath,
+    purpose,
     attempt,
   ])
   const [loaded, setLoaded] = useState<{
@@ -92,6 +96,7 @@ export function InlineFilePreview({
      * said readable again when the read began (`readAgain`), to ask once more when that moves.
      */
     again?: number
+    missing?: ReturnType<typeof imageReadPoint>
   }>()
   // A read this window already holds draws at once: a row scrolled back into view, a Thread opened again. A
   // Retry or Refresh (`attempt`) asks the host again.
@@ -102,34 +107,37 @@ export function InlineFilePreview({
   useEffect(() => {
     const element = host.current
     if (!element || resolvedFile || held || loaded?.key === key) return
-    let current = true
+    const controller = new AbortController()
     const read = () => {
+        const point = context.liveId && context.owner?.remote ? imageReadPoint(context.liveId) : undefined
         const asked = readTranscriptFile({
           path,
           liveId: context.liveId,
           threadPath: context.threadPath,
           purpose,
-        }, { fresh: attempt > 0 })
+        }, { fresh: attempt > 0, signal: controller.signal })
         // The count the read began at, which may be one already out that this preview joined.
         const askedAt = readBeganAt(context.liveId, asked)
         void asked.then(
           (file) => {
-            if (current) setLoaded({ key, file })
+            if (controller.signal.aborted) return
+            const missing = file.withheld === NO_TRANSCRIPT_COPY || file.withheld === OFFLINE_FILE
+            setLoaded({ key, file, missing: missing && point ? { ...point, again: askedAt } : undefined })
           },
           (error) => {
-            if (!current) return
+            if (controller.signal.aborted) return
             const message = error instanceof Error ? hostWords(error) : "This file could not be read"
-            // Only a read refused while the host couldn't confirm the conversation is asked again when it can
-            // (`whenReadAgain` below, at once if it was said so while this read was out); any other failure stays
-            // until the person asks.
-            setLoaded(unrepairedRead(message) ? { key, error: CATCHING_UP, again: askedAt } : { key, error: message })
+            const transient = message === OFFLINE_FILE || passing({ error })
+            setLoaded(unrepairedRead(message)
+              ? { key, error: CATCHING_UP, again: askedAt }
+              : { key, error: message, missing: point && transient ? { ...point, again: askedAt } : undefined })
           }
         )
     }
     // Gallery navigation must load even if the selected inline owner is offscreen; a hidden grid item reads only then.
     if (galleryOpen) {
       read()
-      return () => { current = false }
+      return () => { controller.abort() }
     }
     if (tile?.kind === "hidden") return
     const observer = new IntersectionObserver(entries => {
@@ -139,10 +147,10 @@ export function InlineFilePreview({
     }, { rootMargin: "240px" })
     observer.observe(element)
     return () => {
-      current = false
+      controller.abort()
       observer.disconnect()
     }
-  }, [path, context.liveId, context.threadPath, key, resolvedFile, held, attempt, galleryOpen, loaded?.key, purpose, tile?.kind])
+  }, [path, context.liveId, context.threadPath, context.owner, key, resolvedFile, held, attempt, galleryOpen, loaded?.key, purpose, tile?.kind])
   const answered = loaded?.key === key ? loaded : held ? { key, file: held, error: undefined } : undefined
   // A read refused while the host couldn't confirm its conversation (its listing was being read again) asks once more
   // when the host says it can (`readAgain`), with nothing for the person to do.
@@ -164,6 +172,10 @@ export function InlineFilePreview({
     format === "image" || format === "video" || format === "audio" || (format === "html" && !!file?.previewUrl)
   const expanded = !!collection || open || (automatic && mode !== "source")
   const showSource = file && !file.binary
+  const missing = loaded?.key === key && format === "image" ? loaded.missing : undefined
+  useEffect(() => missing && context.liveId
+    ? whenImageAvailable(context.liveId, missing, () => setAttempt(count => count + 1))
+    : undefined, [missing, context.liveId])
   const visual = (format === "image" || format === "video") && mode === "preview" && !file?.withheld
   const openPath = resolvedFile ? undefined : path
   const failure = result?.error ?? (mediaFailed?.final ? "The preview didn't load" : undefined)
@@ -178,10 +190,14 @@ export function InlineFilePreview({
       setMediaFailed({ attempt, final: true })
       return false
     }
+    if (!quiet && recheck && missing) {
+      recheck()
+      return true
+    }
     setMediaFailed(quiet ? { attempt: attempt + 1, final: false } : undefined)
     setAttempt(attempt + 1)
     return true
-  }, [resolvedFile, onPreviewError, mediaFailed?.attempt, attempt])
+  }, [resolvedFile, onPreviewError, recheck, missing, mediaFailed?.attempt, attempt])
   const recovery = useMemo<PreviewRecovery>(() => ({ retry, path: openPath }), [retry, openPath])
   const galleryItem = useMemo(() => visual && !collection ? {
     name,
@@ -240,7 +256,8 @@ export function InlineFilePreview({
       <div ref={host} data-inline-file-preview={path} className="not-prose my-2 flex min-w-0 items-center gap-2 text-ui">
         <FileIcon path={name} mimeType={file.mimeType} className="size-4 shrink-0 text-muted-foreground" />
         <button type="button" className="pressable min-w-0 truncate font-medium underline decoration-hairline underline-offset-3 hover:decoration-current" onClick={() => void viewer.open(personNow(), path, undefined, context.threadPath, context.liveId)}>{name}</button>
-        <span className="min-w-0 truncate text-label text-faint">{file.withheld}</span>
+        <span className="min-w-0 text-label text-faint">{missing ? "Image unavailable" : file.withheld}</span>
+        {missing && <button type="button" className="pressable shrink-0 text-label font-medium" aria-label={`Retry preview of ${name}`} onClick={() => retry()}>Try again</button>}
       </div>
     )
   return (

@@ -63,10 +63,10 @@ import { ColdJournal, LiveJournal } from "@mako/host/conversations/live-journal"
 import { LiveHistoryReader } from "@mako/host/conversations/live-history-reader"
 import { serveHostThroughGateway } from "@mako/host/transport/gateway"
 import type { AccountListNotice, CloudAccount } from "@mako/host/usage/cloud-account-methods"
-import { withheldFile } from "@mako/host/contracts/git-workspace-search"
+import { NO_TRANSCRIPT_COPY, withheldFile } from "@mako/host/contracts/git-workspace-search"
 import { viewer, viewerStore } from "../src/state/viewer"
 import { personNow } from "../src/state/screen-origin"
-import { readTranscriptFile, readTranscriptMedia, forgetTranscriptFiles } from "../src/state/transcript-media"
+import { readTranscriptFile, readTranscriptMedia, forgetTranscriptFiles, imageReadPoint, whenImageAvailable } from "../src/state/transcript-media"
 import { readAgain, readAgainCount, readBeganAt, transcriptOwner } from "../src/state/transcript-owner"
 import { acpStore } from "../src/state/acp-state"
 import { continueNoticeChoice } from "../src/state/cloud-continues"
@@ -2884,6 +2884,102 @@ test("an older owner’s successful Settings reply is a transcript miss on eithe
   assert.equal(reads(), before)
   await d.bridge.readLiveFile(id, cwd + "/work")
   assert.equal(reads(), before + 1)
+})
+
+test("a scroll cancels queued previews, joined retries survive and an old revision cannot replace the new one", async t => {
+  const d = await pair(t)
+  const id = d.row.conversation
+  listLive(d.router.summaries())
+  const started: string[] = []
+  const gate = Promise.withResolvers<void>()
+  const stale = Promise.withResolvers<void>()
+  const mako = {
+    readLiveFile: async (_id: string, path: string, purpose: string) => {
+      assert.equal(purpose, "preview")
+      started.push(path)
+      const attempt = started.length
+      if (attempt <= 4) await gate.promise
+      if (attempt === 6) await stale.promise
+      return { path, contents: String(attempt), size: 1, truncated: false, binary: false }
+    },
+  }
+  Object.defineProperty(globalThis, "window", { configurable: true, value: { mako } })
+  t.after(() => {
+    gate.resolve()
+    stale.resolve()
+    Reflect.deleteProperty(globalThis, "window")
+    forgetTranscriptFiles()
+    unlistLive([id, d.sibling.conversation])
+  })
+  const load = (path: string, signal?: AbortSignal) => readTranscriptFile({ liveId: id, path }, { fresh: true, signal })
+  const visible = ["one", "two", "three", "four"].map(path => load(path))
+  const gone = new AbortController()
+  const cancelled = assert.rejects(load("gone.png", gone.signal), { name: "AbortError" })
+  const first = load("joined.png", gone.signal)
+  gone.abort()
+  const joined = load("joined.png")
+  assert.equal(joined, first)
+  assert.equal(started.length, 4)
+  gate.resolve()
+  await Promise.all([...visible, cancelled, joined])
+  assert.deepEqual(started, ["one", "two", "three", "four", "joined.png"])
+  const before = imageReadPoint(id)
+  const previous = load("old.png")
+  const live = acpStore.get().conversations[id]!
+  acpStore.set({ conversations: { ...acpStore.get().conversations, [id]: { ...live, revision: (live.revision ?? 0) + 1 } } })
+  let retries = 0
+  const stop = whenImageAvailable(id, before, () => retries++)
+  readAgain([id])
+  const latest = load("old.png")
+  assert.notEqual(latest, previous)
+  assert.equal((await latest).contents, "7")
+  stale.resolve()
+  await previous
+  assert.equal(await readTranscriptFile({ liveId: id, path: "old.png" }), await latest)
+  assert.equal(retries, 1)
+  stop()
+})
+
+test("an open image tab recovers only by preview and a later click beats that reply", async t => {
+  const d = await pair(t)
+  const id = d.row.conversation
+  const path = "chart.png"
+  const before = viewerStore.get()
+  listLive(d.router.summaries())
+  const purposes: Array<string | undefined> = []
+  const gate = Promise.withResolvers<void>()
+  const mako = {
+    readLiveFile: async (_id: string, file: string, purpose?: string) => {
+      purposes.push(purpose)
+      const call = purposes.length
+      if (call === 1 || call === 3) return withheldFile(file, NO_TRANSCRIPT_COPY)
+      if (call === 4) await gate.promise
+      return { path: file, media: "image", mimeType: "image/png", binary: true, contents: "", previewUrl: "image-" + call }
+    },
+    unwatchFile: async () => {},
+    resolveFileUrl: (url: string) => url,
+  }
+  Object.defineProperty(globalThis, "window", { configurable: true, value: { mako } })
+  t.after(() => {
+    gate.resolve()
+    Reflect.deleteProperty(globalThis, "window")
+    viewerStore.set(before)
+    forgetTranscriptFiles()
+    unlistLive([id, d.sibling.conversation])
+  })
+  const click = () => viewer.open(personNow(), path, undefined, undefined, id)
+  const tab = () => Object.values(viewerStore.get().documents).find(doc => doc.liveId === id)!
+  await click()
+  assert.ok(tab().missingImage)
+  await viewer.recoverImage(tab())
+  assert.equal(tab().file?.previewUrl, "image-2")
+  await click()
+  const late = viewer.recoverImage(tab())
+  await click()
+  gate.resolve()
+  await late
+  assert.equal(tab().file?.previewUrl, "image-5")
+  assert.deepEqual(purposes, [undefined, "preview", undefined, "preview", undefined])
 })
 
 test("shown raster previews use the retained bytes after a miss and across windows", async t => {

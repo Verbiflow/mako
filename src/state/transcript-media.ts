@@ -2,8 +2,9 @@ import { assetDigest, PEER_IMAGE } from "@mako/host/contracts/retained-image"
 import type { FileContents } from "@/lib/types"
 import type { FileReadPurpose } from "@mako/host/contracts/git-workspace-search"
 import { getMako } from "@/lib/bridge"
-import { peerFile, readBegins, transcriptOwner } from "./transcript-owner"
-import { acpStore } from "@/state/acp-state"
+import { peerFile, readAgainCount, readBegins, resolveBatches, transcriptOwner, whenReadAgain } from "./transcript-owner"
+import { cloudAccountStore } from "./cloud-account"
+import { acpConversations, acpStore } from "@/state/acp-state"
 import { hostConnectionStore } from "@/state/host-connection"
 
 /** A file a transcript shows, as it's asked of the conversation that owns it. */
@@ -46,6 +47,7 @@ const TEXT_KEPT_MS = 5 * 60_000
 /** While its conversation is at work a file may be written with no call saying so yet, so a read is kept only this long. */
 const RUNNING_KEPT_MS = 5_000
 const READS_KEPT = 400
+const MAX_PENDING_READS = 128
 /** Text longer than this is read again rather than held: a few previews of 2 MB files would hold the window's memory. */
 const TEXT_KEPT_CHARS = 256_000
 /**
@@ -56,7 +58,16 @@ export const KEPT_CHARS = 4_000_000
 
 const kept = new Map<string, Kept>()
 let keptChars = 0
-const reading = new Map<string, Promise<FileContents>>()
+interface PendingRead {
+  answer: Promise<FileContents>
+  revision?: Revision
+  readers: Set<AbortSignal | undefined>
+}
+const reading = new Map<string, PendingRead>()
+interface ReadOptions {
+  fresh?: boolean
+  signal?: AbortSignal
+}
 
 function forget(key: string): void {
   const entry = kept.get(key)
@@ -90,6 +101,41 @@ function revisionOf(read: TranscriptFileRead): Revision | undefined {
   return conversation?.kind === "live"
     ? { at: `${conversation.epoch ?? ""}:${conversation.revision ?? 0}`, running: conversation.session.status === "running" }
     : undefined
+}
+
+/** A show may land while an earlier read is still in flight. Wait for a newly readable
+ * owner or a finished revision, never for each streamed token. */
+export function imageReadPoint(liveId: string) {
+  const live = acpConversations.get(liveId)
+  const account = cloudAccountStore.get().account?.state
+  return {
+    again: readAgainCount(liveId),
+    revision: live?.revision,
+    running: live?.kind === "live" && live.session.status === "running",
+    placement: account?.status === "signed-in" && live?.rail?.source
+      ? JSON.stringify([account.account.id, account.device.id, live.rail.source]) : undefined,
+  }
+}
+
+export function whenImageAvailable(liveId: string, since: ReturnType<typeof imageReadPoint>, retry: () => void) {
+  let done = false
+  const once = () => {
+    if (done) return
+    done = true
+    retry()
+  }
+  const check = () => {
+    const live = acpConversations.get(liveId)
+    if (live?.kind === "live" && live.session.status !== "running" && (since.running || live.revision !== since.revision)) once()
+  }
+  const owner = whenReadAgain(liveId, since.again, once)
+  const change = acpConversations.subscribe(liveId, check)
+  check()
+  return () => {
+    done = true
+    owner()
+    change()
+  }
 }
 
 function current(read: TranscriptFileRead, entry: Kept, now: number): boolean {
@@ -132,25 +178,46 @@ export function forgetTranscriptFiles(): void {
  * `fresh` asks the host whatever is held: a Retry, a Refresh, a URL that
  * failed to load.
  */
-export function readTranscriptFile(read: TranscriptFileRead, options: { fresh?: boolean } = {}): Promise<FileContents> {
+export function readTranscriptFile(read: TranscriptFileRead, options: ReadOptions = {}): Promise<FileContents> {
   const key = keyOf(read)
   if (options.fresh) forget(key)
   else {
     const held = heldTranscriptFile(read)
     if (held) return Promise.resolve(held)
-    const pending = reading.get(key)
-    if (pending) return pending
   }
   const revision = revisionOf(read)
-  const asked = ask(read).then((file) => {
-    // A read answered without its text (a fixture's picture) holds none.
-    const text = (Object.hasOwn(file, "contents") ? file.contents.length : 0) + (file.artifactPreview?.kind === "html" ? file.artifactPreview.html.length : 0)
-    if (!file.withheld && text <= TEXT_KEPT_CHARS && reading.get(key) === asked && key === keyOf(read)) keep(key, { file, at: Date.now(), revision, chars: text })
+  const pending = reading.get(key)
+  if (pending && pending.revision?.at === revision?.at) {
+    for (const reader of pending.readers) if (reader?.aborted) pending.readers.delete(reader)
+    pending.readers.add(options.signal)
+    return pending.answer
+  }
+  const peer = peerFile(read.liveId)
+  if (peer && reading.size >= MAX_PENDING_READS) return Promise.reject(new Error("Several previews are still loading. Try again."))
+  const readers = new Set([options.signal])
+  const wanted = () => [...readers].some(signal => !signal?.aborted)
+  const request = Promise.withResolvers<FileContents>()
+  const asked = request.promise.then((file) => {
+    // Small peer images can travel inside a URL. Charge those bytes to the same budget as documents.
+    const text = (file.contents?.length ?? 0) + (file.artifactPreview?.kind === "html" ? file.artifactPreview.html.length : 0)
+    const chars = text + (file.previewUrl?.length ?? 0) + (file.thumbnailUrl?.length ?? 0) + (file.posterUrl?.length ?? 0)
+    if (!file.withheld && text <= TEXT_KEPT_CHARS && chars <= KEPT_CHARS && reading.get(key)?.answer === asked && key === keyOf(read))
+      keep(key, { file, at: Date.now(), revision, chars })
     return file
   })
-  reading.set(key, readBegins(read.liveId, asked))
+  reading.set(key, { answer: readBegins(read.liveId, asked), revision, readers })
+  if (peer) {
+    // Share the window's four slots with media and link checks. A virtual row may be gone by its turn.
+    resolveBatches([{ source: { liveId: read.liveId }, items: [read] }], 1, async () => {
+      if (!wanted() || reading.get(key)?.answer !== asked || key !== keyOf(read)) {
+        request.reject(new DOMException("Preview closed", "AbortError"))
+        return
+      }
+      await ask(read).then(request.resolve, request.reject)
+    })
+  } else request.resolve(ask(read))
   const done = () => {
-    if (reading.get(key) === asked) reading.delete(key)
+    if (reading.get(key)?.answer === asked) reading.delete(key)
   }
   asked.then(done, done)
   return asked
@@ -180,7 +247,7 @@ async function ask({ path, threadPath, liveId, purpose }: TranscriptFileRead): P
 const isMedia = (file: FileContents): file is TranscriptMedia => Boolean(file.previewUrl && file.mimeType)
 
 /** A media attachment's file as its preview draws it; throws for a file with nothing to draw. */
-export async function readTranscriptMedia(read: TranscriptFileRead, options: { fresh?: boolean } = {}): Promise<TranscriptMedia> {
+export async function readTranscriptMedia(read: TranscriptFileRead, options: ReadOptions = {}): Promise<TranscriptMedia> {
   const file = await readTranscriptFile({ ...read, purpose: "preview" }, options)
   if (!isMedia(file)) throw new Error("This file has no media preview")
   return file

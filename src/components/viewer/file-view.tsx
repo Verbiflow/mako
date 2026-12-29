@@ -10,6 +10,8 @@ import { resolveMarkdownMedia } from "@/lib/markdown-media"
 import { ArtifactPreview } from "./artifact-preview"
 import { HtmlFrame } from "./html-frame"
 import { withPageQuery } from "@/lib/inline-file-links"
+import { PreviewFailure } from "./preview-failure"
+import { usePreviewFailure } from "./preview-recovery"
 import { MediaVideo } from "./media-video"
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent, type RefObject } from "react"
 import type { FileContents as SourceContents, SelectedLineRange } from "@pierre/diffs"
@@ -91,6 +93,7 @@ export function FileView({
     return () => cancelAnimationFrame(raf)
   }, [file, line, mode])
 
+  if (file.withheld && filePreviewFormat(file.path) === "image") return <PreviewFailure what="picture" reason={file.withheld} />
   if (file.withheld) return <p className="p-5 text-ui text-muted-foreground">{file.withheld}</p>
   if (mode === "preview" && file.generatedSha256 && !file.previewUrl && filePreviewFormat(file.path) === "html")
     return <ArtifactPreview html={PAGE_POLICY + file.contents} name={file.path.split(/[\\/]/).at(-1) ?? "Page"} />
@@ -114,7 +117,7 @@ export function FileView({
       />
     )
 
-  if (file.binary) return <MediaPreview file={file} />
+  if (file.binary) return <MediaPreview key={file.previewUrl} file={file} />
 
   if (mode === "preview" && file.previewUrl && filePreviewFormat(file.path, file.mimeType) === "html")
     return <HtmlFrame key={`${file.previewUrl}${query ?? ""}`} url={withPageQuery(viewerFileUrl(file.previewUrl), query)} name={file.path.split("/").at(-1) ?? file.path} expanded />
@@ -332,10 +335,13 @@ function workspaceUrlTransform(url: string): string {
 }
 
 function MediaPreview({ file }: { file: FileContents }) {
+  const { failed, fail } = usePreviewFailure()
   if (file.previewUrl && file.media === "image") {
+    if (failed) return <PreviewFailure what="picture" />
     return (
       // Zooms and pans in place, as the lightbox does (`ZoomImage`): pinch, scroll, drag, double-click, ⌘+ ⌘− ⌘0.
       <ZoomImage
+        onError={fail}
         src={viewerFileUrl(file.previewUrl)}
         alt={file.path}
         natural={file.width && file.height ? { width: file.width, height: file.height } : undefined}

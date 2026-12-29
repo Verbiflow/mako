@@ -3,9 +3,10 @@ import { createHook, createStore } from "@/state/store"
 import { getMako, hasBridge } from "@/lib/bridge"
 import { anchorLine } from "@/lib/file-citations"
 import { causeText } from "@/lib/mend"
-import { OFFLINE_FILE, withheldFile } from "@mako/host/contracts/git-workspace-search"
+import { NO_TRANSCRIPT_COPY, OFFLINE_FILE, withheldFile } from "@mako/host/contracts/git-workspace-search"
 import { PEER_FILES_DENIED, PEER_WORKSPACE_CHANGED } from "@mako/host/contracts/host-connection"
 import { peerFile, transcriptOwner } from "./transcript-owner"
+import { imageReadPoint, readTranscriptFile } from "./transcript-media"
 import { acpStore } from "@/state/acp-state"
 import type { ProposedPlan } from "@mako/sessions/content"
 import type { Origin } from "@/state/screen-origin"
@@ -62,6 +63,7 @@ export interface ViewerDocument {
   path: string
   liveId?: string
   fileOwner?: number
+  missingImage?: ReturnType<typeof imageReadPoint>
   threadPath?: string
   title: string
   file?: FileContents
@@ -346,6 +348,7 @@ export const viewer = {
   ) {
     if (!hasBridge()) return
     const fileOwner = liveId ? transcriptOwner(liveId).generation : undefined
+    const point = liveId && peerFile(liveId) && filePreviewFormat(path) === "image" ? imageReadPoint(liveId) : undefined
     const document = placeDocument(
       by,
       (id, previous) => ({
@@ -357,7 +360,7 @@ export const viewer = {
         liveId,
         title: path.split("/").at(-1) ?? path,
         file: previous?.fileOwner === fileOwner ? previous?.file : undefined,
-        loading: !previous?.file || previous.fileOwner !== fileOwner,
+        loading: !!point || !previous?.file || !!previous.file.withheld || previous.fileOwner !== fileOwner,
         error: undefined,
         line,
         ...(query && { query }),
@@ -382,7 +385,9 @@ export const viewer = {
           ? await getMako().readThreadFile(threadPath, path)
           : await getMako().readFile(path)
       if (!requestIsCurrent(document.id, mine)) return
-      const patch: Partial<ViewerDocument> = {file, loading: false}
+      if (liveId && transcriptOwner(liveId).generation !== fileOwner) return
+      const patch: Partial<ViewerDocument> = { file, loading: false }
+      if (file.withheld === NO_TRANSCRIPT_COPY || file.withheld === OFFLINE_FILE) patch.missingImage = point
       // A `path#section` link resolves its heading to a line once the file is
       // read, so both source and preview scroll to it.
       const anchored =
@@ -404,12 +409,34 @@ export const viewer = {
       // Show only known owner messages. A prior successful read must not hide a later refusal.
       const reason = liveId && [PEER_FILES_DENIED, OFFLINE_FILE, PEER_WORKSPACE_CHANGED].find(words => causeText(error).endsWith(words))
       if (reason) {
-        updateDocument(document.id, { file: withheldFile(path, reason), loading: false })
+        updateDocument(document.id, { file: withheldFile(path, reason), loading: false, missingImage: reason === OFFLINE_FILE ? point : undefined })
         return
       }
       // A tab that already shows the file keeps it: a read that fails mid-write resolves on the next one.
       updateDocument(document.id, unread(document.file !== undefined, `${document.title} wasn't read`, error))
     }
+  },
+
+  /** A newly available copy can fill an open tab. Only a click may ask for a workspace grant. */
+  async recoverImage(document: ViewerDocument) {
+    const { id, path, liveId } = document
+    if (!liveId || !document.missingImage || viewerStore.get().documents[id] !== document || !peerFile(liveId)) return
+    const owner = transcriptOwner(liveId)
+    if (owner.unavailable) return
+    const fileOwner = owner.generation
+    const missingImage = imageReadPoint(liveId)
+    // A reconnect can change the generation. Only the same published placement can resume the miss.
+    if (fileOwner !== document.fileOwner && (!missingImage.placement || missingImage.placement !== document.missingImage.placement)) return
+    const mine = beginRequest(id)
+    try {
+      const file = await readTranscriptFile({ liveId, path, purpose: "preview" }, { fresh: true })
+      if (requestIsCurrent(id, mine) && transcriptOwner(liveId).generation === fileOwner && file.media === "image" && file.previewUrl)
+        return updateDocument(id, { file, fileOwner, missingImage: undefined, loading: false, error: undefined })
+    } catch {
+      // The tab keeps the original explanation and its explicit retry.
+    }
+    if (requestIsCurrent(id, mine) && transcriptOwner(liveId).generation === fileOwner)
+      updateDocument(id, { fileOwner, missingImage })
   },
 
   /** Read a tab that couldn't be read once more, the way it was first asked for. */

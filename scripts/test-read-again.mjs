@@ -196,6 +196,16 @@ async function check() {
   await until(drawn, "the chart that joined a read refused as the repair completed drawn")
   console.log("A chart shown again while its read was out, refused after the repair completed, draws by itself")
 
+  const retryImage = `document.querySelector('[data-inline-file-preview] button[aria-label^="Retry preview"]')`
+  await openChart("&missing-chart")
+  await until(`Boolean(${retryImage})`, "a missing copy has an inline retry")
+  await evaluate("window.awayScene.repaired(), true")
+  await until(drawn, "a missed chart returns in place when the owner is back")
+  await openChart("&missing-chart")
+  await until(`Boolean(${retryImage})`, "a missing chart can be requested again")
+  await evaluate(`${retryImage}.click(), true`)
+  await until(drawn, "the chart loads on retry without leaving the Thread")
+
   // Another failure isn't the host's to fix by reading its list again: it stays until the person asks.
   await openChart("", `(() => {
     window.__fileReads = 0
