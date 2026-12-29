@@ -7,7 +7,7 @@ import { AnchoredPopover, AnchoredTitle } from "@/components/ui/anchored"
 import { Action, IconAction } from "@/components/ui/kit"
 import { whenAgo } from "@/lib/automation-words"
 import { formatBytes } from "@/lib/format"
-import { reviewSelection, toggleReview } from "@/lib/tidy-selection"
+import { reviewSelection, toggleAvailable, toggleReview } from "@/lib/tidy-selection"
 import { cn } from "@/lib/utils"
 import type { reviewTidy } from "@/state/tidy"
 
@@ -20,6 +20,12 @@ export interface ReviewRow extends TidyProposal {
 }
 
 type Decision = Parameters<typeof reviewTidy>[1]
+const alternatives = [
+  { action: "later", label: "Later", hint: "1 day" },
+  { action: "dismiss", label: "Dismiss", hint: "Until work changes" },
+  { action: "keep", label: "Keep open", hint: "Stop suggestions" },
+] as const
+
 type Result = Awaited<ReturnType<typeof reviewTidy>>
 type Item = Pick<DonePreview, "eligible" | "reason" | "allocatedBytes" | "receipt">
 type Preview = ReadonlyMap<string, DonePreview & { scratch?: Item }>
@@ -106,7 +112,7 @@ function Review({ rows, decide, preview }: Props) {
     return () => { active = false }
   }, [subjects, preview, result, revision])
 
-  const { checked, unchecked, stale, blocked, added } = reviewSelection(shown, rows, picked)
+  const { available, checked, unchecked, stale, blocked, added } = reviewSelection(shown, rows, picked)
   const disabled = busy || !checked.length || !!message
   const all = !unchecked.length
 
@@ -139,59 +145,68 @@ function Review({ rows, decide, preview }: Props) {
       ) : (
         <>
           <div className="flex items-center gap-2 px-5 pb-2">
-            <span aria-live="polite" className="flex-1 text-label text-muted-foreground">{checked.length} of {shown.length} selected</span>
-            <Action disabled={busy || (!checked.length && all)} onClick={() => setPicked(new Set(all ? [] : shown.map(row => row.id)))}>{all ? "Clear selection" : "Select all"}</Action>
+            <div aria-live="polite" className="flex-1 text-label text-muted-foreground">
+              <p>{checked.length} of {available.length} available selected</p>
+              {blocked.size || stale.size ? <p>{[blocked.size && `${blocked.size} blocked`, stale.size && `${stale.size} outdated`].filter(Boolean).join(" · ")} · Left unchanged</p> : null}
+            </div>
+            <Action disabled={busy || !available.length} onClick={() => setPicked(toggleAvailable(available, picked, !all))}>{all ? "Clear selection" : "Select all available"}</Action>
           </div>
-          <div className="min-h-24 overflow-y-auto overscroll-contain px-2" onKeyDown={walk}>
-            {shown.map(row => {
-              const selected = !stale.has(row.id) && !blocked.has(row.id) && picked.has(row.id)
-              const detail = data?.get(row.thread)
-              const reason = blocked.get(row.id) ?? (stale.has(row.id) ? "Changed since review · Skipped" : undefined)
-              return (
-                <div key={row.id} className="flex items-start hover:bg-fill-hover">
-                  <button type="button" role="checkbox" aria-label={row.title} aria-checked={selected} disabled={busy || !!reason}
-                    className="flex size-10 shrink-0 items-center justify-center outline-offset-[-6px] disabled:opacity-40 pointer-coarse:size-11"
-                    onClick={event => {
-                      setPicked(toggleReview(shown, picked, row.id, event.shiftKey ? anchor.current : undefined))
-                      anchor.current = row.id
-                    }}>
-                    <span className={cn("flex size-3.5 items-center justify-center", selected ? "bg-foreground text-background" : "bg-foreground/15")}>
-                      {selected ? <CheckIcon aria-hidden className="size-2.5" strokeWidth={3} /> : null}
-                    </span>
-                  </button>
-                  <details className="group min-w-0 flex-1 pb-2 pr-3">
-                    <summary className="flex cursor-pointer list-none items-center gap-3 pt-2.5">
-                      <span className="min-w-0 flex-1">
-                        <span className="block truncate text-ui font-medium group-open:whitespace-normal group-open:wrap-anywhere">{row.title}</span>
-                        <span className="block truncate text-label text-muted-foreground group-open:whitespace-normal">{reason ?? row.reason}</span>
+          <div className="relative flex min-h-24 flex-col border-y border-border">
+            <div className="overflow-y-auto overscroll-contain px-2 pb-3" onKeyDown={walk}>
+              {shown.map(row => {
+                const selected = !stale.has(row.id) && !blocked.has(row.id) && picked.has(row.id)
+                const detail = data?.get(row.thread)
+                const reason = blocked.get(row.id) ?? (stale.has(row.id) ? "Changed since review · Skipped" : undefined)
+                return (
+                  <div key={row.id} className="flex items-start hover:bg-fill-hover">
+                    <button type="button" role="checkbox" aria-label={row.title} aria-checked={selected} disabled={busy || !!reason}
+                      className="flex size-10 shrink-0 items-center justify-center outline-offset-[-6px] disabled:opacity-40 pointer-coarse:size-11"
+                      onClick={event => {
+                        setPicked(toggleReview(available, picked, row.id, event.shiftKey ? anchor.current : undefined))
+                        anchor.current = row.id
+                      }}>
+                      <span className={cn("flex size-3.5 items-center justify-center", selected ? "bg-foreground text-background" : "bg-foreground/15")}>
+                        {selected ? <CheckIcon aria-hidden className="size-2.5" strokeWidth={3} /> : null}
                       </span>
-                      {row.ownerElsewhere || detail?.eligible === false || detail?.scratch?.eligible === false ? <ShieldIcon aria-label="Protected or unverified files" className="size-3.5 shrink-0 text-muted-foreground" /> : null}
-                      <ChevronDownIcon className="size-3.5 shrink-0 text-faint group-open:rotate-180" />
-                    </summary>
-                    <div className="space-y-1 pt-1 text-label wrap-anywhere text-muted-foreground">
-                      <p>{[row.project, row.device, `Last active ${whenAgo(row.activity)}`].filter(Boolean).join(" · ")}</p>
-                      {detail || row.ownerElsewhere ? <p className="font-medium text-foreground">Files on this device</p> : null}
-                      {row.ownerElsewhere ? <p>Worktrees and scratch files stay on this device. Only {row.device} can clean up its own files.</p> : null}
-                      {detail ? <ItemPreview label="Worktree" item={detail} /> : null}
-                      {detail?.scratch ? <ItemPreview label="Scratch" item={detail.scratch} /> : null}
-                      {detail ? refresh : null}
-                    </div>
-                  </details>
-                </div>
-              )
-            })}
+                    </button>
+                    <details className="group min-w-0 flex-1 pb-2 pr-3">
+                      <summary className="flex cursor-pointer list-none items-center gap-3 pt-2.5">
+                        <span className="min-w-0 flex-1">
+                          <span className="block truncate text-ui font-medium group-open:whitespace-normal group-open:wrap-anywhere">{row.title}</span>
+                          <span className="block truncate text-label text-muted-foreground group-open:whitespace-normal">{reason ?? row.reason}</span>
+                        </span>
+                        {row.ownerElsewhere || detail?.eligible === false || detail?.scratch?.eligible === false ? <ShieldIcon aria-label="Protected or unverified files" className="size-3.5 shrink-0 text-muted-foreground" /> : null}
+                        <ChevronDownIcon className="size-3.5 shrink-0 text-faint group-open:rotate-180" />
+                      </summary>
+                      <div className="space-y-1 pt-1 text-label wrap-anywhere text-muted-foreground">
+                        <p>{[row.project, row.device, `Last active ${whenAgo(row.activity)}`].filter(Boolean).join(" · ")}</p>
+                        {detail || row.ownerElsewhere ? <p className="font-medium text-foreground">Files on this device</p> : null}
+                        {row.ownerElsewhere ? <p>Worktrees and scratch files stay on this device. Only {row.device} can clean up its own files.</p> : null}
+                        {detail ? <ItemPreview label="Worktree" item={detail} /> : null}
+                        {detail?.scratch ? <ItemPreview label="Scratch" item={detail.scratch} /> : null}
+                        {detail ? refresh : null}
+                      </div>
+                    </details>
+                  </div>
+                )
+              })}
+            </div>
+            <span aria-hidden className="scroll-fade-bottom [--fade-from:var(--popover)]" />
           </div>
-          <footer className="space-y-2 px-5 py-4 text-label text-muted-foreground">
+          <footer className="space-y-2 px-4 py-3 text-label text-muted-foreground">
             {message ? <p role="alert" className="text-attention">{message}</p> : null}
             {added || stale.size ? <div role="status">Suggestions changed. <Action disabled={busy} tone="tonal" onClick={() => setShown(rows)}>Review updates</Action></div> : null}
             {preview && hasLocal && !data ? <p role="status">{data === null ? <>Couldn’t check local files. {refresh}</> : "Checking local files…"}</p> : null}
-            <p>Only the owning device can remove verified worktrees and disposable scratch files. Copies elsewhere stay in place. Undo reopens Threads and can stop pending cleanup. It doesn’t restore removed files.</p>
+            <p>Only the owner can remove verified worktrees and disposable scratch files. Other copies stay. Undo reopens Threads and can stop pending cleanup. It can’t restore files.</p>
             {unchecked.length ? <p>Marking Done dismisses {unchecked.length} unchecked suggestion{unchecked.length === 1 ? "" : "s"} until the work changes.</p> : null}
-            <div className="flex flex-wrap items-center gap-1 [&_button]:pointer-coarse:min-h-11">
-              <Action disabled={disabled} title="Suggest again in a day" onClick={() => void submit("later", Date.now())}>Later</Action>
-              <Action disabled={disabled} title="Suggest again only if the work changes" onClick={() => void submit("dismiss", Date.now())}>Dismiss</Action>
-              <Action disabled={disabled} title="Stop suggesting these Threads" onClick={() => void submit("keep", Date.now())}>Keep open</Action>
-              <Action size="md" tone="solid" className="ml-auto" disabled={disabled} onClick={() => void submit("approve", Date.now())}>
+            <div className="grid grid-cols-3 gap-1 md:grid-cols-[1fr_1.3fr_1.1fr_auto] [&_button]:min-h-11">
+              {alternatives.map(({ action, label, hint }) => (
+                <Action key={action} tone="quiet" className="h-auto flex-col justify-start gap-0 px-1 py-1 whitespace-normal" disabled={disabled} onClick={() => void submit(action, Date.now())}>
+                  {label}
+                  <span className="text-label font-normal text-muted-foreground">{hint}</span>
+                </Action>
+              ))}
+              <Action size="md" tone="solid" className="col-span-3 self-center md:col-span-1" disabled={disabled} onClick={() => void submit("approve", Date.now())}>
                 <CheckIcon />{busy ? "Saving…" : `Mark ${checked.length} Done`}
               </Action>
             </div>
