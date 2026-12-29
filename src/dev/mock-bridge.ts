@@ -1485,6 +1485,7 @@ export function installMockBridge() {
       return [...marks.values()]
     },
     previewDone: async () => [],
+    approveDoneScratch: async () => { throw new Error("No disposable fixtures in this preview.") },
     doneBuilds: async () => doneBuildsReport,
     freeDoneBuilds: async () => ({ report: doneBuildsReport, freedBytes: 0 }),
     markThread: async (_operationId: string, thread: string, change: ThreadMarkChange) => {

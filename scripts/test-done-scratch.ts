@@ -2,6 +2,7 @@ import assert from "node:assert/strict"
 import { execFileSync } from "node:child_process"
 import { randomUUID } from "node:crypto"
 import { copyFile, link, mkdir, mkdtemp, readFile, readdir, realpath, rm, writeFile } from "node:fs/promises"
+import { mock } from "node:test"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { FINISHED_CLOSE } from "@mako/host/contracts/agents"
@@ -95,7 +96,7 @@ try {
     scratch: async () => assert.fail("A remote mark cannot authorize local scratch"),
   })
   await remote.heard([remoteMark])
-  assert.match((await preview()).receipt?.reason ?? "", /own the Thread/)
+  assert.equal((await preview()).receipt, undefined, "remote requests never get a claim")
   await remote.close()
   const row = await preview()
   assert.ok(row.eligible, row.reason)
@@ -115,6 +116,13 @@ try {
   await done.heard(store.doneRequests())
   const approved = (await preview()).generation
   assert.ok(approved)
+  const execution = store.execution.bind(store)
+  const moved = mock.method(store, "execution", (session: Parameters<ThreadStore["execution"]>[0]) => {
+    const owner = execution(session)
+    return owner && session === child.session ? { ...owner, generation: owner.generation + 1 } : owner
+  })
+  await assert.rejects(done.approveScratch(thread, approved), /preview changed/)
+  moved.mock.restore()
   assert.equal((await done.approveScratch(thread, approved)).state, "retired")
   assert.equal((await scratch.settings()).mode, "preview")
   await assert.rejects(readdir(manual), { code: "ENOENT" })

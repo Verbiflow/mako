@@ -140,11 +140,7 @@ export class DoneRetirement {
     check()
     const folder = await this.#claim(id)
     if (!folder) return
-    if (this.#deps.scratch) await this.#apply(thread, () => {
-      const local = check()
-      if (local.by !== "person") throw new Protection("This device doesn’t own the Thread.")
-      return local
-    }, folder, this.#deps.scratch, true)
+    if (this.#deps.scratch) await this.#apply(thread, check, folder, this.#deps.scratch, true)
     await this.#apply(thread, check, folder, this.#deps.inspect, false)
   }
 
