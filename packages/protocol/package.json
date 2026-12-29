@@ -24,6 +24,7 @@
     "./access-choices": "./dist/access-choices.js",
     "./preferences": "./dist/preferences.js",
     "./account-rules": "./dist/account-rules.js",
+    "./project-coordination": "./dist/project-coordination.js",
     "./device-sign-ins": "./dist/device-sign-ins.js",
     "./account-usage": "./dist/account-usage.js",
     "./machine-time": "./dist/machine-time.js",
