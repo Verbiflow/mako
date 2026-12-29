@@ -24,6 +24,8 @@ let activity = clock - 72 * hour
 let prior: "held" | "uncertain" | "completed" | "interrupted" = "completed"
 let calls = 0
 let launches = 0
+let change: "disable" | "toggle" | "sync" | "failure" | "local" | "none" = "none"
+let notices = 0
 const now = () => clock
 const path = join(root, "threads.sqlite")
 let store = new ThreadStore(path, { now })
@@ -38,7 +40,7 @@ try {
   const sources = {
     threads: { get store() { return store }, archives: { hidden: () => new Set<string>() }, catalog: { activity: () => ({}) } },
     live: { summaries: () => [summary], lastMoved: () => activity, blocksArchive: () => false, requests: () => undefined, coldSettled: (conversation: string) => storedRetirementState(root, conversation)?.finished === true },
-    automationStore, native: { list: () => [] }, emit: () => {},
+    automationStore, native: { list: () => [] }, emit: () => { notices++ },
   }
   const decisions = tidyDecisions(sources)
   const review = tidyReviewer({
@@ -46,9 +48,10 @@ try {
     read: async conversation => {
       const listed = listJournal(root, conversation)
       if (!("found" in listed) || !listed.found) return undefined
+      if (change === "local") await scheduler.setEnabled(USER_AUTOMATIONS, automation, false)
       return { requests: [
         { id: "first", status: prior, attachments: [], text: "Fix the build" },
-        { id: "last", status: "completed", attachments: [], text: "Verify the change" },
+        { id: "last", status: "completed", attachments: [], text: change === "local" ? "That fixed it." : "Verify the change" },
       ] }
     },
     reply: () => "The import is fixed and the regression passed.",
@@ -60,12 +63,21 @@ try {
         assert.match(request.prompt, /Verify the change/)
         assert.match(request.prompt, /regression passed/)
         report({ input: 100, output: 20, cacheRead: 0, cacheWrite: 0 })
+        if (change === "disable" || change === "toggle" || change === "failure") await scheduler.setEnabled(USER_AUTOMATIONS, automation, false)
+        if (change === "failure") throw Error("Cancelled utility call")
+        if (change === "toggle") await scheduler.setEnabled(USER_AUTOMATIONS, automation, true)
+        if (change === "sync") {
+          const sent = automationStore.local(USER_AUTOMATIONS, automation).switched?.at
+          const remote = { project: USER_AUTOMATIONS, id: automation, name: "Tidy", by: "decision" as const }
+          await scheduler.mirror(USER_AUTOMATIONS, automation, { ...remote, at: clock, on: false }, {}, sent)
+          await scheduler.mirror(USER_AUTOMATIONS, automation, { ...remote, at: clock + 1, on: true }, {})
+        }
         return JSON.stringify({ verdicts: ["verified"] })
       },
     }),
   })
   const user = new UserAutomations(root, { timezone: () => "UTC", defaults: [TIDY_FINISHED_WORK] })
-  const scheduler = new Automations({
+  const scheduler: Automations = new Automations({
     user, store: automationStore, tidyFinishedWork: review, now,
     scheduler: { start: () => () => {} }, emit: () => {}, openProjects: () => [],
     startThread: async () => { launches++; return {} },
@@ -127,6 +139,23 @@ try {
   assert.equal(calls, 2)
   assert.equal(launches, 0)
   assert.equal(store.markEntry(thread)?.status, null)
+  decisions.review(thread, { id: next.id, action: "dismiss" }, randomUUID())
+  const previousNotices = notices
+  for (change of ["disable", "toggle", "sync", "failure", "local"] as const) {
+    activity = clock
+    const before = calls
+    assert.equal(await advance(30), undefined, change)
+    assert.equal(notices, previousNotices, "no late proposal event")
+    const latest = scheduler.runs(USER_AUTOMATIONS, automation)[0]!
+    assert.equal(latest.usage?.tokens, change === "local" ? undefined : 120)
+    assert.equal(latest.status, change === "local" ? "gate-skipped" : "completed")
+    assert.notEqual(latest.report?.decision, "notify")
+    assert.equal(calls, before + Number(change !== "local"))
+    await scheduler.setEnabled(USER_AUTOMATIONS, automation, true)
+    assert.equal(await advance(6), undefined)
+    assert.equal(calls, before + Number(change !== "local"), "never replay a cancelled review")
+  }
+  console.log("Disable, local and synced off-on, late failure and local evidence all stayed silent. Usage retained. No replay.")
   scheduler.stop()
   console.log("No cold evidence, no call. Settled journal, one catch-up proposal across repeated ticks. Dismissal survived restart. Held, uncertain and interrupted work skipped. New activity reviewed once. No Thread or cloud execution.")
 } finally {

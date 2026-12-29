@@ -447,6 +447,10 @@ at most 8,000 bytes of evidence and 256 output tokens. Each device reserves at m
 including manual reviews and unsuccessful calls. Only fixed verdicts in the expected order and count can propose
 anything. Reports stay silent. The run keeps reported tokens and estimated cost when available.
 
+Turning Tidy off invalidates pending reviews on the device as soon as the switch changes here or syncs from
+another device. Turning it back on cannot revive a late result. A call already sent still counts against the
+budget and keeps its reported usage, even if it fails. It cannot publish a suggestion or a failure notice.
+
 The local file `automations/tidy-finished-work.json` holds Thread activity stamps and recent call times.
 It contains no prompts or replies. The gate records stamps before a call, so a lost answer stays unresolved and
 is never replayed automatically. A changed stamp makes the Thread eligible again after another quiet period.

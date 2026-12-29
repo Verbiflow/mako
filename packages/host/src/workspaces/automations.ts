@@ -194,7 +194,7 @@ export interface AutomationsDeps {
   runGate(project: string, command: string, timeoutMs: number): Promise<GateOutcome>
   /** The project's HEAD, its branch and the commit's subject; undefined outside a repository. */
   head(project: string): Promise<{ head: string; branch?: string; subject?: string } | undefined>
-  tidyFinishedWork?: (now: number, delivery: AutomationDefinition["notificationDelivery"]) => Promise<{ proposals: number; usage?: AutomationRun["usage"] } | undefined>
+  tidyFinishedWork?: (now: number, delivery: AutomationDefinition["notificationDelivery"], current: () => boolean) => Promise<{ proposals: number; usage?: AutomationRun["usage"] } | undefined>
   runWhen?: RunWhenJudge
   /** Mako's note to an agent's conversation, once, under `request`. */
   tell(conversation: string, request: string, text: string): Promise<void>
@@ -1067,11 +1067,23 @@ export class Automations {
 
   /** A review never starts a Thread. Suggestions have their own Inbox so its run stays quiet. */
   async #reviewFinishedWork(definition: AutomationDefinition, base: AutomationRun): Promise<AutomationRun> {
+    const store = this.#deps.store
+    const initial = store.local(base.project, base.automation)
+    // A later enable is a new decision, even if it arrives before the model answers.
+    const current = () => {
+      const local = store.local(base.project, base.automation)
+      return local.switched?.at === initial.switched?.at && local.enabled === initial.enabled &&
+        local.enabledAt === initial.enabledAt && local.approved === base.approved && !local.paused &&
+        (base.cause.kind === "person" || (local.enabled && (base.cause.kind !== "schedule" || base.cause.at > (local.enabledAt ?? 0))))
+    }
+    const skip = () => this.#record({ ...base, status: "gate-skipped", endedAt: this.#now() })
+    if (!current()) return skip()
     const startedAt = this.#now()
     let review
     try {
-      review = await this.#deps.tidyFinishedWork?.(startedAt, definition.notificationDelivery)
+      review = await this.#deps.tidyFinishedWork?.(startedAt, definition.notificationDelivery, current)
     } catch {
+      if (!current()) return skip()
       const why = "The review could not finish on this device."
       const failed = await this.#record({ ...base, status: "failed", startedAt, endedAt: this.#now(), why })
       await this.#failed(base.project, base.automation, why)
@@ -1083,9 +1095,8 @@ export class Automations {
       decision: "silent", outcome: review.proposals ? "findings" : "no-findings",
       title: definition.name, summary: review.proposals === 1 ? "One suggestion to review." : `${review.proposals} suggestions to review.`, at: endedAt,
     }
-    const store = this.#deps.store
     const local = store.local(base.project, base.automation)
-    if (local.failures) store.setLocal(base.project, base.automation, { ...local, failures: 0 })
+    if (local.failures && current()) store.setLocal(base.project, base.automation, { ...local, failures: 0 })
     return this.#record({ ...base, status: "completed", startedAt, endedAt, report, ...(review.usage && { usage: review.usage }) })
   }
 
