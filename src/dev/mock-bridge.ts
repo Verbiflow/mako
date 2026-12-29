@@ -1513,6 +1513,10 @@ export function installMockBridge() {
         const at = marks.get(thread)?.statusAt
         return {
           thread, eligible, allocatedBytes: eligible ? 256 * 1024 ** 2 : null,
+          scratch: {
+            eligible: true, allocatedBytes: 16 * 1024 ** 2, reason: "Only managed temporary files remain.",
+            ...(at && { receipt: { state: "retired" as const, at, freeBefore: null, freeAfter: null, reason: "Removed temporary files." } }),
+          },
           reason: eligible ? "No unique changes found." : "Local changes protect this worktree.",
           ...(at && { receipt: {
             state: eligible ? "retired" : "kept", at, freeBefore: null, freeAfter: null,
@@ -1528,6 +1532,7 @@ export function installMockBridge() {
       const held = marks.get(thread) ?? { thread, status: null, statusAt: null, by: null, unreadAt: null }
       if (change.review) {
         const { action, id } = change.review
+        if (tidy === "partial" && titles.get(thread)?.title === "Update keyboard shortcuts") throw new Error("Owner unavailable")
         if (tidy === "error" || (action === "undo" ? approvals.get(thread) !== id : held.tidy?.id !== id)) throw new Error("Suggestion changed")
         if (action === "approve") approvals.set(thread, id)
         else approvals.delete(thread)

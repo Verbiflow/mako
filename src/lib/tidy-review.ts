@@ -5,6 +5,7 @@ export type TidyAction = Exclude<TidyReview["action"], "undo">
 export interface TidyResult {
   confirmed: number
   unconfirmed: number
+  unconfirmedIds: ReadonlySet<string>
   undo?: () => Promise<number>
 }
 
@@ -27,16 +28,16 @@ export async function reviewTidyBatch(
     }
   }
   let confirmed = 0
-  let unconfirmed = 0
+  const unconfirmedIds = new Set<string>()
   await mapLimit([...decisions.values()], 4, async row => {
     const choice = action === "approve" && skipped.has(row.thread) ? "dismiss" : action
-    if (!await send(row, choice)) unconfirmed++
+    if (!await send(row, choice)) unconfirmedIds.add(row.id)
     else if (choice === action) {
       confirmed++
       if (choice === "approve") done.push(row)
     }
   })
-  const result: TidyResult = { confirmed, unconfirmed }
+  const result: TidyResult = { confirmed, unconfirmed: unconfirmedIds.size, unconfirmedIds }
   if (done.length) result.undo = async () => {
     const reopened = await mapLimit(done, 4, row => send(row, "undo"))
     return reopened.filter(Boolean).length
