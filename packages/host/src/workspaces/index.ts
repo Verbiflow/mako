@@ -1,3 +1,7 @@
+import type { DonePreview } from "../contracts/done-preview.js"
+import { inspectDone } from "./done-checkout.js"
+import { DoneRetirement } from "./done-retirement.js"
+import type { ThreadMarkEntry } from "../contracts/thread-marks.js"
 import type { PullRequest } from "../contracts/git-workspace-search.js"
 import { RecipeRefresh } from "./setup-runs.js"
 import type { PriorityClass } from "../contracts/leases.js"
@@ -179,7 +183,8 @@ export interface Workspaces {
   threadData: ThreadScratch | null
   /** Each Thread's own files here (scratch, data, worktree), measured while it works. */
   footprints: ThreadFootprints | null
-  /** Historical totals only. No cleanup job runs from a Thread mark. */
+  done?: DoneRetirement
+  /** Historical build totals only. */
   doneBuilds: string | undefined
   /** What agents left in `thread-data/<app key>` before scratch had a root of its own; Settings › Maintenance removes it. */
   appData: AppDataRetention | null
@@ -224,6 +229,10 @@ interface WorkspacesDeps {
   inUse(path: string): Promise<string[]>
   /** Fail-closed terminal/provider reading for automatic retirement. */
   retirementUsers?(path: string, thread?: ThreadId): Promise<string[]>
+  currentMark?(thread: ThreadId): ThreadMarkEntry | undefined
+  confirmMark?(thread: ThreadId, request: string): Promise<(() => ThreadMarkEntry | undefined) | undefined>
+  settledCopy?(thread: ThreadId): number | undefined
+  settleJournals?(): Promise<void>
   archived?(conversation: string): boolean | undefined
   scratchOwner?(thread: ThreadId): { quietAt: number; finishedAt?: number } | undefined
   /** The account, for a second copy of cold Threads' checkpoints (`ColdCheckpoints`); read at each pass. */
@@ -407,6 +416,17 @@ export function openWorkspaces(deps: WorkspacesDeps): Workspaces {
   }
   // The retention passes' walks of whole trees share one worker, off the main thread.
   const walks = new TreeWalks()
+  const usingCheckout = async (path: string, thread?: ThreadId) => {
+    if (!deps.retirementUsers || !processes) throw new Error("Live-use checks are unavailable.")
+    const users = await deps.retirementUsers(path, thread)
+    for (const app of await processes.activeRead()) {
+      const checkout = processes.checkoutOf(app.app)
+      if (!checkout || pathInside(path, checkout)) users.push("a running app")
+    }
+    for (const server of await deps.keptServers?.running() ?? [])
+      if (!server.folder || pathInside(path, server.folder)) users.push("a server an agent left running")
+    return users
+  }
   const retention = !deps.readOnly && store && shared && worktrees ? new WorktreeRetention({
     file: join(shared, "worktree-retention.json"),
     root: worktrees.root,
@@ -415,17 +435,7 @@ export function openWorkspaces(deps: WorkspacesDeps): Workspaces {
     closedFinished: (thread) => closedFinished(store.edges().of(thread)),
     archived: (thread) => threadArchived(store, deps.archived, thread),
     title: (thread) => store.thread(thread)?.title,
-    using: async (path) => {
-      if (!deps.retirementUsers || !processes) throw new Error("Live-use checks are unavailable.")
-      const users = await deps.retirementUsers(path)
-      for (const app of await processes.activeRead()) {
-        const checkout = processes.checkoutOf(app.app)
-        if (!checkout || pathInside(path, checkout)) users.push("a running app")
-      }
-      for (const server of await deps.keptServers?.running() ?? [])
-        if (!server.folder || pathInside(path, server.folder)) users.push("a server an agent left running")
-      return users
-    },
+    using: usingCheckout,
     repository: (worktree, refresh) => worktrees.retirementRepository(worktree, refresh),
     fetch: (common) => worktrees.retirementFetch(common),
     openFiles,
@@ -440,6 +450,24 @@ export function openWorkspaces(deps: WorkspacesDeps): Workspaces {
     },
     walks,
   }) : null
+  const done = deps.where?.place === "local" && retention && store && shared && worktrees ? new DoneRetirement({
+    root: shared,
+    current: thread => deps.currentMark?.(thread),
+    confirm: deps.confirmMark,
+    inspect: (thread, mark) => inspectDone({
+      root: shared, store, worktrees, retention, openFiles,
+      finished: id => mark?.by === null && id === thread ? deps.settledCopy?.(id) : deps.finished?.(id),
+      archived: deps.archived,
+      settled: async () => deps.settleJournals?.(),
+      using: async (path, id) => Boolean((await usingCheckout(path, id)).length || (await deps.working(path)).length),
+      kept: async id => (await scratch?.settings())?.kept.includes(id) ?? true,
+      changed: id => footprints?.changed(id),
+      allocated: async path => {
+        const result = await walks.footprint({ worktree: path })
+        return result.partial || result.lengths ? null : result.parts.worktree
+      },
+    }, thread, mark),
+  }) : undefined
   if (!deps.readOnly && shared && store) {
     const owned = {
       settings: join(shared, "scratch-retention.json"),
@@ -597,6 +625,7 @@ export function openWorkspaces(deps: WorkspacesDeps): Workspaces {
     scratch,
     threadData,
     footprints,
+    done,
     doneBuilds,
     appData,
     cold,
@@ -607,6 +636,7 @@ export function openWorkspaces(deps: WorkspacesDeps): Workspaces {
     appOwner,
     liveHistory: deps.liveHistory,
     close: async () => {
+      await done?.close()
       retention?.close()
       scratch?.close()
       threadData?.close()
@@ -925,6 +955,10 @@ export function declareWorkspaceMethods(methods: MethodTable, { workspaces, move
     })
   )
   declareAutomationMethods(methods, automations)
+  methods.handle("mako:done-preview", async (threads: string[]): Promise<DonePreview[]> => {
+    if (!workspaces.done || threads.length > 50) throw new Error("Select up to 50 Threads on this device.")
+    return workspaces.done.preview(threads.map(thread => ThreadIdSchema.parse(thread)))
+  })
   declareWorktreeMethods(methods, workspaces.worktrees, { heads: listPullHeads, branches: listBranchPulls }, workspaces.retention, workspaces.saved)
   declareProjectSettingsMethods(methods, workspaces.projectSettings)
   declareThreadScratchMethods(methods, workspaces.scratch, workspaces.threadData)

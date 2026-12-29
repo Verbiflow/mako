@@ -1,3 +1,4 @@
+import { activityStamp, doneProof } from "../base/done-proof.js"
 import { displayBinding } from "./copy-binding.js"
 import { SelectedCopies } from "./selected-copies.js"
 import type { MethodTable } from "../base/methods.js"
@@ -41,7 +42,7 @@ import { CLOUD_FOLDER_WHERE, listedContinueChoice, listedOwner, listedPromptedAt
 import { laterPrompt, promptedAfter } from "../contracts/worked-at.js"
 import type { FollowRecorder, SyncRecorder } from "../contracts/sync-readings.js"
 import { listedArchiveInputs, type ArchiveInputs } from "../contracts/cloud-archive.js"
-import { markOwner, marksNothing, type ThreadMarkEntry } from "../contracts/thread-marks.js"
+import { ThreadMarkChangeSchema, markOwner, marksNothing, type ThreadMarkEntry } from "../contracts/thread-marks.js"
 import { GATEWAY_CLIENT, hostClient, hostSocketCall, hostCorrelation, hostHistoryPaging, withCorrelation, withHostClient } from "../base/host-client.js"
 import { hostLog, hostWarn, logOutcome } from "../base/host-log.js"
 import { bootFolder, CloudRepositorySchema, githubRepositoryUrl, type CloudPrepareLaunch, type CloudPrepareOutcome, type CloudProjectsOffer, type CloudRepository, type CloudStartStep } from "../contracts/cloud-threads.js"
@@ -754,6 +755,7 @@ export class CloudConversations {
   #stalled = false
   #repairThrough = 0
   #completeListing = false
+  readonly #retirementDevices = new Set<string>()
   #recent?: RecentProjects
   #awaitingRoster = true
   // A stream can overtake the roster read. Remember only the last uninterrupted
@@ -788,6 +790,7 @@ export class CloudConversations {
   readonly #otherJournals = new Map<string, Set<string>>()
   readonly #pendingCatalog = new Map<string, ReadingKey>()
   #markOwners = new Map<string, ListedSession | null>()
+  replayDone?: () => void
   #listedMarks = new Map<string, ThreadMarkEntry>()
   /** Local marks visible before the initial listing or between a withdrawal and its replacement. */
   #unplacedMarks = new Set<string>()
@@ -1114,6 +1117,7 @@ export class CloudConversations {
   }
 
   revoked(device: string): void {
+    this.#retirementDevices.delete(device)
     if (this.#closed) return
     this.#routeChanged("d-" + device, { via: "gateway", why: "removed", failures: 0 })
   }
@@ -1283,6 +1287,12 @@ export class CloudConversations {
         throw new Error("Waiting for this Thread’s current computer. Try again after the list updates.")
       // The local method verifies every Session still executes here, even when this listing has no row.
       if (!selected || (selected.runsOn.kind === "device" && selected.runsOn.deviceId === this.#device)) return { handled: false }
+      const review = ThreadMarkChangeSchema.parse(args[2]).review
+      if (review) {
+        if (selected.runsOn.kind !== "device") throw new Error("Review this Thread on its own device.")
+        if (this.#list.quietSince(selected.runsOn.deviceId)) throw new Error("Review this Thread once its device is online.")
+        if (review.action !== "undo" && selected.tidy?.id !== review.id) throw new Error("Review this Thread’s latest suggestion.")
+      }
       const entry = await this.#current(this.#views.id(selected))
       const owner = listedOwner(selected)
       if (!entry?.summary || entry.finOf || entry.summary.threadId !== thread || entry.summary.sessionId !== selected.session ||
@@ -1981,6 +1991,7 @@ export class CloudConversations {
 
   /** A reconnect can leave the list unchanged. Check once on the new link after reconciling its owners. */
   #gatewayBack(why: "linked" | "wake"): void {
+    this.#retirementDevices.clear()
     this.#writes.back()
     this.#suspendProjects()
     for (const peer of this.#peers.values()) if (!peer.direct) {
@@ -3541,7 +3552,84 @@ export class CloudConversations {
     return owner === undefined || (owner?.runsOn.kind === "device" && owner.runsOn.deviceId === this.#device)
   }
 
-  /** A new window needs the same marks as one that heard the list arrive. They stay out of local cleanup. */
+  /** A listing can veto a request. Only the local store can confirm one synchronously. */
+  retirementMark(thread: string, local?: ThreadMarkEntry, sessions?: readonly SessionId[]): ThreadMarkEntry | undefined {
+    if (!local || local.by !== "person") return
+    return this.#retirementCandidate(thread, local, sessions) === local ? local : undefined
+  }
+
+  /** Never use a retained listing as the owner's acknowledgement. A fresh controls read is required again
+   * immediately before removal. No proof on an older owner, or a changed link while it answers, keeps the copy. */
+  async confirmRetirement(thread: string, request: string, sessions: readonly SessionId[]): Promise<(() => ThreadMarkEntry | undefined) | undefined> {
+    const owner = this.#markOwners.get(thread)
+    const generation = this.#ownerCheck.generation()
+    const seq = this.#list.seq
+    const current = () => {
+      if (this.#ownerCheck.generation() !== generation || this.#list.seq !== seq || this.#markOwners.get(thread) !== owner) return
+      const mark = this.#retirementCandidate(thread, undefined, sessions)
+      return mark?.doneRequest === request ? mark : undefined
+    }
+    const mark = current()
+    if (!mark || mark.statusAt === null || !owner || owner.runsOn.kind !== "device") return
+    const stamps: string[] = []
+    for (const session of sessions) {
+      const row = this.#list.sessions().get(session)
+      if (!row || row.capture) return
+      stamps.push(session + ":" + row.generation, row.conversation + ":" + Date.parse(row.activityAt))
+    }
+    const expected = doneProof(thread, request, mark.statusAt, activityStamp(stamps))
+    const answer = await this.#callThread(thread, "mako:thread-controls", [{ kind: "live", id: owner.conversation }], {
+      runtime: "d-" + owner.runsOn.deviceId, conversationId: owner.conversation, passive: true,
+    })
+    if (LooseObjectSchema.safeParse(decodeRuntimeValue(answer)).data?.doneProof === expected && current()) return current
+  }
+
+  #retirementCandidate(thread: string, local?: ThreadMarkEntry, sessions?: readonly SessionId[]): ThreadMarkEntry | undefined {
+    const account = this.#options.account()
+    const device = account?.currentDevice?.()
+    const owner = this.#markOwners.get(thread)
+    if (this.#closed || this.#repairThrough || owner === null) return
+    const store = this.#options.threads?.()
+    if (!sessions?.length || !store) return
+    const localOnly = () => sessions.every(session => {
+      const execution = store.execution(session)
+      return execution?.state === "here" && execution.generation === 1 && !this.#list.sessions().has(session)
+    }) ? local : undefined
+    if (!device) return owner === undefined && !this.#accountId ? localOnly() : undefined
+    if (account?.accountHeard?.() !== true) {
+      this.#retirementDevices.clear()
+      return
+    }
+    if (!this.#list.known || device.account !== this.#accountId || device.device !== this.#device ||
+        !this.#completeListing || this.#ownerCheck.waiting() !== undefined || !this.#retirementDevices.has(device.device)) return
+    if (owner && owner.runsOn.kind !== "device") return
+    const source = owner?.runsOn.kind === "device" ? owner.runsOn.deviceId : device.device
+    if (!this.#retirementDevices.has(source) || this.#list.quietSince(source)) return
+    // A newly listed Session or a capped owner could hide work even on the computer that received the click.
+    let count = 0
+    const known = new Set<string>(sessions)
+    for (const row of this.#list.sessions().values()) {
+      if (row.runsOn.kind === "device" && row.runsOn.deviceId === source && ++count >= LISTED_PER_OWNER) return
+      if (row.thread === thread && !known.has(row.session)) return
+    }
+    if (!owner) return localOnly()
+    const here = source === device.device
+    for (const session of sessions) {
+      const execution = store.execution(session)
+      const row = this.#list.sessions().get(session)
+      if (!row || row.thread !== thread || row.state !== "idle" || row.move || row.fins?.length ||
+          row.waitingFor || row.waitingOn || row.background || row.runsOn.kind !== "device" ||
+          row.runsOn.deviceId !== source || execution?.generation !== row.generation) return
+      if (here) {
+        if (execution.state !== "here") return
+      } else if (!owner.doneRequest || row.doneRequest !== owner.doneRequest || row.workStatus !== "done" ||
+          execution.state !== "elsewhere" || execution.owner.kind !== "device" || execution.owner.device !== source) return
+    }
+    if (here) return local
+    return this.#listedMarks.get(thread)
+  }
+
+  /** A new window needs the same marks as one that heard the list arrive. */
   listedMarks(local: readonly ThreadMarkEntry[] = []): readonly ThreadMarkEntry[] {
     return [...local.filter(mark => {
       const owner = this.#markOwners.get(mark.thread)
@@ -4617,6 +4705,7 @@ export class CloudConversations {
       // refuses as off after that gets its own word at the device's next link.
       const linked = event.type === "device-quiet" && event.since === null && seq !== undefined && heard.seq > seq ? event.deviceId : undefined
       const away = !!linked && this.#list.quiet().some((quiet) => quiet.deviceId === linked)
+      if (away && linked) this.#retirementDevices.delete(linked)
       if (this.#list.heard(heard)) {
         if (event.type === "device-quiet") {
           const peer = this.#peers.get("d-" + event.deviceId)
@@ -4643,7 +4732,10 @@ export class CloudConversations {
       // the account relaying a change shows its service answering.
       else if (!this.#list.known && !this.#listFailure) void this.#readList()
       if (this.#listFailure) this.#cure("word")
-      if (linked) this.#deviceLinked(linked, away)
+      if (linked) {
+        this.#deviceLinked(linked, away)
+        if (away && this.replayDone) void this.#readList()
+      }
     })
     // A read that failed after a gap or a new link left what it was for undone (the gap repaired, the owner check
     // answered), and the stream may say nothing more for hours. The link's heartbeat answering and the cloud answering
@@ -4798,6 +4890,11 @@ export class CloudConversations {
             this.#takeWaiting()
             if (deviceId) this.#sendKept(accountId, deviceId)
             this.#ownerCheck.read(generation, this.#heldQuiet())
+            this.#retirementDevices.clear()
+            if (this.#completeListing && devices && !this.#ownerCheck.behind(generation)) {
+              for (const device of devices.devices) this.#retirementDevices.add(device.id)
+              this.replayDone?.()
+            }
             if (devices && devices.current === deviceId) {
               this.#reading?.reconnect()
               if (this.#awaitingRoster && roster) {
@@ -4812,6 +4909,7 @@ export class CloudConversations {
               if (peer.off && !peer.direct) void this.#checkOwner(runtime, peer)
             }
           } catch (error) {
+            this.#retirementDevices.clear()
             // Its reads already went again where a kept connection closed under them. What can cure how it failed
             // decides when it's read again (`#cure`), never a timer. The sync area says it's failing meanwhile, a line
             // each time how it fails changes. A sign-out or switch under it is no failure: the account's change reads
@@ -5174,16 +5272,18 @@ export class CloudConversations {
       if (this.#unplacedMarks.delete(thread) ||
           (previous !== undefined && this.#useLocalMarks(previous) !== this.#useLocalMarks(row))) reconsider.add(thread)
       if (this.#useLocalMarks(row)) continue
-      if (!row || (!row.workStatus && !row.markedUnread) ||
+      if (!row || (!row.workStatus && !row.markedUnread && !row.tidy) ||
           this.#entries.get(this.#views.id(row))?.summary?.sessionId !== row.session) continue
       listedMarks.set(thread, {
+        ...(row.tidy?.thread === thread && row.runsOn.kind === "device" && { tidy: row.tidy }),
+        ...(row.workStatus === "done" && row.doneRequest && { doneRequest: row.doneRequest }),
         thread, by: null, status: row.workStatus ?? null, statusAt: row.workStatusAt ?? null, unreadAt: row.markedUnread ? 0 : null,
       })
     }
     const marks: ThreadMarkEntry[] = []
     for (const [thread, mark] of listedMarks) {
       const old = this.#listedMarks.get(thread)
-      if (old?.status !== mark.status || old.statusAt !== mark.statusAt || old.unreadAt !== mark.unreadAt) marks.push(mark)
+      if (old?.tidy?.id !== mark.tidy?.id || old?.status !== mark.status || old.doneRequest !== mark.doneRequest || old.statusAt !== mark.statusAt || old.unreadAt !== mark.unreadAt) marks.push(mark)
     }
     // On withdrawal or return the store may already have a new mark, or a cancelled move may
     // have restored the old one. Resolve it just as a fresh window would, only for changed owners.

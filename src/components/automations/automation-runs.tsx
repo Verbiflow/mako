@@ -1,6 +1,7 @@
+import { TidyResults } from "@/components/inbox/tidy-desk"
 import { memo, useEffect, useState } from "react"
 import { ChevronRightIcon, ExternalLinkIcon, GitPullRequestIcon, KeyRoundIcon } from "lucide-react"
-import type { AutomationDefinition, AutomationRun } from "@mako/host/contracts/automations"
+import { isUserAutomations, type AutomationDefinition, type AutomationRun } from "@mako/host/contracts/automations"
 import { LooseEndItems } from "@/components/automations/loose-end-items"
 import { WaitingRunActions } from "@/components/automations/automation-placement"
 import { placementWords } from "@/lib/automation-placement-words"
@@ -23,16 +24,21 @@ export function AutomationRuns({ project, id, harness, definition }: { project: 
     void automations.loadRuns(project, id)
   }, [project, id])
   if (!runs) return <Skeleton className="h-24 w-full" />
+  const tidy = isUserAutomations(project) && id === "tidy-finished-work"
+  if (tidy && !runs.length) return <TidyResults />
   if (!runs.length)
     return <p data-runs-empty className="py-3 text-ui text-faint">No runs yet. Run now starts one; its Thread shows here.</p>
   return (
-    <ol data-automation-runs={runs.length} className="-mx-2 flex flex-col">
-      {foldSkips(runs).map((entry) => (
-        <li key={entry.kind === "run" ? entry.run.occurrence : `skips:${entry.runs[0]!.occurrence}`}>
-          {entry.kind === "run" ? <RunRow run={entry.run} harness={harness} definition={definition} /> : <SkipFold entry={entry} harness={harness} />}
-        </li>
-      ))}
-    </ol>
+    <>
+      {tidy ? <TidyResults /> : null}
+      <ol data-automation-runs={runs.length} className="-mx-2 flex flex-col">
+        {foldSkips(runs).map((entry) => (
+          <li key={entry.kind === "run" ? entry.run.occurrence : `skips:${entry.runs[0]!.occurrence}`}>
+            {entry.kind === "run" ? <RunRow run={entry.run} harness={harness} definition={definition} /> : <SkipFold entry={entry} harness={harness} />}
+          </li>
+        ))}
+      </ol>
+    </>
   )
 }
 

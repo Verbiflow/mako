@@ -803,6 +803,11 @@ export class LiveConversations {
     return resumed
   }
 
+  /** No in-memory requests is not evidence of completion. A cold or changed journal waits for its reader. */
+  coldSettled(id: string): boolean {
+    return this.dependencies.coldSettled?.(id) === true
+  }
+
   /** The requests of a conversation this host holds in memory; undefined for one only its journal has. */
   requests(id: string): readonly LiveRequest[] | undefined {
     return this.records.get(id)?.snapshot.requests

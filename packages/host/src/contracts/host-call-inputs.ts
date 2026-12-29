@@ -3008,6 +3008,7 @@ const inputs = {
     ]),
   "mako:done-builds": () => z.tuple([]),
   "mako:done-builds-free": () => z.tuple([]),
+  "mako:done-preview": () => z.tuple([z.array(z.string())]),
   "mako:element-pick-cancel": () => z.tuple([z.string()]),
   "mako:element-pick-check": () => z.tuple([z.string()]),
   "mako:element-pick-freeze": () => z.tuple([sharedInput5()]),
@@ -4544,6 +4545,7 @@ const inputs = {
         folder: z.string().optional(),
         by: z.string().optional(),
         kind: z.union([z.literal("decision"), z.literal("lesson")]).optional(),
+        priority: z.literal(true).optional(),
         quote: z.string().optional(),
         saidBy: z.union([z.literal("agent"), z.literal("person")]).optional(),
         supersededBy: z.string().optional(),
@@ -6069,6 +6071,18 @@ const inputs = {
       z.string(),
       z.string(),
       z.object({
+        review: z
+          .object({
+            id: z.string(),
+            action: z.union([
+              z.literal("dismiss"),
+              z.literal("keep"),
+              z.literal("approve"),
+              z.literal("later"),
+              z.literal("undo"),
+            ]),
+          })
+          .optional(),
         status: z
           .union([
             z.null(),
@@ -6079,6 +6093,7 @@ const inputs = {
           ])
           .optional(),
         unread: z.boolean().optional(),
+        humanDone: z.literal(true).optional(),
       }),
     ]),
   "mako:thread-marks": () => z.tuple([]),
@@ -6741,6 +6756,7 @@ const domains = /* @__PURE__ */ new Map<HostChannel, HostMethodDomain>([
   ["mako:direct-tail", "usage"],
   ["mako:done-builds", "usage"],
   ["mako:done-builds-free", "usage"],
+  ["mako:done-preview", "workspaces"],
   ["mako:element-pick-cancel", "control"],
   ["mako:element-pick-check", "control"],
   ["mako:element-pick-freeze", "control"],

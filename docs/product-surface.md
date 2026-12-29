@@ -809,6 +809,17 @@ It checks activity again before sending each Thread to its owner. The result cou
 changes separately. Undo reopens confirmed Threads whose activity and Done mark still match. For a later
 change, open the Done group and choose Reopen. Neither action archives work or removes files.
 
+Tidy proposals belong to the device that owns every Session of a Thread. Link version 46 lists the pending
+proposal with its marks, including a fixed explanation chosen from three sentences. Older links omit it.
+The store keeps one decision per Thread separately from model memory. A new turn withdraws the proposal.
+Ignoring it leaves it pending. Dismiss and leaving a row unchecked on approval suppress the same activity.
+Later waits at least a day before the next assessment. Keep open and reopening approved work veto new suggestions.
+
+The desk sends each choice to the owner through the same mark route. It checks the proposal ID, activity across
+Sessions, ownership and busy state again when the click arrives. Only approval sets the person's Done mark.
+Undo checks that the same approval still holds. A missing reply counts as unconfirmed. Offline desks never
+schedule a new approval for later. The next listing reconciles the mark with the owner.
+
 A Thread's workflow status (Backlog, In progress, In review, Done) and Mark as unread are the Thread store's
 (`thread_marks`, `contracts/thread-marks.ts`, `mako:thread-mark`, replayed by its operation id), told to windows as
 `thread-marks` and to other devices on the Sessions a host reports (`workStatus`, `markedUnread`, link version 29;
@@ -831,7 +842,26 @@ the old status and unread flag on the receiving computer, so an earlier Done can
 The desk shows Done and settled groups 20 Threads at a time. Show more moves focus to the first new row.
 Closing a group resets its page. Reopening one Thread keeps its siblings visible.
 
-Done changes the rail and leaves files in place. The rail can show historical savings from older builds. Work that starts in a Done Thread ends its Done
+Tidy finished work puts one review in Proposed and adds one to the Inbox count. A silent result stays
+in the automation's Runs section. Enter opens the selected review. Space or X toggles a checkbox,
+J and K move between checkboxes, and Shift-click changes a range. Expand a title to inspect the
+reason, device and last activity without changing the selection. A shield marks a protected or
+unverified checkout. The desk checks local files on demand. The phone sends decisions only to a live
+device. A changed, withdrawn or offline suggestion stays out of the selected and dismissed sets.
+New suggestions wait for a fresh review.
+
+Marking selected Threads Done dismisses unchecked suggestions until the corresponding work changes.
+Later, Dismiss and Keep open affect only checked Threads. Undo reopens confirmed approvals. The desk
+shows local worktree and scratch results separately when available. Undo cannot restore removed scratch files. Refresh reads the result again without repeating
+the decision. A remote review goes to the owning device. Only that device can retire files after a fresh
+local check. A mirrored Done mark or a device coming online never authorizes cleanup of a second copy.
+Other devices keep their worktrees and scratch files pending coordinated owner confirmation. That
+confirmation is not available yet. The desk labels its own preview and receipts separately from the
+Thread owner. If the owner did not confirm a
+decision, Review unconfirmed keeps the remaining choices and sends nothing until another explicit action.
+Free space readings describe the whole volume, including concurrent writes.
+
+A person's Done lets the owning device retire a verified checkout as described in [Storage](storage.md). The rail can show historical savings from older builds. Work that starts in a Done Thread ends its Done
 (`doneEndsAtWork`): its status clears, not back to the one before, so it reads as at work on every surface. It's heard
 at each turn's start and each steer here (`core-conversations.ts`'s `turnStarted` and `steered`), and for a Thread running on the
 cloud or another device, from its batches as they reach this Mac (`CloudConversations`' `workStarted`: once a turn,

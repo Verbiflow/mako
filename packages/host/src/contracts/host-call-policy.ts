@@ -136,6 +136,7 @@ const reads = [
   /** Previews what each store could give back, measuring with `du`; removes nothing. */
   "mako:storage-plan",
   /** What Done Threads' build output came to, as the last pass found it. */
+  "mako:done-preview",
   "mako:done-builds",
   "mako:worktree-review",
   "mako:worktree-review-diffs",

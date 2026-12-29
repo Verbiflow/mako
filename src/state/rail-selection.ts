@@ -1,3 +1,4 @@
+import { selectionRange } from "@/lib/selection-range"
 import { doneCandidate, eligibleDone, finishPicked, type DoneCandidate } from "@/state/rail-done"
 import { settleCandidate, type SettleRow } from "@/state/rail-settle"
 import { toast } from "sonner"
@@ -86,8 +87,7 @@ export function pickRange(row: PickedRow, order: readonly PickedRow[]): void {
     railSelectionStore.set({ picked: [pickedNow(row)] })
     return
   }
-  const [low, high] = from < to ? [from, to] : [to, from]
-  const range = order.slice(low, high + 1)
+  const range = selectionRange(order, from, to)
   const held = new Set(picked.map((each) => each.key))
   // The row clicked is the next range's anchor.
   railSelectionStore.set({ picked: [...picked, ...range.filter((each) => !held.has(each.key) && each.key !== row.key).map(pickedNow), ...(held.has(row.key) ? [] : [pickedNow(row)])] })

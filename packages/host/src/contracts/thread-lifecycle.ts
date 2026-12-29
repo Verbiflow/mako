@@ -45,7 +45,7 @@ export const StopTargetSchema = z.lazy(() => z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("native"), path: z.string(), token: z.string().uuid() }),
 ]))
 export type StopTarget = z.infer<typeof StopTargetSchema>
-export interface ThreadControls { archiveBlocked?: boolean; archived: boolean; stop: StopTarget | null; external: boolean }
+export interface ThreadControls { doneProof?: string; archiveBlocked?: boolean; archived: boolean; stop: StopTarget | null; external: boolean }
 export function threadArchiveKey(target: ThreadTarget): string {
   if (target.kind === "live") return `live:${target.id}`
   if (target.kind === "file") return `file:${target.path}`

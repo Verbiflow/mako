@@ -33,7 +33,7 @@ export function AutomationPage({ project, id }: { project: string; id: string })
     if (!view) return
     const onKey = (event: KeyboardEvent) => {
       const target = event.target instanceof HTMLElement ? event.target : null
-      if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey || target?.matches("input, textarea, select, [role=menuitem]")) return
+      if (event.defaultPrevented || target?.closest("[role=dialog]") || event.metaKey || event.ctrlKey || event.altKey || target?.matches("input, textarea, select, [role=menuitem]")) return
       const key = event.key.toLowerCase()
       if (key === "e") editAutomation(project, id)
       else if (key === "r") void automations.runNow(project, id)

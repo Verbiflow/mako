@@ -30,10 +30,18 @@ describe("Session order and borrowing version migration", () => {
     assert.equal(PROJECT_IDENTITY_VERSION, 43)
     assert.equal(PORT_SOCKET_LINK_VERSION, 44)
     assert.equal(migrationForms.BASE_PATCH_LIVE_VERSION, 45)
-    assert.equal(LINK_VERSION, 45)
+    assert.equal(LINK_VERSION, 46)
     assert.equal(PROTOCOL_VERSION, 1)
     assert.equal(SUPPORTED_VERSIONS.min, 1)
-    for (const maximum of [20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45]) assert.equal(negotiate(SUPPORTED_VERSIONS, { min: 1, max: maximum }), maximum)
+    for (const maximum of [20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46]) assert.equal(negotiate(SUPPORTED_VERSIONS, { min: 1, max: maximum }), maximum)
+  })
+  test("only links that understand an explicit Done carry its request", () => {
+    const doneRequest = "08b4ed15-f523-4aaf-a35b-2da29aa110b1"
+    const marked = { ...row, workStatus: "done", doneRequest }
+    assert.equal(ReportedSessionSchema.parse(marked).doneRequest, doneRequest)
+    assert.equal(rowsForLink([marked], 46)[0].doneRequest, doneRequest)
+    assert.equal(rowsForLink([marked], 45)[0].doneRequest, undefined)
+    assert.equal(rowsForLink([marked], 45)[0].workStatus, "done")
   })
   test("a project's identity reaches only a link that knows it, and the row stands without it on one that doesn't", () => {
     const named = { ...row, project: { folder: "/Users/someone/shop", identity: "github.com/acme/shop" } }

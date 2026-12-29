@@ -19,7 +19,7 @@ The same check protects an ended agent just before its local store is retired. T
 largest measured folders alongside disk usage. Clones can share blocks, so folder sizes
 do not predict how much free space cleanup will return.
 
-The same quiet period governs eligible worktrees and Session records. It changes future checks.
+The same quiet period governs scheduled worktree and Session retirement. It changes future checks.
 Increasing it does not download older history. The seven-day account sync window stays fixed.
 Journals, scratch, packages, rewind snapshots and checkpoint disposal have separate rules below.
 
@@ -97,10 +97,58 @@ Each pass checks eligibility again and leaves anything needing approval alone.
 | Rewind checkpoints | The oldest past the 8 GiB budget, whatever folder or conversation they're in, except what something still needs (*What a rewind point waits for*, below). This includes checkpoints of removed worktrees and moved branches, and those a worktree took before it was made again at the same path. Those no turn will ever name go within the budget too. Looked at ten minutes after Mako starts, hourly, after turns settle and before each checkpoint; a store over its budget is brought a sixteenth under it in passes seconds apart. | |
 | Update builds | A private build copy no build used for two weeks. | |
 
+### What happens when you choose Done
+
+Choosing Done on the desk or web sends a new request with the mark. Each device
+checks its own registered checkout as soon as it receives that request. A request
+can also come from an approved review. An older client, an agent marking a Thread,
+a merged pull request or a closed issue sets status alone. No job scans old Done
+statuses for files to remove.
+
+The owner gives the action a fresh ID in the same write as the mark. Reopening
+or starting work clears it. Link version 46 carries the ID on Session listings.
+An older link omits it. At startup and after reconnecting, the host considers
+outstanding requests. A copy left on this computer after a move also needs the
+same idle owner, generation and request for every Session in a complete current
+listing. The listing alone cannot authorize retirement. The device asks the owner
+directly through Thread controls before inspection and again before removing each
+repository. The reply must match the exact request, Thread, status time, Session
+generations and conversation activity. A missing reply, including from an older
+owner, keeps the checkout. The final check cannot undo a removal already committed.
+
+A new request waives the scheduled quiet period for a checkout. A saved preview
+or packages-only setting, a keep, uncertain activity, open related work, live
+receipts or open files still protect it. The host compares each registered
+repository with the exact bytes of its commit, checks the source object store
+and refuses ignored or extra files. It keeps a ref and a restore record before
+removing any files. After moving the checkout aside it checks the files, owner,
+activity and request again. Undo before that check puts the checkout back. Once
+removal starts, the next use restores the checkout from the saved commit.
+A queued Fin holds its tree before its parent link exists. A wait still holds
+the tree after firing until its message reaches the conversation.
+
+A linked worktree has a second directory under Git’s common directory.
+Private settings, refs, locks and unfamiliar entries there block retirement.
+Mako checks again after the move. It keeps the registration intact under
+`mako-retired-*` beside Git’s `worktrees` directory, outside Git’s pruning
+path. This preserves the index, reflog and any late write. These directories
+have no automatic expiry. If the original branch has moved, restoration
+keeps the saved ref and record until the tip is back. Mako checks the tip
+again after the checkout hook runs.
+
+The desk can preview up to 50 named Threads at a time with `mako:done-preview`.
+Each preview checks the local files again without recording consent. The device
+keeps each claim under `done-retirement/<request>/`. A missing or unreadable
+`result.json` means the outcome is uncertain. Inspect the checkout and any
+`.mako-retiring-*` hold before intervening. The host never retries a claim.
+The receipt records available bytes before and after on the same volume. Other
+writes and shared blocks can affect both readings. Checkout allocation is an
+estimate and is unknown when the walk is incomplete or only lengths are available.
+
 ### Build output of Done Threads
 
 Done organizes the rail. A person, an agent, a merge or a closed issue can set it.
-No mark, idle interval or journal outcome authorizes deleting files. A package patch may
+Done never clears scratch, installs or ignored build outputs. A package patch may
 exist only in an ignored install. A tagged directory may contain work the next build
 cannot reproduce. Even after a rename a process can write through an open handle.
 

@@ -408,6 +408,8 @@ export function launchAccount(resident: Resident, harness: string, pending?: { i
   return { pinnedAccount: () => pin()?.account, approvedLogin: () => pin()?.approvedLogin }
 }
 export interface Dependencies {
+  /** The retirement reader has checked the current journal and found no unfinished work. */
+  coldSettled?(id: string): boolean
   /** Other work sharing this provider's checkout or machine. */
   workspaceBusy?(id: string, cwd: string): boolean
   /** The person's variables' values this host holds: hidden in every update a conversation takes (`LiveEvents.take`). */

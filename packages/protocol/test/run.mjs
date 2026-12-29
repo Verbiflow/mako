@@ -126,7 +126,7 @@ describe("versions", () => {
   })
   test("envelopes stay at version 1 on every link version, so a runtime from before link version 2 reads every operation", () => {
     assert.equal(PROTOCOL_VERSION, 1)
-    assert.equal(SUPPORTED_VERSIONS.max, 45)
+    assert.equal(SUPPORTED_VERSIONS.max, 46)
     const operation = { v: 1, id: crypto.randomUUID(), op: "thread.send", target: { kind: "thread", threadId: "th-1" }, input: Payload.of({}), correlationId: crypto.randomUUID(), actor: { kind: "client", client: "desktop", deviceId: "d-1" }, attempt: 1 }
     assert.equal(decodeOperation(encodeOperation(operation)).v, 1)
   })
@@ -3433,6 +3433,12 @@ describe("an account's list of Threads, one row per Session", () => {
     const terminal = { ...session, nativeId: "0b7e", capture: { path: "/Users/ana/.claude/projects/-Users-ana-api/0b7e.jsonl" } }
     assert.deepEqual(ReportedSessionSchema.parse(terminal), terminal, "a session Mako hasn't opened, with how its owner opens it")
     assert.throws(() => ReportedSessionSchema.parse({ ...terminal, capture: { path: "" } }))
+    const proposal = { thread: session.thread, id: "2430d513-430a-437c-b940-0352585bd123", activity: 10, createdAt: 11, reason: "The requested answer was delivered." }
+    const offered = ReportedSessionSchema.parse({ ...session, tidy: proposal })
+    assert.deepEqual(rowsForLink([offered], 45), [session])
+    assert.deepEqual(rowsForLink([offered], 46)[0].tidy, proposal)
+    assert.equal(sameListed(listed, { ...listed, tidy: proposal }), false)
+    assert.throws(() => ReportedSessionSchema.parse({ ...session, tidy: { ...proposal, reason: "Free text" } }))
     assert.deepEqual(rowsForLink([session, terminal], 5), [session], "a link older than 6 hears neither")
     assert.deepEqual(rowsForLink([session, terminal], 6), [session, terminal])
     const asking = { ...session, waitingFor: "approval" }

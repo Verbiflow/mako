@@ -59,6 +59,10 @@ import { cloudRuntimeOf, namedUuid } from "@mako/host/conversations/cloud-moves"
 import { DeviceIdSchema, MoveIdSchema, type RuntimeId } from "@mako/host/contracts/thread-execution"
 import { SessionIdSchema, ThreadIdSchema, type ThreadId } from "@mako/host/contracts/thread-identity"
 import { ThreadStore } from "@mako/host/threads/store"
+import { ThreadArchives } from "@mako/host/threads/archives"
+import { ThreadLifecycle } from "@mako/host/threads/lifecycle"
+import { declareThreadLifecycleMethods } from "@mako/host/threads/lifecycle-methods"
+import { tidyDecisions } from "@mako/host/threads/tidy"
 import type { CloudPrepareLaunch, CloudRepository } from "@mako/host/contracts/cloud-threads"
 import { folderUnmade, githubRepositoryUrl, startFailure } from "@mako/host/contracts/cloud-threads"
 import { decodeRuntimeEvent, decodeRuntimeValue, encodeRuntimeEvent, encodeRuntimeValue, runtimeEventLine, type EncodedValue, type RuntimeEvent } from "@mako/host/contracts/runtime-value"
@@ -2978,8 +2982,15 @@ test("every Session the account lists is listed here, unopened and waking nothin
   assert.deepEqual(finished?.attention, { kind: "finished", key: attentionKey(onStudio("idle")) }, "the Studio's turn ended: what the account would tell the phone, under its key")
   assert.equal(shown(studioConversation)?.attention, undefined, "said on that listing alone, so a window reloaded since never hears it again")
   const before = told("live-listed").length
-  say({ seq: 7, event: { type: "sessions-listed", sessions: [onStudio("idle", { title: "Retry the webhooks with backoff", listedAt: "2026-10-24T21:00:00.000Z" })] } })
-  assert.equal(told("live-listed").length, before, "a change a row wouldn't show tells nobody")
+  const tidy = { thread: studioConversation, id: randomUUID(), activity: 100, createdAt: 200, reason: "The requested answer was delivered." } as const
+  say({ seq: 7, event: { type: "sessions-listed", sessions: [onStudio("idle", { tidy, title: "Retry the webhooks with backoff", listedAt: "2026-10-24T21:00:00.000Z" })] } })
+  assert.deepEqual(router.listedMarks()[0]?.tidy, tidy)
+  assert.deepEqual(told("thread-marks").at(-1).marks[0].tidy, tidy)
+  const review = { review: { id: tidy.id, action: "approve" } }
+  assert.ok((await router.route("mako:thread-mark", [randomUUID(), studioConversation, review])).handled)
+  assert.deepEqual(studioCalls, ["mako:thread-mark"])
+  studioCalls.length = 0
+  assert.equal(told("live-listed").length, before, "a proposal updates the marks alone")
   const remembered = await readFile(file, "utf8").catch(() => "{\"conversations\":[]}")
   assert.equal(JSON.parse(remembered).conversations.length, 0, "listed ones aren't remembered; the list says them again")
 
@@ -3476,6 +3487,9 @@ test("a quiet device's rows are listed as it left them, but none at work or wait
   const shown = (each: ListedSession) => router.summaries().find((summary) => summary.session.id === each.conversation)
   const states = () => [working, waiting, failed, inCloud].map((each) => [shown(each)?.session.status, shown(each)?.waitingOn])
   await until("the list read and listed here", () => shown(working)?.elsewhere === "Studio")
+  const review = { review: { id: randomUUID(), action: "approve" } }
+  await assert.rejects(router.route("mako:thread-mark", [randomUUID(), working.thread, review]), /online/)
+  await assert.rejects(router.route("mako:thread-mark", [randomUUID(), inCloud.thread, review]), /own device/)
   assert.deepEqual(states(), [["ready", undefined], ["ready", undefined], ["failed", undefined], ["running", undefined]], "nothing on the quiet Studio shown at work or asking; the cloud machine's is")
   assert.deepEqual([working, failed, inCloud].map((each) => shown(each)?.quietSince), [Date.parse(since), Date.parse(since), undefined], "and when the Studio was last heard from, for the rail to say")
 
@@ -8188,4 +8202,115 @@ test("a list failing one way and then another says each", async () => {
     stopHearing()
     stopKeeping()
   }
+})
+
+test("retirement waits for a complete owner listing on each link and rejects stale copies", async () => {
+  const { account, gateway } = await cloudMachine()
+  const current = randomUUID()
+  const other = DeviceIdSchema.parse(randomUUID())
+  const home = testScratch("tidy-authority-")
+  const owner = new ThreadStore(join(home, "threads.sqlite"))
+  const archives = new ThreadArchives(join(home, "archives.sqlite"))
+  after(() => { owner.close(); archives.close() })
+  const conversation = randomUUID()
+  let activity = Date.now() - 100
+  const { thread, session } = owner.registerJournal({ conversationId: conversation, harness: "codex", createdAt: activity, bindings: [] }, owner.person())
+  const grant = owner.markThread({ thread, change: { status: "done" }, humanDone: true, actor: owner.person(), operationId: randomUUID() })
+  const now = new Date(activity).toISOString()
+  const row: ListedSession = {
+    thread, session, conversation, harness: "codex", generation: 1, state: "idle",
+    runsOn: { kind: "device", deviceId: other }, createdAt: now, activityAt: now, listedAt: now,
+    workStatus: "done", doneRequest: grant.doneRequest, workStatusAt: grant.statusAt!,
+  }
+  const summary: LiveSummary = { threadId: thread, sessionId: session, createdAt: activity, revision: 1,
+    session: { id: conversation, harness: "codex", status: "ready", connection: "connected", cwd: "/project", modes: [], configOptions: [], currentMode: null } }
+  const live = {
+    summaries: () => [summary], lastMoved: () => activity, requests: () => [], coldSettled: () => false,
+    blocksArchive: () => false, activeRequest: () => null, setArchived: () => {}, stopRequest: async () => false,
+  }
+  const native = { list: () => [], editQueued: () => [] }
+  const tidy = tidyDecisions({ threads: { store: owner, archives, catalog: { activity: () => ({}) } }, live, native,
+    automationStore: { runByConversation: () => undefined }, emit: () => {} })
+  const lifecycle = new ThreadLifecycle({ live, archives, native, threads: () => [], nativeToken: () => null, abortNative: () => {}, external: () => false })
+  const methods = new HostMethods({ fixtureDesk: false, route: async () => ({ handled: false }), presentHistory: value => value, breadcrumb: () => {}, declaring: async () => {}, work: unwatchedWork })
+  declareThreadLifecycleMethods(methods, lifecycle, archives, () => {}, tidy.proof)
+  const runtime = await serveHostThroughGateway(await gateway.connectRuntime(), {
+    runtimeId: "d-" + other, build: "test", invoke: (channel, args, client) => methods.invoke(channel, args, client), watch: () => {},
+  })
+  after(() => runtime.close())
+  const store = new ThreadStore(join(testScratch("tidy-owner-"), "threads.sqlite"))
+  after(() => store.close())
+  store.execution = () => ({ state: "elsewhere", generation: 1, owner: { kind: "device", device: other } })
+  let say: ((message: AccountListNotice) => void) | undefined
+  let heard = true
+  let member = true
+  let fail = false
+  let seq = 0
+  let sessions = [row]
+  const { router } = conversations({
+    ...account, deviceId: async () => current,
+    currentDevice: () => ({ account: "account", device: current, origin: "https://example.com", revision: 1 }),
+    accountHeard: () => heard,
+    devices: async () => ({ current, devices: (member ? [current, other] : [current]).map(id => ({ id, name: "Desktop", kind: "desktop" })) }),
+    sessionListings: async () => {
+      if (fail) throw new Error("Unavailable")
+      return { sessions, seq: ++seq }
+    },
+    onThreadListings: listener => { say = listener; return () => {} },
+  }, join(scratch, current, "conversations.json"), undefined, undefined, undefined, { threads: () => store })
+  const mark = async () => (await router.confirmRetirement(thread, row.doneRequest!, [session]))?.()
+  await router.start()
+  await router.relist()
+  assert.equal((await mark())?.doneRequest, row.doneRequest)
+  heard = false
+  assert.equal(await mark(), undefined)
+  heard = true
+  sessions = []
+  say!("linked")
+  assert.equal(await mark(), undefined, "the old link cannot authorize work before the new snapshot")
+  await router.relist()
+  assert.equal(await mark(), undefined)
+  sessions = [row, { ...row, session: randomUUID(), conversation: randomUUID(), state: "working" }]
+  await router.relist()
+  assert.equal(await mark(), undefined, "an additional unverified Session vetoes retirement")
+  sessions = [row]
+  member = false
+  await router.relist()
+  assert.equal(await mark(), undefined)
+  member = true
+  await router.relist()
+  assert.equal((await mark())?.doneRequest, row.doneRequest)
+  assert.equal(router.retirementMark(thread, undefined, [session]), undefined, "a cached listing alone is never consent")
+  activity++
+  assert.equal(await mark(), undefined, "the owner's activity changed")
+  activity--
+  say!({ seq: ++seq, event: { type: "device-quiet", deviceId: other, since: now } })
+  assert.equal(await mark(), undefined)
+  owner.markThread({ thread, actor: owner.person(), change: { status: null }, operationId: randomUUID() })
+  say!({ seq: ++seq, event: { type: "device-quiet", deviceId: other, since: null } })
+  await router.relist()
+  assert.equal(await mark(), undefined, "a full list still showing Done cannot override Undo while away")
+  const local = { thread, status: "done" as const, by: "person" as const, statusAt: Date.now(), doneRequest: randomUUID(), unreadAt: null }
+  const localMark = () => router.retirementMark(thread, local, [session])
+  const here = { kind: "device" as const, deviceId: current }
+  let generation = 1
+  store.execution = () => ({ state: "here", generation, owner: { kind: "device", device: DeviceIdSchema.parse(current) } })
+  sessions = [{ ...row, runsOn: here, generation: 3 }]
+  await router.relist()
+  assert.equal(localMark(), undefined, "an older local generation cannot retire")
+  sessions = [{ ...row, runsOn: here }, { ...row, runsOn: here, session: randomUUID(), conversation: randomUUID(), state: "working" }]
+  await router.relist()
+  assert.equal(localMark(), undefined, "a working Session outside the local store still counts")
+  sessions = [{ ...row, runsOn: here }]
+  await router.relist()
+  assert.equal(localMark()?.doneRequest, local.doneRequest, "the current local owner can act on a new click")
+  sessions = []
+  generation = 2
+  await router.relist()
+  assert.equal(localMark(), undefined, "a missing transferred owner cannot act")
+  generation = 1
+  assert.equal(localMark()?.doneRequest, local.doneRequest, "a genuine local-only Thread remains eligible")
+  fail = true
+  await router.relist()
+  assert.equal(localMark(), undefined)
 })
