@@ -8,10 +8,11 @@ import { historySlice, type HistorySession } from "./history-pages.js"
 import type { ThreadHistoryDeps } from "./thread-history.js"
 
 const digest = z.string().regex(/^[a-f0-9]{64}$/)
-export const SourceRange = z.strictObject({
-  project: digest, thread: z.uuid().optional(), artifact: z.union([z.uuid(), digest]), revision: digest,
+const sessionId = z.uuid()
+export const SourceRange = z.lazy(() => z.strictObject({
+  project: digest, thread: z.uuid().optional(), artifact: z.union([sessionId, digest]), revision: digest,
   kind: z.enum(["decision", "evidence"]), start: z.int().nonnegative().optional(), end: z.int().positive().optional(),
-})
+}))
 type Range = z.infer<typeof SourceRange>
 type Document = { source: Range; text: string; partial?: boolean; at?: number; role?: string }
 type Lookup = { queries: string[]; patterns: RegExp[] } | { sources: Range[] }
@@ -43,7 +44,7 @@ export async function retrieve(deps: ThreadHistoryDeps, caller: string, lookup: 
   if (!project) throw new Error("Project history is unavailable here.")
   const requests = "sources" in lookup ? lookup.sources : []
   const queries = "queries" in lookup ? lookup.queries : []
-  const wanted = requests.length ? new Set(requests.filter(r => r.kind === "evidence" && z.uuid().safeParse(r.artifact).success).map(r => r.artifact)) : undefined
+  const wanted = requests.length ? new Set(requests.filter(r => r.kind === "evidence" && sessionId.safeParse(r.artifact).success).map(r => r.artifact)) : undefined
   const localOnly = !wanted?.size
   const scope = await candidates(deps, caller, wanted, undefined, localOnly)
   const key = ProjectKeySchema.safeParse(await project.projectKey?.(scope.home)).data
