@@ -49,7 +49,7 @@ import { sameWaiting, WaitingInputSchema, WaitingMessageSchema, type WaitingInpu
 import type { SessionPublishing } from "./machine-runtime.js"
 import { ContinueStateSchema, type ContinueState } from "@mako/protocol/continues"
 import { SHARES_PATH, ShareListSchema, ShareListingSchema, sharePath, type ShareAudience, type ShareListing } from "@mako/protocol/shares"
-import { OUTPUTS_PATH, OUTPUT_MAX_BYTES, OutputSeriesSchema, OutputRevisionSchema, OutputReceiptSchema, type OutputWrite, artifactBlobPath, artifactKeepQuery, ArtifactKeepSchema, ArtifactRecordAnswerSchema, threadArtifactsPath, type ArtifactKeep, type ArtifactManifest, type ArtifactRecordAnswer } from "@mako/protocol/run-artifacts"
+import { OUTPUTS_PATH, OUTPUT_MAX_BYTES, OUTPUT_HISTORY, OutputSeriesSchema, OutputRevisionSchema, OutputReceiptSchema, type OutputWrite, artifactBlobPath, artifactKeepQuery, ArtifactKeepSchema, ArtifactRecordAnswerSchema, threadArtifactsPath, type ArtifactKeep, type ArtifactManifest, type ArtifactRecordAnswer } from "@mako/protocol/run-artifacts"
 import type { ArtifactBlobBody, ArtifactBlobRequest } from "../contracts/artifact-blobs.js"
 import { checkpointPolicyPath, CheckpointPolicySchema, DeviceCheckpointAnswerSchema, deviceCheckpointBundlePath, DeviceCheckpointListSchema, deviceCheckpointPath, deviceCheckpointsPath, type DeviceCheckpoint, type DeviceCheckpointAnswer, type DeviceCheckpointList } from "@mako/protocol/device-checkpoints"
 import { OwnerAnswerSchema, OwnerAskSchema, QuietAnswerSchema, QuietNoteSchema, type OwnerAnswer, type OwnerAsk, type QuietAnswer, type QuietNote } from "@mako/protocol/handoff"
@@ -165,6 +165,8 @@ import { askDirectRoutes } from "../contracts/direct-routes.js"
 import { GitHubCloudAccountAnswerSchema, GitHubDevicePollSchema, GitHubDeviceStartSchema, type GitHubCloudAccount, type GitHubDisconnect, type GitHubDisconnectResult, type GitHubDevicePoll, type GitHubDeviceStart } from "../contracts/github-sign-in.js"
 
 /** The account's pull request records, each read on its own so one this build can't read is passed over. */
+const OutputHistorySchema = z.lazy(() => z.array(OutputRevisionSchema).max(OUTPUT_HISTORY))
+const OutputNumberSchema = z.number().int().positive()
 const PullsPageSchema = z.lazy(() => z.object({ pulls: z.array(z.unknown()) }).loose())
 
 /** How long a browser sign-in may take; the cloud's sign-in request lasts as long. */
@@ -1884,17 +1886,13 @@ export class CloudAccounts {
     return this.#sendCheckpointAt(deviceCheckpointBundlePath(await this.#ownDevice(), checkpoint.sha256), checkpoint, file, undefined, "checkpoints.bundle")
   }
 
-  /**
-   * Whether one of this device's Threads keeps what its turns make (`@mako/protocol/run-artifacts`); `parent`, the
-   * Thread that started it if it's a Fin, whose run its artifacts belong to.
-   */
   async outputHistory(series: string) {
     const response = await this.#call("artifacts.keep", "GET", `${OUTPUTS_PATH}/${OutputSeriesSchema.parse(series)}`)
-    return OutputRevisionSchema.array().parse(await response.json())
+    return OutputHistorySchema.parse(await response.json())
   }
 
   async outputRead(series: string, revision: number): Promise<string> {
-    const response = await this.#call("artifacts.blob", "GET", `${OUTPUTS_PATH}/${OutputSeriesSchema.parse(series)}/${z.number().int().positive().parse(revision)}`)
+    const response = await this.#call("artifacts.blob", "GET", `${OUTPUTS_PATH}/${OutputSeriesSchema.parse(series)}/${OutputNumberSchema.parse(revision)}`)
     const bytes = Buffer.from(await response.arrayBuffer())
     if (bytes.length > OUTPUT_MAX_BYTES || createHash("sha256").update(bytes).digest("hex") !== response.headers.get("x-output-sha256"))
       throw new Error("The output did not match its receipt.")
@@ -1906,6 +1904,10 @@ export class CloudAccounts {
     return OutputReceiptSchema.parse(await response.json())
   }
 
+  /**
+   * Whether one of this device's Threads keeps what its turns make (`@mako/protocol/run-artifacts`); `parent`, the
+   * Thread that started it if it's a Fin, whose run its artifacts belong to.
+   */
   async artifactKeep(thread: string, parent?: string): Promise<ArtifactKeep> {
     const response = await this.#call("artifacts.keep", "GET", `${threadArtifactsPath(thread)}/keep${artifactKeepQuery(thread, parent)}`, undefined, false, [404])
     // A cloud from before artifacts keeps none.
