@@ -2,7 +2,7 @@ import "./lib/scratch-git.mjs"
 import { execFileSync } from "node:child_process"
 import assert from "node:assert/strict"
 import { randomBytes, randomUUID } from "node:crypto"
-import { mkdir, mkdtemp, readFile, realpath, rm, writeFile, statfs, lstat, symlink, readlink } from "node:fs/promises"
+import { mkdir, mkdtemp, readFile, realpath, rm, writeFile, lstat, symlink, readlink } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { Git } from "@mako/git"
@@ -73,7 +73,7 @@ async function check() {
       openFiles: async () => held ? [file(path)] : [], kept: async () => false,
     })
     packages.local = () => true
-    const review = async () => (await packages.items()).filter(row => row.class === "approve")
+    const review = async () => (await packages.items()).filter(row => row.class === "keep")
     assert.deepEqual(await review(), [])
     store.markThread({ operationId: randomUUID(), thread, actor: store.person(), change: { status: "done" }, humanDone: true })
     const hidden = join(path, "node_modules/.package-lock.json")
@@ -90,26 +90,24 @@ async function check() {
     const [item] = await review()
     assert.ok(item)
     assert.equal(item.bytes, (await lstat(file(path))).blocks * 512)
-    assert.notEqual((await packages.reclaim([item], "now")).get(item.id), true)
+    assert.equal(item.class, "keep")
     packages.local = () => false
-    assert.notEqual((await packages.reclaim([item], "approve")).get(item.id), true)
+    assert.deepEqual(await review(), [])
     packages.local = () => true
     for (const marker of [join(path, ".keep"), join(path, ".mako-build.lock"), join(path, "node_modules/example/.keep")]) {
       await writeFile(marker, "")
-      assert.notEqual((await packages.reclaim([item], "approve")).get(item.id), true)
+      assert.deepEqual(await review(), [])
       await rm(marker)
     }
     job = true
-    assert.notEqual((await packages.reclaim([item], "approve")).get(item.id), true)
+    assert.deepEqual(await review(), [])
     job = false
     held = true
-    assert.notEqual((await packages.reclaim([item], "approve")).get(item.id), true)
+    assert.deepEqual(await review(), [])
     held = false
     await writeFile(file(path), randomBytes(bytes.length))
-    assert.notEqual((await packages.reclaim([item], "approve")).get(item.id), true)
     assert.deepEqual(await review(), [])
     await writeFile(file(path), bytes)
-    assert.notEqual((await packages.reclaim([item], "approve")).get(item.id), true)
     for (const folder of [seed, path]) await writeFile(second(folder), bytes)
     // A matching install can have hundreds of extra files and a same-size local patch.
     // Verify that neither the package nor its parent ever becomes the unit of removal.
@@ -140,18 +138,12 @@ async function check() {
     assert.deepEqual(plan.items.map(item => item.path).sort(), [file(path), second(path)].sort())
     const ids = plan.items.map(entry => entry.id)
     assert.equal((await storage.reclaim("now", ids)).removed.length, 0)
-    assert.equal((await storage.reclaim("approve", [item.id])).unmatched, 1)
-    const free = async () => { const disk = await statfs(root); return disk.bavail * disk.bsize }
     const privateBefore = await exclusive()
     assert.ok(privateBefore && privateBefore >= 2 * bytes.length)
-    const before = await free()
-    const result = await storage.reclaim("approve", ids)
-    const after = await free()
-    assert.deepEqual(result.kept, [])
-    assert.equal(result.removed.length, 2)
-    const privateAfter = await exclusive()
-    assert.equal(privateAfter, 0)
-    console.log({ before, after, change: after - before, files: result.removed.length, privateBefore, privateAfter })
+    const files = await Promise.all(plan.items.map(entry => lstat(entry.path, { bigint: true })))
+    assert.equal((await storage.reclaim("approve", ids)).removed.length, 0)
+    assert.deepEqual(await Promise.all(plan.items.map(entry => lstat(entry.path, { bigint: true }))), files)
+    assert.equal(await exclusive(), privateBefore)
     assert.deepEqual(await readFile(file(path)), bytes)
     assert.notEqual((await lstat(file(path))).ino, (await lstat(file(seed))).ino)
     assert.deepEqual(await readFile(second(path)), bytes)
@@ -160,8 +152,8 @@ async function check() {
     assert.equal(await readlink(alias), "notes")
     assert.deepEqual(await readFile(unique), original)
     assert.deepEqual(await readFile(patch), edited)
-    assert.deepEqual(await review(), [])
     await writeFile(file(seed), "changed")
+    assert.deepEqual((await review()).map(entry => entry.path), [second(path)])
     assert.deepEqual(await readFile(file(path)), bytes)
     retention.close()
     await worktrees.closeSummaries()

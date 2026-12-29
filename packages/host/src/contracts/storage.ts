@@ -47,7 +47,7 @@ export interface ReclaimItem {
   project?: string
   /** What it is made of, where that isn't the whole folder: a Thread's app data without its registered scratch. */
   parts?: string[]
-  /** A selection bound to an exact preview, checked again before removing checkpoints or replacing package files. */
+  /** A checkpoint set whose ID covers every part and whose budget is checked again on removal. */
   reviewedSet?: boolean
   /** A display group only. It grants no authority over relatives. */
   family?: { thread: string; title: string }

@@ -209,34 +209,13 @@ verified files and removes only an empty fixture directory. A missing or torn
 `scratch.json` in a claimed request means an unconfirmed outcome. A remaining
 `.scratch-retiring-*` folder stays for inspection, including during regular retention.
 
-### Duplicate package files on a Mac
+### Comparing installed files on a Mac
 
-In Settings → Maintenance → Review storage, **Duplicate package files** lists
-large files in Done checkouts that also exist in a completed shared install.
-Select individual files, then **Review selection** and **Replace copies**.
-This makes independent copy-on-write clones on APFS. Editing a checkout still
-changes only that copy. Allocated sizes include shared blocks, so an existing
-clone may return no space. These files are part of the checkout total.
-The result shows the change in free space across the volume during the pass.
-
-Only a local desktop window can request this review or approve a selection.
-Neither Done nor a low-disk pass requests it. Each candidate needs a registered
-local checkout, a closed, settled family, compatible retention settings, a
-tracked npm lockfile and matching package versions and integrity records in
-both installs. Mako compares the contents of regular files over 8 MiB.
-A path or a lockfile alone proves nothing. The Mac file helper must confirm
-private data on the original and no private data on the staged clone. Missing
-measurements keep the file. Links, hard links, custom metadata,
-unmatched files and other build outputs stay in place.
-
-The host binds each selection to the file identities, contents, checkout,
-mark, family activity, settings and move receipts. It checks ownership and
-use again under the checkout retirement lock. It saves a claim in
-`done-retirement/package-<digest>/` before moving the original, publishes the
-clone without overwriting a new file and verifies both copies before unlinking
-the original. A claim without `completed.json` is unconfirmed. Inspect
-`request.json`, the checkout and any saved `original` or `clone` together.
-A claimed path is never retried automatically or offered again.
+Review storage can identify large private files in a Done checkout that match a
+completed shared npm install. This comparison is read-only. Mako checks the
+tracked lockfile, both npm records, file contents and private allocation. A
+matching file may still be open for writing after inspection. Neither a match
+nor an approval permits moving, replacing or removing these files.
 
 ### Build output of Done Threads
 
