@@ -77,6 +77,7 @@ function Review({ rows, decide, preview }: Props) {
   const [reading, setReading] = useState<{ rows: ReviewRow[]; data: Preview | null }>()
   const [revision, setRevision] = useState(0)
   const subjects = result?.selected ?? shown
+  const hasLocal = subjects.some(row => !row.ownerElsewhere)
   const unresolved = rows.filter(row => result?.reply.unconfirmedIds.has(row.id))
   function reviewUnconfirmed() {
     setShown(unresolved)
@@ -90,7 +91,9 @@ function Review({ rows, decide, preview }: Props) {
     // Strict Mode immediately discards its first effect. Only the surviving review starts a file walk.
     queueMicrotask(() => {
       if (!active) return
-      void preview(subjects.map(row => row.thread), result?.at).then(
+      const threads = subjects.filter(row => !row.ownerElsewhere).map(row => row.thread)
+      if (!threads.length) return
+      void preview(threads, result?.at).then(
         value => { if (active) setReading({ rows: subjects, data: value }) },
         () => { if (active) setReading({ rows: subjects, data: null }) },
       )
@@ -127,7 +130,7 @@ function Review({ rows, decide, preview }: Props) {
         <DialogClose asChild><IconAction label="Close review"><XIcon /></IconAction></DialogClose>
       </header>
       {result ? (
-        <Outcome {...result} failed={shown.filter(row => result.reply.unconfirmedIds.has(row.id))} review={unresolved.length ? reviewUnconfirmed : undefined} data={data} refresh={preview ? refresh : null} />
+        <Outcome {...result} failed={shown.filter(row => result.reply.unconfirmedIds.has(row.id))} review={unresolved.length ? reviewUnconfirmed : undefined} data={data} refresh={preview && hasLocal ? refresh : null} />
       ) : (
         <>
           <div className="flex items-center gap-2 px-5 pb-2">
@@ -162,8 +165,8 @@ function Review({ rows, decide, preview }: Props) {
                     </summary>
                     <div className="space-y-1 pt-1 text-label wrap-anywhere text-muted-foreground">
                       <p>{[row.project, row.device, `Last active ${whenAgo(row.activity)}`].filter(Boolean).join(" · ")}</p>
-                      {detail ? <p className="font-medium text-foreground">Files on this device</p> : null}
-                      {row.ownerElsewhere ? <p>Local worktrees and scratch files are held pending owner confirmation.</p> : null}
+                      {detail || row.ownerElsewhere ? <p className="font-medium text-foreground">Files on this device</p> : null}
+                      {row.ownerElsewhere ? <p>Worktrees and scratch files stay on this device. Only {row.device} can clean up its own files.</p> : null}
                       {detail ? <ItemPreview label="Worktree" item={detail} /> : null}
                       {detail?.scratch ? <ItemPreview label="Scratch" item={detail.scratch} /> : null}
                       {detail ? refresh : null}
@@ -176,8 +179,8 @@ function Review({ rows, decide, preview }: Props) {
           <footer className="space-y-2 px-5 py-4 text-label text-muted-foreground">
             {message ? <p role="alert" className="text-attention">{message}</p> : null}
             {added || stale.size ? <div role="status">Suggestions changed. <Action disabled={busy} tone="tonal" onClick={() => setShown(rows)}>Review updates</Action></div> : null}
-            {preview && !data ? <p role="status">{data === null ? <>Couldn’t check local files. {refresh}</> : "Checking local files…"}</p> : null}
-            <p>Done can remove verified worktrees and disposable scratch files. Devices check with the owner just before cleanup. Undo reopens Threads and can stop pending cleanup. It doesn’t restore removed files.</p>
+            {preview && hasLocal && !data ? <p role="status">{data === null ? <>Couldn’t check local files. {refresh}</> : "Checking local files…"}</p> : null}
+            <p>Only the owning device can remove verified worktrees and disposable scratch files. Copies elsewhere stay in place. Undo reopens Threads and can stop pending cleanup. It doesn’t restore removed files.</p>
             {unchecked.length ? <p>Marking Done dismisses {unchecked.length} unchecked suggestion{unchecked.length === 1 ? "" : "s"} until the work changes.</p> : null}
             <div className="flex flex-wrap items-center gap-1 [&_button]:pointer-coarse:min-h-11">
               <Action disabled={disabled} title="Suggest again in a day" onClick={() => void submit("later", Date.now())}>Later</Action>
@@ -198,11 +201,11 @@ function ItemPreview({ label, item }: { label: string; item: Item }) {
   return <p>{label} · {item.reason} {item.allocatedBytes != null ? `${formatBytes(item.allocatedBytes)} allocated.` : null}</p>
 }
 
-function CleanupResult({ label, item, at, remote }: { label: string; item?: Item; at: number; remote?: boolean }) {
+function CleanupResult({ label, item, at }: { label: string; item?: Item; at: number }) {
   const receipt = item?.receipt && item.receipt.at >= at ? item.receipt : undefined
   return (
     <>
-      <p>{label} · {receipt?.reason ?? (remote ? "Held pending owner confirmation" : "Waiting for cleanup results")}</p>
+      <p>{label} · {receipt?.reason ?? "Waiting for cleanup results"}</p>
       {receipt?.freeBefore != null && receipt.freeAfter != null ? (
         <p>Volume free space · {formatBytes(receipt.freeBefore)} → {formatBytes(receipt.freeAfter)}</p>
       ) : null}
@@ -229,14 +232,16 @@ function Outcome({ action, reply, selected, at, data, refresh, failed, review }:
   return (
     <div className="space-y-3 px-5 py-4 text-label text-muted-foreground">
       <p ref={summaryRef} tabIndex={-1} role="status" className="text-ui text-foreground outline-none">{undo ?? `${confirmed} Thread${confirmed === 1 ? "" : "s"} ${summary}`}</p>
-      {cleanup ? <p>{undo ? "Last cleanup check" : "Owner confirmation applies at the time of the check. Undo can stop pending cleanup, but it can’t restore removed files."}</p> : null}
+      {cleanup ? <p>{undo ? "Last cleanup check" : "Only the owner checks files for removal. Undo can stop pending cleanup, but it can’t restore removed files."}</p> : null}
       {cleanup ? selected.map(row => {
         const detail = data?.get(row.thread)
         return (
           <div key={row.id}>
-            <p className="truncate font-medium text-foreground">{row.title} · {refresh ? "This device" : row.device}</p>
-            {refresh ? <CleanupResult label="Worktree" item={detail} at={at} remote={row.ownerElsewhere} /> : <p>Check cleanup on the owning device.</p>}
-            {detail?.scratch ? <CleanupResult label="Scratch" item={detail.scratch} at={at} remote={row.ownerElsewhere} /> : null}
+            <p className="truncate font-medium text-foreground">{row.title} · {refresh || row.ownerElsewhere ? "This device" : row.device}</p>
+            {row.ownerElsewhere ? (
+              <p>Worktrees and scratch files stay here. Check cleanup on {row.device}.</p>
+            ) : refresh ? <CleanupResult label="Worktree" item={detail} at={at} /> : <p>Check cleanup on the owning device.</p>}
+            {!row.ownerElsewhere && detail?.scratch ? <CleanupResult label="Scratch" item={detail.scratch} at={at} /> : null}
           </div>
         )
       }) : null}

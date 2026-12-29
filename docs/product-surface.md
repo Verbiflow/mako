@@ -855,13 +855,13 @@ Later, Dismiss and Keep open affect only checked Threads. Undo reopens confirmed
 stop pending cleanup. It cannot restore removed files. The desk shows local worktree and scratch
 results separately when available. Refresh reads the result again without repeating the decision.
 
-A remote review goes to the owning device. A mirrored Done mark or a device coming online never
-authorizes cleanup of a second copy. Other devices hold local copies pending direct confirmation
-of that exact Done request from the owner. Confirmation applies at the time of the check. Once a
-removal starts, a later change of status cannot reverse it. The desk labels its own preview and
-receipts separately from the Thread owner. Review unconfirmed keeps the remaining choices and
-sends nothing until another explicit action. Free space readings describe the whole volume,
-including concurrent writes.
+Remote approval goes to the owning device. Only that device can retire its files. It rechecks local
+ownership and protections before removing each repository. Worktrees and scratch files left on another
+device stay there. Neither a mirrored Done mark nor reconnecting authorizes removal. Supporting those
+copies would require coordination with the owner through the point where removal becomes irreversible.
+The desk labels local file checks separately from the Thread owner. Review unconfirmed keeps the
+remaining choices and sends nothing until another explicit action. Free space readings describe the
+whole volume, including concurrent writes.
 
 See [Storage](storage.md) for the checks that protect local work. The rail can show historical savings from older builds. Work that starts in a Done Thread ends its Done
 (`doneEndsAtWork`): its status clears, not back to the one before, so it reads as at work on every surface. It's heard
