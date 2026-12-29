@@ -13,7 +13,7 @@ import { flushSync } from "react-dom"
 import { BackgroundLinksContext, NO_LINKS, type BackgroundLinks } from "@/lib/background-links"
 import { backgroundWorkCode } from "@/desk/pieces"
 import { workKit } from "./work-kit"
-import { useAcpConversation } from "@/state/acp-state"
+import { requestOf, useAcpConversation } from "@/state/acp-state"
 import type { ReactNode, Ref, WheelEvent as ReactWheelEvent, PointerEvent as ReactPointerEvent, TouchEvent as ReactTouchEvent } from "react"
 import {
   useCallback,
@@ -36,9 +36,12 @@ import {
   NAVIGATOR_WIDTH,
   TurnNavigator,
 } from "@/components/transcript/turn-navigator"
-import { holdsWholeWords, navigatorWords, useNavigatorPrompts, type NavigatorPrompt } from "@/components/transcript/navigator-prompts"
+import { holdsWholeWords, navigatorWords, pendingPrompts, useNavigatorPrompts, type NavigatorPrompt } from "@/components/transcript/navigator-prompts"
 import { promptBefore } from "@mako/host/contracts/prompt-index"
-import { readPromptWords, releasedPromptPlace, usePromptIndex, wantPromptIndex } from "@/state/prompt-index"
+import { readPromptWords, releasedPromptPlace } from "@/state/prompt-index"
+import { usePromptIndex } from "./use-prompt-index"
+import { toast } from "sonner"
+import { ACTION_TOAST_MS } from "@/lib/toast-duration"
 import {
   exchangeRequests,
   LEAD_EXCHANGE_ID,
@@ -2467,59 +2470,72 @@ function Timeline({
 
   // Every question before the pages this window holds, from the conversation's prompt index (`state/prompt-index.ts`).
   const liveId = source.liveId
-  const promptIndex = usePromptIndex(liveId)
-  useEffect(() => {
-    if (liveId) wantPromptIndex(liveId)
-  }, [liveId, historyBlocks, historyBase])
+  const { index: promptIndex, epoch, refused } = usePromptIndex(liveId)
+  const missing = !refused && historyBlocks !== undefined && (!promptIndex || promptBefore(promptIndex.before, { blocks: historyBlocks, base: historyBase ?? 0 }))
+  const earlier = useAcpConversation(missing ? liveId : undefined, conversation => conversation?.history?.earlierRequests)
+  const requests = useAcpConversation(earlier?.length ? liveId : undefined, conversation => conversation?.requests)
   const indexed = useMemo(() => {
-    if (!promptIndex || historyBlocks === undefined) return undefined
+    if (historyBlocks === undefined) return promptIndex?.prompts
     const start = { blocks: historyBlocks, base: historyBase ?? 0 }
-    return promptIndex.prompts.filter((prompt) => promptBefore(prompt.from, start))
-  }, [promptIndex, historyBlocks, historyBase])
+    const known = promptIndex?.prompts.filter(prompt => promptBefore(prompt.from, start))
+    if (!earlier?.length || !requests) return known
+    // The snapshot already names requests before this page. Keep any native prompts and exact cursors we have,
+    // filling only the gap left by a cold open or a window that dropped pages.
+    const named = new Set(known?.map(prompt => prompt.requestId))
+    const pending = pendingPrompts(earlier, id => named.has(id) ? undefined : requestOf({ requests }, id))
+    return known ? [...known, ...pending] : pending
+  }, [promptIndex, historyBlocks, historyBase, earlier, requests])
   const navigation = useNavigatorPrompts(exchanges, promptAuthors, indexed)
-  /** The question a jump is loading the page of, and the one the next landing marks. */
-  const [loadingId, setLoadingId] = useState<string>()
-  const farJump = useRef<string | null>(null)
-  // Registered once: a stream renders the transcript every batch, and registering again each time sets every
-  // command's reader (the palette) to work through the whole list.
+  // A question can be visible before its cursor arrives. Keep the click through retries, scoped to the
+  // conversation and owner that supplied it. A later click replaces even a read of the same question.
+  const [pending, setPending] = useState<{ id: string; liveId: string; identity: string; epoch?: string; failed?: true }>()
+  const selected = pending && pending.liveId === liveId && pending.identity === identity && pending.epoch === epoch ? pending : undefined
+  const target = selected && navigation.prompts[navigation.indexOf(selected.id)]
+  const cursor = target?.indexed?.from
   const moving = useRef({ activeTurn, navigation, jump, exchanges })
   moving.current = { activeTurn, navigation, jump, exchanges }
-  // The navigator's jump, the same function for the transcript's life: `jump` changes with every streamed batch, and the
-  // navigator, memoized on its props, would otherwise draw again for each. A question on a page not loaded yet is read
-  // back to first (`loadLiveHistoryTo`), and the jump lands once its turn is drawn (the effect below).
   const jumpTo = useCallback((id: string) => {
     const { navigation, jump, exchanges } = moving.current
-    flashNext.current = id
-    if (exchanges.some((exchange) => exchange.id === id)) {
-      farJump.current = null
-      setLoadingId(undefined)
+    if (exchanges.some(exchange => exchange.id === id)) {
+      setPending(undefined)
+      flashNext.current = id
       jump(id)
-      return
+    } else if (liveId && navigation.indexOf(id) >= 0) {
+      setPending({ id, liveId, identity, epoch })
     }
-    const target = navigation.prompts[navigation.indexOf(id)]?.indexed
-    if (!target || !liveId) return
-    farJump.current = id
-    setLoadingId(id)
+  }, [liveId, identity, epoch])
+  useLayoutEffect(() => {
+    if (!pending) return
+    if (selected && target?.exchange && !selected.failed) {
+      flashNext.current = selected.id
+      jump(selected.id)
+    } else if (target) return
+    setPending(undefined)
+  }, [pending, selected, target, jump])
+  useLayoutEffect(() => {
+    if (!selected || !cursor) return
+    let current = true
+    if (selected.failed) {
+      const notice = toast.error("Couldn’t load this question", {
+        duration: ACTION_TOAST_MS,
+        action: { label: "Retry", onClick: () => { if (current) jumpTo(selected.id) } },
+      })
+      return () => {
+        current = false
+        toast.dismiss(notice)
+      }
+    }
     void import("@/state/live-recovery")
-      .then(({ loadLiveHistoryTo }) => loadLiveHistoryTo(liveId, target.from))
+      .then(({ loadLiveHistoryTo }) => current && loadLiveHistoryTo(selected.liveId, cursor))
       .catch(() => false)
       .then(() => {
-        // Landed, or the history couldn't reach it: either way nothing is loading any more.
-        if (farJump.current !== id) return
+        // The loaded turn lands in the layout effect above. If it never arrived, offer another read in this pane.
         requestAnimationFrame(() => {
-          if (farJump.current !== id) return
-          farJump.current = null
-          setLoadingId(undefined)
+          if (current) setPending({ ...selected, failed: true })
         })
       })
-  }, [liveId])
-  useLayoutEffect(() => {
-    const id = farJump.current
-    if (!id || !exchanges.some((exchange) => exchange.id === id)) return
-    farJump.current = null
-    setLoadingId(undefined)
-    jump(id)
-  }, [exchanges, jump])
+    return () => { current = false }
+  }, [selected, cursor, jumpTo])
   const promptWords = useCallback((prompt: NavigatorPrompt) => navigatorWords(prompt, promptAuthors), [promptAuthors])
   const wholeWords = useCallback(async (prompt: NavigatorPrompt) => {
     if (holdsWholeWords(prompt) || !liveId) return navigatorWords(prompt, promptAuthors)
@@ -2555,7 +2571,7 @@ function Timeline({
     ])
   }, [jumpTo])
 
-  const showNavigator = navigates && navigation.prompts.length >= 3
+  const showNavigator = navigates && navigation.prompts.length > 0
   // The same object for a turn that woke the same way: the turns change with every paced frame of a stream, and a new
   // object for each made every turn that followed a day's rest draw again with them.
   const wokeBefore = useRef<ReadonlyMap<string, WokeAfterRest>>(NO_WOKE)
@@ -2740,7 +2756,7 @@ function Timeline({
           <TurnNavigator
             navigation={navigation}
             activeId={navigation.active(activeTurn)}
-            loadingId={loadingId}
+            loadingId={selected?.failed ? undefined : selected?.id}
             onJump={jumpTo}
             words={promptWords}
             wholeWords={wholeWords}

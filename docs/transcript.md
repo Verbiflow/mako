@@ -96,15 +96,22 @@ since, yielding the host loop every 256. On 2,600 turns the first read took 6.5 
 forks and long prompts). The answer is serialized once (`boundedJson`), not walked value by value.
 
 A window reads the index when its window has earlier history (`wantPromptIndex`, `src/state/prompt-index.ts`) and
-reads it again when its start moves past what it holds or its conversation's epoch changes. A read that failed waits
-5 s before the next demand asks again. One refused while this computer reads the account's list again
+reads it again when its start moves past what it holds or its conversation's epoch changes. While the index is on its way, the
+navigator fills gaps from the page's `earlierRequests` in journal order. Only requests with a turn before the page
+count. The same author and message rules exclude Fin reports and service turns. Native prompts with no request appear
+when the index arrives. The navigator keeps both the questions it knows and the reader's selection through a
+failed index read. The mounted transcript asks again after 5 s even when nobody scrolls
+(`src/components/transcript/use-prompt-index.ts`). A different selection, Thread or owner cancels the jump.
+A new owner can supply its own index immediately. Late answers from the old owner are ignored. If the index
+locates the selected question but its page fails to load, Retry asks for that page again.
+One refused while this computer reads the account's list again
 (`UNREPAIRED_READ`) is asked again once the host says it can (`whenReadAgain`) and the window holds a view of the
 conversation again, one wait a conversation however often it's refused meanwhile. The index's whole words
 come on demand (`{kind: "prompt", at}`), for Copy. A Thread on another device or in the cloud answers both reads
 through the same forwarding as its pages (`scripts/test-live-history-transport.ts` reads them through a peer host,
 `scripts/test-peer-history-progress.ts` from an offline device's copy).
 
-The navigator draws a tick per question, and past one row a question (a row is at least 4 px), neighbouring
+The navigator draws a tick from the first question onward, and past one row a question (a row is at least 4 px), neighbouring
 questions share a row whose flyout lists them, with the days they span once at its head. Hovering a tick reads its
 question back without moving the view: its first lines, when it was sent, its files, and a Copy of its whole words
 (read from the owner when only the head is held). The flyout opens level with its tick, measured from where the
@@ -116,7 +123,9 @@ copies the question under focus and Escape closes the flyout. Clicking a questio
 back to it in one read (`loadLiveHistoryTo`), the tick pulsing while it loads, and lands on it as any jump does; a
 jump closes the flyout, and the question it lands on is outlined for a moment (`data-landed`, a still outline with
 reduced motion). `?mock&app=long-thread` is a 2,400-question Thread read a page at a time through the same contract
-functions, `&questions=24` a short one; `&repairing`, `&release` and `window.longScene` refuse its reads as a repair
+functions, `&questions=24` a short one.
+Add `&questions=531&reports=471` for 60 questions followed by enough Fin reports to push every question off the newest page.
+`&repairing`, `&release` and `window.longScene` refuse its reads as a repair
 does and let go of its turns (`docs/development.md`, "Working on the UI").
 
 Words written for the agent never reach the person as markup. Harnesses and
