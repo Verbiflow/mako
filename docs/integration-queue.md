@@ -65,8 +65,8 @@ individual retests. A conflict has no tested candidate. The projection grants no
 
 For the optional project queue reader, assign `integrationReader(queue, { owner, projectId, destination })`
 to the coordination store's queue hook. It refuses other accounts, signed-out readers and other projects.
-The store checks Thread membership and applies `ProjectQueueSchema` to the result. This retains the revision,
-changes and turn, while history reaches the project separately through evidence. Calling the membership-checking
+The store checks Thread membership and applies `ProjectQueueSchema` to the result. This retains the destination, revision, test history,
+changes and active turn. Evidence remains available separately for decisions. Calling the membership-checking
 projection in the store hook would recursively read the same store.
 
 Call `integrationEvidence` separately from the worker. Each completed test produces one immutable evidence row

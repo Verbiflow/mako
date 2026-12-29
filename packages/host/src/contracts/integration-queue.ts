@@ -27,6 +27,6 @@ export const IntegrationActivitySchema = z.object({
 
 /** Only the journal revision and observations can leave the authority. */
 export const IntegrationProjectionSchema = z.lazy(() => IntegrationHistorySchema.extend({
-  destination: IntegrationKeySchema, revision: IntegrationCommitSchema, turn: IntegrationActivitySchema.optional(),
+  destination: IntegrationKeySchema, revision: IntegrationCommitSchema, active: IntegrationActivitySchema.optional(),
 }))
 export type IntegrationProjection = z.infer<typeof IntegrationProjectionSchema>

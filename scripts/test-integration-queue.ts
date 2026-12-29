@@ -45,9 +45,10 @@ try {
   await queue.run({ ...worker, test: async candidate => {
     tested.push(candidate)
     const projection = await reader({ projectId: "sample", owner: "owner" })
-    assert.ok(projection?.turn)
-    assert.equal(projection.turn.phase, "testing")
-    assert.equal("owner" in projection.turn, false)
+    assert.ok(projection?.active)
+    assert.equal(projection.active.phase, "testing")
+    assert.equal("owner" in projection.active, false)
+    assert.equal("turn" in projection, false)
     assert.equal(await open().run(worker), "busy")
     return "pass"
   } })

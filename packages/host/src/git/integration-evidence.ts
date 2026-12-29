@@ -37,7 +37,7 @@ function membership(current: Snapshot, scope: Scope) {
 
 async function projection(queue: IntegrationQueue, destination: string): Promise<IntegrationProjection> {
   const { revision, changes, attempts, turn } = await queue.read()
-  return IntegrationProjectionSchema.parse({ destination, revision, changes, attempts, turn })
+  return IntegrationProjectionSchema.parse({ destination, revision, changes, attempts, active: turn })
 }
 
 /** ProjectCoordinationStore checks Thread membership and parses this result with ProjectQueueSchema.
