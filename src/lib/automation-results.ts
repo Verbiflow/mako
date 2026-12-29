@@ -8,12 +8,16 @@ export function resultText({ report, result }: AutomationRun): string | undefine
   return summary && summary !== report.summary && summary !== heading ? [heading, summary].join("\n\n") : heading
 }
 
+export function hasResult(run: AutomationRun): boolean {
+  return Boolean(run.report || run.result?.summary.trim())
+}
+
 /** Runs arrive newest first. A queued run or a skip between two results shouldn't hide the earlier one. */
 export function previousResults(runs: readonly AutomationRun[]): Map<AutomationRun, AutomationRun> {
   const previous = new Map<AutomationRun, AutomationRun>()
   let newer: AutomationRun | undefined
   for (const run of runs) {
-    if (!resultText(run)) continue
+    if (!hasResult(run)) continue
     if (newer) previous.set(newer, run)
     newer = run
   }

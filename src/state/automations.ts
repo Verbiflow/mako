@@ -265,12 +265,13 @@ export const automations = {
     return loading
   },
 
-  async loadRuns(project: string, id: string, limit = AUTOMATION_RUNS_KEPT): Promise<void> {
-    if (!hasBridge()) return
+  async loadRuns(project: string, id: string, limit = AUTOMATION_RUNS_KEPT): Promise<boolean> {
+    if (!hasBridge()) return false
     const runs = await getMako().automationRuns(project, id, limit).catch(() => null)
-    if (!runs) return
+    if (!runs) return false
     const state = automationsStore.get()
     automationsStore.set({ runs: { ...state.runs, [runsKey(project, id)]: runs }, byConversation: indexRuns(state.byConversation, runs) })
+    return true
   },
 
   async loadTemplates(): Promise<AutomationTemplate[]> {
