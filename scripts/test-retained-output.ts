@@ -95,7 +95,7 @@ try {
   assert.equal(scrubRun(header), masked)
   assert.equal(scrubRun(masked), masked)
   const replyFolder = join(root, "masked")
-  for (const tool of ["app_logs", "app_start", "app_check", "app_restart", "recipe_publish"]) {
+  for (const tool of ["app_logs", "app_start", "app_check", "recipe_publish"]) {
     const answer = { content: [{ type: "text", text: header + "\n" + hugeLog }] }
     const output = z.object({ content: Content }).parse(await retainedAnswer(answer, replyFolder, tool)).content[0]!.text!
     assert.ok(output.includes(masked) && !output.includes(marker) && output.includes("Error middle") && output.endsWith("exit 1"))

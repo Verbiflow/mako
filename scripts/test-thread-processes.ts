@@ -503,11 +503,8 @@ process.exit(body.port === Number(process.env.PORT) ? 0 : 1)
   const probe = z.object({ running: z.boolean(), listening: z.record(z.string(), z.string()) }).parse(parseYaml(probeText))
   assert.equal(probe.running, true)
   assert.match(probe.listening[String(toolBase)] ?? "", /^pid \d+$/, "the probe sees the app's own port, inside this Thread's block")
-  // The old name, which a session listed before the merge, probes as it did.
-  assert.equal(z.array(z.object({ text: z.string() })).parse((await agent.callTool({ name: "app_probe", arguments: {} })).content)[0]!.text, probeText)
   // recipe_save's guide gives an overview with a section index; each section, and the whole guide, comes when asked.
   const overview = JSON.stringify(await agent.callTool({ name: "recipe_save", arguments: { guide: "index" } }))
-  assert.equal(JSON.stringify(await agent.callTool({ name: "recipe_guide", arguments: {} })), overview, "recipe_guide, merged into it, still answers")
   assert.match(overview, /Setting up this project's recipe/)
   assert.match(overview, /- save: 4\. Save the recipe \(an example recipe/, "the index names each section")
   assert.match(overview, /- try: 5\. Try it with the tools \(app_start, app_check/, "a tool's name in the index stays as the tool is named")

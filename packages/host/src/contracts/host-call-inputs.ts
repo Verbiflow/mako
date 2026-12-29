@@ -2222,8 +2222,6 @@ const inputs = {
   "mako:api-keys": () => z.tuple([]),
   "mako:api-run-continue": () => z.tuple([z.json()]),
   "mako:api-run-start": () => z.tuple([z.json()]),
-  "mako:appearance-get": () =>
-    z.tuple([sharedInput1(), z.object({ tokens: z.boolean().optional() })]),
   "mako:appearance-set": () =>
     z.tuple([
       sharedInput1(),
@@ -6695,7 +6693,6 @@ const domains = /* @__PURE__ */ new Map<HostChannel, HostMethodDomain>([
   ["mako:api-keys", "usage"],
   ["mako:api-run-continue", "conversations"],
   ["mako:api-run-start", "conversations"],
-  ["mako:appearance-get", "conversations"],
   ["mako:appearance-set", "conversations"],
   ["mako:appshot-capture", "control"],
   ["mako:appshot-front", "control"],

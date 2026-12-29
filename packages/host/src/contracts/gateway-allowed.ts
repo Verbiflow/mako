@@ -244,7 +244,6 @@ const ALLOWED: readonly string[] = [
   "mako:threads-move",
   "mako:threads-act",
   "mako:settings-act",
-  "mako:appearance-get",
   "mako:appearance-set",
   "mako:automations-act",
   "mako:automations-run",

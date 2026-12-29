@@ -15,7 +15,7 @@ import { heavy } from "../base/heavy-packages.js"
 import { MAKO_SERVER_INSTRUCTIONS } from "../contracts/primer.js"
 import { FIELD_WORDS_PARAM, INSTRUCTIONS_PARAM } from "../contracts/mcp-reach.js"
 import { hostLog } from "../base/host-log.js"
-import { compactToolLists, hideMergedTools } from "./compact-schema.js"
+import { compactToolLists } from "./compact-schema.js"
 import { fitsReply, retainText } from "../base/retained-output.js"
 import { retainMakoReply } from "./retained-json.js"
 import type { HandedStdio, McpProxy } from "./mcp-proxy.js"
@@ -232,7 +232,6 @@ export async function startConversationMcp(
       calls.heard({ door: "mcp", tool, conversation, ...(code !== undefined && { code }), ...(harness && { harness }) })
     })
     if (scope) noteListing(mako, scope)
-    hideMergedTools(mako)
     const overflow = scope?.overflow
     for (const register of makoTools) register(mako, conversationId, conversation, pages)
     if (overflow?.names.length) registerOverflowTools(mako, overflow, conversationId)
@@ -515,7 +514,7 @@ const ToolCall = z.lazy(() => z.object({ method: z.literal("tools/call"), params
  */
 async function retainedContent(content: readonly JsonValue[], folder: string | undefined, tool: string, mako?: { failed: boolean }): Promise<JsonValue[] | undefined> {
   const texts = content.map((block) => TextContent.safeParse(block).data)
-  const run = ["app_logs", "app_check", "app_start", "app_restart", "recipe_publish"].includes(tool)
+  const run = ["app_logs", "app_check", "app_start", "recipe_publish"].includes(tool)
   if (!run && texts.every((text) => text === undefined || fitsReply(text.text))) return undefined
   return Promise.all(content.map(async (block, index) => {
     const text = texts[index]

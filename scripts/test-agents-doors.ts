@@ -10,8 +10,6 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { getDefaultEnvironment, StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js"
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js"
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
-import { MERGED_TOOLS } from "@mako/host/contracts/merged-tools"
-import { hideMergedTools } from "@mako/host/tools/compact-schema"
 import { HostJobs } from "@mako/host/base/host-jobs"
 import { unwatchedWork } from "@mako/host/base/event-loop"
 import { AGENT_TOOLS, ORCHESTRATION_INSTRUCTIONS } from "@mako/host/contracts/agent-tools"
@@ -101,7 +99,6 @@ try {
   const cwd = world.root
 
   const inThread = new McpServer({ name: "mako", version: "1.0.0" }, { instructions: ORCHESTRATION_INSTRUCTIONS })
-  hideMergedTools(inThread)
   const olderStart = hostCallSchema("mako:agents-start").def.items[1].omit({ requires: true }).strip()
   let olderHost = false
   registerAgentTools(inThread, {
@@ -122,15 +119,14 @@ try {
   await stdio.connect(new StdioClientTransport({ command: process.execPath, args: [cli, "mcp", "--socket", socket, "--cwd", cwd], env: { ...getDefaultEnvironment(), MAKO_SESSION_ID: session }, stderr: "pipe" }))
   clients.push(stdio)
 
-  const visible = AGENT_TOOLS.filter(tool => !MERGED_TOOLS.has(tool.mcp.name))
   const doors = { "in-thread": thread, "mako mcp": stdio }
   const listed: Record<string, Awaited<ReturnType<Client["listTools"]>>["tools"]> = {}
   for (const [door, client] of Object.entries(doors)) {
     listed[door] = (await client.listTools()).tools
     // Said once where a Fin reads it as it reports (and in its brief), not again in the server's instructions.
     assert.ok(listed[door]!.find((tool) => tool.name === "agents_report")?.description?.includes(REPORT_FOLLOW_UP_INSTRUCTIONS), `${door}'s agents_report carries the common actionable-report directive`)
-    assert.deepEqual(listed[door]!.map((tool) => tool.name).filter((name) => name.startsWith("agents_")).sort(), visible.map((tool) => tool.mcp.name).sort(), `${door} lists every tool`)
-    for (const tool of visible) {
+    assert.deepEqual(listed[door]!.map((tool) => tool.name).filter((name) => name.startsWith("agents_")).sort(), AGENT_TOOLS.map((tool) => tool.mcp.name).sort(), `${door} lists every tool`)
+    for (const tool of AGENT_TOOLS) {
       const schema = listed[door]!.find((listedTool) => listedTool.name === tool.mcp.name)!.inputSchema
       const fields = generatedFields(tool)
       // A cursor belongs to the MCP grant and must never become a host list argument.

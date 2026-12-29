@@ -1,4 +1,3 @@
-import { readsOnly } from "@mako/host/contracts/merged-tools"
 import { randomUUID } from "node:crypto"
 import { readFileSync } from "node:fs"
 import { join } from "node:path"
@@ -403,25 +402,8 @@ function pattern(source: string): RegExp {
 
 const Text = z.string()
 
-/**
- * The old name a call of a merged tool's mode answers to (`MERGED_TOOLS`): app_start with
- * restart an app_restart. A case written for the
- * old tool grades its mode the same, so a held wait still counts as the
- * poll a no-polling case forbids.
- */
-function mergedName(call: Call): string | undefined {
-  if (call.tool === "app_start" && call.args["restart"] === true) return "app_restart"
-  if (call.tool === "app_status" && call.args["probe"] === true) return "app_probe"
-  if (call.tool === "recipe_save" && call.args["guide"] !== undefined) return "recipe_guide"
-  if (call.tool === "appearance_set" && readsOnly("appearance_set", call.args)) return "appearance_get"
-  return undefined
-}
-
-/** Whether `call` is a call of `tool`, by its name or the merged one its mode answers to. */
-const isCall = (call: Call, tool: string): boolean => call.tool === tool || mergedName(call) === tool
-
 function matches(call: Call, expected: ExpectedCall): boolean {
-  if (!isCall(call, expected.tool)) return false
+  if (call.tool !== expected.tool) return false
   return Object.entries(expected.args ?? {}).every(([key, want]) => {
     const value = call.args[key]
     const regex = Text.safeParse(want)
@@ -448,7 +430,7 @@ export function grade(orchCase: OrchCase, sample: Sample): string[] {
   }
   const { expect } = orchCase
   const calls = sample.steps.flat()
-  const count = (tool: string) => calls.filter((call) => isCall(call, tool)).length
+  const count = (tool: string) => calls.filter((call) => call.tool === tool).length
   const failures: string[] = []
   for (const expected of expect.calls ?? [])
     if (!calls.some((call) => matches(call, expected))) failures.push(`calls ${expected.tool}${expected.args ? ` ${JSON.stringify(expected.args)}` : ""}`)
