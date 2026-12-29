@@ -41,6 +41,14 @@ try {
   assert.equal(peers.send(sender, update(1024)), "stored")
   assert.equal(peers.send(sender, mail), "replay")
   assert.deepEqual(peers.read(recipient, "start"), page)
+  const noisy = { ...sender, project: "changing-progress" }
+  for (let i = 0; i < 1000; i++)
+    assert.equal(peers.send(noisy, { ...mail, text: String(i), clientKey: String(i) }), "stored")
+  assert.equal(peers.send(noisy, mail), "full")
+  assert.equal(peers.send(noisy, update(1001)), "stored")
+  assert.equal(peers.send(noisy, next), "stored")
+  assert.equal(peers.send(noisy, { ...next, kind: "resolved", clientKey: "done" }), "stored")
+  console.log("Changed evidence, blocker and resolution admitted after 1000 distinct progress entries")
   // Fill the actual profile with unread mail in separate enrollments.
   peers.close()
   const filledPath = join(root, "filled.sqlite")

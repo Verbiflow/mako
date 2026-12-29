@@ -3,7 +3,7 @@ import "./lib/scratch-git.mjs"
 import assert from "node:assert/strict"
 import { execFileSync } from "node:child_process"
 import { randomUUID } from "node:crypto"
-import { mkdirSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, writeFileSync } from "node:fs"
 import { homedir } from "node:os"
 import { join } from "node:path"
 import { setTimeout as delay } from "node:timers/promises"
@@ -18,7 +18,7 @@ import { invokeRuntime } from "@mako/host/transport/connection"
 import { openCodeStandIn } from "./lib/stand-in-configs.mjs"
 import { scriptedModel } from "./scripted-model.ts"
 
-// Run only in a fresh, sealed process. The host receives an enrollment, never replacement tool handlers.
+// Run only in a fresh, sealed process. Use the ordinary desktop method for mail consent.
 const root = process.env.MAKO_SEALED_HOME
 assert.ok(root && homedir() === join(root, "home") && process.env.MAKO_SEALED === "1")
 const dataRoot = join(root, "profile")
@@ -51,7 +51,6 @@ const openQueue = () => new IntegrationQueue(service, destination, "main", { mod
 const queue = openQueue()
 await queue.initialize()
 await queue.submit({ id: "repair", dependencies: [], core: false, head })
-const revoked = new Set()
 let run, first
 const read = () => call("project-coordination", { threadId: first })
 const worker = {
@@ -66,13 +65,13 @@ const worker = {
   }
 config.project = {
   scope: { localOnly: true }, projectId: "example.com/image/render",
-  peers: { enrollment: randomUUID(), includes: id => !revoked.has(id), canContact: (from, to) => from !== to },
   integration: {
     queue, destination: "render/main",
     dispatch: { worker, permits: id => id === first, connect: runner => { run = runner } },
   },
 }
 const replies = new Map()
+const calls = new Map()
 const model = await scriptedModel({
   port,
   aside: "Project proof",
@@ -80,6 +79,7 @@ const model = await scriptedModel({
     const ask = [...text.matchAll(/PROOF (\w+) ([\w-]+)/g)].at(-1)
     if (!ask) return { text: "OK" }
     const [, tag, code] = ask
+    calls.set(tag, (calls.get(tag) ?? 0) + 1)
     const id = "call_tool_" + tag
     if (!text.includes('"' + id + '"')) return { call: { id, name: "execute", arguments: { code: Buffer.from(code, "base64url").toString() } } }
     const answer = text.slice(text.lastIndexOf('"tool_use_id":"' + id + '"'))
@@ -100,7 +100,10 @@ const open = () => createHost(config, {
 let host = open()
 const client = randomUUID()
 const call = (method, ...args) => invokeRuntime(socket, client, "mako:" + method, args)
+const a = randomUUID(), b = randomUUID()
 async function turn(id, text, title) {
+  // Restoring either provider can start its native server again.
+  process.env.MAKO_OPENCODE_API_PORT = String(port + (id === a ? 2 : 5))
   const request = randomUUID()
   if (title) await call("live-start", "opencode", folder, { conversationId: id, title, modeId: "access:full", initialRequest: { id: request, text, attachments: [] } })
   else await call("live-prompt", id, request, text, [])
@@ -114,14 +117,13 @@ async function turn(id, text, title) {
 }
 async function exercise(id, tag, code, expected) {
   await turn(id, "PROOF " + tag + " " + Buffer.from(code).toString("base64url"))
+  assert.equal(calls.get(tag), 2, "One tool request and one model completion for " + tag)
   assert.match(replies.get(tag) ?? "", expected)
   console.log("passed", tag)
 }
 try {
   await host.start()
-  const a = randomUUID(), b = randomUUID()
   first = await turn(a, "Check gamma413", "Tester")
-  process.env.MAKO_OPENCODE_API_PORT = String(port + 5)
   const second = await turn(b, "Check output", "Renderer")
   assert.ok(first && second && first !== second)
   const record = await read()
@@ -140,18 +142,51 @@ try {
   assert.equal(recorded.evidence[0].revision, result.attempts[0].candidate)
   assert.equal(recorded.evidence[0].source, "queue/render%2Fmain/" + result.attempts[0].batch + "/repair")
   console.log("passed worker authorization, conditional publish and evidence read")
-  await exercise(a, "discovery", 'return await tools.mako.project_peers({query:"Renderer"})', new RegExp(second))
-  await exercise(a, "send", 'return await tools.mako.project_send(' + JSON.stringify({ to: second, topic: "image", kind: "evidence", text: "case413", clientKey: "once" }) + ')', /stored/)
-  await exercise(b, "receive", 'return await tools.mako.project_inbox({})', /case413/)
-  await exercise(b, "search", 'return await tools.mako.thread_search({thread:"project",query:["gamma413"]})', /gamma413/)
-  revoked.add(first)
-  await exercise(b, "revoked", 'return await tools.mako.project_peers({query:"Tester"})', /peers/)
-  assert.ok(!replies.get("revoked").includes(first))
-  // Reopen settled journals so no active provider or pending native cleanup owns the archive.
+  const workerProject = config.project
+  await host.stop()
+  delete config.project
+  host = open()
+  await host.start()
+  const permissions = (action = "read", details = {}) => call("project-mail", { action, threadId: first, ...details })
+  const absent = /undefined|not found|unknown|access|not a function|unavailable/i
+  const discover = 'return await tools.mako.project_peers({query:"Renderer"})'
+  await exercise(a, "disabled", discover, absent)
+  assert.ok(!replies.get("disabled").includes(second))
+  const initial = await permissions()
+  assert.deepEqual(initial.grants, [])
+  assert.equal((await read()).projectId, record.projectId)
+  assert.equal(existsSync(join(dataRoot, "project-mail.sqlite")), false)
+  assert.equal(existsSync(join(dataRoot, "project-mail.json")), false)
+  const choice = title => initial.choices.find(row => row.title === title)?.id
+  const approval = { revision: initial.revision, from: choice("Tester"), to: choice("Renderer") }
+  assert.ok(approval.from && approval.to, JSON.stringify(initial))
+  const allowed = await permissions("allow", approval)
+  assert.equal(allowed.grants.length, 1)
+  assert.equal((await read()).queue, undefined)
+  await assert.rejects(permissions("allow", approval))
+  await exercise(a, "liveApproval", discover, new RegExp(second))
   await host.stop()
   host = open()
   await host.start()
+  assert.deepEqual((await permissions()).grants, allowed.grants)
+  console.log("passed ordinary start, explicit approval, stale edit refusal and restart")
+  await exercise(a, "discovery", discover, new RegExp(second))
+  await exercise(a, "send", 'return await tools.mako.project_send(' + JSON.stringify({ to: second, topic: "image", kind: "evidence", text: "case413", clientKey: "once" }) + ')', /stored/)
+  await exercise(b, "receive", 'return await tools.mako.project_inbox({})', /case413/)
+  await exercise(b, "search", 'return await tools.mako.thread_search({thread:"project",query:["gamma413"]})', /gamma413/)
+  await exercise(b, "reverse", 'return await tools.mako.project_peers({query:"Tester"})', /peers/)
+  assert.ok(!replies.get("reverse").includes(first))
+  assert.deepEqual((await permissions("revoke", { revision: allowed.revision })).grants, [])
+  await assert.rejects(permissions("allow", approval))
+  await exercise(a, "revoked", discover, absent)
+  assert.ok(!replies.get("revoked").includes(second))
+  await host.stop()
+  config.project = workerProject
+  config.project.integration.queue = openQueue()
+  host = open()
+  await host.start()
   assert.deepEqual(roster(await read()), roster(record))
+  assert.deepEqual((await permissions()).grants, [])
   const archive = archived => call("thread-archive", { id: randomUUID(), target: { kind: "live", id: b }, archived })
   await archive(true)
   assert.deepEqual(roster(await read()), [first])
@@ -206,9 +241,9 @@ try {
     source("-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-qm", name)
     return source("rev-parse", "HEAD")
   }
-  const initial = commit("start", "initial\n")
+  const localBase = commit("start", "initial\n")
   const local = await provisionProjectQueue(service, dataRoot, folder, JSON.stringify({
-    projectId: record.projectId, threadId: first, scope: { localOnly: true }, base: initial,
+    projectId: record.projectId, threadId: first, scope: { localOnly: true }, base: localBase,
     publication: "local-integration-only", destination: "Render integration", test: "git-diff-check",
   }))
   const accepted = commit("edges", "edges\n")
@@ -225,6 +260,10 @@ try {
   host = open()
   await host.start()
   const landed = await receipt(accepted, "landed")
+  assert.deepEqual((await permissions()).grants, [])
+  await exercise(a, "queueOnly", discover, absent)
+  assert.ok(!replies.get("queueOnly").includes(second))
+  console.log("passed queue operation after revocation without restoring peer access")
   assert.ok(landed.evidence.some(item => item.summary.startsWith("git diff --check passed")))
   const tip = () => git("-C", local, "rev-parse", "integration")
   assert.equal(landed.queue.changes[0].commit, tip())
@@ -242,10 +281,14 @@ try {
   assert.deepEqual(reopened.evidence, failed.evidence)
   assert.deepEqual(reopened.queue, failed.queue)
   console.log("passed local queue restart without duplicate evidence")
+  process.exitCode = 0
+} catch (error) {
+  console.error(error)
+  process.exitCode = 1
 } finally {
   await host.stop()
   await service.close()
   await model.close()
 }
 // End the sealed host process after all hosts and their external resources have closed.
-process.exit(0)
+process.exit(process.exitCode)

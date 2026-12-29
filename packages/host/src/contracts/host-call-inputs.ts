@@ -5398,6 +5398,28 @@ const inputs = {
   "mako:project-identities": () => z.tuple([z.array(z.string())]),
   "mako:project-image": () => z.tuple([z.string()]),
   "mako:project-link": () => z.tuple([sharedInput10(), z.string()]),
+  "mako:project-mail": () =>
+    z.tuple([
+      z.union([
+        z.intersection(
+          z.object({ threadId: z.string() }),
+          z.object({ action: z.literal("read") })
+        ),
+        z.intersection(
+          z.object({ threadId: z.string() }),
+          z.object({
+            action: z.literal("allow"),
+            revision: z.string(),
+            from: z.string(),
+            to: z.string(),
+          })
+        ),
+        z.intersection(
+          z.object({ threadId: z.string() }),
+          z.object({ action: z.literal("revoke"), revision: z.string() })
+        ),
+      ]),
+    ]),
   "mako:project-peer": () => z.tuple([z.json(), z.json()]),
   "mako:project-settings": () => z.tuple([z.string()]),
   "mako:project-settings-save": () =>
@@ -7109,6 +7131,7 @@ const domains = /* @__PURE__ */ new Map<HostChannel, HostMethodDomain>([
   ["mako:project-identities", "conversations"],
   ["mako:project-image", "git"],
   ["mako:project-link", "conversations"],
+  ["mako:project-mail", "conversations"],
   ["mako:project-peer", "conversations"],
   ["mako:project-settings", "workspaces"],
   ["mako:project-settings-save", "workspaces"],
