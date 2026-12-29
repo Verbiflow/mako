@@ -18,7 +18,7 @@ import type { HostEvent } from "./contracts/host-events-boot.js"
 import { declareThreadMethods, IssueLinks, ISSUE_WATCH_EVERY_MS, type ThreadStore } from "./threads/index.js"
 import type { Control } from "./control/index.js"
 import { ControlSessions, SimulatorTools } from "./control/load.js"
-import { machinePeerLink, projectPeerLink, ProjectPeers, registerProjectPeers, CloudArchives, CloudConversations, CloudReturns, SessionPublisher, registerThreadHistoryTools, threadHistoryTools, registerAgentTools, KeylessCalls, AgentAnswerSchema, callThreadOf, ThreadMoveAnswerSchema, registerThreadTools, type Conversations, placeLink, machineLand } from "./conversations/index.js"
+import { projectPeerLink, ProjectPeers, registerProjectPeers, CloudArchives, CloudConversations, CloudReturns, SessionPublisher, registerThreadHistoryTools, threadHistoryTools, registerAgentTools, KeylessCalls, AgentAnswerSchema, callThreadOf, ThreadMoveAnswerSchema, registerThreadTools, type Conversations, placeLink, machineLand } from "./conversations/index.js"
 import { startConversationMcp, McpProxy, type MakoTools } from "./tools/index.js"
 import { AccountLandLeases, declareDiffCommentMethods, GitHubRateLimitError, githubApi, githubIssueSource, LandLeases, machinePullRequestsAs, readIssue, registerIssueTools } from "./git/index.js"
 import { MachineArtifacts, machineArtifactPlaces, registerShowTool, TurnMedia } from "./media/index.js"
@@ -296,9 +296,7 @@ export async function openConversationTools({ methods, deviceInventory, publicat
       return session ? { kind: "agent", session } : undefined
     },
   })
-  const machineContact = config.project?.peers?.machineContact
-  const project = !fixtureDesk && (!cloudMachine || machineContact) ? config.project : undefined
-  const side = cloudMachine ? "cloud" : "desktop"
+  const project = !fixtureDesk && !cloudMachine ? config.project : undefined
   const peers = project?.peers
   const mailbox = peers && new ProjectPeers(join(environment.dataRoot, "project-mail.sqlite"))
   if (mailbox) shell.stopping.register("project mail", () => mailbox.close())
@@ -306,22 +304,11 @@ export async function openConversationTools({ methods, deviceInventory, publicat
     if (!project || !peers || shell.stopping.signal.aborted ||
         apiRunOfConversation(conversation) || late.archivedHere?.(conversation) ||
         (!listing && sessionAccessTier(live.session(conversation)) !== "full")) return
-    const contact = machineContact?.grant
-    const runtime = cloudMachine && contact ? machineLink() : undefined
-    const owner = runtime && contact ? JSON.stringify([new URL(runtime.gatewayUrl).origin, contact.account]) : publicationOwner()
-    if (contact && (peers.placements || !("owner" in project.scope) || peers.enrollment !== contact.enrollment ||
-        project.projectId !== contact.project || Date.now() >= contact.expires ||
-        (cloudMachine ? runtime?.machine !== contact.cloud.machine : late.cloud?.projectAccount?.()?.device !== contact.desktop.device))) return
+    const owner = publicationOwner()
     if ("owner" in project.scope ? !owner || owner !== project.scope.owner : owner !== undefined) return
     const store = threads.store
     const placed = store?.journalPlacement(conversation)
     if (!placed || !peers.includes(placed.thread)) return
-    if (contact) {
-      const pin = contact[side]
-      if (pin.thread !== placed.thread || pin.session !== placed.session ||
-          !sessions.inventory()?.some(row => row.session === pin.session && row.thread === pin.thread && !row.move &&
-            row.generation === pin.generation && row.project?.identity === contact.project)) return
-    }
     if (peers.placements && peers.placements().find(p => p.thread === placed.thread)?.session !== placed.session) return
     const execution = store?.execution(placed.session)
     if (execution && execution.state !== "here") return
@@ -329,33 +316,7 @@ export async function openConversationTools({ methods, deviceInventory, publicat
   }
   const read = (thread: string) => opened.projectCoordination.read(thread)
   const canContact = (from: string, to: string) => !!peers && peers.includes(from) && peers.includes(to) && peers.canContact(from, to)
-  const machineLinkForPeers = mailbox && machineContact && !peers?.placements ? machinePeerLink(mailbox, {
-    side,
-    local: contact => {
-      const from = contact[contact.sender].thread
-      const to = contact[contact.sender === "desktop" ? "cloud" : "desktop"].thread
-      const row = sessions.inventory()?.find(item => item.session === contact[side].session)
-      return row && canContact(from, to) ? peerGrant(row.conversation) : undefined
-    },
-    post: async (path, ask, current) => {
-      if (cloudMachine) {
-        const runtime = machineLink()
-        if (!runtime || runtime.machine !== ask.contact.cloud.machine || !current()) throw new Error("access")
-        const reply = await fetch(new URL(path, runtime.gatewayUrl), {
-          method: "POST", redirect: "error", signal: AbortSignal.timeout(25_000),
-          headers: { authorization: "Bearer " + runtime.credential, "content-type": "application/json" },
-          body: JSON.stringify(ask),
-        })
-        if (runtime !== machineLink()) throw new Error("access")
-        return reply
-      }
-      const account = late.cloud?.projectAccount?.()
-      if (!account) throw new Error("access")
-      return account.machineContact(path, ask, current)
-    },
-  }, machineContact.grant) : undefined
-  if (machineLinkForPeers) machineContact?.bind(machineLinkForPeers.listen)
-  const link = machineLinkForPeers ?? (mailbox && peers?.placements && !machineContact && project && "owner" in project.scope && deviceTrust
+  const link = mailbox && peers?.placements && project && "owner" in project.scope && deviceTrust
     ? projectPeerLink(methods, mailbox, {
       account: () => late.cloud?.projectAccount?.(),
       trust: deviceTrust.trust,
@@ -367,7 +328,7 @@ export async function openConversationTools({ methods, deviceInventory, publicat
         if (row && threads.store?.journalPlacement(row.conversation)?.session === pin.session) return peerGrant(row.conversation)
         return undefined
       },
-    }) : undefined)
+    }) : undefined
   late.agentServers = await startConversationMcp(live, (bindingId, operation, signal, steps) => controlSessions.request(bindingId, operation, signal, steps), [
     ...workspaceMovers.agentTools,
     ...(issueLinks ? [(server, conversationId, conversation) => registerIssueTools(server, {
@@ -379,7 +340,7 @@ export async function openConversationTools({ methods, deviceInventory, publicat
       unlink: (thread, repository, number) => issueLinks.unlink(thread, repository, number),
     }, conversationId, conversation === undefined ? undefined : late.conversations?.agents?.toolRole(conversation))] satisfies MakoTools[] : []),
     (server, authorized, conversation) => {
-      if (!mailbox || !peers || !conversation || ((peers.placements || machineContact) && !link)) return
+      if (!mailbox || !peers || !conversation || (peers.placements && !link)) return
       // Providers may list tools before the first turn. Only a call needs the active binding.
       const grant = peerGrant(conversation, true)
       if (!grant) return
