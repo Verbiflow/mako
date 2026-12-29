@@ -51,7 +51,7 @@ export function AutomationsPane() {
     return () => window.removeEventListener("keydown", onKey)
   }, [route.kind])
   return (
-    <section data-automations={route.kind} aria-label="Automations" className="absolute inset-0 z-30 flex min-h-0 flex-col bg-surface">
+    <section data-automations={route.kind} aria-label="Automations" className="[--automation-gutter:clamp(1rem,2vw,2rem)] absolute inset-0 z-30 flex min-h-0 flex-col bg-surface">
       {route.kind === "list" ? <AutomationsList /> : route.kind === "detail" ? <AutomationPage key={`${route.project}#${route.id}`} project={route.project} id={route.id} /> : route.kind === "new" ? <NewPage project={route.project} /> : <AutomationEditor key={`${route.project}#${route.id ?? "new"}#${route.source}`} route={route} />}
       <AutomationReviewHost />
     </section>
@@ -453,7 +453,7 @@ function Templates({ open, onFold, project: asked }: { open: boolean; onFold: ((
   )
 }
 
-const TILE = "pressable flex min-w-0 flex-col items-start gap-1 px-3 py-2.5 text-left transition-colors duration-100 hover:bg-fill-hover disabled:opacity-50"
+const TILE = "pressable flex min-w-0 flex-col items-start gap-1 px-2 py-2.5 text-left transition-colors duration-100 hover:bg-fill-hover disabled:opacity-50"
 
 /** Describe it, blank, or a template: each says what it does and when it runs, a tone and never a box. */
 function TemplateGrid({ templates, project }: { templates: AutomationTemplate[] | null; project: string | undefined }) {
@@ -511,9 +511,9 @@ function NewPage({ project: asked }: { project?: string }) {
         title="New automation"
         toolbar={
           <ListToolbar>
-            <label className="flex h-7 items-center gap-1.5 px-2 text-label text-muted-foreground hover:bg-fill-hover">
+            <label className="flex h-7 min-w-0 items-center gap-1.5 px-2 text-label text-muted-foreground hover:bg-fill-hover">
               In
-              <select aria-label="Project" data-new-project className="bg-transparent text-label font-medium text-foreground focus:outline-none" value={chosen ?? ""} onChange={(event) => setProject(event.target.value)}>
+              <select aria-label="Project" data-new-project className="min-w-0 max-w-full bg-transparent text-label font-medium text-foreground focus:outline-none" value={chosen ?? ""} onChange={(event) => setProject(event.target.value)}>
                 {[...new Set([...(chosen ? [chosen] : []), ...projects])].map((each) => (
                   <option key={each} value={each}>
                     {projectName(each)}

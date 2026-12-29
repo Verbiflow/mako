@@ -133,3 +133,5 @@ const deliveryChange = automationForm(JSON_VALUE.parse({ ...AFTER, notificationD
 assert.ok(deliveryChange.sections.some(section => section.fields.some(field => field.label === "Notifications" && field.value === "Inbox and desktop" && field.mark !== "same")))
 assert.equal(cronOf(presetOf("23 */6 * * *")), "23 */6 * * *")
 assert.deepEqual(scheduleWords("23 */6 * * *", LA, NOW, LA), { text: `Every 6 hours from ${clockWords(0, 23)}` })
+const withFiles = automationForm(JSON_VALUE.parse({ ...AFTER, outputs: [{ name: "Summary", file: "report.txt" }] }), JSON_VALUE.parse(AFTER), { harnessLabel, now: NOW, zone: LA })
+assert.ok(withFiles.sections.some(section => section.fields.some(field => field.label === "Private account files" && field.value === "Summary (report.txt)" && field.mark === "added")))

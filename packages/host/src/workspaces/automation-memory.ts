@@ -28,7 +28,7 @@ async function infoOf(path: string) {
   }
 }
 
-async function read(path: string, recover = false) {
+export async function readPrivate(path: string, recover = false) {
   let info = await infoOf(path)
   if (!info) return undefined
   // An exclusive publish links the staged file into place before removing its staging name.
@@ -66,7 +66,7 @@ async function directory(folder: string, create: boolean) {
 
 /** Diagnostics run without a host and must also see a downgrade's inline notes. */
 export async function remembered(folder: string, project: string, id: string, legacy?: string): Promise<string> {
-  const file = await directory(folder, false) ? await read(memoryPath(folder, project, id)) : undefined
+  const file = await directory(folder, false) ? await readPrivate(memoryPath(folder, project, id)) : undefined
   if (!file) return legacy ?? ""
   return legacy && legacy !== file.text ? file.text + "\n" + legacy : file.text
 }
@@ -80,7 +80,7 @@ export async function archiveMemory(folder: string, project: string, id: string)
   })
 }
 
-function edit(current: string, find: string | undefined, text: string) {
+export function edit(current: string, find: string | undefined, text: string) {
   if (find === "") return current + text
   if (find === undefined) {
     if (current.length > PAGE) throw new Error("For multi-page memory supply find, or an empty find to append.")
@@ -108,14 +108,14 @@ export async function automationMemory(owner: MemoryOwner, input: AutomationRunI
   if (!await directory(folder, true)) throw new Error(conflict)
   return withFileLock(path + ".lock", async () => {
     owner.check?.()
-    let file = await read(path, true)
+    let file = await readPrivate(path, true)
     owner.check?.()
     const legacy = owner.legacy()
     if (legacy !== undefined) {
       if (file && file.text !== legacy.text) throw new Error("An older host changed inline notes. Reconcile state.json with the Markdown file before continuing.")
       if (!file) {
         await publishFile(path, valid(legacy.text), { ...PRIVATE, exclusive: true, modified: new Date(legacy.at), beforePlace: owner.check })
-        file = await read(path)
+        file = await readPrivate(path)
         if (file?.text !== legacy.text) throw new Error(conflict)
       }
       owner.check?.()
@@ -137,20 +137,24 @@ export async function automationMemory(owner: MemoryOwner, input: AutomationRunI
           if (before && stamp(lstatSync(path, { bigint: true })) !== before) throw new Error(conflict)
         },
       })
-      file = await read(path)
+      file = await readPrivate(path)
       if (file?.text !== next) throw new Error(conflict)
     } else if (input.text !== undefined || input.find !== undefined) {
       throw new Error("Read memory first. Use memory_edit with its revision to write.")
     }
     const text = file?.text ?? ""
-    if (!boundary(text, offset)) throw new Error("Use the next offset returned by memory.")
-    let end = Math.min(offset + PAGE, text.length)
-    if (!boundary(text, end)) end--
-    return { text: text.slice(offset, end), revision: revision(), total: text.length, ...(end < text.length && { next: end }), ...(file && { at: file.at }) }
+    return memoryPage(text, offset, revision(), file?.at)
   })
 }
 
 function valid(text: string): string {
   if (Buffer.from(text).toString() !== text) throw new Error("Automation memory requires valid Unicode.")
   return text
+}
+
+export function memoryPage(text: string, offset: number, revision: string, at?: number): AutomationMemoryPage {
+  if (!boundary(text, offset)) throw new Error("Use the next offset returned by memory.")
+  let end = Math.min(offset + PAGE, text.length)
+  if (!boundary(text, end)) end--
+  return { text: text.slice(offset, end), revision, total: text.length, ...(end < text.length && { next: end }), ...(at !== undefined && { at }) }
 }

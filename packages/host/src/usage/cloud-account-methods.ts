@@ -222,6 +222,9 @@ export interface CloudAccount {
   sendCloudCheckpointBundle?(checkpoint: Pick<MoveCheckpoint, "sha256" | "bytes">, file: string): Promise<{ sent: boolean }>
   keepCloudCheckpoint?(record: DeviceCheckpoint): Promise<DeviceCheckpointAnswer>
   /** What a Thread's turns make, kept by the account (`@mako/protocol/run-artifacts`): whether it keeps them, each file, each turn's manifest. */
+  outputHistory?: CloudAccounts["outputHistory"]
+  outputRead?: CloudAccounts["outputRead"]
+  outputKeep?: CloudAccounts["outputKeep"]
   artifactKeep?(thread: string, parent: string | undefined): Promise<ArtifactKeep>
   artifactBlob?(sha256: string, method: Parameters<ArtifactBlobRequest>[0], path: string, body?: ArtifactBlobBody): ReturnType<ArtifactBlobRequest>
   recordArtifacts?(manifest: ArtifactManifest): Promise<ArtifactRecordAnswer>
@@ -933,6 +936,9 @@ export function declareCloudAccountMethods(methods: MethodTable & Pick<HostMetho
     readDeviceCheckpoint: (sha256, file) => cloud.readDeviceCheckpoint(sha256, file),
     sendCloudCheckpointBundle: (checkpoint, file) => cloud.sendCloudCheckpointBundle(checkpoint, file),
     keepCloudCheckpoint: (record) => cloud.keepCloudCheckpoint(record),
+    outputHistory: (series) => cloud.outputHistory(series),
+    outputRead: (series, revision) => cloud.outputRead(series, revision),
+    outputKeep: (write) => cloud.outputKeep(write),
     artifactKeep: (thread, parent) => cloud.artifactKeep(thread, parent),
     artifactBlob: (sha256, method, path, body) => cloud.artifactBlob(sha256, method, path, body),
     recordArtifacts: (manifest) => cloud.recordArtifacts(manifest),
@@ -1056,6 +1062,7 @@ export function declareCloudAccountMethods(methods: MethodTable & Pick<HostMetho
       runs: (after) => cloud.automationRuns(after),
       claim: (input) => cloud.claimAutomationRun(input),
       decline: (input) => cloud.declineAutomationRun(input),
+      notebook: () => cloud.notebookAccount(),
       hook: (input) => cloud.automationHook(input),
       pulls: () => cloud.automationPulls(),
       reportPulls: (pulls) => cloud.reportAutomationPulls(pulls),

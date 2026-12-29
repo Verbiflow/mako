@@ -1,3 +1,4 @@
+import { AutomationOutputs } from "./media/index.js"
 import { ApiRunStarts, declareApiRunMethods, turnKey } from "./conversations/index.js"
 import { apiRunUnreachable } from "@mako/protocol/device-runs"
 import { cloneableRemote } from "./contracts/place-checkout.js"
@@ -90,7 +91,20 @@ export function openAutomations({ native, runs, config, fixtureDesk, automations
   const userAutomations = config.machineAgentFd === undefined && !fixtureDesk ? new UserAutomations(automationsFolder, { timezone: () => Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC" }) : undefined
   const automationFolder = (project: string) => (isUserAutomations(project) ? join(chatsRoot(), "Automations") : project)
   const tidySources = { threads, live, native, emit, automationStore }
+  if (userAutomations) automationStore.notebooks.source = {
+    account: () => late.cloud?.automations?.notebook?.(),
+    portable: async project => isUserAutomations(project) ? USER_AUTOMATIONS : accountProject(project),
+  }
   const workspaceAutomations = new Automations({
+    outputs: new AutomationOutputs({
+      folder: join(automationsFolder, "pending-outputs"),
+      cloud: () => late.cloud,
+      project: async project => isUserAutomations(project) ? USER_AUTOMATIONS : accountProject(project),
+      data: conversation => {
+        const thread = threads.store?.journalPlacement(conversation)?.thread
+        return workspaces.environments?.launchedWith(conversation)?.threadDataDir ?? (thread && workspaces.threadData?.path(thread))
+      },
+    }),
     store: automationStore,
     machineHost: config.machineAgentFd !== undefined,
     ...(userAutomations && { user: userAutomations }),
@@ -161,7 +175,7 @@ export function openAutomations({ native, runs, config, fixtureDesk, automations
           if (command.includes("loose-ends")) {
             // GitHub is read for what waits on the Threads' own pull requests, within its day's budget and conditionally.
             const ownPulls = workspaces.worktrees ? new Set(workspaces.worktrees.pullsHeld().map((each) => each.worktree)) : undefined
-            const { reading, printed } = await readLooseEndsGate({ userRoot: environment.userRoot, dataRoot: environment.dataRoot, now, ...(ownPulls && { ownPulls }) }, refOf)
+            const { reading, printed } = await readLooseEndsGate({ memory: await workspaceAutomations.looseEndsMemory(), userRoot: environment.userRoot, dataRoot: environment.dataRoot, now, ...(ownPulls && { ownPulls }) }, refOf)
             // What it asked GitHub, as counts only: a budget can be read from the log.
             if (reading.github) hostLog("automations", "loose ends read GitHub", reading.github)
             return { exit: reading.items.length ? 0 : 1, stdout: JSON.stringify(printed), stderr: "" }

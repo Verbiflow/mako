@@ -1,3 +1,4 @@
+import type { NotebookAccount } from "./automation-notebooks.js"
 import { createHash } from "node:crypto"
 import { type AutomationSwitch, type ExternalClaim, type ExternalDecision, CloudAutomationSchema, whenAwayWord, type AccountPull, type CloudAutomation, type CloudClaim, type CloudHook, type CloudRun, type CloudTrigger, type PullClaim, type PullClaimAnswer, type ReportedPull, type StandingSwitch } from "@mako/protocol/automations-cloud"
 import { hostLog, hostWarn } from "../base/host-log.js"
@@ -57,6 +58,7 @@ const ISSUES_EVERY_MS = 5 * 60_000
 
 /** The account's automations calls, through this Mac's device sign-in (`CloudAccount`). */
 export interface AutomationCloudApi {
+  notebook?(): NotebookAccount | undefined
   deviceId(): Promise<string | undefined>
   accountId?(): string | undefined
   decide?(input: ExternalDecision): Promise<CloudRun | undefined>

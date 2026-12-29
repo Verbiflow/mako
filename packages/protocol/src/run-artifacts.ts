@@ -319,3 +319,29 @@ export function artifactParts(bytes: number): number {
 export function artifactsFit(used: ArtifactUse, bytes: number, files: number): boolean {
   return used.bytes + bytes <= ARTIFACT_RUN_MAX_BYTES && used.files + files <= ARTIFACT_RUN_MAX_FILES
 }
+
+/** Private, device-authenticated revisions. Only the blob pool is shared with Thread artifacts. */
+export const OUTPUTS_PATH = "/v1/artifacts/outputs"
+export const OUTPUT_MAX_BYTES = 4 * 1024 ** 2
+export const OUTPUT_HISTORY = 100
+export const OutputSeriesSchema = z.string().regex(/^[a-f0-9]{64}$/)
+export const OutputSelectionSchema = z.strictObject({
+  name: z.string().trim().min(1).max(80),
+  file: z.string().max(120).regex(/^[a-z0-9](?:[a-z0-9._-]*[a-z0-9_-])?$/i)
+    .refine(file => !/^(con|prn|aux|nul|com[0-9]|lpt[0-9])(\.|$)/i.test(file)),
+})
+export const OutputWriteSchema = OutputSelectionSchema.extend({
+  series: OutputSeriesSchema,
+  occurrence: z.string().min(1).max(200),
+  at: z.number().int().nonnegative(),
+  sha256: OutputSeriesSchema,
+  bytes: z.number().int().positive().max(OUTPUT_MAX_BYTES),
+})
+export const OutputRevisionSchema = OutputWriteSchema.extend({ revision: z.number().int().positive() })
+export const OutputReceiptSchema = z.lazy(() => z.discriminatedUnion("state", [
+  OutputRevisionSchema.extend({ state: z.literal("kept") }),
+  z.strictObject({ state: z.literal("error"), why: z.enum(["account-cap", "conflict", "expired", "missing"]) }),
+]))
+export type OutputWrite = z.infer<typeof OutputWriteSchema>
+export type OutputRevision = z.infer<typeof OutputRevisionSchema>
+export type OutputReceipt = z.infer<typeof OutputReceiptSchema>

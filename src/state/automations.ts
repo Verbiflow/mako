@@ -4,6 +4,7 @@ import { toast } from "sonner"
 import { inboxView } from "@/state/inbox-view"
 import { z } from "zod"
 import type {
+  NotebookAction,
   AutomationDefinition,
   AutomationDraft,
   AutomationElsewhere,
@@ -15,7 +16,7 @@ import type {
   AutomationTemplate,
   AutomationView,
 } from "@mako/host/contracts/automations"
-import { automationNotice, automationFingerprint, awayOrderOf, isApproved } from "@mako/host/contracts/automations"
+import { AUTOMATION_RUNS_KEPT, automationNotice, automationFingerprint, awayOrderOf, isApproved } from "@mako/host/contracts/automations"
 import type { AwayStep } from "@mako/protocol/automations-cloud"
 import { PlaceSchema } from "@mako/host/contracts/agents"
 import type { JsonValue } from "@mako/host/contracts/json"
@@ -245,6 +246,9 @@ export function reviewChange(request: Omit<AutomationReview, "answer" | "anchor"
 let loading: Promise<void> | null = null
 
 export const automations = {
+  notebook(project: string, id: string, fingerprint: string, action: NotebookAction, token?: string) {
+    return getMako().automationNotebook(project, id, fingerprint, action, token)
+  },
   /** Every project's reading; once, unless `force`. */
   load(force = false): Promise<void> {
     if (!hasBridge()) return Promise.resolve()
@@ -265,12 +269,13 @@ export const automations = {
     return loading
   },
 
-  async loadRuns(project: string, id: string, limit = 50): Promise<void> {
-    if (!hasBridge()) return
+  async loadRuns(project: string, id: string, limit = AUTOMATION_RUNS_KEPT): Promise<boolean> {
+    if (!hasBridge()) return false
     const runs = await getMako().automationRuns(project, id, limit).catch(() => null)
-    if (!runs) return
+    if (!runs) return false
     const state = automationsStore.get()
     automationsStore.set({ runs: { ...state.runs, [runsKey(project, id)]: runs }, byConversation: indexRuns(state.byConversation, runs) })
+    return true
   },
 
   async loadTemplates(): Promise<AutomationTemplate[]> {

@@ -1,3 +1,4 @@
+import { notebookPath, NotebookAnswerSchema, type NotebookChange } from "@mako/protocol/automation-notebooks"
 import { DisplayWatches } from "./display-watches.js"
 import { deviceSignInsPath, DeviceSignInsReadSchema, type DeviceSignInsRead, type DeviceSignInsWrite } from "@mako/protocol/device-sign-ins"
 import { RETAINED_HISTORY_PATH, RetainedAnswerSchema, type RetainedRequest } from "@mako/protocol/retained-history"
@@ -49,7 +50,7 @@ import { sameWaiting, WaitingInputSchema, WaitingMessageSchema, type WaitingInpu
 import type { SessionPublishing } from "./machine-runtime.js"
 import { ContinueStateSchema, type ContinueState } from "@mako/protocol/continues"
 import { SHARES_PATH, ShareListSchema, ShareListingSchema, sharePath, type ShareAudience, type ShareListing } from "@mako/protocol/shares"
-import { artifactBlobPath, artifactKeepQuery, ArtifactKeepSchema, ArtifactRecordAnswerSchema, threadArtifactsPath, type ArtifactKeep, type ArtifactManifest, type ArtifactRecordAnswer } from "@mako/protocol/run-artifacts"
+import { OUTPUTS_PATH, OUTPUT_MAX_BYTES, OUTPUT_HISTORY, OutputSeriesSchema, OutputRevisionSchema, OutputReceiptSchema, type OutputWrite, artifactBlobPath, artifactKeepQuery, ArtifactKeepSchema, ArtifactRecordAnswerSchema, threadArtifactsPath, type ArtifactKeep, type ArtifactManifest, type ArtifactRecordAnswer } from "@mako/protocol/run-artifacts"
 import type { ArtifactBlobBody, ArtifactBlobRequest } from "../contracts/artifact-blobs.js"
 import { checkpointPolicyPath, CheckpointPolicySchema, DeviceCheckpointAnswerSchema, deviceCheckpointBundlePath, DeviceCheckpointListSchema, deviceCheckpointPath, deviceCheckpointsPath, type DeviceCheckpoint, type DeviceCheckpointAnswer, type DeviceCheckpointList } from "@mako/protocol/device-checkpoints"
 import { OwnerAnswerSchema, OwnerAskSchema, QuietAnswerSchema, QuietNoteSchema, type OwnerAnswer, type OwnerAsk, type QuietAnswer, type QuietNote } from "@mako/protocol/handoff"
@@ -165,6 +166,8 @@ import { askDirectRoutes } from "../contracts/direct-routes.js"
 import { GitHubCloudAccountAnswerSchema, GitHubDevicePollSchema, GitHubDeviceStartSchema, type GitHubCloudAccount, type GitHubDisconnect, type GitHubDisconnectResult, type GitHubDevicePoll, type GitHubDeviceStart } from "../contracts/github-sign-in.js"
 
 /** The account's pull request records, each read on its own so one this build can't read is passed over. */
+const OutputHistorySchema = z.lazy(() => z.array(OutputRevisionSchema).max(OUTPUT_HISTORY))
+const OutputNumberSchema = z.number().int().positive()
 const PullsPageSchema = z.lazy(() => z.object({ pulls: z.array(z.unknown()) }).loose())
 
 /** How long a browser sign-in may take; the cloud's sign-in request lasts as long. */
@@ -1538,6 +1541,28 @@ export class CloudAccounts {
     }
   }
 
+  /** A notebook exchange stays bound to its original desktop enrollment. */
+  notebookAccount() {
+    const scope = this.#enrollment
+    if (!scope || this.#gone(scope) || this.#closed) return
+    const check = () => {
+      this.#checkEnrollment(scope)
+      if (this.#closed) throw new Removed()
+    }
+    return {
+      owner: JSON.stringify([scope.cloud, scope.account]),
+      enrollment: JSON.stringify([scope.device, scope.createdAt]),
+      check,
+      exchange: async (key: string, change?: NotebookChange, current?: () => void) => {
+        check()
+        const response = await this.#call("automations.notebook", change ? "PUT" : "GET", notebookPath(scope.account, key), change, false, [], undefined, scope, current)
+        const answer = NotebookAnswerSchema.parse(await response.json())
+        check()
+        return answer
+      },
+    }
+  }
+
   /** The owner of local rule files and the device that may send their edits. */
   rulesScope(): AccountEventScope | undefined {
     return this.#stored && !this.#closed ? eventScope(this.#stored) : undefined
@@ -1884,6 +1909,24 @@ export class CloudAccounts {
     return this.#sendCheckpointAt(deviceCheckpointBundlePath(await this.#ownDevice(), checkpoint.sha256), checkpoint, file, undefined, "checkpoints.bundle")
   }
 
+  async outputHistory(series: string) {
+    const response = await this.#call("artifacts.keep", "GET", `${OUTPUTS_PATH}/${OutputSeriesSchema.parse(series)}`)
+    return OutputHistorySchema.parse(await response.json())
+  }
+
+  async outputRead(series: string, revision: number): Promise<string> {
+    const response = await this.#call("artifacts.blob", "GET", `${OUTPUTS_PATH}/${OutputSeriesSchema.parse(series)}/${OutputNumberSchema.parse(revision)}`)
+    const bytes = Buffer.from(await response.arrayBuffer())
+    if (bytes.length > OUTPUT_MAX_BYTES || createHash("sha256").update(bytes).digest("hex") !== response.headers.get("x-output-sha256"))
+      throw new Error("The output did not match its receipt.")
+    return bytes.toString("base64")
+  }
+
+  async outputKeep(write: OutputWrite) {
+    const response = await this.#call("artifacts.record", "PUT", OUTPUTS_PATH, write)
+    return OutputReceiptSchema.parse(await response.json())
+  }
+
   /**
    * Whether one of this device's Threads keeps what its turns make (`@mako/protocol/run-artifacts`); `parent`, the
    * Thread that started it if it's a Fin, whose run its artifacts belong to.
@@ -1943,7 +1986,8 @@ export class CloudAccounts {
    */
   async artifactBlob(sha256: string, method: Parameters<ArtifactBlobRequest>[0], path: string, body?: ArtifactBlobBody): Promise<CloudResponse> {
     const sent = !body ? undefined : "json" in body ? { bytes: body.json.bytes } : new FileBody(body.file, body.bytes, undefined, { start: body.start, ...(body.headers && { headers: body.headers }) })
-    return this.#againOn5xx(() => this.#call("artifacts.blob", method, `${artifactBlobPath(sha256)}${path}`, sent, false, "any"))
+    const scope = this.#enrollment
+    return this.#againOn5xx(() => this.#call("artifacts.blob", method, `${artifactBlobPath(sha256)}${path}`, sent, false, "any", undefined, scope))
   }
 
   /** A turn's manifest, once its files are sent: what the account keeps, lacks and skipped. */
@@ -3062,9 +3106,9 @@ export class CloudAccounts {
    * A call as this Mac; a status in `answers` (any, for `"any"`) is an answer to read, not a refusal. `correlationId`:
    * the one a caller keeps, else a fresh one.
    */
-  async #call(route: CloudRoute, method: CloudRequest["method"], path: string, body?: JsonValue | FileBody | Question, retried = false, answers: readonly number[] | "any" = [], correlationId?: string, original?: AccountEventScope): Promise<CloudResponse> {
+  async #call(route: CloudRoute, method: CloudRequest["method"], path: string, body?: JsonValue | FileBody | Question, retried = false, answers: readonly number[] | "any" = [], correlationId?: string, original?: AccountEventScope, beforeDispatch?: () => void): Promise<CloudResponse> {
     // Bind the first dispatch and its retry before token acquisition can yield to another sign-in.
-    const checkReply = route.startsWith("variables.") || route.startsWith("github-account.") || route.startsWith("sign-ins.") || route === "rules.read" || route === "rules.write" || route === "sessions.list" || route === "sessions.retained" || route.startsWith("messages.")
+    const checkReply = route === "automations.notebook" || route.startsWith("artifacts.") || route.startsWith("variables.") || route.startsWith("github-account.") || route.startsWith("sign-ins.") || route === "rules.read" || route === "rules.write" || route === "sessions.list" || route === "sessions.retained" || route.startsWith("messages.")
     const guarded = checkReply || finAdmission(route) || path === ACCOUNT_USAGE_PATH
     const scope = original ?? (guarded ? this.#enrollment : undefined)
     if (guarded && (!scope || this.#closed)) throw new Removed()
@@ -3095,6 +3139,7 @@ export class CloudAccounts {
       init.body = JSON.stringify(body instanceof Question ? body.json : body)
     }
     if (body instanceof Question || ((method === "GET" || method === "HEAD") && body === undefined)) init.reads = true
+    beforeDispatch?.()
     const response = await this.#fetch(route, new URL(path, this.#require()), init, correlationId, answers === "any" ? [] : answers, scope)
     // An answer dropped here is never read: its body is let go at once, so it holds no connection (a list on a slow
     // link answered after a sign-out kept its socket paused, and the pool's close waiting on it).
@@ -3111,7 +3156,7 @@ export class CloudAccounts {
       letGo(response)
       this.#checkEnrollment(scope)
       if (this.#token?.token === token) this.#token = undefined
-      return this.#call(route, method, path, body, true, answers, correlationId, scope)
+      return this.#call(route, method, path, body, true, answers, correlationId, scope, beforeDispatch)
     }
     if (!response.ok && answers !== "any" && !answers.includes(response.status)) {
       const document = await response.json().catch(() => undefined)

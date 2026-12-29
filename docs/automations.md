@@ -4,6 +4,8 @@ This page holds prompt-driven recurring work run as Threads. It was a section of
 
 ## Automations
 
+The list, templates, editor and automation details start at the same left gutter on a wide desk. Run comparisons can use the full page width while the brief and editor stay narrower.
+
 An automation is a stored `agents_start` plus triggers (`contracts/automations.ts`): its brief, start (harness,
 model, access, place, worktree with a branch template), `thread: new|standing`, triggers (`schedule` with a
 timezone, `commit`, `manual` here; GitHub, Slack, Linear, Sentry and webhook ones the cloud fires once it registers
@@ -475,3 +477,19 @@ A missing or expensive model defers uncertain cases without reloading their hist
 `npx tsx scripts/test-tidy-finished-work.ts` for a disposable evaluation with simulated prior reviews and a fake model.
 Run `npx tsx scripts/test-tidy-scheduler.ts` to drive the scheduler and a temporary SQLite decision store through
 catch-up, dismissal, restart, held work and new activity. Only the model and conversation input are scripted.
+
+## Private output history
+
+To keep a file after a successful local run, include `"outputs": [{"name":"Daily report","file":"daily.html"}]` in the definition and review the change before approving it. Select one to four uniquely named files. Use a new Thread here with no fallback. Each run writes fresh, self-contained files directly in `MAKO_THREAD_DATA_DIR`. Use simple filenames, up to 120 characters, with letters, numbers, dots, hyphens and underscores. A file must be nonempty and at most 4 MiB. Links, folders, linked stylesheets and other unselected files are excluded. A standalone HTML report needs its styles inline.
+
+This requires a signed-in account and a project identity. A run may complete while its outputs are still pending. Mako saves the selected copies before archiving and resumes on its regular automation check when the same account reconnects. At 64 pending files a new selection reports an error. Missing or rejected files have their own error. Check history before generating a replacement.
+
+The account numbers accepted outputs across the automation and retains its last 100 revisions, including repeated content. Match by name to compare versions. A delayed output older than the retired history can expire. The history is private across the account's devices. Keeping it does not turn on Thread sharing or general artifact collection. Sharing a Thread separately can still expose files shown there.
+
+### Reviewing a run
+
+Open an automation’s **Runs** to see its most recent 100 records on this device, including account runs already synced here. **Results only** hides runs without a report, final reply or selected file. **Review result** opens the recorded text even if the Thread is archived. Compare it with the preceding available result or download it as plain text. This exports only the report and reply. Gate context and the rest of the conversation stay out of the download.
+
+**Check account files** fetches the account’s recent file records on demand. Files from the same occurrence appear together. Expand **Account files without a run here** for earlier or other-device files whose run record is missing. Revision numbers cover all file names. Compare uses the previous available revision with the same name in the same series. Open displays UTF-8 source up to 128 KiB and 1,000 lines, including HTML as text. Download retrieves the selected revision, including binary files. An older local receipt can outlive the file in the account.
+
+Review never creates a link. A live Thread link covers the conversation and its files, including future updates. It cannot pin a single file version or collect comments tied to that version.

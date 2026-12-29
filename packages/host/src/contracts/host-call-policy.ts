@@ -410,6 +410,8 @@ const reads = [
   "mako:automations-read",
   "mako:config-proposal",
   "mako:automations-runs",
+  "mako:automations-outputs",
+  "mako:automations-output",
   "mako:automations-draft",
   "mako:automations-templates",
   "mako:automations-run-of",

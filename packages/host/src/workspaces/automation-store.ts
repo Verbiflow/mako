@@ -1,3 +1,4 @@
+import { AutomationNotebooks } from "./automation-notebooks.js"
 import { createHash, randomUUID } from "node:crypto"
 import { copyFile, readdir, readFile, rm } from "node:fs/promises"
 import { dirname, join } from "node:path"
@@ -288,7 +289,7 @@ export function mergeRuns(file: readonly AutomationRun[], inline: readonly Autom
   const read = new Set(inline.map((run) => run.occurrence))
   // The older build's order first, so runs of the same moment keep it; the sort is stable.
   const runs = [...inline.map((run) => ({ ...inFile.get(run.occurrence), ...run })), ...file.filter((run) => !read.has(run.occurrence))].sort((a, b) => b.at - a.at)
-  return runs.filter((run, index) => index < AUTOMATION_RUNS_KEPT || run.status === "fired" || run.status === "queued" || (run.external && run.external.request.reply.state !== "confirmed"))
+  return runs.filter((run, index) => index < AUTOMATION_RUNS_KEPT || run.outputs?.some(output => output.state === "pending") || run.status === "fired" || run.status === "queued" || (run.external && run.external.request.reply.state !== "confirmed"))
 }
 
 /**
@@ -334,6 +335,7 @@ const PROPOSALS_KEPT = 200
 export class AutomationStore {
   readonly #path: string
   /** A revision from another device or host lifetime can never authorize an edit here. */
+  readonly notebooks: AutomationNotebooks
   readonly #memoryScope = randomUUID()
   readonly #runsFolder: string
   #state: State = { version: 1, projects: {}, proposals: [], cloud: { cursor: 0, registrations: [] } }
@@ -349,6 +351,7 @@ export class AutomationStore {
   #unreadable = false
 
   constructor(folder: string) {
+    this.notebooks = new AutomationNotebooks(folder)
     this.#path = join(folder, "state.json")
     this.#runsFolder = join(folder, RUNS_FOLDER)
   }
@@ -479,6 +482,7 @@ export class AutomationStore {
       if (entry.local.memory) await this.memory(project, id, "retire", { action: "memory" })
       await this.save(true)
     }
+    await this.notebooks.retire(project, id)
     await archiveMemory(dirname(this.#path), project, id)
   }
 
@@ -578,7 +582,7 @@ export class AutomationStore {
     const others = entry.runs.filter((each) => each.occurrence !== run.occurrence)
     const was = entry.runs.find((each) => each.occurrence === run.occurrence)
     // A burst of skips must not discard the Fin whose terminal receipt still needs to reach the account.
-    const dropped = !was ? entry.runs.slice(AUTOMATION_RUNS_KEPT - 1).filter(each => !each.external || each.external.request.reply.state === "confirmed") : []
+    const dropped = !was ? entry.runs.slice(AUTOMATION_RUNS_KEPT - 1).filter(each => !each.outputs?.some(output => output.state === "pending") && (!each.external || each.external.request.reply.state === "confirmed")) : []
     entry.runs = !was ? [run, ...others.filter(each => !dropped.includes(each))] : entry.runs.map((each) => (each.occurrence === run.occurrence ? run : each))
     this.#runsChanged.add(runsKey(run.project, run.automation))
     if (!this.#byConversation) return

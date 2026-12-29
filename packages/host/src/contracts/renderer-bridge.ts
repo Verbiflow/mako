@@ -145,7 +145,7 @@ import type { TelemetryChoice, TelemetryState } from "./telemetry.js"
 import type { HarnessUpdateInfo } from "./harness-updates.js"
 import type { UsageSummary } from "./automations-usage-updates.js"
 import type { UpdateState } from "./update-state.js"
-import type { AutomationDraft, AutomationElsewhere, AutomationHook, AutomationProjectReading, AutomationProposal, AutomationRun, AutomationRunNowResult, AutomationRunOf, AutomationsReading, AutomationTemplate } from "./automations.js"
+import type { NotebookAction, NotebookReview, AutomationDraft, AutomationOutput, AutomationElsewhere, AutomationHook, AutomationProjectReading, AutomationProposal, AutomationRun, AutomationRunNowResult, AutomationRunOf, AutomationsReading, AutomationTemplate } from "./automations.js"
 import type { ConfigProposalView, ProposalKind } from "./config-proposals.js"
 import type { Entry, ModelInfo, SessionState, SessionSummary, Thread, ThreadFileContext, ThreadPage, ThreadRef, ThreadRunState, ThinkingLevel } from "./conversation-session.js"
 import type { StorageBudgetSettings, StorageReport } from "./storage.js"
@@ -1377,6 +1377,8 @@ export function createMakoBridge(transport: BridgeTransport) {
     usage: () => invokeTrustedHost<UsageSummary>("mako:usage"),
     /** `contracts/automations.ts`: one project's automations, or every project's. */
     automations: (project?: string) => invokeTrustedHost<AutomationsReading>("mako:automations-read", project),
+    automationOutputs: (project: string, id: string) => invokeTrustedHost<AutomationOutput[]>("mako:automations-outputs", project, id),
+    automationOutput: (series: string, revision: number) => invokeTrustedHost<string>("mako:automations-output", series, revision),
     automationRuns: (project: string, id?: string, limit?: number) => invokeTrustedHost<AutomationRun[]>("mako:automations-runs", project, id, limit),
     /** The person's own edit, applied at once; `replaces` is the id it had, when renamed. */
     saveAutomation: (project: string, definition: JsonValue, replaces?: string, approve?: string) => invokeTrustedHost<AutomationProjectReading>("mako:automations-save", project, definition, replaces, approve),
@@ -1396,6 +1398,7 @@ export function createMakoBridge(transport: BridgeTransport) {
     /** The run a Thread is, by its conversation, however old: for "Run of <name>"; null for a Thread no automation started. */
     automationRunOf: (conversation: string) => invokeTrustedHost<AutomationRunOf | null>("mako:automations-run-of", conversation),
     /** A webhook for an automation's trigger, made in the account or its secret rotated: the secret is shown this once. */
+    automationNotebook: (project: string, id: string, fingerprint: string, action: NotebookAction, token?: string) => invokeTrustedHost<NotebookReview>("mako:automations-notebook", project, id, fingerprint, action, token),
     automationHook: (name: string, provider?: AutomationHook["provider"], rotate?: boolean, secret?: string) => invokeTrustedHost<AutomationHook>("mako:automations-hook", name, provider, rotate, secret),
 
     lifecycleState: () =>

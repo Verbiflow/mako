@@ -52,3 +52,33 @@ New hosts refuse legacy blind writes. Refresh the tool listing and read the revi
 A revision belongs to one host lifetime, automation, run request and file snapshot. Host writers serialize
 on a per-file lock. They sync staged bytes and atomically publish them, then sync the directory where supported.
 See `scripts/test-automation-defaults.ts` and `scripts/test-published-files.ts`.
+
+## Optional account notebook
+
+On the automation page, open **Notebook** and choose **Review notebook sync**. Each desktop chooses
+independently. **Start empty** leaves existing files alone. **Import local notes** sends the reviewed
+text, including any separate inline notes, only if the preview still matches. Check for secrets first.
+**Use account copy** links a second desktop without uploading its notes. **Use local notes** returns
+to the original device file. Neither disabling a schedule nor removing it deletes the account copy.
+
+Account notebooks are private to a personal account and keyed by portable project identity (including
+the subfolder) or personal scope, and the automation ID. A link also records the desktop enrollment,
+approved definition and notebook generation. Changes require review. A device-only folder has no portable
+notebook. Tidy finished work has none either. Its decisions and evidence never come from this feature.
+Cloud runs and older builds cannot use account notebooks. Older builds keep working with local notes.
+
+Account text is limited to 64 KiB (65,536 UTF-8 bytes). Review shows each copy’s byte count.
+In the editor, **Check notebook size** shows the saved automation’s counts without displaying its text or changing sync.
+An oversized local file stays intact. You can start empty or shorten it before importing.
+Account reads and edits report the space left in the whole notebook as `remainingBytes`.
+Local files have no new size limit. A linked run needs a
+fresh read and uses the same paged tool. Text it reads can reach the model and remain in Thread history.
+When offline or signed out, linked runs cannot fall back to device notes. Reconnect and refresh before
+editing or forgetting. After a concurrent edit, review both versions and choose which to keep.
+
+The private profile folder `automations/notebooks-v1` stores link records and unresolved edits. A write
+records its operation ID and base revision before sending. If the reply is lost, the next access checks
+the receipt and fences any late request, without resending the edit. Forget removes the account body,
+advances the revision and blocks the old generation. Other desktops check on their next access.
+Forget cannot erase local files, retired copies, backups or past Thread history. A new account notebook
+needs a fresh choice on every desktop.

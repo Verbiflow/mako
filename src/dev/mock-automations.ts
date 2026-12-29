@@ -17,10 +17,13 @@ import {
   type AutomationDraft,
   type AutomationElsewhere,
   type AutomationHook,
+  type NotebookAction,
+  type NotebookReview,
   type AutomationRunOf,
   type AutomationLocal,
   type AutomationProjectReading,
   type AutomationProposal,
+  type AutomationOutput,
   type AutomationRun,
   type AutomationRunNowResult,
   type AutomationsReading,
@@ -397,11 +400,21 @@ export function mockAutomations(emit: (event: HostEvent) => void) {
     }))
     locals.set("tidy-finished-work", local({ enabled: false }))
   }
+  const key = (project: string, id: string) => `${project}\u0000${id}`
   const runs = seedRuns()
+  const reports = ["Failed suites: 5", "Failed suites: 3", "Failed suites: 1"]
+  const series = "a".repeat(64)
+  const triage = runs[key(AUTOMATION_PROJECTS.mako, "nightly-ci-triage")]!.filter(each => each.result)
+  const files = reports.map((source, index): AutomationOutput => {
+    const entry = index ? triage[2 - index] : undefined
+    const file: AutomationOutput = { name: "CI report", file: "report.txt", series, revision: index + 1, bytes: source.length, state: "kept", occurrence: entry?.occurrence ?? "earlier", at: entry?.at ?? NOW - 15 * DAY }
+    if (entry) entry.outputs = [file]
+    return file
+  })
   const proposals = proposalsSeed()
   let elsewhere: AutomationElsewhere[] = [{ key: "device:studio/4f1c", id: "photo-backup", name: "Check the photo backup", on: true, home: "Studio" }]
+  const notebooks = new Map<string, string>()
   const hooks = new Map<string, { provider: AutomationHook["provider"]; url: string }>()
-  const key = (project: string, id: string) => `${project}\u0000${id}`
 
   const view = (project: string, each: AutomationDefinition): AutomationView => {
     const held = runs[key(project, each.id)] ?? []
@@ -474,6 +487,12 @@ export function mockAutomations(emit: (event: HostEvent) => void) {
         elsewhere = elsewhere.map((each) => (each.key === key && each.id === id ? { key, id, name: each.name, on: enabled, ...(each.home && { home: each.home }) } : each))
         emit({ type: "automations-elsewhere", elsewhere })
         return elsewhere
+      },
+      automationOutputs: async (project: string, id: string) => project === AUTOMATION_PROJECTS.mako && id === "nightly-ci-triage" ? files : [],
+      automationOutput: async (requested: string, revision: number) => {
+        const source = reports[revision - 1]
+        if (requested !== series || !source) throw new Error("No such file")
+        return btoa(source)
       },
       automationRuns: async (project: string, id?: string, limit = 50): Promise<AutomationRun[]> =>
         (id ? (runs[key(project, id)] ?? []) : Object.entries(runs).filter(([each]) => each.startsWith(`${project}\u0000`)).flatMap(([, list]) => list)).slice(0, limit),
@@ -560,6 +579,13 @@ export function mockAutomations(emit: (event: HostEvent) => void) {
         if (!found) return null
         const name = Object.values(definitions).flat().find((each) => each.id === found.automation)?.name ?? found.automation
         return { project: found.project, id: found.automation, occurrence: found.occurrence, name }
+      },
+      automationNotebook: async (project: string, id: string, _fingerprint: string, action: NotebookAction): Promise<NotebookReview> => {
+        const key = JSON.stringify([project, id])
+        const local = "## Follow-up\nCheck the next weekly report."
+        if (action === "empty" || action === "import") notebooks.set(key, action === "empty" ? "" : local)
+        if (action === "forget" || action === "local") notebooks.delete(key)
+        return { status: notebooks.has(key) ? "synced" : "local", local, remote: notebooks.get(key), revision: notebooks.size, token: "review" }
       },
       automationHook: async (name: string, provider: AutomationHook["provider"] = "webhook", rotate = false): Promise<AutomationHook> => {
         const held = hooks.get(name)

@@ -230,6 +230,45 @@ await test("result is refused outside a run, and for words that aren't a result"
 
 /* ------------------------------------------------------------------ memory and usage */
 
+await test("account notes require enrollment and reach only the active tool, never the opening prompt", async () => {
+  const folder = await project([{ id: "linked", name: "Linked", prompt: brief }])
+  const world = makeWorld(join(scratch, "linked"), [folder])
+  await turnOn(world, folder, "linked")
+  const approved = world.store.local(folder, "linked").approved!
+  const generation = randomUUID()
+  let desktop = true
+  let supported = false
+  world.store.notebooks.source = {
+    portable: async () => "github.com/example/linked",
+    account: () => desktop ? {
+      owner: "personal", enrollment: "first", check: () => {},
+      exchange: async (_slot, change) => {
+        assert.equal(change, undefined)
+        if (!supported) throw new Error("404")
+        return { revision: 7, book: { generation, text: "only through the active tool" } }
+      },
+    } : undefined,
+  }
+  const review = () => world.automations.notebook(folder, "linked", approved, "review")
+  await assert.rejects(review(), /Reconnect/)
+  supported = true
+  await world.automations.notebook(folder, "linked", approved, "join", (await review()).token)
+  const run = await runOnce(world, folder, "linked", "account")
+  assert.doesNotMatch(world.starts[0]!.text, /only through the active tool/)
+  assert.match(world.starts[0]!.text, /account notebook/)
+  const session = run.thread!.conversation
+  const read = () => world.tool.act({ kind: "agent", session }, { action: "memory" })
+  const page = await read()
+  assert.ok("outcome" in page && page.outcome === "memory" && page.text === "only through the active tool")
+  assert.equal(page.remainingBytes, 65536 - Buffer.byteLength(page.text))
+  await assert.rejects(world.automations.notebook(folder, "linked", approved, "local", (await review()).token), /Wait/)
+  desktop = false
+  assert.ok("refused" in await read())
+  desktop = true
+  await end(world, run)
+  assert.ok("refused" in await read())
+})
+
 await test("memory requires one active local request, including on a shared Apex", async () => {
   const folder = await project([{ id: "a", name: "A", prompt: brief }])
   const world = makeWorld(join(scratch, "request"), [folder])

@@ -140,8 +140,8 @@ export class AutomationTool {
     // What a gate printed came from outside the person's words: fenced as untrusted, as a run's message fences it.
     const gate = kept.gate !== undefined ? untrustedDataText("What its gate printed", kept.gate, await dataMarker(kept.gate)) : undefined
     kept.check()
-    const { text, revision, next, total, at } = kept
-    return { outcome: "memory", text, revision, total, ...(next !== undefined && { next }), ...(at !== undefined && { at: new Date(at).toISOString() }), ...(gate && { gate }) }
+    const { text, revision, next, total, at, remainingBytes } = kept
+    return { outcome: "memory", text, revision, total, ...(remainingBytes !== undefined && { remainingBytes }), ...(next !== undefined && { next }), ...(at !== undefined && { at: new Date(at).toISOString() }), ...(gate && { gate }) }
   }
 
   async #propose(automations: AutomationToolApi, caller: AgentCaller, own: string | undefined, project: string, change: ProposalChange, input: AutomationActInput): Promise<AutomationActResult> {

@@ -2379,6 +2379,25 @@ const inputs = {
       z.boolean().optional(),
       z.string().optional(),
     ]),
+  "mako:automations-notebook": () =>
+    z.tuple([
+      z.string(),
+      z.string(),
+      z.string(),
+      z.union([
+        z.literal("review"),
+        z.literal("local"),
+        z.literal("join"),
+        z.literal("accept"),
+        z.literal("empty"),
+        z.literal("import"),
+        z.literal("forget"),
+        z.literal("publish"),
+      ]),
+      z.string().optional(),
+    ]),
+  "mako:automations-output": () => z.tuple([z.string(), z.number()]),
+  "mako:automations-outputs": () => z.tuple([z.string(), z.string()]),
   "mako:automations-read": () => z.tuple([z.string().optional()]),
   "mako:automations-run": () =>
     z.tuple([
@@ -6643,6 +6662,9 @@ const domains = /* @__PURE__ */ new Map<HostChannel, HostMethodDomain>([
   ["mako:automations-forward-settle", "workspaces"],
   ["mako:automations-forwarded", "workspaces"],
   ["mako:automations-hook", "workspaces"],
+  ["mako:automations-notebook", "workspaces"],
+  ["mako:automations-output", "workspaces"],
+  ["mako:automations-outputs", "workspaces"],
   ["mako:automations-read", "workspaces"],
   ["mako:automations-run", "conversations"],
   ["mako:automations-run-now", "workspaces"],
