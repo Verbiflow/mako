@@ -15,10 +15,13 @@ const claim = { kind: "claim", expectedVersion: 0, id: "editor", path: "src/edit
 const held = applyProjectChange(empty, first, claim, 1)
 assert.throws(() => applyProjectChange(held, first, claim, 2), /changed/)
 assert.throws(() => applyProjectChange(held, second, { ...claim, id: "nested", expectedVersion: 1, path: "src/editor/file" }, 2), /claimed/)
+const mixed = applyProjectChange(empty, first, { ...claim, path: "Render/Café" }, 1)
+for (const path of ["render/Café", "RENDER/Cafe\u0301/file", "render"])
+  assert.throws(() => applyProjectChange(mixed, second, { ...claim, id: "different", expectedVersion: 1, path }, 2), /claimed/)
+assert.equal(mixed.claims[0]?.path, "Render/Café")
 assert.throws(() => applyProjectChange(held, second, { kind: "release", id: claim.id, expectedVersion: 1 }, 3), /owner/)
 for (const path of ["/tmp", "../escape", "C:/escape", "a//b", "a\\b", "./file"])
   assert.equal(ProjectChangeSchema.safeParse({ ...claim, path }).success, false)
-
 
 const root = await mkdtemp(join(process.env.MAKO_THREAD_SCRATCH_DIR ?? tmpdir(), "project-"))
 try {
@@ -45,6 +48,8 @@ try {
   assert.equal((await store.change(other, claim)).version, 1)
   const evidence = { kind: "evidence", expectedVersion: 1, id: "check", source: "test", summary: "Passed", revision: "abc" } as const
   await store.change(nested, evidence)
+  await assert.rejects(store.change(peer, { ...evidence, expectedVersion: 2 }), /new evidence/)
+  await assert.rejects(store.read(randomUUID()), /local Thread/)
   const decide = { kind: "decide", expectedVersion: 2, id: "ship", evidenceIds: ["check"], summary: "Keep it" } as const
   await assert.rejects(store.change(other, { ...decide, expectedVersion: 1, evidenceIds: ["check"] }), /this project/)
   await store.change(peer, { ...decide, evidenceIds: ["check"] })

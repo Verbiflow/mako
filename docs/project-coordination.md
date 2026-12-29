@@ -16,8 +16,11 @@ disambiguated before it can coordinate.
 
 `projectCoordination({threadId})` returns membership and current facts.
 `projectCoordinate({threadId, change})` checks the expected project version inside a write
-transaction. Claims cover a project-relative path and its descendants, using slash-separated,
-case-sensitive spelling across checkouts. Claims are advisory. Only the claiming Thread can
+transaction. Claims cover a project-relative path and its descendants, using slash-separated
+names. Comparison uses uppercase NFC so differing case or Unicode composition
+cannot bypass the usual overlap check on a Mac or Windows checkout. This can also block
+distinct files on a case-sensitive checkout. Symlinks and filesystem-specific aliases are
+not resolved. Claims are advisory. Only the claiming Thread can
 release one. Evidence names a source and revision. Its ID cannot be repurposed. A decision
 references evidence in this same project and advances its own version when its owner revises
 it. Only the current decision is retained. Conversation compaction and removal of a member
