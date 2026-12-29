@@ -13,6 +13,7 @@ import type { reviewTidy } from "@/state/tidy"
 export interface ReviewRow extends TidyProposal {
   title: string
   device: string
+  ownerElsewhere?: boolean
   project?: string
   blocked?: string
 }
@@ -156,12 +157,13 @@ function Review({ rows, decide, preview }: Props) {
                         <span className="block truncate text-ui font-medium group-open:whitespace-normal group-open:wrap-anywhere">{row.title}</span>
                         <span className="block truncate text-label text-muted-foreground group-open:whitespace-normal">{reason ?? row.reason}</span>
                       </span>
-                      {detail?.eligible === false || detail?.scratch?.eligible === false ? <ShieldIcon aria-label="Protected or unverified files" className="size-3.5 shrink-0 text-muted-foreground" /> : null}
+                      {row.ownerElsewhere || detail?.eligible === false || detail?.scratch?.eligible === false ? <ShieldIcon aria-label="Protected or unverified files" className="size-3.5 shrink-0 text-muted-foreground" /> : null}
                       <ChevronDownIcon className="size-3.5 shrink-0 text-faint group-open:rotate-180" />
                     </summary>
                     <div className="space-y-1 pt-1 text-label wrap-anywhere text-muted-foreground">
                       <p>{[row.project, row.device, `Last active ${whenAgo(row.activity)}`].filter(Boolean).join(" · ")}</p>
                       {detail ? <p className="font-medium text-foreground">Files on this device</p> : null}
+                      {row.ownerElsewhere ? <p>Local worktrees and scratch files are held pending owner confirmation.</p> : null}
                       {detail ? <ItemPreview label="Worktree" item={detail} /> : null}
                       {detail?.scratch ? <ItemPreview label="Scratch" item={detail.scratch} /> : null}
                       {detail ? refresh : null}
@@ -175,7 +177,7 @@ function Review({ rows, decide, preview }: Props) {
             {message ? <p role="alert" className="text-attention">{message}</p> : null}
             {added || stale.size ? <div role="status">Suggestions changed. <Action disabled={busy} tone="tonal" onClick={() => setShown(rows)}>Review updates</Action></div> : null}
             {preview && !data ? <p role="status">{data === null ? <>Couldn’t check local files. {refresh}</> : "Checking local files…"}</p> : null}
-            <p>Done lets each device remove verified worktrees and disposable scratch files. Local changes stay. Undo reopens Threads and worktrees return on next use. Deleted scratch files can’t be restored.</p>
+            <p>Only the owning device can remove verified worktrees and disposable scratch files. Local changes stay. Undo reopens Threads. Worktrees return on next use, but deleted scratch files can’t be restored.</p>
             {unchecked.length ? <p>Marking Done dismisses {unchecked.length} unchecked suggestion{unchecked.length === 1 ? "" : "s"} until the work changes.</p> : null}
             <div className="flex flex-wrap items-center gap-1 [&_button]:pointer-coarse:min-h-11">
               <Action disabled={disabled} title="Suggest again in a day" onClick={() => void submit("later", Date.now())}>Later</Action>
@@ -227,14 +229,16 @@ function Outcome({ action, reply, selected, at, data, refresh, failed, review }:
   return (
     <div className="space-y-3 px-5 py-4 text-label text-muted-foreground">
       <p ref={summaryRef} tabIndex={-1} role="status" className="text-ui text-foreground outline-none">{confirmed} Thread{confirmed === 1 ? "" : "s"} {summary}</p>
-      {cleanup ? <p>Offline devices check their files when they reconnect.</p> : null}
+      {cleanup ? <p>Copies on other devices stay held pending owner confirmation. Reconnecting won’t start cleanup.</p> : null}
       {cleanup ? selected.map(row => {
         const detail = data?.get(row.thread)
         return (
           <div key={row.id}>
             <p className="truncate font-medium text-foreground">{row.title} · {refresh ? "This device" : row.device}</p>
-            {refresh ? <CleanupResult label="Worktree" item={detail} at={at} /> : <p>Check cleanup on the owning device.</p>}
-            {detail?.scratch ? <CleanupResult label="Scratch" item={detail.scratch} at={at} /> : null}
+            {row.ownerElsewhere ? (
+              <p>Worktree and scratch held here. Check cleanup on {row.device}.</p>
+            ) : refresh ? <CleanupResult label="Worktree" item={detail} at={at} /> : <p>Check cleanup on the owning device.</p>}
+            {!row.ownerElsewhere && detail?.scratch ? <CleanupResult label="Scratch" item={detail.scratch} at={at} /> : null}
           </div>
         )
       }) : null}

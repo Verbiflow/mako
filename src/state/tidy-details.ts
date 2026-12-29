@@ -9,6 +9,7 @@ interface Details {
   title?: string
   project?: string
   device?: string
+  ownerElsewhere?: boolean
   blocked?: string
 }
 
@@ -39,6 +40,7 @@ export function useTidyDetails(rows: readonly TidyProposal[]): ReadonlyMap<strin
       details.set(thread, {
         title: prior?.title ?? title(thread, live.threadPath) ?? live.title ?? (live.kind === "live" ? live.session.title : undefined),
         project: prior?.project ?? (folder ? folderName(folder) : undefined),
+        ownerElsewhere: !!prior?.ownerElsewhere || live.elsewhere !== undefined || !!live.copy,
         device: live.elsewhere ?? prior?.device ?? "This device",
         blocked: prior?.blocked ?? protection(live, proposal),
       })
