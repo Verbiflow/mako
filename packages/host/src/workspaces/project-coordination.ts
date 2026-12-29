@@ -1,9 +1,15 @@
 import { createHash } from "node:crypto"
 import { DatabaseSync } from "node:sqlite"
-import { applyProjectChange, ProjectChangeSchema, ProjectStateSchema, type ProjectChange, type ProjectCoordination, type ProjectMember, type ProjectState } from "@mako/protocol/project-coordination"
+import { z } from "zod"
+import type { Json } from "@mako/protocol"
+import { hostStopping } from "../base/host-scope.js"
+import { applyProjectChange, ProjectChangeSchema, ProjectQueueSchema, type ProjectQueue, ProjectStateSchema, type ProjectChange, type ProjectCoordination, type ProjectMember, type ProjectState } from "@mako/protocol/project-coordination"
 import { maskWritten } from "../base/written-mask.js"
 import { projectKeyOf } from "../contracts/project-identity.js"
 import { checkoutKey } from "../contracts/worktree-paths.js"
+
+const RowSchema = z.lazy(() => z.object({ state: z.string() }))
+const TextSchema = z.string()
 
 interface CoordinationSource {
   owner(): string | undefined
@@ -17,9 +23,16 @@ function digest(value: string) {
 
 /** A project exists even before its first edit. Keep just its current facts, independent of any Session journal. */
 export class ProjectCoordinationStore {
-  exchange?: (request: { projectId: string; threadId: string; owner: string; change?: ProjectChange }) => Promise<ProjectState | undefined>
+  queue?: (request: { projectId: string; owner: string | undefined }) => Promise<ProjectQueue | undefined>
+  exchange?: (request: { projectId: string; threadId: string; owner: string; change?: ProjectChange }) => Promise<ProjectState>
 
-  constructor(private readonly file: string, private readonly source: CoordinationSource) {}
+  private readonly file: string
+  private readonly source: CoordinationSource
+
+  constructor(file: string, source: CoordinationSource) {
+    this.file = file
+    this.source = source
+  }
 
   read(threadId: string) {
     return this.access(threadId)
@@ -34,32 +47,44 @@ export class ProjectCoordinationStore {
     const listed = this.source.listed(owner)
     const own = listed.find(row => row.threadId === threadId)
     if (!own) throw new Error("Reopen a local Thread in this project.")
-    const identities = await this.source.identities([...new Set(listed.map(row => row.folder))])
+    const folders = [...new Set(listed.map(row => row.folder))]
+    const identities = await this.source.identities(folders)
     const key = (folder: string) => identities[folder] ?? "local:" + digest(checkoutKey(folder))
     const projectId = key(own.folder)
-    const ambiguous = new Set(listed.filter(row => key(row.folder) !== projectId).map(row => row.threadId))
-    if (ambiguous.has(threadId)) throw new Error("Choose a Thread with one project.")
-    const members = new Map<string, ProjectMember>()
-    for (const { threadId, title, parentThreadId } of listed) {
-      if (!ambiguous.has(threadId)) members.set(threadId, { threadId, title: maskWritten(title), parentThreadId })
+    const matching = new Set(folders.filter(folder => key(folder) === projectId))
+    // Recheck after every asynchronous read. A Thread spanning two projects cannot act for either.
+    const current = () => {
+      if (owner !== this.source.owner()) throw new Error("Reopen the Thread on its account.")
+      const rows = this.source.listed(owner)
+      const outside = new Set(rows.filter(row => !matching.has(row.folder)).map(row => row.threadId))
+      if (outside.has(threadId) || !rows.some(row => row.threadId === threadId && row.folder === own.folder))
+        throw new Error("Reopen a Thread in one project.")
+      return rows.filter(row => !outside.has(row.threadId))
     }
+    let rows = current()
+    if (change) checkText(change)
+    let queue
+    if (this.queue) {
+      const result = await this.queue({ projectId, owner })
+      if (result) queue = ProjectQueueSchema.parse(result)
+      rows = current()
+    }
+    let state: ProjectState
+    if (owner && projectKeyOf(projectId)) {
+      if (!this.exchange) throw new Error("Reconnect the account before coordinating this project.")
+      state = ProjectStateSchema.parse(await this.exchange({ owner, projectId, threadId, change }))
+      rows = current()
+    } else {
+      state = this.local(digest(JSON.stringify([owner, projectId])), threadId, change)
+    }
+    const members = new Map<string, ProjectMember>()
+    for (const { threadId, title, parentThreadId } of rows)
+      members.set(threadId, { threadId, title: maskWritten(title), parentThreadId })
     const threads = [...members.values()]
     for (const member of threads) {
       if (member.parentThreadId && !members.has(member.parentThreadId)) delete member.parentThreadId
     }
-    const check = () => {
-      if (owner !== this.source.owner() || !this.source.listed(owner).some(row => row.threadId === threadId && row.folder === own.folder))
-        throw new Error("Reopen the Thread on its account.")
-    }
-    check()
-    if (change) checkText(change)
-    let remote
-    if (owner && projectKeyOf(projectId) && this.exchange) {
-      remote = await this.exchange({ owner, projectId, threadId, change })
-      check()
-    }
-    const state = remote ? ProjectStateSchema.parse(remote) : this.local(digest(JSON.stringify([owner, projectId])), threadId, change)
-    const snapshot = { ...state, projectId, threads }
+    const snapshot = { ...state, projectId, threads, ...(queue && { queue }) }
     checkText(snapshot)
     return snapshot
   }
@@ -70,7 +95,7 @@ export class ProjectCoordinationStore {
       db.exec("CREATE TABLE IF NOT EXISTS projects (scope TEXT PRIMARY KEY, state TEXT NOT NULL)")
       if (change) db.exec("BEGIN IMMEDIATE")
       const row = db.prepare("SELECT state FROM projects WHERE scope = ?").get(key)
-      const current = typeof row?.state === "string" ? ProjectStateSchema.parse(JSON.parse(row.state)) :
+      const current = row ? ProjectStateSchema.parse(JSON.parse(RowSchema.parse(row).state)) :
         { version: 0, claims: [], decisions: [], evidence: [] }
       if (!change) return current
       const next = applyProjectChange(current, threadId, change, Date.now())
@@ -84,8 +109,10 @@ export class ProjectCoordinationStore {
 }
 
 function checkText(value: ProjectState | ProjectChange) {
-  JSON.stringify(value, (_key, field: unknown) => {
-    if (typeof field === "string" && maskWritten(field) !== field)
+  if (!hostStopping()?.masked) return
+  JSON.stringify(value, (_key, field: Json | undefined) => {
+    const text = TextSchema.safeParse(field).data
+    if (text && maskWritten(text) !== text)
       throw new Error("Remove private values before sharing project information.")
     return field
   })

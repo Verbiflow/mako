@@ -28,9 +28,18 @@ do not discard facts. There is no automatic takeover of a departed owner's claim
 The record is bounded to 1,024 claims, 1,024 evidence items and 512 decisions.
 There is no automatic evidence eviction.
 
-A host may install an account exchange for supported project keys. An unenrolled project
-uses its local record. A failed exchange propagates to the caller. There is no automatic
-fallback write or retry after an uncertain outcome. The exchange owns enrollment and migration.
+An optional queue reader maps the host-derived account and project to a trusted queue.
+Its snapshot carries the destination, queue journal revision, test attempts, change results and active turn without
+the dispatch owner or policy. It is read before a change and never written to the project
+database. The reader supplies the enrolled destination and maps the journal's turn to
+`active`. It must read the authority directly to avoid calling project coordination recursively.
+An absent queue means no reader supplied a result. No destination is configured
+by default and neither desk call can submit or dispatch work.
+
+For signed-in Threads with an account project key, the account exchange is the only authority.
+A missing transport, older gateway or failed exchange stops the operation.
+Unsigned and local-only scopes remain local. Signing in never uploads local facts. There is no automatic
+fallback write or retry after an uncertain outcome.
 Membership remains a local projection. These additive desk calls leave existing calls and
 wire formats unchanged. Older hosts reject the new calls. Clients should omit unavailable
 controls and never infer an empty record from an unknown method.

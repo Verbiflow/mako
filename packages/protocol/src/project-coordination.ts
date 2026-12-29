@@ -10,24 +10,62 @@ const evidence = { summary, source: z.string().trim().min(1).max(512), revision:
 const decision = { summary, evidenceIds: z.array(id).max(32) }
 const change = { id, expectedVersion: version }
 
-export const ProjectChangeSchema = z.discriminatedUnion("kind", [
+export const ProjectChangeSchema = z.lazy(() => z.discriminatedUnion("kind", [
   z.strictObject({ ...change, kind: z.literal("claim"), path }),
   z.strictObject({ ...change, kind: z.literal("release") }),
   z.strictObject({ ...change, kind: z.literal("evidence"), ...evidence }),
   z.strictObject({ ...change, kind: z.literal("decide"), ...decision }),
-])
+]))
 export type ProjectChange = z.infer<typeof ProjectChangeSchema>
 
-const member = z.strictObject({ threadId: z.uuid(), parentThreadId: z.uuid().optional(), title: z.string() })
+const member = z.lazy(() => z.strictObject({ threadId: z.uuid(), parentThreadId: z.uuid().optional(), title: z.string() }))
 export const ProjectStateSchema = z.strictObject({
   version,
   claims: z.array(z.strictObject({ ...stamp, path })).max(1024),
   evidence: z.array(z.strictObject({ ...stamp, ...evidence })).max(1024),
   decisions: z.array(z.strictObject({ ...stamp, ...decision, version })).max(512),
 })
+// Project the authority's public result only. Its policy and dispatch ownership stay there.
+export const IntegrationCommitSchema = z.string().regex(/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/)
+export const IntegrationKeySchema = z.string().min(1).max(200)
+export const IntegrationChangeSchema = z.object({
+  id: IntegrationKeySchema,
+  head: IntegrationCommitSchema,
+  dependencies: z.array(IntegrationKeySchema),
+  core: z.boolean(),
+  pull: z.number().int().positive().optional(),
+})
+
+const IntegrationRowSchema = IntegrationChangeSchema.extend({
+  status: z.enum(["queued", "landed", "failed", "interaction", "blocked"]),
+  commit: IntegrationCommitSchema.optional(),
+})
+
+export const IntegrationHistorySchema = z.object({
+  attempts: z.array(z.object({
+    batch: z.uuid(), base: IntegrationCommitSchema, ids: z.array(IntegrationKeySchema),
+    candidate: IntegrationCommitSchema.optional(), result: z.enum(["pass", "fail", "conflict"]),
+  })).default([]),
+  changes: z.array(IntegrationRowSchema),
+})
+
+export const IntegrationActivitySchema = z.object({
+  batch: z.uuid(), base: IntegrationCommitSchema, ids: z.array(IntegrationKeySchema),
+  phase: z.enum(["testing", "dispatch", "platform"]), candidate: IntegrationCommitSchema.optional(),
+})
+
+export const ProjectQueueSchema = IntegrationHistorySchema.extend({
+  changes: z.array(IntegrationRowSchema.omit({ dependencies: true, core: true })),
+  destination: IntegrationKeySchema,
+  revision: IntegrationCommitSchema,
+  active: IntegrationActivitySchema.omit({ batch: true }).optional(),
+})
+export type ProjectQueue = z.infer<typeof ProjectQueueSchema>
+
 export const ProjectCoordinationSchema = ProjectStateSchema.extend({
   projectId: z.string().min(1),
   threads: z.array(member),
+  queue: ProjectQueueSchema.optional(),
 })
 export type ProjectState = z.infer<typeof ProjectStateSchema>
 export type ProjectCoordination = z.infer<typeof ProjectCoordinationSchema>
