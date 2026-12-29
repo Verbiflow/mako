@@ -1061,13 +1061,14 @@ export function installMockBridge() {
     return threads.filter((ref) => ref.cwd === cwd).slice(-3).flatMap((ref) => ref.threadId ?? [])
   }
   const tidy = new URLSearchParams(globalThis.location?.search).get("tidy")
+  let previewUnavailable = tidy === "refresh"
   const approvals = new Map<string, string>()
   if (tidy !== null) {
     const names = ["Trace the webhook delay", "Update keyboard shortcuts", "Polish the export dialog"]
     for (const [index, summary] of automationSummaries().slice(1, 4).entries()) {
       const thread = summary.threadId!
       summary.threadTitle = names[index]!
-      if (tidy === "offline" && index === 2) {
+      if ((tidy === "offline" || tidy === "refresh") && index === 2) {
         summary.elsewhere = "Studio"
         summary.quietSince = Date.now()
       }
@@ -1507,7 +1508,10 @@ export function installMockBridge() {
       return [...marks.values()]
     },
     previewDone: async (threads: string[]): Promise<DonePreview[]> => {
-      if (tidy === "error") throw new Error("Preview unavailable")
+      if (tidy === "error" || previewUnavailable) {
+        previewUnavailable = false
+        throw new Error("Preview unavailable")
+      }
       return threads.map(thread => {
         const eligible = titles.get(thread)?.title !== "Polish the export dialog"
         const at = marks.get(thread)?.statusAt
