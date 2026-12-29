@@ -1,5 +1,6 @@
 import "./lib/harness-launch-guard.mjs"
 import { claudeRecoveryControls } from "./lib/claude-recovery-controls.ts"
+import { HARNESS_TURN } from "@mako/host/contracts/live-actions"
 import type { PromptDeliveryEvidence } from "@mako/host/contracts/prompt-delivery"
 import assert from "node:assert/strict"
 import { randomUUID } from "node:crypto"
@@ -870,7 +871,16 @@ const assistant: SDKAssistantMessage = {
         server_tool_use: { web_fetch_requests: 0, web_search_requests: 0 }, service_tier: "standard", speed: "standard" },
     } satisfies SDKMessage)
   }
+  messages.send({ ...assistant, uuid: randomUUID(), session_id: "turn-fixture", message: { ...assistant.message,
+    content: [{ type: "tool_use", id: "slow", name: "Bash", input: { command: "npm test" } }] } })
+  const held = steering.steer("turn-fixture", { id: randomUUID(), expectedRunId: HARNESS_TURN, text: "Check the output", attachments: [] })
+  const heldId = (await turnInput?.next())?.value?.uuid
+  assert.ok(heldId)
+  lifecycle(heldId, "queued")
+  assert.equal(await Promise.race([held, delay(60, "pending")]), "pending", "Bash can outlast the receipt deadline")
+  const stopped = assert.rejects(held, /confirming steering delivery/)
   await turnDriver.cancel("turn-fixture")
+  await stopped
   assert.equal(session()?.status, "ready", "Stop settles a turn Claude started itself")
   assert.equal(session()?.lastStop, "interrupted")
   assert.equal(session()?.error, undefined, "the interrupt's own aborted result is not reported as an error")

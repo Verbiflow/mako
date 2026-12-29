@@ -103,6 +103,31 @@ async function team(name: string, apexHarness: string, fins: string[], options: 
   return { world, apex, fin: conversations, work, release, prompts, steers }
 }
 
+/** A Fin message behind a person's pending steer stays in its original queue slot. */
+async function humanAndFinSteer(): Promise<void> {
+  const { world, apex, fin, work, release, prompts, steers } = await team("concurrent", "codex", ["claude"], {
+    steering: { claude: { lands: "step", holds: true } },
+  })
+  try {
+    await work()
+    const id = fin.claude!
+    const requestId = world.live.snapshot(id)!.requests.find(request => request.status === "dispatching")!.id
+    const human = world.live.act(id, { kind: "steer", id: randomUUID(), requestId, text: "Check the parser.", attachments: [] })
+    await until("the pending human steer", () => world.live.snapshot(id)?.control?.actions?.at(-1)?.state.kind === "dispatching")
+    const input = { to: "claude", text: "Review the tests.", deliver: "steer" as const, clientKey: "separate" }
+    const queued = sent(await world.agents.send(apex.caller, input))
+    assert.equal(queued.delivery, "queued")
+    assert.ok(world.answerSteer(id, { kind: "accepted" }))
+    assert.equal((await human).state.kind, "accepted")
+    await release()
+    assert.deepEqual(steers(id), ["Check the parser."])
+    assert.equal(prompts(id).filter(text => text === input.text).length, 1)
+    assert.ok(!prompts(id).includes("Check the parser."))
+  } finally {
+    await world.close()
+  }
+}
+
 /** An idle Fin takes any choice as its next turn. */
 async function idleTakesATurn(): Promise<void> {
   const { world, apex, fin, prompts } = await team("idle", "codex", ["claude"])
@@ -723,7 +748,7 @@ async function siblingsMessageDirectly(): Promise<void> {
 }
 
 try {
-  await runCases([unknownSteerStaysUnknown, quietReportReceipt, peerRefusalAfterCompletion, siblingsMessageDirectly, notificationDoesNotReportCompletion, notificationsAcrossApexes, oldQueuedKeepsNewerInstructions, aRowCountsItsTurn, idleTakesATurn, queueByDefault, goingOnIsNoEnd, queuedJoinOneTurn, apexMessagesNeverFold, theInboxCarrier, foldUndoneOnStop, foldAfterTurnInProgress, steerAsATurnBegins, steerAcrossHarnesses, refusedSteerQueues, cursorHoldsASteer, interruptGoesFirst, forwardTakesTheChoice], (name) => console.log(`ok ${name}`))
+  await runCases([humanAndFinSteer, unknownSteerStaysUnknown, quietReportReceipt, peerRefusalAfterCompletion, siblingsMessageDirectly, notificationDoesNotReportCompletion, notificationsAcrossApexes, oldQueuedKeepsNewerInstructions, aRowCountsItsTurn, idleTakesATurn, queueByDefault, goingOnIsNoEnd, queuedJoinOneTurn, apexMessagesNeverFold, theInboxCarrier, foldUndoneOnStop, foldAfterTurnInProgress, steerAsATurnBegins, steerAcrossHarnesses, refusedSteerQueues, cursorHoldsASteer, interruptGoesFirst, forwardTakesTheChoice], (name) => console.log(`ok ${name}`))
 } finally {
   rmSync(root, { recursive: true, force: true })
 }
