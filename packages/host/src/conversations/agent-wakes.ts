@@ -87,7 +87,7 @@ export interface AgentWakesDeps {
    */
   rewrite(conversation: string, request: string, text: string, notices: readonly Notice[], lines?: readonly string[], free?: boolean): boolean
   /** Joins the digest to the running turn at its next step, resolving whether the harness took it; false when no turn could take one. */
-  steer(conversation: string, id: string, text: string): Promise<boolean> | false
+  steer(conversation: string, id: string, text: string): Promise<boolean | "unknown"> | false
   /**
    * Steers the queued digest `request` itself into the running turn (the journal's `steer-queued`), so it's taken from
    * the queue exactly once, in the same write, and one the harness refuses stays where it was queued; false when no turn
@@ -517,9 +517,10 @@ export class AgentWakes {
     void took.then((answered) => {
       this.steering.delete(notice.id)
       if (this.stopped) return
-      if (answered) {
+      // Close the outbox on uncertainty too. The report and any open question remain available to read.
+      if (answered !== false) {
         this.heardNow([notice])
-        hostLog("agents", "wake", { conversation, request, how: "steer", coalesced: 1 })
+        hostLog("agents", "wake", { conversation, request, how: answered === "unknown" ? "steer unconfirmed" : "steer", coalesced: 1 })
         return
       }
       hostLog("agents", "steer not taken; its notice goes as the next turn", { conversation, request })
