@@ -1068,9 +1068,9 @@ export function installMockBridge() {
     for (const [index, summary] of automationSummaries().slice(1, 4).entries()) {
       const thread = summary.threadId!
       summary.threadTitle = names[index]!
-      if ((tidy === "offline" || tidy === "refresh") && index === 2) {
+      if ((tidy === "offline" || tidy === "refresh" || tidy === "remote") && index === 2) {
         summary.elsewhere = "Studio"
-        summary.quietSince = Date.now()
+        if (tidy !== "remote") summary.quietSince = Date.now()
       }
       boot.live.push(summary)
       titles.set(thread, { thread, title: names[index]!, source: "user" })

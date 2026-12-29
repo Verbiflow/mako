@@ -5,6 +5,8 @@ interface Suggestion {
   thread: string
   activity: number
   blocked?: string
+  device?: string
+  ownerElsewhere?: boolean
 }
 
 /** Only act on the revision the person saw, including when remembering unchecked rows. */
@@ -16,7 +18,7 @@ export function reviewSelection<T extends Suggestion>(shown: readonly T[], curre
   const unchecked: T[] = []
   for (const row of shown) {
     const now = live.get(row.id)
-    if (!now || now.thread !== row.thread || now.activity !== row.activity) {
+    if (!now || now.thread !== row.thread || now.activity !== row.activity || now.device !== row.device || now.ownerElsewhere !== row.ownerElsewhere) {
       stale.add(row.id)
       continue
     }

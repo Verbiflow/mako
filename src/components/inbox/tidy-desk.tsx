@@ -14,6 +14,7 @@ export function TidyDesk({ proposals, onOpenChange }: { proposals: ReturnType<ty
       title: detail?.title ?? "Untitled Thread",
       project: detail?.project,
       device: detail?.device ?? "Owner unknown",
+      ownerElsewhere: detail?.ownerElsewhere,
       blocked: detail?.blocked,
     }
   })

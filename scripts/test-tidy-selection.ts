@@ -43,3 +43,12 @@ test("refresh keeps choices by suggestion ID while the owner list changes order"
   assert.deepEqual(review.unchecked.map(row => row.id), ["two"])
   assert.equal(review.blocked.get("four"), "Device offline")
 })
+
+test("a changed owner requires a new review, while an unchanged remote suggestion remains reviewable", () => {
+  const remote = rows.map(row => ({ ...row, ownerElsewhere: true, device: "Studio" }))
+  const moved = remote.map(row => row.id === "one" ? { ...row, ownerElsewhere: false, device: "This device" } : row)
+  const review = reviewSelection(remote, moved, selected)
+  assert.deepEqual(review.checked, remote.slice(1))
+  assert.deepEqual([...review.stale], ["one"])
+  assert.deepEqual(review.unchecked, [])
+})
