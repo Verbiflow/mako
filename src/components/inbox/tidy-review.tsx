@@ -24,7 +24,7 @@ type Preview = ReadonlyMap<string, DonePreview & { scratch?: Item }>
 interface Props {
   rows: ReviewRow[]
   decide: typeof reviewTidy
-  preview?: (threads: string[]) => Promise<Preview>
+  preview?: (threads: string[], after?: number) => Promise<Preview>
   onOpenChange?: (open: boolean) => void
 }
 
@@ -89,7 +89,7 @@ function Review({ rows, decide, preview }: Props) {
     // Strict Mode immediately discards its first effect. Only the surviving review starts a file walk.
     queueMicrotask(() => {
       if (!active) return
-      void preview(subjects.map(row => row.thread)).then(
+      void preview(subjects.map(row => row.thread), result?.at).then(
         value => { if (active) setReading({ rows: subjects, data: value }) },
         () => { if (active) setReading({ rows: subjects, data: null }) },
       )
@@ -115,7 +115,10 @@ function Review({ rows, decide, preview }: Props) {
     }
   }
 
-  const refresh = <Action tone="tonal" onClick={() => setRevision(value => value + 1)}>Refresh</Action>
+  const refresh = <Action tone="tonal" disabled={data === undefined} onClick={() => {
+    setReading(undefined)
+    setRevision(value => value + 1)
+  }}>Refresh</Action>
   return (
     <>
       <header className="flex items-center gap-2 px-5 pt-4">
@@ -158,8 +161,10 @@ function Review({ rows, decide, preview }: Props) {
                     </summary>
                     <div className="space-y-1 pt-1 text-label wrap-anywhere text-muted-foreground">
                       <p>{[row.project, row.device, `Last active ${whenAgo(row.activity)}`].filter(Boolean).join(" · ")}</p>
+                      {detail ? <p className="font-medium text-foreground">Files on this device</p> : null}
                       {detail ? <ItemPreview label="Worktree" item={detail} /> : null}
                       {detail?.scratch ? <ItemPreview label="Scratch" item={detail.scratch} /> : null}
+                      {detail ? refresh : null}
                     </div>
                   </details>
                 </div>
