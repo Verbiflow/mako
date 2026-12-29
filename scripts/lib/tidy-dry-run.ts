@@ -24,6 +24,8 @@ function checkpoint<T>(path: string, read: (db: DatabaseSync) => T): T {
 }
 
 const Text = z.string()
+const Activity = z.number().int().positive()
+const BlockId = z.number().int()
 const Metadata = z.object({ thread: Text, conversation: Text.nullable(), hold: Text.nullable() })
 const Listing = z.object({ thread: z.string().uuid(), conversation: z.string().uuid(), activity: z.number().int() })
 
@@ -66,7 +68,7 @@ function evaluate(db: DatabaseSync, id: string, cutoff: number) {
     json_type(value,'$.goal') AS goal, json_type(value,'$.parent') AS parent, json_type(value,'$.copy') AS copy,
     (SELECT at FROM activity WHERE id=1) AS moved FROM metadata WHERE id=1`).get()
   if (!facts || facts.id !== id) return "unavailable"
-  if (!quietEnough(z.number().int().positive().parse(facts.moved), cutoff)) return "recent"
+  if (!quietEnough(Activity.parse(facts.moved), cutoff)) return "recent"
   if (facts.goal || facts.parent || facts.copy || (facts.status !== "ready" && facts.status !== "closed")) return "held"
   if (db.prepare("SELECT 1 FROM request_order LIMIT 1").get()) return "ordered"
   const requests: string[] = []
@@ -105,7 +107,7 @@ function evaluate(db: DatabaseSync, id: string, cutoff: number) {
     if (block.type === "tool") afterTool = false
     if (!afterTool || block.type !== "text") continue
     if (block.appended) return "unavailable"
-    const answer = Text.parse(text.get(z.number().int().parse(block.id))?.answer)
+    const answer = Text.parse(text.get(BlockId.parse(block.id))?.answer)
     reply = answer + reply
     if (Buffer.byteLength(reply) > LIMIT) return "oversize"
   }
