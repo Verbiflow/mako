@@ -120,6 +120,17 @@ and refuses ignored or extra files. It keeps a ref and a restore record before
 removing any files. After moving the checkout aside it checks the files, owner,
 activity and request again. Undo before that check puts the checkout back. Once
 removal starts, the next use restores the checkout from the saved commit.
+A queued Fin holds its tree before its parent link exists. A wait still holds
+the tree after firing until its message reaches the conversation.
+
+A linked worktree has a second directory under Git’s common directory.
+Private settings, refs, locks and unfamiliar entries there block retirement.
+Mako checks again after the move. It keeps the registration intact under
+`mako-retired-*` beside Git’s `worktrees` directory, outside Git’s pruning
+path. This preserves the index, reflog and any late write. These directories
+have no automatic expiry. If the original branch has moved, restoration
+keeps the saved ref and record until the tip is back. Mako checks the tip
+again after the checkout hook runs.
 
 The desk can preview up to 50 named Threads at a time with `mako:done-preview`.
 Each preview checks the local files again without recording consent. The device
