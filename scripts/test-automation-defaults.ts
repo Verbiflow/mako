@@ -14,7 +14,7 @@ import { registerThreadTools, threadToolSchema } from "@mako/host/conversations/
 import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js"
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
-import { AUTOMATION_MEMORY_MAX, AutomationDefinitionSchema, automationWeek, isApproved, runQuiet, USER_AUTOMATIONS, type AutomationDefinitionInput, type AutomationRun, type AutomationRunUsage } from "@mako/host/contracts/automations"
+import { AutomationDefinitionSchema, automationWeek, isApproved, runQuiet, USER_AUTOMATIONS, type AutomationDefinitionInput, type AutomationRun, type AutomationRunUsage } from "@mako/host/contracts/automations"
 import { AGENT_FRICTION, FIX_CHECKS, fixChecksMessage, installJitter, LOOSE_ENDS, MEMORY_TIDY, shippedWidens, type ShippedDefault } from "@mako/host/workspaces/automation-defaults"
 import { AutomationStore } from "@mako/host/workspaces/automation-store"
 import { planAutomationStart, type AutomationStartPorts } from "@mako/host/workspaces/automation-start"
@@ -221,7 +221,7 @@ await test("result is refused outside a run, and for words that aren't a result"
 
 /* ------------------------------------------------------------------ memory and usage */
 
-await test("memory: written by a run, at most 8 KB, read by the next run fenced as untrusted with its last run's time", async () => {
+await test("memory: written by a run, paged Markdown, read by the next run fenced as untrusted with its last run's time", async () => {
   const folder = await project([{ id: "m", name: "M", prompt: brief }])
   const world = makeWorld(join(scratch, "memory"), [folder])
   await turnOn(world, folder, "m")
@@ -229,10 +229,20 @@ await test("memory: written by a run, at most 8 KB, read by the next run fenced 
   assert.match(world.starts[0]!.text, /Its last run: never\. Its memory is empty\./)
   const session = first.thread!.conversation
   const empty = await world.tool.act({ kind: "agent", session }, { action: "memory" })
-  assert.deepEqual(empty, { outcome: "memory", text: "" })
-  const big = await world.tool.act({ kind: "agent", session }, { action: "memory", text: "x".repeat(AUTOMATION_MEMORY_MAX + 1) })
-  assert.ok("refused" in big && big.refused === "invalid")
-  const wrote = await world.tool.act({ kind: "agent", session }, { action: "memory", text: "Reported unsaved-work:/tmp/a on 2026-12-07." })
+  assert.ok("outcome" in empty && empty.outcome === "memory" && empty.text === "" && empty.revision)
+  const edit = (revision: string, text: string, find?: string) => world.tool.act({ kind: "agent", session }, { action: "memory_edit", revision, text, find })
+  const markdown = "# History\n" + "🐋".repeat(6200) + "\n## Today\n"
+  const firstPage = await edit(empty.revision, markdown)
+  assert.ok("outcome" in firstPage && firstPage.outcome === "memory" && firstPage.next)
+  const lastPage = await world.tool.act({ kind: "agent", session }, { action: "memory", revision: firstPage.revision, offset: firstPage.next })
+  assert.ok("outcome" in lastPage && lastPage.outcome === "memory" && !lastPage.next)
+  assert.equal(firstPage.text + lastPage.text, markdown)
+  assert.ok("refused" in await edit(empty.revision, "stale"))
+  assert.ok("refused" in await edit(firstPage.revision, "ambiguous", "🐋"))
+  const changed = await edit(firstPage.revision, "## Tomorrow", "## Today")
+  assert.ok("outcome" in changed && changed.outcome === "memory")
+  assert.ok("refused" in await edit(changed.revision, "drop unseen pages"))
+  const wrote = await edit(changed.revision, "Reported unsaved-work:/tmp/a on 2026-12-07.", markdown.replace("Today", "Tomorrow"))
   assert.ok("outcome" in wrote && wrote.outcome === "memory")
   await end(world, first)
   world.clock.now += HOUR
@@ -497,7 +507,7 @@ await test("a run ends itself through automation_run, read-only to its harness, 
   assert.ok(THREAD_TOOLS.includes(AUTOMATION_RUN_TOOL), "every Thread's mako server lists it")
   const run = z.toJSONSchema(threadToolSchema(AUTOMATION_RUN_TOOL))
   const act = z.toJSONSchema(threadToolSchema(AUTOMATION_TOOL))
-  assert.deepEqual(Object.keys(run.properties ?? {}).sort(), ["action", "decision", "outcome", "summary", "text", "title"])
+  assert.deepEqual(Object.keys(run.properties ?? {}).sort(), ["action", "decision", "find", "offset", "outcome", "revision", "summary", "text", "title"])
   for (const field of ["decision", "outcome", "text"]) assert.ok(!(field in (act.properties ?? {})), `the automation tool no longer asks for ${field}`)
   const listed = async (inRun: boolean) => {
     const server = new McpServer({ name: "mako", version: "0" })
