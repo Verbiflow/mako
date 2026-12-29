@@ -2,6 +2,7 @@ import { join } from "node:path"
 import { setImmediate } from "node:timers/promises"
 import { disk } from "../base/physical-files.js"
 import { onMac, onWindows } from "../base/platform.js"
+import { fileStamp, footprintStamp } from "./footprint-stamp.js"
 import { PrivateSizes } from "./private-sizes.js"
 import { FOOTPRINT_FIRST_STEP_BYTES, FOOTPRINT_PARTS, type FootprintParts } from "../contracts/thread-footprint.js"
 import type { FootprintRoots } from "./thread-footprints.js"
@@ -20,6 +21,7 @@ export function footprintBytes(size: bigint, blocks: bigint, lengths: boolean): 
 export async function footprintWalk(roots: FootprintRoots, limit = MAX_ENTRIES, links = MAX_LINKS) {
   const parts: FootprintParts = { scratch: 0, data: 0, worktree: 0 }
   const largest: { path: string; bytes: number }[] = []
+  const facts = new Map<string, string>()
   const counted = new Set<string>()
   const sample = onMac() ? new PrivateSizes() : undefined
   const lengths = onWindows()
@@ -35,14 +37,23 @@ export async function footprintWalk(roots: FootprintRoots, limit = MAX_ENTRIES, 
     try {
       info = disk.lstatSync(path, { bigint: true, throwIfNoEntry: false })
     } catch {
+      if (!depth) facts.set(path, "unreadable")
       partial = true
       return 0
     }
     if (!info) {
       if (depth) partial = true
+      else facts.set(path, "missing")
       return 0
     }
-    if (info.isSymbolicLink() || (!depth && !info.isDirectory())) return 0
+    if (!depth) {
+      facts.set(path, fileStamp(info))
+      if (!info.isDirectory() || info.isSymbolicLink()) {
+        partial = true
+        return 0
+      }
+    }
+    if (info.isSymbolicLink()) return 0
     let bytes = footprintBytes(info.size, info.blocks, lengths)
     if (!info.isDirectory()) {
       if (!info.isFile()) return 0
@@ -57,31 +68,32 @@ export async function footprintWalk(roots: FootprintRoots, limit = MAX_ENTRIES, 
         counted.add(key)
       }
       sample?.offer(path, info, bytes)
-      return bytes
-    }
-    // Stream names so a single wide folder can't fill the heap before the entry limit takes effect.
-    let folder
-    try {
-      folder = disk.opendirSync(path)
-      for (let entry = folder.readSync(); entry; entry = folder.readSync()) {
-        if (!depth && skipGit && entry.name === ".git") continue
-        if (visited >= limit || depth >= MAX_DEPTH) {
-          partial = true
-          break
+    } else {
+      // Stream names so a single wide folder can't fill the heap before the entry limit takes effect.
+      let folder
+      try {
+        folder = disk.opendirSync(path)
+        for (let entry = folder.readSync(); entry; entry = folder.readSync()) {
+          if (!depth && skipGit && entry.name === ".git") continue
+          if (visited >= limit || depth >= MAX_DEPTH) {
+            partial = true
+            break
+          }
+          const child = join(path, entry.name)
+          const size = await visit(child, depth + 1, skipGit)
+          bytes += size
         }
-        const child = join(path, entry.name)
-        const size = await visit(child, depth + 1, skipGit)
-        bytes += size
-        if (!depth && size && (largest.length < 3 || size > largest[2]!.bytes)) {
-          largest.push({ path: child, bytes: size })
-          largest.sort((a, b) => b.bytes - a.bytes)
-          if (largest.length > 3) largest.pop()
-        }
+      } catch {
+        partial = true
+      } finally {
+        folder?.closeSync()
       }
-    } catch {
-      partial = true
-    } finally {
-      folder?.closeSync()
+    }
+    if (depth === 1 && bytes && (largest.length < 3 || bytes > largest[2]!.bytes)) {
+      facts.set(path, fileStamp(info))
+      largest.push({ path, bytes })
+      largest.sort((a, b) => b.bytes - a.bytes)
+      if (largest.length > 3) facts.delete(largest.pop()!.path)
     }
     return bytes
   }
@@ -91,5 +103,6 @@ export async function footprintWalk(roots: FootprintRoots, limit = MAX_ENTRIES, 
   }
   const bytes = parts.scratch + parts.data + parts.worktree
   const sharing = bytes >= FOOTPRINT_FIRST_STEP_BYTES ? await sample?.measure() : undefined
-  return { bytes, parts, largest, partial, logical, lengths, sharing }
+  const stamp = Object.values(roots).every((root) => facts.has(root)) ? footprintStamp(roots, facts, largest) : undefined
+  return { bytes, parts, largest, partial, logical, lengths, sharing, stamp }
 }

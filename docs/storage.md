@@ -718,19 +718,25 @@ own data folder, and the worktree Mako made for it without Git's metadata (its b
 Each Thread counts only its own roots: a Fin's scratch is the Fin's, never added to the Thread that started it. A
 Thread working in the main checkout has no worktree of its own, so nothing of that checkout counts.
 
-Walking a tree costs a stat of every entry, so a pass every ten minutes walks only the Threads with a turn at work now,
-and each once more after its turn ends, for what it wrote until then. A quiet Thread is never walked again. A Thread
-whose files a removal took is walked at the next pass, and a first start walks the Threads never measured a dozen at a
-time. The tree-walk worker streams those same roots together. It keeps the three biggest entries and counts a
+Every ten minutes Mako walks Threads at work and those working at the previous pass. It also checks metadata for
+up to 64 Threads in rotation, comparing each root and the three largest direct entries with the previous walk.
+A changed or missing root, a changed entry or an explicit removal invalidates the estimate. A pass takes up to
+12 quiet Threads needing a walk, including first measurements, invalidations and retries. Partial estimates retry
+after an hour. All estimates expire after 24 hours because changes deeper in a tree can leave its root untouched.
+Reading the list or starting a turn never walks a tree. An absent estimate means the size is unknown.
+
+The tree-walk worker streams the roots together. It keeps the three biggest entries and counts a
 hard-linked file once across the roots, at the first name seen, using exact device and inode numbers. It skips links
 to other paths and the worktree's top-level `.git`. It records file lengths by name separately from the block estimate.
 A sparse file with zero blocks adds zero on Unix. Windows uses file lengths because Node has no allocation count there.
 A pass reads up to 500,000 entries through 96 levels and tracks up to 32,768 multiply linked files. Unreadable entries
 and work past a limit leave a partial estimate. A partial count cannot rearm a warning by appearing to shrink.
-`thread-footprints.json` keeps the result beside the scratch registries. Older estimates stay until the next usual
-pass. A Thread with no root left here is forgotten.
+`thread-footprints.json` keeps the result beside the scratch registries. Old records without metadata retain warning steps
+but need a fresh walk. An absent directory contributes zero. An unreadable or replaced non-directory root leaves
+a partial result. A Thread with no registered roots left here is forgotten.
 
-Block counts can include the same data in several clones. For a Mac estimate of 20 GB or more the worker can ask
+Two Threads can count the same hard-linked file. Block counts can include the same data in several clones.
+For a Mac estimate of 20 GB or more the worker can ask
 `mako-file-events --private-sizes` about the first 128 single-link files of at least 1 MiB each, in one batch with
 a one-second timeout. It reads only metadata. The helper asks for private size, identity, change time and link count
 together. Missing fields, changed files and unsupported systems contribute nothing to the sample or its coverage.
@@ -756,7 +762,7 @@ every harness's prompt carries the same way:
 > …/scratch/target (12.1 GB), …/scratch/models (4.0 GB). Delete with your shell what your work no longer needs (old
 > builds, downloaded models, renders) and keep what it still uses. You'll hear this again only past 40.0 GB.
 
-The line is kept with the footprint until a turn takes it, so a restart neither loses nor repeats it.
+The line survives a restart until heard, invalidated, expired or superseded by a measurement below its step.
 `scripts/test-footprint-delivery.ts` sends it through LiveConversations and each harness's own input serializer.
 
 The person hears of the same crossings once per pass, in one calm notice on the desk, however many Threads crossed:
