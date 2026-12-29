@@ -1,3 +1,4 @@
+import { isString } from "../base/json-values.js"
 import {
   MachineContactSchema, MachinePeerAskSchema, MachinePeerReplySchema, machinePeerPath,
   type MachineContact, type MachinePeerAsk, type MachinePeerReply,
@@ -12,7 +13,7 @@ interface Endpoint {
   /** Check the live binding, placement, account, enrollment and directional permission on every call. */
   local(contact: MachineContact): PeerGrant | undefined
   /** A single authenticated POST. A renewal or redirect must never repeat it. */
-  post(path: string, ask: MachinePeerAsk, current: () => boolean): Promise<{ ok: boolean; json(): Promise<unknown> }>
+  post(path: string, ask: MachinePeerAsk, current: () => boolean): Promise<Pick<Response, "ok" | "json">>
 }
 
 /** Bind one explicit direction. Neither a project listing nor a tool argument can enroll an endpoint. */
@@ -52,11 +53,11 @@ export function machinePeerLink(mailbox: ProjectPeers, endpoint: Endpoint, lease
     if (!grant) return "access"
     const current = () => valid(grant)
     const offer = await exchange({ kind: "listen" }, current)
-    if (typeof offer === "string") return offer
+    if (isString(offer)) return offer
     if (sender || "message" in offer) return "access"
     const { ticket } = offer
     const delivery = await exchange({ kind: "take", ticket }, current)
-    if (typeof delivery === "string" || !("message" in delivery) || delivery.ticket !== ticket ||
+    if (isString(delivery) || !("message" in delivery) || delivery.ticket !== ticket ||
         !peerMessage.safeParse(delivery.message).success || delivery.message.to !== self || !current()) return "access"
     const scope = peerScope({ ...grant, threadId: remote }, {
       projectId: contact.project, threads: [self, remote].map(threadId => ({ threadId, title: "" })), claims: [],
@@ -77,7 +78,7 @@ export function machinePeerLink(mailbox: ProjectPeers, endpoint: Endpoint, lease
       members.set(self, row.title)
       if (sender !== (direction === "from") || (only && !only.has(remote))) return members
       const reply = await exchange({ kind: "probe" }, live)
-      if (typeof reply !== "string" && !("message" in reply) && live()) members.set(remote, "")
+      if (!isString(reply) && !("message" in reply) && live()) members.set(remote, "")
       return members
     },
     async send(grant: PeerGrant, message: PeerMessage, current: () => boolean) {
@@ -85,9 +86,9 @@ export function machinePeerLink(mailbox: ProjectPeers, endpoint: Endpoint, lease
           [message.to, message.topic, message.text, message.clientKey].some(value => maskWritten(value) !== value)) return "access"
       const live = () => current() && valid(grant)
       const ready = await exchange({ kind: "probe" }, live)
-      if (typeof ready === "string" || "message" in ready) return "access"
+      if (isString(ready) || "message" in ready) return "access"
       const reply = await exchange({ kind: "send", ticket: ready.ticket, message }, live)
-      return typeof reply === "string" && reply !== "idle" ? reply : "unknown"
+      return isString(reply) && reply !== "idle" ? reply : "unknown"
     },
   }
 }

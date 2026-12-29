@@ -60,6 +60,7 @@ export const peerMessage = z.strictObject({
 })
 export type PeerMessage = z.infer<typeof peerMessage>
 const row = z.lazy(() => z.object({ id: z.string(), sender: z.string(), topic: z.string(), kind: category, body: z.string() }))
+const retiredPrefix = z.string().regex(/^[0-9a-f]{32}$/).optional()
 const pageSize = 50
 const unreadLimit = 1024
 const receiptsPerEvent = 32
@@ -121,8 +122,8 @@ export class ProjectPeers {
         db.exec("ROLLBACK")
         return "too_large"
       }
-      const prefix = db.prepare("SELECT prefix FROM retirement WHERE singleton=1").get()?.prefix
-      if (typeof prefix === "string" && !clientKey.startsWith(prefix + ":")) {
+      const prefix = retiredPrefix.parse(db.prepare("SELECT prefix FROM retirement WHERE singleton=1").get()?.prefix)
+      if (prefix !== undefined && !clientKey.startsWith(prefix + ":")) {
         db.exec("ROLLBACK")
         return "retired:" + prefix
       }

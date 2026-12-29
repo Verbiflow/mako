@@ -64,7 +64,7 @@ for (const sender of ["desktop", "cloud"] as const) {
   assert.deepEqual(sent, ["probe", "probe", "send"])
   for (const result of [retired, "too_large"]) {
     receipt = result
-    const before = sent.length
+    const before: number = sent.length
     assert.equal(await writer.send(from, message, () => true), result)
     assert.deepEqual(sent.slice(before), ["probe", "send"])
   }

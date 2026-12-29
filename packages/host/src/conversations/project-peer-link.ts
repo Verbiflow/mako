@@ -11,12 +11,12 @@ import type { ControlConfig } from "../control/index.js"
 import { peerMessage, peerScope, type PeerAuthority, type PeerGrant, type ProjectPeers } from "./project-peers.js"
 
 const action = "mako:project-peer"
-const pin = z.strictObject({ thread: z.uuid(), device: z.uuid(), session: z.uuid(), generation: z.number().int().nonnegative() })
-const ask = z.strictObject({
+const pin = z.lazy(() => z.strictObject({ thread: z.uuid(), device: z.uuid(), session: z.uuid(), generation: z.number().int().nonnegative() }))
+const ask = z.lazy(() => z.strictObject({
   project: ProjectKeySchema, enrollment: z.string().min(1).max(128), source: pin, target: pin,
   direction: z.enum(["from", "to"]), message: peerMessage.optional(),
-})
-const found = z.strictObject({ title: z.string().max(200) })
+}))
+const found = z.lazy(() => z.strictObject({ title: z.string().max(200) }))
 const receipt = z.lazy(() => z.union([z.enum(["access", "stored", "conflict", "replay", "coalesced", "full", "too_large"]), z.string().regex(/^retired:[0-9a-f]{32}$/)]))
 type Pin = z.infer<typeof pin>
 type Ask = z.infer<typeof ask>
@@ -52,31 +52,35 @@ function allowed(endpoint: Endpoint, request: Ask, local: Pin, account: ReturnTy
 }
 
 /** An enrollment pins both ends. A signed request cannot follow a moved Session to another mailbox. */
-export function projectPeerLink(methods: MethodTable, mailbox: ProjectPeers, endpoint: Endpoint): NonNullable<PeerAuthority["link"]> {
-  const { trust } = endpoint
+export function projectPeerLink(methods: MethodTable, mailbox?: ProjectPeers, enrolled?: Endpoint): PeerAuthority["link"] {
   methods.handle("mako:project-peer", async (body: JsonValue, proof: JsonValue) => {
+    if (!mailbox || !enrolled) return "access"
+    const { trust } = enrolled
     const request = ask.safeParse(body).data
     const carried = CarriedAuthSchema.safeParse(proof).data
-    const account = endpoint.account()
+    const account = enrolled.account()
     if (!request || !account || !carried || hostClient() !== "gateway:desktop:" + request.source.device) return "access"
     const { source, target, message, project } = request
-    if (source.device === target.device || !allowed(endpoint, request, target, account)) return "access"
+    if (source.device === target.device || !allowed(enrolled, request, target, account)) return "access"
     await trust.refresh()
     const checked = await trust.check({ via: "desktop:" + source.device, thread: source.thread, label: "Project mail",
       action, existingOnly: true, needs: undefined, carried, digest: () => callDigest([request]) })
     if (!checked.run || checked.trust !== "free") return "access"
-    const view = await endpoint.read(target.thread)
+    const view = await enrolled.read(target.thread)
     const rows = await account.listings()
     const recipient = view.threads.find(row => row.threadId === target.thread)
-    const grant = endpoint.local(target)
+    const grant = enrolled.local(target)
     if (!grant || !recipient || view.projectId !== project || !present(rows, project, source) || !present(rows, project, target) ||
-        !allowed(endpoint, request, target, account)) return "access"
+        !allowed(enrolled, request, target, account)) return "access"
     if (!message) return { title: request.direction === "from" ? recipient.title.slice(0, 200) : "" }
     return mailbox.send(peerScope({ ...grant, threadId: source.thread }, {
       projectId: project, threads: [recipient, { threadId: source.thread, title: "" }], claims: [],
     }), message)
   })
 
+  if (!mailbox || !enrolled) return
+  const endpoint = enrolled
+  const { trust } = endpoint
   async function contact(request: Ask, current: () => boolean) {
     const account = endpoint.account()
     const { source, target } = request
