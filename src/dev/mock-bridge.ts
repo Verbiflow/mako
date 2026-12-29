@@ -1572,6 +1572,8 @@ export function installMockBridge() {
     importThreadTitles: async () => [],
     worktrees: async () => listedWorktrees(),
     // As the host reads them (`ProjectIdentities`): the scene's own, else a repository named for its folder, as `folderSource` says.
+    projectCoordination: async () => { throw new Error("Open a Thread on a host with project coordination.") },
+    projectCoordinate: async () => { throw new Error("Open a Thread on a host with project coordination.") },
     projectIdentities: async (folders: string[]) => Object.fromEntries(folders.map((folder) => {
       const named = sceneIdentity(folder)
       return [folder, named !== undefined ? named : new URLSearchParams(globalThis.location?.search).get("remote") === "none" ? null : `github.com/acme/${folder.split("/").filter(Boolean).at(-1)?.toLowerCase() ?? "shop"}`]

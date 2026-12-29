@@ -996,3 +996,4 @@ function markMergedDone(store: ThreadStore | null, changed: readonly WorktreeSum
   })
   if (marks.length) emit({ type: "thread-marks", marks })
 }
+export { ProjectCoordinationStore } from "./project-coordination.js"

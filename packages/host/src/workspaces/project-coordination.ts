@@ -1,0 +1,92 @@
+import { createHash } from "node:crypto"
+import { DatabaseSync } from "node:sqlite"
+import { applyProjectChange, ProjectChangeSchema, ProjectStateSchema, type ProjectChange, type ProjectCoordination, type ProjectMember, type ProjectState } from "@mako/protocol/project-coordination"
+import { maskWritten } from "../base/written-mask.js"
+import { projectKeyOf } from "../contracts/project-identity.js"
+import { checkoutKey } from "../contracts/worktree-paths.js"
+
+interface CoordinationSource {
+  owner(): string | undefined
+  listed(owner: string | undefined): (ProjectMember & { folder: string })[]
+  identities(folders: string[]): Promise<Record<string, string | null>>
+}
+
+function digest(value: string) {
+  return createHash("sha256").update(value).digest("hex")
+}
+
+/** A project exists even before its first edit. Keep just its current facts, independent of any Session journal. */
+export class ProjectCoordinationStore {
+  exchange?: (request: { projectId: string; threadId: string; owner: string; change?: ProjectChange }) => Promise<ProjectState | undefined>
+
+  constructor(private readonly file: string, private readonly source: CoordinationSource) {}
+
+  read(threadId: string) {
+    return this.access(threadId)
+  }
+
+  change(threadId: string, change: ProjectChange) {
+    return this.access(threadId, ProjectChangeSchema.parse(change))
+  }
+
+  private async access(threadId: string, change?: ProjectChange): Promise<ProjectCoordination> {
+    const owner = this.source.owner()
+    const listed = this.source.listed(owner)
+    const own = listed.find(row => row.threadId === threadId)
+    if (!own) throw new Error("Reopen a local Thread in this project.")
+    const identities = await this.source.identities([...new Set(listed.map(row => row.folder))])
+    const key = (folder: string) => identities[folder] ?? "local:" + digest(checkoutKey(folder))
+    const projectId = key(own.folder)
+    const ambiguous = new Set(listed.filter(row => key(row.folder) !== projectId).map(row => row.threadId))
+    if (ambiguous.has(threadId)) throw new Error("Choose a Thread with one project.")
+    const members = new Map<string, ProjectMember>()
+    for (const { threadId, title, parentThreadId } of listed) {
+      if (!ambiguous.has(threadId)) members.set(threadId, { threadId, title: maskWritten(title), parentThreadId })
+    }
+    const threads = [...members.values()]
+    for (const member of threads) {
+      if (member.parentThreadId && !members.has(member.parentThreadId)) delete member.parentThreadId
+    }
+    const check = () => {
+      if (owner !== this.source.owner() || !this.source.listed(owner).some(row => row.threadId === threadId && row.folder === own.folder))
+        throw new Error("Reopen the Thread on its account.")
+    }
+    check()
+    if (change) checkText(change)
+    let remote
+    if (owner && projectKeyOf(projectId) && this.exchange) {
+      remote = await this.exchange({ owner, projectId, threadId, change })
+      check()
+    }
+    const state = remote ? ProjectStateSchema.parse(remote) : this.local(digest(JSON.stringify([owner, projectId])), threadId, change)
+    const snapshot = { ...state, projectId, threads }
+    checkText(snapshot)
+    return snapshot
+  }
+
+  private local(key: string, threadId: string, change?: ProjectChange): ProjectState {
+    const db = new DatabaseSync(this.file)
+    try {
+      db.exec("CREATE TABLE IF NOT EXISTS projects (scope TEXT PRIMARY KEY, state TEXT NOT NULL)")
+      if (change) db.exec("BEGIN IMMEDIATE")
+      const row = db.prepare("SELECT state FROM projects WHERE scope = ?").get(key)
+      const current = typeof row?.state === "string" ? ProjectStateSchema.parse(JSON.parse(row.state)) :
+        { version: 0, claims: [], decisions: [], evidence: [] }
+      if (!change) return current
+      const next = applyProjectChange(current, threadId, change, Date.now())
+      db.prepare("INSERT OR REPLACE INTO projects VALUES (?, ?)").run(key, JSON.stringify(next))
+      db.exec("COMMIT")
+      return next
+    } finally {
+      db.close()
+    }
+  }
+}
+
+function checkText(value: ProjectState | ProjectChange) {
+  JSON.stringify(value, (_key, field: unknown) => {
+    if (typeof field === "string" && maskWritten(field) !== field)
+      throw new Error("Remove private values before sharing project information.")
+    return field
+  })
+}

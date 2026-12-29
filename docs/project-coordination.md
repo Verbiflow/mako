@@ -1,0 +1,36 @@
+# Project coordination
+
+A project starts at version zero. Reading it needs no setup, Apex, model or background turn.
+The host derives membership from local Thread listings and their existing parent edges. Independent
+Threads have no parent. A nested Fin names its immediate parent if both belong to the project.
+Archived and away Sessions are excluded. While signed in, only Sessions vouched for by the
+account's publication ledger participate. The desk selects a Thread. Agent integrations must
+supply their authenticated calling Thread and enforce their own access checks.
+
+The host follows Mako worktrees to the original folder and uses the rail's project identity.
+Without a portable identity it hashes the normalized local folder. Moving such a folder starts
+a different record. Local facts are scoped by account and project in
+`project-coordination.sqlite` under the host data root. A row is allocated on the first change.
+Signing out selects a separate local scope. A Thread spanning multiple projects must be
+disambiguated before it can coordinate.
+
+`projectCoordination({threadId})` returns membership and current facts.
+`projectCoordinate({threadId, change})` checks the expected project version inside a write
+transaction. Claims cover a project-relative path and its descendants, using slash-separated,
+case-sensitive spelling across checkouts. Claims are advisory. Only the claiming Thread can
+release one. Evidence names a source and revision. Its ID cannot be repurposed. A decision
+references evidence in this same project and advances its own version when its owner revises
+it. Only the current decision is retained. Conversation compaction and removal of a member
+do not discard facts. There is no automatic takeover of a departed owner's claim.
+The record is bounded to 1,024 claims, 1,024 evidence items and 512 decisions.
+There is no automatic evidence eviction.
+
+A host may install an account exchange for supported project keys. An unenrolled project
+uses its local record. A failed exchange propagates to the caller. There is no automatic
+fallback write or retry after an uncertain outcome. The exchange owns enrollment and migration.
+Membership remains a local projection. These additive desk calls leave existing calls and
+wire formats unchanged. Older hosts reject the new calls. Clients should omit unavailable
+controls and never infer an empty record from an unknown method.
+
+Run `npx tsx scripts/test-project-coordination.ts` after building the workspace packages.
+The test uses disposable SQLite storage and the synthetic compaction driver.

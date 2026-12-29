@@ -63,7 +63,8 @@ import { finLocation } from "./fin-location.js"
 import { LiveHistoryReader } from "./live-history-reader.js"
 import { LiveHistoryReadSchema, type LiveHistoryRead } from "../contracts/live-history.js"
 import { createContinuationPlanner, type ContinuationPlanner } from "./continuation.js"
-import { WorkspaceSnapshots, type ConversationFiles, type Workspaces, type WorkspaceMovers } from "../workspaces/index.js"
+import type { ProjectRead, ProjectEdit } from "../contracts/project-coordination.js"
+import { ProjectCoordinationStore, WorkspaceSnapshots, type ConversationFiles, type Workspaces, type WorkspaceMovers } from "../workspaces/index.js"
 import { priceEstimate } from "../usage/index.js"
 import type { OwnPrices } from "../contracts/own-prices.js"
 import { harnessCloud, harnessLabel, nativeRoutingReadings, resumes, type FinDefaultsStore, type HarnessProfiles, type Harnesses, type WriteHolds } from "../harnesses/index.js"
@@ -267,6 +268,7 @@ export interface Conversations {
   /** What another device clones to start a Thread of a folder there (`FolderSource`). */
   folderSource(folder: string): Promise<FolderSource>
   /** Each folder's project identity on every device (`project-identities.ts`): the rail, the listing and the index's. */
+  projectCoordination: ProjectCoordinationStore
   projectIdentities: ProjectIdentities
   /** What credits Mako, and no harness, on each agent commit and pull request (`commit-attribution.ts`). */
   commitAttribution: CommitAttribution
@@ -1152,6 +1154,24 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
     projectLinks: new ProjectLinks(environment.userRoot),
     folderSource: sourceOf,
     projectIdentities,
+    projectCoordination: new ProjectCoordinationStore(join(dataRoot, "project-coordination.sqlite"), {
+      owner: () => deps.publicationOwner?.(),
+      identities: folders => projectIdentities.identities(folders),
+      listed: owner => {
+        const store = threads.store
+        if (!store) return []
+        const allowed = owner ? store.publication(owner).conversations : undefined
+        const edges = store.edges()
+        const folders = new Map<string, string>()
+        return live.listed().flatMap(({ threadId, session, threadTitle, elsewhere }) => {
+          if (!threadId || !session.cwd || elsewhere !== undefined || deps.archived?.(session.id) ||
+              (allowed && !allowed.has(session.id))) return []
+          const folder = folders.get(session.cwd) ?? projectFolder(session.cwd)
+          folders.set(session.cwd, folder)
+          return [{ threadId, folder, title: threadTitle ?? session.title ?? "", parentThreadId: edges.of(threadId)?.parent }]
+        })
+      },
+    }),
     harnessLabel: (harness) => harnessLabel(host, harness),
     nativeRouting: () => nativeRoutingReadings(host),
     async restorePlan(path) {
@@ -1814,6 +1834,8 @@ export function declareConversationMethods(methods: MethodTable, deps: Conversat
     if (machineCall()) throw new Error(NOT_THE_PERSON)
     return conversations.folderSource(folder)
   })
+  methods.handle("mako:project-coordination", (request: ProjectRead) => conversations.projectCoordination.read(request.threadId))
+  methods.handle("mako:project-coordinate", (request: ProjectEdit) => conversations.projectCoordination.change(request.threadId, request.change))
   /** Folders' project identities, null where one has none: what the rail groups by and the account keeps choices by. */
   methods.handle("mako:project-identities", async (folders: string[]): Promise<Record<string, string | null>> => conversations.projectIdentities.identities(folders))
   /**
