@@ -244,12 +244,16 @@ const queued = steering.steer("sdk-fixture", { id: "queued", expectedRunId: runn
 const queuedInput = await input?.next()
 assert.ok(queuedInput && !queuedInput.done)
 lifecycle(queuedInput.value.uuid!, "queued")
-assert.deepEqual(await queued, { kind: "accepted" }, "a queued command is received")
+lifecycle(queuedInput.value.uuid!, "unrecognized")
+assert.equal(await Promise.race([queued, delay(40, "pending")]), "pending", "the CLI holds the message past the receipt deadline and can still withdraw it")
+lifecycle(queuedInput.value.uuid!, "started")
+assert.deepEqual(await queued, { kind: "accepted" }, "the steer reached the running turn")
 const dropped = steering.steer("sdk-fixture", { id: "dropped", expectedRunId: running.session.nativeRunId, text: "Dropped", attachments: [] })
 const droppedInput = await input?.next()
 assert.ok(droppedInput && !droppedInput.done)
+lifecycle(droppedInput.value.uuid!, "queued")
 lifecycle(droppedInput.value.uuid!, "cancelled")
-await assert.rejects(dropped, /not confirmed steering/, "a cancelled command is no receipt")
+await assert.rejects(dropped, /cancelled/, "a withdrawal is neither delivery nor permission to resend")
 const missing = steering.steer("sdk-fixture", {
   id: "two",
   expectedRunId: running.session.nativeRunId,
@@ -819,6 +823,19 @@ const assistant: SDKAssistantMessage = {
   result()
   await delay(0)
   assert.equal(session()?.status, "ready")
+
+  // A turn ending with an unread steer must release the host queue without authorizing a second send.
+  await turnDriver.prompt("turn-fixture", "Run tests", [], undefined, { operationId: randomUUID(), attemptId: randomUUID(), report: () => {} })
+  await turnInput?.next()
+  const steering = turnDriver.steering
+  assert.ok(steering.kind === "supported")
+  const pending = steering.steer("turn-fixture", { id: randomUUID(), expectedRunId: session()!.nativeRunId!, text: "Check the parser", attachments: [] })
+  const queuedId = (await turnInput?.next())?.value?.uuid
+  assert.ok(queuedId)
+  lifecycle(queuedId, "queued")
+  result()
+  await assert.rejects(pending, /ended the turn without confirming/)
+  await until(() => session()?.status === "ready", "the unread steer did not hold the turn open")
 
   // Mako's message sent as Claude starts a turn of its own (its notice of background work it found stopped, as a
   // reopened session runs first): queued behind it, the notice's result doesn't end Mako's turn; its own result does.
@@ -1457,6 +1474,7 @@ try {
   assert.ok(steering.kind === "supported")
   await replayDriver.prompt("steer-replay", "Run sleep 3", [], undefined, { operationId: randomUUID(), attemptId: randomUUID(), report: () => {} })
   await input?.next()
+  let taken: Promise<unknown> | undefined
   let recorded: string | undefined
   let steer: string | undefined
   const afterResults: (string | undefined)[] = []
@@ -1464,11 +1482,10 @@ try {
     if (!line.message) continue
     if (line.message.type === "command_lifecycle" && !recorded) {
       recorded = line.message.command_uuid
-      const receipt = steering.steer("steer-replay", { id: "steer", expectedRunId: session()?.nativeRunId ?? "", text: "Also read notes.md", attachments: [] })
+      taken = steering.steer("steer-replay", { id: "steer", expectedRunId: session()?.nativeRunId ?? "", text: "Also read notes.md", attachments: [] })
       steer = (await input?.next())?.value?.uuid
       assert.ok(steer)
       messages.send({ ...line.message, command_uuid: steer })
-      assert.deepEqual(await receipt, { kind: "accepted" })
       continue
     }
     messages.send(recorded && steer ? JSON.parse(JSON.stringify(line.message).replaceAll(recorded, steer)) : line.message)
@@ -1476,6 +1493,7 @@ try {
     await delay(10)
     afterResults.push(session()?.status)
   }
+  assert.deepEqual(await taken, { kind: "accepted" })
   assert.deepEqual(afterResults, ["running", "ready"], "the steer's own query ends the turn, not the query it aborted")
   assert.equal(session()?.lastStop, "completed")
   messages.close()

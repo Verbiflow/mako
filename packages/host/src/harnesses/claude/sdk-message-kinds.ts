@@ -68,7 +68,7 @@ const NEWER = untyped({
   /**
    * Claude Code 2.1.283: each prompt Mako sends, by its uuid, is `queued`,
    * `started`, `completed` or `cancelled`. `queued` arrives before the turn's
-   * `init`, so the driver takes it as the earliest receipt. Still untyped in
+   * `init`, so it can acknowledge the initial prompt. A steer waits for its start. Still untyped in
    * SDK 0.3.293.
    */
   command_lifecycle: "state",
@@ -140,7 +140,7 @@ export function claudeOwnTurnEnded(message: SDKMessage, id: string): boolean {
 export function claudeAcknowledged(message: SDKMessage): Set<string> {
   const ids = new Set<string>()
   const lifecycle = claudeCommandLifecycle(message)
-  if (lifecycle && lifecycle.state !== "cancelled") ids.add(lifecycle.command_uuid)
+  if (lifecycle && (lifecycle.state === "queued" || lifecycle.state === "started" || lifecycle.state === "completed")) ids.add(lifecycle.command_uuid)
   if (message.type === "user" && message.uuid) ids.add(message.uuid)
   if ("user_message_uuid" in message && message.user_message_uuid)
     ids.add(message.user_message_uuid)
