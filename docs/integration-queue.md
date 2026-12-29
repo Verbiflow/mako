@@ -31,7 +31,9 @@ alternate object stores and folders containing multiple repositories are outside
 its exact candidate. A failed check leaves the destination alone. Submit a corrected commit with a
 new ID. A paused worker can resume after access is restored. **Check receipt** reconciles a pending
 write and never sends it again. **Disable staging** permanently stops intake and keeps the history,
-including any write already dispatched. A disabled destination cannot be reused or overwritten.
+including any write already dispatched. Disabling cancels an outstanding application result read.
+A late pass cannot start a write. Restarting keeps the disabled journal available for inspection.
+A disabled destination cannot be reused or overwritten.
 
 The host pins account, device, project, folder, Thread, Session and placement generation. Submissions
 require the original full-access Session. Another full-access local Thread in the same project and
@@ -92,7 +94,8 @@ and holds further admission. A lost answer is never permission to send a second 
 
 Run `npx tsx scripts/test-project-worker.ts` for competing submissions, competing workers, refusal,
 offline recovery and revocation. The sealed host exercise in [project peers](project-peers.md)
-also exercises offline and live requests, simultaneous desktop submissions, Session refusals, restart and disable.
+also exercises offline and live requests, independent messaging permissions, simultaneous desktop
+submissions, Session refusals, stale application evidence and disable during verification across restart.
 
 ## Ownership
 

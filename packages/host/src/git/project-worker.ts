@@ -5,6 +5,7 @@ import { join, resolve } from "node:path"
 import type { Git } from "@mako/git"
 import { IntegrationCommitSchema, IntegrationKeySchema } from "@mako/protocol/project-coordination"
 import { z } from "zod"
+import { untilStopped } from "../base/host-stopping.js"
 import { acquireHostLock } from "../base/host-lock.js"
 import { hostWarn } from "../base/host-log.js"
 import { ensurePrivateDirectory } from "../base/private-directory.js"
@@ -26,7 +27,7 @@ const GrantSchema = z.lazy(() => z.strictObject({
 }))
 export interface ProjectResults {
   policy: string
-  read(request: { projectId: string; owner?: string; candidate: string; policy: string }): Promise<{
+  read(request: { projectId: string; owner?: string; candidate: string; policy: string; signal: AbortSignal }): Promise<{
     candidate: string; policy: string; expiresAt: number; passed: boolean
   } | undefined>
 }
@@ -139,8 +140,10 @@ export async function projectAuthorities(git: Git, dataRoot: string) {
 
 export type Authority = Awaited<ReturnType<typeof projectAuthorities>>[number]
 
-export async function startProjectWorker(git: Git, authority: Authority, signal: AbortSignal, checkMembership: () => Promise<void>,
+export async function startProjectWorker(git: Git, authority: Authority, hostSignal: AbortSignal, checkMembership: () => Promise<void>,
   run: (worker: IntegrationWorker, action: "reconcile" | "run") => Promise<{ outcome: string; recorded: boolean }>, results?: ProjectResults) {
+  const closing = new AbortController()
+  const signal = AbortSignal.any([hostSignal, closing.signal])
   const { grant, root, queue } = authority
   const requests = join(root, "requests")
   const check = async () => {
@@ -158,7 +161,10 @@ export async function startProjectWorker(git: Git, authority: Authority, signal:
       if (candidate && grant.pin && results?.policy !== grant.policy) return { allowed: false, approved: false }
       if (candidate && grant.policy) {
         const { projectId, policy, scope } = grant
-        const result = results?.policy === policy && await results.read({ projectId, policy, candidate, ...("owner" in scope && { owner: scope.owner }) })
+        signal.throwIfAborted()
+        const result = results?.policy === policy && await untilStopped(results.read({
+          projectId, policy, candidate, signal, ...("owner" in scope && { owner: scope.owner }),
+        }), signal)
         if (!result || result.candidate !== candidate || result.policy !== policy || result.passed !== true ||
             !Number.isSafeInteger(result.expiresAt) || result.expiresAt <= Date.now()) return { allowed: false, approved: false }
       }
@@ -201,10 +207,9 @@ export async function startProjectWorker(git: Git, authority: Authority, signal:
   if (lock.kind !== "held") throw new Error("The queue already has a worker.")
   let active: Promise<void> | undefined
   let pending = false
-  let closed = false
   let paused = false
   const wake = () => {
-    if (closed || signal.aborted) return
+    if (signal.aborted) return
     pending = true
     active ??= (async () => {
       try {
@@ -221,7 +226,7 @@ export async function startProjectWorker(git: Git, authority: Authority, signal:
     watcher.on("error", () => hostWarn("integration", "Restart to resume watching project submissions."))
     wake()
     return { wake, paused: () => paused, async stop() {
-      closed = true
+      closing.abort()
       pending = false
       watcher.close()
       await active

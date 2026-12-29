@@ -147,6 +147,15 @@ try {
   delete config.project
   host = open()
   await host.start()
+  const source = (...args) => git("-C", folder, ...args)
+  const commit = (name, text) => {
+    writeFileSync(join(folder, name), text)
+    source("add", name)
+    source("-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-qm", name)
+    return source("rev-parse", "HEAD")
+  }
+  const localBase = commit("start", "initial\n")
+  const staging = (action = "inspect", options = {}) => call("project-staging", { threadId: first, action, ...options })
   const permissions = (action = "read", details = {}) => call("project-mail", { action, threadId: first, ...details })
   const absent = /undefined|not found|unknown|access|not a function|unavailable/i
   const discover = 'return await tools.mako.project_peers({query:"Renderer"})'
@@ -176,11 +185,25 @@ try {
   await exercise(b, "search", 'return await tools.mako.thread_search({thread:"project",query:["gamma413"]})', /gamma413/)
   await exercise(b, "reverse", 'return await tools.mako.project_peers({query:"Tester"})', /peers/)
   assert.ok(!replies.get("reverse").includes(first))
+  const beforeStaging = await staging()
+  assert.equal(beforeStaging.phase, "new")
+  const alongsideMail = await staging("enable", { context: beforeStaging.context, commit: localBase })
+  assert.equal(alongsideMail.phase, "running")
+  assert.deepEqual((await permissions()).grants, allowed.grants)
+  const otherSession = await staging("inspect", { threadId: second })
+  assert.equal(otherSession.original, false)
+  await assert.rejects(staging("submit", { threadId: second, context: otherSession.context, commit: commit("other", "other\n") }))
   assert.deepEqual((await permissions("revoke", { revision: allowed.revision })).grants, [])
   await assert.rejects(permissions("allow", approval))
   await exercise(a, "revoked", discover, absent)
   assert.ok(!replies.get("revoked").includes(second))
+  assert.equal((await staging()).phase, "running")
+  assert.equal((await staging("disable", { context: alongsideMail.context })).phase, "disabled")
+  assert.deepEqual((await permissions()).grants, [])
+  const [mailFixture] = await projectAuthorities(service, dataRoot)
   await host.stop()
+  renameSync(mailFixture.root, join(root, "with-mail.git"))
+  console.log("passed independent desktop controls and refusal of a second enrolled Thread")
   config.project = workerProject
   config.project.integration.queue = openQueue()
   host = open()
@@ -244,14 +267,6 @@ try {
   await host.stop()
 
   // Normal startup, without HostConfig.project or a callback supplied by this proof.
-  const source = (...args) => git("-C", folder, ...args)
-  const commit = (name, text) => {
-    writeFileSync(join(folder, name), text)
-    source("add", name)
-    source("-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-qm", name)
-    return source("rev-parse", "HEAD")
-  }
-  const localBase = commit("start", "initial\n")
   const local = await provisionProjectQueue(service, dataRoot, folder, JSON.stringify({
     projectId: record.projectId, threadId: first, scope: { localOnly: true }, base: localBase,
     publication: "local-integration-only", destination: "Render integration", test: "git-diff-check",
@@ -296,7 +311,6 @@ try {
   renameSync(local, join(root, "offline.git"))
   host = open()
   await host.start()
-  const staging = (action = "inspect", options = {}) => call("project-staging", { threadId: first, action, ...options })
   const fresh = await staging()
   assert.equal(fresh.phase, "new")
   const enable = { context: fresh.context, commit: localBase }
@@ -345,10 +359,15 @@ try {
   console.log("passed local owner, fresh destination, simultaneous and duplicate submissions, stale context, restart and durable disable")
   await host.stop()
   renameSync(authority.root, join(root, "disabled.git"))
+  const reading = Promise.withResolvers()
+  let checks = 0
   config.projectResults = {
     policy: "desktop-suite",
-    async read({ candidate, policy }) {
-      return { candidate, policy, expiresAt: Date.now() - 1, passed: true }
+    async read({ candidate, policy, signal }) {
+      if (++checks === 1) return { candidate, policy, expiresAt: Date.now() - 1, passed: true }
+      reading.resolve(signal)
+      await new Promise(resolve => signal.addEventListener("abort", resolve, { once: true }))
+      return { candidate, policy, expiresAt: Date.now() + 60000, passed: true }
     },
   }
   host = open()
@@ -362,6 +381,27 @@ try {
   const [guarded] = await projectAuthorities(service, dataRoot)
   assert.equal(git("-C", guarded.root, "rev-parse", "integration"), localBase)
   console.log("passed Git check while stale application evidence held the candidate")
+  const clean = commit("bad", "corrected\n")
+  const deadline = setTimeout(() => reading.reject(new Error("No candidate reached the result reader")), 30000)
+  await staging("submit", { context: checked.context, commit: clean })
+  const pending = await reading.promise.finally(() => clearTimeout(deadline))
+  assert.equal((await staging()).queue.active.phase, "testing")
+  assert.deepEqual((await permissions()).grants, [])
+  const stopped = await staging("disable", { context: checked.context })
+  assert.equal(pending.aborted, true)
+  assert.equal(stopped.phase, "disabled")
+  assert.equal(stopped.queue.active, undefined)
+  assert.equal(git("-C", guarded.root, "rev-parse", "integration"), localBase)
+  await host.stop()
+  host = open()
+  await host.start()
+  const disabled = await staging()
+  assert.equal(disabled.phase, "disabled")
+  assert.deepEqual(disabled.queue, stopped.queue)
+  assert.deepEqual((await permissions()).grants, [])
+  assert.equal(checks, 2)
+  assert.equal(git("-C", guarded.root, "rev-parse", "integration"), localBase)
+  console.log("passed disable during application verification, late pass refused and restart without dispatch")
 
   process.exitCode = 0
 } catch (error) {
