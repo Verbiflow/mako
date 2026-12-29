@@ -450,7 +450,14 @@ async function check() {
     window.mako.liveRead = async (id, input) => {
       if (input.kind === "prompts") {
         if (++window.__indexes === 1) throw new Error("Could not read prompts while reconnecting.")
-        await new Promise(resolve => { window.__indexReady = resolve })
+        if (window.__indexes === 2) {
+          await new Promise(resolve => { window.__indexReady = resolve })
+          throw new Error("Connection dropped during the jump.")
+        }
+      }
+      if (input.kind === "snapshot" && input.from?.blocks === 0 && !window.__failedJump) {
+        window.__failedJump = true
+        throw new Error("Could not load that page.")
       }
       return read(id, input)
     }
@@ -473,11 +480,63 @@ async function check() {
   await until("Boolean(document.querySelector('[data-navigator-tick][aria-busy]'))", "the jump waiting for its cursor")
   assert.equal(await evaluate(questions), 60)
   await evaluate("window.__indexReady()")
+  const retryQuestion = "[...document.querySelectorAll('[data-sonner-toast] button')].find(button => button.innerText === 'Retry')"
+  await until(`window.__failedJump && Boolean(${retryQuestion})`, "the original click survives another index failure and offers Retry for a failed page")
+  assert.equal(await evaluate("Boolean(document.querySelector('[data-navigator-tick][aria-busy]'))"), false)
+  await capture("question-retry")
+  await evaluate(`${retryQuestion}.click()`)
   await until(`Boolean(document.querySelector('[data-landed][data-exchange="acp-request-10a90000-0000-4000-8000-000000000000"]'))`, "the first question highlighted")
   assert.equal(await evaluate(questions), 60)
-  assert.equal(await evaluate("window.__indexes"), 2)
+  assert.equal(await evaluate("window.__indexes"), 3)
   window.setSize(1280, 800)
   console.log("A tail of 471 Fin reports keeps all 60 questions through a failed index read and a jump during retry")
+
+  // The owner changes with a click waiting for a cursor. Its replacement must be able to answer immediately.
+  // A late answer from the previous owner can neither resume that click nor replace the new index.
+  await showLong("&repairing&reports=471", 531)
+  await until(`${promptWaits}.then(waits => JSON.parse(waits).reasking === 1)`, "waiting for repair before the owner change")
+  await evaluate(`(() => {
+    const read = window.mako.liveRead
+    Object.assign(window, { __reads: 0, __jumps: 0 })
+    window.mako.liveRead = async (id, input) => {
+      if (input.kind === "prompts" && ++window.__reads <= 2) {
+        const first = window.__reads === 1
+        const answer = await read(id, input)
+        await new Promise(resolve => {
+          if (first) window.__oldAnswer = resolve
+          else window.__newAnswer = resolve
+        })
+        return answer
+      }
+      if (input.kind === "snapshot" && input.from?.blocks === 0) window.__jumps++
+      return read(id, input)
+    }
+    window.longScene.repaired()
+    return true
+  })()`)
+  await until("Boolean(window.__oldAnswer)", "the previous owner's read held")
+  await evaluate("document.querySelector('[data-navigator-tick]').click()")
+  await until("Boolean(document.querySelector('[data-navigator-tick][aria-busy]'))", "the old owner's pending click")
+  await evaluate(`import('/src/state/acp-state.ts').then(({ acpStore, replaceAcpConversation }) => {
+    const id = ${JSON.stringify(long)}
+    replaceAcpConversation(id, { ...acpStore.get().conversations[id], epoch: "10a90000-0000-4000-8000-00000000e90d" })
+    return true
+  })`)
+  await until("window.__newAnswer && !document.querySelector('[data-navigator-tick][aria-busy]')", "the new owner takes over")
+  await evaluate("window.__oldAnswer()")
+  await until(`${questions} === 60 && document.querySelector('[data-navigator-tick][aria-current]')?.dataset.row === "59"`, "the new owner stays at the tail")
+  assert.equal(await evaluate("window.__jumps"), 0)
+  await evaluate("document.querySelector('[data-navigator-tick]').click()")
+  await until("Boolean(document.querySelector('[data-navigator-tick][aria-busy]'))", "a fresh click waits for the new owner")
+  await evaluate("Promise.all([import('/src/state/acp.ts'), import('/src/state/screen-origin.ts')]).then(([{ acp }, { personNow }]) => (acp.deactivate(personNow()), true))")
+  await until("!document.querySelector('[data-live-conversation]')", "back on the original tab")
+  await evaluate("window.__newAnswer()")
+  await evaluate(`Promise.all([import('/src/state/acp.ts'), import('/src/state/screen-origin.ts')]).then(([{ acp }, { personNow }]) => (acp.open(personNow(), ${JSON.stringify(long)}), true))`)
+  await until(`${questions} === 60 && !document.querySelector('[data-navigator-tick][aria-busy]')`, "the rail is ready on return")
+  assert.equal(await evaluate("window.__jumps"), 0)
+  await evaluate("document.querySelector('[data-navigator-tick]').click()")
+  await until("window.__jumps === 1", "a fresh click loads the first question")
+  console.log("A pending click is canceled across owner changes and tab switches, and the next click works")
 
   await showLong()
   await until(`${questions} > 0`, "the navigator's questions for the newest page")

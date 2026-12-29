@@ -98,9 +98,12 @@ forks and long prompts). The answer is serialized once (`boundedJson`), not walk
 A window reads the index when its window has earlier history (`wantPromptIndex`, `src/state/prompt-index.ts`) and
 reads it again when its start moves past what it holds or its conversation's epoch changes. While the index is on its way, the
 navigator fills gaps from the page's `earlierRequests` in journal order. Only requests with a turn before the page
-count. The same author and message rules exclude Fin reports and service turns. A click joins the pending read for
-the question's cursor. Native prompts with no request appear when the index arrives. The navigator keeps the
-questions it knows through a failed read. A mounted window asks again after 5 s even when nobody scrolls.
+count. The same author and message rules exclude Fin reports and service turns. Native prompts with no request appear
+when the index arrives. The navigator keeps both the questions it knows and the reader's selection through a
+failed index read. The mounted transcript asks again after 5 s even when nobody scrolls
+(`src/components/transcript/use-prompt-index.ts`). A different selection, Thread or owner cancels the jump.
+A new owner can supply its own index immediately. Late answers from the old owner are ignored. If the index
+locates the selected question but its page fails to load, Retry asks for that page again.
 One refused while this computer reads the account's list again
 (`UNREPAIRED_READ`) is asked again once the host says it can (`whenReadAgain`) and the window holds a view of the
 conversation again, one wait a conversation however often it's refused meanwhile. The index's whole words
