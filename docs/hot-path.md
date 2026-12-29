@@ -251,7 +251,8 @@ Four rules hold this together, and each has a specific failure it prevents:
   batches that move none (`railDerived`, `sayings`), and a list of
   conversations goes in as one change (`admitAcpConversations`). The rows
   of a Fin roster share one lookup of the first conversation key per Thread
-  (`childConversation`). The active Session still wins and each row reads
+  (`childConversation`) and the first saved Session per Thread in each
+  catalog (`savedFin`). The active Session still wins and each row reads
   its conversation from the current list. Compact roster patches already
   share unchanged entries with the previous roster. `reconcileRoster`
   skips those entries, compares replacements even when their timestamps

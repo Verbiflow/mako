@@ -26,6 +26,20 @@ export { threadAsking, threadChildren, threadRollup }
 /** A Fin on its parent's host can open through that parent even when only the roster is listed here. */
 type FinOpening = { kind: "conversation"; key: string } | { kind: "remote"; parent: string } | { kind: "saved"; ref: ThreadRef } | { kind: "native"; ref: ThreadRef }
 
+// Openable rows fall back to the same first saved Session. A catalog replacement retires the lookup.
+const savedByCatalog = new WeakMap<readonly ThreadRef[], Map<string, ThreadRef>>()
+
+function savedFin(thread: string): ThreadRef | undefined {
+  const refs = threadsStore.get().threads
+  let index = savedByCatalog.get(refs)
+  if (!index) {
+    index = new Map()
+    for (const ref of refs) if (ref.threadId && !index.has(ref.threadId)) index.set(ref.threadId, ref)
+    savedByCatalog.set(refs, index)
+  }
+  return index.get(thread)
+}
+
 export function finOpening(state: AcpState, child: NativeAgent): FinOpening | undefined {
   const target = child.child
   if (!target) return undefined
@@ -47,7 +61,7 @@ export function finOpening(state: AcpState, child: NativeAgent): FinOpening | un
   }
   // A path from another host is never a path on this computer.
   if (parent) return target.place || target.state?.kind === "queued" ? undefined : { kind: "remote", parent }
-  const saved = threadsStore.get().threads.find((ref) => ref.threadId === thread)
+  const saved = savedFin(thread)
   if (saved) return { kind: "saved", ref: saved }
   if (target.path && target.nativeId) return { kind: "native", ref: { harness: child.provider, nativeId: target.nativeId, path: target.path, title: child.title, threadId: thread } }
   return undefined
