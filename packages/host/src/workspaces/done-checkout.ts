@@ -26,6 +26,7 @@ interface Deps {
   settled(): Promise<void>
   using(path: string, thread: ThreadId): Promise<boolean>
   openFiles(path: string): Promise<string[]>
+  changed?(thread: ThreadId): void
   allocated(path: string): Promise<number | null>
   kept?(thread: ThreadId): Promise<boolean>
 }
@@ -155,7 +156,12 @@ export async function inspectDone(deps: Deps, thread: ThreadId, mark?: ThreadMar
         if (current.dev !== identity.dev || current.ino !== identity.ino || current.birthtimeNs !== identity.birthtimeNs ||
           await realpath(path) !== path) throw new Protection("The checkout changed during review.")
         await guard(path, check)
-        await worktrees.remove(first.path, "finished", undefined, hold => guard(hold, check), heads)
+        try {
+          await worktrees.remove(first.path, "finished", undefined, hold => guard(hold, check), heads)
+        } finally {
+          // Even an interrupted move can change which roots a new measurement must walk.
+          deps.changed?.(thread)
+        }
       } finally {
         const now = await lstat(lock)
         if (now.dev === claim.dev && now.ino === claim.ino) await rmdir(lock)

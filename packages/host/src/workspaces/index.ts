@@ -459,6 +459,7 @@ export function openWorkspaces(deps: WorkspacesDeps): Workspaces {
       settled: async () => deps.settleJournals?.(),
       using: async (path, id) => Boolean((await usingCheckout(path, id)).length || (await deps.working(path)).length),
       kept: async id => (await scratch?.settings())?.kept.includes(id) ?? true,
+      changed: id => footprints?.changed(id),
       allocated: async path => {
         const result = await walks.footprint({ worktree: path })
         return result.partial || result.lengths ? null : result.parts.worktree
