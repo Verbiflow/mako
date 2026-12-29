@@ -162,4 +162,27 @@ acp.bindThreads([chats])
 await tick()
 assert.equal(binds.mock.callCount(), bindsBefore, "a conversation bound to a listed store keeps it")
 
+// An unrelated record update needs no catalog scan. A relist reads the incoming identities once,
+// even when many local Sessions have no record in this catalog.
+acpStore.set({ activeKey: null, conversations: {} })
+for (let i = 0; i < 24; i++) {
+  const session = { ...cursorLive.session, id: `missing-${i}`, nativeId: `missing-${i}` }
+  applyLiveSnapshot({ ...cursorLive, session, threadPath: `/old/${i}` })
+}
+let paths = 0
+let identities = 0
+const catalog = Array.from({ length: 64 }, (_, i) => ({
+  harness: "cursor",
+  get path() { paths += 1; return `/listed/${i}` },
+  get nativeId() { identities += 1; return `listed-${i}` },
+}))
+threadsStore.set({ threads: catalog })
+paths = 0
+acp.bindThreads([chats])
+assert.equal(paths, 0, "an unrelated update does not walk the catalog")
+identities = 0
+acp.bindThreads(catalog)
+assert.ok(identities <= 2 * catalog.length, `relist read ${identities} native ids for ${catalog.length} records`)
+assert.equal(binds.mock.callCount(), bindsBefore, "unrelated records never rebind")
+
 console.log("Thread moves: the open view, tab, title, pin, transcript tab and a live conversation's binding follow a moved record in either event order; relists and sibling stores move nothing")
