@@ -21,6 +21,7 @@ import { retainedAnswer, startConversationMcp } from "@mako/host/tools/conversat
 const Content = z.array(z.looseObject({ text: z.string().optional() }))
 const contentOf = (content: Awaited<ReturnType<Client["callTool"]>>["content"]) => Content.parse(content)
 
+const LogLine = z.object({ line: z.number(), text: z.string() })
 const KeyPress = z.object({ key: z.string() })
 const BatchFailure = z.object({ effects: z.array(z.json()), error: z.object({ code: z.string(), recovery: z.json() }) })
 
@@ -170,7 +171,12 @@ try {
       const bytes = await readFile(receipt.file)
       assert.equal(receipt.bytes, bytes.length)
       assert.equal(createHash("sha256").update(bytes).digest("hex"), receipt.sha256)
-      assert.equal(bytes.toString().trimEnd().split("\n").map((line, index) => z.object({ line: z.literal(index + 1), text: z.string() }).parse(JSON.parse(line)).text).join("\n"), masked + "\n" + hugeLog)
+      const rows = bytes.toString().trimEnd().split("\n").map((line, index) => {
+        const row = LogLine.parse(JSON.parse(line))
+        assert.equal(row.line, index + 1)
+        return row.text
+      })
+      assert.equal(rows.join("\n"), masked + "\n" + hugeLog)
       await rm(receipt.file)
       await assert.rejects(readFile(receipt.file))
       const [first, second] = texts(await client.callTool({ name: "big_fixture", arguments: {} }))

@@ -66,6 +66,7 @@ function generatedFields(tool: (typeof AGENT_TOOLS)[number]) {
 
 const ToolResultSchema = z.object({ content: z.array(z.object({ type: z.literal("text"), text: z.string() })), isError: z.boolean().optional() })
 const StartedSchema = AgentAnswerSchema.extend({ child: z.string(), name: z.string(), conversation: z.string(), deduped: z.literal(true).optional() })
+const SelectedSchema = z.object({ results: z.array(z.looseObject({ complete: z.boolean() })) })
 const ReadSchema = AgentAnswerSchema.extend({ text: z.string() })
 const ListedSchema = AgentAnswerSchema.extend({ children: z.array(z.looseObject({ name: z.string(), idle: z.string().optional() })) })
 
@@ -230,7 +231,7 @@ try {
     const input = { ...ref, select: args, maxChars }
     const read = await call(thread, "agents_read", input)
     assert.deepEqual(await call(stdio, "agents_read", input), read)
-    return z.object({ results: z.array(z.looseObject({ complete: z.boolean() })) }).parse(read).results[0]!
+    return SelectedSchema.parse(read).results[0]!
   }
   assert.equal((await select({ start: -7 })).text, "hit hit")
   assert.equal((await select({ start: 15000 }, 2)).text, "🧪")

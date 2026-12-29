@@ -1961,8 +1961,9 @@ async function forgedPlacementsAreRefused(): Promise<void> {
     const finConversation = conversationOf(studio, fin)
     const finSession = studio.world.store.journalPlacement(finConversation)!.session
     const asFin = { kind: "apex", device: randomUUID(), thread: fin, session: finSession, access: "full" }
+    // The retired wait channel must stay unreachable even to a named caller.
+    await assert.rejects(studio.methods.invoke("mako:agents-wait", [named, { timeoutMs: 1 }]), /Unknown Mako host method/)
     const ungranted: [string, Json[]][] = [
-      ["mako:agents-wait", [named, { timeoutMs: 1 }]],
       ["mako:agents-status", [named, {}]],
       ["mako:agents-report", [asFin, { status: "done", summary: "Forged.", clientKey: "forged" }]],
       ["mako:agents-settle", [named, { to: "grid", report: randomUUID(), version: 1, target: { ref: "forged", version: "1" }, disposition: { kind: "resolve", evidence: "Forged." }, clientKey: "forged" }]],
