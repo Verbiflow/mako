@@ -18,12 +18,13 @@ export class TidyNoticeGroup {
 
   update(entries: readonly NoticeMark[]): string | undefined {
     if (!this.#loaded) return undefined
-    const empty = this.#pending.size === 0
+    let opened = false
     for (const entry of entries) {
-      if (entry.tidy?.notificationDelivery === "desktop" && !entry.status && entry.unreadAt === null)
+      if (entry.tidy?.notificationDelivery === "desktop" && !entry.status && entry.unreadAt === null) {
+        if (!this.#pending.size) opened = true
         this.#pending.set(entry.thread, entry.tidy.id)
-      else this.#pending.delete(entry.thread)
+      } else this.#pending.delete(entry.thread)
     }
-    return empty ? this.#pending.values().next().value : undefined
+    return opened ? this.#pending.values().next().value : undefined
   }
 }

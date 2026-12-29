@@ -18,7 +18,7 @@ export const threadMarksStore = createStore<ThreadMarksState>({ byThread: {} })
 export const useThreadMarks = createHook(threadMarksStore)
 
 /** Changes told while the whole set is loading, applied over it once it arrives. */
-let told: ThreadMarkEntry[] | null = null
+let loading: { changes: ThreadMarkEntry[]; reports: ThreadMarkEntry[] } | undefined
 const tidyNotices = new TidyNoticeGroup()
 
 function sameMark(current: ThreadMarkEntry, entry: ThreadMarkEntry): boolean {
@@ -57,28 +57,35 @@ export function applyThreadMarks(entries: readonly ThreadMarkEntry[]): void {
     pending.delete(entry.thread)
   }
   showMarks(entries)
-  if (!told) {
-    const marker = tidyNotices.update(entries)
-    if (marker) announceAutomationInbox("finished", marker)
-  }
+  if (loading) loading.reports.push(...entries)
+  else announceReports(entries)
+}
+
+function announceReports(entries: readonly ThreadMarkEntry[]): void {
+  const marker = tidyNotices.update(entries)
+  if (marker) announceAutomationInbox("finished", marker)
 }
 
 function showMarks(entries: readonly ThreadMarkEntry[]): void {
-  told?.push(...entries)
+  loading?.changes.push(...entries)
   threadMarksStore.set((state) => ({ byThread: merge(state.byThread, entries) }))
 }
 
 export async function loadThreadMarks(): Promise<void> {
   if (!hasBridge()) return
-  told = []
+  const read = { changes: [], reports: [] }
+  loading = read
   try {
     const all = await getMako().threadMarks()
-    const late = told
-    const byThread = merge(merge({}, all), late)
-    tidyNotices.hydrate(Object.values(byThread))
-    threadMarksStore.set({ byThread })
+    if (loading !== read) return
+    // Only the snapshot is history. Owner reports can arrive between the read and its reply.
+    tidyNotices.hydrate(all)
+    threadMarksStore.set({ byThread: merge(merge({}, all), read.changes) })
   } finally {
-    told = null
+    if (loading === read) {
+      loading = undefined
+      announceReports(read.reports)
+    }
   }
 }
 

@@ -1,3 +1,7 @@
+import { applyThreadMarks, loadThreadMarks, threadMarksStore } from "../src/state/thread-marks.ts"
+import { inboxViewStore } from "../src/state/inbox-view.ts"
+import { TIDY_REASONS } from "@mako/host/contracts/tidy"
+import { inTidyInbox } from "../src/lib/tidy-selection.ts"
 import assert from "node:assert/strict"
 import {
   excerpt,
@@ -26,6 +30,7 @@ import {
   retireNotice,
   retargetNotice,
   openItem,
+  openSubjectId,
   retireSubject,
   subjectId,
   unseenItems,
@@ -1120,4 +1125,50 @@ console.log(
   assert.equal(group.update([marked("e", "three")]), undefined, "one banner across separate updates in one pending group")
   assert.equal(group.update([clear("a"), clear("d"), clear("e")]), undefined)
   assert.equal(group.update([marked("a", "next")]), "next")
+}
+
+{
+  const fake = fakeEnvironment()
+  const uninstall = installNotificationEnvironment(fake.env)
+  const prefs = prefsStore.get()
+  prefsStore.set(allOn)
+  fake.setFocused(false)
+  const clear = (thread: string) => ({ thread, status: null, statusAt: null, by: null, unreadAt: null })
+  const proposal = (thread: string, notificationDelivery: "desktop" | "inbox" | "silent" = "desktop") => ({
+    ...clear(thread),
+    tidy: { thread, id: crypto.randomUUID(), activity: 100, createdAt: 200, reason: TIDY_REASONS[0], notificationDelivery },
+  })
+  const quiet = proposal("a", "silent")
+  const inbox = proposal("b", "inbox")
+  const fresh = proposal("c")
+  let snapshot = [quiet, inbox]
+  Object.defineProperty(globalThis, "window", { configurable: true, value: { mako: { threadMarks: async () => snapshot } } })
+  const startup = loadThreadMarks()
+  applyThreadMarks([quiet, inbox, fresh])
+  await startup
+  assert.equal(fake.log.desktop.length, 1, "a new owner report during the initial snapshot still announces")
+  assert.deepEqual(Object.values(threadMarksStore.get().byThread).flatMap(mark => mark.tidy && inTidyInbox(mark.tidy) ? [mark.thread] : []), ["b", "c"])
+  openSubjectId(fake.log.desktop[0]!.subject)
+  assert.equal(inboxViewStore.get().open, true)
+  snapshot = [fresh]
+  const reconnect = loadThreadMarks()
+  applyThreadMarks([fresh, proposal("d")])
+  await reconnect
+  assert.equal(fake.log.desktop.length, 1, "an open group survives reconnect")
+  applyThreadMarks([clear("c"), clear("d"), quiet, inbox])
+  assert.equal(fake.log.desktop.length, 1)
+  snapshot = [quiet, inbox]
+  const reading = loadThreadMarks()
+  applyThreadMarks([proposal("c")])
+  await reading
+  assert.equal(fake.log.desktop.length, 2, "fresh activity after dismissal during reconnect")
+  snapshot = [proposal("e")]
+  const refresh = loadThreadMarks()
+  applyThreadMarks([clear("e")])
+  applyThreadMarks([proposal("e")])
+  await refresh
+  assert.equal(fake.log.desktop.length, 3, "the last dismissal closes the group even during a read")
+  Reflect.deleteProperty(globalThis, "window")
+  prefsStore.set(prefs)
+  uninstall()
 }

@@ -389,3 +389,4 @@ separate decision. A banner never marks anything Done.
 The desk reads existing Tidy proposals silently when it opens or reconnects. The first
 new desktop suggestion can raise a banner. More suggestions join the same open group
 without another banner until the pending desktop suggestions have been reviewed.
+A live owner report that arrives while the desk reads the snapshot still counts as new if the snapshot did not already contain its group.
