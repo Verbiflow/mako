@@ -158,6 +158,8 @@ function operationDigest(kind: string, content: OperationContent, actor: Actor):
   return createHash("sha256").update(JSON.stringify({ kind, content, actor })).digest("hex")
 }
 
+export type PendingActionThreads = ReadonlyMap<string, { reported: ReadonlyMap<string, number>; custody: number }>
+
 /** A store whose `reads` is newer than this build: it's left as it is, and the error names the Mako that reads it. */
 export class ThreadStoreVersionError extends NewerStoreError {
   constructor(format: StoreFormat, build = THREAD_STORE_SCHEMA) {
@@ -1944,17 +1946,29 @@ export class ThreadStore {
   }
 
   /**
-   * Every Thread a pending follow-up action names, as the Fin that reported it or as its owner now: one read for a
-   * reader that asks it of many Fins (`Agents.closeFinished`, `agents_list`).
+   * One read for the whole roster. A handoff still counts against the original parent and child. Its new
+   * owner also has custody, while a parent holding its own action only needs to know it has work open.
    */
-  pendingActionThreads(): ReadonlySet<string> {
+  pendingActionThreads(): PendingActionThreads {
     this.syncVersion()
-    const threads = new Set<string>()
+    const threads = new Map<string, { reported: Map<string, number>; custody: number }>()
+    const counts = (thread: string) => {
+      let entry = threads.get(thread)
+      if (!entry) {
+        entry = { reported: new Map(), custody: 0 }
+        threads.set(thread, entry)
+      }
+      return entry
+    }
     if (!this.sql("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'agent_report_actions'").get()) return threads
-    for (const row of this.sql("SELECT child_thread, json_extract(record, '$.owner') AS owner FROM agent_report_actions WHERE pending = 1").all()) {
-      const found = PendingActionRowSchema.parse(row)
-      threads.add(found.child_thread)
-      if (found.owner) threads.add(found.owner)
+    for (const row of this.sql("SELECT parent_thread, child_thread, json_extract(record, '$.owner') AS owner FROM agent_report_actions WHERE pending = 1").all()) {
+      const { parent_thread: parent, child_thread: child, owner } = PendingActionRowSchema.parse(row)
+      const { reported } = counts(child)
+      reported.set(parent, (reported.get(parent) ?? 0) + 1)
+      if (owner) {
+        const held = counts(owner)
+        if (owner !== parent) held.custody++
+      }
     }
     return threads
   }
@@ -1968,10 +1982,8 @@ export class ThreadStore {
   }
 
   /** Bounded indexed projection. Resolved cursor rows remain addressable; clocks never determine page order. */
-  reportActions(parent: string, children: readonly string[], after?: string): ReportActionsPage {
-    this.syncVersion()
-    if (!children.length || !this.sql("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'agent_report_actions'").get()) return { items: [], total: 0 }
-    return this.reportActionPage(`parent_thread = ? AND child_thread IN (${children.map(() => "?").join(",")})`, [parent, ...children], after)
+  reportActions(parent: string, child: string, after?: string): ReportActionsPage {
+    return this.reportActionPage("parent_thread = ? AND child_thread = ?", [parent, child], after)
   }
 
   /** Source Apex retains custody decisions even when source/receiver native work stops or is archived. */

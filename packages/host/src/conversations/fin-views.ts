@@ -9,7 +9,7 @@ import { conversationBuckets, harnessRow, spendByRole, spendOf, statusAnswer, th
 import { finTuningLine } from "../contracts/fin-tuning.js"
 import { ThreadIdSchema } from "../contracts/thread-identity.js"
 import { threadHandle } from "../contracts/thread-handles.js"
-import type { ThreadStore } from "../threads/index.js"
+import type { PendingActionThreads, ThreadStore } from "../threads/index.js"
 import { type AgentRuns, lastStep } from "./agent-runs.js"
 import { foldList, foldShiver } from "./agent-list-fold.js"
 import type { FinChanges, ChangeFacts } from "./fin-changes.js"
@@ -446,7 +446,8 @@ export class FinViews {
    */
   private async heldSpend(threads: readonly { thread: string; placed: boolean }[], standing: (harness: string, account?: string) => Promise<HarnessStanding>, now: number): Promise<{ conversations: SpendBucket[][]; whole: boolean }[]> {
     const live = this.deps.live
-    const conversations = threads.map((each) => (each.placed ? [] : this.index.conversationsOfThread(each.thread)))
+    const sessions = this.store()!.threadConversations(threads.filter(each => !each.placed).map(each => each.thread))
+    const conversations = threads.map(each => each.placed ? [] : sessions.get(each.thread)?.flat() ?? [])
     const routes = new Map<string, BillingRoute>()
     for (const owned of conversations)
       for (const conversation of owned) {
@@ -538,7 +539,7 @@ export class FinViews {
       if (!cursor || cursor.parent !== edge.parent || cursor.child !== edge.child)
         return { refused: "conflict", why: "afterAction must name an action-only report of this Fin." }
     }
-    const actions = this.owed.pendingActions(edge.parent, edge.child, input.afterAction)
+    const actions = store.reportActions(edge.parent, edge.child, input.afterAction)
     const state = this.states.stateOf(edge)
     let away: string | undefined
     let unconfirmed: string | undefined
@@ -649,7 +650,7 @@ export class FinViews {
    * `LIST_ENDED_FOR_MS` ago with nothing open: no question, no decision, no action it reported or holds, no wait. Read
    * from what the engine holds, so a tree's old Fins cost a list no row each. `scope: all` asks this of none.
    */
-  private unlisted(edge: ThreadParent, { state, reading }: FinSnapshot, now: number, actions: ReadonlySet<string>): ChangeFacts | undefined {
+  private unlisted(edge: ThreadParent, { state, reading }: FinSnapshot, now: number, actions: PendingActionThreads): ChangeFacts | undefined {
     // A Fin placed elsewhere is listed by its device's word, which takes this row's place (`listPlaced`).
     if (edge.placed) return undefined
     if (state.kind !== "ended" || state.decision || waitingWords(state.waitingOn)) return undefined
@@ -666,7 +667,7 @@ export class FinViews {
     return { state, ...(latest && { report: { status: latest.status, at: latest.at } }), ...(pulls.length && { pulls }), questions: 0, actions: 0, owes: this.owed.owesApex(edge) }
   }
 
-  private strip(edge: ThreadParent, { state, reading }: FinSnapshot, actions: ReadonlySet<string>, under?: string): AgentStrip {
+  private strip(edge: ThreadParent, { state, reading }: FinSnapshot, actions: PendingActionThreads, under?: string): AgentStrip {
     const latest = this.states.latestOf(edge.child)
     const waiting = state.kind === "idle" && state.waitingOn?.length
       ? waitingStateWords(state.waitingOn, state.since, this.now())
@@ -674,10 +675,9 @@ export class FinViews {
     const idle = this.states.idleOf(edge, state, reading)
     const pulls = this.index.openPRsOf(edge)
     const pendingQuestions = this.questions.pendingReports(edge).length
-    // Only a Fin a pending action names, as its reporter or its owner, has any to count.
-    const acts = actions.has(edge.child)
-    const pendingActions = acts ? this.owed.pendingActions(edge.parent, edge.child).total : 0
-    const custodyActions = acts ? this.store()!.reportCustody(edge.child).total : 0
+    const counts = actions.get(edge.child)
+    const pendingActions = counts?.reported.get(edge.parent)
+    const custodyActions = counts?.custody
     const owes = this.owed.owesApex(edge)
     return {
       child: edge.child,
@@ -745,7 +745,8 @@ export class FinViews {
     const step = held && session ? lastStep(held.blocks.slice(-24), session.harness) : undefined
     const title = session?.title ?? store.thread(ThreadIdSchema.parse(edge.parent))?.title
     const above = store.edges().of(edge.parent)
-    const mates = store.edges().children(edge.parent).filter((other) => other.child !== edge.child && !other.closedAt).map((other) => shiverMate(this.frontDoorChild(other, true)))
+    const acting = store.pendingActionThreads()
+    const mates = store.edges().children(edge.parent).filter((other) => other.child !== edge.child && !other.closedAt).map((other) => shiverMate(this.frontDoorChild(other, true, acting)))
     return {
       you: edge.name,
       apex: {
@@ -862,7 +863,7 @@ export class FinViews {
    * `facts`, as the Shiver view reads it, how long it has been idle and its open pull requests too. `acting`: the
    * Threads a pending action names, read once by a note of many Fins.
    */
-  frontDoorChild(edge: ThreadParent, facts = false, acting?: ReadonlySet<string>): FrontDoorChild {
+  frontDoorChild(edge: ThreadParent, facts: boolean, acting: PendingActionThreads): FrontDoorChild {
     const { state, reading } = this.states.snapshot(edge)
     const latest = this.states.latestOf(edge.child)
     const conversation = this.index.conversationOf(edge.child)
@@ -876,8 +877,7 @@ export class FinViews {
     const changedAt = this.changes.at(edge.child, {
       state, ...(state.kind === "working" && { awaiting: reading.awaiting }),
       ...(latest && { report: { status: latest.status, at: latest.at } }), ...(held.length && { pulls: held }),
-      // Only a Fin a pending action names has any to count (`strip`).
-      questions: this.questions.pendingReports(edge).length, actions: (acting ?? this.store()!.pendingActionThreads()).has(edge.child) ? this.owed.pendingActions(edge.parent, edge.child).total : 0, owes: this.owed.owesApex(edge),
+      questions: this.questions.pendingReports(edge).length, actions: acting.get(edge.child)?.reported.get(edge.parent) ?? 0, owes: this.owed.owesApex(edge),
     }, this.changes.tick(this.now()))
     return {
       name: edge.name,
