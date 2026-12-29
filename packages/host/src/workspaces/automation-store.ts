@@ -97,8 +97,8 @@ const OFF: AutomationLocal = { enabled: false, failures: 0 }
 
 const RecordSchema = z.lazy(() => z.record(z.string(), z.unknown()))
 const JsonSchema = z.json()
-const UnknownListSchema = z.lazy(() => z.array(z.unknown()))
 const RetiredRunsSchema = z.lazy(() => z.array(z.string()).optional())
+const UnknownListSchema = z.lazy(() => z.array(z.unknown()))
 const CursorSchema = z.number().int().nonnegative()
 const NumberSchema = z.number()
 
