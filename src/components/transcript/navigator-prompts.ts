@@ -1,4 +1,5 @@
 import { useMemo, useState } from "react"
+import type { LiveRequest } from "@mako/host/contracts/live-conversations"
 import type { PromptIndexEntry } from "@mako/host/contracts/prompt-index"
 import { shortPromptLabel, type Exchange } from "@/lib/exchanges"
 import { indexedPromptWords, personPromptLabel, personPromptWords, type PromptAuthors } from "@/state/person-prompts"
@@ -16,6 +17,8 @@ export interface NavigatorPrompt {
   exchange?: Exchange
   /** Where the index says it lies, for a prompt on a page not loaded: read back to `from` to jump, and its whole words from its owner. */
   indexed?: PromptIndexEntry
+  /** The snapshot knows the words before the index locates the turn. */
+  pendingWords?: string
 }
 
 export interface Navigation {
@@ -27,13 +30,28 @@ export interface Navigation {
   indexOf(id: string): number
 }
 
-const NO_INDEX: readonly PromptIndexEntry[] = []
+type PendingPrompt = Pick<PromptIndexEntry, "key" | "requestId" | "text" | "at" | "attachments">
+type EarlierPrompt = PromptIndexEntry | PendingPrompt
+
+/** Only dispatched prompts named by the page, in transcript order. A queued request has no turn to jump to. */
+export function pendingPrompts(ids: readonly string[], lookup: (id: string) => LiveRequest | undefined): PendingPrompt[] {
+  const prompts: PendingPrompt[] = []
+  for (const id of new Set(ids)) {
+    const request = lookup(id)
+    if (!request || request.quiet || request.joinedInto || request.continues) continue
+    prompts.push({ key: `acp-request-${id}`, requestId: id, text: request.text, at: request.createdAt,
+      attachments: request.attachments.map(file => file.name) })
+  }
+  return prompts
+}
+
+const NO_INDEX: readonly EarlierPrompt[] = []
 
 /**
  * Every question of the conversation, in order: the prompt index's for the pages not loaded (`indexed`), then the
  * loaded turns'. Every row belongs to the most recent question, including the rows that have no tick of their own.
  */
-export function navigatorPrompts(exchanges: readonly Exchange[], authors?: PromptAuthors, index: readonly PromptIndexEntry[] = NO_INDEX): Navigation {
+export function navigatorPrompts(exchanges: readonly Exchange[], authors?: PromptAuthors, index: readonly EarlierPrompt[] = NO_INDEX): Navigation {
   const prompts: NavigatorPrompt[] = []
   const loaded = new Set(exchanges.map((exchange) => exchange.id))
   for (const entry of index) {
@@ -41,7 +59,8 @@ export function navigatorPrompts(exchanges: readonly Exchange[], authors?: Promp
     const words = indexedPromptWords(entry, authors)
     if (words === undefined) continue
     const label = shortPromptLabel(words)
-    if (label) prompts.push({ id: entry.key, label, at: entry.at, attachments: entry.attachments ?? [], indexed: entry })
+    if (label) prompts.push({ id: entry.key, label, at: entry.at, attachments: entry.attachments ?? [],
+      ..."from" in entry ? { indexed: entry } : { pendingWords: words } })
   }
   const positions = new Map<string, number>()
   for (const exchange of exchanges) {
@@ -69,6 +88,7 @@ export function navigatorPrompts(exchanges: readonly Exchange[], authors?: Promp
 
 /** A prompt's words as the flyout reads them: its loaded turn's whole, or the head the index holds. */
 export function navigatorWords(prompt: NavigatorPrompt, authors?: PromptAuthors): string {
+  if (prompt.pendingWords !== undefined) return prompt.pendingWords
   if (prompt.exchange) return personPromptWords(prompt.exchange, authors) ?? prompt.label
   return (prompt.indexed && indexedPromptWords(prompt.indexed, authors)) ?? prompt.label
 }
@@ -106,7 +126,7 @@ export function navigatorRows(count: number, height: number): NavigatorRows {
 }
 
 /** Streaming rebuilds exchanges around the same prompts. Keep the list, its positions and both virtualizers stable. */
-export function useNavigatorPrompts(exchanges: readonly Exchange[], authors?: PromptAuthors, index?: readonly PromptIndexEntry[]): Navigation {
+export function useNavigatorPrompts(exchanges: readonly Exchange[], authors?: PromptAuthors, index?: readonly EarlierPrompt[]): Navigation {
   const [held, setHeld] = useState(exchanges)
   const turns = held === exchanges || samePrompts(held, exchanges) ? held : exchanges
   if (turns !== held) setHeld(turns)

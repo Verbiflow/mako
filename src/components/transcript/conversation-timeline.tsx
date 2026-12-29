@@ -13,7 +13,7 @@ import { flushSync } from "react-dom"
 import { BackgroundLinksContext, NO_LINKS, type BackgroundLinks } from "@/lib/background-links"
 import { backgroundWorkCode } from "@/desk/pieces"
 import { workKit } from "./work-kit"
-import { useAcpConversation } from "@/state/acp-state"
+import { requestOf, useAcpConversation } from "@/state/acp-state"
 import type { ReactNode, Ref, WheelEvent as ReactWheelEvent, PointerEvent as ReactPointerEvent, TouchEvent as ReactTouchEvent } from "react"
 import {
   useCallback,
@@ -36,9 +36,9 @@ import {
   NAVIGATOR_WIDTH,
   TurnNavigator,
 } from "@/components/transcript/turn-navigator"
-import { holdsWholeWords, navigatorWords, useNavigatorPrompts, type NavigatorPrompt } from "@/components/transcript/navigator-prompts"
+import { holdsWholeWords, navigatorWords, pendingPrompts, useNavigatorPrompts, type NavigatorPrompt } from "@/components/transcript/navigator-prompts"
 import { promptBefore } from "@mako/host/contracts/prompt-index"
-import { readPromptWords, releasedPromptPlace, usePromptIndex, wantPromptIndex } from "@/state/prompt-index"
+import { readPromptWords, releasedPromptPlace, usePromptIndex, promptCursor } from "@/state/prompt-index"
 import {
   exchangeRequests,
   LEAD_EXCHANGE_ID,
@@ -2468,14 +2468,20 @@ function Timeline({
   // Every question before the pages this window holds, from the conversation's prompt index (`state/prompt-index.ts`).
   const liveId = source.liveId
   const promptIndex = usePromptIndex(liveId)
-  useEffect(() => {
-    if (liveId) wantPromptIndex(liveId)
-  }, [liveId, historyBlocks, historyBase])
+  const missing = historyBlocks !== undefined && (!promptIndex || promptBefore(promptIndex.before, { blocks: historyBlocks, base: historyBase ?? 0 }))
+  const earlier = useAcpConversation(missing ? liveId : undefined, conversation => conversation?.history?.earlierRequests)
+  const requests = useAcpConversation(earlier?.length ? liveId : undefined, conversation => conversation?.requests)
   const indexed = useMemo(() => {
-    if (!promptIndex || historyBlocks === undefined) return undefined
+    if (historyBlocks === undefined) return promptIndex?.prompts
     const start = { blocks: historyBlocks, base: historyBase ?? 0 }
-    return promptIndex.prompts.filter((prompt) => promptBefore(prompt.from, start))
-  }, [promptIndex, historyBlocks, historyBase])
+    const known = promptIndex?.prompts.filter(prompt => promptBefore(prompt.from, start))
+    if (!earlier?.length || !requests) return known
+    // The snapshot already names requests before this page. Keep any native prompts and exact cursors we have,
+    // filling only the gap left by a cold open or a window that dropped pages.
+    const named = new Set(known?.map(prompt => prompt.requestId))
+    const pending = pendingPrompts(earlier, id => named.has(id) ? undefined : requestOf({ requests }, id))
+    return known ? [...known, ...pending] : pending
+  }, [promptIndex, historyBlocks, historyBase, earlier, requests])
   const navigation = useNavigatorPrompts(exchanges, promptAuthors, indexed)
   /** The question a jump is loading the page of, and the one the next landing marks. */
   const [loadingId, setLoadingId] = useState<string>()
@@ -2496,12 +2502,15 @@ function Timeline({
       jump(id)
       return
     }
-    const target = navigation.prompts[navigation.indexOf(id)]?.indexed
+    const target = navigation.prompts[navigation.indexOf(id)]
     if (!target || !liveId) return
     farJump.current = id
     setLoadingId(id)
     void import("@/state/live-recovery")
-      .then(({ loadLiveHistoryTo }) => loadLiveHistoryTo(liveId, target.from))
+      .then(async ({ loadLiveHistoryTo }) => {
+        const cursor = target.indexed?.from ?? await promptCursor(liveId, id)
+        return cursor && farJump.current === id && loadLiveHistoryTo(liveId, cursor)
+      })
       .catch(() => false)
       .then(() => {
         // Landed, or the history couldn't reach it: either way nothing is loading any more.
@@ -2555,7 +2564,7 @@ function Timeline({
     ])
   }, [jumpTo])
 
-  const showNavigator = navigates && navigation.prompts.length >= 3
+  const showNavigator = navigates && navigation.prompts.length > 0
   // The same object for a turn that woke the same way: the turns change with every paced frame of a stream, and a new
   // object for each made every turn that followed a day's rest draw again with them.
   const wokeBefore = useRef<ReadonlyMap<string, WokeAfterRest>>(NO_WOKE)

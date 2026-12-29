@@ -1,11 +1,12 @@
+import { useEffect } from "react"
 import type { LiveHistoryCursor, PromptPlace } from "@mako/host/contracts/live-history"
 import { promptBefore, type PromptIndex, type PromptIndexEntry, type PromptWords } from "@mako/host/contracts/prompt-index"
-import { acpStore, type AcpConversation } from "@/state/acp-state"
+import { acpStore, useAcpConversation, type AcpConversation } from "@/state/acp-state"
 import { readLiveValue } from "@/state/live-history"
 import { readAgainCount, whenReadAgain } from "@/state/transcript-owner"
 import { unrepairedRead } from "@mako/host/contracts/live-conversations"
 import { liveReadingSource, transcriptReaders } from "@/state/transcript-reading"
-import { createHook, createStore } from "@/state/store"
+import { createHook, createStore, shallowEqual } from "@/state/store"
 
 /**
  * Each live conversation's prompt index (`contracts/prompt-index.ts`) as this window read it from its owner: the
@@ -30,16 +31,34 @@ type Held = HeldPromptIndex | { refused: string | undefined }
 const indexes = createStore<{ held: Readonly<Record<string, Held>> }>({ held: {} })
 const usePromptIndexes = createHook(indexes)
 const reading = new Map<string, Promise<void>>()
-const failedAt = new Map<string, number>()
+const failures = createStore<{ retry: Readonly<Record<string, number>> }>({ retry: {} })
+const useFailures = createHook(failures)
+
+function clearFailure(id: string) {
+  if (failures.get().retry[id] === undefined) return
+  const retry = { ...failures.get().retry }
+  delete retry[id]
+  failures.set({ retry })
+}
+
 /** After a failed read, the next demand waits this long before trying again. */
 const RETRY_MS = 5_000
 
 /** Conversation `id`'s index, or undefined while there is none to draw. */
 export function usePromptIndex(id: string | undefined): HeldPromptIndex | undefined {
-  return usePromptIndexes((state) => {
-    const held = id ? state.held[id] : undefined
-    return held && "prompts" in held ? held : undefined
-  })
+  const view = useAcpConversation(id, (conversation) => {
+    const window = windowOf(conversation)
+    return window && { epoch: window.epoch, token: window.token, ...window.start }
+  }, shallowEqual)
+  const held = usePromptIndexes(state => id ? state.held[id] : undefined)
+  const retry = useFailures(state => id ? state.retry[id] : undefined)
+  useEffect(() => {
+    if (!id || !view || reasking.has(id)) return
+    if (!retry || retry <= Date.now()) return wantPromptIndex(id)
+    const timer = setTimeout(() => wantPromptIndex(id), retry - Date.now())
+    return () => clearTimeout(timer)
+  }, [id, view, retry, held])
+  return held && "prompts" in held ? held : undefined
 }
 
 function windowOf(conversation: AcpConversation | undefined) {
@@ -61,27 +80,29 @@ export function wantPromptIndex(id: string): void {
   if (held && "refused" in held) {
     if (held.refused === window.epoch) return
   } else if (held && held.epoch === window.epoch && covers(held.before, window.start)) return
-  if (Date.now() - (failedAt.get(id) ?? 0) < RETRY_MS) return
+  if ((failures.get().retry[id] ?? 0) > Date.now()) return
   const release = transcriptReaders.protect(liveReadingSource(id), "*")
   const askedAt = readAgainCount(id)
   const work = (async () => {
     try {
       const { withLiveView } = await import("@/state/live-recovery")
+      let epoch = window.epoch
       const index = await withLiveView(id, () => {
         const current = windowOf(acpStore.get().conversations[id])
         if (!current) return Promise.resolve(undefined)
+        epoch = current.epoch
         return readLiveValue<PromptIndex>(id, { kind: "prompts", token: current.token, before: current.start })
       })
       if (!index?.before) return
-      failedAt.delete(id)
-      const epoch = window.epoch
+      clearFailure(id)
       indexes.set((state) => ({ held: { ...state.held, [id]: { epoch, before: index.before!, prompts: index.prompts, complete: index.complete } } }))
     } catch (error) {
       // An owner from before the index doesn't know the read. Ask it again only once it starts again.
-      if (error instanceof Error && /prompts|Invalid (?:input|discriminator)|Unknown Mako host method|newer shared host/i.test(error.message))
+      if (error instanceof Error && /Invalid (?:input|discriminator)|Unknown Mako host method|newer shared host/i.test(error.message)) {
+        clearFailure(id)
         indexes.set((state) => ({ held: { ...state.held, [id]: { refused: window.epoch } } }))
-      else {
-        failedAt.set(id, Date.now())
+      } else {
+        failures.set(state => ({ retry: { ...state.retry, [id]: Date.now() + RETRY_MS } }))
         // Refused while the host couldn't confirm the conversation: asked again once it says it can. One ask a
         // conversation: a later refusal (the next demand, 5 s on) replaces the one before.
         if (error instanceof Error && unrepairedRead(error.message)) {
@@ -95,9 +116,21 @@ export function wantPromptIndex(id: string): void {
     } finally {
       release()
       reading.delete(id)
+      // A demand for a newer view may have joined this read before its result was known.
+      const current = windowOf(acpStore.get().conversations[id])
+      if (current && (window.epoch !== current.epoch || !covers(window.start, current.start))) wantPromptIndex(id)
     }
   })()
   reading.set(id, work)
+}
+
+/** A click on a question drawn from the page's request list joins the index read for its actual cursor. */
+export async function promptCursor(id: string, key: string): Promise<LiveHistoryCursor | undefined> {
+  clearFailure(id)
+  wantPromptIndex(id)
+  await reading.get(id)
+  const held = indexes.get().held[id]
+  return held && "prompts" in held ? held.prompts.find(prompt => prompt.key === key)?.from : undefined
 }
 
 /** Conversations whose index was refused during a repair, each with how to stop waiting for the host to say it can. */
@@ -119,7 +152,7 @@ export function promptIndexWaits() {
  * has no index to read.
  */
 function askWhenHeld(id: string): void {
-  failedAt.delete(id)
+  clearFailure(id)
   askAgain.add(id)
   stopAsking ??= acpStore.subscribe(askHeld)
   askHeld()
