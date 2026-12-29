@@ -47,13 +47,34 @@ export interface ReclaimItem {
   project?: string
   /** What it is made of, where that isn't the whole folder: a Thread's app data without its registered scratch. */
   parts?: string[]
-  /** Allocated bytes; a clone sharing blocks with another file counts in full. Null until measured. */
+  /** A checkpoint set whose ID covers every part and whose budget is checked again on removal. */
+  reviewedSet?: boolean
+  /** A display group only. It grants no authority over relatives. */
+  family?: { thread: string; title: string }
+  /** Only complete folder walks have a basis and time. Other stores supply their own estimates. */
+  measurement?: { kind: "allocated" | "logical"; at: number; cached: boolean }
+  /** A clone sharing blocks with another file counts in full. Null if the measurement is missing or incomplete. */
   bytes: number | null
   /** When it, or its Thread, was last used. */
   usedAt?: number
   class: ReclaimClass
   reason: string
 }
+
+/** A grouped removal can finish some Sessions or checkpoints before the rest must stay. */
+export class PartialReclaim {
+  readonly removedBytes: number
+  readonly keptReason: string
+  readonly parts?: { removed: string[]; kept: string[]; keptBytes: number | null }
+
+  constructor(removedBytes: number, keptReason: string, parts?: PartialReclaim["parts"]) {
+    this.removedBytes = removedBytes
+    this.keptReason = keptReason
+    if (parts) this.parts = parts
+  }
+}
+
+export type ReclaimResult = true | string | PartialReclaim
 
 export interface ReclaimPlan {
   at: string
@@ -66,8 +87,12 @@ export interface ReclaimOutcome {
   trigger: "person" | "low disk" | "done"
   /** What the person agreed to, or `now` for Mako's own pass. */
   consent: "now" | "approve"
-  /** Measured as the disk's free space before and after, so a clone's shared blocks don't count. */
+  /** Absent on older hosts. Only a disk reading shows a change in free space. */
+  measuredFreeSpace?: boolean
+  /** The change in free space, falling back to the removed items' estimates when the disk couldn't be read. */
   freedBytes: number
+  /** Choices no longer present or eligible in the active preview. */
+  unmatched?: number
   removed: ReclaimItem[]
   /** Items asked for that a fresh look kept, each with why. */
   kept: ReclaimItem[]

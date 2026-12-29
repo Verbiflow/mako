@@ -118,6 +118,7 @@ test("on Windows each folder is measured by a walk on a worker, not `du`, and a 
     assert.deepEqual(report.parts.map((part) => [part.id, part.path, part.bytes]), [["nested", nested, 64 * 1024 ** 2 + 500], ["rest", "", 1234]],
       "each top-level entry by its files' bytes, a hard-linked file once; the links count nothing and what they point at isn't walked")
     const plan = await storage.plan()
+    assert.equal(plan.items[0]?.measurement?.kind, "logical")
     assert.deepEqual(plan.items.map((item) => [item.label, item.bytes]), [["root", 64 * 1024 ** 2 + 1734], ["/nested", 64 * 1024 ** 2 + 500], ["/gone", null]],
       "a reclaim item's whole folder, and none for one that isn't there")
   } finally {
@@ -425,4 +426,25 @@ test("an ended Thread's Cursor agent leaves the SDK's store once Mako's records 
   } finally {
     await catalog.stop()
   }
+})
+
+test("a preview distinguishes allocation, cached readings and unknown sizes without losing Thread families", async () => {
+  const store: StorageReclaimer = {
+    store: "scratch",
+    items: async () => ["child", "parent", "missing"].map(thread => ({
+      id: thread, thread, path: thread, store: "scratch", label: thread, bytes: null, class: "keep", reason: "In use.",
+    })),
+    reclaim: async () => new Map(),
+  }
+  const storage = new MakoStorage({
+    roots: [], platform: "darwin", collectors: () => [], reclaimers: () => [store], emit: () => {},
+    measureFolder: async path => path === "missing" ? null : 123,
+    relationships: () => ({ parent: thread => thread === "child" ? "parent" : thread === "parent" ? "root" : undefined, title: () => "Release" }),
+  })
+  const plan = await storage.plan()
+  assert.deepEqual(plan.items[0]?.family, { thread: "root", title: "Release" })
+  assert.deepEqual(plan.items[1]?.family, plan.items[0]?.family)
+  assert.equal(plan.items[0]?.measurement?.kind, "allocated")
+  assert.equal(plan.items[2]?.measurement, undefined)
+  assert.equal((await storage.plan()).items[0]?.measurement?.cached, true)
 })

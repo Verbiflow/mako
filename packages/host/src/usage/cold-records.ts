@@ -5,8 +5,7 @@ import { errorMessage } from "../base/error-message.js"
 import { hostWarn, logOutcome } from "../base/host-log.js"
 import { publishFile } from "../base/published-files.js"
 import { syncArea } from "../base/sync-areas.js"
-import type { ReclaimItem } from "../contracts/storage.js"
-import { PartialReclaim, type ReclaimResult } from "./storage.js"
+import { PartialReclaim, type ReclaimItem, type ReclaimResult } from "../contracts/storage.js"
 
 /** The account verifies one Session at a time. A Thread can have many Sessions. */
 const PASS_SESSIONS = 3

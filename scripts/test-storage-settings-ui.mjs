@@ -96,6 +96,48 @@ async function check() {
     await evaluate("gate.resolve()")
     await until(retention)
     await expectCalls("Review storage", reads)
+    const review = "[data-storage-review]"
+    assert.equal(await evaluate('!!document.querySelector("[data-storage-review]")'), true)
+    await evaluate(`{
+      window.removals = []
+      const remove = window.mako.reclaimStorage
+      window.mako.reclaimStorage = async (...args) => {
+        removals.push(args)
+        const report = await remove(...args)
+        const latest = report.reclaims[0]
+        const [set] = latest.removed
+        const kept = { ...set, class: "keep", reviewedSet: false, parts: ["second"], bytes: set.bytes / 2, reason: "A turn needs this checkpoint." }
+        const partial = { ...latest, removed: [{ ...set, parts: ["first"], bytes: set.bytes / 2 }], kept: [kept] }
+        const stale = { ...latest, at: new Date(Date.now() - 10000).toISOString(), removed: [], unmatched: 1 }
+        return { ...report, reclaims: [partial, stale], plan: { ...report.plan, items: [...report.plan.items, kept] } }
+      }
+      const review = document.querySelector("[data-storage-review]")
+      review.style.width = "300px"
+      review.querySelector("summary").focus()
+    }`)
+    for (const type of ["keyDown", "keyUp"]) {
+      await page.debugger.sendCommand("Input.dispatchKeyEvent", { type, key: " ", code: "Space", windowsVirtualKeyCode: 32 })
+    }
+    await until('!!document.querySelector("[data-family][open] [data-reclaim-item]")')
+    assert.match(await evaluate('document.querySelector("[data-family][open]").innerText'), /phone-open-2/)
+    assert.equal(await evaluate('document.querySelectorAll("[data-family] [role=checkbox]").length'), 0)
+    assert.equal(await evaluate('document.querySelectorAll("[data-storage-review] [aria-checked=true]").length'), 0)
+    const check = review + " [role=checkbox]"
+    await press(page, check)
+    await press(page, review + " button", { text: "Review selection" })
+    assert.equal(await evaluate(`(() => {
+      const review = document.querySelector("[data-storage-review]")
+      return review.scrollWidth === review.clientWidth
+    })()`), true, "a narrow confirmation and expanded family fit")
+    await press(page, review + " button", { text: "Cancel" })
+    assert.deepEqual(await evaluate("removals"), [])
+    await press(page, review + " button", { text: "Review selection" })
+    await press(page, review + " button", { text: "Remove checkpoints" })
+    assert.deepEqual(await evaluate("removals"), [["now", ["snapshots:fixture"]]])
+    await until('document.querySelector("[data-storage-reclaims]").innerText.includes("1 checkpoint removed. 1 checkpoint left for review.")')
+    assert.match(await evaluate('document.querySelector("[data-storage-reclaims]").innerText'), /Nothing matched the current preview/)
+    assert.equal(await evaluate('document.querySelectorAll("[data-storage-review] [role=checkbox]").length'), 0)
+    await evaluate('document.querySelector("[data-storage-review]").style.width = ""')
     const period = `document.querySelector('[aria-label="Quiet period on this device"]')`
     assert.equal(await evaluate(`${period}.value`), "7")
     assert.equal(await evaluate(`document.querySelectorAll('[data-setting-row="quiet-period-on-this-device"]').length`), 1)
