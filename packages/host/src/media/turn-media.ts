@@ -42,6 +42,7 @@ const KeptSchema = z.lazy(() => z.object({
   height: z.number().optional(),
 }))
 const VersionRow = z.lazy(() => z.object({ version: z.number(), files: z.string() }))
+const PageRow = z.lazy(() => z.object({ at: z.number(), media: z.string() }))
 const ShowRow = z.lazy(() => z.object({ caption: z.string().nullable(), media: z.string() }))
 const AnswerSchema = z.lazy(() => z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("kept"), media: KeptSchema }),
@@ -108,6 +109,17 @@ export class TurnMedia {
     this.db.prepare("INSERT OR REPLACE INTO shown VALUES (?, ?, ?)").run(path, at, JSON.stringify(media))
     if (by) this.db.prepare("INSERT OR REPLACE INTO shows VALUES (?, ?, ?, ?, ?)").run(by.conversation, path, at, by.caption ?? null, JSON.stringify(media))
     return media
+  }
+
+  /** Only the conversation that showed this version may export it. Never resolve or recapture its source. */
+  shownPage(conversation: string, version: string) {
+    const record = this.db.prepare("SELECT at, media FROM shows WHERE conversation = ? AND json_valid(media) AND json_extract(media, '$.pageDigest') = ? ORDER BY at DESC LIMIT 1").get(conversation, version)
+    const row = PageRow.safeParse(record).data
+    if (!row) return undefined
+    const media = KeptSchema.safeParse(JSON.parse(row.media)).data
+    if (media?.kind !== "html" || !media.digest || media.pageDigest !== version ||
+        media.file !== keptPage(media.path, media.digest, this.root, version) || media.file === media.path) return undefined
+    return { file: media.file, digest: media.digest, bytes: media.bytes, at: row.at }
   }
 
   /** An original link has no version. Do not choose between different outputs at the same name. */

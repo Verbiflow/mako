@@ -11,7 +11,8 @@ import {
 import { errorMessage } from "../base/error-message.js"
 import { hostLog, hostWarn } from "../base/host-log.js"
 import type { LifecycleWork } from "../contracts/app-lifecycle.js"
-import type { MediaCheck } from "../contracts/turn-media.js"
+import { pageManifest } from "./page-copy.js"
+import type { MediaCheck, PageBundleAction, PageBundleResult } from "../contracts/turn-media.js"
 import { folderFiles, measure, previewOf, turnWrites, type Measured } from "./artifact-files.js"
 import { EMBEDDED, recordCheck } from "./conversation-media.js"
 import { evidenceStat, localEvidencePath, snapshot } from "./evidence-file.js"
@@ -138,7 +139,7 @@ type Saved = z.infer<typeof SavedSchema>
 
 export class RunArtifacts {
   readonly #sources: RunArtifactSources
-  readonly #media: Pick<TurnMedia, "confirm" | "shownBy">
+  readonly #media: Pick<TurnMedia, "confirm" | "shownBy" | "shownPage">
   readonly #scratch: string
   readonly #keeps = new Map<string, { at: number; keep: ArtifactKeep }>()
   readonly #queue: Queued[] = []
@@ -155,7 +156,7 @@ export class RunArtifacts {
   /** The turns a host before this one left to copy, read back once. */
   #restored: Promise<void> | undefined
 
-  constructor(options: { sources: RunArtifactSources; media: Pick<TurnMedia, "confirm" | "shownBy">; scratch: string; now?: () => number; wait?: (ms: number) => Promise<void> }) {
+  constructor(options: { sources: RunArtifactSources; media: Pick<TurnMedia, "confirm" | "shownBy" | "shownPage">; scratch: string; now?: () => number; wait?: (ms: number) => Promise<void> }) {
     this.#sources = options.sources
     this.#media = options.media
     this.#scratch = options.scratch
@@ -344,6 +345,58 @@ export class RunArtifacts {
       if (answer.skipped.length) hostWarn("artifacts", "some of a turn's files weren't kept", { thread, turn: turn.turn, skipped: answer.skipped.map((skip) => `${skip.label}: ${skip.why}`).join("; ").slice(0, 500) })
     } finally {
       await rm(scratch, { recursive: true, force: true })
+    }
+  }
+
+  /** A separate, explicit selection. Neither ordinary collection nor keeping earlier turns ever calls this. */
+  async pageBundle(conversation: string, version: string, action: PageBundleAction): Promise<PageBundleResult> {
+    const page = this.#media.shownPage(conversation, version)
+    const thread = this.#sources.thread(conversation)
+    if (!page || !thread) return { kind: "unavailable" }
+    const info = await evidenceStat(page.file)
+    if (!info?.isFile() || info.size !== page.bytes) return { kind: "unavailable" }
+    const account = this.#sources.account()
+    if (!account) return { kind: "off" }
+    const keep = await account.keep(thread, undefined)
+    if (!keep.keep) return { kind: "off" }
+    const scratch = action === "save" ? join(this.#scratch, crypto.randomUUID()) : undefined
+    try {
+      const members = await pageManifest(page.file, page.digest, version, scratch).catch(() => undefined)
+      if (!members || members.some(([path]) => path.length > 500)) return { kind: "unavailable" }
+      const bytes = members.reduce((sum, member) => sum + member[2], 0)
+      if (!scratch) return { kind: "review", files: members.map(([path]) => path), bytes }
+      const turn = await this.#sources.turn(conversation, { endedAt: page.at })
+      if (!turn || turn.thread !== thread) return { kind: "unavailable" }
+
+      // Two pages may link each other and have the same members. Mark the entry in the listing's hash.
+      // Both types are attachment-only, even if a reader asks for a single file.
+      const files: ArtifactFolderFile[] = []
+      const uploads = new Map<string, ArtifactFile>()
+      for (const [path, sha256, size] of members) {
+        const mime = path === basename(page.file) ? "text/html" : "application/octet-stream"
+        const file = join(scratch, path)
+        const measured = await measure(file)
+        if (measured.sha256 !== sha256 || measured.bytes !== size) return { kind: "unavailable" }
+        files.push({ path, sha256, bytes: size, mime, crc32: measured.crc32 })
+        if (size) uploads.set(sha256, fileOf(file, mime, measured))
+      }
+      const label = basename(page.file).slice(0, 160) + " (" + version.slice(0, 12) + ")"
+      const entry = folderEntry(files, label, "other")
+      const manifest: ArtifactManifest = { version: 1, thread: keep.thread ?? thread, conversation, turn: turn.turn, entries: [entry], skipped: [] }
+      // A duplicate needs no blob requests. A new version only sends the objects the account lacks.
+      let answer = await account.record(manifest)
+      if (answer.keep && answer.missing.length) {
+        const missing = answer.missing.flatMap((hash) => uploads.get(hash) ?? [])
+        const needed = missing.reduce((sum, file) => sum + file.bytes, 0)
+        if (needed > (keep.left ?? Infinity) || !artifactsFit(answer.used, bytes, files.length)) return { kind: "full" }
+        for (const file of missing) await account.send(file)
+        answer = await account.record(manifest)
+      }
+      if (!answer.keep) return { kind: "off" }
+      if (answer.kept.some((item) => item.sha256 === entry.sha256)) return { kind: "saved" }
+      return { kind: answer.skipped.some((skip) => skip.why.endsWith("-cap")) ? "full" : "unavailable" }
+    } finally {
+      if (scratch) await rm(scratch, { recursive: true, force: true })
     }
   }
 
@@ -569,10 +622,8 @@ export class RunArtifacts {
       skip(label, "unreadable")
       return undefined
     }
-    const sha256 = createHash("sha256").update(folderListing(listing)).digest("hex")
-    const bytes = listing.reduce((sum, file) => sum + file.bytes, 0)
     const kind: ArtifactKind = kinds.size === 1 ? [...kinds][0]! : "other"
-    return { entry: { sha256, bytes, mime: FOLDER_MIME, kind, label, files: listing }, files }
+    return { entry: folderEntry(listing, label, kind), files }
   }
 
   /** A video's poster or a PDF's first page, as a file to send, when one could be made. */
@@ -624,6 +675,12 @@ export function diffText(text: string): Buffer {
   const cut = bytes.subarray(0, ARTIFACT_DIFF_MAX_BYTES - note.length)
   const line = cut.lastIndexOf(0x0a)
   return Buffer.concat([line > 0 ? cut.subarray(0, line) : cut, note])
+}
+
+function folderEntry(files: ArtifactFolderFile[], label: string, kind: ArtifactKind): ArtifactEntry {
+  const sha256 = createHash("sha256").update(folderListing(files)).digest("hex")
+  const bytes = files.reduce((sum, file) => sum + file.bytes, 0)
+  return { sha256, bytes, mime: FOLDER_MIME, kind, label, files }
 }
 
 function fileOf(path: string, mime: string, measured: Measured): ArtifactFile {

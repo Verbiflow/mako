@@ -469,6 +469,13 @@ while it sleeps. So a Thread that keeps its artifacts copies what each turn made
 - **What**: the images a call returned (a browser's or computer use's screenshots), the files a call showed, made or
   wrote, images the answer attached or embedded, files its Fin reports name, and, for a branch with commits of its own,
   its diff against the default branch (cut at 1 MiB). Read from the turn's records the same way for every harness.
+- **Shown HTML pages** keep their usual single-file behavior. In a live conversation, choose **Review files for ZIP**
+  under a shown page to see the captured relative names and total size. **Save with run** adds exactly that version
+  as a folder artifact. Anyone with access to the run’s artifacts, including through existing or future Thread shares,
+  can download its ZIP or individual files. It creates no link and turns on neither sharing nor artifact storage.
+  The host checks the captured copy again before sending anything. A changed or missing member rejects the whole
+  bundle. A change to only a stylesheet gives a new version. Identical files use the account’s existing objects.
+  Extract the ZIP and open the HTML file named in the label. External resources still need their original servers.
 - **Which Threads**: API runs, by default. A shared Thread, from the moment it's shared (section 10). Any other Thread
   its person turns it on for. A Fin of either keeps its own,
   copied by the host that runs it as its turns end, so a Fin on another machine or a device keeps them too, and its

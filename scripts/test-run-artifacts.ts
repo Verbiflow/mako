@@ -51,8 +51,9 @@ function fakeAccount(keep: ArtifactKeep, options: { failSends?: number } = {}) {
       held.set(file.sha256, bytes)
     },
     record: async (manifest): Promise<ArtifactRecordAnswer> => {
+      const missing = manifest.entries.flatMap<{ bytes: number; sha256: string }>((entry) => entry.files ?? [entry]).filter((file) => file.bytes && !held.has(file.sha256)).map((file) => file.sha256)
+      if (missing.length) return { keep: keep.keep, kept: [], missing, skipped: [], used }
       manifests.push(manifest)
-      const missing = manifest.entries.filter((entry) => !held.has(entry.sha256)).map((entry) => entry.sha256)
       used = { bytes: used.bytes + manifest.entries.reduce((sum, entry) => sum + entry.bytes, 0), files: used.files + manifest.entries.length }
       return { keep: keep.keep, kept: manifest.entries.map((entry) => ({ id: `art_${entry.sha256.slice(0, 24)}`, sha256: entry.sha256 })), missing, skipped: manifest.skipped, used }
     },
@@ -111,7 +112,7 @@ test("a report pins its bytes through collection, retry and cleanup even when ot
     await send(item)
   }
   account.record = async (manifest) => {
-    if (!manifests.length) held.clear()
+    if (sent.length === 1) held.clear()
     return record(manifest)
   }
   const media = new TurnMedia(join(root, "media"))
@@ -593,5 +594,100 @@ test("a video's preview is taken by Mako's video helper first, at most 640 on it
     assert.equal(await previewOf(video, "video/mp4", join(folder, "fails"), fails), undefined, "a helper that throws fails nothing")
     assert.equal(await previewOf(video, "video/mp4", join(folder, "empty"), empty), undefined, "nor one that says it wrote a frame it didn't")
     assert.equal(tried, 2)
+  }
+})
+
+test("only the selected shown page version travels, including imported styles, after the source is gone", async () => {
+  const root = await mkdtemp(join(scratch, "bundle-"))
+  const source = join(root, "source")
+  const page = join(source, "report.html")
+  const css = join(source, "styles", "color.css")
+  await mkdir(join(source, "styles"), { recursive: true })
+  await writeFile(page, '<link href="styles/main.css">')
+  await writeFile(join(source, "styles", "main.css"), '@import "color.css";')
+  await writeFile(join(source, "private.txt"), "never send")
+  const conversation = "page"
+  let at = NOW
+  const media = new TurnMedia(join(root, "media"), () => at++)
+  const keep = { keep: true, used: { bytes: 0, files: 0 } }
+  const { account, manifests, held } = fakeAccount(keep)
+  const artifacts = new RunArtifacts({ media, sources: sources(account, new Map([[conversation, { entries: [prompt()] }]])), scratch: join(root, "out") })
+  try {
+    await writeFile(css, "body{color:red}")
+    const first = await media.show(page, { conversation })
+    await writeFile(css, "body{color:blue}")
+    const second = await media.show(page, { conversation })
+    assert.equal(first.digest, second.digest)
+    assert.ok(first.pageDigest && second.pageDigest && first.pageDigest !== second.pageDigest)
+    await rm(source, { recursive: true })
+    const review = await artifacts.pageBundle(conversation, first.pageDigest, "review")
+    assert.ok(review.kind === "review")
+    assert.deepEqual(review.files, ["report.html", "styles/color.css", "styles/main.css"])
+    assert.equal(held.size, 0)
+    assert.equal((await artifacts.pageBundle("other", first.pageDigest, "save")).kind, "unavailable")
+    keep.keep = false
+    assert.equal((await artifacts.pageBundle(conversation, first.pageDigest, "save")).kind, "off")
+    keep.keep = true
+    assert.equal(held.size, 0)
+    const ordinary = fakeAccount(keep)
+    const normal = new RunArtifacts({ media, sources: sources(ordinary.account, new Map([[conversation, { entries: [prompt()] }]])), scratch: join(root, "normal") })
+    normal.turnEnded(conversation)
+    await normal.settled()
+    assert.deepEqual([...ordinary.held.keys()], [first.digest], "turn end still takes just the HTML")
+    const start = performance.now()
+    for (const digest of [first.pageDigest, first.pageDigest, second.pageDigest]) {
+      assert.equal((await artifacts.pageBundle(conversation, digest, "save")).kind, "saved")
+    }
+    const entries = manifests.map((manifest) => manifest.entries[0]!)
+    assert.equal(entries[0]!.sha256, entries[1]!.sha256)
+    assert.notEqual(entries[0]!.sha256, entries[2]!.sha256)
+    assert.equal(held.size, 4)
+    assert.equal(entries[0]!.mime, FOLDER_MIME)
+    assert.deepEqual(entries[0]!.files?.map(({ mime }) => mime), ["text/html", "application/octet-stream", "application/octet-stream"])
+    assert.equal(entries[0]!.sha256, sha(Buffer.from(folderListing(entries[0]!.files!))))
+    assert.ok(!JSON.stringify(manifests).includes(root))
+    console.log("Three saves", performance.now() - start, "ms, unique bytes", [...held.values()].reduce((n, b) => n + b.length, 0))
+    await writeFile(join(first.file, "..", "styles", "color.css"), "body{color:tan}")
+    await rm(join(second.file, "..", "styles", "color.css"))
+    for (const digest of [first.pageDigest, second.pageDigest]) assert.equal((await artifacts.pageBundle(conversation, digest, "save")).kind, "unavailable")
+    assert.equal(manifests.length, 3)
+    await rm(join(root, "media", "pages"), { recursive: true })
+    const other = join(root, "other")
+    for (const file of entries[0]!.files!) {
+      const path = join(other, file.path)
+      await mkdir(join(path, ".."), { recursive: true })
+      await writeFile(path, held.get(file.sha256)!)
+    }
+    const restored = new TurnMedia(join(root, "restored"))
+    try {
+      assert.equal((await restored.show(join(other, "report.html"))).pageDigest, first.pageDigest)
+    } finally {
+      restored.close()
+    }
+  } finally {
+    media.close()
+  }
+})
+
+test("two linked HTML pages with the same members keep distinct entry points", async () => {
+  const root = await mkdtemp(join(scratch, "linked-"))
+  const media = new TurnMedia(join(root, "media"))
+  const conversation = "linked"
+  const { account, manifests, held } = fakeAccount({ keep: true, used: { bytes: 0, files: 0 } })
+  const artifacts = new RunArtifacts({ media, sources: sources(account, new Map([[conversation, { entries: [prompt()] }]])), scratch: join(root, "out") })
+  try {
+    await writeFile(join(root, "a.html"), '<a href="b.html">B</a>')
+    await writeFile(join(root, "b.html"), '<a href="a.html">A</a>')
+    for (const name of ["a.html", "b.html"]) {
+      const page = await media.show(join(root, name), { conversation })
+      assert.ok(page.pageDigest)
+      assert.equal((await artifacts.pageBundle(conversation, page.pageDigest, "save")).kind, "saved")
+      const entry = manifests.at(-1)!.entries[0]!
+      assert.equal(entry.files?.find((member) => member.mime === "text/html")?.path, name)
+    }
+    assert.equal(held.size, 2)
+    assert.notEqual(manifests[0]!.entries[0]!.sha256, manifests[1]!.entries[0]!.sha256)
+  } finally {
+    media.close()
   }
 })

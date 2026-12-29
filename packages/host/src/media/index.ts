@@ -1,6 +1,6 @@
 export { AutomationOutputs } from "./automation-outputs.js"
 import type { MethodTable } from "../base/methods.js"
-import type { MediaChecks, MediaConfirmation } from "../contracts/turn-media.js"
+import type { MediaChecks, MediaConfirmation, PageBundleAction, PageBundleResult, Digest } from "../contracts/turn-media.js"
 import type { TurnMedia } from "./turn-media.js"
 import type { ConversationMedia } from "./conversation-media.js"
 import type { RunArtifacts } from "./run-artifacts.js"
@@ -33,5 +33,6 @@ export function declareMediaMethods(methods: MethodTable, media: TurnMedia): voi
  * copied to the account now too, while their files are where they left them (`RunArtifacts.keepEarlier`).
  */
 export function declareRunArtifactMethods(methods: MethodTable, artifacts: RunArtifacts): void {
+  methods.handle("mako:live-page-bundle", (conversation: string, version: Digest, action: PageBundleAction): Promise<PageBundleResult> => artifacts.pageBundle(conversation, version, action))
   methods.handle("mako:live-keep-made", (conversation: string): void => artifacts.keepEarlier(conversation))
 }

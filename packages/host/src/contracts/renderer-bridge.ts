@@ -61,7 +61,7 @@ import type { Board, BoardPullDetail, BoardPullRequest, BoardRequest } from "./p
 import type { ChatFolders } from "./chat-folders.js"
 import type { ChangeUsage, LostVersion, ThreadChangeSummary } from "./thread-changes.js"
 import type { FileReferenceSource, FileResolution } from "./file-references.js"
-import type { MediaChecks, MediaConfirmation } from "./turn-media.js"
+import type { MediaChecks, MediaConfirmation, PageBundleAction, PageBundleResult } from "./turn-media.js"
 import type { MoveOutcome, WorkspaceMoveAnswer, WorkspaceMoveHold, WorkspaceMoveTarget, WorkspaceMoves } from "./workspace-moves.js"
 import type { PlanBuild, PlanBuildClaim, PlanBuildTarget, PlanBuilds } from "./plan-builds.js"
 import type { AccessChoices } from "./access-choices.js"
@@ -846,6 +846,7 @@ export function createMakoBridge(transport: BridgeTransport) {
     apiKeys: () => invokeTrustedHost<ApiKey[]>("mako:api-keys"),
     apiKeyMake: (create: ApiKeyCreate) => invokeTrustedHost<ApiKeyCreated>("mako:api-key-make", create),
     apiKeyRevoke: (id: string) => invokeTrustedHost<void>("mako:api-key-revoke", id),
+    pageBundle: (conversation: string, version: string, action: PageBundleAction) => invokeTrustedHost<PageBundleResult>("mako:live-page-bundle", conversation, version, action),
     keepMade: (conversation: string) => invokeTrustedHost<void>("mako:live-keep-made", conversation),
     /* The browsers signed in to the account on the cloud's pages, and signing them out. */
     cloudBrowserSessions: () => invokeTrustedHost<CloudBrowserSession[]>("mako:cloud-browser-sessions"),
