@@ -1129,16 +1129,22 @@ export class Automations {
     const run: AutomationRun = { ...base, status: "fired", startedAt: now, thread: { conversation: conversationId, request: requestId, ...(branch && { branch }), ...(cloud && { place: "cloud" }) } }
     if (binding) binding.prepared = requestId
     await this.#record(run, standing)
-    return this.#startThread(project, definition, run, offer)
+    return this.#startThread(project, definition, run, await this.#runMemory(run), offer)
   }
 
-  async #startThread(project: string, definition: AutomationDefinition, run: AutomationRun, offer?: AutomationOffer): Promise<AutomationRun> {
+  async #runMemory(run: AutomationRun) {
+    try {
+      return await this.#deps.store.memory(run.project, run.automation, run.thread!.request, { action: "memory" })
+    } catch (error) {
+      return new AutomationNotStartedError(error instanceof Error ? error.message : String(error))
+    }
+  }
+
+  async #startThread(project: string, definition: AutomationDefinition, run: AutomationRun, memory: AutomationMemoryPage | AutomationNotStartedError, offer?: AutomationOffer): Promise<AutomationRun> {
     const thread = run.thread!
     try {
       const store = this.#deps.store
-      const memory = await store.memory(project, definition.id, thread.request, { action: "memory" }).catch((error: Error) => {
-        throw new AutomationNotStartedError(error.message)
-      })
+      if (memory instanceof AutomationNotStartedError) throw memory
       const last = store.runs(project, definition.id).find((each) => each.occurrence !== run.occurrence && each.startedAt !== undefined)
       const kept: FencedKept = { memory, ...(last?.startedAt !== undefined && { lastRun: last.startedAt }) }
       // A shipped default's first run says what it is, what it reads and spends, and that it can go off.
@@ -1651,7 +1657,9 @@ export class Automations {
       if (!standing && definition.to.startsWith("apex:")) continue
       if (standing && this.#deps.store.standing(run.project, run.automation, standingKey(run.project, run.automation)).prepared !== run.thread.request) continue
       if (this.#deps.threadOf(run.thread.conversation, run.thread.request, standing).state !== "unknown") continue
-      const start = () => this.#startThread(run.project, definition, run)
+      // Finish local reads before the scheduler starts. Dispatch can call back into start(), so leave it async.
+      const memory = await this.#runMemory(run)
+      const start = () => this.#startThread(run.project, definition, run, memory)
       void (standing ? this.#inTurn(run.project, run.automation, start) : start()).catch(() => undefined)
     }
   }
