@@ -11,7 +11,7 @@ import { everyWhileShown } from "@/lib/window-shown"
 import { acp } from "@/state/acp"
 import { planKey, useApexList, useApexPlanAsks, type PlanAsk } from "@/state/apexes"
 import type { ApexEntry } from "@mako/host/contracts/apexes"
-import { useAutomations } from "@/state/automations"
+import { unreadAutomation, useAutomations } from "@/state/automations"
 import { showAutomation } from "@/state/automations-view"
 import { forgetRead, readToday, useInboxRead, type ReadEntry } from "@/state/inbox-read"
 import { inboxListStore, useInboxList } from "@/state/inbox-view"
@@ -45,13 +45,13 @@ function useMinute(): number {
   return now
 }
 
-/** An automation whose newest run failed since Automations was last opened, as a line to read. */
+/** An automation with a new finding or failure, as a line to read. */
 interface FailedAutomation {
   key: string
   project: string
   id: string
   name: string
-  why?: string
+  kind: "failed" | "finished"
   at: number
 }
 
@@ -62,11 +62,9 @@ function useFailedAutomations(): FailedAutomation[] {
     () =>
       projects.flatMap((reading) =>
         reading.automations.flatMap((view) => {
-          const run = view.lastRun
-          if (!run || (run.status !== "failed" && run.status !== "failed-to-start")) return []
-          const at = run.endedAt ?? run.at
-          if (at <= seenAt) return []
-          return [{ key: `automation:${view.project}#${view.definition.id}`, project: view.project, id: view.definition.id, name: view.definition.name, ...(run.why && { why: run.why }), at }]
+          const notice = unreadAutomation(view.lastRun, seenAt)
+          if (!notice) return []
+          return [{ key: `automation:${view.project}#${view.definition.id}`, project: view.project, id: view.definition.id, name: view.definition.name, ...notice }]
         })
       ),
     [projects, seenAt]
@@ -247,7 +245,7 @@ export function InboxPane() {
         {toRead ? (
           <ListSection label="To read" count={toRead} data-inbox-section="read">
             {failedAutomations.map((each) => (
-              <AutomationFailRow key={each.key} rowKey={each.key} name={each.name} why={each.why} at={each.at} selected={selected === each.key} onSelect={select} onOpen={() => openAutomation(each)} />
+              <AutomationFailRow key={each.key} rowKey={each.key} name={each.name} kind={each.kind} at={each.at} selected={selected === each.key} onSelect={select} onOpen={() => openAutomation(each)} />
             ))}
             {model.toRead.map((item) => (
               <ReadRow key={item.key} item={item} selected={selected === item.key} onSelect={select} onSettle={() => settle(item.key)} />

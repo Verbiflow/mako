@@ -19,6 +19,7 @@ import {
   automationDiff,
   automationFingerprint,
   automationGrace,
+  automationNotice,
   automationOwner,
   automationWeek,
   awayOrderOf,
@@ -603,7 +604,9 @@ export class Automations {
       // This Mac's own record stands, unless it ran nothing and the cloud then did (its Mac away, or passed over).
       if (kept && !kept.cloud && (kept.status === "fired" || kept.status === "queued" || kept.status === "completed" || kept.status === "failed" || !(run.status === "fired" || run.status === "completed" || run.status === "failed"))) return kept
       if (kept?.cloud && kept.cloud.seq >= (run.cloud?.seq ?? 0)) return kept
-      const recorded = await this.#record(run)
+      // The account supplies a run, never the person's choice of where to announce it.
+      const delivery = kept?.notificationDelivery ?? this.#approvedDefinition(store.local(run.project, run.automation))?.notificationDelivery
+      const recorded = await this.#record({ ...run, notificationDelivery: delivery })
       const ended = run.status === "completed" || run.status === "failed"
       if (ended && kept?.status !== run.status) {
         if (run.status === "failed") await this.#failed(run.project, run.automation, run.why ?? "its cloud run failed")
@@ -1005,7 +1008,7 @@ export class Automations {
       return kept
     }
     const now = this.#now()
-    const base: AutomationRun = { ...(offer?.external && { external: offer.external }), occurrence, automation: id, project, clientKey: automationClientKey(id, occurrence), cause, status: "fired", at: now, approved: automationFingerprint(definition), ...(checkout && { checkout }) }
+    const base: AutomationRun = { ...(definition.notificationDelivery && { notificationDelivery: definition.notificationDelivery }), ...(offer?.external && { external: offer.external }), occurrence, automation: id, project, clientKey: automationClientKey(id, occurrence), cause, status: "fired", at: now, approved: automationFingerprint(definition), ...(checkout && { checkout }) }
     const runs = store.runs(project, id)
     const limit = definition.limits.maxRunsPerDay
     if (limit !== undefined && runs.filter((run) => COUNTED.has(run.status) && run.at > now - DAY_MS).length >= limit)
@@ -1192,11 +1195,23 @@ export class Automations {
     }
   }
 
-  async #record(run: AutomationRun, required = false): Promise<AutomationRun> {
+  #withNotice(run: AutomationRun): AutomationRun {
+    if (!run.notificationDelivery || run.noticeAt !== undefined || !automationNotice(run)) return run
+    const previous = this.#deps.store.runs(run.project, run.automation).find(each =>
+      each.occurrence !== run.occurrence && each.at <= run.at &&
+      (each.status === "completed" || each.status === "failed" || each.status === "failed-to-start"))
+    const unchanged = previous && previous.approved === run.approved && previous.status === run.status &&
+      previous.why === run.why && previous.report?.outcome === run.report?.outcome &&
+      previous.report?.title === run.report?.title && previous.report?.summary === run.report?.summary
+    return { ...run, noticeAt: (unchanged && previous.noticeAt !== undefined) ? previous.noticeAt : run.endedAt ?? run.at }
+  }
+
+  async #record(input: AutomationRun, required = false): Promise<AutomationRun> {
+    const run = this.#withNotice(input)
     this.#deps.store.putRun(run)
     await this.#deps.store.save(required)
     this.#deps.emit({ type: "automation-run", run })
-    if (run.status !== "fired") hostLog("automations", "run recorded", { automation: run.automation, occurrence: run.occurrence, status: run.status, ...(run.why && { why: run.why.slice(0, 200) }) })
+    if (run.status !== "fired") hostLog("automations", "run recorded", { automation: run.automation, occurrence: run.occurrence, status: run.status, ...(!run.notificationDelivery && run.why && { why: run.why.slice(0, 200) }) })
     return run
   }
 

@@ -1,4 +1,6 @@
 import { marksNothing, type ThreadMarkChange, type ThreadMarkEntry, type WorkStatus } from "@mako/host/contracts/thread-marks"
+import { announceAutomationInbox } from "@/state/notifications"
+import { TidyNoticeGroup } from "@/state/tidy-notices"
 import { toast } from "sonner"
 import { getMako, hasBridge } from "@/lib/bridge"
 import { createHook, createStore } from "@/state/store"
@@ -17,6 +19,7 @@ export const useThreadMarks = createHook(threadMarksStore)
 
 /** Changes told while the whole set is loading, applied over it once it arrives. */
 let told: ThreadMarkEntry[] | null = null
+const tidyNotices = new TidyNoticeGroup()
 
 function sameMark(current: ThreadMarkEntry, entry: ThreadMarkEntry): boolean {
   return current.status === entry.status && current.statusAt === entry.statusAt && current.unreadAt === entry.unreadAt && current.by === entry.by
@@ -54,6 +57,10 @@ export function applyThreadMarks(entries: readonly ThreadMarkEntry[]): void {
     pending.delete(entry.thread)
   }
   showMarks(entries)
+  if (!told) {
+    const marker = tidyNotices.update(entries)
+    if (marker) announceAutomationInbox("finished", marker)
+  }
 }
 
 function showMarks(entries: readonly ThreadMarkEntry[]): void {
@@ -67,7 +74,9 @@ export async function loadThreadMarks(): Promise<void> {
   try {
     const all = await getMako().threadMarks()
     const late = told
-    threadMarksStore.set({ byThread: merge(merge({}, all), late) })
+    const byThread = merge(merge({}, all), late)
+    tidyNotices.hydrate(Object.values(byThread))
+    threadMarksStore.set({ byThread })
   } finally {
     told = null
   }

@@ -359,3 +359,33 @@ tap (`open-notice.ts`). The web client is `@mako/web-client`
 
 Each step ships on its own and none of them changes what the desk does
 today.
+
+## Automation results
+
+Settings → Notifications → Manage automations opens the list. Edit an automation to choose
+where its findings and failures go. A project keeps that choice in the reviewed definition
+in `.mako/automations.json`. Personal automations keep it with the person's definition.
+The approval card shows a change to this field, including its removal.
+
+- **Thread defaults** leaves `notificationDelivery` absent. Existing definitions keep their
+  fingerprints, Thread alerts and failure notices.
+- **Silent** (`silent`) keeps results and failures in Runs.
+- **Inbox only** (`inbox`) adds a review row for a new finding, a request for help or a
+  failure. Opening Automations reads the row. Open the run there to see details.
+- **Inbox and desktop** (`desktop`) also allows a banner when Mako is in the background.
+  Desktop notifications and the matching answer or failure setting must be on.
+  The banner opens Inbox. It contains no automation name, prompt, report or error text.
+
+With explicit delivery, only a completed report marked `notify` with outcome `findings`
+or `needs-you` requests review. A failure overrides a partial report. The host keeps the
+first notice time across consecutive identical reports or failures, including restarts.
+A later success clears the failure. Permissions, sign-in and questions still reach the
+person, and later personal turns in a standing Thread keep their own alerts.
+
+Tidy finished work uses the device schedule editor. Its runner and access stay fixed.
+It defaults to Inbox and groups suggestions for review. Approving a suggestion is a
+separate decision. A banner never marks anything Done.
+
+The desk reads existing Tidy proposals silently when it opens or reconnects. The first
+new desktop suggestion can raise a banner. More suggestions join the same open group
+without another banner until the pending desktop suggestions have been reviewed.

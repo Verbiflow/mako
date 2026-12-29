@@ -4,8 +4,11 @@ import {
   notificationHeadline,
   plainText,
 } from "../src/lib/notification-text.ts"
+import { TidyNoticeGroup } from "../src/state/tidy-notices.ts"
+import { automationsStore } from "../src/state/automations.ts"
 import { asks, attentionSummary } from "@mako/host/contracts/notifications"
 import {
+  announceAutomationInbox,
   BURST_SETTLE_MS,
   BURST_SUMMARY_FROM,
   FIN_ASKS_COALESCE_MS,
@@ -1057,3 +1060,64 @@ prefsStore.set({ badgeCount: true })
 console.log(
   "Notifications: excerpts, policy by thread visibility, burst summaries, retire on restart, hydration replays, live and external transitions, the authorization readout, where asks go, the settings link, honest delivery, one banner per thread, and Sessions of one Thread verified"
 )
+
+{
+  const fake = fakeEnvironment()
+  const uninstall = installNotificationEnvironment(fake.env)
+  const prefs = prefsStore.get()
+  prefsStore.set(allOn)
+  announceAutomationInbox("finished", "foreground")
+  fake.setFocused(false)
+  announceAutomationInbox("finished", "foreground")
+  prefsStore.set({ notifyDesktop: false })
+  announceAutomationInbox("failed", "disabled")
+  prefsStore.set({ notifyDesktop: true, notifyFailed: false, notifyReady: false })
+  announceAutomationInbox("failed", "failure off")
+  announceAutomationInbox("finished", "findings off")
+  assert.equal(fake.log.desktop.length, 0)
+  prefsStore.set(allOn)
+  announceAutomationInbox("failed", "private marker")
+  announceAutomationInbox("failed", "private marker")
+  assert.equal(fake.log.desktop.length, 1)
+  assert.equal(fake.log.desktop[0]?.subject, "mako:automation-inbox")
+  assert.doesNotMatch(JSON.stringify(fake.log.desktop), /private marker/)
+  prefsStore.set(prefs)
+  uninstall()
+}
+
+{
+  reset()
+  const fake = fakeEnvironment()
+  const uninstall = installNotificationEnvironment(fake.env)
+  const byConversation = automationsStore.get().byConversation
+  automationsStore.set({ byConversation: { ...byConversation, scheduled: {
+    notificationDelivery: "inbox", status: "fired", at: 1, project: "user:", automation: "review",
+    cause: { kind: "schedule", at: 1 }, occurrence: "one", clientKey: "automation:review:one",
+    thread: { conversation: "scheduled", request: "run" },
+  } } })
+  const turn = liveConversation({ key: "scheduled", threadPath: "/sessions/scheduled", blocks: [{ type: "user", text: "Review", requestId: "run" }] })
+  syncThreadStatus(turn, "running")
+  syncThreadStatus({ ...turn, session: { ...turn.session, status: "failed", error: "Private failure" } }, "running")
+  assert.equal(notificationsStore.get().items.length, 0, "no duplicate Thread notification")
+  assert.equal(threadsStore.get().attention["/sessions/scheduled"], undefined)
+  syncThreadStatus({ ...turn, blocks: [{ type: "user", text: "Follow up", requestId: "person" }] }, "running")
+  assert.equal(notificationsStore.get().items.length, 1, "the person's later message still gets its answer")
+  automationsStore.set({ byConversation })
+  uninstall()
+}
+
+{
+  const marked = (thread: string, id: string, notificationDelivery: "desktop" | "inbox" | "silent" = "desktop") => ({
+    thread, status: null, unreadAt: null, tidy: { id, notificationDelivery },
+  })
+  const clear = (thread: string) => ({ thread, status: null, unreadAt: null })
+  const group = new TidyNoticeGroup()
+  assert.equal(group.update([marked("a", "old")]), undefined, "do not announce before hydration")
+  group.hydrate([marked("a", "old")])
+  assert.equal(group.update([marked("a", "old")]), undefined, "replayed mark")
+  assert.equal(group.update([clear("a"), marked("b", "quiet", "silent"), marked("c", "inbox", "inbox")]), undefined)
+  assert.equal(group.update([marked("a", "one"), marked("d", "two")]), "one")
+  assert.equal(group.update([marked("e", "three")]), undefined, "one banner across separate updates in one pending group")
+  assert.equal(group.update([clear("a"), clear("d"), clear("e")]), undefined)
+  assert.equal(group.update([marked("a", "next")]), "next")
+}
