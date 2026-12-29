@@ -1514,7 +1514,7 @@ export function installMockBridge() {
       }
       return threads.map(thread => {
         const eligible = titles.get(thread)?.title !== "Polish the export dialog"
-        const at = marks.get(thread)?.statusAt
+        const at = tidy === "remote" && !eligible ? null : marks.get(thread)?.statusAt
         return {
           thread, eligible, allocatedBytes: eligible ? 256 * 1024 ** 2 : null,
           scratch: {

@@ -332,6 +332,8 @@ const WaitStartSchema = z.lazy(() => z.object({
   jobs: JsonText.pipe(z.array(z.object({ job: z.string(), device: z.string().optional() }))),
   answer: JsonText.pipe(z.object({ outcome: z.literal("already-done"), met: z.array(z.string()), next: z.string() })).nullable(),
 }))
+const DoneRequestSchema = z.uuidv4()
+const MarkReceipt = z.lazy(() => z.object({ thread: ThreadIdSchema }))
 const ArrivedOwnersSchema = z.lazy(() => JsonText.pipe(z.tuple([z.number().int(), z.string()])))
 const ArrivedHandoffSchema = z.lazy(() => JsonText.pipe(HandoffSchema))
 /**
@@ -3270,7 +3272,7 @@ export class ThreadStore {
         }
         saveTidy(sql, { ...row, decision: review.action, at: this.now(), doneAt })
         return { thread, id: review.id, action: review.action, reason: row.proposal.reason }
-      }, z.object({ thread: ThreadIdSchema }))
+      }, MarkReceipt)
       const entry = this.markEntry(thread)
       if (!entry) throw new Error("That Thread no longer exists")
       return entry
@@ -3305,7 +3307,7 @@ export class ThreadStore {
         if (input.change.unread !== undefined)
           this.sql("UPDATE thread_marks SET unread_at = ?, updated_at = ? WHERE thread_id = ?").run(input.change.unread ? now : null, now, thread.id)
         return { thread: thread.id }
-      }, z.object({ thread: ThreadIdSchema }))
+      }, MarkReceipt)
       const entry = this.markEntry(marked.thread)
       if (!entry) throw new Error("That Thread no longer exists")
       return entry
@@ -4036,7 +4038,7 @@ export class ThreadStore {
           title_revision = title_revision + 1, revision = revision + 1, ${TITLE_SETTLED} WHERE id = ?`)
           .run(title, input.original?.trim() || null, thread.id)
         return { thread: thread.id }
-      }, z.object({ thread: ThreadIdSchema }))
+      }, MarkReceipt)
       const renamed = this.thread(input.thread)
       if (!renamed) throw new Error("That Thread no longer exists")
       return renamed
@@ -4052,7 +4054,7 @@ export class ThreadStore {
         this.sql(`UPDATE threads SET title = NULL, title_source = NULL, title_revision = title_revision + 1,
           revision = revision + 1, ${TITLE_SETTLED} WHERE id = ?`).run(thread.id)
         return { thread: thread.id }
-      }, z.object({ thread: ThreadIdSchema }))
+      }, MarkReceipt)
       return this.titleEntry(cleared.thread) ?? { thread: cleared.thread, title: null }
     })
   }
@@ -5940,7 +5942,7 @@ function markEntry(thread: string, row: z.infer<typeof MarkRowSchema>): ThreadMa
     status: status.success ? status.data : null,
     statusAt: status.success ? row.status_at : null,
     // Older hosts read an unfamiliar author as the person. Replacing the status always clears the request too.
-    ...(row.status === "done" && row.status_by?.startsWith("person:") && { doneRequest: z.uuidv4().parse(row.status_by.slice(7)) }),
+    ...(row.status === "done" && row.status_by?.startsWith("person:") && { doneRequest: DoneRequestSchema.parse(row.status_by.slice(7)) }),
     by: status.success ? (row.status_by === "pull" || row.status_by === "issue" ? row.status_by : "person") : null,
     unreadAt: row.unread_at,
   }

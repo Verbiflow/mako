@@ -2582,7 +2582,7 @@ export class ThreadWorktreeService {
    * conversations stay where they are, asleep in a folder that's gone, because the next thing to reach the Fin makes the
    * worktree again at that path (`restoreRetired`) and it goes on there, on its branch, never in the main checkout.
    */
-  async remove(path: string, retirement: boolean | "finished" = false, checkpoints?: ReadonlyMap<string, MoveCheckpoint>, beforeDelete?: (hold: string) => Promise<void>, approval?: { heads: ReadonlyMap<string, string>; check(): void; renew?(): Promise<void> }): Promise<ThreadWorktreeList> {
+  async remove(path: string, retirement: boolean | "finished" = false, checkpoints?: ReadonlyMap<string, MoveCheckpoint>, beforeDelete?: (hold: string) => Promise<void>, approval?: { heads: ReadonlyMap<string, string>; check(): void }): Promise<ThreadWorktreeList> {
     const { attached, receipts, checkout, home, together } = await this.made(path)
     // A repository whose state the account holds whole (a cold Thread's, `cold-worktrees.ts`) goes even with work in it.
     if (checkpoints && (retirement !== "finished" || together.some((worktree) => !checkpoints.has(worktree.path))))
@@ -2643,7 +2643,7 @@ export class ThreadWorktreeService {
       // Read while the checkout is in place: verification looks again at each repository once it's moved aside.
       const outputs = new Map(checkpoints && await Promise.all(together.map(async (worktree) => [worktree.path, await this.installOutputs(checkout, worktree.path)] as const)))
       await removeRetiringCheckout(this.git, record, {
-        finish, beforeDelete, renew: approval?.renew,
+        finish, beforeDelete, recheck: approval ? beforeDelete : undefined,
         reserve: () => {
           if (this.retiredAt(checkout)) throw new Error("A retirement already holds this checkout.")
           if (retirement === "finished") this.threads.retireWorktree(record)

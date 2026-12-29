@@ -241,13 +241,12 @@ export function declareThreadMethods(methods: MethodTable, { threads, live, nati
     external: (path) => catalog.activity()[path]?.status ?? false,
     ...(archivedThread && { archivedThread }),
   })
-  const tidy = tidyDecisions({ threads, live, native, emit, automationStore })
-  declareThreadLifecycleMethods(methods, lifecycle, archives, emit, tidy.proof)
+  declareThreadLifecycleMethods(methods, lifecycle, archives, emit)
   followNativeArchives(lifecycle, (subscriber) => catalog.subscribe(subscriber), emit)
   declareThreadGroupMethods(methods, store, (thread) => live.announceGroup(thread), threads.storeProblem,
     (message) => hostWarn("threads", "a Thread group change failed", { error: message }), publicationOwner)
   declareThreadTitleMethods(methods, { store, emit, ...(regenerateTitle && { regenerate: regenerateTitle }) })
-  declareThreadMarkMethods(methods, { store, emit, review: tidy.review })
+  declareThreadMarkMethods(methods, { store, emit, review: tidyDecisions({ threads, live, native, emit, automationStore }).review })
   declareChatFolderMethods(methods)
   return lifecycle
 }

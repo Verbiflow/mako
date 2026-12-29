@@ -18,7 +18,7 @@ const { lstat, mkdir, readFile, readdir, realpath, rmdir } = diskFiles
 
 interface Deps {
   root: string
-  store: Pick<ThreadStore, "worktrees" | "thread" | "threadConversations" | "edges" | "hasPendingTurnWait" | "journalPlacement" | "queuedSpawns">
+  store: Pick<ThreadStore, "worktrees" | "execution" | "thread" | "threadConversations" | "edges" | "hasPendingTurnWait" | "journalPlacement" | "queuedSpawns">
   worktrees: Pick<ThreadWorktreeService, "root" | "verifyDone" | "remove">
   retention: Pick<WorktreeRetention, "settings">
   finished(thread: ThreadId): number | undefined
@@ -83,14 +83,18 @@ function family(deps: Deps, thread: ThreadId) {
   while (pending.length) {
     const id = pending.pop()!
     const edge = edges.of(id)
-    if (seen.has(id) || store.thread(id)?.id !== id || edge?.placed || edge?.remote || (id !== thread && id !== root && !closedFinished(edge)))
+    const related = store.thread(id)
+    if (seen.has(id) || related?.id !== id || edge?.placed || edge?.remote || (id !== thread && id !== root && !closedFinished(edge)))
       throw new Protection("A related Fin is open, moved or missing.")
     seen.add(id)
+    const owners = related.sessions.map(session => store.execution(session))
+    if (!owners.length || owners.some(owner => owner?.state !== "here"))
+      throw new Protection("This copy stays until its owner can confirm removal.")
     const at = deps.finished(id)
     const sessions = store.threadConversations([id]).get(id)
     if (!sessions?.length || sessions.some(ids => !ids.length || ids.some(key => store.hasPendingTurnWait(key))))
       throw new Protection("A related conversation is waiting or unavailable.")
-    states.push({ id, at, sessions, edge })
+    states.push({ id, at, sessions, owners, edge })
     for (const child of edges.children(id)) pending.push(child.child)
   }
   if (!seen.has(thread) || (edges.of(thread) && !threadDataAncestorsClosed(store, deps.archived, thread)))
@@ -153,7 +157,7 @@ export async function inspectDone(deps: Deps, thread: ThreadId, mark?: ThreadMar
   const allocatedBytes = await deps.allocated(path).catch(() => null)
   return {
     path, allocatedBytes,
-    async retire(check: () => void, renew?: () => Promise<void>) {
+    async retire(check: () => void) {
       const lock = join(deps.root, "worktree-retention.json.lock")
       await mkdir(lock, { mode: 0o700 }).catch(() => { throw new Protection("Another retirement holds this checkout.") })
       const claim = await lstat(lock)
@@ -164,7 +168,7 @@ export async function inspectDone(deps: Deps, thread: ThreadId, mark?: ThreadMar
         await guard(path, check)
         try {
           await worktrees.remove(first.path, "finished", undefined, hold => guard(hold, check), {
-            heads, renew,
+            heads,
             check: () => { current(); check() },
           })
         } finally {

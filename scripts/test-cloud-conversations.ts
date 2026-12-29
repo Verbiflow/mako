@@ -1,4 +1,5 @@
 import "./lib/scratch-git.mjs"
+import { DoneRetirement } from "@mako/host/workspaces/done-retirement"
 import { attentionKey } from "@mako/protocol/attention"
 import assert from "node:assert/strict"
 import { randomUUID } from "node:crypto"
@@ -59,10 +60,6 @@ import { cloudRuntimeOf, namedUuid } from "@mako/host/conversations/cloud-moves"
 import { DeviceIdSchema, MoveIdSchema, type RuntimeId } from "@mako/host/contracts/thread-execution"
 import { SessionIdSchema, ThreadIdSchema, type ThreadId } from "@mako/host/contracts/thread-identity"
 import { ThreadStore } from "@mako/host/threads/store"
-import { ThreadArchives } from "@mako/host/threads/archives"
-import { ThreadLifecycle } from "@mako/host/threads/lifecycle"
-import { declareThreadLifecycleMethods } from "@mako/host/threads/lifecycle-methods"
-import { tidyDecisions } from "@mako/host/threads/tidy"
 import type { CloudPrepareLaunch, CloudRepository } from "@mako/host/contracts/cloud-threads"
 import { folderUnmade, githubRepositoryUrl, startFailure } from "@mako/host/contracts/cloud-threads"
 import { decodeRuntimeEvent, decodeRuntimeValue, encodeRuntimeEvent, encodeRuntimeValue, runtimeEventLine, type EncodedValue, type RuntimeEvent } from "@mako/host/contracts/runtime-value"
@@ -8205,15 +8202,14 @@ test("a list failing one way and then another says each", async () => {
 })
 
 test("retirement waits for a complete owner listing on each link and rejects stale copies", async () => {
-  const { account, gateway } = await cloudMachine()
+  const { account } = await cloudMachine()
   const current = randomUUID()
   const other = DeviceIdSchema.parse(randomUUID())
   const home = testScratch("tidy-authority-")
   const owner = new ThreadStore(join(home, "threads.sqlite"))
-  const archives = new ThreadArchives(join(home, "archives.sqlite"))
-  after(() => { owner.close(); archives.close() })
+  after(() => owner.close())
   const conversation = randomUUID()
-  let activity = Date.now() - 100
+  const activity = Date.now() - 100
   const { thread, session } = owner.registerJournal({ conversationId: conversation, harness: "codex", createdAt: activity, bindings: [] }, owner.person())
   const grant = owner.markThread({ thread, change: { status: "done" }, humanDone: true, actor: owner.person(), operationId: randomUUID() })
   const now = new Date(activity).toISOString()
@@ -8222,22 +8218,6 @@ test("retirement waits for a complete owner listing on each link and rejects sta
     runsOn: { kind: "device", deviceId: other }, createdAt: now, activityAt: now, listedAt: now,
     workStatus: "done", doneRequest: grant.doneRequest, workStatusAt: grant.statusAt!,
   }
-  const summary: LiveSummary = { threadId: thread, sessionId: session, createdAt: activity, revision: 1,
-    session: { id: conversation, harness: "codex", status: "ready", connection: "connected", cwd: "/project", modes: [], configOptions: [], currentMode: null } }
-  const live = {
-    summaries: () => [summary], lastMoved: () => activity, requests: () => [], coldSettled: () => false,
-    blocksArchive: () => false, activeRequest: () => null, setArchived: () => {}, stopRequest: async () => false,
-  }
-  const native = { list: () => [], editQueued: () => [] }
-  const tidy = tidyDecisions({ threads: { store: owner, archives, catalog: { activity: () => ({}) } }, live, native,
-    automationStore: { runByConversation: () => undefined }, emit: () => {} })
-  const lifecycle = new ThreadLifecycle({ live, archives, native, threads: () => [], nativeToken: () => null, abortNative: () => {}, external: () => false })
-  const methods = new HostMethods({ fixtureDesk: false, route: async () => ({ handled: false }), presentHistory: value => value, breadcrumb: () => {}, declaring: async () => {}, work: unwatchedWork })
-  declareThreadLifecycleMethods(methods, lifecycle, archives, () => {}, tidy.proof)
-  const runtime = await serveHostThroughGateway(await gateway.connectRuntime(), {
-    runtimeId: "d-" + other, build: "test", invoke: (channel, args, client) => methods.invoke(channel, args, client), watch: () => {},
-  })
-  after(() => runtime.close())
   const store = new ThreadStore(join(testScratch("tidy-owner-"), "threads.sqlite"))
   after(() => store.close())
   store.execution = () => ({ state: "elsewhere", generation: 1, owner: { kind: "device", device: other } })
@@ -8258,38 +8238,70 @@ test("retirement waits for a complete owner listing on each link and rejects sta
     },
     onThreadListings: listener => { say = listener; return () => {} },
   }, join(scratch, current, "conversations.json"), undefined, undefined, undefined, { threads: () => store })
-  const mark = async () => (await router.confirmRetirement(thread, row.doneRequest!, [session]))?.()
+  const mark = () => router.retirementMark(thread, grant, [session])
   await router.start()
   await router.relist()
-  assert.equal((await mark())?.doneRequest, row.doneRequest)
+  assert.equal(mark(), undefined)
   heard = false
-  assert.equal(await mark(), undefined)
+  assert.equal(mark(), undefined)
   heard = true
   sessions = []
   say!("linked")
-  assert.equal(await mark(), undefined, "the old link cannot authorize work before the new snapshot")
+  assert.equal(mark(), undefined, "the old link cannot authorize work before the new snapshot")
   await router.relist()
-  assert.equal(await mark(), undefined)
+  assert.equal(mark(), undefined)
   sessions = [row, { ...row, session: randomUUID(), conversation: randomUUID(), state: "working" }]
   await router.relist()
-  assert.equal(await mark(), undefined, "an additional unverified Session vetoes retirement")
+  assert.equal(mark(), undefined, "an additional unverified Session vetoes retirement")
   sessions = [row]
   member = false
   await router.relist()
-  assert.equal(await mark(), undefined)
+  assert.equal(mark(), undefined)
   member = true
   await router.relist()
-  assert.equal((await mark())?.doneRequest, row.doneRequest)
+  assert.equal(mark(), undefined)
   assert.equal(router.retirementMark(thread, undefined, [session]), undefined, "a cached listing alone is never consent")
-  activity++
-  assert.equal(await mark(), undefined, "the owner's activity changed")
-  activity--
   say!({ seq: ++seq, event: { type: "device-quiet", deviceId: other, since: now } })
-  assert.equal(await mark(), undefined)
+  assert.equal(mark(), undefined)
   owner.markThread({ thread, actor: owner.person(), change: { status: null }, operationId: randomUUID() })
+  const root = testScratch("done-replay-")
+  let replayed = 0
+  let inspections = 0
+  let retirements = 0
+  const done = new DoneRetirement({
+    root,
+    current: id => router.retirementMark(id, store.markEntry(id), [session]),
+    inspect: async () => {
+      inspections++
+      return {
+        path: root, allocatedBytes: 0,
+        retire: async check => {
+          check()
+          retirements++
+        },
+      }
+    },
+  })
+  router.replayDone = () => {
+    const marks = router.listedMarks(store.doneRequests())
+    if (marks.some(mark => mark.doneRequest === row.doneRequest)) replayed++
+    void done.heard(marks)
+  }
   say!({ seq: ++seq, event: { type: "device-quiet", deviceId: other, since: null } })
   await router.relist()
-  assert.equal(await mark(), undefined, "a full list still showing Done cannot override Undo while away")
+  assert.equal(mark(), undefined, "a full list still showing Done cannot override Undo while away")
+  await done.heard([])
+  assert.ok(replayed > 0, "presence returned before the owner's report")
+  assert.equal(inspections, 0, "a retained Done cannot reach inspection after Undo")
+  assert.equal(retirements, 0)
+  const renewed = owner.markThread({ thread, actor: owner.person(), change: { status: "done" }, humanDone: true, operationId: randomUUID() })
+  sessions = [{ ...row, doneRequest: renewed.doneRequest, workStatusAt: renewed.statusAt! }]
+  await router.relist()
+  await done.heard([])
+  assert.equal(inspections, 0)
+  await done.close()
+  router.replayDone = undefined
+  assert.equal(retirements, 0, "even a fresh owner click cannot authorize the second device")
   const local = { thread, status: "done" as const, by: "person" as const, statusAt: Date.now(), doneRequest: randomUUID(), unreadAt: null }
   const localMark = () => router.retirementMark(thread, local, [session])
   const here = { kind: "device" as const, deviceId: current }

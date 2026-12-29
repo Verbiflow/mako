@@ -108,13 +108,11 @@ statuses for files to remove.
 The owner gives the action a fresh ID in the same write as the mark. Reopening
 or starting work clears it. Link version 46 carries the ID on Session listings.
 An older link omits it. At startup and after reconnecting, the host considers
-outstanding requests. A copy left on this computer after a move also needs the
-same idle owner, generation and request for every Session in a complete current
-listing. The listing alone cannot authorize retirement. The device asks the owner
-directly through Thread controls before inspection and again before removing each
-repository. The reply must match the exact request, Thread, status time, Session
-generations and conversation activity. A missing reply, including from an older
-owner, keeps the checkout. The final check cannot undo a removal already committed.
+only requests from its own store for Threads whose Sessions still run here.
+Review on another device goes to the owner. A checkout or scratch folder left
+on a second device stays there, even after a full refresh. A listing or a reply
+can arrive after Undo. Retiring those copies would require coordinating removal
+with the owner through the point where the operation becomes irreversible.
 
 A new request waives the scheduled quiet period for a checkout. A saved preview
 or packages-only setting, a keep, uncertain activity, open related work, live

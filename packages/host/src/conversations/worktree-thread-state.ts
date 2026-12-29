@@ -28,13 +28,13 @@ export class WorktreeThreadState {
 
   constructor(deps: Deps) { this.deps = deps }
 
-  private quiet(thread: ThreadId, copy = false): number | null | undefined {
+  private quiet(thread: ThreadId): number | null | undefined {
     try {
       const { store } = this.deps
       const record = store.thread(thread)
       if (!record) return undefined
       const conversations = store.threadConversations([thread]).get(thread) ?? []
-      if (conversations.flat().some(id => this.deps.busy?.(id) || (!copy && this.deps.elsewhere?.(id)))) return undefined
+      if (conversations.flat().some(id => this.deps.busy?.(id) || this.deps.elsewhere?.(id))) return undefined
       const ends: number[] = []
       for (const session of conversations) {
         const id = session.at(-1)
@@ -58,12 +58,6 @@ export class WorktreeThreadState {
     const edge = this.deps.store.edges().of(thread)
     if (edge && (this.deps.store.queuedSpawns().some(queued => queued.op === edge.op) || edge.run?.stopping?.unconfirmed || edge.placed?.working)) return undefined
     return this.quiet(thread) ?? undefined
-  }
-
-  /** Only after the current owner confirmed every Session. Local work and unsettled journals still veto removal. */
-  settledCopy(thread: ThreadId): number | undefined {
-    if (this.deps.store.edges().of(thread)) return undefined
-    return this.quiet(thread, true) ?? undefined
   }
 
   finished(thread: ThreadId): number | undefined {

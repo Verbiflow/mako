@@ -3,10 +3,10 @@ import { z } from "zod"
 
 export { TIDY_REASONS } from "@mako/protocol/thread-listing"
 export type TidyProposal = z.infer<typeof TidyProposalSchema>
-export const TidyReviewSchema = z.object({
+export const TidyReviewSchema = z.lazy(() => z.object({
   id: z.string().uuid(),
   action: z.enum(["approve", "keep", "dismiss", "later", "undo"]),
-}).strict()
+}).strict())
 export type TidyReview = z.infer<typeof TidyReviewSchema>
 
 /** The stamp covers every Session. Only the latest conversation supplies evidence. */
