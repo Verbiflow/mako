@@ -385,3 +385,7 @@ person, and later personal turns in a standing Thread keep their own alerts.
 Tidy finished work uses the device schedule editor. Its runner and access stay fixed.
 It defaults to Inbox and groups suggestions for review. Approving a suggestion is a
 separate decision. A banner never marks anything Done.
+
+The desk reads existing Tidy proposals silently when it opens or reconnects. The first
+new desktop suggestion can raise a banner. More suggestions join the same open group
+without another banner until the pending desktop suggestions have been reviewed.

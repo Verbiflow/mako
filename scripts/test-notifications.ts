@@ -4,6 +4,7 @@ import {
   notificationHeadline,
   plainText,
 } from "../src/lib/notification-text.ts"
+import { TidyNoticeGroup } from "../src/state/tidy-notices.ts"
 import { automationsStore } from "../src/state/automations.ts"
 import { asks, attentionSummary } from "@mako/host/contracts/notifications"
 import {
@@ -1103,4 +1104,20 @@ console.log(
   assert.equal(notificationsStore.get().items.length, 1, "the person's later message still gets its answer")
   automationsStore.set({ byConversation })
   uninstall()
+}
+
+{
+  const marked = (thread: string, id: string, notificationDelivery: "desktop" | "inbox" | "silent" = "desktop") => ({
+    thread, status: null, unreadAt: null, tidy: { id, notificationDelivery },
+  })
+  const clear = (thread: string) => ({ thread, status: null, unreadAt: null })
+  const group = new TidyNoticeGroup()
+  assert.equal(group.update([marked("a", "old")]), undefined, "do not announce before hydration")
+  group.hydrate([marked("a", "old")])
+  assert.equal(group.update([marked("a", "old")]), undefined, "replayed mark")
+  assert.equal(group.update([clear("a"), marked("b", "quiet", "silent"), marked("c", "inbox", "inbox")]), undefined)
+  assert.equal(group.update([marked("a", "one"), marked("d", "two")]), "one")
+  assert.equal(group.update([marked("e", "three")]), undefined, "one banner across separate updates in one pending group")
+  assert.equal(group.update([clear("a"), clear("d"), clear("e")]), undefined)
+  assert.equal(group.update([marked("a", "next")]), "next")
 }
