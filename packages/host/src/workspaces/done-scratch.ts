@@ -12,7 +12,7 @@ import { fixtureIdentity, INDEX_NOTE, INDEX_PREFIX, IndexOwner, indexSample } fr
 import { recoveryFolder } from "./retirement-tree.js"
 import type { ThreadScratch } from "./thread-scratch.js"
 
-const { lstat, opendir, readFile, realpath, rename, rmdir, unlink } = diskFiles
+const { lstat, opendir, readFile, realpath, rename, rmdir } = diskFiles
 type Deps = Parameters<typeof family>[0] & {
   scratch: ThreadScratch
   settled(): Promise<void>
@@ -78,7 +78,7 @@ async function verify(path: string, thread: ThreadId, generation: string, before
     allocated += Number(info.blocks) * 512
     files.push({ name, identity: fixtureIdentity(info), ctime: String(info.ctimeNs) })
   }
-  return { files, allocated, text }
+  return { files, allocated, text, folder: owner.folder }
 }
 
 /** Done verifies only registered synthetic inputs. Nothing authorizes a recursive removal of a scratch root. */
@@ -100,19 +100,21 @@ export async function inspectDoneScratch(deps: Deps, thread: ThreadId, mark?: Th
     if (record.usedAt > before) throw new Protection("Scratch was used after Done.")
     return record
   }
-  await checkRoot(thread)
+  const parentRecord = await checkRoot(thread)
   family(deps, thread, 32)
   await deps.settled()
   const activity = family(deps, thread, 32)
   if (activity[0]?.id !== thread || activity.some(state => state.at === undefined || state.at > before ||
     (state.edge && (state.edge.closedAt ?? Infinity) > before))) throw new Protection("A related Thread is active or changed after Done.")
+  const current = () => {
+    if (!isDeepStrictEqual(family(deps, thread, 32), activity)) throw new Protection("Scratch ownership changed.")
+  }
   const guard = async (id: ThreadId, path: string, target: string) => {
     const settings = await scratch.settings()
     if (!isDeepStrictEqual(policy, settings) || activity.some(state => settings.kept.includes(state.id)))
       throw new Protection("Your scratch retention settings keep these files.")
     if ((await deps.openFiles(target)).some(file => relativeInFolder(path, file) !== undefined) || await deps.using(path, id))
       throw new Protection("A process or conversation has scratch open.")
-    if (!isDeepStrictEqual(family(deps, thread, 32), activity)) throw new Protection("Scratch ownership changed.")
   }
   const budget = { left: MAX_BYTES }
   const plans: Array<{
@@ -133,29 +135,36 @@ export async function inspectDoneScratch(deps: Deps, thread: ThreadId, mark?: Th
       const path = join(root, name), generation = name.slice(INDEX_PREFIX.length)
       const evidence = await verify(path, id, generation, before, budget)
       await guard(id, root, path)
+      current()
       allocatedBytes += evidence.allocated
       plans.push({ id, path, root, generation, record, evidence })
     }
   }
   if (!plans.length) throw new Protection("No verified temporary fixtures. Legacy files and other outputs stay.")
-  const generation = createHash("sha256").update(JSON.stringify({ activity, plans, policy })).digest("hex")
+  const generation = createHash("sha256").update(JSON.stringify({ activity, plans, policy, parentRecord })).digest("hex")
   return {
     generation, automatic: policy.mode === "remove",
-    path: plans[0]!.root, allocatedBytes,
+    path: plans[0]!.root, allocatedBytes: Number.isSafeInteger(allocatedBytes) && allocatedBytes > 0 ? allocatedBytes : null,
     async retire(check: () => void) {
       let moved = false
       try {
         for (const { id, path, root, generation, record, evidence } of plans) {
           await scratch.withDoneLocks(id, async () => {
             const hold = join(root, ".scratch-retiring-" + randomUUID())
+            const unchanged = async (at: string) => {
+              const directory = await lstat(at, { bigint: true })
+              if (!directory.isDirectory() || fixtureIdentity(directory) !== evidence.folder || await realpath(at) !== at)
+                throw new Protection(changed)
+              if (id !== thread && !isDeepStrictEqual(parentRecord, await checkRoot(thread))) throw new Protection(changed)
+              if (!isDeepStrictEqual(record, await checkRoot(id)) || await exists(at === path ? hold : path) ||
+                await exists(join(at, ".keep"))) throw new Protection(changed)
+            }
             const confirm = async (at: string) => {
               if (!isDeepStrictEqual(evidence, await verify(at, id, generation, before, { left: MAX_BYTES })))
                 throw new Protection(changed)
               await guard(id, root, at)
-              if (id !== thread) await checkRoot(thread)
-              if (!isDeepStrictEqual(record, await checkRoot(id)) || await exists(at === path ? hold : path))
-                throw new Protection(changed)
-              if (!isDeepStrictEqual(family(deps, thread, 32), activity)) throw new Protection("Scratch ownership changed.")
+              await unchanged(at)
+              current()
               check()
             }
             await confirm(path)
@@ -164,14 +173,18 @@ export async function inspectDoneScratch(deps: Deps, thread: ThreadId, mark?: Th
             deps.changed(id)
             await confirm(hold)
             for (const file of evidence.files) {
+              await unchanged(hold)
               const target = join(hold, file.name)
               const now = await lstat(target, { bigint: true })
-              if (fixtureIdentity(now) !== file.identity || String(now.ctimeNs) !== file.ctime || await realpath(target) !== target ||
-                await exists(join(hold, ".keep"))) throw new Protection(changed)
-              if (await exists(join(root, ".keep")) || await exists(join(dirname(root), ".keep"))) throw new Protection(changed)
+              if (fixtureIdentity(now) !== file.identity || String(now.ctimeNs) !== file.ctime || await realpath(target) !== target)
+                throw new Protection(changed)
+              current()
               check()
-              await unlink(target)
+              await diskFiles.unlink(target)
             }
+            await unchanged(hold)
+            current()
+            check()
             await rmdir(hold)
           })
         }

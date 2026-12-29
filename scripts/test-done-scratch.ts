@@ -5,6 +5,7 @@ import { copyFile, link, mkdir, mkdtemp, readFile, readdir, realpath, rm, writeF
 import { mock } from "node:test"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import { diskFiles } from "@mako/host/base/physical-files"
 import { FINISHED_CLOSE } from "@mako/host/contracts/agents"
 import type { ThreadId } from "@mako/host/contracts/thread-identity"
 import { ThreadStore } from "@mako/host/threads/store"
@@ -131,6 +132,35 @@ try {
   const live = await makeIndexFixture(path, 4096, thread)
   assert.equal((await preview()).eligible, false)
   await rm(live.path, { recursive: true })
+  for (const change of ["keep", "owner"]) {
+    const fixturePath = fixture(fin, child.thread)
+    await copyFile(join(fixturePath, "index"), join(fixturePath, "plain-1"))
+    let removed = 0
+    const owner = mock.method(store, "execution", (session: Parameters<ThreadStore["execution"]>[0]) => {
+      const current = execution(session)
+      return change === "owner" && removed && current && session === child.session ? { ...current, generation: current.generation + 1 } : current
+    })
+    const unlink = diskFiles.unlink
+    const removal = mock.method(diskFiles, "unlink", async (file: Parameters<typeof unlink>[0]) => {
+      await unlink(file)
+      if (!String(file).includes(".scratch-retiring-")) return
+      removed++
+      if (change === "keep") await writeFile(join(path, ".keep"), "")
+    })
+    try {
+      await done.heard([approve()])
+      assert.equal(removed, 1, change)
+      assert.equal((await preview()).receipt?.state, "uncertain")
+      const hold = (await readdir(fin)).find(name => name.startsWith(".scratch-retiring-"))
+      assert.ok(hold)
+      assert.ok((await readdir(join(fin, hold))).includes("plain-1"))
+      await rm(join(fin, hold), { recursive: true })
+    } finally {
+      removal.mock.restore()
+      owner.mock.restore()
+      await rm(join(path, ".keep"), { force: true })
+    }
+  }
   fixture(path, thread)
   interrupt = true
   await done.heard([approve()])
