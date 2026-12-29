@@ -5,6 +5,8 @@ import { ArrowLeftIcon, GitBranchIcon, ShareIcon, LaptopIcon } from "lucide-reac
 import { ACCESS_TIERS, type AccessTier } from "@mako/host/contracts/access"
 import {
   AutomationDefinitionSchema,
+  AutomationDeliverySchema,
+  isUserAutomations,
   automationGrace,
   awayOrderOf,
   branchFor,
@@ -14,7 +16,7 @@ import {
   type AutomationResult,
   type AutomationTrigger,
 } from "@mako/host/contracts/automations"
-import { TriggerList } from "@/components/automations/trigger-fields"
+import { NextRuns, ScheduleSentence, TriggerList } from "@/components/automations/trigger-fields"
 import type { AwayStep } from "@mako/protocol/automations-cloud"
 import { harnessLabel } from "@/components/rail/harness-meta"
 import { Action, FIELD, Keys, Segmented, Toggle } from "@/components/ui/kit"
@@ -36,7 +38,7 @@ import {
 import { placeName } from "@/lib/automation-placement-words"
 import { PlacementFields } from "@/components/automations/automation-placement"
 import { AccessLowered } from "@/components/automations/automation-access"
-import { FORM_LABELS, FORM_SECTIONS } from "@/lib/automation-form"
+import { DELIVERY_WORDS, FORM_LABELS, FORM_SECTIONS } from "@/lib/automation-form"
 import { goesToChoices, goesToOwner, projectApexes, threadChoices } from "@/lib/automation-goes-to"
 import { useHarnessIdentity } from "@/lib/harness-label"
 import { cn } from "@/lib/utils"
@@ -61,6 +63,7 @@ import { localWords } from "@mako/protocol/computer-words"
 type EditRoute = Extract<AutomationsRoute, { kind: "edit" }>
 
 interface Draft {
+  deviceTask?: Partial<AutomationDefinitionInput>
   project: string
   id: string
   idTouched: boolean
@@ -96,6 +99,7 @@ interface Draft {
   timeoutMin: string
   tokenBudget: string
   result: AutomationResult
+  delivery: keyof typeof DELIVERY_WORDS
 }
 
 const REASONING = ["low", "medium", "high", "xhigh", "max"] as const
@@ -105,11 +109,13 @@ function lines(value: string): string[] {
 }
 
 function draftOf(project: string, seed: Partial<AutomationDefinitionInput>, id: string | undefined): Draft {
+  const deviceTask = id && isUserAutomations(project) && "execution" in seed && seed.execution === "per-device" ? seed : undefined
   const start = seed.start ?? {}
   const place = start.place ?? "here"
   const limits = seed.limits ?? {}
   return {
     project,
+    deviceTask,
     id: id ?? seed.id ?? "",
     idTouched: Boolean(id ?? seed.id),
     name: seed.name ?? "",
@@ -140,6 +146,7 @@ function draftOf(project: string, seed: Partial<AutomationDefinitionInput>, id: 
     maxRunsPerDay: limits.maxRunsPerDay ? String(limits.maxRunsPerDay) : "",
     timeoutMin: String(limits.timeoutMin ?? 60),
     tokenBudget: limits.tokenBudget ? String(limits.tokenBudget) : "",
+    delivery: seed.notificationDelivery ?? (deviceTask ? "inbox" : "default"),
     result: seed.result ?? "report",
   }
 }
@@ -152,6 +159,8 @@ function numberOr(value: string): number | undefined {
 
 /** The definition a draft writes, as the file keeps it. */
 function definitionOf(draft: Draft) {
+  // The host owns the runner and its limits. Only the schedule and delivery are editable.
+  if (draft.deviceTask) return { ...draft.deviceTask, triggers: draft.triggers, notificationDelivery: draft.delivery }
   const doneWhen = lines(draft.doneWhen)
   const boundaries = lines(draft.boundaries)
   const maxRunsPerDay = numberOr(draft.maxRunsPerDay)
@@ -186,6 +195,7 @@ function definitionOf(draft: Draft) {
       timeoutMin: numberOr(draft.timeoutMin) ?? 60,
       ...(tokenBudget !== undefined && { tokenBudget }),
     },
+    ...(draft.delivery !== "default" && { notificationDelivery: draft.delivery }),
     result: draft.result,
   }
 }
@@ -305,7 +315,7 @@ export function AutomationEditor({ route }: { route: EditRoute }) {
     const id = draft.id
     toast(route.id ? `Saved ${draft.name.trim()}` : `Added ${draft.name.trim()}`, {
       duration: ACTION_TOAST_MS,
-      description: view?.local.enabled ? "Written to .mako/automations.json" : "Written to .mako/automations.json; it's off until you turn it on",
+      description: isUserAutomations(project) ? (view?.local.enabled ? "Saved to your automations" : "Off until you turn it on") : view?.local.enabled ? "Written to .mako/automations.json" : "Written to .mako/automations.json; it's off until you turn it on",
       ...(!view?.local.enabled && { action: { label: "Turn on", onClick: () => void automations.setEnabled(project, id, true) } }),
     })
     goAutomations({ kind: "detail", project, id })
@@ -354,7 +364,7 @@ export function AutomationEditor({ route }: { route: EditRoute }) {
           <h1 className="truncate text-title font-semibold text-foreground">{heading}</h1>
           <p className="truncate text-label text-faint">
             {route.source === "thread" && route.from ? `From the Thread “${route.from}” · ` : null}
-            {projectName(draft.project)} · .mako/automations.json
+            {isUserAutomations(draft.project) ? "Your automations" : `${projectName(draft.project)} · .mako/automations.json`}
           </p>
         </div>
       </header>
@@ -367,6 +377,23 @@ export function AutomationEditor({ route }: { route: EditRoute }) {
           }}
           className="mx-auto flex w-full max-w-[680px] flex-col gap-7 px-5 pt-3 pb-10"
         >
+          {draft.deviceTask ? (
+            <>
+              <Block title="On each device" help="Reviews finished work on this device. Nothing is marked Done until you approve it.">
+                <p className={HELP}>Each device runs its own schedule. Suggestions appear together for review.</p>
+              </Block>
+              <Block title={FORM_SECTIONS.triggers}>
+                {draft.triggers.map((trigger, index) => trigger.kind === "schedule" ? (
+                  <div key={index} className="flex flex-col gap-2 text-ui">
+                    <ScheduleSentence cron={trigger.cron} timezone={trigger.timezone} onChange={(cron, timezone) => set("triggers", draft.triggers.map((item, at) => index === at ? { ...trigger, cron, timezone } : item))} />
+                    <NextRuns cron={trigger.cron} timezone={trigger.timezone} />
+                    <Problem field={`trigger:${index}`} text={triggerProblems[index]} />
+                  </div>
+                ) : null)}
+                <Problem field="form" text={shownProblem("form") ?? shownProblem("triggers")} />
+              </Block>
+            </>
+          ) : <>
           <Summary draft={draft} />
 
           <Block title="Name">
@@ -521,10 +548,25 @@ export function AutomationEditor({ route }: { route: EditRoute }) {
               </div>
             ) : null}
           </Block>
+          </>}
+
+          <Block title="Notifications">
+            <select aria-label="Notifications" className={cn(FIELD, "w-full sm:w-72")} value={draft.delivery} onChange={(event) => set("delivery", AutomationDeliverySchema.safeParse(event.target.value).data ?? "default")}>
+              {entriesOf(DELIVERY_WORDS).filter(([value]) => !draft.deviceTask || value !== "default").map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+            </select>
+            <p className="text-label leading-relaxed text-muted-foreground">
+              {draft.delivery === "default" ? "Use the usual Thread alerts and show failures in Inbox."
+                : draft.delivery === "silent" ? "Keep results and failures in Runs. Requests for approval still reach you."
+                : draft.delivery === "desktop" ? "New findings and failures go to Inbox. Desktop banners follow your notification settings."
+                : "Show new findings and failures in Inbox without a banner."}
+            </p>
+          </Block>
+
         </form>
       </div>
       <footer className="flex shrink-0 items-center gap-3 bg-shell px-5 py-2.5">
         <p data-shared-note className="flex min-w-0 flex-1 items-center gap-3 text-label text-faint">
+          {isUserAutomations(draft.project) ? "Only you can edit this automation" : <>
           <span className="flex min-w-0 items-center gap-1.5" title="Committed with the repository: everyone who has it sees this definition">
             <ShareIcon aria-hidden className="size-3 shrink-0" />
             <span className="truncate">Shared with the repo</span>
@@ -533,6 +575,7 @@ export function AutomationEditor({ route }: { route: EditRoute }) {
             <LaptopIcon aria-hidden className="size-3 shrink-0" />
             <span className="truncate">On or off on all your devices</span>
           </span>
+          </>}
         </p>
         <Action tone="ghost" onClick={() => void leave()}>
           Cancel

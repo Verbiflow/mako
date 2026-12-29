@@ -128,3 +128,6 @@ const byHand = JSON_VALUE.parse({ id: "m", name: "M", prompt: { objective: "x" }
 assert.equal(createApprovalWords(byHand, false, { now: NOW, zone: "UTC" }), "Turns on when you approve: runs when you press Run now.")
 assert.equal(createApprovalWords(daily, true, { now: NOW, zone: "UTC" }), "Stays off when you approve, until you turn it on.")
 console.log("PASS: a create's card says whether approving turns it on, and when it then runs")
+
+const deliveryChange = automationForm(JSON_VALUE.parse({ ...AFTER, notificationDelivery: "desktop" }), JSON_VALUE.parse(AFTER), { harnessLabel, now: NOW, zone: LA })
+assert.ok(deliveryChange.sections.some(section => section.fields.some(field => field.label === "Notifications" && field.value === "Inbox and desktop" && field.mark !== "same")))
