@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto"
 import { DatabaseSync } from "node:sqlite"
-import { applyProjectChange, ProjectChangeSchema, ProjectStateSchema, type ProjectChange, type ProjectCoordination, type ProjectMember, type ProjectState } from "@mako/protocol/project-coordination"
+import { applyProjectChange, ProjectChangeSchema, ProjectQueueSchema, type ProjectQueue, ProjectStateSchema, type ProjectChange, type ProjectCoordination, type ProjectMember, type ProjectState } from "@mako/protocol/project-coordination"
 import { maskWritten } from "../base/written-mask.js"
 import { projectKeyOf } from "../contracts/project-identity.js"
 import { checkoutKey } from "../contracts/worktree-paths.js"
@@ -17,6 +17,7 @@ function digest(value: string) {
 
 /** A project exists even before its first edit. Keep just its current facts, independent of any Session journal. */
 export class ProjectCoordinationStore {
+  queue?: (request: { projectId: string; owner: string | undefined }) => Promise<ProjectQueue | undefined>
   exchange?: (request: { projectId: string; threadId: string; owner: string; change?: ProjectChange }) => Promise<ProjectState | undefined>
 
   constructor(private readonly file: string, private readonly source: CoordinationSource) {}
@@ -53,13 +54,19 @@ export class ProjectCoordinationStore {
     }
     check()
     if (change) checkText(change)
+    let queue
+    if (this.queue) {
+      const result = await this.queue({ projectId, owner })
+      if (result) queue = ProjectQueueSchema.parse(result)
+      check()
+    }
     let remote
     if (owner && projectKeyOf(projectId) && this.exchange) {
       remote = await this.exchange({ owner, projectId, threadId, change })
       check()
     }
     const state = remote ? ProjectStateSchema.parse(remote) : this.local(digest(JSON.stringify([owner, projectId])), threadId, change)
-    const snapshot = { ...state, projectId, threads }
+    const snapshot = { ...state, projectId, threads, ...(queue && { queue }) }
     checkText(snapshot)
     return snapshot
   }

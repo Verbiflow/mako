@@ -41,7 +41,20 @@ try {
   }
   const reopen = () => new ProjectCoordinationStore(join(root, "projects.sqlite"), source)
   const store = reopen()
-  assert.equal((await store.read(first)).threads.length, 4)
+  const head = "a".repeat(40)
+  store.queue = async ({ projectId, owner }) => {
+    if (owner !== "account-a" || projectId !== "github.com/example/app") return
+    return {
+      revision: head,
+      changes: [{ id: "patch", head, status: "queued" }],
+      turn: { phase: "testing", base: head, ids: ["patch"] },
+    }
+  }
+  const snapshot = await store.read(first)
+  assert.equal(snapshot.threads.length, 4)
+  assert.equal(snapshot.queue?.turn?.phase, "testing")
+  assert.equal((await store.read(other)).queue, undefined)
+  assert.equal((await reopen().read(first)).queue, undefined)
   assert.equal((await store.read(peer)).threads.find(item => item.threadId === nested)?.parentThreadId, second)
   const results = await Promise.allSettled([store.change(first, claim), reopen().change(peer, claim)])
   assert.equal(results.filter(row => row.status === "fulfilled").length, 1)
