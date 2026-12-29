@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process"
-import { randomBytes } from "node:crypto"
-import { copyFile, mkdtemp, rm, writeFile } from "node:fs/promises"
+import { makeIndexFixture } from "@mako/host/workspaces/index-fixture"
+import { copyFile, mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { parseArgs } from "node:util"
@@ -17,20 +17,21 @@ import { diskWriteReader, megabytes } from "./lib/process-disk-writes.ts"
  */
 const BUDGET = 0.05
 const { values } = parseArgs({ options: { mb: { type: "string", default: "1.3" }, times: { type: "string", default: "20" }, root: { type: "string" } } })
-const root = await mkdtemp(join(values.root ?? process.env.MAKO_THREAD_SCRATCH_DIR ?? tmpdir(), "mako-index-copy-"))
+const parent = values.root ?? process.env.MAKO_THREAD_SCRATCH_DIR ?? tmpdir()
+const sampler = await mkdtemp(join(parent, "mako-index-sampler-"))
 
 /** Bytes this process has written, by the system's count; undefined where it doesn't say. */
 function writtenReader(): (() => number) | undefined {
   if (process.platform === "win32")
     return () => Number(execFileSync("powershell", ["-NoProfile", "-Command", `(Get-CimInstance Win32_Process -Filter 'ProcessId=${process.pid}').WriteTransferCount`], { encoding: "utf8" }).trim())
-  const read = diskWriteReader(join(root, "sampler"))
+  const read = diskWriteReader(sampler)
   return read && (() => read([process.pid]).get(process.pid) ?? 0)
 }
 
+const { path: root, index } = await makeIndexFixture(parent, Math.round(Number(values.mb) * 1024 * 1024),
+  values.root || !process.env.MAKO_THREAD_SCRATCH_DIR ? undefined : process.env.MAKO_THREAD_ID)
 try {
   const written = writtenReader()
-  const index = join(root, "index")
-  await writeFile(index, randomBytes(Math.round(Number(values.mb) * 1024 * 1024)))
   const times = Number(values.times)
   const measure = async (name: string, copy: (from: string, to: string) => Promise<void>) => {
     const before = written?.()
@@ -48,5 +49,6 @@ try {
     process.exitCode = 1
   }
 } finally {
+  await rm(sampler, { recursive: true, force: true })
   await rm(root, { recursive: true, force: true })
 }

@@ -235,7 +235,7 @@ note names its paused ones (`Automations.pausedFor`). `test-automation-routes.ts
 `test-routing-lines.ts` hold it.
 
 A run's agent ends it with a result through the `automation_run` tool (`AUTOMATION_RUN_TOOL`, `mako:automations-run`,
-`action: "result"`, `AutomationRunReportSchema`). The tool writes only Mako's record of the calling run, so it is marked
+`action: "result"`, `AutomationRunReportSchema`). The tool writes only the run's record and its automation's notes, so it is marked
 read-only: a harness at plan access, which asks before any other write, runs it unasked, and an unattended run isn't left
 waiting on a card nobody answers. Only a Thread a run works in lists it (`onlyInRuns`), so it costs no other Thread's
 tool budget; its words are plain strings the host checks, for the same reason. The broader `automation` tool keeps its
@@ -254,9 +254,10 @@ projection keeps every turn, so paging, residency and recovery count the convers
 what's drawn leaves them out. A notify run posts as it always did. `test-quiet-fold.ts` holds it. A run the person opened and left, that ended done in a Thread of its own nobody wrote in
 after, is archived as they leave it (`archiveOnceRead`). Only a failed run counts in the Inbox's badge.
 
-Each automation keeps a memory of at most 8 KB (`AUTOMATION_MEMORY_MAX`, `local.memory`), written by its runs with
-`action: "memory"` and given to the next run at its start, fenced as untrusted data with when the last run started, so
-an automation can say "already reported" without the person's help. A run records what its turns spent from the usage
+Each automation has [private Markdown memory](automation-memory.md) on the device running it. Its runs use
+`automation_run` to read pages and edit notes, including what they already reported or dismissed.
+
+A run records what its turns spent from the usage
 ledger once it settles (`automationUsageOf`, `run.usage`); an automation's view carries `week` (`automationWeek`): a mark
 a day for the last seven of done, quiet, failed or missed, the mean tokens of its newest runs and how many ran this
 week, which the row and page draw (`WeekStrip`, `WeekLine`). A schedule's slot this device was away for past the grace
@@ -266,7 +267,7 @@ device or the run before it is drawn amber too.
 The person's own automations live in no project: the project `user:` (`USER_AUTOMATIONS`), read and written through
 `UserAutomations` (`workspaces/user-automations.ts`, `<dataRoot>/automations/user.json`) and run in a Chats folder of
 their own (`Automations` under the chats root). Automations shows them first, as Yours, each with its switch on the row.
-Mako ships four there, defined in code (`automation-defaults.ts`); three are on for every person: **Loose ends**, weekdays at
+Mako ships five there, defined in code (`automation-defaults.ts`); three are on for every person: **Loose ends**, weekdays at
 08:30 in the person's timezone moved up to five minutes by a fixed per-install jitter (so a default's fingerprint differs
 between installs, and the account keeps its home's), **Agent friction**, Mondays
 at 09:00, and **Fix failing checks**, below. The first two are each chat access, a standing Thread, a token budget (150k, 300k: a run's first call writes the harness's instructions to its cache, which counts) and a timeout (15, 30 minutes), and waits
@@ -424,3 +425,37 @@ destination's receipt for an explicit post. A connector without posting support 
 An unanswered post stays unconfirmed. Private messages, the Fin's output and local approvals never
 become automatic posts. Stop targets the original turn. Reassignment changes who owes the reply,
 keeping one execution if the Fin has already started. The host only sends turn IDs and work status.
+
+## Tidy finished work
+
+Tidy finished work ships off. Its switch follows the account. Each device runs its own six-hour schedule and keeps
+its own history and limits. After time away it checks once for the latest slot. The optional
+`execution: "per-device"` applies to local manual and scheduled definitions with no fallback. It leaves existing
+definitions and fingerprints unchanged. The account never receives these schedules for execution or offers a
+slot to another device. A machine host has no personal defaults.
+
+Tidy uses the scheduler's approval, overlap and daily limits. The host reads eligible Threads directly. No shell
+gate, agent Thread or tool runs. The only action a review can take is to propose Done for a person to review.
+
+A Thread first qualifies after one third of the worktree retention period, between six hours and three days.
+Review alternates between newly eligible work and the oldest backlog. A pass reads up to twelve local histories
+while agent work is idle. A direct confirmation can qualify without a model. Missing evidence, unfinished goals,
+unresolved requests and known blockers never qualify. Long or attachment-dependent requests are left alone.
+
+Ambiguous work can use the utility connection chosen for commit messages. Its list prices must be known and at
+most $1 input and $5 output per million tokens. One call compares up to four sets of requests and final replies,
+at most 8,000 bytes of evidence and 256 output tokens. Each device reserves at most four calls in a rolling day,
+including manual reviews and unsuccessful calls. Only fixed verdicts in the expected order and count can propose
+anything. Reports stay silent. The run keeps reported tokens and estimated cost when available.
+
+Turning Tidy off invalidates pending reviews on the device as soon as the switch changes here or syncs from
+another device. Turning it back on cannot revive a late result. A call already sent still counts against the
+budget and keeps its reported usage, even if it fails. It cannot publish a suggestion or a failure notice.
+
+The local file `automations/tidy-finished-work.json` holds Thread activity stamps and recent call times.
+It contains no prompts or replies. The gate records stamps before a call, so a lost answer stays unresolved and
+is never replayed automatically. A changed stamp makes the Thread eligible again after another quiet period.
+A missing or expensive model defers uncertain cases without reloading their history each time. Run
+`npx tsx scripts/test-tidy-finished-work.ts` for a disposable evaluation with simulated prior reviews and a fake model.
+Run `npx tsx scripts/test-tidy-scheduler.ts` to drive the scheduler and a temporary SQLite decision store through
+catch-up, dismissal, restart, held work and new activity. Only the model and conversation input are scripted.

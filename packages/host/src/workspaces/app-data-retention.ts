@@ -1,3 +1,4 @@
+import type { OpenFiles } from "./open-files.js"
 import { createHash, randomUUID } from "node:crypto"
 import { join, sep } from "node:path"
 import { AppKeySchema, type AppKey } from "../contracts/thread-environments.js"
@@ -40,7 +41,7 @@ interface Deps {
   runningApps(): Promise<readonly AppKey[]>
   using(path: string): Promise<string[]>
   /** A complete open-file snapshot; rejection is unknown, not an empty list. */
-  openFiles(): Promise<string[]>
+  openFiles: OpenFiles
   idleDays(): Promise<number>
   /**
    * Whether Mako may remove these folders by itself: it follows the person's choice for Thread scratch, off unless
@@ -65,7 +66,7 @@ class Kept extends Error {}
  * `open` unknown; running apps are read the first time an item asks, and a failed read keeps each item that asked.
  */
 interface Look {
-  open: OpenFileIndex | undefined
+  open(path: string): Promise<OpenFileIndex | undefined>
   running(): Promise<ReadonlySet<AppKey>>
 }
 
@@ -106,8 +107,16 @@ export class AppDataRetention {
 
   #now(): number { return (this.#deps.now ?? Date.now)() }
 
-  async #look(): Promise<Look> {
-    const open = await this.#deps.openFiles().then((paths) => new OpenFileIndex(paths), () => undefined)
+  #look(): Look {
+    let snapshot: Promise<OpenFileIndex | undefined> | undefined
+    let root: string | undefined
+    const open = (path: string) => {
+      if (!snapshot || (this.#deps.openFiles.scoped && root !== path)) {
+        root = path
+        snapshot = this.#deps.openFiles(path).then(paths => new OpenFileIndex(paths), () => undefined)
+      }
+      return snapshot
+    }
     let running: Promise<ReadonlySet<AppKey>> | undefined
     return { open, running: () => running ??= this.#deps.runningApps().then((apps) => new Set(apps)) }
   }
@@ -146,7 +155,7 @@ export class AppDataRetention {
     const names = await readdir(this.#deps.root).catch((error: NodeJS.ErrnoException) => { if (error.code === "ENOENT") return []; throw error })
     // Open files are listed only when there is a folder to judge: the hourly pass of an idle host starts no process.
     if (!names.some((name) => AppKeySchema.safeParse(name).success)) return []
-    const look = await this.#look()
+    const look = this.#look()
     const candidates: Candidate[] = []
     for (const name of names.sort()) {
       const app = AppKeySchema.safeParse(name)
@@ -180,7 +189,7 @@ export class AppDataRetention {
           moves.push({ path, aside, tree: await retirementTree(path) })
         }
         const confirm = async (current: Candidate) => {
-          const look = await this.#look()
+          const look = this.#look()
           const facts = (await this.#facts([current], false))?.[0]
           const checked = await this.#item(current, facts, look)
           if (current === candidate && checked.id !== item.id) throw new Kept("The files changed since inspection.")
@@ -193,11 +202,12 @@ export class AppDataRetention {
         for (const { path, aside } of moves) await rename(path, aside)
         const moved = { ...candidate, path: candidate.thread ? candidate.path : moves[0]!.aside, parts: moves.map(move => move.aside) }
         const look = await confirm(moved)
-        if (!look.open || look.open.holds(item.path) || (await this.#deps.using(item.path)).length ||
+        const open = await look.open(moved.path)
+        if (!open || open.holds(item.path) || (await this.#deps.using(item.path)).length ||
           await lstat(join(moved.path, ".keep")).then(() => true, error => error.code !== "ENOENT" && error.code !== "ENOTDIR"))
           throw new Kept("The folder is open or explicitly kept.")
         for (const { path, aside, tree } of moves) {
-          if (await lstat(path).then(() => true, error => error.code !== "ENOENT") || look.open.holds(aside) || (await this.#deps.using(aside)).length)
+          if (await lstat(path).then(() => true, error => error.code !== "ENOENT") || open.holds(aside) || (await this.#deps.using(aside)).length)
             throw new Kept("The folder changed during retirement.")
           await visitRetirement(aside, tree, false)
         }
@@ -319,8 +329,9 @@ export class AppDataRetention {
       if (!facts || facts.real === null) throw new Error("The folder's facts couldn't be read.")
       if (facts.real !== path) throw new Kept("The folder is a link.")
       if (facts.keep) throw new Kept("Explicitly kept.")
-      if (!look.open) throw new Kept("Open-file inspection is unavailable.")
-      if (look.open.holds(path) || (await this.#deps.using(path)).length)
+      const open = await look.open(path)
+      if (!open) throw new Kept("Open-file inspection is unavailable.")
+      if (open.holds(path) || (await this.#deps.using(path)).length)
         throw new Kept("A provider, terminal or process has it open.")
       for (const part of facts.parts) {
         if ("error" in part) throw new Error(part.error)

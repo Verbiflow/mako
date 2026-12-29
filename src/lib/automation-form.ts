@@ -2,6 +2,8 @@ import { ExternalAddressSchema } from "@mako/protocol/automations-cloud"
 import { BriefSchema, type Brief } from "@mako/host/contracts/agents"
 import { wallAt } from "@mako/host/contracts/automation-cron"
 import {
+  AutomationDeliverySchema,
+  type AutomationDelivery,
   AutomationGateSchema,
   AutomationLimitsSchema,
   AutomationResultSchema,
@@ -88,6 +90,13 @@ export interface FormTrigger extends FormItem {
   /** The parsed trigger on the side shown (after, or before for a removed one). */
   trigger?: AutomationTrigger
 }
+
+export const DELIVERY_WORDS = {
+  default: "Thread defaults",
+  silent: "Silent",
+  inbox: "Inbox only",
+  desktop: "Inbox and desktop",
+} satisfies Record<AutomationDelivery | "default", string>
 
 type FormSectionKey = "start" | "thread" | "limits" | "result"
 
@@ -202,6 +211,7 @@ export function scheduleWords(cron: string, timezone: string, now = Date.now(), 
     const text = `On a custom schedule, ${preset.cron.trim()} ${zoneWords(timezone)}`
     return next ? { text, note: `Next ${whenAhead(next, now)}${same ? "" : " your time"}` } : { text }
   }
+  if (preset.kind === "sixHours") return { text: `Every 6 hours from ${clockWords(0, preset.minute)}${same ? "" : " " + zoneWords(timezone)}` }
   if (preset.kind === "hourly") {
     const minute = next === undefined || same ? preset.minute : wallAt(next, local).minute
     return { text: minute === 0 ? "Every hour, on the hour" : `Every hour at :${String(minute).padStart(2, "0")}` }
@@ -355,7 +365,9 @@ function sectionFields(key: FormSectionKey, definition: JsonValue | undefined, w
       const value = partOf(definition, "result")
       if (value === undefined) return []
       const parsed = AutomationResultSchema.safeParse(value)
-      return parsed.success ? [[FORM_LABELS.result, RESULT_WORDS[parsed.data].label, RESULT_WORDS[parsed.data].detail]] : [[FORM_LABELS.result, shown(value) ?? ""]]
+      const result: [string, string, string?] = parsed.success ? [FORM_LABELS.result, RESULT_WORDS[parsed.data].label, RESULT_WORDS[parsed.data].detail] : [FORM_LABELS.result, shown(value) ?? ""]
+      const delivery = AutomationDeliverySchema.safeParse(partOf(definition, "notificationDelivery")).data
+      return delivery ? [result, ["Notifications", DELIVERY_WORDS[delivery]]] : [result]
     }
   }
 }

@@ -1,3 +1,4 @@
+import { previewFiles, type OpenFiles } from "./open-files.js"
 import { randomUUID } from "node:crypto"
 import type { BigIntStats } from "node:fs"
 import { dirname, join, sep } from "node:path"
@@ -94,7 +95,7 @@ interface Deps {
   title?(thread: ThreadId): string | undefined
   using(path: string, thread: ThreadId): Promise<string[]>
   /** A complete open-file snapshot; rejection is unknown, not an empty list. */
-  openFiles(): Promise<string[]>
+  openFiles: OpenFiles
   /** Exclusive bytes where the platform can measure them; null is never represented as zero. */
   privateBytes(path: string): Promise<number | null>
   /**
@@ -224,6 +225,20 @@ export class ThreadScratch {
     return result.value
   }
 
+  /** Done may examine named fixtures only in a root whose launch record still matches. */
+  async doneRoot(thread: ThreadId) {
+    if (this.#closed || this.kind !== "scratch") return
+    const record = await this.#record(thread)
+    if (!record?.identity?.born || record.retiring || await realpath(this.#deps.registry) !== this.#deps.registry) return
+    const folder = await this.#folder(thread)
+    if (record.identity.device !== String(folder.dev) || !removableFolder(record, folder)) return
+    return record
+  }
+
+  async withDoneLocks(thread: ThreadId, work: () => Promise<void>): Promise<void> {
+    await this.#settingsLocked(() => this.#locked(thread, work))
+  }
+
   /** Called before a provider launch; an existing unregistered folder is never adopted. */
   ensure(thread: ThreadId): Promise<string> {
     ThreadIdSchema.parse(thread)
@@ -281,7 +296,7 @@ export class ThreadScratch {
   }
 
   /** `waiver`: who agreed to remove it (`Waiver`), so a waiting period, or for the person an open ancestor, no longer keeps it. */
-  async #inspect(thread: ThreadId, settings: ThreadScratchSettings, open: string[] | undefined, waiver: Waiver = false): Promise<ThreadScratchEntry> {
+  async #inspect(thread: ThreadId, settings: ThreadScratchSettings, openFiles: OpenFiles, waiver: Waiver = false): Promise<ThreadScratchEntry> {
     const entry: ThreadScratchEntry = { kind: this.kind, thread, title: this.#deps.title?.(thread), path: this.path(thread), privateBytes: null, reason: "Ownership is unavailable.", eligible: false, class: "keep" }
     // A waiting period or an open ancestor is noted and the rest still looked at, so "Needs your OK" lists only roots
     // nothing uses.
@@ -317,6 +332,7 @@ export class ThreadScratch {
       }
       if (this.kind !== "data" && !archived && !(fin && finished) && !quiet)
         wait(`The Thread has not been quiet for ${settings.idleDays} days.`)
+      const open = await openFiles(entry.path).catch(() => undefined)
       if (!open) throw new ScratchRefused("Open-file inspection is unavailable.")
       if ((await this.#deps.using(entry.path, thread)).length || open.some(path => path === entry.path || path.startsWith(`${entry.path}${sep}`)))
         throw new ScratchRefused("A provider, terminal or process has this scratch open.")
@@ -339,7 +355,7 @@ export class ThreadScratch {
   async preview(): Promise<ThreadScratchReport> {
     const settings = await this.settings(), entries: ThreadScratchEntry[] = []
     const names = await readdir(this.#deps.registry).catch((error: NodeJS.ErrnoException) => { if (error.code === "ENOENT") return []; throw error })
-    const open = names.length ? await this.#deps.openFiles().catch(() => undefined) : []
+    const open = previewFiles(this.#deps.openFiles)
     for (const name of names) {
       const parsed = ThreadIdSchema.safeParse(name.endsWith(".json") ? name.slice(0, -5) : "")
       if (parsed.success) entries.push(await this.#inspect(parsed.data, settings, open))
@@ -454,8 +470,8 @@ export class ThreadScratch {
       const tree = await retirementTree(planned.path)
       const owner = this.#deps.owner(planned.thread)
       const archived = this.#deps.archived?.(planned.thread)
-      const settings = await this.settings(), open = await this.#deps.openFiles()
-      const current = await this.#inspect(planned.thread, settings, open, waive)
+      const settings = await this.settings()
+      const current = await this.#inspect(planned.thread, settings, this.#deps.openFiles, waive)
       if (!enabled(settings)) throw new ScratchRefused(OFF_REASON)
       if (!current.eligible || (planned.generation !== undefined && current.generation !== planned.generation)) throw new ScratchRefused(current.eligible ? "Scratch retirement changed or was cancelled." : current.reason)
       if (current.generation !== record.generation || JSON.stringify(await this.#record(planned.thread)) !== JSON.stringify(record) ||
@@ -474,7 +490,7 @@ export class ThreadScratch {
         throw new ScratchRefused("Scratch retirement identity is unknown; it is kept for review.")
       await visitRetirement(retired, tree, false)
       const paths = [planned.path, retired]
-      const opened = await this.#deps.openFiles()
+      const opened = await this.#deps.openFiles(retired)
       if (opened.some(file => paths.some(path => file === path || file.startsWith(path + sep))) ||
         (await this.#deps.using(retired, planned.thread)).length || (await this.#deps.using(planned.path, planned.thread)).length ||
         await lstat(planned.path).then(() => true, error => error.code !== "ENOENT") ||

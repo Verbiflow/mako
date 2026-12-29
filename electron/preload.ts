@@ -47,7 +47,7 @@ const api = createMakoBridge({
     }
   },
 })
-contextBridge.exposeInMainWorld("mako", { ...api, onEncodedEvent })
+contextBridge.exposeInMainWorld("mako", { ...api, onEncodedEvent, localWindow: true })
 
 // Windows draws the caption buttons over the title strip (`titleBarOverlay`); they take the renderer's theme, which
 // the main process can't see, so this reports it whenever the root's `light` class changes.

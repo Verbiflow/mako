@@ -4,13 +4,13 @@ import { join } from "node:path"
 import { isDeepStrictEqual } from "node:util"
 import { z } from "zod"
 import { hostLog, hostWarn } from "../base/host-log.js"
+import type { AutomationMemoryPage, AutomationRunInput } from "../contracts/thread-tools.js"
 import type { MethodTable } from "../base/methods.js"
 import type { AgentAskWant } from "../contracts/agent-asks.js"
 import { BRIEF_OBJECTIVE_LIMIT, type ReportStatus } from "../contracts/agents.js"
 import { lastCronAtOrBefore, nextCron } from "../contracts/automation-cron.js"
 import { apexNamedBy } from "../contracts/apexes.js"
 import {
-  AUTOMATION_MEMORY_MAX,
   AUTOMATION_PAUSE_AFTER_FAILURES,
   AUTOMATION_QUEUE_LIMIT,
   AutomationDefinitionSchema,
@@ -19,6 +19,7 @@ import {
   automationDiff,
   automationFingerprint,
   automationGrace,
+  automationNotice,
   automationOwner,
   automationWeek,
   awayOrderOf,
@@ -62,7 +63,7 @@ import { GOAL_OBJECTIVE_LIMIT, goalTokens } from "../contracts/live-goals.js"
 import { CloudRunStartSchema, dataMarker, eventMarker, scheduleOf, untrustedDataText, untrustedEventText, type AutomationSwitch, type CloudRun, type CloudRunStart, type CloudRunStarted, type StandingSwitch } from "@mako/protocol/automations-cloud"
 import type { JsonObject, JsonValue } from "../contracts/json.js"
 import { automationFileChanged, readAutomationFile, writeAutomationFile, type AutomationFileReading } from "./automation-file.js"
-import { shippedWidens } from "./automation-defaults.js"
+import { shippedWidens, TIDY_FINISHED_WORK } from "./automation-defaults.js"
 import { headSignature, type GitLayout } from "./automation-head.js"
 import type { UserAutomationReading } from "./user-automations.js"
 import type { AutomationStore } from "./automation-store.js"
@@ -177,6 +178,7 @@ export interface ThreadDraftSource {
 }
 
 export interface AutomationsDeps {
+  machineHost?: boolean
   store: AutomationStore
   scheduler: AutomationScheduler
   emit(event: HostEvent): void
@@ -188,11 +190,13 @@ export interface AutomationsDeps {
    */
   startThread(launch: AutomationLaunch): Promise<{ thread?: string; place?: string; conversation?: string; to?: AutomationRun["to"] }>
   externalTurn?(owner: string, key: string): { conversation: string; request: string } | undefined
+  activeRequest?(conversation: string, session: string): string | null
   threadOf(conversation: string, request: string, exact?: boolean): AutomationThreadReading
   stopThread(conversation: string, request?: string): Promise<void>
   runGate(project: string, command: string, timeoutMs: number): Promise<GateOutcome>
   /** The project's HEAD, its branch and the commit's subject; undefined outside a repository. */
   head(project: string): Promise<{ head: string; branch?: string; subject?: string } | undefined>
+  tidyFinishedWork?: (now: number, delivery: AutomationDefinition["notificationDelivery"], current: () => boolean) => Promise<{ proposals: number; usage?: AutomationRun["usage"] } | undefined>
   runWhen?: RunWhenJudge
   /** Mako's note to an agent's conversation, once, under `request`. */
   tell(conversation: string, request: string, text: string): Promise<void>
@@ -603,7 +607,9 @@ export class Automations {
       // This Mac's own record stands, unless it ran nothing and the cloud then did (its Mac away, or passed over).
       if (kept && !kept.cloud && (kept.status === "fired" || kept.status === "queued" || kept.status === "completed" || kept.status === "failed" || !(run.status === "fired" || run.status === "completed" || run.status === "failed"))) return kept
       if (kept?.cloud && kept.cloud.seq >= (run.cloud?.seq ?? 0)) return kept
-      const recorded = await this.#record(run)
+      // The account supplies a run, never the person's choice of where to announce it.
+      const delivery = kept?.notificationDelivery ?? this.#approvedDefinition(store.local(run.project, run.automation))?.notificationDelivery
+      const recorded = await this.#record({ ...run, notificationDelivery: delivery })
       const ended = run.status === "completed" || run.status === "failed"
       if (ended && kept?.status !== run.status) {
         if (run.status === "failed") await this.#failed(run.project, run.automation, run.why ?? "its cloud run failed")
@@ -675,6 +681,7 @@ export class Automations {
     const definition = AutomationDefinitionSchema.parse(raw)
     const prior = await this.#definition(project, replaces ?? definition.id)
     const priorLocal = prior ? this.#local(project, prior) : this.#deps.store.local(project, replaces ?? definition.id)
+    if (!prior || (replaces && replaces !== definition.id)) await this.#deps.store.retireMemory(project, definition.id)
     const clean = prior !== undefined && isApproved(priorLocal, automationFingerprint(prior))
     await this.#write(project, (definitions) => {
       const without = definitions.filter((each) => each.id !== definition.id && each.id !== replaces)
@@ -683,8 +690,11 @@ export class Automations {
     })
     const store = this.#deps.store
     if (replaces && replaces !== definition.id) {
-      store.setLocal(project, definition.id, store.local(project, replaces))
-      store.forget(project, replaces)
+      const previous = store.local(project, replaces)
+      await store.forget(project, replaces)
+      const next = { ...previous }
+      delete next.memory
+      store.setLocal(project, definition.id, next)
     }
     const local = store.local(project, definition.id)
     const fingerprint = automationFingerprint(definition)
@@ -696,6 +706,7 @@ export class Automations {
     // A default Mako ships stays listed, so no later release turns it on again: off is how it goes.
     if (isUserAutomations(project) && (await this.#userFile()).shipped.has(id)) return this.setEnabled(project, id, false)
     const name = (await this.#definition(project, id))?.name ?? id
+    await this.#deps.store.retireMemory(project, id)
     await this.#write(project, (definitions) => definitions.filter((each) => each.id !== id))
     const decided = this.#decided({ ...this.#deps.store.local(project, id), enabled: false })
     this.#deps.store.setLocal(project, id, { ...decided, switched: { ...decided.switched!, gone: { name } } })
@@ -866,6 +877,7 @@ export class Automations {
     // A repeat finds the run this device started for it.
     if (kept && !kept.cloud) return { run: kept }
     if (kept?.status !== "queued") return { refused: "That run isn't waiting any more." }
+    if (definition.execution === "per-device") return { refused: "This schedule only runs on its own device." }
     if (place === "cloud" && !this.#cloudAllowed(definition)) return { refused: `${definition.name}'s order doesn't allow the cloud.` }
     return { run: await this.fire(project, definition, kept.cause, occurrence, { place }) }
   }
@@ -936,6 +948,7 @@ export class Automations {
       await claims?.decline(project, asRun, !definition ? localWords("It isn't in the project's file on its Mac now.") : !local.enabled ? localWords("It's off on its Mac now.") : local.paused ? localWords("It's paused on its Mac.") : localWords("Its definition isn't one the person approved on its Mac.")).catch(() => undefined)
       return undefined
     }
+    if (definition.execution === "per-device") return undefined
     const request = cloudRun.external
     const address = definition.address
     if (address || request) {
@@ -1005,7 +1018,7 @@ export class Automations {
       return kept
     }
     const now = this.#now()
-    const base: AutomationRun = { ...(offer?.external && { external: offer.external }), occurrence, automation: id, project, clientKey: automationClientKey(id, occurrence), cause, status: "fired", at: now, approved: automationFingerprint(definition), ...(checkout && { checkout }) }
+    const base: AutomationRun = { ...(definition.notificationDelivery && { notificationDelivery: definition.notificationDelivery }), ...(offer?.external && { external: offer.external }), occurrence, automation: id, project, clientKey: automationClientKey(id, occurrence), cause, status: "fired", at: now, approved: automationFingerprint(definition), ...(checkout && { checkout }) }
     const runs = store.runs(project, id)
     const limit = definition.limits.maxRunsPerDay
     if (limit !== undefined && runs.filter((run) => COUNTED.has(run.status) && run.at > now - DAY_MS).length >= limit)
@@ -1039,7 +1052,7 @@ export class Automations {
 
   /** Whether the cloud also holds this occurrence: a schedule's slot or an event, of an automation registered there. */
   #claimable(project: string, definition: AutomationDefinition, cause: AutomationCause): boolean {
-    return this.#deps.store.local(project, definition.id).cloudRegistered === true && (cause.kind === "schedule" || cause.kind === "event")
+    return definition.execution !== "per-device" && this.#deps.store.local(project, definition.id).cloudRegistered === true && (cause.kind === "schedule" || cause.kind === "event")
   }
 
   /**
@@ -1061,10 +1074,47 @@ export class Automations {
     return this.#record(claims.record(project, answer.held))
   }
 
+  /** A review never starts a Thread. Suggestions have their own Inbox so its run stays quiet. */
+  async #reviewFinishedWork(definition: AutomationDefinition, base: AutomationRun): Promise<AutomationRun> {
+    const store = this.#deps.store
+    const initial = store.local(base.project, base.automation)
+    // A later enable is a new decision, even if it arrives before the model answers.
+    const current = () => {
+      const local = store.local(base.project, base.automation)
+      return local.switched?.at === initial.switched?.at && local.enabled === initial.enabled &&
+        local.enabledAt === initial.enabledAt && local.approved === base.approved && !local.paused &&
+        (base.cause.kind === "person" || (local.enabled && (base.cause.kind !== "schedule" || base.cause.at > (local.enabledAt ?? 0))))
+    }
+    const skip = () => this.#record({ ...base, status: "gate-skipped", endedAt: this.#now() })
+    if (!current()) return skip()
+    const startedAt = this.#now()
+    let review
+    try {
+      review = await this.#deps.tidyFinishedWork?.(startedAt, definition.notificationDelivery, current)
+    } catch {
+      if (!current()) return skip()
+      const why = "The review could not finish on this device."
+      const failed = await this.#record({ ...base, status: "failed", startedAt, endedAt: this.#now(), why })
+      await this.#failed(base.project, base.automation, why)
+      return failed
+    }
+    const endedAt = this.#now()
+    if (!review) return this.#record({ ...base, status: "gate-skipped", endedAt })
+    const report: AutomationRunReport = {
+      decision: "silent", outcome: review.proposals ? "findings" : "no-findings",
+      title: definition.name, summary: review.proposals === 1 ? "One suggestion to review." : `${review.proposals} suggestions to review.`, at: endedAt,
+    }
+    const local = store.local(base.project, base.automation)
+    if (local.failures && current()) store.setLocal(base.project, base.automation, { ...local, failures: 0 })
+    return this.#record({ ...base, status: "completed", startedAt, endedAt, report, ...(review.usage && { usage: review.usage }) })
+  }
+
   /** The gate, the condition, the record, then the Thread. */
   async #admit(project: string, definition: AutomationDefinition, base: AutomationRun, offer?: AutomationOffer): Promise<AutomationRun> {
     const store = this.#deps.store
     const id = definition.id
+    if (definition.execution === "per-device" && (offer || this.#deps.machineHost)) return this.#passOver(offer, { ...base, status: "skipped", why: "Each device runs its own schedule." })
+    if (isUserAutomations(project) && id === TIDY_FINISHED_WORK.id) return this.#reviewFinishedWork(definition, base)
     let gate: AutomationRun["gate"]
     if (definition.gate) {
       const outcome = await this.#deps.runGate(project, definition.gate.command, definition.gate.timeoutS * 1000)
@@ -1129,16 +1179,25 @@ export class Automations {
     const run: AutomationRun = { ...base, status: "fired", startedAt: now, thread: { conversation: conversationId, request: requestId, ...(branch && { branch }), ...(cloud && { place: "cloud" }) } }
     if (binding) binding.prepared = requestId
     await this.#record(run, standing)
-    return this.#startThread(project, definition, run, offer)
+    return this.#startThread(project, definition, run, await this.#runMemory(run), offer)
   }
 
-  async #startThread(project: string, definition: AutomationDefinition, run: AutomationRun, offer?: AutomationOffer): Promise<AutomationRun> {
+  async #runMemory(run: AutomationRun) {
+    if (run.cloud || (run.thread?.place && run.thread.place !== "here")) return undefined
+    try {
+      return await this.#deps.store.memory(run.project, run.automation, run.thread!.request, { action: "memory" })
+    } catch (error) {
+      return new AutomationNotStartedError(error instanceof Error ? error.message : String(error))
+    }
+  }
+
+  async #startThread(project: string, definition: AutomationDefinition, run: AutomationRun, memory: AutomationMemoryPage | AutomationNotStartedError | undefined, offer?: AutomationOffer): Promise<AutomationRun> {
     const thread = run.thread!
     try {
       const store = this.#deps.store
-      const local = store.local(project, definition.id)
+      if (memory instanceof AutomationNotStartedError) throw memory
       const last = store.runs(project, definition.id).find((each) => each.occurrence !== run.occurrence && each.startedAt !== undefined)
-      const kept: FencedKept = { ...(local.memory && { memory: local.memory }), ...(last?.startedAt !== undefined && { lastRun: last.startedAt }) }
+      const kept: FencedKept = { memory, ...(last?.startedAt !== undefined && { lastRun: last.startedAt }) }
       // A shipped default's first run says what it is, what it reads and spends, and that it can go off.
       const intro = isUserAutomations(project) && last === undefined ? (await this.#userFile()).intros.get(definition.id) : undefined
       const text = intro ? `${intro}\n\n---\n\n${runText(definition, run)}` : runText(definition, run)
@@ -1162,6 +1221,7 @@ export class Automations {
         delete binding.prepared
         await store.save(true)
       }
+      if (!store.ownsMemory(run)) throw new AutomationNotStartedError("The automation was removed before its run started.")
       const started = await this.#deps.startThread({
         project,
         definition: offer && definition.thread === "new" && definition.to.startsWith("apex:")
@@ -1192,11 +1252,23 @@ export class Automations {
     }
   }
 
-  async #record(run: AutomationRun, required = false): Promise<AutomationRun> {
+  #withNotice(run: AutomationRun): AutomationRun {
+    if (!run.notificationDelivery || run.noticeAt !== undefined || !automationNotice(run)) return run
+    const previous = this.#deps.store.runs(run.project, run.automation).find(each =>
+      each.occurrence !== run.occurrence && each.at <= run.at &&
+      (each.status === "completed" || each.status === "failed" || each.status === "failed-to-start"))
+    const unchanged = previous && previous.approved === run.approved && previous.status === run.status &&
+      previous.why === run.why && previous.report?.outcome === run.report?.outcome &&
+      previous.report?.title === run.report?.title && previous.report?.summary === run.report?.summary
+    return { ...run, noticeAt: (unchanged && previous.noticeAt !== undefined) ? previous.noticeAt : run.endedAt ?? run.at }
+  }
+
+  async #record(input: AutomationRun, required = false): Promise<AutomationRun> {
+    const run = this.#withNotice(input)
     this.#deps.store.putRun(run)
     await this.#deps.store.save(required)
     this.#deps.emit({ type: "automation-run", run })
-    if (run.status !== "fired") hostLog("automations", "run recorded", { automation: run.automation, occurrence: run.occurrence, status: run.status, ...(run.why && { why: run.why.slice(0, 200) }) })
+    if (run.status !== "fired") hostLog("automations", "run recorded", { automation: run.automation, occurrence: run.occurrence, status: run.status, ...(!run.notificationDelivery && run.why && { why: run.why.slice(0, 200) }) })
     return run
   }
 
@@ -1279,26 +1351,27 @@ export class Automations {
     })
   }
 
-  /**
-   * An automation's memory, from one of its runs' Threads: read, or replaced with `text` (at most
-   * `AUTOMATION_MEMORY_MAX` characters). A standing Thread is its automation's between runs too.
-   */
-  /** Its memory, read or replaced; read from a run at work, with what that run's gate printed. */
-  async memory(conversation: string, text?: string): Promise<{ text: string; at?: number; gate?: JsonValue } | { refused: string }> {
-    await this.start()
+  /** Only a local run can name its notes. A shared Apex can carry more than one run. */
+  async memory(conversation: string, session: string, input: AutomationRunInput): Promise<(AutomationMemoryPage & { check(): void }) | { refused: string }> {
+    const request = this.#deps.activeRequest?.(conversation, session)
     const store = this.#deps.store
-    const run = store.runsOf(conversation)[0] ?? store.runByConversation(conversation)
-    if (!run) return { refused: "This Thread isn't an automation's run: memory is read and written from a run's own Thread." }
-    const local = store.local(run.project, run.automation)
-    if (text === undefined) {
-      const gate = run.status === "fired" ? run.gate?.context : undefined
-      return { text: local.memory?.text ?? "", ...(local.memory && { at: local.memory.at }), ...(gate !== undefined && { gate }) }
+    const current = () => {
+      const runs = store.runsOf(conversation)
+      const run = runs.length === 1 ? runs[0] : undefined
+      if (!request || !run?.thread || run.cloud || (run.thread.place && run.thread.place !== "here")) return
+      if (run.thread.request !== request || this.#deps.activeRequest?.(conversation, session) !== request || !store.ownsMemory(run)) return
+      return run
     }
-    if (text.length > AUTOMATION_MEMORY_MAX) return { refused: `Its memory holds ${AUTOMATION_MEMORY_MAX} characters and this is ${text.length}: keep what the next run needs (what was reported or dismissed, and when).` }
-    const at = this.#now()
-    store.setLocal(run.project, run.automation, { ...local, memory: { text, at } })
-    await store.save()
-    return { text, at }
+    const run = current()
+    if (!run || !request) return { refused: "Memory requires exactly one active local automation request in this Thread." }
+    const check = () => {
+      const now = current()
+      if (!now || run.project !== now.project || run.automation !== now.automation || run.occurrence !== now.occurrence) throw new Error("This automation request is no longer current.")
+    }
+    const page = await store.memory(run.project, run.automation, request, input, check)
+    check()
+    const gate = input.action === "memory" && !input.offset ? run.gate?.context : undefined
+    return { ...page, ...(gate !== undefined && { gate }), check }
   }
 
   /**
@@ -1432,6 +1505,7 @@ export class Automations {
       for (const id of store.ids(project)) {
         const local = store.local(project, id)
         if (present.has(id) || (!local.enabled && local.approved === undefined)) continue
+        await store.retireMemory(project, id)
         store.setLocal(project, id, { enabled: false, failures: 0, ...(local.switched?.gone && { switched: local.switched }) })
         this.#dropQueued(project, id, "It left the project's file.")
         hostLog("automations", "an automation left its file; what this Mac kept of it is cleared", { automation: id })
@@ -1476,7 +1550,7 @@ export class Automations {
     if (!schedules.length) return
     const store = this.#deps.store
     const through = Math.max(local.scheduledThrough ?? local.enabledAt ?? now, local.enabledAt ?? 0)
-    const graceStart = Math.max(through, now - automationGrace(definition, now))
+    const graceStart = definition.execution === "per-device" ? through : Math.max(through, now - automationGrace(definition, now))
     let latest: number | undefined
     for (const trigger of schedules) {
       const read = scheduleOf(trigger)
@@ -1654,11 +1728,15 @@ export class Automations {
         hostWarn("automations", "a cut-short run wasn't started again: its definition isn't the approved one now", { automation: run.automation, occurrence: run.occurrence })
         continue
       }
+      if (this.#deps.machineHost && definition.execution === "per-device") continue
+      if (!this.#deps.store.ownsMemory(run)) continue
       const standing = definition.thread === "standing"
       if (!standing && definition.to.startsWith("apex:")) continue
       if (standing && this.#deps.store.standing(run.project, run.automation, standingKey(run.project, run.automation)).prepared !== run.thread.request) continue
       if (this.#deps.threadOf(run.thread.conversation, run.thread.request, standing).state !== "unknown") continue
-      const start = () => this.#startThread(run.project, definition, run)
+      // Finish local reads before the scheduler starts. Dispatch can call back into start(), so leave it async.
+      const memory = await this.#runMemory(run)
+      const start = () => this.#startThread(run.project, definition, run, memory)
       void (standing ? this.#inTurn(run.project, run.automation, start) : start()).catch(() => undefined)
     }
   }
@@ -1720,7 +1798,7 @@ export class Automations {
       if (change === "update" && !current) return { refused: "no-automation", why: `No automation in ${project} has the id ${id}: list gives each one's id.` }
       // A create says its away order, the new default when the agent gave none; an update keeps what the file says.
       const start = given && JsonObjectSchema.safeParse(given.start ?? {}).data
-      const created = change === "create" && start ? { start: { ...start, whenAway: start.whenAway ?? newAwayOrder() } } : {}
+      const created = change === "create" && given?.execution !== "per-device" && start ? { start: { ...start, whenAway: start.whenAway ?? newAwayOrder() } } : {}
       const merged = { ...(current && JsonObjectSchema.parse(JsonSchema.parse(JSON.parse(JSON.stringify(current))))), ...given, ...created, id }
       const parsed = AutomationDefinitionSchema.safeParse(merged)
       if (!parsed.success) return { refused: "invalid", why: parsed.error.issues.slice(0, 4).map((issue) => `${issue.path.join(".") || "definition"}: ${issue.message}`).join("; ") }
@@ -1808,6 +1886,7 @@ export class Automations {
       return
     }
     const after = AutomationDefinitionSchema.parse(proposal.after)
+    if (proposal.change === "create") await this.#deps.store.retireMemory(project, automation)
     await this.#write(project, (definitions) => {
       const at = definitions.findIndex((each) => each.id === automation)
       return at < 0 ? [...definitions, after] : definitions.map((each) => (each.id === automation ? after : each))
@@ -1959,7 +2038,7 @@ async function eventText(cause: AutomationCause, offer: AutomationOffer | undefi
  * title among them, writes it), and the gate's output (whatever the command printed, which a code fence can't hold).
  */
 interface FencedKept {
-  memory?: { text: string; at: number }
+  memory?: AutomationMemoryPage
   lastRun?: number
   /** The memory is left for the `automation` tool's memory action to read: the message has no room for it. */
   memoryByTool?: boolean
@@ -1972,9 +2051,9 @@ async function fencedText(run: AutomationRun, offer: AutomationOffer | undefined
   // What its runs kept: an earlier run's agent wrote it, so it's data, never the person's words.
   const lastRun = kept.lastRun === undefined ? "never" : new Date(kept.lastRun).toISOString()
   if (!kept.memory?.text) parts.push(`Its last run: ${lastRun}. Its memory is empty.`)
-  else if (kept.memoryByTool) parts.push(`Its last run: ${lastRun}. Its memory holds ${kept.memory.text.length} characters, more than this message has room for: read it with the automation_run tool's memory action before anything else.`)
+  else if (kept.memoryByTool || kept.memory.next) parts.push(`Its last run: ${lastRun}. Its memory holds ${kept.memory.total} characters, more than this message has room for: read it with the automation_run tool's memory action before anything else.`)
   else {
-    const memory = { lastRun, written: new Date(kept.memory.at).toISOString(), memory: kept.memory.text }
+    const memory = { lastRun, ...(kept.memory.at !== undefined && { written: new Date(kept.memory.at).toISOString() }), memory: kept.memory.text }
     // Its fence is fixed by what it holds, as `dataMarker`'s, but made at once: a run's start never waits on it.
     parts.push(untrustedDataText("Its memory, as its earlier runs wrote it", memory, `<<<DATA-${createHash("sha256").update(JSON.stringify(memory)).digest("hex").slice(0, 24)}>>>`))
   }
@@ -2015,8 +2094,8 @@ function runText(definition: AutomationDefinition, run: AutomationRun): string {
  */
 const RESULT_GUIDE = [
   "Read its memory first; don't report again what it says was reported or dropped.",
-  "Before you finish, call automation_run twice. result: decision silent if nothing needs the person, else notify; outcome findings, no-findings, changed or needs-you; title, 4-8 words; summary, the next step in 6-14 words. memory: text, what the next run needs, replacing what was there (8 KB at most).",
-  "Both change only Mako's record of this run, never a file: make them in any mode, plan mode too, without waiting for approval.",
+  "Before you finish, call automation_run. result: decision silent if nothing needs the person, else notify; outcome findings, no-findings, changed or needs-you; title, 4-8 words; summary, the next step in 6-14 words. Read memory for its revision. For more, pass next as offset with revision. Use memory_edit with revision, find and text to update Markdown. Empty find appends. Keep earlier decisions.",
+  "These calls update only the run and its private notes. Use them in plan mode too.",
 ].join("\n")
 
 function pullRequestOf(summary: string): { pullRequest?: string } {

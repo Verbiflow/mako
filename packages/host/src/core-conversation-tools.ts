@@ -121,6 +121,7 @@ interface ConversationToolsParts {
  */
 export async function openConversationTools({ methods, deviceInventory, publicationOwner, threads, live, native, runs, workspaces, emit, control, late, cloudArchives, cloudReturns, cloudConversations, viewHints, watchBackend, web, git, buildSlots, variableValues, environment, recipes, store, harnesses, shell, config, reportOpenedPull, projectVariables, variableAsks, machineLink, sessions, opened, deviceTrust, devicesLink, folderProject, cloudMachine, apiRunOfConversation, tools, fixtureDesk, controlSessions, automationStore, simulatorTools, providerHost, writeHolds, toolRefusals, loginPath, buildLane }: ConversationToolsParts) {
   const lifecycle = declareThreadMethods(methods, {
+    automationStore,
     ...deviceInventory && { publicationOwner },
     threads,
     live,

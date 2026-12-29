@@ -10,7 +10,7 @@ import { orderByHand, placeProject, placedByHand, projectOrderStore, UNPLACED } 
 import { indexPage } from "@/state/thread-index"
 import { archivePicked, offerPick, clearPicked, pickRange, railSelectionStore, togglePicked, type PickedRow } from "@/state/rail-selection"
 import { checklistShown, phoneLinked, putSetupChecklistAway, setupSteps, showSetupChecklist, toggleSetupChecklist } from "@/state/setup-checklist"
-import { failedAutomationRuns } from "@/state/automations"
+import { failedAutomationRuns, unreadAutomation } from "@/state/automations"
 import { railTopRows } from "@/lib/rail-top-rows"
 import { prefsStore, setRailNav, toggleApexOpen } from "@/state/prefs"
 import { threadMarkState } from "@/lib/live-mark-state"
@@ -321,3 +321,11 @@ console.log("Calm rail checks clean: avatars, title tones, GitHub owners, projec
 assert.equal(finDisclosure(false, true, true, true), "fixed", "Show Fins leaves the Apex avatar in place without a fold")
 assert.equal(finDisclosure(true, false, true, true), "fixed", "Show Fins never offers a menu fold")
 assert.equal(finDisclosure(false, false, false, true), undefined, "Show Fins leaves plain Threads alone")
+
+const finding = { status: "completed", notificationDelivery: "inbox", at: 300, noticeAt: 100, report: { decision: "notify", outcome: "findings", title: "Check the build", summary: "Review it.", at: 300 } } as const
+assert.equal(unreadAutomation(finding, 100), undefined, "a repeated finding stays read")
+assert.deepEqual(unreadAutomation(finding, 0), { kind: "finished", at: 100 })
+assert.equal(unreadAutomation({ ...finding, notificationDelivery: "silent", status: "failed" }, 0), undefined)
+assert.equal(unreadAutomation({ ...finding, report: { ...finding.report, decision: "silent" } }, 0), undefined)
+for (const outcome of ["changed", "no-findings"] as const)
+  assert.equal(unreadAutomation({ ...finding, report: { ...finding.report, outcome } }, 0), undefined)

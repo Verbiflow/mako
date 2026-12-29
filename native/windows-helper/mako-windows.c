@@ -17,6 +17,7 @@
 //                                        deleting or renaming. Prints "trusted <real path> <volume serial>:<file index>"
 //                                        or "untrusted <why>".
 //   mako-windows publish-at             verify both identities and rename relative to the pinned parent, after host approval.
+//   mako-windows tree-use <folder>     "clear" or "held", then "done". Incomplete inspections exit 1.
 //   mako-windows holders <path>         the processes with the file at <path> open, as Windows' Restart Manager knows
 //                                        them: "holder <pid>" a line, then "done". Short of a whole answer it prints
 //                                        "failed <step> <error>" and exits 1, so no part of a list reads as all of it.
@@ -45,6 +46,7 @@
 #include <sddl.h>
 #include <fcntl.h>
 #include <io.h>
+#include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -825,6 +827,203 @@ static DWORD change_entry(wchar_t **args, BOOL claim, BOOL discard) {
   return result;
 }
 
+// Restart Manager lists applications for individual files, not directory handles or a whole tree.
+// Ask NTFS about each object, including the root. Our own live handle is a positive control:
+// an empty or truncated answer never proves absence. No process is opened or asked to release a file.
+typedef LONG (NTAPI *QueryInformation)(HANDLE, RenameStatus *, void *, ULONG, ULONG);
+typedef struct { ULONG count; ULONG_PTR ids[128]; } FileUsers;
+typedef enum { TREE_UNKNOWN, TREE_CLEAR, TREE_HELD } TreeUse;
+
+static HANDLE inspect_handle(const wchar_t *path, DWORD access) {
+  return CreateFileW(path, FILE_READ_ATTRIBUTES | access, FILE_SHARE_READ | FILE_SHARE_WRITE,
+    NULL, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, NULL);
+}
+
+static TreeUse file_users(QueryInformation query, HANDLE file, const wchar_t *path) {
+  // NTFS omits the querying file object. Open a separate one to prove the list covers this entry.
+  HANDLE control = inspect_handle(path, FILE_READ_DATA);
+  if (control == INVALID_HANDLE_VALUE) return TREE_UNKNOWN;
+  RenameStatus io = { 0 };
+  FileUsers users = { 0 };
+  // FileProcessIdsUsingFileInformation (47).
+  LONG status = query(file, &io, &users, (ULONG)sizeof(users), 47);
+  CloseHandle(control);
+  if (status != 0 || io.status != 0 ||
+      !users.count || users.count > _countof(users.ids) ||
+      io.information < offsetof(FileUsers, ids) + users.count * sizeof(ULONG_PTR) ||
+      io.information > sizeof(users)) return TREE_UNKNOWN;
+  for (ULONG i = 0; i < users.count; i++)
+    if (users.ids[i] != GetCurrentProcessId()) return TREE_HELD;
+  return TREE_CLEAR;
+}
+
+// A name walk misses alternate data streams. Keep the tree if one exists or the list is incomplete.
+static BOOL default_stream_only(const wchar_t *path, BOOL directory) {
+  WIN32_FIND_STREAM_DATA stream;
+  HANDLE search = FindFirstStreamW(path, FindStreamInfoStandard, &stream, 0);
+  if (search == INVALID_HANDLE_VALUE) return directory && GetLastError() == ERROR_HANDLE_EOF;
+  BOOL only = !directory && !wcscmp(stream.cStreamName, L"::$DATA") &&
+    !FindNextStreamW(search, &stream) && GetLastError() == ERROR_HANDLE_EOF;
+  FindClose(search);
+  return only;
+}
+
+#define TREE_PATH 32768
+typedef struct { ULONGLONG index, size; LONGLONG change, write; } TreeStamp;
+typedef struct {
+  QueryInformation query;
+  TreeStamp *entries;
+  size_t capacity, count, position;
+  BOOL comparing;
+} TreeScan;
+
+// Names and directory structure stay watched across both walks. A changed identity or write
+// stamp, missing entry or different enumeration order cancels a second walk.
+static BOOL same_entry(TreeScan *scan, HANDLE file, const BY_HANDLE_FILE_INFORMATION *info) {
+  FILE_BASIC_INFO times;
+  if (!GetFileInformationByHandleEx(file, FileBasicInfo, &times, (DWORD)sizeof(times))) return FALSE;
+  TreeStamp stamp = {
+    ((ULONGLONG)info->nFileIndexHigh << 32) | info->nFileIndexLow,
+    ((ULONGLONG)info->nFileSizeHigh << 32) | info->nFileSizeLow,
+    times.ChangeTime.QuadPart, times.LastWriteTime.QuadPart
+  };
+  if (scan->comparing) {
+    if (scan->position >= scan->count) return FALSE;
+    const TreeStamp *saved = &scan->entries[scan->position++];
+    return saved->index == stamp.index && saved->size == stamp.size &&
+      saved->change == stamp.change && saved->write == stamp.write;
+  }
+  if (scan->count >= 500000) return FALSE;
+  if (scan->count == scan->capacity) {
+    size_t capacity = scan->capacity ? scan->capacity * 2 : 128;
+    TreeStamp *entries = realloc(scan->entries, capacity * sizeof(TreeStamp));
+    if (!entries) return FALSE;
+    scan->entries = entries;
+    scan->capacity = capacity;
+  }
+  scan->entries[scan->count++] = stamp;
+  return TRUE;
+}
+
+static TreeUse tree_entry(TreeScan *scan, wchar_t *path, size_t length, unsigned depth, BOOL directory, BOOL root);
+
+static TreeUse tree_children(TreeScan *scan, wchar_t *path, size_t length, unsigned depth) {
+  if (length + 3 > TREE_PATH) return TREE_UNKNOWN;
+  path[length] = L'\\';
+  path[length + 1] = L'*';
+  path[length + 2] = 0;
+  WIN32_FIND_DATAW entry;
+  HANDLE search = FindFirstFileW(path, &entry);
+  if (search == INVALID_HANDLE_VALUE) return TREE_UNKNOWN;
+  TreeUse result = TREE_UNKNOWN;
+  for (BOOL found = TRUE; ; found = FindNextFileW(search, &entry)) {
+    if (!found) {
+      if (GetLastError() == ERROR_NO_MORE_FILES) result = TREE_CLEAR;
+      break;
+    }
+    if (!wcscmp(entry.cFileName, L".") || !wcscmp(entry.cFileName, L"..")) continue;
+    size_t size = wcslen(entry.cFileName);
+    if (!size || length + size + 2 > TREE_PATH || (entry.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT)) break;
+    memcpy(path + length + 1, entry.cFileName, (size + 1) * sizeof(wchar_t));
+    TreeUse child = tree_entry(scan, path, length + size + 1, depth + 1, (entry.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0, FALSE);
+    if (child != TREE_CLEAR) {
+      result = child;
+      break;
+    }
+  }
+  FindClose(search);
+  return result;
+}
+
+static TreeUse inspect_entry(TreeScan *scan, wchar_t *path, size_t length, unsigned depth, BOOL directory, HANDLE file) {
+  BY_HANDLE_FILE_INFORMATION info;
+  if (!GetFileInformationByHandle(file, &info) || !same_entry(scan, file, &info)) return TREE_UNKNOWN;
+  TreeUse use = file_users(scan->query, file, path);
+  if (use != TREE_CLEAR) return use;
+  if (!default_stream_only(path, directory)) return TREE_UNKNOWN;
+  return directory ? tree_children(scan, path, length, depth) : TREE_CLEAR;
+}
+
+// NTFS can deliver a delayed last-write notification on the first read of a newly written
+// file. Only that signal permits one complete reinspection, with the same root still pinned.
+static TreeUse watch_tree(TreeScan *scan, wchar_t *path, unsigned depth, HANDLE file) {
+  size_t length = wcslen(path);
+  HANDLE names = FindFirstChangeNotificationW(path, TRUE, FILE_NOTIFY_CHANGE_FILE_NAME | FILE_NOTIFY_CHANGE_DIR_NAME |
+    FILE_NOTIFY_CHANGE_ATTRIBUTES | FILE_NOTIFY_CHANGE_SIZE | FILE_NOTIFY_CHANGE_SECURITY);
+  if (names == INVALID_HANDLE_VALUE) return TREE_UNKNOWN;
+  HANDLE writes = FindFirstChangeNotificationW(path, TRUE, FILE_NOTIFY_CHANGE_LAST_WRITE);
+  TreeUse result = TREE_UNKNOWN;
+  if (writes != INVALID_HANDLE_VALUE) {
+    result = inspect_entry(scan, path, length, depth, TRUE, file);
+    DWORD signal = WaitForSingleObject(writes, 0);
+    if (result == TREE_CLEAR && signal != WAIT_TIMEOUT) {
+      if (signal != WAIT_OBJECT_0 || WaitForSingleObject(names, 0) != WAIT_TIMEOUT || !FindNextChangeNotification(writes))
+        result = TREE_UNKNOWN;
+    }
+    if (result == TREE_CLEAR && signal == WAIT_OBJECT_0) {
+      path[length] = 0;
+      scan->comparing = TRUE;
+      result = inspect_entry(scan, path, length, depth, TRUE, file);
+      if (scan->position != scan->count) result = TREE_UNKNOWN;
+    }
+    if (result == TREE_CLEAR && (WaitForSingleObject(names, 0) != WAIT_TIMEOUT || WaitForSingleObject(writes, 0) != WAIT_TIMEOUT))
+      result = TREE_UNKNOWN;
+    FindCloseChangeNotification(writes);
+  }
+  FindCloseChangeNotification(names);
+  return result;
+}
+
+// Pin each directory against rename as we descend. Refuse junctions even above the root.
+// A subtree change during enumeration invalidates the answer, including a notification overflow.
+static TreeUse tree_entry(TreeScan *scan, wchar_t *path, size_t length, unsigned depth, BOOL directory, BOOL root) {
+  if (depth > 192) return TREE_UNKNOWN;
+  wchar_t *next = root ? wcschr(path + length, L'\\') : NULL;
+  if (next) *next = 0;
+  HANDLE file = inspect_handle(path, next ? FILE_TRAVERSE : FILE_READ_DATA);
+  if (file == INVALID_HANDLE_VALUE) return GetLastError() == ERROR_SHARING_VIOLATION ? TREE_HELD : TREE_UNKNOWN;
+  BY_HANDLE_FILE_INFORMATION info;
+  TreeUse result = TREE_UNKNOWN;
+  if (GetFileInformationByHandle(file, &info) && !(info.dwFileAttributes & (FILE_ATTRIBUTE_REPARSE_POINT | FILE_ATTRIBUTE_OFFLINE)) &&
+      ((info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0) == directory) {
+    if (next) {
+      *next = L'\\';
+      result = tree_entry(scan, path, (size_t)(next - path) + 1, depth + 1, TRUE, TRUE);
+    } else if (root) result = watch_tree(scan, path, depth, file);
+    else result = inspect_entry(scan, path, length, depth, directory, file);
+  }
+  CloseHandle(file);
+  return result;
+}
+
+static int tree_use(const wchar_t *root) {
+  HMODULE nt = GetModuleHandleW(L"ntdll.dll");
+  QueryInformation query = nt ? (QueryInformation)(void *)GetProcAddress(nt, "NtQueryInformationFile") : NULL;
+  size_t size = wcslen(root);
+  if (!query || size < 4 || size + 5 > TREE_PATH || root[1] != L':' || root[2] != L'\\' ||
+      wcspbrk(root + 3, L"/:") || root[size - 1] == L'\\') return 1;
+  for (const wchar_t *part = root + 3; part; ) {
+    size_t n = wcscspn(part, L"\\");
+    if (!n || part[n - 1] == L'.' || part[n - 1] == L' ') return 1;
+    part = part[n] ? part + n + 1 : NULL;
+  }
+  wchar_t drive[] = { root[0], L':', L'\\', 0 }, system[32];
+  if (GetDriveTypeW(drive) != DRIVE_FIXED || !GetVolumeInformationW(drive, NULL, 0, NULL, NULL, NULL, system, _countof(system)) ||
+      wcscmp(system, L"NTFS")) return 1;
+  wchar_t *path = malloc(TREE_PATH * sizeof(wchar_t));
+  if (!path) return 1;
+  memcpy(path, L"\\\\?\\", 4 * sizeof(wchar_t));
+  memcpy(path + 4, root, (size + 1) * sizeof(wchar_t));
+  TreeScan scan = { 0 };
+  scan.query = query;
+  TreeUse result = tree_entry(&scan, path, 7, 0, TRUE, TRUE);
+  free(scan.entries);
+  free(path);
+  if (result == TREE_UNKNOWN) return 1;
+  wprintf(L"%ls\ndone\n", result == TREE_CLEAR ? L"clear" : L"held");
+  return 0;
+}
+
 int wmain(int argc, wchar_t **argv) {
   if (argc == 2 && wcscmp(argv[1], L"watch-network") == 0) return watch_network();
   // Paths go out as UTF-8, whatever the console's code page.
@@ -841,6 +1040,7 @@ int wmain(int argc, wchar_t **argv) {
   }
   if (argc >= 2 && wcscmp(argv[1], L"sid") == 0) return print_sid();
   if (argc == 2 && wcscmp(argv[1], L"machine") == 0) return machine();
+  if (argc == 3 && wcscmp(argv[1], L"tree-use") == 0) return tree_use(argv[2]);
   if (argc == 3 && wcscmp(argv[1], L"holders") == 0) return holders(argv[2]);
   if (argc >= 3 && wcscmp(argv[1], L"secure-pipe") == 0) {
     for (int at = 2; at < argc; at++) secure_pipe(argv[at]);

@@ -48,6 +48,7 @@ export const WEEKDAY_NAMES = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thurs
 export type SchedulePreset =
   | { kind: "minutes"; every: number }
   | { kind: "hourly"; minute: number }
+  | { kind: "sixHours"; minute: number }
   | { kind: "daily"; hour: number; minute: number }
   | { kind: "weekdays"; hour: number; minute: number }
   | { kind: "weekly"; day: number; hour: number; minute: number }
@@ -59,6 +60,7 @@ type SchedulePresetKind = SchedulePreset["kind"]
 export const PRESET_LABELS = {
   minutes: "Every few minutes",
   hourly: "Every hour",
+  sixHours: "Every 6 hours",
   daily: "Every day",
   weekdays: "Every weekday",
   weekly: "Every week",
@@ -93,6 +95,7 @@ export function presetOf(cron: string): SchedulePreset {
   if (!NUMBER.test(minute) || Number(minute) > 59 || month !== "*") return { kind: "custom", cron }
   const m = Number(minute)
   if (hour === "*" && date === "*" && weekday === "*") return { kind: "hourly", minute: m }
+  if (hour === "*/6" && date === "*" && weekday === "*") return { kind: "sixHours", minute: m }
   if (!NUMBER.test(hour) || Number(hour) > 23) return { kind: "custom", cron }
   const h = Number(hour)
   if (date === "*" && weekday === "*") return { kind: "daily", hour: h, minute: m }
@@ -107,6 +110,8 @@ export function cronOf(preset: SchedulePreset): string {
   switch (preset.kind) {
     case "minutes":
       return `*/${preset.every} * * * *`
+    case "sixHours":
+      return `${preset.minute} */6 * * *`
     case "hourly":
       return `${preset.minute} * * * *`
     case "daily":
@@ -130,6 +135,7 @@ export function switchPreset(from: SchedulePreset, kind: SchedulePresetKind): Sc
     case "minutes":
       return { kind, every: 15 }
     case "hourly":
+    case "sixHours":
       return { kind, minute }
     case "daily":
       return { kind, hour, minute }
@@ -162,6 +168,8 @@ function cadenceWords(cron: string): string {
   switch (preset.kind) {
     case "minutes":
       return `Every ${preset.every} minutes`
+    case "sixHours":
+      return `Every 6 hours at :${String(preset.minute).padStart(2, "0")}`
     case "hourly":
       return preset.minute === 0 ? "Every hour, on the hour" : `Every hour at :${String(preset.minute).padStart(2, "0")}`
     case "daily":
@@ -389,6 +397,8 @@ function shortCadence(cron: string): string {
   switch (preset.kind) {
     case "minutes":
       return `Every ${preset.every} min`
+    case "sixHours":
+      return "Every 6 hours"
     case "hourly":
       return preset.minute === 0 ? "Hourly" : `Hourly :${String(preset.minute).padStart(2, "0")}`
     case "daily":

@@ -276,8 +276,14 @@ export function automationOwner(definition: Pick<AutomationDefinition, "to">): s
   return definition.to.startsWith("apex:") ? definition.to.slice(5) : undefined
 }
 
+/** Absent keeps the original Thread notices and failure handling. */
+export const AutomationDeliverySchema = z.enum(["silent", "inbox", "desktop"])
+export type AutomationDelivery = z.infer<typeof AutomationDeliverySchema>
+
 /** One automation as the project's file keeps it. */
 export const AutomationDefinitionSchema = z.object({
+  /** Each device owns its slots. Only the on/off switch travels. */
+  execution: z.literal("per-device").optional(),
   id: AutomationIdSchema,
   name: z.string().trim().min(1).max(120),
   /**
@@ -292,8 +298,12 @@ export const AutomationDefinitionSchema = z.object({
   triggers: z.array(AutomationTriggerSchema).max(8).default([{ kind: "manual" }]),
   gate: AutomationGateSchema.optional(),
   limits: AutomationLimitsSchema.default({ overlap: "skip", timeoutMin: 60 }),
+  notificationDelivery: AutomationDeliverySchema.optional(),
   result: AutomationResultSchema.default("report"),
-}).refine(({ address, to, start, thread, triggers, limits, gate }) => !address || (
+}).refine(({ execution, start, triggers, thread, to }) => !execution || (
+  start.place === "here" && awayOrderOf(start).every(step => step === "wait") && thread === "new" && to === "new" &&
+  triggers.every(trigger => trigger.kind === "schedule" || trigger.kind === "manual")
+), "Per-device schedules run here with no fallback, in a new Thread or by hand.").refine(({ address, to, start, thread, triggers, limits, gate }) => !address || (
   to === `apex:${address.apex}` && thread === "new" && start.place === "here" && awayOrderOf(start).every(step => step === "wait") &&
   ["ask", "plan", "chat", "deny"].includes(start.access) && !gate && limits.overlap === "skip" &&
   triggers.length > 0 && triggers.every(trigger => externalTrigger(address, trigger))
@@ -307,11 +317,13 @@ export type AutomationDefinition = z.infer<typeof AutomationDefinitionSchema>
 export const AUTOMATION_DEFINITION_GUIDE = [
   "id: lowercase letters, digits, . _ -, at most 80; name: up to 120 characters; prompt: {objective, doneWhen?: [..], boundaries?: [..], output?: what its report carries}",
   "start?: {harness?: claude|codex|cursor|grok|opencode|devin, model?, reasoning?, rule?: n, access = edits (plan|chat|ask|edits|auto|full|deny), place = here (here|cloud|device:<name>), whenAway = [devices, cloud, wait] for a create (an ordered list of devices|cloud|wait: where a run goes when its place is away; [wait] for one that reads this device's own history), workspace?: {base?, branch?, may hold {date} {time} {automation} {run}}}",
+  "execution? Set per-device to run a schedule on each device independently. Use here, queue, new and only manual or schedule triggers.",
   "thread = new (new|standing)",
   "to = new (new: a Thread of its own each run | apex:<handle>: that Apex owns it; standing, each run is a task in its Thread; new, a Fin of it | route: each run goes to the Apex that handles it, for events that vary)",
   "triggers = [{kind: manual}], up to 8: {kind: schedule, cron: five fields, timezone = UTC} | {kind: commit, branch?} | {kind: manual} | {kind: pull-checks} (checks failed on a pull request one of the person's Threads opened and that Thread is gone; theirs only, no runWhen) | {kind: github, event: release|push|pull_request|check_failed|issue_comment|issues|workflow_run, repo: owner/name} | {kind: slack, event: message|mention|reaction, channels?} | {kind: linear, event: issue_created|issue_updated|comment, team?} | {kind: sentry, event: issue_created|issue_regressed|alert, project?} | {kind: webhook, secret: its name, coalesce?: {windowS}}; all but manual and pull-checks take runWhen?: one sentence an event must meet, and the cloud's (github on) filters?: {field: value or [values]}",
   "gate?: {command: exit 0 runs, 1 skips; timeoutS = 60}",
   "limits?: {overlap = skip (skip|queue), maxRunsPerDay?, timeoutMin = 60, tokenBudget?}",
+  "notificationDelivery?: silent|inbox|desktop for findings and failures. Omit for the usual Thread notices.",
   "result = report (report|pull-request|act)",
   "address?: {service: github|linear|slack, installation, scope: repository, team or channel ID, actors: [sender IDs], apex: its Thread ID, delegates?: [Apex Thread IDs]}: takes a github issue_comment, linear comment or slack message|mention for that Apex; with it, to = apex:<apex>, thread = new, place = here, whenAway = [wait], access plan|chat|ask|deny, no gate, overlap = skip. Stable IDs only, never a credential",
   "A create turns on when the person approves it: don't propose an enable after it. startOff: true leaves it off once approved (a template, or one they turn on later).",
@@ -401,11 +413,8 @@ export const AutomationLocalSchema = z.lazy(() => z.object({
   cloudRegistered: z.boolean().optional(),
   /** Why the cloud account wouldn't register it (a repository Mako's GitHub App can't read), in its words; its row says so. */
   cloudIssue: z.string().max(1000).optional(),
-  /**
-   * What its runs keep for the next one, written by a run's agent through the `automation` tool (`memory`): what it
-   * reported, what the person dismissed. The next run reads it fenced as untrusted, with when it was written.
-   */
-  memory: z.object({ text: z.string().max(AUTOMATION_MEMORY_MAX), at: z.number() }).optional(),
+  /** Older builds kept notes inline. Preserve even overlong notes until copied to Markdown. */
+  memory: z.object({ text: z.string(), at: z.number() }).optional(),
 }))
 export type AutomationLocal = z.infer<typeof AutomationLocalSchema>
 
@@ -415,8 +424,6 @@ export const AUTOMATION_PAUSE_AFTER_FAILURES = 3
 export const AUTOMATION_QUEUE_LIMIT = 3
 /** Run records kept for each automation. */
 export const AUTOMATION_RUNS_KEPT = 100
-/** What an automation's memory holds at most, in characters: about two pages. */
-export const AUTOMATION_MEMORY_MAX = 8192
 
 /* ------------------------------------------------------------------ */
 /* runs                                                                 */
@@ -482,6 +489,9 @@ export type AutomationRunUsage = z.infer<typeof AutomationRunUsageSchema>
 
 /** One run, from its trigger to its Thread's result. */
 export const AutomationRunSchema = z.lazy(() => z.object({
+  notificationDelivery: AutomationDeliverySchema.optional(),
+  /** The first occurrence of an unchanged finding or failure, even after a restart. */
+  noticeAt: z.number().optional(),
   /** Last account revision observed here, separate from the local turn and its private result. */
   external: z.object({ request: ExternalRequestSchema, seq: z.number().int().positive(), stopSent: z.boolean().optional() }).optional(),
   /** Names the run within its automation: a schedule's slot (`2026-11-19T06:17Z`), `commit-<sha>`, `now-<key>`. */
@@ -560,6 +570,17 @@ export const AutomationRunSchema = z.lazy(() => z.object({
   }).optional(),
 }))
 export type AutomationRun = z.infer<typeof AutomationRunSchema>
+
+type NoticeRun = Pick<AutomationRun, "status" | "report" | "notificationDelivery" | "at" | "endedAt" | "noticeAt">
+
+/** Only an explicit finding or request needs a review. A failure takes precedence over a partial report. */
+export function automationNotice(run: NoticeRun): "failed" | "finished" | undefined {
+  if (run.notificationDelivery === "silent") return undefined
+  if (run.status === "failed" || run.status === "failed-to-start") return "failed"
+  if (run.notificationDelivery && run.status === "completed" && run.report?.decision === "notify" &&
+    (run.report.outcome === "findings" || run.report.outcome === "needs-you")) return "finished"
+  return undefined
+}
 
 /** Whether a run ended quiet: its agent said nothing needs the person. */
 export function runQuiet(run: Pick<AutomationRun, "status" | "report">): boolean {
@@ -676,7 +697,7 @@ export function beforeFingerprint(before: JsonValue | undefined): string | undef
 
 
 /** The parts of a definition a proposal's diff names, in the order a card shows them. */
-const AUTOMATION_DIFF_FIELDS = ["name", "prompt", "triggers", "start", "limits", "gate", "thread", "to", "address", "result"] as const
+const AUTOMATION_DIFF_FIELDS = ["name", "prompt", "triggers", "start", "limits", "gate", "thread", "to", "address", "execution", "notificationDelivery", "result"] as const
 type AutomationDiffField = (typeof AUTOMATION_DIFF_FIELDS)[number]
 
 /** One part that changes, before and after; absent on a side that doesn't have it. */

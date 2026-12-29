@@ -86,7 +86,7 @@ interface Host {
 }
 
 let hosts = 0
-interface HostOptions { open?: string[]; keys?: Record<string, string>; user?: UserAutomations; state?: string; gate?: GateOutcome }
+interface HostOptions { machineHost?: boolean; open?: string[]; keys?: Record<string, string>; user?: UserAutomations; state?: string; gate?: GateOutcome }
 function host(account: Account, name: string, options: HostOptions = {}): Host {
   hosts += 1
   const device = `00000000-0000-4000-8000-${name.toLowerCase().replace(/[^a-f0-9]/g, "").padStart(8, "0")}${String(hosts).padStart(4, "0")}`
@@ -98,6 +98,7 @@ function host(account: Account, name: string, options: HostOptions = {}): Host {
   const api = account.api(device, name)
   let cloud: AutomationCloud | undefined
   const automations = new Automations({
+    machineHost: options.machineHost === true,
     store,
     scheduler: { start: () => () => {} },
     emit: () => {},
@@ -155,6 +156,27 @@ async function slot(...all: Host[]) {
     await each.automations.tick(each.clock.now)
   }
 }
+
+await test("a per-device schedule shares the switch but runs each local slot once, even disconnected", async () => {
+  const account = new Account()
+  const daily: AutomationDefinitionInput = { ...nightly, execution: "per-device" }
+  const a = await project([daily])
+  const b = await project([daily])
+  const studio = host(account, "Studio", { open: [a] })
+  const laptop = host(account, "Laptop", { open: [b] })
+  await set(studio, a, true)
+  await laptop.cloud.sync()
+  assert.equal((await viewOf(laptop, b)).standing, "on")
+  assert.equal(account.registered.size, 0)
+  const machine = host(account, "Machine", { open: [a], machineHost: true })
+  await set(machine, a, true)
+  laptop.link.up = false
+  await slot(studio, laptop, machine)
+  assert.equal(machine.starts.length, 0)
+  await slot(laptop, studio)
+  assert.deepEqual([studio.starts.length, laptop.starts.length, account.runs.length], [1, 1, 0])
+  assert.ok([...studio.starts, ...laptop.starts].every(launch => launch.definition.start.place === "here"))
+})
 
 await test("turned on here, it's on there too, approved as it was here, and its slot runs once, where it was turned on", async () => {
   const account = new Account()

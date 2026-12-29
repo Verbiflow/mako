@@ -7,7 +7,9 @@ import { MoveIdSchema, RuntimeIdSchema } from "@mako/host/contracts/thread-execu
 import type { Actor } from "@mako/host/contracts/thread-identity"
 import { ThreadMarkChangeSchema, marksNothing } from "@mako/host/contracts/thread-marks"
 import type { HostEvent } from "@mako/host/contracts/host-events-boot"
-import { doneEndsAtWork, turnCarrier } from "@mako/host/threads/mark-methods"
+import { HostMethods } from "@mako/host/transport/methods"
+import { unwatchedWork } from "@mako/host/base/event-loop"
+import { declareThreadMarkMethods, doneEndsAtWork, turnCarrier } from "@mako/host/threads/mark-methods"
 import { ThreadOperationConflictError, ThreadStore, type JournalFacts } from "@mako/host/threads/store"
 import { HELD_BY_TABLE } from "@mako/host/threads/store-tables"
 
@@ -71,6 +73,17 @@ try {
   assert.equal(threads.markPullMerged(second.thread, pull), undefined, "a Thread already Done isn't marked again")
   assert.equal(threads.markEntry(second.thread)?.by, "person", "and keeps who marked it")
 
+  assert.equal(threads.markEntry(second.thread)?.doneRequest, undefined)
+  assert.equal(merged?.doneRequest, undefined)
+  const request = { operationId: randomUUID(), thread: second.thread, change: { status: "done" }, actor: person, humanDone: true } as const
+  const explicit = threads.markThread(request)
+  assert.ok(explicit.doneRequest)
+  assert.equal(threads.markThread(request).doneRequest, explicit.doneRequest)
+  assert.equal(threads.markThread({ ...request, operationId: randomUUID(), change: { unread: true }, humanDone: false }).doneRequest, explicit.doneRequest)
+  threads.workStarted(second.thread)
+  assert.equal(threads.markThread(request).doneRequest, undefined, "replay never resurrects a cancelled request")
+  threads.markThread({ ...request, operationId: randomUUID(), humanDone: false, change: { status: "done", unread: false } })
+
   // Work that starts in a Done Thread ends its Done (the person's report, 2026-12-08: a merged Thread resumed with a
   // message stayed under "1 done" with its spinner going).
   const told: HostEvent[] = []
@@ -112,6 +125,18 @@ try {
   const cleared = threads.markThread({ operationId: randomUUID(), thread: first.thread, change: { status: null }, actor: person })
   assert.deepEqual([cleared.status, cleared.statusAt, cleared.by], [null, null, null], "No status clears it")
 
+  const methods = new HostMethods({ fixtureDesk: false, route: async () => ({ handled: false }), presentHistory: value => value,
+    breadcrumb: () => {}, declaring: async () => {}, work: unwatchedWork })
+  declareThreadMarkMethods(methods, { ...marks, review: () => assert.fail("unexpected review") })
+  const direct = async (client: string, socket?: { sessionProof: string }) => {
+    await methods.invoke("mako:thread-mark", [randomUUID(), second.thread, { status: "done", humanDone: true }], client, false, undefined, socket)
+    return threads.markEntry(second.thread)?.doneRequest
+  }
+  assert.equal(await direct("app", { sessionProof: "fixture" }), undefined, "agent channels cannot authorize retirement")
+  assert.equal(await direct("gateway:web:share-reader"), undefined, "shared links cannot mark for retirement")
+  assert.ok(await direct("gateway:web:fixture"))
+  const restart = await direct("app")
+  assert.ok(restart)
   const report = threads.marksOf([first.thread, second.thread])
   assert.equal(report.has(first.thread), false, "a report's Threads that mark nothing say nothing")
   assert.equal(report.get(second.thread)?.status, "done")
@@ -120,6 +145,7 @@ try {
 
   const reopened = new ThreadStore(path, { now })
   assert.equal(reopened.markEntry(second.thread)?.status, "done", "the marks outlive the store's closing")
+  assert.deepEqual(reopened.doneRequests().map(mark => mark.doneRequest), [restart])
   const move = MoveIdSchema.parse(randomUUID())
   reopened.beginMove({ move, thread: second.thread, target: { kind: "cloud", runtime: RuntimeIdSchema.parse(randomUUID()) }, actor: reopened.person() })
   const markHere = () => reopened.markThread({ operationId: randomUUID(), thread: second.thread, change: { status: "done" }, actor: reopened.person() })

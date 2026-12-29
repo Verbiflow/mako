@@ -355,3 +355,23 @@ started again as Node, so each pays for a runtime (60–90 MB) before it does
 anything; that, not their work, is most of the host's share. The watcher and
 the Git helper exiting when idle is separate work in progress. The catalog
 reader, and Electron's own processes, would remain.
+
+## Storage retirement
+
+For each checkout, scratch or app data folder, the host runs `mako-windows tree-use <folder>`.
+On a fixed NTFS drive the helper opens each directory and file for inspection and asks
+`NtQueryInformationFile` for `FileProcessIdsUsingFileInformation`. A sharing violation or
+another process, including the host, keeps the tree. The helper must see its own process on
+each object. It neither changes paths nor closes anyone else's handles.
+
+A missing or older helper, an incomplete reply, a timeout, an unsupported volume, an unreadable
+entry, a reparse point, an alternate data stream or a structural change leaves the tree unverified.
+NTFS can report a delayed last write on a newly created file. For that signal alone the helper
+checks the entire pinned tree once more. Every entry must match the first walk by identity,
+size and timestamps, and the second walk must see no further change. Only a complete
+`clear` followed by `done` passes. A result covers one tree at inspection time. It cannot prevent
+a later open. Retirement checks the holding path afresh and keeps the existing ownership, activity
+and file identity checks.
+
+Run `node scripts/build-windows-helper.mjs --require` then `node scripts/test-windows-tree-use.mjs`
+on Windows. `npx tsx scripts/test-open-tree.ts` checks the reply and preview rules on any platform.

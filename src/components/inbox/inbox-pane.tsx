@@ -1,9 +1,12 @@
+import { inTidyInbox } from "@/lib/tidy-selection"
 import { personNow } from "@/state/screen-origin"
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { threadName } from "@mako/host/contracts/thread-names"
 import { byCause, type InboxRow } from "@/components/inbox/inbox-causes"
 import { AskRow, AutomationFailRow, ClusterRow, DescriptionProposalRow, PlanRow, ReadRow } from "@/components/inbox/inbox-rows"
-import { ListPage, ListSection } from "@/components/ui/list"
+import { TidyDesk } from "./tidy-desk"
+import { useTidyProposals } from "@/state/tidy"
+import { ListPage, ListRow, ListSection } from "@/components/ui/list"
 import { useListKeys, walkedRows } from "@/components/ui/use-list-keys"
 import { harnessLabel, useHarnessIdentity } from "@/lib/harness-label"
 import type { ThreadRef } from "@/lib/types"
@@ -11,7 +14,7 @@ import { everyWhileShown } from "@/lib/window-shown"
 import { acp } from "@/state/acp"
 import { planKey, useApexList, useApexPlanAsks, type PlanAsk } from "@/state/apexes"
 import type { ApexEntry } from "@mako/host/contracts/apexes"
-import { useAutomations } from "@/state/automations"
+import { unreadAutomation, useAutomations } from "@/state/automations"
 import { showAutomation } from "@/state/automations-view"
 import { forgetRead, readToday, useInboxRead, type ReadEntry } from "@/state/inbox-read"
 import { inboxListStore, useInboxList } from "@/state/inbox-view"
@@ -45,13 +48,13 @@ function useMinute(): number {
   return now
 }
 
-/** An automation whose newest run failed since Automations was last opened, as a line to read. */
+/** An automation with a new finding or failure, as a line to read. */
 interface FailedAutomation {
   key: string
   project: string
   id: string
   name: string
-  why?: string
+  kind: "failed" | "finished"
   at: number
 }
 
@@ -62,11 +65,9 @@ function useFailedAutomations(): FailedAutomation[] {
     () =>
       projects.flatMap((reading) =>
         reading.automations.flatMap((view) => {
-          const run = view.lastRun
-          if (!run || (run.status !== "failed" && run.status !== "failed-to-start")) return []
-          const at = run.endedAt ?? run.at
-          if (at <= seenAt) return []
-          return [{ key: `automation:${view.project}#${view.definition.id}`, project: view.project, id: view.definition.id, name: view.definition.name, ...(run.why && { why: run.why }), at }]
+          const notice = unreadAutomation(view.lastRun, seenAt)
+          if (!notice) return []
+          return [{ key: `automation:${view.project}#${view.definition.id}`, project: view.project, id: view.definition.id, name: view.definition.name, ...notice }]
         })
       ),
     [projects, seenAt]
@@ -91,8 +92,8 @@ function useReadToday(toRead: readonly ReadInboxItem[], now: number): TodayItem[
   }, [entries, refs, toRead, now, titleOf])
 }
 
-function summary(asks: number, toRead: number): string {
-  const parts = [asks ? `${asks} need${asks === 1 ? "s" : ""} you` : undefined, toRead ? `${toRead} to read` : undefined].filter(Boolean)
+function summary(asks: number, toRead: number, proposed: number): string {
+  const parts = [asks ? `${asks} need${asks === 1 ? "s" : ""} you` : undefined, toRead ? `${toRead} to read` : undefined, proposed ? `${proposed} proposed` : undefined].filter(Boolean)
   return parts.length ? parts.join(" · ") : "Nothing waits on you"
 }
 
@@ -107,6 +108,9 @@ export function InboxPane() {
   const now = useMinute()
   const planAsks = useApexPlanAsks()
   const failedAutomations = useFailedAutomations()
+  const tidy = useTidyProposals().filter(inTidyInbox)
+  const [reviewing, setReviewing] = useState(false)
+  const showTidy = reviewing || tidy.length > 0
   const clusters = useRouting((state) => state.clusters)
   const suggestions = useRouting((state) => state.suggestions)
   const proposing = useApexList().filter((apex) => apex.proposed)
@@ -162,6 +166,7 @@ export function InboxPane() {
     onSelect: select,
     onBack: () => inboxView.close(),
     onOpen: (key) => {
+      if (key === "tidy") return root.current?.querySelector<HTMLButtonElement>("[data-tidy-review]")?.click()
       const ask = asks.get(key)
       const item = ask?.kind === "cause" ? ask.members[0] : (ask ?? reads.get(key))
       if (item) return openInboxItem(item)
@@ -208,11 +213,11 @@ export function InboxPane() {
 
   const needs = inboxCount(model, planAsks)
   const toRead = model.toRead.length + failedAutomations.length
-  const proposed = clusters.length + proposing.length + suggestions.leads.length + suggestions.splits.length
+  const proposed = Number(showTidy) + clusters.length + proposing.length + suggestions.leads.length + suggestions.splits.length
   const empty = !needs && !toRead && !today.length && !proposed
   return (
     <section data-inbox aria-label="Inbox" className="absolute inset-0 z-30 flex min-h-0 flex-col bg-surface">
-      <ListPage scrollRef={root} title="Inbox" summary={<span data-inbox-summary>{summary(needs, toRead)}</span>} summaryTone={needs ? "attention" : "faint"}>
+      <ListPage scrollRef={root} title="Inbox" summary={<span data-inbox-summary>{summary(needs, toRead, proposed)}</span>} summaryTone={needs ? "attention" : "faint"}>
         {empty ? (
           <p data-inbox-empty className="pt-24 text-center text-ui text-faint">
             Nothing needs you
@@ -230,6 +235,11 @@ export function InboxPane() {
         ) : null}
         {proposed ? (
           <ListSection label="Proposed" count={proposed} data-inbox-section="proposed">
+            {showTidy ? (
+              <ListRow rowKey="tidy" data-inbox-item="tidy" selected={selected === "tidy"} onFocus={() => select("tidy")}>
+                <TidyDesk proposals={tidy} onOpenChange={setReviewing} />
+              </ListRow>
+            ) : null}
             {proposing.map((apex) => (
               <DescriptionProposalRow key={apex.thread} apex={apex} selected={selected === `described:${apex.thread}`} onSelect={select} onOpen={() => openApexOverview(apex)} />
             ))}
@@ -247,7 +257,7 @@ export function InboxPane() {
         {toRead ? (
           <ListSection label="To read" count={toRead} data-inbox-section="read">
             {failedAutomations.map((each) => (
-              <AutomationFailRow key={each.key} rowKey={each.key} name={each.name} why={each.why} at={each.at} selected={selected === each.key} onSelect={select} onOpen={() => openAutomation(each)} />
+              <AutomationFailRow key={each.key} rowKey={each.key} name={each.name} kind={each.kind} at={each.at} selected={selected === each.key} onSelect={select} onOpen={() => openAutomation(each)} />
             ))}
             {model.toRead.map((item) => (
               <ReadRow key={item.key} item={item} selected={selected === item.key} onSelect={select} onSettle={() => settle(item.key)} />

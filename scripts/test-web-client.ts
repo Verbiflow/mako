@@ -3065,7 +3065,7 @@ test("a phone's held row asks the Thread's owner for its marks, and opening one 
   const { markDone } = await import("../src/web-client/thread-marks")
   const { paletteThreads } = await import("../src/web-client/palette-threads")
   await markDone(client, thread(810))
-  assert.deepEqual(calls.at(-1)?.args[2], { status: "done", unread: false }, "one swipe sets Done and reads it")
+  assert.deepEqual(calls.at(-1)?.args[2], { status: "done", unread: false, humanDone: true }, "one swipe sets Done and reads it")
   const [result] = paletteThreads([thread(810)], each => shownMarks(each, askedMarksStore.get()).workStatus === "done")
   assert.equal(result?.queryOnly, true, "the phone finds Done only on an explicit search")
   assert.match(result?.meta ?? "", /Done/)
@@ -3245,4 +3245,35 @@ test("a phone's Needs you answers in one tap only what one tap answers, and open
     { id: "d", waitingFor: "approval", activityAt: 3 },
   ] as never[]
   assert.deepEqual(needsYouOrder(waiting).map((thread: { id: string }) => thread.id), ["c", "d", "b", "a"], "approvals, then questions, then the rest; the newest first, the one whose notice brought the person here")
+})
+
+test("Tidy on the phone sends only live device decisions and binds Undo to the original account", async t => {
+  const before = accountListStore.get()
+  t.after(() => accountListStore.set(before))
+  const { reviewOnOwner } = await import("../src/web-client/review-on-owner")
+  const account = uuid(8)
+  const proposal = { thread: uuid(100), id: uuid(140), activity: 1, createdAt: 2, reason: "The requested answer was delivered." } as const
+  const device = row(7, { runsOn: { kind: "device", deviceId: STUDIO }, tidy: proposal })
+  const listed = (item: ListedSession) => foldThreads({ rows: [item], devices, quiet: new Map(), waiting: new Map(), archived: [] }).threads[0]?.tidy
+  assert.equal(listed(device), proposal)
+  assert.equal(listed(row(8, { tidy: proposal })), undefined)
+  assert.equal(listed({ ...device, tidy: { ...proposal, notificationDelivery: "silent" } }), undefined)
+  assert.equal(listed({ ...device, workStatus: "done" }), undefined)
+  const calls: unknown[] = []
+  const client = Object.assign(Object.create(WebClient.prototype), { conversations: async () => ({
+    call: async (conversation: string, channel: string, args: unknown[]) => {
+      calls.push([conversation, channel, args[1], args[2]])
+      return { thread: proposal.thread, status: "done", by: "person", doneRequest: uuid(123) }
+    },
+  }) })
+  const review = reviewOnOwner(client, account)
+  accountListStore.set({ phase: "live", accountId: account, rows: [device], quiet: new Map([[STUDIO, at(0)]]) })
+  assert.equal((await review([proposal], "approve")).unconfirmed, 1)
+  accountListStore.set({ quiet: new Map() })
+  assert.equal((await review([{ ...proposal, id: uuid(141) }], "approve")).unconfirmed, 1)
+  const result = await review([proposal], "approve")
+  assert.equal(result.confirmed, 1)
+  accountListStore.set({ accountId: uuid(9) })
+  assert.equal(await result.undo?.(), 0)
+  assert.deepEqual(calls, [["c7", "mako:thread-mark", proposal.thread, { review: { id: proposal.id, action: "approve" } }]])
 })

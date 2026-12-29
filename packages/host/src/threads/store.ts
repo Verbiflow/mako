@@ -1,3 +1,5 @@
+import { canSuggest, checkReview, proposed, readTidy, saveTidy } from "./tidy-store.js"
+import type { TidyProposal, TidyReview } from "../contracts/tidy.js"
 import type { AgentsAnswered } from "../contracts/agent-tools.js"
 import { TurnWaitSchema, type TurnWait, type TurnWaitCancel, type TurnWaitMet } from "../contracts/turn-waits.js"
 import { ApiRunBoundSchema, type ApiRunBound } from "@mako/protocol/device-runs"
@@ -330,6 +332,8 @@ const WaitStartSchema = z.lazy(() => z.object({
   jobs: JsonText.pipe(z.array(z.object({ job: z.string(), device: z.string().optional() }))),
   answer: JsonText.pipe(z.object({ outcome: z.literal("already-done"), met: z.array(z.string()), next: z.string() })).nullable(),
 }))
+const DoneRequestSchema = z.uuidv4()
+const MarkReceipt = z.lazy(() => z.object({ thread: ThreadIdSchema }))
 const ArrivedOwnersSchema = z.lazy(() => JsonText.pipe(z.tuple([z.number().int(), z.string()])))
 const ArrivedHandoffSchema = z.lazy(() => JsonText.pipe(HandoffSchema))
 /**
@@ -3190,31 +3194,104 @@ export class ThreadStore {
     return [...found.values()]
   }
 
+  /** An older host may have made the store opened by a read-only desk. */
+  private markRows(): string {
+    return this.writable || this.sql("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'thread_tidy'").get()
+      ? "SELECT m.*, t.record AS proposal FROM thread_marks m LEFT JOIN thread_tidy t ON t.thread_id = m.thread_id AND t.pending = 1"
+      : "SELECT m.* FROM thread_marks m"
+  }
+
   /** Every Thread the person marked, following merges into the Thread that stands. */
   marks(): ThreadMarkEntry[] {
     const found = new Map<string, ThreadMarkEntry>()
-    for (const row of this.sql("SELECT thread_id, status, status_at, status_by, unread_at FROM thread_marks ORDER BY updated_at").all()) {
+    for (const row of this.sql(this.markRows() + " ORDER BY updated_at").all()) {
       const parsed = MarkRowSchema.parse(row)
       const thread = this.thread(ThreadIdSchema.parse(parsed.thread_id))
       if (!thread || !thread.sessions.every(session => this.executionState(session).state === "here")) continue
       const entry = markEntry(thread.id, parsed)
-      if (entry.status !== null || entry.unreadAt !== null) found.set(thread.id, entry)
+      const tidy = proposed(row.proposal)
+      if (tidy?.thread === thread.id && !entry.status && !entry.unreadAt) entry.tidy = tidy
+      if (entry.tidy || entry.status !== null || entry.unreadAt !== null) found.set(thread.id, entry)
     }
     return [...found.values()]
+  }
+
+  /** Startup takes only explicit outstanding requests, never a sweep over workflow statuses. */
+  doneRequests(): ThreadMarkEntry[] {
+    const requests: ThreadMarkEntry[] = []
+    for (const row of this.sql("SELECT thread_id, status, status_at, status_by, unread_at FROM thread_marks WHERE status = 'done' AND status_by GLOB 'person:*'").all()) {
+      const mark = MarkRowSchema.parse(row)
+      requests.push(markEntry(mark.thread_id, mark))
+    }
+    return requests
   }
 
   /** One Thread's marks, following merges; an entry of nulls when it has none. */
   markEntry(id: ThreadId): ThreadMarkEntry | undefined {
     const thread = this.thread(id)
     if (!thread || !thread.sessions.every(session => this.executionState(session).state === "here")) return undefined
-    const row = this.sql("SELECT thread_id, status, status_at, status_by, unread_at FROM thread_marks WHERE thread_id = ?").get(thread.id)
-    return row ? markEntry(thread.id, MarkRowSchema.parse(row)) : { thread: thread.id, status: null, statusAt: null, by: null, unreadAt: null }
+    const row = this.sql(this.markRows() + " WHERE m.thread_id = ?").get(thread.id)
+    const entry = row ? markEntry(thread.id, MarkRowSchema.parse(row)) : { thread: thread.id, status: null, statusAt: null, by: null, unreadAt: null }
+    const tidy = proposed(row?.proposal)
+    return tidy && !entry.status && !entry.unreadAt ? { ...entry, tidy } : entry
+  }
+
+  canSuggest(thread: ThreadId, stamp: string): boolean {
+    return canSuggest(readTidy(text => this.sql(text), thread), stamp, this.now())
+  }
+
+  propose(thread: ThreadId, stamp: string, activity: number, reason: TidyProposal["reason"], notificationDelivery?: TidyProposal["notificationDelivery"]): ThreadMarkEntry | undefined {
+    return this.write(() => {
+      const mark = this.markEntry(thread)
+      if (this.self.kind !== "device" || mark?.thread !== thread || mark.status || mark.unreadAt !== null ||
+          !this.canSuggest(thread, stamp)) return
+      const at = this.now()
+      this.sql("INSERT OR IGNORE INTO thread_marks (thread_id, updated_at) VALUES (?, ?)").run(thread, at)
+      const proposal = { id: randomUUID(), thread, activity, reason, createdAt: at, ...(notificationDelivery && { notificationDelivery }) }
+      saveTidy(text => this.sql(text), { proposal, stamp, decision: "pending", doneAt: null, at })
+      return { ...mark, tidy: proposal }
+    })
+  }
+
+  reviewTidy(thread: ThreadId, review: TidyReview, operationId: string, current: () => string | undefined): ThreadMarkEntry {
+    return this.write(() => {
+      const actor = this.person()
+      const sql = (text: string) => this.sql(text)
+      this.receipt(operationId, "review-tidy", { thread, marks: review.action + ":" + review.id }, actor, () => {
+        const before = this.markEntry(thread)
+        if (this.self.kind !== "device" || before?.thread !== thread || before.unreadAt !== null ||
+            (review.action === "undo" ? before.status !== "done" || before.by !== "person" : before.status !== null))
+          throw new Error("This Thread changed. Review its status again.")
+        const row = checkReview(readTidy(sql, thread), review, current(), before.statusAt)
+        let doneAt = null
+        if (review.action === "approve" || review.action === "undo") {
+          const approve = review.action === "approve"
+          const change: ThreadMarkChange = { status: approve ? "done" : null }
+          const input = { thread, actor, operationId: randomUUID(), change, humanDone: approve }
+          doneAt = this.markThread(input).statusAt
+        }
+        saveTidy(sql, { ...row, decision: review.action, at: this.now(), doneAt })
+        return { thread, id: review.id, action: review.action, reason: row.proposal.reason }
+      }, MarkReceipt)
+      const entry = this.markEntry(thread)
+      if (!entry) throw new Error("That Thread no longer exists")
+      return entry
+    })
+  }
+
+  private closeSuggestion(thread: ThreadId, reopen: boolean): void {
+    const sql = (text: string) => this.sql(text)
+    if (reopen) return saveTidy(sql, { thread, decision: "reopen", at: this.now() })
+    const row = readTidy(sql, thread)
+    if (row?.decision === "pending" || row?.decision === "approve")
+      saveTidy(sql, { ...row, decision: row.decision === "approve" ? "reopen" : "dismiss", at: this.now() })
   }
 
   /** The person's change to a Thread's marks; a repeat of `operationId` changes nothing again. */
-  markThread(input: { operationId: string; thread: ThreadId; change: ThreadMarkChange; actor: Actor }): ThreadMarkEntry {
+  markThread(input: { operationId: string; thread: ThreadId; change: ThreadMarkChange; humanDone?: boolean; actor: Actor }): ThreadMarkEntry {
     return this.write(() => {
-      const marked = this.receipt(input.operationId, "mark-thread", { thread: input.thread, marks: [input.change.status === undefined ? "" : `status:${input.change.status}`, input.change.unread === undefined ? "" : `unread:${input.change.unread}`].filter(Boolean).join(" ") }, input.actor, () => {
+      const explicit = input.humanDone && input.change.status === "done" && input.actor.kind === "person"
+      const marked = this.receipt(input.operationId, "mark-thread", { thread: input.thread, ...(explicit && { humanDone: true }), marks: [input.change.status === undefined ? "" : `status:${input.change.status}`, input.change.unread === undefined ? "" : `unread:${input.change.unread}`].filter(Boolean).join(" ") }, input.actor, () => {
         const thread = this.thread(input.thread)
         if (!thread) throw new Error("That Thread no longer exists")
         // An old journal can survive a transfer or withdrawal. Its existence cannot authorize cleanup here.
@@ -3222,13 +3299,15 @@ export class ThreadStore {
           throw new Error("This Thread moved. Open it on its current computer to change its status.")
         const now = this.now()
         this.sql("INSERT OR IGNORE INTO thread_marks (thread_id, updated_at) VALUES (?, ?)").run(thread.id, now)
+        if (input.change.status !== undefined || input.change.unread)
+          this.closeSuggestion(thread.id, input.change.status !== undefined && input.change.status !== "done" && this.markEntry(thread.id)?.status === "done")
         if (input.change.status !== undefined)
           this.sql("UPDATE thread_marks SET status = ?, status_at = ?, status_by = ?, updated_at = ? WHERE thread_id = ?")
-            .run(input.change.status, input.change.status === null ? null : now, input.change.status === null ? null : "person", now, thread.id)
+            .run(input.change.status, input.change.status === null ? null : now, input.change.status === null ? null : explicit ? `person:${randomUUID()}` : "person", now, thread.id)
         if (input.change.unread !== undefined)
           this.sql("UPDATE thread_marks SET unread_at = ?, updated_at = ? WHERE thread_id = ?").run(input.change.unread ? now : null, now, thread.id)
         return { thread: thread.id }
-      }, z.object({ thread: ThreadIdSchema }))
+      }, MarkReceipt)
       const entry = this.markEntry(marked.thread)
       if (!entry) throw new Error("That Thread no longer exists")
       return entry
@@ -3268,7 +3347,10 @@ export class ThreadStore {
       if (!thread) return undefined
       const changed = this.sql("UPDATE thread_marks SET status = NULL, status_at = NULL, status_by = NULL, updated_at = ? WHERE thread_id = ? AND status = 'done'")
         .run(this.now(), thread.id)
-      return changed.changes ? this.markEntry(thread.id) : undefined
+      if (changed.changes) this.closeSuggestion(thread.id, true)
+      else if (this.markEntry(thread.id)?.tidy) this.closeSuggestion(thread.id, false)
+      else return
+      return this.markEntry(thread.id)
     })
   }
 
@@ -3956,7 +4038,7 @@ export class ThreadStore {
           title_revision = title_revision + 1, revision = revision + 1, ${TITLE_SETTLED} WHERE id = ?`)
           .run(title, input.original?.trim() || null, thread.id)
         return { thread: thread.id }
-      }, z.object({ thread: ThreadIdSchema }))
+      }, MarkReceipt)
       const renamed = this.thread(input.thread)
       if (!renamed) throw new Error("That Thread no longer exists")
       return renamed
@@ -3972,7 +4054,7 @@ export class ThreadStore {
         this.sql(`UPDATE threads SET title = NULL, title_source = NULL, title_revision = title_revision + 1,
           revision = revision + 1, ${TITLE_SETTLED} WHERE id = ?`).run(thread.id)
         return { thread: thread.id }
-      }, z.object({ thread: ThreadIdSchema }))
+      }, MarkReceipt)
       return this.titleEntry(cleared.thread) ?? { thread: cleared.thread, title: null }
     })
   }
@@ -5859,6 +5941,8 @@ function markEntry(thread: string, row: z.infer<typeof MarkRowSchema>): ThreadMa
     thread,
     status: status.success ? status.data : null,
     statusAt: status.success ? row.status_at : null,
+    // Older hosts read an unfamiliar author as the person. Replacing the status always clears the request too.
+    ...(row.status === "done" && row.status_by?.startsWith("person:") && { doneRequest: DoneRequestSchema.parse(row.status_by.slice(7)) }),
     by: status.success ? (row.status_by === "pull" || row.status_by === "issue" ? row.status_by : "person") : null,
     unreadAt: row.unread_at,
   }

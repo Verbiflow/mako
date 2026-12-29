@@ -1,4 +1,6 @@
 import { marksNothing, type ThreadMarkChange, type ThreadMarkEntry, type WorkStatus } from "@mako/host/contracts/thread-marks"
+import { announceAutomationInbox } from "@/state/notifications"
+import { TidyNoticeGroup } from "@/state/tidy-notices"
 import { toast } from "sonner"
 import { getMako, hasBridge } from "@/lib/bridge"
 import { createHook, createStore } from "@/state/store"
@@ -16,10 +18,11 @@ export const threadMarksStore = createStore<ThreadMarksState>({ byThread: {} })
 export const useThreadMarks = createHook(threadMarksStore)
 
 /** Changes told while the whole set is loading, applied over it once it arrives. */
-let told: ThreadMarkEntry[] | null = null
+let loading: { changes: ThreadMarkEntry[]; reports: ThreadMarkEntry[] } | undefined
+const tidyNotices = new TidyNoticeGroup()
 
 function sameMark(current: ThreadMarkEntry, entry: ThreadMarkEntry): boolean {
-  return current.status === entry.status && current.statusAt === entry.statusAt && current.unreadAt === entry.unreadAt && current.by === entry.by
+  return current.tidy?.id === entry.tidy?.id && current.doneRequest === entry.doneRequest && current.status === entry.status && current.statusAt === entry.statusAt && current.unreadAt === entry.unreadAt && current.by === entry.by
 }
 
 function merge(byThread: Readonly<Record<string, ThreadMarkEntry>>, entries: readonly ThreadMarkEntry[]): Readonly<Record<string, ThreadMarkEntry>> {
@@ -54,22 +57,35 @@ export function applyThreadMarks(entries: readonly ThreadMarkEntry[]): void {
     pending.delete(entry.thread)
   }
   showMarks(entries)
+  if (loading) loading.reports.push(...entries)
+  else announceReports(entries)
+}
+
+function announceReports(entries: readonly ThreadMarkEntry[]): void {
+  const marker = tidyNotices.update(entries)
+  if (marker) announceAutomationInbox("finished", marker)
 }
 
 function showMarks(entries: readonly ThreadMarkEntry[]): void {
-  told?.push(...entries)
+  loading?.changes.push(...entries)
   threadMarksStore.set((state) => ({ byThread: merge(state.byThread, entries) }))
 }
 
 export async function loadThreadMarks(): Promise<void> {
   if (!hasBridge()) return
-  told = []
+  const read = { changes: [], reports: [] }
+  loading = read
   try {
     const all = await getMako().threadMarks()
-    const late = told
-    threadMarksStore.set({ byThread: merge(merge({}, all), late) })
+    if (loading !== read) return
+    // Only the snapshot is history. Owner reports can arrive between the read and its reply.
+    tidyNotices.hydrate(all)
+    threadMarksStore.set({ byThread: merge(merge({}, all), read.changes) })
   } finally {
-    told = null
+    if (loading === read) {
+      loading = undefined
+      announceReports(read.reports)
+    }
   }
 }
 
@@ -107,7 +123,7 @@ export async function writeMarks(threads: readonly string[], change: ThreadMarkC
     pending.set(thread, held)
     return held
   })
-  const results = await Promise.allSettled(ids.map((thread) => getMako().markThread(crypto.randomUUID(), thread, change)))
+  const results = await Promise.allSettled(ids.map((thread) => getMako().markThread(crypto.randomUUID(), thread, change.status === "done" ? { ...change, humanDone: true } : change)))
   const failed: PromiseRejectedResult[] = []
   const settled: ThreadMarkEntry[] = []
   for (const [index, result] of results.entries()) {

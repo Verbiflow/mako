@@ -387,6 +387,16 @@ export function mockAutomations(emit: (event: HostEvent) => void) {
       const approvedAs = held.paused?.kind === "changed" ? { ...each, prompt: { ...each.prompt, objective: "Check the docs' links once a week and list the broken ones." } } : each
       locals.set(each.id, { ...held, approved: automationFingerprint(approvedAs), approvedDefinition: json(approvedAs) })
     }
+  if (new URLSearchParams(globalThis.location?.search).has("tidy")) {
+    definitions[USER_AUTOMATIONS]!.push(definition({
+      id: "tidy-finished-work",
+      name: "Tidy finished work",
+      prompt: { objective: "Review quiet Threads on this device." },
+      start: { access: "chat", place: "here", whenAway: "queue" },
+      triggers: [{ kind: "schedule", cron: "30 */6 * * *", timezone: "Europe/Berlin" }],
+    }))
+    locals.set("tidy-finished-work", local({ enabled: false }))
+  }
   const runs = seedRuns()
   const proposals = proposalsSeed()
   let elsewhere: AutomationElsewhere[] = [{ key: "device:studio/4f1c", id: "photo-backup", name: "Check the photo backup", on: true, home: "Studio" }]
