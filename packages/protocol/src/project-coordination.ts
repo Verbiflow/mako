@@ -26,22 +26,36 @@ export const ProjectStateSchema = z.strictObject({
   decisions: z.array(z.strictObject({ ...stamp, ...decision, version })).max(512),
 })
 // Project the authority's public result only. Its policy and dispatch ownership stay there.
-const commit = z.string().regex(/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/)
-const queueId = z.string().min(1).max(200)
-export const ProjectQueueSchema = z.object({
-  destination: z.string().min(1).max(512),
-  revision: commit,
+export const IntegrationCommitSchema = z.string().regex(/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/)
+export const IntegrationKeySchema = z.string().min(1).max(200)
+export const IntegrationChangeSchema = z.object({
+  id: IntegrationKeySchema,
+  head: IntegrationCommitSchema,
+  dependencies: z.array(IntegrationKeySchema),
+  core: z.boolean(),
+  pull: z.number().int().positive().optional(),
+})
+
+export const IntegrationHistorySchema = z.object({
   attempts: z.array(z.object({
-    batch: z.uuid(), base: commit, ids: z.array(queueId), candidate: commit.optional(),
-    result: z.enum(["pass", "fail", "conflict"]),
+    batch: z.uuid(), base: IntegrationCommitSchema, ids: z.array(IntegrationKeySchema),
+    candidate: IntegrationCommitSchema.optional(), result: z.enum(["pass", "fail", "conflict"]),
+  })).default([]),
+  changes: z.array(IntegrationChangeSchema.extend({
+    status: z.enum(["queued", "landed", "failed", "interaction", "blocked"]), commit: IntegrationCommitSchema.optional(),
   })),
-  changes: z.array(z.object({
-    id: queueId, head: commit, status: z.enum(["queued", "landed", "failed", "interaction", "blocked"]),
-    commit: commit.optional(), pull: z.number().int().positive().optional(),
-  })),
-  active: z.object({
-    phase: z.enum(["testing", "dispatch", "platform"]), base: commit, ids: z.array(queueId), candidate: commit.optional(),
-  }).optional(),
+})
+
+export const IntegrationActivitySchema = z.object({
+  batch: z.uuid(), base: IntegrationCommitSchema, ids: z.array(IntegrationKeySchema),
+  phase: z.enum(["testing", "dispatch", "platform"]), candidate: IntegrationCommitSchema.optional(),
+})
+
+export const ProjectQueueSchema = IntegrationHistorySchema.extend({
+  changes: z.array(IntegrationHistorySchema.shape.changes.element.omit({ dependencies: true, core: true })),
+  destination: IntegrationKeySchema,
+  revision: IntegrationCommitSchema,
+  active: IntegrationActivitySchema.omit({ batch: true }).optional(),
 })
 export type ProjectQueue = z.infer<typeof ProjectQueueSchema>
 
