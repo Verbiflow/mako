@@ -86,10 +86,14 @@ function Review({ rows, decide, preview }: Props) {
   useEffect(() => {
     if (!preview || !subjects.length || (result && result.action !== "approve")) return
     let active = true
-    void preview(subjects.map(row => row.thread)).then(
-      value => { if (active) setReading({ rows: subjects, data: value }) },
-      () => { if (active) setReading({ rows: subjects, data: null }) },
-    )
+    // Strict Mode immediately discards its first effect. Only the surviving review starts a file walk.
+    queueMicrotask(() => {
+      if (!active) return
+      void preview(subjects.map(row => row.thread)).then(
+        value => { if (active) setReading({ rows: subjects, data: value }) },
+        () => { if (active) setReading({ rows: subjects, data: null }) },
+      )
+    })
     return () => { active = false }
   }, [subjects, preview, result, revision])
 

@@ -34,3 +34,12 @@ test("offline rows never become unintentional dismissals or approvals on reconne
   assert.equal(reconnected.stale.size, rows.length)
   assert.deepEqual([...reconnected.checked, ...reconnected.unchecked], [])
 })
+
+test("refresh keeps choices by suggestion ID while the owner list changes order", () => {
+  const checked = toggleReview(rows, selected, "two")
+  const changed = rows.map(row => row.id === "four" ? { ...row, blocked: "Device offline" } : row).reverse()
+  const review = reviewSelection(rows, changed, checked)
+  assert.deepEqual(review.checked.map(row => row.id), ["one", "three"])
+  assert.deepEqual(review.unchecked.map(row => row.id), ["two"])
+  assert.equal(review.blocked.get("four"), "Device offline")
+})
