@@ -5,7 +5,7 @@ import { readPower } from "./base/power.js"
 import { ThreadIdSchema, type ThreadId } from "./contracts/thread-identity.js"
 import { hostLog, hostWarn } from "./base/host-log.js"
 import { HostWarmer, PinnedBuilds, warmPieces } from "./harnesses/index.js"
-import { WatchReadings, threadArchived, DEFAULT_WORKTREE_RETENTION } from "./workspaces/index.js"
+import { WatchReadings, threadArchived, sessionRetentionDays } from "./workspaces/index.js"
 import { type MachineGatewayLink, declareUsageMethods, declareStorageMethods, declareFootprintMethods, LeftoverFiles, MakoStorage, ColdRecords, RecordRepacks, UpdateBuildCopies, UsageDigestUpload, digestFollowsReadings } from "./usage/index.js"
 import { PreferenceStore, FinDefaultsStore } from "./harnesses/index.js"
 import type { HostEvent } from "./contracts/host-events-boot.js"
@@ -128,13 +128,14 @@ export function openUsage({ providerHost, finDefaults, environment, late, shell,
   // While another device shows the account's usage, what this host reads reaches the account within seconds, and a
   // round read for its look at once.
   digestFollowsReadings(usageDigest, { onChange: (listener) => providerHost.accounts.usage.onChange(listener), onShownRound: (listener) => providerHost.accounts.onShownRound(listener) }, harnesses.usageViewers)
+  const hotDays = sessionRetentionDays(workspaces.retention)
   // Only an enrolled desktop can verify its quiet Sessions for local cleanup.
   const coldRecords = fixtureDesk || config.machineAgentFd !== undefined ? null : new ColdRecords({
     unavailable: async () => {
       const blocked = late.cloud?.cloudBlocked ? await late.cloud.cloudBlocked().catch(() => "signed-out" as const) : "signed-out"
       return blocked === "no-cloud" ? "Cold Threads' records go to your Mako cloud on the cloud plan." : blocked ? localWords("This Mac isn't signed in to the Mako cloud.") : undefined
     },
-    hotDays: async () => (await workspaces.retention?.settings().catch(() => undefined))?.days ?? DEFAULT_WORKTREE_RETENTION.days,
+    hotDays,
     sessions: () => catalog.retentionRows().map(ref => ({
       harness: ref.harness, path: ref.path, thread: ref.threadId, nativeId: ref.nativeId, updatedAt: ref.updatedAt,
       archived: !!((ref.archived && !ref.cold) || ref.copyOnly || ref.nativeArchived),
@@ -196,33 +197,37 @@ export function openUsage({ providerHost, finDefaults, environment, late, shell,
     roots: storageRoots,
     collectors: () => [...harnesses.host.storage.list(), ...makoCollectors],
     context: {
-      ended: async (provider) => {
-        // As long as a finished Thread's worktree is kept: the person's one setting for how long ended work stays at hand.
-        const days = (await workspaces.retention?.settings().catch(() => null))?.days ?? DEFAULT_WORKTREE_RETENTION.days
-        const sessions = !store ? [] : catalog.list().flatMap((ref) => {
-          if (ref.harness !== provider || ref.archived || ref.copyOnly) return []
-          const thread = store.placedThread(ref)
-          return thread !== undefined && endedThread(thread) ? [{ nativeId: ref.nativeId, path: ref.path }] : []
-        })
-        return { sessions, quietMs: days * 24 * 60 * 60_000 }
-      },
+      hotDays,
+      ended: (provider) => !store ? [] : catalog.list().flatMap((ref) => {
+        if (ref.harness !== provider || ref.archived || ref.copyOnly) return []
+        const thread = store.placedThread(ref)
+        return thread !== undefined && endedThread(thread) ? [{ nativeId: ref.nativeId, path: ref.path }] : []
+      }),
       hold: (path) => catalog.hold(path),
     },
     // Each store judges its own folders; the fixture desk's workspaces have none.
     // Cold records go before the cold tier's worktrees, under one store: they own their items (`ColdRecords.owns`).
     reclaimers: () => [workspaces.scratch, workspaces.threadData, workspaces.appData, workspaces.retention, late.conversations?.snapshotBudget, coldRecords, workspaces.cold]
       .filter((reclaimer) => reclaimer !== null && reclaimer !== undefined),
+    relationships: () => {
+      const edges = store?.edges()
+      return {
+        parent: thread => edges?.of(thread)?.parent,
+        title: thread => {
+          const id = ThreadIdSchema.safeParse(thread)
+          return id.success ? store?.thread(id.data)?.title : undefined
+        },
+      }
+    },
     budgetFile: join(environment.userRoot, "storage-budget.json"),
     scratch: () => workspaces.scratch?.budgetReport(),
     threads: async () => await workspaces.footprints?.list() ?? [],
     noticesFile: join(environment.userRoot, "storage-notices.json"),
-    doneBuilds: () => workspaces.doneBuilds?.removableBytes() ?? 0,
     emit,
   })
-  workspaces.doneBuilds?.tellRemovals((outcome) => storage.record(outcome))
   // The fixture desk writes no store and stands in for no one's disk.
   if (!fixtureDesk) storage.schedule(shell.jobs)
-  declareStorageMethods(methods, storage, () => workspaces.doneBuilds)
+  declareStorageMethods(methods, storage, workspaces.doneBuilds)
   declareFootprintMethods(methods, () => ({ watching: watchReadings.reading(), rescans: late.attribution?.rescans() ?? null, journalWriter: late.attribution?.writerMemory(), attributionFailure: late.attribution?.failure() }))
   // Every launch runs Mako's own copy, its vendor's updater off; a start gets it ready first: at once when it's in place,
   // else after the download under way, else after one it begins (`RuntimeUpdates.ready`), so a start never finds no

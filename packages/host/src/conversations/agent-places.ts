@@ -319,9 +319,9 @@ export class AgentPlaces {
     try {
       ;[devices, self] = await Promise.all([this.deps.link.devices(), this.deps.link.self()])
     } catch (error) {
-      return { refused: "place-unavailable", why: `The account's devices couldn't be read (${errorMessage({ error })}), so ${name} can't be found. Leave place out to start it here.` }
+      return { refused: "place-unavailable", why: `The account's devices couldn't be read (${errorMessage({ error })}), so ${name} can't be found. Use place: here to start it locally.` }
     }
-    if (!self) return { refused: "place-unavailable", why: `This device isn't signed in to Mako, so it can't reach ${name}. Leave place out to start it here.` }
+    if (!self) return { refused: "place-unavailable", why: `This device isn't signed in to Mako, so it can't reach ${name}. Use place: here to start it locally.` }
     const named = deviceNamed(devices, self, name)
     if ("why" in named) return { refused: "place-unavailable", why: named.why }
     if (named.here) return { kind: "here" }
@@ -762,7 +762,7 @@ function wire(value: ApexCaller | PlacedAsk | AgentsPlaceInput | AgentsNoticeInp
 /** Why a call to a place didn't answer, as a refusal: it isn't connected, its Mako is too old, or the call was lost. */
 export function awayRefusal({ error }: FailureBoundary, name: string, what: string): AwayRefused {
   if (error instanceof OwnerUnavailableError && !error.unconfirmed)
-    return { refused: "place-unavailable", why: `${name} isn't online: its Mako isn't connected to the account now, so nothing can ${what} there. Try again once it's back, or leave place out to work here.` }
+    return { refused: "place-unavailable", why: `${name} isn't online: its Mako isn't connected to the account now, so nothing can ${what} there. Try again once it's back, or use place: here for a local start.` }
   if (error instanceof RuntimeDisconnectedError)
     return error.unconfirmed
       ? { refused: "unavailable", why: `${name} didn't answer, so whether it took this isn't known. Ask again with the same clientKey: it answers what it did, and does nothing twice.`, lost: true }

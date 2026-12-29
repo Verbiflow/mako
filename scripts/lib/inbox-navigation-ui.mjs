@@ -13,7 +13,7 @@ export async function checkInboxNavigation({ window, page, base, evaluate, until
   await evaluate(`Promise.all([import('/src/state/acp.ts'), import('/src/state/threads.ts'), import('/src/state/viewer.ts'), import('/src/state/thread-groups.ts')]).then(([{acp, acpStore}, {threadsStore}, {viewerStore}, {threadGroupsStore}]) => {
     const activate = acp.activate
     const activations = []
-    acp.activate = (...args) => { activations.push(args[0]); return activate(...args) }
+    acp.activate = (...args) => { activations.push(args[1]); return activate(...args) }
     window.navigationProbe = {key: acpStore.get().activeKey, activations, selection: () => ({key: acpStore.get().activeKey, path: threadsStore.get().viewing?.ref.path, panes: viewerStore.get().panes, focus: viewerStore.get().focusedPaneId, openDraft: threadGroupsStore.get().open})}
   })`)
   const liveRow = await evaluate(`document.querySelector('.thread-jump-scope [data-apex-row]').getAttribute('data-conversation-id')`)
@@ -28,6 +28,11 @@ export async function checkInboxNavigation({ window, page, base, evaluate, until
   const openInbox = async () => {
     await click('[data-rail-top-row="inbox"]')
     await until(`Boolean(document.querySelector('[data-inbox]'))`, "Inbox open")
+  }
+  const returnToWorkbench = async (selector) => {
+    assert.equal(await evaluate(`document.querySelector(${JSON.stringify(selector)}).getClientRects().length`), 0, `Inbox hides ${selector}`)
+    await click('[data-rail-top-row="inbox"]')
+    await until(`document.querySelector(${JSON.stringify(selector)})?.getClientRects().length > 0`, "the same workbench returns")
   }
   const sameSelection = async () => {
     assert.deepEqual(await evaluate(`window.navigationProbe.selection()`), before, "same Thread retains tab, pane and selection")
@@ -45,9 +50,10 @@ export async function checkInboxNavigation({ window, page, base, evaluate, until
     await sameSelection()
     await openInbox()
     await evaluate(`window.navigationProbe.activations.length = 0`)
+    await returnToWorkbench(tabSelector)
     await click(tabSelector)
     await frames()
-    assert.equal(await evaluate(`Boolean(document.querySelector('[data-inbox]'))`), false, "already-selected session tab leaves Inbox")
+    assert.equal(await evaluate(`Boolean(document.querySelector('[data-inbox]'))`), false, "selected session stays visible after return")
     assert.deepEqual(await evaluate(`window.navigationProbe.activations`), [], "the selected tab does not reactivate or hydrate")
     await sameSelection()
   }
@@ -75,8 +81,9 @@ export async function checkInboxNavigation({ window, page, base, evaluate, until
   assert.deepEqual(await evaluate(`window.navigationProbe.activations`), [fin.key])
   await openInbox()
   await evaluate(`window.navigationProbe.activations.length = 0`)
+  await returnToWorkbench(`[data-child-tab="${fin.thread}"]`)
   await click(`[data-child-tab="${fin.thread}"]`)
-  await until(`!document.querySelector('[data-inbox]')`, "selected Fin tab leaves Inbox")
+  await until(`!document.querySelector('[data-inbox]')`, "Fin tab after return")
   assert.deepEqual(await evaluate(`window.navigationProbe.activations`), [], "selected Fin tab does not activate again")
   await openInbox()
   await evaluate(`window.navigationProbe.activations.length = 0`)
@@ -88,8 +95,9 @@ export async function checkInboxNavigation({ window, page, base, evaluate, until
   await evaluate(`window.navigationFinUnroute()`)
   await openInbox()
   await evaluate(`window.navigationProbe.activations.length = 0`)
+  await returnToWorkbench(`[data-child-tab="${fin.thread}"] + button`)
   await click(`[data-child-tab="${fin.thread}"] + button`)
-  await until(`!document.querySelector('[data-inbox]')`, "Back to Apex leaves Inbox")
+  await until(`!document.querySelector('[data-inbox]')`, "Back to Apex after return")
   await until(`window.navigationProbe.selection().key === window.navigationProbe.key`, "back to original Apex")
   assert.deepEqual(await evaluate(`window.navigationProbe.activations`), [liveRow], "Back to Apex activates once")
   assert.equal(await evaluate(`document.querySelector('.composer-input')?.value`), "Keep this unsent navigation draft", "Apex draft survives Fin navigation")
@@ -140,15 +148,16 @@ export async function checkInboxNavigation({ window, page, base, evaluate, until
   })`)
   await openInbox()
   await evaluate(`window.navigationProbe.activations.length = 0`)
+  await returnToWorkbench('[data-app-control]')
   await click('[data-app-control]')
   await until(`Boolean(document.querySelector('[data-app-action="open-setup"]'))`, "Open Setup Thread menu item")
   await click('[data-app-action="open-setup"]')
-  await until(`!document.querySelector('[data-inbox]') && window.navigationProbe.selection().key === window.navigationFin.key`, "Open Setup Thread leaves Inbox")
+  await until(`!document.querySelector('[data-inbox]') && window.navigationProbe.selection().key === window.navigationFin.key`, "Open Setup Thread after return")
   assert.deepEqual(await evaluate(`window.navigationProbe.activations`), [fin.key])
   await evaluate(`import('/src/state/thread-app.ts').then(({putThreadApp}) => {window.mako.threadApp = window.navigationApp.read; putThreadApp(window.navigationApp.cwd, window.navigationApp.previous)})`)
   await click(liveSelector)
   await evaluate(`window.navigationInput = document.querySelector('.composer-input'); window.navigationInput.setSelectionRange(5, 14)`)
-  console.log("PASS: rendered live notification, workspace Show and Open Setup Thread leave Inbox with one activation")
+  console.log("PASS: rendered live notification, workspace Show and Open Setup Thread each activate once")
 
   await openInbox()
   await evaluate(`Promise.all([import('/src/state/acp.ts'), import('/src/state/screen-origin.ts')]).then(([{ acp }, { personNow }]) => acp.activate(personNow(), window.navigationFin.key, false))`)
@@ -270,8 +279,9 @@ export async function checkInboxNavigation({ window, page, base, evaluate, until
   const draftState = await evaluate(`Promise.all([import('/src/state/viewer.ts'), import('/src/state/thread-groups.ts')]).then(([{viewerStore}, {threadGroupsStore}]) => ({viewer: viewerStore.get(), groups: threadGroupsStore.get()}))`)
   assert.equal(draftState.viewer.panes.length, 2, "a real split-pane layout")
   await openInbox()
+  await returnToWorkbench(`[data-session-tab="${draftTab}"][aria-selected="true"]`)
   await click(`[data-session-tab="${draftTab}"][aria-selected="true"]`)
-  await until(`!document.querySelector('[data-inbox]')`, "selected draft tab leaves Inbox even in a split pane")
+  await until(`!document.querySelector('[data-inbox]')`, "selected draft tab returns in a split pane")
   assert.equal(await evaluate(`document.querySelector('.composer-input')?.value`), "Draft tab is not sent or discarded")
   assert.deepEqual(await evaluate(`Promise.all([import('/src/state/viewer.ts'), import('/src/state/thread-groups.ts')]).then(([{viewerStore}, {threadGroupsStore}]) => ({viewer: viewerStore.get(), groups: threadGroupsStore.get()}))`), draftState, "selected draft retains group, draft and exact split-pane layout")
   await capture("navigation-selected-draft-split.png")

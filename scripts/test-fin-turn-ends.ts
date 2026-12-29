@@ -372,6 +372,157 @@ async function promiseAfterWake(): Promise<void> {
   await f.w.close()
 }
 
+async function pendingChecks(f: Awaited<ReturnType<typeof world>>): Promise<string> {
+  const started = await f.w.agents.start(f.apex.caller, {
+    brief: { objective: "Run checks" }, name: "checks", harness: "codex", cwd: f.w.root, clientKey: "checks", mode: "wait", timeoutMs: 1,
+  })
+  assert.ok(!("refused" in started) && started.child && started.waited?.outcome === "pending")
+  return started.child
+}
+
+async function commandCheckIn(): Promise<void> {
+  let offset = 0
+  const held = Promise.withResolvers<void>()
+  const f = await world("command-check-in", async (turn) => {
+    const { conversation, world, caller } = turn
+    if (turn.text.includes("You're fin:")) {
+      await held.promise
+      await world.agents.report(caller, { status: "progress", summary: "Running checks.", clientKey: "checks" })
+      const armed = world.agents.turnWaits.arm({
+        conversation, thread: world.store.journalPlacement(conversation)!.thread,
+        originRequest: world.live.snapshot(conversation)!.requests.at(-1)!.id,
+        description: "Running verification", clientKey: "verify",
+        items: [{ kind: "process", job: "verification", command: "npm run lint" }],
+      })
+      assert.ok("wait" in armed)
+      return "Waiting for verification."
+    }
+    if (turn.text.includes("Running verification")) {
+      await world.agents.report(caller, { status: "done", summary: "Checks passed.", clientKey: "passed" })
+    }
+    return "ok"
+  }, { harness: "codex", now: () => Date.now() + offset })
+  const child = await pendingChecks(f)
+  const checkIn = () => f.w.store.armedTurnWaitOf(f.apex.conversation)
+  f.w.say(f.apex.conversation, "Wait for checks")
+  await until("parent check-in", () => checkIn()?.armedBy === "mako")
+  const original = checkIn()!.id
+  held.resolve()
+  await f.w.settle()
+  assert.equal(checkIn()?.id, original, "ending the turn on a running command keeps the parent's check-in")
+  const waiting = await f.state("checks")
+  assert.equal(waiting.state.kind, "working")
+  assert.match(JSON.stringify(waiting.state), /Running verification/)
+  assert.equal(f.w.prompts.filter(prompt => prompt.conversation === f.apex.conversation).length, 1)
+  const status = await f.w.agents.status(f.apex.caller, {})
+  assert.ok("fins" in status)
+  assert.equal(status.fins.working, 1)
+  assert.equal(status.list[0]?.why, "Running verification")
+  const advance = async () => {
+    offset = checkIn()!.endsBy! - Date.now() + 1
+    f.w.agents.turnWaits.check()
+    await f.w.agents.turnWaits.settled()
+    await f.w.settle()
+  }
+  await advance()
+  assert.notEqual(checkIn()?.id, original, "progress resets the check-in")
+  assert.doesNotMatch(f.heard(), /hour passed/)
+  await advance()
+  assert.match(f.heard(), /hour passed[\s\S]*Running verification.*quiet/)
+  const explicit = await f.w.agents.turnWait(f.apex.caller, { on: [{ fin: "checks" }], description: "Waiting for checks", clientKey: "explicit" })
+  assert.ok("outcome" in explicit && explicit.outcome === "armed")
+  assert.equal(f.w.agents.turnWaits.metWhere(item => item.kind === "process", "exit 0"), 1)
+  await f.w.settle()
+  assert.deepEqual(f.reports(child).map(report => report.status), ["progress", "done"])
+  assert.equal(f.results(child).length, 1)
+  assert.equal(f.w.prompts.filter(prompt => prompt.conversation === f.apex.conversation).length, 3, "the result and explicit wait wake the parent together")
+  assert.equal(checkIn(), undefined)
+  await f.w.close()
+}
+
+async function queuedNotification(): Promise<void> {
+  const held = Promise.withResolvers<void>()
+  const f = await world("queued-notification", async (turn) => {
+    if (!turn.text.includes("You're fin:")) return "ok"
+    await turn.world.agents.report(turn.caller, { status: "progress", summary: "Running checks.", clientKey: "checks" })
+    await held.promise
+    return "Still checking."
+  }, { harness: "codex" })
+  const child = await pendingChecks(f)
+  await until("progress", () => f.reports(child).length === 1)
+  const sent = await f.w.agents.send(f.apex.caller, { to: "checks", text: "FYI only", reply: "none", clientKey: "note" })
+  assert.ok(!("refused" in sent))
+  held.resolve()
+  await f.w.settle()
+  assert.equal(f.reports(child).at(-1)?.unfinished, true)
+  assert.equal(f.w.prompts.filter(prompt => prompt.conversation === f.apex.conversation).length, 1)
+  assert.match(f.heard(), /Still checking/)
+  await f.w.close()
+}
+
+async function failedAfterProgress(): Promise<void> {
+  const f = await world("failed-progress", async (turn) => {
+    if (!turn.text.includes("You're fin:")) return "ok"
+    await turn.world.agents.report(turn.caller, { status: "progress", summary: "Running checks.", clientKey: "checks" })
+    turn.world.endWith(turn.conversation, { fail: "The runner failed." })
+    return ""
+  })
+  const child = await f.start("checks", "Run checks")
+  await f.w.settle()
+  assert.deepEqual(f.reports(child).map(report => report.status), ["progress", "failed"])
+  assert.match(f.heard(), /The runner failed/)
+  await f.w.close()
+}
+
+async function unheardProgress(): Promise<void> {
+  const f = await world("unheard-progress", async turn => {
+    if (turn.text.includes("You're fin:")) {
+      await turn.world.agents.report(turn.caller, { status: "progress", summary: "Still checking.", clientKey: "routine" })
+      turn.world.live.observe({ type: "live-agent", id: turn.conversation, agent: monitor({ kind: "working" }) })
+    }
+    return "ok"
+  })
+  const child = await f.start("checks", "Run checks")
+  await f.w.settle()
+  // Crash between committing the reports and assigning their digest to the parent.
+  const base = f.reports(child)[0]!
+  f.w.store.keepReport({ ...base, id: "handoff", at: Date.now(), summary: "Review the patch.", handoff: { to: "reviewer" } })
+  f.w.store.keepReport({ ...base, id: "review", at: Date.now(), summary: "Request a review.", awaits: true, waitingOn: [{ kind: "pull-request", ref: "example/app#1", until: "review" }] })
+  await f.w.crashed()
+  await f.w.settle()
+  assert.equal(f.w.store.undeliveredReports().length, 0)
+  await f.w.restart()
+  await f.w.settle()
+  assert.equal(f.heard().split("Review the patch.").length, 2)
+  assert.equal(f.heard().split("Request a review.").length, 2)
+  assert.doesNotMatch(f.heard(), /Still checking/)
+  await f.w.close()
+}
+
+async function lostMonitor(): Promise<void> {
+  const f = await world("lost-monitor", async (turn) => {
+    if (!turn.text.includes("You're fin:")) return "ok"
+    await turn.world.agents.report(turn.caller, { status: "progress", summary: "Running checks.", clientKey: "checks" })
+    turn.world.live.observe({ type: "live-agent", id: turn.conversation, agent: monitor({ kind: "working" }) })
+    return "Waiting for checks."
+  })
+  const child = await f.start("checks", "Run checks")
+  await f.w.settle()
+  const sent = await f.w.agents.send(f.apex.caller, { to: "checks", text: "FYI only", reply: "none", clientKey: "note" })
+  assert.ok(!("refused" in sent))
+  await f.w.settle()
+  assert.equal(f.w.live.snapshot(f.conversationOf(child))!.requests.at(-1)?.notification, true)
+  assert.deepEqual(f.reports(child).map(report => report.status), ["progress"])
+  await f.w.crashed()
+  await f.w.settle()
+  assert.equal(f.reports(child).at(-1)?.unfinished, true)
+  assert.match(f.heard(), /ended without a result/)
+  await f.w.restart()
+  await f.w.settle()
+  assert.deepEqual(f.reports(child).map(report => report.status), ["progress", "failed"])
+  await f.w.close()
+}
+
 async function unfinished(): Promise<void> {
   const f = await world("unfinished", async (turn) => {
     if (turn.text.includes("You're fin:")) {
@@ -407,14 +558,101 @@ async function unfinished(): Promise<void> {
   await f.w.close()
 }
 
-async function finishedWithoutReport(): Promise<void> {
-  // A Fin that never reported progress and answers: its reply is its result, as before.
-  const f = await world("plain", async (turn) => turn.text.includes("You're fin:") ? "Labels finished." : "ok")
-  const child = await f.start("labels", "Label everything")
+async function unconfirmedReply(): Promise<void> {
+  for (const tool of [true, false]) {
+    // Even a confident answer is just prose. The reminder's acknowledgement must not replace it.
+    const text = tool ? "Labels finished." : "Build still running. I will report when it finishes."
+    const f = await world(`plain-${tool}`, async turn => turn.text.includes("You're fin:") ? text : "ok",
+      { toolsListed: () => new Set(tool ? ["agents_report"] : []) })
+    const child = await f.start("labels", "Label everything")
+    await f.w.settle()
+    assert.equal(f.w.prompts.filter(prompt => prompt.text.includes(FIN_REPORT_ASK)).length, Number(tool))
+    assert.deepEqual(f.reports(child).map(report => [report.status, report.implicit, report.unfinished, report.summary.includes(text)]),
+      [["failed", true, true, true]])
+    assert.equal(childWord((await f.state("labels")).state), "Ended without a result")
+    assert.doesNotMatch(f.heard(), /finished:|"labels" .* done/)
+    assert.deepEqual(f.results(child), [])
+    await f.w.restart()
+    await f.w.settle()
+    assert.equal(f.reports(child).length, 1)
+    await f.w.close()
+  }
+}
+
+async function queuedContinuation(): Promise<void> {
+  const first = Promise.withResolvers<void>()
+  const second = Promise.withResolvers<void>()
+  const f = await world("queued-continuation", async turn => {
+    if (turn.text.includes("You're fin:")) {
+      await first.promise
+      return "Build still running."
+    }
+    if (turn.text.includes("Verify the build")) {
+      await second.promise
+      await turn.world.agents.report(turn.caller, { status: "done", summary: "Verified.", clientKey: "verified" })
+    }
+    return "ok"
+  })
+  const child = await f.start("checks", "Run checks")
+  const sent = await f.w.agents.send(f.apex.caller, { to: "checks", text: "Verify the build", clientKey: "verify" })
+  assert.ok(!("refused" in sent))
+  first.resolve()
+  await until("follow-up", () => f.w.prompts.some(prompt => prompt.text.includes("Verify the build")))
+  assert.equal((await f.state("checks")).state.kind, "working")
+  assert.deepEqual(f.reports(child), [])
+  second.resolve()
   await f.w.settle()
-  assert.deepEqual(f.reports(child).map((report) => [report.status, report.summary]), [["done", "Labels finished."]])
-  assert.equal(f.w.prompts.filter((prompt) => prompt.text.includes(FIN_REPORT_ASK)).length, 1, "it was asked to report, once")
-  console.log("plain answer: asked once, then still its result")
+  assert.deepEqual(f.reports(child).map(report => [report.status, report.summary]), [["done", "Verified."]])
+  assert.equal(f.w.prompts.filter(prompt => prompt.text.includes(FIN_REPORT_ASK)).length, 0)
+  await f.w.close()
+}
+
+async function heldContinuation(): Promise<void> {
+  const first = Promise.withResolvers<void>()
+  const f = await world("held-continuation", async turn => {
+    if (!turn.text.includes("You're fin:")) return "ok"
+    await first.promise
+    return "Checking the build."
+  })
+  const child = await f.start("checks", "Run checks")
+  const conversation = f.conversationOf(child)
+  const sent = await f.w.agents.send(f.apex.caller, { to: "checks", text: "Verify the build", clientKey: "verify" })
+  assert.ok(!("refused" in sent))
+  const row = f.w.live.snapshot(conversation)!.requests.at(-1)!
+  f.w.live.editQueued(conversation, { requestId: row.id, expectedText: row.text, change: { kind: "pause" } })
+  first.resolve()
+  await f.w.settle()
+  assert.equal((await f.state("checks")).state.kind, "blocked")
+  assert.equal(f.reports(child).at(-1)?.unfinished, true)
+  assert.match(f.heard(), /follow-up is held/)
+  assert.equal(f.w.prompts.filter(prompt => prompt.conversation === conversation).length, 1)
+  await f.w.close()
+}
+
+async function earlierResult(): Promise<void> {
+  const next = Promise.withResolvers<void>()
+  const f = await world("earlier-result", async turn => {
+    if (turn.text.includes("You're fin:")) {
+      await turn.world.agents.report(turn.caller, { status: "done", summary: "First result.", clientKey: "first" })
+    } else if (turn.text.includes("Check again")) {
+      await next.promise
+      await turn.world.agents.report(turn.caller, { status: "done", summary: "Second result.", clientKey: "second" })
+    }
+    return "ok"
+  })
+  const child = await f.start("checks", "Run checks")
+  await f.w.settle()
+  const sent = await f.w.agents.send(f.apex.caller, { to: "checks", text: "Check again", clientKey: "again" })
+  assert.ok(!("refused" in sent))
+  await until("next check", () => f.w.prompts.some(prompt => prompt.text.includes("Check again")))
+  for (const view of ["report", "outcome"] as const) {
+    const read = await f.w.agents.read(f.apex.caller, { child, view })
+    assert.ok("text" in read)
+    assert.equal(read.text, "Currently working.\ndone:\nFirst result.")
+  }
+  next.resolve()
+  await f.w.settle()
+  assert.deepEqual(f.reports(child).map(report => report.summary), ["First result.", "Second result."])
   await f.w.close()
 }
 
@@ -449,7 +687,7 @@ async function askedAtStop(): Promise<void> {
   await f.w.settle()
   assert.deepEqual(answers, [FIN_STOP_ASK, undefined], "sent back once a turn")
   assert.equal(f.w.prompts.filter((prompt) => prompt.text.includes(FIN_REPORT_ASK)).length, 0, "no note after a turn its harness asked in")
-  assert.deepEqual(f.reports(child).map((report) => [report.status, report.summary]), [["done", "Labels finished."]], "its end, as before")
+  assert.equal(f.reports(child).at(-1)?.unfinished, true, "a Stop reminder also needs a report")
   // A turn that reported, or one whose harness holds work that wakes it, isn't sent back.
   const g = await world("at-stop-reported", async (turn) => {
     if (!turn.text.includes("You're fin:")) return "ok"
@@ -563,7 +801,7 @@ async function leadWaitingOn(): Promise<void> {
 try {
   const only = process.argv.slice(2)
   const cases = {
-    monitorArmed, monitorDied, monitorDropped, lateNotification, oneCeilingTimer, monitorPastCeiling, promiseAfterWake, unfinished, unfinishedHoldsAfter, finishedWithoutReport, askedReports, askedAtStop, gatheredThread, leadWaitingOn,
+    monitorArmed, monitorDied, monitorDropped, lateNotification, oneCeilingTimer, monitorPastCeiling, promiseAfterWake, commandCheckIn, queuedNotification, failedAfterProgress, unheardProgress, lostMonitor, unfinished, unfinishedHoldsAfter, unconfirmedReply, queuedContinuation, heldContinuation, earlierResult, askedReports, askedAtStop, gatheredThread, leadWaitingOn,
     wakeAfterEnd: async () => { for (const harness of ["claude", "cursor", "devin", "grok", "opencode"] as const) await wakeAfterEnd(harness) },
     noWakeAfterGrace: () => noWakeAfterGrace("codex"),
   }

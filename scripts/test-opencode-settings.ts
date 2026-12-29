@@ -1,4 +1,9 @@
 import assert from "node:assert/strict"
+import { mock } from "node:test"
+import { withHostClient } from "@mako/host/base/host-client"
+import { createHarnessHost, detachedHarnessContext } from "@mako/host/harnesses/harness-host"
+import { HarnessProfiles } from "@mako/host/harnesses/harness-profiles"
+import { ProviderProfileCache } from "@mako/host/harnesses/provider-profile-cache"
 import { randomUUID } from "node:crypto"
 import { mkdir, mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
@@ -27,10 +32,61 @@ const choice = resolveSessionSettings({
   overrides: { model: "project/family/model" },
 }).settings
 assert.deepEqual(choice, { model: "project/family/model" })
-assert.equal(loader.nativeModelIds, true, "a model alone needs no discovery server before the session server")
+assert.equal(loader.nativeModelIds, true, "the session can resolve its own model without another discovery server")
 for (const models of [project.models, []]) {
   assert.deepEqual(openCodeRequestedModel({ models }, choice, undefined), { providerID: "project", id: "family/model" })
 }
+
+// Exercise the host gate and the actual OpenCode native request parser with no agent or provider I/O.
+const fixture = await mkdtemp(join(tmpdir(), "mako-native-choice-"))
+try {
+  const host = createHarnessHost(detachedHarnessContext(nativeStores, fixture))
+  const profiles = new HarnessProfiles(host, new ProviderProfileCache(join(fixture, "profiles.json")))
+  let discoveries = 0
+  mock.method(host.accounts, "deviceAccountReady", async (_id: string, name: string) => name === "team")
+  mock.method(host.accounts, "launch", async () => ({ env: { HOME: fixture }, account: { name: "default" } }))
+  try {
+    for (const [id, model] of [["opencode", "project/family/model"], ["claude", "custom-deployment"]] as const) {
+      const installed = host.profiles.get(id)!
+      assert.equal(installed.nativeModelIds, true)
+      mock.method(installed, "cacheKey", () => "fixture")
+      if (installed.signIn) mock.method(installed.signIn, "stamp", async () => "fixture")
+      delete installed.runtimeStamp
+      const discover = async () => {
+        discoveries++
+        return { id, label: id, available: true, transport: "sdk" as const, models: [{ id: "listed", label: "Listed", options: [] }] }
+      }
+      mock.method(installed, "load", discover)
+      delete installed.loadForSend
+      const before = discoveries
+      const current = { nativeSessionModel: model }
+      const selected = { model, options: {} }
+      const resolved = await profiles.resolveLaunch(id, fixture, selected, current)
+      assert.equal(resolved, selected)
+      assert.equal(await profiles.resolveLaunch(id, fixture, selected, { ...current, account: "team" }), selected)
+      await assert.rejects(profiles.resolveLaunch(id, fixture, selected, { ...current, account: "gone" }), /Choose another account/)
+      assert.equal(discoveries, before, "unchanged native models need no second discovery")
+      if (id === "opencode") {
+        assert.deepEqual(openCodeRequestedModel({ models: [] }, resolved, undefined), { providerID: "project", id: "family/model" })
+        assert.throws(() => openCodeRequestedModel({ models: [], zenOnly: true }, resolved, undefined), /Zen/)
+      }
+      // Warm the strict path with a real catalog response before checking each refusal.
+      await profiles.get(id, true, fixture)
+      await assert.rejects(profiles.resolveLaunch(id, fixture, selected), /Choose another model/)
+      await assert.rejects(profiles.resolveLaunch(id, fixture, { model: "withdrawn" }, current), /Choose another model/)
+      await assert.rejects(profiles.resolveLaunch(id, fixture, { model, options: { effort: "high" } }, current), /Choose another model/)
+      await assert.rejects(profiles.resolveLaunch(id, fixture, selected, { ...current, fromDevice: true }), /Choose another model/)
+      await assert.rejects(withHostClient("gateway:desktop:fixture", () => profiles.resolveLaunch(id, fixture, selected, current)), /Choose another model/)
+      await assert.rejects(withHostClient("fixture", () => profiles.resolveLaunch(id, fixture, selected, current), false, undefined, { sessionProof: "fixture" }), /Choose another model/)
+    }
+  } finally {
+    await profiles.stop()
+    mock.restoreAll()
+  }
+} finally {
+  await rm(fixture, { recursive: true, force: true })
+}
+console.log("Local native session models continue without discovery. New choices, pins, options and remote calls are checked.")
 
 const variants = { low: {}, medium: {}, high: {} }
 for (const defaultVariant of ["low", "high"]) {

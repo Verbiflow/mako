@@ -1,6 +1,6 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { realpath } from "node:fs/promises"
-import { basename, dirname, isAbsolute, matchesGlob, relative } from "node:path"
+import { basename, dirname, isAbsolute, relative } from "node:path"
 import { z } from "zod"
 import { locateCheckout } from "../base/checkout-location.js"
 import { checkoutStatuses, discoverRepositories, projectRepositories, type ReachableRepository, type RepositoryPlace } from "../git/index.js"
@@ -10,7 +10,7 @@ import type { WorkspaceMoves } from "./moves.js"
 import type { WorktreeLeaves } from "./worktree-leaves.js"
 import type { Git } from "@mako/git"
 import { checkoutPattern, projectRoot, projectRecipe, type RecipeApprovalCheck } from "./thread-recipe.js"
-import { ignoredEntries, missingEntries, type BringEntry } from "./worktree-carry.js"
+import { ignoredEntries, missingEntries, recipeCovers, type BringEntry } from "./worktree-carry.js"
 import { outcomeSentences } from "./worktree-move.js"
 import { CheckoutBorrowing } from "./checkout-borrowing.js"
 import { gitActionPrompt } from "../contracts/git-actions.js"
@@ -310,11 +310,11 @@ export async function ignoredInMain(git: Git, main: string, checkout: string | u
   }
   const recipe = await projectRecipe(git, checkout ?? main, recipesRoot, approvals).catch(() => undefined)
   const patterns = (recipe?.carry ?? []).map((entry) => entry.path)
-  const named = (entry: string) => patterns.some((pattern) => entry === pattern || entry.startsWith(`${pattern}/`) || matchesGlob(entry, pattern))
+  const named = recipeCovers(patterns)
   // A carry entry inside an ignored folder is named as the recipe names it.
   const inside = patterns.filter((pattern) => entries.some((entry) => pattern.startsWith(`${entry}/`)))
   const carried = foldIgnored([...new Set([...entries.filter(named), ...inside])], IGNORED_NAMED)
-  const lacking = await missingEntries(git, main, recipe, checkout).catch(() => ({ credentials: [], dependencies: [] }))
+  const lacking = await missingEntries(git, main, recipe, checkout, entries).catch(() => ({ credentials: [], dependencies: [] }))
   const missing = [...lacking.credentials, ...lacking.dependencies]
   if (carried.length) report.carried = carried
   if (missing.length) report.missing = missing.length > IGNORED_NAMED ? [...missing.slice(0, IGNORED_NAMED), `and ${missing.length - IGNORED_NAMED} more`] : missing
@@ -656,7 +656,7 @@ export function registerWorkspaceTools(server: McpServer, tools: WorkspaceTools,
     "worktree_status",
     {
       description:
-        "Call before changing checkouts or using another worktree tool. Use editsIn to identify the current checkout. Check branch, uncommitted files and, in main, who changed them. In this Thread's worktree, check afterMove, commits, distance behind base, landing and PR checks.",
+        "Call before changing checkouts or using another worktree tool. If editsIn says this Thread's worktree, continue here unless you need a new branch. Check branch, uncommitted files and, in main, who changed them. In this Thread's worktree, check afterMove, commits, distance behind base, landing and PR checks.",
       inputSchema: z.object({ ignored: z.boolean().optional().describe("true: list the main checkout's ignored paths.") }).strict(),
       annotations: { readOnlyHint: true, openWorldHint: false },
     },
@@ -684,7 +684,7 @@ export function registerWorkspaceTools(server: McpServer, tools: WorkspaceTools,
     "worktree_move",
     {
       description:
-        "Call when you need a new branch instead of `git worktree add`. Check worktree_status first. In this Thread's worktree already, it moves that worktree onto the new branch at once, every repository of it, once their changes are committed. You can move out of another Thread's worktree, but not one made outside Mako. Only this Thread's edits follow. Check afterMove for worktree_bring. This Session and the Thread's other Sessions in this checkout move together when your turn ends. It goes without asking, as your own work, except on a read-only access, where it's refused.",
+        "Call when you need a new branch instead of `git worktree add`. Check worktree_status first. In this Thread's worktree already, it moves that worktree onto the new branch at once, every repository of it. Commit tracked changes first and pass an unused branch name. Omit base to start from each repository's own commit. You can move out of another Thread's worktree, but not one made outside Mako. Only this Thread's edits follow. Check afterMove for worktree_bring. When leaving a checkout, this Session and the Thread's other Sessions in this checkout move together when your turn ends. It goes without asking, as your own work, except on a read-only access, where it's refused.",
       inputSchema: z.object({
         branch: z.string().min(1).max(200).optional().describe("The new branch's name; it must not exist yet."),
         base: z.string().min(1).max(200).optional().describe("Start from this commit, branch or tag; with several repositories, a ref each one has, such as origin/main. Defaults to the checkout's commit."),

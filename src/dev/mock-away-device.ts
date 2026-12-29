@@ -1,4 +1,5 @@
 import type { ThreadPage } from "@mako/sessions"
+import { NO_TRANSCRIPT_COPY, withheldFile } from "@mako/host/contracts/git-workspace-search"
 import { copySnapshot } from "@mako/host/contracts/copy-history"
 import type { LiveSnapshot, LiveSummary } from "@mako/host/contracts/live-conversations"
 import { UNREPAIRED_READ } from "@mako/host/contracts/live-conversations"
@@ -33,9 +34,11 @@ const at = (minutes: number) => Date.now() - minutes * 60_000
 export const AWAY_CHART = `${AWAY_FOLDER}/reports/checkout-latency.png`
 const CHART = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAPAAAAB4CAMAAAD7aI8VAAAAxlBMVEUfKTcsQl4xSms/Z5ggLDxOgsNKfLlgpfohLT1Mf8BeofUjMUQ5W4UgKjlEcKZdn/AhLTxOgsJTjNM1Unhcn/FUj9ZXlOAmNkofKjhOhMYoOlFdoPEjMUNQiMs3V383Vn07XotbnOxVkNkgKzkqPlhRiM1Eb6RGc6wzT3EuRmRMgL8pPVZId7I+Y5IlM0deoPNWktxKfbpCap4vSGc4WYNHda4rP1siL0EsQ2AkMkUiLkA2VXxSitBFcalWlN9bm+khKzo5W4YIADQ0AAAACXBIWXMAAAsTAAALEwEAmpwYAAABzklEQVR4nO3a6U7CQBSG4akcQSmFgiAqRRYVrKCI+77c/02Z0BKllG5gMnPme/7SP2++mSYEhAAAAAAAAAAAAAAAAAAIZRp7uXztXehSWinMvAldSn09oUvp3LPQpdT3JHQp9b0KXUqL+4fl0taRJRSF0mXYVCX2tFWI12pMb+5um0J9tMv79Cbv5Va6updnaVgv51KPXfVTP7i8kRLuu70jdEDoZY2wL2uEfVkj7MsaYV/WCPuyRtiXNcK+rBH2ZY2wL2uEfVkj7MsaYV/WCPuyRtiXNcK+8nux1v99v2oLVRjDVv2sfHx6osV5dkqN+d9NMlQr12sMg3+QS1WtWK/zO262arV6jaVx01ar1Gt2+4VEKu1BZ2Sp/n52x5OFqn73oTNoV9JVK9PrBG5uMb914H3SPM9d9JKecFXOsxG4udeXV4sPJKxWo9cM3NzJ2A19zhp1Bu165AlX4Ty7SzfXjHo8plr2XmflzY0WfcKlPc9uunGTbi3pvk7GcWO3lnNfI+61nLlaxl5nM+OGVkvY6651c6NZI1uLcaVlbPTmys7Ra1zx9flvN1dSQ33G9Rh63Nw/avqM6/nWaNyZx/vw77kAAAAAAAAAAEItP+fATATDbvJJAAAAAElFTkSuQmCC"
 let repairing = false
+let missingChart = false
 
 /** Whether this desk's host is reading the account's list again (`&repairing`), until `awayScene.repaired()`. */
-export function awayRepairing(now: boolean): void {
+export function awayRepairing(now: boolean, missing = false): void {
+  missingChart = missing
   repairing = now
 }
 
@@ -49,6 +52,10 @@ const REFUNDS = "refund,amount,status\nre_1,40.00,succeeded\nre_2,12.50,pending\
 export function awayFile(path: string) {
   if (path !== AWAY_CHART && path !== AWAY_RUNBOOK && path !== AWAY_REFUNDS) return undefined
   if (repairing) throw electronRefusal("mako:read-live-file", UNREPAIRED_READ)
+  if (path === AWAY_CHART && missingChart) {
+    missingChart = false
+    return withheldFile(path, NO_TRANSCRIPT_COPY)
+  }
   if (path === AWAY_CHART) return { path, contents: "", size: 750, binary: true, truncated: false, media: "image" as const, mimeType: "image/png", previewUrl: CHART }
   const contents = path === AWAY_RUNBOOK ? RUNBOOK : REFUNDS
   return { path, contents, size: contents.length, binary: false, truncated: false, mimeType: path === AWAY_RUNBOOK ? "text/html" : "text/csv" }

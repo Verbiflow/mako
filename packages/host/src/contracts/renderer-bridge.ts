@@ -1,3 +1,4 @@
+import type { LimitApproval } from "./limit-policy.js"
 import type { LandCancelled } from "./native-agents.js"
 import type { CloudHistoryAnswer, CloudHistoryRequest } from "./cloud-history.js"
 import type { ThreadIndexAnswer, ThreadIndexOlder, ThreadIndexOpen, ThreadIndexPage, ThreadIndexQuery } from "./thread-index.js"
@@ -16,7 +17,7 @@ import type { DeviceTrustAct, DeviceTrustActed, DeviceTrustView } from "./device
 import type { MachineSetupCall, MachineSetupInput } from "./machine-setups.js"
 import type { AccountUsageAnswer } from "@mako/protocol/account-usage"
 import type { ThreadDesktop } from "@mako/protocol/machine-time"
-import type { ShareAudience, ShareListing } from "@mako/protocol/shares"
+import type { ManagedShare, OutputListing, OutputShareStart, ShareAudience, ShareListing } from "@mako/protocol/shares"
 import type { ApiKey, ApiKeyCreate, ApiKeyCreated } from "@mako/protocol/public-api"
 import type { CloudMachineTimeView, CloudThreadMachineView } from "./cloud-machines.js"
 import type { CheckoutRefreshView } from "./checkout-refresh.js"
@@ -47,10 +48,11 @@ import type { ThreadPurpose } from "./thread-purposes.js"
 import type { ThreadOrigin } from "./thread-origins.js"
 import type { ThreadSplit } from "./thread-splits.js"
 import type { ThreadMarkChange, ThreadMarkEntry } from "./thread-marks.js"
+import type { DonePreview, DoneReceipt } from "./done-preview.js"
 import type { DoneBuildsPass, DoneBuildsReport } from "./done-builds.js"
 import type { ThreadTitleEntry } from "./thread-titles.js"
 import type { ProjectAppSetup } from "./project-app.js"
-import type { WorktreeRetentionSettings, WorktreeRetentionReport, ThreadWorktrees, WorktreeBranch, WorktreeInventory, WorktreePull, WorktreeReview, WorktreeStartPoint, WorktreeSummariesHeld, WorktreeSummary, WorktreeRemoval, WorktreeRestored, WorktreeUpdate } from "./thread-worktrees.js"
+import type { WorktreeRetentionEdit, WorktreeRetentionReport, ThreadWorktrees, WorktreeBranch, WorktreeInventory, WorktreePull, WorktreeReview, WorktreeStartPoint, WorktreeSummariesHeld, WorktreeSummary, WorktreeRemoval, WorktreeRestored, WorktreeUpdate } from "./thread-worktrees.js"
 import type { MergeMethod } from "./git-actions.js"
 import type { PullRequestSearchRequest, PullRequestSearchResult } from "./pull-request-search.js"
 import type { IssueSearchRequest, IssueSearchResult } from "./issue-search.js"
@@ -59,14 +61,14 @@ import type { Board, BoardPullDetail, BoardPullRequest, BoardRequest } from "./p
 import type { ChatFolders } from "./chat-folders.js"
 import type { ChangeUsage, LostVersion, ThreadChangeSummary } from "./thread-changes.js"
 import type { FileReferenceSource, FileResolution } from "./file-references.js"
-import type { MediaChecks, MediaConfirmation } from "./turn-media.js"
+import type { MediaChecks, MediaConfirmation, PageBundleAction, PageBundleResult } from "./turn-media.js"
 import type { MoveOutcome, WorkspaceMoveAnswer, WorkspaceMoveHold, WorkspaceMoveTarget, WorkspaceMoves } from "./workspace-moves.js"
 import type { PlanBuild, PlanBuildClaim, PlanBuildTarget, PlanBuilds } from "./plan-builds.js"
 import type { AccessChoices } from "./access-choices.js"
 import type { JsonValue } from "./json.js"
 import type { PreferenceName, PreferenceSnapshot, PreferenceValues } from "./preferences.js"
 import type { ProjectSettingsChange, ProjectSettingsView } from "./project-settings.js"
-import type { FinChoicesReading, FinPolicy, RoleRules, RunOut } from "./fin-tuning.js"
+import type { FinDefault, FinChoicesReading, FinPolicy, RoleRules, RunOut } from "./fin-tuning.js"
 import type { CheckoutHeads } from "./checkout-heads.js"
 import type { CloneAccepted, CloneRequest, CreateProjectRequest, FolderBrowse, FolderBrowseRequest, FoundCheckouts, FoundCheckoutsRequest } from "./projects.js"
 import type { AppActionOutcome, AppMark, AppOutputChunk, AppOutputCursor, AppOutputKey, AppProbeView, AppSamplingDemand, AppSamplingReply, RoomView, ThreadAppView } from "./thread-app.js"
@@ -143,7 +145,7 @@ import type { TelemetryChoice, TelemetryState } from "./telemetry.js"
 import type { HarnessUpdateInfo } from "./harness-updates.js"
 import type { UsageSummary } from "./automations-usage-updates.js"
 import type { UpdateState } from "./update-state.js"
-import type { AutomationDraft, AutomationElsewhere, AutomationHook, AutomationProjectReading, AutomationProposal, AutomationRun, AutomationRunNowResult, AutomationRunOf, AutomationsReading, AutomationTemplate } from "./automations.js"
+import type { NotebookAction, NotebookReview, AutomationDraft, AutomationOutput, AutomationElsewhere, AutomationHook, AutomationProjectReading, AutomationProposal, AutomationRun, AutomationRunNowResult, AutomationRunOf, AutomationsReading, AutomationTemplate } from "./automations.js"
 import type { ConfigProposalView, ProposalKind } from "./config-proposals.js"
 import type { Entry, ModelInfo, SessionState, SessionSummary, Thread, ThreadFileContext, ThreadPage, ThreadRef, ThreadRunState, ThinkingLevel } from "./conversation-session.js"
 import type { StorageBudgetSettings, StorageReport } from "./storage.js"
@@ -312,12 +314,14 @@ export function createMakoBridge(transport: BridgeTransport) {
     threadScratch: () => invokeTrustedHost<ThreadScratchReport>("mako:thread-scratch"),
     setThreadScratch: (settings: ThreadScratchSettings) => invokeTrustedHost<ThreadScratchReport>("mako:thread-scratch-set", settings),
     worktreeRetention: () => invokeTrustedHost<WorktreeRetentionReport>("mako:worktree-retention"),
-    setWorktreeRetention: (settings: WorktreeRetentionSettings) => invokeTrustedHost<WorktreeRetentionReport>("mako:worktree-retention-set", settings),
+    setWorktreeRetention: (settings: WorktreeRetentionEdit) => invokeTrustedHost<WorktreeRetentionReport>("mako:worktree-retention-set", settings),
     worktreeInventory: () => invokeTrustedHost<WorktreeInventory>("mako:worktree-inventory"),
     storage: (measure: boolean) => invokeTrustedHost<StorageReport>("mako:storage", measure),
     freeStorage: () => invokeTrustedHost<StorageReport>("mako:storage-free"),
     planStorage: () => invokeTrustedHost<StorageReport>("mako:storage-plan"),
     reclaimStorage: (consent: "now" | "approve", ids: string[]) => invokeTrustedHost<StorageReport>("mako:storage-reclaim", consent, ids),
+    approveDoneScratch: (thread: string, generation: string) => invokeTrustedHost<DoneReceipt>("mako:done-scratch-approve", thread, generation),
+    previewDone: (threads: string[]) => invokeTrustedHost<DonePreview[]>("mako:done-preview", threads),
     doneBuilds: () => invokeTrustedHost<DoneBuildsReport>("mako:done-builds"),
     freeDoneBuilds: () => invokeTrustedHost<DoneBuildsPass>("mako:done-builds-free"),
     setStorageBudget: (settings: StorageBudgetSettings) => invokeTrustedHost<StorageReport>("mako:storage-budget-set", settings),
@@ -420,12 +424,13 @@ export function createMakoBridge(transport: BridgeTransport) {
     /** Settings › Models by harness, and the model the person last used on each (`contracts/fin-tuning.ts`). */
     finDefaults: () => invokeTrustedHost<FinChoicesReading>("mako:fin-defaults"),
     /** Fins on `harness` run on `settings`, or with null, on what the person uses there. */
-    chooseFinDefault: (harness: string, settings: SessionSettings | null, scope?: string) => invokeTrustedHost<FinChoicesReading>("mako:fin-default-choose", harness, settings, ...scopeArgument(scope)),
+    chooseFinDefault: (harness: string, settings: FinDefault | null, scope?: string) => invokeTrustedHost<FinChoicesReading>("mako:fin-default-choose", harness, settings, ...scopeArgument(scope)),
     /** The person's rules for which work goes to which harness and model, saved whole. */
     saveFinPolicy: (policy: FinPolicy, scope?: string) => invokeTrustedHost<FinChoicesReading>("mako:fin-policy-save", policy, ...scopeArgument(scope)),
     /** The person's standing rules for every agent of one role, saved alone: everything else in the policy stays. */
     saveRoleRules: (role: RoleRules, text: string, scope?: string) => invokeTrustedHost<FinChoicesReading>("mako:fin-role-rules-save", role, text, ...scopeArgument(scope)),
     /** When a plan runs out mid-work, for every Thread, Apex and Fin: Settings › Models' row (the desk's or the web's). */
+    limitApproval: (scope: string, edit?: LimitApproval) => invokeTrustedHost<LimitApproval>("mako:limit-approval", scope, ...(edit ? [edit] : [])),
     chooseRunOut: (choice: RunOut, scope?: string) => invokeTrustedHost<FinChoicesReading>("mako:fin-on-run-out", choice, ...scopeArgument(scope)),
     planBuilds: () => invokeTrustedHost<PlanBuilds>("mako:plan-builds"),
     recordPlanBuild: (planId: string, build: PlanBuild) => invokeTrustedHost<void>("mako:plan-build-record", planId, build),
@@ -829,10 +834,11 @@ export function createMakoBridge(transport: BridgeTransport) {
      * Shared Threads (`@mako/protocol/shares`): the account's links, one conversation shared or its share stopped, from
      * any device; and what a shared conversation's earlier turns made kept by the host running it (`keepMade`).
      */
-    shares: () => invokeTrustedHost<ShareListing[]>("mako:shares"),
+    shares: () => invokeTrustedHost<ManagedShare[]>("mako:shares"),
+    shareOutput: (start: OutputShareStart) => invokeTrustedHost<OutputListing>("mako:share-output", start),
     shareThread: (conversation: string, audience?: ShareAudience) => invokeTrustedHost<ShareListing>("mako:share-thread", conversation, audience),
     changeShare: (token: string, audience: ShareAudience) => invokeTrustedHost<ShareListing>("mako:share-change", token, audience),
-    stopShare: (token: string) => invokeTrustedHost<ShareListing>("mako:share-stop", token),
+    stopShare: (token: string) => invokeTrustedHost<ManagedShare>("mako:share-stop", token),
     /*
      * The account's API keys (`@mako/protocol/public-api`): listed, made and revoked by the person. A key's secret comes
      * back once, in the answer to `apiKeyMake`, for the window that asked to show it.
@@ -840,6 +846,7 @@ export function createMakoBridge(transport: BridgeTransport) {
     apiKeys: () => invokeTrustedHost<ApiKey[]>("mako:api-keys"),
     apiKeyMake: (create: ApiKeyCreate) => invokeTrustedHost<ApiKeyCreated>("mako:api-key-make", create),
     apiKeyRevoke: (id: string) => invokeTrustedHost<void>("mako:api-key-revoke", id),
+    pageBundle: (conversation: string, version: string, action: PageBundleAction) => invokeTrustedHost<PageBundleResult>("mako:live-page-bundle", conversation, version, action),
     keepMade: (conversation: string) => invokeTrustedHost<void>("mako:live-keep-made", conversation),
     /* The browsers signed in to the account on the cloud's pages, and signing them out. */
     cloudBrowserSessions: () => invokeTrustedHost<CloudBrowserSession[]>("mako:cloud-browser-sessions"),
@@ -906,7 +913,7 @@ export function createMakoBridge(transport: BridgeTransport) {
     chooseTelemetry: (choice: Partial<TelemetryChoice>) => invokeTrustedHost<TelemetryState>("mako:telemetry-choose", choice),
 
     /* Harness accounts: several logins per CLI. */
-    accounts: () => invokeTrustedHost<AccountCatalog>("mako:accounts"),
+    accounts: (harness?: string) => harness === undefined ? invokeTrustedHost<AccountCatalog>("mako:accounts") : invokeTrustedHost<AccountCatalog>("mako:accounts", harness),
     startAccountLogin: (harness: AccountHarness, renew?: string) =>
       invokeTrustedHost<AccountLogin>("mako:account-login-start", harness, renew),
     startAccountKindLogin: (harness: AccountHarness, kind: AccountLoginKind) =>
@@ -1371,6 +1378,8 @@ export function createMakoBridge(transport: BridgeTransport) {
     usage: () => invokeTrustedHost<UsageSummary>("mako:usage"),
     /** `contracts/automations.ts`: one project's automations, or every project's. */
     automations: (project?: string) => invokeTrustedHost<AutomationsReading>("mako:automations-read", project),
+    automationOutputs: (project: string, id: string) => invokeTrustedHost<AutomationOutput[]>("mako:automations-outputs", project, id),
+    automationOutput: (series: string, revision: number) => invokeTrustedHost<string>("mako:automations-output", series, revision),
     automationRuns: (project: string, id?: string, limit?: number) => invokeTrustedHost<AutomationRun[]>("mako:automations-runs", project, id, limit),
     /** The person's own edit, applied at once; `replaces` is the id it had, when renamed. */
     saveAutomation: (project: string, definition: JsonValue, replaces?: string, approve?: string) => invokeTrustedHost<AutomationProjectReading>("mako:automations-save", project, definition, replaces, approve),
@@ -1390,6 +1399,7 @@ export function createMakoBridge(transport: BridgeTransport) {
     /** The run a Thread is, by its conversation, however old: for "Run of <name>"; null for a Thread no automation started. */
     automationRunOf: (conversation: string) => invokeTrustedHost<AutomationRunOf | null>("mako:automations-run-of", conversation),
     /** A webhook for an automation's trigger, made in the account or its secret rotated: the secret is shown this once. */
+    automationNotebook: (project: string, id: string, fingerprint: string, action: NotebookAction, token?: string) => invokeTrustedHost<NotebookReview>("mako:automations-notebook", project, id, fingerprint, action, token),
     automationHook: (name: string, provider?: AutomationHook["provider"], rotate?: boolean, secret?: string) => invokeTrustedHost<AutomationHook>("mako:automations-hook", name, provider, rotate, secret),
 
     lifecycleState: () =>

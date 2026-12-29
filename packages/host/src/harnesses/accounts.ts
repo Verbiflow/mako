@@ -1,3 +1,6 @@
+import { autoResetFor } from "../contracts/reset-credits.js"
+import { scopeCovers } from "../contracts/limit-cooldown.js"
+import { FIN_LOGIN_PREFIX, finLoginName } from "../contracts/fin-tuning.js"
 import { AccountRenewals } from "./account-renewals.js"
 import { listConnectionModels } from "./model-connections.js"
 import { hostFetch } from "../base/host-fetch.js"
@@ -67,7 +70,7 @@ import type {
 } from "./account-capability.js"
 import type { ProviderRegistry } from "./registry.js"
 import { hostLog, hostWarn } from "../base/host-log.js"
-import { deviceCredentialMatches } from "./device-accounts.js"
+import { deviceCredentialMatches, identifyDeviceLogins } from "./device-accounts.js"
 import { AccountHolds, type AccountHold, type AccountHolder } from "./account-holds.js"
 import { AccountUsageReadings } from "./account-usage-readings.js"
 import type { UsageViewers } from "./usage-viewers.js"
@@ -221,6 +224,7 @@ export class HarnessAccounts {
   private readonly underWay = new Map<string, Set<{ account: string | null; all: boolean; done: Promise<void> }>>()
   /** Serializes identity mutations per provider so selecting and deleting cannot race. */
   private readonly mutations = new Map<string, Promise<unknown>>()
+  private readonly catalogListeners = new Set<(harness: string, name?: string) => void>()
   private readonly removalListeners = new Set<(harness: string, name: string, event: AccountRemovalEvent) => void>()
   /** Hear each round of `watchShown` that read an account anew. */
   private readonly shownRoundListeners = new Set<() => void>()
@@ -254,8 +258,19 @@ export class HarnessAccounts {
 
   /* ------------------------------------------------------------ listing */
 
+  /** No name means the selected login or the harness's own store changed. */
+  onCatalogChange(listener: (harness: string, name?: string) => void): () => void {
+    this.catalogListeners.add(listener)
+    return () => this.catalogListeners.delete(listener)
+  }
+
+  catalogChanged(harness: string, name?: string): void {
+    if (name) this.usage.forget(harness, name)
+    for (const listener of this.catalogListeners) listener(harness, name)
+  }
+
   async list(): Promise<HarnessAccount[]> {
-    const lists = await Promise.all(this.capabilities.list().map((capability) => this.capabilityAccounts(capability)))
+    const lists = await Promise.all(this.capabilities.list().map((capability) => this.capabilityAccounts(capability, "catalog")))
     const accounts = lists.flat()
     this.usage.noteIdentities(accounts)
     return accounts
@@ -268,13 +283,57 @@ export class HarnessAccounts {
     return (await this.capabilityAccounts(capability)).some((account) => account.active && usableAccount(account))
   }
 
+  async finLoginName(harness: string, choice: string): Promise<string | undefined> {
+    const capability = this.capabilities.get(harness)
+    if (capability?.mode !== "selectable") return undefined
+    const entries = await this.capabilityAccounts(capability, choice.startsWith(FIN_LOGIN_PREFIX) ? "fin" : undefined)
+    const name = choice.startsWith(FIN_LOGIN_PREFIX) ? finLoginName(entries, choice) : choice
+    return entries.some((entry) => entry.name === name && usableAccount(entry)) ? name : undefined
+  }
+
+  readonly pendingResets = new Map<string, Promise<void>>()
+  private readonly spendingResets = new Map<string, number>()
+  private accountGeneration = 0
+
+  /** Automatic moves require positive plan evidence on both sides. A cooldown alone can be a throttle. */
+  async verifyLimitAccount(harness: string, account: string, login: string, model: string, source: boolean, resets: boolean): Promise<(() => boolean) | undefined> {
+    const generation = this.accountGeneration
+    if (this.machine || isApiKeyAccount(account) || this.underWay.has(harness)) return
+    if (await this.finLoginName(harness, login) !== account) return
+    const key = `${harness}\0${account}`
+    await this.pendingResets.get(key)
+    if (this.spendingResets.has(key)) return
+    // A display reading may be a last good result retained after a failed refresh.
+    const before = this.usage.heldOf(harness, account)?.usage
+    const usage = await this.usage.readShown(harness, account, 0)
+    const cooldown = await this.cooldowns.holding(harness, account, model)
+    if (usage?.status !== "ok" || usage === before) return
+    const windows = usage.windows.filter(window => scopeCovers(window.scope, model))
+    if (!windows.length || windows.some(window => !Number.isFinite(window.usedPercent) || window.overage)) return
+    if (await this.finLoginName(harness, login) !== account) return
+    const valid = () => {
+      if (this.spendingResets.has(key) || this.pendingResets.has(key) || this.accountGeneration !== generation || this.underWay.has(harness) || this.usage.heldOf(harness, account)?.usage !== usage) return false
+      const now = Date.now()
+      if (windows.some(window => window.resetsAt !== null && window.resetsAt <= now)) return false
+      const spent = spentUntil(usage, now, model)
+      if (!source) return !spent && !cooldown
+      return !!spent && !(resets && autoResetFor(usage, now, model))
+    }
+    return valid() ? valid : undefined
+  }
+
   /** A move can pin the CLI login even when another account is selected. */
   async deviceAccountReady(harness: string, name: string): Promise<boolean> {
     const capability = this.capabilities.get(harness)
     return capability?.mode === "selectable" && (await this.capabilityAccounts(capability)).some((account) => account.name === name && usableAccount(account))
   }
 
-  async catalog(): Promise<AccountCatalog> {
+  async catalog(harness?: string): Promise<AccountCatalog> {
+    if (harness !== undefined) {
+      const accounts = await this.harnessAccounts(harness, "catalog")
+      this.usage.noteIdentities(accounts)
+      return { providers: [], accounts }
+    }
     return {
       providers: this.capabilities.list().map((capability) => {
         const info: AccountProviderInfo = {
@@ -333,6 +392,7 @@ export class HarnessAccounts {
       try { await this.root.writeSelection(harness, name) }
       catch (error) { await capability.removeAccount(name); throw error }
     })
+    this.catalogChanged(harness, name)
   }
 
   async capture(harness: AccountHarness, name: string): Promise<void> {
@@ -341,8 +401,8 @@ export class HarnessAccounts {
       if (!capability.captureAccount)
         throw new Error(`${capability.label} logins can't be copied. Add the account by signing in.`)
       await capability.captureAccount(name)
-      this.usage.forget(harness, name)
     })
+    this.catalogChanged(harness, name)
   }
 
   /* ------------------------------------------------------------ removal */
@@ -382,6 +442,7 @@ export class HarnessAccounts {
       hostLog("accounts", "removal waits for work on the account", { harness, holders: this.holds.holders(harness, name).length })
       this.reportRemoval(harness, name, outcome)
     }
+    if (outcome.status === "removed") this.catalogChanged(harness, name)
     return outcome
   }
 
@@ -490,6 +551,7 @@ export class HarnessAccounts {
       return { result, receipt }
     })
     // The account mutation is released before a resumed session tries to launch on it.
+    if (result.status === "added" || result.status === "renewed") this.catalogChanged(harness, result.name)
     if (receipt) this.signIns.publish(receipt)
     return result
   }
@@ -546,7 +608,7 @@ export class HarnessAccounts {
 
   /** `null` is the CLI's ordinary login, the one a terminal signs in to. */
   async select(harness: AccountHarness, name: string | null): Promise<void> {
-    return this.changing(harness, null, async () => {
+    await this.changing(harness, null, async () => {
       const capability = this.selectable(harness)
       if (name !== null) {
         this.refuseRemoving(harness, name)
@@ -554,6 +616,7 @@ export class HarnessAccounts {
       }
       await this.root.writeSelection(harness, name)
     })
+    this.catalogChanged(harness)
   }
 
   /**
@@ -756,7 +819,7 @@ export class HarnessAccounts {
    * does not prove the principal reported by native code or OAuth refresh health.
    * `pinned` is the account the conversation runs on now instead of the selected one; a pin set or cleared since
    * the launch changes it as a selection would. */
-  async assertLaunch(provider: string, launch: AccountLaunch, pinned?: string): Promise<void> {
+  async assertLaunch(provider: string, launch: AccountLaunch, pinned?: string, approvedLogin?: string): Promise<void> {
     const capability = this.capabilities.get(provider)
     const wanted = pinned !== undefined && capability?.mode === "selectable" ? selectionOf(pinned) : undefined
     const selected = async () => launch.selection.kind !== "selectable" || (wanted !== undefined ? wanted : await this.root.readSelection(provider)) === launch.selection.name
@@ -772,6 +835,9 @@ export class HarnessAccounts {
         continue
       }
       if (!await selected()) throw new ExecutionAccountChanged("selection")
+      if (approvedLogin !== undefined && (!approvedLogin.startsWith(FIN_LOGIN_PREFIX) || pinned !== launch.account.name ||
+          pinned !== account || await this.finLoginName(provider, approvedLogin) !== pinned))
+        throw new Error("The approved login changed. Choose an account to continue.")
       if (!launch.credential) break
       if (!capability || await capability.credentialRevision(launch.credential.name, launch.env, this.revisions.holder(provider)) !== launch.credential.revision)
         throw new ExecutionAccountChanged("credentials")
@@ -811,11 +877,11 @@ export class HarnessAccounts {
    * (`firstWarning`). Offers near a limit come at most once an hour per
    * harness, since a nag repeated is a nag ignored; a refused turn always asks.
    */
-  async limitOffer(harness: string, refused = false): Promise<AccountLimitOffer | null> {
+  async limitOffer(harness: string, refused = false, name?: string): Promise<AccountLimitOffer | null> {
     if (this.capabilities.get(harness)?.mode !== "selectable") return null
     if (!refused && Date.now() - (this.suggestedAt.get(harness) ?? 0) < SUGGEST_THROTTLE_MS) return null
     const accounts = (await this.harnessAccounts(harness)).filter((account) => !account.missing && !account.removing)
-    const active = accounts.find((account) => account.active)
+    const active = accounts.find((account) => name ? account.name === name : account.active)
     if (!active || (refused && accounts.length < 2)) return null
     if (accounts.length < 2) {
       if (Date.now() - (this.soleReadAt.get(harness) ?? 0) < SOLE_ACCOUNT_READ_MS) return null
@@ -826,7 +892,7 @@ export class HarnessAccounts {
     if (!refused && (spentPercent(usage) ?? 0) < LIMIT_NEAR_PERCENT) return null
     const readings = []
     for (const account of accounts)
-      readings.push({ ...account, usage: account === active ? usage : await this.usage.read(harness, account.name) })
+      readings.push({ ...account, active: account === active, usage: account === active ? usage : await this.usage.read(harness, account.name) })
     const offer = limitOffer(harness, readings, Date.now(), refused)
     if (offer && !refused) this.suggestedAt.set(harness, Date.now())
     if (offer && !refused && !offer.to && !await this.firstWarning(offer)) return null
@@ -865,9 +931,19 @@ export class HarnessAccounts {
    * its cooldowns end and what waits on it goes at once (`AccountCooldowns.restored`), not at the limit's own reset.
    */
   async useResetCredit(harness: string, name: string, attempt: string, credit?: string): Promise<ResetCreditOutcome> {
-    const outcome = await this.usage.useResetCredit(harness, name, attempt, credit)
-    if (outcome === "reset" || outcome === "already-used") await this.cooldowns.restored(harness, name)
-    return outcome
+    // Fence a click immediately, including when automatic resets are off. Overlapping attempts
+    // keep the fence until the last answer has invalidated the old usage reading.
+    const key = `${harness}\0${name}`
+    this.spendingResets.set(key, (this.spendingResets.get(key) ?? 0) + 1)
+    try {
+      const outcome = await this.usage.useResetCredit(harness, name, attempt, credit)
+      if (outcome === "reset" || outcome === "already-used") await this.cooldowns.restored(harness, name)
+      return outcome
+    } finally {
+      const left = this.spendingResets.get(key)! - 1
+      if (left) this.spendingResets.set(key, left)
+      else this.spendingResets.delete(key)
+    }
   }
 
   /**
@@ -1028,7 +1104,7 @@ export class HarnessAccounts {
     return capability
   }
 
-  private async capabilityAccounts(capability: ProviderAccountCapability): Promise<HarnessAccount[]> {
+  private async capabilityAccounts(capability: ProviderAccountCapability, portable?: "catalog" | "fin"): Promise<HarnessAccount[]> {
     // One provider's slow or broken login must not hide every other account.
     const selection = await capabilitySelection(this.root, capability).catch(() => null)
     let accounts: HarnessAccount[]
@@ -1042,15 +1118,16 @@ export class HarnessAccounts {
     if (selection !== null && !accounts.some((account) => account.name === selection))
       accounts.push({ harness: capability.provider, name: selection, dir: "", active: true, source: "mako", route: "managed", missing: true })
     if (capability.mode !== "selectable") return accounts
+    if (portable) await identifyDeviceLogins(this.root, capability, accounts, portable).catch(() => undefined)
     const removing = await removingNames(this.root, capability.provider)
     return removing.size
       ? accounts.map((account) => removing.has(account.name) && account.source === "mako" ? { ...account, removing: true } : account)
       : accounts
   }
 
-  private async harnessAccounts(harness: AccountHarness): Promise<HarnessAccount[]> {
+  private async harnessAccounts(harness: AccountHarness, portable?: "catalog"): Promise<HarnessAccount[]> {
     const capability = this.capabilities.get(harness)
-    return capability ? this.capabilityAccounts(capability) : []
+    return capability ? this.capabilityAccounts(capability, portable) : []
   }
 
   /**
@@ -1061,6 +1138,7 @@ export class HarnessAccounts {
    * every pin, so it sets `all` before it reads the profiles under the lease.
    */
   changing<T>(provider: string, account: string | null, run: () => Promise<T>, all = false): Promise<T> {
+    this.accountGeneration++
     const task = this.mutate(provider, async () => {
       this.revisions.forget(provider)
       try {

@@ -50,6 +50,7 @@ function sameAudience(left: ShareAudience, right: ShareAudience): boolean {
 export function SharePanel({ conversation, touch = false, compact = false }: { conversation: string; touch?: boolean; compact?: boolean }) {
   const share = useShares((state) => liveShareOf(state, conversation))
   const busy = useShares((state) => state.busy === conversation)
+  const listFailure = useShares((state) => state.listFailure)
   const listed = useShares((state) => state.shares !== undefined)
   const failure = useShares((state) => (state.failure?.conversation === conversation ? state.failure.message : undefined))
   const [stopping, setStopping] = useState(false)
@@ -73,7 +74,7 @@ export function SharePanel({ conversation, touch = false, compact = false }: { c
     setDraft("")
   }
   const chosen = audienceOf(who, chips, draft)
-  const changed = share && "audience" in chosen && !sameAudience(chosen.audience, share.audience)
+  const changed = share && ("problem" in chosen || !sameAudience(chosen.audience, share.audience))
   const create = async () => {
     if (!("audience" in chosen)) return
     const made = await threadShares.share(conversation, chosen.audience)
@@ -83,6 +84,12 @@ export function SharePanel({ conversation, touch = false, compact = false }: { c
   return (
     <div data-share-panel={share ? "live" : "off"} className="flex flex-col gap-3">
       <p className={cn("leading-relaxed text-pretty text-muted-foreground", compact ? "text-label" : "text-ui")}>{SHARE_LINE}</p>
+      {listFailure ? (
+        <div role="alert" className="flex items-center justify-between gap-2 text-label">
+          Couldn’t check who has access.
+          <Action size="xs" onClick={() => void threadShares.load()}>Try again</Action>
+        </div>
+      ) : null}
       <div className="flex flex-col gap-2" data-share-audience={who}>
         <Segmented<Who>
           label="Who can watch it"
@@ -95,35 +102,38 @@ export function SharePanel({ conversation, touch = false, compact = false }: { c
         {who === "emails" ? (
           <>
             <EmailChips chips={chips} draft={draft} touch={touch} onChips={setChips} onDraft={setDraft} />
-            <p className="text-label text-faint">They sign in to Mako as that address to watch it.</p>
+            <p className="text-label text-faint">Send them the link. They sign in with an address listed here.</p>
           </>
-        ) : null}
+        ) : <p className="text-label text-faint">Anyone who gets the link can watch without signing in.</p>}
         {"problem" in chosen && (draft.trim() || chips.length) ? <p className="text-label text-caution">{chosen.problem}</p> : null}
       </div>
       {share ? (
         <>
-          <div className="flex items-center gap-2">
-            <input
-              readOnly
-              aria-label="Share link"
-              value={share.url}
-              onFocus={(event) => event.currentTarget.select()}
-              className={cn(touch ? "web-field min-w-0 flex-1" : cn(FIELD, "flex-1 font-mono text-label"))}
-            />
-            {changed ? (
-              <Action tone="solid" size={compact ? "sm" : "md"} data-share-action="save" disabled={busy} onClick={() => "audience" in chosen && void threadShares.change(share, chosen.audience)}>
+          {changed ? (
+            <div className="flex items-center justify-between gap-2">
+              <span className="min-w-0 truncate text-label">{listFailure ? "Last known access" : "Current access"} · {audienceLine(share.audience)}</span>
+              <Action tone="solid" size={compact ? "sm" : "md"} data-share-action="save" disabled={busy || !!listFailure || "problem" in chosen} onClick={() => "audience" in chosen && void threadShares.change(share, chosen.audience)}>
                 {busy ? <Spinner /> : null}Save
               </Action>
-            ) : (
+            </div>
+          ) : !listFailure ? (
+            <div className="flex items-center gap-2">
+              <input
+                readOnly
+                aria-label="Share link"
+                value={share.url}
+                onFocus={(event) => event.currentTarget.select()}
+                className={cn(touch ? "web-field min-w-0 flex-1" : cn(FIELD, "flex-1 font-mono text-label"))}
+              />
               <Action tone="solid" size={compact ? "sm" : "md"} data-share-action="copy" onClick={() => void copy(share)}>
                 {copied ? <CheckIcon /> : <CopyIcon />}{copied ? "Copied" : "Copy link"}
               </Action>
-            )}
-          </div>
+            </div>
+          ) : null}
           <div className="flex items-center justify-between gap-3">
             <span className="flex min-w-0 items-center gap-1.5 text-label text-faint">
               <CheckIcon className="size-3 shrink-0 text-positive" />
-              <span className="truncate">Shared {formatRelative(share.createdAt)} · {audienceLine(share.audience)}</span>
+              <span className="truncate">Shared {formatRelative(share.createdAt)}{changed ? null : ` · ${audienceLine(share.audience)}`}</span>
             </span>
             {stopping ? (
               <span className="flex shrink-0 items-center gap-1">
@@ -140,7 +150,7 @@ export function SharePanel({ conversation, touch = false, compact = false }: { c
           </div>
           {stopping ? <p className="text-label text-faint">The link stops working at once, for everyone who has it.</p> : null}
         </>
-      ) : (
+      ) : listFailure ? null : (
         <div className={cn("flex", touch ? "flex-col" : "justify-end")}>
           <Action tone="solid" size={compact ? "sm" : "md"} data-share-action="create" className={touch ? "h-11" : undefined} disabled={busy || !listed || !("audience" in chosen)} onClick={() => void create()}>
             {busy || !listed ? <Spinner /> : <LinkIcon />}Create link

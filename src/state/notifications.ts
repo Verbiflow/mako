@@ -1,3 +1,4 @@
+import { inboxView } from "@/state/inbox-view"
 import { toast } from "sonner"
 import { getMako, hasBridge } from "@/lib/bridge"
 import { ACTION_TOAST_MS } from "@/lib/toast-duration"
@@ -465,6 +466,7 @@ export function openItem(item: NotificationItem): void {
  * conversation this window holds no notice of, which opens all the same (once it's listed).
  */
 export function openSubjectId(id: string): void {
+  if (id === AUTOMATION_INBOX) return inboxView.open()
   const item = notificationsStore.get().items.find((entry) => entry.subject.id === id)
   if (item) openItem(item)
   else if (id.startsWith("live:")) environment?.open({ id, target: { kind: "live", key: id.slice("live:".length) }, title: "", agent: "" })
@@ -637,6 +639,26 @@ export async function requestNotificationPermission(): Promise<NotificationPermi
     .catch((): NotificationPermission => "unsupported")
   notificationsStore.set({ permission })
   return permission
+}
+
+const AUTOMATION_INBOX = "mako:automation-inbox"
+const announcedAutomations = new Set<string>()
+
+/** Run details stay on the desk. A banner can only open Inbox, even after the window reloads. */
+export function announceAutomationInbox(kind: "failed" | "finished", marker: string): void {
+  const env = environment
+  if (!env?.announces() || announcedAutomations.has(marker)) return
+  announcedAutomations.add(marker)
+  if (announcedAutomations.size > NOTIFICATION_LIMIT) announcedAutomations.delete(announcedAutomations.values().next().value!)
+  const decision = decideDelivery({ kind, visible: false, focused: env.focused(), quiet: false, prefs: prefsStore.get() })
+  if (!decision.channels.includes("desktop")) return
+  void env.desktop({
+    id: crypto.randomUUID(),
+    subject: AUTOMATION_INBOX,
+    title: kind === "failed" ? "An automation failed" : "An automation needs review",
+    subtitle: "",
+    body: "Open Inbox to review it.",
+  })
 }
 
 /** The subject a test banner goes under: nothing opens from it, and the next test replaces it. */

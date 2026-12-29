@@ -8,7 +8,7 @@ import { FileEventsNotice } from "./file-events-notice"
 import { ApplicationDialogSlot } from "@/components/settings/application-dialog-slot"
 import { ScreenViewLayer } from "@/components/shell/screen-view"
 import { ApplicationNotice } from "@/components/settings/application-notice"
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react"
+import { Activity, lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { TooltipProvider } from "@/components/ui/tooltip"
 import { CommandPaletteSlot, OpenProjectPaletteSlot } from "@/components/palette/palette-slot"
 import { Guide } from "@/components/onboarding/guide"
@@ -18,6 +18,10 @@ import { SessionRail } from "@/components/rail/session-rail"
 import { TitleBar } from "@/components/shell/title-bar"
 import { Divider } from "@/components/shell/divider"
 import { useSideSlide } from "@/components/shell/side-slide"
+import { InboxView } from "@/components/inbox/inbox-view"
+import { AutomationsView } from "@/components/automations/automations-view"
+import { PullsPageView } from "@/components/pulls/pulls-page"
+import { standalonePage, useInboxView } from "@/state/inbox-view"
 import { Stage } from "@/components/stage/stage"
 import { Action, Blank } from "@/components/ui/kit"
 import { useDeskCommands } from "@/desk/use-desk-commands"
@@ -45,6 +49,7 @@ const loadSettingsSections = () => loadSettings().then((module) => module.SETTIN
 const PIECES_AFTER_MS = 2_000
 
 export function AppShell() {
+  const page = useInboxView(standalonePage)
   const bootHost = actions.boot
   const [settingsOpen, setSettingsOpen] = useState(false)
   // Mounted from its first open on, so it closes with its animation and keeps its state.
@@ -203,8 +208,14 @@ export function AppShell() {
                 />
               </main>
             ) : (
-              <div ref={stageColumn} className="flex min-h-0 min-w-0 flex-1 flex-col">
-                <Stage />
+              <div ref={stageColumn} className="relative flex min-h-0 min-w-0 flex-1 flex-col">
+                {/* Keep tabs, drafts and scroll in place while disconnecting the workbench's window listeners. */}
+                <Activity mode={page ? "hidden" : "visible"}>
+                  <Stage />
+                </Activity>
+                <InboxView />
+                <AutomationsView />
+                <PullsPageView />
               </div>
             )}
           </div>

@@ -184,11 +184,10 @@ export class CursorCheckpointCollector implements HarnessStorage {
    * it, the same both times, is what they hold; the removal checks it reads so still.
    */
   async #retire(pass: string, context: CollectContext, collection: StorageCollection): Promise<void> {
-    const ended = await context.ended(this.provider)
+    const days = await context.hotDays()
     // Never sooner than a sweep takes an agent, whatever the retention says.
-    const quietMs = Math.max(ended.quietMs, CURSOR_QUIET_MS)
-    const { sessions } = ended
-    for (const { nativeId, path } of sessions) {
+    const quietMs = Math.max(days * 86_400_000, CURSOR_QUIET_MS)
+    for (const { nativeId, path } of context.ended(this.provider)) {
       const directory = cursorSdkDirectoryName(nativeId)
       // An SDK agent's own store, under the id its folder is named by; a `cursor-agent` store isn't the SDK's to remove.
       if (path !== join(this.#stateRoot, "agents", directory, "store.db") || basename(dirname(path)) !== directory) continue
@@ -205,6 +204,7 @@ export class CursorCheckpointCollector implements HarnessStorage {
         kept("it moved while Mako's records took it")
         continue
       }
+      if (await context.hotDays() !== days) return
       if (this.#held.has(directory)) continue
       const removal = this.#work({ kind: "retire", stateRoot: this.#stateRoot, agentId: nativeId, stamp: before.stamp, quietMs }, RetiredSchema)
       this.#retiring = { directory, done: removal }

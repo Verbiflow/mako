@@ -419,7 +419,11 @@ ones become Threads beside it (`splitApex`). A Thread that leads Fins of its own
 Fins coming along as the Apex's grandchildren. A `+` or fork on a Fin is that Fin's sibling, under the same parent
 (`placeBesideFin`). Mako's own check-in ("Waiting for the Shiver") stays only on the conversation that leads Fins, so
 an Apex's earlier conversation is never woken by it. `test:fin-ownership`, `test:orch-front-door` and `test:apexes`
-hold it. The check-in waits on a Shiver at work, so it ends with that work: once none of the Thread's Fins is at
+hold it. A Fin with a command still running under `wait` stays at work after its turn ends. Its parent sees the
+wait description and keeps the check-in. The command's exit wakes the Fin, whose result then wakes the parent.
+If a start's inline wait expires and the parent explicitly waits for the same Fin, the wait note carries the result
+in one turn. An inline answer carries any pending action with its exact target and version.
+The check-in waits on a Shiver at work, so it ends with that work: once none of the Thread's Fins is at
 work, queued or waiting on the person, it fires as met and passes quietly (`FinWaits.checkInsPast`), and its line leaves
 the transcript then rather than at its hour. Each Fin's result woke its Apex already. A host's start ends one whose
 Shiver finished while no host ran. On 2026-12-10 "Waiting for the Shiver · until 7:28 PM" stood under a Shiver whose
@@ -471,15 +475,29 @@ Mako supplies what it already knows, and asks the lead only for what it can't:
 beside its plan and rules, and Mako alone writes it (`LeadNotes`), from what passes through it anyway: a brief's `packet` decisions, a boundary
 three briefs repeated word for word, a question's answer, a finished report's files, and the one line `note` on
 `agents_report` or `agents_send`. No agent is asked to maintain it, and one with nothing to say isn't written. It keeps
-each fact once and drops the oldest. A Fin at work reads what's new and bears on it beneath the next message it gets
-(`notesSince`); a note alone wakes nobody. The file moves with its Thread (`move-carry.ts`). It doesn't make a plain
-Thread the keeper of a plan (`Apexes.keeperOf`).
+the newest lines in each section. A lead can explicitly share its own wording even when a private line matches.
+An inferred boundary never makes that change. Only the lead selects news (`newsForFin`). It skips the Fin's own
+words, files, pull requests and the private Asked section. A note alone wakes nobody.
+
+A message carries up to three matching lines within 500 characters, oldest first. The host running the Fin
+records fingerprints of the batch and request beside the Fin's notes. Only the harness handoff
+(`Agents.inputDelivered`) confirms that block. Canceling the request or editing the block leaves those lines
+eligible. Tied timestamps and later appends have separate receipts. Two messages in flight can repeat a line.
+The receipts survive a host restart. They keep the last 300 attempts and 300 confirmed identities, without
+the text. A note that ages out of its section before delivery is gone.
+
+For a placed Fin, the lead offers up to six eligible lines and learns which the receiving host already
+confirmed. These optional fields stay between hosts. An older receiver ignores them and sees the first batch
+beneath the lead's text, which can repeat without confirmation. The notes file moves with its Thread
+(`move-carry.ts`). Receipts stay on the receiving host, so a move can repeat lines. Having notes doesn't make
+a plain Thread the keeper of a plan (`Apexes.keeperOf`).
 
 **Fin to Fin.** Fins of one lead write to each other by name on any device. Only the lead's device knows them all, so a
 Fin elsewhere sends its words up as a progress report that hands them on, and that device passes them to the sibling
 (`FinMessages.passPeerOn`) without waking the lead, or wakes it when it can't. A place that can't tell a peer's words from
 the lead's (`AgentsCapabilities.peers`) is sent none. The message says who wrote it and that it instructs nobody; it
-closes none of the Fin's questions. Three new messages an hour go from one Fin to another; an answer to the other's
+closes none of the Fin's questions. If a peer's message starts a turn while a wait is armed, acknowledging the
+message leaves the wait in place. Only an explicit result from that turn finishes the work. Three new messages an hour go from one Fin to another; an answer to the other's
 message isn't counted (`newPeerSends`) and opens nothing to answer in turn. The lead reads who said what in its next note (`PeersSaid`). A Fin reads a sibling's
 last result with `agents_read`, never its transcript, questions or follow-ups. `test:shared-notes`, `test:sent-files`
 and `test:fins-placed` hold all of this.
@@ -515,6 +533,12 @@ with what's decided in its brief. Nothing depends on it. `test-context-room.ts` 
 and numbers, what it checked and what it didn't (`FINAL_REPORT`). Long evidence goes in a file. Progress is only for an
 answer, a handoff or a wait, since the lead already sees it at work: in the 3,000 reports before December 21, 2026, 61%
 were progress and 54 of those 1,840 woke a lead. The brief of 21 of 260 Fins had asked for any.
+
+Progress alone cannot keep a turn open. If the turn fails with nothing left to wake it, its parent hears the failure.
+On restart the host checks the turn that reported progress, even when the report came after dispatch. A surviving wait
+keeps it quiet. Stop waiting also stays silent across restarts. A completed FYI leaves the preceding work in place.
+If its background work vanished, the parent hears once that the Fin ended without a result. A handoff, review request
+or explicit answer saved before delivery still reaches the parent on restart. Routine progress stays quiet.
 
 **What it changed.** `npm run eval:choices` gives a cheap model the same asks on two builds ([eval-orch-tools.md](eval-orch-tools.md)).
 In December 2026, before and after, with four runs a case on Haiku 4.5 and three on gpt-5.6-luna:
@@ -601,7 +625,7 @@ A harness's summary keeps what was just said and loses what the summary before i
 two 65%; a pull request 96%, then 43% after three and 8% after five. Answers to questions stayed. 201 of the 204 came in
 the middle of a turn, and the agent then worked on for a median of 52 records before the next prompt.
 
-So a compaction makes the Thread's notes (`KeptNotes`, `conversations/kept-notes.ts`), and nothing is written before one:
+A compaction or harness change updates the Thread's notes (`KeptNotes`, `conversations/kept-notes.ts`).
 
 - **Kept**: what the person or its lead told it since the last one (secrets out, 400 characters each, none under 24),
   and its branches' pull requests. A Fin's report adds the ones it names to its lead's.
@@ -612,6 +636,18 @@ So a compaction makes the Thread's notes (`KeptNotes`, `conversations/kept-notes
 - **When**: once, with its next tool call that Mako's hook hears, any on Claude Code and mostly shell commands elsewhere;
   otherwise, as on Cursor, with its next message (`Agents.frontDoor`). Claude Code's hook reads `ProviderStartOptions.keptNotes`, Grok's
   goes over ACP, and the others post to the call gate.
+- **Delivery**. Beside the notes, a local file per conversation remembers the last harness, the loss reason, a revision,
+  fingerprints of eligible lines and recorded request IDs, and the dispatch attempt that offered them. A restart reads the lines from `NOTES.md`
+  again. A successful batch records even requests folded into duplicates or trimmed by the section limit.
+  A failed write leaves requests eligible for the next batch. Removing a recorded line withdraws it even on a switch. A new request may repeat it. Older files without
+  request history cannot distinguish a deletion before the upgrade from a request that was never recorded.
+  A harness change includes recent instructions and skips the message being dispatched.
+- **Receipt**. The prompt names its attempt. Hooks require a matching running turn on their binding. Where injection
+  waits for PostInvocation, only the attempt and revision marker wait, and the hook reads the file at injection.
+  A canceled or refused attempt leaves the reminder for the next prompt. Model output retires an offer only on
+  a submitted or accepted attempt with a matching native run. Missing, mismatched or reused run IDs leave it
+  eligible for retry. Output without its own turn ID that arrives during an otherwise matching new run cannot
+  be distinguished from that run's output. A hook receipt is a proxy and cannot prove the model read it.
 - **Known by** the harness's own word for it, "Context compacted". One that never says so is known by its context
   suddenly holding much less (`ContextRoom`), which misses a compaction that left a lot and a model with no known window.
 
@@ -635,6 +671,13 @@ then the Fin reads as working or idle, never as done from the earlier report (`C
 host kept only in memory is read again as the next one starts: a last turn that ended after the Fin's last report, with
 nothing coming, is reported then (`FinTurns.endUnsaid`). A harness that can't start fails its message before any turn
 began, and that failure is the Fin's report too (`FinTurns.startFailed`). `npm run test:silent-stops` holds these.
+
+A runnable follow-up continues the work without an intervening result. A held message or a notification that
+expects no reply cannot do that. When a started Fin leaves only a reply, Mako asks once if it can. Without a
+report the reply stays available as unconfirmed, even if it sounds final. The existing unfinished flag on a failed
+report keeps older clients from announcing success and holds dependent starts. Check the original work before
+resuming it. A gathered or linked Thread can still answer its person directly or give a reply without reporting tools.
+A followed run with a known outcome keeps that outcome.
 
 ### Notes and answers to a Fin
 
@@ -726,6 +769,15 @@ Reading it, changing the supervisor’s harness or moving that supervisor to ano
 Only one answer wins. Person-only questions and tool approvals stay with their original recipients.
 A separate action stays with its source and keeps its target and version until explicitly settled.
 
+Give `agents_answer` exactly one of `answer` (words or an option label), `allow` (true or false for
+an approval) or `person: true`. Reuse a client key only for the same Fin, same explicit or omitted
+`ask` and same decision in that Session. The host compares a fingerprint of the full trimmed input
+before matching options or shortening text. An older report claim without that fingerprint cannot
+prove a retry. Other calls, including approvals and handoffs, reserve the key before dispatch and
+keep a receipt across restarts. An interrupted dispatch without a receipt stays uncertain.
+Read the Fin with `agents_read {child}` to check a stale question. Sending a message can close
+questions the Fin was waiting on.
+
 ### What a prompt repeats about Fin reports
 
 A wake's words say every report whole: a one-paragraph result on its heading's line, a decision with its
@@ -741,6 +793,23 @@ whole backlog, including deferred work. Custody reminders keep the owner and req
 running process remembers which rows it showed. A restart, failed send, compaction, rewind or switch to
 another harness restores detail from the store. Reading a reminder never answers or settles anything.
 
+On the next real need to check children, tree or all, pass the last `agents_list` mark as `since`
+with the same scope and filters. The host counts unchanged Fins and still lists open decisions.
+Omit `since` for a complete refresh. Shiver, Apex and Thread searches have no change mark.
+
+The host reads a local Fin once for its row and its wait mark before asking other devices. If a wait
+starts while another device answers, the next list shows that change. Status uses the same reading
+for state and activity. Only direct Fins have spend rows, while role totals include descendants.
+Each Apex list resolves worktrees afresh for handles and shows the first branch for each Thread.
+
+When a list exceeds 32,000 characters on a conversation's MCP server, read `overflow.file` for the
+complete original answer or pass each `more` object alone to `agents_list`. Finish those pages before
+using the mark. They show open decisions first and keep the original mark while other Fins work.
+Rows marked `truncated` give references for details in the file. If storage failed, `overflow.unkept`
+says why. The original caller and role can page on that grant for up to 30 minutes, subject to an
+eight-list and two-million-character cache limit. For an expired cursor, use the file or refresh
+without `since`. Paging makes no host list call and never reads a path from the caller.
+
 For the oldest pending action, call `agents_status` and pass `actions.oldest.agents_read` to `agents_read`.
 This works even when the latest changes push that action out of the reminder. For an overview by Fin,
 `agents_list` gives pending counts. For each Fin, `agents_read` returns questions and actions.
@@ -754,6 +823,16 @@ match says which part: a stale version names the current one, a settled action s
 that returned (`ReportActionMismatchError`, `test-report-custody.ts`). Only a clientKey reused for a different
 disposition is refused as one. A `followUp` on a report that isn't done or failed, or without `action`, says which.
 Dispatch, handoff, deferral and a custodian's result all leave the action pending.
+
+The host counts pending actions once per roster, including a Fin's view of its siblings. It groups
+reports by the original parent and child, so a new parent never inherits the old parent's count.
+A handoff also counts toward the receiving Fin's custody. Only an explicit read needs that Fin's
+action page. Status reads the local Threads' conversations together in Session order to total spend.
+
+On a stale version or target, inspect `agents_read {child, report}` before deciding again. For a
+pending local action that Mako isn't landing, its source gets a settlement example in `next` with
+the current action version and exact target. Verify the work and supply evidence before resolving.
+The read leaves the action untouched.
 
 #### Landing without a turn
 
@@ -796,7 +875,26 @@ action any other way ends the landing the same way. Tests: `npm run test:pull-la
 
 `wait` leaves a Fin that isn't at work out of a wait on other things and waits on the rest, naming the Fin it left
 out (`notWaitedOn`); a wait on such Fins alone is refused, as one that could never end. Its `clientKey` is optional:
-without one, each start is a wait of its own (`test-turn-waits-engine.ts`).
+without one, each start is a wait of its own (`test-turn-waits-engine.ts`). MCP supplies a key for that
+one invocation so a transport retry can recover it. A separate tool call needs an explicit key to match it.
+When a retry finds a stored wait, only a still-armed wait promises a wake.
+A cancelled wait returns `cancelled`. A fired wait returns `already-done`
+with the events it met. A deadline can leave work unfinished. Retrying a
+stored command wait never launches its command again.
+
+Use a fresh key for each intended command, for example
+`{description: "Run the tests", clientKey: "test-1", on: [{run: "npm test"}]}`.
+Reuse the same request and key for a retry. The host checks all selectors, limits, local folders, shell syntax
+where available and existing jobs before reading pull requests or starting work. Two spellings of one pull count
+as the same event even with different `until` values. Cancel and list take no event or deadline filters.
+Hold accepts only Fins, a window of up to 30 seconds and a report cursor.
+
+The Thread store keeps a digest under the conversation and key in `wait_starts`. Approval binds the request
+without starting it. Before a command or condition runs, a single writer claims dispatch. Changed requests
+conflict. The host saves each acknowledged job ID and any inline completion, even if it never arms a wait.
+If the host loses the outcome, the retry reports uncertainty and known jobs. Check those jobs and the
+command's effects before doing anything else. The host never guesses whether to run the command again.
+This protection applies on the same store. Older waits without a digest still return their stored state.
 
 A start that names no place, on a device with no room, never goes to a place that would refuse it: another device
 works in its own checkout of the project's Git remote, or, for a project folder of several repositories with no origin
@@ -908,12 +1006,50 @@ after the person told its Apex, which passed the choice on with `agents_send`: a
 the card in Needs you, its quiet line once the Fin takes its Apex's message, and a stranded store settled at the next
 start.
 
+### The desktop composer
+
+The model button opens the current model and favorites. Edit or All models
+searches by model or harness. A star saves that exact pair for this account
+on this desktop. The list can be empty. Stars leave Your models, ⌃⌘1–5,
+harness defaults, accounts and fallback order alone. All models › Harnesses
+and model settings keeps setup, usage, pricing, pins and every provider option.
+
+The effort slider follows the pointer between stops. The label previews the
+nearest supported value. Known levels increase to the right. Release saves once. Losing capture,
+canceling a touch or switching models discards the preview. The arrow keys
+commit one step on the slider or a model row. A direct increase lifts the
+ticks in order, with a stronger lift at the final stop regardless of its
+name. Reduced motion skips this feedback. Restoring settings, typing and
+incoming replies never trigger it.
+
+Choosing a different model or account briefly moves its mark and sweeps
+color across the button. The label stays in place. A draft acknowledges
+its local choice. A live Thread waits for the confirmed account binding.
+Canceling or failing a switch leaves the button quiet. Reduced motion
+skips both effects.
+
+The selected account’s model profile supplies the choices. A running ACP
+session can narrow them. The desk needs a known level for a slider and a
+known two-way speed choice for Fast. Otherwise a menu offers the reported
+choices, including any additional speed tiers. The row omits disabled
+options and changes that cannot launch with the other selected values.
+A model’s name and an account’s subscription never add a control.
+
+| Harness | Effort and speed |
+| --- | --- |
+| Claude Code | The model must support effort and list its levels. Fast requires model support. Agent teams stays in model settings. |
+| Codex | The model lists reasoning levels and service tiers separately. Ultra and Persistent are efforts when listed. Fast and Ultrafast are speed choices when listed. |
+| Cursor | The SDK’s model parameters supply the reasoning choices and any Fast pair. |
+| OpenCode | The provider’s named variants supply the choices. Their names and order can be custom. |
+| Grok | Model metadata supplies reasoning values and labels. A Fast model name alone adds no switch. |
+| Devin | The choices must map to a real family variant, including the combination of effort and speed. |
+| Antigravity | The model’s reported thinking levels supply the choices. A model without them gets no slider. |
+
 ### Plan mode
 
 Plan is one composer control (Shift+Tab, the palette's "Toggle plan mode",
 the "Plan mode" row in the model menu) over two native shapes, resolved by
-`planControl` in `src/state/plan-mode.ts`. The composer's Plan pill shows
-only while plan mode is on, and clicking it turns plan mode off:
+`planControl` in `src/state/plan-mode.ts`. The Plan button shows whenever the harness supports it. Press it to toggle either form.
 
 - A **setting**: a boolean model option with `role: "plan"`, sent per turn
   and independent of access, so Plan with full access is valid. Codex sends
@@ -923,7 +1059,7 @@ only while plan mode is on, and clicking it turns plan mode off:
   Cursor reports only its model back, so the driver carries `plan` beside
   each report or the chip turns itself off after one turn.
 - A **mode**: the access mode whose tier is `plan` (Claude, OpenCode, Devin,
-  Grok). Entering it replaces the access level; leaving returns to the one
+  Grok, Antigravity). Entering it replaces the access level; leaving returns to the one
   it replaced. The host keeps that one as the session's `planReturn`
   (`carriedPlanReturn`, applied as each change is written): taken from the
   mode left, or from a start's `launchModeId` beside Plan, kept while the
@@ -3188,8 +3324,9 @@ mode records that coverage gap explicitly, never as a successful zero-byte readi
 Other measurement failures still fail the check. The native sampler is test tooling,
 compiled with the installed Command Line Tools, not an application dependency.
 
-Send must not await display-only discovery. Native defaults need no catalogue;
-a provider's `nativeModelIds` capability permits unchanged model-only selections.
+Native defaults need no catalogue. A new model choice requires a current listing.
+With `nativeModelIds`, an unchanged local session model can go back to its own
+provider for validation without another discovery process (see `docs/providers.md`).
 Option-bearing settings still require the provider's launch catalogue, and legacy
 preferences still need their authoritative option-name migration. Full default
 probes run behind that catalogue without mutating it. Account and real workspace
@@ -3200,11 +3337,11 @@ error; never forward an unresolved family ID and its options to ACP. Failed
 provider startup disconnects its resident and ignores late transport events.
 A display discovery that fails after the account has listed its models once
 (Cursor's model listing once timed out under load) answers with the last
-discovered profile and a `configurationError` naming the failure, never
-`available: false`; the failure is held `FAILED_DISCOVERY_TTL_MS` (5 s), not the
-30 s display TTL, is never persisted, and the renderer asks again on a
-10 s–2 min backoff (`discoveryRetry` in `src/state/providers.ts`) instead of
-waiting for a window focus. A finished thread whose store records no model
+discovered profile and a `configurationError` naming the failure. The host
+marks that entry stale on disk without storing the error or extending its
+lifetime. It holds the first failure for five seconds. The renderer asks
+again with a 10 s to 10 min backoff (`discoveryRetry` in `src/state/providers.ts`).
+A finished thread whose store records no model
 (a `cursor-agent` store never does; the SDK's `index.db` does) resolves to
 the provider's default with source `provider`, because that is what a
 continuation runs under until the session reports. `test-send-discovery.ts`, `test-profile-refresh.ts` and
@@ -3263,7 +3400,7 @@ at most once a minute per folder), when a send's options were refused by the
 held catalogue (behind the refusal), and when the runtime, the account or a
 connection changed. A window's start (`mako:harness-profiles`) and the
 telemetry heartbeat read `snapshots()`, which never discovers, and a send or
-a Fin's start never waits while what it launches on is held. A harness
+a Fin's start reuses a current listing. Expired selections need a fresh check. A harness
 whose profile says what the folder itself configures (`folder` on its
 loader: Codex's `configuredModel`, OpenCode's default, Claude Code's
 settings where Mako's default isn't listed) is the exception in a folder
@@ -3283,13 +3420,12 @@ a discovery is `list_models` and the default model's settings. The file
 keeps one entry per account and a line per folder, is written only when
 something changed (or to confirm a list once an hour), and is read again and
 merged before each write, since every host of the user shares it. The picker
-draws "Checking…" only for a harness with no models to show
-(`profileUnread`). `scripts/test-send-discovery.ts`,
+accepts search text while the harness loads its first listing. `scripts/test-send-discovery.ts`,
 `test-provider-reads.ts`, `test-providers.ts` and
 `test-claude-discovery.ts` hold this.
 
-The list's key in that shared file names the account and endpoint a discovery
-reads and nothing else (`ProviderProfileLoader.cacheKey`): Claude Code's config
+The shared key combines the login name and sign-in stamp with the loader's
+account and endpoint scope (`ProviderProfileLoader.cacheKey`). That scope covers Claude Code's config
 folder and its own `ANTHROPIC_*`, `CLAUDE_CODE_USE_*` and cloud-region
 variables, a key's or token's by whether it is set; Antigravity's Gemini folder,
 app data dir, whether a key is set and the agy it runs; Codex's `CODEX_HOME`;

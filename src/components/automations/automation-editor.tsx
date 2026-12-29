@@ -1,3 +1,4 @@
+import { AutomationNotebook } from "./automation-notebook"
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react"
 import { toast } from "sonner"
 import { ACTION_TOAST_MS } from "@/lib/toast-duration"
@@ -5,6 +6,8 @@ import { ArrowLeftIcon, GitBranchIcon, ShareIcon, LaptopIcon } from "lucide-reac
 import { ACCESS_TIERS, type AccessTier } from "@mako/host/contracts/access"
 import {
   AutomationDefinitionSchema,
+  AutomationDeliverySchema,
+  isUserAutomations,
   automationGrace,
   awayOrderOf,
   branchFor,
@@ -14,7 +17,7 @@ import {
   type AutomationResult,
   type AutomationTrigger,
 } from "@mako/host/contracts/automations"
-import { TriggerList } from "@/components/automations/trigger-fields"
+import { NextRuns, ScheduleSentence, TriggerList } from "@/components/automations/trigger-fields"
 import type { AwayStep } from "@mako/protocol/automations-cloud"
 import { harnessLabel } from "@/components/rail/harness-meta"
 import { Action, FIELD, Keys, Segmented, Toggle } from "@/components/ui/kit"
@@ -36,7 +39,7 @@ import {
 import { placeName } from "@/lib/automation-placement-words"
 import { PlacementFields } from "@/components/automations/automation-placement"
 import { AccessLowered } from "@/components/automations/automation-access"
-import { FORM_LABELS, FORM_SECTIONS } from "@/lib/automation-form"
+import { DELIVERY_WORDS, FORM_LABELS, FORM_SECTIONS } from "@/lib/automation-form"
 import { goesToChoices, goesToOwner, projectApexes, threadChoices } from "@/lib/automation-goes-to"
 import { useHarnessIdentity } from "@/lib/harness-label"
 import { cn } from "@/lib/utils"
@@ -61,6 +64,7 @@ import { localWords } from "@mako/protocol/computer-words"
 type EditRoute = Extract<AutomationsRoute, { kind: "edit" }>
 
 interface Draft {
+  deviceTask?: Partial<AutomationDefinitionInput>
   project: string
   id: string
   idTouched: boolean
@@ -69,6 +73,7 @@ interface Draft {
   doneWhen: string
   boundaries: string
   output: string
+  outputs: NonNullable<AutomationDefinitionInput["outputs"]>
   triggers: AutomationTrigger[]
   harness: string
   model: string
@@ -96,6 +101,7 @@ interface Draft {
   timeoutMin: string
   tokenBudget: string
   result: AutomationResult
+  delivery: keyof typeof DELIVERY_WORDS
 }
 
 const REASONING = ["low", "medium", "high", "xhigh", "max"] as const
@@ -105,17 +111,20 @@ function lines(value: string): string[] {
 }
 
 function draftOf(project: string, seed: Partial<AutomationDefinitionInput>, id: string | undefined): Draft {
+  const deviceTask = id && isUserAutomations(project) && "execution" in seed && seed.execution === "per-device" ? seed : undefined
   const start = seed.start ?? {}
   const place = start.place ?? "here"
   const limits = seed.limits ?? {}
   return {
     project,
+    deviceTask,
     id: id ?? seed.id ?? "",
     idTouched: Boolean(id ?? seed.id),
     name: seed.name ?? "",
     objective: seed.prompt?.objective ?? "",
     doneWhen: (seed.prompt?.doneWhen ?? []).join("\n"),
     boundaries: (seed.prompt?.boundaries ?? []).join("\n"),
+    outputs: seed.outputs ?? [],
     output: seed.prompt?.output ?? "",
     triggers: readTriggers(seed.triggers) ?? [{ kind: "schedule", cron: "0 9 * * 1-5", timezone: localZone() }],
     harness: start.harness ?? "",
@@ -140,6 +149,7 @@ function draftOf(project: string, seed: Partial<AutomationDefinitionInput>, id: 
     maxRunsPerDay: limits.maxRunsPerDay ? String(limits.maxRunsPerDay) : "",
     timeoutMin: String(limits.timeoutMin ?? 60),
     tokenBudget: limits.tokenBudget ? String(limits.tokenBudget) : "",
+    delivery: seed.notificationDelivery ?? (deviceTask ? "inbox" : "default"),
     result: seed.result ?? "report",
   }
 }
@@ -152,6 +162,8 @@ function numberOr(value: string): number | undefined {
 
 /** The definition a draft writes, as the file keeps it. */
 function definitionOf(draft: Draft) {
+  // The host owns the runner and its limits. Only the schedule and delivery are editable.
+  if (draft.deviceTask) return { ...draft.deviceTask, triggers: draft.triggers, notificationDelivery: draft.delivery }
   const doneWhen = lines(draft.doneWhen)
   const boundaries = lines(draft.boundaries)
   const maxRunsPerDay = numberOr(draft.maxRunsPerDay)
@@ -186,6 +198,8 @@ function definitionOf(draft: Draft) {
       timeoutMin: numberOr(draft.timeoutMin) ?? 60,
       ...(tokenBudget !== undefined && { tokenBudget }),
     },
+    ...(draft.delivery !== "default" && { notificationDelivery: draft.delivery }),
+    ...(draft.outputs.length && { outputs: draft.outputs }),
     result: draft.result,
   }
 }
@@ -213,14 +227,15 @@ function problemsOf(draft: Draft, taken: ReadonlySet<string>, notInCloud: (harne
     for (const issue of parsed.error.issues) {
       const [head, second, third] = issue.path
       const key =
-        head === "prompt" ? String(second ?? "objective")
+        head === undefined && draft.outputs.length ? "outputs"
+        : head === "prompt" ? String(second ?? "objective")
         : head === "triggers" && /^\d+$/.test(String(second)) ? `trigger:${String(second)}`
         : head === "start" && (second === "place" || second === "whenAway") ? "place"
         : head === "start" && second === "workspace" ? `workspace.${String(third ?? "branch")}`
         : head === "limits" ? `limits.${String(second)}`
         : head === "gate" ? (second === "timeoutS" ? "gate.timeout" : "gate")
         : String(head ?? "form")
-      if (!problems.has(key)) problems.set(key, issue.message)
+      if (!problems.has(key)) problems.set(key, head === "outputs" && second !== undefined ? "Give each file a label and a simple filename, such as report.txt." : issue.message)
     }
   }
   if (!draft.name.trim()) problems.set("name", "Give it a name.")
@@ -305,7 +320,7 @@ export function AutomationEditor({ route }: { route: EditRoute }) {
     const id = draft.id
     toast(route.id ? `Saved ${draft.name.trim()}` : `Added ${draft.name.trim()}`, {
       duration: ACTION_TOAST_MS,
-      description: view?.local.enabled ? "Written to .mako/automations.json" : "Written to .mako/automations.json; it's off until you turn it on",
+      description: isUserAutomations(project) ? (view?.local.enabled ? "Saved to your automations" : "Off until you turn it on") : view?.local.enabled ? "Written to .mako/automations.json" : "Written to .mako/automations.json; it's off until you turn it on",
       ...(!view?.local.enabled && { action: { label: "Turn on", onClick: () => void automations.setEnabled(project, id, true) } }),
     })
     goAutomations({ kind: "detail", project, id })
@@ -346,15 +361,15 @@ export function AutomationEditor({ route }: { route: EditRoute }) {
 
   return (
     <div data-automation-editor={route.id ?? "new"} className="flex min-h-0 flex-1 flex-col">
-      <header className="flex shrink-0 items-center gap-2 px-5 pt-3 pb-2">
-        <button type="button" onClick={() => void leave()} aria-label="Back" title="Back (Esc)" className="pressable flex size-7 items-center justify-center text-muted-foreground hover:bg-fill-hover hover:text-foreground">
+      <header className="flex shrink-0 items-center gap-2 pl-[max(1.75rem,var(--automation-gutter))] pr-(--automation-gutter) pt-3 pb-2">
+        <button type="button" onClick={() => void leave()} aria-label="Back" title="Back (Esc)" className="pressable -ml-7 -mr-2 flex size-7 shrink-0 items-center justify-center text-muted-foreground hover:bg-fill-hover hover:text-foreground">
           <ArrowLeftIcon className="size-3.5" />
         </button>
         <div className="min-w-0 flex-1">
           <h1 className="truncate text-title font-semibold text-foreground">{heading}</h1>
           <p className="truncate text-label text-faint">
             {route.source === "thread" && route.from ? `From the Thread “${route.from}” · ` : null}
-            {projectName(draft.project)} · .mako/automations.json
+            {isUserAutomations(draft.project) ? "Your automations" : `${projectName(draft.project)} · .mako/automations.json`}
           </p>
         </div>
       </header>
@@ -365,8 +380,27 @@ export function AutomationEditor({ route }: { route: EditRoute }) {
             event.preventDefault()
             void save()
           }}
-          className="mx-auto flex w-full max-w-[680px] flex-col gap-7 px-5 pt-3 pb-10"
+          className="@container/editor flex w-full max-w-[760px] flex-col gap-7 px-(--automation-gutter) pt-3 pb-10"
         >
+          {draft.deviceTask ? (
+            <>
+              <Block title="On each device" help="Reviews finished work on this device. Nothing is marked Done until you approve it.">
+                <p className={HELP}>Each device runs up to four checks a day. Suggestions appear together for review.</p>
+              </Block>
+              <Block title={FORM_SECTIONS.triggers}>
+                {draft.triggers.map((trigger, index) => trigger.kind === "schedule" ? (
+                  <div key={index} className="flex flex-col gap-2 text-ui">
+                    <div data-trigger-index={index} className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1">
+                      <ScheduleSentence cron={trigger.cron} timezone={trigger.timezone} onChange={(cron, timezone) => set("triggers", draft.triggers.map((item, at) => index === at ? { ...trigger, cron, timezone } : item))} />
+                    </div>
+                    <NextRuns cron={trigger.cron} timezone={trigger.timezone} />
+                    <Problem field={`trigger:${index}`} text={triggerProblems[index]} />
+                  </div>
+                ) : null)}
+                <Problem field="form" text={shownProblem("form") ?? shownProblem("triggers")} />
+              </Block>
+            </>
+          ) : <>
           <Summary draft={draft} />
 
           <Block title="Name">
@@ -386,7 +420,7 @@ export function AutomationEditor({ route }: { route: EditRoute }) {
               {route.id ? null : (
                 <>
                   <span className="shrink-0">Project</span>
-                  <select aria-label="Project" data-automation-project className={cn(FIELD, "h-7 max-w-64 text-label")} value={draft.project} onChange={(event) => set("project", event.target.value)}>
+                  <select aria-label="Project" data-automation-project className={cn(FIELD, "h-7 min-w-0 max-w-64 text-label")} value={draft.project} onChange={(event) => set("project", event.target.value)}>
                     {[...new Set([draft.project, ...projects])].map((project) => (
                       <option key={project} value={project}>
                         {projectName(project)} — {project}
@@ -424,7 +458,7 @@ export function AutomationEditor({ route }: { route: EditRoute }) {
               />
               <Problem field="objective" text={shownProblem("objective")} />
             </Labeled>
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <div className="grid grid-cols-1 gap-3 @lg/editor:grid-cols-2">
               <Labeled label={FORM_LABELS.doneWhen} hint="One a line">
                 <textarea aria-label="Done when" className={TEXTAREA} placeholder={"Every failure has a cause\nThe fix's tests pass"} value={draft.doneWhen} onChange={(event) => set("doneWhen", event.target.value)} />
               </Labeled>
@@ -436,6 +470,12 @@ export function AutomationEditor({ route }: { route: EditRoute }) {
               <input aria-label="Output" className={cn(FIELD, "w-full")} placeholder="Each failure, its cause, and the pull request that fixes it" value={draft.output} onChange={(event) => set("output", event.target.value)} />
             </Labeled>
           </Block>
+
+          {existing && route.id && draft.id === route.id && (
+            <Block title="Notebook">
+              <AutomationNotebook project={route.project} id={route.id} fingerprint={existing.fingerprint} readOnly />
+            </Block>
+          )}
 
           <Block title={FORM_SECTIONS.triggers} help="Any of these starts a run. Run now always works, whatever's here.">
             <TriggerList triggers={draft.triggers} cloudRegistered={cloudRegistered} problems={triggerProblems} onChange={(next) => set("triggers", next)} />
@@ -466,7 +506,7 @@ export function AutomationEditor({ route }: { route: EditRoute }) {
           </Block>
 
           <Block title={FORM_SECTIONS.limits}>
-            <div className="grid grid-cols-1 gap-x-6 gap-y-3 sm:grid-cols-2">
+            <div className="grid grid-cols-1 gap-x-6 gap-y-3 @lg/editor:grid-cols-2">
               <Labeled label={FORM_LABELS.overlap}>
                 <Segmented
                   label={FORM_LABELS.overlap}
@@ -492,6 +532,21 @@ export function AutomationEditor({ route }: { route: EditRoute }) {
               options={entriesOf(RESULT_WORDS).map(([value, words]) => ({ value, label: words.label, detail: words.detail }))}
             />
             {draft.result === "pull-request" && !draft.worktree ? <p className="text-label text-caution">A pull request needs a branch of its own: turn on “Its own worktree” above.</p> : null}
+            <div className="flex flex-col gap-2">
+              <div className="flex flex-wrap items-center justify-between gap-1">
+                <span className="text-label font-medium">Private account files</span>
+                {draft.outputs.length < 4 && <Action size="xs" tone="tonal" onClick={() => set("outputs", [...draft.outputs, { name: "", file: "" }])}>Add file</Action>}
+              </div>
+              {draft.outputs.length > 0 && <p className="text-label text-muted-foreground">Save these files from each new local Thread’s data folder to your account. Use filenames without folders, up to 4 MiB each. Set the away order to wait.</p>}
+              {draft.outputs.map((output, index) => (
+                <div key={index} className="flex items-center gap-1">
+                  <input className={cn(FIELD, "min-w-0 flex-1")} aria-label={`File label ${index + 1}`} placeholder="Weekly report" value={output.name} onChange={event => set("outputs", draft.outputs.map((item, i) => i === index ? { ...item, name: event.target.value } : item))} />
+                  <input className={cn(FIELD, "min-w-0 flex-1")} aria-label={`Filename ${index + 1}`} placeholder="report.txt" value={output.file} onChange={event => set("outputs", draft.outputs.map((item, i) => i === index ? { ...item, file: event.target.value } : item))} />
+                  <Action tone="quiet" size="xs" onClick={() => set("outputs", draft.outputs.filter((_, i) => i !== index))}>Remove</Action>
+                </div>
+              ))}
+              <Problem field="outputs" text={shownProblem("outputs")} />
+            </div>
           </Block>
 
           <Block title={FORM_SECTIONS.details} help="A gate: a cheap command run first in the project folder: exit 0 runs, exit 1 skips quietly, anything else fails. A JSON object it prints is the run's context; its key stops a repeat.">
@@ -521,10 +576,26 @@ export function AutomationEditor({ route }: { route: EditRoute }) {
               </div>
             ) : null}
           </Block>
+          </>}
+
+          <Block title="Notifications">
+            <select aria-label="Notifications" className={cn(FIELD, "w-full @lg/editor:w-72")} value={draft.delivery} onChange={(event) => set("delivery", AutomationDeliverySchema.safeParse(event.target.value).data ?? "default")}>
+              {entriesOf(DELIVERY_WORDS).filter(([value]) => !draft.deviceTask || value !== "default").map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+            </select>
+            <p className="text-label leading-relaxed text-muted-foreground">
+              {draft.delivery === "default" ? "Use the usual Thread alerts and show failures in Inbox."
+                : draft.delivery === "silent" ? "Keep results and failures in Runs. Requests for approval still reach you."
+                : draft.delivery === "desktop" ? "New findings and failures go to Inbox. Desktop banners follow your notification settings."
+                : "Show new findings and failures in Inbox without a banner."}
+              {!draft.deviceTask && (draft.delivery === "desktop" || draft.delivery === "inbox") && " Ask for a list in the prompt. Each result can group up to 10 findings for review."}
+            </p>
+          </Block>
+
         </form>
       </div>
-      <footer className="flex shrink-0 items-center gap-3 bg-shell px-5 py-2.5">
+      <footer className="flex shrink-0 items-center gap-3 bg-shell px-(--automation-gutter) py-2.5">
         <p data-shared-note className="flex min-w-0 flex-1 items-center gap-3 text-label text-faint">
+          {isUserAutomations(draft.project) ? "Only you can edit this automation" : <>
           <span className="flex min-w-0 items-center gap-1.5" title="Committed with the repository: everyone who has it sees this definition">
             <ShareIcon aria-hidden className="size-3 shrink-0" />
             <span className="truncate">Shared with the repo</span>
@@ -533,6 +604,7 @@ export function AutomationEditor({ route }: { route: EditRoute }) {
             <LaptopIcon aria-hidden className="size-3 shrink-0" />
             <span className="truncate">On or off on all your devices</span>
           </span>
+          </>}
         </p>
         <Action tone="ghost" onClick={() => void leave()}>
           Cancel
@@ -586,7 +658,7 @@ function StartFields({ now, draft, set, problem, cloudless }: { now: number; dra
   }, [draft.branch, draft.id, draft.triggers, now])
   return (
     <div className="flex flex-col gap-3">
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+      <div className="grid grid-cols-1 gap-3 @lg/editor:grid-cols-3">
         <Labeled label="Harness">
           <select aria-label="Harness" data-start-harness className={cn(FIELD, "w-full")} value={draft.harness} onChange={(event) => { set("harness", event.target.value); set("model", "") }}>
             <option value="">First with room</option>
@@ -630,7 +702,7 @@ function StartFields({ now, draft, set, problem, cloudless }: { now: number; dra
         </Labeled>
       </div>
       <Labeled label="Access" hint={ACCESS_TIERS.find((tier) => tier.tier === draft.access)?.summary}>
-        <select aria-label="Access" data-start-access className={cn(FIELD, "w-full sm:w-72")} value={draft.access} onChange={(event) => {
+        <select aria-label="Access" data-start-access className={cn(FIELD, "w-full @lg/editor:w-72")} value={draft.access} onChange={(event) => {
           const tier = ACCESS_TIERS.find((each) => each.tier === event.target.value)?.tier
           if (tier) set("access", tier)
         }}>
@@ -644,7 +716,7 @@ function StartFields({ now, draft, set, problem, cloudless }: { now: number; dra
       <AccessLowered harness={draft.harness} access={draft.access} />
       {draft.access === "full" ? <p className="-mt-1 text-label text-caution">Nothing waits for approval on full access. Give it its own worktree.</p> : null}
       <Labeled label={FORM_LABELS.place} hint="Its preferred place, then where a run goes when that's away. Each run starts once, on one of them.">
-        <div data-field-problem="place" className="w-full sm:w-80">
+        <div data-field-problem="place" className="w-full @lg/editor:w-80">
           <PlacementFields
             place={draft.place}
             away={draft.away}
@@ -664,7 +736,7 @@ function StartFields({ now, draft, set, problem, cloudless }: { now: number; dra
           <span className="text-label text-faint">{draft.worktree ? "A branch per run, out of your way" : "Works in the project folder"}</span>
         </div>
         {draft.worktree ? (
-          <div className="grid grid-cols-1 gap-3 pl-[38px] sm:grid-cols-2">
+          <div className="grid grid-cols-1 gap-3 pl-[38px] @lg/editor:grid-cols-2">
             <Labeled label="From">
               <input aria-label="Base" className={cn(FIELD, "w-full font-mono text-label")} placeholder="main" value={draft.base} onChange={(event) => set("base", event.target.value)} />
             </Labeled>
@@ -672,7 +744,7 @@ function StartFields({ now, draft, set, problem, cloudless }: { now: number; dra
               <input aria-label="Branch template" data-branch-template className={cn(FIELD, "w-full font-mono text-label")} placeholder="auto/{automation}/{date}" value={draft.branch} onChange={(event) => set("branch", event.target.value)} />
             </Labeled>
             {branchPreview ? (
-              <p className="flex items-center gap-1.5 text-label text-faint sm:col-span-2">
+              <p className="flex items-center gap-1.5 text-label text-faint @lg/editor:col-span-2">
                 <GitBranchIcon aria-hidden className="size-3" />
                 Next run's branch: <span data-branch-preview className="font-mono text-muted-foreground">{branchPreview}</span>
               </p>

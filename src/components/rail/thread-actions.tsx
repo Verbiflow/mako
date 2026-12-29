@@ -1,8 +1,9 @@
+import { settleRows, SETTLE_HINT, SHOW_THREADS_HINT, useRailRest } from "@/state/rail-settle"
 import { useRef, useState, type ReactElement } from "react"
 import type { TranscriptSource } from "@mako/host/contracts/transcript-document"
 import { toast } from "sonner"
 import { ArchiveIcon, ArchiveRestoreIcon, ClipboardCopyIcon, RefreshCwIcon, ClipboardListIcon, CopyIcon, FolderOpenIcon, HistoryIcon, MoreHorizontalIcon, PencilLineIcon, PinIcon, PinOffIcon, ScrollTextIcon, Share2Icon, SquareIcon, Trash2Icon, WorkflowIcon } from "lucide-react"
-import { CheckIcon, CircleDashedIcon, FolderPlusIcon, MailIcon, MailOpenIcon } from "lucide-react"
+import { ChevronDownIcon, ChevronRightIcon, ChevronsDownIcon, CheckIcon, CircleCheckIcon, Undo2Icon, CircleDashedIcon, FolderPlusIcon, MailIcon, MailOpenIcon } from "lucide-react"
 import { ContextMenuContent, ContextMenuOnDemand, MenuContent, MenuItem, MenuLabel, MenuOnDemand, MenuSeparator, MenuSub, MenuSubContent, MenuSubTrigger } from "@/components/ui/menu"
 import { WORK_STATUSES, WORK_STATUS_WORDS } from "@mako/host/contracts/thread-marks"
 import { chatFolderOf } from "@mako/host/contracts/chat-folders"
@@ -29,12 +30,15 @@ import { SHARE_ACTION } from "@/components/share/share-words"
 import { anchorFor, threadShares } from "@/state/thread-shares"
 import { useCloudAccount } from "@/state/cloud-account"
 import { regenerateThreadTitle, useTitleRegenerable } from "@/state/thread-titles"
+import { toggleApexOpen } from "@/state/prefs"
 
 export interface ThreadMenuProps {
+  finsOpen?: boolean
   target: ThreadTarget
   title: string
   archived: boolean
   running: boolean
+  archiveBlocked: boolean
   controlled: boolean
   path?: string
   thread?: string
@@ -108,8 +112,18 @@ function useThreadMenu(props: ThreadMenuProps) {
 /** The menu's items: the host's, or those of a window that routes (`WindowRoutes.threadMenu`), which has no host of its own. */
 function ThreadMenuItems({ props, menu }: { props: ThreadMenuProps; menu: ReturnType<typeof useThreadMenu> }) {
   const routes = useWindowRoutes((state) => state.routes)
-  if (routes) return routes.threadMenu(props.thread, props.target.kind === "live" ? props.target.id : undefined)
-  return <HostThreadMenuItems props={props} menu={menu} />
+  const { thread, target, finsOpen } = props
+  return (
+    <>
+      {thread && finsOpen !== undefined ? (
+        <MenuItem onSelect={() => toggleApexOpen(thread, !finsOpen)}>
+          {finsOpen ? <ChevronDownIcon className="size-3.5" /> : <ChevronRightIcon className="size-3.5" />}
+          {finsOpen ? "Hide Fins" : "Show Fins"}
+        </MenuItem>
+      ) : null}
+      {routes ? routes.threadMenu(thread, target.kind === "live" ? target.id : undefined) : <HostThreadMenuItems props={props} menu={menu} />}
+    </>
+  )
 }
 
 /**
@@ -125,7 +139,7 @@ function useArchive(props: ThreadMenuProps) {
   const cloud = inCloud(target)
   const archive = async () => {
     const restoringOne = archived && oneOfMany && !cloud
-    const targets = restoringOne ? [target] : (thread && wholeThreadTargets(thread)) || archiveTargets || [target]
+    const targets = restoringOne ? [target] : (thread && wholeThreadTargets(thread, archived)) || archiveTargets || [target]
     // Putting the whole Thread away, with nothing running in it, is when its worktree stops being needed; a cloud
     // Thread's is where restoring it brings it back to.
     const leftBehind = !archived && !running && !cloud ? worktree : undefined
@@ -137,11 +151,33 @@ function useArchive(props: ThreadMenuProps) {
   return { archive, worktree, oneOfMany, cloud }
 }
 
+/** Changing status leaves the conversation, its draft and its checkout open. */
+export function DoneButton({ thread, title, done }: { thread: string; title: string; done: boolean }) {
+  const routes = useWindowRoutes(state => state.routes)
+  if (routes && !routes.setDone) return null
+  return (
+    <button
+      type="button"
+      data-row-done={done ? "reopen" : "done"}
+      aria-label={done ? `Reopen ${title}` : `Mark ${title} as done`}
+      title={done ? "Reopen" : "Mark as done"}
+      className="pressable flex size-6 shrink-0 items-center justify-center text-faint hover:bg-fill-hover hover:text-foreground"
+      onClick={event => {
+        event.stopPropagation()
+        if (routes) routes.setDone?.(thread, !done)
+        else void setWorkStatus(thread, done ? null : "done")
+      }}
+    >
+      {done ? <Undo2Icon className="size-3.5" /> : <CircleCheckIcon className="size-3.5" />}
+    </button>
+  )
+}
+
 /** A row's hover Archive (or Restore, in Archived). A window that routes archives from its own menu. */
 export function ArchiveButton(props: ThreadMenuProps) {
   const routed = useWindowRoutes((state) => state.routes !== null)
-  const { archive, cloud } = useArchive(props)
-  if (routed || (cloud && props.running && !props.archived)) return null
+  const { archive } = useArchive(props)
+  if (routed || (props.archiveBlocked && !props.archived)) return null
   const label = props.archived ? "Restore" : "Archive"
   return (
     <button
@@ -163,6 +199,7 @@ export function ArchiveButton(props: ThreadMenuProps) {
 function HostThreadMenuItems({ props, menu }: { props: ThreadMenuProps; menu: ReturnType<typeof useThreadMenu> }) {
   const { target, title, archived, running, path, thread, handle, cwd, pinned, onPin, onRename } = props
   const { controls, error } = menu
+  const blocked = props.archiveBlocked || controls?.archiveBlocked
   const { archive, worktree, oneOfMany, cloud } = useArchive(props)
   const uncommitted = useWorktreeSummaries((state) => (worktree ? state.byPath[worktree.path]?.changes ?? 0 : 0))
   // A record's transcript where it has one; a live conversation's, read of the host that runs it, where it hasn't.
@@ -242,9 +279,9 @@ function HostThreadMenuItems({ props, menu }: { props: ThreadMenuProps; menu: Re
           <SquareIcon className="size-3" />{controls?.external ? "Controlled by another app" : "Stop run and pause queue"}
         </MenuItem>
       ) : null}
-      <MenuItem data-thread-action="archive" disabled={cloud && running && !archived} onSelect={() => { void archive() }}>
+      <MenuItem data-thread-action="archive" disabled={blocked && !archived} onSelect={() => { void archive() }}>
         {archived ? <ArchiveRestoreIcon className="size-3.5" /> : <ArchiveIcon className="size-3.5" />}
-        {archived ? (oneOfMany && !cloud ? "Restore session" : "Restore thread") : cloud && running ? "Archive once its turn ends" : running ? "Archive when finished" : "Archive thread"}
+        {archived ? (oneOfMany && !cloud ? "Restore session" : "Restore thread") : blocked ? "Wait for work to finish" : "Archive thread"}
       </MenuItem>
       {error ? <p role="alert" className="max-w-64 px-2 py-1 text-label text-negative">{error}</p> : null}
     </>
@@ -256,6 +293,7 @@ function HostThreadMenuItems({ props, menu }: { props: ThreadMenuProps; menu: Re
  * that has no project, Turn into project…. Kept in the Thread store and shown on every device (`thread-marks.ts`).
  */
 function ThreadMarkItems({ thread, title, cwd }: { thread: string; title: string; cwd?: string }) {
+  const rest = useRailRest(state => state.visible.get(thread))
   const unread = useThreadMarks((state) => state.byThread[thread]?.unreadAt != null)
   const status = useThreadMarks((state) => state.byThread[thread]?.status ?? null)
   const chat = useChatFolders((state) => {
@@ -264,6 +302,16 @@ function ThreadMarkItems({ thread, title, cwd }: { thread: string; title: string
   })
   return (
     <>
+      <MenuItem data-thread-action="done" onSelect={() => void setWorkStatus(thread, status === "done" ? null : "done")}>
+        {status === "done" ? <Undo2Icon className="size-3.5" /> : <CircleCheckIcon className="size-3.5" />}
+        {status === "done" ? "Reopen" : "Mark as done"}
+      </MenuItem>
+      {rest ? (
+        <MenuItem data-thread-action={rest.settled ? "show-in-threads" : "fold-away"} title={rest.settled ? SHOW_THREADS_HINT : SETTLE_HINT} onSelect={() => settleRows([rest])}>
+          {rest.settled ? <Undo2Icon className="size-3.5" /> : <ChevronsDownIcon className="size-3.5" />}
+          {rest.settled ? "Show in Threads" : "Fold away"}
+        </MenuItem>
+      ) : null}
       <MenuItem data-thread-action="unread" onSelect={() => void markThreads([thread], { unread: !unread })}>
         {unread ? <MailOpenIcon className="size-3.5" /> : <MailIcon className="size-3.5" />}
         {unread ? "Mark as read" : "Mark as unread"}

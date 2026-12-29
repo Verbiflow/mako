@@ -134,9 +134,9 @@ async function record(name: string, old: boolean) {
   assert.ok(!sent.some((command) => command.type === "S" || command.type === "X"), "and no sprites")
 }
 
-// The previous Mac helper knows browser sprites, but only accepts whole RGBA pictures over a video.
+// The previous Mac and Linux helpers know browser sprites, but only accept whole RGBA pictures over a video.
 // At both versions a stationary pointer still needs a picture at every timestamp of the moving source.
-if (process.platform === "darwin") {
+if (process.platform === "darwin" || process.platform === "linux") {
   const previous = process.env.MAKO_VIDEO_HELPER
   const times: number[][] = []
   try {
@@ -157,6 +157,10 @@ if (process.platform === "darwin") {
       const pictures = sent.filter(({ type }) => type === "F")
       assert.ok(pictures.length > 2)
       assert.equal(sent.some(({ type }) => type === "S"), sprites)
+      if (process.platform === "linux") {
+        assert.equal(sent[0]?.type, "V", "the Linux decoder gets a base before its first overlay")
+        assert.ok(sent.filter(({ type }) => type === "V").length > 1, "the source advances under the pointer")
+      }
       assert.ok(pictures.every(({ body }) => sprites ? body[0] === 3 && body.length < 256 : body[0] === 2))
       const video = await readMp4(result.video!)
       assert.equal(video?.packets.length, pictures.length)

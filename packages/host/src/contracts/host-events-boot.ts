@@ -195,7 +195,7 @@ type HostEventBody =
    * Conversations the account lists that this host doesn't run (another device's in the cloud): each listed as one is
    * at boot, unopened, or listed again as it changed. Opening one reads it where it runs.
    */
-  | { type: "live-listed"; summaries: LiveListing[]; ownerBack?: true }
+  | { type: "live-listed"; summaries: LiveListing[]; ownerBack?: true; copyChanged?: string }
   /** Conversations the account no longer lists here: gone from every window. */
   | { type: "live-unlisted"; ids: string[] }
   /**
@@ -327,8 +327,11 @@ type HostEventBody =
     }
   /** A native resume (the thread's own CLI) started, finished, or failed. */
   | { type: "thread-run"; run: ThreadRunState }
+  /** The account list moved. A wake may have missed changes on any harness. */
+  | { type: "account-catalog"; harness?: string; name?: string }
+  | { type: "account-cooldown"; harness: string; name: string }
   /** A turn on this harness ended; its accounts' plan limits have moved. */
-  | { type: "account-usage-spent"; harness: string }
+  | { type: "account-usage-spent"; harness: string; name?: string }
   | { type: "account-usage"; harness: string; name: string; usage: AccountUsage }
   /** The account in use is near its plan limit, or was refused on it, and another of the harness's has room. */
   | { type: "account-limit"; offer: import("./account-usage.js").AccountLimitOffer }

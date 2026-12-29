@@ -419,7 +419,7 @@ export function openSessions({ methods, views, records, unknown, streams, catalo
         if (!cloud || blocked) return { state: "off", reason: blocked ?? "signed-out" }
         const device = await cloud.deviceId()
         if (!device) return { state: "off", reason: "signed-out" }
-        return { state: "on", copies: await cloud.deviceRecords(device), originals: await cloud.deviceOriginals(device) }
+        return { state: "on", owner: cloud.currentDevice?.(), copies: await cloud.deviceRecords(device), originals: await cloud.deviceOriginals(device) }
       },
       power: readPower,
       scope: (scope) => catalog.scopeSync(scope),

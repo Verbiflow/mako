@@ -34,6 +34,7 @@ export interface AgentsStartInput extends DoorFilled {
   name?: string
   /** Absent: the caller's own harness. */
   harness?: string
+  account?: string
   model?: string
   reasoning?: string
   /** True for the model's fast lane (or its harness's fast sibling of it), false for its standard one. */
@@ -42,7 +43,7 @@ export interface AgentsStartInput extends DoorFilled {
   rule?: number
   /** At most the caller's tier; absent means the caller's. */
   access?: AccessTier
-  /** `here`, `device:<name>` or `cloud`, from what the person said; absent means where the caller runs. */
+  /** Pin execution to this host (`here`), a named device (`device:<name>`) or the cloud (`cloud`). Omit for automatic placement. */
   place?: string
   /** Its own Git worktree of the caller's repository: on `branch` if it exists, else a new branch from `base` (default: the newest). Absent: the caller's folder. */
   workspace?: { branch?: string; base?: string }
@@ -83,6 +84,8 @@ export interface AgentContextInput {
 
 /** A report as a `wait` answer carries it: in full, as `agents_read` gives it. */
 export interface WaitedReport {
+  action?: string
+  followUp?: ReportAction
   status: ReportStatus
   /** Its turn ended without a result (`Report.unfinished`): send it on, or take its reply as its result. */
   unfinished?: true
@@ -476,6 +479,8 @@ export interface AgentsSendInput {
   note?: string
   /** From a lead's device alone: the Fin of its whose words these are (`Agents.reachPeer`). */
   peer?: string
+  /** Only the lead host supplies the lines eligible for this placed Fin. */
+  news?: { at: number; line: string }[]
   /** Files on this computer that go with the message, by path. */
   files?: string[]
   /** From a lead's device alone: those files' bytes, for a Fin that has none of its paths. */
@@ -484,6 +489,8 @@ export interface AgentsSendInput {
   clientKey: string
 }
 export interface AgentsSent {
+  /** Between hosts only. Identities from the offered window previously taken on the receiving host. */
+  heardNews?: string[]
   /** How this local message reached its Fin. A fresh session carries the existing Thread's transcript. */
   continuity?: "reuse" | "reopen" | "fresh" | "pending" | "uncertain"
   child: string
@@ -511,7 +518,7 @@ export interface AgentsAnswerInput {
   to: string
   /** Exact ask/report ID. Required when the Fin has several pending report questions. */
   ask?: string
-  /** Your answer: one of its options, by its label, or your own words. For an approval, what you say with a refusal. */
+  /** Your answer: one of its options, by its label, or your own words. Use allow alone for a yes or no. */
   answer?: string
   /** For an approval its harness asks: true allows it once, false refuses it. */
   allow?: boolean
@@ -520,6 +527,13 @@ export interface AgentsAnswerInput {
   /** A repeat with the same key is the same answer. */
   clientKey: string
 }
+export const ANSWER_FIELDS = "Use exactly one of answer (nonblank text), allow (true or false), or person: true."
+
+export function validDecision(input: Pick<AgentsAnswerInput, "answer" | "allow" | "person">): boolean {
+  return [input.answer, input.allow, input.person].filter(value => value !== undefined).length === 1 &&
+    (!!input.answer?.trim() || input.allow === true || input.allow === false || input.person === true)
+}
+
 export interface AgentsAnswered {
   child: string
   name: string
@@ -731,6 +745,7 @@ export interface AgentsMoveInput {
   /** Every Fin of the caller's that isn't at work; what can't move is listed under `left`. */
   all?: boolean
   harness: string
+  account?: string
   model?: string
   reasoning?: string
   fast?: boolean
@@ -835,6 +850,8 @@ export interface AgentToolFilled {
   cwd?: string
   /** Whose words a message passed between devices is: no door knows one either. */
   peer?: string
+  /** Only the lead host supplies the lines eligible for this placed Fin. */
+  news?: { at: number; line: string }[]
   /** Files between devices: Mako reads them from the paths an agent names. */
   carried?: CarriedFile[]
   /** Mako's own reason for a place it chose (`DoorFilled.placedBecause`): no door knows one, so the model's schema leaves it out. */
@@ -866,6 +883,7 @@ export function afterStart(wake: WakeOn, waited?: StartWaited): string {
     return waited.report.decides === "person"
       ? "It finished, and leaves a decision that is the person's: they answer it from their Inbox. Go on with its result."
       : "It finished, and leaves the decision its report asks: answer it with agents_answer, or leave it to the person with agents_answer person: true."
+  if (waited?.outcome === "result" && waited.report.unfinished) return "It ended without a result. Use agents_send to continue the work or take its reply as the result."
   if (waited?.outcome === "result") return "It finished: its report is above. Go on with it."
   if (waited?.outcome === "pending") return "It's still working. End your turn now: its result starts your next turn. Don't wait or poll."
   if (waited?.outcome === "question")
@@ -890,8 +908,8 @@ export const ORCHESTRATION_INSTRUCTIONS = [
   `agents_*: Threads this Thread starts are its ${FIN_WORD}s, and it leads them.`,
   `If you're a ${FIN_WORD}, call \`agents_report\` when you finish, are blocked, or need a decision; finished work that leaves a decision is done with its question, options and \`decides\`. Ready for review, or waiting on your lead or the person, is done with an \`action\`, never progress: a turn ending on progress nothing will wake tells your lead it ended unfinished.`,
   "Parallel, background, cross-harness or remote work goes through `agents_start`, not your harness's own subagent tools, which are off in Mako, nor an agent CLI with nohup, which can't report or ask; behind a tool search, search for it. Separate pieces of work start in one turn, one Fin each; nothing under 15 minutes, and one feature or bug is one Fin, or yours.",
-  `After starting, end your turn: reports wake you. When your next step needs a ${FIN_WORD}'s result, start it with \`mode: "wait"\`.`,
-  "To wait on a pull request, call `wait` on it, never gh --watch (a Fin may report progress with `waitingOn` instead) and end your turn: Mako wakes you. If you poll gh yourself: at most once a minute per repository; after a 403/429 stop all GitHub calls until Retry-After.",
+  `After background starts, end your turn unless wake is never. For a result you need now use \`mode: "wait"\`. Follow next.`,
+  "For a PR call `wait`, never gh --watch (a Fin may report progress with `waitingOn` instead). End your turn if armed. If you poll gh yourself: at most once a minute per repository; after a 403/429 stop all GitHub calls until Retry-After.",
   `The person writes to this Thread: a message for a ${FIN_WORD} goes there with \`agents_send\` (\`forward: true\`) as your first call, then end your turn. Answer a ${FIN_WORD}'s question with \`agents_answer\` within your access, or \`person: true\` when it's theirs.`,
   `A ${FIN_WORD} whose harness runs out or should change moves with \`agents_move\`; never start a new one to take over.`,
   `The person's Apexes own areas (\`agents_list\` \`scope: apexes\`, which wakes nobody): read it before editing shared files or branches, and if this work is one's, say so and offer to send it. Message one only when the person asked or it alone can give or decide what you need: one message with everything, never for status or thanks.`,
@@ -1007,9 +1025,9 @@ export function ago(at: number, now: number): string {
 
 const START = [
   `Start a ${FIN_WORD}, an agent the person can steer, for long, independent or reading-heavy work, or a requested agent, subagent, harness or model.`,
-  `Use the requested place ("cloud agent" → cloud, or here or device:<name>), harness, model and reasoning ("on high" → high). For a model alone choose its maker's harness. Leave other choices open.`,
+  `Omit place for automatic placement, which may run elsewhere. Pin execution with place: "here" for this host, "device:<name>" for a named device or "cloud" for cloud. Honor the requested destination, harness, model and reasoning. For a model alone choose its maker's harness.`,
   `Give a self-contained brief, paths to edit in touches, and parallel writers separate workspace branches. To choose a local ${FIN_WORD}'s starting point, pair workspace.base with workspace.branch. Existing branches keep their tips. Quick questions and small changes are yours unless asked to delegate.`,
-  `End your turn after background starts: reports wake you. Use mode wait only when your next step can't go on without its result. Still pending after ${WAIT_WORDS}: end your turn. Never poll.`,
+  `End your turn after background starts unless wake is never. Use mode wait only when you need the result now. Continue on an inline result. Still pending after ${WAIT_WORDS}: end your turn. Never poll.`,
   `Start pieces worth 15+ minutes each in one turn. Link dependencies with after, merge in order and check the whole. One feature or shared file gets one ${FIN_WORD}; new work, also what builds on it, a new one.`,
   `Never duplicate its work or run an agent CLI instead. Use agents_move to change its harness, thread_move for this Thread.`,
   APEX_QUIET,
@@ -1052,17 +1070,18 @@ export const AGENT_TOOLS: readonly AgentToolDefinition[] = [
         brief: `objective (what and why, where things stand, inputs by path and lines, which ${FIN_WORD} owns what it meets), doneWhen (the checks that say it's done), boundaries (what not to touch, the person's standing rules), output (what its report carries), packet (goal, decisions, rejected alternatives, patterns, sourceRef: inherited by its own ${FIN_WORD}s). Name files, commits and Threads, don't paste them. Mako adds the person's message, your other ${FIN_WORD}s and the shared notes.`,
         name: `Short, unique among your ${FIN_WORD}s.`,
         harness: "A harness id: claude, codex, cursor, grok, opencode, devin or antigravity. Absent: yours. One at its limit is refused, naming what has room.",
+        account: "Only when the person explicitly chose it. Exact account name on the destination harness. Never switch on a limit yourself.",
         model: "Only from the person's words or a rule, by id or name (\"opus 5.5\"). Absent: their default there.",
         reasoning: "Only a level the person said: low, medium, high, xhigh or max.",
         rule: "The number of the person's rule in Mako's note that fits; then leave harness, model, reasoning and fast out unless the person named them.",
         fast: "Only when the person asked: true for the fast lane.",
         access: "plan, chat, ask, edits, auto, full or deny, at most yours (the default).",
-        place: "here, device:<name> or cloud (\"in the cloud\", \"keep it going while my Mac sleeps\"; only on a harness that runs there: agents_status room.cloud). Absent: where there's room, said in the answer.",
+        place: "Omit for automatic placement. Pin with here (this host), device:<name> (named device) or cloud (requires a harness in agents_status room.cloud). Check the destination in the answer.",
         workspace: "Its own worktree on branch, made from base if new. Absent: your folder and branch, for reading or one writer. In the cloud: it starts at branch's pushed tip in each repository (push it first), or with no branch at base's, a pushed branch; absent, at your folder's committed, pushed source.",
         title: "A few words the person sees for it.",
         role: `worker (default), reviewer, verifier, researcher, or lead: a ${FIN_WORD} that starts its own.`,
         mode: "background (default): returns at once. wait: only when your next step needs its result. Never wait on work that can run while you do other things.",
-        wake: "decisions (default): its result, a block or a question wakes you. never: nothing, and its questions go to the person.",
+        wake: "decisions (default): its result, a block or a question wakes you. never: its questions go to the person and only mode wait wakes you for its result.",
         timeoutMs: `For wait: at most ${WAIT_LIMIT_MS} (the default).`,
         requires: "Optional, all required. Each fin must be your existing local Fin and finish. decision uses an exact report ID, option label and by person (desk selection) or apex (agents_answer with ask and exact label). file matches ref and lowercase sha256 on one final file artifact. commit requires a full lowercase SHA in its final commit artifact. merge requires a github.com PR URL in its final artifacts and GitHub verification of the exact merged head. A mismatch stops this start. Use a new clientKey to retry.",
         after: `${FIN_WORD}s (at most ${AFTER_LIMIT}) that must finish first; if one fails, this doesn't start and you're woken.`,
@@ -1097,9 +1116,9 @@ export const AGENT_TOOLS: readonly AgentToolDefinition[] = [
     mcp: {
       name: "agents_list",
       description: [
-        `List ${FIN_WORD}s, state, last step and report. Pass mark as since for changes. Never poll.`,
+        `List ${FIN_WORD}s, state, last step and report. Pass more alone for the next page. After the last page, reuse mark as since with the same scope for changes. Never poll.`,
         `Check scope apexes before shared work. A ${FIN_WORD} checks shiver for overlap. Unconfirmed means last known.`,
-        "Every PR fact stays inline by default. Set presentation to summary for a read object for agents_read view pulls. After expiry (at most 30 minutes) the original facts cannot be recovered.",
+        "Every PR fact stays inline by default unless the list overflows. Set presentation to summary for a read object for agents_read view pulls. After expiry (at most 30 minutes) the original facts cannot be recovered.",
       ].join(" "),
       fields: {
         scope: `children (default): your ${FIN_WORD}s at work, waiting or needing a decision, and those that ended or went idle in the last day; what needs you is always listed, older ones counted in folded. all: every one. tree: adds every ${FIN_WORD} below them, folded the same way. shiver (from a ${FIN_WORD}): your ${SHIVER_WORD}: your lead (the Thread that started you) and the other ${FIN_WORD}s it started, what each was asked and last reported. apexes: the person's ${APEX_WORD}es on every device and in the cloud, each with what it handles (line, covers, not), where it runs, whether it's working, and what of yours it holds unread (held) or hasn't answered (owes). threads: this device's conversations, with the refs context and thread_read take.`,
@@ -1137,11 +1156,12 @@ export const AGENT_TOOLS: readonly AgentToolDefinition[] = [
     filled: [],
     mcp: {
       name: "agents_move",
-      description: `Switch a ${FIN_WORD} to another harness even after failure or a limit. Pass child for one or all: true for every ${FIN_WORD} that is not working. Keeps the Thread, checkout, reports and transcript. A stopped ${FIN_WORD} stays stopped. Use agents_send to resume.`,
+      description: `Switch a ${FIN_WORD} to another account, model or harness even after failure or a limit. Pass child for one or all: true for every ${FIN_WORD} that is not working. Keeps the Thread, checkout, reports and transcript. A stopped ${FIN_WORD} stays stopped. Use agents_send to resume.`,
       fields: {
         child: `The ${FIN_WORD}'s name or Thread ID.`,
         all: `true instead of child: every ${FIN_WORD} of yours that isn't at work.`,
         harness: "A harness id, as the harness tool's read lists them. One at its limit is refused with its reset.",
+        account: "Only when the person explicitly chose it. Exact account name on the destination harness. Never switch on a limit yourself.",
         model: "Only when the person named one: a model the harness lists. Absent: what the person uses there.",
         reasoning: "Only when the person said one: a level the model takes.",
         fast: "Only when the person asked for it: true for the fast lane, false for the standard one.",
@@ -1169,7 +1189,7 @@ export const AGENT_TOOLS: readonly AgentToolDefinition[] = [
     filled: [],
     mcp: {
       name: "agents_report",
-      description: `Report to the Thread that started you. Put the outcome first. Your lead sees you at work: skip progress but for an answer or a handoff (including fin:<name> in the summary), which wake it, or a wait. For review use done with an action. For a decision use done with a question, options and decides. Route ${APEX_WORD} messages through your lead. ${REPORT_FOLLOW_UP_INSTRUCTIONS}`,
+      description: `Report to the Thread that started you. Put the outcome first. Routine progress wakes nobody. For early review while checks run, use progress with handoff.to naming a sibling reviewer, or waitingOn for a pull request until review. Both notify your lead. For a command use wait and end your turn. For completed work needing review use done with an action. For a decision use done with a question, options and decides. Route ${APEX_WORD} messages through your lead. ${REPORT_FOLLOW_UP_INSTRUCTIONS}`,
       fields: {
         status: "done, failed, blocked, needs-input or progress.",
         summary: "What happened, first sentence first; where to read more.",
@@ -1211,16 +1231,17 @@ export const AGENT_TOOLS: readonly AgentToolDefinition[] = [
       name: "agents_answer",
       description: [
         `Answer a ${FIN_WORD} question at any access. Include ask for multiple pending questions.`,
+        ANSWER_FIELDS,
         "Approvals require full access.",
         "Use person: true for their decisions. One you leave alone for a minute goes to the person too. A message with agents_send closes its questions instead, and the Fin is told.",
       ].join(" "),
       fields: {
         to: `The ${FIN_WORD}'s name (fin:<name>) or Thread ID.`,
         ask: "Exact ask/report ID from agents_read pending. Required when several report questions remain; the receipt names only this question. Completing the requested review/dispatch is separate.",
-        answer: "One of its options by its label, or your own words. For an approval you refuse, why.",
+        answer: "One of its options by its label, or your own words.",
         allow: "For an approval: true allows it once, false refuses it.",
         person: "true: leave it to the person instead of answering.",
-        clientKey: "Your key for this answer: a repeat is the same answer.",
+        clientKey: "Reuse only for the same Fin, ask and decision.",
       },
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     },
@@ -1229,7 +1250,7 @@ export const AGENT_TOOLS: readonly AgentToolDefinition[] = [
     verb: "send",
     channel: "mako:agents-send",
     replay: "replay",
-    filled: ["peer", "carried"],
+    filled: ["peer", "carried", "news"],
     mcp: {
       name: "agents_send",
       description: [

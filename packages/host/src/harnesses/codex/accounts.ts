@@ -10,6 +10,7 @@ import {
   chmod,
   lstat,
   mkdir,
+  mkdtemp,
   readdir,
   readFile,
   rename,
@@ -25,6 +26,7 @@ import {
   credentialFingerprint,
   loginPending,
   principalFingerprint,
+  portableIdentity,
   clearLoginPending,
   markLoginPending,
   managedAccountHome,
@@ -33,6 +35,7 @@ import {
   ensureSharedLinks,
   jsonFields,
   jwtClaims,
+  type JwtClaims,
   stringValue,
   valueFields,
   writeKeychain,
@@ -253,16 +256,23 @@ function parseCodexAuth(contents: string): CodexAuth {
   return parseCodexAuthValue(value)
 }
 
-/**
- * Who signed in: the email, and the ChatGPT workspace (`account_id`) that tells a personal and a Team one under it apart.
- * A login on an API key has neither: its key's ending names it (`apiKeyLabel`).
- */
+function portablePrincipal(accountId: string | undefined, id: JwtClaims, access: JwtClaims) {
+  // A team has many users. A workspace alone can never identify a pinned login.
+  const workspace = accountId ?? id.workspace ?? access.workspace
+  const user = access.userId ?? id.userId ?? access.subject ?? id.subject
+  if (!workspace?.trim() || !user?.trim() || id.ambiguous || access.ambiguous
+    || [access.workspace, id.workspace].some(value => value && value !== workspace)
+    || (access.userId && id.userId && access.userId !== id.userId)
+    || (access.subject && id.subject && access.subject !== id.subject)) return null
+  return { workspace, user }
+}
+
 /**
  * A login's email, workspace and key label, read from its credentials; signed out when there are none to read and its
  * sessions need OpenAI's (the config names no other provider, and no key is in the environment). Codex lists its
  * models whatever its login, so this is what says it can't run.
  */
-async function accountLogin(dir: string): Promise<Pick<HarnessAccount, "email" | "identity" | "label" | "signedOut">> {
+async function accountLogin(dir: string): Promise<Pick<HarnessAccount, "email" | "identity" | "portableIdentity" | "label" | "signedOut">> {
   try {
     const credentials = await readCodexCredentials(dir)
     // A key in the host's environment doesn't sign it in: no session gets it (`nativeEnv`).
@@ -270,11 +280,13 @@ async function accountLogin(dir: string): Promise<Pick<HarnessAccount, "email" |
     const auth = credentials ? parseCodexAuth(credentials) : {}
     const claims = jwtClaims(auth.idToken)
     const access = jwtClaims(auth.accessToken)
+    const principal = auth.accessToken && portablePrincipal(auth.accountId, claims, access)
     const workspace = auth.accountId ?? claims.workspace ?? access.workspace ?? claims.accountId
     const user = access.userId ?? claims.userId ?? access.subject ?? claims.subject
     const key = credentials && !auth.accessToken ? stringValue(jsonFields(credentials).get("OPENAI_API_KEY")) : undefined
     return {
       ...(claims.email !== undefined && { email: claims.email }),
+      ...(principal && { portableIdentity: portableIdentity("codex", principal.user, principal.workspace) }),
       ...(workspace !== undefined && { identity: user ? "chatgpt:" + JSON.stringify([workspace, user]) : `chatgpt:${workspace}` }),
       ...(key && { label: apiKeyLabel(CODEX_KEY_NAME, key) }),
     }
@@ -473,7 +485,7 @@ async function accountEnv(
   return env
 }
 
-async function usageForDir(dir: string): Promise<AccountUsage> {
+async function usageForDir(dir: string, probes?: UsageProbes): Promise<AccountUsage> {
   let auth: CodexAuth
   try {
     const credentials = await readCodexCredentials(dir)
@@ -482,6 +494,11 @@ async function usageForDir(dir: string): Promise<AccountUsage> {
     return { status: "missing-credentials" }
   }
   if (!auth.accessToken) return { status: "missing-credentials" }
+  const expiry = jwtExpiry(auth.accessToken)
+  if (auth.fingerprint && expiry && Date.parse(expiry) <= Date.now()) {
+    const recovery = await probes?.signIn(auth.fingerprint)
+    if (recovery) return recovery
+  }
   return chatGptUsage(auth.accessToken, auth.accountId, "Codex")
 }
 
@@ -494,24 +511,51 @@ async function accountUsage(root: AccountRoot, processes: DiscoveryProcesses, pr
   const raw = await readCodexCredentials(dir)
   if (!raw || !hasCredentials(raw)) return { status: "missing-credentials" }
   const auth = parseCodexAuth(raw)
-  const revision = auth.revision
-  if (revision && auth.fingerprint) {
-    const limits = await probes.read(dir, revision, auth.fingerprint, async () => {
+  const { revision, fingerprint } = auth
+  if (revision && fingerprint) {
+    const current = async () => {
+      const latest = await readCodexCredentials(dir)
+      return !!latest && parseCodexAuth(latest).revision === revision
+    }
+    const expiry = jwtExpiry(auth.accessToken)
+    const renew = expiry !== null && Date.parse(expiry) <= Date.now() + RENEW_BEFORE_MS
+    const limits = await probes.prepare(dir, revision, fingerprint, async claim => {
+      if (!renew) return readOnlyLimits(root, processes, auth, executables)
       const result = await withFolderLock(join(dir, "auth.json.mako-usage.lock"), 60_000, async () => {
-        const current = await readCodexCredentials(dir)
-        if (!current || parseCodexAuth(current).revision !== revision) throw new ProbeDeferred()
-        const expiry = jwtExpiry(auth.accessToken)
-        const renew = expiry !== null && Date.parse(expiry) <= Date.now() + RENEW_BEFORE_MS
-        return codexAppServerUsage(root, processes, name, renew, executables)
+        if (!await current()) return null
+        const env = await accountEnv(root, name === "default" ? null : name, childProcessEnv(process.env))
+        return codexAppServerUsage(processes, env, executables, claim)
       })
       if (result === undefined) throw new ProbeDeferred()
-      return result
-    })
-    if (limits?.status === "ok") return limits
+      // Limits can succeed on cached access. Only a changed store confirms the explicit refresh.
+      const saved = await readCodexCredentials(dir)
+      const pair = saved && parseCodexAuth(saved)
+      if (!pair || pair.revision === revision) return null
+      const expires = jwtExpiry(pair.accessToken)
+      return expires && Date.parse(expires) > Date.now() ? result : null
+    }, current)
+    if (limits?.status === "ok" && (renew || await current())) return limits
   }
   // Codex can save a new pair before failing to report the limits.
-  const usage = await usageForDir(dir)
-  return usage.status === "stale-token" ? { status: "missing-credentials" } : usage
+  const usage = await usageForDir(dir, probes)
+  if (usage.status !== "stale-token") return usage
+  if (fingerprint && (probes.mayRefresh?.(fingerprint) === false || await probes.held(fingerprint)))
+    return await probes.signIn(fingerprint) ?? usage
+  return { status: "missing-credentials" }
+}
+
+/** The native limits reader supplies reset credits that HTTP omits. Give it only access,
+ * so even an implicit refresh cannot spend the grant or change the native store. */
+async function readOnlyLimits(root: AccountRoot, processes: DiscoveryProcesses, auth: CodexAuth, executables?: CodexExecutables): Promise<AccountUsage | null> {
+  const dir = await mkdtemp(join(root.path, ".codex-usage-"))
+  try {
+    const tokens = { access_token: auth.accessToken, id_token: auth.idToken, account_id: auth.accountId, refresh_token: WITHHELD }
+    await publishFile(join(dir, "auth.json"), JSON.stringify({ auth_mode: "chatgpt", tokens, last_refresh: new Date().toISOString() }), { mode: 0o600 })
+    const env = nativeEnv(childProcessEnv(process.env))
+    env.CODEX_HOME = dir
+    return await codexAppServerUsage(processes, env, executables)
+  } catch { return null }
+  finally { await rm(dir, { recursive: true, force: true }) }
 }
 
 /**
@@ -525,13 +569,15 @@ async function usageElsewhere(root: AccountRoot, name: string): Promise<AccountU
   return usage.status === "ok" ? { ...usage, windows: usage.windows.filter((window) => window.scope !== CODE_REVIEW_SCOPE) } : usage
 }
 
-async function codexAppServerUsage(root: AccountRoot, processes: DiscoveryProcesses, name: string, renew: boolean, executables?: CodexExecutables): Promise<AccountUsage | null> {
-  const env = await accountEnv(root, name === "default" ? null : name, childProcessEnv(process.env))
+async function codexAppServerUsage(processes: DiscoveryProcesses, env: NodeJS.ProcessEnv, executables?: CodexExecutables, claim?: () => Promise<boolean>): Promise<AccountUsage | null> {
   const executable = await resolveCodexExecutable(env, executables)
   if (!executable) throw new ProbeDeferred()
   return withDiscoveryRpc(processes, { command: executable, args: ["app-server"], env, jsonrpc: false, deadline: "started" }, async (rpc) => {
     // The limits request alone can use an expired cached token. Ask the same server to renew before it reads.
-    if (renew) await rpc.request("account/read", { refreshToken: true })
+    if (claim) {
+      if (!await claim()) return null
+      await rpc.request("account/read", { refreshToken: true })
+    }
     return parseCodexRateLimits(await rpc.request("account/rateLimits/read"))
   })
 }
@@ -763,6 +809,7 @@ export function codexAccountCapability(root: AccountRoot, processes: DiscoveryPr
       read: (name) => usageElsewhere(root, name),
     },
     deviceAccounts: {
+      opaque: "key",
       read: name => codexCloudSignIn.export({ CODEX_HOME: name === "default" ? join(homedir(), HOME) : root.dir("codex", name) }),
       identity(payload) {
         const auth = objectValue(payload.auth)
@@ -777,14 +824,9 @@ export function codexAccountCapability(root: AccountRoot, processes: DiscoveryPr
         const { tokens } = parsed.data
         const access = jwtClaims(tokens.access_token)
         const id = jwtClaims(tokens.id_token)
-        // A team has many users. A workspace alone can never identify a pinned login.
-        const workspace = tokens.account_id ?? id.workspace ?? access.workspace
-        const user = access.userId ?? id.userId ?? access.subject ?? id.subject
-        if (!workspace?.trim() || !user?.trim() || id.ambiguous || access.ambiguous
-          || [access.workspace, id.workspace].some(value => value && value !== workspace)
-          || (access.userId && id.userId && access.userId !== id.userId)
-          || (access.subject && id.subject && access.subject !== id.subject)) return null
-        return { kind: "chain", principal: JSON.stringify([workspace, user]), payload: { auth: parsed.data }, expiresAt: jwtExpiry(tokens.access_token) }
+        const principal = portablePrincipal(tokens.account_id, id, access)
+        if (!principal) return null
+        return { kind: "chain", principal: JSON.stringify([principal.workspace, principal.user]), payload: { auth: parsed.data }, expiresAt: jwtExpiry(tokens.access_token) }
       },
       async writeAccess(name, expected, next) {
         if (!await writableSource(root, "codex", name)) return false

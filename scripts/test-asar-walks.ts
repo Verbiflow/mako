@@ -90,17 +90,13 @@ test("node:fs here keeps an archive open once a read meets it, so this test can 
 test("the retention passes' walks over a checkout and scratch holding archives leave none open", { skip: !countable && "no /dev/fd" }, async () => {
   const walks = new TreeWalks()
   try {
-    const footprint = await walks.footprint(root)
+    const footprint = await walks.footprint({ scratch: root })
     assert.ok(footprint.bytes > 0)
     assert.ok(await walks.allocatedBytes([root]) > 0)
     const [facts] = await walks.folders([{ path: checkout, parts: [{ path: modules }] }], 20_000)
     assert.ok(facts && "newest" in facts.parts[0]!, "the installs' newest write was read")
     const walked = await walks.checkout({ path: checkout, members: [join(checkout, "repo")], marker: join(checkout, ".mako-project"), markerMaxBytes: 16 * 1024, cutoff: 0, limit: 50_000 })
     assert.equal(walked.stopped, undefined)
-    const size = await walks.cacheSize(modules, 50_000, { tagged: false })
-    assert.equal(size.stopped, undefined)
-    assert.ok(size.bytes > 0, "the archive counts as the file it is")
-    await walks.taggedFolders(join(root, "scratch"), 4, 1_000)
     for (const ino of archives) assert.equal(held(ino), 0, "no walk opened an archive")
   } finally {
     await walks.close()

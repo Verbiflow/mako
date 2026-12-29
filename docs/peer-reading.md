@@ -355,6 +355,23 @@ While a first read is in flight, a change to the list of Fins alone can update t
 sidebar without restarting that read. The owner, placement and live version must still
 match. A reconnect requires confirmation again.
 
+A change notice for the selected account copy can bring a page from an epoch the window
+cannot order against its current view. The window keeps that page off screen and asks again.
+The second read checks the owner and access as usual. If the same desktop window asks over
+the same range, the host can confirm the pending view with a short `unchanged` answer.
+It checks the original outage, enrollment scope, display binding and committed sequence.
+It compares a digest of the full captured head, including the waiting queue. Ordinary reads
+compare the pinned head directly. When the response omits older entries from the captured
+head or truncates tool output, the host sends the page again because hashing hidden output
+can cost more than the transfer. An equal timestamp
+alone cannot confirm the page. The window checks the token, epoch and revision and applies
+the usual retirement and ordering checks before displaying it. A returning owner can replace
+the copy even without an epoch.
+
+The optional `confirmCopy` field needs no wire version change. The desktop removes it before
+asking the owner, older hosts ignore it, and the answer uses the existing history format.
+An older window never requests confirmation of a pending view.
+
 Returning to a loaded Thread can skip that check when its live view token, epoch and revision
 match a confirmed answer on the same uninterrupted numbered subscription. A Fin also needs
 its original parent and roster evidence. This is a desktop selection hint, stripped before
@@ -593,6 +610,18 @@ A saved copy cannot grant access.
 Run `npx tsx --tsconfig tsconfig.scripts.json scripts/test-desktop-peer-reading.ts` after building the
 workspace packages. The test connects two desktop routers to a synthetic gateway, counts passive
 calls and reply bytes, restarts the reader while the owner is away, and measures foreground switches.
+
+### A watch that starts before publication
+
+A gateway watch can arrive while a Fin is pending. The owner keeps the subscription and checks
+publication before sending live events, app hints, call steps or replayed updates. A direct watcher
+resuming while publication is withdrawn gets a reread notice and no saved updates.
+
+For a missed batch the owner remembers only a history change notice with the latest revision and
+epoch. After publication the next batch carries that notice at its own revision. If the turn already
+ended, a session report or a reconnect with the gateway's last number can send the notice without
+waiting for another batch. This settles the gap once. A missed move step alone needs no history
+read. When the last watcher leaves, the owner forgets the gap.
 
 ### Why a window read a page again
 

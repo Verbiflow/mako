@@ -10,8 +10,9 @@
 // Foundation and AMF's runtime, found on the machine when it has an AMD GPU; Linux links libxcb. OpenH264 is compiled
 // in for the CPU path. Skipped without Cargo, unless --require; --if-fresh skips it when every source is older than
 // both outputs. --cli builds only the binary, --addon only the addon.
-import { execFileSync } from "node:child_process"
+import { execFileSync, spawnSync } from "node:child_process"
 import { copyFileSync, mkdirSync, readdirSync, statSync } from "node:fs"
+import { homedir } from "node:os"
 import { dirname, join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 
@@ -55,15 +56,20 @@ if (args.includes("--if-fresh")) {
   }
 }
 
-try {
-  execFileSync("cargo", ["--version"], { stdio: "ignore" })
-} catch {
-  skip("Cargo isn't installed")
+// A Finder-launched updater can inherit only the system PATH. Rustup's proxy still
+// knows its toolchain when run by absolute path. Keep that lookup local to this build.
+let cargoExecutable = "cargo"
+const probe = () => spawnSync(cargoExecutable, ["--version"], { stdio: "ignore" })
+let version = probe()
+if (process.platform === "darwin" && version.error?.code === "ENOENT") {
+  cargoExecutable = join(process.env.CARGO_HOME || join(homedir(), ".cargo"), "bin", "cargo")
+  version = probe()
 }
+if (version.status !== 0) skip("Cargo isn't available")
 
 mkdirSync(join(root, "build"), { recursive: true })
 for (const { built, to, cargo } of outputs) {
-  execFileSync("cargo", ["build", "--locked", ...cargo], { cwd: workspace, stdio: "inherit", env: { ...process.env, CARGO_TARGET_DIR: target } })
+  execFileSync(cargoExecutable, ["build", "--locked", ...cargo], { cwd: workspace, stdio: "inherit", env: { ...process.env, CARGO_TARGET_DIR: target } })
   copyFileSync(built, to)
   console.log(`[screen-native] ${to}: ${statSync(to).size} bytes`)
 }

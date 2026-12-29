@@ -119,7 +119,7 @@ try {
   write(join(lacking, ".env.local"), "")
   assert.deepEqual(await missingEntries(gitRunner, main, placed, lacking), { credentials: [], dependencies: ["node_modules"] })
   const lackingNote = threadEnvironmentInstructions({ host: "x.thread.localhost", port: 20010, ports: 10, dataDir: "/tmp/x", app: AppKeySchema.parse("00000000-0000-4000-8000-000000000000"), recipe: { kind: "none" }, missing: { main, credentials: [], dependencies: ["node_modules"] } })
-  assert.match(lackingNote, /it lacks node_modules \(installed packages\), which the main checkout \([^)]+\) has\. If your work needs one, call worktree_bring with it.*set up the project's recipe with recipe_guide/)
+  assert.match(lackingNote, /it lacks node_modules \(installed packages\), which the main checkout \([^)]+\) has\. If your work needs one, call worktree_bring with it.*set up the project's recipe: recipe_save with guide says how/)
   rmSync(join(main, "dist"), { recursive: true })
   rmSync(join(main, "server"), { recursive: true })
   rmSync(join(main, ".env.local"))

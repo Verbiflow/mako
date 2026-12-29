@@ -1,3 +1,5 @@
+import { windowsHelperLines } from "../base/windows-helper.js"
+
 /**
  * Every open file's path from one `lsof -nP -F0n` read: the paths retention, the cold pass, scratch, app data and Done
  * build output keep a folder for while anything has a file open in it. Throws when the answer can't be read whole.
@@ -20,4 +22,22 @@ export function openFilePaths(stdout: string): string[] {
     else if (field.trim()) throw new Error("Open-file inspection was incomplete.")
   }
   return paths
+}
+
+/** A scoped answer only covers the requested tree. A global answer can serve a whole preview. */
+export type OpenFiles = ((root: string) => Promise<string[]>) & { scoped?: boolean }
+
+export function previewFiles(read: OpenFiles, filter?: (files: string[]) => Promise<string[]>): OpenFiles {
+  if (read.scoped) return read
+  let snapshot: Promise<string[]> | undefined
+  return root => snapshot ??= read(root).then(filter)
+}
+
+export async function windowsTreeFiles(root: string, run = windowsHelperLines): Promise<string[]> {
+  const reply = await run(["tree-use", root])
+  if (reply?.length === 2 && reply[1] === "done") {
+    if (reply[0] === "held") return [root]
+    if (reply[0] === "clear") return []
+  }
+  throw new Error("Open-file inspection was incomplete.")
 }

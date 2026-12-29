@@ -5,7 +5,7 @@ import { heavy } from "@mako/host/base/heavy-packages"
 import { memorySecrets } from "@mako/host/base/secrets"
 import { memoryAccountEventCursors } from "@mako/host/usage/account-event-cursor"
 import { CloudAccounts } from "@mako/host/usage/cloud-account"
-import { mkdtemp, rm } from "node:fs/promises"
+import { mkdtemp, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { rulesForProject, type AccountRules, type AccountRulesAnswer } from "@mako/protocol/account-rules"
@@ -77,9 +77,15 @@ try {
   assert.equal(Object.keys(second.file.folders).length, 1, "a project with no folder here waits in the account")
   console.log("ok  another Mac takes them into its own clone's folder; a project it hasn't opened waits")
 
+  // An older build can silently evict a lesson before an upgrade, even with an interrupted PATCH.
+  second.file.memories.splice(0)
+  await second.follow.follow()
+  assert.equal(second.file.memories.length, 1, "a missing lesson without a removal record comes back from the account")
+
   // A later edit wins wherever it was made, and a removal stays removed.
   second.file.you = "Answer in full."
   second.file.youAt = 2_100
+  second.file.removedMemories = ["m-first"]
   second.file.memories.splice(0)
   clock = 2_200
   await second.follow.follow()
@@ -87,6 +93,7 @@ try {
   assert.equal(first.file.you, "Answer in full.")
   assert.equal(first.file.memories.length, 0, "a lesson forgotten on one Mac is forgotten on the other")
   assert.equal(account.rules["memory:m-first"]?.value, null)
+  assert.match(account.rules["memory:m-first"]!.op, /:forget$/)
   console.log("ok  a later edit wins on every Mac, and a forgotten lesson stays forgotten")
 
   // The same topic saved apart on both Macs: one lesson stays, the one confirmed last.
@@ -292,6 +299,12 @@ try {
   const remote = held.get(original)!
   const key = `shared:${PROJECT}`
   remote[key] = { value: "Late old reply.", at: ++clock, op: "late" }
+  remote["memory:late"] = { value: { topic: "Late", lesson: "Keep private.", savedAt: clock, confirmedAt: clock, scope: "folder", project: PROJECT }, at: ++clock, op: randomUUID() }
+  during = async () => { resolving = () => { scope = b } }
+  await follower().follow()
+  assert.deepEqual(layers(), { ...empty, you: "Organization." }, "an account switch during final project validation cannot apply another account's answer")
+  delete remote["memory:late"]
+  scope = a
   const next = "github.com/another/app/web"
   during = async () => { project = next }
   await follower().follow()
@@ -336,6 +349,110 @@ try {
   await follower().keepTrust(folder, "example")
   assert.equal(writes.length, granted, "an approval cannot cross a switch during repository discovery")
   console.log("ok  a local harness's path trust is not an approval from another account")
+  scope = { ...a, account: "retention" }
+  const saved = local.saveMemory({ scope: "you", topic: "Seed", lesson: "Initial." })
+  assert.ok("file" in saved)
+  await writeFile(saved.file, Array.from({ length: 61 }, (_, i) => `## Rule ${i}\n\nFixture ${i}.\n`).join("\n"))
+  await twice()
+  const topics = layers().memories
+  assert.equal(topics.length, 61)
+  const firstId = topics.find((item) => item.topic === "Rule 0")!.id
+  const lastId = topics.find((item) => item.topic === "Rule 60")!.id
+  local.saveMemory({ scope: "you", topic: "Rule 60", lesson: "Edited." })
+  await twice()
+  assert.ok(held.get(owner())?.[`memory:${firstId}`]?.value)
+  offline = true
+  assert.ok(local.forgetMemory(firstId))
+  await follower().follow()
+  offline = false
+  await twice()
+  assert.equal(held.get(owner())?.[`memory:${firstId}`]?.value, null)
+  await writeFile(saved.file, "")
+  await twice()
+  assert.equal(held.get(owner())?.[`memory:${lastId}`]?.value, null)
+  assert.equal(local.personRulesFile()?.removedMemories, undefined)
+  console.log("ok  editing above 60 retains every topic, offline Forget and Markdown removals still sync")
+
+  for (const mode of ["in flight", "lost response", "newer remote edit"]) {
+    scope = { ...a, account: mode }
+    const created = local.saveMemory({ scope: "you", topic: "First", lesson: "Initial." })
+    assert.ok("id" in created)
+    const key = `memory:${created.id}`
+    during = async () => {
+      if (mode !== "in flight") throw new Error("Response lost after acceptance")
+      assert.ok(local.forgetMemory(created.id))
+    }
+    await follower().follow()
+    const remote = held.get(owner())!
+    assert.ok(remote[key]?.value)
+    if (mode !== "in flight") assert.ok(local.forgetMemory(created.id))
+    // Each follow opens a new journal reader. The restart begins offline.
+    offline = true
+    await follower().follow()
+    offline = false
+    if (mode === "newer remote edit") {
+      remote[key] = { op: randomUUID(), at: ++clock, value: { topic: "First", lesson: "Updated.", scope: "you", savedAt: clock, confirmedAt: clock } }
+    }
+    await twice()
+    await follower().follow()
+    if (mode === "newer remote edit") {
+      assert.equal(layers().memories[0]?.lesson, "Updated.")
+      assert.ok(held.get(owner())?.[key]?.value)
+    } else {
+      assert.equal(layers().memories.length, 0, mode)
+      assert.equal(held.get(owner())?.[key]?.value, null, mode)
+    }
+  }
+  console.log("ok  Forget during a first save survives delayed and lost replies without deleting a newer edit")
+
+  for (const mode of ["running", "restart", "offline"]) {
+    let time = 101
+    const key = "memory:retry"
+    const lesson = { topic: "First", lesson: "Initial.", scope: "you", savedAt: time, confirmedAt: time }
+    const file: PersonRules = { folders: {}, memories: [{ id: "retry", ...lesson }] }
+    const attempts: AccountRules[] = []
+    let remote: AccountRules = {}
+    const start = () => new RulesAccount({
+      now: () => time,
+      file: join(root, mode, "rules-account.json"),
+      projectOf: async () => undefined,
+      rules: { read: () => structuredClone(file), change: (change) => void change(file), folders: () => [] },
+      store: {
+        read: async () => ({ rules: remote, revision: time }),
+        write: async (delta) => {
+          attempts.push(delta)
+          if (time === 102 && mode === "offline") throw new Error("Offline")
+          remote = applyPreferenceWrites(remote, delta, time).preferences
+          if (time === 102) throw new Error("Lost Forget reply")
+          return { rules: remote, revision: time }
+        },
+      },
+    })
+    let client = start()
+    await client.follow()
+    time = 102
+    file.memories = []
+    file.removedMemories = ["retry"]
+    await client.follow()
+    if (mode !== "offline") {
+      assert.equal(remote[key]?.value, null)
+      time = 103
+      remote = applyPreferenceWrites(remote, { [key]: { op: randomUUID(), at: time, value: { ...lesson, lesson: "Newer.", confirmedAt: time } } }, time).preferences
+    }
+    if (mode !== "running") client = start()
+    for (time = 104; time <= 107; time++) await client.follow()
+    if (mode === "offline") {
+      assert.equal(attempts.length, 3)
+      assert.deepEqual(attempts[2], attempts[1], "an unchanged account receives the original timestamp and operation")
+      assert.equal(remote[key]?.value, null)
+    } else {
+      assert.equal(attempts.length, 2, `a new remote save must survive the lost Forget reply (${mode})`)
+      assert.equal(MemorySchema.parse(file.memories[0]).lesson, "Newer.")
+      assert.equal(remote[key]?.at, 103)
+    }
+  }
+  console.log("ok  a lost Forget reply cannot delete a newer save")
+
   await delayedRefusal()
   console.log("ok  a delayed refusal cannot resend rules with the next enrollment")
 } finally {

@@ -34,7 +34,7 @@ const timed = async <T>(work: () => Promise<T>): Promise<[T, number]> => {
   return [result, Math.round(performance.now() - began)]
 }
 const [key, keyMs] = await timed(() => installKey(git, values.checkout!, step))
-console.log(JSON.stringify({ key, keyMs, sharesBlocks: await installs.sharesBlocks() }))
+console.log(JSON.stringify({ key, keyMs }))
 for (const seed of values.seed) {
   for (const input of step.inputs.filter((path) => path.endsWith("package-lock.json")))
     console.log(JSON.stringify({ seed, input, seedInstallMatchesItsLockfile: await npmInstallMatches(join(seed, input), join(seed, input, "..", "node_modules")) }))

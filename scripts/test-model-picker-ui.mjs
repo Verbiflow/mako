@@ -255,7 +255,72 @@ async function checkWindow() {
     await until(`document.querySelector('.composer-box [data-model-picker]') !== null`, "the composer draws its model picker", 30_000)
     const PICKER = `.composer-box [data-model-picker]`
     const ROWS = `[role=menu] [data-your-model]`
+    const effort = "[data-effort] input"
+    await until(`Boolean(document.querySelector('${effort}'))`, "the inline effort slider appears")
+    await send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "reduce" }] })
+    await evaluate(`(() => {
+      window.pickerChanges = []
+      const animate = Element.prototype.animate
+      Element.prototype.animate = function(...args) {
+        if (this.matches("[data-pick-sweep]")) window.pickerChanges.push(this.parentElement.getAttribute("aria-label"))
+        return animate.apply(this, args)
+      }
+    })()`)
+    const initial = await evaluate(`(() => { const range = document.querySelector('${effort}'); range.focus(); return range.valueAsNumber })()`)
+    await press("ArrowRight")
+    await expect("keyboard effort moves one stop", `document.querySelector('${effort}').valueAsNumber === ${initial + 1}`)
+    await expect("reduced motion skips the effort tick", `document.querySelector('[data-thumb]').getAnimations().length === 0`)
+    await press("ArrowLeft")
+    const rail = await evaluate(`(() => { const r = document.querySelector('[data-effort] > span').getBoundingClientRect(); return { x: r.left, y: r.top, width: r.width } })()`)
+    const touch = (type, position) => send("Input.dispatchTouchEvent", { type, touchPoints: position === undefined ? [] : [{ x: rail.x + rail.width * position, y: rail.y }] })
+    await touch("touchStart", 0.5)
+    await touch("touchMove", 0.13)
+    await frames()
+    await expect("drag follows fractional position between stops", `Math.abs(document.querySelector('[data-thumb]').getBoundingClientRect().left + document.querySelector('[data-thumb]').offsetWidth / 2 - ${rail.x + rail.width * 0.13}) < 1`)
+    await touch("touchCancel")
+    await frames()
+    await expect("touch cancellation restores the previous stop", `document.querySelector('${effort}').valueAsNumber === ${initial}`)
+    const openAccounts = async () => {
+      await until("!document.querySelector('[data-accounts-table]')", "the last account menu has closed")
+      await click("[data-account-picker]")
+      await until("Boolean(document.querySelector('[data-account-row=default]'))", "the account choices appear")
+    }
+    await openAccounts()
+    await click("[data-account-row=account-team]")
+    await until("Boolean(document.querySelector('[data-picker-account=account-team]'))", "the draft uses the chosen account")
+    await expect("reduced motion skips account feedback", "window.pickerChanges.length === 0")
+    await send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "no-preference" }] })
+    await openAccounts()
+    await press("Escape")
+    await expect("canceling the account menu stays quiet", "window.pickerChanges.length === 0")
+    await openAccounts()
+    await click("[data-account-row=default]")
+    await until("Boolean(document.querySelector('[data-picker-account=default]'))", "the draft returns to the original account")
+    await expect("only the committed account receives feedback", "window.pickerChanges.length === 1 && window.pickerChanges[0] === document.querySelector('[data-account-picker]').getAttribute('aria-label')")
     await click(PICKER)
+    await until("Boolean(document.querySelector('[data-all-models]'))", "compact favorites")
+    await expect("no mandatory defaults appear in favorites", "document.querySelectorAll('[data-model-choice]').length === 1")
+    await click("[data-all-models]")
+    await until("Boolean(document.querySelector('[data-model-list] [role=menuitemcheckbox]'))", "star buttons appear")
+    const star = "[data-model-list] > div:nth-child(2) [role=menuitemcheckbox]"
+    await click(star)
+    await expect("a star stays in the catalog", `document.querySelector('${star}').ariaChecked === 'true'`)
+    await send("Input.dispatchMouseEvent", { type: "mouseMoved", x: 1, y: 1 })
+    await evaluate(`document.querySelector('[aria-label="Back to favorites"]').focus()`)
+    await press("Enter")
+    await expect("Back returns focus to All models", "document.activeElement.hasAttribute('data-all-models')")
+    await expect("the current and starred models both appear", "document.querySelectorAll('[data-model-choice]').length === 2")
+    await press("Escape")
+    await until("!document.querySelector('[data-all-models]')", "favorites close")
+    const openSettings = async () => {
+      await click(PICKER)
+      await until("document.querySelector('[data-all-models]') !== null", "the picker opens on favorites")
+      await click("[data-all-models]")
+      await until("document.querySelector('[data-model-settings]') !== null", "the catalog opens")
+      await click("[data-model-settings]")
+      await expect("keyboard focus stays in model settings", "Boolean(document.activeElement.closest('[role=menu]'))")
+    }
+    await openSettings()
     await until(`document.querySelector('${ROWS}') !== null`, "the composer's picker opens on Your models")
     await until(`document.querySelector('[role=menu] [data-model-quota]') !== null`, "the accounts' readings arrive", 5_000).catch(() => undefined)
     await capture("07-composer-picker.png")
@@ -282,9 +347,10 @@ async function checkWindow() {
       const down = await evaluate(effortOf(ACTIVE))
       await expect(`← again lowers it (${before} → ${down})`, `${JSON.stringify(down)} !== ${JSON.stringify(before)}`)
       await capture("08-effort-stepped.png")
-      await expect("the composer's chip says the new effort", `document.querySelector('${PICKER}').textContent.includes(${JSON.stringify(down)})`)
+      await expect("the composer's chip says the new effort", `document.querySelector('.composer-routing').textContent.includes(${JSON.stringify(down)})`)
     }
 
+    await expect("favorites, cancellation and effort edits skip picker feedback", "window.pickerChanges.length === 1")
     guard.at("another model's row")
     const otherModel = await evaluate(`(() => {
       const rows = [...document.querySelectorAll('${ROWS}:not([data-active])')]
@@ -300,14 +366,19 @@ async function checkWindow() {
       await frames()
       await expect(`→ on ${otherModel}'s row makes it the composer's model, the picker still open`, `document.querySelector('${ROWS}[data-other-model]')?.hasAttribute('data-active') === true || document.querySelector('${ROWS}[data-other-model]')?.outerHTML.slice(0, 200)`)
       await expect("its row says its effort", `${effortOf(`${ROWS}[data-other-model]`)} !== null`)
+      await expect("changing model acknowledges the chosen model once", "window.pickerChanges.length === 2 && window.pickerChanges[1] === document.querySelector('.composer-box [data-model-picker]').getAttribute('aria-label')")
       await capture("09-other-row-stepped.png")
     }
     await press("Escape")
     await until(GONE, "Escape closes the composer's picker", 3_000).catch(() => undefined)
 
     guard.at("a harness's list")
-    await click(PICKER)
+    await openSettings()
     await until(`document.querySelector('${ROWS}') !== null`, "the picker opens again")
+    // The settings button was replaced by menu rows under the pointer.
+    // Move clear so hovering a sibling cannot dismiss the keyboard submenu.
+    await send("Input.dispatchMouseEvent", { type: "mouseMoved", x: 1, y: 1 })
+    await frames()
     const harnessRow = `[role=menu] [role=menuitem][aria-haspopup=menu][data-state]`
     await evaluate(`(() => { const rows = [...document.querySelectorAll('${harnessRow}')]; const row = rows.find((each) => each.querySelector('.font-medium')) ?? rows[0]; row.dataset.harnessRow = ''; row.focus(); return true })()`)
     await press("ArrowRight")
@@ -325,11 +396,12 @@ async function checkWindow() {
       await expect("its rows say their price", `document.querySelector('${checked} [data-model-price]') !== null`)
       await expect("the list says its account's room once, at its head, not on every row", `document.querySelectorAll('[role=menu] [data-harness-quota]').length === 1 && document.querySelectorAll('[role=menu]:last-of-type [data-model-row] [data-model-quota]').length < 2`)
       await capture("10-harness-list-stepped.png")
+      await expect("the selected row keeps keyboard focus", `document.activeElement.matches('${checked}')`)
       // Past its lowest level ← is the menu's again, which closes the list as it always did.
       for (let step = 0; step < 8 && (await evaluate(`document.querySelectorAll('[role=menu]').length`)) === 2; step += 1) await press("ArrowLeft")
       await until(`document.querySelectorAll('[role=menu]').length === 1`, "← past the lowest level closes the list", 3_000).catch(() => undefined)
       await expect("← past the lowest level closes the harness's list", `document.querySelectorAll('[role=menu]').length === 1`)
-      await expect("the composer's chip ends on the lowest level", `document.querySelector('${PICKER}').textContent.includes('Low')`)
+      await expect("the composer's chip ends on the lowest level", `document.querySelector('.composer-routing').textContent.includes('Low')`)
     }
     await press("Escape")
   } finally {

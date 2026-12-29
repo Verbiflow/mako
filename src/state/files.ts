@@ -6,14 +6,7 @@ import { useTranscriptOwner } from "./transcript-owner"
 import { useWorkspaceTransition } from "./workspace-transition"
 import { useSession } from "@/state/session"
 
-/**
- * The workspace file index, loaded lazily.
- *
- * Nothing needs this until the moment someone types `@`, and a large repo's
- * file list is the kind of payload that has no business being in the boot
- * path. It is fetched on first use and refreshed when the workspace moves.
- */
-
+/** The command palette loads the full workspace list on demand. */
 type FileIndex =
   | { kind: "loading"; files: WorkspaceFile[] }
   | { kind: "ready"; files: WorkspaceFile[] }
@@ -63,8 +56,7 @@ const subscribe = (listener: () => void) => {
   listeners.add(listener)
   return () => listeners.delete(listener)
 }
-/** `active` gates the fetch, so merely rendering the composer costs nothing. */
-export function useWorkspaceFiles(active: boolean) {
+export function useWorkspaceFileSource() {
   const cwd = useSession(state => state.meta?.cwd)
   const elsewhere = useSession(state => state.elsewhere)
   const opened = useSession(state => state.workspaceOwner)
@@ -72,8 +64,11 @@ export function useWorkspaceFiles(active: boolean) {
   const owner = elsewhere ? JSON.stringify([elsewhere, opened]) : undefined
   const ready = useWorkspaceTransition(state => state.kind === "ready") &&
     (!elsewhere || (!current.unavailable && opened === current.generation))
-  const source = useMemo(() => ready && cwd ? workspaceFiles(cwd, owner) : undefined, [ready, cwd, owner])
+  return useMemo(() => ready && cwd ? workspaceFiles(cwd, owner) : undefined, [ready, cwd, owner])
+}
 
+export function useWorkspaceFiles(active: boolean) {
+  const source = useWorkspaceFileSource()
   useEffect(() => {
     if (active && source) load(source.key)
   }, [active, source])

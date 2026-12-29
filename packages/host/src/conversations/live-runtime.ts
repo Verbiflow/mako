@@ -305,9 +305,9 @@ export function launchFinStop(dependencies: Pick<Dependencies, "agents">, conver
 }
 
 /** What a compacted Thread hears of its notes at its next tool call (`ProviderStartOptions.keptNotes`). */
-export function launchKeptNotes(dependencies: Pick<Dependencies, "agents">, conversation: string): (() => string | undefined) | undefined {
+export function launchKeptNotes(dependencies: Pick<Dependencies, "agents">, conversation: string, binding: string): (() => string | undefined) | undefined {
   const agents = dependencies.agents
-  return agents && (() => agents()?.keptNotes?.(conversation))
+  return agents && (() => agents()?.keptNotes?.(conversation, binding)?.take())
 }
 
 /**
@@ -350,7 +350,8 @@ export interface ConversationChildren {
   /** Its harness compacted the conversation's context (`Agents.compacted`). */
   compacted?(conversation: string, how: "said" | "seen"): void
   /** What a compacted conversation has to hear of its notes, once (`Agents.keptNotes`). */
-  keptNotes?(conversation: string): string | undefined
+  keptNotes?(conversation: string, binding: string): { key: string; take(): string | undefined } | undefined
+  keptNotesAnswered?(conversation: string, attempt: string): void
   /** A start made its Thread a deliberate Apex (`LiveStartOptions.apex`): its profile and files are written before it runs. */
   apexMade?(thread: string, apex: import("../contracts/apexes.js").ApexStart): void
   /** The keys of this conversation's starts refused for overlap lately (`Agents.startRetries`): their retries ask nobody. */
@@ -376,7 +377,7 @@ export interface ConversationChildren {
   /** Whether the conversation's Thread leads Fins (`Agents.leadsFins`). */
   leadsFins(conversation: string): boolean
   /** The person's front door, or the precedence of newer instructions that overtook an agent's queued message. */
-  frontDoor(conversation: string, request: Pick<LiveRequest, "actor"> & Partial<Pick<LiveRequest, "id">>, includeGuidance?: boolean, whole?: boolean, forgot?: boolean, reminders?: ReminderCadence): string[]
+  frontDoor(conversation: string, request: Pick<LiveRequest, "actor"> & Partial<Pick<LiveRequest, "id" | "nativeDelivery">>, includeGuidance?: boolean, whole?: boolean, forgot?: boolean, reminders?: ReminderCadence): string[]
   /** The person's standing rules the conversation reads, as standing lines of Mako's note by name (`roleRuleLines`). */
   ruleLines(conversation: string): RoleRuleLines & import("../contracts/apexes.js").ApexStandingLines
   /** Whether a turn of the conversation a usage limit cut may go on now: a Fin's takes a place as anything else does. */
@@ -398,13 +399,17 @@ export function startableDriver(dependencies: Pick<Dependencies, "driver" | "sta
 }
 
 /** What a launch on `harness` reads its account from, each time: the binding's pin (`LiveConversations.pinnedAccount`), else the selected account. */
-export function launchAccount(resident: Resident, harness: string): () => string | undefined {
-  return () => {
+export function launchAccount(resident: Resident, harness: string, pending?: { id: string; account?: string; approvedLogin?: string }) {
+  const pin = () => {
     const binding = activeBinding(resident)
-    return binding?.provider === harness ? binding.account : undefined
+    if (pending && resident.transferPhase?.id === pending.id && resident.transferPhase.phase === "opening") return pending
+    return binding?.provider === harness ? binding : undefined
   }
+  return { pinnedAccount: () => pin()?.account, approvedLogin: () => pin()?.approvedLogin }
 }
 export interface Dependencies {
+  /** The retirement reader has checked the current journal and found no unfinished work. */
+  coldSettled?(id: string): boolean
   /** Other work sharing this provider's checkout or machine. */
   workspaceBusy?(id: string, cwd: string): boolean
   /** The person's variables' values this host holds: hidden in every update a conversation takes (`LiveEvents.take`). */

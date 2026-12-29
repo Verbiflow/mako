@@ -1,10 +1,10 @@
 import { personNow } from "@/state/screen-origin"
 import { toast } from "sonner"
-import { ACTION_TOAST_MS } from "@/lib/toast-duration"
+import { offerUndo } from "@/state/archive-undo"
 import { selectAcpPresence } from "@/state/acp-presence"
 import { acpStore } from "@/state/acp-state"
 import { threadGroupsStore } from "@/state/thread-groups"
-import { inCloud, nativeThreadTarget, threadLifecycle, type ThreadTarget } from "@/state/thread-lifecycle"
+import { archivedLive, archivedThread, threadArchiveStore, inCloud, nativeThreadTarget, threadLifecycle, type ThreadTarget } from "@/state/thread-lifecycle"
 import { currentOnScreen, currentThreadTabs, openSessionTab, type SessionTab } from "@/state/thread-sessions"
 import { threadsStore } from "@/state/threads"
 
@@ -13,56 +13,22 @@ import { threadsStore } from "@/state/threads"
  * a row in the catalog or a live conversation, found in the whole list, not
  * the rows a filter or search left showing.
  */
-export function wholeThreadTargets(thread: string): ThreadTarget[] | undefined {
+export function wholeThreadTargets(thread: string, restoring = false): ThreadTarget[] | undefined {
   const group = threadGroupsStore.get().groups[thread]
   if (!group) return undefined
   const refs = threadsStore.get().threads
   const live = selectAcpPresence(acpStore.get())
+  const keys = threadArchiveStore.get().keys
   const targets = new Map<string, ThreadTarget>()
   for (const member of group.sessions) {
     const ref = refs.find((entry) => entry.sessionId === member.id)
     const presence = ref ? undefined : live.find((entry) => entry.sessionId === member.id)
+    // Undo restores only what this action hid, never a Session put away earlier.
+    if (!restoring && ((ref && archivedThread(ref, keys)) || (presence && archivedLive(presence, keys)))) continue
     const target: ThreadTarget | undefined = ref ? nativeThreadTarget(ref) : presence && { kind: "live", id: presence.key }
     if (target) targets.set(JSON.stringify(target), target)
   }
   return targets.size ? [...targets.values()] : undefined
-}
-
-/**
- * The last Session archive in this window, still undoable after its toast
- * is gone: from the command palette, until it's undone or another archive
- * takes its place.
- */
-let lastUndo: { label: string; run: () => Promise<void> } | null = null
-
-export function hasThreadUndo(): boolean {
-  return lastUndo !== null
-}
-
-export function threadUndoLabel(): string | undefined {
-  return lastUndo?.label
-}
-
-export async function undoLastThreadChange(): Promise<void> {
-  const undo = lastUndo
-  lastUndo = null
-  if (undo) await undo.run()
-}
-
-function offerUndo(label: string, run: () => Promise<void>, description?: string): void {
-  const entry = { label, run }
-  lastUndo = entry
-  toast(label, {
-    description,
-    duration: ACTION_TOAST_MS,
-    action: {
-      label: "Undo",
-      onClick: () => {
-        if (lastUndo === entry) lastUndo = null
-        void run()
-      },
-    },
-  })
 }
 
 function tabTarget(tab: Extract<SessionTab, { kind: "session" }>): ThreadTarget | null {
@@ -71,9 +37,9 @@ function tabTarget(tab: Extract<SessionTab, { kind: "session" }>): ThreadTarget 
 }
 
 /**
- * Archive one Session of a Thread from its tab. Its run keeps going. The
+ * Archive one Session of a Thread from its tab. The
  * Thread's other tabs stay, and the one on screen hands over to its
- * neighbour first.
+ * neighbour only after the host accepts.
  */
 export async function archiveSessionTab(tab: Extract<SessionTab, { kind: "session" }>, thread: string): Promise<boolean> {
   const target = tabTarget(tab)
@@ -83,15 +49,12 @@ export async function archiveSessionTab(tab: Extract<SessionTab, { kind: "sessio
     toast("A thread in the cloud is archived whole", { description: "Archive it from its row in the sidebar: its cloud machine ends, and its history is kept." })
     return false
   }
-  const here = currentOnScreen()
-  if (here.session === tab.id) {
-    const sessions = currentThreadTabs(thread).filter((candidate) => candidate.kind === "session")
-    const at = sessions.findIndex((candidate) => candidate.id === tab.id)
-    const neighbour = sessions[at + 1] ?? sessions[at - 1]
-    if (neighbour) openSessionTab(personNow(), neighbour)
-  }
+  const by = personNow()
+  const sessions = currentThreadTabs(thread).filter((candidate) => candidate.kind === "session")
+  const at = sessions.findIndex((candidate) => candidate.id === tab.id)
+  const neighbour = sessions[at + 1] ?? sessions[at - 1]
   if (!(await threadLifecycle.archive([target], true, false))) return false
-  const running = tab.presence?.status === "running" || tab.presence?.status === "starting"
-  offerUndo("Session archived", async () => { await threadLifecycle.archive([target], false, false) }, running ? "Its run keeps going." : undefined)
+  if (neighbour && currentOnScreen().session === tab.id) openSessionTab(by, neighbour)
+  if (!tab.presence?.elsewhere) offerUndo("Session archived", async () => { await threadLifecycle.archive([target], false, false) })
   return true
 }

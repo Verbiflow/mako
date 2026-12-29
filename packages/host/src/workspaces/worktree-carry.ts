@@ -1,3 +1,6 @@
+import { locateGitDir } from "../base/checkout-location.js"
+import type { BigIntStats } from "node:fs"
+import { claimFiles, publishStaged, renameExclusive, sameEntry } from "../base/rename-exclusive.js"
 import { hostCommand } from "../base/host-command.js"
 import { randomUUID } from "node:crypto"
 import { disk, diskFiles, removeTree } from "../base/physical-files.js"
@@ -17,13 +20,13 @@ import type { CheckoutBorrowing } from "./checkout-borrowing.js"
 import { errorMessage } from "../base/error-message.js"
 import { hostWarn } from "../base/host-log.js"
 import { mapLimit } from "@mako/protocol/map-limit"
-import { cloneFile } from "@mako/lazy/clone-file"
+import { cloneFile, copyTree } from "@mako/lazy/clone-file"
 import { linkEntry as linkTo } from "../base/links.js"
 
 // The disk as it is (`base/physical-files.ts`): under Electron's Node, `node:fs` opens an `.asar` it meets (every
 // `node_modules/electron` holds one) as a folder, and keeps it open.
 const { constants } = disk
-const { copyFile, cp, link, lstat, mkdir, readdir, readFile, readlink, realpath, rename, rm, symlink, writeFile } = diskFiles
+const { copyFile, lstat, mkdir, readdir, readFile, readlink, realpath, rename, rm, symlink, writeFile } = diskFiles
 
 const execute = hostCommand
 
@@ -106,20 +109,74 @@ export function withInstructionFiles(entries: readonly CarryEntry[]): CarryEntry
  * named once and never walked: 26 ms here with 85,331 installed files, where
  * asking for "ignored by these patterns" walks every one of them (220 ms).
  */
-export async function ignoredEntries(git: Git, repoRoot: string): Promise<string[]> {
+export async function ignoredEntries(git: Git, repoRoot: string, grants?: readonly BringEntry[]): Promise<string[]> {
   try {
-    return await ignoredIn(git, repoRoot)
+    return await ignoredIn(git, repoRoot, grants)
   } catch (error) {
     // A project folder holding several repositories: each one's, under its folder, and what lies outside all of them, which no worktree checks out.
     const { roots } = await discoverRepositories(repoRoot)
     if (!roots.length || roots.includes(repoRoot)) throw error
-    const inside = await Promise.all(roots.map(async (root) =>
-      (await ignoredIn(git, root).catch((): string[] => [])).map((entry) => `${relative(repoRoot, root).split(sep).join("/")}/${entry}`)))
-    return [...inside.flat(), ...await outsideRepositories(repoRoot, roots)].sort()
+    const inside = await Promise.all(roots.map(async (root) => {
+      const prefix = relative(repoRoot, root).split(sep).join("/") + "/"
+      const entries = await ignoredIn(git, root, grants, prefix).catch((): string[] => [])
+      return entries.map((entry) => prefix + entry)
+    }))
+    const outside = await outsideRepositories(repoRoot, roots)
+    const selected = grants ? await listedGrants(repoRoot, outside, grants.map(({ path }) => path)) : outside
+    return [...inside.flat(), ...selected].sort()
   }
 }
 
-async function ignoredIn(git: Git, repoRoot: string): Promise<string[]> {
+/** Expand only the named children of folders Git collapsed. A granted filename is never a new glob. */
+async function listedGrants(root: string, listed: readonly string[], paths: readonly string[]): Promise<string[]> {
+  const names = new Set(listed)
+  const found: string[] = []
+  for (const path of paths) {
+    if (names.has(path)) {
+      found.push(path)
+      continue
+    }
+    for (let slash = path.indexOf("/"); slash !== -1; slash = path.indexOf("/", slash + 1)) {
+      if (!names.has(path.slice(0, slash))) continue
+      if (await present(join(root, path))) found.push(path)
+      break
+    }
+  }
+  return found
+}
+
+/** Git can collapse a folder just before a child is added to the index. Discard a walk that crossed a change. */
+async function ignoredIn(git: Git, root: string, grants?: readonly BringEntry[], prefix = ""): Promise<string[]> {
+  if (!grants) return listIgnored(git, root)
+  const paths = grants.filter(({ path }) => path.startsWith(prefix)).map(({ path }) => path.slice(prefix.length))
+  if (!paths.length) return []
+  const gitDir = await locateGitDir(root)
+  if (!gitDir) throw new Error("Cannot locate the checkout index.")
+  const stamp = async () => {
+    try {
+      const info = await lstat(join(gitDir, "index"), { bigint: true })
+      return `${info.ino}:${info.size}:${info.ctimeNs}:${info.mtimeNs}`
+    } catch (error) {
+      if (error instanceof Error && "code" in error && error.code === "ENOENT") return "-"
+      throw error
+    }
+  }
+  let before = await stamp()
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const selected = await listedGrants(root, await listIgnored(git, root), paths)
+    if (!selected.length) return []
+    // Ask Git for effective excludes in one batch, including ancestor rules and core.excludesFile. The listing
+    // checks tracking. check-ignore's own index match would interpret a literal name such as [a] as a pathspec.
+    const input = selected.map((path) => `./${path}\0`).join("")
+    const result = await git.run({ cwd: root, args: ["check-ignore", "--no-index", "-z", "--stdin"], input, read: true, codes: [0, 1] })
+    const after = await stamp()
+    if (before === after) return result.stdout.toString("utf8").split("\0").filter(Boolean).map((path) => path.slice(2))
+    before = after
+  }
+  return []
+}
+
+async function listIgnored(git: Git, repoRoot: string): Promise<string[]> {
   return (await git.output(repoRoot, ["ls-files", "--others", "--ignored", "--exclude-standard", "--directory", "-z"]))
     .split("\0")
     .map((entry) => entry.replace(/\/+$/, ""))
@@ -177,6 +234,17 @@ export async function matchedEntries(git: Git, repoRoot: string, patterns: reado
   return [...found].sort()
 }
 
+/** One walk for one phase. A grant names an actual entry, even when its name contains glob syntax. */
+export async function ignoredSelection(git: Git, root: string, requests: readonly BringEntry[], kind: "pattern" | "grant") {
+  const listed = requests.length ? ignoredEntries(git, root, kind === "grant" ? requests : undefined).catch((): string[] => []) : Promise.resolve<string[]>([])
+  const names = new Set(await listed)
+  return async (path: string): Promise<string[]> => {
+    if (kind === "grant") return names.has(path) ? [path] : []
+    if (!onWindows() && !/[^a-zA-Z0-9_./ -]/.test(path) && names.has(path)) return [path]
+    return matchedEntries(git, root, [path], listed)
+  }
+}
+
 /**
  * A Python virtual environment names its own folder in its scripts, so a
  * copy runs the main checkout's interpreter and packages without a word.
@@ -200,6 +268,7 @@ export async function cloneTrees(pairs: Array<[string, string]>, background: boo
     const codes: unknown = JSON.parse(stdout.trim())
     return pairs.map((_, index) => Array.isArray(codes) && codes[index] === 0)
   }
+  if (!onLinux()) return pairs.map(() => false)
   // A clone that can't be made leaves nothing, as `clonefile` doesn't: `cp --reflink=always` makes the folder, then
   // fails on its first file where the volume can't share blocks (ext4), and a copy into what it left was refused.
   const results: boolean[] = []
@@ -215,9 +284,19 @@ export async function cloneTrees(pairs: Array<[string, string]>, background: boo
 /** Clones each pair in a list file, `clonefile` itself: Node's copy reports success on macOS and writes every byte. */
 const CLONE_LISTED = `function run(argv) {
   ObjC.bindFunction("clonefile", ["int", ["char *", "char *", "unsigned int"]])
-  const paths = ObjC.unwrap($.NSString.stringWithContentsOfFileEncodingError(argv[0], $.NSUTF8StringEncoding, null)).split("\\n")
+  const paths = JSON.parse(ObjC.unwrap($.NSString.stringWithContentsOfFileEncodingError(argv[0], $.NSUTF8StringEncoding, null)))
   for (let i = 0; i + 1 < paths.length; i += 2) $.clonefile(paths[i], paths[i + 1], 1)
 }`
+
+/** Required copies, unlike optional Git and install hints. Keep the fast
+ * whole-tree Mac batch. Elsewhere ask once per file, even in a mixed tree. */
+export async function stageTrees(pairs: Array<[string, string]>, filter?: (path: string) => Promise<boolean>): Promise<void> {
+  if (!pairs.length) return
+  const cloned = onMac() && !filter ? await cloneTrees(pairs, false) : []
+  for (const [index, [from, to]] of pairs.entries()) {
+    if (!cloned[index]) await copyTree(from, to, diskFiles, filter)
+  }
+}
 
 /** Clones single files, each to a place that doesn't exist yet. One that can't be cloned is left out, for Git to write. */
 export async function cloneFiles(pairs: readonly (readonly [string, string])[], list: string, background: boolean): Promise<void> {
@@ -225,7 +304,7 @@ export async function cloneFiles(pairs: readonly (readonly [string, string])[], 
     await mapLimit(pairs, 16, ([from, to]) => copyFile(from, to, constants.COPYFILE_FICLONE_FORCE).catch(() => {}))
     return
   }
-  await writeFile(list, pairs.flat().join("\n"), { mode: 0o600 })
+  await writeFile(list, JSON.stringify(pairs.flat()), { mode: 0o600 })
   try {
     const script = ["-l", "JavaScript", "-e", CLONE_LISTED, list]
     const [command, args] = background ? belowAgents("/usr/bin/osascript", script) : ["/usr/bin/osascript", script]
@@ -475,46 +554,164 @@ export async function ownPackages(git: Git, checkout: string, steps: readonly Pr
   return owned
 }
 
+/** Only identities and the private folder name are journaled. Neither link targets nor contents cross the broker. */
+export type CarryClaim = { name: string; folder: string; link: string; marker?: string }
+type RecordClaim = (claim: CarryClaim) => Promise<void>
+
+function claimIdentity(info: BigIntStats): string {
+  if (!info.ino) throw new Error("Cannot identify this carry entry.")
+  return `${info.dev}:${info.ino}:${info.birthtimeNs}`
+}
+
+function markerVersion(info: BigIntStats): string {
+  return `${info.mtimeNs}:${info.size}`
+}
+
+function matchesClaim(info: BigIntStats, claim: CarryClaim): boolean {
+  if (claimIdentity(info) !== claim.link) return false
+  return claim.marker === undefined ? info.isSymbolicLink() : info.isFile() && markerVersion(info) === claim.marker
+}
+
+/** POSIX unlink uses a private leaf for its last native check. Windows deletes by verified handle. */
+function checkClaimDirectory(directory: BigIntStats): void {
+  if (!directory.isDirectory() || directory.isSymbolicLink()) throw new Error("The carry claim folder was replaced.")
+  if (onWindows()) return
+  const owner = process.getuid?.()
+  if (owner === undefined || directory.uid !== BigInt(owner) || (directory.mode & 0o777n) !== 0o700n)
+    throw new Error("The carry claim folder is no longer private to this user.")
+}
+
+// A failed capture or a completed unlink can leave the original name pointing at someone else's empty folder.
+async function removeClaimFolder(folder: string, directory: BigIntStats): Promise<void> {
+  const current = await lstat(folder, { bigint: true })
+  if (!current.isDirectory() || claimIdentity(current) !== claimIdentity(directory)) return
+  checkClaimDirectory(current)
+  await diskFiles.rmdir(folder)
+}
+
+/** Called under the broker lock after a stopped conversion. Leave a reused name or folder untouched. */
+export async function recoverCarryClaim(checkout: string, claim: CarryClaim): Promise<void> {
+  if (!claim.name.startsWith(".carry-claim-") || basename(claim.name) !== claim.name) throw new Error("Invalid carry claim folder.")
+  const folder = join(dirname(checkout), claim.name)
+  const lookup = async (path: string) => lstat(path, { bigint: true }).catch((error: NodeJS.ErrnoException) => {
+    if (error.code !== "ENOENT") throw error
+    return undefined
+  })
+  const directory = await lookup(folder)
+  if (!directory?.isDirectory() || claimIdentity(directory) !== claim.folder) return
+  checkClaimDirectory(directory)
+  // A prior recovery can itself have stopped between the private rename and unlink.
+  for (const name of await readdir(folder)) {
+    if (name !== "entry" && !name.startsWith("retiring-")) continue
+    const path = join(folder, name)
+    const current = await lookup(path)
+    if (!current || !matchesClaim(current, claim)) continue
+    const isolated = join(folder, `retiring-${randomUUID()}`)
+    await claimFiles.capture(path, isolated, current, directory)
+    const captured = await lookup(isolated)
+    if (captured && matchesClaim(captured, claim)) await claimFiles.unlink(isolated, captured, directory)
+  }
+  try {
+    await removeClaimFolder(folder, directory)
+  } catch (error) {
+    if (error instanceof Error && "code" in error && error.code === "ENOENT") return
+    if (!(error instanceof Error && "code" in error && error.code === "ENOTEMPTY")) throw error
+    // A helper still running after its host exited may have installed the link since the listing.
+    for (const name of await readdir(folder)) {
+      const remaining = await lookup(join(folder, name))
+      if (remaining && matchesClaim(remaining, claim)) throw error
+    }
+  }
+}
+
+/** Claim only the observed link or marker. Never remove a writer's replacement to make room for our copy. */
+async function takeLinked(checkout: string, path: string, expected: BigIntStats, place?: () => Promise<boolean>, record?: RecordClaim): Promise<boolean> {
+  await checkDestination(checkout, relative(checkout, path))
+  const current = await lstat(path, { bigint: true }).catch(() => undefined)
+  if (!current || !sameEntry(expected, current) || current.ctimeNs !== expected.ctimeNs) return false
+  const { folder, directory } = await claimFiles.create(dirname(checkout))
+  const held = join(folder, "entry")
+  try {
+    checkClaimDirectory(directory)
+    if (record) await record({
+      name: basename(folder), folder: claimIdentity(directory), link: claimIdentity(expected),
+      ...(expected.isFile() && { marker: markerVersion(expected) }),
+    })
+    try {
+      await claimFiles.capture(path, held, expected, directory)
+    } catch (error) {
+      // A lost acknowledgement can still leave the verified live link outside its lease.
+      const captured = await lstat(held, { bigint: true }).catch(() => undefined)
+      if (captured?.isSymbolicLink() && sameEntry(expected, captured)) await claimFiles.unlink(held, captured, directory)
+      throw error
+    }
+    const claimed = await lstat(held, { bigint: true })
+    if (!sameEntry(expected, claimed) || claimed.mtimeNs !== expected.mtimeNs || claimed.size !== expected.size) {
+      await renameExclusive(held, path, claimed)
+      return false
+    }
+    // A claimed link is outside the checkout manifest. It must not survive a failed copy or a later revoke.
+    await claimFiles.unlink(held, claimed, directory)
+    return place ? await place() : true
+  } catch (error) {
+    if (await lstat(held).catch(() => undefined)) throw new Error(`Conversion stopped. The previous entry remains at ${held}.`, { cause: error })
+    throw error
+  } finally {
+    await removeClaimFolder(folder, directory).catch(() => undefined)
+  }
+}
+
 /**
  * A linked carry entry made this checkout's own, keeping whatever was made
  * in it here: each link to the main checkout's replaced by a clone of what
  * it reaches. Returns whether it was linked.
  */
 async function ownLinked(checkout: string, entry: string, told?: Staged): Promise<boolean> {
+  const to = join(checkout, entry)
+  const original = await lstat(to, { bigint: true })
+  const marker = original.isDirectory() ? await lstat(join(to, LINKED_MARK), { bigint: true }).catch(() => undefined) : undefined
+  if (!original.isSymbolicLink() && !marker?.isFile()) return false
   const from = await linkedTo(checkout, entry)
   if (!from) return false
-  const to = join(checkout, entry)
   const staging = join(dirname(checkout), CARRYING)
   await mkdir(staging, { recursive: true, mode: 0o700 })
-  const links: Array<{ source: string; link: string }> = []
-  const folder = !(await lstat(to)).isSymbolicLink()
-  if (!folder) links.push({ source: from, link: to })
+  const links: Array<{ source: string; link: string; identity: BigIntStats }> = []
+  if (!marker) links.push({ source: from, link: to, identity: original })
   else {
     const collect = async (inner: string, depth: number) => {
       for (const name of await readdir(join(to, inner))) {
         const link = join(to, inner, name)
-        const info = await lstat(link)
+        const info = await lstat(link, { bigint: true })
         const source = join(from, inner, name)
-        if (info.isSymbolicLink() && (await readlink(link)) === source) links.push({ source, link })
+        if (info.isSymbolicLink() && (await readlink(link)) === source) links.push({ source, link, identity: info })
         else if (info.isDirectory() && depth === 0 && packageFolder(entry) && name.startsWith("@")) await collect(name, 1)
       }
     }
     await collect("", 0)
   }
-  // A link whose main checkout entry is gone leads nowhere; it goes.
-  const live = await presentOnly(links, ({ source }) => source)
-  for (const item of links) if (!live.includes(item)) await rm(item.link, { force: true })
-  const staged = live.map((item) => ({ ...item, clone: join(staging, randomUUID()) }))
-  const cloned = staged.length ? await cloneTrees(staged.map(({ source, clone }) => [source, clone]), false) : []
-  for (const [index, { source, link, clone }] of staged.entries()) {
-    if (!cloned[index]) await cp(source, clone, { recursive: true, verbatimSymlinks: true })
-    const land = () => rename(clone, link).then(() => true)
-    if (await (told ? told(relative(checkout, link), clone, land) : land())) continue
-    await Promise.all(staged.map(({ clone: left }) => rm(left, { recursive: true, force: true })))
-    return false
+  // A dangling link can resolve again. Journal every link under the same lease lock, even without a copy.
+  const claim = (item: Pick<typeof links[number], "link" | "identity">, stage?: string, land?: () => Promise<boolean>) => {
+    const take = (record?: RecordClaim) => takeLinked(checkout, item.link, item.identity, land, record)
+    if (!told) return take()
+    const path = relative(checkout, item.link).split(sep).join("/")
+    return stage ? told(path, stage, take) : told(path, item.link, take, "retire")
   }
-  if (folder) await rm(join(to, LINKED_MARK), { force: true })
-  return true
+  const live = await presentOnly(links, ({ source }) => source)
+  for (const item of links) if (!live.includes(item) && !await claim(item)) return false
+  const staged = live.map((item) => ({ ...item, clone: join(staging, randomUUID()) }))
+  let next = 0
+  try {
+    await stageTrees(staged.map(({ source, clone }) => [source, clone]))
+    while (next < staged.length) {
+      const item = staged[next++]
+      const convert: Staged = (_path, stage, land) => claim(item, stage, land)
+      if (!await landStaged(checkout, relative(checkout, item.link), item.clone, convert)) return false
+    }
+  } finally {
+    // landStaged owns the cleanup of every clone that reached the grant callback.
+    await Promise.all(staged.slice(next).map(({ clone }) => rm(clone, { recursive: true, force: true })))
+  }
+  return marker ? claim({ link: join(to, LINKED_MARK), identity: marker }) : true
 }
 
 function inside(path: string, root: string): boolean {
@@ -555,44 +752,58 @@ async function checkDestination(checkout: string, entry: string, create = false)
  * nothing else writes: `relative` is where in the checkout it will land, `staged` where it is now. What's recorded
  * here is exactly what Mako made, before anything else can add to it. `land` puts it in place and says whether it
  * did; the one told decides whether it's called at all, and answers with whether it landed.
+ * For retirement alone, the existing link is claimed under the lock but contributes no copy to the manifest.
  */
-export type Staged = (relative: string, staged: string, land: () => Promise<boolean>) => Promise<boolean>
+export type Staged = (relative: string, staged: string, land: (record?: RecordClaim) => Promise<boolean>, operation?: "retire") => Promise<boolean>
 
-/** An install can finish during a clone. A regular file lands only if we can create a new name for it. */
-async function landStaged(checkout: string, relative: string, temporary: string): Promise<boolean> {
-  const to = join(checkout, relative)
-  await checkDestination(checkout, relative, true)
-  const info = await lstat(temporary)
-  if (info.isFile()) {
-    try {
-      await link(temporary, to)
-    } catch (error) {
-      if (error instanceof Error && "code" in error && error.code === "EEXIST") return false
-      throw error
-    }
-    return true
+/** Claim the old name in a fresh private folder before removing it. A replacement stays for inspection. */
+async function discardStaged(temporary: string, original: BigIntStats): Promise<void> {
+  const current = await lstat(temporary, { bigint: true }).catch(() => undefined)
+  if (!current || !sameEntry(original, current)) return
+  const folder = await diskFiles.mkdtemp(join(dirname(dirname(temporary)), ".carry-discard-"))
+  const claimed = join(folder, "entry")
+  try {
+    await rename(temporary, claimed)
+    if (!sameEntry(original, await lstat(claimed, { bigint: true }))) throw new Error(`Staging changed during cleanup. The entry remains at ${claimed}.`)
+    await rm(claimed, { recursive: true, force: true })
+  } finally {
+    await diskFiles.rmdir(folder).catch(() => undefined)
   }
-  if (await lstat(to).catch(() => undefined)) return false
-  await rename(temporary, to)
-  return true
 }
 
-/**
- * Builds a placement in the staging folder, tells `staged` of it, then lands it at `relative` without replacing
- * anything: a file by a hard link, which fails if the path exists; a folder or a link by a rename, only while the
- * path is free. Returns whether it landed.
- */
+/** Capture identity before the grant callback. A stopped publication may leave the old name free for reuse. */
+async function landStaged(checkout: string, relative: string, temporary: string, staged?: Staged): Promise<boolean> {
+  const original = await lstat(temporary, { bigint: true })
+  let moved = false
+  const land = async () => {
+    await checkDestination(checkout, relative, true)
+    const to = join(checkout, relative)
+    const parent = original.isFile() ? undefined : await diskFiles.stat(dirname(to), { bigint: true })
+    if (parent) await checkDestination(checkout, relative)
+    if (staged && !sameEntry(original, await lstat(temporary, { bigint: true }))) throw new Error("The staged entry changed before publication.")
+    const placed = await publishStaged(temporary, to, original, undefined, parent)
+    moved = placed && !original.isFile()
+    return placed
+  }
+  try {
+    return await (staged ? staged(relative, temporary, land) : land())
+  } finally {
+    if (!moved) await discardStaged(temporary, original)
+  }
+}
+
+/** Stage beside the checkout. A nested mount that can't accept a same-volume move fails closed. */
 async function placeStaged(checkout: string, relative: string, build: (temporary: string) => Promise<void>, staged?: Staged): Promise<boolean> {
   const staging = join(dirname(checkout), CARRYING)
   await mkdir(staging, { recursive: true, mode: 0o700 })
   const temporary = join(staging, randomUUID())
-  const land = () => landStaged(checkout, relative, temporary)
   try {
     await build(temporary)
-    return await (staged ? staged(relative, temporary, land) : land())
-  } finally {
+  } catch (error) {
     await rm(temporary, { recursive: true, force: true })
+    throw error
   }
+  return landStaged(checkout, relative, temporary, staged)
 }
 
 /** `entry` of the main checkout linked into `checkout`, built beside it and renamed in, so a reader sees all of it or none. */
@@ -603,23 +814,22 @@ async function placeLink(repoRoot: string, checkout: string, entry: string, stag
 /** A copy of `from` made at `to`, which doesn't exist yet: cloned where the volume can. */
 async function copyInto(from: string, info: Awaited<ReturnType<typeof lstat>>, to: string, keepLink: boolean): Promise<void> {
   if (info.isSymbolicLink() && keepLink) await symlink(await readlink(from), to)
-  else if (info.isSymbolicLink()) await copyFile(from, to, constants.COPYFILE_EXCL)
-  else if (info.isFile()) await cloneFile(from, to)
-  else if (info.isDirectory()) {
-    const [cloned] = await cloneTrees([[from, to]], false)
-    if (!cloned) await cp(from, to, { recursive: true, verbatimSymlinks: true, force: false, errorOnExist: true })
-  } else throw new Error(`${from} isn't a file or folder.`)
+  else if (info.isFile() || info.isSymbolicLink()) await cloneFile(from, to, diskFiles)
+  else if (info.isDirectory()) await stageTrees([[from, to]])
+  else throw new Error(`${from} isn't a file or folder.`)
 }
 
+/** Only the broker supplies resolved names. Each placement then goes through its lease check. */
+type Selection<T> = readonly T[] | { granted: readonly T[]; stage: (path: string, link: boolean) => Staged }
+
 /** Entries `entries` match in the main checkout, each copied or linked; one a linking entry matches links. */
-async function carriedEntries(git: Git, repoRoot: string, entries: readonly CarryEntry[], listed?: Promise<string[]>): Promise<Map<string, boolean>> {
-  const wanted = entries
-  // One listing of what the main checkout ignores for both kinds.
-  const ignored = entries.length ? listed ?? ignoredEntries(git, repoRoot).catch((): string[] => []) : undefined
-  const [linked, copied] = await Promise.all([
-    matchedEntries(git, repoRoot, wanted.filter((entry) => entry.link).map((entry) => entry.path), ignored),
-    matchedEntries(git, repoRoot, wanted.filter((entry) => !entry.link).map((entry) => entry.path), ignored),
-  ])
+async function carriedEntries(git: Git, repoRoot: string, entries: readonly CarryEntry[], granted = false): Promise<Map<string, boolean>> {
+  const ignored = !granted && entries.length ? ignoredEntries(git, repoRoot).catch((): string[] => []) : undefined
+  const paths = (link: boolean) => {
+    const names = entries.filter((entry) => entry.link === link).map((entry) => entry.path)
+    return granted ? names.sort() : matchedEntries(git, repoRoot, names, ignored)
+  }
+  const [linked, copied] = await Promise.all([paths(true), paths(false)])
   return new Map([...copied.map((entry) => [entry, false] as const), ...linked.map((entry) => [entry, true] as const)])
 }
 
@@ -627,17 +837,20 @@ async function carriedEntries(git: Git, repoRoot: string, entries: readonly Carr
  * The files the recipe's `carry` names, from the main checkout, before the
  * agent starts: copied, or linked to the main checkout's. Entries the
  * checkout already has are left alone, so a retry never overwrites what the
- * Thread's agent wrote. Returns the entries it placed, each one it made itself.
+ * Thread's agent wrote. With the broker's staging callback, the entries
+ * are already granted paths. Returns the entries it placed.
  */
-export async function carryFiles(git: Git, repoRoot: string, checkout: string, entries: readonly CarryEntry[], staged?: Staged, listed?: Promise<string[]>): Promise<string[]> {
+export async function carryFiles(git: Git, repoRoot: string, checkout: string, selection: Selection<CarryEntry>): Promise<string[]> {
+  const entries = "granted" in selection ? selection.granted : selection
   const placed: string[] = []
-  for (const [entry, link] of await carriedEntries(git, repoRoot, entries, listed)) {
+  for (const [entry, link] of await carriedEntries(git, repoRoot, entries, "granted" in selection)) {
     const from = join(repoRoot, entry)
     const to = join(checkout, entry)
     if (await lstat(to).catch(() => undefined)) continue
     const info = await lstat(from).catch(() => undefined)
     if (!info || (info.isDirectory() && await virtualEnvironment(from))) continue
     if (!info.isFile() && !info.isDirectory() && !info.isSymbolicLink()) continue
+    const staged = "granted" in selection ? selection.stage(entry, link) : undefined
     const landed = link
       ? await placeLink(repoRoot, checkout, entry, staged)
       // Another caller may place it meanwhile; landing never replaces what's there.
@@ -665,12 +878,15 @@ export interface BringReport {
  * Ignored files from the main checkout, with no value reads and no
  * replacement of the worktree's own files. Copying an entry that's linked
  * makes it the worktree's own, keeping what was made in it here.
+ * The broker passes concrete grants with its staging callback.
  */
-export async function bringFiles(git: Git, repoRoot: string, checkout: string, entries: readonly BringEntry[], staged?: Staged) {
+export async function bringFiles(git: Git, repoRoot: string, checkout: string, selection: Selection<BringEntry>) {
+  const entries = "granted" in selection ? selection.granted : selection
   const report: BringReport = { copied: [], linked: [], owned: [], existing: [], missing: [] }
   const selected = new Map<string, boolean>()
+  const select = await ignoredSelection(git, repoRoot, entries, "granted" in selection ? "grant" : "pattern")
   for (const request of entries) {
-    const matches = await matchedEntries(git, repoRoot, [request.path])
+    const matches = await select(request.path)
     if (!matches.length) report.missing.push(request.path)
     for (const path of matches) {
       if (selected.has(path) && selected.get(path) !== Boolean(request.link)) throw new Error(`Both copy and link were requested for ${path}. Choose one.`)
@@ -685,6 +901,7 @@ export async function bringFiles(git: Git, repoRoot: string, checkout: string, e
     await checkDestination(checkout, path)
   }
   for (const [path, link] of selected) {
+    const staged = "granted" in selection ? selection.stage(path, link) : undefined
     const to = join(checkout, path)
     if (await lstat(to).catch(() => undefined)) {
       if (!link && (await ownLinked(checkout, path, staged))) report.owned.push(path)
@@ -806,12 +1023,12 @@ export async function carryOutputs(git: Git, repoRoot: string, checkout: string,
         }
         try {
           await prepareClone(temporary, from, entry, stale)
-          if (await landStaged(checkout, entry, temporary)) entries.push(entry)
         } catch {
-          // The install will make any output we couldn't place.
-        } finally {
           await rm(temporary, { recursive: true, force: true })
+          continue
         }
+        // The install will make any output we couldn't place.
+        if (await landStaged(checkout, entry, temporary).catch(() => false)) entries.push(entry)
       }
       if (entries.length < staged.length) result.skipped.push(`${step.command}: ${staged.length - entries.length} of its outputs couldn't be cloned on this volume.`)
     }
@@ -853,6 +1070,13 @@ interface MissingEntries {
   dependencies: string[]
 }
 
+/** A recipe covers the path itself, its contents or a glob match. Avoid compiling a glob per ignored file for ordinary paths. */
+export function recipeCovers(patterns: readonly string[]): (entry: string) => boolean {
+  const globs = patterns.filter((pattern) => /[^a-zA-Z0-9_./ -]/.test(pattern))
+  return (entry) => patterns.some((pattern) => entry === pattern || entry.startsWith(`${pattern}/`))
+    || globs.some((pattern) => matchesGlob(entry, pattern))
+}
+
 /**
  * The main checkout's ignored credentials files (by name) and dependency
  * folders that a new checkout wouldn't get from `recipe`, or, with
@@ -860,12 +1084,12 @@ interface MissingEntries {
  * to the main checkout. A Python virtual environment is left out: each
  * checkout's install makes its own.
  */
-export async function missingEntries(git: Git, main: string, recipe: Pick<Recipe, "carry" | "prepare" | "leave"> | undefined, checkout?: string): Promise<MissingEntries> {
-  const ignored = await ignoredEntries(git, main).catch((): string[] => [])
+export async function missingEntries(git: Git, main: string, recipe: Pick<Recipe, "carry" | "prepare" | "leave"> | undefined, checkout?: string, listed?: readonly string[]): Promise<MissingEntries> {
+  const ignored = listed ?? await ignoredEntries(git, main).catch((): string[] => [])
   const patterns = [...(recipe?.leave ?? []), ...(checkout ? [] : [...(recipe?.carry ?? []).map((entry) => entry.path), ...(recipe?.prepare ?? []).flatMap((step) => step.outputs ?? [])])]
-  const covered = (entry: string) => patterns.some((pattern) => entry === pattern || entry.startsWith(`${pattern}/`) || matchesGlob(entry, pattern))
+  const covered = recipeCovers(patterns)
   const dependency = (entry: string) => DEPENDENCY_FOLDERS.has(basename(entry))
-  const asked = ignored.filter((entry) => !covered(entry) && (holdsCredentials(entry) || dependency(entry)))
+  const asked = ignored.filter((entry) => (holdsCredentials(entry) || dependency(entry)) && !covered(entry))
   const found = checkout ? await presentOnly(asked, (entry) => join(checkout, entry)) : []
   const missing = asked.filter((entry) => !found.includes(entry))
   const environments = await virtualEnvironments(main, missing.filter(dependency))

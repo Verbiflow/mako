@@ -13,6 +13,8 @@ import type { HostEvent } from "../contracts/host-events-boot.js"
 import {
   storageLowBytes,
   STORAGE_LOW_BYTES,
+  PartialReclaim,
+  type ReclaimResult,
   type ReclaimItem,
   type ReclaimOutcome,
   type ReclaimPlan,
@@ -68,7 +70,7 @@ const KNOWN = new Map([
     label: "Session records",
     detail: "Every version of every session, compressed and shared between versions, so a conversation reads as it was at any turn and syncs. After each sync pass, what a deleted session alone used is removed, and a pack is rewritten once a fifth of it is no longer used.",
   }],
-  ["worktrees", { label: "Thread worktrees", detail: "Checkouts of Threads on their own branch. A finished Fin's or an archived Thread's installed packages go after a quiet day; the checkout goes once it's clean, pushed and quiet for a week, and comes back with the next message." }],
+  ["worktrees", { label: "Thread worktrees", detail: "Checkouts of Threads on their own branch. Ignored files and installed packages can keep a checkout here after its quiet period." }],
   ["thread-data", { label: "Thread data and scratch", detail: "What agents keep for each Thread. Mako removes none of it by itself unless you turn that on in \"Thread scratch and Fins' data\": then scratch goes some quiet days after its Thread finishes, or once it's archived, and over its budget (5% of the disk, 10 to 64 GB) the longest quiet Threads' goes first." }],
   ["archive", { label: "Archived Threads", detail: "What an archived Thread kept, to bring it back." }],
   ["transcripts", { label: "Transcripts", detail: "Readable copies of sessions, written for agents to read." }],
@@ -92,11 +94,10 @@ export interface EndedSession {
  * harness's store: the session comes back from Mako's records with the Thread's next message (`restoringResume`).
  */
 export interface CollectContext {
-  /**
-   * The sessions of `provider` whose Thread ended (archived, a Fin closed as finished, or finished), and how long
-   * each must have been quiet before it goes: as long as the worktree retention keeps a finished Thread's checkout.
-   */
-  ended(provider: string): Promise<{ sessions: EndedSession[]; quietMs: number }>
+  /** Sessions whose Thread ended (archived, a Fin closed as finished, or finished). */
+  ended(provider: string): EndedSession[]
+  /** Read again before removal because taking the Session into records can take time. */
+  hotDays(): Promise<number>
   /** Takes the session at `path` into Mako's records now (`SessionCatalog.hold`); true once they hold it. */
   hold(path: string): Promise<boolean>
 }
@@ -123,10 +124,39 @@ export interface StorageReclaimer {
    */
   owns?(item: ReclaimItem): boolean
   items(): Promise<ReclaimItem[]>
-  reclaim(items: readonly ReclaimItem[], consent: "now" | "approve"): Promise<Map<string, true | string>>
+  reclaim(items: readonly ReclaimItem[], consent: "now" | "approve"): Promise<Map<string, ReclaimResult>>
+}
+
+interface Relationships {
+  parent(thread: string): string | undefined
+  title(thread: string): string | undefined
+}
+
+/** Read each edge once per preview, including ancestors without folders. Broken cycles stay ungrouped. */
+function groupFamilies(items: ReclaimItem[], edges: Relationships): void {
+  const families = new Map<string, ReclaimItem["family"]>()
+  const titles = new Map(items.map(item => [item.thread, item.label]))
+  for (const item of items) {
+    if (!item.thread) continue
+    let thread = item.thread
+    const path = new Set<string>()
+    while (!families.has(thread) && !path.has(thread)) {
+      path.add(thread)
+      const parent = edges.parent(thread)
+      if (!parent) {
+        families.set(thread, { thread, title: titles.get(thread) ?? edges.title(thread) ?? `Thread ${thread.slice(0, 8)}` })
+        break
+      }
+      thread = parent
+    }
+    const family = families.get(thread)
+    for (const id of path) families.set(id, family)
+    if (family) item.family = family
+  }
 }
 
 interface StorageDeps {
+  relationships?: () => Relationships
   /** `~/.mako` and the app's data folder: every part is a folder at the top of one. */
   roots: readonly string[]
   collectors: () => readonly HarnessStorage[]
@@ -142,8 +172,6 @@ interface StorageDeps {
   threads?: () => Promise<readonly ThreadFootprint[]>
   /** Where the step of free space last noticed is kept, so a restart doesn't notice it again. */
   noticesFile?: string
-  /** What the person's Remove of Done Threads' build output would free now; the low-disk warning offers it. */
-  doneBuilds?: () => number
   emit: (event: HostEvent) => void
   /** The system Mako measures and words its notices for: `du` where there is one, a walk on a worker on Windows. */
   platform?: ProcessPlatform
@@ -252,7 +280,8 @@ export class MakoStorage {
         hostWarn("storage", "a store could not be previewed", { store: reclaimer.store, error: errorMessage({ error }) })
       }
     }
-    for (const item of items) if (item.bytes === null) item.bytes = await this.#size(item.parts ?? [item.path])
+    if (this.#deps.relationships) groupFamilies(items, this.#deps.relationships())
+    for (const item of items) if (item.bytes === null) await this.#size(item)
     items.sort((a, b) => (b.bytes ?? 0) - (a.bytes ?? 0))
     this.#plan = { at: new Date().toISOString(), items }
     hostLog("storage", "previewed", {
@@ -261,7 +290,11 @@ export class MakoStorage {
     return this.#plan
   }
 
-  async #size(paths: readonly string[]): Promise<number | null> {
+  async #size(item: ReclaimItem): Promise<void> {
+    const paths = item.parts ?? [item.path]
+    if (!paths.length) return
+    let at = Date.now()
+    let cached = false
     let total = 0
     for (const path of paths) {
       const held = this.#sizes.get(path)
@@ -269,11 +302,15 @@ export class MakoStorage {
       if (bytes === undefined) {
         bytes = await (this.#deps.measureFolder ?? ((folder) => measureFolder(folder, this.#platform())))(path).catch(() => null)
         this.#sizes.set(path, { bytes, at: Date.now() })
+      } else if (held) {
+        cached = true
+        at = Math.min(at, held.at)
       }
-      if (bytes === null) return null
+      if (bytes === null) return
       total += bytes
     }
-    return total
+    item.bytes = total
+    item.measurement = { kind: this.#platform() === "win32" ? "logical" : "allocated", at, cached }
   }
 
   /**
@@ -297,6 +334,7 @@ export class MakoStorage {
     const [root] = this.#deps.roots
     const before = root ? await this.#readDisk(root) : null
     const outcome: ReclaimOutcome = { at: new Date().toISOString(), trigger, consent, freedBytes: 0, removed: [], kept: [] }
+    if (wanted.size > chosen.length) outcome.unmatched = wanted.size - chosen.length
     const reclaimers = this.#deps.reclaimers?.() ?? []
     const ownerOf = (item: ReclaimItem) => reclaimers.find((reclaimer) => reclaimer.store === item.store && (reclaimer.owns?.(item) ?? true))
     for (const reclaimer of new Set(chosen.map(ownerOf))) {
@@ -304,8 +342,23 @@ export class MakoStorage {
       const results = reclaimer ? await reclaimer.reclaim(items, consent).catch((error) => new Map(items.map((item) => [item.id, errorMessage({ error })]))) : new Map<string, string>()
       for (const item of items) {
         const result = results.get(item.id) ?? "Its store is unavailable on this host."
-        if (result === true) outcome.removed.push(item)
-        else outcome.kept.push({ ...item, class: "keep", reason: result })
+        if (result === true) {
+          outcome.removed.push(item)
+          continue
+        }
+        const kept: ReclaimItem = { ...item, class: "keep", reason: result instanceof PartialReclaim ? result.keptReason : result }
+        delete kept.reviewedSet
+        if (result instanceof PartialReclaim) {
+          const removed = { ...item, id: `${item.id}:removed`, bytes: result.removedBytes }
+          delete removed.reviewedSet
+          kept.bytes = result.parts?.keptBytes ?? null
+          if (result.parts) {
+            removed.parts = result.parts.removed
+            kept.parts = result.parts.kept
+          }
+          if (!result.parts || result.parts.removed.length) outcome.removed.push(removed)
+        }
+        outcome.kept.push(kept)
       }
     }
     for (const path of outcome.removed.flatMap((item) => item.parts ?? [item.path])) this.#sizes.delete(path)
@@ -313,7 +366,8 @@ export class MakoStorage {
     if (after) this.#disk = after
     const counted = outcome.removed.reduce((sum, item) => sum + (item.bytes ?? 0), 0)
     // The disk's own reading, so clones' shared blocks aren't counted as freed; what was removed when it can't be read.
-    outcome.freedBytes = before && after ? Math.max(0, after.freeBytes - before.freeBytes) : counted
+    outcome.measuredFreeSpace = Boolean(outcome.removed.length && before && after)
+    outcome.freedBytes = outcome.removed.length && before && after ? Math.max(0, after.freeBytes - before.freeBytes) : counted
     if (this.#plan) {
       const removed = new Set(outcome.removed.map((item) => item.id))
       const kept = new Map(outcome.kept.map((item) => [item.id, item]))
@@ -322,11 +376,6 @@ export class MakoStorage {
     this.#reclaims = [outcome, ...this.#reclaims].slice(0, KEPT_OUTCOMES)
     hostLog("storage", "reclaimed", { trigger, consent, asked: ids.length, removed: outcome.removed.length, kept: outcome.kept.length, freed: outcome.freedBytes })
     return outcome
-  }
-
-  /** A removal made elsewhere (Done Threads' build output), listed with the rest in Settings › Maintenance. */
-  record(outcome: ReclaimOutcome): void {
-    this.#reclaims = [outcome, ...this.#reclaims].slice(0, KEPT_OUTCOMES)
   }
 
   /**
@@ -343,6 +392,7 @@ export class MakoStorage {
       const disk = root ? await this.#readDisk(root) : null
       if (!disk || disk.freeBytes >= lowBytes + REARM_BYTES) break
       const outcome = await this.reclaim("now", [item.id], "low disk")
+      total.measuredFreeSpace = total.measuredFreeSpace !== false && outcome.measuredFreeSpace === true
       total.freedBytes += outcome.freedBytes
       total.removed.push(...outcome.removed)
       total.kept.push(...outcome.kept)
@@ -408,7 +458,7 @@ export class MakoStorage {
         this.#deps.emit({
           type: "notice",
           level: "info",
-          message: `The disk was nearly full, so Mako freed ${gigabytes(freed.freedBytes)}: ${describeRemoved(freed.removed)}.`,
+          message: `The disk was nearly full, so Mako freed about ${gigabytes(freed.freedBytes)}: ${describeRemoved(freed.removed)}.`,
           action: { label: "See what went", does: "open-storage" },
         })
       }
@@ -417,16 +467,11 @@ export class MakoStorage {
     }
     if (disk.freeBytes >= low || last !== undefined) return
     hostWarn("storage", "the disk is nearly full", { free: disk.freeBytes, total: disk.totalBytes })
-    // Done Threads' build output, still held, is the one press that frees space; else the person is asked for the rest
-    // in the one place that shows what's kept and what needs their OK.
-    const builds = this.#deps.doneBuilds?.() ?? 0
     this.#deps.emit({
       type: "notice",
       level: "error",
       message: diskNoticeWords(disk.freeBytes, await this.#biggest(), this.#computerWords()),
-      action: builds > 0
-        ? { label: `Remove ${gigabytes(builds)} of build output`, does: "free-done-builds" }
-        : { label: `Free ${gigabytes(low - disk.freeBytes)}`, does: "open-storage" },
+      action: { label: `Free ${gigabytes(low - disk.freeBytes)}`, does: "open-storage" },
     })
   }
 
@@ -541,17 +586,15 @@ async function measureFolders(root: string, platform: ProcessPlatform): Promise<
 
 /** `du -sk` of one folder, in its own low-priority process, or the walk on Windows. */
 async function measureFolder(path: string, platform: ProcessPlatform): Promise<number | null> {
-  if (platform === "win32") return walk(path).then((walked) => walked.total, () => null)
+  if (platform === "win32") return walk(path).then((walked) => walked.partial ? null : walked.total, () => null)
   let stdout: string
   try {
     ;({ stdout } = await run("/usr/bin/nice", ["-n", "10", "du", "-sk", path], { timeout: MEASURE_TIMEOUT_MS, maxBuffer: 1024 * 1024 }))
-  } catch (error) {
-    const partial = PartialOutputSchema.safeParse(error)
-    if (!partial.success) return null
-    stdout = partial.data.stdout
+  } catch {
+    return null
   }
-  const kilobytes = Number(stdout.slice(0, stdout.indexOf("\t")))
-  return Number.isFinite(kilobytes) ? kilobytes * 1024 : null
+  const match = /^(\d+)\s/.exec(stdout)
+  return match ? Number(match[1]) * 1024 : null
 }
 
 /**
@@ -559,14 +602,14 @@ async function measureFolder(path: string, platform: ProcessPlatform): Promise<n
  * allocated blocks, links and junctions not followed, and a hard-linked file once a walk. What vanished or
  * couldn't be read is left out, and a walk past `MEASURE_TIMEOUT_MS` answers with what it counted, as `du` does.
  */
-function walk(root: string): Promise<{ total: number; entries: [string, number][] }> {
+function walk(root: string): Promise<{ partial: boolean; total: number; entries: [string, number][] }> {
   return new Promise((resolve, reject) => {
     const worker = new Worker(new URL("./storage-measure-worker.js", import.meta.url), {
       workerData: { root, deadline: Date.now() + MEASURE_TIMEOUT_MS },
       resourceLimits: workerLimits({ maxOldGenerationSizeMb: 128 }),
     })
     let done = false
-    const finish = (outcome: { total: number; entries: [string, number][] } | Error) => {
+    const finish = (outcome: { partial: boolean; total: number; entries: [string, number][] } | Error) => {
       if (done) return
       done = true
       clearTimeout(timer)

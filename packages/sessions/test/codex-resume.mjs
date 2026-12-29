@@ -1,8 +1,9 @@
 import assert from "node:assert/strict"
-import { mkdir, mkdtemp, rm } from "node:fs/promises"
+import { mkdir, mkdtemp, rename, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { CodexProvider } from "../dist/providers/codex.js"
+import { ViewCache } from "../dist/view-cache.js"
 import { NativeStores } from "../dist/read-only-sqlite.js"
 import { checkChain, checkCuts, cutsOf, median, random, text } from "./resume-check.mjs"
 
@@ -209,6 +210,41 @@ try {
   await mkdir(sessions, { recursive: true })
   const provider = new CodexProvider(new NativeStores(false), root)
   const path = join(sessions, "rollout-2026-12-22T01-00-00-01a20000-0000-7000-8000-00000000f1f1.jsonl")
+  const messages = [
+    { type: "session_meta", payload: { id: "01a20000-0000-7000-8000-00000000f1f1", cwd: "/work/app", cli_version: "0.160.0" } },
+    { type: "response_item", payload: { type: "message", role: "user", content: [{ type: "input_text", text: "Begin" }] } },
+    ...Array.from({ length: 40 }, (_, index) => ({
+      timestamp: new Date(1_700_000_000_000 + index * 1000).toISOString(), type: "response_item",
+      payload: { type: "message", role: "assistant", content: [{ type: "output_text", text: "Part " + index }] },
+    })),
+  ]
+  const replay = Buffer.from(text(messages))
+  const cache = new ViewCache(join(root, "views"), () => "test")
+  try {
+    await writeFile(path, replay)
+    const before = await provider.read(path)
+    const edit = replay.toString().replace("Part 0", "Edit 0")
+    assert.ok(before.resume.seal.from > replay.indexOf("Part 0"), "the edit lies before the sealed tail")
+    await cache.write(path, { bytes: replay.length, mtimeMs: 1 }, before, 50)
+    await writeFile(path, edit)
+    const changed = await cache.continued(path, { bytes: Buffer.byteLength(edit), mtimeMs: 2 }, (from, after) => provider.readFrom(path, from, after))
+    assert.equal(changed?.at(1)?.text ?? (await provider.read(path)).entries[1].text, "Edit 0")
+    assert.equal(changed, null, "a same-size edit requires a fresh decode")
+    const replacement = edit + text([messages.at(-1)])
+    await writeFile(path + ".new", replacement)
+    await rename(path + ".new", path)
+    const replaced = await cache.continued(path, { bytes: Buffer.byteLength(replacement), mtimeMs: 3 }, (from, after) => provider.readFrom(path, from, after))
+    assert.equal(replaced, null, "a larger replacement with an identical old tail is a different file")
+  } finally {
+    cache.close()
+  }
+  const repeated = await checkChain("message history", provider, path, replay, cutsOf(replay, 1, Infinity, 0), 1)
+  assert.ok(median(repeated) < 350, "only the final message needs replaying")
+  const withUsage = Buffer.from(text([...messages,
+    { type: "event_msg", payload: { type: "token_count", info: { last_token_usage: { input_tokens: 21, output_tokens: 5 } } } },
+    messages.at(-1),
+  ]))
+  await checkCuts("usage after messages", provider, path, withUsage, cutsOf(withUsage, 1, Infinity, 0))
   for (const [label, rows] of Object.entries(reachBacks())) {
     const body = Buffer.from(text(rows))
     const { resets } = await checkCuts(label, provider, path, body, cutsOf(body, 1, Infinity, 0))

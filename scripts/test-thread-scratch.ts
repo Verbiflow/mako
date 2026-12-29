@@ -5,7 +5,8 @@ import { ThreadEnvironments, applyThreadEnvironment, threadEnvironmentInstructio
 import assert from "node:assert/strict"
 import { randomUUID } from "node:crypto"
 import { access, lstat, mkdir, mkdtemp, readFile, realpath, rename, rm, symlink, writeFile } from "node:fs/promises"
-import { existsSync, readFileSync } from "node:fs"
+import { diskFiles } from "@mako/host/base/physical-files"
+import { existsSync, readFileSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { mock } from "node:test"
@@ -30,7 +31,7 @@ const scratch = new ThreadScratch({
   privateBytes: async () => { measured?.(); return 64 },
 })
 const exists = (path: string) => access(path).then(() => true, () => false)
-const inspect = async () => (await scratch.preview()).entries[0]!
+const inspect = async () => (await scratch.preview()).entries.find(row => row.thread === thread)!
 try {
   assert.equal((await scratch.settings()).mode, "preview", "nothing goes by itself until the person turns it on")
   await scratch.configure({ mode: "preview", idleDays: 7, kept: [] })
@@ -92,6 +93,61 @@ try {
   assert.equal(await exists(path), false)
   assert.equal(await readFile(join(outside, "proof"), "utf8"), "outside", "nested links never turn into foreign cleanup")
   assert.equal(await readFile(join(dirname(path), "kept-proof"), "utf8"), "not scratch", "the Thread's durable data survives")
+
+  // The first two checks can be clear while a child is opened as the folder moves.
+  const scoped = new ThreadScratch({
+    root: data, registry: join(root, "scoped-owners"), settings: join(root, "scoped-settings.json"), now: () => now,
+    owner: () => owner, fin: () => true, using: async () => [], privateBytes: async () => 64,
+    openFiles: Object.assign(async (folder: string) => folder.includes(".scratch-retiring-") ? [folder] : [], { scoped: true }),
+  })
+  try {
+    const moving = ThreadIdSchema.parse(randomUUID())
+    const source = await scoped.ensure(moving)
+    await writeFile(join(source, "file"), "held")
+    await scoped.configure({ mode: "remove", idleDays: 7, kept: [] })
+    const [entry] = (await scoped.run()).entries
+    assert.match(entry!.reason, /use changed/)
+    const kept = (await scoped.preview()).entries[0]!.retainedPath
+    assert.ok(kept)
+    assert.equal(await readFile(join(kept, "file"), "utf8"), "held")
+  } finally { scoped.close() }
+
+  const inspecting = ThreadIdSchema.parse(randomUUID())
+  const checking = await scratch.ensure(inspecting)
+  let measures = 0
+  measured = () => { if (++measures === 2) writeFileSync(join(checking, "during"), "during inspection") }
+  const inspected = (await scratch.run()).entries.find(row => row.thread === inspecting)!
+  measured = undefined
+  assert.equal(measures, 2)
+  assert.equal(inspected.removed, undefined)
+  const retained = (await scratch.preview()).entries.find(row => row.thread === inspecting)!.retainedPath
+  assert.ok(retained)
+  assert.equal(await readFile(join(retained, "during"), "utf8"), "during inspection")
+
+  const late = ThreadIdSchema.parse(randomUUID())
+  const latePath = await scratch.ensure(late)
+  const orphan = join(latePath, "build", ".dist.mako-removing-" + randomUUID())
+  await mkdir(orphan, { recursive: true })
+  await writeFile(join(orphan, "only"), "recover")
+  await scratch.run()
+  assert.equal(await readFile(join(orphan, "only"), "utf8"), "recover")
+  await rm(orphan, { recursive: true })
+  const payload = join(latePath, "payload")
+  await writeFile(payload, "old")
+  const move = diskFiles.rename
+  let saved = ""
+  const writing = mock.method(diskFiles, "rename", async (...args: Parameters<typeof move>) => {
+    await move(...args)
+    if (args[0] === latePath) {
+      saved = join(String(args[1]), "payload")
+      await writeFile(saved, "new")
+    }
+  })
+  try { await scratch.run() } finally { writing.mock.restore() }
+  assert.ok(saved)
+  assert.equal(await readFile(saved, "utf8"), "new")
+  await scratch.run()
+  assert.equal(await readFile(saved, "utf8"), "new")
 
   // A complete acquisition survives a process loss without adopting any unregistered world.
   const abandoned = ThreadIdSchema.parse(randomUUID())
@@ -172,10 +228,9 @@ try {
   await assert.rejects(scratch.ensure(interrupted), /incomplete|replaced/)
   assert.equal(await exists(pendingPath), false, "an unconfirmed generation is not recreated")
 
-  // A removal that stopped after the rename (the host quit, or Electron's Node met an `.asar`) is finished by the
-  // next pass, since the folder aside is still the registered one; another folder in its place stays for review.
+  // A writer can still reach a renamed folder. Neither an old intent nor a matching inode proves it is safe.
   const aside = join(dirname(pendingPath), `.scratch-retiring-${record.generation}`)
-  await writeFile(join(aside, "left-over"), "half removed")
+  await writeFile(join(aside, "late-write"), "sole copy")
   const impostor = ThreadIdSchema.parse(randomUUID())
   const impostorPath = await scratch.ensure(impostor), impostorNote = join(registry, `${impostor}.json`)
   const impostorRecord = JSON.parse(await readFile(impostorNote, "utf8"))
@@ -187,8 +242,12 @@ try {
   const settingsBefore = await scratch.settings()
   await scratch.configure({ ...settingsBefore, mode: "remove" })
   await scratch.run()
-  assert.equal(await exists(aside), false, "a generation renamed aside is removed by the next pass")
-  assert.equal(await exists(note), false, "its finished retirement leaves no record")
+  assert.equal(await readFile(join(aside, "late-write"), "utf8"), "sole copy")
+  assert.equal(JSON.parse(await readFile(note, "utf8")).retiring, true, "retain the recovery record")
+  const held = (await scratch.items()).find((item) => item.thread === interrupted)!
+  assert.equal(held.class, "keep")
+  assert.equal((await scratch.reclaim([held], "approve")).get(held.id), held.reason)
+  assert.equal(await readFile(join(aside, "late-write"), "utf8"), "sole copy")
   assert.equal(await exists(impostorAside), true, "a different folder aside is never removed")
   assert.equal(JSON.parse(await readFile(impostorNote, "utf8")).retiring, true, "and its record stays for review")
   await scratch.configure(settingsBefore)
@@ -354,6 +413,16 @@ try {
       conversations: { holding: async () => [], leave: async () => [] }, cleanup: () => undefined,
     })
     try {
+      store.markThread({ operationId: randomUUID(), thread: personalThread, change: { status: "done" }, actor: store.person() })
+      assert.ok(jobs.list().some((job) => job.name === "retire owned Thread scratch"))
+      assert.ok(!jobs.list().some((job) => job.name === "free Done Threads' build output"))
+      const tagged = join(await composed.scratch!.ensure(personalThread), "target")
+      await mkdir(tagged)
+      await writeFile(join(dirname(tagged), ".keep"), "")
+      await writeFile(join(tagged, "CACHEDIR.TAG"), "Signature: 8a477f597d28d172789f06886806bc55")
+      await writeFile(join(tagged, "render"), "sole copy")
+      await composed.scratch!.run()
+      assert.equal(await readFile(join(tagged, "render"), "utf8"), "sole copy")
       const managed = composed.threadData!
       const path = await managed.ensure(personalThread)
       assert.equal(path, join(root, "thread-data", "owned", personalThread, "data"))

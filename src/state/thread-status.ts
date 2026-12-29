@@ -12,7 +12,7 @@ import {
 } from "@/state/notifications"
 import type { AttentionByPath, ThreadsState } from "@/state/thread-state"
 import { threadsStore } from "@/state/thread-store"
-import { noteRead } from "@/state/inbox-read"
+import { noteRead, noteReads, type ReadEntry } from "@/state/inbox-read"
 import { agentAskDetail } from "@/state/agent-asks"
 import { noteRunDropped } from "@/state/native-run-dropped"
 import { finAskLine } from "@/state/fin-asks"
@@ -315,6 +315,27 @@ export function markThreadReviewed(path: string) {
   // A read the Inbox keeps under "Read today"; an answer whose unread mark was already off was read before.
   if (attention.kind === "failed" || attention.unread) noteRead({ path, kind: attention.kind, at: attention.at, ...(attention.kind === "failed" && attention.detail && { detail: attention.detail }) })
   setThreadAttention(path, null)
+}
+
+/** Settle a batch in one store update. A later answer or permission still waits for the person. */
+export function markInboxRead(rows: readonly { key: string; kind: "review" | "failed"; at: number }[]) {
+  const attention = { ...threadsStore.get().attention }
+  const entries: Omit<ReadEntry, "readAt">[] = []
+  const completed: string[] = []
+  for (const { key, kind, at } of rows) {
+    if (!key.startsWith("read:")) continue
+    const path = key.slice(5)
+    const item = attention[path]
+    if (item?.kind !== kind || item.at !== at || (item.kind === "review" && !item.unread)) continue
+    entries.push({ path, kind, at, ...(item.kind === "failed" && item.detail && { detail: item.detail }) })
+    delete attention[path]
+    completed.push(key)
+  }
+  if (entries.length) {
+    noteReads(entries)
+    threadsStore.set({ attention })
+  }
+  return completed
 }
 
 /** A native thread's notification identity, named the way the rail names it. */

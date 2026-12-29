@@ -1,3 +1,5 @@
+import { busyFins } from "@mako/host/contracts/thread-lifecycle"
+import type { Rollup } from "@mako/host/contracts/children"
 import type { ThreadStatus } from "@/state/thread-status"
 
 /**
@@ -16,6 +18,10 @@ export interface RailListing<Ref extends { path: string }> {
 
 /** What keeps an archived Thread listed among the rest while it lasts. */
 const LISTED_WHILE_ARCHIVED: ReadonlySet<ThreadStatus["kind"]> = new Set(["working", "background", "external-active", "needs-permission"])
+
+export function archiveBlockedBy(status: ThreadStatus, counts: Rollup | undefined, waiting = false): boolean {
+  return waiting || LISTED_WHILE_ARCHIVED.has(status.kind) || busyFins(counts)
+}
 
 export function splitRailListing<Ref extends { path: string }>(
   all: readonly Ref[],

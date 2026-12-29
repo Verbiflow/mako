@@ -51,8 +51,8 @@ const label = (harness: string) => harnessDescriptors.find((descriptor) => descr
   assert.equal(cloudUnavailableLine("Cursor"), "Cursor can't run in the cloud yet")
   assert.equal(cloudStartRefusal("Cursor", lacks, "Claude Code"), "Cursor can't run in the cloud yet: Not proven. Choose Claude Code, or run it on this Mac.")
   assert.equal(cloudStartRefusal("Cursor", lacks, undefined), "Cursor can't run in the cloud yet: Not proven. Run it on this Mac.")
-  assert.equal(harnessCloudRefusal("Cursor", lacks, { harness: "claude", label: "Claude Code" }), "Cursor can't run in the cloud yet: Not proven. Tell the person, and offer Claude Code in the cloud (harness: claude) or Cursor on this device (leave place out).")
-  assert.equal(harnessCloudRefusal("Cursor", lacks, undefined), "Cursor can't run in the cloud yet: Not proven. Tell the person, and offer Cursor on this device (leave place out).")
+  assert.equal(harnessCloudRefusal("Cursor", lacks, { harness: "claude", label: "Claude Code" }), "Cursor can't run in the cloud yet: Not proven. Tell the person, and offer Claude Code in the cloud (harness: claude) or Cursor on this device (place: here).")
+  assert.equal(harnessCloudRefusal("Cursor", lacks, undefined), "Cursor can't run in the cloud yet: Not proven. Tell the person, and offer Cursor on this device (place: here).")
   console.log("words: one line, why, and the nearest harness that runs there or a device; never a bare refusal")
 }
 

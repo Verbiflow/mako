@@ -1020,6 +1020,10 @@ export class CloudSignInSync {
       const cloud = ours.token ?? null
       if (here && here === cloud) {
         this.#agree(harness, here)
+        // Some providers keep the grant when they replace access. A lost reply
+        // must be recoverable from the next listing, including after restart.
+        if (ours.state === "connected" && ours.refreshedAt && await this.#newerAccess(harness, env, ours.expiresAt))
+          return row(await this.#take(harness, adapter, env, here, "took newer access for the same grant") ?? ours)
         // Due: this Mac asks for it, holding the harness's own refresh lock (a provider may retire the access token).
         if (ours.refreshDue) return row((await this.#refreshHeld(harness, adapter, env, here)) ?? ours)
         return row(ours)
@@ -1069,6 +1073,7 @@ export class CloudSignInSync {
   /** A sign-in from another device written here: no longer waiting on a store, and its harness's models read again. */
   #landed(harness: CloudSignInHarness): void {
     if (this.#storeless.delete(harness)) hostLog("cloud", "a sign-in that waited for its harness's store was written", { harness })
+    this.#accounts.catalogChanged(harness)
     this.#arrived(harness)
   }
 
@@ -1084,8 +1089,11 @@ export class CloudSignInSync {
     const probes = this.#capabilities.get(harness)?.usageProbes
     if (await probes?.held(here) || probes?.refreshing(here) || !this.#sameCheck() || this.#offline.owns(harness, here)) return undefined
     await this.#reserve(harness, here)
-    if (probes?.refreshing(here) || !this.#sameCheck() || this.#offline.owns(harness, here)) return undefined
-    const shared = await this.#store.share(harness, local)
+    // A probe may have finished between our first receipt read and reservation.
+    const latest = await this.#capabilities.get(harness)?.cloudSignIn?.chain?.(env)
+    if (!latest || adapter.mirror.token(latest.payload) !== adapter.mirror.token(local.payload)) return undefined
+    if (await probes?.held(here) || probes?.refreshing(here) || !this.#sameCheck() || this.#offline.owns(harness, here)) return undefined
+    const shared = await this.#store.share(harness, latest)
     hostLog("cloud", "shared a sign-in with Mako Cloud", { harness, outcome: shared.outcome, token: here, cloud: shared.signIn.token ?? null })
     if (shared.outcome !== "stale") {
       this.#agree(harness, shared.signIn.token ?? here)
@@ -1125,6 +1133,12 @@ export class CloudSignInSync {
     return this.check()
   }
 
+  async #newerAccess(harness: string, env: NodeJS.ProcessEnv, expiresAt: string | null): Promise<boolean> {
+    if (!expiresAt || !(Date.parse(expiresAt) > Date.now())) return false
+    const local = await this.#capabilities.get(harness)?.cloudSignIn?.export(env)
+    return !!local?.expiresAt && Date.parse(expiresAt) > Date.parse(local.expiresAt)
+  }
+
   /** Writes the cloud's pair into the harness's store, if the store still holds `expected`. */
   async #take(
     harness: CloudSignInHarness,
@@ -1136,6 +1150,8 @@ export class CloudSignInSync {
     const pulled = await this.#store.pull(harness)
     if (!pulled) return undefined
     await this.#reserve(harness, pulled.token)
+    if (pulled.token === expected && !await this.#newerAccess(harness, env, pulled.expiresAt)) return undefined
+    if (!this.#sameCheck()) return undefined
     const written = await adapter.mirror.write(env, { label: pulled.label, payload: pulled.payload }, expected, this.#held.has(harness))
     if (!written) {
       hostLog("cloud", "the harness's sign-in moved while Mako wrote it; read again next check", { harness, from: expected, to: pulled.token })
@@ -1167,8 +1183,9 @@ export class CloudSignInSync {
     const refresh = async (held: boolean) => {
       const pulled = await this.#store.refresh(harness)
       if (!pulled) return undefined
-      if (pulled.token === here) return pulled.token
       await this.#reserve(harness, pulled.token)
+      if (pulled.token === here && !await this.#newerAccess(harness, env, pulled.expiresAt)) return pulled.token
+      if (!this.#sameCheck()) return undefined
       const written = await adapter.mirror.write(env, { label: pulled.label, payload: pulled.payload }, here, held)
       const fields = { harness, from: here, to: pulled.token, ms: Math.round(performance.now() - began), held }
       if (!written) {

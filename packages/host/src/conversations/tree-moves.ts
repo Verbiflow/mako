@@ -298,7 +298,7 @@ export class TreeMoves {
         if (reunited) {
           hostLog("agents", "a moved Apex's Fin here is its own again", { child, parent: edge.parent })
           for (const { report, wake } of store.undeliveredReports())
-            if (report.child === child && report.status !== "progress") this.engine.noticeOf(reunited, report, wake, "off-the-call")
+            if (report.child === child && !quietProgress(report)) this.engine.noticeOf(reunited, report, wake, "off-the-call")
         } else {
           const placed = previous?.remote?.source ? store.keepReturningFin(edge, cloudRuntimeOf) : store.keepEdge(edge)
           if (placed.op !== edge.op || placed.parent !== edge.parent || placed.child !== child)

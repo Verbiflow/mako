@@ -273,11 +273,6 @@ function outermost(folders: readonly string[]): string[] {
 /** A turn re-asks the owner to track its checkout at most this often: the owner may have let it go as idle. */
 const RETRACK_MS = 10 * 60_000
 
-/** The shared journal once it's open; what it calls while it opens reads it through this. */
-interface Sharing {
-  journal?: SharedJournal
-}
-
 export async function openAttribution(deps: AttributionDeps): Promise<Attribution> {
   const home = homedir()
   const temporary = temporaryFolders()
@@ -285,13 +280,11 @@ export async function openAttribution(deps: AttributionDeps): Promise<Attributio
   const own = outermost([deps.dataRoot, deps.userRoot, join(home, ".mako")])
   const folder = sharedJournalFolder(deps.userRoot)
   const journalFile = join(folder, "journal.sqlite")
-  const sharing: Sharing = {}
   let activeFile = journalFile
   const writer = new AttributionWriter(deps, {
     dataRoot: deps.dataRoot, userRoot: deps.userRoot, defaultDataRoot: deps.defaultDataRoot, label: deps.label, hostPid: process.pid,
     home, temporary, own, children: Boolean(deps.children), catalogued: Boolean(deps.catalogued), running: Boolean(deps.running), heads: Boolean(deps.watchGitDir), watcherPort: Boolean(deps.watcherPort),
   }, {
-    applied: () => sharing.journal?.applied() ?? Promise.resolve(),
     readBack: (result) => {
       if (result?.partial) hostLog("attribution", "a read-back pass ran out of its budget; the next reads on", { sessions: result.sessions, ms: result.ms })
     },
@@ -386,8 +379,9 @@ export async function openAttribution(deps: AttributionDeps): Promise<Attributio
     return reader.view
   }
 
+  let journal: SharedJournal
   try {
-    sharing.journal = await SharedJournal.open({
+    journal = await SharedJournal.open({
     folder,
     host: { pid: process.pid, dataRoot: deps.dataRoot, label: deps.label },
     startOwner: async (privateReason) => {
@@ -409,7 +403,18 @@ export async function openAttribution(deps: AttributionDeps): Promise<Attributio
     if (cleanup.status === "rejected") throw new AggregateError([error, cleanup.reason], "Attribution could not open or close its writer", { cause: error })
     throw error
   }
-  const journal = sharing.journal
+
+  const requireEvidence = () => {
+    const failure = journal.status().failure
+    if (failure) throw new Error(failure)
+  }
+  const inventory = async <T>(checkout: string | undefined, read: (reader: JournalReader) => Promise<T>): Promise<T> => {
+    requireEvidence()
+    if (checkout) wakeFor(checkout)
+    const result = await offLoopRead(read)
+    requireEvidence()
+    return result
+  }
 
   // A follower tells the owner which of the device's sessions are its Threads', so their work is read as theirs.
   let toldSessions = ""
@@ -537,24 +542,19 @@ export async function openAttribution(deps: AttributionDeps): Promise<Attributio
       return { end: () => journal.writes.makoEnd(id, Date.now()) }
     },
     rewindWriters: (paths, since) => writersSince(view(), paths, since),
-    outside: (thread) => view().store.footprint("thread", thread),
-    partitionOffLoop: async (checkout, thread, options) => {
-      wakeFor(checkout)
-      if (releasingReaders.size) await Promise.all(releasingReaders)
-      if (readerReleaseFailure) throw readerReleaseFailure.error
-      return offLoopReader().partition(checkout, thread, options)
+    outside: (thread) => {
+      requireEvidence()
+      return view().store.footprint("thread", thread)
     },
-    checkpointFingerprint: async (checkout, thread) => {
-      wakeFor(checkout)
-      if (releasingReaders.size) await Promise.all(releasingReaders)
-      if (readerReleaseFailure) throw readerReleaseFailure.error
-      return offLoopReader().checkpointFingerprint(checkout, thread)
+    partitionOffLoop: (checkout, thread, options) => inventory(checkout, reader => reader.partition(checkout, thread, options)),
+    checkpointFingerprint: (checkout, thread) => inventory(checkout, reader => reader.checkpointFingerprint(checkout, thread)),
+    sharesOffLoop: (checkout, thread) => inventory(checkout, reader => reader.shares(checkout, thread)),
+    settled: async (checkouts) => {
+      await heardAll()
+      const complete = await journal.writes.settled(checkouts ? { rescans: false, checkouts } : undefined)
+      if (complete === false) throw new Error("The record of changes is incomplete. Wait for the journal to catch up and try again.")
+      requireEvidence()
     },
-    sharesOffLoop: (checkout, thread) => {
-      wakeFor(checkout)
-      return offLoopRead((reader) => reader.shares(checkout, thread))
-    },
-    settled: (checkouts) => (checkouts ? heard(checkouts) : heardAll().then(() => journal.writes.settled())).then(() => undefined),
     heard,
     async track(checkout) {
       const found = await locate(deps.git, checkout).catch(() => null)
@@ -575,14 +575,17 @@ export async function openAttribution(deps: AttributionDeps): Promise<Attributio
         if (releasingReaders.size) await Promise.all(releasingReaders)
         if (closing || reader !== source || source.store.closed) return undefined
         if (readerReleaseFailure) throw readerReleaseFailure.error
+        // A turn may reach its counting deadline even when the last flush reported a gap.
+        if (state === "settled" && journal.status().failure) return undefined
         const counted = await offLoopReader().countTurn(thread, turn, state)
+        if (state === "settled" && journal.status().failure) return undefined
         return closing || reader !== source || source.store.closed ? undefined : counted
       } catch (error) {
         if (closing || reader !== source || source.store.closed) return undefined
         throw error
       }
     },
-    settledThrough: (at) => !view().store.unsettledThrough(at + TRAIL_MS),
+    settledThrough: (at) => !journal.status().failure && !view().store.unsettledThrough(at + TRAIL_MS),
     settledAfter: (at, withinMs) => new Promise((resolve) => {
       if (!view().store.unsettledThrough(at + TRAIL_MS)) return resolve()
       // Only the host whose writer owns the journal hears it say so; any other looks again as it did.
@@ -603,7 +606,7 @@ export async function openAttribution(deps: AttributionDeps): Promise<Attributio
     turnsChangedAfter: (thread, after) => view().store.turnsChangedAfter(thread, after),
     turnWriters: (thread, turn, file, shown) => offLoopRead((reader) => reader.turnWriters(thread, turn, file, shown)),
     turnOnly: (thread, turn, file) => offLoopRead((reader) => reader.turnOnly(thread, turn, file)),
-    undoPlan: (thread, scope, checkout) => offLoopRead((reader) => reader.undoPlan(thread, scope, checkout)),
+    undoPlan: (thread, scope, checkout) => inventory(undefined, (reader) => reader.undoPlan(thread, scope, checkout)),
     running: (checkout) => runningIn(view(), checkout),
     changeUsage: () => offLoopRead((reader) => reader.changeUsage(Date.now() - RETENTION_DAYS * DAY_MS)),
     async resolveFiles(source, spellings) {
@@ -615,7 +618,7 @@ export async function openAttribution(deps: AttributionDeps): Promise<Attributio
       const thread = referenceSource(source)?.thread
       if (thread) journal.writes.chose({ thread, spelling: spellingPath(spelling), path, at: Date.now() })
     },
-    threadHistory: (thread) => offLoopRead((reader) => reader.threadHistory(thread, Date.now())),
+    threadHistory: (thread) => inventory(undefined, (reader) => reader.threadHistory(thread, Date.now())),
     carryThreadHistory: (history, map = []) => journal.writes.carry(history, map),
     movedPaths: (thread, from, to) => offLoopRead((reader) => reader.movedPaths(thread, from, to)),
     moved: (move) => journal.writes.moved({ ...move, at: Date.now() }),
@@ -623,13 +626,18 @@ export async function openAttribution(deps: AttributionDeps): Promise<Attributio
     restore: (root, entry) => journal.writes.restore(root, entry),
     retryFromPerson: () => journal.retryFromPerson(),
     failure: () => journal.status().failure,
-    sharing: () => ({ ...(journal.role().kind === "failed" ? journal.status() : writer.snapshot()?.sharing ?? journal.status()), unsent: journal.status().unsent, path: activeFile }),
+    sharing: () => {
+      const client = journal.status()
+      const owner = client.role === "failed" ? client : writer.snapshot()?.sharing ?? client
+      return { ...owner, unsent: client.unsent, ...(client.failure && { failure: client.failure }), path: activeFile }
+    },
     rescans: () => { void writer.command({ kind: "snapshot" }).catch(() => {}); return writer.snapshot()?.rescans ?? null },
     writerMemory: () => writer.snapshot()?.memory,
     close: () => closePromise ??= (async () => {
       closing = true
       unwatch()
       retireReader()
+      // Drain once while the socket is live. A failed receipt must still let the worker close its store.
       const acknowledged = await Promise.allSettled([journal.applied()])
       const closed = await Promise.allSettled([journal.close()])
       await Promise.all(releasingReaders)

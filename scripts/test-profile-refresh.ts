@@ -98,8 +98,7 @@ requests[5]!.resolve({
 await unavailable
 const retained =
   providerStore.get().contexts[providerProfileKey("test", "/work")]
-assert.equal(retained?.settings?.model, profile.settings?.model)
-assert.match(retained?.configurationError ?? "", /last reported/)
+assert.equal(retained?.available, false, "the renderer cannot assume the previous login still applies")
 // The failed refresh asks again on its own; a good answer ends that.
 await waitFor(7, 500)
 requests[6]!.resolve(profile)
@@ -131,13 +130,14 @@ console.log("Profile refresh: a borrowed catalog is provisional and yields to th
 // A failed discovery asks again on its own, backing off, and stops once the
 // provider answers; the composer never waits for a window focus to recover.
 const timedOut = providers.load("test", true, "/retry")
-requests[9]!.resolve({
+admitProfile({
   ...profile,
   available: false,
   models: [],
   settings: undefined,
   error: "cursor-agent discovery timed out",
-})
+}, "/retry")
+requests[9]!.resolve(profile)
 await timedOut
 const retryKey = providerProfileKey("test", "/retry")
 assert.equal(providerStore.get().contexts[retryKey]?.available, false)
@@ -151,8 +151,7 @@ assert.equal(requests.length, 12, "a successful answer ends the retries")
 assert.equal(providerStore.get().contexts[retryKey]?.settings?.model, "recovered")
 console.log("Profile refresh: a failed discovery retries with backoff until it answers")
 
-// Switching accounts keeps what the picker showed, marked stale, until the new account's list lands; the old list is
-// never the new account's answer to a failure.
+// The outgoing login cannot supply choices for the incoming one.
 {
   const listed = (model: string): HarnessProfile => ({ ...profile, id: "switch", label: "Switch", models: [{ id: model, label: model, options: [] }], settings: { model } })
   const key = providerProfileKey("switch", "/work")
@@ -162,25 +161,22 @@ console.log("Profile refresh: a failed discovery retries with backoff until it a
   const asked = requests.length
   const switching = providers.refreshAccount("switch")
   assert.equal(requests.length, asked + 1, "the new account is asked at once")
-  const shown = providerStore.get().contexts[key]
-  assert.deepEqual(shown?.models.map((model) => model.id), ["old-account"], "the picker keeps the old account's list while it's asked")
-  assert.equal(shown?.stale, true, "marked stale")
-  assert.equal(shown?.pending, undefined, "not blanked to pending")
-  assert.deepEqual(providerStore.get().profiles.switch?.models.map((model) => model.id), ["old-account"])
-  assert.equal(providerStore.get().profiles.switch?.stale, true)
+  assert.equal(providerStore.get().contexts[key], undefined)
+  assert.deepEqual(providerStore.get().profiles.switch?.models, [])
+  assert.equal(providerStore.get().profiles.switch?.pending, true)
   requests.at(-1)!.resolve(listed("new-account"))
   await switching
   assert.deepEqual(providerStore.get().contexts[key]?.models.map((model) => model.id), ["new-account"], "the new account's list replaces it")
   assert.equal(providerStore.get().contexts[key]?.stale, undefined)
 
   const failing = providers.refreshAccount("switch")
-  assert.equal(providerStore.get().contexts[key]?.stale, true)
+  assert.equal(providerStore.get().contexts[key], undefined)
   requests.at(-1)!.resolve({ ...profile, id: "switch", available: false, models: [], settings: undefined, error: "Not signed in" })
   await failing
   assert.equal(providerStore.get().contexts[key]?.available, false, "a new account that fails is shown failing, not as the old one's list")
   assert.equal(providerStore.get().contexts[key]?.configurationError, undefined)
 }
-console.log("Profile refresh: an account switch keeps the old list, marked stale, until the new one lands")
+console.log("Profile refresh: a switch removes outgoing choices before the new list lands")
 
 // A host that kept the last discovered settings already says so: the desk shows its words once, not with its own
 // "Showing the last reported settings." after them.
@@ -205,3 +201,7 @@ console.log("Profile refresh: an account switch keeps the old list, marked stale
   assert.equal(providerStore.get().contexts[key]?.configurationError, "Choose a model for this conversation.")
 }
 console.log("Profile refresh: settings the host kept are shown with its notice alone")
+
+// The fixture leaves two failed profiles behind. Park their retries before tearing down the bridge.
+Object.assign(globalThis.document, { visibilityState: "hidden" })
+globalThis.document.dispatchEvent(new Event("visibilitychange"))

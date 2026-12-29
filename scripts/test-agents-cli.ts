@@ -7,6 +7,8 @@
  *
  *   npm run test:agents-cli
  */
+import { holdHostLease } from "@mako/host/base/host-idle"
+import { pointNowhere } from "./scripted-harness-env.ts"
 import { withoutAccounts } from "./lib/account-variables.mjs"
 import assert from "node:assert/strict"
 import { execFile, spawn, type ChildProcess } from "node:child_process"
@@ -38,6 +40,7 @@ const location = runtimeLocation(dataRoot)
 const quoted = (text: string) => `'${text.replaceAll("'", "'\\''")}'`
 const ChangeSchema = z.looseObject({ kind: z.string(), text: z.string().optional() })
 const QueueSchema = z.object({ requests: z.array(z.object({ status: z.string() })) })
+let release: (() => Promise<void>) | undefined
 let host: ChildProcess | undefined
 // The host's own words, kept for a failure: a call it didn't finish says only that the connection was interrupted.
 let errors = ""
@@ -54,9 +57,12 @@ exit 2
 `, { mode: 0o755 })
   const env: NodeJS.ProcessEnv = {
     ...withoutAccounts(process.env),
+    ...pointNowhere("grok").env,
     HOME: home,
     MAKO_DATA_ROOT: dataRoot,
     MAKO_WEB_SOCKET: location.socket,
+    // Use the scripted executable at the front of PATH, even on a host with pinned builds.
+    MAKO_HARNESS_BUILDS: "none",
     MAKO_PROFILE: "agents-cli-test",
     MAKO_TELEMETRY: "off",
     // Whatever machine runs it: the Mac's capacity is test-background-agents' to prove.
@@ -66,11 +72,14 @@ exit 2
     MEASURE_STREAM_MS: "1200",
   }
   for (const key of ["ELECTRON_RUN_AS_NODE", "VITE_DEV_SERVER_URL", "CLAUDE_CONFIG_DIR", "NODE_OPTIONS", "MAKO_SESSION_ID"]) delete env[key]
+  release = await holdHostLease(location.directory)
   host = spawn(process.execPath, [join(repo, "packages/host/dist/mako-host.js")], { env, stdio: ["ignore", "ignore", "pipe"] })
   host.stderr?.on("data", (data: Buffer) => (errors = (errors + data.toString()).slice(-4_000)))
   for (const deadline = Date.now() + 60_000; ; ) {
     assert.ok(host.exitCode === null, `The host exited while starting: ${errors}`)
-    if ((await probeRuntime(location.socket, { timeoutMs: 500 })).state === "ready") break
+    // The socket can answer before the host has finished loading the domain behind its health check.
+    const probe = await probeRuntime(location.socket, { timeoutMs: 500 }).catch(() => undefined)
+    if (probe?.state === "ready") break
     assert.ok(Date.now() < deadline, `The host answered within a minute: ${errors}`)
     await new Promise((settle) => setTimeout(settle, 50))
   }
@@ -93,7 +102,7 @@ exit 2
 
   const briefFile = join(scratch, "brief.md")
   await writeFile(briefFile, "Review the sidebar's filter and say what you'd change.\n")
-  const above = await run(process.execPath, [cli, "agents", "start", "grok", "--brief-file", briefFile, "--access", "full", "--socket", location.socket, "--cwd", project, "--json"], { env: { ...env, MAKO_SESSION_ID: session } }).then(() => undefined, (error: { code?: number; stdout?: string }) => error)
+  const above = await run(process.execPath, [cli, "agents", "start", "grok", "--brief-file", briefFile, "--access", "full", "--socket", location.socket, "--cwd", project, "--json"], { env: { ...env, MAKO_SESSION_ID: session, MAKO_SESSION_PROOF: proof } }).then(() => undefined, (error: { code?: number; stdout?: string }) => error)
   assert.equal(above?.code, 1, "a child above its Apex's access is refused")
   assert.equal(JSON.parse(above?.stdout ?? "{}").refused, "access")
   const began = performance.now()
@@ -159,7 +168,7 @@ exit 2
   const refused = await run(process.execPath, [cli, "agents", "start", "grok", "--brief-file", briefFile, "--socket", location.socket, "--cwd", project, "--json"], { env }).then(() => undefined, (error: { code?: number; stdout?: string }) => error)
   assert.equal(refused?.code, 1, "a caller with no Session is refused")
   assert.equal(JSON.parse(refused?.stdout ?? "{}").refused, "no-parent")
-  const unread = await run(process.execPath, [cli, "agents", "start", "grok", "--socket", location.socket, "--cwd", project], { env: { ...env, MAKO_SESSION_ID: session } }).then(() => undefined, (error: { code?: number }) => error)
+  const unread = await run(process.execPath, [cli, "agents", "start", "grok", "--socket", location.socket, "--cwd", project], { env: { ...env, MAKO_SESSION_ID: session, MAKO_SESSION_PROOF: proof } }).then(() => undefined, (error: { code?: number }) => error)
   assert.equal(unread?.code, 2, "arguments the command can't read fail it")
   // Each told to the host as one line of tool-refusals.jsonl, its harness read from the Session, never a value.
   const told = join(dataRoot, "logs", TOOL_REFUSALS_FILE)
@@ -179,6 +188,8 @@ exit 2
     }
   }
   assert.ok(!(await readFile(told, "utf8")).includes(briefFile), "no argument's value")
+  const missing = await agents(session, "move", started.child, "grok", "--account", "missing").catch((error: Error & { stdout?: string }) => JSON.parse(error.stdout ?? "{}"))
+  assert.equal(missing.refused, "unavailable", "an unknown login cannot become a no-op on the active login")
   console.log(JSON.stringify({ receiptMs: Math.round(receiptMs), children: listed.children.map((child: { name: string; state: { kind: string } }) => [child.name, child.state.kind]) }))
   console.log("PASS: mako agents started children from an Apex's shell, each report woke the Apex once, and list, wait and read answered")
 } catch (error) {
@@ -192,6 +203,7 @@ exit 2
     await Promise.race([exited, new Promise((settle) => setTimeout(settle, 20_000))])
     if (host.exitCode === null) host.kill("SIGKILL")
   }
+  await release?.()
   await removeScratch(scratch)
   await rm(location.directory, { recursive: true, force: true })
 }

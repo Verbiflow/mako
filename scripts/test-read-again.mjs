@@ -196,6 +196,16 @@ async function check() {
   await until(drawn, "the chart that joined a read refused as the repair completed drawn")
   console.log("A chart shown again while its read was out, refused after the repair completed, draws by itself")
 
+  const retryImage = `document.querySelector('[data-inline-file-preview] button[aria-label^="Retry preview"]')`
+  await openChart("&missing-chart")
+  await until(`Boolean(${retryImage})`, "a missing copy has an inline retry")
+  await evaluate("window.awayScene.repaired(), true")
+  await until(drawn, "a missed chart returns in place when the owner is back")
+  await openChart("&missing-chart")
+  await until(`Boolean(${retryImage})`, "a missing chart can be requested again")
+  await evaluate(`${retryImage}.click(), true`)
+  await until(drawn, "the chart loads on retry without leaving the Thread")
+
   // Another failure isn't the host's to fix by reading its list again: it stays until the person asks.
   await openChart("", `(() => {
     window.__fileReads = 0
@@ -273,8 +283,8 @@ async function check() {
   // An earlier page of a long Thread, asked for as the reader reaches the top. `setUp` runs in the page once it's open.
   const long = "10a90000-0001-4000-8000-0000000010a9"
   const held = `import('/src/state/acp-state.ts').then(({ acpStore }) => { const held = acpStore.get().conversations[${JSON.stringify(long)}]; return (held?.blocks?.length ?? 0) + (held?.base?.entries.length ?? 0) })`
-  const showLong = async (query = "&repairing") => {
-    await navigate(window, `${base}?mock&app=long-thread&questions=200${query}&theme=dark`)
+  const showLong = async (query = "&repairing", count = 200) => {
+    await navigate(window, `${base}?mock&app=long-thread&questions=${count}${query}&theme=dark`)
     // Opened as its row opens it: the rail holds many Threads above it.
     await until(`import('/src/state/acp-state.ts').then(({ acpStore }) => Boolean(acpStore.get().conversations[${JSON.stringify(long)}]))`, "the long Thread listed")
     await evaluate(`Promise.all([import('/src/state/acp.ts'), import('/src/state/screen-origin.ts')]).then(([{ acp }, { personNow }]) => (acp.open(personNow(), ${JSON.stringify(long)}), true))`)
@@ -439,12 +449,110 @@ async function check() {
   // with the reader still at the newest page.
   // Its ticks group questions when they don't fit, so the count is the one the navigator names.
   const questions = "parseInt(document.querySelector('[data-navigator-tick]')?.parentElement?.getAttribute('aria-label') ?? '0')"
+  // All 60 questions precede 471 Fin reports. The tail alone has none. Delay the automatic retry, then
+  // click while the page names the question but only the pending index knows its cursor.
+  const promptWaits = "import('/src/state/prompt-index.ts').then(({ promptIndexWaits }) => JSON.stringify(promptIndexWaits()))"
+  await showLong("&repairing&reports=471", 531)
+  await until(`${promptWaits}.then(waits => JSON.parse(waits).reasking === 1)`, "the first read refused during repair")
+  await evaluate(`(() => {
+    const read = window.mako.liveRead
+    window.__indexes = 0
+    window.mako.liveRead = async (id, input) => {
+      if (input.kind === "prompts") {
+        if (++window.__indexes === 1) throw new Error("Could not read prompts while reconnecting.")
+        if (window.__indexes === 2) {
+          await new Promise(resolve => { window.__indexReady = resolve })
+          throw new Error("Connection dropped during the jump.")
+        }
+      }
+      if (input.kind === "snapshot" && input.from?.blocks === 0 && !window.__failedJump) {
+        window.__failedJump = true
+        throw new Error("Could not load that page.")
+      }
+      return read(id, input)
+    }
+    window.longScene.repaired()
+    return true
+  })()`)
+  await until(`${questions} === 60 && window.__indexes === 1`, "questions before the retry")
+  const tail = await evaluate(held)
+  await until("window.__indexes === 2", "the retry without scrolling")
+  assert.equal(await evaluate(held), tail)
+  window.setSize(1100, 740)
+  await until("innerWidth === 1100 && Boolean(document.querySelector('[data-navigator-tick][aria-current]'))", "the active tick after resizing")
+  await evaluate(`(() => {
+    const active = document.querySelector('[data-navigator-tick][aria-current]')
+    active.focus()
+    active.dispatchEvent(new KeyboardEvent("keydown", { key: "Home", bubbles: true }))
+  })()`)
+  await until("document.activeElement?.dataset.row === '0' && Boolean(document.querySelector('[data-navigator-flyout]'))", "the first question under keyboard focus")
+  await evaluate("document.activeElement.click()")
+  await until("Boolean(document.querySelector('[data-navigator-tick][aria-busy]'))", "the jump waiting for its cursor")
+  assert.equal(await evaluate(questions), 60)
+  await evaluate("window.__indexReady()")
+  const retryQuestion = "[...document.querySelectorAll('[data-sonner-toast] button')].find(button => button.innerText === 'Retry')"
+  await until(`window.__failedJump && Boolean(${retryQuestion})`, "the original click survives another index failure and offers Retry for a failed page")
+  assert.equal(await evaluate("Boolean(document.querySelector('[data-navigator-tick][aria-busy]'))"), false)
+  await capture("question-retry")
+  await evaluate(`${retryQuestion}.click()`)
+  await until(`Boolean(document.querySelector('[data-landed][data-exchange="acp-request-10a90000-0000-4000-8000-000000000000"]'))`, "the first question highlighted")
+  assert.equal(await evaluate(questions), 60)
+  assert.equal(await evaluate("window.__indexes"), 3)
+  window.setSize(1280, 800)
+  console.log("A tail of 471 Fin reports keeps all 60 questions through a failed index read and a jump during retry")
+
+  // The owner changes with a click waiting for a cursor. Its replacement must be able to answer immediately.
+  // A late answer from the previous owner can neither resume that click nor replace the new index.
+  await showLong("&repairing&reports=471", 531)
+  await until(`${promptWaits}.then(waits => JSON.parse(waits).reasking === 1)`, "waiting for repair before the owner change")
+  await evaluate(`(() => {
+    const read = window.mako.liveRead
+    Object.assign(window, { __reads: 0, __jumps: 0 })
+    window.mako.liveRead = async (id, input) => {
+      if (input.kind === "prompts" && ++window.__reads <= 2) {
+        const first = window.__reads === 1
+        const answer = await read(id, input)
+        await new Promise(resolve => {
+          if (first) window.__oldAnswer = resolve
+          else window.__newAnswer = resolve
+        })
+        return answer
+      }
+      if (input.kind === "snapshot" && input.from?.blocks === 0) window.__jumps++
+      return read(id, input)
+    }
+    window.longScene.repaired()
+    return true
+  })()`)
+  await until("Boolean(window.__oldAnswer)", "the previous owner's read held")
+  await evaluate("document.querySelector('[data-navigator-tick]').click()")
+  await until("Boolean(document.querySelector('[data-navigator-tick][aria-busy]'))", "the old owner's pending click")
+  await evaluate(`import('/src/state/acp-state.ts').then(({ acpStore, replaceAcpConversation }) => {
+    const id = ${JSON.stringify(long)}
+    replaceAcpConversation(id, { ...acpStore.get().conversations[id], epoch: "10a90000-0000-4000-8000-00000000e90d" })
+    return true
+  })`)
+  await until("window.__newAnswer && !document.querySelector('[data-navigator-tick][aria-busy]')", "the new owner takes over")
+  await evaluate("window.__oldAnswer()")
+  await until(`${questions} === 60 && document.querySelector('[data-navigator-tick][aria-current]')?.dataset.row === "59"`, "the new owner stays at the tail")
+  assert.equal(await evaluate("window.__jumps"), 0)
+  await evaluate("document.querySelector('[data-navigator-tick]').click()")
+  await until("Boolean(document.querySelector('[data-navigator-tick][aria-busy]'))", "a fresh click waits for the new owner")
+  await evaluate("Promise.all([import('/src/state/acp.ts'), import('/src/state/screen-origin.ts')]).then(([{ acp }, { personNow }]) => (acp.deactivate(personNow()), true))")
+  await until("!document.querySelector('[data-live-conversation]')", "back on the original tab")
+  await evaluate("window.__newAnswer()")
+  await evaluate(`Promise.all([import('/src/state/acp.ts'), import('/src/state/screen-origin.ts')]).then(([{ acp }, { personNow }]) => (acp.open(personNow(), ${JSON.stringify(long)}), true))`)
+  await until(`${questions} === 60 && !document.querySelector('[data-navigator-tick][aria-busy]')`, "the rail is ready on return")
+  assert.equal(await evaluate("window.__jumps"), 0)
+  await evaluate("document.querySelector('[data-navigator-tick]').click()")
+  await until("window.__jumps === 1", "a fresh click loads the first question")
+  console.log("A pending click is canceled across owner changes and tab switches, and the next click works")
+
   await showLong()
   await until(`${questions} > 0`, "the navigator's questions for the newest page")
   await wait(1_000)
   const loaded = await evaluate(questions)
   assert.ok(loaded < 200, `only the newest page's questions while the index is refused (${loaded})`)
-  const promptWaits = "import('/src/state/prompt-index.ts').then(({ promptIndexWaits }) => JSON.stringify(promptIndexWaits()))"
   assert.equal(JSON.parse(await evaluate(promptWaits)).reasking, 1)
   // Asked again while the repair lasts (its next demand, 5 s on) and refused again: it still waits once.
   const indexWaiting = await evaluate(waitingNow)
@@ -684,12 +792,12 @@ async function check() {
     await until("window.__released.length > 0", "a read sent while it waits, held")
     await evaluate("(window.longScene.repaired(), true)")
     await wait(300)
-    await evaluate("import('/src/state/acp.ts').then(({ acp }) => (acp.deactivate(), true))")
+    await evaluate("Promise.all([import('/src/state/acp.ts'), import('/src/state/screen-origin.ts')]).then(([{ acp }, { personNow }]) => (acp.deactivate(personNow()), true))")
     const asked = await views()
     await evaluate(release)
     await wait(1_500)
     assert.equal(await views(), asked, "nothing reads it off screen")
-    await evaluate(`import('/src/state/acp.ts').then(({ acp }) => (acp.open(${JSON.stringify(long)}), true))`)
+    await evaluate(`Promise.all([import('/src/state/acp.ts'), import('/src/state/screen-origin.ts')]).then(([{ acp }, { personNow }]) => (acp.open(personNow(), ${JSON.stringify(long)}), true))`)
     await until(`${held}.then((count) => count > 0)`, "opened, it's read")
     console.log("A read sent while the view waited, refused after its naming once the Thread is off screen, reads nothing until it's opened")
   }

@@ -10,6 +10,7 @@ import type { LiveConversations } from "./live-conversations.js"
 export interface ThreadTarget {
   harness: string
   account?: string
+  approvedLogin?: string
   tuning?: SessionSettings
   modeId?: string
 }
@@ -27,6 +28,8 @@ export interface ThreadMove {
   first?: string
   /** It yields to a Stop: an automatic move sets this, and is declined while the Stop's latch stands. */
   unlessStopped?: true
+  exactModel?: string
+  recheck?(): Promise<boolean>
 }
 
 /** A reply to one of a conversation's dormant bindings: the person going back to a session they left. */
@@ -46,11 +49,11 @@ export type Continuation =
   | { kind: "reply"; reply: BindingReply }
 
 interface ContinueOnDeps {
-  live: Pick<LiveConversations, "session" | "historyReady" | "transfer" | "moveOn" | "continueBinding" | "admitInOrder" | "stopMark" | "stopHolds">
+  live: Pick<LiveConversations, "session" | "pinnedAccount" | "historyReady" | "transfer" | "moveOn" | "continueBinding" | "admitInOrder" | "stopMark" | "stopHolds">
   /** Whether `harness`'s session goes on under another account (`ProviderLiveDriver.accountContinuation`); without it, another account is a hand-over. */
   resumesUnderAccount?(harness: string): boolean
   /** The selection as the harness takes it (`HarnessProfiles.resolveLaunch`). */
-  resolveLaunch(provider: string, cwd: string | undefined, tuning: SessionSettings | undefined, changedModel: boolean): Promise<SessionSettings | undefined>
+  resolveLaunch(provider: string, cwd: string | undefined, tuning: SessionSettings | undefined, changedModel: boolean, account?: string): Promise<SessionSettings | undefined>
   /**
    * A selection carried onto another harness as that harness lists it (`HarnessProfiles.carried`): never a model it
    * doesn't list, nor another harness's encoding of one, which it would refuse at every send.
@@ -93,14 +96,22 @@ export function continueOn(deps: ContinueOnDeps): ContinueOn {
     // A reply to the active binding sends what it would with or without the history; a read that fails doesn't refuse it.
     const history = continuation.kind === "reply" ? live.historyReady(id).catch(() => undefined) : live.historyReady(id)
     // Onto another harness, what was chosen on the one it leaves goes only as far as the target lists it.
-    const fitted = before && before.harness !== provider && deps.carried ? deps.carried(provider, before.cwd, asked) : Promise.resolve(asked)
+    const account = continuation.kind === "move"
+      ? continuation.move.to.account ?? (before?.harness === provider ? live.pinnedAccount(id, provider) : undefined)
+      : undefined
+    const fitted = !account && before && before.harness !== provider && deps.carried ? deps.carried(provider, before.cwd, asked) : Promise.resolve(asked)
     const changedModel = before?.harness === provider && asked?.model !== undefined && asked.model !== before.settings?.model
-    const ready = Promise.all([fitted.then((tuning) => deps.resolveLaunch(provider, before?.cwd, tuning, changedModel)), history]).then(([tuning]) => tuning)
+    const ready = Promise.all([fitted.then((tuning) => deps.resolveLaunch(provider, before?.cwd, tuning, changedModel, account)), history]).then(async ([tuning]) => {
+      if (continuation.kind === "move" && continuation.move.recheck && !await continuation.move.recheck())
+        throw new Error("A login changed while preparing the move. Choose an account to continue.")
+      return tuning
+    })
     const admitted = await live.admitInOrder(id, ready, (tuning) => {
       // The resolved selection replaces what was asked, an empty one too: what the target doesn't list never rides along.
       const withTuning = { tuning }
       if (continuation.kind === "move") {
         const { move } = continuation
+        if (move.exactModel && tuning?.model !== move.exactModel) return undefined
         return live.moveOn(id, { ...move, to: { ...move.to, ...withTuning } }, stays(before?.harness, move.to), actor, () => !stoppedSince() && (stillDecided?.() ?? true))
       }
       // What Mako decided yields to the Stop. What someone asked for was asked first: it's accepted, and the Stop holds it.

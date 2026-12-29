@@ -66,6 +66,10 @@ export function openCoreWorkspaces({ keptServers, git, preferences, config, prob
     subscribed: shell.subscribed,
     emit,
     inUse: async (path) => conversationsIn(path, (status) => status !== "closed"),
+    currentMark: thread => late.cloudConversations
+      ? late.cloudConversations.retirementMark(thread, store?.markEntry(thread), store?.thread(thread)?.sessions)
+      : store?.markEntry(thread),
+    settleJournals: async () => late.conversations?.settleJournals(),
     finished: (thread) => late.conversations?.finishedThreadAt(thread),
     archived: (id) => late.archivedHere?.(id),
     scratchOwner: (thread) => {
@@ -120,6 +124,7 @@ export function openCoreWorkspaces({ keptServers, git, preferences, config, prob
     ...liveHistory && { liveHistory },
     trees: watchedTrees,
   })
+  late.done = workspaces.done
   trace("harnesses and workspaces opened")
   return { workspaces, recipeApprovals }
 }

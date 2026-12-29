@@ -42,7 +42,7 @@ import { fieldScan, statedVersion, type RecordWriterRule } from "../record-write
 import type { NativeFile, SessionProvider } from "./types.js"
 import { followCurrentCwd } from "./current-cwd.js"
 import { CodexRollouts, namedRollout, rolloutName, rolloutThread } from "./codex-rollouts.js"
-import { EntrySink, type TurnState } from "../entry-sink.js"
+import { EntrySink, type TurnPoint, type TurnState } from "../entry-sink.js"
 import type { Entry } from "../entries.js"
 import { codexFork } from "./codex-fork.js"
 import { numberValue, stringValue } from "../json-value.js"
@@ -663,7 +663,7 @@ function toolBlock(update: Extract<LiveUpdate, { kind: "tool" | "tool-update" }>
  * line, or a line inside a turn that opens a reply. A Fin's rollout is one long turn, so the second kind is what lets
  * a decode of one continue from near its end; what a later line could still reach back to is in `records`.
  */
-const CodexTurnStateSchema = z.lazy(() => z.object({ records: CodexCarrySchema, model: z.string().optional() }))
+const CodexTurnStateSchema = z.lazy(() => z.object({ records: CodexCarrySchema, model: z.string().optional(), replyAt: z.string().optional() }))
 
 /**
  * A rollout's translator; one begun at a `ResumePoint` takes the id of the
@@ -672,7 +672,8 @@ const CodexTurnStateSchema = z.lazy(() => z.object({ records: CodexCarrySchema, 
 function translator(after?: string, state?: TurnState): CodexTranslator {
   const sink = new EntrySink(after)
   const carried = state === undefined ? undefined : CodexTurnStateSchema.safeParse(state).data
-  const records = new CodexRecords(carried?.records)
+  const records = new CodexRecords(carried?.records, carried?.replyAt !== undefined)
+  let lastText: TurnPoint | undefined
   let assistant: AssistantEntry | null = null
   let needsReset = state !== undefined && !carried
   let model: string | undefined = carried?.model
@@ -695,6 +696,7 @@ function translator(after?: string, state?: TurnState): CodexTranslator {
     }
     return assistant
   }
+  if (carried?.replyAt !== undefined) openAssistant(carried.replyAt)
   const place = (at: string | undefined, block: DecodedBlock): AssistantEntry => {
     const entry = openAssistant(at)
     entry.blocks.push(block)
@@ -906,13 +908,25 @@ function translator(after?: string, state?: TurnState): CodexTranslator {
       sink.reading(lineRecord(place))
       const reads = records.line(raw, place)
       const inside = records.point
-      if (inside && reads[0] && opens(reads[0])) sink.turn({ records: inside, ...model !== undefined && { model } })
+      lastText = undefined
+      const first = reads[0]
+      if (inside?.turn && first && opens(first)) sink.turn({ records: inside, ...model !== undefined && { model } })
+      // A message-only rollout can be one long reply with no turn boundaries or message ids.
+      // Replay its final text block at the reply's original time. Later usage belongs to that
+      // block (or a newer one), so it must stay on the side we read again.
+      if (inside && !inside.turn && place && !place.file && !place.cut && assistant?.at && !assistant.id &&
+          reads.length === 1 && first?.kind === "update" && first.update.kind === "text" && !first.update.id &&
+          !first.update.text.includes("<mako-attachments>") && !sink.unreadRecords) {
+        lastText = { byte: place.from, entry: 0, state: { records: inside, replyAt: assistant.at } }
+      }
       for (const read of reads) apply(read)
     },
     snapshot: () => sink.snapshot(),
     done: () => {
       records.flush()
-      return sink.snapshot()
+      const entries = sink.snapshot()
+      if (lastText) lastText.entry = entries.length - 1
+      return entries
     },
     unread: () => sink.unreadRecords,
     get needsReset() {
@@ -922,7 +936,7 @@ function translator(after?: string, state?: TurnState): CodexTranslator {
       return sink.unchanged
     },
     get resume() {
-      return sink.resume
+      return lastText ?? sink.resume
     },
   }
 }

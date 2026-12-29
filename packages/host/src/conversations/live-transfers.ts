@@ -73,6 +73,7 @@ interface HeldSwitches {
 
 /** A quiet switch: a Thread moved with its queue as it stands (`LiveConversations.moveOn`). */
 interface SwitchMove {
+  approvedLogin?: string
   /** What it was decided on still holds: read last, with nothing awaited before its commit. */
   wanted: () => boolean
   first?: string
@@ -106,7 +107,7 @@ export class LiveTransfers {
   /** Who waits for a switch to settle, by its ID (`settled`). */
   private readonly settling = new Map<string, Set<(transfer: ContextTransfer) => void>>()
   /** Each quiet switch's `wanted`, by its ID: what it was decided on is in memory, and a restart retires it. */
-  private readonly moves = new Map<string, () => boolean>()
+  private readonly moves = new Map<string, SwitchMove>()
   constructor(host: LiveAccess) {
     this.host = host
   }
@@ -213,7 +214,7 @@ export class LiveTransfers {
       resident.snapshot = previous
       throw error
     }
-    if (move) this.moves.set(command.id, move.wanted)
+    if (move) this.moves.set(command.id, move)
     this.start(resident)
     return resident.snapshot
   }
@@ -511,6 +512,10 @@ export class LiveTransfers {
       if (!driver) throw new Error("The destination provider was removed")
       // A fork the harness doesn't make itself goes on from the transcript of its history, as a switch to another harness does.
       const forking = !bindings.length && control.ancestry?.kind === "fork"
+      const previousPin = prior ?? (currentBinding?.provider === transfer.input.provider ? currentBinding : undefined)
+      const approvedLogin = this.moves.get(transfer.input.id)?.approvedLogin ??
+        (!transfer.input.account || transfer.input.account === previousPin?.account ? previousPin?.approvedLogin : undefined)
+      const account = transfer.input.account ?? previousPin?.account
       const bindingId = prior?.id ?? unstarted?.id ?? randomUUID()
       const modeId = reconnect
         ? transfer.input.modeId ??
@@ -579,11 +584,11 @@ export class LiveTransfers {
           threadEnvironment,
           nativeRouting: launchRouting(this.host.dependencies, source.session.id, conversationTools),
           finStop: launchFinStop(this.host.dependencies, source.session.id, conversationTools),
-          keptNotes: launchKeptNotes(this.host.dependencies, source.session.id),
+          keptNotes: launchKeptNotes(this.host.dependencies, source.session.id, bindingId),
           promptSuggestions: launchSuggestions(this.host.dependencies, source.session.id),
           nativeCalls: launchCalls(this.host.dependencies, source.session.id, source.session.cwd, conversationTools, threadEnvironment),
           // A hand-over to another account: the binding that will name it isn't active yet.
-          pinnedAccount: transfer.input.account ? () => transfer.input.account : launchAccount(resident, transfer.input.provider),
+          ...launchAccount(resident, transfer.input.provider, { id: transfer.input.id, account, approvedLogin }),
           title: source.session.title,
           tuning,
           modeId,
@@ -612,7 +617,7 @@ export class LiveTransfers {
         }
       }
       // Nothing is awaited from here to the commit: what a move was decided on is read for the last time.
-      const declined = owned() && this.moves.get(transfer.input.id)?.() === false
+      const declined = owned() && this.moves.get(transfer.input.id)?.wanted() === false
       if (!owned() || declined) {
         if (declined) this.retire(resident, transfer, "What it was decided on changed before it moved. Nothing changed.")
         if (preparedId) {
@@ -739,7 +744,7 @@ export class LiveTransfers {
               candidate.id === bindingId
                 ? {
                     ...candidate,
-                    ...transfer.input.account && { account: transfer.input.account },
+                    ...account && { account, approvedLogin },
                     includesBase: true,
                     tuning: appliedTuning,
                     modeId: binding.modeId,

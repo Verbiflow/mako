@@ -40,11 +40,11 @@ export function accountHealth(input: {
   if (usage?.status === "stale-token") return { kind: "expiring" }
   // The account's own cooldown, not one model's: a model's limit leaves the account connected for the others.
   const own = input.cooldowns?.find((each) => each.model === undefined)?.reading
-  if (own?.state === "out") return { kind: "out", until: own.until }
-  if (own?.state === "checking") return { kind: "out", until: null }
+  if (own?.state === "out" && own.until > now) return { kind: "out", until: own.until }
+  if (own?.state === "checking" && own.next > now) return { kind: "out", until: null }
   const quota: ModelQuota | undefined = accountQuota(usage, now)
   if (quota?.kind === "out") return { kind: "out", until: quota.until !== null && quota.until > now ? quota.until : null }
-  if (own?.state === "throttled") return { kind: "throttled", next: own.next }
+  if (own?.state === "throttled" && own.next > now) return { kind: "throttled", next: own.next }
   if (quota?.kind === "left" && quota.percent <= (input.warnAt ?? WARN_AT_PERCENT_LEFT)) return { kind: "near", percentLeft: quota.percent }
   return { kind: "connected" }
 }

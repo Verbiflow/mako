@@ -97,7 +97,8 @@ const QueuedByApexSchema = z.lazy(() => z.object({
 
 const QueuedStartSchema = z.object({
   lead: QueuedByApexSchema,
-  input: hostCallSchema("mako:agents-start").def.items[1],
+  // Already admitted by its writer. Keep reading older records with fields this build no longer takes.
+  input: hostCallSchema("mako:agents-start").def.items[1].strip(),
   tier: z.enum(ACCESS_TIER_NAMES),
   harness: z.string(),
   tuned: z.object({

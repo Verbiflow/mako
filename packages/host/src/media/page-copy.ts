@@ -1,7 +1,10 @@
-import { mkdir, readFile, realpath, rename, rm, stat } from "node:fs/promises"
+import type { Stats } from "node:fs"
+import { lstat, mkdir, readFile, readdir, rename, rm } from "node:fs/promises"
 import { createHash, randomUUID } from "node:crypto"
 import { basename, dirname, extname, join, relative, sep } from "node:path"
-import { cloneFile } from "@mako/lazy/clone-file"
+import { sensitivePath } from "@mako/git"
+import { evidenceStat, snapshot } from "./evidence-file.js"
+import { fileSha256 } from "../base/file-hash.js"
 import { PAGE_ASSET_DEPTH, pageAsset } from "../base/page-assets.js"
 
 /** At most this many files beside it, and this many bytes in all, go with one page. */
@@ -37,91 +40,138 @@ function local(link: string, base: string, folder: string): string | undefined {
   } catch {
     return undefined
   }
+  if (/^[\\/]|[:\\]/.test(decoded)) return undefined
   const path = relative(folder, join(base, decoded))
-  if (!path || path.startsWith("..") || path.split(sep).some((part) => part.startsWith("."))) return undefined
-  return path.split(sep).length <= PAGE_ASSET_DEPTH && pageAsset(path) ? path : undefined
+  const parts = path.split(sep)
+  if (path.length > 500 || parts.length > PAGE_ASSET_DEPTH || !parts.every(portable) || !pageAsset(path)) return undefined
+  return sensitivePath(parts.join("/").toLowerCase()) ? undefined : path
 }
 
-/**
- * The files beside `page` that it loads, relative to its folder, each a file
- * of the page's own folder however it is reached: what the page links, and
- * what those files name in turn (a stylesheet's pictures, a script's data and
- * modules, a model's buffers and textures). A script fetches a name from the
- * page's folder and imports one from its own, so a name in a script is looked
- * for under both. Only names that are there count, within the page's bounds.
- */
-async function pageAssets(page: string, copy: string): Promise<Map<string, string>> {
+/** A component has to mean the same file on another device, including Windows. */
+function portable(name: string): boolean {
+  return !!name && !name.startsWith(".") && !/[. ]$|[<>:"/\\|?*]|^(?:con|prn|aux|nul|com\d|lpt\d)(?:\.|$)/i.test(name)
+    && !Array.from(name).some((ch) => ch.charCodeAt(0) < 32)
+}
+
+function entryName(page: string): string {
+  const name = basename(page).normalize()
+  return portable(name) ? name : "index.html"
+}
+
+export const PAGES_FOLDER = "pages"
+
+type Member = [path: string, digest: string, bytes: number]
+
+function identity(entry: string, files: Member[]): string {
+  files.sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0)
+  return createHash("sha256").update(JSON.stringify([entry, files])).digest("hex")
+}
+
+/** Read links from the bytes already captured, one file at a time. Scripts can import from
+ * their own folder or fetch relative to the page. A missing file contributes no bytes. */
+async function capture(page: string, staging: string, entry: string, size: number): Promise<Member[]> {
   const folder = dirname(page)
-  const real = await realpath(folder)
-  const found = new Map<string, string>()
+  const files: Member[] = []
+  const missing = new Set<string>()
+  const seen = new Set([basename(page).normalize().toLowerCase(), entry.toLowerCase()])
+  const queue: string[] = []
   let bytes = 0
-  const queue: { file: string; text: string }[] = []
-  const read = async (file: string, from = file) => {
-    const info = await stat(from).catch(() => undefined)
-    if (info?.isFile() && info.size <= MAX_READ) queue.push({ file, text: await readFile(from, "utf8") })
+  const take = async (source: string, name: string, info: Stats) => {
+    const target = join(staging, name)
+    const hash = createHash("sha256")
+    await snapshot(source, info, target, hash)
+    const linksHere = info.size <= MAX_READ && READ_FOR_LINKS.has(extname(name).toLowerCase())
+    if (linksHere) queue.push(name)
+    files.push([name.split(sep).join("/"), hash.digest("hex"), info.size])
   }
-  // The page's links are its kept bytes', whatever its file holds now.
-  found.set(basename(page), copy)
-  await read(page, copy)
-  for (let next = queue.shift(); next && found.size <= MAX_ASSETS; next = queue.shift()) {
-    const ext = extname(next.file).toLowerCase()
-    const bases = ext === ".js" || ext === ".mjs" ? [dirname(next.file), folder] : [dirname(next.file)]
-    for (const link of links(next.text, ext))
-      for (const base of bases) {
-        const path = local(link, base, folder)
-        if (!path || found.has(path) || found.size > MAX_ASSETS) continue
-        const source = await realpath(join(folder, path)).catch(() => undefined)
-        if (!source?.startsWith(real + sep)) continue
-        const info = await stat(source).catch(() => undefined)
-        if (!info?.isFile() || bytes + info.size > MAX_BYTES) continue
-        bytes += info.size
-        found.set(path, source)
-        if (READ_FOR_LINKS.has(extname(path).toLowerCase())) await read(join(folder, path), source)
+  const info = await evidenceStat(page)
+  if (!info?.isFile() || info.size !== size) throw new Error("The page changed before collection.")
+  await take(page, entry, info)
+  for (const name of queue) {
+    const ext = extname(name).toLowerCase()
+    const base = dirname(join(folder, name))
+    const bases = ext === ".js" || ext === ".mjs" ? [base, folder] : [base]
+    for (const link of links(await readFile(join(staging, name), "utf8"), ext))
+      for (const from of bases) {
+        if (files.length > MAX_ASSETS) return files
+        const path = local(link, from, folder)
+        if (!path || missing.has(path) || seen.has(path.normalize().toLowerCase())) continue
+        const source = join(folder, path)
+        const asset = await evidenceStat(source)
+        if (!asset?.isFile() || asset.nlink !== 1 || bytes + asset.size > MAX_BYTES) {
+          missing.add(path)
+          continue
+        }
+        seen.add(path.normalize().toLowerCase())
+        bytes += asset.size
+        await take(source, path.normalize(), asset)
       }
   }
-  found.delete(basename(page))
-  return found
+  return files
 }
 
-/**
- * A copy of the page at `page`, whose bytes are `copy` (named `digest`),
- * in a folder of its own under `root` with the files beside it that it
- * links: drawn from there, it loads its own styles and pictures, as it did
- * when the turn made it, whatever has happened beside the original since.
- * The folder is published whole, so a page is never half kept.
- */
-export async function keepPage(page: string, copy: string, digest: string, root: string): Promise<string> {
-  const folder = pageFolder(page, digest, root)
-  const kept = join(folder, basename(page))
-  if (await stat(kept).then((info) => info.isFile(), () => false)) return kept
-  const staging = `${folder}.${randomUUID()}.tmp`
-  try {
-    await mkdir(staging, { recursive: true })
-    await cloneFile(copy, join(staging, basename(page)))
-    for (const [asset, source] of await pageAssets(page, copy)) {
-      await mkdir(dirname(join(staging, asset)), { recursive: true })
-      await cloneFile(source, join(staging, asset))
+/** Check the complete published tree, including unexpected files the page could load later. */
+export async function intactPage(file: string, digest: string, pageDigest: string): Promise<boolean> {
+  return !!await pageManifest(file, digest, pageDigest)
+}
+
+/** Reconstruct the sorted manifest from the kept copy. An export hashes the very bytes staged for upload. */
+export async function pageManifest(file: string, digest: string, pageDigest: string, staging?: string): Promise<Member[] | undefined> {
+  const root = dirname(file)
+  const files: Member[] = []
+  let remaining = MAX_BYTES
+  const folders = [""]
+  for (const folder of folders) {
+    for (const name of await readdir(join(root, folder))) {
+      const path = join(folder, name)
+      const source = join(root, path)
+      const info = await lstat(source)
+      if (!portable(name) || path.split(sep).length > PAGE_ASSET_DEPTH) return undefined
+      if (info.isDirectory()) {
+        if (folders.length > MAX_ASSETS * PAGE_ASSET_DEPTH) return undefined
+        folders.push(path)
+        continue
+      }
+      if (!info.isFile() || info.nlink !== 1 || files.length > MAX_ASSETS) return undefined
+      const relativeName = path.split(sep).join("/").normalize()
+      if (relativeName !== basename(file)) remaining -= info.size
+      if (remaining < 0) return undefined
+      if (staging) {
+        const hash = createHash("sha256")
+        await snapshot(source, info, join(staging, relativeName), hash)
+        files.push([relativeName, hash.digest("hex"), info.size])
+      } else files.push([relativeName, await fileSha256(source), info.size])
     }
+  }
+  const entry = basename(file)
+  return files.some(([path, hash]) => path === entry && hash === digest) && identity(entry, files) === pageDigest ? files : undefined
+}
+
+/** Publish only the exact tree the call saw. Concurrent writers can reuse an intact winner. */
+export async function keepPage(page: string, size: number, root: string, expected?: string) {
+  const entry = entryName(page)
+  const staging = join(root, PAGES_FOLDER, `${randomUUID()}.tmp`)
+  try {
+    await mkdir(staging, { recursive: true, mode: 0o700 })
+    const files = await capture(page, staging, entry, size)
+    const digest = files[0]![1]
+    const pageDigest = identity(entry, files)
+    if (expected && expected !== pageDigest) throw new Error("The page or its assets changed.")
+    const folder = join(root, PAGES_FOLDER, pageDigest)
+    const file = join(folder, entry)
     await rename(staging, folder).catch(async (error: NodeJS.ErrnoException) => {
-      // Another check kept the same page first: its folder stands.
-      if (error.code !== "ENOTEMPTY" && error.code !== "EEXIST") throw error
+      if (!["ENOTEMPTY", "EEXIST", "EPERM", "EACCES"].includes(error.code ?? "") ||
+          !(await evidenceStat(file))?.isFile() || !await intactPage(file, digest, pageDigest)) throw error
     })
-    return kept
+    return { file, digest, pageDigest }
   } finally {
     await rm(staging, { recursive: true, force: true })
   }
 }
 
-/** The folder in the media's root that holds each page's own folder. */
-export const PAGES_FOLDER = "pages"
-
-/** One folder per page and content: the same bytes written in two places may link different files. */
-function pageFolder(page: string, digest: string, root: string): string {
-  return join(root, PAGES_FOLDER, `${digest}-${createHash("sha256").update(page).digest("hex").slice(0, 12)}`)
-}
-
-/** The page kept as `digest`, when it is still here. */
-export async function keptPage(page: string, digest: string, root: string): Promise<string | undefined> {
-  const kept = join(pageFolder(page, digest, root), basename(page))
-  return (await stat(kept).then((info) => info.isFile(), () => false)) ? kept : undefined
+/** Older builds named the folder by HTML bytes and the original absolute path. */
+export function keptPage(page: string, digest: string, root: string, pageDigest?: string): string {
+  if (pageDigest) return join(root, PAGES_FOLDER, pageDigest, entryName(page))
+  const legacy = digest + "-" + createHash("sha256").update(page).digest("hex").slice(0, 12)
+  return join(root, PAGES_FOLDER, legacy, basename(page))
 }

@@ -127,7 +127,7 @@ export class PullWaits {
         child: wait.thread,
         report: wait.id,
         pullKey: item.pull,
-        since: wait.createdAt,
+        since: item.since ?? wait.createdAt,
         pull: item.pull,
         target: { key: ref.repository ? item.pull : `${item.pull}@${cwd}`, ...(ref.repository && { repository: ref.repository }), number: ref.number, cwd },
         ...(item.until && { until: item.until }),
@@ -232,10 +232,13 @@ export class PullWaits {
     // The note says "Mako: PR acme/app#371 checks settled: …"; the wait's line names the pull request already.
     const said = note.startsWith("Mako: PR ") ? note.slice("Mako: PR ".length) : note
     const words = said.startsWith(`${wait.pull} `) ? said.slice(wait.pull.length + 1) : said
+    const next = outcome.kind === "unreadable" || outcome.kind === "no-checks"
+      ? ` Verify the PR with pull_request_status and number ${wait.target.number}. This is not a pass.`
+      : ""
     const key = turnWaitItemKey(item)
     const midRun = outcome.kind === "failed" && outcome.running > 0 && item.until === "checks"
     const settles = midRun && turnWaitMet({ ...armed, met: { ...armed.met, [key]: { at: this.deps.now(), words } } })
-    this.deps.turnWaits().met(armed.id, item, clipped(settles ? `${words} ${SETTLES_WORDS}` : words, MET_WORDS_MAX))
+    this.deps.turnWaits().met(armed.id, item, clipped(settles ? `${words} ${SETTLES_WORDS}` : words + next, MET_WORDS_MAX))
     if (settles && this.deps.store()?.turnWait(armed.id)?.state === "fired") this.armSettles(armed, item, head)
   }
 
@@ -287,11 +290,11 @@ export class PullWaits {
     hostLog("agents", "pull request wake retired", { child: kept.child, wait: kept.wait, outcome: kept.outcome })
   }
 
-  /** A pull request's state as a wait arms on it; nothing when it can't be read now, which refuses nothing. */
-  async readOnce(item: Extract<TurnWaitItem, { kind: "pull" }>, conversation: string): Promise<PullReading | null | undefined> {
+  /** A pull request's state as a wait arms on it; a failed read can be retried only if this host has a reader. */
+  async readOnce(item: Extract<TurnWaitItem, { kind: "pull" }>, conversation: string): Promise<PullReading | null | undefined | "unavailable"> {
     const read = this.deps.readPull
     const ref = pullRef(item.pull)
-    if (!read || !ref) return undefined
+    if (!read || !ref) return "unavailable"
     const cwd = this.deps.live.session(conversation)?.cwd || homedir()
     try {
       return await read({ ...(ref.repository && { repository: ref.repository }), number: ref.number, cwd })

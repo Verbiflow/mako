@@ -1,4 +1,4 @@
-import type { ShareAudience, ShareListing } from "@mako/protocol/shares"
+import type { ManagedShare, OutputShareStart, ShareAudience, ShareListing } from "@mako/protocol/shares"
 import { toast } from "sonner"
 import type { MakoBridge } from "@mako/host/contracts/renderer-bridge"
 import { getMako } from "@/lib/bridge"
@@ -13,7 +13,7 @@ import { createHook, createStore } from "@/state/store"
  * conversation whose Share dialog is open.
  */
 interface SharesState {
-  shares: readonly ShareListing[] | undefined
+  shares: readonly ManagedShare[] | undefined
   /** The conversation being shared or the share being stopped, by its conversation, while the account answers. */
   busy: string | null
   failure: { conversation: string; message: string } | null
@@ -54,10 +54,10 @@ export const useShares = createHook(sharesStore)
 
 /** The live share of a conversation, if it has one. */
 export function liveShareOf(state: Pick<SharesState, "shares">, conversation: string): ShareListing | undefined {
-  return state.shares?.find((share) => share.conversation === conversation && !share.stoppedAt)
+  return state.shares?.find((share): share is ShareListing => "conversation" in share && share.conversation === conversation && !share.stoppedAt)
 }
 
-function kept(share: ShareListing): void {
+function kept(share: ManagedShare): void {
   const others = (sharesStore.get().shares ?? []).filter((each) => each.token !== share.token)
   // Live ones first, newest first; then the stopped.
   const all = [share, ...others].sort((a, b) => Number(Boolean(a.stoppedAt)) - Number(Boolean(b.stoppedAt)) || (a.createdAt < b.createdAt ? 1 : a.createdAt > b.createdAt ? -1 : 0))
@@ -90,6 +90,12 @@ export function setShareBridge(source: (() => Promise<ShareBridge>) | undefined)
 }
 
 export const threadShares = {
+  async shareOutput(start: OutputShareStart) {
+    const link = await getMako().shareOutput(start)
+    kept(link)
+    return link
+  },
+
   /**
    * The account's shares, read again. One that fails keeps what was read before (none, the first time), so sharing
    * stays offered, and Settings says why beside Try again.
@@ -146,13 +152,14 @@ export const threadShares = {
   },
 
   /** Stops a share: its link, its live view and its artifacts' URLs end at once. */
-  async stop(share: Pick<ShareListing, "token" | "conversation">): Promise<boolean> {
-    sharesStore.set({ busy: share.conversation, failure: null })
+  async stop(share: ManagedShare): Promise<boolean> {
+    const conversation = "output" in share ? share.token : share.conversation
+    sharesStore.set({ busy: conversation, failure: null })
     try {
       kept(await (await shareBridge()).stopShare(share.token))
       return true
     } catch (error) {
-      sharesStore.set({ failure: { conversation: share.conversation, message: error instanceof Error ? error.message : String(error) } })
+      sharesStore.set({ failure: { conversation, message: error instanceof Error ? error.message : String(error) } })
       return false
     } finally {
       sharesStore.set({ busy: null })

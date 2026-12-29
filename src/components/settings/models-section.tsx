@@ -25,6 +25,7 @@ import { openAccountRow } from "@/state/account-row"
 import { providers, useProviders } from "@/state/providers"
 import { HarnessDefaultPicker } from "./harness-default-picker"
 import { RunOutRow } from "./run-out"
+import { AutomaticMoves } from "./automatic-moves"
 import { openSettings } from "@/lib/open-settings"
 
 const DRAG_TYPE = "application/x-mako-model"
@@ -51,6 +52,7 @@ export function ModelsSection() {
         </div>
         <YourModels key={scope.generation} />
         <RunOutRow />
+        <AutomaticMoves key={`moves-${scope.generation}`} />
       </section>
     </>
   )

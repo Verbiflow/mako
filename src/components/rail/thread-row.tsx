@@ -1,3 +1,4 @@
+import { archiveBlockedBy } from "@/lib/rail-listing"
 import { personNow } from "@/state/screen-origin"
 import { useHarnessIdentity } from "@/lib/harness-label"
 import { threadName } from "@mako/host/contracts/thread-names"
@@ -15,7 +16,7 @@ import { ApexesOpen } from "@/components/rail/apexes-open"
 import { ApexAvatar, ApexProjectLabel, type ApexProject } from "@/components/rail/apex-avatar"
 import { useApexProject } from "@/components/rail/apex-project"
 import { ProjectAvatar } from "@/components/rail/rail-avatars"
-import { ArchiveButton, ThreadActions, ThreadContextMenu, type ThreadMenuProps } from "@/components/rail/thread-actions"
+import { ArchiveButton, DoneButton, ThreadActions, ThreadContextMenu, type ThreadMenuProps } from "@/components/rail/thread-actions"
 import { JumpCap, WorkGlyph } from "@/components/rail/work-status"
 import type { WorkStatus } from "@mako/host/contracts/thread-marks"
 import { useThreadMarks } from "@/state/thread-marks"
@@ -31,6 +32,7 @@ import {
   type FoldRow,
 } from "@/lib/thread-fold"
 import { apexMark, threadMarkState, threadStatusLabel, waitingCount } from "@/lib/live-mark-state"
+import { finDisclosure, keepFinMenuOpen } from "@/components/rail/fin-disclosure"
 import { finNeedsYou } from "@/lib/rail-marks"
 import { rowThread, useThreadGroups } from "@/state/thread-groups"
 import { useThreadPurposes } from "@/state/thread-purposes"
@@ -126,10 +128,11 @@ export function RowEnd({ status, updatedAt, finsWorking, work, dot, children }: 
 }
 
 /**
- * The leading mark of a row with Fins under it: an Apex's round avatar, or a Thread's project tile (or, under its
- * project's header, the chevron itself), which turns into the fold's chevron under the pointer or focus.
+ * An Apex's avatar or a Thread's project tile turns into the fold control on hover or focus.
+ * Ordinary Threads under a project header put the control in the row menu instead.
  */
-export function ApexFold({ thread, open, label, children }: { thread: string; open: boolean; label: string; children: ReactNode }) {
+export function ApexFold({ thread, open, label, children }: { thread: string | undefined; open: boolean; label: string; children: ReactNode }) {
+  if (!thread) return <span role="img" aria-label={label} className="flex shrink-0 items-center justify-center">{children}</span>
   return (
     <span role="img" aria-label={label} className="relative flex min-h-[18px] min-w-[18px] shrink-0 items-center justify-center">
       <span data-apex-mark className="flex transition-opacity duration-100">{children}</span>
@@ -152,8 +155,8 @@ export function ApexFold({ thread, open, label, children }: { thread: string; op
   )
 }
 
-/** What a Thread with Fins under its project's header wears at rest in place of a mark: its fold's chevron. */
-export function FoldChevron({ open }: { open: boolean }) {
+/** A fold outside the project groups may have no project tile to stand in for it. */
+function FoldChevron({ open }: { open: boolean }) {
   return <ChevronRightIcon aria-hidden className={cn("size-3.5 text-faint", open && "rotate-90")} />
 }
 
@@ -248,8 +251,9 @@ export const ThreadRow = memo(function ThreadRow({
   const madeApex = useIsMadeApex(thread)
   const leads = useLeadsFins(thread)
   // Fins hang under an Apex and under any Thread that leads them; the avatar, the drop and the drag are an Apex's alone.
-  const withFins = madeApex || leads
   const allOpen = use(ApexesOpen)
+  const disclosure = finDisclosure(indent, madeApex, leads, allOpen)
+  const withFins = disclosure !== undefined
   const shownFins = useApexFins(thread, withFins)
   const fins = allOpen && withFins ? { ...shownFins, open: true } : shownFins
   // What a deliberate Apex holds, owes and queues: a few faint marks on its row, and its tip in words (design §33.4).
@@ -326,7 +330,11 @@ export const ThreadRow = memo(function ThreadRow({
   const markHarness = foldState
     ? (foldState.sessions.find((session) => session.status.kind === status.kind)?.harness ?? (folded ? foldRowHarness(folded.members[0]!) : ref.harness))
     : (liveProvider ?? ref.harness)
+  const waiting = useRailAcp(state => Boolean(acpForThread(state, ref)?.turnWait))
+  const archiveBlocked = archiveBlockedBy(status, fins.counts, waiting)
   const menu: ThreadMenuProps = {
+    finsOpen: disclosure === "menu" ? fins.open : undefined,
+    archiveBlocked,
     target,
     title,
     archived,
@@ -344,7 +352,7 @@ export const ThreadRow = memo(function ThreadRow({
   }
   // ⌘-click and ⇧-click pick the row instead of opening it (`rail-selection.ts`).
   const pickRow = useMemo(() => ({ key: ref.path, thread, target: nativeThreadTarget(ref) }), [ref, thread])
-  useEffect(() => offerPick(pickRow), [pickRow])
+  useEffect(() => offerPick({ ...pickRow, archiveBlocked, archived }), [pickRow, archiveBlocked, archived])
   const picked = useRailSelection((state) => state.picked.some((row) => row.key === ref.path))
   const quiet = status.kind === "idle" || (status.kind === "review" && !status.unread)
   // Marked to read again, a quiet row wears the unread sphere and a full title, as an answer not yet read does.
@@ -362,9 +370,9 @@ export const ThreadRow = memo(function ThreadRow({
   const mark = apexMark(unreadMark ? "unread" : ask && !twoLines ? "needs" : threadMarkState(status), ask && !twoLines ? finNeedsYou(ask.text) : statusLabel, fins.counts, waitingCount(status))
   const dot = <StatusDot state={mark.state} label={mark.label} fins={mark.fins === "dot"} />
   const projectMark = showFolder && ref.cwd && projectName ? <ProjectAvatar name={projectName} folder={project ?? ref.cwd} className="size-3.5" /> : null
-  const lead = withFins && thread ? (
-    <ApexFold thread={thread} open={fins.open} label={statusLabel}>
-      {madeApex ? <ApexAvatar project={apexProject} size={twoLines ? 22 : 16} /> : projectMark ? <span data-row-project className="flex opacity-85">{projectMark}</span> : <FoldChevron open={fins.open} />}
+  const lead = (disclosure === "mark" || disclosure === "fixed") && thread ? (
+    <ApexFold thread={disclosure === "fixed" ? undefined : thread} open={fins.open} label={statusLabel}>
+      {madeApex ? <ApexAvatar project={apexProject} size={twoLines ? 22 : 16} /> : projectMark ? <span data-row-project className="flex opacity-85">{projectMark}</span> : allOpen ? null : <FoldChevron open={fins.open} />}
     </ApexFold>
   ) : projectMark ? (
     <span data-row-project className="flex size-[18px] shrink-0 items-center justify-center opacity-85">
@@ -392,7 +400,10 @@ export const ThreadRow = memo(function ThreadRow({
         onPointerDown={(event) => {
           openedOnPress.current = false
           if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
-          if (event.target instanceof Element && event.target.closest("input, [data-tip-quiet]")) return
+          // A portaled menu press bubbles through this row too. Showing Fins must leave the selection alone.
+          if (event.target instanceof Element && (!event.currentTarget.contains(event.target) || event.target.closest("input, [data-tip-quiet]"))) return
+          // Let a long press reach the menu before a tap opens the Thread.
+          if (menu.finsOpen !== undefined && event.pointerType === "touch") return
           const shown = onScreenSession()
           openedOnPress.current = true
           open()
@@ -456,6 +467,8 @@ export const ThreadRow = memo(function ThreadRow({
         data-active={lit || undefined}
         data-picked={picked || undefined}
         aria-selected={picked || undefined}
+        aria-expanded={menu.finsOpen}
+        onPointerUp={menu.finsOpen === undefined ? undefined : keepFinMenuOpen}
         data-thread-row
         data-thread-id={thread}
         data-thread-handle={handle}
@@ -466,7 +479,7 @@ export const ThreadRow = memo(function ThreadRow({
         data-made-apex={madeApex || undefined}
         data-apex-drop={madeApex && thread ? thread : undefined}
         data-apex-dropping={dropping || undefined}
-        data-apex-open={withFins ? fins.open : undefined}
+        data-apex-open={withFins && !allOpen ? fins.open : undefined}
         data-fin-counts={fins.label}
         data-thread-purpose={setup ? "setup" : undefined}
         data-thread-worktree={branch}
@@ -499,6 +512,7 @@ export const ThreadRow = memo(function ThreadRow({
               >
                 {title}
               </span>
+              {archived ? <span className="shrink-0 text-label text-faint">Archived</span> : null}
               {twoLines ? end : null}
             </span>
             {twoLines ? <ApexLine project={apexProject} line={fins.line} ask={ask} /> : null}
@@ -515,6 +529,7 @@ export const ThreadRow = memo(function ThreadRow({
           className={cn("rail-row-actions", ROW_ACTIONS, twoLines && TWO_LINE_ACTIONS)}
           onClick={(event) => event.stopPropagation()}
         >
+          {thread && !archived ? <DoneButton thread={thread} title={title} done={work === "done"} /> : null}
           <ArchiveButton {...menu} />
           <ThreadActions {...menu} />
           <Detach path={ref.path} />

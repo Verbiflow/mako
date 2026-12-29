@@ -109,3 +109,12 @@ test("in a browser, the person's share calls are the account's routes", async ()
   assert.deepEqual(await answerShareCall(gateway, "mako:share-stop", [TOKEN]), share)
   assert.deepEqual(asked, [["GET", SHARES_PATH, undefined], ["POST", SHARES_PATH, { conversation: "conv-1" }], ["PATCH", sharePath(TOKEN), { audience: { kind: "emails", emails: ["ada@example.com"] } }], ["DELETE", sharePath(TOKEN), undefined]])
 })
+
+test("an output opens without reading a Thread or installing its history", async () => {
+  const output = { file: "report.html", revision: 4, bytes: 72, expiresAt: "2030-01-01T00:00:00Z" }
+  const asked = served(() => json(output))
+  const reader = new ShareReader({ origin: ORIGIN, token: TOKEN })
+  assert.deepEqual(await reader.open(), output)
+  assert.equal(reader.thread, undefined)
+  assert.deepEqual(asked.map(one => one.path), [sharedPath(TOKEN)])
+})

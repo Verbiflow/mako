@@ -9,7 +9,7 @@ import type { DesktopGitInput, DesktopGitSigner } from "./desktop-git.js"
 import { readArchive, tidyHistoryReads, type ArchiveSlice } from "./archive-reader.js"
 import type { ArchiveItem, ArchiveQuery, ArchiveResults, HistoryHeads, HistoryQuery, HistoryReceipt, HistoryResults, HistoryWrite } from "@mako/protocol/session-history"
 import type { WakeFacts } from "@mako/protocol/wake"
-import type { ShareAudience } from "@mako/protocol/shares"
+import type { OutputShareStart, ShareAudience } from "@mako/protocol/shares"
 import type { ApiKeyCreate } from "@mako/protocol/public-api"
 import { heavy } from "../base/heavy-packages.js"
 import type { DeviceCheckpoint, DeviceCheckpointAnswer, DeviceCheckpointList } from "@mako/protocol/device-checkpoints"
@@ -204,6 +204,7 @@ export interface CloudAccount {
   /** Where a cloud Thread's session records are kept, as this Mac's device reaches them. */
   threadRecords(threadId: string): Promise<RecordsLink>
   /** Where a device's session records are kept in the account (`CloudAccounts.deviceRecords`): this Mac's own, or another's to read. */
+  watchDisplay?: CloudAccounts["displays"]["add"]
   deviceRecords(deviceId: string): Promise<RecordsLink>
   /** Where a device's originals are kept in the account (`CloudAccounts.deviceOriginals`): its Sessions' records, whole. */
   deviceOriginals(deviceId: string): Promise<RecordsLink>
@@ -221,6 +222,9 @@ export interface CloudAccount {
   sendCloudCheckpointBundle?(checkpoint: Pick<MoveCheckpoint, "sha256" | "bytes">, file: string): Promise<{ sent: boolean }>
   keepCloudCheckpoint?(record: DeviceCheckpoint): Promise<DeviceCheckpointAnswer>
   /** What a Thread's turns make, kept by the account (`@mako/protocol/run-artifacts`): whether it keeps them, each file, each turn's manifest. */
+  outputHistory?: CloudAccounts["outputHistory"]
+  outputRead?: CloudAccounts["outputRead"]
+  outputKeep?: CloudAccounts["outputKeep"]
   artifactKeep?(thread: string, parent: string | undefined): Promise<ArtifactKeep>
   artifactBlob?(sha256: string, method: Parameters<ArtifactBlobRequest>[0], path: string, body?: ArtifactBlobBody): ReturnType<ArtifactBlobRequest>
   recordArtifacts?(manifest: ArtifactManifest): Promise<ArtifactRecordAnswer>
@@ -827,6 +831,7 @@ export function declareCloudAccountMethods(methods: MethodTable & Pick<HostMetho
   // Shared Threads (`@mako/protocol/shares`): the account's links, made and stopped by the person, from any device.
   methods.handle("mako:shares", () => cloud.shares())
   // What the conversation's turns made before now is the host's that runs it to keep (`mako:live-keep-made`), asked by the window.
+  methods.handle("mako:share-output", (start: OutputShareStart) => cloud.shareOutput(start))
   methods.handle("mako:share-thread", (conversation: string, audience?: ShareAudience) => cloud.shareThread(conversation, audience))
   methods.handle("mako:share-change", (token: string, audience: ShareAudience) => cloud.changeShare(token, audience))
   methods.handle("mako:share-stop", (token: string) => cloud.stopShare(token))
@@ -925,6 +930,7 @@ export function declareCloudAccountMethods(methods: MethodTable & Pick<HostMetho
     continueState: (session, op, options) => cloud.continueState(session, op, options),
     askContinue: (route, method, path, correlationId) => cloud.askContinue(route, method, path, correlationId),
     threadRecords: (threadId) => cloud.threadRecords(threadId),
+    watchDisplay: request => cloud.displays.add(request),
     deviceRecords: (deviceId) => cloud.deviceRecords(deviceId),
     deviceOriginals: (deviceId) => cloud.deviceOriginals(deviceId),
     readCheckpoint: (threadId, sha256, file) => cloud.readCheckpoint(threadId, sha256, file),
@@ -933,6 +939,9 @@ export function declareCloudAccountMethods(methods: MethodTable & Pick<HostMetho
     readDeviceCheckpoint: (sha256, file) => cloud.readDeviceCheckpoint(sha256, file),
     sendCloudCheckpointBundle: (checkpoint, file) => cloud.sendCloudCheckpointBundle(checkpoint, file),
     keepCloudCheckpoint: (record) => cloud.keepCloudCheckpoint(record),
+    outputHistory: (series) => cloud.outputHistory(series),
+    outputRead: (series, revision) => cloud.outputRead(series, revision),
+    outputKeep: (write) => cloud.outputKeep(write),
     artifactKeep: (thread, parent) => cloud.artifactKeep(thread, parent),
     artifactBlob: (sha256, method, path, body) => cloud.artifactBlob(sha256, method, path, body),
     recordArtifacts: (manifest) => cloud.recordArtifacts(manifest),
@@ -1057,6 +1066,7 @@ export function declareCloudAccountMethods(methods: MethodTable & Pick<HostMetho
       runs: (after) => cloud.automationRuns(after),
       claim: (input) => cloud.claimAutomationRun(input),
       decline: (input) => cloud.declineAutomationRun(input),
+      notebook: () => cloud.notebookAccount(),
       hook: (input) => cloud.automationHook(input),
       pulls: () => cloud.automationPulls(),
       reportPulls: (pulls) => cloud.reportAutomationPulls(pulls),

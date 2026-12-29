@@ -2228,6 +2228,80 @@ test("build output and copies of it never reach attribution, though Git doesn't 
   await w.tracker.close()
 })
 
+test("a mark for a different path leaves a named writer alone, but a competing call can still share the file", () => {
+  const evidence = new Evidence()
+  const change = { path: "/w/src/a", kind: "modify" as const, changedAt: 1000, root: "/w" }
+  const mark = (session: string, path: string) => evidence.mark({
+    session, thread: session, id: "edit", kind: "call", edge: "start", at: 950, checkout: "/w", named: [path],
+  })
+  mark("one", change.path)
+  const author = attribute(change, evidence)
+  assert.equal(author.certainty, "named")
+  evidence.takeReaches()
+  mark("two", "/w/src/b")
+  const other = evidence.takeReaches()
+  assert.ok(!other.some((reach) => reaches(reach, change, author)))
+  assert.ok(other.some((reach) => reaches(reach, change, null)))
+  mark("two", "/w/src")
+  assert.ok(evidence.takeReaches().some((reach) => reaches(reach, change, author)))
+  assert.equal(attribute(change, evidence).certainty, "ambiguous")
+})
+
+test("a report on another path leaves a named writer alone until the call changes its target", () => {
+  const evidence = new Evidence()
+  const change = { path: "/w/a", kind: "modify" as const, changedAt: 1000 }
+  evidence.mark({ session: "one", thread: "one", kind: "call", id: "first", edge: "start", at: 900, named: [change.path] })
+  const author = attribute(change, evidence)
+  assert.equal(author.certainty, "named")
+  evidence.takeReaches()
+  const report = (effect: ReportedEffect) => {
+    evidence.report({ session: "two", thread: "two", call: "second", startedAt: 950, status: "running", effects: [effect] })
+    return evidence.takeReaches()
+  }
+  const other = report({ kind: "modify", path: "/w/b" })
+  assert.ok(!other.some((reach) => reaches(reach, change, author)))
+  assert.ok(other.some((reach) => reaches(reach, change, null)))
+  assert.ok(report({ kind: "modify", path: change.path }).some((reach) => reaches(reach, change, author)))
+  assert.equal(attribute(change, evidence).certainty, "ambiguous")
+  assert.ok(report({ kind: "modify", path: "/w/b" }).some((reach) => reaches(reach, change, author)))
+  assert.deepEqual(attribute(change, evidence), author)
+  assert.ok(report({ kind: "command", command: "python3 generate.py" }).some((reach) => reaches(reach, change, author)))
+})
+
+test("a proven write still sees a second writer and both sides of a competing rename", () => {
+  const evidence = new Evidence()
+  const change = { path: "/w/b", from: "/w/a", kind: "rename" as const, changedAt: 1000 }
+  const report = (session: string, effect: ReportedEffect) =>
+    evidence.report({ session, thread: session, call: "move", startedAt: 950, status: "completed", effects: [effect] })
+  const move = { kind: "rename" as const, from: "/w/a", to: "/w/b" }
+  evidence.report({ session: "one", thread: "one", call: "move", startedAt: 950, status: "running", effects: [move] })
+  assert.equal(attribute(change, evidence).certainty, "ambiguous")
+  report("one", move)
+  const author = attribute(change, evidence)
+  assert.equal(author.certainty, "exact")
+  evidence.takeReaches()
+  report("two", { kind: "modify", path: "/w/c" })
+  assert.ok(!evidence.takeReaches().some((reach) => reaches(reach, change, author)))
+  report("two", { kind: "rename", from: "/w/a", to: "/w/c" })
+  assert.ok(evidence.takeReaches().some((reach) => reaches(reach, change, author)))
+  report("two", move)
+  assert.ok(evidence.takeReaches().some((reach) => reaches(reach, change, author)))
+  assert.equal(attribute(change, evidence).certainty, "ambiguous")
+})
+
+test("a late mark can time a reported write even when the mark names another file", () => {
+  const evidence = new Evidence()
+  const change = { path: "/w/a", kind: "modify" as const, changedAt: 1000, after: "written" }
+  evidence.mark({ session: "one", thread: "one", kind: "call", id: "first", edge: "start", at: 900, named: [change.path] })
+  evidence.report({ session: "two", thread: "two", call: "second", status: "completed", effects: [{ kind: "write", path: change.path, content: "written" }] })
+  const author = attribute(change, evidence)
+  assert.equal(author.certainty, "named")
+  evidence.takeReaches()
+  evidence.mark({ session: "two", thread: "two", kind: "call", id: "second", edge: "start", at: 950, named: ["/w/b"] })
+  assert.ok(evidence.takeReaches().some((reach) => reaches(reach, change, author)))
+  assert.equal(attribute(change, evidence).certainty, "exact")
+})
+
 test("attributing again only what new evidence reaches gives every change the author attributing all of them would", () => {
   // Random sessions mark turns, calls and background work, report effects
   // (exact bounds, detached work, refusals), run scripts and Mako writes;
@@ -2382,4 +2456,159 @@ test("counting a long renamed file chain yields between bounded indexed reads", 
     if (!store.closed) store.close()
     removeScratch(folder)
   }
+})
+
+for (const timing of ["early", "late"]) test(`unproven writes stay in the checkout when the report is ${timing}`, async (t) => {
+  const w = await world({ gone: "old\n", mixed: "base\n", failed: "initial\n", kept: "start\n" })
+  t.after(async () => {
+    await w.tracker.close()
+    removeScratch(w.project)
+    removeScratch(w.storage)
+  })
+  const path = (name: string) => join(w.repo, name)
+  w.mark("turn", "T1", "t1", "start")
+  w.clock.advance(500)
+  const startedAt = w.clock.now()
+  w.mark("call", "T1", "partial", "start", { turn: "t1", named: [path("gone"), path("failed"), path("kept")] })
+  w.mark("call", "T1", "write", "start", { turn: "t1", named: [path("mixed")] })
+  w.clock.advance(100)
+  const common = "A distinctive line that the failed call and the human edit have in common.\n"
+  const partial: ReportedCall = {
+    thread: "T1", session: "T1-session", turn: "t1", call: "partial", status: "failed", startedAt, endedAt: w.clock.now(),
+    effects: [
+      { kind: "delete", path: path("gone") },
+      { kind: "write", path: path("failed"), content: common + "wanted\n" },
+      { kind: "write", path: path("kept"), content: "agent\n" },
+    ],
+  }
+  const report = () => {
+    w.tracker.reported(partial)
+    w.report("T1", "write", [{ kind: "write", path: path("mixed"), content: "agent\n" }], startedAt)
+  }
+  if (timing === "early") report()
+  rmSync(path("gone"))
+  w.events.changed(path("gone"))
+  w.write("failed", common + "human\n")
+  w.write("kept", "agent\n")
+  w.write("mixed", "agent\n")
+  w.write("mixed", "agent\nhuman\n")
+  await w.tracker.settled()
+  if (timing === "late") report()
+  for (const call of ["partial", "write"]) w.mark("call", "T1", call, "end")
+  w.mark("turn", "T1", "t1", "end")
+  await w.tracker.settled()
+  const check = (view: JournalView) => {
+    const plan = partition(view, w.project, "T1")
+    assert.deepEqual(plan.files.map(file => file.path), ["kept"])
+    assert.deepEqual([...new Set(plan.uncertain.map(item => item.path))].sort(), ["failed", "gone", "mixed"])
+    const turn = turnChanges(view, "T1", "t1")
+    assert.deepEqual([turn.own.files, turn.maybe.files], [1, 3])
+  }
+  check(w.view)
+  w.clock.advance(15_000)
+  w.tracker.sweep()
+  await w.tracker.close()
+  const reopened = await w.open()
+  try {
+    await reopened.track({ id: "repo", path: w.repo, kind: "workspace" })
+    await reopened.settled()
+    check(storedView(reopened.store))
+    assert.deepEqual(await reopened.reconcile([partial]), { entries: 0, lines: 0 })
+    check(storedView(reopened.store))
+  } finally {
+    await reopened.close()
+  }
+})
+
+test("unproven deletes need matching hook hashes and editor saves outrank competing reports", () => {
+  const evidence = new Evidence()
+  const path = "/work/old"
+  const before = contentRef(Buffer.from("old body"))
+  const change = { path, kind: "delete", changedAt: 20, refs: { before, after: null } } as const
+  const report: ReportedCall = {
+    thread: "T1", session: "S1", call: "c1", status: "failed", startedAt: 10, endedAt: 20,
+    effects: [{ kind: "delete", path }],
+    exact: { start: 10, end: 20, files: [{ path, before, after: before }] },
+  }
+  evidence.report(report)
+  assert.equal(certainty(attribute(change, evidence)), "ambiguous")
+  const proven = { ...report, exact: { start: 10, end: 20, files: [{ path, before, after: null }] } }
+  evidence.report(proven)
+  assert.equal(certainty(attribute(change, evidence)), "exact:T1")
+  evidence.report({ ...proven, thread: "T2", session: "S2" })
+  assert.equal(certainty(attribute(change, evidence)), "ambiguous")
+  evidence.makoStart({ kind: "editor", paths: [path], operation: "remove" }, 20)
+  assert.deepEqual(attribute(change, evidence), { certainty: "person", via: "editor" })
+})
+
+test("duplicate bodies need unique file identities to pair renames", async (t) => {
+  const clock = new FakeClock()
+  const events = new FakeEventSource()
+  const fs = new FakeFileSystem(clock, events)
+  const storage = mkdtempSync(join(tmpdir(), "mako-attribution-renames-"))
+  const tracker = await LaptopTracker.open({ fs, events, clock, storage, device: "renames" })
+  t.after(async () => {
+    await tracker.close()
+    removeScratch(storage)
+  })
+  fs.write("/w/base", "base\n")
+  await tracker.track({ id: "repo", path: "/w", kind: "workspace" })
+  for (const name of ["one", "two", "three", "four"]) fs.write(`/w/${name}`, "same\n")
+  fs.write("/w/edit", "first\nsecond\nthird\n")
+  fs.write("/w/reused", "old contents\n")
+  await tracker.settled()
+  clock.advance(500)
+  fs.rename("/w/one", "/w/first")
+  fs.rename("/w/two", "/w/second")
+  // Copies have different file IDs. There is no way to choose between their two sources.
+  fs.write("/w/fourth", "same\n")
+  fs.write("/w/third", "same\n")
+  fs.remove("/w/three")
+  fs.remove("/w/four")
+  fs.rename("/w/edit", "/w/edited")
+  fs.write("/w/edited", "first\nsecond\nchanged\n")
+  // A file ID that reappears with unrelated contents could have been reused.
+  fs.rename("/w/reused", "/w/unrelated")
+  fs.write("/w/unrelated", "new contents\n")
+  await tracker.settled()
+  const moves = tracker.changes(0).filter(entry => entry.kind === "rename")
+  assert.deepEqual(moves.map(entry => [entry.from, entry.path]).sort(), [["edit", "edited"], ["one", "first"], ["two", "second"]])
+})
+
+test("a failed call cannot own a nearby save by timing and a reported write cannot own a deletion", () => {
+  const evidence = new Evidence()
+  const call = { session: "S1", thread: "T1", checkout: "/w", call: "c1", startedAt: 100 }
+  const path = "/w/src/a"
+  evidence.mark({ kind: "call", id: call.call, session: call.session, thread: call.thread, checkout: call.checkout, edge: "start", at: 100 })
+  evidence.report({ ...call, status: "failed", effects: [{ kind: "write", path, content: "wanted" }] })
+  const nearby = attribute({ kind: "modify", root: "/w", path: "/w/src/b", after: "person", changedAt: 100 }, evidence)
+  assert.equal(side(nearby, call.thread), "uncertain")
+  evidence.report({ ...call, status: "completed", effects: [{ kind: "write", path, content: "wanted" }] })
+  const deleted = attribute({ kind: "delete", path, after: null, changedAt: 100 }, evidence)
+  assert.equal(side(deleted, call.thread), "uncertain")
+})
+
+test("missing folders share one cache walk and keep deletions in observation order", async (t) => {
+  const clock = new FakeClock()
+  const events = new FakeEventSource()
+  // Deliver only the folder notifications and explicit leaves below.
+  const fs = new FakeFileSystem(clock, new FakeEventSource())
+  const storage = mkdtempSync(join(tmpdir(), "mako-missing-folders-"))
+  const tracker = await LaptopTracker.open({ fs, events, clock, storage, device: "folders" }, {})
+  t.after(async () => {
+    await tracker.close()
+    removeScratch(storage)
+  })
+  const paths = ["a/first", "a/sub/one", "a/sub/two", "ab/other", "A/other", "middle"]
+  for (const path of paths) fs.write(`/w/${path}`, path)
+  await tracker.track({ id: "w", path: "/w", kind: "attached" })
+  const stats = tracker.rootStates().get("w")!.stats
+  const walks = t.mock.method(stats, "keys")
+  for (const path of paths) fs.remove(`/w/${path}`)
+  for (const path of ["a\\sub", "middle", "a", "a/sub/one", "absent"]) events.changed(`/w/${path}`)
+  await tracker.settled()
+  const changes = tracker.changes(0)
+  assert.deepEqual(changes.map((change) => change.path), ["a/sub/one", "a/sub/two", "middle", "a/first"])
+  assert.ok(changes.every((change) => change.author.certainty === "person"))
+  assert.equal(walks.mock.callCount(), 1)
 })

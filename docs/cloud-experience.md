@@ -469,6 +469,13 @@ while it sleeps. So a Thread that keeps its artifacts copies what each turn made
 - **What**: the images a call returned (a browser's or computer use's screenshots), the files a call showed, made or
   wrote, images the answer attached or embedded, files its Fin reports name, and, for a branch with commits of its own,
   its diff against the default branch (cut at 1 MiB). Read from the turn's records the same way for every harness.
+- **Shown HTML pages** keep their usual single-file behavior. In a live conversation, choose **Review files for ZIP**
+  under a shown page to see the captured relative names and total size. **Save with run** adds exactly that version
+  as a folder artifact. Anyone with access to the run’s artifacts, including through existing or future Thread shares,
+  can download its ZIP or individual files. It creates no link and turns on neither sharing nor artifact storage.
+  The host checks the captured copy again before sending anything. A changed or missing member rejects the whole
+  bundle. A change to only a stylesheet gives a new version. Identical files use the account’s existing objects.
+  Extract the ZIP and open the HTML file named in the label. External resources still need their original servers.
 - **Which Threads**: API runs, by default. A shared Thread, from the moment it's shared (section 10). Any other Thread
   its person turns it on for. A Fin of either keeps its own,
   copied by the host that runs it as its turns end, so a Fin on another machine or a device keeps them too, and its
@@ -485,13 +492,16 @@ while it sleeps. So a Thread that keeps its artifacts copies what each turn made
 
 ## 10. Sharing a Thread
 
-A person shares a Thread with anyone by a link: they watch it live, read-only, with everything it made, until the
-person stops it (`@mako/protocol/shares`). Nobody signs in to watch, and nothing a viewer does reaches the Thread.
+A Thread link lets viewers follow messages, steps and saved results live until the owner stops sharing
+(`@mako/protocol/shares`). It gives no control over the Thread or the [device screen](screen-view.md).
 
-- **One action, the same words everywhere**: Share… in a Thread's menu on the desk, in a laptop's browser and on a
-  phone opens the same panel (`components/share`): one line saying what's shared, Create link (it copies the link too),
-  then Copy link and Stop sharing. A conversation has one live link; sharing it again gives the same one. Shares are
-  off until made, and offered on the desk once it's signed in to the account.
+- **Share Thread…** opens the same panel from the Thread menu on desktop, web and phone. The signed-in desktop
+  also offers Share in the live Thread header. In a browser, Copy private link copies the account's own Thread
+  address without changing access.
+- **Create link** copies the link too. Anyone with the link can watch without signing in unless the owner chooses
+  Only people you add. Send those people the link yourself. Each conversation has one live link. While editing
+  its audience, Save replaces Copy link until the change is saved or undone. If Mako cannot check the audience,
+  Try again reads the list without creating a share. A known link can still be stopped.
 - **What the viewer sees** (`web-client/share`, its own page and entry, `/s/<token>`): the desktop's transcript, as
   `AcpPanel` draws it, in a laptop's browser, and the phone's look on a phone, with new messages, steps and results as
   they come; what its turns made beside it (pictures and recordings shown, pages, files and the diff summary opened or

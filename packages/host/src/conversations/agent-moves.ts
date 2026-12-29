@@ -1,3 +1,4 @@
+import { accountHarness } from "./agent-tools.js"
 import { hostLog } from "../base/host-log.js"
 import type { AgentMoved, AgentNotMoved, AgentsMoved, AgentsMoveInput, AgentsMoveResult } from "../contracts/agent-tools.js"
 import { errorMessage } from "../base/error-message.js"
@@ -58,6 +59,7 @@ export class AgentMoves {
   private readonly deliveries: FinDeliveries
   private readonly reports: FinReports
   /** Each move by its op: a repeat joins it, or answers what it became. */
+  private readonly accountMoves = new Map<string, Promise<AgentMoved | AgentRefused>>()
   private readonly moveOps = new Map<string, Promise<AgentsMoveResult>>()
 
   constructor(parts: AgentMovesParts) {
@@ -116,11 +118,6 @@ export class AgentMoves {
     // Owned from here, before anything is waited for: a Stop, a stop of the Fin or a turn that comes meanwhile declines it.
     const edges = input.all ? this.store()!.edges().children(apex.thread) : [named].flatMap((edge) => edge ?? [])
     const intents = new Map(edges.map((edge) => [edge.child, this.intentOf(edge)]))
-    const limit = await this.models.limitOf(input.harness)
-    if (limit) {
-      const instead = limit.instead ? ` ${limit.instead}, another ${this.deps.harnessLabel(input.harness)} account, has room: the person can switch to it in Settings › Accounts.` : ""
-      return refuse(op, "limited", `${this.models.spentWords(input.harness, limit)}, so a ${FIN_WORD} moved there would stop at once.${instead} Name another harness, or move it after the reset.`)
-    }
     if (!input.all) {
       const edge = edges[0]
       if (!edge) return unknownFin(input.child!)
@@ -156,7 +153,7 @@ export class AgentMoves {
     // An API run's tree moves a Fin only where a start of it could go now: a place its key names that accepts API runs.
     const unreachable = edge.placed ? await this.callers.apiRunRefusal(edge.child, edge.placed.target) : undefined
     if (unreachable) return { refused: "place-unavailable", why: `${edge.name} doesn't move: ${unreachable} It stays as it is; agents_stop stops it.` }
-    const one = { ...input }
+    const one = { ...input, harness: accountHarness(input.harness, input.account) }
     delete one.all
     const answer = await this.placed.askPlace<AgentsMoved>(apex, edge, "mako:agents-move", { ...one, child: edge.child }, "move")
     if ("refused" in answer) return answer
@@ -172,6 +169,25 @@ export class AgentMoves {
   }
 
   private async moveOne(apex: Apex, edge: ThreadParent, input: AgentsMoveInput, op: string, wanted: () => boolean): Promise<AgentMoved | AgentRefused> {
+    const conversation = this.index.conversationOf(edge.child)
+    if (conversation && this.accountMoves.has(conversation))
+      return { refused: "conflict", why: `${edge.name} is changing accounts. Wait for that move to finish first.` }
+    const moving = this.applyMove(apex, edge, input, op, wanted)
+    if (!conversation || input.account === undefined) return moving
+    // A send can arrive while the account and catalog are still being checked, before continueOn owns admission.
+    this.accountMoves.set(conversation, moving)
+    try {
+      return await moving
+    } finally {
+      this.accountMoves.delete(conversation)
+    }
+  }
+
+  pendingAccount(conversation: string) {
+    return this.accountMoves.get(conversation)
+  }
+
+  private async applyMove(apex: Apex, edge: ThreadParent, input: AgentsMoveInput, op: string, wanted: () => boolean): Promise<AgentMoved | AgentRefused> {
     const { name } = edge
     if (edge.placed) return this.moveAway(apex, edge, input)
     // A Fin of an API run's tree here, asked by its lead here or on another device: its key must still reach this device.
@@ -188,38 +204,75 @@ export class AgentMoves {
     const from = session.harness
     const label = this.deps.harnessLabel(input.harness)
     const retunes = input.model !== undefined || input.reasoning !== undefined || input.fast !== undefined
-    if (from === input.harness && !retunes) return { child: edge.child, name, from, harness: from, state: "here", hears: `${name} is on ${label} already.` }
-    if (from === input.harness) return this.retune(apex, edge, conversation, input, op, wanted)
+    const same = from === input.harness
+    const pinned = same ? this.deps.live.pinnedAccount(conversation, from) : undefined
+    const account = input.account ?? pinned
+    // A request naming only the current harness has no launch to admit.
+    if (same && !retunes && input.account === undefined) return { child: edge.child, name, from, harness: from, state: "here", hears: `${name} is on ${label} already.` }
+    const checkedModel = input.model ?? (same && !retunes ? session.settings?.model : undefined)
+    if (account !== undefined) {
+      const chosen = await this.models.accountFor(input.harness, account, checkedModel)
+      if ("refused" in chosen) return chosen
+      if (chosen.account !== account) return { refused: "unavailable", why: "Name the account where the Fin runs." }
+    } else {
+      const limit = await this.models.limitOf(input.harness)
+      if (limit) {
+        const instead = limit.instead ? ` ${limit.instead}, another ${this.deps.harnessLabel(input.harness)} account, has room: the person can switch to it in Settings › Accounts.` : ""
+        return { refused: "limited", why: `${this.models.spentWords(input.harness, limit)}, so a ${FIN_WORD} moved there would stop at once.${instead} Name another harness, or move it after the reset.` }
+      }
+    }
+    const changing = input.account !== undefined && input.account !== pinned
+    if (same && !retunes && !changing) return { child: edge.child, name, from, harness: from, state: "here", hears: `${name} is already on the chosen ${label} account.` }
     if (this.states.inTurn(conversation)) return { refused: "conflict", why: `${name} is at work on ${this.deps.harnessLabel(from)}: it can move once its turn ends, or agents_stop stops it now.` }
+    const asked = { harness: input.harness, ...(session.cwd && { cwd: session.cwd }), ...(account && { account }) }
     const own = this.states.tierOf(apex)
     const allowed = childAccess(own, edge.asked.access) ?? own
-    const asked = { harness: input.harness, ...(session.cwd && { cwd: session.cwd }) }
-    const fit = await this.models.fitAccess(apex, input.harness, allowed, own, asked, undefined)
+    const fit = same ? { tier: allowed } : await this.models.fitAccess(apex, input.harness, allowed, own, asked, undefined)
     if ("refused" in fit) return { refused: "access", why: fit.refused }
-    const mode = childMode(this.deps.modes(input.harness), fit.tier)
-    if (!mode) return { refused: "access", why: `${label} runs on ${offered(this.deps.modes(input.harness))}, each above ${fit.tier}, the most this ${FIN_WORD} may have. Move it to another harness.` }
-    const decided = await this.models.tuningOf(apex, input.harness, { ...asked, ...(input.model && { model: input.model }), ...(input.reasoning && { reasoning: input.reasoning }), ...(input.fast !== undefined && { fast: input.fast }) })
+    const mode = same ? undefined : childMode(this.deps.modes(input.harness), fit.tier)
+    if (!same && !mode) return { refused: "access", why: `${label} runs on ${offered(this.deps.modes(input.harness))}, each above ${fit.tier}, the most this ${FIN_WORD} may have. Move it to another harness.` }
+    const decided = same && !retunes
+      ? { settings: session.settings, source: edge.tuned?.source ?? "harness", note: undefined }
+      : await this.models.tuningOf(apex, input.harness, { ...input, ...asked })
     if ("refused" in decided) return { refused: "unknown-model", why: decided.refused }
+    if (same && retunes && !decided.settings) return { refused: "unknown-model", why: `${label} offers no model choice to change ${name} to.` }
+    if (account !== undefined && decided.settings?.model && decided.settings.model !== checkedModel) {
+      const resolved = await this.models.accountFor(input.harness, account, decided.settings.model)
+      if ("refused" in resolved) return resolved
+    }
     const moveId = namedUuid(`${op}\n${edge.child}`)
-    const note = [fit.note, decided.note].filter(Boolean).join(" ")
+    const note = ["note" in fit && fit.note, decided.note].filter(Boolean).join(" ")
     let snapshot: LiveSnapshot | undefined
     try {
-      snapshot = await this.deps.continueOn(conversation, { kind: "move", move: { id: moveId, to: { harness: input.harness, modeId: mode.id, ...(decided.settings && { tuning: decided.settings }) } } }, { kind: "agent", session: SessionIdSchema.parse(apex.session) }, wanted)
+      snapshot = await this.deps.continueOn(conversation, { kind: "move", move: { id: moveId, to: { harness: input.harness, ...(mode && { modeId: mode.id }), ...(changing && { account: input.account }), ...(decided.settings && { tuning: decided.settings }) } } }, { kind: "agent", session: SessionIdSchema.parse(apex.session) }, wanted)
     } catch (error) {
       return { refused: "unavailable", why: `${name} stayed on ${this.deps.harnessLabel(from)}: ${errorMessage({ error })}` }
     }
     if (!snapshot) return { refused: "conflict", why: `${name} stayed on ${this.deps.harnessLabel(from)}: a Stop or a turn came before it moved. Ask again to move it.` }
     const waiting = snapshot.requests.filter((request) => request.status === "queued" || holdOf(request)?.kind === "retry" || holdOf(request)?.kind === "sign-in").length
-    const settled = this.deps.live.switchSettled(moveId)
-    const landed = (at: ContextTransfer) => {
-      if (at.state.kind !== "accepted") return
-      const moved = this.store()!.moveEdge(edge.child, { harness: input.harness, access: mode.tier, ...(input.model && { model: input.model }), ...(input.reasoning && { reasoning: input.reasoning }), ...(input.fast !== undefined && { fast: input.fast }) }, { source: decided.source, ...(note && { note }) })
+    const landed = (at?: ContextTransfer) => {
+      if (at && at.state.kind !== "accepted") return
+      if (same && !retunes) {
+        this.rows.forget(edge.parent)
+        this.rows.childMoved(edge, false)
+        return
+      }
+      const moved = this.store()!.moveEdge(edge.child, { harness: input.harness, access: mode?.tier ?? allowed, ...(input.model && { model: input.model }), ...(input.reasoning && { reasoning: input.reasoning }), ...(input.fast !== undefined && { fast: input.fast }) }, { source: decided.source, ...(note && { note }) })
       hostLog("agents", "moved", { op, child: edge.child, from, to: input.harness })
       this.rows.forget(edge.parent)
       // Its Apex moved it on: it goes on there from the move's context, past what it asked here.
-      this.reports.setAside(moved ?? edge, this.store()!.openReportAsks(edge.child), "moved", { after: moveId })
+      if (!same) this.reports.setAside(moved ?? edge, this.store()!.openReportAsks(edge.child), "moved", { after: moveId })
       this.rows.childMoved(moved ?? edge, false)
     }
+    const runsOn = decided.settings?.model
+    if (same && !snapshot.control?.transfers.some((transfer) => transfer.input.id === moveId)) {
+      landed()
+      return {
+        child: edge.child, name, from, harness: from, state: "moved", ...(runsOn && { runsOn }), ...(note && { note }),
+        hears: `${name} stays in its ${label} session and runs on ${runsOn ?? "the new choice"} from its next turn.`,
+      }
+    }
+    const settled = this.deps.live.switchSettled(moveId)
     const outcome = await settledWithin(settled, MOVE_WAIT_MS)
     if (outcome?.state.kind === "failed" || outcome?.state.kind === "uncertain")
       return { refused: "unavailable", why: `${name} stayed on ${this.deps.harnessLabel(from)}: ${outcome.state.error}` }
@@ -232,38 +285,6 @@ export class AgentMoves {
     const hears = stopped ? `${name} stays stopped: nothing runs until you message it, and what its stop paused goes there then.`
       : waiting ? `${name} takes what waited for it there now, with its whole conversation.`
         : `${name} runs nothing until your next message, which goes there with its whole conversation.`
-    const runsOn = decided.settings?.model
     return { child: edge.child, name, from, harness: input.harness, state: outcome ? "moved" : "moving", ...(runsOn && { runsOn }), ...(note && { note }), hears }
-  }
-
-  /**
-   * `agents_move` to the harness a Fin is on, naming a model, reasoning or fast: it stays in its session there and runs
-   * on that from its next turn (`LiveConversations.moveOn`'s retune), the choice held to the harness's catalog as a
-   * start's is. Its edge says what it runs on now.
-   */
-  private async retune(apex: Apex, edge: ThreadParent, conversation: string, input: AgentsMoveInput, op: string, wanted: () => boolean): Promise<AgentMoved | AgentRefused> {
-    const { name } = edge
-    const harness = input.harness
-    const label = this.deps.harnessLabel(harness)
-    const cwd = this.deps.live.session(conversation)?.cwd
-    const decided = await this.models.tuningOf(apex, harness, { ...(cwd && { cwd }), ...(input.model && { model: input.model }), ...(input.reasoning && { reasoning: input.reasoning }), ...(input.fast !== undefined && { fast: input.fast }) })
-    if ("refused" in decided) return { refused: "unknown-model", why: decided.refused }
-    if (!decided.settings) return { refused: "unknown-model", why: `${label} offers no model choice to change ${name} to.` }
-    const moveId = namedUuid(`${op}\n${edge.child}`)
-    try {
-      const snapshot = await this.deps.continueOn(conversation, { kind: "move", move: { id: moveId, to: { harness, tuning: decided.settings } } }, { kind: "agent", session: SessionIdSchema.parse(apex.session) }, wanted)
-      if (!snapshot) return { refused: "conflict", why: `${name} stays as it was: a Stop or a turn came before it changed. Ask again once its turn ends.` }
-    } catch (error) {
-      return { refused: "unavailable", why: `${name} stays as it was on ${label}: ${errorMessage({ error })}` }
-    }
-    const moved = this.store()!.moveEdge(edge.child, { harness, ...(edge.asked.access && { access: edge.asked.access }), ...(input.model && { model: input.model }), ...(input.reasoning && { reasoning: input.reasoning }), ...(input.fast !== undefined && { fast: input.fast }) }, { source: decided.source, ...(decided.note && { note: decided.note }) })
-    hostLog("agents", "retuned", { op, child: edge.child, harness, model: decided.settings.model ?? "" })
-    this.rows.forget(edge.parent)
-    this.rows.childMoved(moved ?? edge, false)
-    const runsOn = decided.settings.model
-    return {
-      child: edge.child, name, from: harness, harness, state: "moved", ...(runsOn && { runsOn }), ...(decided.note && { note: decided.note }),
-      hears: `${name} stays in its ${label} session and runs on ${runsOn ?? "the new choice"} from its next turn.`,
-    }
   }
 }

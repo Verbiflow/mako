@@ -20,7 +20,7 @@ const TextArg = z.string()
 
 /** What `mako:commit-attribution-set` is given, as the stand-in host reads it back. */
 const CommitAttributionSet = z.object({ on: z.boolean() })
-const RetentionSet = z.object({ mode: z.string(), days: z.number(), kept: z.array(z.string()) })
+const RetentionSet = z.object({ kind: z.literal("days"), days: z.number() }).strict()
 
 /** `thread`: Rename, Archive and Restore through the host calls the app's menu makes, asking below full access. */
 const agent = (session: string) => ({ kind: "agent" as const, session })
@@ -371,7 +371,7 @@ assert.deepEqual({ ...settingsInput(["settings", "read", "--key", "k"]) }, { act
   const nothingKept: string[] = []
   let retention = { mode: "preview", days: 7, kept: nothingKept }
   handlers.set("mako:worktree-retention", () => ({ settings: retention }))
-  handlers.set("mako:worktree-retention-set", (args) => { retention = RetentionSet.parse(args[0]); return { settings: retention } })
+  handlers.set("mako:worktree-retention-set", (args) => { retention = { ...retention, days: RetentionSet.parse(args[0]).days }; return { settings: retention } })
   assert.deepEqual(await tool.call(agent("s-mine"), { action: "set", setting: "hot-days", value: "14", clientKey: "kd" }), { outcome: "set", setting: "hot-days", value: "14" })
   assert.equal(retention.days, 14)
   assert.equal(await tool.call(agent("s-mine"), { action: "set", setting: "hot-days", value: "5", clientKey: "kd5" }).then((answer) => "refused" in answer && answer.refused), "bad-value")

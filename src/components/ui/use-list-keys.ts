@@ -28,8 +28,6 @@ interface ListKeys {
   search?: RefObject<HTMLInputElement | null>
   /** Number keys pick a view, 1 the first. */
   views?: { count: number; pick: (index: number) => void }
-  /** `x` checks or unchecks the selected row. */
-  onCheck?: (key: string) => void
   /**
    * A page's own keys, asked first with the selected row; true when it took the key. Asked for keys typed in a field
    * too (`typing`), where only Escape goes on to the list's own.
@@ -78,6 +76,7 @@ export function useListKeys(keys: ListKeys): void {
     if (!row || active === row) return
     const resting = !active || active === document.body || (root?.contains(active) && !active.matches(TYPING) && active.closest("[data-list-row]") !== null)
     // Opening, it takes focus from whatever the page now covers (a composer, a rail row).
+    if (active?.matches("[data-list-check]")) return
     if (resting || (!focused.current && !root?.contains(active))) row.focus({ preventScroll: true })
     focused.current = true
   }, [keys.enabled, keys.selected, keys.root])
@@ -85,11 +84,13 @@ export function useListKeys(keys: ListKeys): void {
   useEffect(() => {
     if (!keys.enabled) return
     const onKey = (event: KeyboardEvent) => {
-      const { root, onSelect, onOpen, onBack, search, views, onCheck, onKey: own } = current.current
+      const { root, onSelect, onOpen, onBack, search, views, onKey: own } = current.current
       let { selected } = current.current
       if (event.defaultPrevented || event.isComposing) return
       if (document.querySelector("[role=dialog], [role=menu], [role=listbox][data-state=open]")) return
       const target = event.target instanceof HTMLElement ? event.target : null
+      // The bulk action has its own keyboard controls. A shortcut here must never answer the Inbox row behind it.
+      if (target?.closest("[data-list-bulk]")) return
       // Keys pressed elsewhere (the rail, another pane's field) aren't the list's, but Escape outside a field still goes back.
       if (target && target !== document.body && !root.current?.contains(target)) {
         if (event.key === "Escape" && onBack && !target.matches(TYPING) && !event.metaKey && !event.ctrlKey && !event.altKey) {
@@ -100,7 +101,12 @@ export function useListKeys(keys: ListKeys): void {
       }
       const typing = Boolean(target?.matches(TYPING))
       // A row focused another way (Tab, a click on it) is the selected one.
-      const focusedRow = target?.matches("[data-list-row]") ? target.dataset.listRow : undefined
+      const focusedRow = target?.matches("[data-list-row],[data-list-check]") ? target.closest<HTMLElement>("[data-list-row]")?.dataset.listRow : undefined
+      if (target?.matches("[data-list-check]") && event.key === "Enter" && !event.ctrlKey && !event.metaKey && !event.altKey && focusedRow) {
+        event.preventDefault()
+        onOpen?.(focusedRow)
+        return
+      }
       if (focusedRow !== undefined && focusedRow !== selected) {
         selected = focusedRow
         onSelect(focusedRow)
@@ -145,9 +151,6 @@ export function useListKeys(keys: ListKeys): void {
       } else if (views && /^[1-9]$/.test(event.key) && Number(event.key) <= views.count) {
         event.preventDefault()
         views.pick(Number(event.key) - 1)
-      } else if (event.key === "x" && selected !== undefined && onCheck) {
-        event.preventDefault()
-        onCheck(selected)
       }
     }
     // Ahead of the conversation's own keys: the page covers it, so its Escape and the rest are the page's.

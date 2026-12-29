@@ -1,6 +1,7 @@
-import { startTransition, useEffect, useId, useState } from "react"
+import { startTransition, useEffect, useId, useRef, useState } from "react"
 import type { Root } from "hast"
 import { requestProse, cancelProse } from "@/lib/prose-parser-client"
+import { growingTable } from "@/lib/growing-table"
 import { startsWithText } from "@/lib/text-head"
 
 /**
@@ -18,10 +19,15 @@ export function useParsedProse(text: string, streaming: boolean) {
   const [failed, setFailed] = useState(false)
   const enabled = streaming && text.length >= OFF_THREAD_CHARS && !failed
   if (!enabled && result) setResult(null)
+  // Read the last committed tree without asking for a parse every time a reply arrives.
+  const previous = useRef(result)
+  useEffect(() => { previous.current = result }, [result])
   useEffect(() => () => cancelProse(owner), [owner, enabled])
   useEffect(() => {
     if (!enabled) return
-    return requestProse(owner, text, (tree) => {
+    const delta = growingTable(previous.current, text)
+    requestProse(owner, delta?.text ?? text, (reply) => {
+      const tree = delta && reply ? delta.join(reply) : reply
       if (tree) setResult({ text, tree })
       else setFailed(true)
     })

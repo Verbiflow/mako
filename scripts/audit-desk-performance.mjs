@@ -49,7 +49,7 @@ import { parseArgs } from "node:util"
  * - windows (not run unless named): what one more desk window costs each process: a hidden 1600×1000 agent view, a
  *   second window with a renderer of its own, and a second window `window.open` made, which shares the first's.
  * - motion (not run unless named): a working Apex's animations, what they cost the GPU process and the renderer in a
- *   window shown on screen without focus, then with every animation paused; and what else woke the page meanwhile.
+ *   window shown on screen with emulated focus, then with every animation paused; and what else woke the page meanwhile.
  * - appearance (not run unless named): a change of palette on the working Apex's long transcript, as Settings or an
  *   agent makes one: React's commits, the style recalculations and layouts it took and their time, and the click to the
  *   first task after the frame that paints it; each palette in turn and back to Mako's, light and dark.
@@ -495,6 +495,20 @@ async function openLong(turns = LONG_TURNS, { shown = false, query = LONG_QUERY,
   await desk.settled()
   await wait(1_500)
   return desk
+}
+
+// Exercise actual renderer focus changes without taking the person's keyboard away from their app.
+async function checkApexMotion(desk) {
+  const focus = (enabled) => desk.send("Emulation.setFocusEmulationEnabled", { enabled })
+  const running = () => desk.evaluate(`document.getAnimations().filter(a => a.playState === "running" &&
+    a.effect.target.closest('[data-shiver], .live-mark[data-kind="fin"]') && /^(live-mark-|shimmer-|shiver-bar-)/.test(a.animationName)).length`)
+  await focus(true)
+  const active = await running()
+  assert.ok(active > 0, "The focused Apex has work in motion")
+  await focus(false)
+  assert.equal(await running(), 0, "The visible Apex rests on blur")
+  await focus(true)
+  assert.ok(await running() > 0, "The Apex moves again on focus")
 }
 
 async function streamPhase(away) {
@@ -1261,8 +1275,8 @@ const PHASES = {
   },
 
   /**
-   * What the working Apex's motion costs while the person looks at it: the window shown on screen without focus, as
-   * `gpu` shows it, read three times for ten seconds, then once with every animation paused. A minute on screen.
+   * What the working Apex's motion costs while the person looks at it: the window shown on screen with emulated focus,
+   * read three times for ten seconds, then once with every animation paused. A minute on screen.
    */
   async motion() {
     const { app } = await import("electron")
@@ -1288,6 +1302,7 @@ const PHASES = {
       const page = await desk.evaluate("(() => { const running = document.getAnimations().filter((each) => each.playState === 'running'); return { visibility: document.visibilityState, animations: running.length, running: [...new Set(running.map((each) => each.animationName || each.id || each.constructor.name))], firedPerS: Object.fromEntries(Object.entries(window.__perf.snapshot().fired).map(([name, count]) => [name, count / 10])) } })()")
       return { gpuCore: core("gpu"), gpuWakesPerS: after.gpu.idleWakeupsPerSecond, rendererCore: core("renderer"), rendererTaskMsPerS: round(((styled.TaskDuration - style.TaskDuration) * 1000) / 10), styleCount: styled.RecalcStyleCount - style.RecalcStyleCount, ...page }
     }
+    await checkApexMotion(desk)
     const shown = []
     for (let each = 0; each < 3; each += 1) shown.push(await read())
     // With the Apex's answer streaming, a batch every 50 ms, the way a working agent's marks and rows are seen: the

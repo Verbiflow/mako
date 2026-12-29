@@ -1,13 +1,14 @@
 import { useLayoutEffect, useRef, type ComponentProps, type ReactNode, type RefObject } from "react"
 import { ChevronDownIcon, SearchIcon } from "lucide-react"
 import { Collapse } from "@/components/ui/collapse"
+import { CheckCell, type ListCheck } from "./list-bulk"
 import { Keys } from "@/components/ui/kit"
 import { HOVER_ROW, RowActions } from "@/components/ui/row-actions"
 import { cn } from "@/lib/utils"
 
 /*
  * The list pages' one grammar (the Inbox, Automations, pull requests): a page whose title, summary and toolbar sit in
- * the content's own centred column and stay as it scrolls; sections under a quiet header that folds; rows of one
+ * the same column beside the rail and stay as it scrolls; sections under a quiet header that folds; rows of one
  * height, told apart by a fill (`--fill-hover` under the pointer, `--fill-selected` for the keyboard's row) and never
  * a box. Optional cells hide by the list's own width (`@container/list`), not the window's. `useListKeys` gives every
  * page the same keys.
@@ -21,6 +22,7 @@ export const ROW_AGE = "tabular w-10 shrink-0 text-right text-label text-faint"
 /** The page: a scroller whose column holds the sticky header (title, summary, toolbar) and the list under it. */
 export function ListPage({
   title,
+  bulk,
   summary,
   summaryTone = "faint",
   actions,
@@ -31,6 +33,7 @@ export function ListPage({
   ...props
 }: Omit<ComponentProps<"div">, "title"> & {
   title: ReactNode
+  bulk?: ReactNode
   summary?: ReactNode
   summaryTone?: "faint" | "attention"
   /** Beside the title, at the column's right edge: New, a menu. */
@@ -54,14 +57,15 @@ export function ListPage({
   }, [])
   return (
     <div ref={scrollRef} data-list-scroller className={cn("min-h-0 flex-1 overflow-y-auto overscroll-contain", className)} {...props}>
-      <div className="@container/list mx-auto flex w-full max-w-[760px] flex-col px-6 pb-16">
+      <div className="@container/list flex w-full max-w-[1280px] flex-col px-[clamp(0.5rem,calc(2vw_-_0.5rem),1.5rem)] pb-16">
         <header ref={header} data-list-header className="sticky top-0 z-10 flex flex-col bg-surface pt-4 pb-1">
           <div className="flex min-h-8 items-center gap-3 px-2">
             <h1 className="min-w-0 flex-1 truncate text-title font-semibold text-foreground">{title}</h1>
             {actions}
           </div>
+          {bulk}
           {summary ? (
-            <p data-list-summary className={cn("px-2 text-label", summaryTone === "attention" ? "text-attention" : "text-faint")}>
+            <p data-list-summary className={cn("px-2 text-label", bulk && "flex min-h-7 items-center [[data-list-bulk]+&]:hidden", summaryTone === "attention" ? "text-attention" : "text-faint")}>
               {summary}
             </p>
           ) : null}
@@ -76,7 +80,7 @@ export function ListPage({
 /** The row under the title: view chips on the left, search and the page's controls on the right. */
 export function ListToolbar({ className, children, ...props }: ComponentProps<"div">) {
   return (
-    <div data-list-toolbar className={cn("flex min-h-11 items-center gap-1", className)} {...props}>
+    <div data-list-toolbar className={cn("flex min-h-11 flex-wrap items-center gap-1 py-2", className)} {...props}>
       {children}
     </div>
   )
@@ -119,7 +123,7 @@ export function ViewChips<V extends string>({ views, value, onChange, label = "S
 /** The page's search: a quiet field, filled only under the pointer or while typing; `/` reaches it. */
 export function ListSearch({ ref, className, ...props }: ComponentProps<"input">) {
   return (
-    <label className={cn("ml-auto flex h-7 w-52 min-w-0 items-center gap-1.5 px-2 text-faint transition-colors duration-100 hover:bg-fill-hover focus-within:bg-fill-hover", className)}>
+    <label className={cn("flex h-7 w-full @lg/list:ml-auto @lg/list:w-52 min-w-0 items-center gap-1.5 px-2 text-faint transition-colors duration-100 hover:bg-fill-hover focus-within:bg-fill-hover", className)}>
       <SearchIcon aria-hidden className="size-3.5 shrink-0" />
       <input ref={ref} type="text" spellCheck={false} className="min-w-0 flex-1 bg-transparent text-label text-foreground placeholder:text-faint focus:outline-none" {...props} />
       <Keys keys={["/"]} />
@@ -181,12 +185,13 @@ export function ListSection({
  * it), so Enter and the row's own keys reach it. `rowKey` names it for the walk and for the store that keeps it.
  */
 export function ListRow({
+  check,
   rowKey,
   selected,
   className,
   children,
   ...props
-}: ComponentProps<"div"> & { rowKey: string; selected: boolean }) {
+}: ComponentProps<"div"> & { rowKey: string; selected: boolean; check?: ListCheck }) {
   return (
     <div
       data-list-row={rowKey}
@@ -196,6 +201,7 @@ export function ListRow({
       className={cn(HOVER_ROW, "group/row flex h-10 min-w-0 cursor-default items-center gap-2.5 px-2 outline-none", className)}
       {...props}
     >
+      {check && <CheckCell {...check} />}
       {children}
     </div>
   )

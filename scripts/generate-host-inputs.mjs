@@ -141,7 +141,9 @@ function schema(type, stack = new Set()) {
     throw new Error(
       `Function cannot cross host wire: ${checker.typeToString(type)}`
     )
-  return `z.object({${properties
+  // Dropping a misspelled destination would turn a pinned start into automatic placement.
+  const object = type.getSymbol()?.name === "AgentsStartInput" ? "strictObject" : "object"
+  return `z.${object}({${properties
     .map((property) => {
       const value = checker.getTypeOfSymbolAtLocation(
         property,

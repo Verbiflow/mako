@@ -1,8 +1,10 @@
+import { inTidyInbox } from "@/lib/tidy-selection"
+import type { TidyProposal } from "@mako/host/contracts/tidy"
 import { STARTED_IT } from "@mako/host/contracts/agents"
 import type { ArchivedThread, ListedSession, ListedState, QuietWhy } from "@mako/protocol/thread-listing"
 import type { WaitingMessage } from "@mako/protocol/waiting"
 import type { WaitingFor } from "@mako/protocol/attention"
-import type { WorkStatus } from "@mako/host/contracts/thread-marks"
+import { markOwner, type WorkStatus } from "@mako/host/contracts/thread-marks"
 import { CLOUD_FOLDER_WHERE, listedOwner, listedPromptedAt, listedSummary, type ListedApex, type ListedOwner } from "@mako/host/contracts/listed-conversations"
 import { byLastWorked, openingChoice, sessionStanding, staleTarget, type OpenedBy, type SessionFacts } from "@mako/host/contracts/session-choice"
 import type { LiveSummary } from "@mako/host/contracts/live-conversations"
@@ -58,6 +60,7 @@ export interface WebThread {
    */
   projectFolder?: string
   /** Where its work stands, as its owner keeps it (`ReportedSession.workStatus`), and since when (ms). */
+  tidy?: TidyProposal
   workStatus?: WorkStatus
   workStatusAt?: number
   /** The person marked it to read again, on any device (`ReportedSession.markedUnread`). */
@@ -204,8 +207,7 @@ function fold(id: string, sessions: WebSession[], archived?: ArchivedThread): We
   const places = new Set<string>()
   const projects = new Set<string>()
   const folders = new Set<string>()
-  // The marks are the Thread's, kept by its owner and said on each of its rows: any row that says one speaks for it.
-  let marked: Pick<WebThread, "workStatus" | "workStatusAt" | "markedUnread"> = {}
+  let marked: ListedSession | null | undefined
   for (const session of sessions) {
     const own = archived ? "idle" : standingOf(session.row.state, session.quietSince !== undefined, session.row.move !== undefined)
     if (STANDING_ORDER[own] < STANDING_ORDER[standing]) standing = own
@@ -221,8 +223,7 @@ function fold(id: string, sessions: WebSession[], archived?: ArchivedThread): We
     if (project) projects.add(project)
     const folder = session.row.project?.folder ?? session.row.folder
     if (folder) folders.add(folder)
-    if (session.row.workStatus && (marked.workStatusAt ?? -1) < (session.row.workStatusAt ?? 0)) marked = { ...marked, workStatus: session.row.workStatus, workStatusAt: session.row.workStatusAt ?? 0 }
-    if (session.row.markedUnread) marked = { ...marked, markedUnread: true }
+    marked = markOwner(marked, session.row)
   }
   const title = threadTitleOf(sessions.map((session) => session.row))
   const thread: WebThread = {
@@ -239,11 +240,12 @@ function fold(id: string, sessions: WebSession[], archived?: ArchivedThread): We
   if (standing === "working" && workingSince !== undefined) thread.workingSince = workingSince
   if (projects.size === 1) thread.project = [...projects][0]!
   if (folders.size === 1) thread.projectFolder = [...folders][0]!
-  if (marked.workStatus) {
+  if (marked?.tidy?.thread === thread.id && inTidyInbox(marked.tidy) && !archived && !waitingMessages && marked.runsOn.kind === "device" && !marked.workStatus && !marked.markedUnread && standing === "idle") thread.tidy = marked.tidy
+  if (marked?.workStatus) {
     thread.workStatus = marked.workStatus
     thread.workStatusAt = marked.workStatusAt ?? 0
   }
-  if (marked.markedUnread) thread.markedUnread = true
+  if (marked?.markedUnread) thread.markedUnread = true
   if (sessions.every((session) => session.machine)) thread.machine = true
   const quietSince = sessions.find((session) => session.quietSince)?.quietSince
   if (quietSince && sessions.every((session) => session.quietSince)) {

@@ -1,3 +1,4 @@
+import { previewFiles, type OpenFiles } from "./open-files.js"
 import { createHash } from "node:crypto"
 import { mkdir, mkdtemp, readFile, realpath, rm } from "node:fs/promises"
 import { join, sep } from "node:path"
@@ -45,7 +46,7 @@ interface Deps {
   title(thread: ThreadId): string | undefined
   /** Who has the checkout open (providers, terminals, apps); rejecting is unknown, and the checkout stays. */
   using(path: string): Promise<string[]>
-  openFiles(): Promise<string[]>
+  openFiles: OpenFiles
   account(): ColdAccount | undefined
   /** One repository as it stands, into `folder` (`ThreadWorktreeService.coldCapture`). */
   capture(worktree: ThreadWorktree, folder: string): Promise<ColdCapture>
@@ -146,8 +147,7 @@ export class ColdWorktrees {
     if (!account || (await account.unavailable())) return []
     const settings = await this.#deps.settings()
     // A preview needs one process snapshot. Retirement checks again before capture and after upload.
-    let files: Promise<string[]> | undefined
-    const openFiles = () => files ??= this.#deps.openFiles()
+    const openFiles = previewFiles(this.#deps.openFiles)
     const items: ReclaimItem[] = []
     for (const [path, members] of this.#checkouts()) {
       const [first] = members
@@ -273,8 +273,7 @@ export class ColdWorktrees {
     const left = candidates.filter(item => this.#remaining.has(item.path))
     const round = left.length ? left : candidates
     const probe = performance.now()
-    let files: Promise<string[]> | undefined
-    const openFiles = () => files ??= this.#backgroundFiles()
+    const openFiles = previewFiles(this.#deps.openFiles, files => this.#backgroundFiles(files))
     const batch: typeof candidates = []
     let inspected = 0
     for (const candidate of round) {
@@ -311,9 +310,9 @@ export class ColdWorktrees {
 
   // Most open files are outside the worktrees root. Discard them once for the
   // preview only. Capture and retirement each read a fresh, complete list.
-  async #backgroundFiles(): Promise<string[]> {
+  async #backgroundFiles(files: string[]): Promise<string[]> {
     const relevant: string[] = []
-    for (const [index, file] of (await this.#deps.openFiles()).entries()) {
+    for (const [index, file] of files.entries()) {
       if (index && index % 512 === 0) await setImmediate()
       if (strictlyInside(this.#deps.root, file)) relevant.push(file)
     }
@@ -340,7 +339,7 @@ export class ColdWorktrees {
   }
 
   /** Why it stays (`HOT` for a hot Thread), or "" when it may go. */
-  async #verdict(path: string, members: readonly ThreadWorktree[], settings: Retention, openFiles = () => this.#deps.openFiles()): Promise<string> {
+  async #verdict(path: string, members: readonly ThreadWorktree[], settings: Retention, openFiles = this.#deps.openFiles): Promise<string> {
     const [first] = members
     if (!first) throw new Kept("It has no repository.", "no-repository")
     if (this.#cold(path, first.thread, settings) === undefined) return HOT
@@ -358,10 +357,10 @@ export class ColdWorktrees {
   }
 
   /** Only a preliminary background probe can reuse the initial registry. */
-  async #available(path: string, thread: ThreadId, openFiles: () => Promise<string[]>, preview?: readonly ThreadWorktree[]) {
+  async #available(path: string, thread: ThreadId, openFiles: OpenFiles, preview?: readonly ThreadWorktree[]) {
     if (!strictlyInside(this.#deps.root, path) || (await realpath(path).catch(() => "")) !== path) throw new Kept("The checkout is outside Mako's worktrees or uses a link.", "outside-worktrees")
     if ((preview ?? this.#deps.worktrees()).some((row) => row.thread !== thread && (relativeInFolder(path, row.path) !== undefined || relativeInFolder(worktreeCheckout(row), path) !== undefined))) throw new Kept("Shared with another Thread.", "shared")
-    const open = await openFiles().catch(() => null)
+    const open = await openFiles(path).catch(() => null)
     if (!open) throw new Kept("Open-file state is unavailable.", "open-files-unknown")
     const occupied = "A process, provider, terminal or app has the checkout open."
     for (const [index, file] of open.entries()) {

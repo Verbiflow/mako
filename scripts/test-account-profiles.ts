@@ -91,6 +91,7 @@ else process.exit(1);
   await accounts.assertLaunch("claude", signedOutLaunch)
   await writeFile(join(root, ".claude.json"), JSON.stringify({ numStartups: 2, oauthAccount: { accountUuid: "fresh-account", organizationUuid: "fresh-org" } }))
   await assert.rejects(accounts.assertLaunch("claude", signedOutLaunch), /credentials changed/, "a real principal appearing during startup still fences input")
+  assert.match((await claude.listAccounts(null))[0]?.portableIdentity ?? "", /^[a-f0-9]{64}$/)
   const identifiedLaunch = await accounts.launch("claude", process.env)
   await rm(join(root, ".claude.json"))
   await assert.rejects(accounts.assertLaunch("claude", identifiedLaunch), /credentials changed/, "removing an identified principal still fences input")
@@ -98,10 +99,17 @@ else process.exit(1);
   await assert.rejects(accounts.assertLaunch("claude", signedOutLaunch), /credentials changed/, "unreadable account state is not normalized to signed out")
   await rm(join(root, ".claude.json"))
   await accounts.assertLaunch("claude", signedOutLaunch)
+  await writeFile(join(root, ".claude.json"), JSON.stringify({ oauthAccount: { organizationUuid: "org-only" } }))
+  assert.equal((await claude.listAccounts(null))[0]?.portableIdentity, undefined, "an organization cannot identify its user")
   await writeFile(join(root, ".claude.json"), JSON.stringify({ oauthAccount: { emailAddress: "native@example.invalid" } }))
   await writeFile(join(nativeClaude, ".credentials.json"), claudeCredential("native-claude"))
   stores["Claude Code-credentials"] = claudeCredential("native-claude")
   await saveStore()
+  const claimsFor = (workspace: string) => `e30.${Buffer.from(JSON.stringify({ sub: "user", chatgpt_account_id: workspace })).toString("base64url")}.fixture`
+  for (const workspace of ["first", "second"]) {
+    await writeFile(join(nativeCodex, "auth.json"), JSON.stringify({ tokens: { account_id: "first", access_token: claimsFor(workspace), id_token: claimsFor("first") } }))
+    assert.equal(Boolean((await codex.listAccounts(null))[0]?.portableIdentity), workspace === "first", "workspace claims must agree")
+  }
   await writeFile(join(nativeCodex, "auth.json"), JSON.stringify({ tokens: { access_token: "native-codex", account_id: "account-native", id_token: `e30.${Buffer.from(JSON.stringify({ email: "native@example.invalid" })).toString("base64url")}.fixture` } }))
   for (const capability of [claude, codex]) {
     const listed = await capability.listAccounts(null)
@@ -109,6 +117,7 @@ else process.exit(1);
     assert.equal(listed[0]?.route, "native")
     assert.equal(listed[0]?.active, true)
   }
+  assert.equal((await codex.listAccounts(null))[0]?.portableIdentity, undefined, "a workspace cannot identify its user")
   assert.equal((await codex.listAccounts(null))[0]?.identity, "chatgpt:account-native", "a ChatGPT login is its workspace, not its email")
   assert.equal(sameLogin({ email: "a@example.invalid", identity: "claude:org-1:u" }, { email: "a@example.invalid", identity: "claude:org-2:u" }), false, "two orgs under one email")
   assert.equal(sameLogin({ email: "A@example.invalid" }, { email: "a@example.invalid", identity: "claude:org-1:u" }), true, "the email stands in where either names no org")

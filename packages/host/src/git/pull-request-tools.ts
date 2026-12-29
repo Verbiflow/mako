@@ -3,7 +3,7 @@ import { readFile } from "node:fs/promises"
 import { basename, join, relative, resolve, sep } from "node:path"
 import { z } from "zod"
 import { MERGE_METHODS, PULL_REQUEST_WRITING, type MergeMethod } from "../contracts/git-actions.js"
-import { landPullRequest, mergePullRequest, namedStatus, openedSentence, openPullRequest, plural, pullRequestReport, pushCommit, rerunFailedChecks, type Landing, type PersonOf, type PullRequestDraft, type PullRequestReport } from "./pull-requests.js"
+import { landPullRequest, mergePullRequest, namedStatus, openedSentence, openPullRequest, plural, pullRequestReport, pushCommit, rerunFailedChecks, statusIssue, type Landing, type PersonOf, type PullRequestDraft, type PullRequestReport } from "./pull-requests.js"
 import { mergeQueueRequired, unqueuePull } from "./github.js"
 import { githubRepository } from "../contracts/projects.js"
 import { PullBases } from "./pull-base.js"
@@ -107,6 +107,21 @@ interface StatusOptions {
   job?: number
   /** One GitHub Actions run's failed log. */
   run?: number
+}
+
+const LOG_CHOICE = "Pass either job or run, never both. Keep number to read the pull request too."
+
+function oneLog({ job, run }: StatusOptions): boolean {
+  return job === undefined || run === undefined
+}
+
+async function readStatus<T>(target: StatusOptions, read: () => Promise<T>): Promise<T> {
+  try {
+    return await read()
+  } catch (error) {
+    const issue = statusIssue(error instanceof Error ? error : undefined)
+    throw new Error(await toolText({ ...target, ...issue }), { cause: error })
+  }
 }
 
 export interface PullRequestTools {
@@ -246,6 +261,7 @@ export function pullRequestTools(deps: Deps): PullRequestTools {
     bases,
     checkoutOf,
     async status(conversationId, options = {}) {
+      if (!oneLog(options)) throw new Error(LOG_CHOICE)
       const { logs = false, repository, checks, number, job, run } = options
       const place = await deps.place(conversationId)
       if (number !== undefined || job !== undefined || run !== undefined) {
@@ -256,17 +272,24 @@ export function pullRequestTools(deps: Deps): PullRequestTools {
           throw new Error(`Several repositories could own ${target}. Call pull_request_status with the same arguments and set repository to the folder matching its GitHub URL. Choose one of ${place.repositories.map(each => each.name).join(", ")}.`)
         }
         const named = place.repositories.length > 1 ? { repository: one.name } : {}
-        const read = await namedStatus(one.root, { number, logs, checks, log })
+        const target = { ...options, repository: one.name }
+        const read = await readStatus(target, () => namedStatus(one.root, { number, logs, checks, log }))
+        if (read.reason) {
+          const text = await toolText({ ...target, ...read })
+          if (log) throw new Error(text)
+          return text
+        }
         if (number === undefined) return toolText({ ...named, ...read.log })
         return answered(conversationId, options, { ...named, ...read })
       }
       const one = meant(place, repository)
-      if (one && place.repositories.length === 1) return answered(conversationId, options, await report(one, logs, checks))
+      const readBranch = (each: ReachableRepository) => readStatus({ ...options, repository: each.name }, () => report(each, logs, checks))
+      if (one && place.repositories.length === 1) return answered(conversationId, options, await readBranch(one))
       if (one) {
         const others = place.repositories.filter((other) => other !== one).map((other) => other.name)
-        return answered(conversationId, options, { repository: one.name, ...await report(one, logs, checks), otherRepositories: others })
+        return answered(conversationId, options, { repository: one.name, ...await readBranch(one), otherRepositories: others })
       }
-      const reports = await Promise.all(place.repositories.map(async (each) => ({ repository: each.name, ...await report(each, logs, checks) })))
+      const reports = await Promise.all(place.repositories.map(async (each) => ({ repository: each.name, ...await readBranch(each) })))
       return answered(conversationId, options, { projectFolder: place.folder, repositories: reports })
     },
     async open(conversationId, { repository, ...draft }) {
@@ -369,7 +392,7 @@ export function registerPullRequestTools(server: McpServer, tools: PullRequestTo
     "pull_request_status",
     {
       description:
-        `Call before opening, updating or merging this branch's pull request. Reads checks, reviews, unresolved comments and mergeability, or previews the base, commits and template if none is open. Use logs: true for the end of failed GitHub Actions logs. Use number for another PR, job or run for logs of finished jobs. ${ONE_PER_REPOSITORY} the project folder defaults to all, so pass repository with number, job or run. While checks run, call wait on the pull request and end your turn. Never poll or use gh --watch.`,
+        `Call before opening, updating or merging this branch's pull request. Reads checks, reviews, unresolved comments and mergeability, or previews the base, commits and template if none is open. Use logs: true for the end of failed GitHub Actions logs. Use number for another PR, either job or run for logs of finished jobs. ${ONE_PER_REPOSITORY} the project folder defaults to all, so pass repository with number, job or run. While checks run, call wait on the pull request and end your turn. Never poll or use gh --watch.`,
       inputSchema: z.object({
         logs: z.boolean().optional().describe("Include the end of each failed GitHub Actions job's log."),
         checks: z.literal("all").optional().describe("List every check, passed ones too."),
@@ -377,7 +400,7 @@ export function registerPullRequestTools(server: McpServer, tools: PullRequestTo
         job: z.number().int().positive().optional().describe("A finished GitHub Actions job ID, the last number in its check's link."),
         run: z.number().int().positive().optional().describe("A GitHub Actions run of this repository whose failed jobs' log to read."),
         repository: REPOSITORY,
-      }).strict(),
+      }).strict().refine(oneLog, LOG_CHOICE),
       annotations: { readOnlyHint: true, openWorldHint: true },
     },
     ({ logs, checks, number, job, run, repository }) => reply(() => tools.status(conversationId(), { logs, checks, number, job, run, repository }))

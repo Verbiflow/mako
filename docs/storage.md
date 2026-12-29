@@ -6,15 +6,61 @@ A link to Storage or one of its settings opens the report directly. Searching fo
 such as “rewind” or choosing a matching row does the same. Visiting Updates or Diagnostics,
 or scrolling past Storage, leaves the report closed. Agents use the `settings` tool.
 
-Both day controls use the same worktree retention report. A second visit while a read is
-running shares it. A later visit reads again. The cleanup plan checks eligibility separately
+### Reviewing historical folders
+
+**What can go** is local to the named device. Related Threads share a row under their oldest known
+ancestor. A missing link leaves the Thread separate. Items without a Thread use the project name when
+available. Expand a row with Enter or Space for the store, last use when known, protection reason and
+a shortcut to the folder on desktops. Show more reveals the next twelve groups or items.
+
+Complete folder measurements show allocated blocks on macOS and Linux or logical file lengths on
+Windows. **Look again** checks eligibility and can reuse folder sizes for up to 30 minutes. Cached
+readings, store estimates and unknown sizes appear separately. A partial walk counts as unknown.
+Shared blocks and other disk activity can affect the result. Recent removals show the observed increase
+in free space only when both disk readings succeeded.
+
+Historical scratch, data, builds and checkouts are for inspection here. A retention verdict alone
+cannot prove the contents of an old folder are disposable. The host still uses its own retention
+policies below. Nothing starts selected. Only a settled Rewind set selected by its active budget
+can be checked here. Review the count and size, then confirm removal. Changing the preview clears
+the selection. A set ID covers its exact parts. The host checks the current budget and active turns
+again, and Keep all blocks removal. Only confirmed checkpoint removals count toward the estimate.
+Any remaining parts stay in the review with a reason. If the selected set no longer matches,
+choose **Look again** for a fresh preview. Mako never retries a confirmation automatically. Older hosts without this set identity get a read-only review.
+The extra fields are optional local report metadata and leave the link, public API and daemon wires unchanged.
+
+**Quiet period on this device** uses seven elapsed days by default. Pick 3, 7, 14 or 30 days
+or enter a custom whole number from 0 to 3650. Zero allows immediate checkout eligibility
+and disables cold Session record removal. The setting lives in `<shared>/worktree-retention.json`
+on the host, shared by its profiles. Another device has its own file. A missing file uses the
+default. Unreadable settings stop Session and worktree cleanup. Before each Session eviction, even
+between two Sessions of the same Thread, Mako reads the quiet period again. A change or a
+read failure blocks the next removal. A removal already handed to the catalog can finish.
+If a manual cleanup stops partway through a Thread, the report counts completed removals
+and keeps the remaining Sessions in the preview with the reason they stayed.
+The same check protects an ended agent just before its local store is retired. The report shows the three
+largest measured folders alongside disk usage. Clones can share blocks, so folder sizes
+do not predict how much free space cleanup will return.
+
+The same quiet period governs scheduled worktree and Session retirement. It changes future checks.
+Increasing it does not download older history. The seven-day account sync window stays fixed.
+Journals, scratch, packages, rewind snapshots and checkpoint disposal have separate rules below.
+
+Settings sends only the choice that changed. Each host locks the shared settings file for the
+read and update, then releases the lock before previewing. Changing days in another window or
+profile cannot undo Keep all or drop another checkout's protection. The local Settings call
+requires an edit kind, so older full settings requests fail validation. This call does not cross
+the link, public API or daemon wires. If a save fails, read the policy again
+before editing because the host may have saved it before the preview failed.
+
+A second visit while a read is running shares it. A later visit reads again. The cleanup plan checks eligibility separately
 and removal still checks what is safe at the time. Run `node scripts/test-storage-settings-ui.mjs`
 to check the calls in a disposable Electron window with the fixture desk.
 
 ## Three kinds of bytes
 
 - **Hot**: what the person is working with.
-  - Every Thread worked in within the last *N* days (7 by default; 3, 7, 14 or 30).
+  - Every Thread worked in within the last *N* days (7 by default).
   - Anything at work now.
   - An Apex whose Fins are still open, and anything with a `.keep` file.
   - Hot data stays local, whole and fast.
@@ -63,110 +109,123 @@ With automatic cleanup on, it checks what can go immediately and again every hou
 space stays low. That gives a busy checkout or a failed cloud verification another chance.
 Each pass checks eligibility again and leaves anything needing approval alone.
 
-| Store | Goes by itself | Goes with the person's OK |
+| Store | Goes by itself | What the host can consider with separate consent |
 | --- | --- | --- |
 | Worktrees | A finished Fin's or archived Thread's checkout. It must be clean, quiet for the worktree days, and pushed, landed by a squash merge, or holding no commit of its own. A checkout of several repositories goes whole. | A quiet checkout whose commits are only on this Mac. A ref of Mako's (`refs/mako/retired/<thread>`) keeps those commits from branch deletion and garbage collection. |
-| Installed packages | A finished Fin's or archived Thread's checkout that stays (uncommitted work, or its quiet days not yet up) loses its `node_modules`/`.venv` once quiet a day. | |
-| Build output | A Thread marked Done (by the person, its pull request merging or its issues closing), archived, or a Fin that finished loses the tagged build caches in its own worktree and scratch, and its checkouts' Git-ignored `node_modules`, even a checkout kept for its local changes, once at rest ten minutes and idle (*Build output of Done Threads*, below). | What a finished Fin with no Done mark holds while the Thread that started it works, or a Thread Done or a Fin finished a moment ago: one Remove in Settings › Maintenance, also the low-disk warning's action. |
+| Installed packages | No independent retirement, including older saved package settings. | Review local changes before removing any checkout explicitly. |
+| Build output | Done never removes files. | No bulk removal by status. |
 | Shared installs | An install in `installs/<key>` that no checkout's links reach and nothing used for three days, and what a stopped build left. Looked at every six hours (`SharedInstalls.prune`, `docs/git.md`). | |
 | Scratch | Nothing, unless the person turns it on (below). Then: registered scratch some quiet days (three unless they choose) after its Thread finishes, or once it's archived; over its budget (5% of the disk, 10–64 GiB), the roots whose Threads have been quiet longest go first, once quiet half a day, until scratch is a sixteenth under it. | Any root nothing uses and nothing keeps (a `.keep`, a live receipt): what would go by itself, and what only its quiet days keep. |
 | Thread data | Nothing, unless the person turns on scratch removal. Then: a Thread's folder from before scratch had a place of its own, once the Thread is archived, or is a Fin that finished under closed Apexes and stayed quiet, and with "Remove both" a Fin's own data folder too. Looked at hourly. | Those folders, an agent-made `scratch` nothing registered, a finished personal Thread's, a Thread this Mac no longer lists, and a folder's shared app data. |
 | Rewind checkpoints | The oldest past the 8 GiB budget, whatever folder or conversation they're in, except what something still needs (*What a rewind point waits for*, below). This includes checkpoints of removed worktrees and moved branches, and those a worktree took before it was made again at the same path. Those no turn will ever name go within the budget too. Looked at ten minutes after Mako starts, hourly, after turns settle and before each checkpoint; a store over its budget is brought a sixteenth under it in passes seconds apart. | |
 | Update builds | A private build copy no build used for two weeks. | |
 
+### What happens when you choose Done
+
+Choosing Done on the desk or web sends a new request with the mark. The owning host
+checks its registered checkout and disposable fixtures when it receives the request. A request
+can also come from an approved review. An older client, an agent marking a Thread,
+a merged pull request or a closed issue sets status alone. No job scans old Done
+statuses for files to remove.
+
+The owner gives the action a fresh ID in the same write as the mark. Reopening
+or starting work clears it. Link version 46 carries the ID on Session listings.
+An older link omits it. At startup and after reconnecting, the host considers
+only requests from its own store for Threads whose Sessions still run here.
+Review on another device goes to the owner. A checkout or scratch folder left
+on a second device stays there, even after a full refresh. A listing or a reply
+can arrive after Undo. Retiring those copies would require coordinating removal
+with the owner through the point where the operation becomes irreversible.
+
+A new request waives the scheduled quiet period for a checkout. A saved preview
+or packages-only setting, a keep, uncertain activity, open related work, live
+receipts or open files still protect it. The host compares each registered
+repository with the exact bytes of its commit, checks the source object store
+and refuses ignored or extra files. It keeps a ref and a restore record before
+removing any files. After moving the checkout aside it checks the files, owner,
+activity and request again. Undo before that check puts the checkout back. Once
+removal starts, the next use restores the checkout from the saved commit.
+A queued Fin holds its tree before its parent link exists. A wait still holds
+the tree after firing until its message reaches the conversation.
+
+A linked worktree has a second directory under Git’s common directory.
+Private settings, refs, locks and unfamiliar entries there block retirement.
+Mako checks again after the move. It keeps the registration intact under
+`mako-retired-*` beside Git’s `worktrees` directory, outside Git’s pruning
+path. This preserves the index, reflog and any late write. These directories
+have no automatic expiry. If the original branch has moved, restoration
+keeps the saved ref and record until the tip is back. Mako checks the tip
+again after the checkout hook runs.
+
+The desk can preview up to 50 named Threads at a time with `mako:done-preview`.
+Each preview checks the local files again without recording consent. The device
+keeps each claim under `done-retirement/<request>/`. A missing or unreadable
+`result.json` means the outcome is uncertain. Inspect the checkout and any
+`.mako-retiring-*` hold before intervening. The host never retries a claim.
+The receipt records available bytes before and after on the same volume. Other
+writes and shared blocks can affect both readings. Checkout allocation is an
+estimate and is unknown when the walk is incomplete or only lengths are available.
+
+### Disposable benchmark inputs on Done
+
+With scratch removal enabled, a fresh human Done also checks the Thread and its
+locally finished, closed Fins for disposable inputs. A direct request for a child
+cannot clear its parent or siblings. Preview mode (the default), a kept Thread,
+a .keep file, unresolved activity or an unknown open-file reading stops removal.
+The scratch result in the preview is independent of the checkout. A fresh Done or
+approved review checks again. A previous Done gives no permission for a new attempt.
+
+In the desktop app, open Settings → Maintenance → Review storage. Under
+**Benchmark copies in Done Threads**, choose a local Done Thread and select
+**Preview copies**. The preview shows the allocation of verified synthetic
+index copies for that Thread and its closed Fins. Free space may change by
+less. **Remove copies** applies only to that preview, even with automatic
+cleanup off. If the result is unconfirmed, **Refresh** reads it again without
+repeating the removal.
+`mako:done-scratch-approve` binds that choice to the exact mark, owner activity,
+retention settings, registered roots and file identities in the preview. It
+checks them again and claims the generation once before removing anything.
+Only a local window with an active stream may approve. Calls from a Session,
+the gateway or an unknown client cannot authorize removal. This choice never
+changes a mark or retention setting. The call never replays after a disconnect.
+Before removal, Mako atomically records which fixture claim belongs to the
+latest manual approval for that Thread and Done mark. Refresh follows that
+claim even after the fixture disappears. A missing result stays unconfirmed.
+A new fixture needs its own approval, and a new Done has its own history.
+
+Mako checks each related Session’s local generation, pending work, keeps and
+move receipts before each unlink. A change leaves the remainder for review.
+
+The index copy benchmark registers its synthetic input with the creating process,
+Thread, generation and both folder identities. If interrupted, the benchmark may
+leave copies behind. Mako reproduces the input and compares every byte in every
+copy before and after moving the fixture aside. It checks at most 32 Threads,
+128 names per folder, eight fixtures and 128 MiB of sample data per Thread family.
+An incomplete check keeps the files. Unregistered roots, test homes, builds,
+tool answers and legacy outputs stay outside this action.
+
+Mako locks scratch settings and the owner during removal. It unlinks individual
+verified files and removes only an empty fixture directory. A missing or torn
+`scratch.json` in a claimed request means an unconfirmed outcome. A remaining
+`.scratch-retiring-*` folder stays for inspection, including during regular retention.
+
 ### Build output of Done Threads
 
-On 2026-12-25 a PC's `~/.mako` held about 1 TB with 18 GiB free; 577 GiB of it was Cargo `target` folders in finished
-Fins' scratch and worktrees. Scratch removal is the person's to turn on and stays off, and worktree retention keeps a
-checkout with uncommitted changes, so nothing freed them. Done is the signal instead: the person, a merged pull
-request or closed issues already say a Thread's work is finished, and a build cache is the one thing in its folders
-that the next build makes again from what's tracked (`workspaces/done-build-output.ts`).
+Done organizes the rail. A person, an agent, a merge or a closed issue can set it.
+A status alone never clears scratch, installs or ignored build outputs. A package patch may
+exist only in an ignored install. A tagged directory may contain work the next build
+cannot reproduce. Even after a rename a process can write through an open handle.
 
-A finished Fin counts too, with no Done mark (`workspaces/resting-threads.ts`). A Fin never gets one, so on 2026-12-26
-about 25 GiB of finished Fins' caches on that PC still had nothing to free them. A Fin is finished when its last report
-is done, its row reads as ended (no turn running or queued, and not sent back to work since), and it has gone quiet; it
-rests from then, under every rule below, the ten minutes and the hold while the Thread that started it works included.
-A Fin running on another device holds nothing here. A message that picks it up again ends its rest, as a turn ends
-Done, and its next build makes the cache again.
+The host reads historical totals from `done-builds.json`. It runs no Done sweep and
+returns zero freed bytes to older bulk Remove calls. Leave `done-builds-aside.json`
+and any `.<name>.mako-removing-<uuid>` folders in place for recovery. Compare their
+contents before restoring any files. Never overwrite a replacement folder.
 
-What goes is recognised as T3 Code recognises it (`workspaces/build-caches.ts`), and every condition must hold:
-
-- the folder holds a `CACHEDIR.TAG` that is a regular file of 4 KB or less starting with
-  `Signature: 8a477f597d28d172789f06886806bc55` (https://bford.info/cachedir/; Cargo, uv and others write it); or, in a
-  Git checkout only, it is named `node_modules`, installed packages its package manager makes again from the lockfile.
-  No other name counts: `dist`, `.next`, `build` and the like stay unless their tool tags them, as in T3 Code;
-- in a Git checkout, Git ignores it by a rule naming the folder itself (`ls-files --others --ignored --directory`, then
-  `check-ignore`), so a folder whose files are each ignored, or one Git tracks, stays; in scratch outside any repository
-  the tag alone says, unless scratch itself sits in a checkout;
-- it isn't a link or a junction (nor reached through one) and holds no `.git`, of any case, anywhere inside, nor a bare
-  repository's `HEAD`, `objects` and `refs` together; a folder or file in it that can't be read keeps it, since it
-  could hide one. The one exception, only in a folder that holds its cache tag when it's walked (never installed
-  packages), is a Cargo build script's own clone in its output folder (`-sys` crates clone the sources they build
-  there, as `release/build/manifold3d-sys-<hash>/out/manifold-src/.git`; `workspaces/build-script-output.ts`). The
-  `.git` must be a folder, not a link, at any depth below `[<triple>/]<profile>/build/<package>-<16 hex digits>/out`
-  (stable Cargo's layout) or `[<triple>/]<profile>/build/<package>/<16 hex digits>/out` (Cargo's newer build-dir
-  layout), with that path split at the disk's own separator and `build` and `out` matched in any case. The folder
-  matched must be the one Cargo's own spelling (`build`, `out`) names (by device and inode: on a case-sensitive disk
-  an `OUT` beside Cargo's `out` is someone else's folder), and the run's files Cargo writes must be there: `output`
-  and `root-output` beside `out` in the stable layout, `root-output` and `stdout` in a `run` folder (a folder, not a
-  link) beside `out` in the newer one. `<package>` must be a name Cargo could give (ASCII letters, digits, `_` and
-  `-`), so a run folder renamed to a name Cargo never gives (`my crate.backup`), or a sibling such as `long-out`, is
-  not Cargo's and keeps the cache. That folder is build output by contract, so a clone there goes with the target
-  even with commits of its own nobody pushed. A `.git` file (a submodule's or a linked worktree's) names a repository
-  that may be anywhere, so it still keeps the cache, as does a `worktrees` or `commondir` anywhere in the clone's `.git`, which
-  ties it to a checkout outside. The walks of a folder renamed aside and of one a cut-short removal left apply the
-  same rule, so one whose tag a cut-short removal already took keeps a clone, and with it the folder, as does a
-  cut-short removal of installed packages, told by the `.node_modules.mako-removing-<uuid>` name it was moved aside
-  under;
-- removing it frees at least 50 MB, a file with another name (a hard link) counting as nothing, and so does pnpm's
-  virtual store whenever `.modules.yaml` says pnpm made the install, since pnpm links or clones each file from its
-  store. That manifest is anyone's to write, so it is read only as a small regular file (never through a link, nor
-  from a pipe), and no path it names is looked at: a store there may be a network share, which Windows signs in to when
-  it's touched. A store on another disk makes real copies, so this counts less than it frees, which only keeps more.
-- a checkout's installs are one unit, as in T3 Code: measured together, they must free 50 MB together, and one that
-  must stay (a `.git` in a package from Git, say, or a file open in it) keeps them all. Every one passes the checks
-  before any is renamed, and each again just before its own rename, with nothing slow between renames; all are walked
-  again only once all are aside, and noted before the first is removed. Anything refused before then puts back the
-  others; a removal that fails keeps its note, for the next pass to finish, and puts back those not reached. As in T3
-  Code, what Git ignores inside an install goes with it, an edit to an installed package included.
-
-Only a Thread's own worktree under Mako's worktrees folder, while it's still a linked worktree of the main checkout it was
-made from, and its scratch, while it's still the folder registered to the Thread, are looked at: never a main checkout
-a Thread shares, nor a clone or a folder put in their place. Sources, uncommitted and untracked files, models, renders and the rest of scratch stay.
-
-A Thread is looked at every five minutes once it has been Done ten minutes (a merge marks it Done as its agent's turn
-ends, and a mistaken Done is undone in seconds); an archived one, since it went quiet; a finished Fin, since it
-finished and went quiet. Nothing goes while its turn runs
-or one is queued, while it continues elsewhere, while a provider, app, kept server or another Thread at work has its
-checkout open, or while any process has a file or its working folder anywhere in the checkout or scratch, as worktree
-retirement reads it (on Windows, which has no open-file reading, the rename is refused instead). A Fin that only
-finished is held while the Thread that started it works, since that Thread may still build there before it lands the
-work. A Fin marked Done (by the person or its pull request merging) or archived isn't: its work is over, and a Thread
-that started a hundred Fins works nearly all the time, so on 2026-12-26 waiting on it held 85 GB of 53 Done Fins'
-caches on one Mac with nothing to free them but the person's Remove. A command the starting Thread runs in the Fin's
-checkout (`cd <checkout> && node check.mjs`) is caught by its working folder even while it holds nothing open in a
-cache. Where open files can't be read (Windows), a Done Fin still waits on the Thread that started it. Each folder is measured
-again first, the slow step; then everything quick is read again just before it goes, since any of it may have changed
-during the walk: who has the checkout open, which files are open, that Git still ignores the whole folder by its own
-rule with nothing in it tracked, its checkout's HEAD, Git folders and locks (`index.lock`, a worktree's `locked`), and
-that it is still the folder measured (its device, inode and birth time). Whether the Thread still rests, and whether
-another Thread at work shares its checkout, are read last, with nothing waited on between them and the rename. The folder is renamed aside in one step (`.<name>.mako-removing-<uuid>`),
-which needs no free space, so removal works on a full disk where writing anything first would fail; what was renamed must
-be the folder measured, still tagged, and, walked once more now that nothing reaches it by its old name, hold no
-repository moved in since, or it is put back. The folder aside is noted then with its identity, as far as the disk
-allows, and the next pass finishes one a crash cut short only while it is that very folder, birth time included, with no
-repository inside, both before and after the walk that says so; a note naming anything else, or from a disk that keeps
-no birth time, is dropped and the folder kept. Scratch is looked at only where its folder can be told from one made in
-its place (`removableFolder`).
-
-Reopening just works: any turn ends Done (`doneEndsAtWork`), and the build makes its cache again, the install its
-packages; there is nothing to
-restore and no warning. Every removal is logged (`removed a Done Thread's build output`), and each pass that removed
-something is one line in Settings › Maintenance's recent removals. The rail says it once, faintly, on a project's
-"N done" line ("60.1 GB freed"), from what each Thread freed (`done-builds.json`), with no notice per Thread. Settings ›
-Maintenance has one line: what Done Threads and finished Fins still hold and why, with Remove for what waits only on the
-person (a finished Fin whose starting Thread works, a Thread Done or a Fin finished a moment ago, a refused removal); a working Thread's stays even then. When
-the disk runs low and Done Threads still hold such build output, removing it is the warning's one action.
+Older hosts can still sweep, even with scratch cleanup disabled or a .keep file.
+Before running an older host, back up unique files outside managed storage, including
+any folders moved aside. Update every host sharing the storage. Reopening a Thread
+alone cannot stop an in-flight removal or a replay. Separate retention policies
+for whole scratch roots, checkouts and shared installs still apply.
 
 Scratch and Thread data are off until the person turns removal on in Settings › Maintenance ("Thread scratch and
 Fins' data"). On 2026-12-23 they chose never to have scratch cleared by itself: Threads doing important work keep
@@ -174,14 +233,11 @@ renders, frames and builds there, and a PC's 640 GiB of it was mostly finished F
 working might read. Off covers every path: the hourly pass, the budget, and the low-disk pass, which takes only what
 can go `now`; off, a root that could go is offered as needing their OK instead (`OFF_REASON` in
 `workspaces/thread-scratch.ts`). A profile that never saved these settings is off, older ones included; one the person
-saved keeps their choice. Settings › Storage still shows scratch's size, and the person removes any root nothing uses
-with one click.
+saved keeps their choice. Settings › Maintenance shows the size and reason for review. It never approves a scratch path.
 
 The worktree plan checks the quiet days before asking Git. A recent Thread, checkout or file
-can already explain why a checkout stays. The default background pass leaves a recently
-finished Thread's installs alone and skips walking its folder. A preview still checks for
-installs, and the settings that remove packages can reclaim them independently.
-The plan shares one open-file list when needed. Each removal checks open files again,
+can already explain why a checkout stays. Installed packages keep a checkout.
+On Unix the plan shares one open-file list when needed. Windows [checks each tree separately](windows.md#storage-retirement). Each removal checks open files again,
 and checkout removal repeats the Git and quiet-day checks.
 
 The passes keep the host's main thread free (`docs/hot-path.md`). On 2026-12-19 they took about 31 s of its CPU in
@@ -199,21 +255,17 @@ A retired worktree comes back by itself: the next message to its Thread makes it
 It returns on its branch, or at its commit if the branch was deleted.
 A checkout of several repositories comes back all or nothing.
 
-What an install or a build makes again is an explicit list (`workspaces/worktree-rebuildable.ts`), never a guess:
-
-- installed packages: `node_modules` anywhere in the checkout;
-- build output: `dist`, `dist-electron`, `.next`, `.nuxt`, `.svelte-kit`, `__pycache__`, `DerivedData`, `*.egg-info`,
-  `*.tsbuildinfo`, `*.pyc` and `.DS_Store`;
-- the recipe's install: the outputs its prepare steps name.
-
-Every other ignored file is someone's: `.env` files (even one carried from the main checkout and changed since), local
-databases, notes, recordings, and caches such as `.cache`, `.turbo`, `target` or `.venv` that take a long run to make
-again. A retirement without a checkpoint refuses while one is there, and a cold retirement keeps them in its checkpoint.
+A retirement without a checkpoint refuses every ignored entry. Cold retirement also refuses
+if the checkpoint would omit an ignored install, build output or recipe output. This applies
+at capture and at verification after moving a checkout aside. Names alone cannot prove
+that rebuilding would recover the same files. Older saved worktrees may still list omissions.
 
 A Thread's quiet time is when work last moved in its conversations, as their journals record it (`journalActivity`),
 never a journal file's time: hosts rewrite journals as they open, checkpoint and migrate them. On 2026-12-18, 509 of one
 Mac's ~650 journals had been rewritten within two days, so only 27 of ~141 quiet checkouts were candidates and no
-registered scratch aged out. Worktrees and scratch read the same quiet time.
+registered scratch aged out. Worktrees and scratch read the same quiet time. A failed Session or a latest
+failed or interrupted turn keeps the files until the Session recovers and work succeeds. A canceled request or
+notification does not settle an earlier failure. Any uncertain delivery still needs its own resolution.
 
 A registered folder is told from one put in its place by its inode and when it was made. An inode alone isn't enough:
 ext4 gives the next folder made the inode of one just removed, so a folder removed and made again in place has the
@@ -225,11 +277,23 @@ before has no time, and a folder made after the record was last written is a rep
 Thread's, so a root waiting for the person's OK keeps waiting. Where the disk keeps no such time, nothing tells the two
 apart, so a root there is used but never removed, and Settings says why.
 
-Every retirement removes trees with `removeTree` (`base/physical-files.ts`), the disk as it is. The host runs under
+Automatic checkout retirement, scratch and Thread data use the physical disk APIs in `base/physical-files.ts`. The host runs under
 Electron's Node, whose `node:fs` takes an `.asar` file for a folder: its `rm` stopped with ENOTEMPTY in every
 `node_modules/electron` and every packaged app an agent built in scratch. On 2026-12-23 one Mac had 34 checkouts with
 a half-removed `.retired-packages-*` beside them and three scratch generations (1 GiB) held "unconfirmed" for good.
-A scratch pass now finishes a generation renamed aside when the folder there is still the registered one.
+Interrupted scratch and data retirements stay held for review. Even the registered folder can gain new files after a rename.
+
+Before a move, `workspaces/retirement-tree.ts` records each name, identity, size, mode and write time. Unknown
+file types, another volume, nested recovery folders and trees over 500,000 entries keep the tree. After the move
+the host checks that inventory and checks each entry again before unlinking it. A new name keeps its parent
+because only empty directories can go. This costs extra disk reads. The filesystem has no atomic compare and
+unlink here. An existing file can still change between its last check and unlink, including through an open handle.
+
+Both ordinary and checkpointed checkout retirement move into a private sibling named `.mako-retiring-…`,
+outside spare trash. Git rewrites the registration as it moves. Mako verifies it against the source and
+checks the moved files against Git or the checkpoint. If verification fails before deletion, Mako tries to
+put the checkout back. A lost move reply, failed rollback or partial removal keeps the hold and blocks restore.
+Inspect both paths before recovery. Never sweep a held tree just because the moving process exited.
 
 The walks, measures and reads of other folders (checkouts, scratch, caches, artifacts, carries and checkpoints) read
 the disk the same way (`disk` and `diskFiles`), and `scripts/check-repo-rules.mjs` keeps each of those modules off
@@ -347,11 +411,11 @@ after each failure, up to a day (`ColdRetries`), and the sweep tries the next ma
 account can't give back neither repeats its reads every ten minutes nor holds the others. Opening the session still
 tries at once; a daemon restart tries each mark once again.
 
-A worktree retires when its Thread is quiet past *N* days, nothing has it open, and it leads no open Fins. Each repository is captured as a moves checkpoint: unpushed commits, the index, untracked files, and every ignored file not on the rebuildable list above. A repository's checkpoint holds at most 96 MB and 20,000 ignored files; a larger one keeps the checkout. Installs and build output are not captured; they're made again, and the record lists each entry left out and why.
+A worktree retires when its Thread is quiet past *N* days, nothing has it open, and it leads no open Fins. Each repository is captured as a moves checkpoint: unpushed commits, the index, untracked files, and all its ignored files. A repository's checkpoint holds at most 96 MB and 20,000 ignored files; a larger one keeps the checkout. A checkout with excluded files stays in place.
 
 Checkpoints are kept on this Mac (`workspaces/cold-checkpoint-store.ts`, `<shared>/cold-checkpoints/held/<sha256>.bundle`), written whole and renamed into place, and read back by hash before the checkout goes. On the cloud plan each is also sent to the account; a restore reads the local copy first and the account's when it's gone. When kept checkpoints pass 20 GiB, no more checkouts retire until some come back. One that no retired worktree names any more is deleted after seven days.
 
-The preview shares one list of open files. Before capture and again after upload, each checkout gets a fresh check of
+On Unix the preview shares one list of open files. Before capture and again after upload, each checkout gets a fresh check of
 open files and retention settings. Explicitly kept checkouts stay local, including when you choose to keep finished Fins.
 
 For a project folder, each checkpoint covers one repository. Mako checks the directories leading to those repositories
@@ -765,12 +829,33 @@ own data folder, and the worktree Mako made for it without Git's metadata (its b
 Each Thread counts only its own roots: a Fin's scratch is the Fin's, never added to the Thread that started it. A
 Thread working in the main checkout has no worktree of its own, so nothing of that checkout counts.
 
-Walking a tree costs a stat of every entry, so a pass every ten minutes walks only the Threads with a turn at work now,
-and each once more after its turn ends, for what it wrote until then. A quiet Thread is never walked again. A Thread
-whose files a removal took is walked at the next pass, and a first start walks the Threads never measured a dozen at a
-time. Every walk runs on the tree-walk worker, counting allocated blocks, or a file's size where the disk reports none
-(some Windows and network volumes). What a pass found is kept in `thread-footprints.json` beside the scratch
-registries, so a restart walks nothing again; a Thread with no root left here is forgotten.
+Every ten minutes Mako walks Threads at work and those working at the previous pass. It also checks metadata for
+up to 64 Threads in rotation, comparing each root and the three largest direct entries with the previous walk.
+A changed or missing root, a changed entry or an explicit removal invalidates the estimate. A pass takes up to
+12 quiet Threads needing a walk, including first measurements, invalidations and retries. Partial estimates retry
+after an hour. All estimates expire after 24 hours because changes deeper in a tree can leave its root untouched.
+Reading the list or starting a turn never walks a tree. An absent estimate means the size is unknown.
+
+The tree-walk worker streams the roots together. It keeps the three biggest entries and counts a
+hard-linked file once across the roots, at the first name seen, using exact device and inode numbers. It skips links
+to other paths and the worktree's top-level `.git`. It records file lengths by name separately from the block estimate.
+A sparse file with zero blocks adds zero on Unix. Windows uses file lengths because Node has no allocation count there.
+A pass reads up to 500,000 entries through 96 levels and tracks up to 32,768 multiply linked files. Unreadable entries
+and work past a limit leave a partial estimate. A partial count cannot rearm a warning by appearing to shrink.
+`thread-footprints.json` keeps the result beside the scratch registries. Old records without metadata retain warning steps
+but need a fresh walk. An absent directory contributes zero. An unreadable or replaced non-directory root leaves
+a partial result. A Thread with no registered roots left here is forgotten. A registry that has yet to be
+created contributes no owners. Other registry errors or a failed checkout query stop the pass, preserving
+the last measurements until they expire. A missing registration alone says nothing about disk space freed.
+
+Two Threads can count the same hard-linked file. Block counts can include the same data in several clones.
+For a Mac estimate of 20 GB or more the worker can ask
+`mako-file-events --private-sizes` about the first 128 single-link files of at least 1 MiB each, in one batch with
+a one-second timeout. It reads only metadata. The helper asks for private size, identity, change time and link count
+together. Missing fields, changed files and unsupported systems contribute nothing to the sample or its coverage.
+Only the agent gets the sample breakdown, with no extrapolation. External links, snapshots, open files and blocks
+shared within the selection all affect actual recovery. Neither these estimates nor the folder sizes in Maintenance
+predict the space a removal will free. They have no say in retention, scratch budgets, restore limits or removal.
 
 A Thread's footprint is told of in steps: 20 GB, then each doubling (40, 80, 160 GB…), as the person asked on
 2026-12-25, after a PC was down to 21 GB free with most of it in Threads' scratch. A Thread that reaches a step is a
@@ -785,22 +870,23 @@ finished. The Thread that started it, its siblings, an idle Thread and a closed 
 person's notice names them. It hears one line on its next turn, through Mako's note (`makoNote`'s notices), which
 every harness's prompt carries the same way:
 
-> Storage: this Thread's own files on this computer reached 21.4 GB (scratch 18.2 GB, worktree 3.2 GB). Largest:
+> Storage: this Thread's own files on this computer reached about 21.4 GB (scratch 18.2 GB, worktree 3.2 GB). Shared blocks
+> count toward this estimate. Removing files may free less. Largest:
 > …/scratch/target (12.1 GB), …/scratch/models (4.0 GB). Delete with your shell what your work no longer needs (old
 > builds, downloaded models, renders) and keep what it still uses. You'll hear this again only past 40.0 GB.
 
-The line is kept with the footprint until a turn takes it, so a restart neither loses nor repeats it.
+The line survives a restart until heard, invalidated, expired or superseded by a measurement below its step.
 `scripts/test-footprint-delivery.ts` sends it through LiveConversations and each harness's own input serializer.
 
 The person hears of the same crossings once per pass, in one calm notice on the desk, however many Threads crossed:
-"Render the trailer now keeps 21.4 GB on this Mac (scratch 18.2 GB, worktree 3.2 GB). Mako removes nothing unless you
-choose to." Several are named in the same sentence, three at most. Its one button, Review storage, opens Settings ›
+"Estimated storage on this Mac: Render the trailer 21.4 GB (scratch 18.2 GB, worktree 3.2 GB). Removing shared files
+may free less." Several are named in the same sentence, three at most. Its one button, Review storage, opens Settings ›
 Maintenance, which lists each Thread's roots and removes what the person picks; nothing goes by itself (*Waste*, above).
 A notice reaches the windows open then; one that missed it still finds the sizes in Settings.
 
 Free space gets the same once-per-step treatment (`MakoStorage.watch`, every ten minutes). Under its line (50 GB, or 5%
 of a disk over a TB, at most 100 GB: `diskNoticeBytes`) the person hears once that space is getting low, with the
-three Threads keeping the most by their own footprint: "This Mac has 93.0 GB free. The Threads keeping the most: Render
+three Threads keeping the most by their own footprint: "This Mac has 93.0 GB free. Largest Threads by estimated size: Render
 the trailer 41.0 GB, Rust port 17.2 GB, Audio stems 9.8 GB." Each halving below the line is a step of its own, down to
 the low line, where the low-disk pass's own notice speaks, naming the same Threads. The step is kept in
 `storage-notices.json`, so a restart says nothing again; free space climbing a quarter back over the step lets it be
@@ -828,8 +914,24 @@ A write is right when it is in proportion to what changed. What wasn't, and what
   link, which writes nothing. It folds in the newest parts that hold no more than it does, so a view is a handful of
   files, at most eight, and what a part holds is written again only about as many times as the parts double. 30
   continuations of a 126 MB view wrote 3.8 GB on NTFS and ext4 and now 2 MB; on APFS 18 MB and now 9 MB.
-- **Clones.** Node's `COPYFILE_FICLONE` is a clone only on Linux: on macOS it writes every byte and says nothing.
-  `@mako/lazy/clone-file` starts `cp -c` there. Use it for any copy that needn't be written again.
+- **Independent copies.** `@mako/lazy/clone-file` asks for a new file for each source and destination.
+  Linux tries FICLONE and falls back to copying bytes. Windows uses the system copy through CopyFileW, so
+  sharing on ReFS is up to Windows. Budget for a full copy on NTFS and across volumes. A successful copy
+  alone never proves shared blocks. There is no cached verdict for a failed pair.
+  On macOS, Node writes the bytes, so from 256 KiB up we use `cp -c` and publish the completed temporary
+  file exclusively. Windows also refreshes the time on a private file before publication. If the
+  volume cannot link that completed copy into place, we copy it exclusively. Folder copies use
+  a private sibling stage in the Mac updater. Only macOS implements this exclusive folder
+  publication with renamex_np and RENAME_EXCL. Other platforms reject it before staging.
+  Even a no-clobber mv on Linux can fall back to ordinary rename and replace an empty
+  directory. Cross-platform copies into caller-owned stages use copyTree instead.
+  Only the private stage is cleaned. The source and copy always have
+  separate identities. A write through either leaves
+  the other alone. Checkpoint bundles still have to hash correctly on readback. Attachment retention
+  still hashes the bytes actually staged. Each caller keeps its own rename, verification and rollback rules.
+  For private trees, `copyTree` preserves link text and accepts the caller's filter and disk implementation.
+  Worktree carries and shared installs try whole-tree Mac clones first. The filtered Mac updater batches
+  selected inputs. Git spare seeding remains clone-only because Git fills any gaps itself.
 - **The borrowing record** (`borrowing-snapshot.ts`) is written only when it changed. What a device says of itself, its
   room above all, is in `devices.json`, which names the very `state.json` it was said over and counts over no other.
   A lease's answer is written as the lease's ID alone (`slimAnswers`): whole, every lease was in the record twice, and
@@ -888,3 +990,51 @@ captures, which the next start takes again from the harnesses' own files; a cras
   junction, and counts a file with several hard links once per walk, as `du` does. It leaves out what vanished or
   couldn't be read, and after five minutes it answers with what it has counted.
 - `usage/cold-records.ts`, `SessionCatalog.evictCold`: cold Threads' records.
+
+## Saved lessons
+
+Use `memory_recall` for the paths in the current Thread. The active account's rules folder holds
+`memory/you/MEMORY.md` and one `memory/<scope>/<folder hash>/MEMORY.md` per project scope
+(`you-folder` or `folder`). They stay outside the checkout. Standing rules stay separate.
+Each topic has one section, for example
+
+```md
+## Release notes
+
+Keep changes in chronological order.
+```
+
+Append a section, edit its body, or remove the whole section. Leave an empty file to clear it.
+Use unique headings of up to 80 characters and bodies of up to 600 characters.
+For legacy multiline topics the host escapes carriage returns as `\r` and line feeds as `\n`
+so distinct titles keep their original identity. Escape a literal
+second-level heading in the body with `\## `. Use `memory_save` to create the first section.
+A missing, linked or malformed file blocks memory writes. A save based on a stale read fails
+so the caller can reread the file and apply the edit again.
+
+Old profiles keep their lessons in `rule-layers.json` until a memory changes. The host writes
+scoped Markdown and keeps a version 1 copy for older builds alongside identity, provenance,
+undo history and detached project data. A private digest per scope identifies changes to the
+generated copy. An edit made in an older build updates the document on the next reconciliation.
+If both versions changed differently, reconciliation stops and leaves both intact.
+Back up and restore the folder and index together.
+
+Account sync continues to exchange individual lessons through the existing rules service.
+Manual edits are visible on the next read. A host refreshes the compatibility copy before
+advancing its sync agreement, even if no incoming changes apply.
+
+A signed-in host keeps private fingerprints for the original device and latest editor.
+The account identifies the desktop from its connection when an observed save wins sync.
+Older clients and manual changes supply no editor. Confirming unchanged words keeps the
+previous editor. Restoring earlier words through a new edit credits the device that restored them.
+Device IDs travel separately from lesson values and stay out of Markdown and machine snapshots.
+
+Only explicit `memory_recall` looks up the current names for `devices.original` and
+`devices.editor`. A rename follows the device. A missing device or an unobserved writer
+reads as `unknown`. Without a directory, a matching local fingerprint reads as `this-device`.
+A lesson's
+scope says where it applies. Verify any local paths it mentions on the current device.
+
+While updating documents the host keeps a temporary private journal. If interrupted, it checks
+the index and restores only the exact unfinished writes before the next local sync read.
+A conflicting edit pauses recovery. Editors that ignore the host lock can still race a rename.

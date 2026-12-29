@@ -106,7 +106,8 @@ const refIndexes = new WeakMap<readonly ThreadRef[], Map<string, ThreadRef>>()
 export function refsByPath(refs: readonly ThreadRef[]): Map<string, ThreadRef> {
   let index = refIndexes.get(refs)
   if (!index) {
-    index = new Map(refs.map((ref) => [ref.path, ref]))
+    index = new Map()
+    for (const ref of refs) index.set(ref.path, ref)
     refIndexes.set(refs, index)
   }
   return index

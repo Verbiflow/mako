@@ -60,6 +60,10 @@ export function OceanScene({
   useEffect(() => {
     const element = scene.current
     if (!element) return
+    if (!motion) {
+      element.removeAttribute("data-water-moving")
+      return
+    }
     const media = matchMedia("(prefers-reduced-motion: reduce)")
     let visible = false
     let resting = false
@@ -79,7 +83,7 @@ export function OceanScene({
       update()
     }
     const update = () => {
-      const next = motion && visible && !document.hidden && !media.matches && document.hasFocus() && !resting && !scrolling && !composing && !saving && !windowCovered()
+      const next = visible && !document.hidden && !media.matches && document.hasFocus() && !resting && !scrolling && !composing && !saving && !windowCovered()
       element.toggleAttribute("data-water-moving", next)
       if (next && !moving) void import("@/lib/motion-steps").then((steps) => steps.moved(element, false))
       moving = next
@@ -170,6 +174,7 @@ export function OceanScene({
 }
 
 function Layers({ background }: { background: BackgroundId }) {
+  if (background === "golden-gate" || background === "fjord" || background === "isles") return <span className="landscape" />
   if (background === "still") return <span className="ocean-glow" />
   if (background === "aurora")
     return (

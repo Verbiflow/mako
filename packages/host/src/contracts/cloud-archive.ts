@@ -3,7 +3,8 @@ import { ReturnDepartureSchema, type ReturnDeparture, type ReturnState } from "@
 import type { ListedSession } from "@mako/protocol/thread-listing"
 import { errorMessage } from "./error-message.js"
 import { decodeRuntimeValue, type EncodedValue } from "./runtime-value.js"
-import type { CloudArchiveOutcome, CloudArchiveStep } from "./thread-lifecycle.js"
+import { finsAsChildren, rollup } from "./children.js"
+import { ARCHIVE_BUSY, busyFins, type CloudArchiveOutcome, type CloudArchiveStep } from "./thread-lifecycle.js"
 
 /**
  * A cloud Thread archived by its person, from any device of the account, whichever device it came from: a return whose
@@ -69,6 +70,12 @@ export type CloudArchivePlan = z.infer<typeof CloudArchivePlanSchema>
 /** What archiving a cloud Thread asks its machine to pack: its conversations that started there, at its folder. */
 export type ArchiveInputs = { conversations: string[]; folder: string | undefined }
 
+/** A device can list an idle parent whose Fins are still working. */
+export function listedArchiveBlocked(row: ListedSession): boolean {
+  return row.state === "working" || row.state === "waiting" || row.state === "moving" || Boolean(row.move || row.background) ||
+    busyFins(rollup(finsAsChildren(row.fins)))
+}
+
 /**
  * What the account's list says a cloud Thread's machine would pack: each of its conversations whose harness started
  * there (one that never started has nothing to keep), and the folder they work in there. A device that knows more of
@@ -79,6 +86,7 @@ export function listedArchiveInputs(rows: Iterable<ListedSession>, threadId: str
   let folder: string | undefined
   for (const row of rows) {
     if (row.runsOn.kind !== "cloud" || row.runsOn.threadId !== threadId) continue
+    if (listedArchiveBlocked(row)) throw new Error(ARCHIVE_BUSY)
     folder ??= row.folder
     // A session its harness keeps that Mako there never opened (`capture`) is no conversation of the machine's.
     if (row.nativeId && !row.capture && !conversations.includes(row.conversation)) conversations.push(row.conversation)

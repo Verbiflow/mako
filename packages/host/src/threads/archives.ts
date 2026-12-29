@@ -1,7 +1,7 @@
 import { DatabaseSync, type StatementSync } from "node:sqlite"
 import { createHash } from "node:crypto"
 import { z } from "zod"
-import { shownKeyOf, threadShownKey, type ArchiveCommand, type NativeArchive, type ThreadArchiveSnapshot } from "../contracts/thread-lifecycle.js"
+import { ARCHIVE_BUSY, shownKeyOf, threadShownKey, type ArchiveCommand, type NativeArchive, type ThreadArchiveSnapshot } from "../contracts/thread-lifecycle.js"
 
 const KeyRow = z.lazy(() => z.object({ key: z.string() }))
 const RevisionRow = z.lazy(() => z.object({ value: z.number() }))
@@ -116,13 +116,22 @@ export class ThreadArchives {
    * it archived records that it's shown anyway, for that archive; archiving
    * it here forgets every such record.
    */
-  set(command: ArchiveCommand, keys: string[], archive: NativeArchive = {}): ThreadArchiveSnapshot {
+  set(command: ArchiveCommand, keys: string[], archive: NativeArchive = {}, blocked = false): ThreadArchiveSnapshot | undefined {
     const digest = createHash("sha256").update(JSON.stringify(command)).digest("hex")
+    // A refusal consumes the operation id too. Replaying a tool call after the turn ends must not hide it.
+    const refused = `blocked:${digest}`
     this.db.exec("BEGIN IMMEDIATE")
     try {
       const old = this.db.prepare("SELECT digest FROM receipts WHERE id=?").get(command.id)
       if (old) {
-        if (DigestRow.parse(old).digest !== digest) throw new Error("This archive request ID was already used for another action")
+        const prior = DigestRow.parse(old).digest
+        if (prior === refused) throw new Error(ARCHIVE_BUSY)
+        if (prior !== digest) throw new Error("This archive request ID was already used for another action")
+        this.db.exec("COMMIT")
+        return undefined
+      }
+      if (blocked) {
+        this.db.prepare("INSERT INTO receipts VALUES (?, ?)").run(command.id, refused)
       } else {
         const insert = this.db.prepare("INSERT OR IGNORE INTO archives VALUES (?)")
         const remove = this.db.prepare("DELETE FROM archives WHERE key=?")
@@ -139,6 +148,7 @@ export class ThreadArchives {
       }
       this.db.exec("COMMIT")
     } catch (error) { this.db.exec("ROLLBACK"); throw error }
+    if (blocked) throw new Error(ARCHIVE_BUSY)
     this.held = undefined
     return this.snapshot()
   }

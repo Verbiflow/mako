@@ -11,7 +11,7 @@ import { fileSha256 } from "../base/file-hash.js"
 import { evidenceStat, localEvidencePath } from "./evidence-file.js"
 import { otherAppsData } from "../base/other-apps-data.js"
 import type { KeptMedia, MediaCheck, MediaConfirmation } from "../contracts/turn-media.js"
-import { keepPage, keptPage } from "./page-copy.js"
+import { intactPage, keepPage, keptPage } from "./page-copy.js"
 import { mapLimit } from "@mako/protocol/map-limit"
 
 /** A file changed this long before its call started still counts as the call's: clocks and file systems round. */
@@ -29,10 +29,12 @@ const HEADER_BYTES = 512 * 1024
 /** The answers' database in the media's root, beside the copies (its `-wal` and `-shm` too). */
 export const MEDIA_DATABASE = "media.db"
 
+const PageDigest = z.lazy(() => z.string().regex(/^[a-f0-9]{64}$/))
 const KeptSchema = z.lazy(() => z.object({
   path: z.string(),
   file: z.string(),
   digest: z.string().optional(),
+  pageDigest: PageDigest.optional(),
   kind: z.enum(["image", "video", "audio", "html", "pdf"]),
   mimeType: z.string(),
   bytes: z.number(),
@@ -40,6 +42,7 @@ const KeptSchema = z.lazy(() => z.object({
   height: z.number().optional(),
 }))
 const VersionRow = z.lazy(() => z.object({ version: z.number(), files: z.string() }))
+const PageRow = z.lazy(() => z.object({ at: z.number(), media: z.string() }))
 const ShowRow = z.lazy(() => z.object({ caption: z.string().nullable(), media: z.string() }))
 const AnswerSchema = z.lazy(() => z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("kept"), media: KeptSchema }),
@@ -108,6 +111,17 @@ export class TurnMedia {
     return media
   }
 
+  /** Only the conversation that showed this version may export it. Never resolve or recapture its source. */
+  shownPage(conversation: string, version: string) {
+    const record = this.db.prepare("SELECT at, media FROM shows WHERE conversation = ? AND json_valid(media) AND json_extract(media, '$.pageDigest') = ? ORDER BY at DESC LIMIT 1").get(conversation, version)
+    const row = PageRow.safeParse(record).data
+    if (!row) return undefined
+    const media = KeptSchema.safeParse(JSON.parse(row.media)).data
+    if (media?.kind !== "html" || !media.digest || media.pageDigest !== version ||
+        media.file !== keptPage(media.path, media.digest, this.root, version) || media.file === media.path) return undefined
+    return { file: media.file, digest: media.digest, bytes: media.bytes, at: row.at }
+  }
+
   /** An original link has no version. Do not choose between different outputs at the same name. */
   shownFile(conversation: string, path: string): KeptMedia | null | undefined {
     const rows = this.db.prepare("SELECT caption, media FROM shows WHERE conversation=? AND path=? LIMIT 33").all(conversation, path)
@@ -115,7 +129,7 @@ export class TurnMedia {
     let found: KeptMedia | undefined
     for (const row of rows) {
       const media = KeptSchema.parse(JSON.parse(ShowRow.parse(row).media))
-      if (media.path !== path || !media.digest || media.file === path || found && found.digest !== media.digest) return null
+      if (media.path !== path || !media.digest || media.file === path || found && (found.digest !== media.digest || found.pageDigest !== media.pageDigest)) return null
       found = media
     }
     return found
@@ -158,7 +172,7 @@ export class TurnMedia {
     for (const check of checks) {
       if (!localEvidencePath(check.path)) continue
       const answer = this.answer(check)
-      if (answer?.kind !== "kept" || !answer.media.digest || (check.digest && check.digest !== answer.media.digest)) continue
+      if (answer?.kind !== "kept" || !answer.media.digest || mismatch(check, answer.media)) continue
       const resolved = await realpath(answer.media.file).catch(() => undefined)
       if (resolved === real && await this.present(answer.media)) return true
     }
@@ -171,10 +185,10 @@ export class TurnMedia {
     const prior = this.answer(check)
     if (prior?.kind === "dropped") return prior
     if (prior?.kind === "kept" && prior.media.digest) {
-      if (check.digest && check.digest !== prior.media.digest) return changed()
+      if (mismatch(check, prior.media)) return changed()
       if (await this.present(prior.media)) return prior
       // Cleanup can remove the copy. Its digest still identifies the only bytes that can restore it.
-      return this.decide({ ...check, digest: prior.media.digest }, kind)
+      return this.decide({ ...check, digest: prior.media.digest, pageDigest: prior.media.pageDigest }, kind)
     }
     const answer = await this.decide(check, kind)
     // A call still running may yet write the file; only a finished call's answer stands.
@@ -187,11 +201,13 @@ export class TurnMedia {
 
   private async decide(check: MediaCheck, kind: MediaKind): Promise<MediaConfirmation> {
     if (check.digest !== undefined && !/^[a-f0-9]{64}$/.test(check.digest)) return changed()
-    const end = (check.endedAt ?? this.now()) + AFTER_MS
-    if (check.evidence === "shown" || check.digest) {
-      const kept = check.digest ? await this.kept(check.path, check.digest, kind) : this.shownBetween(check.path, (check.startedAt ?? 0) - BEFORE_MS, end)
+    if (check.pageDigest !== undefined && (kind !== "html" || !check.digest || !/^[a-f0-9]{64}$/.test(check.pageDigest))) return changed()
+    const until = check.endedAt ?? this.now()
+    const end = until + AFTER_MS
+    if (check.evidence === "shown" || check.pageDigest || (check.digest && kind !== "html")) {
+      const kept = check.digest ? await this.kept(check.path, check.digest, kind, check.pageDigest) : this.shownBetween(check.path, check.startedAt ?? 0, until)
       if (kept && (check.digest || await this.present(kept))) return { kind: "kept", media: kept }
-      if (kept?.digest) check = { ...check, digest: kept.digest }
+      if (kept?.digest) check = { ...check, digest: kept.digest, pageDigest: kept.pageDigest }
     }
     // A file in another app's container is that app's, and a stat there makes macOS ask the person to let Mako read it.
     if (otherAppsData(check.path, homedir())) return { kind: "dropped", reason: `${check.path} is another app's data` }
@@ -205,15 +221,16 @@ export class TurnMedia {
     }
     // Reject a stale source before retaining it or collecting any assets beside a page.
     if (check.digest && (found.size > copyLimit(kind) || await fileSha256(check.path) !== check.digest)) return changed()
-    const media = await this.keep(check.path, kind, found.size)
+    const media = await this.keep(check.path, kind, found.size, check.pageDigest)
     // The turn's record names the bytes it left: a file holding others since isn't what the turn made.
-    if (check.digest && media.digest !== check.digest) return changed()
+    if (mismatch(check, media)) return changed()
     return { kind: "kept", media }
   }
 
-  /** The copy `show` kept of `path` between two times, the latest. */
+  /** Prefer a show within the call itself. The clock allowance could include another version. */
   private shownBetween(path: string, from: number, to: number): KeptMedia | undefined {
-    const row = this.db.prepare("SELECT media FROM shown WHERE path = ? AND at BETWEEN ? AND ? ORDER BY at DESC LIMIT 1").get(path, from, to)
+    const latest = this.db.prepare("SELECT media FROM shown WHERE path = ? AND at BETWEEN ? AND ? ORDER BY at DESC LIMIT 1")
+    const row = latest.get(path, from, to) ?? latest.get(path, from - BEFORE_MS, to + AFTER_MS)
     if (!row) return undefined
     const media = KeptSchema.safeParse(JSON.parse(z.object({ media: z.string() }).parse(row).media))
     return media.success ? media.data : undefined
@@ -223,26 +240,33 @@ export class TurnMedia {
   private async present(media: KeptMedia): Promise<boolean> {
     if (!media.digest || media.path === media.file) return false
     const info = await evidenceStat(media.file)
-    return !!info?.isFile() && info.size === media.bytes && await fileSha256(media.file).catch(() => undefined) === media.digest
+    if (!info?.isFile() || info.size !== media.bytes) return false
+    return intact(media.file, media.digest, media.pageDigest)
   }
 
-  /** The copy named `digest`, when it is still here. */
-  private async kept(path: string, digest: string, kind: MediaKind): Promise<KeptMedia | undefined> {
-    const file = kind === "html" ? await keptPage(path, digest, this.root) : join(this.root, `${digest}${extname(path).toLowerCase()}`)
-    if (!file) return undefined
+  /** The copy named by the record, when it is still here. */
+  private async kept(path: string, digest: string, kind: MediaKind, pageDigest?: string): Promise<KeptMedia | undefined> {
+    const file = kind === "html" ? keptPage(path, digest, this.root, pageDigest) : join(this.root, `${digest}${extname(path).toLowerCase()}`)
     const found = await evidenceStat(file)
-    if (!found?.isFile() || await fileSha256(file).catch(() => undefined) !== digest) return undefined
-    return this.described({ path, file, digest, kind, mimeType: mimeOf(path, kind), bytes: found.size })
+    if (!found?.isFile() && kind === "html" && !pageDigest) {
+      // Some readers kept only the entry hash. It can identify a single version, never choose among several.
+      const rows = this.db.prepare("SELECT DISTINCT json_extract(media, '$.pageDigest') AS pageDigest FROM shown WHERE path = ? AND json_extract(media, '$.digest') = ? LIMIT 2").all(path, digest)
+      if (rows.length > 1) throw new Error("The HTML alone identifies more than one page version.")
+      const only = PageDigest.safeParse(rows[0]?.pageDigest)
+      if (only.success) return this.kept(path, digest, kind, only.data)
+    }
+    if (!found?.isFile() || found.size > copyLimit(kind)) return undefined
+    const media = { path, file, digest, kind, mimeType: mimeOf(path, kind), bytes: found.size, ...(pageDigest && { pageDigest }) }
+    return await intact(file, digest, pageDigest) ? this.described(media) : undefined
   }
 
-  private async keep(path: string, kind: MediaKind, bytes: number): Promise<KeptMedia> {
+  private async keep(path: string, kind: MediaKind, bytes: number, pageDigest?: string): Promise<KeptMedia> {
     const media: KeptMedia = { path, file: path, kind, mimeType: mimeOf(path, kind), bytes }
     if (bytes <= copyLimit(kind)) {
+      if (kind === "html") return { ...media, ...await keepPage(path, bytes, this.root, pageDigest) }
       const copy = await keepFileCopy(path, this.root, extname(path).toLowerCase())
-      // A page is drawn from a folder of its own, with the styles and pictures it links.
-      media.file = kind === "html" ? await keepPage(path, copy.path, copy.digest, this.root) : copy.path
+      media.file = copy.path
       media.digest = copy.digest
-      if (kind === "html" && !await this.present(media)) throw new Error("The kept page changed.")
     }
     return this.described(media)
   }
@@ -274,6 +298,15 @@ export class TurnMedia {
 
 function copyLimit(kind: MediaKind): number {
   return kind === "video" ? MAX_VIDEO_COPY : MAX_COPY
+}
+
+async function intact(file: string, digest: string, pageDigest?: string): Promise<boolean> {
+  if (pageDigest) return intactPage(file, digest, pageDigest).catch(() => false)
+  return await fileSha256(file).catch(() => undefined) === digest
+}
+
+function mismatch(check: MediaCheck, media: KeptMedia): boolean {
+  return !!(check.digest && check.digest !== media.digest || check.pageDigest && check.pageDigest !== media.pageDigest)
 }
 
 function changed(): MediaConfirmation {

@@ -19,6 +19,7 @@ export interface AutoResetUsed {
 
 /** What auto-resets read and spend through: the host's accounts. */
 export interface AutoResetAccounts {
+  readonly pendingResets?: Map<string, Promise<void>>
   cooldowns: { onRefused(listener: (harness: string, account: string, cooldown: Cooldown, model: string | undefined) => void): () => void }
   usage: { forget(harness: string, name: string): void; read(harness: string, name: string): Promise<AccountUsage> }
   /** Whether the harness's accounts can spend a reset at all. */
@@ -38,15 +39,15 @@ const RETRY_MS = 60_000
  * a second host, a repeated refusal or a retry after a lost answer spends at most one.
  */
 export function followAutoResets(accounts: AutoResetAccounts, input: { enabled(): boolean; used(event: AutoResetUsed): void; retryMs?: number }): () => void {
-  const underWay = new Set<string>()
+  const underWay = accounts.pendingResets ?? new Map<string, Promise<void>>()
   return accounts.cooldowns.onRefused((harness, account, cooldown, model) => {
     if (cooldown.kind !== "plan" || !input.enabled() || !accounts.spendsResets(harness)) return
     const key = `${harness}\0${account}`
     if (underWay.has(key)) return
-    underWay.add(key)
-    void spend(accounts, harness, account, cooldown, model, input)
+    const pending = spend(accounts, harness, account, cooldown, model, input)
       .catch((error) => hostWarn("accounts", "an automatic reset failed", { harness, error: errorMessage({ error }) }))
       .finally(() => underWay.delete(key))
+    underWay.set(key, pending)
   })
 }
 

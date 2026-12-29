@@ -13,6 +13,7 @@ import { restoringResume } from "@mako/host/conversations/kept-resume"
 import type { HostEvent } from "@mako/host/contracts/host-events-boot"
 import { storageLowBytes, type StorageCollection } from "@mako/host/contracts/storage"
 import { ThreadIdSchema } from "@mako/host/contracts/thread-identity"
+import { sessionRetentionDays } from "@mako/host/workspaces/worktree-retention"
 import { CursorCheckpointCollector } from "@mako/host/harnesses/cursor/sdk/checkpoint-collector"
 import { followHostLog } from "@mako/host/base/host-log"
 import { MakoStorage, type HarnessStorage, type StorageReclaimer } from "@mako/host/usage/storage"
@@ -117,6 +118,7 @@ test("on Windows each folder is measured by a walk on a worker, not `du`, and a 
     assert.deepEqual(report.parts.map((part) => [part.id, part.path, part.bytes]), [["nested", nested, 64 * 1024 ** 2 + 500], ["rest", "", 1234]],
       "each top-level entry by its files' bytes, a hard-linked file once; the links count nothing and what they point at isn't walked")
     const plan = await storage.plan()
+    assert.equal(plan.items[0]?.measurement?.kind, "logical")
     assert.deepEqual(plan.items.map((item) => [item.label, item.bytes]), [["root", 64 * 1024 ** 2 + 1734], ["/nested", 64 * 1024 ** 2 + 500], ["/gone", null]],
       "a reclaim item's whole folder, and none for one that isn't there")
   } finally {
@@ -155,7 +157,7 @@ test("free space under its line (50 GB, or 5% of a big disk) is noticed once per
   await storage.watch()
   assert.deepEqual(notices(), [{
     type: "notice", level: "info",
-    message: "This Mac has 93.0 GB free. The Threads keeping the most: Render the trailer 41.0 GB, Rust port 17.2 GB, Audio stems 9.8 GB.",
+    message: "This Mac has 93.0 GB free. Largest Threads by estimated size: Render the trailer 41.0 GB, Rust port 17.2 GB, Audio stems 9.8 GB.",
     action: { label: "Review storage", does: "open-storage" },
   }], "under the line: one calm notice naming the three biggest Threads, with the one place that frees space")
   for (const left of [90, 80, 60, 48]) {
@@ -174,7 +176,7 @@ test("free space under its line (50 GB, or 5% of a big disk) is noticed once per
   await low.watch()
   assert.equal(notices().length, 3, "under the low line, the low-disk pass says it, once")
   assert.equal(notices()[2]!.type === "notice" && notices()[2]!.level, "error")
-  assert.match(notices()[2]!.type === "notice" ? notices()[2]!.message : "", /^This Mac has 29\.0 GB free\. The Threads keeping the most: Render the trailer 41\.0 GB/, "naming the biggest Threads too")
+  assert.match(notices()[2]!.type === "notice" ? notices()[2]!.message : "", /^This Mac has 29\.0 GB free\. Largest Threads by estimated size: Render the trailer 41\.0 GB/, "naming the biggest Threads too")
   free = 130 * GB
   await low.watch()
   free = 93 * GB
@@ -183,23 +185,13 @@ test("free space under its line (50 GB, or 5% of a big disk) is noticed once per
   assert.equal(JSON.parse(await readFile(noticesFile, "utf8")).step, Math.round(total * 0.05), "the step is kept on disk")
 })
 
-test("under the low line, Done Threads' build output still held is the warning's one action, and a pass's removals list with the rest", async () => {
+test("low disk asks for storage review without offering a bulk Done removal", async () => {
   const events: HostEvent[] = []
-  let held = 6 * GB
-  const storage = new MakoStorage({ roots: ["/user"], collectors: () => [], emit: (event) => events.push(event), measure: async () => new Map(), doneBuilds: () => held, disk: async () => ({ freeBytes: STORAGE_LOW_BYTES - GB, totalBytes: 926 * GB }) })
+  const storage = new MakoStorage({ roots: ["/user"], collectors: () => [], emit: (event) => events.push(event), measure: async () => new Map(), disk: async () => ({ freeBytes: STORAGE_LOW_BYTES - GB, totalBytes: 926 * GB }) })
   await storage.watch()
   const notice = events.find((event) => event.type === "notice")
   assert.ok(notice?.type === "notice")
-  assert.deepEqual(notice.action, { label: "Remove 6.0 GB of build output", does: "free-done-builds" })
-  held = 0
-  const plain = new MakoStorage({ roots: ["/user"], collectors: () => [], emit: (event) => events.push(event), measure: async () => new Map(), doneBuilds: () => held, disk: async () => ({ freeBytes: STORAGE_LOW_BYTES - GB, totalBytes: 926 * GB }) })
-  await plain.watch()
-  const second = events.filter((event) => event.type === "notice").at(-1)
-  assert.ok(second?.type === "notice")
-  assert.equal(second.action?.does, "open-storage", "with none held, the warning opens Maintenance as before")
-  const outcome = { at: new Date().toISOString(), trigger: "done" as const, consent: "now" as const, freedBytes: 60 * 1024 ** 2, removed: [], kept: [] }
-  storage.record(outcome)
-  assert.deepEqual(storage.report().reclaims[0], outcome)
+  assert.equal(notice.action?.does, "open-storage")
 })
 
 test("copies a process died before renaming go once it's gone and they're an hour old; nothing else does", async () => {
@@ -360,10 +352,30 @@ test("an ended Thread's Cursor agent leaves the SDK's store once Mako's records 
 
     // Every one of them ended: the records lag one (they couldn't take it), and another moves while they take it.
     const collector = new CursorCheckpointCollector({ stateRoot, stampsPath: join(scratch, "home-checkpoints.json") })
+    let readable = true
+    const hotDays = sessionRetentionDays({
+      settings: async () => {
+        if (!readable) throw new SyntaxError("Unreadable policy")
+        return { mode: "preview", days: 7, kept: [] }
+      },
+    })
+    await collector.collect("scheduled", {
+      ended: () => [agents[0]],
+      hotDays,
+      hold: async (path) => {
+        const held = await catalog.hold(path)
+        readable = false
+        return held
+      },
+    })
+    assert.equal(readable, false, "the policy became unreadable while capturing a real agent")
+    assert.ok(existsSync(endedAgent.path), "a failed policy read blocks removal even after capture")
+    readable = true
     const said: string[] = []
     const unfollow = followHostLog((line) => said.push(`${line.message} ${JSON.stringify(line.fields ?? {})}`))
     const pass = await collector.collect("scheduled", {
-      ended: async (provider) => ({ quietMs: 7 * 24 * 60 * 60_000, sessions: provider === "cursor" ? agents : [] }),
+      ended: (provider) => provider === "cursor" ? agents : [],
+      hotDays,
       hold: async (path) => {
         if (path === pathOf(lagging)) return false
         const held = await catalog.hold(path)
@@ -414,4 +426,25 @@ test("an ended Thread's Cursor agent leaves the SDK's store once Mako's records 
   } finally {
     await catalog.stop()
   }
+})
+
+test("a preview distinguishes allocation, cached readings and unknown sizes without losing Thread families", async () => {
+  const store: StorageReclaimer = {
+    store: "scratch",
+    items: async () => ["child", "parent", "missing"].map(thread => ({
+      id: thread, thread, path: thread, store: "scratch", label: thread, bytes: null, class: "keep", reason: "In use.",
+    })),
+    reclaim: async () => new Map(),
+  }
+  const storage = new MakoStorage({
+    roots: [], platform: "darwin", collectors: () => [], reclaimers: () => [store], emit: () => {},
+    measureFolder: async path => path === "missing" ? null : 123,
+    relationships: () => ({ parent: thread => thread === "child" ? "parent" : thread === "parent" ? "root" : undefined, title: () => "Release" }),
+  })
+  const plan = await storage.plan()
+  assert.deepEqual(plan.items[0]?.family, { thread: "root", title: "Release" })
+  assert.deepEqual(plan.items[1]?.family, plan.items[0]?.family)
+  assert.equal(plan.items[0]?.measurement?.kind, "allocated")
+  assert.equal(plan.items[2]?.measurement, undefined)
+  assert.equal((await storage.plan()).items[0]?.measurement?.cached, true)
 })

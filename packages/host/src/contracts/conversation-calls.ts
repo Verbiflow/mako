@@ -41,6 +41,7 @@ export const conversationCalls: ReadonlySet<string> = new Set([
   "mako:thread-watched",
   // What its turns made is copied to the account by the host whose disk holds it, once the conversation is shared.
   "mako:live-keep-made",
+  "mako:live-page-bundle",
 ])
 
 /** The conversation a call is aimed at, when it's one that goes to the host running it. */

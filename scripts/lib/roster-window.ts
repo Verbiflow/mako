@@ -10,10 +10,11 @@ import { watchDoor, watchReads } from "../live-door-watch.ts"
 
 /** A window of its own: each process loads the actual renderer and owns its own store, reads and admission guards. */
 export type WindowCommand =
-  | { kind: "init"; snapshot: LiveSnapshot; listed?: boolean }
+  | { kind: "init"; snapshot: LiveSnapshot; listed?: boolean; active?: boolean }
   | { kind: "batch"; batch: HeardLiveBatch }
   | { kind: "list"; summary: LiveSummary }
   | { kind: "unlist" }
+  | { kind: "disconnect" | "reconnect" }
   | { kind: "open" }
   | { kind: "read" }
   | { kind: "unload" }
@@ -21,7 +22,8 @@ export type WindowCommand =
   | { kind: "inspect" }
 
 export interface WindowState {
-  held?: { revision: number; epoch?: string; hydrated: boolean; roster?: NativeAgentRoster }
+  rosterChanges: number
+  held?: { connection: string; revision: number; epoch?: string; hydrated: boolean; roster?: NativeAgentRoster }
   drawn: string
   reads: { number: number; conversation: string }[]
 }
@@ -62,7 +64,7 @@ async function runWindow(): Promise<void> {
   const { getMako } = await import("../../src/lib/bridge")
   const { acpStore } = await import("../../src/state/acp-state")
   const { receivingLive, readingLive } = await import("../../src/state/live-door")
-  const { applyLiveBatch, applyLiveSnapshot, hydrateLive, readBackLive, listLive, unlistLive, unloadLive } = await import("../../src/state/live-recovery")
+  const { applyLiveBatch, applyLiveSnapshot, hydrateLive, readBackLive, markLiveOwnerDisconnected, refreshReconnectedOwner, listLive, unlistLive, unloadLive } = await import("../../src/state/live-recovery")
   const { AudioFeedback } = await import("../../src/lib/audio-feedback")
   mock.method(AudioFeedback.prototype, "play", async () => {})
   mock.method(Date, "now", () => 1_800_000_000_000)
@@ -86,16 +88,25 @@ async function runWindow(): Promise<void> {
   const settle = async () => { for (let at = 0; at < 8; at += 1) await turn() }
   process.on("message", async (command: WindowCommand) => {
     try {
+      let rosterChanges = 0
+      let roster = acpStore.get().conversations[id]?.nativeAgents
+      const stop = acpStore.subscribe(() => {
+        const next = acpStore.get().conversations[id]?.nativeAgents
+        if (roster !== next) rosterChanges += 1
+        roster = next
+      })
       switch (command.kind) {
         case "init":
           id = command.snapshot.session.id
-          acpStore.set({ activeKey: null })
+          acpStore.set({ activeKey: command.active ? id : null })
           applyLiveSnapshot(command.snapshot)
           if (command.listed) unloadLive(id)
           break
         case "batch": applyLiveBatch(command.batch); break
         case "list": listLive([command.summary]); break
         case "unlist": acpStore.set({ activeKey: null }); unlistLive([id]); break
+        case "disconnect": markLiveOwnerDisconnected([id]); break
+        case "reconnect": void refreshReconnectedOwner(id); break
         case "open": acpStore.set({ activeKey: id }); void hydrateLive(id); break
         case "read": void readBackLive(id); break
         case "unload": acpStore.set({ activeKey: null }); unloadLive(id); break
@@ -110,11 +121,13 @@ async function runWindow(): Promise<void> {
         case "inspect": break
       }
       await settle()
+      stop()
       assert.deepEqual(door.strays, [], "every roster write went through receiveLive")
       assert.deepEqual(reading.bypasses, [], "every snapshot read went through readLive's record")
       const held = acpStore.get().conversations[id]
       process.send?.({
-        ...(held?.kind === "live" && { held: { revision: held.revision ?? 0, ...(held.epoch && { epoch: held.epoch }), hydrated: Boolean(held.hydrated), ...(held.nativeAgents && { roster: held.nativeAgents }) } }),
+        rosterChanges,
+        ...(held?.kind === "live" && { held: { connection: held.session.connection, revision: held.revision ?? 0, ...(held.epoch && { epoch: held.epoch }), hydrated: Boolean(held.hydrated), ...(held.nativeAgents && { roster: held.nativeAgents }) } }),
         drawn: JSON.stringify({ presence: selectAcpPresence(acpStore.get()), children: held?.threadId ? threadChildren(acpStore.get(), held.threadId) : [], inbox: inboxModel(), notifications: notificationsStore.get().items }),
         reads: [...reads].map(([number, read]) => ({ number, conversation: read.conversation })),
       } satisfies WindowState)

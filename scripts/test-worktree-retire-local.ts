@@ -21,7 +21,7 @@ import { AgentsWorld } from "./lib/agents-world.ts"
  * A Fin's worktree made from another Thread's worktree, whose source then went, retires once it's pointed at its
  * repository's own checkout: on 2026-12-18 one Mac's pass retired none of 27 candidates, 22 times refused as "Restore
  * the original project". Without the cloud plan a checkout retires to this Mac's store: uncommitted, untracked and
- * ignored files only it holds come back, installs and build output are left out and listed, and the main checkout's
+ * ignored files only it holds come back, installs and build output keep the checkout, and the main checkout's
  * packages are linked in again as a new worktree's are. A checkpoint that doesn't read back whole keeps the checkout.
  */
 const root = await realpath(await mkdtemp(join(tmpdir(), "mako-retire-local-")))
@@ -143,6 +143,14 @@ async function localRoundTrip() {
     const store = new ColdCheckpoints(held, () => undefined)
     service.followColdCheckpoints((sha256, file) => store.read(sha256, file))
 
+    for (const name of ["node_modules", "dist"]) {
+      assert.equal(await coldFor(world, service, store, worktrees).run(), 0, name + " keeps the checkout")
+      assert.equal(world.store.retiredWorktrees().length, 0)
+      const file = name === "dist" ? "app.js" : "pkg/index.js"
+      assert.equal(await readFile(join(worktree, name, file), "utf8"), name === "dist" ? "built\n" : "module.exports = 1\n")
+      await rm(join(worktree, name), { recursive: true })
+    }
+
     // A copy that doesn't read back whole never lets the checkout go.
     class Torn extends ColdCheckpoints {
       override async send(...args: Parameters<ColdCheckpoints["send"]>) {
@@ -160,9 +168,14 @@ async function localRoundTrip() {
     const [record] = world.store.retiredWorktrees()
     const sha256 = record?.checkpoint?.sha256
     assert.ok(sha256 && await store.heldBytes(sha256), "kept on this Mac, by its hash")
+    const scratch = join(root, "scratch.bundle")
+    await store.read(sha256, scratch)
+    await writeFile(scratch, "changed")
+    assert.ok(await store.heldBytes(sha256), "a write to the restore scratch file leaves the saved checkpoint intact")
+    await assert.rejects(store.read(sha256, scratch), { code: "EEXIST" })
+    assert.equal(await readFile(scratch, "utf8"), "changed")
     const [about] = (await store.held()).filter((each) => each.checkpoint.sha256 === sha256)
-    assert.deepEqual(about?.leftOut?.entries.toSorted((a, b) => a.path.localeCompare(b.path)), [{ path: "dist/", why: "build output" }, { path: "node_modules/", why: "installed packages" }],
-      "only what an install or a build makes again is left out, each listed with why")
+    assert.equal(about?.leftOut?.count, 0)
 
     const started = performance.now()
     const back = await service.restoreRetired(worktree)
