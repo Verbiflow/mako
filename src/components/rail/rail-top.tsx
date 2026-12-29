@@ -1,4 +1,4 @@
-import { inTidyInbox } from "@/lib/tidy-review"
+import { inTidyInbox } from "@/lib/tidy-selection"
 import { useTidyProposals } from "@/state/tidy"
 import { memo, useEffect, type ReactNode } from "react"
 import { CheckIcon, GitPullRequestIcon, InboxIcon, PackageIcon, SearchIcon, SquarePenIcon, WorkflowIcon } from "lucide-react"

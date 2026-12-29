@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
-import { reviewSelection, toggleReview } from "../src/lib/tidy-review"
+import { reviewSelection, toggleReview } from "../src/lib/tidy-selection"
 
 const rows = ["one", "two", "three", "four"].map((id) => ({ id, thread: id, activity: 5 }))
 const selected = new Set(rows.map(row => row.id))

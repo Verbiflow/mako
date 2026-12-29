@@ -1536,6 +1536,7 @@ export function installMockBridge() {
       const entry: ThreadMarkEntry = {
         ...held,
         tidy: undefined,
+        doneRequest: change.status === "done" ? crypto.randomUUID() : undefined,
         ...(change.status !== undefined && { status: change.status, statusAt: change.status === null ? null : now, by: change.status === null ? null : "person" }),
         ...(change.unread !== undefined && { unreadAt: change.unread ? now : null }),
       }

@@ -6,7 +6,7 @@ import { Dialog, DialogClose, DialogContent, DialogTitle, DialogTrigger } from "
 import { Action, IconAction } from "@/components/ui/kit"
 import { whenAgo } from "@/lib/automation-words"
 import { formatBytes } from "@/lib/format"
-import { reviewSelection, toggleReview } from "@/lib/tidy-review"
+import { reviewSelection, toggleReview } from "@/lib/tidy-selection"
 import { cn } from "@/lib/utils"
 import type { reviewTidy } from "@/state/tidy"
 

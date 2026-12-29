@@ -3263,7 +3263,7 @@ test("Tidy on the phone sends only live device decisions and binds Undo to the o
   const client = Object.assign(Object.create(WebClient.prototype), { conversations: async () => ({
     call: async (conversation: string, channel: string, args: unknown[]) => {
       calls.push([conversation, channel, args[1], args[2]])
-      return { thread: proposal.thread, status: "done", by: "person" }
+      return { thread: proposal.thread, status: "done", by: "person", doneRequest: uuid(123) }
     },
   }) })
   const review = reviewOnOwner(client, account)
