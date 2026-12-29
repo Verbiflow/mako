@@ -31,6 +31,7 @@ import "@/web-client/apexes"
 import { decodeRuntimeArgs, RuntimeArgsSchema } from "@mako/host/contracts/runtime"
 import { z } from "zod"
 import { installMockBridge, MOCK_HEADS } from "./mock-bridge"
+import { splitQueue } from "./mock-rail-worktrees"
 import { mockThreads } from "./mock-runtime-fixtures"
 import { PICTURE_CONVERSATION, PICTURE_CWD, PICTURE_SESSION, PICTURE_THREAD, PICTURE_TITLE, pictureSnapshot } from "./mock-picture-thread"
 import "../web-client/style.css"
@@ -185,6 +186,28 @@ const projects = projectRows.map(([deviceId, folder, url], index) => row({
 }))
 threadsStore.set({ composerHarness: "claude", descriptors: fixtureHarnesses })
 store.set({ messages: [], stream: null })
+// The same project on the wide rail and the phone, with a decision, evidence and two passing retests.
+const imageRows = search.has("coordination") ? [
+  row({ thread: uuid("render", 2), session: uuid("render", 1), conversation: uuid("render", 3), harness: fixtureHarnesses[0].provider,
+    state: "waiting", waitingFor: "question", title: "Render premultiplied alpha on transparent edges", folder: "/fixture/Image rendering", createdAt: now, activityAt: now }),
+  row({ thread: uuid("verify", 2), session: uuid("verify", 1), conversation: uuid("verify", 3), harness: fixtureHarnesses[1].provider,
+    state: "working", title: "Verify image case 41 on light and dark backgrounds", folder: "/fixture/Image rendering", createdAt: now, activityAt: now, runsOn: { kind: "device", deviceId: PLACED_DEVICE } }),
+] : []
+if (imageRows.length && window.mako) {
+  const updatedAt = Date.now()
+  const renderer = imageRows[0].thread
+  const tester = imageRows[1].thread
+  window.mako.projectCoordination = async ({ threadId }) => {
+    if (!imageRows.some(item => item.thread === threadId)) throw new Error("Unknown fixture project")
+    return {
+      projectId: "images", version: 2, threads: imageRows.map(item => ({ threadId: item.thread, title: item.title ?? "" })),
+      claims: [], queue: splitQueue("main", "Alpha blending", "Edge smoothing"),
+      evidence: [{ id: "edges", ownerThreadId: tester, updatedAt, summary: "A white fringe appears on dark backgrounds in case 41.", source: "Image comparison", path: "cases/41.png", revision: "7ac2a19" }],
+      decisions: [{ id: "contrast", ownerThreadId: renderer, updatedAt, summary: "Check transparent edges on both light and dark backgrounds.", version: 1, evidenceIds: ["edges"] }],
+    }
+  }
+}
+
 accountListStore.set({
   accountId: "account-check",
   phase: "live",
@@ -192,7 +215,7 @@ accountListStore.set({
   ...(LISTED === "off" && { quiet: new Map([[STUDIO, new Date(Date.now() - 25 * 60_000).toISOString()]]) }),
   // `&why=sleep|quit|sign-out`: what the Mac said as it went, as the account's stream carries it.
   ...(QUIET_WHY && { quietWhy: new Map([[STUDIO, QUIET_WHY]]) }),
-  rows: projects.length ? projects : [...busy, pictures, apex, ...native],
+  rows: projects.length ? projects : [...imageRows, ...busy, pictures, apex, ...native],
   // `?machine`: the Threads run on a machine of the person's own, so the rail, the strip and the chip wear its server.
   // Each online by its runtime link, as the account's devices say a device that's on.
   devices: new Map([

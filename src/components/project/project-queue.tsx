@@ -5,61 +5,78 @@ import { projectBatches } from "@/lib/project-batches"
 import { Action } from "@/components/ui/kit"
 import { cn } from "@/lib/utils"
 
-const statuses = { queued: "Queued", landed: "Landed", failed: "Failed", interaction: "Held together", blocked: "Blocked" }
+const statuses = { queued: "Queued", landed: "Landed", failed: "Failed", interaction: "Blocked", blocked: "Blocked" }
 const results = { pass: "Passed", fail: "Failed", conflict: "Merge conflict" }
 const phases = { testing: "Testing", dispatch: "Awaiting receipt", platform: "In platform queue" }
 
 function Revision({ value }: { value: string }) {
   const [reveal, setReveal] = useState(false)
   const [copied, setCopied] = useState(false)
-  return <Action size="xs" aria-label={`Copy commit ${value}`} title={value} className="max-w-full font-mono text-label text-muted-foreground" onClick={() => {
+  if (reveal) return <code className="select-all break-all text-label">{value}</code>
+  return <Action size="xs" aria-label={`Copy commit ${value}`} title={value} className="font-mono text-label text-muted-foreground" onClick={() => {
     void navigator.clipboard.writeText(value).then(() => setCopied(true), () => setReveal(true))
   }} onBlur={() => setCopied(false)}>
-    {copied ? "Copied" : reveal ? <span className="select-all break-all whitespace-normal">{value}</span> : value.slice(0, 8)}
+    {copied ? "Copied" : value.slice(0, 8)}
     <CopyIcon />
   </Action>
 }
 
-export function ProjectQueueView({ queue }: { queue: ProjectQueue }) {
+export function ProjectQueueView({ queue, stale }: { queue: ProjectQueue; stale: boolean }) {
   const batches = projectBatches(queue.attempts)
-  const [more, setMore] = useState(false)
-  const active = queue.active
-  const changes = queue.changes.filter(change => change.status !== "landed")
-  const landed = queue.changes.filter(change => change.status === "landed")
-  const row = (change: ProjectQueue["changes"][number]) => (
-    <div key={change.id} className="flex flex-wrap items-center gap-2 py-1">
-      <span className="min-w-0 flex-1">{change.id}{change.pull && <span className="text-faint"> #{change.pull}</span>}</span>
-      <Revision value={change.commit ?? change.head} />
-      <span className={cn("text-label", ["failed", "interaction", "blocked"].includes(change.status) ? "text-attention" : "text-muted-foreground")}>
-        {active?.ids.includes(change.id) ? phases[active.phase] : statuses[change.status]}
-      </span>
+  const { active, changes } = queue
+  const byId = new Map(changes.map(change => [change.id, change]))
+  const name = (id: string) => {
+    const pull = byId.get(id)?.pull
+    return pull ? `#${pull} · ${id}` : id.length < 3 ? `Change ${id.toUpperCase()}` : id
+  }
+  const held = batches.filter(({ first, interaction }) => interaction && first.ids.every(id => byId.get(id)?.status === "interaction"))
+  const explained = new Set(held.flatMap(batch => batch.first.ids))
+  const pending = changes.filter(change => change.status !== "landed" && !explained.has(change.id))
+  const blocked = held.length || pending.some(change => ["failed", "interaction", "blocked"].includes(change.status))
+  const history = batches.filter(batch => !held.includes(batch))
+  if (!changes.length && !batches.length && !active) return null
+
+  const tests = ({ first, retests }: typeof batches[number]) => (
+    <div key={first.batch} className="my-2 space-y-2 bg-fill-hover p-3">
+      <div className="flex flex-wrap items-center justify-between gap-1 text-label text-muted-foreground">
+        <span>Batch {first.batch.slice(0, 8)}</span>
+        <span>Base <Revision value={first.base} /></span>
+      </div>
+      {[first, ...retests].map(attempt => <div key={JSON.stringify(attempt.ids)} className="flex flex-wrap items-center gap-2">
+        <span className="min-w-0 flex-1">{attempt.ids.map(name).join(" + ")}</span>
+        {attempt.candidate && <Revision value={attempt.candidate} />}
+        <span className={cn("text-label", attempt.result === "pass" ? "text-positive" : "text-attention")}>{results[attempt.result]}</span>
+      </div>)}
     </div>
   )
-  return <section data-project-queue className="space-y-2 px-2 [overflow-wrap:anywhere]">
-    <div className="flex flex-wrap items-baseline justify-between gap-2">
-      <h2 className="font-semibold">Integration queue</h2>
-      <span className="text-label text-muted-foreground">{queue.destination}</span>
-    </div>
-    {active && <p className="text-muted-foreground">{phases[active.phase]} · {active.ids.join(", ")} on <Revision value={active.base} />{active.candidate && <> candidate <Revision value={active.candidate} /></>}</p>}
-    {changes.length ? <div>{changes.map(row)}</div> : !active && <p className="text-muted-foreground">Nothing queued.</p>}
-    {(more ? batches : batches.slice(0, 3)).map(({ first, retests, interaction }) => (
-      <details key={first.batch} className="group/batch bg-fill-hover px-3 py-2">
-        <summary className="flex cursor-pointer list-none items-center gap-2">
-          <ChevronRightIcon aria-hidden className="size-4 shrink-0 text-faint group-open/batch:rotate-90" />
-          <span className="min-w-0 flex-1">{interaction ? "Failed together, passed separately" : `${results[first.result]} · ${first.ids.join(", ")}`}</span>
-          <span className="text-label text-muted-foreground">Batch {first.batch.slice(0, 8)}</span>
+  return <section data-project-queue aria-label="Integration queue" className="space-y-2 px-2 [overflow-wrap:anywhere]">
+    <h2 className="font-semibold">{blocked ? "Blocked changes" : "Integration queue"} <span className="ml-1 text-label font-normal text-muted-foreground">{queue.destination}</span></h2>
+    {stale && <p className="text-label text-muted-foreground">Queue status may have changed.</p>}
+    {held.map(batch => <div key={batch.first.batch}>
+      <p><strong className="font-medium">{new Intl.ListFormat("en").format(batch.first.ids.map(name))}</strong> passed separately but failed together.</p>
+      <details className="group/tests mt-1">
+        <summary className="inline-flex cursor-pointer list-none items-center gap-1 py-1 font-medium text-attention pointer-coarse:min-h-11">
+          Review test results <ChevronRightIcon aria-hidden className="size-3.5 group-open/tests:rotate-90" />
         </summary>
-        <div className="mt-2 space-y-1">
-          <div className="text-label text-muted-foreground">Base <Revision value={first.base} /></div>
-          {[first, ...retests].map(attempt => <div key={JSON.stringify(attempt.ids)} className="flex flex-wrap items-center gap-2">
-            <span className="min-w-0 flex-1">{attempt.ids.join(" + ")}</span>
-            {attempt.candidate && <Revision value={attempt.candidate} />}
-            <span className={cn("text-label", attempt.result === "pass" ? "text-positive" : "text-attention")}>{results[attempt.result]}</span>
-          </div>)}
-        </div>
+        {tests(batch)}
       </details>
-    ))}
-    {batches.length > 3 && <Action aria-expanded={more} onClick={() => setMore(!more)}>{more ? "Show fewer batches" : "Show all batches"}</Action>}
-    {landed.length > 0 && <details><summary className="cursor-pointer text-muted-foreground">Landed ({landed.length})</summary>{landed.map(row)}</details>}
+    </div>)}
+    {pending.map(change => <div key={change.id} className="flex items-baseline justify-between gap-3">
+      <span>{name(change.id)}</span>
+      <span className="shrink-0 text-label text-muted-foreground">{active?.ids.includes(change.id) ? phases[active.phase] : statuses[change.status]}</span>
+    </div>)}
+    {!pending.length && !held.length && !active && <p className="text-muted-foreground">Nothing queued.</p>}
+    <details className="group/history">
+      <summary className="flex cursor-pointer list-none items-center gap-1 py-1 text-label text-muted-foreground">
+        <ChevronRightIcon aria-hidden className="size-3.5 group-open/history:rotate-90" />Queue history and commits
+      </summary>
+      {active && <p>{phases[active.phase]} on <Revision value={active.base} />{active.candidate && <> candidate <Revision value={active.candidate} /></>}</p>}
+      {changes.map(change => <div key={change.id} className="flex flex-wrap items-center gap-2 py-1">
+        <span className="min-w-0 flex-1">{name(change.id)}</span>
+        <Revision value={change.commit ?? change.head} />
+        <span className="text-label text-muted-foreground">{statuses[change.status]}</span>
+      </div>)}
+      {history.map(tests)}
+    </details>
   </section>
 }

@@ -197,20 +197,24 @@ export function railProject(threadId: string): ProjectCoordination | undefined {
   if (!threads.some(row => row.threadId === threadId)) return undefined
   return {
     projectId: "api", version: 3, threads,
-    queue: {
-      destination: "api · main", revision: "12345678".repeat(5),
-      changes: [
-        { id: "Webhook retries", head: "ac3714bc".repeat(5), status: "interaction" },
-        { id: "Payment replay", head: "12af932c".repeat(5), status: "interaction" },
-      ],
-      attempts: [
-        { batch: "b2741e7c-701b-4e4b-bcef-fa66a54cd20b", base: "b74ce321".repeat(5), ids: ["Webhook retries", "Payment replay"], result: "fail", candidate: "1f7ca9bc".repeat(5) },
-        { batch: "b2741e7c-701b-4e4b-bcef-fa66a54cd20b", base: "b74ce321".repeat(5), ids: ["Webhook retries"], result: "pass", candidate: "ac0123ae".repeat(5) },
-        { batch: "b2741e7c-701b-4e4b-bcef-fa66a54cd20b", base: "b74ce321".repeat(5), ids: ["Payment replay"], result: "pass", candidate: "941f136d".repeat(5) },
-      ],
-    },
+    queue: splitQueue("api · main", "Webhook retries", "Payment replay"),
     claims: [{ id: "billing", ownerThreadId, updatedAt, path: "src/billing/webhooks.ts" }],
     decisions: [{ id: "retry", version: 1, ownerThreadId, updatedAt, summary: "Keep the same event ID when retrying a webhook.", evidenceIds: ["replay"] }],
     evidence: [{ id: "replay", ownerThreadId: RAIL_WORKTREES[2].thread, updatedAt, summary: "Replaying a timed-out payment with a new ID delivered the event twice.", source: "Payment replay test", path: "tests/replay.ts", revision: "9a1c2e4" }],
+  }
+}
+
+export function splitQueue(destination: string, left: string, right: string): ProjectCoordination["queue"] {
+  return {
+    destination, revision: "12345678".repeat(5),
+    changes: [
+      { id: left, head: "ac3714bc".repeat(5), status: "interaction" },
+      { id: right, head: "12af932c".repeat(5), status: "interaction" },
+    ],
+    attempts: [
+      { batch: "b2741e7c-701b-4e4b-bcef-fa66a54cd20b", base: "b74ce321".repeat(5), ids: [left, right], result: "fail", candidate: "1f7ca9bc".repeat(5) },
+      { batch: "b2741e7c-701b-4e4b-bcef-fa66a54cd20b", base: "b74ce321".repeat(5), ids: [left], result: "pass", candidate: "ac0123ae".repeat(5) },
+      { batch: "b2741e7c-701b-4e4b-bcef-fa66a54cd20b", base: "b74ce321".repeat(5), ids: [right], result: "pass", candidate: "941f136d".repeat(5) },
+    ],
   }
 }

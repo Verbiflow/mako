@@ -1,12 +1,12 @@
 import { ProjectQueueView } from "./project-queue"
-import { useState } from "react"
+import { useState, type ReactNode } from "react"
 import { ChevronRightIcon, RefreshCwIcon } from "lucide-react"
 import { Action } from "@/components/ui/kit"
 import { liveMemory } from "@mako/host/contracts/memory"
-import { useProjectRead, type ProjectReader, type RuleReader } from "@/state/project-coordination"
+import { useProjectRead, readProject, readRules } from "@/state/project-coordination"
 
-export function ProjectRecord({ read, onThread }: { read: ProjectReader; onThread: (id: string) => void }) {
-  const { data, status, refresh } = useProjectRead(read)
+export function ProjectRecord({ anchor, onThread, children }: { children: ReactNode; anchor: string; onThread: (id: string) => void }) {
+  const { data, status, refresh } = useProjectRead(readProject, anchor)
   const [query, setQuery] = useState("")
   const [expanded, setExpanded] = useState(false)
   const threads = new Map(data?.threads.map(row => [row.threadId, row.title]))
@@ -28,47 +28,50 @@ export function ProjectRecord({ read, onThread }: { read: ProjectReader; onThrea
     const item = evidence.get(id)
     return item && matches([item.source, item.summary, item.path, item.revision].join(" "))
   })).reverse() ?? []
-  const findings = data?.evidence.filter(row => matches([row.source, row.summary, row.path, row.revision].join(" "))).reverse() ?? []
+  const cited = new Set(decisions.flatMap(row => row.evidenceIds))
+  const findings = data?.evidence.filter(row => !cited.has(row.id) && matches([row.source, row.summary, row.path, row.revision].join(" "))).reverse() ?? []
   const visible = expanded || term
   return <>
-    {data?.queue && <ProjectQueueView queue={data.queue} />}
+    {data?.queue && <ProjectQueueView queue={data.queue} stale={status === "stale"} />}
+    {children}
     <section className="space-y-2 px-2 [overflow-wrap:anywhere]">
-    <div className="flex items-center gap-2">
-      <h2 className="flex-1 font-semibold">Project memory</h2>
-      <span role="status" className="text-label text-faint">{status === "reading" ? "Refreshing…" : status === "stale" ? data ? "Last known" : "Unavailable" : null}</span>
-      <Action aria-label="Refresh project memory" disabled={status === "reading"} onClick={refresh} className="pointer-coarse:size-11"><RefreshCwIcon />{status === "stale" && "Retry"}</Action>
-    </div>
-    {data && <>
-      {data.claims.length > 0 && <details>
-        <summary className="cursor-pointer py-1 text-muted-foreground">Claimed paths ({data.claims.length})</summary>
-        {data.claims.map(row => <div key={row.id} className="flex flex-wrap items-baseline justify-between gap-2 py-1"><code>{row.path}</code>{source(row.ownerThreadId)}</div>)}
-      </details>}
-      {!data.decisions.length && !data.evidence.length ? <p className="text-muted-foreground">No decisions or shared findings yet.</p> : <>
-        <input type="search" aria-label="Find decisions or sources" placeholder="Find decisions or sources" value={query} onChange={event => setQuery(event.target.value)} className="h-8 w-full bg-fill-hover px-2 placeholder:text-faint pointer-coarse:h-11" />
-        {!decisions.length && !findings.length && <p className="text-muted-foreground">No matching decisions or sources.</p>}
-        {decisions.length > 0 && <h3 className="pt-2 text-label font-medium text-muted-foreground">Decisions</h3>}
-        {(visible ? decisions : decisions.slice(0, 3)).map(row => <details key={row.id} className="group/decision">
-          <summary className="flex cursor-pointer list-none items-baseline gap-2 py-1">
-            <ChevronRightIcon aria-hidden className="size-3.5 shrink-0 self-center text-faint group-open/decision:rotate-90" />
-            <span className="flex-1">{row.summary}</span>
-            <span className="text-label text-faint">v{row.version}</span>
-          </summary>
-          <div className="ml-5 bg-fill-hover px-3 py-2">
-            {source(row.ownerThreadId)}
-            {row.evidenceIds.map(finding)}
-          </div>
-        </details>)}
-        {findings.length > 0 && <h3 className="pt-2 text-label font-medium text-muted-foreground">Shared findings</h3>}
-        {(visible ? findings : findings.slice(0, 2)).map(row => finding(row.id))}
-        {!term && (decisions.length > 3 || findings.length > 2) && <Action aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>{expanded ? "Show fewer" : "Show all"}</Action>}
+      <div className="flex items-center gap-2">
+        <h2 className="flex-1 font-semibold">Project memory</h2>
+        {status === "reading" && <span role="status" className="text-label text-faint">Refreshing…</span>}
+        <Action aria-label="Refresh project memory" disabled={status === "reading"} onClick={refresh} className="pointer-coarse:size-11"><RefreshCwIcon />{status === "stale" && "Retry"}</Action>
+      </div>
+      {status === "stale" && <p role="status" className="text-muted-foreground">{data ? "Couldn’t refresh. These are the last decisions and findings this device received." : "Couldn’t load decisions and findings. Retry when the project’s device is online."}</p>}
+      {data && <>
+        {!data.decisions.length && !data.evidence.length ? <p className="text-muted-foreground">No decisions or shared findings yet.</p> : <>
+          {(data.decisions.length + data.evidence.length > 4 || query) && <input type="search" aria-label="Find decisions or sources" placeholder="Find decisions or sources" value={query} onChange={event => setQuery(event.target.value)} className="h-8 w-full bg-fill-hover px-2 placeholder:text-faint pointer-coarse:h-11" />}
+          {!decisions.length && !findings.length && <p className="text-muted-foreground">No matching decisions or sources.</p>}
+          {decisions.length > 0 && <h3 className="text-label font-medium text-muted-foreground">Decisions</h3>}
+          {(visible ? decisions : decisions.slice(0, 3)).map(row => <details key={row.id} className="group/decision">
+            <summary className="flex cursor-pointer list-none items-baseline gap-2 py-1">
+              <ChevronRightIcon aria-hidden className="size-3.5 shrink-0 self-center text-faint group-open/decision:rotate-90" />
+              <span className="flex-1">{row.summary}</span>
+              <span className="text-label text-muted-foreground">{row.evidenceIds.length === 1 ? "1 source" : row.evidenceIds.length ? `${row.evidenceIds.length} sources` : ""}</span>
+            </summary>
+            <div className="ml-5 bg-fill-hover px-3 py-2">
+              {source(row.ownerThreadId)} <span className="text-label text-faint">· v{row.version}</span>
+              {row.evidenceIds.map(finding)}
+            </div>
+          </details>)}
+          {findings.length > 0 && <h3 className="pt-2 text-label font-medium text-muted-foreground">Shared findings</h3>}
+          {(visible ? findings : findings.slice(0, 2)).map(row => finding(row.id))}
+          {!term && (decisions.length > 3 || findings.length > 2) && <Action aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>{expanded ? "Show fewer" : "Show all"}</Action>}
+        </>}
+        {data.claims.length > 0 && <details>
+          <summary className="cursor-pointer py-1 text-muted-foreground">Claimed paths ({data.claims.length})</summary>
+          {data.claims.map(row => <div key={row.id} className="flex flex-wrap items-baseline justify-between gap-2 py-1"><code>{row.path}</code>{source(row.ownerThreadId)}</div>)}
+        </details>}
       </>}
-    </>}
     </section>
   </>
 }
 
-export function ProjectRules({ read, onThread }: { read: RuleReader; onThread: (id: string) => void }) {
-  const { data, status, refresh } = useProjectRead(read)
+export function ProjectRules({ folder, onThread }: { folder: string; onThread: (id: string) => void }) {
+  const { data, status, refresh } = useProjectRead(readRules, folder)
   const memories = data?.memories.filter(row => row.scope !== "you" && liveMemory(row)).sort((a, b) => b.confirmedAt - a.confirmedAt)
   if (!data && status === "reading") return null
   if (data && !data.folder && !data.youFolder && !memories?.length) return null

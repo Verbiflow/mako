@@ -1,7 +1,5 @@
-import { useCallback } from "react"
-import { readProject, readRules } from "@/state/project-coordination"
 import { useCloudAccount } from "@/state/cloud-account"
-import { ProjectRecord, ProjectRules } from "./project-record"
+import { ProjectRules } from "./project-record"
 import { threadName } from "@mako/host/contracts/thread-names"
 import { harnessLabel } from "@/components/rail/harness-meta"
 import { threadFolderKey } from "@/lib/thread-folders"
@@ -49,10 +47,8 @@ function Project({ project }: { project: ProjectPage }) {
     })
   }
   const anchor = [...work.values()].find(row => !row.where)?.id
-  const read = useCallback(() => readProject(anchor ?? ""), [anchor])
-  const rules = useCallback(() => readRules(project.cwd), [project.cwd])
   const open = (thread: string) => void openIndexedThread({ thread })
-  return <ProjectView name={project.name} folder={project.remote ? undefined : project.cwd} work={[...work.values()]}
+  return <ProjectView anchor={project.remote ? undefined : anchor} account={account} name={project.name} folder={project.remote ? undefined : project.cwd} work={[...work.values()]}
     onThread={open}
     onBack={() => {
       inboxView.close()
@@ -60,7 +56,6 @@ function Project({ project }: { project: ProjectPage }) {
     }}
     onNew={() => void actions.newConversationIn(inboxView.beginOpen(), project.cwd, project.remote ? "remote" : "rail")}
   >
-    {anchor && !project.remote && <ProjectRecord key={`${account}:${anchor}`} read={read} onThread={open} />}
-    {!project.remote && <ProjectRules key={account} read={rules} onThread={open} />}
+    {!project.remote && <ProjectRules key={account} folder={project.cwd} onThread={open} />}
   </ProjectView>
 }
