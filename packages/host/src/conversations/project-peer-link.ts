@@ -17,7 +17,7 @@ const ask = z.strictObject({
   direction: z.enum(["from", "to"]), message: peerMessage.optional(),
 })
 const found = z.strictObject({ title: z.string().max(200) })
-const receipt = z.enum(["access", "stored", "conflict", "replay", "coalesced", "full"])
+const receipt = z.enum(["access", "stored", "conflict", "replay", "coalesced", "full", "too_large"])
 type Pin = z.infer<typeof pin>
 type Ask = z.infer<typeof ask>
 type Account = NonNullable<ReturnType<NonNullable<CloudAccount["projectAccount"]>>>

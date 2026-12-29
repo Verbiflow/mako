@@ -109,6 +109,7 @@ try {
   assert.match(await first.call("project_send", message), /unknown/)
   assert.equal(sends, 1)
   lost = false
+  assert.match(await first.call("project_send", { ...message, clientKey: "large", text: "é".repeat(4097) }), /too_large/)
   assert.match(await first.call("project_send", message), /replay/)
   assert.match(await first.call("project_send", { ...message, text: "changed" }), /conflict/)
   assert.equal((await second.call("project_inbox")).match(/fixture evidence/g)?.length, 1)

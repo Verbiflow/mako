@@ -79,7 +79,7 @@ machines and fixture desks receive no grant. Changing the enrollment generation 
 Mail and retry receipts persist together on the recipient host. The standard desktop launcher
 supplies no grants. Each sender can use 4,096 distinct keys per enrollment on each host.
 At capacity, new keys return `full` and existing keys still settle. No live key is evicted.
-Topics, messages and keys allow 512, 16,384 and 256 characters respectively.
+Direct mail observes the same byte limits and backpressure as local mail.
 
 ## Paired desktops
 
