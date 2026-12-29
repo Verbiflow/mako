@@ -63,6 +63,12 @@ Keep those bindings on the host. The read-only `integrationProjection` checks me
 and returns journal revision, changes, active phase and test history. A batch ID groups the initial test with any
 individual retests. A conflict has no tested candidate. The projection grants no actions.
 
+For the optional project queue reader, assign `integrationReader(queue, { owner, projectId, destination })`
+to the coordination store's queue hook. It refuses other accounts, signed-out readers and other projects.
+The store checks Thread membership and applies `ProjectQueueSchema` to the result. This retains the revision,
+changes and turn, while history reaches the project separately through evidence. Calling the membership-checking
+projection in the store hook would recursively read the same store.
+
 Call `integrationEvidence` separately from the worker. Each completed test produces one immutable evidence row
 per participating change. Its source is `queue/<destination>/<batch>/<change>` with URI-encoded destination and change IDs.
 The batch groups split retests. The revision is the exact tested candidate. An individual pass does not imply publication. A merge conflict or delegated platform check has no local

@@ -35,11 +35,25 @@ function membership(current: Snapshot, scope: Scope) {
   return current
 }
 
+async function projection(queue: IntegrationQueue, destination: string): Promise<IntegrationProjection> {
+  const { revision, changes, attempts, turn } = await queue.read()
+  return IntegrationProjectionSchema.parse({ destination, revision, changes, attempts, turn })
+}
+
+/** ProjectCoordinationStore checks Thread membership and parses this result with ProjectQueueSchema.
+ * Calling the store from inside its own queue reader would re-enter the same read. */
+export function integrationReader(queue: IntegrationQueue, binding: { owner: string; projectId: string; destination: string }) {
+  const { owner, projectId, destination } = binding
+  return async (request: { owner: string | undefined; projectId: string }) => {
+    if (!owner || owner !== request.owner || projectId !== request.projectId) return undefined
+    return projection(queue, destination)
+  }
+}
+
 /** A read-only projection. No owner token or write capability crosses this boundary. */
 export async function integrationProjection(queue: IntegrationQueue, project: Coordination, scope: Scope): Promise<IntegrationProjection> {
   membership(await project.read(scope.threadId), scope)
-  const { revision, changes, attempts, turn } = await queue.read()
-  return IntegrationProjectionSchema.parse({ destination: scope.destination, revision, changes, attempts, active: turn })
+  return projection(queue, scope.destination)
 }
 
 /** Record immutable test results separately from publication. A stale version ends this pass. */

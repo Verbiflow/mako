@@ -5,7 +5,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { Git, type RunOptions } from "@mako/git"
-import { integrationEvidence, integrationProjection } from "@mako/host/git/integration-evidence"
+import { integrationEvidence, integrationProjection, integrationReader } from "@mako/host/git/integration-evidence"
 import { IntegrationQueue, type IntegrationPolicy, type IntegrationWorker } from "@mako/host/git/integration-queue"
 
 const started = performance.now()
@@ -37,9 +37,17 @@ try {
   await open().submit(a)
   await assert.rejects(queue.submit({ ...a, head: b.head }))
   assert.equal((await queue.read()).changes.length, 2)
+  const reader = integrationReader(queue, { owner: "owner", projectId: "sample", destination: "sample-main" })
+  assert.equal(await reader({ projectId: "other", owner: "owner" }), undefined)
+  assert.equal(await reader({ projectId: "sample", owner: undefined }), undefined)
+  assert.equal(await reader({ projectId: "sample", owner: "other" }), undefined)
   const tested: string[] = []
   await queue.run({ ...worker, test: async candidate => {
     tested.push(candidate)
+    const projection = await reader({ projectId: "sample", owner: "owner" })
+    assert.ok(projection?.turn)
+    assert.equal(projection.turn.phase, "testing")
+    assert.equal("owner" in projection.turn, false)
     assert.equal(await open().run(worker), "busy")
     return "pass"
   } })
