@@ -1,3 +1,4 @@
+import { maskWritten } from "../base/written-mask.js"
 import { randomUUID } from "node:crypto"
 import { DatabaseSync } from "node:sqlite"
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
@@ -88,6 +89,7 @@ export class ProjectPeers {
     const { project, self, members } = scope
     const { to, topic, kind, text, clientKey } = send.parse(input)
     if (!members.has(self) || to === self || !members.has(to)) return "access"
+    if ([to, topic, text, clientKey].some(field => maskWritten(field) !== field)) return "access"
     const db = this.#db
     db.exec("BEGIN IMMEDIATE")
     try {

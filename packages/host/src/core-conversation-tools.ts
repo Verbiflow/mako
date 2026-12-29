@@ -18,7 +18,7 @@ import type { HostEvent } from "./contracts/host-events-boot.js"
 import { declareThreadMethods, IssueLinks, ISSUE_WATCH_EVERY_MS, type ThreadStore } from "./threads/index.js"
 import type { Control } from "./control/index.js"
 import { ControlSessions, SimulatorTools } from "./control/load.js"
-import { CloudArchives, CloudConversations, CloudReturns, SessionPublisher, registerThreadHistoryTools, threadHistoryTools, registerAgentTools, KeylessCalls, AgentAnswerSchema, callThreadOf, ThreadMoveAnswerSchema, registerThreadTools, type Conversations, placeLink, machineLand } from "./conversations/index.js"
+import { ProjectPeers, registerProjectPeers, CloudArchives, CloudConversations, CloudReturns, SessionPublisher, registerThreadHistoryTools, threadHistoryTools, registerAgentTools, KeylessCalls, AgentAnswerSchema, callThreadOf, ThreadMoveAnswerSchema, registerThreadTools, type Conversations, placeLink, machineLand } from "./conversations/index.js"
 import { startConversationMcp, McpProxy, type MakoTools } from "./tools/index.js"
 import { AccountLandLeases, declareDiffCommentMethods, GitHubRateLimitError, githubApi, githubIssueSource, LandLeases, machinePullRequestsAs, readIssue, registerIssueTools } from "./git/index.js"
 import { MachineArtifacts, machineArtifactPlaces, registerShowTool, TurnMedia } from "./media/index.js"
@@ -296,6 +296,29 @@ export async function openConversationTools({ methods, deviceInventory, publicat
       return session ? { kind: "agent", session } : undefined
     },
   })
+  const project = !fixtureDesk && !cloudMachine ? config.project : undefined
+  const peers = project?.peers
+  const mailbox = peers && new ProjectPeers(join(environment.dataRoot, "project-mail.sqlite"))
+  if (mailbox) shell.stopping.register("project mail", () => mailbox.close())
+  function peerGrant(authorized: () => string) {
+    let conversation
+    try {
+      conversation = authorized()
+    } catch {
+      return
+    }
+    if (!project || !peers || shell.stopping.signal.aborted ||
+        apiRunOfConversation(conversation) || late.archivedHere?.(conversation) ||
+        sessionAccessTier(live.session(conversation)) !== "full") return
+    const owner = publicationOwner()
+    if ("owner" in project.scope ? !owner || owner !== project.scope.owner : owner !== undefined) return
+    const store = threads.store
+    const placed = store?.journalPlacement(conversation)
+    if (!placed || !peers.includes(placed.thread)) return
+    const execution = store?.execution(placed.session)
+    if (execution && execution.state !== "here") return
+    return { threadId: placed.thread, projectId: project.projectId, account: JSON.stringify([owner]), enrollment: peers.enrollment }
+  }
   late.agentServers = await startConversationMcp(live, (bindingId, operation, signal, steps) => controlSessions.request(bindingId, operation, signal, steps), [
     ...workspaceMovers.agentTools,
     ...(issueLinks ? [(server, conversationId, conversation) => registerIssueTools(server, {
@@ -306,6 +329,14 @@ export async function openConversationTools({ methods, deviceInventory, publicat
       link: (thread, issue) => issueLinks.link(thread, issue),
       unlink: (thread, repository, number) => issueLinks.unlink(thread, repository, number),
     }, conversationId, conversation === undefined ? undefined : late.conversations?.agents?.toolRole(conversation))] satisfies MakoTools[] : []),
+    (server, authorized, conversation) => {
+      if (!mailbox || !peers || !conversation) return
+      registerProjectPeers(server, mailbox, {
+        caller: () => peerGrant(authorized),
+        read: thread => opened.projectCoordination.read(thread),
+        canContact: (from, to) => peers.includes(from) && peers.includes(to) && peers.canContact(from, to),
+      })
+    },
     (server, conversationId) => registerThreadHistoryTools(server, history, conversationId),
     (server, conversationId) => registerShowTool(server, { media: turnMedia, cwd: (id) => live.session(id)?.cwd, thread: (id) => threads.store?.journalPlacement(id)?.thread }, conversationId),
     // A top-level Thread isn't listed agents_report, which it could never call (`ROLE_HIDES`).
@@ -355,6 +386,7 @@ export async function openConversationTools({ methods, deviceInventory, publicat
       }
       return sessionAccessTier(live.session(conversation)) === "full"
     })(),
+    peers && peerGrant(authorized),
     simulatorTools.lists(simulatorDoor(authorized, conversation)),
   ]))
   return { mcpProxy, workspaceMovers, turnMedia, lifecycle, archiveInCloud, machineArtifacts }

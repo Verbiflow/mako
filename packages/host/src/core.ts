@@ -14,6 +14,7 @@ import { watchTree, watchOutsideGitDir } from "./workspaces/index.js"
 import type { ThreadRef } from "@mako/sessions"
 import { unreadCounts } from "@mako/sessions/unread-index"
 import { watchWake } from "./base/wake.js"
+import { integrationReader } from "./git/index.js"
 import { projectTransport, declareTelemetryMethods, type MachineGatewayLink } from "./usage/index.js"
 import { liveToolEffects, mcpSetupFailures, liveCallBounds, AccessChoiceStore, declareAccessChoiceMethods, PreferenceStore, declarePreferenceMethods, type CloudSignInPlace, type PrefetchOutcome } from "./harnesses/index.js"
 import type { CloudAccountSignIn, CloudSignIn, CloudSignInInstall, CloudWantedAccount } from "./contracts/cloud-sign-ins.js"
@@ -355,6 +356,12 @@ export async function openCore(shell: CoreShell): Promise<Core> {
   const { carriedFiles, globalInstructions, carryHome, checkoutRefreshes } = openCarried({ fixtureDesk, config, environment, git, late, workspaces, recipeApprovals, methods, watchChild, placeHome, projectVariables, recipes })
   const { cloudConversations, checkpointsFile, cloudBoards } = openCloudConversations({ git, late, environment, fixtureDesk, config, emit, variableValues, deviceTrust, staged, providerHost, syncReadings, telemetry, shell, web, conversationsOpened, carriedFiles, globalInstructions, workspaceClients, threads, catalog, reportWindow, methods, harnesses, uploads })
   const { opened, oneShotRoutes, helperOrigin } = await openCoreConversations({ late, workspaces, controlSessions, control, environment, providerHost, preferences, harnesses, preferenceListeners, config, checkoutRepositories, children, deviceInventory, publicationOwner, enrollment, threads, reportWindow, reportedRows, shell, rulesRoot, rulesEdited, rulesAccount, variableValues, sessions, owner, streams, writeHolds, fixtureDesk, machinePeers, machineLink, machineRunner, deviceTrust, finDefaults, machineRules, globalInstructions, carryHome, finCapacity, lent, buildSlots, methods, cloudConversations, cloudMachine, git, telemetry, emit, tools, linkMentionedIssues, movesUnderWay, admission, trace, conversationsOpen, recipes, followedChanged })
+  const project = config.project
+  if (project?.integration && !fixtureDesk && !cloudMachine) {
+    const { queue, destination } = project.integration
+    // Local and account bindings must never alias. Only the worker holds dispatch permission.
+    opened.projectCoordination.queue = integrationReader(queue, { ...project.scope, destination, projectId: project.projectId })
+  }
   opened.projectCoordination.exchange = projectTransport({
     rows: () => sessions.inventory(),
     account: () => late.cloud?.projectAccount?.(),

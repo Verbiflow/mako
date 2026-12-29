@@ -11,6 +11,17 @@ const MACHINE_AGENT_FD_ENV = "MAKO_MACHINE_AGENT_FD"
 
 /** What a host is started with: where it keeps its data, where clients reach it, and what it may launch. */
 export interface HostConfig {
+  /** Only a trusted host owner supplies enrollment. An unsigned device is a separate scope. */
+  project?: {
+    scope: { owner: string } | { localOnly: true }
+    projectId: string
+    peers?: {
+      enrollment: string
+      includes(thread: string): boolean
+      canContact(sender: string, recipient: string): boolean
+    }
+    integration?: { queue: import("./git/index.js").IntegrationQueue; destination: string }
+  }
   /**
    * One data directory per instance. The host's lock is per data directory
    * (`./base/host-lock.js`), so a source checkout that shared the installed app's

@@ -1,7 +1,7 @@
 # Direct project mail proof
 
 Run `node_modules/.bin/tsx --tsconfig tsconfig.scripts.json scripts/test-project-peers.ts`.
-Only the fixture registers these MCP tools. It starts an in-memory client and server and opens
+The focused test starts an in-memory client and server and opens
 a disposable SQLite database. No model runs, no provider selection changes and no public wire changes.
 
 An image tester searches `project_peers` for the renderer's claimed path before starting duplicate work.
@@ -51,9 +51,15 @@ keys. The recipient read 186, 471 and 1,000 entries in 23,809, 60,448 and 128,37
 including page metadata. Each subsequent empty page cost 76 bytes. These are serialized JSON bytes
 before MCP wrapping. The test also pages through 1,000 matches using the MCP client.
 
-The fixture models one trusted authority and a stable enrollment. It measures sequential local
-writes and paged reads. It does not measure network or model latency. Before enabling these tools,
-provide a live authority that checks access, placement, stops and revocation. Keep message bodies out of shared
-project snapshots. Persist only on the authorized route and define retention for messages and retry
-receipts together. The synchronous SQLite proof keeps both indefinitely and needs an isolated writer
-and the existing host rate controls before live use. No live host or cross-device route uses it.
+A host owner can enroll one project through `HostConfig.project`. The owner supplies an account or
+an explicit local scope, a generation, an allowlist of Threads and directional contact checks.
+The host opens one mailbox for that profile and closes it on shutdown. Each call checks the active
+agent binding, full access, local placement, project membership and the current enrollment. API runs,
+machines and fixture desks receive no grant. Changing the enrollment generation separates old mail.
+Mail and retry receipts persist together on this host. There is no cross-device delivery or default
+enrollment. The standard desktop launcher supplies no grants.
+
+After the host build, run `PROJECT_PROOF_PORT=30000 node --import tsx scripts/prove-project-host.mjs`
+with OpenCode available and five consecutive loopback ports reserved, replacing 30000 with the first.
+The sealed process uses a local scripted model and a disposable Git destination. It checks the desk
+read during dispatch, agent discovery, delivery, project search and revocation.

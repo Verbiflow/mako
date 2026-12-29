@@ -25,10 +25,11 @@ function membership(current: Snapshot, scope: Scope) {
 
 /** ProjectCoordinationStore checks Thread membership and parses this result with ProjectQueueSchema.
  * Calling the store from inside its own queue reader would re-enter the same read. */
-export function integrationReader(queue: IntegrationQueue, binding: { owner: string; projectId: string; destination: string }) {
-  const { owner, projectId, destination } = binding
+export function integrationReader(queue: IntegrationQueue, binding: { projectId: string; destination: string } & ({ owner: string } | { localOnly: true })) {
+  const { projectId, destination } = binding
   return async (request: { owner: string | undefined; projectId: string }): Promise<ProjectQueue | undefined> => {
-    if (!owner || owner !== request.owner || projectId !== request.projectId) return undefined
+    if (projectId !== request.projectId) return undefined
+    if ("owner" in binding ? !binding.owner || binding.owner !== request.owner : request.owner !== undefined) return undefined
     const { revision, changes, attempts, turn } = await queue.read()
     return ProjectQueueSchema.parse({ destination, revision, changes, attempts, active: turn })
   }

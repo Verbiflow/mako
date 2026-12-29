@@ -62,8 +62,10 @@ The host may bind a queue to an enrolled project and stable destination ID and s
 Keep those bindings on the host. A batch ID groups the initial test with any individual retests.
 A conflict has no tested candidate. The projection grants no actions.
 
-For the optional project queue reader, assign `integrationReader(queue, { owner, projectId, destination })`
-to the coordination store's queue hook. It refuses other accounts, signed-out readers and other projects.
+The host owner supplies an existing queue and its stable destination in `HostConfig.project.integration`.
+The host wires `integrationReader` into project reads for that project and account. A separate, explicit
+`localOnly` enrollment works only while signed out. Only the trusted worker runs the queue. No agent
+or desk request can change the destination, enqueue a change or authorize publication.
 The store checks Thread membership and applies `ProjectQueueSchema` to the result. This retains the destination, revision, test history,
 changes and active turn. Evidence remains available separately for decisions. The reader must never call back into the store.
 
