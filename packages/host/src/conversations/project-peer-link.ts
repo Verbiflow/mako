@@ -24,32 +24,34 @@ type Ask = z.infer<typeof ask>
 type Account = NonNullable<ReturnType<NonNullable<CloudAccount["projectAccount"]>>>
 type Trust = NonNullable<ControlConfig["deviceTrust"]>["trust"]
 
-interface Endpoint extends Pick<PeerAuthority, "read" | "canContact"> {
+interface Endpoint extends Pick<PeerAuthority, "read"> {
   account(): Pick<Account, "device" | "owner" | "listings" | "current" | "direct"> | undefined
   trust: Pick<Trust, "callerAuth" | "refresh" | "check" | "projectDevice">
-  placements(thread: string): readonly Pin[]
-  local(placement: Pin): PeerGrant | undefined
+  permits(project: string, from: Pin, to: Pin): boolean
+  local(placement: Pin, project: string): PeerGrant | undefined
 }
 
-function matches(a: Pin | undefined, b: Pin) {
-  return !!a && samePin(a, b)
-}
-
-export function present(rows: readonly ListedSession[], project: string, p: Pin) {
-  return rows.some(row => row.thread === p.thread && row.session === p.session && row.generation === p.generation &&
-    row.project?.identity === project && row.runsOn.kind === "device" && row.runsOn.deviceId === p.device &&
-    !row.via && !row.move && row.state !== "moving" && (!row.continued || row.continued.phase === "failed"))
+function listed(rows: readonly ListedSession[], project: string) {
+  const pins = new Map<string, Pin>()
+  const multiple = new Set<string>()
+  for (const row of rows) {
+    if (row.project?.identity !== project || row.runsOn.kind !== "device" || row.via || row.move ||
+        row.state === "moving" || (row.continued && row.continued.phase !== "failed")) continue
+    if (pins.has(row.thread)) multiple.add(row.thread)
+    pins.set(row.thread, { thread: row.thread, session: row.session, generation: row.generation, device: row.runsOn.deviceId })
+  }
+  // A Thread with competing live placements has no unambiguous direct destination.
+  for (const id of multiple) pins.delete(id)
+  return pins
 }
 
 function allowed(endpoint: Endpoint, request: Ask, local: Pin, account: ReturnType<Endpoint["account"]>) {
   const { source, target, project, enrollment, direction } = request
-  const grant = endpoint.local(local)
+  const grant = endpoint.local(local, project)
   if (!account?.current() || account.device !== local.device || grant?.threadId !== local.thread ||
       grant.projectId !== project || grant.account !== JSON.stringify([account.owner]) || enrollment !== (direction === "from" ? directionId(project, source, target) : directionId(project, target, source)) ||
       source.thread === target.thread || (request.message && (direction !== "from" || request.message.to !== target.thread))) return false
-  const pins = endpoint.placements(local.thread)
-  return matches(pins.find(p => p.thread === source.thread), source) && matches(pins.find(p => p.thread === target.thread), target) &&
-    (direction === "from" ? endpoint.canContact(source.thread, target.thread) : endpoint.canContact(target.thread, source.thread))
+  return direction === "from" ? endpoint.permits(project, source, target) : endpoint.permits(project, target, source)
 }
 
 /** An enrollment pins both ends. A signed request cannot follow a moved Session to another mailbox. */
@@ -63,7 +65,7 @@ export function projectPeerLink(methods: MethodTable, mailbox?: Pick<ProjectPeer
     if (!request || !account || !carried || hostClient() !== "gateway:desktop:" + request.source.device) return "access"
     const { source, target, message, project } = request
     if (source.device === target.device || !allowed(enrolled, request, target, account)) return "access"
-    const before = enrolled.local(target)?.enrollment
+    const before = enrolled.local(target, project)?.enrollment
     if (!before || (message && request.recipient !== before)) return "access"
     await trust.refresh()
     const paired = () => !!trust.projectDevice(source.device, source.thread)
@@ -71,11 +73,13 @@ export function projectPeerLink(methods: MethodTable, mailbox?: Pick<ProjectPeer
     const checked = await trust.check({ via: "desktop:" + source.device, thread: source.thread, label: "Project mail",
       action, existingOnly: true, needs: undefined, carried, digest: () => callDigest([request]) })
     if (!checked.run || checked.trust !== "free") return "access"
-    const view = await enrolled.read(target.thread)
-    const rows = await account.listings()
+    const view = await enrolled.read(target.thread, false)
+    const pins = listed(await account.listings(), project)
+    const sender = pins.get(source.thread)
+    const destination = pins.get(target.thread)
     const recipient = view.threads.find(row => row.threadId === target.thread)
-    const grant = enrolled.local(target)
-    if (!paired() || !grant || grant.enrollment !== before || !recipient || view.projectId !== project || !present(rows, project, source) || !present(rows, project, target) ||
+    const grant = enrolled.local(target, project)
+    if (!paired() || !grant || grant.enrollment !== before || !recipient || view.projectId !== project || !sender || !destination || !samePin(sender, source) || !samePin(destination, target) ||
         !allowed(enrolled, request, target, account)) return "access"
     if (!message) return { recipient: grant.enrollment, title: request.direction === "from" ? recipient.title.slice(0, 200) : "" }
     return mailbox.send(peerScope({ ...grant, threadId: source.thread }, {
@@ -90,7 +94,6 @@ export function projectPeerLink(methods: MethodTable, mailbox?: Pick<ProjectPeer
     const account = endpoint.account()
     const { source, target } = request
     const valid = () => current() && !!trust.projectDevice(target.device, target.thread) && allowed(endpoint, request, source, account)
-    await trust.refresh()
     if (!account || !valid() || maskWritten(JSON.stringify(request)) !== JSON.stringify(request)) return "access"
     const proof = await trust.callerAuth(target.device, { thread: source.thread, action, digest: await callDigest([request]) })
     if (!proof || !valid()) return "access"
@@ -99,52 +102,52 @@ export function projectPeerLink(methods: MethodTable, mailbox?: Pick<ProjectPeer
   }
 
   return {
-    async members(grant, direction, current, view, only, verified) {
+    async members(grant, direction, current, view, only, verified, query) {
       const members = new Map<string, string>()
       const account = endpoint.account()
-      const pins = endpoint.placements(grant.threadId).map(p => ({ ...p }))
-      const source = pins.find(p => p.thread === grant.threadId)
-      if (!source || !account || source.device !== account.device || !account.current()) return members
+      if (!account?.current()) return members
       const project = grant.projectId
-      const local = new Map(view.threads.map(row => [row.threadId, row.title]))
-      const self = local.get(source.thread)
-      if (self === undefined) return members
-      members.set(source.thread, self)
-      // An empty inbox and a checkpoint have no remote author to verify.
-      if (only?.size === 0) return members
+      for (const row of view.threads) members.set(row.threadId, row.title)
+      if (!members.has(grant.threadId) || (only && [...only].every(id => members.has(id)))) return members
       const rows = await account.listings()
-      if (!current() || !account.current() || !present(rows, project, source)) return new Map<string, string>()
-      for (const target of pins) {
-        if (target.thread === source.thread || (only && !only.has(target.thread))) continue
-        const request = ask.safeParse({ source, target, project, enrollment: direction === "from" ? directionId(project, source, target) : directionId(project, target, source), direction }).data
-        if (!request || !current() || !allowed(endpoint, request, source, account) || !present(rows, project, target)) continue
-        if (target.device === source.device) {
-          const title = local.get(target.thread)
-          if (title !== undefined && allowed(endpoint, request, target, account)) members.set(target.thread, title)
-        } else if (!local.has(target.thread)) {
-          const result = await contact(request, current).catch(() => undefined)
-          const peer = found.safeParse(result).data
-          if (peer && account.current() && allowed(endpoint, request, source, account)) {
-            members.set(target.thread, peer.title)
-            verified?.(target.thread, peer.recipient)
-          }
-          // Do not issue a cursor past mail we could not check after a disconnection.
-          if (!peer && result !== "access" && direction === "to") return new Map<string, string>()
+      const pins = listed(rows, project)
+      const source = pins.get(grant.threadId)
+      if (!source || source.device !== account.device || !current() || !account.current()) return direction === "to" ? new Map() : members
+      // Narrow a search with already published work before asking another desktop to confirm access.
+      const term = query?.toLowerCase()
+      const candidates = new Set<string>()
+      if (term) {
+        for (const row of rows) {
+          if (!row.title || (row.thread + " " + row.title).toLowerCase().includes(term)) candidates.add(row.thread)
         }
+        for (const claim of view.claims) if (claim.path.toLowerCase().includes(term)) candidates.add(claim.ownerThreadId)
       }
-      const latest = new Map(endpoint.placements(grant.threadId).map(p => [p.thread, p]))
-      for (const p of pins) if (!matches(latest.get(p.thread), p)) members.delete(p.thread)
+      const targets = [...pins.values()].filter(p => p.device !== source.device && !members.has(p.thread) &&
+        (!only || only.has(p.thread)) && (!term || candidates.has(p.thread)))
+      if (targets.length) await trust.refresh()
+      for (const target of targets) {
+        if (!trust.projectDevice(target.device, target.thread)) continue
+        const enrollment = direction === "from" ? directionId(project, source, target) : directionId(project, target, source)
+        const request = ask.safeParse({ source, target, project, enrollment, direction }).data
+        if (!request || !current() || !allowed(endpoint, request, source, account)) continue
+        const result = await contact(request, current).catch(() => undefined)
+        const peer = found.safeParse(result).data
+        if (peer && account.current() && allowed(endpoint, request, source, account)) {
+          members.set(target.thread, peer.title)
+          verified?.({ source, target, enrollment: peer.recipient })
+        }
+        // Do not issue a cursor past mail we could not check after a disconnection.
+        if (!peer && result !== "access" && direction === "to") return new Map<string, string>()
+      }
       if (!account.current()) members.clear()
       return members
     },
     async send(grant, message, current, recipient) {
       // The recipient may have revoked and re-enabled the same direction since discovery.
       if (!recipient) return "access"
-      const pins = endpoint.placements(grant.threadId)
-      const source = pins.find(p => p.thread === grant.threadId)
-      const target = pins.find(p => p.thread === message.to)
-      if (!source || !target || source.device === target.device) return "access"
-      const request = ask.safeParse({ source, target, project: grant.projectId, enrollment: directionId(grant.projectId, source, target), direction: "from", recipient, message }).data
+      const { source, target } = recipient
+      if (source.thread !== grant.threadId || target.thread !== message.to || source.device === target.device) return "access"
+      const request = ask.safeParse({ source, target, project: grant.projectId, enrollment: directionId(grant.projectId, source, target), direction: "from", recipient: recipient.enrollment, message }).data
       if (!request) return "access"
       const result = await contact(request, current).catch(() => "unknown")
       return receipt.safeParse(result).data ?? "unknown"

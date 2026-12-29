@@ -9,7 +9,7 @@ import { unwatchedWork } from "@mako/host/base/event-loop"
 import { HostMethods } from "@mako/host/transport/methods"
 import { decodeRuntimeValue } from "@mako/host/contracts/runtime-value"
 import { hostCallReplay } from "@mako/host/contracts/host-call-policy"
-import { declareProjectMail } from "@mako/host/conversations/project-enrollment"
+import { declareProjectMail, samePin } from "@mako/host/conversations/project-enrollment"
 import { projectPeerLink } from "@mako/host/conversations/project-peer-link"
 import { ProjectPeers, registerProjectPeers } from "@mako/host/conversations/project-peers"
 
@@ -22,7 +22,7 @@ const outside = pin()
 const pins = [a, b]
 const rows = [...pins, outside].map(p => ListedSessionSchema.parse({
   thread: p.thread, session: p.session, generation: p.generation, conversation: randomUUID(),
-  harness: "codex", state: "idle", project: { identity: projectId, folder: "/fixture" },
+  title: p === b ? "Builder" : "Tester", harness: "codex", state: "idle", project: { identity: projectId, folder: "/fixture" },
   listedAt: new Date().toISOString(), createdAt: new Date().toISOString(), activityAt: new Date().toISOString(), runsOn: { kind: "device", deviceId: p.device },
 }))
 const message = { to: b.thread, topic: "build", kind: "evidence", text: "fixture evidence", clientKey: "one" }
@@ -31,6 +31,7 @@ const cursorPage = z.object({ cursor: z.uuid() })
 const result = z.array(z.object({ text: z.string() }))
 const peerWrite = z.object({ message: z.object({}) })
 let lost = false
+let probes = 0
 let sends = 0
 let listings = 0
 let offline = false
@@ -44,7 +45,7 @@ async function device(here: typeof a, title: string) {
   const table = new HostMethods({ fixtureDesk: false, route: async () => ({ handled: false }), presentHistory: value => value,
     breadcrumb() {}, declaring: async () => {}, work: unwatchedWork })
   methods.set(here.device, table)
-  declareProjectMail(table, async () => ({ revision: "test", choices: [], grants: [], disconnected: false }))
+  declareProjectMail(table, async () => ({ revision: "test", enabled: true, restricted: false }))
   const access = [{ threadId: here.thread, action: "read" }]
   for (const via of ["gateway:web:", "gateway:desktop:", "gateway:runtime:"])
     await assert.rejects(table.invoke("mako:project-mail", access, via + a.device), /own windows/)
@@ -59,8 +60,8 @@ async function device(here: typeof a, title: string) {
   })
   const canContact = (from: string, to: string) => state.allowed && from === a.thread && to === b.thread
   const link = projectPeerLink(table, box, {
-    read, canContact, placements: () => pins,
-    local: p => state.live && p.thread === here.thread ? grant : undefined,
+    read, permits: (project, from, to) => project === projectId && canContact(from.thread, to.thread),
+    local: p => state.live && samePin(p, here) ? grant : undefined,
     trust: { projectDevice: () => state.paired ? "Paired" : undefined, refresh: async () => {}, callerAuth: async () => ({}), check: async () => ({ run: true, trust: signed ? "free" : "unchecked" }) },
     account: () => ({
       owner: state.owner, device: here.device, current: () => state.owner === owner,
@@ -69,6 +70,7 @@ async function device(here: typeof a, title: string) {
         assert.ok(current())
         if (offline) throw new Error("Offline")
         const write = peerWrite.safeParse(args[0]).success
+        if (!write) probes++
         if (write) {
           sends++
           beforeWrite?.()
@@ -103,6 +105,13 @@ try {
   assert.equal(hostCallReplay("mako:project-peer"), "never")
   assert.match(await second.call("project_inbox"), /"messages":\[\]/)
   assert.equal(listings, 0)
+  assert.doesNotMatch(await first.call("project_peers", { query: "irrelevant" }), /Builder/)
+  assert.equal(probes, 0)
+  assert.match(await first.call("project_peers", { query: "builder" }), /Builder/)
+  assert.equal(probes, 1)
+  rows.push({ ...rows[1], session: randomUUID() })
+  assert.doesNotMatch(await search(), /Builder/)
+  rows.pop()
   await assert.rejects(methods.get(b.device)!.invoke("mako:project-peer", [{}, {}], "gateway:runtime:gateway:machine"))
   assert.match(await search(), /Builder/)
   assert.doesNotMatch(await search(), new RegExp(outside.thread))

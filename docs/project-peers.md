@@ -17,26 +17,21 @@ kind. The recipient can request a range with `thread_read({sources: [{...source,
 under its own grants. A missing or stale source remains unverified. The fixture checks the
 round trip of a synthetic pointer only. It has no transcript reader.
 
-## Desktop consent
+## Desktop permissions
 
-Open **Thread messaging** from a local project in the desktop app. Choose the sending and receiving
-Threads and allow that direction. To allow replies, add the opposite direction too. Opening a project,
-reading its memory, claiming a path or starting another Thread gives no one permission to send.
-The collapsed section makes no enrollment calls. Only an enrolled Thread gets the peer tools when
-its harness lists them. Calls require full access on the local Sessions. A harness that caches its tool list takes
-changes on the next message when safe to resume. A provider with background work, or one that
-cannot resume, takes them at its next launch. Revocation blocks calls immediately.
+Full-access Threads in the same project can exchange messages in either direction by default.
+A new Thread needs no setup. Project memory works independently. Opening a project and listing
+tools make no peer requests. Only an explicit tool call looks up members or opens an inbox.
 
-For another desktop, first pair it in Settings and allow its Threads there. Select the same sender
-and recipient in the same direction on both desktops. Each list starts with the account's existing
-published placements and the local project roster. A different account, Session or generation
-cannot inherit an approval. A folder without a portable identity can still use local messaging.
+Open **Thread messaging** in the desktop project view to turn messaging off for this project,
+account and desktop. This takes effect on open connections and survives restart. Turning it
+back on starts a fresh local mailbox. Saved one-way restrictions still apply to the original
+Sessions and placements, even after switching off and on. A previously revoked project stays off.
 
-**Revoke all for this project** withdraws this desktop's consent immediately, including for open tool
-connections. It needs no remote listing or acknowledgment. The other desktop can remove its own
-permission independently. Re-enabling starts a fresh local mailbox. Old messages stay in the
-previous mailbox and cannot be read under the new approval. Move a Thread or change its Session
-by revoking the old grants and choosing the new placements on the affected desktops.
+A paired desktop also needs the same account, a portable project identity, current published
+placements and existing device permissions for the Threads. Both desktops check their own
+permissions on each exchange. Neither can enable messaging on the other. A project with only
+a local folder identity can use local mail. Direct messages never wake a Thread.
 
 ## Host interface
 
@@ -47,7 +42,7 @@ Thread ID, or nothing after revocation. Its `read(threadId)` takes the same snap
 contact against current permissions. The registrar checks the original grant before and after the
 asynchronous read. Discovery and sending check outgoing permission. Reading checks incoming
 permission. The mailbox separates mail, retry records and checkpoints by account, project and
-enrollment. Each host gives a new enrollment its own random generation. A directed grant matches by
+enrollment. The default generation is stable across restarts. Every permission edit rotates it. A directed grant matches by
 project and both exact placements. The signed send also carries the recipient generation returned
 by discovery, so an intervening revocation and reapproval cannot accept a delayed message.
 
@@ -103,7 +98,7 @@ keys. The recipient read 186, 471 and 1,000 entries in 23,809, 60,448 and 128,37
 including page metadata. Each subsequent empty page cost 76 bytes. These are serialized JSON bytes
 before MCP wrapping. The test also pages through 1,000 matches using the MCP client.
 
-The desktop stores grants under its own data root in `project-mail.json`. A revision guards edits
+The desktop stores permission changes under its own data root in `project-mail.json`. A revision guards edits
 against stale windows, including an approval arriving after revocation. The local desk method
 `mako:project-mail` is unavailable through the gateway and never replayed. The mailbox opens on
 demand and closes with the profile. API runs, machines and fixture hosts receive no grants.
@@ -115,8 +110,9 @@ Direct mail observes the same byte limits and backpressure as local mail.
 
 The account list grants no contact by itself. Both hosts must allow the
 direction, have a full-access local Session and see both current placements on the account.
-Each sender signs the request for its target. Discovery asks the target before sharing its
-title and joins the answer to the existing claims. Neither a new project nor an unpublished
+Each sender signs the request for its target. Discovery filters by the published title, Thread ID and claims before asking the target
+to confirm its current title. A renamed Thread may need a listing refresh to match its new title.
+Inbox reads and sends skip the queue and project memory exchange. Neither a new project nor an unpublished
 Session is published by this process.
 
 Only the route lookup goes through the gateway. The peer call needs a direct connection,

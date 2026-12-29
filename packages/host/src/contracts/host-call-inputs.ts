@@ -5408,15 +5408,9 @@ const inputs = {
         z.intersection(
           z.object({ threadId: z.string() }),
           z.object({
-            action: z.literal("allow"),
+            action: z.union([z.literal("enable"), z.literal("revoke")]),
             revision: z.string(),
-            from: z.string(),
-            to: z.string(),
           })
-        ),
-        z.intersection(
-          z.object({ threadId: z.string() }),
-          z.object({ action: z.literal("revoke"), revision: z.string() })
         ),
       ]),
     ]),
