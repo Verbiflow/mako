@@ -1,12 +1,13 @@
 import { useMemo, useState } from "react"
 import { CheckIcon, XIcon } from "lucide-react"
-import { approvalWords, finGroup, childStateOf, childWord, DONE_NEEDS_YOU, questionWords, REVIEW_THE_CHANGE } from "@mako/host/contracts/children"
+import { approvalWords, childStateOf, childWord, DONE_NEEDS_YOU, questionWords, REVIEW_THE_CHANGE } from "@mako/host/contracts/children"
 import { isLimitAsk } from "@mako/host/contracts/fin-fallback"
 import { FinMark } from "@/components/stage/child-tabs"
 import { HarnessIcon } from "@/components/ui/provider-icon"
 import { LiveMark } from "@/components/ui/live-mark"
 import { cn } from "@/lib/utils"
 import { activeAcp, finActionOwner, useAcp, useRailAcp } from "@/state/acp-state"
+import { useNeedsYouFins } from "@/state/fin-pips"
 import { useApexView, useThreadAsks, useThreadChildren } from "@/state/apex-fins"
 import { useOnScreen } from "@/state/thread-sessions"
 import {
@@ -33,12 +34,7 @@ export function FinsNeedYou({
   compact?: boolean
 }) {
   const visible = useShiverCardVisible(thread)
-  const children = useThreadChildren(thread)
-  const needs = useMemo(
-    () =>
-      children.filter((agent) => finGroup(agent) === "needs"),
-    [children]
-  )
+  const needs = useNeedsYouFins(visible === false ? thread : undefined)
   const notice = useThreadAsks(thread).some((ask) => isLimitAsk(ask.ask.id))
   if (visible !== false || (!needs.length && !notice)) return null
   // A limit's notice alone needs nothing of the person: its Fins go on at the reset by themselves.
