@@ -100,6 +100,7 @@ export interface CloudAccount {
   /** The skills that follow the account (`tools/skill-account.ts`), through this device's sign-in. */
   skills?: SkillAccountStore
   /** The person's rules and lessons that follow the account (`tools/rules-account.ts`), through this device's sign-in. */
+  projectAccount?: CloudAccounts["projectAccount"]
   rules?: { scope(): AccountEventScope | undefined; read(): Promise<AccountRulesAnswer | undefined>; write(rules: AccountRules): Promise<AccountRulesAnswer> }
   /** The person's own instruction files the account keeps for cloud Threads (`@mako/protocol/account-home`). */
   homeInstructions?: { keep(home: AccountHome): Promise<AccountHomeAnswer>; drop(): Promise<AccountHomeAnswer> }
@@ -877,6 +878,7 @@ export function declareCloudAccountMethods(methods: MethodTable & Pick<HostMetho
       put: (sha256, bytes) => cloud.putSkillFile(sha256, bytes),
       get: (sha256) => cloud.skillFile(sha256),
     },
+    projectAccount: () => cloud.projectAccount(),
     rules: {
       scope: () => cloud.rulesScope(),
       read: () => cloud.accountRules(),

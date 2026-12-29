@@ -171,3 +171,5 @@ function planRefused(error: string | undefined, evidence: Parameters<typeof clas
 }
 export { DesktopHistory } from "./desktop-history.js"
 export { HistoryIndex } from "./history-index.js"
+
+export { projectTransport } from "./project-cloud.js"
