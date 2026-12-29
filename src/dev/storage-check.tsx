@@ -56,6 +56,7 @@ if (search.has("scratch") && window.mako) {
   window.mako.storage = async measure => ({ ...await storage(measure), tidy })
   const plan = window.mako.planStorage
   window.mako.planStorage = async () => ({ ...await plan(), tidy })
+  const allocatedBytes = checkouts[1]?.bytes ?? null
   let retiredFin = false
   const interruption = search.has("interrupted") ? {
     reason: "The previous retirement may have stopped partway. Check the saved checkout before continuing.",
@@ -64,13 +65,13 @@ if (search.has("scratch") && window.mako) {
   window.mako.previewFinCheckout = async thread => {
     if (thread !== ids[2]) return { thread, ...held, reason: "This copy is protected by a .keep file. Mako will leave it here." }
     if (retiredFin) return { thread, ...held, reason: "No managed checkout here.", ...interruption }
-    return { thread, eligible: true, generation, allocatedBytes: checkouts[1]!.bytes, reason: "The checkout matches its saved commits. A new message restores it." }
+    return { thread, eligible: true, generation, allocatedBytes, reason: "The checkout matches its saved commits. A new message restores it." }
   }
   window.mako.approveFinCheckout = async (thread, version) => {
     if (thread !== ids[2] || version !== generation || retiredFin) throw new Error("Preview changed")
     retiredFin = true
-    if (interruption) return { ...retired, ...interruption, state: "uncertain" }
-    return { ...retired, allocatedBytes: gib, reason: "The checkout was retired. Its commits and restore record remain." }
+    if (interruption) return { ...retired, allocatedBytes, ...interruption, state: "uncertain" }
+    return { ...retired, allocatedBytes, reason: "The checkout was retired. Its commits and restore record remain." }
   }
   window.mako.previewDone = async ids => ids.map(thread => ({
     thread, ...held,
