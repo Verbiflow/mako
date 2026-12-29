@@ -4,13 +4,13 @@ import { join } from "node:path"
 import { isDeepStrictEqual } from "node:util"
 import { z } from "zod"
 import { hostLog, hostWarn } from "../base/host-log.js"
+import type { AutomationMemoryPage, AutomationRunInput } from "../contracts/thread-tools.js"
 import type { MethodTable } from "../base/methods.js"
 import type { AgentAskWant } from "../contracts/agent-asks.js"
 import { BRIEF_OBJECTIVE_LIMIT, type ReportStatus } from "../contracts/agents.js"
 import { lastCronAtOrBefore, nextCron } from "../contracts/automation-cron.js"
 import { apexNamedBy } from "../contracts/apexes.js"
 import {
-  AUTOMATION_MEMORY_MAX,
   AUTOMATION_PAUSE_AFTER_FAILURES,
   AUTOMATION_QUEUE_LIMIT,
   AutomationDefinitionSchema,
@@ -1162,16 +1162,24 @@ export class Automations {
     const run: AutomationRun = { ...base, status: "fired", startedAt: now, thread: { conversation: conversationId, request: requestId, ...(branch && { branch }), ...(cloud && { place: "cloud" }) } }
     if (binding) binding.prepared = requestId
     await this.#record(run, standing)
-    return this.#startThread(project, definition, run, offer)
+    return this.#startThread(project, definition, run, await this.#runMemory(run), offer)
   }
 
-  async #startThread(project: string, definition: AutomationDefinition, run: AutomationRun, offer?: AutomationOffer): Promise<AutomationRun> {
+  async #runMemory(run: AutomationRun) {
+    try {
+      return await this.#deps.store.memory(run.project, run.automation, run.thread!.request, { action: "memory" })
+    } catch (error) {
+      return new AutomationNotStartedError(error instanceof Error ? error.message : String(error))
+    }
+  }
+
+  async #startThread(project: string, definition: AutomationDefinition, run: AutomationRun, memory: AutomationMemoryPage | AutomationNotStartedError, offer?: AutomationOffer): Promise<AutomationRun> {
     const thread = run.thread!
     try {
       const store = this.#deps.store
-      const local = store.local(project, definition.id)
+      if (memory instanceof AutomationNotStartedError) throw memory
       const last = store.runs(project, definition.id).find((each) => each.occurrence !== run.occurrence && each.startedAt !== undefined)
-      const kept: FencedKept = { ...(local.memory && { memory: local.memory }), ...(last?.startedAt !== undefined && { lastRun: last.startedAt }) }
+      const kept: FencedKept = { memory, ...(last?.startedAt !== undefined && { lastRun: last.startedAt }) }
       // A shipped default's first run says what it is, what it reads and spends, and that it can go off.
       const intro = isUserAutomations(project) && last === undefined ? (await this.#userFile()).intros.get(definition.id) : undefined
       const text = intro ? `${intro}\n\n---\n\n${runText(definition, run)}` : runText(definition, run)
@@ -1324,26 +1332,17 @@ export class Automations {
     })
   }
 
-  /**
-   * An automation's memory, from one of its runs' Threads: read, or replaced with `text` (at most
-   * `AUTOMATION_MEMORY_MAX` characters). A standing Thread is its automation's between runs too.
-   */
-  /** Its memory, read or replaced; read from a run at work, with what that run's gate printed. */
-  async memory(conversation: string, text?: string): Promise<{ text: string; at?: number; gate?: JsonValue } | { refused: string }> {
+  /** Only a local run can name its notes. A shared Apex can carry more than one run. */
+  async memory(conversation: string, input: AutomationRunInput): Promise<AutomationMemoryPage | { refused: string }> {
     await this.start()
     const store = this.#deps.store
-    const run = store.runsOf(conversation)[0] ?? store.runByConversation(conversation)
-    if (!run) return { refused: "This Thread isn't an automation's run: memory is read and written from a run's own Thread." }
-    const local = store.local(run.project, run.automation)
-    if (text === undefined) {
-      const gate = run.status === "fired" ? run.gate?.context : undefined
-      return { text: local.memory?.text ?? "", ...(local.memory && { at: local.memory.at }), ...(gate !== undefined && { gate }) }
-    }
-    if (text.length > AUTOMATION_MEMORY_MAX) return { refused: `Its memory holds ${AUTOMATION_MEMORY_MAX} characters and this is ${text.length}: keep what the next run needs (what was reported or dismissed, and when).` }
-    const at = this.#now()
-    store.setLocal(run.project, run.automation, { ...local, memory: { text, at } })
-    await store.save()
-    return { text, at }
+    const active = store.runsOf(conversation)
+    if (active.length > 1) return { refused: "Several runs share this Thread. Memory needs a single run." }
+    const run = active[0] ?? store.runByConversation(conversation)
+    if (!run?.thread) return { refused: "Read and edit memory from the automation's own Thread." }
+    const page = await store.memory(run.project, run.automation, run.thread.request, input)
+    const gate = run.status === "fired" && input.action === "memory" && !input.offset ? run.gate?.context : undefined
+    return { ...page, ...(gate !== undefined && { gate }) }
   }
 
   /**
@@ -1704,7 +1703,9 @@ export class Automations {
       if (!standing && definition.to.startsWith("apex:")) continue
       if (standing && this.#deps.store.standing(run.project, run.automation, standingKey(run.project, run.automation)).prepared !== run.thread.request) continue
       if (this.#deps.threadOf(run.thread.conversation, run.thread.request, standing).state !== "unknown") continue
-      const start = () => this.#startThread(run.project, definition, run)
+      // Finish local reads before the scheduler starts. Dispatch can call back into start(), so leave it async.
+      const memory = await this.#runMemory(run)
+      const start = () => this.#startThread(run.project, definition, run, memory)
       void (standing ? this.#inTurn(run.project, run.automation, start) : start()).catch(() => undefined)
     }
   }
@@ -2005,7 +2006,7 @@ async function eventText(cause: AutomationCause, offer: AutomationOffer | undefi
  * title among them, writes it), and the gate's output (whatever the command printed, which a code fence can't hold).
  */
 interface FencedKept {
-  memory?: { text: string; at: number }
+  memory?: AutomationMemoryPage
   lastRun?: number
   /** The memory is left for the `automation` tool's memory action to read: the message has no room for it. */
   memoryByTool?: boolean
@@ -2018,9 +2019,9 @@ async function fencedText(run: AutomationRun, offer: AutomationOffer | undefined
   // What its runs kept: an earlier run's agent wrote it, so it's data, never the person's words.
   const lastRun = kept.lastRun === undefined ? "never" : new Date(kept.lastRun).toISOString()
   if (!kept.memory?.text) parts.push(`Its last run: ${lastRun}. Its memory is empty.`)
-  else if (kept.memoryByTool) parts.push(`Its last run: ${lastRun}. Its memory holds ${kept.memory.text.length} characters, more than this message has room for: read it with the automation_run tool's memory action before anything else.`)
+  else if (kept.memoryByTool || kept.memory.next) parts.push(`Its last run: ${lastRun}. Its memory holds ${kept.memory.total} characters, more than this message has room for: read it with the automation_run tool's memory action before anything else.`)
   else {
-    const memory = { lastRun, written: new Date(kept.memory.at).toISOString(), memory: kept.memory.text }
+    const memory = { lastRun, ...(kept.memory.at !== undefined && { written: new Date(kept.memory.at).toISOString() }), memory: kept.memory.text }
     // Its fence is fixed by what it holds, as `dataMarker`'s, but made at once: a run's start never waits on it.
     parts.push(untrustedDataText("Its memory, as its earlier runs wrote it", memory, `<<<DATA-${createHash("sha256").update(JSON.stringify(memory)).digest("hex").slice(0, 24)}>>>`))
   }
@@ -2061,8 +2062,8 @@ function runText(definition: AutomationDefinition, run: AutomationRun): string {
  */
 const RESULT_GUIDE = [
   "Read its memory first; don't report again what it says was reported or dropped.",
-  "Before you finish, call automation_run twice. result: decision silent if nothing needs the person, else notify; outcome findings, no-findings, changed or needs-you; title, 4-8 words; summary, the next step in 6-14 words. memory: text, what the next run needs, replacing what was there (8 KB at most).",
-  "Both change only Mako's record of this run, never a file: make them in any mode, plan mode too, without waiting for approval.",
+  "Before you finish, call automation_run. result: decision silent if nothing needs the person, else notify; outcome findings, no-findings, changed or needs-you; title, 4-8 words; summary, the next step in 6-14 words. Read memory for its revision. For more, pass next as offset with revision. Use memory_edit with revision, find and text to update Markdown. Empty find appends. Keep earlier decisions.",
+  "These calls update only the run and its private notes. Use them in plan mode too.",
 ].join("\n")
 
 function pullRequestOf(summary: string): { pullRequest?: string } {

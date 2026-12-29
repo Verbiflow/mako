@@ -1,7 +1,9 @@
 import { createHash, randomUUID } from "node:crypto"
 import { copyFile, readdir, readFile, rm } from "node:fs/promises"
-import { join } from "node:path"
+import { dirname, join } from "node:path"
 import { z } from "zod"
+import type { AutomationRunInput } from "../contracts/thread-tools.js"
+import { automationMemory } from "./automation-memory.js"
 import { publishFile } from "../base/published-files.js"
 import type { JsonValue } from "../contracts/json.js"
 import { hostWarn } from "../base/host-log.js"
@@ -323,6 +325,8 @@ const PROPOSALS_KEPT = 200
 
 export class AutomationStore {
   readonly #path: string
+  /** A revision from another device or host lifetime can never authorize an edit here. */
+  readonly #memoryScope = randomUUID()
   readonly #runsFolder: string
   #state: State = { version: 1, projects: {}, proposals: [], cloud: { cursor: 0, registrations: [] } }
   /** Automations whose runs changed since they were last written (`runsKey`): only their files are written. */
@@ -450,6 +454,25 @@ export class AutomationStore {
 
   local(project: string, id: string): AutomationLocal {
     return this.#state.projects[project]?.automations[id]?.local ?? OFF
+  }
+
+  memory(project: string, id: string, request: string, input: AutomationRunInput) {
+    return automationMemory({
+      folder: dirname(this.#path), project, id, request: this.#memoryScope + request,
+      legacy: () => this.local(project, id).memory,
+      retireLegacy: async () => {
+        const local = this.local(project, id)
+        const next = { ...local }
+        delete next.memory
+        this.setLocal(project, id, next)
+        try {
+          await this.save(true)
+        } catch (error) {
+          this.setLocal(project, id, { ...this.local(project, id), memory: local.memory })
+          throw error
+        }
+      },
+    }, input)
   }
 
   setLocal(project: string, id: string, local: AutomationLocal): void {

@@ -5,6 +5,7 @@ import { DatabaseSync } from "node:sqlite"
 import { z } from "zod"
 import { present } from "../base/present.js"
 import { USER_AUTOMATIONS } from "../contracts/automations.js"
+import { remembered } from "./automation-memory.js"
 import { automationRunConversations } from "./automation-store.js"
 import { readPullWaits, type LooseEndsGitHub, type PullWaitsReading } from "./loose-ends-github.js"
 
@@ -69,7 +70,7 @@ export interface LooseEndsInput {
   /** `HostEnvironment.dataRoot`: `conversations/`, `thread-archives.sqlite`, `automations/state.json`. */
   dataRoot: string
   now: number
-  /** The memory to drop items by; absent, the Loose ends automation's own, from `automations/state.json`. */
+  /** The memory to drop items by; absent, the Loose ends automation's own, from Markdown or older inline notes. */
   memory?: string
   /** GitHub, to read what waits on the Threads' pull requests; absent, nothing is asked of the network. */
   github?: LooseEndsGitHub
@@ -162,7 +163,7 @@ export async function readLooseEnds(input: LooseEndsInput): Promise<LooseEndsRea
   } catch (error) {
     unread.push(`the automations state: ${error instanceof Error ? error.message : String(error)}`)
   }
-  const memory = input.memory ?? state?.projects[USER_AUTOMATIONS]?.automations["loose-ends"]?.local?.memory?.text ?? ""
+  const memory = input.memory ?? await remembered(join(dataRoot, "automations"), USER_AUTOMATIONS, "loose-ends", state?.projects[USER_AUTOMATIONS]?.automations["loose-ends"]?.local?.memory?.text)
   // Automations' own Threads are theirs to report on, never loose ends of the person's.
   const runThreads = await automationRunConversations(join(dataRoot, "automations"))
 

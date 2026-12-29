@@ -413,11 +413,8 @@ export const AutomationLocalSchema = z.lazy(() => z.object({
   cloudRegistered: z.boolean().optional(),
   /** Why the cloud account wouldn't register it (a repository Mako's GitHub App can't read), in its words; its row says so. */
   cloudIssue: z.string().max(1000).optional(),
-  /**
-   * What its runs keep for the next one, written by a run's agent through the `automation` tool (`memory`): what it
-   * reported, what the person dismissed. The next run reads it fenced as untrusted, with when it was written.
-   */
-  memory: z.object({ text: z.string().max(AUTOMATION_MEMORY_MAX), at: z.number() }).optional(),
+  /** Older builds kept notes inline. Preserve even overlong notes until copied to Markdown. */
+  memory: z.object({ text: z.string(), at: z.number() }).optional(),
 }))
 export type AutomationLocal = z.infer<typeof AutomationLocalSchema>
 
@@ -427,8 +424,6 @@ export const AUTOMATION_PAUSE_AFTER_FAILURES = 3
 export const AUTOMATION_QUEUE_LIMIT = 3
 /** Run records kept for each automation. */
 export const AUTOMATION_RUNS_KEPT = 100
-/** What an automation's memory holds at most, in characters: about two pages. */
-export const AUTOMATION_MEMORY_MAX = 8192
 
 /* ------------------------------------------------------------------ */
 /* runs                                                                 */

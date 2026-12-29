@@ -235,7 +235,7 @@ note names its paused ones (`Automations.pausedFor`). `test-automation-routes.ts
 `test-routing-lines.ts` hold it.
 
 A run's agent ends it with a result through the `automation_run` tool (`AUTOMATION_RUN_TOOL`, `mako:automations-run`,
-`action: "result"`, `AutomationRunReportSchema`). The tool writes only Mako's record of the calling run, so it is marked
+`action: "result"`, `AutomationRunReportSchema`). The tool writes only the run's record and its automation's notes, so it is marked
 read-only: a harness at plan access, which asks before any other write, runs it unasked, and an unattended run isn't left
 waiting on a card nobody answers. Only a Thread a run works in lists it (`onlyInRuns`), so it costs no other Thread's
 tool budget; its words are plain strings the host checks, for the same reason. The broader `automation` tool keeps its
@@ -254,9 +254,10 @@ projection keeps every turn, so paging, residency and recovery count the convers
 what's drawn leaves them out. A notify run posts as it always did. `test-quiet-fold.ts` holds it. A run the person opened and left, that ended done in a Thread of its own nobody wrote in
 after, is archived as they leave it (`archiveOnceRead`). Only a failed run counts in the Inbox's badge.
 
-Each automation keeps a memory of at most 8 KB (`AUTOMATION_MEMORY_MAX`, `local.memory`), written by its runs with
-`action: "memory"` and given to the next run at its start, fenced as untrusted data with when the last run started, so
-an automation can say "already reported" without the person's help. A run records what its turns spent from the usage
+Each automation has [private Markdown memory](automation-memory.md) on the device running it. Its runs use
+`automation_run` to read pages and edit notes, including what they already reported or dismissed.
+
+A run records what its turns spent from the usage
 ledger once it settles (`automationUsageOf`, `run.usage`); an automation's view carries `week` (`automationWeek`): a mark
 a day for the last seven of done, quiet, failed or missed, the mean tokens of its newest runs and how many ran this
 week, which the row and page draw (`WeekStrip`, `WeekLine`). A schedule's slot this device was away for past the grace
