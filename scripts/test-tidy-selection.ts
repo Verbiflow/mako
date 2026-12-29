@@ -1,0 +1,26 @@
+import assert from "node:assert/strict"
+import { test } from "node:test"
+import { reviewSelection, toggleReview } from "../src/lib/tidy-review"
+
+const rows = ["one", "two", "three", "four"].map((id) => ({ id, thread: id, activity: 5 }))
+const selected = new Set(rows.map(row => row.id))
+
+test("a review never approves or rejects new, changed or withdrawn suggestions", () => {
+  const [one, two, three] = rows
+  const current = [one!, { ...two!, activity: 6 }, { ...three!, id: "again" }]
+  const selection = reviewSelection(rows, current, selected)
+  assert.deepEqual(selection.checked, [one])
+  assert.deepEqual(selection.unchecked, [])
+  assert.equal(selection.stale.size, 3)
+  assert.equal(selection.added, 2)
+})
+
+test("shift applies the clicked checkbox to the range in either direction", () => {
+  const fewer = toggleReview(rows, selected, "four", "two")
+  assert.deepEqual([...fewer], ["one"])
+  assert.deepEqual(toggleReview(rows, fewer, "two", "four"), selected)
+  const selection = reviewSelection(rows, rows.slice(0, 3), fewer)
+  assert.deepEqual(selection.checked, rows.slice(0, 1))
+  assert.deepEqual(selection.unchecked, rows.slice(1, 3))
+  assert.equal(selected.size, 4)
+})
