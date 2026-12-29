@@ -5,6 +5,7 @@ import {
   IntegrationActivitySchema, IntegrationChangeSchema as changeSchema, IntegrationCommitSchema as oid,
   IntegrationHistorySchema, IntegrationKeySchema as key,
 } from "@mako/protocol/project-coordination"
+import { mergeQueueRequired } from "./github.js"
 import { landPullRequest, type PersonOf } from "./pull-requests.js"
 
 const policySchema = z.lazy(() => z.object({
@@ -38,6 +39,7 @@ export function platformEnqueue(cwd: string, person: PersonOf) {
     await landPullRequest(cwd, { number: change.pull, head: change.head }, {
       async begin(pull, repo) {
         if (repo.toLowerCase() !== repository.toLowerCase() || pull.base !== base || pull.draft || (review && pull.reviewDecision !== "approved")) throw new Error("The pull request is not ready for this destination.")
+        if (!await mergeQueueRequired(cwd, repo, base)) throw new Error("Confirm the destination requires a merge queue.")
         return { queue: true }
       },
       async end() {},
@@ -265,7 +267,8 @@ export class IntegrationQueue {
     try {
       const result = await this.#git.run({
         cwd: this.#root,
-        args: ["push", "--porcelain", "--atomic", `--force-with-lease=${this.#branch}:${turn.base}`,
+        env: { GIT_ALLOW_PROTOCOL: "file" },
+        args: ["push", "--porcelain", "--atomic", "--no-follow-tags", "--recurse-submodules=no", `--force-with-lease=${this.#branch}:${turn.base}`,
           `--force-with-lease=${this.#journal}:${pending.revision}`, ".", `${candidate}:${this.#branch}`, `${next}:${this.#journal}`],
         codes: [0, 1],
       })

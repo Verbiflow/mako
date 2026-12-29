@@ -10,6 +10,7 @@ import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/
 import { parse as parseYaml } from "yaml"
 import { z } from "zod"
 import { HostStopping } from "@mako/host/base/host-stopping"
+import { platformEnqueue } from "@mako/host/git/integration-queue"
 import { forgetGitHubReads } from "@mako/host/git/github"
 import { gitActionPrompt, gitCommands, gitRepositoryName, PULL_REQUEST_WRITING, pullBaseFor, type GitCommandFacts } from "@mako/host/contracts/git-actions"
 import { startConversationMcp } from "@mako/host/tools/conversation-mcp"
@@ -402,6 +403,9 @@ try {
     // Its id, which the queue needs, comes with the host's GraphQL projection.
     const host = new HostStopping()
     try {
+      const enqueue = platformEnqueue(project, async () => undefined)
+      await assert.rejects(host.run(() => enqueue({ id: "change", head, pull: 150, core: true, dependencies: [] }, "o/r", "main", false)), /requires a merge queue/)
+      assert.equal(landed().state, "OPEN", "unreadable branch rules cannot authorize a direct merge")
       assert.deepEqual(await host.run(() => landPullRequest(project, { number: 150, head }, turn(true))), { queued: true }, "a base with a merge queue is joined")
     } finally { await host.stop() }
     assert.equal(landed().state, "OPEN", "and nothing merges around it")

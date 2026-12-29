@@ -14,7 +14,7 @@ import { watchTree, watchOutsideGitDir } from "./workspaces/index.js"
 import type { ThreadRef } from "@mako/sessions"
 import { unreadCounts } from "@mako/sessions/unread-index"
 import { watchWake } from "./base/wake.js"
-import { integrationEvidence, integrationReader } from "./git/index.js"
+import { openProjectQueues } from "./core-project-queues.js"
 import { projectTransport, declareTelemetryMethods, type MachineGatewayLink } from "./usage/index.js"
 import { liveToolEffects, mcpSetupFailures, liveCallBounds, AccessChoiceStore, declareAccessChoiceMethods, PreferenceStore, declarePreferenceMethods, type CloudSignInPlace, type PrefetchOutcome } from "./harnesses/index.js"
 import type { CloudAccountSignIn, CloudSignIn, CloudSignInInstall, CloudWantedAccount } from "./contracts/cloud-sign-ins.js"
@@ -280,9 +280,11 @@ export async function openCore(shell: CoreShell): Promise<Core> {
       late.conversations?.live.journalOpened()
     }
   }, (error: Error) => hostWarn("attribution", "the journal could not open; changes aren't attributed this run", { error: error.message }))
+  let wakeQueues: (() => void) | undefined
   const wake = watchWake(shell.jobs, (source) => {
     hostLog("host", "woke", { source })
     fileEvents.woke()
+    wakeQueues?.()
     late.cloud?.wake()
     late.renewAccounts?.()
     void Promise.resolve(late.signInsInStep?.()).catch(() => undefined).then(() => emit({ type: "account-catalog" }))
@@ -356,49 +358,12 @@ export async function openCore(shell: CoreShell): Promise<Core> {
   const { carriedFiles, globalInstructions, carryHome, checkoutRefreshes } = openCarried({ fixtureDesk, config, environment, git, late, workspaces, recipeApprovals, methods, watchChild, placeHome, projectVariables, recipes })
   const { cloudConversations, checkpointsFile, cloudBoards } = openCloudConversations({ git, late, environment, fixtureDesk, config, emit, variableValues, deviceTrust, staged, providerHost, syncReadings, telemetry, shell, web, conversationsOpened, carriedFiles, globalInstructions, workspaceClients, threads, catalog, reportWindow, methods, harnesses, uploads })
   const { opened, oneShotRoutes, helperOrigin } = await openCoreConversations({ late, workspaces, controlSessions, control, environment, providerHost, preferences, harnesses, preferenceListeners, config, checkoutRepositories, children, deviceInventory, publicationOwner, enrollment, threads, reportWindow, reportedRows, shell, rulesRoot, rulesEdited, rulesAccount, variableValues, sessions, owner, streams, writeHolds, fixtureDesk, machinePeers, machineLink, machineRunner, deviceTrust, finDefaults, machineRules, globalInstructions, carryHome, finCapacity, lent, buildSlots, methods, cloudConversations, cloudMachine, git, telemetry, emit, tools, linkMentionedIssues, movesUnderWay, admission, trace, conversationsOpen, recipes, followedChanged })
-  const project = config.project
-  if (project?.integration && !fixtureDesk && !cloudMachine) {
-    const { queue, destination, dispatch } = project.integration
-    // Local and account bindings must never alias. Only the worker holds dispatch permission.
-    const coordination = opened.projectCoordination
-    const { projectId } = project
-    coordination.queue = integrationReader(queue, { ...project.scope, destination, projectId })
-    if (dispatch) {
-      const { worker } = dispatch
-      const { signal } = shell.stopping
-      dispatch.connect((threadId, action) => shell.stopping.run(async () => {
-        const permits = () => !signal.aborted && dispatch.permits(threadId)
-        const read = async () => {
-          if (!permits()) throw new Error("This Thread cannot run the project queue.")
-          const current = await coordination.read(threadId)
-          if (!permits() || current.projectId !== projectId || current.queue?.destination !== destination)
-            throw new Error("Reconnect the enrolled project queue.")
-          return current
-        }
-        await read()
-        const outcome = action === "run" ? await queue.run({
-          test: (candidate, changes) => worker.test(candidate, changes),
-          github: worker.github,
-          authorize: async (change, base) => {
-            const result = await worker.authorize(change, base)
-            await read()
-            return result
-          },
-        }) : "reconcile"
-        // A failed projection must never hide a completed publication or invite another dispatch.
-        const recorded = await integrationEvidence(queue, {
-          read,
-          change: (id, change) => coordination.recordTest(id, change, destination, permits),
-        }, { threadId, projectId, destination }).then(() => true, () => false)
-        return { outcome, recorded }
-      }), signal)
-    }
-  }
   opened.projectCoordination.exchange = projectTransport({
     rows: () => sessions.inventory(),
     account: () => late.cloud?.projectAccount?.(),
     machine: machineLink,
   })
+  if (!fixtureDesk && !cloudMachine) wakeQueues = await openProjectQueues(config, git, opened.projectCoordination, shell.stopping)
   const { live, runs, native } = opened
   advertiseThisMac({ config, fixtureDesk, control, secrets, workspaces, harnesses, providerHost, late, finCapacity, opened, ownCapabilities, jobs, atWork })
   // A message held until a time (a usage limit's reset) sends itself within a tick of it, across restarts.

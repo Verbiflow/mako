@@ -12,6 +12,7 @@ import { installCrashReporting } from "@mako/host/base/crash"
 import { createHost } from "@mako/host/create-host"
 import { processHostConfig } from "@mako/host/host-config"
 import { ThreadStore, threadStorePath } from "@mako/host/threads/store"
+import { provisionProjectQueue, submitProjectChange } from "@mako/host/git/project-worker"
 import { IntegrationQueue } from "@mako/host/git/integration-queue"
 import { invokeRuntime } from "@mako/host/transport/connection"
 import { openCodeStandIn } from "./lib/stand-in-configs.mjs"
@@ -195,6 +196,52 @@ try {
   assert.equal((await read()).queue, undefined)
   assert.equal(await call("project-peer", {}, {}), "access")
   console.log("passed unenrolled queue absence")
+  await host.stop()
+
+  // Normal startup, without HostConfig.project or a callback supplied by this proof.
+  const source = (...args) => git("-C", folder, ...args)
+  const commit = (name, text) => {
+    writeFileSync(join(folder, name), text)
+    source("add", name)
+    source("-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-qm", name)
+    return source("rev-parse", "HEAD")
+  }
+  const initial = commit("start", "initial\n")
+  const local = await provisionProjectQueue(service, dataRoot, folder, JSON.stringify({
+    projectId: record.projectId, threadId: first, scope: { localOnly: true }, base: initial,
+    publication: "local-integration-only", destination: "Render integration", test: "git-diff-check",
+  }))
+  const accepted = commit("edges", "edges\n")
+  await submitProjectChange(service, local, folder, accepted)
+  const receipt = async (oid, status) => {
+    for (const deadline = Date.now() + 30000; Date.now() < deadline; await delay(100)) {
+      const snapshot = await read()
+      const row = snapshot.queue?.changes.find(change => change.head === oid)
+      const attempt = snapshot.queue?.attempts.find(item => item.ids.includes(row?.id))
+      if (row?.status === status && attempt?.candidate && snapshot.evidence.some(item => item.revision === attempt.candidate)) return snapshot
+    }
+    throw new Error("No local queue receipt and evidence")
+  }
+  host = open()
+  await host.start()
+  const landed = await receipt(accepted, "landed")
+  assert.ok(landed.evidence.some(item => item.summary.startsWith("git diff --check passed")))
+  const tip = () => git("-C", local, "rev-parse", "integration")
+  assert.equal(landed.queue.changes[0].commit, tip())
+  assert.equal(landed.queue.attempts[0].candidate, tip())
+  const bad = commit("bad", "trailing space \n")
+  await submitProjectChange(service, local, folder, bad)
+  const failed = await receipt(bad, "failed")
+  assert.equal(failed.queue.attempts[1].result, "fail")
+  assert.equal(landed.queue.changes[0].commit, tip())
+  console.log("passed normal launch, offline request, live request, exact candidate, failed check and desk evidence")
+  await host.stop()
+  host = open()
+  await host.start()
+  const reopened = await read()
+  assert.deepEqual(reopened.evidence, failed.evidence)
+  assert.deepEqual(reopened.queue, failed.queue)
+  console.log("passed local queue restart without duplicate evidence")
 } finally {
   await host.stop()
   await service.close()

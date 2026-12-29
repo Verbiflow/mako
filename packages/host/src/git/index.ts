@@ -23,6 +23,7 @@ import type { BoardPullRequest, BoardRequest } from "../contracts/project-pulls.
 import type { BoardIssueRequest, IssueThread } from "../contracts/thread-issues.js"
 import type { Git } from "@mako/git"
 
+export { projectAuthorities, startProjectWorker } from "./project-worker.js"
 export { integrationEvidence, integrationReader } from "./integration-evidence.js"
 export type { IntegrationQueue, IntegrationWorker } from "./integration-queue.js"
 

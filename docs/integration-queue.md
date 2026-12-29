@@ -1,8 +1,65 @@
-# Integration queue proof
+# Integration queue
 
 `packages/host/src/git/integration-queue.ts` implements a queue against one trusted bare Git repository. Run
 `npx tsx scripts/test-integration-queue.ts` after building the host packages. It creates disposable repositories
-and uses a fake platform. No command, tool, account, transport or branch is enrolled by this change.
+and uses a fake platform. No destination is enrolled by default.
+
+## Local integration on a desktop
+
+The host owner can provision one private integration repository per project and account in a profile.
+This is a staging branch for a Git check. It cannot publish to the source, an existing destination,
+a pull request or a remote. A passing check means the merge succeeded and `git diff --check` found no
+whitespace errors or conflict markers in the candidate relative to its first parent. It says nothing
+about application tests, review, required checks or permission to merge elsewhere.
+
+Use a dedicated trusted OS account. Protect the profile, Git configuration and authority from
+untrusted writers, including agents with shell access. Filesystem ownership cannot distinguish
+processes running with the same user privileges. Keep the authority on a local filesystem. The
+operator commands below belong outside a recipe or agent. Neither the agent tool list nor the
+desk provides a way to provision, submit or change policy. Peer consent grants no queue access.
+
+After building the host, the owner prepares a JSON grant outside the checkout. Supply the exact
+project identity from the project record, the acting local Thread ID, an explicit display name
+and the full commit to start from. Replace `localOnly` with a scope of `{"owner":"account-id"}`
+for an account. A signed-out profile cannot act for an account or vice versa.
+
+```json
+{
+  "projectId": "example.com/image/render",
+  "scope": { "localOnly": true },
+  "threadId": "36be0252-bfac-47f1-bfb2-64f076bc032a",
+  "destination": "Render integration",
+  "publication": "local-integration-only",
+  "test": "git-diff-check",
+  "base": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+}
+```
+
+With the host stopped, run `node scripts/project-queue.mjs provision <profile-data-root> <local-source> <grant.json>`.
+This creates a fresh bare repository under the private `project-queues` directory, seeds only
+`refs/heads/integration` and initializes the journal once. It prints the authority path. A second
+provision refuses to overwrite the first. The policy revision pins the entire grant. A changed
+grant cannot reopen its journal. Remove the grant with the host stopped to disable the worker.
+Keep the repository and journal until all outcomes have been reconciled.
+
+Run `node scripts/project-queue.mjs submit <authority> <local-source> <full-commit>` to import
+an exact descendant of the seed and create its request. This works while the host is offline.
+The request identifies a commit, never a moving branch. The operator is responsible for source
+selection. All changes run singly. Concurrent requests are numbered in admission order. The desk
+shows the admitted changes, attempts and publication status in the project record. Check that
+record for a receipt before taking further action.
+
+Ordinary desktop startup, a machine wake or a request directory event starts one pass. A burst
+during a pass requests one more pass. There is no timer or model. An unavailable project, missing
+account, missed filesystem notification or failed evidence write can require a wake or restart.
+A host lock on the authority lets a successor recover interrupted testing. A pending dispatch
+only reconciles against the recorded candidate. Without proof of publication it remains pending
+and holds further admission. A lost answer is never permission to send a second push.
+
+Run `npx tsx scripts/test-project-worker.ts` for competing submissions, competing workers, refusal,
+offline recovery and revocation. The sealed host exercise in [project peers](project-peers.md)
+also opens an ordinary host without an injected project, checks the desk read after a live and
+an offline submission, and verifies the same evidence after restart.
 
 ## Ownership
 
@@ -50,7 +107,7 @@ a dependency. A lost reply prevents another enqueue.
 
 ## Limits
 
-This proof covers cooperating authority processes on one repository. It does not implement network admission,
+The journal assumes cooperating authority processes on one repository. It does not implement network admission,
 ACL provisioning, review collection, isolated test execution, policy migration, journal compaction or operator
 resolution of held changes. Those belong with enrollment and the authority service. The journal stores a full
 snapshot per transition. Measure storage and contention before enabling long-lived queues. Existing manual
@@ -74,8 +131,10 @@ the acting Thread against the owner's permission and the live project before run
 during authorization. A run returns its publication outcome separately from whether
 `integrationEvidence` recorded the results. After an interruption or a failed recording, use
 `reconcile` to read the journal and fill missing evidence without starting a dispatch.
-The ordinary launcher supplies no destination or worker. There is no production enrollment flow,
-submission service, background scheduler or automatic platform dispatch.
+An explicitly injected binding takes precedence over local discovery. Ordinary desktop launches
+discover only the local staging authorities above. A cloud machine or fixture desk starts neither.
+GitHub and other protected destinations still use the existing pull request path. A negative
+or missing merge queue lookup cannot establish direct publication permission.
 
 Each completed test produces one immutable evidence row
 per participating change. Its source is `queue/<destination>/<batch>/<change>` with URI-encoded destination and change IDs.

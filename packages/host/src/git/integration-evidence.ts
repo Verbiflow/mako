@@ -7,6 +7,7 @@ interface Scope {
   projectId: string
   destination: string
   threadId: string
+  check?: string
 }
 
 type Snapshot = Pick<ProjectCoordination, "projectId" | "version" | "threads" | "evidence">
@@ -45,7 +46,7 @@ export async function integrationEvidence(queue: IntegrationQueue, project: Coor
       const source = `queue/${encodeURIComponent(scope.destination)}/${attempt.batch}/${encodeURIComponent(change)}`
       const id = createHash("sha256").update(JSON.stringify([source, attempt.ids])).digest("hex")
       const revision = attempt.candidate
-      const summary = `Tests ${attempt.result === "pass" ? "passed" : "failed"} for ${attempt.ids.length} change${attempt.ids.length === 1 ? "" : "s"} on ${attempt.base}.`
+      const summary = `${scope.check ?? "Tests"} ${attempt.result === "pass" ? "passed" : "failed"} for ${attempt.ids.length} change${attempt.ids.length === 1 ? "" : "s"} on ${attempt.base}.`
       const previous = current.evidence.find(row => row.id === id)
       if (previous) {
         if (previous.source !== source || previous.revision !== revision || previous.summary !== summary) throw new Error("Queue evidence differs from the journal.")
