@@ -6,7 +6,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js"
 import { z } from "zod"
-import { ProjectPeers, peerScope, registerProjectPeers, type PeerScope } from "@mako/host/conversations/project-peers"
+import { ProjectPeers, peerScope, registerProjectPeers, type PeerGrant } from "@mako/host/conversations/project-peers"
 
 const discovery = z.object({ peers: z.array(z.object({ id: z.string() })), next: z.string().optional() })
 const content = z.array(z.object({ text: z.string() }))
@@ -18,7 +18,9 @@ const threads = [
   { threadId: "other", title: "Independent Thread" },
 ]
 const claims = [{ ownerThreadId: "renderer", path: "src/render" }, { ownerThreadId: "outside", path: "src/render" }]
-const tester = peerScope("tester", { projectId: "one", threads, claims })
+const grant = { account: "account", projectId: "one", enrollment: "epoch", threadId: "tester" }
+const view = { projectId: "one", threads, claims }
+const tester = peerScope(grant, view)
 const members = new Map(tester.members)
 assert.equal(members.has("outside"), false)
 const renderer = { ...tester, members, self: "renderer" }
@@ -26,16 +28,34 @@ const other = { ...tester, self: "other" }
 const mail = { to: renderer.self, topic: "image", kind: "progress", text: "Reproduced on device", clientKey: "first" } as const
 let peers = new ProjectPeers(path)
 try {
-  const server = new McpServer({ name: "project", version: "test" })
-  const client = new Client({ name: "fixture", version: "test" })
-  const [a, b] = InMemoryTransport.createLinkedPair()
-  let scope: PeerScope | undefined = tester
-  registerProjectPeers(server, peers, () => scope)
-  await Promise.all([server.connect(a), client.connect(b)])
-  const call = async (name: string, args: Record<string, string | boolean>) => {
-    const answer = await client.callTool({ name, arguments: args })
-    return content.parse(answer.content)[0].text
+  let listed = threads
+  let active = true
+  let blocked = false
+  let revokeOnRead = false
+  async function connect(authenticated: PeerGrant) {
+    const server = new McpServer({ name: "project", version: "test" })
+    const client = new Client({ name: "fixture", version: "test" })
+    const [a, b] = InMemoryTransport.createLinkedPair()
+    registerProjectPeers(server, peers, {
+      caller: () => active ? authenticated : undefined,
+      async read(threadId) {
+        assert.equal(threadId, authenticated.threadId)
+        if (revokeOnRead) active = false
+        return { ...view, threads: listed }
+      },
+      canContact: (from, to) => !blocked && from === tester.self && (to === renderer.self || to.startsWith("peer-")),
+    })
+    await Promise.all([server.connect(a), client.connect(b)])
+    const call = async (name: string, args: Record<string, string | boolean | undefined>) => {
+      const answer = await client.callTool({ name, arguments: args })
+      return content.parse(answer.content)[0].text
+    }
+    return { client, call, async close() { await client.close(); await server.close() } }
   }
+  const sender = await connect(grant)
+  const receiver = await connect({ ...grant, threadId: renderer.self })
+  const outsider = await connect({ ...grant, threadId: other.self })
+  const { call, client } = sender
   try {
     assert.deepEqual((await client.listTools()).tools.map(tool => tool.name), ["project_peers", "project_send", "project_inbox", "project_checkpoint"])
     assert.match(await call("project_peers", { query: "render" }), /renderer/)
@@ -43,10 +63,25 @@ try {
     for (const extra of [{ from: "other" }, { forward: true }, { deliver: "interrupt" }, { approve: true }, { project: "two" }])
       await call("project_send", { ...mail, ...extra })
     assert.deepEqual(peers.read(renderer).messages, [])
+    blocked = true
+    assert.doesNotMatch(await call("project_peers", { query: "render" }), /renderer/)
+    assert.match(await call("project_send", mail), /access/)
+    blocked = false
+    revokeOnRead = true
+    assert.match(await call("project_send", mail), /access/)
+    active = true
+    revokeOnRead = false
+    assert.deepEqual(peers.read(renderer).messages, [])
     assert.match(await call("project_send", mail), /stored/)
-    const roster = new Map(members)
-    for (let i = 0; i < 1000; i++) roster.set("peer-" + i, "Shared topic")
-    scope = { ...tester, members: roster }
+    for (const changed of [{ account: "another" }, { enrollment: "later" }]) {
+      const isolated = await connect({ ...grant, ...changed, threadId: renderer.self })
+      try {
+        assert.doesNotMatch(await isolated.call("project_inbox", {}), /Reproduced/)
+      } finally {
+        await isolated.close()
+      }
+    }
+    listed = [...threads, ...Array.from({ length: 1000 }, (_, i) => ({ threadId: "peer-" + i, title: "Shared topic" }))]
     const seen = new Set<string>()
     let after: string | undefined
     do {
@@ -58,19 +93,20 @@ try {
       after = page.next
     } while (after)
     assert.equal(seen.size, 1000)
-    scope = undefined
+    active = false
     assert.match(await call("project_peers", { query: "render" }), /access/)
-    scope = other
-    assert.doesNotMatch(await call("project_inbox", {}), /Reproduced/)
-    scope = renderer
-    assert.match(await call("project_inbox", {}), /Reproduced/)
+    active = true
+    assert.doesNotMatch(await outsider.call("project_inbox", {}), /Reproduced/)
+    blocked = true
+    assert.doesNotMatch(await receiver.call("project_inbox", {}), /Reproduced/)
+    blocked = false
+    assert.match(await receiver.call("project_inbox", {}), /Reproduced/)
     const checkpoint = peers.read(renderer).cursor
     assert.ok(checkpoint)
-    assert.match(await call("project_checkpoint", { cursor: checkpoint }), /saved/)
-    assert.doesNotMatch(await call("project_inbox", {}), /Reproduced/)
+    assert.match(await receiver.call("project_checkpoint", { cursor: checkpoint }), /saved/)
+    assert.doesNotMatch(await receiver.call("project_inbox", {}), /Reproduced/)
   } finally {
-    await client.close()
-    await server.close()
+    await Promise.all([sender.close(), receiver.close(), outsider.close()])
   }
   peers.close()
   peers = new ProjectPeers(path)
@@ -101,7 +137,7 @@ try {
   assert.deepEqual(peers.read(renderer).messages, [], "an old acknowledgment cannot rewind the checkpoint")
   assert.equal(peers.read(renderer, "start").messages.length, 6)
   // The tester is still eligible but its old destination no longer is. No automatic reroute.
-  const revoked = peerScope(tester.self, { projectId: "one", threads: threads.filter(t => t.threadId !== renderer.self), claims })
+  const revoked = peerScope(grant, { projectId: "one", threads: threads.filter(t => t.threadId !== renderer.self), claims })
   const pointer = { ...mail, kind: "evidence", clientKey: "case-17", text: "source=thread:tester turn=17 revision=abc123" } as const
   assert.equal(peers.send(revoked, pointer), "access")
   assert.equal(peers.send(tester, pointer), "stored")
