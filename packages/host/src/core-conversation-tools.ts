@@ -18,7 +18,7 @@ import type { HostEvent } from "./contracts/host-events-boot.js"
 import { declareThreadMethods, IssueLinks, ISSUE_WATCH_EVERY_MS, type ThreadStore } from "./threads/index.js"
 import type { Control } from "./control/index.js"
 import { ControlSessions, SimulatorTools } from "./control/load.js"
-import { ProjectPeers, registerProjectPeers, CloudArchives, CloudConversations, CloudReturns, SessionPublisher, registerThreadHistoryTools, threadHistoryTools, registerAgentTools, KeylessCalls, AgentAnswerSchema, callThreadOf, ThreadMoveAnswerSchema, registerThreadTools, type Conversations, placeLink, machineLand } from "./conversations/index.js"
+import { projectPeerLink, ProjectPeers, registerProjectPeers, CloudArchives, CloudConversations, CloudReturns, SessionPublisher, registerThreadHistoryTools, threadHistoryTools, registerAgentTools, KeylessCalls, AgentAnswerSchema, callThreadOf, ThreadMoveAnswerSchema, registerThreadTools, type Conversations, placeLink, machineLand } from "./conversations/index.js"
 import { startConversationMcp, McpProxy, type MakoTools } from "./tools/index.js"
 import { AccountLandLeases, declareDiffCommentMethods, GitHubRateLimitError, githubApi, githubIssueSource, LandLeases, machinePullRequestsAs, readIssue, registerIssueTools } from "./git/index.js"
 import { MachineArtifacts, machineArtifactPlaces, registerShowTool, TurnMedia } from "./media/index.js"
@@ -309,10 +309,26 @@ export async function openConversationTools({ methods, deviceInventory, publicat
     const store = threads.store
     const placed = store?.journalPlacement(conversation)
     if (!placed || !peers.includes(placed.thread)) return
+    if (peers.placements && peers.placements().find(p => p.thread === placed.thread)?.session !== placed.session) return
     const execution = store?.execution(placed.session)
     if (execution && execution.state !== "here") return
     return { threadId: placed.thread, projectId: project.projectId, account: JSON.stringify([owner]), enrollment: peers.enrollment }
   }
+  const read = (thread: string) => opened.projectCoordination.read(thread)
+  const canContact = (from: string, to: string) => !!peers && peers.includes(from) && peers.includes(to) && peers.canContact(from, to)
+  const link = mailbox && peers?.placements && project && "owner" in project.scope && deviceTrust
+    ? projectPeerLink(methods, mailbox, {
+      account: () => late.cloud?.projectAccount?.(),
+      trust: deviceTrust.trust,
+      placements: () => peers.placements?.() ?? [],
+      read, canContact,
+      local: pin => {
+        const row = sessions.inventory()?.find(item => item.session === pin.session && item.thread === pin.thread &&
+          item.generation === pin.generation && item.project?.identity === project.projectId && !item.move)
+        if (row && threads.store?.journalPlacement(row.conversation)?.session === pin.session) return peerGrant(row.conversation)
+        return undefined
+      },
+    }) : undefined
   late.agentServers = await startConversationMcp(live, (bindingId, operation, signal, steps) => controlSessions.request(bindingId, operation, signal, steps), [
     ...workspaceMovers.agentTools,
     ...(issueLinks ? [(server, conversationId, conversation) => registerIssueTools(server, {
@@ -324,14 +340,13 @@ export async function openConversationTools({ methods, deviceInventory, publicat
       unlink: (thread, repository, number) => issueLinks.unlink(thread, repository, number),
     }, conversationId, conversation === undefined ? undefined : late.conversations?.agents?.toolRole(conversation))] satisfies MakoTools[] : []),
     (server, authorized, conversation) => {
-      if (!mailbox || !peers || !conversation) return
+      if (!mailbox || !peers || !conversation || (peers.placements && !link)) return
       // Providers may list tools before the first turn. Only a call needs the active binding.
       const grant = peerGrant(conversation, true)
       if (!grant) return
       registerProjectPeers(server, mailbox, {
         caller: () => peerGrant(authorized()),
-        read: thread => opened.projectCoordination.read(thread),
-        canContact: (from, to) => peers.includes(from) && peers.includes(to) && peers.canContact(from, to),
+        read, canContact, link,
       }, grant)
     },
     (server, conversationId) => registerThreadHistoryTools(server, history, conversationId),

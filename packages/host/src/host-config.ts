@@ -18,6 +18,8 @@ export interface HostConfig {
     peers?: {
       enrollment: string
       includes(thread: string): boolean
+      /** Opt in on both desktops. Rotate enrollment when a pinned Session moves. */
+      placements?(): readonly { thread: string; device: string; session: string; generation: number }[]
       canContact(sender: string, recipient: string): boolean
     }
     integration?: {

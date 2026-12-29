@@ -145,6 +145,7 @@ const ALLOWED: readonly string[] = [
   "mako:fin-defaults",
   // The person's browser asks the listed owner for its account-scoped project record.
   "mako:project-coordination",
+  "mako:project-peer",
   "mako:project-coordinate",
   // The browser's Pull requests page: a project's lists, asked of the computer that runs it, and one pull request
   // opened. They read the named folders' Git remotes and GitHub, nothing else of the folders, and change nothing.
