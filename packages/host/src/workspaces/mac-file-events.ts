@@ -1,3 +1,4 @@
+import { onMac } from "../base/platform.js"
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process"
 import { existsSync } from "node:fs"
 import { join } from "node:path"
@@ -17,7 +18,7 @@ export const FILE_EVENTS_HELPER = "mako-file-events"
 
 /** Where the helper is: beside a packaged app's executable, or where a checkout built it. Undefined where there is none. */
 export function fileEventsHelper(here = fileURLToPath(import.meta.url)): string | undefined {
-  if (process.platform !== "darwin") return undefined
+  if (!onMac()) return undefined
   const resources = here.indexOf("/Contents/Resources/")
   // A checkout's child runs from `packages/host/dist/workspaces` or, under tsx, `packages/host/src/workspaces`.
   const helper = resources >= 0 ? join(here.slice(0, resources), "Contents", "MacOS", FILE_EVENTS_HELPER) : join(here, "..", "..", "..", "..", "..", "build", FILE_EVENTS_HELPER)

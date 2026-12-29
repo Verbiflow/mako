@@ -31,6 +31,7 @@ try {
   assert.equal(inspected, 0)
   assert.deepEqual(await readdir(root), [])
   current = { ...current, doneRequest: randomUUID() }
+  assert.equal(await first.permitsPackageReview(current), false, "an outstanding Done owns the checkout")
   const preview = await first.preview([thread])
   assert.equal(preview[0]?.allocatedBytes, 123)
   assert.deepEqual(await readdir(root), [], "preview creates no claims")
@@ -49,6 +50,7 @@ try {
   await make().heard([current])
   assert.equal(retired, 2)
   assert.equal((await first.preview([thread]))[0]?.receipt?.state, "uncertain")
+  assert.equal(await first.permitsPackageReview(current), false, "a lost answer blocks package review")
   await rm(join(root, "done-retirement"), { recursive: true })
   await mkdir(join(root, "outside"))
   await symlink(join(root, "outside"), join(root, "done-retirement"), "junction")

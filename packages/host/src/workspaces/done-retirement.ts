@@ -80,6 +80,15 @@ export class DoneRetirement {
     return this.#tail
   }
 
+  /** Another review cannot take over a pending, interrupted or completed checkout removal. */
+  async permitsPackageReview(mark: ThreadMarkEntry): Promise<boolean> {
+    if (this.#closed) return false
+    const id = request(mark)
+    if (!mark.doneRequest) return true
+    if (!id) return false
+    return (await this.#read(join(this.#root, id)))?.state === "kept"
+  }
+
   async preview(threads: readonly ThreadId[]): Promise<DonePreview[]> {
     const result: DonePreview[] = []
     for (const thread of new Set(threads)) {

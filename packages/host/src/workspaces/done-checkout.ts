@@ -16,7 +16,7 @@ import { ConversationIdSchema, membersOf, ReceiptSchema } from "./worktree-recei
 
 const { lstat, mkdir, readFile, readdir, realpath, rmdir } = diskFiles
 
-interface Deps {
+export interface CheckoutDeps {
   root: string
   store: Pick<ThreadStore, "worktrees" | "execution" | "thread" | "threadConversations" | "edges" | "hasPendingTurnWait" | "journalPlacement" | "queuedSpawns">
   worktrees: Pick<ThreadWorktreeService, "root" | "verifyDone" | "remove">
@@ -27,7 +27,7 @@ interface Deps {
   using(path: string, thread: ThreadId): Promise<boolean>
   openFiles(path: string): Promise<string[]>
   changed?(thread: ThreadId): void
-  allocated(path: string): Promise<number | null>
+  allocated?(path: string): Promise<number | null>
   kept?(thread: ThreadId): Promise<boolean>
 }
 
@@ -41,7 +41,7 @@ async function present(file: string): Promise<boolean> {
 }
 
 /** Ownership includes every current move receipt. A missing or malformed read cannot mean no live move. */
-async function receipts(deps: Deps, path: string, rows: ThreadWorktree[]) {
+async function receipts(deps: CheckoutDeps, path: string, rows: ThreadWorktree[]) {
   const folder = join(deps.worktrees.root, "receipts")
   const found: string[] = []
   if (!await present(folder)) return found
@@ -66,7 +66,7 @@ async function receipts(deps: Deps, path: string, rows: ThreadWorktree[]) {
   return found.sort()
 }
 
-export function family(deps: Pick<Deps, "store" | "finished" | "archived">, thread: ThreadId, limit = Infinity) {
+export function family(deps: Pick<CheckoutDeps, "store" | "finished" | "archived">, thread: ThreadId, limit = Infinity) {
   const { store } = deps
   const edges = store.edges()
   const seen = new Set<string>()
@@ -108,7 +108,7 @@ export function family(deps: Pick<Deps, "store" | "finished" | "archived">, thre
   return states
 }
 
-export async function inspectDone(deps: Deps, thread: ThreadId, mark?: ThreadMarkEntry) {
+export async function inspectCheckout(deps: CheckoutDeps, thread: ThreadId, mark?: ThreadMarkEntry) {
   const { store, worktrees } = deps
   const members = () => store.worktrees().filter(row => row.thread === thread)
   const rows = members()
@@ -157,11 +157,9 @@ export async function inspectDone(deps: Deps, thread: ThreadId, mark?: ThreadMar
     check()
   }
   await guard(path, () => {})
-  const heads = await worktrees.verifyDone(path, rows)
-  const allocatedBytes = await deps.allocated(path).catch(() => null)
   return {
-    path, allocatedBytes,
-    async retire(check: () => void) {
+    path, rows, activity, ownership, identity, current,
+    async locked(check: () => void, apply: (confirm: (hold?: string) => Promise<void>) => Promise<void>) {
       const lock = join(deps.root, "worktree-retention.json.lock")
       await mkdir(lock, { mode: 0o700 }).catch(() => { throw new Protection("Another retirement holds this checkout.") })
       const claim = await lstat(lock)
@@ -171,10 +169,7 @@ export async function inspectDone(deps: Deps, thread: ThreadId, mark?: ThreadMar
           await realpath(path) !== path) throw new Protection("The checkout changed during review.")
         await guard(path, check)
         try {
-          await worktrees.remove(first.path, "finished", undefined, hold => guard(hold, check), {
-            heads,
-            check: () => { current(); check() },
-          })
+          await apply(hold => guard(hold ?? path, check))
         } finally {
           // Even an interrupted move can change which roots a new measurement must walk.
           deps.changed?.(thread)
@@ -184,5 +179,20 @@ export async function inspectDone(deps: Deps, thread: ThreadId, mark?: ThreadMar
         if (now.dev === claim.dev && now.ino === claim.ino) await rmdir(lock)
       }
     },
+  }
+}
+
+export async function inspectDone(deps: CheckoutDeps, thread: ThreadId, mark?: ThreadMarkEntry) {
+  const checkout = await inspectCheckout(deps, thread, mark)
+  const { path, rows, current } = checkout
+  const heads = await deps.worktrees.verifyDone(path, rows)
+  const allocatedBytes = await deps.allocated?.(path).catch(() => null) ?? null
+  return {
+    path, allocatedBytes,
+    retire: (check: () => void) => checkout.locked(check, async guard => {
+      await deps.worktrees.remove(rows[0]!.path, "finished", undefined, guard, {
+        heads, check: () => { current(); check() },
+      })
+    }),
   }
 }

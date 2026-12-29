@@ -103,7 +103,7 @@ async function readManifest(path: string): Promise<InstallManifest | undefined> 
   return { fields: [...fields, ...scripts].join("\n"), workspaces: raw.workspaces ?? [], scripts: INSTALL_SCRIPTS.flatMap((name) => raw.scripts?.[name] ?? []) }
 }
 
-async function readLockfile(path: string): Promise<NpmLockfile | undefined> {
+export async function readLockfile(path: string): Promise<NpmLockfile | undefined> {
   return readParsed(path, NpmLockfileSchema)
 }
 
@@ -634,7 +634,7 @@ export class SharedInstalls {
     return stamps.sort((a, b) => b.builtAt - a.builtAt).slice(0, count).map((stamp) => this.folder(stamp.key))
   }
 
-  private async keys(): Promise<string[]> {
+  async keys(): Promise<string[]> {
     return (await readdir(this.root, { withFileTypes: true }).catch(() => [])).filter((entry) => entry.isDirectory() && /^[0-9a-f]{32}$/.test(entry.name)).map((entry) => entry.name)
   }
 

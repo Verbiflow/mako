@@ -11,7 +11,7 @@ export class PrivateSizes {
     this.#files.push({ path: Buffer.from(path), identity: `${info.dev}:${info.ino}:${info.ctimeNs}`, bytes })
   }
 
-  /** Only on the walk worker. A missing or older helper, an unsupported volume or a changed file gives no estimate. */
+  /** A missing or older helper, an unsupported volume or a changed file gives no estimate. */
   async measure(helper = fileEventsHelper()) {
     if (!helper || !this.#files.length) return undefined
     const input = Buffer.concat(this.#files.flatMap(({ path }) => {

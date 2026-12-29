@@ -1,6 +1,7 @@
-import { declareDoneMethods } from "./done-methods.js"
+import { DonePackages } from "./done-packages.js"
+import { declareDoneMethods, localReview } from "./done-methods.js"
 import { inspectDoneScratch } from "./done-scratch.js"
-import { inspectDone } from "./done-checkout.js"
+import { inspectDone, type CheckoutDeps } from "./done-checkout.js"
 import { DoneRetirement } from "./done-retirement.js"
 import type { ThreadMarkEntry } from "../contracts/thread-marks.js"
 import type { PullRequest } from "../contracts/git-workspace-search.js"
@@ -186,6 +187,7 @@ export interface Workspaces {
   /** Each Thread's own files here (scratch, data, worktree), measured while it works. */
   footprints: ThreadFootprints | null
   done?: DoneRetirement
+  donePackages?: DonePackages
   /** Historical build totals only. */
   doneBuilds: string | undefined
   /** What agents left in `thread-data/<app key>` before scratch had a root of its own; Settings › Maintenance removes it. */
@@ -450,32 +452,32 @@ export function openWorkspaces(deps: WorkspacesDeps): Workspaces {
     },
     walks,
   }) : null
-  const done = deps.where?.place === "local" && retention && store && shared && worktrees ? new DoneRetirement({
-    root: shared,
+  const refresh = new RecipeRefresh({ root: join(deps.dataRoot, "refresh") })
+  const checkout = deps.where?.place === "local" && retention && store && shared && worktrees ? {
+    root: shared, store, worktrees, retention, openFiles,
+    finished: id => deps.finished?.(id), archived: deps.archived,
+    settled: async () => deps.settleJournals?.(),
+    using: async (path, id) => Boolean((await usingCheckout(path, id)).length || (await deps.working(path)).length),
+    kept: async id => (await scratch?.settings())?.kept.includes(id) ?? true,
+    changed: id => footprints?.changed(id),
+    allocated: async path => {
+      const result = await walks.footprint({ worktree: path })
+      return result.partial || result.lengths ? null : result.parts.worktree
+    },
+  } satisfies CheckoutDeps : undefined
+  const done = checkout ? new DoneRetirement({
+    root: checkout.root,
     current: thread => deps.currentMark?.(thread),
     scratch: async (thread, mark) => {
       if (!scratch) throw new Error("Scratch is unavailable.")
-      return inspectDoneScratch({
-        store, scratch, worktrees, openFiles, archived: deps.archived,
-        finished: id => deps.finished?.(id),
-        settled: async () => deps.settleJournals?.(),
-        using: async (path, id) => Boolean((await usingCheckout(path, id)).length || (await deps.working(path)).length),
-        changed: id => footprints?.changed(id),
-      }, thread, mark)
+      return inspectDoneScratch({ ...checkout, scratch }, thread, mark)
     },
-    inspect: (thread, mark) => inspectDone({
-      root: shared, store, worktrees, retention, openFiles,
-      finished: id => deps.finished?.(id),
-      archived: deps.archived,
-      settled: async () => deps.settleJournals?.(),
-      using: async (path, id) => Boolean((await usingCheckout(path, id)).length || (await deps.working(path)).length),
-      kept: async id => (await scratch?.settings())?.kept.includes(id) ?? true,
-      changed: id => footprints?.changed(id),
-      allocated: async path => {
-        const result = await walks.footprint({ worktree: path })
-        return result.partial || result.lengths ? null : result.parts.worktree
-      },
-    }, thread, mark),
+    inspect: (thread, mark) => inspectDone(checkout, thread, mark),
+  }) : undefined
+  const donePackages = checkout && done && installs && onMac() ? new DonePackages({
+    ...checkout, installs, git: deps.git, current: id => deps.currentMark?.(id),
+    permitted: mark => done.permitsPackageReview(mark),
+    busy: (path, conversations) => refresh.running(path) || conversations.some(id => Boolean(waitRuns?.left(id).length)),
   }) : undefined
   if (!deps.readOnly && shared && store) {
     const owned = {
@@ -632,12 +634,13 @@ export function openWorkspaces(deps: WorkspacesDeps): Workspaces {
       resolves: (repoRoot, ref) => worktrees.resolves(repoRoot, ref),
     } : null,
     recipes,
-    refresh: new RecipeRefresh({ root: join(deps.dataRoot, "refresh") }),
+    refresh,
     retention,
     scratch,
     threadData,
     footprints,
     done,
+    donePackages,
     doneBuilds,
     appData,
     cold,
@@ -968,6 +971,7 @@ export function declareWorkspaceMethods(methods: MethodTable, { workspaces, move
     })
   )
   declareAutomationMethods(methods, automations)
+  if (workspaces.donePackages) workspaces.donePackages.local = () => localReview(windowStream)
   declareDoneMethods(methods, workspaces.done, windowStream)
   declareWorktreeMethods(methods, workspaces.worktrees, { heads: listPullHeads, branches: listBranchPulls }, workspaces.retention, workspaces.saved)
   declareProjectSettingsMethods(methods, workspaces.projectSettings)
