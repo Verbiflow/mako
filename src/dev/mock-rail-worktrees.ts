@@ -187,3 +187,17 @@ export function railRef<T extends { path: string; cwd?: string; title?: string; 
   if (entry.setup) moved.title = "Set up api"
   return moved
 }
+
+/** The retry work cites the replay run, so the fixture exercises a decision and its original Thread together. */
+export function railProject(threadId: string) {
+  const updatedAt = Date.now()
+  const threads = RAIL_WORKTREES.map(({ thread, branch }) => ({ threadId: thread, title: branch }))
+  const ownerThreadId = RAIL_WORKTREES[0].thread
+  if (!threads.some(row => row.threadId === threadId)) return undefined
+  return {
+    projectId: "api", version: 3, threads,
+    claims: [{ id: "billing", ownerThreadId, updatedAt, path: "src/billing/webhooks.ts" }],
+    decisions: [{ id: "retry", version: 1, ownerThreadId, updatedAt, summary: "Keep the same event ID when retrying a webhook.", evidenceIds: ["replay"] }],
+    evidence: [{ id: "replay", ownerThreadId: RAIL_WORKTREES[2].thread, updatedAt, summary: "Replaying a timed-out payment with a new ID delivered the event twice.", source: "Payment replay test", path: "tests/replay.ts", revision: "9a1c2e4" }],
+  }
+}

@@ -909,7 +909,7 @@ export function AgentThreads() {
           ) : null}
           {!loaded && matched.length === 0 && unboundLiveAgents.length === 0 ? (
             <RailSkeleton />
-          ) : (searchActive ? !results.length : !matched.length && !unboundLiveAgents.length) ? (
+          ) : (searchActive ? !results.length : !matched.length && !unboundLiveAgents.length && !(unfiltered && folders.length)) ? (
             searchActive ? (
               // What the rail lists matched nothing; the index holds every Thread, of any age, and their words.
               <IndexedSearchResults needle={needle} shown={NO_THREADS} archived={grouping === "archived"} empty={

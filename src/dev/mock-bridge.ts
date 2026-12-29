@@ -45,7 +45,7 @@ import type { ThreadOrigin } from "@mako/host/contracts/thread-origins"
 import type { ThreadGroup } from "@mako/host/contracts/thread-groups"
 import type { ProjectSettingsChange, ProjectSettingsView } from "@mako/host/contracts/project-settings"
 import { worktreeSlug, type ThreadWorktree, type WorktreeStart, type WorktreeReview, type WorktreeStartPoint, type WorktreeSummary, type WorktreeUpdate } from "@mako/host/contracts/thread-worktrees"
-import { RAIL_PURPOSES, RAIL_RUNS, RAIL_SUMMARIES, RAIL_THREAD_GROUPS, RAIL_WORKTREES, railInventory, railRef, railSuiteRemoval } from "./mock-rail-worktrees"
+import { RAIL_PURPOSES, RAIL_RUNS, RAIL_SUMMARIES, RAIL_THREAD_GROUPS, RAIL_WORKTREES, railProject, railInventory, railRef, railSuiteRemoval } from "./mock-rail-worktrees"
 import { mockStorage } from "./mock-storage"
 import type { DoneBuildsReport } from "@mako/host/contracts/done-builds"
 import { mockProjects } from "./mock-projects"
@@ -1572,7 +1572,9 @@ export function installMockBridge() {
     importThreadTitles: async () => [],
     worktrees: async () => listedWorktrees(),
     // As the host reads them (`ProjectIdentities`): the scene's own, else a repository named for its folder, as `folderSource` says.
-    projectCoordination: async () => { throw new Error("Open a Thread on a host with project coordination.") },
+    projectCoordination: async ({ threadId }) => (scene === "rail" && railProject(threadId)) || {
+      projectId: "fixture", version: 0, threads: [], claims: [], decisions: [], evidence: [],
+    },
     projectCoordinate: async () => { throw new Error("Open a Thread on a host with project coordination.") },
     projectIdentities: async (folders: string[]) => Object.fromEntries(folders.map((folder) => {
       const named = sceneIdentity(folder)

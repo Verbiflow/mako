@@ -56,8 +56,8 @@ export function ProjectView({ name, folder, work, onBack, onNew, onThread, child
       </header>
       <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
         <div className="mx-auto max-w-3xl space-y-7 px-4 pt-5 pb-16 sm:px-8">
-          {children}
           {active.length > 0 && <section><h2 className="mb-1 px-2 font-semibold">Current work</h2>{rows(active)}</section>}
+          {children}
           {recent.length > 0 && <section>
             <h2 className="mb-1 px-2 font-semibold">Recent threads</h2>
             {rows(more ? recent : recent.slice(0, 8))}

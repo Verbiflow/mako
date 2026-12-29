@@ -1,0 +1,85 @@
+import { useState } from "react"
+import { ChevronRightIcon, RefreshCwIcon } from "lucide-react"
+import { Action } from "@/components/ui/kit"
+import { liveMemory } from "@mako/host/contracts/memory"
+import { useProjectRead, type ProjectReader, type RuleReader } from "@/state/project-coordination"
+
+export function ProjectRecord({ read, onThread }: { read: ProjectReader; onThread: (id: string) => void }) {
+  const { data, status, refresh } = useProjectRead(read)
+  const [query, setQuery] = useState("")
+  const [expanded, setExpanded] = useState(false)
+  const threads = new Map(data?.threads.map(row => [row.threadId, row.title]))
+  const evidence = new Map(data?.evidence.map(row => [row.id, row]))
+  const source = (id: string) => threads.has(id)
+    ? <button type="button" className="text-left text-label text-muted-foreground hover:text-foreground hover:underline" onClick={() => onThread(id)}>{threads.get(id) || "Open thread"} ↗</button>
+    : <span className="text-label text-faint">Former thread · {id.slice(0, 8)}</span>
+  const finding = (id: string) => {
+    const row = evidence.get(id)
+    return row && <div key={id} className="space-y-1 py-2">
+      <p>{row.summary}</p>
+      <p className="text-label text-muted-foreground">{row.source} · <code>{row.revision}</code>{row.path && <> · <code>{row.path}</code></>}</p>
+      {source(row.ownerThreadId)}
+    </div>
+  }
+  const term = query.trim().toLowerCase()
+  const matches = (text: string) => text.toLowerCase().includes(term)
+  const decisions = data?.decisions.filter(row => matches(row.summary) || row.evidenceIds.some(id => {
+    const item = evidence.get(id)
+    return item && matches([item.source, item.summary, item.path, item.revision].join(" "))
+  })).reverse() ?? []
+  const findings = data?.evidence.filter(row => matches([row.source, row.summary, row.path, row.revision].join(" "))).reverse() ?? []
+  const visible = expanded || term
+  return <section className="space-y-2 px-2 [overflow-wrap:anywhere]">
+    <div className="flex items-center gap-2">
+      <h2 className="flex-1 font-semibold">Project memory</h2>
+      <span role="status" className="text-label text-faint">{status === "reading" ? "Refreshing…" : status === "stale" ? data ? "Last known" : "Unavailable" : null}</span>
+      <Action aria-label="Refresh project memory" disabled={status === "reading"} onClick={refresh} className="pointer-coarse:size-11"><RefreshCwIcon />{status === "stale" && "Retry"}</Action>
+    </div>
+    {data && <>
+      {data.claims.length > 0 && <details>
+        <summary className="cursor-pointer py-1 text-muted-foreground">Claimed paths ({data.claims.length})</summary>
+        {data.claims.map(row => <div key={row.id} className="flex flex-wrap items-baseline justify-between gap-2 py-1"><code>{row.path}</code>{source(row.ownerThreadId)}</div>)}
+      </details>}
+      {!data.decisions.length && !data.evidence.length ? <p className="text-muted-foreground">No decisions or shared findings yet.</p> : <>
+        <input type="search" aria-label="Find decisions or sources" placeholder="Find decisions or sources" value={query} onChange={event => setQuery(event.target.value)} className="h-8 w-full bg-fill-hover px-2 placeholder:text-faint pointer-coarse:h-11" />
+        {!decisions.length && !findings.length && <p className="text-muted-foreground">No matching decisions or sources.</p>}
+        {decisions.length > 0 && <h3 className="pt-2 text-label font-medium text-muted-foreground">Decisions</h3>}
+        {(visible ? decisions : decisions.slice(0, 3)).map(row => <details key={row.id} className="group/decision">
+          <summary className="flex cursor-pointer list-none items-baseline gap-2 py-1">
+            <ChevronRightIcon aria-hidden className="size-3.5 shrink-0 self-center text-faint group-open/decision:rotate-90" />
+            <span className="flex-1">{row.summary}</span>
+            <span className="text-label text-faint">v{row.version}</span>
+          </summary>
+          <div className="ml-5 bg-fill-hover px-3 py-2">
+            {source(row.ownerThreadId)}
+            {row.evidenceIds.map(finding)}
+          </div>
+        </details>)}
+        {findings.length > 0 && <h3 className="pt-2 text-label font-medium text-muted-foreground">Shared findings</h3>}
+        {(visible ? findings : findings.slice(0, 2)).map(row => finding(row.id))}
+        {!term && (decisions.length > 3 || findings.length > 2) && <Action aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>{expanded ? "Show fewer" : "Show all"}</Action>}
+      </>}
+    </>}
+  </section>
+}
+
+export function ProjectRules({ read, onThread }: { read: RuleReader; onThread: (id: string) => void }) {
+  const { data, status, refresh } = useProjectRead(read)
+  const memories = data?.memories.filter(row => row.scope !== "you" && liveMemory(row)).sort((a, b) => b.confirmedAt - a.confirmedAt)
+  if (!data && status === "reading") return null
+  if (data && !data.folder && !data.youFolder && !memories?.length) return null
+  return <section className="space-y-2 px-2 [overflow-wrap:anywhere]">
+    {status === "stale" && <Action onClick={refresh}>{data ? "Refresh saved instructions" : "Retry saved instructions"}</Action>}
+    {data?.folder && <details><summary className="cursor-pointer font-medium">Project instructions</summary><p className="whitespace-pre-wrap py-2">{data.folder}</p></details>}
+    {data?.youFolder && <details><summary className="cursor-pointer font-medium">Your instructions here</summary><p className="whitespace-pre-wrap py-2">{data.youFolder}</p></details>}
+    {memories?.map(row => <details key={row.id}>
+      <summary className="cursor-pointer py-1">{row.topic} <span className="text-label text-faint">{row.kind === "decision" ? "Decision" : "Lesson"}</span></summary>
+      <div className="space-y-2 bg-fill-hover p-3">
+        <p>{row.lesson}</p>
+        {row.quote && <blockquote className="text-muted-foreground">“{row.quote}”</blockquote>}
+        <span className="text-label text-muted-foreground">{row.scope === "folder" ? "Project" : "Personal"} · {new Date(row.confirmedAt).toLocaleDateString()}</span>
+        {row.by && <Action onClick={() => row.by && onThread(row.by)}>Open source thread</Action>}
+      </div>
+    </details>)}
+  </section>
+}
