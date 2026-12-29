@@ -11,14 +11,14 @@ export const TIDY_REASONS = [
   "The requested change was verified.",
   "The person confirmed the work is complete.",
 ] as const
-export const TidyProposalSchema = z.object({
+export const TidyProposalSchema = z.lazy(() => z.object({
   thread: ThreadIdSchema,
   id: z.string().uuid(),
   activity: z.number().int().nonnegative(),
   createdAt: z.number().int().nonnegative(),
   reason: z.enum(TIDY_REASONS),
   notificationDelivery: z.enum(["inbox", "desktop", "silent"]).optional(),
-}).strict()
+}).strict())
 
 /**
  * An account's Threads as every device lists them: one row per Session, keyed by Mako's own Session and Thread IDs,

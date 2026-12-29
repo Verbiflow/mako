@@ -5,15 +5,15 @@ import type { TidyReview } from "../contracts/tidy.js"
 import type { ThreadId } from "../contracts/thread-identity.js"
 
 const Text = z.string()
-const ProposalRecord = z.object({
+const ProposalRecord = z.lazy(() => z.object({
   proposal: TidyProposalSchema,
   stamp: z.string(),
   decision: z.enum(["pending", "keep", "dismiss", "later", "approve", "undo", "reopen"]),
   at: z.number(),
   doneAt: z.number().nullable(),
-})
+}))
 
-const RecordSchema = z.union([ProposalRecord, z.object({ decision: z.literal("reopen"), thread: z.string(), at: z.number() })])
+const RecordSchema = z.lazy(() => z.union([ProposalRecord, z.object({ decision: z.literal("reopen"), thread: z.string(), at: z.number() })]))
 type TidyRecord = z.infer<typeof RecordSchema>
 type Sql = (text: string) => StatementSync
 
