@@ -7,6 +7,7 @@ import { heavy } from "@mako/host/base/heavy-packages"
 import { hideMergedTools } from "@mako/host/tools/compact-schema"
 import type { AgentCaller } from "@mako/host/contracts/agents"
 import { AGENT_TOOLS, ORCHESTRATION_INSTRUCTIONS, WAIT_LIMIT_MS, type AgentToolDefinition } from "@mako/host/contracts/agent-tools"
+import { WAIT_TOOL, type TurnWaitInput } from "@mako/host/contracts/thread-tools"
 import { SESSION_VARIABLE } from "@mako/host/contracts/thread-identity"
 import { accountHarness, AgentAnswerSchema, agentToolText, registerAgentTools, type AgentToolDoor } from "@mako/host/conversations/agent-tools"
 import { heardToolCalls, type ToolCallTold, type ToolDoor } from "@mako/host/base/tool-refusals"
@@ -130,7 +131,7 @@ function attached({ thread }: Parsed["values"]): { context?: { thread: string }[
 }
 
 /** One `mako agents <verb>`: its input from the arguments, the same host call the in-Thread tool makes. */
-async function input(verb: string, { values, positionals }: Parsed, cwd: string): Promise<{ tool: AgentToolDefinition; input: object }> {
+async function input(verb: string, { values, positionals }: Parsed, cwd: string): Promise<{ tool: AgentToolDefinition | typeof WAIT_TOOL; input: object }> {
   const [first, second, ...more] = positionals
   switch (verb) {
     case "start": {
@@ -199,8 +200,12 @@ async function input(verb: string, { values, positionals }: Parsed, cwd: string)
       return { tool: tool("settle"), input: { to: first, report: values.report, version: Number(values.version), target: ReportActionTargetSchema.parse(JSON.parse(values.target)), disposition: ReportDispositionSchema.parse(JSON.parse(values.disposition)), clientKey: values.key ?? randomUUID() } }
     case "wait":
       return {
-        tool: tool("wait"),
-        input: { ...(positionals.length && { children: positionals }), ...(values.timeout && { timeoutMs: Number(values.timeout) }) },
+        tool: WAIT_TOOL,
+        input: {
+          action: "hold",
+          ...(positionals.length && { on: positionals.map(fin => ({ fin })) }),
+          ...(values.timeout && { seconds: Number(values.timeout) / 1000 }),
+        } satisfies TurnWaitInput,
       }
     case "send": {
       const words = [second, ...more].filter(Boolean).join(" ")
@@ -234,7 +239,7 @@ export async function agentsMain(argv: string[]): Promise<void> {
   const cwd = parsed.values.cwd ?? process.cwd()
   try {
     if (command === "mcp") return await serveAgentsMcp(transport, cwd)
-    const named = AGENT_TOOLS.find((definition) => definition.verb === verb)?.mcp.name ?? "agents"
+    const named = verb === "wait" ? WAIT_TOOL.mcp.name : AGENT_TOOLS.find((definition) => definition.verb === verb)?.mcp.name ?? "agents"
     let call: Awaited<ReturnType<typeof input>>
     try {
       if (!verb) throw new Error("agents needs a command: start, move, list, read, report, settle, wait, send, stop or link")
@@ -243,7 +248,7 @@ export async function agentsMain(argv: string[]): Promise<void> {
       await toldHost(transport, "cli", named, "usage")
       throw error
     }
-    const result = await door(transport, cwd).invoke(call.tool.channel, [caller(), call.input])
+    const result = AgentAnswerSchema.parse(await transport.call(call.tool.channel, [caller(), call.input]))
     process.stdout.write(`${parsed.values.json ? JSON.stringify(result) : agentToolText(result, call.tool.mcp.name)}\n`)
     if (result.refused !== undefined) process.exitCode = 1
     await toldHost(transport, "cli", named, result.refused)

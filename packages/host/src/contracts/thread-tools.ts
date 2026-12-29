@@ -474,7 +474,7 @@ export const AUTOMATION_RUN_TOOL: ThreadToolDefinition = {
   },
 }
 
-const WAIT_TOOL: ThreadToolDefinition = {
+export const WAIT_TOOL: ThreadToolDefinition = {
   channel: "mako:turn-wait",
   replay: "replay",
   filled: ["conversation"],
