@@ -1,3 +1,4 @@
+import { announceAutomationInbox } from "@/state/notifications"
 import { personNow } from "@/state/screen-origin"
 import { toast } from "sonner"
 import { inboxView } from "@/state/inbox-view"
@@ -14,7 +15,7 @@ import type {
   AutomationTemplate,
   AutomationView,
 } from "@mako/host/contracts/automations"
-import { automationFingerprint, awayOrderOf, isApproved } from "@mako/host/contracts/automations"
+import { automationNotice, automationFingerprint, awayOrderOf, isApproved } from "@mako/host/contracts/automations"
 import type { AwayStep } from "@mako/protocol/automations-cloud"
 import { PlaceSchema } from "@mako/host/contracts/agents"
 import type { JsonValue } from "@mako/host/contracts/json"
@@ -101,16 +102,19 @@ export function automationsOn(state: AutomationsState): number {
   return state.projects.reduce((sum, reading) => sum + reading.automations.filter((view) => view.local.enabled).length, state.elsewhere.filter((each) => each.on).length)
 }
 
-/**
- * Automations whose newest run failed or didn't start after `seenAt` (when the person last opened Automations): what
- * the Inbox counts for them, beside the proposals that reach it as their agents' asks. Opening Automations reads them.
- */
-export function failedAutomationRuns(state: { projects: ReadonlyArray<{ automations: ReadonlyArray<{ lastRun?: Pick<AutomationRun, "status" | "at" | "endedAt"> }> }> }, seenAt: number): number {
-  return state.projects.reduce(
-    (sum, reading) =>
-      sum + reading.automations.filter((view) => (view.lastRun?.status === "failed" || view.lastRun?.status === "failed-to-start") && (view.lastRun.endedAt ?? view.lastRun.at) > seenAt).length,
-    0
-  )
+type InboxRun = Parameters<typeof automationNotice>[0]
+
+/** The badge and Inbox share a single entry for the latest unresolved result. */
+export function unreadAutomation(run: InboxRun | undefined, seenAt: number) {
+  if (!run) return undefined
+  const at = run.noticeAt ?? run.endedAt ?? run.at
+  const kind = automationNotice(run)
+  if (kind && at > seenAt) return { kind, at }
+  return undefined
+}
+
+export function failedAutomationRuns(state: { projects: ReadonlyArray<{ automations: ReadonlyArray<{ lastRun?: InboxRun }> }> }, seenAt: number): number {
+  return state.projects.reduce((sum, reading) => sum + reading.automations.filter(view => unreadAutomation(view.lastRun, seenAt)).length, 0)
 }
 
 /** Proposals waiting on the person, across projects. */
@@ -170,7 +174,11 @@ export function noteAutomationRun(run: AutomationRun): void {
         }
   )
   automationsStore.set({ runs, projects, byConversation: indexRuns(state.byConversation, [run]) })
-  announceRun(run)
+  if (!run.notificationDelivery) announceRun(run)
+  else if (run.notificationDelivery === "desktop" && run.noticeAt !== undefined && run.noticeAt === run.endedAt) {
+    const kind = automationNotice(run)
+    if (kind) announceAutomationInbox(kind, JSON.stringify([run.project, run.automation, run.noticeAt]))
+  }
 }
 
 function nameOf(project: string, id: string): string {
@@ -186,7 +194,7 @@ function announceRun(run: AutomationRun): void {
   } else if (run.status === "failed-to-start" || run.status === "failed") {
     toast.error(`${name} ${run.status === "failed" ? "failed" : "didn't start"}`, {
       duration: ACTION_TOAST_MS,
-      description: run.why,
+      description: "Review the latest run in Automations.",
       action: { label: "Show", onClick: () => {
         // The press's origin, taken before the view's module is read in.
         const by = personNow()
