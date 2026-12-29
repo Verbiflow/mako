@@ -235,6 +235,20 @@ can go `now`; off, a root that could go is offered as needing their OK instead (
 `workspaces/thread-scratch.ts`). A profile that never saved these settings is off, older ones included; one the person
 saved keeps their choice. Settings › Maintenance shows the size and reason for review. It never approves a scratch path.
 
+For registered scratch and Fin data, Maintenance binds the choice to the registration generation,
+last use, names, file identities, change times and contents. A worker reads the files for review.
+The host repeats that check under the settings and ownership locks. A changed or incomplete review
+leaves the root in place. A review covers up to 32,768 entries per root to fit the shared
+worker. Automatic retirement can check 500,000 entries. Each check covers up to 4 GiB of file
+contents per root, counting each hard link. Automatic passes check bytes only for linked files.
+
+A linked file can go only when every name is accounted for inside that root. Removing one name
+changes the file's change time. Mako keeps the file open across each unlink and accepts the new
+time only after checking that exactly one name went and the bytes and identity still match.
+An unverified link, a recovery folder or a `.keep` in the tree or at its parent holds the root.
+Mako checks the tree before recording intent and again after the move. Removal is not atomic.
+If a check fails after intent, the record stays for review and Mako never resumes that removal.
+
 The worktree plan checks the quiet days before asking Git. A recent Thread, checkout or file
 can already explain why a checkout stays. Installed packages keep a checkout.
 On Unix the plan shares one open-file list when needed. Windows [checks each tree separately](windows.md#storage-retirement). Each removal checks open files again,

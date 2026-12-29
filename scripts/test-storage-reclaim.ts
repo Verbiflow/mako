@@ -1,6 +1,7 @@
 import assert from "node:assert/strict"
 import { randomUUID } from "node:crypto"
-import { access, link, mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, utimes, writeFile } from "node:fs/promises"
+import { constants } from "node:fs"
+import { access, link, mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, truncate, utimes, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { after, test } from "node:test"
@@ -101,7 +102,16 @@ test("scratch approval covers the reviewed generation and files, including every
     await mkdir(join(path, "sub"))
     await writeFile(file, "one")
     await link(file, other)
+    for (let i = 1; i < 28; i++) {
+      const source = join(path, String(i))
+      await writeFile(source, "pair")
+      await link(source, join(path, "sub", String(i)))
+    }
     const pair = await offer()
+    if (!constants.O_NOFOLLOW) {
+      assert.equal(pair.class, "keep")
+      return
+    }
     assert.equal(pair.class, "approve")
     assert.equal(await approve(pair), true)
     assert.equal(await exists(path), false)
@@ -109,8 +119,13 @@ test("scratch approval covers the reviewed generation and files, including every
     await writeFile(file, "one")
     assert.notEqual(await approve(pair), true)
     const single = await offer()
+    const note = join(base, "owners", id + ".json")
+    const record = JSON.parse(await readFile(note, "utf8"))
+    await writeFile(note, JSON.stringify({ ...record, generation: randomUUID() }))
+    assert.notEqual(await approve(single), true, "even an identical tree needs its own generation's approval")
+    const current = await offer()
     await writeFile(file, "two")
-    assert.notEqual(await approve(single), true)
+    assert.notEqual(await approve(current), true)
     assert.notEqual(await approve({ ...single, id: "scratch:" + path }), true)
     const fresh = await offer()
     await link(file, join(base, "outside"))
@@ -121,6 +136,9 @@ test("scratch approval covers the reviewed generation and files, including every
     assert.equal(await readFile(file, "utf8"), "two")
     assert.equal(JSON.parse(await readFile(join(base, "owners", id + ".json"), "utf8")).retiring, undefined)
     await rm(join(base, "outside"))
+    await truncate(file, 4 * GB + 1)
+    assert.equal((await offer()).class, "keep", "an oversized sparse file is never hashed")
+    await writeFile(file, "two")
     await link(file, join(path, "second"))
     await scratch.run()
     assert.equal(await exists(path), false)

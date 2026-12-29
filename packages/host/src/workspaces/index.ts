@@ -479,6 +479,7 @@ export function openWorkspaces(deps: WorkspacesDeps): Workspaces {
   }) : undefined
   if (!deps.readOnly && shared && store) {
     const owned = {
+      walks,
       settings: join(shared, "scratch-retention.json"),
       owner: (thread: ThreadId) => deps.scratchOwner?.(thread),
       archived: (thread: ThreadId) => threadArchived(store, deps.archived, thread),
