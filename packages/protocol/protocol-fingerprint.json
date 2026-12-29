@@ -4,7 +4,7 @@
       "PROTOCOL_VERSION": 1,
       "LINK_VERSION": 46
     },
-    "sha256": "b69c3bd24391b964863903ed85f88b0024539193e5758ccf7abebabfe4fb5dd2",
+    "sha256": "9cb6f73417a6c5fa77e753bda923ce77eaec42939fde891e6e7fa51fdb309cd9",
     "keys": {
       "access-choices:ACCESS_CHOICES_MAX": "e29c9c180c6279b0",
       "access-choices:ACCESS_CHOICES_PATH": "6760ec130fb00f9a",
@@ -639,6 +639,9 @@
       "live-tail:TAIL_FRAMES": "94f8607915dff25f",
       "live-tail:TRACE_PREFIX": "7f6f2ad2f5bdc337",
       "local-folder:LINKED_FOLDER_MAX_LENGTH": "40510175845988f1",
+      "machine-peer:MachineContactSchema": "8625be6846a1fae0",
+      "machine-peer:MachinePeerAskSchema": "2a7101ebd0171dd7",
+      "machine-peer:MachinePeerReplySchema": "3ee37b3ad1e29063",
       "machine-time:KEEP_AWAKE_MS": "c48664a448d8a63d",
       "machine-time:KeepAwakeRequestSchema": "a9c40522f403b98d",
       "machine-time:MACHINE_TIME_DAYS": "7902699be42c8a8e",

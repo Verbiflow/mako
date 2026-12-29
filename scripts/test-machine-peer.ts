@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { randomUUID } from "node:crypto"
-import type { MachineContact, MachinePeerAsk } from "@mako/protocol/machine-peer"
+import { MachinePeerAskSchema, MachinePeerReplySchema, type MachineContact, type MachinePeerAsk } from "@mako/protocol/machine-peer"
 import { machinePeerLink } from "@mako/host/conversations/machine-peer"
 import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
@@ -14,6 +14,11 @@ for (const sender of ["desktop", "cloud"] as const) {
     desktop: { ...pin(), device: randomUUID() }, expires: Date.now() + 60_000,
     cloud: { ...pin(), host: "t-cloud", machine: "m-0000000000000001", runtimeGeneration: 3, assignment: 2 },
   }
+  const retired = "retired:" + randomUUID().replaceAll("-", "")
+  const action = { kind: "receipt", ticket: randomUUID(), result: retired }
+  assert.ok(MachinePeerAskSchema.safeParse({ contact, action }).success)
+  assert.equal(MachinePeerReplySchema.parse(retired), retired)
+  assert.equal(MachinePeerReplySchema.safeParse("retired:invalid").success, false)
   const to = sender === "desktop" ? "cloud" : "desktop"
   const grant = (side: "desktop" | "cloud") => ({
     account: contact.account, projectId: contact.project, enrollment: contact.enrollment, threadId: contact[side].thread,

@@ -20,10 +20,13 @@ export const MachineContactSchema = z.lazy(() => z.strictObject({
 export type MachineContact = z.infer<typeof MachineContactSchema>
 
 const line = z.string().min(1).refine(value => value === value.trim() && !value.includes("\0"))
-const message = z.strictObject({
+const message = z.lazy(() => z.strictObject({
   to: z.uuid(), topic: line.max(512), kind: z.enum(["progress", "blocker", "evidence", "resolved"]), text: line.max(16_384), clientKey: line.max(256),
-})
-const receipt = z.enum(["access", "stored", "conflict", "replay", "coalesced", "full", "too_large", "unknown"])
+}))
+const receipt = z.lazy(() => z.union([
+  z.enum(["access", "stored", "conflict", "replay", "coalesced", "full", "too_large", "unknown"]),
+  z.string().regex(/^retired:[0-9a-f]{32}$/),
+]))
 const ticket = z.uuid()
 
 /** A ticket belongs to one live receive call. Neither a ticket nor a placement grants contact. */
