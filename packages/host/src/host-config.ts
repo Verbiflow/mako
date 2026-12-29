@@ -20,11 +20,6 @@ export interface HostConfig {
       includes(thread: string): boolean
       /** Opt in on both desktops. Rotate enrollment when a pinned Session moves. */
       placements?(): readonly { thread: string; device: string; session: string; generation: number }[]
-      /** A single owner-approved direction. Each invocation accepts at most one live contact. */
-      machineContact?: {
-        grant: import("@mako/protocol/machine-peer").MachineContact
-        bind(listen: () => Promise<string>): void
-      }
       canContact(sender: string, recipient: string): boolean
     }
     integration?: {

@@ -1,4 +1,3 @@
-import type { MachinePeerAsk } from "@mako/protocol/machine-peer"
 import { gatewayHostCalls } from "../contracts/gateway-host-calls.js"
 import { decodeRuntimeValue } from "../contracts/runtime-value.js"
 import { projectAccountPath, ProjectReplySchema, type ProjectExchange } from "@mako/protocol/project-exchange"
@@ -1552,11 +1551,6 @@ export class CloudAccounts {
       owner: JSON.stringify([this.cloudOrigin(), scope.account]),
       device: scope.device,
       current: () => this.#enrollment === scope && !this.#gone(scope) && !this.#closed,
-      machineContact: (path: string, ask: MachinePeerAsk, current: () => boolean) =>
-        this.#call("project.coordinate", "POST", path, ask, true, [], undefined, scope, () => {
-          if (!current() || this.#closed || ask.contact.account !== scope.account || ask.contact.desktop.device !== scope.device)
-            throw new Removed()
-        }),
       listings: async () => (await this.sessionListings()).sessions,
       direct: async (device: string, args: readonly unknown[], current: () => boolean) => {
         if (this.#options.direct === false) throw new Error("Direct routes disabled")
