@@ -1,0 +1,60 @@
+import assert from "node:assert/strict"
+import { randomUUID } from "node:crypto"
+import { mkdtemp, readdir, rm, symlink, mkdir } from "node:fs/promises"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { DoneRetirement } from "@mako/host/workspaces/done-retirement"
+import { ThreadIdSchema } from "@mako/host/contracts/thread-identity"
+import type { ThreadMarkEntry } from "@mako/host/contracts/thread-marks"
+
+const root = await mkdtemp(join(tmpdir(), "done-retirement-"))
+try {
+  const thread = ThreadIdSchema.parse(randomUUID())
+  let current: ThreadMarkEntry = { thread, status: "done", statusAt: 1, by: "person", unreadAt: null }
+  let inspected = 0, retired = 0
+  let undo = false, fail = false
+  const make = () => new DoneRetirement({
+    root,
+    current: () => current,
+    inspect: async () => {
+      inspected++
+      return { allocatedBytes: 123, path: root, retire: async (check) => {
+        if (undo) current = { ...current, status: null, doneRequest: undefined }
+        check()
+        retired++
+        if (fail) throw new Error("lost answer")
+      } }
+    },
+  })
+  const first = make()
+  await first.heard([current, { ...current, by: "issue" }])
+  assert.equal(inspected, 0)
+  assert.deepEqual(await readdir(root), [])
+  current = { ...current, doneRequest: randomUUID() }
+  const preview = await first.preview([thread])
+  assert.equal(preview[0]?.allocatedBytes, 123)
+  assert.deepEqual(await readdir(root), [], "preview creates no claims")
+  await Promise.all([first.heard([current, current]), make().heard([current])])
+  await make().heard([current])
+  assert.equal(retired, 1)
+  assert.equal((await first.preview([thread]))[0]?.receipt?.state, "retired")
+  current = { ...current, doneRequest: randomUUID() }
+  undo = true
+  await first.heard([current])
+  assert.equal(retired, 1)
+  undo = false
+  fail = true
+  current = { ...current, status: "done", doneRequest: randomUUID() }
+  await first.heard([current])
+  await make().heard([current])
+  assert.equal(retired, 2)
+  assert.equal((await first.preview([thread]))[0]?.receipt?.state, "uncertain")
+  await rm(join(root, "done-retirement"), { recursive: true })
+  await mkdir(join(root, "outside"))
+  await symlink(join(root, "outside"), join(root, "done-retirement"), "junction")
+  await first.heard([{ ...current, doneRequest: "../outside" }, current])
+  assert.deepEqual(await readdir(join(root, "outside")), [])
+  assert.equal(retired, 2)
+} finally {
+  await rm(root, { recursive: true, force: true })
+}
