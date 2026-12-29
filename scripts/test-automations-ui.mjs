@@ -719,6 +719,18 @@ async function checkWindow() {
   await until(`!document.querySelector('[data-automations]') && document.querySelector('.composer-input')?.value === "Make an automation that every morning, summarise yesterday's merged pull requests"`, "a new Thread asking for it")
   console.log("PASS: the empty state asks what should run on its own and starts a Thread with it; templates under it")
 
+  await open(`${base}?mock&app=automations&tidy=offline&findings`)
+  await evaluate(`import('/src/components/inbox/open-inbox.ts').then(({ openInbox }) => openInbox())`)
+  const findings = '[data-automation-review="findings"]'
+  await until(`document.querySelector('${findings}') && document.querySelector('[data-tidy-review]')`, "both grouped reviews")
+  await click(findings)
+  await until(`document.activeElement?.matches('[role=dialog] h2')`, "read the findings without opening a tooltip")
+  assert.equal(await evaluate(`document.querySelectorAll('[role=dialog] li').length`), 3)
+  await press("Escape")
+  await until(`document.activeElement?.matches('${findings}') && !document.querySelector('[role=dialog]')`, "one Escape returns to the same review")
+  assert.match(await text("[data-tidy-review]"), /Review 3/)
+  console.log("PASS: an Inbox result opens and closes independently of Tidy")
+
   // 15. A routed window (the web desk) draws no Automations: no row, no view.
   await navigate(window, `${base}scripts/web-desk.html?app=busy`)
   await until(`document.querySelector('[data-rail-top]') !== null`, "the web desk")

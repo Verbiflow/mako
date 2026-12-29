@@ -15,6 +15,7 @@ interface ReviewProps {
 
 export function AutomationReview({ title, count, children, onOpenChange, kind }: ReviewProps) {
   const anchor = useRef<HTMLButtonElement>(null)
+  const heading = useRef<HTMLHeadingElement>(null)
   const [open, setOpen] = useState(false)
   function change(next: boolean) {
     setOpen(next)
@@ -32,13 +33,13 @@ export function AutomationReview({ title, count, children, onOpenChange, kind }:
         onOpenAutoFocus={event => {
           if (!(event.target instanceof HTMLElement)) return
           const box = event.target.querySelector<HTMLButtonElement>('[role="checkbox"]:enabled')
-          if (!box) return
+          // Focusing the corner button opens its tooltip, which would consume the first Escape.
           event.preventDefault()
-          box.focus()
+          ;(box ?? heading.current)?.focus({ preventScroll: true })
         }}
       >
         <header className="flex items-center gap-2 px-5 pt-4">
-          <AnchoredTitle className="min-w-0 flex-1 truncate text-title font-semibold">{title}</AnchoredTitle>
+          <AnchoredTitle ref={heading} tabIndex={-1} className="min-w-0 flex-1 truncate text-title font-semibold outline-none">{title}</AnchoredTitle>
           <Popover.Close asChild><IconAction label="Close review"><XIcon /></IconAction></Popover.Close>
         </header>
         {children}
