@@ -110,6 +110,16 @@ export class TurnMedia {
     return media
   }
 
+  /** Only the conversation that showed this version may export it. Never resolve or recapture its source. */
+  shownPage(conversation: string, version: string) {
+    const row = this.db.prepare("SELECT at, media FROM shows WHERE conversation = ? AND json_valid(media) AND json_extract(media, '$.pageDigest') = ? ORDER BY at DESC LIMIT 1").get(conversation, version)
+    if (!row || typeof row.media !== "string" || typeof row.at !== "number") return undefined
+    const media = KeptSchema.safeParse(JSON.parse(row.media)).data
+    if (media?.kind !== "html" || !media.digest || media.pageDigest !== version ||
+        media.file !== keptPage(media.path, media.digest, this.root, version) || media.file === media.path) return undefined
+    return { file: media.file, digest: media.digest, bytes: media.bytes, at: row.at }
+  }
+
   /** An original link has no version. Do not choose between different outputs at the same name. */
   shownFile(conversation: string, path: string): KeptMedia | null | undefined {
     const rows = this.db.prepare("SELECT caption, media FROM shows WHERE conversation=? AND path=? LIMIT 33").all(conversation, path)
