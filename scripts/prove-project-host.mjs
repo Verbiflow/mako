@@ -23,7 +23,7 @@ const dataRoot = join(root, "profile")
 mkdirSync(dataRoot)
 const socket = join("/tmp", "project-" + randomUUID(), "host.sock")
 const port = Number(process.env.PROJECT_PROOF_PORT)
-assert.ok(Number.isInteger(port) && port > 1024 && port <= 65531)
+assert.ok(Number.isInteger(port) && port > 1024 && port <= 65530)
 Object.assign(process.env, {
   MAKO_SCREENLESS: "1", MAKO_CONVERSATION_MCP_PORT: String(port + 1), MAKO_OPENCODE_API_PORT: String(port + 2),
   MAKO_DESK_BROWSER_PORT: String(port + 3), MAKO_RUNTIME_CONTROL_PORT: String(port + 4),
@@ -48,10 +48,10 @@ const service = new Git()
 const queue = new IntegrationQueue(service, destination, "main", { mode: "direct", review: true, batch: 2, revision: "one" })
 await queue.initialize()
 await queue.submit({ id: "repair", dependencies: [], core: false, head })
-const enrolled = new Set()
+const revoked = new Set()
 config.project = {
   scope: { localOnly: true }, projectId: "example.com/image/render",
-  peers: { enrollment: randomUUID(), includes: id => enrolled.has(id), canContact: (from, to) => from !== to },
+  peers: { enrollment: randomUUID(), includes: id => !revoked.has(id), canContact: (from, to) => from !== to },
   integration: { queue, destination: "render/main" },
 }
 const replies = new Map()
@@ -100,10 +100,9 @@ try {
   await host.start()
   const a = randomUUID(), b = randomUUID()
   const first = await turn(a, "Check gamma413", "Tester")
+  process.env.MAKO_OPENCODE_API_PORT = String(port + 5)
   const second = await turn(b, "Check output", "Renderer")
   assert.ok(first && second && first !== second)
-  enrolled.add(first)
-  enrolled.add(second)
   const read = () => call("project-coordination", { threadId: first })
   const record = await read()
   assert.equal(record.projectId, config.project.projectId)
@@ -126,7 +125,7 @@ try {
   await exercise(a, "send", 'return await tools.mako.project_send(' + JSON.stringify({ to: second, topic: "image", kind: "evidence", text: "case413", clientKey: "once" }) + ')', /stored/)
   await exercise(b, "receive", 'return await tools.mako.project_inbox({})', /case413/)
   await exercise(b, "search", 'return await tools.mako.thread_search({thread:"project",query:["gamma413"]})', /gamma413/)
-  enrolled.delete(first)
+  revoked.add(first)
   await exercise(b, "revoked", 'return await tools.mako.project_peers({query:"Tester"})', /peers/)
   assert.ok(!replies.get("revoked").includes(first))
 } finally {

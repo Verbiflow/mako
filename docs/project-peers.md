@@ -59,7 +59,7 @@ machines and fixture desks receive no grant. Changing the enrollment generation 
 Mail and retry receipts persist together on this host. There is no cross-device delivery or default
 enrollment. The standard desktop launcher supplies no grants.
 
-After the host build, run `PROJECT_PROOF_PORT=30000 node --import tsx scripts/prove-project-host.mjs`
-with OpenCode available and five consecutive loopback ports reserved, replacing 30000 with the first.
+After the host build, run `PROJECT_PROOF_PORT=30000 node scripts/prove-project-host.mjs`
+with OpenCode available and six consecutive loopback ports reserved, replacing 30000 with the first.
 The sealed process uses a local scripted model and a disposable Git destination. It checks the desk
 read during dispatch, agent discovery, delivery, project search and revocation.

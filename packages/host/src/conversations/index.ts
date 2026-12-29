@@ -1173,7 +1173,7 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
         const allowed = owner && !deps.machineNotices ? store.publication(owner).conversations : undefined
         const edges = store.edges()
         const folders = new Map<string, string>()
-        return live.listed().flatMap(({ threadId, session, threadTitle, elsewhere }) => {
+        return live.summaries().flatMap(({ threadId, session, threadTitle, elsewhere }) => {
           if (!threadId || !session.cwd || elsewhere !== undefined || deps.archived?.(session.id) ||
               (allowed && !allowed.has(session.id))) return []
           const folder = folders.get(session.cwd) ?? projectFolder(session.cwd)
