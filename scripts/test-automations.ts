@@ -682,8 +682,35 @@ await test("catch-up: one run for slots missed asleep or closed, within the grac
   assert.equal(runsOf(d2, daily, "daily").length, 1, "no catch-up behind the moment it was turned on")
 })
 
+await test("delivery belongs to the approved definition and unchanged findings stay read after a restart", async () => {
+  const task = { id: "review", name: "Review", prompt: brief }
+  assert.equal(AutomationDefinitionSchema.safeParse({ ...task, notificationDelivery: { action: "open" } }).success, false)
+  const definition = AutomationDefinitionSchema.parse({ ...task, notificationDelivery: "desktop" })
+  assert.notEqual(automationFingerprint(definition), automationFingerprint(AutomationDefinitionSchema.parse(task)))
+  const folder = await project([definition])
+  const state = join(scratch, "notice-state")
+  const finish = async (world: World, key: string, title: string) => {
+    const start = await byHand(world, folder, task.id, key)
+    assert.ok("run" in start && start.run.thread)
+    await world.automations.report(start.run.thread.conversation, { decision: "notify", outcome: "findings", title, summary: "Open the report." })
+    await end(world, start.run, "done")
+    return runsOf(world, folder, task.id)[0]!
+  }
+  const world = makeWorld(state, [folder])
+  const first = await finish(world, "first", "Review the build")
+  assert.equal(first.noticeAt, first.endedAt)
+  const back = makeWorld(state, [folder])
+  back.clock.now += HOUR
+  const repeated = await finish(back, "second", "Review the build")
+  assert.equal(repeated.noticeAt, first.noticeAt)
+  back.clock.now += HOUR
+  const changed = await finish(back, "third", "Review the tests")
+  assert.equal(changed.noticeAt, changed.endedAt)
+  assert.notEqual(changed.noticeAt, first.noticeAt)
+})
+
 await test("auto-pause after three failures in a row, with the reason; turning it on again clears it", async () => {
-  const folder = await project([{ id: "flaky", name: "Flaky", prompt: brief, triggers: [{ kind: "schedule", cron: "0 * * * *" }] }])
+  const folder = await project([{ id: "flaky", name: "Flaky", notificationDelivery: "desktop", prompt: brief, triggers: [{ kind: "schedule", cron: "0 * * * *" }] }])
   const world = makeWorld(join(scratch, "pause-state"), [folder])
   await turnOn(world, folder, "flaky")
   world.failStart(new AutomationNotStartedError("No provider is signed in."))
@@ -694,6 +721,9 @@ await test("auto-pause after three failures in a row, with the reason; turning i
   assert.deepEqual(statuses(world, folder, "flaky"), ["failed-to-start", "failed-to-start", "failed-to-start"])
   const view = (await world.automations.reading(folder)).automations[0]!
   assert.equal(view.standing, "paused")
+  const failures = runsOf(world, folder, "flaky")
+  assert.equal(view.lastRun?.notificationDelivery, "desktop")
+  assert.equal(view.lastRun?.noticeAt, failures.at(-1)?.endedAt, "an unchanged failure keeps one notice across retries")
   assert.equal(view.local.paused?.kind, "failures")
   assert.match(view.local.paused?.reason ?? "", /Paused after 3 failed runs in a row\. The last: Its Thread didn't start: No provider is signed in\./)
   world.clock.now += HOUR
