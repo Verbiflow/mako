@@ -1,0 +1,102 @@
+import assert from "node:assert/strict"
+import { execFileSync } from "node:child_process"
+import { randomUUID } from "node:crypto"
+import { mkdir, mkdtemp, readFile, readdir, realpath, rm, writeFile } from "node:fs/promises"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { FINISHED_CLOSE } from "@mako/host/contracts/agents"
+import type { ThreadId } from "@mako/host/contracts/thread-identity"
+import { ThreadStore } from "@mako/host/threads/store"
+import { ThreadScratch } from "@mako/host/workspaces/thread-scratch"
+import { DoneRetirement, Protection } from "@mako/host/workspaces/done-retirement"
+import { inspectDoneScratch } from "@mako/host/workspaces/done-scratch"
+import { makeIndexFixture } from "@mako/host/workspaces/index-fixture"
+
+const root = await realpath(await mkdtemp(join(process.env.MAKO_THREAD_SCRATCH_DIR ?? tmpdir(), "done-scratch-")))
+const store = new ThreadStore(join(root, "threads.sqlite"))
+const scratch = new ThreadScratch({
+  root: join(root, "thread-data"), registry: join(root, "scratch-owners"), settings: join(root, "scratch-retention.json"),
+  owner: () => ({ quietAt: 1 }), using: async () => [], openFiles: async () => [], privateBytes: async () => null,
+})
+try {
+  const start = () => store.registerJournal({ conversationId: randomUUID(), createdAt: 1, harness: "codex", bindings: [] }, { kind: "service", name: "migration" })
+  const parent = start(), child = start(), thread = parent.thread
+  const edge = store.keepEdge({ child: child.thread, parent: thread, parentSession: parent.session, name: "work",
+    role: "worker", origin: "started", asked: { brief: { objective: "Test" } }, op: "start:work", startedBy: store.person(), createdAt: 1 })
+  let active = false, held = false, interrupt = false
+  const dirty = new Set<ThreadId>()
+  const make = () => new DoneRetirement({
+    root, current: id => store.markEntry(id),
+    inspect: async () => { throw new Protection("No checkout") },
+    scratch: (id, mark) => inspectDoneScratch({
+      scratch, store, finished: () => active ? undefined : 1, settled: async () => {}, using: async () => false,
+      changed: owner => dirty.add(owner),
+      openFiles: async path => {
+        if (interrupt && path.includes(".scratch-retiring-")) throw new Error("lost inspection")
+        return held ? [path] : []
+      },
+    }, id, mark),
+  })
+  const done = make()
+  const preview = async (id = thread) => (await done.preview([id]))[0]!.scratch!
+  const approve = () => store.markThread({ operationId: randomUUID(), thread, actor: store.person(), change: { status: "done" }, humanDone: true })
+  const legacy = scratch.path(thread)
+  await mkdir(legacy, { recursive: true })
+  assert.match((await preview()).reason, /legacy|registered/i)
+  await rm(legacy, { recursive: true })
+  const path = await scratch.ensure(thread), fin = await scratch.ensure(child.thread)
+  const fixture = (folder: string, owner: ThreadId) => execFileSync(process.execPath, ["--import", "tsx", "--input-type=module", "-e",
+    'import {makeIndexFixture} from "@mako/host/workspaces/index-fixture"; console.log((await makeIndexFixture(process.argv[1], 4096, process.argv[2])).path)', folder, owner], { encoding: "utf8" }).trim()
+  const a = fixture(path, thread), b = fixture(fin, child.thread)
+  await writeFile(join(path, "render"), "unique")
+  assert.equal((await preview()).eligible, false)
+  store.keepEdge({ ...edge, closedAt: 2, closedReason: FINISHED_CLOSE })
+  assert.equal((await preview(child.thread)).eligible, false)
+  active = true
+  assert.equal((await preview()).eligible, false)
+  active = false
+  held = true
+  assert.equal((await preview()).eligible, false)
+  held = false
+  await writeFile(join(path, ".keep"), "")
+  assert.equal((await preview()).eligible, false)
+  await rm(join(path, ".keep"))
+  const configure = (mode: "preview" | "remove", kept: ThreadId[] = []) => scratch.configure({ mode, dataMode: "preview", idleDays: 3, kept })
+  await configure("preview")
+  await done.heard([approve()])
+  assert.ok((await readdir(path)).includes("render"))
+  await configure("remove", [thread])
+  assert.equal((await preview()).eligible, false)
+  await configure("remove")
+  await make().heard(store.doneRequests())
+  await writeFile(join(b, "index"), "unique")
+  assert.equal((await preview()).eligible, false)
+  await rm(b, { recursive: true })
+  const c = fixture(fin, child.thread)
+  await writeFile(join(c, ".keep"), "")
+  assert.equal((await preview()).eligible, false)
+  await rm(join(c, ".keep"))
+  const row = await preview()
+  assert.ok(row.eligible, row.reason)
+  assert.ok((row.allocatedBytes ?? 0) > 0)
+  await done.heard([approve()])
+  for (const item of [a, c]) await assert.rejects(readdir(item), { code: "ENOENT" })
+  assert.equal(await readFile(join(path, "render"), "utf8"), "unique")
+  assert.deepEqual(dirty, new Set([thread, child.thread]))
+  assert.equal((await preview()).receipt?.state, "retired")
+  const live = await makeIndexFixture(path, 4096, thread)
+  assert.equal((await preview()).eligible, false)
+  await rm(live.path, { recursive: true })
+  fixture(path, thread)
+  interrupt = true
+  await done.heard([approve()])
+  interrupt = false
+  await make().heard(store.doneRequests())
+  assert.equal((await preview()).receipt?.state, "uncertain")
+  assert.ok((await readdir(path)).some(name => name.startsWith(".scratch-retiring-")))
+  await done.close()
+} finally {
+  scratch.close()
+  store.close()
+  await rm(root, { recursive: true })
+}
