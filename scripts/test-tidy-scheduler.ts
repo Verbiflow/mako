@@ -6,7 +6,7 @@ import { join } from "node:path"
 import { USER_AUTOMATIONS } from "@mako/host/contracts/automations"
 import type { LiveSummary } from "@mako/host/contracts/live-conversations"
 import { TIDY_REASONS } from "@mako/host/contracts/tidy"
-import { LiveJournal, storedRetirementState } from "@mako/host/conversations/live-journal"
+import { LiveJournal, listJournal, storedRetirementState } from "@mako/host/conversations/live-journal"
 import { auditSnapshot } from "./performance-audit-fixtures"
 import { ThreadStore } from "@mako/host/threads/store"
 import { tidyDecisions } from "@mako/host/threads/tidy"
@@ -34,14 +34,6 @@ try {
     session: { id, harness: "codex", status: "ready", connection: "connected", cwd: "/project", modes: [], configOptions: [], currentMode: null },
     threadId: thread, sessionId: session, createdAt: activity, revision: 1,
   }
-  const snapshot = auditSnapshot(0)
-  snapshot.session.id = id
-  snapshot.session.status = "ready"
-  snapshot.requests.push({ id: randomUUID(), text: "Fix the build", createdAt: activity, status: "completed", attachments: [] })
-  const journal = new LiveJournal(root, id)
-  journal.commit(snapshot)
-  await journal.close()
-  assert.equal(storedRetirementState(root, id)?.finished, true)
   const automationStore = new AutomationStore(root)
   const sources = {
     threads: { get store() { return store }, archives: { hidden: () => new Set<string>() }, catalog: { activity: () => ({}) } },
@@ -51,10 +43,14 @@ try {
   const decisions = tidyDecisions(sources)
   const review = tidyReviewer({
     decisions, file: join(root, "review.json"), days: async () => 3, idle: () => true, excluded: () => false,
-    read: async () => ({ requests: [
-      { id: "first", status: prior, attachments: [], text: "Fix the build" },
-      { id: "last", status: "completed", attachments: [], text: "Verify the change" },
-    ] }),
+    read: async conversation => {
+      const listed = listJournal(root, conversation)
+      if (!("found" in listed) || !listed.found) return undefined
+      return { requests: [
+        { id: "first", status: prior, attachments: [], text: "Fix the build" },
+        { id: "last", status: "completed", attachments: [], text: "Verify the change" },
+      ] }
+    },
     reply: () => "The import is fixed and the regression passed.",
     model: async report => ({
       id: "openai/gpt-5-mini",
@@ -88,8 +84,25 @@ try {
     await scheduler.tick(clock)
     return store.markEntry(thread)?.tidy
   }
+  assert.equal(sources.live.coldSettled(id), false)
+  assert.equal(await advance(6), undefined)
+  assert.equal(await advance(0), undefined)
+  assert.equal(calls, 0)
+  assert.equal(scheduler.runs(USER_AUTOMATIONS, automation).length, 1)
+  assert.equal(scheduler.runs(USER_AUTOMATIONS, automation)[0]?.status, "gate-skipped")
+  const snapshot = auditSnapshot(0)
+  snapshot.session.id = id
+  snapshot.session.status = "ready"
+  snapshot.requests.push({ id: randomUUID(), text: "Fix the build", createdAt: activity, status: "completed", attachments: [] })
+  const journal = new LiveJournal(root, id)
+  journal.commit(snapshot)
+  await journal.close()
+  assert.equal(storedRetirementState(root, id)?.finished, true)
   const first = await advance(72)
   assert.ok(first)
+  assert.equal((await advance(0))?.id, first.id)
+  assert.equal(calls, 1)
+  assert.equal(scheduler.runs(USER_AUTOMATIONS, automation).length, 2)
   assert.equal(first.notificationDelivery ?? "inbox", "inbox")
   assert.equal(first.reason, TIDY_REASONS[1])
   assert.equal(store.markEntry(thread)?.status, null)
@@ -115,7 +128,7 @@ try {
   assert.equal(launches, 0)
   assert.equal(store.markEntry(thread)?.status, null)
   scheduler.stop()
-  console.log("One catch-up proposal. Dismissal survived restart. Held, uncertain and interrupted work skipped. New activity reviewed once. No Thread or cloud execution.")
+  console.log("No cold evidence, no call. Settled journal, one catch-up proposal across repeated ticks. Dismissal survived restart. Held, uncertain and interrupted work skipped. New activity reviewed once. No Thread or cloud execution.")
 } finally {
   store.close()
   await rm(root, { recursive: true, force: true })
