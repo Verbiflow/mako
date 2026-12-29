@@ -8254,7 +8254,26 @@ test("retirement waits for a complete owner listing on each link and rejects sta
   member = true
   await router.relist()
   assert.equal(mark()?.doneRequest, row.doneRequest)
+  const local = { thread, status: "done" as const, by: "person" as const, statusAt: Date.now(), doneRequest: randomUUID(), unreadAt: null }
+  const localMark = () => router.retirementMark(thread, local, [session])
+  const here = { kind: "device" as const, deviceId: current }
+  let generation = 2
+  store.execution = () => ({ state: "here", generation, owner: { kind: "device", device: DeviceIdSchema.parse(current) } })
+  sessions = [{ ...row, runsOn: here, generation: 3 }]
+  await router.relist()
+  assert.equal(localMark(), undefined, "an older local generation cannot retire")
+  sessions = [{ ...row, runsOn: here }, { ...row, runsOn: here, session: randomUUID(), conversation: randomUUID(), state: "working" }]
+  await router.relist()
+  assert.equal(localMark(), undefined, "a working Session outside the local store still counts")
+  sessions = [{ ...row, runsOn: here }]
+  await router.relist()
+  assert.equal(localMark()?.doneRequest, local.doneRequest, "the current local owner can act on a new click")
+  sessions = []
+  await router.relist()
+  assert.equal(localMark(), undefined, "a missing transferred owner cannot act")
+  generation = 1
+  assert.equal(localMark()?.doneRequest, local.doneRequest, "a genuine local-only Thread remains eligible")
   fail = true
   await router.relist()
-  assert.equal(mark(), undefined)
+  assert.equal(localMark(), undefined)
 })

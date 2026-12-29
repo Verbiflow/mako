@@ -3559,33 +3559,41 @@ export class CloudConversations {
     if (this.#closed || this.#repairThrough || owner === null) return
     const store = this.#options.threads?.()
     if (!sessions?.length || !store) return
-    const here = () => sessions.every(session => {
+    const localOnly = () => sessions.every(session => {
       const execution = store.execution(session)
-      return execution?.state === "here" && (owner !== undefined || execution.generation === 1)
+      return execution?.state === "here" && execution.generation === 1 && !this.#list.sessions().has(session)
     }) ? local : undefined
-    if (!device) return owner === undefined && !this.#accountId ? here() : undefined
+    if (!device) return owner === undefined && !this.#accountId ? localOnly() : undefined
+    if (account?.accountHeard?.() !== true) {
+      this.#retirementDevices.clear()
+      return
+    }
     if (!this.#list.known || device.account !== this.#accountId || device.device !== this.#device ||
-        !this.#completeListing || this.#ownerCheck.waiting() !== undefined || account?.accountHeard?.() !== true ||
-        !this.#retirementDevices.has(device.device)) return
-    if (this.#useLocalMarks(owner)) return here()
-    if (!owner || owner.runsOn.kind !== "device" || !owner.doneRequest ||
-        !this.#retirementDevices.has(owner.runsOn.deviceId) || this.#list.quietSince(owner.runsOn.deviceId)) return
-    // A newly listed Session or a capped owner could hide additional work outside the local handoff.
+        !this.#completeListing || this.#ownerCheck.waiting() !== undefined || !this.#retirementDevices.has(device.device)) return
+    if (owner && owner.runsOn.kind !== "device") return
+    const source = owner?.runsOn.kind === "device" ? owner.runsOn.deviceId : device.device
+    if (!this.#retirementDevices.has(source) || this.#list.quietSince(source)) return
+    // A newly listed Session or a capped owner could hide work even on the computer that received the click.
     let count = 0
     const known = new Set<string>(sessions)
     for (const row of this.#list.sessions().values()) {
-      if (row.runsOn.kind === "device" && row.runsOn.deviceId === owner.runsOn.deviceId && ++count >= LISTED_PER_OWNER) return
+      if (row.runsOn.kind === "device" && row.runsOn.deviceId === source && ++count >= LISTED_PER_OWNER) return
       if (row.thread === thread && !known.has(row.session)) return
     }
+    if (!owner) return localOnly()
+    const here = source === device.device
     for (const session of sessions) {
-      const execution = store?.execution(session)
+      const execution = store.execution(session)
       const row = this.#list.sessions().get(session)
-      if (!row || row.thread !== thread || row.doneRequest !== owner.doneRequest || row.workStatus !== "done" ||
-        row.state !== "idle" || row.move || row.fins?.length || row.waitingFor || row.waitingOn || row.background ||
-        row.runsOn.kind !== "device" || row.runsOn.deviceId !== owner.runsOn.deviceId ||
-        execution?.state !== "elsewhere" || execution.owner.kind !== "device" ||
-        execution.owner.device !== row.runsOn.deviceId || row.generation !== execution.generation) return
+      if (!row || row.thread !== thread || row.state !== "idle" || row.move || row.fins?.length ||
+          row.waitingFor || row.waitingOn || row.background || row.runsOn.kind !== "device" ||
+          row.runsOn.deviceId !== source || execution?.generation !== row.generation) return
+      if (here) {
+        if (execution.state !== "here") return
+      } else if (!owner.doneRequest || row.doneRequest !== owner.doneRequest || row.workStatus !== "done" ||
+          execution.state !== "elsewhere" || execution.owner.kind !== "device" || execution.owner.device !== source) return
     }
+    if (here) return local
     return this.#listedMarks.get(thread)
   }
 

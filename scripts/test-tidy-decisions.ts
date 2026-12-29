@@ -53,7 +53,18 @@ try {
   held = true
   assert.deepEqual(decisions.candidates(), [])
   held = false
+  const wait = randomUUID()
+  store.armTurnWait({ id: wait, thread, conversation: id, description: "Pending", items: [], returnWhen: "any", createdAt: 1, endsBy: 2, met: {}, state: "armed" })
+  assert.deepEqual(decisions.candidates(), [])
+  store.claimTurnWait(wait, { at: 3, why: "time", request: randomUUID(), text: "resuming" })
+  assert.deepEqual(decisions.candidates(), [])
+  store.markTurnWaitDelivered(wait, 4)
   const withdrawn = suggest()
+  const another = randomUUID()
+  store.armTurnWait({ id: another, thread, conversation: id, description: "Pending", items: [], returnWhen: "any", createdAt: 5, endsBy: 6, met: {}, state: "armed" })
+  store.claimTurnWait(another, { at: 7, why: "time", request: randomUUID(), text: "resuming" })
+  assert.throws(() => decide(withdrawn.id, "approve"))
+  store.markTurnWaitDelivered(another, 8)
   assert.equal(store.workStarted(thread)?.tidy, undefined)
   assert.throws(() => decide(withdrawn.id, "approve"))
   activity++

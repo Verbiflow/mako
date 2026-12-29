@@ -51,7 +51,7 @@ export function tidyDecisions({ threads, live, native, emit, automationStore }: 
       if (!ids.delete(id) || row.threadId !== thread || row.elsewhere || row.parent || row.copy ||
           row.hasCompactionRecovery || row.hasSignInHold || row.hasSessionQuestions || row.folderHold ||
           row.wakeAt || row.waitingOn || (status !== "ready" && status !== "closed") ||
-          (row.children && row.children.total !== row.children.done) || live.blocksArchive(id) || archivedByKeys(liveArchiveKeys(row), hidden, undefined)) return
+          (row.children && row.children.total !== row.children.done) || store.hasPendingTurnWait(id) || live.blocksArchive(id) || archivedByKeys(liveArchiveKeys(row), hidden, undefined)) return
       if (automationStore.runByConversation(id)) return
       const requests = live.requests(id)
       if (!requests && !live.coldSettled(id)) return
