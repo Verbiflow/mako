@@ -18,6 +18,7 @@ const CheckoutWalkSchema = z.lazy(() => z.object({
   stopped: z.string().optional(),
 }))
 
+const FingerprintSchema = z.lazy(() => z.string())
 const AllocatedSchema = z.lazy(() => z.number())
 const FootprintSchema = z.lazy(() => z.object({
   bytes: z.number(), parts: z.object({ scratch: z.number(), data: z.number(), worktree: z.number() }),
@@ -70,6 +71,7 @@ interface Asked {
 }
 
 type Job =
+  | { kind: "scratch"; path: string }
   | { kind: "folders"; folders: FolderAsk[]; limit: number }
   | { kind: "allocated"; paths: string[] }
   | { kind: "footprint"; roots: FootprintRoots }
@@ -88,6 +90,10 @@ export class TreeWalks {
   #next = 0
 
   constructor(entry = new URL("./tree-walk-worker.js", import.meta.url)) { this.#entry = entry }
+
+  async scratchFingerprint(path: string): Promise<string> {
+    return this.#ask({ kind: "scratch", path }, FingerprintSchema)
+  }
 
   /** Each folder's facts in order, reading at most `limit` entries of each part for its newest write. */
   async folders(folders: FolderAsk[], limit: number): Promise<FolderFacts[]> {

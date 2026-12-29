@@ -4,11 +4,11 @@ import { ThreadStore } from "@mako/host/threads/store"
 import { ThreadEnvironments, applyThreadEnvironment, threadEnvironmentInstructions } from "@mako/host/workspaces/thread-environment"
 import assert from "node:assert/strict"
 import { randomUUID } from "node:crypto"
-import { access, lstat, mkdir, mkdtemp, readFile, realpath, rename, rm, symlink, writeFile } from "node:fs/promises"
+import { access, link, lstat, mkdir, mkdtemp, readFile, realpath, rename, rm, symlink, writeFile } from "node:fs/promises"
 import { diskFiles } from "@mako/host/base/physical-files"
-import { existsSync, readFileSync, writeFileSync } from "node:fs"
+import { constants, existsSync, readFileSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
-import { dirname, join } from "node:path"
+import { basename, dirname, join } from "node:path"
 import { mock } from "node:test"
 import { ThreadIdSchema } from "@mako/host/contracts/thread-identity"
 import { ThreadScratch } from "@mako/host/workspaces/thread-scratch"
@@ -121,8 +121,8 @@ try {
   assert.equal(measures, 2)
   assert.equal(inspected.removed, undefined)
   const retained = (await scratch.preview()).entries.find(row => row.thread === inspecting)!.retainedPath
-  assert.ok(retained)
-  assert.equal(await readFile(join(retained, "during"), "utf8"), "during inspection")
+  assert.equal(retained, undefined, "a changed tree stays in place before retirement intent")
+  assert.equal(await readFile(join(checking, "during"), "utf8"), "during inspection")
 
   const late = ThreadIdSchema.parse(randomUUID())
   const latePath = await scratch.ensure(late)
@@ -148,6 +148,28 @@ try {
   assert.equal(await readFile(saved, "utf8"), "new")
   await scratch.run()
   assert.equal(await readFile(saved, "utf8"), "new")
+
+  // A write or a keep between two unlinks must stop the pass. Never replay it.
+  for (const change of constants.O_NOFOLLOW ? ["keep", "write"] : []) {
+    const id = ThreadIdSchema.parse(randomUUID()), folder = await scratch.ensure(id)
+    await writeFile(join(folder, "a"), "old")
+    await link(join(folder, "a"), join(folder, "b"))
+    const unlink = diskFiles.unlink
+    let sibling = ""
+    const race = mock.method(diskFiles, "unlink", async (...args: Parameters<typeof unlink>) => {
+      await unlink(...args)
+      if (basename(String(args[0])) === "a") {
+        const moved = dirname(String(args[0]))
+        sibling = join(moved, "b")
+        await writeFile(change === "keep" ? join(moved, ".keep") : sibling, "new")
+      }
+    })
+    try { await scratch.run() } finally { race.mock.restore() }
+    assert.ok(sibling)
+    await scratch.run()
+    assert.equal(await readFile(sibling, "utf8"), change === "keep" ? "old" : "new")
+    assert.equal((await scratch.preview()).entries.find(row => row.thread === id)?.retainedPath, dirname(sibling))
+  }
 
   // A complete acquisition survives a process loss without adopting any unregistered world.
   const abandoned = ThreadIdSchema.parse(randomUUID())
