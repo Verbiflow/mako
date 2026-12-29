@@ -126,7 +126,7 @@ with one click.
 
 The worktree plan checks the quiet days before asking Git. A recent Thread, checkout or file
 can already explain why a checkout stays. Installed packages keep a checkout.
-The plan shares one open-file list when needed. Each removal checks open files again,
+On Unix the plan shares one open-file list when needed. Windows [checks each tree separately](windows.md#storage-retirement). Each removal checks open files again,
 and checkout removal repeats the Git and quiet-day checks.
 
 The passes keep the host's main thread free (`docs/hot-path.md`). On 2026-12-19 they took about 31 s of its CPU in
@@ -304,7 +304,7 @@ A worktree retires when its Thread is quiet past *N* days, nothing has it open, 
 
 Checkpoints are kept on this Mac (`workspaces/cold-checkpoint-store.ts`, `<shared>/cold-checkpoints/held/<sha256>.bundle`), written whole and renamed into place, and read back by hash before the checkout goes. On the cloud plan each is also sent to the account; a restore reads the local copy first and the account's when it's gone. When kept checkpoints pass 20 GiB, no more checkouts retire until some come back. One that no retired worktree names any more is deleted after seven days.
 
-The preview shares one list of open files. Before capture and again after upload, each checkout gets a fresh check of
+On Unix the preview shares one list of open files. Before capture and again after upload, each checkout gets a fresh check of
 open files and retention settings. Explicitly kept checkouts stay local, including when you choose to keep finished Fins.
 
 For a project folder, each checkpoint covers one repository. Mako checks the directories leading to those repositories

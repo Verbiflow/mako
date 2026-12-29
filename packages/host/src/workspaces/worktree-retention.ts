@@ -1,3 +1,4 @@
+import { previewFiles, type OpenFiles } from "./open-files.js"
 import { dirname, join, sep } from "node:path"
 import { withFileLock } from "../base/file-lock.js"
 import { diskFiles } from "../base/physical-files.js"
@@ -20,7 +21,7 @@ export const WORKTREE_RETENTION_MS = 60 * 60_000
 export const MIN_RETIREMENT_PASS_MS = 10 * 60_000
 type FetchPass = Map<string, Promise<void>>
 type Inspection =
-  | { kind: "preview" | "plan"; openFiles(): Promise<string[] | undefined> }
+  | { kind: "preview" | "plan"; openFiles: OpenFiles }
   | { kind: "confirm"; paths: string[] }
 export const WorktreeRetentionSettingsSchema = z.lazy(() => z.object({
   mode: z.enum(["preview", "packages", "checkout"]),
@@ -64,7 +65,7 @@ interface Deps {
   title?(thread: ThreadId): string | undefined
   using(path: string): Promise<string[]>
   /** A complete, bounded current-user open-file snapshot; unreadable means kept. */
-  openFiles(): Promise<string[]>
+  openFiles: OpenFiles
   repository(worktree: ThreadWorktree, refresh: (common: string) => Promise<void>): Promise<{ head: string; blocked: string | null; remote: boolean; kept?: RetiredWork; ignored: string[] }>
   fetch(common: string): Promise<void>
   /**
@@ -186,7 +187,7 @@ export class WorktreeRetention {
           const rows = this.#deps.worktrees()
           const members = rows.filter((row) => worktreeCheckout(row) === item.path)
           if (!members.length) throw new Error("The checkout is no longer registered.")
-          const row = await this.#inspect(item.path, members, rows, settings, fetches, true, { kind: "confirm", paths: await this.#deps.openFiles() })
+          const row = await this.#inspect(item.path, members, rows, settings, fetches, true, { kind: "confirm", paths: await this.#deps.openFiles(item.path) })
           const verdict = this.#verdict(row)
           if (verdict.class === "keep" || (verdict.class === "approve" && consent === "now")) throw new Error(verdict.reason)
           // Kept on record whatever the class, so the next message makes it again.
@@ -238,8 +239,7 @@ export class WorktreeRetention {
     const checkout = kind === "preview" || settings.mode === "checkout"
     // When every finished Thread is still recent the default pass doesn't need a process snapshot.
     // An incomplete snapshot keeps every checkout that needed one.
-    let files: Promise<string[] | undefined> | undefined
-    const inspection: Inspection = { kind, openFiles: () => files ??= this.#previewFiles().catch(() => undefined) }
+    const inspection: Inspection = { kind, openFiles: previewFiles(this.#deps.openFiles, files => this.#previewFiles(files)) }
     const checkouts: WorktreeRetirement[] = []
     for (const [path, members] of groups) {
       this.#checkOpen()
@@ -252,11 +252,11 @@ export class WorktreeRetention {
   }
 
   // Discard unrelated handles once for the whole plan. Each removal still gets a fresh, complete snapshot.
-  async #previewFiles(): Promise<string[]> {
+  async #previewFiles(files: string[]): Promise<string[]> {
     const relevant: string[] = []
     // A prefix test first: `strictlyInside` resolves both paths, and lsof lists tens of thousands.
     const inside = `${this.#deps.root}${sep}`
-    for (const [index, file] of (await this.#deps.openFiles()).entries()) {
+    for (const [index, file] of files.entries()) {
       if (index && index % 512 === 0) {
         await setImmediate()
         this.#checkOpen()
@@ -300,7 +300,7 @@ export class WorktreeRetention {
         const settings = await this.settings()
         const rows = this.#deps.worktrees()
         const members = rows.filter(row => worktreeCheckout(row) === planned.path)
-        const open = await this.#deps.openFiles()
+        const open = await this.#deps.openFiles(planned.path)
         const row = members.length ? await this.#inspect(planned.path, members, rows, settings, fetches, true, { kind: "confirm", paths: open }) : undefined
         if (settings.mode !== report.settings.mode || settings.finishedFins !== report.settings.finishedFins || !row || row.skip || row.finished !== planned.finished || JSON.stringify(row.owners) !== JSON.stringify(planned.owners))
           throw new Error("The checkout's retirement conditions changed; it was kept.")
@@ -351,7 +351,7 @@ export class WorktreeRetention {
       const cutoff = this.#now() - settings.days * 86_400_000
       const recentThread = `The Thread finished within ${settings.days} days.`
       if (inspection.kind === "plan" && settings.mode === "preview" && finishedAt > cutoff) throw new Error(recentThread)
-      const open = inspection.kind === "confirm" ? inspection.paths : await inspection.openFiles()
+      const open = inspection.kind === "confirm" ? inspection.paths : await inspection.openFiles(path).catch(() => undefined)
       this.#checkOpen()
       if (!open) throw new Error("Open-file state is unavailable.")
       if (open.some(file => relativeInFolder(path, file) !== undefined) || (await this.#deps.using(path)).length) throw new Error("A process, provider, terminal or app still has the checkout open.")
