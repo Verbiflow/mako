@@ -6,6 +6,7 @@ import { peerReferenceId, type HistoryLine } from "../contracts/cloud-history.js
 import { peerReadRefusal, PEER_REFUSALS } from "../contracts/host-connection.js"
 import { maskWritten } from "../base/written-mask.js"
 import { pathInside, projectFolderOf, worktreeIn } from "../contracts/worktree-paths.js"
+import type { Memory } from "../contracts/memory.js"
 import { isPartial } from "../contracts/history-pages.js"
 import { rootThread } from "./thread-tree.js"
 import { access, historySlice, type HistoryPlaces, type HistoryPosition, type HistorySession, type HistorySlice, type LocalHistory } from "./history-pages.js"
@@ -13,6 +14,8 @@ import type { DispatchCaller } from "./dispatch-origin.js"
 import type { ThreadHistoryDeps, ThreadHistoryInput } from "./thread-history.js"
 
 export interface ProjectReads {
+  projectKey?(folder: string): Promise<string>
+  memories?(session: string, conversation: string): Memory[] | undefined
   local: LocalHistory
   places?: HistoryPlaces
   lastMoved(id: string): number | undefined
@@ -51,7 +54,7 @@ export function projectOf(deps: ThreadHistoryDeps, caller: string) {
   return { store, own, home, listed, includes }
 }
 
-async function candidates(deps: ThreadHistoryDeps, caller: string, selected?: ReadonlySet<string>, reference?: string) {
+export async function candidates(deps: ThreadHistoryDeps, caller: string, selected?: ReadonlySet<string>, reference?: string, localOnly = false) {
   const scope = projectOf(deps, caller)
   if (!scope?.own.threadId || !deps.project || scope.own.elsewhere || deps.archived?.(caller))
     throw new Error("This Session has no active project here.")
@@ -59,7 +62,7 @@ async function candidates(deps: ThreadHistoryDeps, caller: string, selected?: Re
   const { places, lastMoved } = deps.project
   const callerThread = scope.own.threadId
   const apex = rootThread(store.edges(), callerThread)
-  const permission = await access(places, callerThread, apex, selected)
+  const permission = await access(places, callerThread, apex, localOnly ? "local" : selected)
   const rows = new Map<string, HistorySession>()
   const excluded = new Set<string>()
   for (const summary of listed) {
@@ -105,6 +108,7 @@ async function candidates(deps: ThreadHistoryDeps, caller: string, selected?: Re
       }
       if (held?.listed && held.listed.generation >= row.generation) continue
       if (held) rows.delete(session)
+      if (localOnly) continue
       if (runsOn.kind === "cloud") {
         if (!permission.hosted || list.archived.has(runsOn.threadId)) continue
       } else if (!reference && !here && !permission.devices.has(runsOn.deviceId)) continue
@@ -153,11 +157,11 @@ async function candidates(deps: ThreadHistoryDeps, caller: string, selected?: Re
     const held = rows.get(session)
     return !held || !!held.nativeId
   })
-  if (!reference && missing?.length) await older({ sessions: missing })
-  return { rows, identity, permission, older, callerThread, callerSession: own.sessionId }
+  if (!localOnly && !reference && missing?.length) await older({ sessions: missing })
+  return { rows, identity, permission, older, home, callerThread, callerSession: own.sessionId }
 }
 
-function sourceOf(row: HistorySession) {
+export function sourceOf(row: HistorySession) {
   return JSON.stringify([row.thread, row.session, row.conversation, row.harness, row.nativeId, row.local, row.copy, row.listed?.runsOn, row.listed?.generation])
 }
 

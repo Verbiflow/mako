@@ -217,6 +217,8 @@ export async function openConversationTools({ methods, deviceInventory, publicat
   const history = threadHistoryTools({
     saved: async (id, harness) => late.desktopHistory?.reference(id, harness),
     project: {
+      projectKey: folderProject,
+      memories: (session, conversation) => opened.apexes?.projectMemories(session, conversation),
       local: (id, input) => opened.history.read(id, input, async () => live.loaded(id) ? live.windowSnapshot(id) : null, () => live.coldView(id, { releasing: true })),
       origin: (folder) => threads.origins.projectFolder(folder),
       lastMoved: (id) => live.lastMoved(id),

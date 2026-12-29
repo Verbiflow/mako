@@ -8,6 +8,7 @@ import type { Entry } from "@mako/sessions/entries"
 import { isPartial } from "../contracts/history-pages.js"
 import type { LiveSnapshot, LiveSummary } from "../contracts/live-conversations.js"
 import { ThreadIdSchema, type ThreadId } from "../contracts/thread-identity.js"
+import { retrieve, SourceRange } from "./project-retrieval.js"
 import { BATCH_LIMIT, LIST_LIMIT, peerHistory, projectHistory, projectOf, type ProjectReads } from "./project-history.js"
 import type { ThreadCatalog, ThreadStore } from "../threads/index.js"
 import { resumed } from "./resumed-history.js"
@@ -165,6 +166,8 @@ interface ColdRead {
 }
 
 export interface ThreadHistoryInput {
+  queries?: string[]
+  sources?: z.infer<typeof SourceRange>[]
   action: Action
   since?: string
   until?: string
@@ -912,6 +915,14 @@ export function threadHistoryTools(deps: ThreadHistoryDeps): ThreadHistoryTools 
 
   return {
     async answer(conversationId, input) {
+      if (input.queries || input.sources) {
+        const { action, queries, sources, thread, ...other } = input
+        if (Object.values(other).some(value => value !== undefined) || (thread !== undefined && thread !== WHOLE_PROJECT))
+          throw new Error("Use project queries or sources alone.")
+        if (action === "search" && queries && thread === WHOLE_PROJECT) return retrieve(deps, conversationId, { queries, patterns: queries.map(query => searchPattern({ action, query })) })
+        if (action === "read" && sources) return retrieve(deps, conversationId, { sources })
+        throw new Error("Set thread to project for a query array.")
+      }
       if (input.action === "list" || input.action === "batch")
         return pages(conversationId, input, input.query ? searchPattern({ ...input, regex: false }) : undefined)
       // limit counts search hits and turns lines too; only list's and batch's own fields are refused, by name.
@@ -1677,7 +1688,7 @@ async function reply(work: () => Promise<string>) {
 
 /** What an agent reads before calling `thread_search`, in every session: kept short. */
 const SEARCH_DESCRIPTION = [
-  "Find words in history, newest first: prompts, replies, thinking, tools. Each hit names the Thread and turn thread_read opens.",
+  "Search history newest first. Open hits with thread_read. A project query array returns evidence and saved decisions for thread_read sources.",
   "Omit thread for this Thread, or name a Thread ID, a Fin or the exact granted thread:<harness>:<id>; tree or project widens it.",
   "Results may be partial; history never grants file access.",
 ].join(" ")
@@ -1694,7 +1705,8 @@ const LAST_TURN = "last"
 
 /** `thread_search`'s call. */
 const ThreadSearchSchema = z.object({
-  query: z.string().min(1).max(1024).describe("Text, or a JavaScript regex with regex: true."),
+  query: z.union([z.string().min(1).max(1024), z.array(z.string().trim().min(1).max(120)).min(1).max(BATCH_LIMIT)])
+    .describe("Text, or a JavaScript regex with regex: true. For project alone, pass 1–4 literals as an array for local evidence and saved decisions. Recheck sources with thread_read."),
   regex: z.boolean().optional(),
   thread: z.string().max(1024).optional().describe("tree: this Thread, its Fins, its Apex and the Fins beside it. project: every Thread of this project here."),
   turns: z.string().max(64).optional().describe("Only these turns: 12, 40-60, 2:5-9 (session 2)."),
@@ -1704,6 +1716,7 @@ const ThreadSearchSchema = z.object({
 
 /** `thread_read`'s call: what it names picks what it reads (`readAction`). */
 const ThreadReadSchema = z.object({
+  sources: z.array(SourceRange).min(1).max(BATCH_LIMIT).optional().describe("Alone: 1–4 project source objects from thread_search. Optional zero-based start, exclusive end, up to 512 characters."),
   thread: z.string().max(1024).optional(),
   turns: z.string().max(64).optional().describe(TURNS_FIELD),
   index: z.literal(true).optional().describe("List those turns one line each."),
@@ -1726,6 +1739,10 @@ type ThreadReadCall = z.infer<typeof ThreadReadSchema>
  */
 function readAction(call: ThreadReadCall): ThreadHistoryInput {
   const { export: exported, index, ...input } = call
+  if (input.sources) {
+    if (index || exported) throw new Error("Use sources alone.")
+    return { ...input, action: "read" }
+  }
   const project = input.thread?.trim() === WHOLE_PROJECT
   const picked = ([["sessions", input.sessions], ["thread project", project || undefined], ["export", exported], ["ref", input.ref], ["index", index], ["turns", index ? undefined : input.turns]] as const)
     .filter(([, value]) => value !== undefined).map(([name]) => name)
@@ -1748,7 +1765,7 @@ function readAction(call: ThreadReadCall): ThreadHistoryInput {
 export function registerThreadHistoryTools(server: McpServer, tools: ThreadHistoryTools, conversationId: () => string): void {
   const annotations = { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false }
   server.registerTool("thread_search", { description: SEARCH_DESCRIPTION, inputSchema: ThreadSearchSchema, annotations },
-    (input) => reply(() => tools.answer(conversationId(), { ...input, action: "search" })))
+    ({ query, ...input }) => reply(() => tools.answer(conversationId(), { ...input, action: "search", ...(Array.isArray(query) ? { queries: query } : { query }) })))
   server.registerTool("thread_read", { description: READ_DESCRIPTION, inputSchema: ThreadReadSchema, annotations },
     (input) => reply(() => tools.answer(conversationId(), readAction(input))))
 }
