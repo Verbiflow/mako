@@ -2,7 +2,8 @@ import { useEffect, useRef, useState, type KeyboardEvent } from "react"
 import { CheckIcon, ChevronDownIcon, ListChecksIcon, ShieldIcon, XIcon } from "lucide-react"
 import type { TidyProposal } from "@mako/host/contracts/tidy"
 import type { DonePreview } from "@mako/host/contracts/done-preview"
-import { Dialog, DialogClose, DialogContent, DialogTitle, DialogTrigger } from "@/components/ui/dialog"
+import { Popover } from "radix-ui"
+import { AnchoredPopover, AnchoredTitle } from "@/components/ui/anchored"
 import { Action, IconAction } from "@/components/ui/kit"
 import { whenAgo } from "@/lib/automation-words"
 import { formatBytes } from "@/lib/format"
@@ -30,28 +31,32 @@ interface Props {
 }
 
 export function TidyReview({ onOpenChange, ...props }: Props) {
+  const anchor = useRef<HTMLButtonElement>(null)
+  const [open, setOpen] = useState(false)
+  function change(next: boolean) {
+    setOpen(next)
+    onOpenChange?.(next)
+  }
   return (
-    <Dialog onOpenChange={onOpenChange}>
-      <DialogTrigger asChild>
-        <button type="button" disabled={!props.rows.length} data-tidy-review className="pressable flex min-h-10 w-full min-w-0 items-center gap-2.5 text-left hover:bg-fill-hover">
-          <ListChecksIcon aria-hidden className="size-4 shrink-0 text-muted-foreground" />
-          <span className="min-w-0 flex-1 text-ui font-medium">Tidy finished work</span>
-          <span className="shrink-0 text-label text-muted-foreground">{props.rows.length ? `Review ${props.rows.length}` : "No suggestions"}</span>
-        </button>
-      </DialogTrigger>
-      <DialogContent
-        className="flex max-h-[94dvh] w-[min(620px,96vw)] flex-col overflow-y-auto p-0 motion-reduce:animate-none"
-        overlayClassName="motion-reduce:animate-none"
+    <>
+      <button ref={anchor} aria-haspopup="dialog" aria-expanded={open} onClick={() => change(!open)} type="button" disabled={!props.rows.length} data-tidy-review className="pressable flex min-h-10 w-full min-w-0 items-center gap-2.5 text-left hover:bg-fill-hover">
+        <ListChecksIcon aria-hidden className="size-4 shrink-0 text-muted-foreground" />
+        <span className="min-w-0 flex-1 text-ui font-medium">Tidy finished work</span>
+        <span className="shrink-0 text-label text-muted-foreground">{props.rows.length ? `Review ${props.rows.length}` : "No suggestions"}</span>
+      </button>
+      <AnchoredPopover open={open} anchor={anchor} onOpenChange={change}
+        className="w-[min(620px,96vw)] overflow-y-auto p-0 motion-reduce:animate-none"
         onOpenAutoFocus={event => {
-          const box = (event.target as HTMLElement).querySelector<HTMLButtonElement>('[role="checkbox"]:enabled')
+          if (!(event.target instanceof HTMLElement)) return
+          const box = event.target.querySelector<HTMLButtonElement>('[role="checkbox"]:enabled')
           if (!box) return
           event.preventDefault()
           box.focus()
         }}
       >
         <Review {...props} />
-      </DialogContent>
-    </Dialog>
+      </AnchoredPopover>
+    </>
   )
 }
 
@@ -126,8 +131,8 @@ function Review({ rows, decide, preview }: Props) {
   return (
     <>
       <header className="flex items-center gap-2 px-5 pt-4">
-        <DialogTitle className="flex-1 text-title font-semibold">Tidy finished work</DialogTitle>
-        <DialogClose asChild><IconAction label="Close review"><XIcon /></IconAction></DialogClose>
+        <AnchoredTitle className="flex-1 text-title font-semibold">Tidy finished work</AnchoredTitle>
+        <Popover.Close asChild><IconAction label="Close review"><XIcon /></IconAction></Popover.Close>
       </header>
       {result ? (
         <Outcome {...result} failed={shown.filter(row => result.reply.unconfirmedIds.has(row.id))} review={unresolved.length ? reviewUnconfirmed : undefined} data={data} refresh={preview && hasLocal ? refresh : null} />
@@ -266,7 +271,7 @@ function Outcome({ action, reply, selected, at, data, refresh, failed, review }:
           }
         }}>Undo</Action> : null}
         {cleanup && !undo ? refresh : null}
-        <DialogClose asChild><Action tone="solid" className="ml-auto">Close</Action></DialogClose>
+        <Popover.Close asChild><Action tone="solid" className="ml-auto">Close</Action></Popover.Close>
       </div>
     </div>
   )
