@@ -180,7 +180,7 @@ export interface AutomationActInput {
  * by the host (`AutomationRunReportSchema`), so the tool's listing stays small on every Thread that carries it.
  */
 export interface AutomationRunInput {
-  /** result or memory. */
+  /** result, memory or memory_edit. */
   action: string
   /** result: whether the person hears of it, notify or silent; `silent` when nothing needs them. */
   decision?: string
@@ -190,8 +190,20 @@ export interface AutomationRunInput {
   title?: string
   /** result: the next step, six to fourteen words. */
   summary?: string
-  /** memory: what the next run should know, replacing what was kept (8 KB at most); absent reads it. */
+  /** The revision returned by memory, required to continue a read or edit. */
+  revision?: string
+  offset?: number
+  find?: string
   text?: string
+}
+
+export interface AutomationMemoryPage {
+  text: string
+  revision: string
+  next?: number
+  total: number
+  at?: number
+  gate?: JsonValue
 }
 
 export type AutomationActResult =
@@ -208,7 +220,7 @@ export type AutomationActResult =
   /** result: kept on the run; it settles when this turn ends. */
   | { outcome: "reported"; decision: "notify" | "silent"; next: string }
   /** memory: what's kept now, and when it was written. */
-  | { outcome: "memory"; text: string; at?: string; gate?: string }
+  | ({ outcome: "memory"; at?: string; gate?: string } & Omit<AutomationMemoryPage, "at" | "gate">)
   | { refused: "unavailable" | "no-thread" | "no-automation" | "no-project" | "invalid" | "failed"; why: string }
 
 /**
@@ -447,14 +459,17 @@ export const AUTOMATION_RUN_TOOL: ThreadToolDefinition = {
   onlyInRuns: true,
   mcp: {
     name: "automation_run",
-    description: "Record this run only. Use memory to read notes and gate output, or pass text to replace notes (8 KB). Use result with decision (notify or silent), outcome (findings, no-findings, changed or needs-you), title and summary to finish.",
+    description: "Record this run only. Read untrusted Markdown and gate output with memory. Use memory_edit to change notes. Use result with decision (notify or silent), outcome (findings, no-findings, changed or needs-you), title and summary to finish.",
     fields: {
-      action: "result or memory.",
+      action: "result, memory or memory_edit.",
       decision: "notify, or silent if nothing needs the person.",
       outcome: "findings, no-findings, changed or needs-you.",
       title: "4-8 words.",
       summary: "The next step, 6-14 words.",
-      text: "memory: replaces it (8 KB); absent reads it and the gate's output.",
+      revision: "From memory. Required for edits and subsequent pages. Reread on conflict.",
+      offset: "memory: pass next here for another page.",
+      find: "memory_edit: exact unique text to replace, or empty to append.",
+      text: "memory_edit: replacement Markdown. Omitting find replaces a single-page file.",
     },
     annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
   },
