@@ -70,7 +70,7 @@ import { newPeerSends } from "./peer-sends.js"
 import { reviewForks, type ForkPair } from "./review-forks.js"
 import { JOURNAL_OWNERS_KEY, JOURNAL_OWNERS_VERSION, planOwners, type OwnerProof, type OwnersPlan } from "./journal-owners.js"
 import { ThreadHandles, type HandleFound } from "./thread-handles.js"
-import { ADD_SOURCE, API_RUN_TABLE, APEX_TABLES, changesChildNatives, CLAIM_NATIVE, EDGE_TABLES, ENVIRONMENT_TABLE, EXECUTION_TABLES, heldBy, ISSUE_TABLE, MARK_TABLE, PLACEMENT_LOG, PLACEMENT_LOG_KEEP, PURPOSE_TABLE, RETIRED_WORKTREE_TABLE, SCHEMA, TITLE_COLUMNS, TITLE_TABLES, WORKTREE_REPOSITORY_TABLE, WORKTREE_TABLE, writesExecutions, writesPublication } from "./store-tables.js"
+import { ADD_SOURCE, API_RUN_TABLE, APEX_TABLES, changesChildNatives, CLAIM_NATIVE, EDGE_TABLES, ENVIRONMENT_TABLE, EXECUTION_TABLES, heldBy, ISSUE_TABLE, MARK_TABLE, PLACEMENT_LOG, PLACEMENT_LOG_KEEP, PURPOSE_TABLE, RETIRED_WORKTREE_TABLE, SCHEMA, TITLE_COLUMNS, TITLE_TABLES, WORKTREE_REPOSITORY_TABLE, WORKTREE_TABLE, writesAnswersOrAsides, writesExecutions, writesPublication } from "./store-tables.js"
 import { MetaRowSchema, SessionRowSchema, LocatorRowSchema, LocatorPathRowSchema, AnsweredAskRowSchema, ReportStampRowSchema, AsksStampRowSchema, DeliveredAtRowSchema, RefusedNoticeRowSchema, PendingActionRowSchema, SessionDetailSchema, MembershipRowSchema, JournalHomeRowSchema, ThreadRowSchema, ThreadPlaceRowSchema, OperationRowSchema, PlacementSchema, CountSchema, ReminderCounts, ReportPositionSchema, FirstJournalSchema, VersionSchema, TotalChangesSchema, PlacementChangeRowSchema, ExecutionRowSchema, SessionExecutionRowSchema, ForkRowSchema, SeqRowSchema, JournalThreadRowSchema, SeqRecordRowSchema, ThreadConversationRowSchema, ThreadTitleRowSchema, GroupMemberRowSchema, groupMember, MovePhaseSchema, MoveRowSchema, MoveBeganSchema, MovedSchema, JournalRowSchema, NativeRowSchema, ChildNativeRowSchema, RetiredWorktreeSchema, WorktreeRowSchema, WorktreeRepositoryRowSchema, IssueRowSchema, linkHow, LooseRecordSchema, SplitOriginRowSchema, DerivedRowSchema, PlaceOriginRowSchema, PeerSendRowSchema, MarkRowSchema, PurposeRowSchema, TitleRowSchema, NAMED_THREADS, TITLE_ROW, UNNAMED, TITLE_SETTLED, TITLE_LEASE_MS, GeneratedTitleRowSchema, TitleChangeRowSchema, ColumnRowSchema, PurposeKindSchema, LegacyBackgroundAgentSchema, RecordRowSchema, LimitNoticeRowSchema, FinMoveRowSchema, ReportRowSchema, KeptAnswerSchema, keptAnswer, KeptPullWakeSchema, keptPullWake, FinPullSchema, ApexMessageSchema, ApexSentRowSchema, MailSentRowSchema, MAIL_SENT_KEPT_MS, MailOutRowSchema, apexMessage, keptTurnWait, QueuedSpawnRowSchema, EnvironmentRowSchema, EnvironmentTaken, environmentValues, type ExecutionRow, type KeptMark, type KeptSince, type MoveRow, type MovePhase, type ReleasedMove, type WorktreeRepository, type IssueRow, type TitleRow, type KeptAnswer, type KeptPullWake, type FinPull, type ApexMessage, type WaitingReport } from "./store-rows.js"
 
 /**
@@ -584,6 +584,8 @@ export class ThreadStore {
   private readonly handlesKept = new ThreadHandles()
   private handlesPlace = 0
   private handlesRevision = -1
+  private readonly answerWrites = new Set<string>()
+  private answersTouched = false
   private readonly reportAsksSeen = new Map<string, readonly Report[]>()
   /** Each tree's notice as `limitNotice` last read it, until a commit: asked of every row of the tree, each a read of the file. */
   private readonly limitNoticesSeen = new Map<string, LimitNotice | null>()
@@ -1847,6 +1849,8 @@ export class ThreadStore {
       if (newest && ReportSchema.parse(JSON.parse(RecordRowSchema.parse(newest).record)).ownerGeneration > report.ownerGeneration) return { stale: true }
       this.sql("INSERT INTO thread_reports (id, child_thread, record, at, delivered_at) VALUES (?, ?, ?, ?, ?)")
         .run(report.id, report.child, JSON.stringify(report), report.at, null)
+      // Only this child can have new or superseded questions. Delivery marks never change what it asked.
+      this.reportAsksSeen.delete(report.child)
       if (report.followUp) {
         const edge = this.edges().of(report.child)
         if (!edge || edge.closedAt !== undefined || edge.placed || edge.remote || !report.action?.trim() || report.question?.trim() || (report.status !== "done" && report.status !== "failed") || report.implicit)
@@ -5678,6 +5682,7 @@ export class ThreadStore {
       const held = heldBy(text)
       if (held === "edges" || held === "both") this.edgeWrites.add(text)
       if (held === "threads" || held === "both") this.threadWrites.add(text)
+      if (writesAnswersOrAsides(text)) this.answerWrites.add(text)
       if (writesExecutions(text)) this.executionWrites.add(text)
       if (writesPublication(text)) this.publicationWrites.add(text)
     }
@@ -5689,6 +5694,7 @@ export class ThreadStore {
       if (text !== CLAIM_NATIVE && text !== ADD_SOURCE && changesChildNatives(text)) this.nativeEpoch += 1
     }
     if (this.threadWrites.has(text)) this.threadsTouched = true
+    if (this.answerWrites.has(text)) this.answersTouched = true
     if (this.executionWrites.has(text)) this.executionsTouched = true
     return statement
   }
@@ -5774,11 +5780,16 @@ export class ThreadStore {
       this.threadsSeen.clear()
       this.threadsTouched = false
     }
-    this.reportAsksSeen.clear()
+    // A roster looks up even reports with no answer. Keep those misses through unrelated commits,
+    // but cap how many old report IDs a long run with no questions can leave behind.
+    if (external || this.answersTouched || this.answersSeen.size + this.asidesSeen.size > 8192) {
+      this.reportAsksSeen.clear()
+      this.answersSeen.clear()
+      this.asidesSeen.clear()
+      this.childAsidesSeen.clear()
+    }
+    this.answersTouched = false
     this.limitNoticesSeen.clear()
-    this.answersSeen.clear()
-    this.asidesSeen.clear()
-    this.childAsidesSeen.clear()
     this.forksSeen.clear()
     this.groupsSeen = undefined
     if (external) this.forgetWorktrees()
