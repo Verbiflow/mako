@@ -656,9 +656,8 @@ export const acp = {
   async goal(command: GoalCommand, key = activeAcp(acpStore.get())?.key): Promise<boolean> {
     const current = key ? acpStore.get().conversations[key] : undefined
     if (!current || !hasBridge()) return false
-    const promoted = () => Object.values(acpStore.get().conversations).find((item) => item.draftKey === current.draftKey && item.kind === "live")
-    const live = current.kind === "live" ? current : await waitForPromotion(current.draftKey).then((ready) => ready ? promoted() : undefined)
-    if (live?.kind !== "live") return false
+    const live = current.kind === "live" ? current : await waitForPromotion(current.key)
+    if (!live) return false
     try {
       const tuning = command.kind === "set" ? await settingsForSend(liveSettingsTarget(live)) : undefined
       const refusal = refusedNarrowing(live.key, await modeSettled(live.key))
@@ -675,9 +674,8 @@ export const acp = {
   async review(target: ReviewTarget, key = activeAcp(acpStore.get())?.key): Promise<boolean> {
     const current = key ? acpStore.get().conversations[key] : undefined
     if (!current || !hasBridge()) return false
-    const promoted = () => Object.values(acpStore.get().conversations).find((item) => item.draftKey === current.draftKey && item.kind === "live")
-    const live = current.kind === "live" ? current : await waitForPromotion(current.draftKey).then((ready) => ready ? promoted() : undefined)
-    if (live?.kind !== "live") return false
+    const live = current.kind === "live" ? current : await waitForPromotion(current.key)
+    if (!live) return false
     try {
       const tuning = await settingsForSend(liveSettingsTarget(live))
       const refusal = refusedNarrowing(live.key, await modeSettled(live.key))
@@ -890,25 +888,21 @@ export const acp = {
     if (current.kind === "starting") {
       const requestId = messageRequestId(attachments)
       attachments = durableAttachments(attachments)
+      // The receipt can arrive while settings load. Follow that exact start even if its temporary row disappears.
+      const promotion = waitForPromotion(current.key)
       const tuning = current.deviceTuning ?? await settingsForSend(current.settingsTarget)
-      const deliver = (promoted: LiveAcpConversation) => {
-        updateAcpConversation(promoted.key, (conversation) => ({ ...conversation,
-          pendingPrompts: conversation.pendingPrompts?.filter((prompt) => prompt.id !== requestId),
-        }))
-        stagePrompt(promoted.key, { id: requestId, text, attachments,
-          bindingId: promoted.replyBindingId, delivery: { tuning } })
-        return sendTo(promoted.key, text, attachments, requestId, promoted.replyBindingId)
+      if (acpStore.get().conversations[current.key]?.kind === "starting") {
+        saveMessage({ kind: "queued", startId: current.key, requestId, text, attachments, tuning })
+        stagePrompt(current.key, { id: requestId, text, attachments, delivery: { tuning } })
       }
-      const promoted = Object.values(acpStore.get().conversations).find((item) => item.draftKey === current.draftKey && item.kind === "live")
-      if (promoted?.kind === "live") return deliver(promoted)
-      if (!acpStore.get().conversations[current.key]) return false
-      saveMessage({ kind: "queued", startId: current.key, requestId, text, attachments, tuning })
-      stagePrompt(current.key, { id: requestId, text, attachments, delivery: { tuning } })
-      return waitForPromotion(current.draftKey).then((ready) => {
-        const promoted = Object.values(acpStore.get().conversations).find((item) => item.draftKey === current.draftKey && item.kind === "live")
-        if (!ready || promoted?.kind !== "live") { settleMessage(requestId); return false }
-        return deliver(promoted)
-      })
+      const promoted = await promotion
+      if (!promoted) {
+        settleMessage(requestId)
+        return false
+      }
+      stagePrompt(promoted.key, { id: requestId, text, attachments,
+        bindingId: promoted.replyBindingId, delivery: { tuning } })
+      return sendTo(promoted.key, text, attachments, requestId, promoted.replyBindingId)
     }
     return sendTo(current.key, text, attachments, undefined, current.replyBindingId)
   },

@@ -26,6 +26,7 @@ import {
   removeAcpConversation,
   replaceAcpConversation,
   updateAcpConversation,
+  type LiveAcpConversation,
   type StartingAcpConversation,
 } from "@/state/acp-state"
 import { threadsStore } from "@/state/thread-store"
@@ -185,23 +186,30 @@ export function failStart(key: string): void {
   removeAcpConversation(key)
 }
 
-export function waitForPromotion(draftKey: string): Promise<boolean> {
-  return new Promise((resolve) => {
-    const check = () => {
-      const conversation = Object.values(acpStore.get().conversations).find(
-        (candidate) => candidate.draftKey === draftKey
-      )
-      if (conversation?.kind === "live") {
-        unsubscribe()
-        resolve(true)
-      } else if (!conversation) {
-        unsubscribe()
-        resolve(false)
-      }
-    }
-    const unsubscribe = acpStore.subscribe(check)
-    check()
-  })
+// Several live conversations can share a transcript's draft key. Only this start or its receipt can name the owner.
+const promotions = new Map<string, {
+  promise: Promise<LiveAcpConversation | undefined>
+  finish: (owner?: LiveAcpConversation) => void
+}>()
+
+export function waitForPromotion(key: string): Promise<LiveAcpConversation | undefined> {
+  const existing = promotions.get(key)
+  if (existing) return existing.promise
+  const { promise, resolve } = Promise.withResolvers<LiveAcpConversation | undefined>()
+  const finish = (owner?: LiveAcpConversation) => {
+    unsubscribe()
+    promotions.delete(key)
+    resolve(owner)
+  }
+  const check = () => {
+    const conversation = acpStore.get().conversations[key]
+    if (conversation?.kind === "starting") return
+    finish(conversation)
+  }
+  const unsubscribe = acpStore.subscribe(check)
+  promotions.set(key, { promise, finish })
+  check()
+  return promise
 }
 
 export async function launch(
@@ -347,10 +355,15 @@ export async function restorePendingStart(command: KeptStart): Promise<void> {
 function adoptStart(starting: StartingAcpConversation, snapshot: LiveSnapshot, input: LiveStartOptions): void {
   settleStartAccount(starting.harness, starting.key)
   const selected = acpStore.get().activeKey === starting.key
-  const pending = acpStore.get().conversations[starting.key]?.pendingPrompts
   const bindingId = input.resume
     ? snapshot.control?.bindings.find((binding) => binding.provider === starting.harness && binding.nativeId === input.resume)?.id
     : input.conversationId
+  // Another desk may already have converted a queued command in storage. Bind its staged row here too.
+  const pending = updateAcpConversation(starting.key, current =>
+    current.kind === "starting" && current.pendingPrompts?.length
+      ? { ...current, pendingPrompts: current.pendingPrompts.map(prompt => ({ ...prompt, bindingId })) }
+      : current
+  )?.pendingPrompts
   applyLiveSnapshot(snapshot, bindingId)
   updateAcpConversation(snapshot.session.id, (current) => ({ ...current, draftKey: starting.draftKey }))
   // Persist the winning target before acknowledging the start. A reload at any
@@ -370,6 +383,8 @@ function adoptStart(starting: StartingAcpConversation, snapshot: LiveSnapshot, i
   const held = acpStore.get().conversations[snapshot.session.id] ?? snapshot
   for (const prompt of pending ?? []) if (!holdsPrompt(held, prompt.id)) stagePrompt(snapshot.session.id, prompt)
   if (snapshot.session.id === starting.key) return
+  const owner = acpStore.get().conversations[snapshot.session.id]
+  if (owner?.kind === "live") promotions.get(starting.key)?.finish(owner)
   // The host named the start: the window shows the same conversation under its name, as its own bookkeeping, so an
   // ask the person made while it was out still stands.
   asWindow(() => {

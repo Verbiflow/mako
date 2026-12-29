@@ -54,6 +54,10 @@ rule too. A reload, a timeout, an owner reconnect and a snapshot missing the mes
 dispatch. An older outbox entry without proof of non-delivery needs a receipt as well. The transport follows this
 rule even when the operation carries a stable ID.
 
+Several Sessions can share the same transcript and composer draft. A reply, goal or review entered during
+startup waits for that specific start. If its receipt names another owner, queued replies follow that owner
+in order with their original request IDs, selected binding and settings.
+
 ### Waiting for another device
 
 A new text prompt can wait in the account once the other device is known to be offline and the call is known
