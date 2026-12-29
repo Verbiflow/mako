@@ -17,6 +17,7 @@ export const TidyProposalSchema = z.object({
   activity: z.number().int().nonnegative(),
   createdAt: z.number().int().nonnegative(),
   reason: z.enum(TIDY_REASONS),
+  notificationDelivery: z.enum(["inbox", "desktop", "silent"]).optional(),
 }).strict()
 
 /**

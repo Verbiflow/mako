@@ -1283,7 +1283,12 @@ export class CloudConversations {
         throw new Error("Waiting for this Thread’s current computer. Try again after the list updates.")
       // The local method verifies every Session still executes here, even when this listing has no row.
       if (!selected || (selected.runsOn.kind === "device" && selected.runsOn.deviceId === this.#device)) return { handled: false }
-      if (selected.runsOn.kind !== "device" && ThreadMarkChangeSchema.parse(args[2]).review) throw new Error("Review this Thread on its own device.")
+      const review = ThreadMarkChangeSchema.parse(args[2]).review
+      if (review) {
+        if (selected.runsOn.kind !== "device") throw new Error("Review this Thread on its own device.")
+        if (this.#list.quietSince(selected.runsOn.deviceId)) throw new Error("Review this Thread once its device is online.")
+        if (review.action !== "undo" && selected.tidy?.id !== review.id) throw new Error("Review this Thread’s latest suggestion.")
+      }
       const entry = await this.#current(this.#views.id(selected))
       const owner = listedOwner(selected)
       if (!entry?.summary || entry.finOf || entry.summary.threadId !== thread || entry.summary.sessionId !== selected.session ||

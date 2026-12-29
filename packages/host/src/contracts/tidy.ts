@@ -20,5 +20,5 @@ export interface TidyCandidate {
 
 export interface TidyDecisions {
   candidates(): TidyCandidate[]
-  suggest(candidate: TidyCandidate, reason: string): TidyProposal | undefined
+  suggest(candidate: TidyCandidate, reason: string, notificationDelivery?: TidyProposal["notificationDelivery"]): TidyProposal | undefined
 }

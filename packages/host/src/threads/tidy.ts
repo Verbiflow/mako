@@ -87,14 +87,14 @@ export function tidyDecisions({ threads, live, native, emit }: Sources): Owner {
       }
       return results
     },
-    suggest(item, reason) {
+    suggest(item, reason, notificationDelivery) {
       const { store } = threads
       const explanation = TIDY_REASONS.find(text => text === reason)
       if (!store?.writable || store.self.kind !== "device" || !explanation) return
       const id = ThreadIdSchema.parse(item.thread)
       const fresh = candidate(store, id)
       if (!fresh || fresh.stamp !== item.stamp) return
-      const entry = store.propose(id, fresh.stamp, fresh.activity, explanation)
+      const entry = store.propose(id, fresh.stamp, fresh.activity, explanation, notificationDelivery)
       if (entry) emit({ type: "thread-marks", marks: [entry] })
       return entry?.tidy
     },

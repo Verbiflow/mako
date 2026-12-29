@@ -3483,6 +3483,9 @@ test("a quiet device's rows are listed as it left them, but none at work or wait
   const shown = (each: ListedSession) => router.summaries().find((summary) => summary.session.id === each.conversation)
   const states = () => [working, waiting, failed, inCloud].map((each) => [shown(each)?.session.status, shown(each)?.waitingOn])
   await until("the list read and listed here", () => shown(working)?.elsewhere === "Studio")
+  const review = { review: { id: randomUUID(), action: "approve" } }
+  await assert.rejects(router.route("mako:thread-mark", [randomUUID(), working.thread, review]), /online/)
+  await assert.rejects(router.route("mako:thread-mark", [randomUUID(), inCloud.thread, review]), /own device/)
   assert.deepEqual(states(), [["ready", undefined], ["ready", undefined], ["failed", undefined], ["running", undefined]], "nothing on the quiet Studio shown at work or asking; the cloud machine's is")
   assert.deepEqual([working, failed, inCloud].map((each) => shown(each)?.quietSince), [Date.parse(since), Date.parse(since), undefined], "and when the Studio was last heard from, for the rail to say")
 

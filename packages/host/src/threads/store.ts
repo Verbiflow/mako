@@ -3228,14 +3228,14 @@ export class ThreadStore {
     return canSuggest(readTidy(text => this.sql(text), thread), stamp, this.now())
   }
 
-  propose(thread: ThreadId, stamp: string, activity: number, reason: TidyProposal["reason"]): ThreadMarkEntry | undefined {
+  propose(thread: ThreadId, stamp: string, activity: number, reason: TidyProposal["reason"], notificationDelivery?: TidyProposal["notificationDelivery"]): ThreadMarkEntry | undefined {
     return this.write(() => {
       const mark = this.markEntry(thread)
       if (this.self.kind !== "device" || mark?.thread !== thread || mark.status || mark.unreadAt !== null ||
           !this.canSuggest(thread, stamp)) return
       const at = this.now()
       this.sql("INSERT OR IGNORE INTO thread_marks (thread_id, updated_at) VALUES (?, ?)").run(thread, at)
-      const proposal = { id: randomUUID(), thread, activity, reason, createdAt: at }
+      const proposal = { id: randomUUID(), thread, activity, reason, createdAt: at, ...(notificationDelivery && { notificationDelivery }) }
       saveTidy(text => this.sql(text), { proposal, stamp, decision: "pending", doneAt: null, at })
       return { ...mark, tidy: proposal }
     })
