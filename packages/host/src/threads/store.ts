@@ -332,6 +332,7 @@ const WaitStartSchema = z.lazy(() => z.object({
   jobs: JsonText.pipe(z.array(z.object({ job: z.string(), device: z.string().optional() }))),
   answer: JsonText.pipe(z.object({ outcome: z.literal("already-done"), met: z.array(z.string()), next: z.string() })).nullable(),
 }))
+const DoneRequestSchema = z.uuidv4()
 const MarkReceipt = z.lazy(() => z.object({ thread: ThreadIdSchema }))
 const ArrivedOwnersSchema = z.lazy(() => JsonText.pipe(z.tuple([z.number().int(), z.string()])))
 const ArrivedHandoffSchema = z.lazy(() => JsonText.pipe(HandoffSchema))
@@ -5941,7 +5942,7 @@ function markEntry(thread: string, row: z.infer<typeof MarkRowSchema>): ThreadMa
     status: status.success ? status.data : null,
     statusAt: status.success ? row.status_at : null,
     // Older hosts read an unfamiliar author as the person. Replacing the status always clears the request too.
-    ...(row.status === "done" && row.status_by?.startsWith("person:") && { doneRequest: z.uuidv4().parse(row.status_by.slice(7)) }),
+    ...(row.status === "done" && row.status_by?.startsWith("person:") && { doneRequest: DoneRequestSchema.parse(row.status_by.slice(7)) }),
     by: status.success ? (row.status_by === "pull" || row.status_by === "issue" ? row.status_by : "person") : null,
     unreadAt: row.unread_at,
   }
