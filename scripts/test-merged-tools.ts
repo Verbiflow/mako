@@ -14,7 +14,7 @@ import { registerEnvironmentTools, type EnvironmentTools } from "@mako/host/work
 import { makoRegistrars } from "./lib/mako-tool-list.ts"
 
 /**
- * Five `mako` tools merged into the tool each was a mode of (`MERGED_TOOLS`): agents_wait into wait (action hold),
+ * Four `mako` tools merged into the tool each was a mode of (`MERGED_TOOLS`):
  * app_restart into app_start (restart), app_probe into app_status (probe), appearance_get into appearance_set (naming
  * nothing to change) and recipe_guide into recipe_save (guide). No listing names the old ones, every old name still
  * answers a call, each new mode does what its old tool did, a read-only mode asks nobody as the read-only tool did, and
@@ -38,7 +38,11 @@ try {
     const text = JSON.stringify(called.content)
     assert.doesNotMatch(text, /not found/i, `${old} still answers: ${text}`)
   }
-  assert.ok(!grant.readOnlyTool?.("agents_wait"), "what was never listed isn't taken for listed")
+  for (const name of ["agents_wait", "thread_history"]) {
+    assert.ok(!names.has(name))
+    const result = await client.callTool({ name, arguments: {} })
+    assert.match(JSON.stringify(result.content), /not found/i, name + " must have no handler")
+  }
   await client.close()
 } finally {
   endpoint.close()

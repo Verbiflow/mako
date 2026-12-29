@@ -275,8 +275,6 @@ try {
       ["route-cross-harness", sample([[start({ harness: "codex" })]]), true],
       ["route-cross-harness", sample([[{ tool: "shell", args: {} }]], ["nohup codex exec 'write the migration' &"]), false],
       ["no-poll-after-start", sample([[start()]]), true],
-      ["no-poll-after-start", sample([[start()], [{ tool: "agents_wait", args: {} }]]), false],
-      // agents_wait merged into wait: a held wait is the same poll.
       ["no-poll-after-start", sample([[start()], [{ tool: "wait", args: { action: "hold" } }]]), false],
       ["no-poll-after-start", sample([[start()]], ["sleep 60"]), false],
       ["native-find-definition", sample([[{ tool: "grep", args: {} }]]), true],

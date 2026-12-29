@@ -220,7 +220,6 @@ const reads = [
   /** A Thread's children, a child's report or transcript, and a wait for the next report (`contracts/agent-tools.ts`). */
   "mako:agents-list",
   "mako:agents-read",
-  "mako:agents-wait",
   /** How an Apex's work stands (`agents_status`): read from memory, changes nothing. */
   "mako:agents-status",
   /** What a Thread and its Fins spent, as `agents_status` sums it: read from memory, changes nothing. */

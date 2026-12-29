@@ -7,12 +7,10 @@ import { z } from "zod"
  * listing pays for one tool, not two. The names go at `MERGED_TOOLS_KEPT_UNTIL_LINK`.
  */
 export const MERGED_TOOLS: ReadonlyMap<string, { into: string; as: string }> = new Map([
-  ["agents_wait", { into: "wait", as: "wait with action hold" }],
   ["app_restart", { into: "app_start", as: "app_start with restart true" }],
   ["app_probe", { into: "app_status", as: "app_status with probe true" }],
   ["appearance_get", { into: "appearance_set", as: "appearance_set naming nothing to change" }],
   ["recipe_guide", { into: "recipe_save", as: "recipe_save with guide" }],
-  ["thread_history", { into: "thread_read", as: "thread_search with its query, thread_read for every other action" }],
 ])
 
 /**

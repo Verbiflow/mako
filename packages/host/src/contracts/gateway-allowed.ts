@@ -238,7 +238,6 @@ const ALLOWED: readonly string[] = [
   // A Thread's agent on a cloud machine calls the tools of the host that holds its Thread, as its agent (`machineCall`:
   // a machine is never the person at these doors), and the person's own device calls them as the person.
   "mako:agents-report",
-  "mako:agents-wait",
   "mako:agents-status",
   "mako:agents-link",
   "mako:agents-settle",
