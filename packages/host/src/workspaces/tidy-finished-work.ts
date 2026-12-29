@@ -171,7 +171,7 @@ export async function reviewFinishedWork<T extends ReviewTarget>(input: ReviewIn
     if (!input.idle()) break
     reads++
     // Pending and dismissed rows stay out of candidates. A snoozed proposal may return unchanged.
-    if (typeof prior === "number") {
+    if (prior === 0 || prior === 1 || prior === 2) {
       propose(row, prior)
       continue
     }
