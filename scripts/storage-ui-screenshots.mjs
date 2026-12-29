@@ -68,7 +68,7 @@ try {
     await shot(`storage-family-${theme}.png`, `theme=${theme}&open`, (text) => {
       assert.match(text, /phone-open-2 .*a Thread above it is still open.*queue-rules/)
     })
-    await shot(`storage-confirm-${theme}.png`, `theme=${theme}&confirm`, (text) => {
+    await shot(`storage-confirm-${theme}.png`, `theme=${theme}&narrow&confirm`, (text) => {
       assert.match(text, /2 checkpoints .*6\.2 GB estimated .*This can’t be undone.*Cancel .*Remove checkpoints/)
     })
     await shot(`disk-budget-storage-freed-${theme}.png`, `theme=${theme}&free`, (text) => {

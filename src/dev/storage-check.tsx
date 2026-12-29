@@ -44,7 +44,7 @@ if (root)
   createRoot(root).render(
     <TooltipProvider>
       <div className="min-h-screen bg-background p-6 text-foreground">
-        <div className="max-w-[720px]" data-fixture-storage>
+        <div className={search.has("narrow") ? "max-w-[320px]" : "max-w-[720px]"} data-fixture-storage>
           <StorageSection />
         </div>
       </div>
