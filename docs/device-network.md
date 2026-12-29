@@ -765,7 +765,8 @@ Opening or revealing one of its files opens the copy here (`CloudFollow.here`).
   capture reads it, so a later move out carries the cloud's uncommitted edit, and what's typed over it here, under the
   name the cloud used. It decides only while the checkout is still what it describes. Once the index has changed one of
   the names, the file was put back or renamed, or one of two folders held as one is gone, that part is over for good
-  (`mako-shared-names-retired.json`), and what's typed next is of the file that was put there. A restore, reset, stash or
+  (`mako-shared-names-retired.json`), and what's typed next goes under the name Git's own `add --all` gives it, which
+  may be the other one of the pair (a `git restore A.txt`, then an edit, leaves as `a.txt`). A restore, reset, stash or
   switch shows without a capture to see it: Git writes beside an index entry when it last found the disk holding its
   text. Only a file put back by hand and edited again with neither Git nor a capture between can't be told from an edit.
   The texts it names are held from Git's clean-up by a ref of the worktree's own.
