@@ -625,6 +625,15 @@ export class DeviceTrustHost {
       this.#live.get(own.id)?.device === own.device && this.#live.get(key)?.device === device
   }
 
+  /** Project mail needs standing permission in addition to a signed request. */
+  projectDevice(device: string, thread: string): string | undefined {
+    if (this.#state.unpaired.includes(device) || !this.#state.paired.some(row => row.device === device)) return
+    for (const key of this.#live.values()) {
+      if (key.device === device) return this.deviceToolCaller(device, key.id, thread)
+    }
+    return undefined
+  }
+
   cloudToolAllowed({ thread, apex, key }: CloudTool): boolean {
     return this.#live.has(key) && !this.#denied({ thread, apex })
   }

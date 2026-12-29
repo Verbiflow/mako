@@ -46,7 +46,7 @@ export class ProjectCoordinationStore {
     return this.access(threadId, ProjectChangeSchema.parse(change), { destination, permits })
   }
 
-  private async access(threadId: string, change?: ProjectChange, test?: { destination: string; permits(): boolean }): Promise<ProjectCoordination> {
+  async membership(threadId: string) {
     const owner = this.source.owner()
     const listed = this.source.listed(owner)
     const own = listed.find(row => row.threadId === threadId)
@@ -65,6 +65,11 @@ export class ProjectCoordinationStore {
         throw new Error("Reopen a Thread in one project.")
       return rows.filter(row => !outside.has(row.threadId))
     }
+    return { owner, projectId, current }
+  }
+
+  private async access(threadId: string, change?: ProjectChange, test?: { destination: string; permits(): boolean }): Promise<ProjectCoordination> {
+    const { owner, projectId, current } = await this.membership(threadId)
     let rows = current()
     if (change) checkText(change)
     let queue

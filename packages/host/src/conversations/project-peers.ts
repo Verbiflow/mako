@@ -20,8 +20,8 @@ export interface PeerView {
 
 export interface PeerAuthority {
   link?: {
-    members(grant: PeerGrant, direction: "from" | "to", current: () => boolean, view: PeerView, only?: ReadonlySet<string>): Promise<Map<string, string>>
-    send(grant: PeerGrant, input: PeerMessage, current: () => boolean): Promise<string>
+    members(grant: PeerGrant, direction: "from" | "to", current: () => boolean, view: PeerView, only?: ReadonlySet<string>, verified?: (thread: string, enrollment: string) => void): Promise<Map<string, string>>
+    send(grant: PeerGrant, input: PeerMessage, current: () => boolean, recipient?: string): Promise<string>
   }
   caller(): PeerGrant | undefined
   read(threadId: string): Promise<PeerView>
@@ -63,6 +63,8 @@ const row = z.lazy(() => z.object({ id: z.string(), sender: z.string(), topic: z
 const retiredPrefix = z.string().regex(/^[0-9a-f]{32}$/).optional()
 const pageSize = 50
 const unreadLimit = 1024
+// Progress alone must leave space for changed evidence, blockers and their resolution.
+const urgentSlots = 24
 const receiptsPerEvent = 32
 const mailboxBytes = 64 * 1024 * 1024
 
@@ -136,21 +138,21 @@ export class ProjectPeers {
         ? db.prepare("SELECT 1 FROM receipt WHERE event=? LIMIT 1 OFFSET ?").get(previous.seq, receiptsPerEvent - 1)
         : db.prepare(`SELECT 1 FROM mail WHERE project=? AND recipient=? AND seq>coalesce(
             (SELECT through FROM checkpoint WHERE project=? AND recipient=?),0) LIMIT 1 OFFSET ?`)
-          .get(project, to, project, to, unreadLimit - 1)
+          .get(project, to, project, to, unreadLimit - (kind === "progress" ? urgentSlots : 0) - 1)
       if (full && same && db.prepare("SELECT 1 FROM acknowledged WHERE seq=?").get(previous.seq))
         return this.#retire()
       if (full) {
         db.exec("ROLLBACK")
         return "full"
       }
-      if (db.prepare("SELECT 1 FROM receipt WHERE project=? AND sender=? LIMIT 1 OFFSET 4095").get(project, self))
+      if (db.prepare("SELECT 1 FROM receipt WHERE project=? AND sender=? LIMIT 1 OFFSET ?").get(project, self, 4095 - (kind === "progress" ? urgentSlots : 0)))
         return this.#retire()
       db.exec("SAVEPOINT admission")
       const event = same ? previous.seq : db.prepare("INSERT INTO mail(id,project,sender,recipient,topic,kind,body) VALUES(?,?,?,?,?,?,?)")
         .run(randomUUID(), project, self, to, topic, kind, text).lastInsertRowid
       db.prepare("INSERT INTO receipt VALUES(?,?,?,?)").run(project, self, clientKey, event)
       // Include index splits in the budget. Checkpoints can still advance after admission stops.
-      if (db.prepare("SELECT 1 FROM pragma_page_count(), pragma_page_size(), pragma_freelist_count() WHERE (page_count - freelist_count) * page_size > ?").get(mailboxBytes)) {
+      if (db.prepare("SELECT 1 FROM pragma_page_count(), pragma_page_size(), pragma_freelist_count() WHERE (page_count - freelist_count) * page_size > ?").get(mailboxBytes - (kind === "progress" ? 2 * 1024 * 1024 : 0))) {
         db.exec("ROLLBACK TO admission")
         return this.#retire()
       }
@@ -250,14 +252,17 @@ export function registerProjectPeers(server: McpServer, mailbox: ProjectPeers, a
     const link = authority.link
     const page = inbox && link ? mailbox.page(peerScope(grant, view), inbox.after) : undefined
     const only = input ? new Set([input.to]) : direction === "to" ? page?.senders ?? new Set<string>() : undefined
-    const linked = await link?.members(grant, direction, current, view, only)
+    let recipient: string | undefined
+    const linked = await link?.members(grant, direction, current, view, only, (thread, enrollment) => {
+      if (thread === input?.to) recipient = enrollment
+    })
     if (!current()) return refused
     const threads = (linked ? Array.from(linked, ([threadId, title]) => ({ threadId, title })) : view.threads).filter(({ threadId }) => threadId === self || (direction === "from"
       ? authority.canContact(self, threadId) : authority.canContact(threadId, self)))
     const scope = peerScope(grant, { ...view, threads })
     if (!scope.members.has(self)) return refused
     if (input && link && scope.members.has(input.to) && !view.threads.some(row => row.threadId === input.to)) {
-      const result = await link.send(grant, input, current)
+      const result = await link.send(grant, input, current, recipient)
       return { content: [{ type: "text" as const, text: JSON.stringify(current() ? result : "unknown") }] }
     }
     return { content: [{ type: "text" as const, text: JSON.stringify(page ? page.visible(scope.members) : run(scope)) }] }
@@ -276,7 +281,7 @@ export function registerProjectPeers(server: McpServer, mailbox: ProjectPeers, a
     return { peers: found.slice(0, pageSize), next: found.length > pageSize ? found[pageSize - 1].id : undefined }
   }))
   server.registerTool("project_send", {
-    description: "Send evidence or a blocker to one project peer. Never retry an unknown outcome automatically. Keep clientKey for an authorized exact retry. On retired:<prefix>, never rekey an old send. Begin new client keys with <prefix> followed by a colon. Stores without waking. Report decisions and results to your own parent.",
+    description: "Send evidence or a blocker to one project peer. Stop on full or too_large and report to your parent. Never retry an unknown outcome automatically. Keep clientKey for an authorized exact retry. On retired:<prefix>, never rekey an old send. Begin new client keys with <prefix> followed by a colon. Stores without waking. Report decisions and results to your own parent.",
     inputSchema: peerMessage,
   }, input => answer("from", scope => mailbox.send(scope, input), input))
   server.registerTool("project_inbox", {

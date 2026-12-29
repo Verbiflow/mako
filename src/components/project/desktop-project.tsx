@@ -1,3 +1,5 @@
+import { ProjectMail } from "./project-mail"
+import { canManageProjectMail } from "@/state/project-coordination"
 import { useCloudAccount } from "@/state/cloud-account"
 import { ProjectRules } from "./project-record"
 import { threadName } from "@mako/host/contracts/thread-names"
@@ -56,6 +58,7 @@ function Project({ project }: { project: ProjectPage }) {
     }}
     onNew={() => void actions.newConversationIn(inboxView.beginOpen(), project.cwd, project.remote ? "remote" : "rail")}
   >
+    {!project.remote && anchor && canManageProjectMail() && <ProjectMail key={JSON.stringify([account, anchor])} anchor={anchor} />}
     {!project.remote && <ProjectRules key={account} folder={project.cwd} onThread={open} />}
   </ProjectView>
 }
