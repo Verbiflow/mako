@@ -1022,6 +1022,8 @@ export class SessionPublisher {
   #current: SessionLink | undefined
   /** The link the last report went out on: a link not reported on yet is told every row. */
   #reportedLink: RuntimeLink | undefined
+  /** Only the latest revision missed while unpublished. Before the first batch there is no revision to report. */
+  readonly #missed = new Map<string, RuntimeEvent | undefined>()
   /** What the gateway said is watched on `link`, and the live form each one's watchers read where that's above 1. */
   #watching: { link: RuntimeLink; conversations: ReadonlySet<string>; forms: Readonly<Record<string, LiveForm>> } | undefined
   #dirty = true
@@ -1451,6 +1453,11 @@ export class SessionPublisher {
     // Under review, a full list names the rows the account holds for Sessions this host can't vouch for, so it leaves
     // them as they are (`standingRows`). Without the account's list it can't, and an owned set would erase them.
     const publication = this.#publication?.()
+    // A conversation can be published after its last batch. Use this report's publication without another read.
+    for (const [id, notice] of this.#missed) {
+      if (notice && (this.#watched(id) || this.#direct?.watches(id)) && (!publication || publication.conversations.has(id)))
+        this.#deliver(id, notice)
+    }
     const held = publication?.review ? this.#held?.() : undefined
     const stuck = publication?.review ? stuckAtWork(held, rows, this.#withdrawn) : []
     const standing = publication?.unvouched && standingRows(held, rows, publication.unvouched, stuck)
@@ -1608,7 +1615,7 @@ export class SessionPublisher {
     sink?.from({
       head: (conversation) => this.#kept.head(conversation),
       open: (conversation) => this.#kept.open(conversation),
-      since: (conversation, after, reads) => this.#kept.since(conversation, after, reads),
+      since: (conversation, after, reads) => this.published(conversation) ? this.#kept.since(conversation, after, reads) : undefined,
       unwatched: (conversation) => this.#keepFor(conversation),
     })
     // Direct routes stopped (or another listener took over): what was numbered and kept only for their watchers goes.
@@ -1620,7 +1627,10 @@ export class SessionPublisher {
    * watching it, nothing once it's watched nowhere. A follower further back reads it again.
    */
   #keepFor(conversation: string): void {
-    if (!this.#watchedAnywhere(conversation)) return this.#kept.drop(conversation)
+    if (!this.#watchedAnywhere(conversation)) {
+      this.#missed.delete(conversation)
+      return this.#kept.drop(conversation)
+    }
     this.#kept.bound(conversation, this.#keptBound(conversation))
     // Watched through the gateway alone, by watchers that all read a newer form than the whole one: the whole lines
     // kept for one that read only it go. A direct watcher may still read only it (its form isn't said here): they stay
@@ -1660,15 +1670,19 @@ export class SessionPublisher {
    */
   watch(link: RuntimeLink, conversations: readonly string[], after?: Readonly<Record<string, number>>, forms: Readonly<Record<string, LiveForm>> = {}): void {
     if (this.#closed) return
+    // A watcher that joined before publication has no baseline. Keep the subscription and start it with a reread.
     const publication = this.#publication?.()
-    if (publication) conversations = conversations.filter(id => publication.conversations.has(id))
+    const asked = new Set(conversations)
+    for (const id of this.#missed.keys()) if (!asked.has(id) && !this.#direct?.watches(id)) this.#missed.delete(id)
     const before = this.#watching?.link === link ? this.#watching.forms : {}
     for (const conversation of conversations) {
+      if (publication && !publication.conversations.has(conversation) && !this.#missed.has(conversation))
+        this.#missed.set(conversation, undefined)
       const form = forms[conversation] ?? WHOLE_LIVE_FORM
       const was = before[conversation] ?? WHOLE_LIVE_FORM
       if (form !== was) hostLog("sync", "a watched conversation's watchers read another live form; its updates go in it from now", { conversation, form, was })
     }
-    this.#watching = { link, conversations: new Set(conversations), forms }
+    this.#watching = { link, conversations: asked, forms }
     for (const conversation of this.#kept.conversations()) this.#keepFor(conversation)
     if (after) {
       // What the gateway relayed may be numbered past this host's numbers (`KeptUpdates.relayed`): they go on above it.
@@ -1693,7 +1707,7 @@ export class SessionPublisher {
     // Older gateways would keep a normal live frame. Send none: the preview keeps polling until real delivery proves
     // the hint path. Passing state takes neither the host's n nor a gateway tail slot, including the ready handshake.
     const gateway = current && current.served.version >= EPHEMERAL_LIVE_VERSION ? current : undefined
-    if (!gateway && !direct) return
+    if ((!gateway && !direct) || !this.published(hint.conversationId)) return
     const line = gatewayEventLine("event", { type: hint.type, conversation: hint.conversationId, payload: JSON.stringify(hint) })
     if (line.fit !== "whole") return
     direct?.ephemeral(hint.conversationId, line.text)
@@ -1707,22 +1721,34 @@ export class SessionPublisher {
     if (!said || !current || said.link !== current.link || this.#watching?.link !== current.link) return
     this.#after = undefined
     for (const [conversation, last] of Object.entries(said.after)) {
-      const kept = this.#watching.conversations.has(conversation) ? this.#kept.after(conversation, last) : undefined
+      if (!this.#watching.conversations.has(conversation)) continue
+      const pending = this.#missed.get(conversation)
+      if (pending) {
+        if (this.published(conversation)) this.#deliver(conversation, pending)
+        continue
+      }
+      const kept = this.#kept.after(conversation, last)
       if (!kept) continue
       // Kept still, past what the gateway relayed: a direct watcher further back is resumed from it.
       const { missed } = kept
       if (!missed.length) continue
+      const published = this.published(conversation)
       const reads = linkLiveForm(this.#formOf(conversation), current.served.version)
-      if (kept.gone || missed.some((update) => !servedFor(update, reads))) {
+      if (!published || kept.gone || missed.some((update) => !servedFor(update, reads))) {
         // More went by than was kept, or some was kept only in a form its watchers don't read (as only direct watchers
         // read it): its watchers read the conversation again rather than miss part of it, at its newest batch, kept or
         // given up, whatever went after it (a move's steps). Where only steps went by, there's nothing to read again:
         // the steps still kept go again, below, so a move's progress shows where it stands.
         const head = kept.batch === undefined ? null : readEventLine(kept.batch)
         const notice = head?.type === "live-batch" ? historyChangedNotice({ type: head.type, conversation: head.conversation, payload: head.payload }) : null
+        if (!published) {
+          if (notice) this.#missed.set(conversation, notice)
+          continue
+        }
         const line = notice && gatewayEventLine("event", notice)
         if (line && line.fit !== "too-large") {
           current.served.live(conversation, Payload.encoded(line.text), { n: missed.at(-1)!.n })
+          this.#missed.delete(conversation)
           this.#notices += 1
           hostLog("sync", "a watched conversation missed more than was kept on a new link; its watchers read it again", { conversation, missed: missed.length })
           continue
@@ -1743,7 +1769,8 @@ export class SessionPublisher {
   readings(): OwnerReading {
     const watching = this.#watching
     const version = this.#current?.served.version ?? 0
-    const forms = watching ? [...watching.conversations].map((conversation) => linkLiveForm(this.#formOf(conversation), version)) : []
+    const publication = watching && this.#publication?.()
+    const forms = watching ? [...watching.conversations].filter(id => !publication || publication.conversations.has(id)).map((conversation) => linkLiveForm(this.#formOf(conversation), version)) : []
     const compact = forms.filter((form) => form >= COMPACT_LIVE_FORM).length
     const patched = forms.filter((form) => form >= BASE_PATCH_LIVE_FORM).length
     return { watched: forms.length, compact, patched, negotiated: version >= COMPACT_LIVE_VERSION, resent: this.#resent, notices: this.#notices }
@@ -1781,8 +1808,21 @@ export class SessionPublisher {
     // that's the one up.
     if (this.#passed(conversation)) return
     // A direct watch or a subscription from before an account change is not a history grant.
-    if (event.type === "live-batch" && this.#publication && !this.#publication().conversations.has(conversation)) return this.#kept.skip(conversation)
-    const line = gatewayEventLine(channel, event)
+    if (!this.published(conversation)) {
+      const notice = historyChangedNotice(event)
+      if (notice) this.#missed.set(conversation, notice)
+      return this.#kept.skip(conversation)
+    }
+    this.#deliver(conversation, event)
+  }
+
+  /** Keep the notice itself so a reconnect sees the same gap as a watcher on the current link. */
+  #deliver(conversation: string, event: RuntimeEvent): void {
+    if (event.type === "live-batch" && this.#missed.has(conversation)) {
+      if (this.#missed.get(conversation) !== event) event = historyChangedNotice(event) ?? event
+      this.#missed.delete(conversation)
+    }
+    const line = gatewayEventLine("event", event)
     if (line.fit === "too-large") {
       this.#kept.skip(conversation)
       return hostWarn("sessions", "a watched conversation's event too large for the gateway wasn't sent", { conversation, type: line.type, bytes: line.bytes })
@@ -1854,12 +1894,18 @@ export class SessionPublisher {
     this.#sawBatch(event.batch.id, event.batch.trace)
     // Nobody watches it: numbered, and encoded for nobody.
     if (this.#passed(event.batch.id)) return
-    const published = event.batch.control?.questions || event.batch.nativeAgents ? this.#publication?.() : undefined
-    const batch = published ? publishedWork(event.batch, published) : event.batch
-    const compact = published && event.compact ? publishedWork(event.compact, published) : event.compact
+    const published = this.#publication?.()
+    if (published && !published.conversations.has(event.batch.id)) {
+      const { id, revision, epoch } = event.batch
+      this.#missed.set(id, encodeRuntimeEvent({ type: "live-batch", batch: { id, revision, epoch, updates: [], historyChanged: true } }))
+      return this.#kept.skip(id)
+    }
+    const filter = event.batch.control?.questions || event.batch.nativeAgents ? published : undefined
+    const batch = filter ? publishedWork(event.batch, filter) : event.batch
+    const compact = filter && event.compact ? publishedWork(event.compact, filter) : event.compact
     // A roster's change is read against the roster a reader holds, so it goes only where nothing of the batch was left out.
     const outgoing = batch === event.batch && compact === event.compact ? event : { type: event.type, batch, compact }
-    this.event("event", encodeRuntimeEvent(outgoing))
+    this.#deliver(event.batch.id, encodeRuntimeEvent(outgoing))
   }
 
   /**
@@ -1971,7 +2017,7 @@ export class SessionPublisher {
     this.#threadPassing?.(routed)
     const current = this.#watched(conversation)
     const direct = this.#direct?.watches(conversation) ? this.#direct : undefined
-    if (!current && !direct) return
+    if ((!current && !direct) || !this.published(conversation)) return
     const line = gatewayEventLine("event", routed)
     if (line.fit !== "whole") return
     direct?.ephemeral(conversation, line.text)
