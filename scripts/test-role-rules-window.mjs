@@ -150,8 +150,7 @@ async function checkWindow() {
     const labels = await evaluate(`[...document.querySelectorAll("[data-role-rules] label")].map((label) => label.innerText)`)
     assert.deepEqual(labels, ["For every Fin", "For every Thread that starts Fins", "For every Apex"])
     assert.equal(await evaluate(`document.querySelector(${JSON.stringify(field("forFins"))}).placeholder`), "Run the tests you touch before you report")
-    const below = await evaluate(`document.querySelector("[aria-label='Your rules for Fins']").compareDocumentPosition(document.querySelector("[data-role-rules]")) & Node.DOCUMENT_POSITION_FOLLOWING`)
-    assert.ok(below, "the fields sit under the model rules")
+    assert.equal(await evaluate('document.querySelectorAll("#account-rules [data-role-rules]").length'), 3)
 
     /* Typed and saved on blur, as a rule saves. */
     await focusField("forFins")

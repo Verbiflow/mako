@@ -42,7 +42,7 @@ function byAction(left: McpSignIn, right: McpSignIn): number {
 }
 
 /**
- * Settings › Integrations: every server a harness couldn't start, each with the one thing that fixes it (its sign-in, or its
+ * Settings › Tools & MCP: every server a harness couldn't start, each with the one thing that fixes it (its sign-in, or its
  * entry below), and quietly those it couldn't reach. A line goes once it's fixed.
  */
 export function McpSignInsList() {
@@ -68,7 +68,7 @@ export function McpSignInsList() {
 
 /**
  * Above the rail's footer while a server needs the person: the first with the one thing that fixes it (its sign-in,
- * else Settings › Integrations), the rest one press away in Settings › Integrations. Said here once, not in every conversation that
+ * else Settings › Tools & MCP), the rest one press away in Settings › Tools & MCP. Said here once, not in every conversation that
  * starts. A server that only couldn't be reached is Settings' alone.
  */
 export function McpSignInRailLine({ className }: { className?: string }) {
@@ -84,7 +84,7 @@ export function McpSignInRailLine({ className }: { className?: string }) {
         <>
           <span className="min-w-0 flex-1 truncate" title={serverLine(first)}>{first.server} didn't start</span>
           <button type="button" data-mcp-open-settings={first.server} onClick={openMcpSettings} className={ACTION}>
-            Open Settings › Integrations
+            Open Settings › Tools & MCP
           </button>
         </>
       ) : (

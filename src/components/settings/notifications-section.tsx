@@ -165,7 +165,7 @@ export function NotificationsSection() {
           }}>Manage automations</Action>
         </SettingRow>
         <SettingRow title="Tell me when" anchor="tell-me-when" description="A turn finished in a Thread you weren't watching, an approval or a question waiting, a run that failed (only as a banner; its error shows in the Thread)">
-          <div role="group" aria-label="Tell me when" className="flex shrink-0 items-center gap-1">
+          <div role="group" aria-label="Tell me when" className="flex shrink-0 items-center gap-1 max-lg:flex-col max-lg:items-start">
             {([
               ["notifyReady", "An answer is ready", ready],
               ["notifyAsk", "An agent needs me", ask],

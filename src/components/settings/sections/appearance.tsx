@@ -11,6 +11,7 @@ export const section = {
   rows: [
     { title: "Theme", keywords: ["palette", "colour", "color", "accent", "look", "theme", "background", "wallpaper", "engraving", "ocean", "animated", "sidebar", "title bar", "glass", "translucent", "transparent", "solid", "customize"] },
     { title: "Mode", keywords: ["dark", "light", "system", "auto", "mode"] },
+    { title: "Chat style", shortcut: "Chat style", keywords: ["reader", "console"] },
     { title: "Show reasoning", keywords: ["thinking", "reasoning", "chain of thought"] },
     { title: "Compact tool calls", keywords: ["compact", "dense", "tool calls", "tool output", "commands"] },
   ],

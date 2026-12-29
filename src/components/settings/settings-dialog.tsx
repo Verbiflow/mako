@@ -11,22 +11,48 @@ import { section as usage } from "@/components/settings/sections/usage"
 import { section as appearance } from "@/components/settings/sections/appearance"
 import { section as keyboard } from "@/components/settings/sections/keyboard"
 import { section as account } from "@/components/settings/sections/account"
-import { generalPage, integrationsPage, maintenancePage, modelsPage, projectsPage, rulesPage } from "@/components/settings/sections/pages"
+import { section as rules } from "./sections/memory"
+import { section as tools } from "./sections/tools"
+import { section as projects } from "./sections/projects"
+import { section as git } from "./sections/git"
+import { section as storage } from "./sections/storage"
+import { generalPage, integrationsPage, maintenancePage, modelsPage, skillsPage } from "@/components/settings/sections/pages"
 import { WindowBackdrop } from "@/components/ui/window-backdrop"
 
 const SECTIONS: readonly SettingsSection[] = [
   agents,
   modelsPage,
   usage,
-  rulesPage,
+  rules,
+  skillsPage,
+  tools,
   generalPage,
   appearance,
   keyboard,
-  projectsPage,
+  projects,
+  git,
   integrationsPage,
   account,
+  storage,
   maintenancePage,
 ]
+
+// Bare links to former pages open the controls they named, even when those sit below another section.
+const anchors = new Map([
+  ["fins", "fins"], ["notifications", "notifications"], ["transcript", "conversation"],
+  ["native-authoring", "hooks-and-commands"], ["history", "earlier-versions"],
+  ["simulators", "simulators"], ["api", "api-keys"], ["api-keys", "api-keys"],
+  ["cloud-access", "cloud-access"], ["plugins", "ui-extensions"], ["storage", "storage"],
+  ["diagnostics", "diagnostics"], ["worktrees", "worktrees"], ["commits", "commit-messages"],
+  ["privacy", "send-mako"], ["editor", "open-files-with"],
+])
+
+function settingTarget(link: string) {
+  const anchor = link.split("#")[1] ?? anchors.get(link)
+  if (anchor === "skills-and-hooks") return "skills"
+  if (anchor === "rules-and-memory" || anchor === "git" || anchor === "projects") return undefined
+  return anchor
+}
 
 /** Every section, in the nav's order: what the palette lists of Settings (`useSettingsItems`). */
 export const SETTINGS_SECTIONS: readonly SettingsSection[] = SECTIONS
@@ -55,13 +81,15 @@ export function SettingsDialog({
   const searchRef = useRef<HTMLInputElement>(null)
 
   // A deep link may name a setting or a group within its section, as `git#depth` or `git#commit-messages`.
-  // The low disk notice still opens the former Storage page by its bare id.
-  const anchor = section.split("#")[1] ?? (section === "storage" ? section : undefined)
+  const anchor = settingTarget(section)
   const active = sectionForLink(SECTIONS, section) ?? SECTIONS[0]
   // Each time Settings is asked for, the setting it names is lit again, even the one already shown.
   const [askedAt, setAskedAt] = useState(() => performance.now())
   useEffect(() => {
-    const asked = () => setAskedAt(performance.now())
+    const asked = () => {
+      setQuery("")
+      setAskedAt(performance.now())
+    }
     window.addEventListener("mako:settings", asked)
     return () => window.removeEventListener("mako:settings", asked)
   }, [])
@@ -103,7 +131,7 @@ export function SettingsDialog({
               below is seen whole as it's chosen. */}
           <WindowBackdrop />
           <header className="drag-region window-controls-clear flex h-[38px] shrink-0 items-center">
-            <div className="window-inset flex h-full w-64 shrink-0 items-center pr-2">
+            <div className="window-inset flex h-full w-56 shrink-0 items-center pr-2">
               <DialogPrimitive.Close className="pressable no-drag flex h-7 items-center gap-1.5 px-2 text-ui text-muted-foreground transition-colors duration-100 hover:bg-fill-hover hover:text-foreground">
                 <ArrowLeftIcon className="size-3.5" />
                 Back

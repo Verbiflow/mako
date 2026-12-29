@@ -1,15 +1,12 @@
 import { useEffect, useRef, useState, type ReactNode, type RefObject } from "react"
-import { SectionTargetContext, SectionTitleContext } from "@/components/settings/section-title"
-import { SearchIcon } from "lucide-react"
+import { SectionTitleContext } from "@/components/settings/section-title"
+import { ArrowDownIcon, SearchIcon, MenuIcon } from "lucide-react"
 import { cn } from "@/lib/utils"
-import { enterLanding, matchedRows, rowAnchor, searchLanding, sectionKeywords, sectionMatches, SETTINGS_GROUPS, type SettingsRow, type SettingsSection } from "@/components/settings/sections/manifest"
-import { revealSetting, type SettingTarget } from "@/lib/setting-anchor"
+import { enterLanding, matchedRows, rowAnchor, sectionKeywords, sectionMatches, SETTINGS_GROUPS, type SettingsRow, type SettingsSection } from "@/components/settings/sections/manifest"
+import { revealSetting } from "@/lib/setting-anchor"
 import type { HarnessDescriptor } from "@/lib/types"
 import { useThreads } from "@/state/thread-store"
 import { Keys } from "@/components/ui/kit"
-
-/** A search's rows of a section shown under it in the nav: enough to choose from, never a second list. */
-const ROWS_SHOWN = 3
 
 /** The keyword that earned a row its place in a filtered nav — shown as a
  * small chip so a hit on "daemon" under Agents is legible, not mysterious. */
@@ -20,11 +17,6 @@ function matchedKeyword(
 ): string | undefined {
   if (entry.title.toLowerCase().includes(term) || matchedRows(entry, term).length) return undefined
   return sectionKeywords(entry, harnesses).find((keyword) => keyword.toLowerCase().includes(term))
-}
-
-/** Where a row lands, with the name it's drawn under for one whose markup carries no anchor. */
-function targetOf(row: SettingsRow): SettingTarget {
-  return { anchor: rowAnchor(row), title: row.title }
 }
 
 /**
@@ -50,57 +42,70 @@ export function SettingsPanes({ sections, active, query, onQuery, onSectionChang
   const descriptors = useThreads((state) => state.descriptors)
   const term = query.trim().toLowerCase()
   const shown = sections.filter((entry) => sectionMatches(entry, term, descriptors))
+  const shortcuts = active.rows?.filter((row) => row.shortcut) ?? []
   const main = useRef<HTMLElement>(null)
-  // The setting to light, and when it was asked for, so the same one asked again lights again.
-  const [lit, setLit] = useState<(SettingTarget & { at: number; typing: boolean }) | undefined>(undefined)
-  const light = (target: SettingTarget, typing = false) => setLit({ ...target, typing, at: performance.now() })
-  useEffect(() => (lit ? revealSetting(lit, () => main.current) : undefined), [lit])
-  const askedAnchor = asked?.anchor
-  const askedAt = asked?.at
+  const [expanded, setExpanded] = useState(false)
+  const menu = useRef<HTMLButtonElement>(null)
+  const [picked, setPicked] = useState<{ section: string; anchor?: string; at: number }>()
+  const latest = picked && picked.section === active.id && (!asked || picked.at > asked.at) ? picked : asked
+  const anchor = latest?.anchor
+  const at = latest?.at
   useEffect(() => {
-    if (askedAnchor === undefined || askedAt === undefined) return
-    const row = sections.flatMap((entry) => entry.rows ?? []).find((entry) => rowAnchor(entry) === askedAnchor)
-    return revealSetting({ anchor: askedAnchor, ...(row && { title: row.title }) }, () => main.current)
-  }, [askedAnchor, askedAt, sections])
-  const go = (entry: SettingsSection, row?: SettingsRow) => {
-    if (term) entry.onSearch?.(term)
-    if (entry.id !== active.id) onSectionChange(entry.id)
-    if (row) light(targetOf(row))
-  }
-  const search = (next: string) => {
-    onQuery(next)
-    const nextTerm = next.trim().toLowerCase()
-    const landing = searchLanding(sections, active.id, nextTerm, descriptors)
-    if (!landing) {
-      setLit(undefined)
+    if (!anchor) {
+      main.current?.scrollTo(0, 0)
       return
     }
-    const { section: destination, row } = landing
-    destination.onSearch?.(nextTerm)
-    if (destination.id !== active.id) onSectionChange(destination.id)
-    // The setting the words name, lit as they're typed; the same one stays lit rather than flashing at each letter.
-    if (!row) setLit(undefined)
-    else if (lit?.anchor !== rowAnchor(row) || destination.id !== active.id || (asked && lit.at <= asked.at)) light(targetOf(row), true)
+    active.onReveal?.(anchor)
+    const row = active.rows?.find((entry) => rowAnchor(entry) === anchor)
+    return revealSetting({ anchor, title: row?.title }, () => main.current)
+  }, [active, anchor, at])
+  // Keep the editor mounted while filtering. Only a choice or Enter opens another page.
+  const go = (entry: SettingsSection, row?: SettingsRow) => {
+    setPicked({ section: entry.id, anchor: row && rowAnchor(row), at: performance.now() })
+    onSectionChange(entry.id)
+    onQuery("")
+    setExpanded(false)
+    main.current?.focus({ preventScroll: true })
   }
-  // Opening another page, even without a row, supersedes an earlier search.
-  const target = lit && (!asked || lit.at > asked.at)
-    ? { anchor: lit.anchor, search: lit.typing ? term : undefined }
-    : askedAnchor ? { anchor: askedAnchor } : undefined
   return (
-    <div className="flex min-h-0 flex-1">
-      <nav className="flex w-64 shrink-0 flex-col">
-        <div className="p-3 pb-1">
-          <label className="flex h-8 items-center gap-2 bg-raised px-2.5 focus-within:[box-shadow:inset_0_0_0_1px_var(--border)]">
+    <div className="flex min-h-0 flex-1 max-md:flex-col">
+      <nav
+        aria-label="Settings"
+        data-takes-escape={expanded || undefined}
+        onKeyDown={(event) => {
+          if (event.key === "Escape" && expanded && !query) {
+            event.stopPropagation()
+            setExpanded(false)
+            menu.current?.focus()
+          }
+        }}
+        className="flex w-56 shrink-0 flex-col max-md:max-h-full max-md:w-full"
+      >
+        <div className="flex items-center gap-2 p-3 pb-1 max-md:pb-3">
+          <button
+            type="button"
+            ref={menu}
+            aria-label="Settings sections"
+            aria-expanded={expanded || !!term}
+            onClick={() => {
+              onQuery("")
+              setExpanded(!expanded && !term)
+            }}
+            className="pressable flex size-8 shrink-0 items-center justify-center hover:bg-fill-hover md:hidden"
+          >
+            <MenuIcon className="size-4" />
+          </button>
+          <label className="flex h-8 min-w-0 flex-1 items-center gap-2 bg-raised px-2.5 focus-within:[box-shadow:inset_0_0_0_1px_var(--border)]">
             <SearchIcon className="size-3.5 shrink-0 text-faint" />
             <input
               ref={searchRef}
               value={query}
-              onChange={(event) => search(event.target.value)}
+              onChange={(event) => onQuery(event.target.value)}
               onKeyDown={(event) => {
                 if (event.key === "Escape" && query) {
                   event.stopPropagation()
                   onQuery("")
-                } else if (event.key === "Enter" && term) {
+                } else if (event.key === "Enter" && term && !event.nativeEvent.isComposing) {
                   // Enter goes to the first setting found, or the first section when no setting is.
                   event.preventDefault()
                   const first = enterLanding(shown, active.id, term)
@@ -115,7 +120,7 @@ export function SettingsPanes({ sections, active, query, onQuery, onSectionChang
           </label>
         </div>
 
-        <div className="min-h-0 flex-1 overflow-y-auto px-3 pb-3">
+        <div className={cn("flex min-h-0 flex-1 flex-col overflow-y-auto px-3 pb-3 max-md:flex-auto", !expanded && !term && "max-md:hidden")}>
           {shown.length === 0 ? (
             <p className="px-2 pt-3 text-ui text-faint">
               Nothing matches “{query.trim()}”.
@@ -125,57 +130,53 @@ export function SettingsPanes({ sections, active, query, onQuery, onSectionChang
               const entries = shown.filter((entry) => entry.group === group)
               if (entries.length === 0) return null
               return (
-                <div key={group} className="flex flex-col gap-px">
-                  <div className="px-2 pt-4 pb-1.5 text-label text-faint">
+                <div key={group} className="flex shrink-0 flex-col gap-px">
+                  <div className="px-2 pt-3 pb-1 text-label text-faint">
                     {group}
                   </div>
                   {entries.map((entry) => {
                     const chip = term ? matchedKeyword(entry, term, descriptors) : undefined
-                    const rows = term ? matchedRows(entry, term).slice(0, ROWS_SHOWN) : []
+                    const rows = term ? matchedRows(entry, term) : []
                     const selected = active.id === entry.id
                     const Icon = entry.icon
                     return (
                       <div key={entry.id} className="flex flex-col gap-px">
-                      <button
-                        type="button"
-                        data-settings-section={entry.id}
-                        aria-current={selected ? "page" : undefined}
-                        onClick={() => {
-                          if (term) entry.onSearch?.(term)
-                          setLit(undefined)
-                          onSectionChange(entry.id)
-                        }}
-                        className={cn(
-                          "pressable flex h-8 w-full items-center gap-2.5 px-2 text-left text-ui transition-colors duration-100",
-                          selected
-                            ? "bg-fill-selected font-medium text-foreground"
-                            : "text-muted-foreground hover:bg-fill-hover hover:text-foreground"
-                        )}
-                      >
-                        <Icon
-                          className={cn(
-                            "size-4 shrink-0",
-                            selected ? "text-foreground" : "text-faint"
-                          )}
-                        />
-                        <span className="min-w-0 flex-1 truncate">{entry.title}</span>
-                        {chip ? (
-                          <span className="shrink-0 truncate text-label text-faint">
-                            {chip}
-                          </span>
-                        ) : null}
-                      </button>
-                      {rows.map((row) => (
                         <button
-                          key={rowAnchor(row)}
                           type="button"
-                          data-settings-row={`${entry.id}#${rowAnchor(row)}`}
-                          onClick={() => go(entry, row)}
-                          className="pressable flex h-7 w-full items-center pr-2 pl-8.5 text-left text-label text-muted-foreground transition-colors duration-100 hover:bg-fill-hover hover:text-foreground"
+                          data-settings-section={entry.id}
+                          aria-current={selected ? "page" : undefined}
+                          onClick={() => go(entry)}
+                          className={cn(
+                            "pressable flex h-7 w-full items-center gap-2.5 px-2 text-left text-ui transition-colors duration-100",
+                            selected
+                              ? "bg-fill-selected font-medium text-foreground"
+                              : "text-muted-foreground hover:bg-fill-hover hover:text-foreground"
+                          )}
                         >
-                          <span className="min-w-0 truncate">{row.title}</span>
+                          <Icon
+                            className={cn(
+                              "size-4 shrink-0",
+                              selected ? "text-foreground" : "text-faint"
+                            )}
+                          />
+                          <span className="min-w-0 flex-1 truncate">{entry.title}</span>
+                          {chip ? (
+                            <span className="max-w-20 truncate text-label text-faint">
+                              {chip}
+                            </span>
+                          ) : null}
                         </button>
-                      ))}
+                        {rows.map((row) => (
+                          <button
+                            key={rowAnchor(row)}
+                            type="button"
+                            data-settings-row={`${entry.id}#${rowAnchor(row)}`}
+                            onClick={() => go(entry, row)}
+                            className="pressable flex min-h-7 w-full items-center py-1 pr-2 pl-8.5 text-left text-label text-muted-foreground transition-colors duration-100 hover:bg-fill-hover hover:text-foreground"
+                          >
+                            <span className="min-w-0">{row.title}</span>
+                          </button>
+                        ))}
                       </div>
                     )
                   })}
@@ -183,24 +184,38 @@ export function SettingsPanes({ sections, active, query, onQuery, onSectionChang
               )
             })
           )}
+          {foot && !term ? <div className="mt-auto flex flex-col items-start gap-0.5 pt-3">{foot}</div> : null}
         </div>
-
-        {foot ? <div className="flex shrink-0 flex-col items-start gap-0.5 px-3 pt-1 pb-2.5">{foot}</div> : null}
       </nav>
 
-      <main ref={main} className="min-w-0 flex-1 overflow-y-auto bg-surface">
+      <main ref={main} tabIndex={-1} aria-label={active.title} className="min-w-0 flex-1 overflow-y-auto bg-surface outline-hidden">
         <div
           key={active.id}
-          className="mx-auto flex max-w-[50rem] flex-col gap-8 px-10 pt-9 pb-16 animate-in fade-in-0 slide-in-from-bottom-1 duration-200"
+          className="mx-auto flex max-w-[50rem] flex-col gap-8 px-4 pt-5 pb-16 sm:px-8 lg:px-10 lg:pt-9 animate-in fade-in-0 slide-in-from-bottom-1 duration-200"
         >
-          <div className="flex items-center gap-2.5">
-            <active.icon className="size-4 text-faint" />
-            <h2 className="text-title font-semibold">{active.title}</h2>
+          <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2">
+            <h2 className="flex items-center gap-2.5 text-title font-semibold">
+              <active.icon className="size-4 text-faint" />
+              {active.title}
+            </h2>
+            {shortcuts.length ? (
+              <div className="flex flex-wrap gap-1">
+                {shortcuts.map((row) => (
+                  <button
+                    key={rowAnchor(row)}
+                    type="button"
+                    onClick={() => go(active, row)}
+                    className="pressable flex h-7 items-center gap-1 px-2 text-label text-muted-foreground hover:bg-fill-hover hover:text-foreground"
+                  >
+                    {row.shortcut}
+                    <ArrowDownIcon className="size-3 text-faint" />
+                  </button>
+                ))}
+              </div>
+            ) : null}
           </div>
           <SectionTitleContext value={active.title}>
-            <SectionTargetContext value={target}>
-              <active.Component />
-            </SectionTargetContext>
+            <active.Component />
           </SectionTitleContext>
         </div>
       </main>

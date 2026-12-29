@@ -212,7 +212,7 @@ function RuleRow({ index, rule, last, focus, profiles, signedIn, onChange, onMov
     }
   }
   return (
-    <div role="listitem" data-fin-rule={index + 1} className="group/rule flex items-start gap-3 bg-raised px-3 py-2.5 transition-colors duration-150 focus-within:bg-fill-hover">
+    <div role="listitem" data-fin-rule={index + 1} className="group/rule flex items-start gap-3 max-lg:flex-wrap bg-raised px-3 py-2.5 transition-colors duration-150 focus-within:bg-fill-hover">
       <span aria-hidden className="mt-1 flex size-5 shrink-0 items-center justify-center bg-fill-selected text-label font-medium text-foreground/80 tabular">{index + 1}</span>
       {rule.role ? (
         <span className="mt-0.5 min-w-0 flex-1 py-0.5 text-ui leading-snug text-foreground">
@@ -230,8 +230,8 @@ function RuleRow({ index, rule, last, focus, profiles, signedIn, onChange, onMov
         onKeyDown={keys}
         className="mt-0.5 min-h-6 min-w-0 flex-1 resize-none bg-transparent py-0.5 text-ui leading-snug text-foreground outline-none [field-sizing:content] placeholder:text-faint"
       />}
-      <div className="flex shrink-0 items-center gap-0.5">
-        <span className="flex items-center opacity-0 transition-opacity duration-150 group-focus-within/rule:opacity-100 group-hover/rule:opacity-100">
+      <div className="flex shrink-0 items-center gap-0.5 max-lg:w-full max-lg:flex-wrap max-lg:justify-end">
+        <span className="flex items-center lg:opacity-0 transition-opacity duration-150 group-focus-within/rule:opacity-100 group-hover/rule:opacity-100">
           <IconAction size="xs" label="Move up" disabled={index === 0} onClick={() => onMove(-1)}>
             <ArrowUpIcon />
           </IconAction>

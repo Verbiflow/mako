@@ -1,6 +1,6 @@
 import { FolderGit2Icon } from "lucide-react"
 import { ProjectsSection } from "@/components/settings/projects-section"
-import { APPS_SECTION, PROJECTS_SECTION } from "@/state/project-settings"
+import { APPS_SECTION, PROJECTS_SECTION, projectSettingsStore } from "@/state/project-settings"
 import type { SettingsSection } from "./manifest"
 
 export const section = {
@@ -19,8 +19,7 @@ export const section = {
     "path",
     "hidden",
     "hide",
-    "base branch",
-    "start from",
+    "base branch", "start from", "new threads", "icon", "cloud checkpoints",
     "worktree",
     "setup script",
     "run script",
@@ -52,5 +51,8 @@ export const section = {
   rows: [
     { title: "Clone into", keywords: ["clone", "projects folder", "where clones go"] },
   ],
+  onReveal(anchor: string) {
+    if (anchor === "clone-into") projectSettingsStore.set({ chosen: undefined })
+  },
   Component: ProjectsSection,
 } as const satisfies SettingsSection

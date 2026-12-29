@@ -3001,8 +3001,8 @@ test("the browser's Settings are the sections a browser reaches, under the deskt
   const { webSettingsSections } = await import("../src/web-client/settings-sections")
   const { sectionForLink } = await import("../src/components/settings/sections/manifest")
   const sections = webSettingsSections(() => undefined)
-  assert.deepEqual(sections.map((section) => `${section.group} › ${section.id}`), ["Agents › agents", "Agents › models", "Agents › usage", "App › general", "App › appearance", "Work › projects", "Work › integrations", "Mako › account", "Mako › maintenance"])
-  for (const [old, now] of [["fins", "models"], ["notifications", "general"], ["transcript", "general"], ["pull-requests", "projects"], ["git", "projects"], ["cloud-access", "integrations"], ["diagnostics", "maintenance"], ["devices", "account"]] as const)
+  assert.deepEqual(sections.map((section) => `${section.group} › ${section.id}`), ["Agents › agents", "Agents › models", "Agents › usage", "App › general", "App › appearance", "Work › projects", "Work › git", "Work › integrations", "Mako › account", "Mako › maintenance"])
+  for (const [old, now] of [["fins", "models"], ["notifications", "general"], ["transcript", "general"], ["pull-requests", "git"], ["git", "git"], ["projects#pull-requests", "git"], ["cloud-access", "integrations"], ["diagnostics", "maintenance"], ["devices", "account"]] as const)
     assert.equal(sectionForLink(sections, old)?.id, now, `${old} opens ${now}`)
 })
 

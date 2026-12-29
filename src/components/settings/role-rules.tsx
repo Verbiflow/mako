@@ -3,7 +3,9 @@ import { useRef, useState, type KeyboardEvent } from "react"
 import { notSaved } from "@/lib/quiet-retry"
 import { ChevronDownIcon } from "lucide-react"
 import { ROLE_READERS, ROLE_RULES_CHARS, roleRulesPreview, type FinPolicy, type FinTarget } from "@mako/host/contracts/fin-tuning"
-import { FIELD } from "@/components/ui/kit"
+import { toast } from "sonner"
+import { copyAge } from "@/lib/format"
+import { Action, FIELD } from "@/components/ui/kit"
 import { ROLE_FIELDS, roleLabel, roughTokens } from "@/lib/role-rules"
 import { cn } from "@/lib/utils"
 import { useSyncedText } from "@/lib/synced-text"
@@ -11,13 +13,15 @@ import { saveRoleRules, useFinDefaults } from "@/state/fin-defaults"
 import { NewerWords } from "./newer-words"
 
 /** The person's standing rules for every Fin, every Thread that starts Fins and every Apex, in their own words, each with what it adds to an agent's note. */
-export function RoleRules({ target }: { target: (target: FinTarget) => string }) {
+export function RoleRules({ target, filter = "" }: { filter?: string; target: (target: FinTarget) => string }) {
   const policy = useFinDefaults((state) => state.reading?.policy)
   if (!policy) return null
   return (
     <section className="flex flex-col gap-6" aria-label="Your rules for Fins, the Threads that start them, and Apexes">
       {ROLE_FIELDS.map((field) => (
-        <RoleField key={field.role} {...field} policy={policy} target={target} />
+        <div key={field.role} hidden={!!filter && ![roleLabel(field.role), policy[field.role], "account rules"].some((text) => text?.toLowerCase().includes(filter))}>
+          <RoleField {...field} policy={policy} target={target} />
+        </div>
       ))}
     </section>
   )
@@ -29,6 +33,17 @@ function RoleField({ role, description, placeholder, policy, target }: (typeof R
 }) {
   const scope = usePreferenceScope()
   const saved = policy[role] ?? ""
+  const at = useFinDefaults((state) => state.reading?.roleRulesAt?.[role])
+  const forget = async () => {
+    try {
+      await saveRoleRules(role, "", scope)
+      toast(`Forgot “${roleLabel(role)}”`, {
+        action: { label: "Undo", onClick: () => void saveRoleRules(role, saved, scope).catch(() => toast.error("Couldn’t restore your rules")) },
+      })
+    } catch {
+      toast.error("Your rules weren’t removed")
+    }
+  }
   // Read when the field opened and kept current: untouched it takes newer rules from another device or an agent's
   // approved proposal, and being edited it keeps the person's words and offers the newer ones (`useSyncedText`).
   const field = useSyncedText(saved)
@@ -76,11 +91,16 @@ function RoleField({ role, description, placeholder, policy, target }: (typeof R
   return (
     <div className="flex flex-col gap-3" data-role-rules={role}>
       <div>
-        <label htmlFor={id} className="text-ui font-medium">{roleLabel(role)}</label>
+        <div className="flex flex-wrap items-center gap-2">
+          <label htmlFor={id} className="text-ui font-medium">{roleLabel(role)}</label>
+          {saved && at ? <span className="text-label text-faint">changed {copyAge(at)}</span> : null}
+          {saved && !field.edited ? <Action className="ml-auto" size="xs" tone="quiet" onClick={() => void forget()}>Forget</Action> : null}
+        </div>
         <p className="mt-0.5 text-label text-muted-foreground">{description}</p>
       </div>
       <textarea
         id={id}
+        data-takes-escape
         value={text}
         rows={2}
         maxLength={ROLE_RULES_CHARS}

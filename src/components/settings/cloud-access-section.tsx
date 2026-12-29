@@ -10,7 +10,7 @@ const folderName = (path: string) => path.split("/").filter(Boolean).at(-1) ?? p
 
 /**
  * Settings › Integrations on the desktop: the account's, through this Mac's host, with this Mac's projects (each by its
- * GitHub repository, its origin as Settings › Projects & Git reads it) to narrow a connection to. Signed out, the account
+ * GitHub repository, its origin as Settings › Projects reads it) to narrow a connection to. Signed out, the account
  * can't be read: the section offers signing in, the one thing that fixes it.
  */
 export function CloudAccessSection() {

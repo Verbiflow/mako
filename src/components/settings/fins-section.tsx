@@ -2,16 +2,15 @@ import { usePreferenceScope, type PreferenceScope } from "@/state/preference"
 import { useEffect, useState, type ReactNode } from "react"
 import { STARTED_IT } from "@mako/host/contracts/agents"
 import { notSaved } from "@/lib/quiet-retry"
-import { targetLine } from "./agent-reads"
+import { openSettings } from "@/lib/open-settings"
 import { FinAccount } from "./fin-account"
 import { useFinProfile } from "./use-fin-profile"
 import { FinRules } from "./fin-rules"
-import { RoleRules } from "./role-rules"
 import { AlertCircleIcon, CheckIcon, ChevronDownIcon, ZapIcon } from "lucide-react"
 import type { ResolvedSetting, SessionSettings } from "@mako/sessions/settings"
 import { CLOUD_SPEND_DEFAULT_CENTS, cloudWords, finTuningLine, finTuningWords, resolveFinTuning, type FinDefault, type FinTuningSource } from "@mako/host/contracts/fin-tuning"
 import { ModelList, ModelOptionRows, ModelSummary, type ModelChoice } from "@/components/composer/agent-model-picker"
-import { Field } from "@/components/ui/kit"
+import { Action, Field } from "@/components/ui/kit"
 import { Menu, MenuContent, MenuItem, MenuLabel, MenuTrigger } from "@/components/ui/menu"
 import { HarnessIcon } from "@/components/ui/provider-icon"
 import { harnessLabel, useHarnessIdentity } from "@/lib/harness-label"
@@ -43,7 +42,9 @@ export function FinsSection() {
   return (
     <div key={scope.generation} className="flex flex-col gap-8">
       <FinRules order={order} profiles={profiles} />
-      <RoleRules target={(target) => targetLine(target, profiles)} />
+      <Action className="self-start" tone="tonal" onClick={() => openSettings("rules#account-rules")}>
+        Edit instructions for Fins and Apexes
+      </Action>
       <section className="flex flex-col gap-3">
       <div>
         <h3 className="text-ui font-medium">What Fins run on, per harness</h3>
