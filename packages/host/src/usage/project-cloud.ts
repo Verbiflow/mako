@@ -35,7 +35,7 @@ export function projectTransport(source: ProjectTransport) {
       reply = await account.exchange(ask)
     }
     const current = placement()
-    if (current?.session !== row.session || current.generation !== row.generation || change && !reply.applied)
+    if (current?.session !== ask.session || current.generation !== ask.generation || change && !reply.applied)
       throw new Error("Read the latest project state before editing again.")
     return reply.state
   }

@@ -67,12 +67,17 @@ try {
   const moved = { ...request, owner: "machine:" + link.machine }
   assert.deepEqual(await machine(moved), state)
   fetchStub.mock.mockImplementationOnce(async () => {
+    row.generation++
+    return Response.json({ state })
+  })
+  await assert.rejects(machine(moved), /latest project state/)
+  fetchStub.mock.mockImplementationOnce(async () => {
     linked = null
     return Response.json({ state })
   })
   await assert.rejects(machine(moved))
   await assert.rejects(machine(moved))
-  assert.equal(fetchStub.mock.callCount(), 2)
+  assert.equal(fetchStub.mock.callCount(), 3)
 } finally {
   fetchStub.mock.restore()
 }
