@@ -11,6 +11,7 @@ import { Git } from "@mako/git"
 import { installCrashReporting } from "@mako/host/base/crash"
 import { createHost } from "@mako/host/create-host"
 import { processHostConfig } from "@mako/host/host-config"
+import { ThreadStore, threadStorePath } from "@mako/host/threads/store"
 import { IntegrationQueue } from "@mako/host/git/integration-queue"
 import { invokeRuntime } from "@mako/host/transport/connection"
 import { openCodeStandIn } from "./lib/stand-in-configs.mjs"
@@ -88,6 +89,7 @@ const model = await scriptedModel({
 const settings = join(homedir(), ".config", "opencode")
 mkdirSync(settings, { recursive: true })
 writeFileSync(join(settings, "opencode.json"), JSON.stringify(openCodeStandIn(model.url + "/v1", "project-proof")))
+process.exitCode = 1
 const crashes = installCrashReporting({ root: dataRoot, version: config.environment.version })
 const open = () => createHost(config, {
   lifecycle: { running: () => true, stop: async () => host.stop() },
@@ -104,7 +106,7 @@ async function turn(id, text, title) {
   for (const deadline = Date.now() + 90000; Date.now() < deadline; await delay(250)) {
     const snapshot = await call("live-snapshot", id)
     const state = snapshot.requests.find(row => row.id === request)?.status
-    if (state === "completed") return snapshot.threadId
+    if (state === "completed" && snapshot.session.status === "ready") return snapshot.threadId
     if (state === "failed") throw new Error(snapshot.session.error ?? "Scripted turn failed")
   }
   throw new Error("Scripted turn did not settle")
@@ -122,6 +124,8 @@ try {
   const second = await turn(b, "Check output", "Renderer")
   assert.ok(first && second && first !== second)
   const record = await read()
+  const roster = snapshot => snapshot.threads.map(row => row.threadId).sort()
+  assert.deepEqual(roster(record), [first, second].sort())
   assert.equal(record.projectId, config.project.projectId)
   assert.equal(record.queue.destination, "render/main")
   await assert.rejects(run(second, "run"), /cannot run/)
@@ -142,13 +146,36 @@ try {
   revoked.add(first)
   await exercise(b, "revoked", 'return await tools.mako.project_peers({query:"Tester"})', /peers/)
   assert.ok(!replies.get("revoked").includes(first))
+  const archive = archived => call("thread-archive", { id: randomUUID(), target: { kind: "live", id: b }, archived })
+  await archive(true)
+  assert.deepEqual(roster(await read()), [first])
+  await assert.rejects(call("project-coordination", { threadId: second }), /local Thread/)
+  await archive(false)
+  assert.deepEqual(roster(await read()), [first, second].sort())
+  console.log("passed exact roster, archive exclusion and restore")
   const oldRun = run
   await host.stop()
   await assert.rejects(oldRun(first, "run"))
+  // Exercise an actual placement handoff between two disposable stores with the host stopped.
+  const from = new ThreadStore(threadStorePath(config.environment.userRoot))
+  const to = new ThreadStore(join(root, "other-device.sqlite"))
+  try {
+    const move = randomUUID()
+    from.beginMove({ move, thread: second, actor: from.person(), target: to.self })
+    const handoff = from.release({ move, actor: from.person(), operationId: randomUUID() })
+    const receipt = to.claim({ operationId: randomUUID(), actor: to.person(), handoff })
+    from.confirm({ receipt, actor: from.person(), operationId: randomUUID() })
+    assert.equal(from.execution(from.journalPlacement(b).session).state, "elsewhere")
+  } finally {
+    from.close()
+    to.close()
+  }
   config.project.integration.queue = openQueue()
   host = open()
   await host.start()
-  await read()
+  assert.deepEqual(roster(await read()), [first])
+  await assert.rejects(call("project-coordination", { threadId: second }), /local Thread/)
+  console.log("passed elsewhere exclusion after handoff")
   assert.deepEqual(await run(first, "reconcile"), { outcome: "reconcile", recorded: true })
   assert.deepEqual(await run(first, "run"), { outcome: "idle", recorded: true })
   const restored = await read()
@@ -168,4 +195,4 @@ try {
   await model.close()
 }
 // End the sealed host process after all three hosts and their external resources have closed.
-process.exit(process.exitCode ?? 0)
+process.exit(0)
