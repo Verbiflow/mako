@@ -30,8 +30,11 @@ export function tidyDecisions({ threads, live, native, emit }: Sources): Owner {
     const held = store.thread(thread)
     if (!held || held.id !== thread || !held.sessions.length || store.apex(thread)) return
     const ids = new Set<string>()
+    const stamps: string[] = []
     for (const session of held.sessions) {
-      if (store.executionState(session).state !== "here") return
+      const execution = store.executionState(session)
+      if (execution.state !== "here") return
+      stamps.push(session + ":" + execution.generation)
       const conversations = store.conversationsOf(session)
       if (!conversations.length) return
       for (const id of conversations) ids.add(id)
@@ -40,7 +43,6 @@ export function tidyDecisions({ threads, live, native, emit }: Sources): Owner {
     const hidden = threads.archives.hidden()
     let latest: LiveSummary | undefined
     let activity = 0
-    const stamps: string[] = []
     for (const row of all) {
       const { id, status } = row.session
       if (!ids.delete(id) || row.threadId !== thread || row.elsewhere || row.parent || row.copy ||

@@ -3232,7 +3232,6 @@ export class ThreadStore {
     return this.write(() => {
       const mark = this.markEntry(thread)
       if (this.self.kind !== "device" || mark?.thread !== thread || mark.status || mark.unreadAt !== null ||
-          !this.thread(thread)?.sessions.every(session => this.executionState(session).state === "here") ||
           !this.canSuggest(thread, stamp)) return
       const at = this.now()
       this.sql("INSERT OR IGNORE INTO thread_marks (thread_id, updated_at) VALUES (?, ?)").run(thread, at)
@@ -3270,9 +3269,10 @@ export class ThreadStore {
 
   private closeSuggestion(thread: ThreadId, reopen: boolean): void {
     const sql = (text: string) => this.sql(text)
+    if (reopen) return saveTidy(sql, { thread, decision: "reopen", at: this.now() })
     const row = readTidy(sql, thread)
-    if (row && (reopen || row.decision === "pending" || row.decision === "approve"))
-      saveTidy(sql, { ...row, decision: reopen || row.decision === "approve" ? "reopen" : "dismiss", at: this.now() })
+    if (row?.decision === "pending" || row?.decision === "approve")
+      saveTidy(sql, { ...row, decision: row.decision === "approve" ? "reopen" : "dismiss", at: this.now() })
   }
 
   /** The person's change to a Thread's marks; a repeat of `operationId` changes nothing again. */

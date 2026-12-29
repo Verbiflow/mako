@@ -520,8 +520,8 @@ function finStateOf19(state: ListedFinState): ListedFinState {
 }
 
 /**
- * The rows a link of `version` takes, each with only the fields that version knows: from link version 43, every one
- * whole; from 42, without its project's identity; from 31, a listed Apex without the rest of its description; before 6 a gateway knows neither `capture` nor `nativeId`, so a Session Mako hasn't opened isn't listed there
+ * The rows a link of `version` takes, each with only the fields that version knows: from link version 46, every one
+ * whole; from 43, without proposals; from 42, without its project's identity; from 31, a listed Apex without the rest of its description; before 6 a gateway knows neither `capture` nor `nativeId`, so a Session Mako hasn't opened isn't listed there
  * and the rest go without their native IDs.
  */
 export function rowsForLink(given: readonly ReportedSession[], version: number): ReportedSession[] {

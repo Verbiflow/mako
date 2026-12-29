@@ -1,3 +1,4 @@
+import { mapLimit } from "@mako/protocol/map-limit"
 import type { TidyProposal, TidyReview } from "@mako/host/contracts/tidy"
 import { getMako, hasBridge } from "@/lib/bridge"
 import { preferenceScope } from "@/state/preference"
@@ -22,8 +23,7 @@ interface Result {
 /** The owner broadcasts the resulting mark. A lost reply never becomes consent or a second click. */
 export async function reviewTidy(rows: readonly TidyProposal[], action: Action, deselected: readonly TidyProposal[] = []): Promise<Result> {
   const scope = preferenceScope.get()
-  const selected = new Map(rows.map(row => [row.thread, row]))
-  const decisions = new Map(selected)
+  const decisions = new Map(rows.map(row => [row.thread, row]))
   if (action === "approve") for (const row of deselected) decisions.set(row.thread, row)
   const skipped = new Set(deselected.map(row => row.thread))
   const done: TidyProposal[] = []
@@ -42,19 +42,18 @@ export async function reviewTidy(rows: readonly TidyProposal[], action: Action, 
 
   let confirmed = 0
   let unconfirmed = 0
-  for (const row of decisions.values()) {
+  await mapLimit([...decisions.values()], 4, async row => {
     const choice = action === "approve" && skipped.has(row.thread) ? "dismiss" : action
     if (!await send(row, choice)) unconfirmed++
     else if (choice === action) {
       confirmed++
       if (choice === "approve") done.push(row)
     }
-  }
+  })
   const result: Result = { confirmed, unconfirmed }
   if (done.length) result.undo = async () => {
-    let reopened = 0
-    for (const row of done) if (await send(row, "undo")) reopened++
-    return reopened
+    const reopened = await mapLimit(done, 4, row => send(row, "undo"))
+    return reopened.filter(Boolean).length
   }
   return result
 }

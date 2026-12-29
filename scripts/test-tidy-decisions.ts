@@ -41,6 +41,10 @@ try {
   function decide(id: string, action: TidyReview["action"], op = randomUUID()) {
     return decisions.review(thread, { id, action }, op)
   }
+  const withdrawn = suggest()
+  assert.equal(store.workStarted(thread)?.tidy, undefined)
+  assert.throws(() => decide(withdrawn.id, "approve"))
+  activity++
   const first = suggest()
   store.close()
   store = new ThreadStore(path, { now })
@@ -72,6 +76,20 @@ try {
   assert.equal(decide(approved.id, "undo").status, null)
   assert.equal(decide(approved.id, "approve", op).status, null)
   assert.deepEqual(decisions.candidates(), [])
+  for (const outcome of ["keep", "reopen"] as const) {
+    const next = randomUUID()
+    const placed = store.registerJournal({ conversationId: next, harness: "codex", createdAt: 1, bindings: [] }, { kind: "service", name: "migration" })
+    summary.session.id = next
+    summary.threadId = placed.thread
+    summary.sessionId = placed.session
+    if (outcome === "keep") decisions.review(placed.thread, { id: suggest().id, action: "keep" }, randomUUID())
+    else for (const status of ["done", null] as const)
+      store.markThread({ thread: placed.thread, operationId: randomUUID(), actor: store.person(), change: { status } })
+    activity++
+    store.close()
+    store = new ThreadStore(path, { now })
+    assert.deepEqual(decisions.candidates(), [])
+  }
 } finally {
   store.close()
   rmSync(root, { recursive: true, force: true })
