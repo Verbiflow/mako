@@ -1,4 +1,4 @@
-import { inTidyInbox } from "@/lib/tidy-review"
+import { inTidyInbox } from "@/lib/tidy-selection"
 import type { TidyProposal } from "@mako/host/contracts/tidy"
 import { STARTED_IT } from "@mako/host/contracts/agents"
 import type { ArchivedThread, ListedSession, ListedState, QuietWhy } from "@mako/protocol/thread-listing"

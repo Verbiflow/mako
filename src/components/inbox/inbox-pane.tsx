@@ -1,4 +1,4 @@
-import { inTidyInbox } from "@/lib/tidy-review"
+import { inTidyInbox } from "@/lib/tidy-selection"
 import { personNow } from "@/state/screen-origin"
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { threadName } from "@mako/host/contracts/thread-names"
