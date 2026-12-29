@@ -486,7 +486,7 @@ function DeviceRow({
       </div>
       {body}
       {onScreen && !confirming ? (
-        <Action size="xs" className="shrink-0" data-device-screen onClick={onScreen} title={localWords(`See ${device.name}'s screen here and use it with this Mac's pointer and keys`)}>
+        <Action size="xs" className="shrink-0" data-device-screen onClick={onScreen} title={`Watch ${device.name} here. Take control separately if supported.`}>
           View screen
         </Action>
       ) : null}
