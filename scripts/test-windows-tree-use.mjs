@@ -19,10 +19,12 @@ if (process.platform === "win32") {
   assert.throws(() => probe(file))
   const outside = join(scratch, "outside"), link = join(folder, "link")
   mkdirSync(outside)
+  mkdirSync(join(outside, "child"))
   symlinkSync(outside, link, "junction")
   try {
     assert.throws(() => probe(root))
     assert.throws(() => probe(link))
+    assert.throws(() => probe(join(link, "child")))
   } finally { unlinkSync(link) }
   for (const mode of ["r", "r+"]) {
     const fd = openSync(file, mode)
@@ -31,6 +33,16 @@ if (process.platform === "win32") {
       assert.equal(readFileSync(fd, "utf8"), "keep")
     } finally { closeSync(fd) }
   }
+  const powershell = join(process.env.SystemRoot, "System32", "WindowsPowerShell", "v1.0", "powershell.exe")
+  const locked = execFileSync(powershell, ["-NoProfile", "-NonInteractive", "-Command", `
+    $ErrorActionPreference = 'Stop'
+    $file = [IO.File]::Open($env:TEST_FILE, 'Open', 'Read', 'None')
+    try {
+      & $env:TEST_HELPER tree-use $env:TEST_TREE
+      if ($LASTEXITCODE -ne 0 -or $file.ReadByte() -ne 107) { throw 'Lost exclusive reader' }
+    } finally { $file.Dispose() }
+  `], { encoding: "utf8", timeout: 15000, env: { ...process.env, TEST_FILE: file, TEST_HELPER: helper, TEST_TREE: root } })
+  assert.deepEqual(locked.trim().split(/\r?\n/), held)
   const previous = process.cwd()
   process.chdir(folder)
   try { assert.deepEqual(probe(root), held) } finally { process.chdir(previous) }
@@ -41,5 +53,8 @@ if (process.platform === "win32") {
   try { assert.deepEqual(probe(hold), held) } finally { closeSync(fd) }
   assert.deepEqual(probe(hold), clear)
   assert.equal(readFileSync(moved, "utf8"), "keep")
+  writeFileSync(moved + ":extra", "private")
+  assert.throws(() => probe(hold))
+  assert.equal(readFileSync(moved + ":extra", "utf8"), "private")
   console.log("Windows tree use passed")
 }

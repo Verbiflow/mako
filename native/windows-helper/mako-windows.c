@@ -847,6 +847,17 @@ static TreeUse file_users(QueryInformation query, HANDLE file) {
   return TREE_CLEAR;
 }
 
+// A name walk misses alternate data streams. Keep the tree if one exists or the list is incomplete.
+static BOOL default_stream_only(const wchar_t *path, BOOL directory) {
+  WIN32_FIND_STREAM_DATA stream;
+  HANDLE search = FindFirstStreamW(path, FindStreamInfoStandard, &stream, 0);
+  if (search == INVALID_HANDLE_VALUE) return directory && GetLastError() == ERROR_HANDLE_EOF;
+  BOOL only = !directory && !wcscmp(stream.cStreamName, L"::$DATA") &&
+    !FindNextStreamW(search, &stream) && GetLastError() == ERROR_HANDLE_EOF;
+  FindClose(search);
+  return only;
+}
+
 #define TREE_PATH 32768
 static TreeUse tree_entry(QueryInformation query, wchar_t *path, size_t length, unsigned depth, BOOL directory, BOOL root);
 
@@ -896,6 +907,7 @@ static TreeUse tree_entry(QueryInformation query, wchar_t *path, size_t length, 
       result = tree_entry(query, path, (size_t)(next - path) + 1, depth + 1, TRUE, TRUE);
     } else {
       result = file_users(query, file);
+      if (result == TREE_CLEAR && !default_stream_only(path, directory)) result = TREE_UNKNOWN;
       if (directory && result == TREE_CLEAR) {
         HANDLE watch = root ? FindFirstChangeNotificationW(path, TRUE, FILE_NOTIFY_CHANGE_FILE_NAME |
           FILE_NOTIFY_CHANGE_DIR_NAME | FILE_NOTIFY_CHANGE_ATTRIBUTES | FILE_NOTIFY_CHANGE_SIZE |
