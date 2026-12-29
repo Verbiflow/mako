@@ -12,7 +12,7 @@ import { ColdCheckpoints, retiredCounts, savedWorktrees, type ColdAccountReader 
 import { turnOf } from "../base/poll-answers.js"
 import { ThreadScratch, threadArchived, SCRATCH_PASS_MS, threadDataAncestorsClosed } from "./thread-scratch.js"
 import { declareThreadScratchMethods } from "./thread-scratch-methods.js"
-import { FOOTPRINT_PASS_MS, ThreadFootprints } from "./thread-footprints.js"
+import { FOOTPRINT_PASS_MS, footprintOwners, ThreadFootprints } from "./thread-footprints.js"
 import { footprintNoticeWords } from "../contracts/thread-footprint.js"
 import { AppOutputHints } from "./app-output-hints.js"
 import type { BuildSlots } from "./build-slots.js"
@@ -23,7 +23,7 @@ import type { PullRequestsAs } from "../contracts/github-authorship.js"
 import type { Git } from "@mako/git"
 import { realpathSync } from "node:fs"
 import { present } from "../base/present.js"
-import { readdir, rm, stat, statfs } from "node:fs/promises"
+import { rm, stat, statfs } from "node:fs/promises"
 import { basename, dirname, join } from "node:path"
 import { declareSessionMethods, type SessionMethodsDeps } from "./session-methods.js"
 import type { MethodTable } from "../base/methods.js"
@@ -517,18 +517,21 @@ export function openWorkspaces(deps: WorkspacesDeps): Workspaces {
   }
   if (scratch && threadData && store && shared) {
     const owned = scratch, data = threadData
-    const registered = async (registry: string) => (await readdir(join(shared, registry)).catch((): string[] => []))
-      .flatMap((name) => name.endsWith(".json") ? [name.slice(0, -5)] : [])
+    // Resolve aliases once per pass, even when many quiet Threads need a metadata check.
+    const checkouts = new Map<ThreadId, string>()
     footprints = new ThreadFootprints({
       file: join(shared, "thread-footprints.json"),
       threads: async () => {
-        const ids = new Set([...await registered("scratch-owners"), ...await registered("thread-data-owners"), ...store.worktrees().map((row) => row.thread)])
-        return [...ids].flatMap((id) => { const parsed = ThreadIdSchema.safeParse(id); return parsed.success ? [parsed.data] : [] })
+        const ids = await footprintOwners(shared)
+        const rows = store.worktrees()
+        checkouts.clear()
+        for (const row of rows) {
+          ids.add(row.thread)
+          if (!checkouts.has(row.thread)) checkouts.set(row.thread, worktreeCheckout(row))
+        }
+        return [...ids]
       },
-      roots: (thread) => {
-        const worktree = store.worktrees().find((row) => row.thread === thread)
-        return { scratch: owned.path(thread), data: data.path(thread), ...worktree && { worktree: worktreeCheckout(worktree) } }
-      },
+      roots: (thread) => ({ scratch: owned.path(thread), data: data.path(thread), worktree: checkouts.get(thread) }),
       working: () => deps.workingThreads?.() ?? [],
       ended: (thread) => store.edges().of(thread)?.closedAt !== undefined || threadArchived(store, deps.archived, thread),
       title: (thread) => store.thread(thread)?.title,
