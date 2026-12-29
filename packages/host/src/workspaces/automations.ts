@@ -62,7 +62,7 @@ import { GOAL_OBJECTIVE_LIMIT, goalTokens } from "../contracts/live-goals.js"
 import { CloudRunStartSchema, dataMarker, eventMarker, scheduleOf, untrustedDataText, untrustedEventText, type AutomationSwitch, type CloudRun, type CloudRunStart, type CloudRunStarted, type StandingSwitch } from "@mako/protocol/automations-cloud"
 import type { JsonObject, JsonValue } from "../contracts/json.js"
 import { automationFileChanged, readAutomationFile, writeAutomationFile, type AutomationFileReading } from "./automation-file.js"
-import { shippedWidens } from "./automation-defaults.js"
+import { shippedWidens, TIDY_FINISHED_WORK } from "./automation-defaults.js"
 import { headSignature, type GitLayout } from "./automation-head.js"
 import type { UserAutomationReading } from "./user-automations.js"
 import type { AutomationStore } from "./automation-store.js"
@@ -193,6 +193,7 @@ export interface AutomationsDeps {
   runGate(project: string, command: string, timeoutMs: number): Promise<GateOutcome>
   /** The project's HEAD, its branch and the commit's subject; undefined outside a repository. */
   head(project: string): Promise<{ head: string; branch?: string; subject?: string } | undefined>
+  tidyFinishedWork?: (now: number) => Promise<{ proposals: number; usage?: AutomationRun["usage"] } | undefined>
   runWhen?: RunWhenJudge
   /** Mako's note to an agent's conversation, once, under `request`. */
   tell(conversation: string, request: string, text: string): Promise<void>
@@ -866,6 +867,7 @@ export class Automations {
     // A repeat finds the run this device started for it.
     if (kept && !kept.cloud) return { run: kept }
     if (kept?.status !== "queued") return { refused: "That run isn't waiting any more." }
+    if (definition.execution === "per-device") return { refused: "This schedule only runs on its own device." }
     if (place === "cloud" && !this.#cloudAllowed(definition)) return { refused: `${definition.name}'s order doesn't allow the cloud.` }
     return { run: await this.fire(project, definition, kept.cause, occurrence, { place }) }
   }
@@ -936,6 +938,7 @@ export class Automations {
       await claims?.decline(project, asRun, !definition ? localWords("It isn't in the project's file on its Mac now.") : !local.enabled ? localWords("It's off on its Mac now.") : local.paused ? localWords("It's paused on its Mac.") : localWords("Its definition isn't one the person approved on its Mac.")).catch(() => undefined)
       return undefined
     }
+    if (definition.execution === "per-device") return undefined
     const request = cloudRun.external
     const address = definition.address
     if (address || request) {
@@ -1039,7 +1042,7 @@ export class Automations {
 
   /** Whether the cloud also holds this occurrence: a schedule's slot or an event, of an automation registered there. */
   #claimable(project: string, definition: AutomationDefinition, cause: AutomationCause): boolean {
-    return this.#deps.store.local(project, definition.id).cloudRegistered === true && (cause.kind === "schedule" || cause.kind === "event")
+    return definition.execution !== "per-device" && this.#deps.store.local(project, definition.id).cloudRegistered === true && (cause.kind === "schedule" || cause.kind === "event")
   }
 
   /**
@@ -1065,6 +1068,20 @@ export class Automations {
   async #admit(project: string, definition: AutomationDefinition, base: AutomationRun, offer?: AutomationOffer): Promise<AutomationRun> {
     const store = this.#deps.store
     const id = definition.id
+    if (definition.execution === "per-device" && offer) return this.#passOver(offer, { ...base, status: "skipped", why: "Each device runs its own schedule." })
+    if (isUserAutomations(project) && id === TIDY_FINISHED_WORK.id) {
+      const startedAt = this.#now()
+      try {
+        const review = await this.#deps.tidyFinishedWork?.(startedAt)
+        const endedAt = this.#now()
+        if (!review) return this.#record({ ...base, status: "gate-skipped", endedAt })
+        const report = { decision: "silent" as const, outcome: review.proposals ? "findings" as const : "no-findings" as const,
+          title: definition.name, summary: `${review.proposals} suggestions to review.`, at: endedAt }
+        return this.#record({ ...base, status: "completed", startedAt, endedAt, report, ...(review.usage && { usage: review.usage }) })
+      } catch {
+        return this.#failedToStart(base, "The review could not finish on this device.")
+      }
+    }
     let gate: AutomationRun["gate"]
     if (definition.gate) {
       const outcome = await this.#deps.runGate(project, definition.gate.command, definition.gate.timeoutS * 1000)
@@ -1476,7 +1493,7 @@ export class Automations {
     if (!schedules.length) return
     const store = this.#deps.store
     const through = Math.max(local.scheduledThrough ?? local.enabledAt ?? now, local.enabledAt ?? 0)
-    const graceStart = Math.max(through, now - automationGrace(definition, now))
+    const graceStart = definition.execution === "per-device" ? through : Math.max(through, now - automationGrace(definition, now))
     let latest: number | undefined
     for (const trigger of schedules) {
       const read = scheduleOf(trigger)

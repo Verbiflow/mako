@@ -266,7 +266,7 @@ device or the run before it is drawn amber too.
 The person's own automations live in no project: the project `user:` (`USER_AUTOMATIONS`), read and written through
 `UserAutomations` (`workspaces/user-automations.ts`, `<dataRoot>/automations/user.json`) and run in a Chats folder of
 their own (`Automations` under the chats root). Automations shows them first, as Yours, each with its switch on the row.
-Mako ships four there, defined in code (`automation-defaults.ts`); three are on for every person: **Loose ends**, weekdays at
+Mako ships five there, defined in code (`automation-defaults.ts`); three are on for every person: **Loose ends**, weekdays at
 08:30 in the person's timezone moved up to five minutes by a fixed per-install jitter (so a default's fingerprint differs
 between installs, and the account keeps its home's), **Agent friction**, Mondays
 at 09:00, and **Fix failing checks**, below. The first two are each chat access, a standing Thread, a token budget (150k, 300k: a run's first call writes the harness's instructions to its cache, which counts) and a timeout (15, 30 minutes), and waits
@@ -424,3 +424,14 @@ destination's receipt for an explicit post. A connector without posting support 
 An unanswered post stays unconfirmed. Private messages, the Fin's output and local approvals never
 become automatic posts. Stop targets the original turn. Reassignment changes who owes the reply,
 keeping one execution if the Fin has already started. The host only sends turn IDs and work status.
+
+## Tidy finished work
+
+Tidy finished work ships off. Its switch follows the account. Each device runs its own six-hour schedule and keeps
+its own history and limits. After time away it checks once for the latest slot. The optional
+`execution: "per-device"` applies to local manual and scheduled definitions with no fallback. It leaves existing
+definitions and fingerprints unchanged. The account never receives these schedules for execution or offers a
+slot to another device. A machine host has no personal defaults.
+
+Tidy uses the scheduler's approval, overlap and daily limits. The host reads eligible Threads directly. No shell
+gate, agent Thread or tool runs. The only action a review can take is to propose Done for a person to review.

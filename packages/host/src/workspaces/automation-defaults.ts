@@ -186,8 +186,26 @@ export const MEMORY_TIDY: ShippedDefault = {
   },
 }
 
+export const TIDY_FINISHED_WORK: ShippedDefault = {
+  id: "tidy-finished-work",
+  off: true,
+  intro: "Tidy finished work suggests Threads to mark Done. Only you can mark them Done.",
+  definition: ({ timezone, salt }) => AutomationDefinitionSchema.parse({
+    id: "tidy-finished-work",
+    name: "Tidy finished work",
+    execution: "per-device",
+    prompt: {
+      objective: "Review quiet Threads on this device. Suggest Done only when the answer, verification or your confirmation covers the whole request.",
+      boundaries: ["Read only. Never archive, delete or mark anything Done.", "Use a low-cost utility model for uncertain cases only."],
+    },
+    start: { access: "chat", place: "here", whenAway: "queue" },
+    triggers: [{ kind: "schedule", cron: `${15 + installJitter(salt, "tidy-finished-work")} */6 * * *`, timezone }],
+    limits: { overlap: "skip", maxRunsPerDay: 4, timeoutMin: 1, tokenBudget: 10_000 },
+  }),
+}
+
 /** Every default Mako ships, in the order Automations lists them. */
-export const SHIPPED_DEFAULTS: readonly ShippedDefault[] = [LOOSE_ENDS, AGENT_FRICTION, FIX_CHECKS, MEMORY_TIDY]
+export const SHIPPED_DEFAULTS: readonly ShippedDefault[] = [LOOSE_ENDS, AGENT_FRICTION, FIX_CHECKS, MEMORY_TIDY, TIDY_FINISHED_WORK]
 
 /** The `mako diagnostics` reads shipped defaults' gates run, which a host answers itself rather than in a shell. */
 export const SHIPPED_GATES = [LOOSE_ENDS_GATE, FRICTION_GATE, MEMORY_TIDY_GATE] as const
@@ -206,6 +224,7 @@ export function shippedWidens(before: AutomationDefinition, after: AutomationDef
     || more(before.limits.tokenBudget, after.limits.tokenBudget)
     || after.limits.timeoutMin > before.limits.timeoutMin
     || more(before.limits.maxRunsPerDay, after.limits.maxRunsPerDay)
+    || after.execution !== before.execution
     || after.start.place !== before.start.place
     || JSON.stringify(after.start.whenAway) !== JSON.stringify(before.start.whenAway)
     || JSON.stringify(after.start.workspace) !== JSON.stringify(before.start.workspace)

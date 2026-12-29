@@ -132,6 +132,7 @@ const ForwardedSchema = z.lazy(() => z.array(AutomationProposalSchema).max(200))
  * ever waits for this device stays this device's own.
  */
 export function wantsCloud(definition: AutomationDefinition, shared = false): boolean {
+  if (definition.execution === "per-device") return false
   const { place } = definition.start
   const order = awayOrderOf(definition.start)
   const onlyHere = place === "here" && order.length === 1 && order[0] === "wait"
@@ -376,7 +377,7 @@ export class AutomationCloud {
       for (const { project, view } of copies) {
         const { home } = stands
         await automations.mirror(project, view.definition.id, stands, {
-          ...(home && { home: { self: home.id === self, ...(home.name && { name: home.name }) } }),
+          ...(home && view.definition.execution !== "per-device" && { home: { self: home.id === self, ...(home.name && { name: home.name }) } }),
           ...(project !== holder.project && { copyOf: holder.project }),
         }, sent.get(project))
       }

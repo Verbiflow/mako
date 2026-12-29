@@ -278,6 +278,8 @@ export function automationOwner(definition: Pick<AutomationDefinition, "to">): s
 
 /** One automation as the project's file keeps it. */
 export const AutomationDefinitionSchema = z.object({
+  /** Each device owns its slots. Only the on/off switch travels. */
+  execution: z.literal("per-device").optional(),
   id: AutomationIdSchema,
   name: z.string().trim().min(1).max(120),
   /**
@@ -293,7 +295,10 @@ export const AutomationDefinitionSchema = z.object({
   gate: AutomationGateSchema.optional(),
   limits: AutomationLimitsSchema.default({ overlap: "skip", timeoutMin: 60 }),
   result: AutomationResultSchema.default("report"),
-}).refine(({ address, to, start, thread, triggers, limits, gate }) => !address || (
+}).refine(({ execution, start, triggers, thread, to }) => !execution || (
+  start.place === "here" && awayOrderOf(start).every(step => step === "wait") && thread === "new" && to === "new" &&
+  triggers.every(trigger => trigger.kind === "schedule" || trigger.kind === "manual")
+), "Per-device schedules run here with no fallback, in a new Thread or by hand.").refine(({ address, to, start, thread, triggers, limits, gate }) => !address || (
   to === `apex:${address.apex}` && thread === "new" && start.place === "here" && awayOrderOf(start).every(step => step === "wait") &&
   ["ask", "plan", "chat", "deny"].includes(start.access) && !gate && limits.overlap === "skip" &&
   triggers.length > 0 && triggers.every(trigger => externalTrigger(address, trigger))

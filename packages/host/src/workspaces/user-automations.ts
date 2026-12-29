@@ -7,7 +7,7 @@ import { publishFile } from "../base/published-files.js"
 import { AutomationDefinitionSchema, automationFingerprint, type AutomationDefinition } from "../contracts/automations.js"
 import type { JsonValue } from "../contracts/json.js"
 import type { AutomationFileReading } from "./automation-file.js"
-import { SHIPPED_DEFAULTS, type ShippedDefault } from "./automation-defaults.js"
+import { SHIPPED_DEFAULTS, TIDY_FINISHED_WORK, type ShippedDefault } from "./automation-defaults.js"
 
 /**
  * The person's own automations, kept in the host's data root (`<dataRoot>/automations/user.json`), never in a project:
@@ -111,7 +111,7 @@ export class UserAutomations {
       const edit = file.edits[definition.id]
       if (edit === undefined) return definition
       const parsed = AutomationDefinitionSchema.safeParse(edit)
-      if (!parsed.success || parsed.data.id !== definition.id) {
+      if (!parsed.success || parsed.data.id !== definition.id || !localReview(parsed.data)) {
         skipped.push(`your edit of ${definition.name} couldn't be read, so it runs as Mako ships it`)
         return definition
       }
@@ -152,6 +152,7 @@ export class UserAutomations {
     const edits: Record<string, JsonValue> = {}
     const own: JsonValue[] = []
     for (const definition of definitions) {
+      if (!localReview(definition)) throw new Error("Tidy finished work needs a local, read-only schedule without a shell gate.")
       const json = JsonSchema.parse(JSON.parse(JSON.stringify(definition)))
       const print = shipped.get(definition.id)
       if (print === undefined) own.push(json)
@@ -170,3 +171,11 @@ export class UserAutomations {
 }
 
 const JsonSchema = z.json()
+
+function localReview(definition: AutomationDefinition): boolean {
+  return definition.id !== TIDY_FINISHED_WORK.id || (
+    definition.execution === "per-device" && definition.start.access === "chat" && !definition.gate &&
+    definition.limits.overlap === "skip" && (definition.limits.maxRunsPerDay ?? Infinity) <= 4 &&
+    definition.triggers.every(trigger => !("runWhen" in trigger && trigger.runWhen))
+  )
+}
