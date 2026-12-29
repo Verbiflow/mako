@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { spawn } from "node:child_process"
-import { mkdir, writeFile } from "node:fs/promises"
+import { mkdir, realpath, writeFile } from "node:fs/promises"
 import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { capturedPage } from "./lib/test-window.mjs"
@@ -24,7 +24,7 @@ if (process.versions.electron) {
   const { createServer } = await import("vite")
   const { default: electronPath } = await import("electron")
   await mkdir(join(out, "electron"), { recursive: true })
-  const server = await createServer({ cacheDir: join(out, "vite-cache"), server: { host: "127.0.0.1", port, strictPort: true, hmr: false, watch: null } })
+  const server = await createServer({ cacheDir: join(out, "vite-cache"), server: { fs: { allow: [process.cwd(), await realpath("node_modules/@fontsource-variable/geist")] }, host: "127.0.0.1", port, strictPort: true, hmr: false, watch: null } })
   await server.listen()
   await writeFile(join(out, "electron", "package.json"), JSON.stringify({ name: "mako-memory-ui-screenshots", main: fileURLToPath(import.meta.url) }))
   const env = { ...process.env, MAKO_MEMORY_SHOTS: out, MAKO_MEMORY_URL: `http://127.0.0.1:${port}/` }

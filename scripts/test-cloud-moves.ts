@@ -1,5 +1,6 @@
 import "./lib/scratch-git.mjs"
 import assert from "node:assert/strict"
+import { cloudRootOf } from "@mako/host/contracts/cloud-folder"
 import { cloudAvailable, cloudMakoLacks } from "@mako/host/contracts/cloud-placement"
 import { mock } from "node:test"
 import { DatabaseSync } from "node:sqlite"
@@ -108,6 +109,11 @@ class Gateway {
 }
 
 type Setup = { moves: CloudMoves; fresh(): CloudMoves; gateway: Gateway; threads: ThreadStore; steps: ThreadMoveStep[]; conversation: string; thread: string; session: string; checkout: string; busy: { reasons: string[]; late: string[] }; folder: string; started: string[]; work: Work }
+
+// A scratch folder may be under /Users or /home. Model an external disk for the placement
+// decision while keeping all the checkouts and file operations in the test's own scratch folder.
+const externalDisk: typeof cloudRootOf = (input) =>
+  cloudRootOf({ ...input, folder: input.folder.startsWith(root) ? `/Volumes/test${input.folder.slice(root.length)}` : input.folder })
 
 /** `make`: the move's options as a case changes them, from the setup's own. */
 function setup(name: string, options: { threads?: ThreadStore; worktree?: boolean; ready?: TakenReady; make?: (base: CloudMovesOptions) => CloudMovesOptions } = {}): Setup {
@@ -341,8 +347,8 @@ async function cloudGroup(world: AgentsWorld, scenario: keyof typeof groupBindin
     const account = base.account()!
     return {
       ...base,
-      // Temporary folders are ones no machine can make: each Thread's machine holds its own where the repository says.
-      ...scenario === "place" && { cloudRoot: undefined, foreignFolder: async () => ["codex"] },
+      // Each machine holds a checkout from an external disk where the repository says.
+      ...scenario === "place" && { cloudRoot: externalDisk, foreignFolder: async () => ["codex"] },
       account: () => ({
         ...account, accountId: () => "fixture", deviceId: async () => device, cloudFinLimits: async () => limits,
         moveAccounts: async () => {
@@ -1434,9 +1440,9 @@ try {
     let other: string | undefined
     let archived = false
     const s = setup(`place-${name}`, { make: (base) => {
-      const { cloudRoot: _anywhere, ...rest } = base
       return {
-        ...rest,
+        ...base,
+        cloudRoot: externalDisk,
         foreignFolder: async () => opens,
         harnessCloud: { of: () => cloudAvailable("test", "test"), label: (harness) => ({ codex: "Codex", claude: "Claude Code" })[harness] ?? harness, order: () => ["codex", "claude"] },
         account: () => ({ ...base.account()!, sendCheckpoint: async (thread, checkpoint, file) => {
@@ -1545,8 +1551,7 @@ try {
 
     // From the project's own folder, a Thread is kept ready at the worktree it would move from, in both places.
     const again = setup(`place-${name}-ready`, { worktree: false, make: (base) => {
-      const { cloudRoot: _anywhere, ...rest } = base
-      return { ...rest, foreignFolder: async () => opens, ownBranch: async (each) => each, planned: async () => ({ folder: checkout, repository: checkout, branch: "mako/fix", repositories: members.map((folder) => ({ root: folder, folder })), ...project && { project, projectFrom: project } }) }
+      return { ...base, cloudRoot: externalDisk, foreignFolder: async () => opens, ownBranch: async (each) => each, planned: async () => ({ folder: checkout, repository: checkout, branch: "mako/fix", repositories: members.map((folder) => ({ root: folder, folder })), ...project && { project, projectFrom: project } }) }
     } })
     // A going-away's note names a project's folder only as `/` paths, so a project on Windows isn't kept ready yet.
     if (windows && project) await assert.rejects(again.moves.readyPlan(again.conversation), /cannot be restored from a cloud checkpoint/)

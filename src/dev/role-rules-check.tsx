@@ -1,5 +1,6 @@
 // Isolated fixture for Settings › Rules & memory; never an app entry.
 import { createRoot } from "react-dom/client"
+import { FinsSection } from "@/components/settings/fins-section"
 import { MemorySection } from "@/components/settings/memory-section"
 import { Toaster } from "@/components/ui/sonner"
 import { TooltipProvider } from "@/components/ui/tooltip"
@@ -16,8 +17,9 @@ createRoot(document.getElementById("root")!).render(
   <TooltipProvider>
     <main className="min-h-screen bg-surface px-6 py-8">
       <div className="mx-auto max-w-2xl">
-      <p className="mb-6 text-label text-faint">Settings / Rules &amp; memory</p>
-      <MemorySection />
+        <p className="mb-6 text-label text-faint">Settings / Rules &amp; memory</p>
+        <MemorySection />
+        <FinsSection />
       </div>
     </main>
     <Toaster />

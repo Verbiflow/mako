@@ -4,6 +4,7 @@ import { notSaved } from "@/lib/quiet-retry"
 import { ChevronDownIcon } from "lucide-react"
 import { ROLE_READERS, ROLE_RULES_CHARS, roleRulesPreview, type FinPolicy, type FinTarget } from "@mako/host/contracts/fin-tuning"
 import { toast } from "sonner"
+import { ACTION_TOAST_MS } from "@/lib/toast-duration"
 import { copyAge } from "@/lib/format"
 import { Action, FIELD } from "@/components/ui/kit"
 import { ROLE_FIELDS, roleLabel, roughTokens } from "@/lib/role-rules"
@@ -38,6 +39,7 @@ function RoleField({ role, description, placeholder, policy, target }: (typeof R
     try {
       await saveRoleRules(role, "", scope)
       toast(`Forgot “${roleLabel(role)}”`, {
+        duration: ACTION_TOAST_MS,
         action: { label: "Undo", onClick: () => void saveRoleRules(role, saved, scope).catch(() => toast.error("Couldn’t restore your rules")) },
       })
     } catch {
