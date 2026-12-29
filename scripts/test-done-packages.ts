@@ -65,9 +65,10 @@ async function check() {
       }
       return (await sample.measure(helper))?.privateBytes
     }
+    let checks = 0
     const packages = new DonePackages({
       helper,
-      git, root, store, worktrees, retention, installs, busy: () => job, permitted: async () => permitted, current: id => store.markEntry(id),
+      git, root, store, worktrees, retention, installs, busy: () => job, permitted: async () => { checks++; return permitted }, current: id => store.markEntry(id),
       finished: () => active ? undefined : 1, settled: async () => {}, using: async () => false,
       openFiles: async () => held ? [file(path)] : [], kept: async () => false,
     })
@@ -75,6 +76,11 @@ async function check() {
     const review = async () => (await packages.items()).filter(row => row.class === "approve")
     assert.deepEqual(await review(), [])
     store.markThread({ operationId: randomUUID(), thread, actor: store.person(), change: { status: "done" }, humanDone: true })
+    const hidden = join(path, "node_modules/.package-lock.json")
+    await rm(hidden)
+    assert.deepEqual(await review(), [])
+    assert.equal(checks, 0, "a missing install record skips even the ownership check")
+    await writeFile(hidden, lock)
     permitted = false
     assert.deepEqual(await review(), [])
     permitted = true

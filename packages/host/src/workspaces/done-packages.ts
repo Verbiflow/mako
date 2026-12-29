@@ -221,6 +221,8 @@ export class DonePackages {
       const modules = join(row.path, "node_modules")
       try {
         if (await realpath(modules) !== modules || await exists(join(modules, LINKED_MARK))) continue
+        // Most old installs lack npm’s record. Skip them before walking a large family or reading move receipts.
+        await ordinary(join(modules, ".package-lock.json"))
         const { generation } = await this.#checkout(row, deps)
         const { stdout } = await hostCommand("/usr/bin/find", ["-x", modules, "-type", "f", "-size", "+8M", "-print0"])
         for (const file of stdout.split("\0").filter(Boolean)) {
