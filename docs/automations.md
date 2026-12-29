@@ -254,7 +254,41 @@ still knows what the last one checked. Removing the exchange would leave the age
 find again, and a side session that never posts would cost a second turn whenever a run did have something to say. The
 projection keeps every turn, so paging, residency and recovery count the conversation as the harness holds it; only
 what's drawn leaves them out. A notify run posts as it always did. `test-quiet-fold.ts` holds it. A run the person opened and left, that ended done in a Thread of its own nobody wrote in
-after, is archived as they leave it (`archiveOnceRead`). Only a failed run counts in the Inbox's badge.
+after, is archived as they leave it (`archiveOnceRead`). With default delivery only failures count in Inbox.
+
+### Review findings in Inbox
+
+Choose **Edit → Notifications → Inbox only** or **Inbox and desktop** and ask for a list in the prompt.
+For example, ask a weekly test review to list each failing suite and the next check to try.
+Loose ends already asks for one item per finding. Its delivery stays at the usual Thread alerts
+unless you change it. Review the change before turning it on.
+
+A running agent can call `automation_run` with this result.
+
+```json
+{
+  "action": "result",
+  "decision": "notify",
+  "outcome": "findings",
+  "title": "Two tests need review",
+  "summary": "Check these failures before the next release.",
+  "items": [
+    "Search loses focus. Check keyboard navigation.",
+    "Export times out. Compare the last two builds."
+  ]
+}
+```
+
+The optional list takes 1–10 nonempty plain-text strings of at most 240 characters each. The desk
+renders them as text. Only the desk supplies controls to close the review or open its automation.
+Run history, comparison and text downloads include the list where the run report is available.
+
+A completed local run with `notify` and `findings` or `needs-you` uses the existing notification
+for Inbox or desktop delivery. The latest unread run adds one row under **To read**, regardless
+of list length. A changed item can make the finding new even when its summary stays the same.
+Opening Automations marks run notices read. Closing the popover alone leaves them unread.
+Silent delivery and silent results stay out of Inbox. A report without a list still opens the
+automation directly. Older readers can ignore the optional field and use the title and summary.
 
 Each automation has [private Markdown memory](automation-memory.md) on the device running it. Its runs use
 `automation_run` to read pages and edit notes, including what they already reported or dismissed.
@@ -430,7 +464,14 @@ keeping one execution if the Fin has already started. The host only sends turn I
 
 ## Tidy finished work
 
-Tidy finished work ships off. Its switch follows the account. Each device runs its own six-hour schedule and keeps
+Tidy finished work ships off. **Run now** checks once. Turning it on schedules checks.
+Open its page to review outstanding suggestions even when scheduling is off or delivery is silent.
+With Inbox or desktop delivery they also appear as one review under **Proposed**.
+The proposals carry that notice, so the run itself stays silent. Only a person can mark selected
+Threads Done. This can start cleanup on their owning device. Undo can stop pending cleanup and
+reopen Threads but cannot restore removed files.
+
+The switch follows the account. Each device runs its own six-hour schedule and keeps
 its own history and limits. After time away it checks once for the latest slot. The optional
 `execution: "per-device"` applies to local manual and scheduled definitions with no fallback. It leaves existing
 definitions and fingerprints unchanged. The account never receives these schedules for execution or offers a

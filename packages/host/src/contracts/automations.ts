@@ -478,6 +478,8 @@ export const AutomationRunReportSchema = z.lazy(() => z.object({
   outcome: z.enum(["findings", "no-findings", "changed", "needs-you"]),
   title: z.string().trim().min(1).max(120),
   summary: z.string().trim().min(1).max(400),
+  /** Plain text only. Navigation belongs to the desk, never the reporting agent. */
+  items: z.array(z.string().trim().min(1).max(240)).min(1).max(10).optional(),
   at: z.number(),
 }))
 export type AutomationRunReport = z.infer<typeof AutomationRunReportSchema>

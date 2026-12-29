@@ -850,8 +850,10 @@ the old status and unread flag on the receiving computer, so an earlier Done can
 The desk shows Done and settled groups 20 Threads at a time. Show more moves focus to the first new row.
 Closing a group resets its page. Reopening one Thread keeps its siblings visible.
 
-Tidy finished work puts one review in Proposed and adds one to the Inbox count. A silent result stays
-in the automation's Runs section. Enter opens the selected review. Space or X toggles a checkbox,
+Automation reviews share one trigger, count and popover in Inbox and on the automation page.
+A run with a list of findings uses its existing To read row. The list is read-only.
+Tidy finished work puts one review in Proposed and adds one to the Inbox count. Silent suggestions
+stay on the automation page. Enter opens the selected review. Space or X toggles a checkbox,
 J and K move between checkboxes, and Shift-click changes a range. Expand a title to inspect the
 reason, device and last activity without changing the selection. A shield marks a protected or
 unverified checkout. The desk checks local files on demand. The phone sends decisions only to a live
