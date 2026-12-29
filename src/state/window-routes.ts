@@ -20,6 +20,8 @@ export interface WindowRoutes {
   open(presence: AcpPresence): void
   /** The Thread on screen's new tab; false when it can't have one. */
   newSession(): boolean
+  /** The project a listed Thread belongs to. */
+  project?(anchor: string): void
   /** A new Thread in this project folder. */
   newThreadIn(cwd: string): void
   /** A browser asks the owning device to change the status. */

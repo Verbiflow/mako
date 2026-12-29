@@ -4,7 +4,7 @@ import { useSwitchFade } from "@/components/ui/use-switch-fade"
 import { toast } from "sonner"
 import { landTranscriptsAtEnd } from "@/components/transcript/transcript-end"
 import { MakoMark } from "@/components/ui/mako-mark"
-import { useAccountList } from "./account-list"
+import { accountListStore, useAccountList } from "./account-list"
 import { useWebClient } from "./client"
 import { useKeyboardInset } from "./keyboard"
 import { ThreadList } from "./list"
@@ -14,6 +14,8 @@ import { parseRoute, routeHref, useForm, useRoute, type ScreenRoute, type WebFor
 import { deskReviewCode, touchReviewCode } from "./review-open"
 import { ScreenStack } from "./screens"
 import { startedFromHere } from "./started"
+import type { StartIn } from "./new-thread"
+import { projectPlace } from "./places"
 import type { Started } from "./start"
 import { tapOnLift } from "./taps"
 import { useSeenWhileOpen } from "./read-state"
@@ -42,6 +44,7 @@ const startChunk = chunk(() => import("./new-thread"))
 const deskChunk = chunk(() => import("./desk"))
 const Toaster = lazy(() => import("@/components/ui/sonner").then((module) => ({ default: module.Toaster })))
 const Settings = lazy(() => import("./settings").then((module) => ({ default: module.Settings })))
+const ProjectScreen = lazy(() => import("./project-screen"))
 const InboxScreen = lazy(() => import("./inbox-screen").then((module) => ({ default: module.InboxScreen })))
 const SetupScreen = lazy(() => import("./setup-screen").then((module) => ({ default: module.SetupScreen })))
 const UsagePage = lazy(() => import("./usage-settings").then((module) => ({ default: module.UsagePage })))
@@ -122,6 +125,7 @@ export function WebApp() {
   // New's sheet is mounted from its first opening on, so it leaves on its own path when closed. Wide, New is a pane.
   const [startOpened, setStartOpened] = useState(false)
   if (route.kind === "new" && !startOpened) setStartOpened(true)
+  const [projectStart, setProjectStart] = useState<StartIn>()
   const startPane = wide && route.kind === "new"
   // A screen asked for before its code arrived (opened from an address, or tapped at once) reads it now.
   const threadCode = threadChunk.use()
@@ -209,6 +213,7 @@ export function WebApp() {
     startedFromHere(started.threadId, where)
     navigate({ kind: "thread", thread: started.threadId }, { replace: true })
   }
+  const startIn = under.kind === "project" ? projectStart : undefined
   const list = (
     <ThreadList
       wide={wide}
@@ -226,7 +231,7 @@ export function WebApp() {
   useSwitchFade(pane, wide ? (startPane ? "new" : under.kind === "thread" ? `thread:${under.thread}` : under.kind) : undefined)
   const detail = startPane ? (
     startCode ? (
-      <startCode.StartPane onDismiss={back} onStarted={onStarted} />
+      <startCode.StartPane startIn={startIn} onDismiss={back} onStarted={onStarted} />
     ) : startFailed ? (
       <ScreenFailed what="New" retry={readStart} onBack={back} />
     ) : (
@@ -259,6 +264,15 @@ export function WebApp() {
           <Settings onBack={wide ? undefined : back} onSetup={(project) => open({ kind: "setup", project })} onUsage={() => open({ kind: "settings", section: "usage" })} />
         </Suspense>
       </LazyBoundary>
+    ) : under.kind === "project" ? (
+      <LazyBoundary fallback={() => <ScreenFailed what="The project" onBack={back} />}>
+        <Suspense fallback={<ScreenLoading what="the project" />}>
+          <ProjectScreen key={under.anchor} anchor={under.anchor} onBack={back} onThread={thread => navigate({ kind: "thread", thread })} onNew={project => {
+            setProjectStart({ place: projectPlace(accountListStore.get().rows, project), project })
+            navigate({ kind: "new", over: under })
+          }} />
+        </Suspense>
+      </LazyBoundary>
     ) : under.kind === "inbox" ? (
       <LazyBoundary fallback={() => <ScreenFailed what="The Inbox" onBack={wide ? undefined : back} />}>
         <Suspense fallback={<ScreenLoading what="the Inbox" />}>
@@ -279,7 +293,7 @@ export function WebApp() {
   const sheet =
     startOpened && !wide ? (
       <Sheet open={route.kind === "new"} onDismiss={back} label="New thread" className="web-start-sheet">
-        {route.kind !== "new" ? null : startCode ? <startCode.StartForm onStarted={onStarted} /> : startFailed ? <ScreenFailed what="New" retry={readStart} /> : <ScreenLoading what="New" slow={startSlow} className="min-h-40" />}
+        {route.kind !== "new" ? null : startCode ? <startCode.StartForm startIn={startIn} onStarted={onStarted} /> : startFailed ? <ScreenFailed what="New" retry={readStart} /> : <ScreenLoading what="New" slow={startSlow} className="min-h-40" />}
       </Sheet>
     ) : null
   // The toaster's code failing leaves the page without toasts, never on the window's error screen.

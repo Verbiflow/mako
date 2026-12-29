@@ -68,6 +68,7 @@ import { followListing } from "./desk-listing"
 import { FinOfApexContext, childSession, placedSessionOf } from "./fin-of-apex"
 import { PhoneApexDigest } from "./apex-digest"
 import { StartForm, StartSheet, type StartIn } from "./new-thread"
+import ProjectScreen from "./project-screen"
 import { projectPlace } from "./places"
 import type { ScreenRoute, WebRoute } from "./route"
 import { routeHref } from "./route"
@@ -157,9 +158,9 @@ export default function Desk({ route, navigate, back, onStarted }: { route: WebR
   useEffect(() => void deskComposerChunk.read().catch(() => undefined), [])
   // A browser has no file manager to show a path in and no folder chooser: the desk's pieces don't offer either.
   useEffect(() => store.set({ machine: { fileManager: null, chooseFolder: false } }), [])
-  const latest = useRef({ open, newThread, list })
+  const latest = useRef({ open, newThread, list, navigate })
   useEffect(() => {
-    latest.current = { open, newThread, list }
+    latest.current = { open, newThread, list, navigate }
   })
   useEffect(
     () =>
@@ -169,6 +170,7 @@ export default function Desk({ route, navigate, back, onStarted }: { route: WebR
           closeDeskFin()
           if (presence.threadId) latest.current.open({ kind: "thread", thread: presence.threadId, ...(presence.sessionId && { session: presence.sessionId }) })
         },
+        project: anchor => latest.current.navigate({ kind: "project", anchor }),
         newSession: () => addSession.current?.() ?? false,
         newThreadIn: (cwd) => {
           revealFolder(cwd, null)
@@ -247,6 +249,8 @@ export default function Desk({ route, navigate, back, onStarted }: { route: WebR
           <Activity mode={page ? "hidden" : "visible"}>
             {starting ? (
               <DeskStart key={JSON.stringify(startIn) ?? "new"} startIn={startIn} onDismiss={back} onStarted={onStarted} />
+            ) : under.kind === "project" ? (
+              <ProjectScreen key={under.anchor} anchor={under.anchor} onBack={back} onThread={thread => navigate({ kind: "thread", thread })} onNew={project => newThread({ place: projectPlace(list.rows, project), project })} />
             ) : under.kind === "thread" ? (
               <DeskThread key={under.thread} threadId={under.thread} sessionId={under.session} addSessionRef={addSession} onArchived={back} onSession={(session) => navigate({ kind: "thread", thread: under.thread, session }, { replace: true })} onOpenThread={(thread) => navigate({ kind: "thread", thread })} />
             ) : under.kind === "settings" || under.kind === "setup" ? (
