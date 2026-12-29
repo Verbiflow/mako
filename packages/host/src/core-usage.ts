@@ -209,6 +209,16 @@ export function openUsage({ providerHost, finDefaults, environment, late, shell,
     // Cold records go before the cold tier's worktrees, under one store: they own their items (`ColdRecords.owns`).
     reclaimers: () => [workspaces.scratch, workspaces.threadData, workspaces.appData, workspaces.retention, late.conversations?.snapshotBudget, coldRecords, workspaces.cold]
       .filter((reclaimer) => reclaimer !== null && reclaimer !== undefined),
+    relationships: () => {
+      const edges = store?.edges()
+      return {
+        parent: thread => edges?.of(thread)?.parent,
+        title: thread => {
+          const id = ThreadIdSchema.safeParse(thread)
+          return id.success ? store?.thread(id.data)?.title : undefined
+        },
+      }
+    },
     budgetFile: join(environment.userRoot, "storage-budget.json"),
     scratch: () => workspaces.scratch?.budgetReport(),
     threads: async () => await workspaces.footprints?.list() ?? [],

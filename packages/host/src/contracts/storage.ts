@@ -47,7 +47,11 @@ export interface ReclaimItem {
   project?: string
   /** What it is made of, where that isn't the whole folder: a Thread's app data without its registered scratch. */
   parts?: string[]
-  /** Allocated bytes; a clone sharing blocks with another file counts in full. Null until measured. */
+  /** A display group only. It grants no authority over relatives. */
+  family?: { thread: string; title: string }
+  /** Only complete folder walks have a basis and time. Other stores supply their own estimates. */
+  measurement?: { kind: "allocated" | "logical"; at: number; cached: boolean }
+  /** A clone sharing blocks with another file counts in full. Null if the measurement is missing or incomplete. */
   bytes: number | null
   /** When it, or its Thread, was last used. */
   usedAt?: number
@@ -66,7 +70,9 @@ export interface ReclaimOutcome {
   trigger: "person" | "low disk" | "done"
   /** What the person agreed to, or `now` for Mako's own pass. */
   consent: "now" | "approve"
-  /** Measured as the disk's free space before and after, so a clone's shared blocks don't count. */
+  /** Absent on older hosts. Only a disk reading shows a change in free space. */
+  measuredFreeSpace?: boolean
+  /** The change in free space, falling back to the removed items' estimates when the disk couldn't be read. */
   freedBytes: number
   removed: ReclaimItem[]
   /** Items asked for that a fresh look kept, each with why. */

@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto"
 import { readFile, readdir } from "node:fs/promises"
 import { basename, dirname, join, resolve, sep } from "node:path"
 import { setImmediate } from "node:timers/promises"
@@ -210,33 +211,39 @@ export class SnapshotBudget {
     const report = await this.preview()
     const groups = new Map<string, ReclaimItem>()
     for (const entry of report.entries) {
-      const verdict: ReclaimClass = entry.selected ? "now" : entry.eligible ? "approve" : "keep"
+      const verdict: ReclaimClass = report.settings.mode === "preview" ? "keep" : entry.selected ? "now" : entry.eligible ? "approve" : "keep"
       const key = `${entry.scope}\0${verdict}`
       const item = groups.get(key) ?? {
         id: `snapshots:${verdict}:${entry.scope}`, store: "snapshots" as const, path: entry.scope, label: `Rewind checkpoints in ${basename(entry.scope) || entry.scope}`,
         project: basename(entry.scope), parts: [], bytes: 0, class: verdict,
-        reason: verdict === "now" ? "Settled turns past the rewind budget, oldest first." : verdict === "approve" ? "Settled turns; Rewind no longer reaches them once they go." : entry.reason,
+        reason: report.settings.mode === "preview" ? "Rewind is set to keep all checkpoints." : verdict === "now" ? "Settled turns past the rewind budget, oldest first." : verdict === "approve" ? "Settled turns; Rewind no longer reaches them once they go." : entry.reason,
       }
       item.parts!.push(join(this.#deps.root, entry.id))
       item.bytes = (item.bytes ?? 0) + entry.bytes
       item.usedAt = Math.max(item.usedAt ?? 0, entry.createdAt)
       groups.set(key, item)
     }
+    // A new preview for the same workspace must never substitute other checkpoints at confirmation.
+    for (const item of groups.values()) {
+      item.id += `:${createHash("sha256").update(JSON.stringify(item.parts)).digest("hex")}`
+    }
     return [...groups.values()].filter((item) => (item.bytes ?? 0) > 0)
   }
   /** Evicts the checkpoints of the items asked for, each only while no conversation or work needs it. */
   async reclaim(items: readonly ReclaimItem[], consent: "now" | "approve"): Promise<Map<string, true | string>> {
     const outcome = new Map<string, true | string>()
+    const settingsAtStart = this.#settings
     const { report, at } = await this.#plan(0)
-    const eligible = new Set(report.entries.filter((entry) => entry.eligible).map((entry) => entry.id))
+    const eligible = new Set(report.entries.filter((entry) => entry.eligible && (consent === "approve" || entry.selected)).map((entry) => entry.id))
     for (const item of items) {
+      if (report.settings.mode !== "evict") { outcome.set(item.id, "Rewind is set to keep all checkpoints."); continue }
       if (item.class === "keep" || (item.class === "approve" && consent === "now")) { outcome.set(item.id, item.reason); continue }
       let removed = 0
       for (const part of item.parts ?? []) {
         const record = this.#deps.record(basename(part))
         if (!record || join(this.#deps.root, record.id) !== part || !eligible.has(record.id)) continue
         try {
-          if (await this.#deps.remove(record, () => !this.#closed && !this.#configuring && !this.#deps.neededNow(record.id, at))) removed++
+          if (await this.#deps.remove(record, () => !this.#closed && !this.#configuring && this.#settings === settingsAtStart && !this.#deps.neededNow(record.id, at))) removed++
         } catch (error) { hostWarn("checkpoints", "A checkpoint asked to be freed was kept.", { error: error instanceof Error ? error.message : String(error) }) }
       }
       outcome.set(item.id, removed ? true : "A running turn, a rewind or unproven settlement holds these checkpoints.")

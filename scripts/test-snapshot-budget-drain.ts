@@ -75,6 +75,15 @@ async function until(done: () => boolean, what: string): Promise<void> {
 mock.timers.enable({ apis: ["setTimeout"] })
 try {
   await budget.configure({ mode: "evict", maxBytes: 8 * MIB })
+  const preview = (await budget.items()).find((item) => item.class === "now")!
+  assert.ok(preview.parts?.length)
+  await budget.configure({ mode: "preview", maxBytes: 8 * MIB })
+  assert.equal((await budget.items()).some((item) => item.class === "now"), false, "Keep all protects even over-budget checkpoints")
+  await budget.reclaim([preview], "now")
+  assert.equal(catalog.records().length, count, "changing retention invalidates a pending confirmation")
+  await budget.configure({ mode: "evict", maxBytes: 9 * MIB })
+  assert.notEqual((await budget.items()).find((item) => item.class === "now")?.id, preview.id, "a different set requires another review")
+  await budget.configure({ mode: "evict", maxBytes: 8 * MIB })
   const first = await budget.run()
   assert.equal(first.entries.filter((row) => row.removed).length, 64, "one pass removes at most 64")
   assert.equal(catalog.records().length, count - 64)
