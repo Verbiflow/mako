@@ -338,10 +338,10 @@ export const OutputWriteSchema = OutputSelectionSchema.extend({
   bytes: z.number().int().positive().max(OUTPUT_MAX_BYTES),
 })
 export const OutputRevisionSchema = OutputWriteSchema.extend({ revision: z.number().int().positive() })
-export const OutputReceiptSchema = z.discriminatedUnion("state", [
+export const OutputReceiptSchema = z.lazy(() => z.discriminatedUnion("state", [
   OutputRevisionSchema.extend({ state: z.literal("kept") }),
   z.strictObject({ state: z.literal("error"), why: z.enum(["account-cap", "conflict", "expired", "missing"]) }),
-])
+]))
 export type OutputWrite = z.infer<typeof OutputWriteSchema>
 export type OutputRevision = z.infer<typeof OutputRevisionSchema>
 export type OutputReceipt = z.infer<typeof OutputReceiptSchema>

@@ -1194,7 +1194,7 @@ export class Automations {
     const run: AutomationRun = { ...base, status: "fired", startedAt: now, thread: { conversation: conversationId, request: requestId, ...(branch && { branch }), ...(cloud && { place: "cloud" }) } }
     if (definition.outputs) {
       const series = await this.#deps.outputs?.series(project, definition.id).catch(() => undefined)
-      if (!series || cloud) return this.#failedToStart(base, "Sign in and run here to keep private outputs.")
+      if (!series || cloud) return this.#failedToStart(base, "Sign in and run here in a project with a shared identity to keep private outputs.")
       run.outputs = definition.outputs.map(output => ({ ...output, state: "pending", series, at: now, occurrence: run.occurrence }))
     }
     if (binding) binding.prepared = requestId

@@ -45,7 +45,8 @@ export class AutomationOutputs {
   async series(project: string, id: string): Promise<string> {
     const key = await this.#deps.project(project)
     const device = this.#deps.cloud()?.currentDevice?.()
-    if (!key || !device) throw new Error("Sign in to keep outputs for this project.")
+    if (!key || key.startsWith("device:")) throw new Error("Choose a project with a shared identity to keep outputs.")
+    if (!device) throw new Error("Sign in to keep outputs for this project.")
     return hash(device.origin, device.account, key, id)
   }
 

@@ -4,7 +4,7 @@
       "PROTOCOL_VERSION": 1,
       "LINK_VERSION": 46
     },
-    "sha256": "a9a0adf2230507a7893090a98938140e06c07ab9a7fc9ac7544604b238e4abfe",
+    "sha256": "33ef92d72e2bb8e9f620371222d2b86f26221af6826b3e54a2ad91d2ee677d94",
     "keys": {
       "access-choices:ACCESS_CHOICES_MAX": "e29c9c180c6279b0",
       "access-choices:ACCESS_CHOICES_PATH": "6760ec130fb00f9a",
@@ -156,6 +156,11 @@
       "attribution:ThreadFileHistorySchema": "389dd6b203d11751",
       "attribution:ThreadHistoryPartSchema": "dbec360650687367",
       "attribution:TrackedRootSchema": "cff3ea8362a00bc2",
+      "automation-notebooks:NOTEBOOK_BYTES": "0f255ec16482c343",
+      "automation-notebooks:NotebookAnswerSchema": "9efdc8ad90144ffc",
+      "automation-notebooks:NotebookChangeSchema": "d70a246178125757",
+      "automation-notebooks:NotebookKeySchema": "250ee78e4c767c54",
+      "automation-notebooks:NotebookTextSchema": "23c64f91700fa1cd",
       "automations-cloud:AUTOMATIONS_PATH": "bdfeb7e73d475134",
       "automations-cloud:AUTOMATIONS_RUNS_VERSION": "4e07408562bedb8b",
       "automations-cloud:AWAY_DEVICES_TRIED": "d4735e3a265e16ee",
