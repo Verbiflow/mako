@@ -733,7 +733,9 @@ A pass reads up to 500,000 entries through 96 levels and tracks up to 32,768 mul
 and work past a limit leave a partial estimate. A partial count cannot rearm a warning by appearing to shrink.
 `thread-footprints.json` keeps the result beside the scratch registries. Old records without metadata retain warning steps
 but need a fresh walk. An absent directory contributes zero. An unreadable or replaced non-directory root leaves
-a partial result. A Thread with no registered roots left here is forgotten.
+a partial result. A Thread with no registered roots left here is forgotten. A registry that has yet to be
+created contributes no owners. Other registry errors or a failed checkout query stop the pass, preserving
+the last measurements until they expire. A missing registration alone says nothing about disk space freed.
 
 Two Threads can count the same hard-linked file. Block counts can include the same data in several clones.
 For a Mac estimate of 20 GB or more the worker can ask

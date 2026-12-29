@@ -1,5 +1,5 @@
-import { mkdir, readFile } from "node:fs/promises"
-import { dirname } from "node:path"
+import { mkdir, readdir, readFile } from "node:fs/promises"
+import { dirname, join } from "node:path"
 import { z } from "zod"
 import { writeFileAtomically } from "@mako/lazy/atomic-file"
 import { diskFiles } from "../base/physical-files.js"
@@ -36,6 +36,23 @@ type State = Map<ThreadId, Entry>
 
 /** Where a Thread's own files are on this device; a part it has none of is absent. */
 export type FootprintRoots = Partial<Record<keyof FootprintParts, string>>
+
+/** A registry may not exist yet. Any other read failure must abort the pass before pruning cached owners. */
+export async function footprintOwners(shared: string): Promise<Set<ThreadId>> {
+  const owners = new Set<ThreadId>()
+  for (const registry of ["scratch-owners", "thread-data-owners"]) {
+    const names = await readdir(join(shared, registry)).catch((error: NodeJS.ErrnoException) => {
+      if (error.code !== "ENOENT") throw error
+      return []
+    })
+    for (const name of names) {
+      if (!name.endsWith(".json")) continue
+      const thread = ThreadIdSchema.safeParse(name.slice(0, -5))
+      if (thread.success) owners.add(thread.data)
+    }
+  }
+  return owners
+}
 
 interface Deps {
   /** Host-owned, beside the scratch registries: what each Thread was measured at, so a restart starts from it. */

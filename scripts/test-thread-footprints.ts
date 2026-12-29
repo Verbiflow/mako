@@ -6,7 +6,7 @@ import { join } from "node:path"
 import { after, test } from "node:test"
 import { ThreadIdSchema, type ThreadId } from "@mako/host/contracts/thread-identity"
 import { footprintNoticeWords, footprintStep, nextFootprintStep } from "@mako/host/contracts/thread-footprint"
-import { ThreadFootprints, type FootprintRoots } from "@mako/host/workspaces/thread-footprints"
+import { footprintOwners, ThreadFootprints, type FootprintRoots } from "@mako/host/workspaces/thread-footprints"
 import { TreeWalks } from "@mako/host/workspaces/tree-walks"
 import { footprintBytes, footprintWalk } from "@mako/host/workspaces/footprint-walk"
 import { removeScratch } from "./lib/remove-scratch.mjs"
@@ -361,4 +361,57 @@ test("a turn reading a pending line while a walk runs still hears it only once",
   await cache.pass()
   assert.equal(delivered.length, 1)
   assert.deepEqual(await cache.notices(thread), [])
+})
+
+test("an unavailable registry cannot forget cached owners or stand in for a missing root", async () => {
+  const shared = join(root, "registries"), registry = join(shared, "scratch-owners"), thread = id()
+  const scratch = join(shared, "scratch")
+  await mkdir(registry, { recursive: true })
+  await writeFile(join(registry, thread + ".json"), "{}")
+  await mkdir(scratch)
+  await writeFile(join(scratch, "output"), "kept")
+  const make = () => new ThreadFootprints({
+    file: join(shared, "sizes.json"), threads: async () => [...await footprintOwners(shared)],
+    roots: () => ({ scratch }), working: () => [], measure: footprintWalk,
+  })
+  await make().pass()
+  await removeScratch(registry)
+  await writeFile(registry, "unreadable as a directory")
+  await assert.rejects(make().pass(), { code: "ENOTDIR" })
+  assert.equal((await make().list())[0]?.logical, 4)
+  await removeScratch(registry)
+  await mkdir(registry)
+  await make().pass()
+  assert.deepEqual(await make().list(), [])
+})
+
+test("reconcile missing, emptied and shrunk roots after restart and drop an unregistered worktree", async () => {
+  const missing = join(root, "gone"), empty = join(root, "empty"), smaller = join(root, "smaller")
+  const unregistered = id(), missingId = id(), emptyId = id(), smallerId = id()
+  const roots = new Map<ThreadId, FootprintRoots>([
+    [missingId, { scratch: missing }], [emptyId, { scratch: empty }],
+    [smallerId, { scratch: smaller }], [unregistered, { worktree: smaller }],
+  ])
+  for (const path of [missing, empty, smaller]) {
+    await mkdir(path)
+    await writeFile(join(path, "out"), Buffer.alloc(6 * MB, 1))
+  }
+  const make = () => new ThreadFootprints({
+    file: join(root, "reconcile.json"), threads: async () => [...roots.keys()],
+    roots: (thread) => roots.get(thread)!, working: () => [], measure: footprintWalk,
+  })
+  await make().pass()
+  assert.equal((await make().list()).filter((row) => row.logical === 6 * MB).length, 4)
+  await removeScratch(missing)
+  await removeScratch(join(empty, "out"))
+  await truncate(join(smaller, "out"), 5704 * 1024)
+  roots.delete(unregistered)
+  await make().pass()
+  const rows = new Map((await make().list()).map((entry) => [entry.thread, entry]))
+  assert.equal(rows.has(unregistered), false)
+  assert.equal(rows.get(missingId)?.bytes, 0)
+  assert.equal(rows.get(emptyId)?.logical, 0)
+  assert.deepEqual(rows.get(emptyId)?.largest, [])
+  assert.equal(rows.get(smallerId)?.logical, 5704 * 1024)
+  assert.equal(rows.get(smallerId)?.partial, false)
 })
