@@ -137,15 +137,15 @@ for (const total of sizes) {
   const grant = servers.mint("binding", id)
   const agent = new Client({ name: "bench", version: "1" })
   await agent.connect(new StreamableHTTPClientTransport(new URL(grant.makoUrl!), { requestInit: { headers: { Authorization: `Bearer ${grant.token}` } } }))
-  // As an agent calls each now: a search is thread_search, the index thread_read alone; the newest turn, which only
-  // thread_history reads without its number, through it.
   const asCalled = ({ action, ...args }: ThreadHistoryInput) =>
-    action === "search" ? { name: "thread_search", arguments: args } : action === "turns" && !args.turns ? { name: "thread_read", arguments: args } : { name: "thread_history", arguments: { action, ...args } }
+    action === "search" ? { name: "thread_search", arguments: args }
+      : { name: "thread_read", arguments: action === "read" ? { turns: "last", ...args } : args }
   for (const [name, input] of [cases[0]!, cases[2]!, cases[4]!]) {
     const times: number[] = []
     for (let run = 0; run < RUNS; run++) {
       const start = performance.now()
-      await agent.callTool(asCalled(input))
+      const result = await agent.callTool(asCalled(input))
+      if (result.isError) throw new Error(`History benchmark failed for ${name}`)
       times.push(performance.now() - start)
     }
     console.log(`  over HTTP: ${name.padEnd(23)} ${median(times).toFixed(1).padStart(7)} ms`)

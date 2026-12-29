@@ -116,6 +116,7 @@ exit 2
   assert.equal(twice.deduped, true)
 
   const waited = await agents(session, "wait", "--timeout", "12000")
+  assert.equal(waited.outcome, "held")
   assert.ok(waited.reports?.length >= 1, `a report came within the wait: ${JSON.stringify(waited)}`)
   const listed = await agents(session, "list")
   assert.equal(listed.children.length, 2)

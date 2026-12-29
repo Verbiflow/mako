@@ -5346,6 +5346,43 @@ const inputs = {
       z.object({ id: z.string(), repository: z.string(), into: z.string() }),
     ]),
   "mako:project-clone-cancel": () => z.tuple([z.string()]),
+  "mako:project-coordinate": () =>
+    z.tuple([
+      z.object({
+        change: z.union([
+          z.object({
+            kind: z.literal("claim"),
+            path: z.string(),
+            id: z.string(),
+            expectedVersion: z.number(),
+          }),
+          z.object({
+            kind: z.literal("release"),
+            id: z.string(),
+            expectedVersion: z.number(),
+          }),
+          z.object({
+            summary: z.string(),
+            source: z.string(),
+            revision: z.string(),
+            kind: z.literal("evidence"),
+            id: z.string(),
+            expectedVersion: z.number(),
+            path: z.string().optional(),
+          }),
+          z.object({
+            summary: z.string(),
+            evidenceIds: z.array(z.string()),
+            kind: z.literal("decide"),
+            id: z.string(),
+            expectedVersion: z.number(),
+          }),
+        ]),
+        threadId: z.string(),
+      }),
+    ]),
+  "mako:project-coordination": () =>
+    z.tuple([z.object({ threadId: z.string() })]),
   "mako:project-create": () =>
     z.tuple([z.object({ path: z.string(), git: z.boolean() })]),
   "mako:project-here": () =>
@@ -7076,6 +7113,8 @@ const domains = /* @__PURE__ */ new Map<HostChannel, HostMethodDomain>([
   ["mako:project-board", "git"],
   ["mako:project-clone", "workspaces"],
   ["mako:project-clone-cancel", "workspaces"],
+  ["mako:project-coordinate", "conversations"],
+  ["mako:project-coordination", "conversations"],
   ["mako:project-create", "workspaces"],
   ["mako:project-here", "conversations"],
   ["mako:project-hints", "conversations"],

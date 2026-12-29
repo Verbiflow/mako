@@ -143,6 +143,9 @@ const ALLOWED: readonly string[] = [
   "mako:wake-send",
   "mako:wake-hold",
   "mako:fin-defaults",
+  // The person's browser asks the listed owner for its account-scoped project record.
+  "mako:project-coordination",
+  "mako:project-coordinate",
   // The browser's Pull requests page: a project's lists, asked of the computer that runs it, and one pull request
   // opened. They read the named folders' Git remotes and GitHub, nothing else of the folders, and change nothing.
   "mako:project-board",
@@ -235,7 +238,6 @@ const ALLOWED: readonly string[] = [
   // A Thread's agent on a cloud machine calls the tools of the host that holds its Thread, as its agent (`machineCall`:
   // a machine is never the person at these doors), and the person's own device calls them as the person.
   "mako:agents-report",
-  "mako:agents-wait",
   "mako:agents-status",
   "mako:agents-link",
   "mako:agents-settle",

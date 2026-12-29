@@ -6,6 +6,7 @@ import { join } from "node:path"
 import { DatabaseSync } from "node:sqlite"
 import { SHIVER_WAIT } from "@mako/host/contracts/turn-waits"
 import { SessionIdSchema, type SessionId, type ThreadId } from "@mako/host/contracts/thread-identity"
+import { ProjectCoordinationStore } from "@mako/host/workspaces/project-coordination"
 import { ThreadStore, type JournalFacts } from "@mako/host/threads/store"
 import { splitThreadId } from "@mako/host/threads/thread-split"
 
@@ -424,11 +425,57 @@ function staleCheckInsEnd(): void {
   again.close()
 }
 
+/** A project record must not adopt the Fin, consume a pending action or post a second wake. */
+async function coordinationUpgrade() {
+  const old = open("coordination", false)
+  const parent = startThread(old)
+  const independent = startThread(old)
+  const child = fin(old, parent.thread, parent.session, "review")
+  const wait = checkIn(old, parent)
+  const report = {
+    id: "report:" + child + ":ready", child, status: "done" as const, summary: "Ready for review.",
+    action: "Review the result.", followUp: { ref: "patch", version: "v1" }, ownerGeneration: 1, at: clock++,
+  }
+  old.keepReport(report)
+  old.close()
+  for (const pass of [1, 2]) {
+    const store = open("coordination", true)
+    try {
+      const before = store.version()
+      const coordination = new ProjectCoordinationStore(join(root, "facts.sqlite"), {
+        owner: () => undefined,
+        identities: async () => ({ project: null }),
+        listed: () => [parent.thread, independent.thread, child].map(threadId => ({
+          threadId, title: threadId, folder: "project", parentThreadId: store.edges().of(threadId)?.parent,
+        })),
+      })
+      if (pass === 1) await coordination.change(independent.thread, {
+        kind: "claim", id: "file", path: "file.ts", expectedVersion: 0,
+      })
+      const snapshot = await coordination.read(child)
+      assert.equal(snapshot.claims[0]?.ownerThreadId, independent.thread)
+      assert.equal(snapshot.threads.find(row => row.threadId === child)?.parentThreadId, parent.thread)
+      assert.equal(store.version(), before)
+      assert.equal(store.reportAction(report.id)?.owner, parent.thread)
+      assert.equal(store.reportAction(report.id)?.disposition.kind, "pending")
+      assert.equal(store.reportDeliveredAt(report.id), undefined)
+      assert.equal(store.turnWait(wait)?.state, "armed")
+      assert.equal(store.turnWaitsOf(parent.conversation).length, 1)
+      assert.equal(store.turnWaitsOf(independent.conversation).length, 0)
+      assert.equal(store.pendingActionThreads().has(independent.thread), false)
+    } finally {
+      store.close()
+    }
+  }
+}
+
 try {
   for (const test of [rejectedStartsLeaveNoPlaceOrHandover, forksStartWithNoFins, plusOnPlainAndApex, plusBesideABesideNamesIt, plainBecomesApex, apexBecomesPlain, migrationOfAnOlderStore, leadFinSplits, besideAFin, splitFinGetsSiblings, staleCheckInsEnd]) {
     test()
     console.log(`ok ${test.name}`)
   }
+  await coordinationUpgrade()
+  console.log("ok coordinationUpgrade")
   console.log("test:fin-ownership ok")
 } finally {
   rmSync(root, { recursive: true, force: true })

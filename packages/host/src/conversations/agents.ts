@@ -1,6 +1,6 @@
 import { pendingReportAction } from "../contracts/report-actions.js"
 import type { ReminderCadence } from "./control-cadence.js"
-import type { AgentToolRole, AgentOperations, AgentsLinkInput, AgentsLinkResult, AgentsListInput, AgentsListResult, AgentsStatusInput, AgentsStatusResult, AgentsReadInput, AgentsReadResult, AgentsReportInput, AgentsSettleInput, AgentsSettleResult, AgentsReportResult, AgentsAnswerInput, AgentsAnswerResult, AgentsMoveInput, AgentsMoveResult, AgentsSendInput, AgentsSendResult, AgentsSent, AgentsStartInput, AgentsStartResult, AgentsStopInput, AgentsStopResult, AgentsWaitInput, AgentsWaitResult, ThreadSpend } from "../contracts/agent-tools.js"
+import type { AgentToolRole, AgentOperations, AgentsLinkInput, AgentsLinkResult, AgentsListInput, AgentsListResult, AgentsStatusInput, AgentsStatusResult, AgentsReadInput, AgentsReadResult, AgentsReportInput, AgentsSettleInput, AgentsSettleResult, AgentsReportResult, AgentsAnswerInput, AgentsAnswerResult, AgentsMoveInput, AgentsMoveResult, AgentsSendInput, AgentsSendResult, AgentsSent, AgentsStartInput, AgentsStartResult, AgentsStopInput, AgentsStopResult, ThreadSpend } from "../contracts/agent-tools.js"
 import type { PriorityClass } from "../contracts/leases.js"
 import { MergeChecks } from "./fin-requirements.js"
 import type { MoveTree, TreePlace } from "@mako/protocol/moves"
@@ -1655,10 +1655,6 @@ export class Agents implements AgentOperations, ConversationChildren {
 
   woke(): void {
     this.finWaits.woke()
-  }
-
-  wait(caller: AgentCaller, input: AgentsWaitInput): Promise<AgentsWaitResult> {
-    return this.finWaits.wait(caller, input)
   }
 
   // ── Stopping (`FinEnds`) ──

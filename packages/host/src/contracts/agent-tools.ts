@@ -558,16 +558,6 @@ export interface AgentsStopInput {
  */
 export type AgentsStopResult = { stopped: string[]; pending?: { name: string; why: string }[] } | AgentRefused
 
-export interface AgentsWaitInput {
-  /** Names or Thread IDs; absent: every Fin of the caller. */
-  children?: string[]
-  /** At most `WAIT_LIMIT_MS`. */
-  timeoutMs?: number
-  /** The cursor a previous wait returned; reports after it count. */
-  after?: number
-}
-export type AgentsWaitResult = { reports: { child: string; name: string; status: ReportStatus; line: string; at: number }[]; cursor: number; timedOut: boolean; next?: string; unchangedSince?: number } | AgentRefused
-
 /**
  * `agents_status`: how an Apex's work stands in one read, from what the host holds in memory (never a journal or a
  * transcript, never a provider's usage read): its Fins by where each stands and why the queued ones wait, its tree's
@@ -790,7 +780,6 @@ export interface AgentOperations {
   answer(caller: AgentCaller, input: AgentsAnswerInput): Promise<AgentsAnswerResult>
   settle(caller: AgentCaller, input: AgentsSettleInput): Promise<AgentsSettleResult>
   stop(caller: AgentCaller, input: AgentsStopInput): Promise<AgentsStopResult>
-  wait(caller: AgentCaller, input: AgentsWaitInput): Promise<AgentsWaitResult>
   status(caller: AgentCaller, input: AgentsStatusInput): Promise<AgentsStatusResult>
 }
 export type AgentVerb = keyof AgentOperations
@@ -865,7 +854,7 @@ export interface AgentToolFilled {
 export const SESSION_PROOF_VARIABLE = "MAKO_SESSION_PROOF"
 
 /**
- * The longest a wait (`agents_wait`, a `wait` start) holds a call on any door:
+ * The longest a wait (holding for a report or starting a Fin) holds a call on any door:
  * half the 60 s after which Cursor's MCP client, and any client left at the
  * MCP default, ends a tool call, so the start's own launch fits too. A longer
  * one would hold the caller's turn open with nothing to show; past it, the
@@ -1290,18 +1279,6 @@ export const AGENT_TOOLS: readonly AgentToolDefinition[] = [
       description: `Pause a ${FIN_WORD} and its processes by child name or ID, or use child "all". Offline stops stay pending until delivery. Resume with agents_send, or redirect immediately with its interrupt delivery.`,
       fields: { child: "Its name or Thread ID, or all.", reason: "Why, for its transcript and your digest." },
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
-    },
-  },
-  {
-    verb: "wait",
-    channel: "mako:agents-wait",
-    replay: "read",
-    filled: [],
-    mcp: {
-      name: "agents_wait",
-      description: `Wait up to ${WAIT_WORDS} for an existing ${FIN_WORD} report due in seconds. For new work use agents_start mode wait. For longer waits use wait and end your turn.`,
-      fields: { children: `Names or Thread IDs; all your ${FIN_WORD}s when absent.`, timeoutMs: `At most ${WAIT_LIMIT_MS}.`, after: "The cursor an earlier wait returned." },
-      annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     },
   },
 ]

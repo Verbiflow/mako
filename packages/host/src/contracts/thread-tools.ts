@@ -1,8 +1,7 @@
 import type { HostCallReplay } from "./host-call-policy.js"
 import type { JsonValue } from "./json.js"
 import type { ReturnLanded } from "./cloud-threads.js"
-import type { AgentsWaitResult } from "./agent-tools.js"
-import type { AgentRefused } from "./agents.js"
+import type { AgentRefused, ReportStatus } from "./agents.js"
 import { localWords } from "@mako/protocol/computer-words"
 import { APEX_LINE_CHARS, APEX_MORE_CHARS, PLAN_FILE, PLAN_SECTIONS, RULE_LAYER_CHARS } from "./apexes.js"
 
@@ -241,7 +240,7 @@ export type TurnWaitScript = { run: string; cwd?: string; device?: string } | { 
  * (`seconds` or `at`), or both, the time then the longest it waits; Mako wakes the Thread with a note when it's over.
  */
 export interface TurnWaitInput {
-  /** hold: wait in this call, up to `WAIT_LIMIT_MS`, for a report of the Fins `on` names (all of them when absent), as `agents_wait` did. */
+  /** hold: wait in this call, up to `WAIT_LIMIT_MS`, for a report of the Fins `on` names (all of them when absent). */
   action?: "start" | "cancel" | "list" | "hold"
   /** start: a few words the person reads while it waits, "Waiting for CI on #412". */
   description?: string
@@ -269,8 +268,7 @@ export type TurnWaitResult =
   /** `stopped`: the commands the wait had started, which end with it. */
   | { outcome: "cancelled"; wait?: string; stopped?: string[] }
   | { outcome: "listed"; wait?: { id: string; description: string; waitsOn: { what: string; met: boolean }[]; returnWhen: "any" | "all"; endsBy?: string } }
-  /** hold: the reports that came in the call, as `agents_wait` answers them. */
-  | ({ outcome: "held" } & Exclude<AgentsWaitResult, AgentRefused>)
+  | { outcome: "held"; reports: { child: string; name: string; status: ReportStatus; line: string; at: number }[]; cursor: number; timedOut: boolean; next?: string; unchangedSince?: number }
   | { refused: "unavailable" | "no-thread" | "not-yours" | "never" | "too-long" | "invalid" | "unknown-fin" | "access" | "failed"; why: string }
   | AgentRefused
 
@@ -478,7 +476,7 @@ export const AUTOMATION_RUN_TOOL: ThreadToolDefinition = {
   },
 }
 
-const WAIT_TOOL: ThreadToolDefinition = {
+export const WAIT_TOOL: ThreadToolDefinition = {
   channel: "mako:turn-wait",
   replay: "replay",
   filled: ["conversation"],

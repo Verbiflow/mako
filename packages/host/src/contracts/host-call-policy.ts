@@ -220,7 +220,6 @@ const reads = [
   /** A Thread's children, a child's report or transcript, and a wait for the next report (`contracts/agent-tools.ts`). */
   "mako:agents-list",
   "mako:agents-read",
-  "mako:agents-wait",
   /** How an Apex's work stands (`agents_status`): read from memory, changes nothing. */
   "mako:agents-status",
   /** What a Thread and its Fins spent, as `agents_status` sums it: read from memory, changes nothing. */
@@ -362,6 +361,7 @@ const reads = [
   /** What another device would clone of a folder: its repositories' folders and remotes, read with Git; changes nothing. */
   "mako:folder-source",
   /** Folders' project identities, read from their Git files; changes nothing. */
+  "mako:project-coordination",
   "mako:project-identities",
   /** A device's harnesses as held there, read there or relayed to it; changes nothing. */
   "mako:place-harnesses",

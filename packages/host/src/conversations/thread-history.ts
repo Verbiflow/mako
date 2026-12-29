@@ -91,14 +91,13 @@ interface OpenedRecord {
   idle?: ReturnType<typeof setTimeout>
 }
 
-const ACTIONS = ["turns", "read", "search", "payload", "export", "list", "batch"] as const
 /** `thread` for a search of the caller's whole tree. */
 const WHOLE_TREE = "tree"
 /** `thread` for a search of every Thread of the caller's project on this device. */
 const WHOLE_PROJECT = "project"
 /** A call's arguments, as most harnesses record them: one JSON object. */
 const CallArgumentsSchema = z.lazy(() => z.record(z.string(), z.json()))
-type Action = (typeof ACTIONS)[number]
+type Action = "turns" | "read" | "search" | "payload" | "export" | "list" | "batch"
 
 type DispatchMatch = "peer" | "here" | undefined
 
@@ -1676,19 +1675,6 @@ async function reply(work: () => Promise<string>) {
   }
 }
 
-/** `thread_history`'s description, which a session that listed it before the split read. */
-const HISTORY_DESCRIPTION = [
-  "Omit thread for this Thread, or use a Thread ID, a Fin's name or the exact granted thread:<harness>:<id> reference. History never grants file access.",
-  "Search requires query. Set thread to tree or project to widen it. Read hits by Thread ID and turns. For payload, copy the exact ref from read or search. Tool results may be partial previews.",
-  "Set thread to project to list Sessions, then batch 1–4 session objects. Follow next as cursor even on empty pages. For batch, page each Session with the same literal query. Partial means incomplete coverage.",
-].join(" ")
-/** What each action does, said with the field that picks it. */
-const ACTION_WORDS = [
-  "turns lists one line per turn, newest first. read shows selected turns and field refs. search finds prompts, replies, thinking and tools, newest first.",
-  "payload pages the available text, which may be a partial preview. export writes a transcript per Session.",
-  "list returns active Session metadata by last activity. batch returns excerpts per selected Session.",
-].join(" ")
-
 /** What an agent reads before calling `thread_search`, in every session: kept short. */
 const SEARCH_DESCRIPTION = [
   "Find words in history, newest first: prompts, replies, thinking, tools. Each hit names the Thread and turn thread_read opens.",
@@ -1757,8 +1743,7 @@ function readAction(call: ThreadReadCall): ThreadHistoryInput {
 }
 
 /**
- * `thread_search` and `thread_read` on a conversation's `mako` server, for the Thread the calling conversation belongs
- * to, and `thread_history`, the one tool they split from, which answers as it did and isn't listed (`MERGED_TOOLS`).
+ * `thread_search` and `thread_read` on a conversation's `mako` server, for the Thread the calling conversation belongs to.
  */
 export function registerThreadHistoryTools(server: McpServer, tools: ThreadHistoryTools, conversationId: () => string): void {
   const annotations = { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false }
@@ -1766,26 +1751,4 @@ export function registerThreadHistoryTools(server: McpServer, tools: ThreadHisto
     (input) => reply(() => tools.answer(conversationId(), { ...input, action: "search" })))
   server.registerTool("thread_read", { description: READ_DESCRIPTION, inputSchema: ThreadReadSchema, annotations },
     (input) => reply(() => tools.answer(conversationId(), readAction(input))))
-  server.registerTool(
-    "thread_history",
-    {
-      description: HISTORY_DESCRIPTION,
-      inputSchema: z.object({
-        action: z.enum(ACTIONS).describe(ACTION_WORDS),
-        since: z.iso.datetime({ offset: true }).optional().describe("list: earliest last activity, inclusive, ISO with timezone."),
-        until: z.iso.datetime({ offset: true }).optional().describe("list: latest last activity, exclusive."),
-        limit: z.int().positive().max(LIMIT_MOST).optional().describe(`list: Sessions per page, up to ${LIST_LIMIT}. search: hits per page, up to ${SEARCH_HITS}. turns: the newest turns listed, up to ${INDEX_TURNS}. A larger number reads as the most.`),
-        cursor: z.uuid().optional().describe("list: previous next, without dates. All cursors last up to five minutes."),
-        sessions: z.array(z.strictObject({ session: z.uuid(), cursor: z.uuid().optional() })).min(1).max(BATCH_LIMIT).optional().describe("batch: 1–4 Session IDs from list, each with its own next as cursor to page back. Repeat the same optional literal query."),
-        thread: z.string().max(1024).optional().describe("A referenced thread, as its item's ref names it (thread:<harness>:<id>), or a Thread of this one's tree: its Fins, its Apex and the Fins beside it, by Thread ID or a Fin's name; for search, tree searches all of them and project every Thread of this project here, newest first, each hit with its Thread's ID to read. Omit for this Thread."),
-        turns: z.string().max(64).optional().describe("A turn or range: 12, 40-60, 12.7-14 (turn 12 entry 7 to turn 14), 12.7-9 (entries 7–9 of turn 12), 2:5-9 (session 2)."),
-        query: z.string().min(1).max(1024).optional().describe("search: text, or a JavaScript regex with regex: true. batch: optional case-insensitive literal."),
-        regex: z.boolean().optional(),
-        ref: z.string().max(64).optional().describe("Required for payload. Copy the ref from read or search, including the Session prefix if present, e.g. 2:12.7/output."),
-        offset: z.number().int().nonnegative().optional().describe("payload: the character to start at. search: hits to skip."),
-      }).strict(),
-      annotations,
-    },
-    (input) => reply(() => tools.answer(conversationId(), input))
-  )
 }
