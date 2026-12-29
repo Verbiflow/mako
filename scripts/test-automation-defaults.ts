@@ -198,8 +198,14 @@ await test("a notify result is kept and the Thread stays; a standing Thread is n
   await turnOn(world, folder, "n")
   await turnOn(world, folder, "s")
   const run = await runOnce(world, folder, "n", "k")
-  await world.tool.act({ kind: "agent", session: run.thread!.conversation }, { action: "result", decision: "notify", outcome: "findings", title: "Two loose ends found", summary: "Continue the auth Thread; archive the old spike." })
+  const caller = { kind: "agent", session: run.thread!.conversation } as const
+  const result = { action: "result", decision: "notify", outcome: "findings", title: "Two loose ends found", summary: "Review these two Threads before the release." }
+  for (const items of [[], [" "], ["x".repeat(241)], Array<string>(11).fill("x")]) {
+    assert.ok("refused" in await world.tool.act(caller, { ...result, items }))
+  }
+  await world.tool.act(caller, { ...result, items: [" Check the tests ", "Review the spike"] })
   const settled = await end(world, run)
+  assert.deepEqual(settled.report?.items, ["Check the tests", "Review the spike"])
   assert.equal(settled.report?.outcome, "findings")
   assert.equal(settled.archived, undefined)
   const standing = await runOnce(world, folder, "s", "k")
@@ -675,6 +681,7 @@ await test("a gate that finds nothing costs no model call; a shipped default's f
   assert.equal(world.starts[0]!.project, USER_AUTOMATIONS)
   assert.match(world.starts[0]!.text, /^Mako turned on Loose ends for you\..*Turn it off/s, "what it is, what it reads and spends, and Turn off")
   assert.match(world.starts[0]!.text, /What its gate printed follows/)
+  assert.match(world.starts[0]!.text, /Put each loose end and next step in result\.items/)
 })
 
 await test("a Loose ends run's first message holds three found items whole, within its goal's limit", async () => {
@@ -721,8 +728,9 @@ await test("a run ends itself through automation_run, read-only to its harness, 
   assert.equal(AUTOMATION_RUN_TOOL.mcp.annotations.readOnlyHint, true, "plan mode runs a read-only tool unasked")
   assert.ok(THREAD_TOOLS.includes(AUTOMATION_RUN_TOOL), "every Thread's mako server lists it")
   const run = z.toJSONSchema(threadToolSchema(AUTOMATION_RUN_TOOL))
+  assert.equal(threadToolSchema(AUTOMATION_RUN_TOOL).safeParse({ action: "result", items: [{ action: "approve" }] }).success, false)
   const act = z.toJSONSchema(threadToolSchema(AUTOMATION_TOOL))
-  assert.deepEqual(Object.keys(run.properties ?? {}).sort(), ["action", "decision", "find", "offset", "outcome", "revision", "summary", "text", "title"])
+  assert.deepEqual(Object.keys(run.properties ?? {}).sort(), ["action", "decision", "find", "items", "offset", "outcome", "revision", "summary", "text", "title"])
   for (const field of ["decision", "outcome", "text"]) assert.ok(!(field in (act.properties ?? {})), `the automation tool no longer asks for ${field}`)
   const listed = async (inRun: boolean) => {
     const server = new McpServer({ name: "mako", version: "0" })

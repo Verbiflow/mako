@@ -5,6 +5,7 @@ import { z } from "zod"
 import { writeFileAtomically } from "@mako/lazy/atomic-file"
 import type { ListedContinue } from "@mako/protocol/continues"
 import type { OwnerAnswer, OwnerAsk } from "@mako/protocol/handoff"
+import type { ThreadMoveOutcome } from "../contracts/cloud-threads.js"
 import { errorMessage } from "../base/error-message.js"
 import { hostLog, hostWarn } from "../base/host-log.js"
 
@@ -25,8 +26,8 @@ type AwayNotesOptions = {
   /** Asks the account who owns each Session (`CloudAccount.owner`); undefined while signed out. */
   owner(): ((ask: OwnerAsk) => Promise<OwnerAnswer | "unserved">) | undefined
   deviceId(): Promise<string | undefined>
-  /** A continue took the Session: this Mac joins it and runs none of it here (`CloudMoves.joinContinue`). */
-  join(session: string, listed: ListedContinue): void
+  /** A continue took the Session: this Mac joins it and runs none of it here (`CloudMoves.joinContinue`). Answers how that went. */
+  join(session: string, listed: ListedContinue): Promise<ThreadMoveOutcome>
   /** Sessions let go here: each parked turn of theirs goes on here (`CloudMoves.unpark`). */
   released(): void
   /**
@@ -40,14 +41,19 @@ type AwayNotesOptions = {
   now?(): number
 }
 
+/** A Session as the owner question carries it, strictly: a note's also says which folder the machine opens it in. */
+const asAsked = ({ session, generation }: OwnerAsk["sessions"][number]) => ({ session, generation })
+
 /**
  * The Sessions a going-away's note named that the account took (`QuietAnswer` accepted): the account may continue
  * them while this Mac is quiet, so none of them runs here until the account says whose they are (`owner`). Unlike the
  * owner check's other holds, these never give up by a timer: an offline Mac back from sleep waits, and only the
  * person runs one here anyway (`runHere`). Kept on disk, so a Mac that shut down holds them from its first moment.
  *
- * `departed`: a continue took it; this Mac joins that continue, which holds the Session while it runs. `yours` or
- * `unknown`: it's this Mac's to run, and its parked turns go on here.
+ * `departed`: a continue took it; this Mac joins that continue, and holds the Session until the join says where it is
+ * (moved, or kept here). A join that couldn't be settled leaves it held, and the next ask joins it again: let go, its
+ * parked turns and waiting messages would run here while the cloud runs the Thread. `yours` or `unknown`: it's this
+ * Mac's to run, and its parked turns go on here.
  */
 export class AwayNotes {
   readonly #options: AwayNotesOptions
@@ -62,6 +68,14 @@ export class AwayNotes {
    */
   #going: { since: number; answeredAt?: number } | undefined
   #writing: Promise<void> = Promise.resolve()
+  /** The continue each held Session was listed with (`continued`), joined again when the account has no answer to an ask. */
+  readonly #listed = new Map<string, ListedContinue>()
+  /** The Sessions whose join is under way: one listed or asked about again meanwhile starts no other. */
+  readonly #joins = new Set<string>()
+  /** The continue the person ran each Session here in spite of (`runHere`): its list saying it again holds nothing. */
+  readonly #passed = new Map<string, string>()
+  /** The Sessions held for the last note alone, which said again without one (the account didn't take it) lets it go. */
+  #ofNote: { note: string; sessions: ReadonlySet<string> } | undefined
 
   constructor(options: AwayNotesOptions) {
     this.#options = options
@@ -132,19 +146,43 @@ export class AwayNotes {
     const known = new Set(held?.sessions.map((each) => each.session))
     const added = sessions.filter((each) => !known.has(each.session) && !this.#claimedSince(each.session, each.generation))
     if (!added.length) return
-    this.#held = { version: 1, note: held?.note ?? "", at: held?.at ?? this.#now(), sessions: [...(held?.sessions ?? []), ...added] }
-    hostLog("away", "Sessions with a cloud checkpoint wait for the account to say whose they are", { sessions: added.length })
-    void this.#save().catch((error: Error) => hostWarn("away", "the Sessions held for their cloud checkpoints weren't written; they're held in memory", { error: error.message }))
+    this.#held = { version: 1, note: held?.note ?? "", at: held?.at ?? this.#now(), sessions: [...(held?.sessions ?? []), ...added.map(asAsked)] }
+    hostLog("away", "Sessions the account may have continued wait for it to say whose they are", { sessions: added.length })
+    void this.#save().catch((error: Error) => hostWarn("away", "the Sessions held for the account's word weren't written; they're held in memory", { error: error.message }))
   }
 
-  /** The account took a going-away's note: these Sessions wait for its word from now. */
+  /**
+   * The account's list says a continue took `session`, held here at `generation`: it's held before the join starts, and
+   * until the join says where it is, whatever put this Mac away. No note named it when the network just dropped, and one
+   * continued on a clone never had a checkpoint; a join that fails would otherwise run what waits here as it ends.
+   */
+  continued(session: string, generation: number, listed: ListedContinue): void {
+    if (this.#passed.get(session) !== listed.op) {
+      this.hold([{ session, generation }])
+      this.#listed.set(session, listed)
+    }
+    void this.#join(session, listed)
+  }
+
+  /**
+   * A going-away's note names these Sessions: they wait for the account's word from now, beside any that wait already.
+   * Said as the note goes, with every Session paused for it, and again with those the account took: the others go on
+   * here, unless something else holds them too (an earlier note, the account's list).
+   */
   async noted(note: string, sessions: OwnerAsk["sessions"]): Promise<void> {
-    this.#held = sessions.length ? { version: 1, note, at: (this.#options.now ?? Date.now)(), sessions: [...sessions] } : undefined
+    const named = new Set(sessions.map((each) => each.session))
+    const before = this.#held?.sessions ?? []
+    const own = this.#ofNote?.note === note ? this.#ofNote.sessions : new Set(sessions.flatMap(({ session }) => (before.some((each) => each.session === session) ? [] : [session])))
+    this.#ofNote = { note, sessions: own }
+    const waiting = before.filter(({ session }) => !named.has(session) && (!own.has(session) || this.#listed.has(session)))
+    const held = [...sessions.map(asAsked), ...waiting]
+    this.#held = held.length ? { version: 1, note, at: (this.#options.now ?? Date.now)(), sessions: held } : undefined
     await this.#save()
   }
 
   /**
-   * Asks the account whose each held Session is, once at a time: a continue's are joined, the rest let go. Asked again
+   * Asks the account whose each held Session is, once at a time: a continue's are joined, and let go once they are; the
+   * rest are let go. Asked again
    * (on the next link, the next owner check, the job) while it can't be answered; nothing is let go meanwhile.
    */
   ask(): Promise<void> {
@@ -159,6 +197,10 @@ export class AwayNotes {
     if (!held) return 0
     const going = sessions === "all" ? held.sessions : held.sessions.filter((each) => sessions.includes(each.session))
     if (!going.length) return 0
+    for (const { session } of going) {
+      const listed = this.#listed.get(session)
+      if (listed) this.#passed.set(session, listed.op)
+    }
     await this.#release(going.map((each) => each.session))
     hostLog("away", "the person runs Sessions here before the account said whose they are", { sessions: going.length })
     this.#options.released()
@@ -169,6 +211,7 @@ export class AwayNotes {
     const held = this.#held
     const owner = this.#options.owner()
     if (!held || !owner) return
+    const listed = new Map(this.#listed)
     let answer: OwnerAnswer | "unserved"
     try {
       answer = await owner({ sessions: held.sessions })
@@ -177,22 +220,41 @@ export class AwayNotes {
       return
     }
     if (answer === "unserved") {
-      // A gateway that can't answer took no note either: nothing of these was continued by it.
-      await this.#release(held.sessions.map((each) => each.session))
+      // A gateway that can't answer took no note either: nothing of these was continued by it, but for those its list
+      // said were.
+      await this.#release(held.sessions.flatMap((each) => (this.#listed.has(each.session) ? [] : [each.session])))
+      for (const [session, listed] of this.#listed) void this.#join(session, listed)
       this.#options.released()
       return
     }
     const deviceId = (await this.#options.deviceId()) ?? ""
     const at = new Date((this.#options.now ?? Date.now)()).toISOString()
-    let joined = 0
+    const here: string[] = []
     for (const word of answer.sessions) {
-      if (word.answer !== "departed" || this.#claimedSince(word.session, word.generation)) continue
-      joined += 1
-      this.#options.join(word.session, { op: word.op, phase: word.phase, from: deviceId, by: deviceId, cloudThread: word.cloudThread, at })
+      // Its list said a continue took it after this was asked: the answer is older, and it's asked about again.
+      if (word.answer !== "departed" && this.#listed.get(word.session)?.op !== listed.get(word.session)?.op) continue
+      if (word.answer !== "departed" || this.#claimedSince(word.session, word.generation)) here.push(word.session)
+      else void this.#join(word.session, { op: word.op, phase: word.phase, from: deviceId, by: deviceId, cloudThread: word.cloudThread, at })
     }
-    await this.#release(answer.sessions.map((word) => word.session))
-    hostLog("away", "the account said whose the Sessions held as this Mac went away are", { sessions: answer.sessions.length, joined, here: answer.sessions.length - joined })
+    await this.#release(here)
+    hostLog("away", "the account said whose the Sessions held as this Mac went away are", { sessions: answer.sessions.length, joined: answer.sessions.length - here.length, here: here.length })
     this.#options.released()
+  }
+
+  /** Joins the continue that took `session`, which stays held until that says where the Session is. */
+  async #join(session: string, listed: ListedContinue): Promise<void> {
+    if (this.#joins.has(session)) return
+    this.#joins.add(session)
+    try {
+      const outcome = await this.#options.join(session, listed)
+      if (outcome.kind === "unsettled") return
+      await this.#release([session])
+      this.#options.released()
+    } catch (error) {
+      hostWarn("away", "a Session the cloud took couldn't be let go yet; it waits, and is asked about again", { session, error: errorMessage({ error }) })
+    } finally {
+      this.#joins.delete(session)
+    }
   }
 
   /** Whether this Mac claimed `session` here at a generation past `generation` (`claimed`). */
@@ -202,6 +264,7 @@ export class AwayNotes {
   }
 
   async #release(sessions: readonly string[]): Promise<void> {
+    for (const session of sessions) this.#listed.delete(session)
     const held = this.#held
     if (!held) return
     const left = held.sessions.filter((each) => !sessions.includes(each.session))

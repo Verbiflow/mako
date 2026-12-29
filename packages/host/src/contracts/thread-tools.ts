@@ -190,6 +190,7 @@ export interface AutomationRunInput {
   title?: string
   /** result: the next step, six to fourteen words. */
   summary?: string
+  items?: string[]
   /** The revision returned by memory, required to continue a read or edit. */
   revision?: string
   offset?: number
@@ -467,6 +468,7 @@ export const AUTOMATION_RUN_TOOL: ThreadToolDefinition = {
       outcome: "findings, no-findings, changed or needs-you.",
       title: "4-8 words.",
       summary: "The next step, 6-14 words.",
+      items: "result: optional list of 1–10 plain-text findings, up to 240 characters each. No actions.",
       revision: "From memory. Required for edits and subsequent pages. Reread on conflict.",
       offset: "memory: pass next here for another page.",
       find: "memory_edit: exact unique text to replace, or empty to append.",

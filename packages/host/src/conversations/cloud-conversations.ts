@@ -393,9 +393,10 @@ export type CloudConversationsOptions = {
   takeWaiting?(message: WaitingMessage, claim: () => Promise<boolean>, guard: { recovering: boolean; current(): boolean; thread: string; generation: number }): Promise<"taken" | "recorded" | "not-mine" | "later" | "refused">
   /**
    * One of this Mac's Sessions that the account continued in the cloud while this Mac was off, still run here: this
-   * Mac joins the continue as a move (`CloudMoves.joinContinue`), so it never runs here again until it's brought back.
+   * Mac holds it (at `generation`, its own) and joins the continue as a move (`AwayNotes.continued`), so it never runs
+   * here again until it's brought back.
    */
-  continued?(session: string, listed: ListedContinue): void
+  continued?(session: string, generation: number, listed: ListedContinue): void
   /**
    * This Mac heard its account after it was away, or gave up waiting (`OwnerCheck`): what its own Sessions held for
    * it runs now, here or, for one the list said continued, where `continued` takes it.
@@ -5068,7 +5069,9 @@ export class CloudConversations {
     const executions = this.#tookElsewhere(rows, this.#executions(rows))
     for (const row of rows) {
       const continued = row.continued
-      if (continued && continued.from === this.#device && continued.phase !== "failed" && executions.get(row.session)?.state === "here") this.#options.continued?.(row.session, continued)
+      const own = executions.get(row.session)
+      // A row from before this Mac took the Session back names a continue that's over.
+      if (continued && continued.from === this.#device && continued.phase !== "failed" && own?.state === "here" && own.generation <= row.generation) this.#options.continued?.(row.session, own.generation, continued)
       if (!this.#listable(row, executions)) continue
       if (row.runsOn.kind === "device") {
         if (row.runsOn.deviceId === this.#device) continue

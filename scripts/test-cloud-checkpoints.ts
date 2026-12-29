@@ -1,12 +1,13 @@
 import "./lib/scratch-git.mjs"
 import assert from "node:assert/strict"
 import { execFileSync } from "node:child_process"
+import { randomUUID } from "node:crypto"
 import { copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { mock, test } from "node:test"
 import { Git } from "@mako/git"
-import type { DeviceCheckpoint } from "@mako/protocol/device-checkpoints"
+import { DeviceCheckpointSchema, type DeviceCheckpoint } from "@mako/protocol/device-checkpoints"
 import type { MoveCheckpoint } from "@mako/protocol/moves"
 import { checkpointAge, continueFromWords } from "@mako/host/contracts/cloud-continues"
 import type { PowerReading } from "@mako/host/base/power"
@@ -87,7 +88,7 @@ function world(off: () => Promise<string | undefined> = async () => undefined, h
     afterWriteMs: 5, hourlyBytes,
     changed: () => void told.changed++,
   })
-  return { dir, work, account, sent, records, dropped, clock, power, network, optedOut, thread, checkpoints, told, done: () => rmSync(dir, { recursive: true, force: true }) }
+  return { dir, work, account, sent, records, dropped, clock, power, network, optedOut, thread, plan, checkpoints, told, done: () => rmSync(dir, { recursive: true, force: true }) }
 }
 
 test("sweeps retain actual activity order across clock ticks and make room for urgent turns", async () => {
@@ -204,6 +205,106 @@ test("shared repositories require stable per-Thread attribution even when their 
     await checkpoints.sweep()
     assert.equal(w.records.length, 1)
     assert.equal(w.records[0]?.unpushed, 1)
+  } finally {
+    w.done()
+  }
+})
+
+test("a folder no machine can make is kept by where the machine holds it, once its account takes that", async () => {
+  if (process.platform === "win32") return
+  const volume = "/home/mako/repos/ada/api"
+  // Its own worktree outside home, and the main checkout's changes by the worktree its own branch would have, there and on Windows.
+  for (const [name, extra, today] of [
+    ["worktree", () => ({}), (work: string) => ({ folder: work })],
+    ["planned", (work: string) => ({ planned: true, folder: "/Volumes/trees/api", repositories: [{ root: work, folder: "/Volumes/trees/api", branch: "topic", url: "https://github.com/ada/api" }] }),
+      (work: string) => ({ folder: "/Volumes/trees/api", project: "/Volumes/trees/api", projectFrom: work })],
+    ["planned-windows", (work: string) => ({ planned: true, folder: "D:\\trees\\api", repositories: [{ root: work, folder: "D:\\trees\\api", branch: "topic", url: "https://github.com/ada/api" }] }), undefined],
+  ] as const) {
+    const w = world()
+    try {
+      let takes = false
+      let read = 0
+      const [first] = w.thread.sessions
+      const plan: ReadyPlan = { ...w.plan, cloudRoot: volume, sessionFolders: { [first!.session]: `${volume}/Src` }, ...extra(w.work) }
+      const opens = () => w.records.at(-1)!.sessions
+      const checkpoints = new CloudCheckpoints({
+        git, now: () => w.clock.now, account: () => ({ ...w.account, takesCloudPlace: () => takes }), off: async () => undefined, file: join(w.dir, "place.json"), scratch: join(w.dir, "scratch"),
+        threads: () => [w.thread], threadOf: () => w.thread.thread, plan: async () => plan,
+        ledger: () => ({
+          heard: async () => true, settled: async () => {}, track: async () => {}, head: (root) => sh(root, "rev-parse", "HEAD"), fingerprint: async () => "stable",
+          partition: (checkout, thread) => {
+            read += 1
+            return { checkout, thread, roots: [], files: [], whole: [], uncertain: [], unattributed: [], ms: 0 }
+          },
+        }),
+      })
+      const places = () => w.records.map(({ folder, project, projectFrom }) => ({ folder, ...project && { project, projectFrom } }))
+      writeFileSync(join(w.work, "new.txt"), "local\n")
+      sh(w.work, "commit", "--allow-empty", "-m", "local")
+      const sweep = async () => { w.clock.now += 24 * 60 * 60_000; w.thread.activityAt = w.clock.now; await checkpoints.sweep() }
+      await sweep()
+      const before = today ? [today(w.work)] : []
+      assert.deepEqual(places(), before, `${name}: an account before it gets what it can read, or nothing`)
+      if (!today) assert.equal(read, 0, "and nothing is captured for it")
+      else assert.deepEqual(opens(), w.thread.sessions, "nor is a Session's folder there said to it")
+      const sent = w.sent.length
+      takes = true
+      await sweep()
+      const there = { folder: volume, project: volume, projectFrom: w.work }
+      assert.deepEqual(places(), [...before, there], name)
+      assert.deepEqual(opens(), [{ ...first, folder: `${volume}/Src` }], `${name}: each Session by where the machine opens it`)
+      assert.equal(w.sent.length, Math.max(sent, 1), "said again with no bundle sent twice")
+      assert.ok(DeviceCheckpointSchema.safeParse(w.records.at(-1)).success)
+      // A turn's start sends the kept record again, its places with it; to an account rolled back since, nothing. A Session
+      // opened since its capture is named with no folder, which the next capture says.
+      const second = { session: randomUUID(), generation: 1 }
+      w.thread.sessions.push(second)
+      w.thread.running = [{ conversation: w.thread.conversation, request: randomUUID() }]
+      checkpoints.started(w.thread.conversation)
+      await checkpoints.sweep()
+      assert.deepEqual(places(), [...before, there, there], `${name}: a turn's start`)
+      assert.deepEqual(opens(), [{ ...first, folder: `${volume}/Src` }, second], `${name}: a turn's start keeps each Session's folder`)
+      takes = false
+      w.thread.running = [{ conversation: w.thread.conversation, request: randomUUID() }]
+      checkpoints.started(w.thread.conversation)
+      await checkpoints.sweep()
+      assert.deepEqual(places(), [...before, there, there], `${name}: rolled back`)
+    } finally {
+      w.done()
+    }
+  }
+})
+
+test("a turn's start says no Session's folder on the machine to an account that stopped taking them", async () => {
+  const w = world()
+  try {
+    // From a checkout a machine can make, whose worktree would be on another disk: only the Session's folder is a place of the machine's.
+    const [first] = w.thread.sessions
+    const root = "/home/ada/api"
+    let takes = true
+    const checkpoints = new CloudCheckpoints({
+      git, now: () => w.clock.now, account: () => ({ ...w.account, takesCloudPlace: () => takes }), off: async () => undefined, file: join(w.dir, "place.json"), scratch: join(w.dir, "scratch"),
+      threads: () => [w.thread], threadOf: () => w.thread.thread, plan: async () => ({ ...w.plan, cloudRoot: root, sessionFolders: { [first!.session]: `${root}/Src` } }),
+    })
+    writeFileSync(join(w.work, "new.txt"), "local\n")
+    await checkpoints.sweep()
+    assert.deepEqual(w.records.at(-1)?.sessions, [{ ...first, folder: `${root}/Src` }])
+    takes = false
+    w.thread.running = [{ conversation: w.thread.conversation, request: randomUUID() }]
+    checkpoints.started(w.thread.conversation)
+    await checkpoints.sweep()
+    assert.equal(w.records.length, 2, "the turn's start is said")
+    assert.deepEqual(w.records.at(-1)?.sessions, [first], "with no folder")
+  } finally {
+    w.done()
+  }
+})
+
+test("a relay passes on whether the account takes a folder's place on a machine", () => {
+  const w = world()
+  try {
+    assert.equal(checkpointAccount({ ...w.account, takesCloudPlace: () => true })?.takesCloudPlace?.(), true)
+    assert.equal(checkpointAccount(w.account)?.takesCloudPlace, undefined)
   } finally {
     w.done()
   }

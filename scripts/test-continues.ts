@@ -3,7 +3,7 @@ import assert from "node:assert/strict"
 import { execFileSync } from "node:child_process"
 import { randomUUID } from "node:crypto"
 import { createServer } from "node:http"
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, truncateSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, truncateSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { z } from "zod"
@@ -34,6 +34,7 @@ const root = mkdtempSync(join(tmpdir(), "mako-continues-"))
 const git = new Git()
 const sh = (cwd: string, ...args: string[]) => execFileSync("git", ["-c", "user.name=T", "-c", "user.email=t@t", "-c", "init.defaultBranch=main", ...args], { cwd, encoding: "utf8" }).trim()
 let clock = 1_000
+type MovePlan = z.infer<typeof MovePlanSchema>
 const ParkedIdsSchema = z.object({ turns: z.array(z.object({ requestId: z.string() })) })
 const RequestIdSchema = z.string()
 const ContinuationSchema = z.object({ continues: z.string() })
@@ -150,7 +151,7 @@ try {
   // A Mac back from sleep joins the continue: it releases the Thread at the account's generation and confirms the
   // cloud's claim, so the Thread runs in the cloud and never here; asked again, nothing more happens.
   const start = { version: 1 as const, sha256: "a".repeat(64), bytes: 10, head: "b".repeat(40), index: "c".repeat(40), work: "d".repeat(40), branch: "webhooks" }
-  const harness = (answer: () => MoveAnswer | undefined, continued: () => ContinueState | undefined, busy: string[] = [], calls?: Array<{ channel: string; args: readonly unknown[] }>, here: string[] = [], tree?: { place: TreePlace; conversation: string; native: string }) => {
+  const harness = (answer: () => MoveAnswer | undefined, continued: () => ContinueState | undefined, busy: string[] = [], calls?: Array<{ channel: string; args: readonly unknown[] }>, here: string[] = [], tree?: { place: TreePlace; conversation: string; native: string }, at: Partial<CloudMovesOptions> = {}) => {
     // As `LiveMoves` weighs them: a Fin that hasn't ended holds a move asked here, and is no work of the Thread's own provider.
     const fins = tree?.place.fins?.some((fin) => fin.state.kind !== "ended") ? ['"Lead" leads Fins that haven\'t ended, which a move would leave behind'] : []
     const holds = (scope?: MoveScope) => [...busy, ...(scope === "provider" ? [] : fins)]
@@ -222,6 +223,7 @@ try {
       step: (_conversation, _move, step) => void steps.push(step),
       ended: (move) => void ended.add(move),
       newCloudThread: () => "t-unused",
+      ...at,
     }
     return { options, moves: new CloudMoves(options), steps, adopted, carriedOn, ended, folder: options.folder, here }
   }
@@ -284,6 +286,70 @@ try {
     assert.equal(plan.handoff?.sessions[0]?.generation, generation + 1, "the way back reads its own handoff")
     joined.moves.joinContinue(placed.session, listed)
     assert.ok(!joined.moves.leaving(placed.thread), "heard again, nothing more")
+  }
+
+  // A continue made where the machine holds a folder it can't make: the Thread's own folder here, and the machine's
+  // beside it, as a move's plan names them. `checkout` stands in for a folder on another disk.
+  {
+    const windows = "C:\\Users\\ada\\trees\\shop"
+    const [repos, projects] = ["/home/mako/repos/ana/api", "/home/mako/projects/ana/api"]
+    const own = (path: string, ...worktrees: string[]) => ({ checkout: () => ({ path, worktrees: worktrees.map((each) => ({ path: each })) }) })
+    const planned = (given: { folder: string; project?: string }) => ({
+      checkout: () => undefined,
+      planned: async () => ({ ...given, repository: "/unread", branch: "webhooks", repositories: [] }),
+    })
+    const joinAt = async (at: Partial<CloudMovesOptions>, cwd: string, folder: string, opens: string) => {
+      const [move, journal] = [randomUUID(), randomUUID()]
+      const nativeId = `n-${journal}`
+      const source = threads.registerJournal({ conversationId: journal, createdAt: clock++, harness: "codex", bindings: [{ provider: "codex", nativeId, path: `/codex/${nativeId}.jsonl` }] }, threads.person())
+      const from = threads.execution(source.session)!.generation
+      const claim: MoveAnswer = { kind: "claimed", move, at: clock, sessions: [{ id: source.session, generation: from + 2 }] }
+      const given = harness(() => claim, () => state("continued", { op: move, thread: source.thread, folder, start, sessions: [{ session: source.session, conversation: journal, harness: "codex", nativeId, generation: from, folder: opens }] }), [], [], [], undefined, {
+        session: (id) => (id === journal ? { harness: "codex", nativeId, nativePath: `/codex/${nativeId}.jsonl`, cwd, currentMode: null } : undefined), ...at,
+      })
+      given.moves.joinContinue(source.session, { ...listed, op: move })
+      await settle(given, move)
+      const file = join(given.folder, `${move}.json`)
+      const plan = existsSync(file) ? MovePlanSchema.parse(JSON.parse(readFileSync(file, "utf8"))) : undefined
+      return { state: threads.execution(source.session)?.state, plan, move, moves: given.moves, folder: given.folder }
+    }
+    /** What a plan says of a Thread's places. */
+    const places = ({ folder: here, project, cloudRoot, branch, unplaced, sessions }: MovePlan) => ({ here, project, cloudRoot, branch, unplaced, cwd: sessions[0]?.cwd, cwdThere: sessions[0]?.cwdThere })
+    const web = `${windows}\\packages\\web`, api = `${windows}\\packages\\api`
+    const nowhere = { project: undefined, cloudRoot: undefined, branch: undefined, cwd: undefined, cwdThere: undefined }
+    for (const [what, at, cwd, folder, opens, expected] of [
+      ["its worktree on another disk", own(checkout, checkout), join(checkout, "src"), repos, `${repos}/src`,
+        { here: checkout, cloudRoot: repos, branch: "webhooks", cwd: join(checkout, "src"), cwdThere: `${repos}/src` }],
+      ["its worktree on Windows, a Session at its top", own(windows, windows), windows, repos, repos, { here: windows, cloudRoot: repos }],
+      ["a project's worktree on Windows", { ...own(windows, web, api), planned: async () => assert.fail("it has its own") }, web, `${projects}/packages/api`, `${projects}/packages/web`,
+        { here: api, project: windows, cloudRoot: projects, cwd: web, cwdThere: `${projects}/packages/web` }],
+      ["the main checkout, by the worktree its branch would have", planned({ folder: windows }), "C:\\Users\\ada\\shop\\src", repos, `${repos}/src`,
+        { here: windows, cloudRoot: repos, branch: "webhooks", cwd: "C:\\Users\\ada\\shop\\src", cwdThere: `${repos}/src` }],
+      ["a project's main checkout", planned({ folder: api, project: windows }), windows, `${projects}/packages/api`, projects,
+        { here: api, project: windows, cloudRoot: projects, branch: "webhooks", cwd: windows, cwdThere: projects }],
+      // A device whose own user is `mako`: the same path in both places, as for any other.
+      ["a real folder of that name", own(repos, repos), repos, repos, `${repos}/src`, { here: repos, cwd: `${repos}/src` }],
+      ["a real project of that name", own(projects, `${projects}/web`, `${projects}/api`), projects, `${projects}/api`, projects, { here: `${projects}/api`, project: projects, cwd: projects }],
+    ] as const) {
+      const { state, plan } = await joinAt(at, cwd, folder, opens)
+      assert.deepEqual([state, plan && places(plan)], ["elsewhere", { ...nowhere, unplaced: undefined, ...expected }], what)
+    }
+    // The cloud has it, so it's given up here even while its folder can't be named (its disk is away, or the names its
+    // branch could have can't be read), and named once it can be. Another project's never is.
+    for (const [what, at, cwd, folder, opens, expected] of [
+      ["no folder named", { checkout: () => undefined }, windows, repos, `${repos}/src`, { here: windows, cloudRoot: repos, branch: "webhooks", cwd: windows, cwdThere: `${repos}/src` }],
+      ["its names unread", { checkout: () => undefined, planned: async () => { throw new Error("the disk is away") } }, windows, repos, repos, { here: windows, cloudRoot: repos, branch: "webhooks" }],
+      ["another project's first repository", own(windows, web, api), web, `${projects}/api`, `${projects}/web`, undefined],
+    ] as const) {
+      const joined = await joinAt(at, cwd, folder, opens)
+      assert.deepEqual([joined.state, joined.plan && places(joined.plan)], ["elsewhere", { ...nowhere, unplaced: true, here: folder, ...opens !== folder && { cwd, cwdThere: opens } }], what)
+      await assert.rejects(joined.moves.placed(joined.move), expected ? /can't find the Thread's project folder|the disk is away/ : /The cloud has work in ana\/api, which isn.t in/, what)
+      if (!expected) continue
+      // The next host, with the disk back.
+      const next = harness(() => undefined, () => undefined, [], [], [], undefined, { ...planned({ folder: windows }), folder: joined.folder }).moves
+      const named = { ...nowhere, unplaced: undefined, ...expected }
+      assert.deepEqual([places(await next.placed(joined.move)), places(await joined.moves.placed(joined.move))], [named, named], `${what}: named once, and kept`)
+    }
   }
 
   // Interrupt two batches after their first receipt. Reopen from disk each time, including with an older journal.

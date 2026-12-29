@@ -1862,6 +1862,7 @@ diffs-container {
   .hover-row:is(:hover, :focus-visible, :has(:focus-visible), :has([data-state="open"])) {
     --row-fill: var(--fill-hover);
   }
+  .hover-row:has(> [data-list-check][aria-checked=true]),
   .hover-row[data-selected] {
     --row-fill: var(--fill-selected);
   }

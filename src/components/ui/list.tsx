@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef, type ComponentProps, type ReactNode, type RefObject } from "react"
 import { ChevronDownIcon, SearchIcon } from "lucide-react"
 import { Collapse } from "@/components/ui/collapse"
+import { CheckCell, type ListCheck } from "./list-bulk"
 import { Keys } from "@/components/ui/kit"
 import { HOVER_ROW, RowActions } from "@/components/ui/row-actions"
 import { cn } from "@/lib/utils"
@@ -21,6 +22,7 @@ export const ROW_AGE = "tabular w-10 shrink-0 text-right text-label text-faint"
 /** The page: a scroller whose column holds the sticky header (title, summary, toolbar) and the list under it. */
 export function ListPage({
   title,
+  bulk,
   summary,
   summaryTone = "faint",
   actions,
@@ -31,6 +33,7 @@ export function ListPage({
   ...props
 }: Omit<ComponentProps<"div">, "title"> & {
   title: ReactNode
+  bulk?: ReactNode
   summary?: ReactNode
   summaryTone?: "faint" | "attention"
   /** Beside the title, at the column's right edge: New, a menu. */
@@ -60,8 +63,9 @@ export function ListPage({
             <h1 className="min-w-0 flex-1 truncate text-title font-semibold text-foreground">{title}</h1>
             {actions}
           </div>
+          {bulk}
           {summary ? (
-            <p data-list-summary className={cn("px-2 text-label", summaryTone === "attention" ? "text-attention" : "text-faint")}>
+            <p data-list-summary className={cn("px-2 text-label", bulk && "flex min-h-7 items-center [[data-list-bulk]+&]:hidden", summaryTone === "attention" ? "text-attention" : "text-faint")}>
               {summary}
             </p>
           ) : null}
@@ -181,12 +185,13 @@ export function ListSection({
  * it), so Enter and the row's own keys reach it. `rowKey` names it for the walk and for the store that keeps it.
  */
 export function ListRow({
+  check,
   rowKey,
   selected,
   className,
   children,
   ...props
-}: ComponentProps<"div"> & { rowKey: string; selected: boolean }) {
+}: ComponentProps<"div"> & { rowKey: string; selected: boolean; check?: ListCheck }) {
   return (
     <div
       data-list-row={rowKey}
@@ -196,6 +201,7 @@ export function ListRow({
       className={cn(HOVER_ROW, "group/row flex h-10 min-w-0 cursor-default items-center gap-2.5 px-2 outline-none", className)}
       {...props}
     >
+      {check && <CheckCell {...check} />}
       {children}
     </div>
   )

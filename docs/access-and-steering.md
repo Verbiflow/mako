@@ -824,6 +824,11 @@ that returned (`ReportActionMismatchError`, `test-report-custody.ts`). Only a cl
 disposition is refused as one. A `followUp` on a report that isn't done or failed, or without `action`, says which.
 Dispatch, handoff, deferral and a custodian's result all leave the action pending.
 
+The host counts pending actions once per roster, including a Fin's view of its siblings. It groups
+reports by the original parent and child, so a new parent never inherits the old parent's count.
+A handoff also counts toward the receiving Fin's custody. Only an explicit read needs that Fin's
+action page. Status reads the local Threads' conversations together in Session order to total spend.
+
 On a stale version or target, inspect `agents_read {child, report}` before deciding again. For a
 pending local action that Mako isn't landing, its source gets a settlement example in `next` with
 the current action version and exact target. Verify the work and supply evidence before resolving.
@@ -2126,6 +2131,10 @@ starts, and whenever its owner check gives up without hearing the account
 continuation of a crashed turn never runs here once the cloud took it. A
 Session this Mac claimed since at a newer generation (a return) is never held,
 and an account's word older than that claim never joins it (`claimed`). A
+Session the account says the cloud took stays held until its join says where it
+is: one that failed, or isn't settled, is asked about again. So does one only the
+account's list says was continued (`AwayNotes.continued`): a network that just
+dropped left no note, and a Thread continued on a clone had no checkpoint. A
 live Mac back from a network drop with a turn still running for a Session the
 account continued stops that turn as it joins (`live.handOff`, then
 `leaveContinuations`): the cloud runs it, uncertain, and what it wrote since the

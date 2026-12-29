@@ -1,7 +1,9 @@
 /**
  * Moves to the cloud and back as the core wires them (`openCloudMoves`), where the other suites give their own: a
  * Thread whose folder the cloud makes at another path moves only once the account says the image opens its harness from
- * there, said before it leaves the project folder, and a Session that came back is filed by its own harness under the folder it goes on in here.
+ * there, said before it leaves the project folder; one that went before its folder could be named is asked for it as it
+ * comes back or follows; one that was in the project folder has its worktree made and its conversation go on there; and a
+ * Session that came back is filed by its own harness under the folder it goes on in here.
  *
  *   npx tsx scripts/test-core-cloud-moves.ts
  */
@@ -54,6 +56,7 @@ try {
     // Whether the repository can be cloned is another suite's, and would ask GitHub.
     githubAccess: undefined,
     cloudHarnesses: async () => ({ revision: "1".repeat(40), image: "image", harnesses: {}, ...foreignFolder && { foreignFolder } }),
+    deviceId: async () => randomUUID(),
     finishReturn: async (_thread, move) => {
       finished.push(move)
       return { move, phase: "returning", at: clock++ }
@@ -85,6 +88,13 @@ try {
     live: partOf<Live>({
       session: () => partOf<NonNullable<ReturnType<Live["session"]>>>(session),
       snapshot: () => null,
+      relocation: () => ({ kind: "now" }),
+      relocate: async (id, to) => {
+        assert.deepEqual([id, store.execution(placed.session)?.state], [conversation, "elsewhere"], "before anything of it can run here")
+        const from = session.cwd
+        session.cwd = to
+        return from
+      },
       moves: partOf<Live["moves"]>({ settledBlockers: async () => [], claim: (input) => store.claim(input) }),
       pinnedAccount: () => undefined,
     }),
@@ -111,6 +121,34 @@ try {
   store.beginMove({ move: there, thread: placed.thread, target: runtime, actor: store.person() })
   const forward = store.release({ operationId: randomUUID(), move: there, actor: store.person() })
   store.confirm({ operationId: randomUUID(), receipt: { move: there, owner: runtime, sessions: forward.sessions.map(({ id, generation }) => ({ id, generation: generation + 1 })) }, actor: store.person() })
+  // A continue took it while its folder here couldn't be named: the way back and the follow both ask the move for it.
+  const moved = join(dataRoot, "cloud", "moves", `${there}.json`)
+  const machine = "/home/mako/repos/octocat/hello-world"
+  mkdirSync(join(moved, ".."), { recursive: true })
+  writeFileSync(moved, JSON.stringify({
+    move: there, thread: placed.thread, asked: conversation, cloudThread, folder: machine, unplaced: true, repository: { url: REPOSITORY }, phase: "started", handoff: forward, began: 1,
+    sessions: [{ session: placed.session, conversationId: conversation, harness: "grok", nativeId: "g-1", path: "/grok/there/g-1" }],
+  }))
+  inMain = true
+  const back = await cloudReturns.bringBack(conversation, randomUUID())
+  assert.ok(back.kind === "stayed", JSON.stringify(back))
+  assert.match(back.reason, /can't find the Thread's project folder/)
+  await assert.rejects(async () => late.cloudFollow!.follow(cloudThread), /can't find the Thread's project folder/)
+  inMain = false
+  const named = await cloudMoves.placed(there)
+  assert.deepEqual([named.folder, named.cloudRoot, named.unplaced], [checkout, machine, undefined])
+  // The project's folder, when the person says it moved, and the worktree of one that was in the main checkout, are asked
+  // of the move too, before the cloud is asked for the Thread.
+  const { placed: place, home } = cloudMoves
+  const asks: unknown[] = []
+  cloudMoves.placed = async (...given) => (asks.push(given), { ...named, continued: { by: "phone", at: "now", behind: false, waiting: [], sent: [], whole: true, home: { branch: "mako/fix", from: project } } })
+  cloudMoves.home = async (...given) => (asks.push(given), Promise.reject(new Error("no room for its worktree")))
+  writeFileSync(moved, JSON.stringify({ ...named, unplaced: true }))
+  assert.deepEqual(await cloudReturns.bringBack(conversation, randomUUID(), { project: "/moved" }), { kind: "stayed", reason: "no room for its worktree" })
+  assert.deepEqual(asks, [[there, "/moved"], [there, "/moved"]])
+  Object.assign(cloudMoves, { placed: place, home })
+  writeFileSync(moved, JSON.stringify(named))
+
   const move = MoveIdSchema.parse(randomUUID())
   const { file, checkpoint } = await captureMoveCheckpoint(git, checkout, root)
   const plan = join(dataRoot, "cloud", "returns", `${move}.json`)
@@ -118,14 +156,34 @@ try {
   writeFileSync(plan, JSON.stringify({
     move, thread: placed.thread, asked: conversation, cloudThread, folder: checkout, forward, phase: "applied", device: randomUUID(), began: 1,
     sessions: [{ session: placed.session, conversationId: conversation, harness: "grok", nativeId: "g-1", generation: forward.sessions[0]!.generation, path: "/grok/there/g-1" }],
+    continued: { apart: [], home: { from: project, to: checkout } },
     kept: { checkpoint, file, repoRoot: project, origin: REPOSITORY },
   }))
+  mkdirSync(join(checkout, "src"))
+  session.cwd = join(project, "src")
   await cloudReturns.settle()
+  assert.equal(session.cwd, join(checkout, "src"), "its conversation goes on in the worktree, where it was in the project folder")
   assert.deepEqual(refiled, [{ nativeId: "g-1", path: "/grok/there/g-1", cwd: checkout }], "its own harness files it, once, under this folder")
   const kept = JSON.parse(readFileSync(plan, "utf8"))
   assert.deepEqual([kept.phase, kept.sessions[0].path], ["done", "/grok/here/g-1"], "and it goes on from where that put it")
   assert.equal(store.execution(placed.session)?.state, "here")
   assert.deepEqual(finished, [move])
+
+  // Its project is the home folder, say, so Mako's worktrees are inside it too: a conversation in its worktree already
+  // stays where it is, and one elsewhere in the project goes to its folder in the worktree, or the worktree itself.
+  for (const [at, goesOnIn] of [[checkout, checkout], [join(checkout, "src"), join(checkout, "src")], [join(root, "src"), join(checkout, "src")], [join(root, "ignored"), checkout]] as const) {
+    const again = MoveIdSchema.parse(randomUUID())
+    store.beginMove({ move: again, thread: placed.thread, target: runtime, actor: store.person() })
+    const left = store.release({ operationId: randomUUID(), move: again, actor: store.person() })
+    store.confirm({ operationId: randomUUID(), receipt: { move: again, owner: runtime, sessions: left.sessions.map(({ id, generation }) => ({ id, generation: generation + 1 })) }, actor: store.person() })
+    writeFileSync(moved, JSON.stringify({ ...named, move: again, handoff: left }))
+    const comesBack = MoveIdSchema.parse(randomUUID())
+    const returning = join(dataRoot, "cloud", "returns", `${comesBack}.json`)
+    writeFileSync(returning, JSON.stringify({ ...kept, move: comesBack, phase: "applied", forward: left, continued: { apart: [], home: { from: root, to: checkout } }, sessions: [{ ...kept.sessions[0], generation: left.sessions[0]!.generation }] }))
+    session.cwd = at
+    await cloudReturns.settle()
+    assert.deepEqual([JSON.parse(readFileSync(returning, "utf8")).phase, session.cwd], ["done", goesOnIn], at)
+  }
   store.close()
   console.log("PASS: as the core wires them, a Thread in a folder the cloud makes elsewhere moves only once the account's image opens its harness from there, and a returned session is filed by its own harness under its folder here before it runs")
 } finally {

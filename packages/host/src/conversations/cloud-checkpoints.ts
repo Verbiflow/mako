@@ -22,6 +22,9 @@ import type { QuietRepository } from "@mako/protocol/handoff"
 import type { ReportedSession } from "@mako/protocol/thread-listing"
 import type { MoveCheckpoint, MoveLeft } from "@mako/protocol/moves"
 import { errorMessage } from "../base/error-message.js"
+import { absolutePath, under, windowsStyle } from "../base/path-style.js"
+import { namesCloudPlace, sessionsAt } from "../contracts/cloud-folder.js"
+import { mirroredFolder, thereOf } from "./cloud-place.js"
 import { hostLog, hostWarn } from "../base/host-log.js"
 import type { NetworkCost } from "../base/network-cost.js"
 import type { PowerReading } from "../base/power.js"
@@ -104,6 +107,8 @@ export type CheckpointAccount = {
   keepCloudCheckpoint(record: DeviceCheckpoint): Promise<DeviceCheckpointAnswer>
   dropCloudCheckpoint(thread: string): Promise<void>
   listCloudCheckpoints?(): Promise<DeviceCheckpointList>
+  /** Whether the account continues a Thread at the folders its device names on the machine (`enrolled`'s `cloudPlace`); absent, no. */
+  takesCloudPlace?(): boolean
 }
 
 /**
@@ -111,9 +116,9 @@ export type CheckpointAccount = {
  * there is one: a relay missing it once made every checkpoint silently impossible (2026-12-04, pin 6).
  */
 export function checkpointAccount(cloud: Partial<CheckpointAccount> | undefined): CheckpointAccount | undefined {
-  const { sendCloudCheckpointBundle, keepCloudCheckpoint, dropCloudCheckpoint, listCloudCheckpoints } = cloud ?? {}
+  const { sendCloudCheckpointBundle, keepCloudCheckpoint, dropCloudCheckpoint, listCloudCheckpoints, takesCloudPlace } = cloud ?? {}
   if (!sendCloudCheckpointBundle || !keepCloudCheckpoint || !dropCloudCheckpoint) return undefined
-  return { sendCloudCheckpointBundle, keepCloudCheckpoint, dropCloudCheckpoint, ...listCloudCheckpoints && { listCloudCheckpoints } }
+  return { sendCloudCheckpointBundle, keepCloudCheckpoint, dropCloudCheckpoint, ...listCloudCheckpoints && { listCloudCheckpoints }, ...takesCloudPlace && { takesCloudPlace } }
 }
 
 /**
@@ -436,6 +441,10 @@ export class CloudCheckpoints {
       return
     }
     if (plan.thread !== thread) return
+    // Where the machine holds a folder it can't make goes only to an account that takes it. Before that, a record that
+    // names a Windows project folder can't be said at all, and any other is kept as it was and refused a continue.
+    const there = plan.cloudRoot !== undefined && account.takesCloudPlace?.() === true
+    if (!there && (plan.planned || plan.worktrees) && windowsStyle(plan.project ?? plan.folder)) return this.#skip(thread, "its account doesn't take the project folder's place on a machine yet")
     const projects = new Set([found.project])
     if (plan.worktrees) {
       projects.add(plan.project ?? plan.folder)
@@ -484,9 +493,15 @@ export class CloudCheckpoints {
         unpushed: taken.unpushed,
       }
       if (taken.others.length) record.others = taken.others
-      if (plan.planned || plan.worktrees) {
+      if (plan.planned || plan.worktrees || there) {
         record.project = plan.project ?? plan.folder
-        record.projectFrom = plan.projectFrom ?? plan.repositories?.[0]?.root ?? plan.folder
+        record.projectFrom = mirroredFolder(plan)
+      }
+      if (there) {
+        record.folder = thereOf(plan, plan.folder)
+        record.project = plan.cloudRoot
+        record.sessions = sessionsAt(found.sessions, plan.sessionFolders)
+        if (record.others) record.others = record.others.map((other) => ({ ...other, path: thereOf(plan, other.path) }))
       }
       if (found.running.length) record.running = found.running
       if (taken.left.length) record.left = taken.left.slice(0, DEVICE_CHECKPOINT_LEFT_MAX)
@@ -566,8 +581,12 @@ export class CloudCheckpoints {
   /** The Thread's last record sent again with its Sessions and the turns running now: no capture, no bundle. */
   async #turnRuns(account: CheckpointAccount, thread: string, found: CheckpointThread, last: Kept): Promise<void> {
     const previous = DeviceCheckpointSchema.parse({ ...JSON.parse(last.record), at: 0 })
+    // An account rolled back since: its places can't be said to it, and the next capture says what can be.
+    if (namesCloudPlace(previous) && !account.takesCloudPlace?.()) return
     if (!last.sha256.length || (previous.others?.length && !sameSessions(previous.sessions, found.sessions))) return
-    const record: DeviceCheckpoint = { ...previous, at: this.#now(), sessions: found.sessions }
+    // Each Session's folder on the machine goes on with it, to an account that opens it there.
+    const folders = account.takesCloudPlace?.() ? Object.fromEntries(previous.sessions.map(({ session, folder }) => [session, folder])) : {}
+    const record: DeviceCheckpoint = { ...previous, at: this.#now(), sessions: sessionsAt(found.sessions, folders) }
     if (found.running.length) record.running = found.running
     else delete record.running
     const same = JSON.stringify({ ...record, at: undefined })
@@ -707,8 +726,8 @@ export class CloudCheckpoints {
       return { path: each.folder, url: each.url, checkpoint: each.checkpoint }
     })
     const left = taken.flatMap((each) => each.left.flatMap(({ path, why }): MoveLeft[] => {
-      const absolute = join(each.folder ?? plan.folder, path)
-      return absolute.startsWith("/") && why !== "ignored" ? [{ path: absolute, why: why === "too-large" || why === "over-total" ? "too-large" : why === "secret" || why === "folder" ? why : "unreadable" }] : []
+      const absolute = under(each.folder ?? plan.folder, path)
+      return absolutePath(absolute) && why !== "ignored" ? [{ path: absolute, why: why === "too-large" || why === "over-total" ? "too-large" : why === "secret" || why === "folder" ? why : "unreadable" }] : []
     }))
     return {
       checkpoint: first.checkpoint,

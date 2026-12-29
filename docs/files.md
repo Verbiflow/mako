@@ -177,6 +177,22 @@ its retained prompt attachments, gallery copies and verified outputs. A file nam
 transcript grants no access to the current file. The owner answers `mako:read-live-file`
 without searching the checkout, Git root or Thread data folder. A remote attachment preview
 covers only that file. A saved gallery page can also load the assets kept in its own folder.
+
+A visible answer waits for its owner's media check before asking for the linked image. An
+answer without a completion time cannot grant its copy yet. Its check stays pending until
+the answer lands. If a preview misses, the window drops the result and asks again when
+the owner comes back or the conversation finishes a newer revision. A retry checks the
+answer again. A missed image in an open tab can recover by preview under the same published
+placement. Only an explicit open or retry of the tab can ask for workspace access.
+
+A window shares four slots across peer previews, media checks and link checks. A queued file
+read with no remaining readers skips the host. Readers of the same revision share one read,
+including retries. The window charges inline image URLs against the same four million
+characters as text. A retained PNG, JPEG, GIF or WebP from a show above 256 KiB goes by the
+existing signed single-file URL after verification. Its bytes move only on demand, outside
+the reading database. This uses the existing preview, pending and withheld replies and adds
+no fields to the wire.
+
 The reading host passes an answer on only while the reading it was asked for still holds: a refusal,
 a withdrawal or another owner retires it. A batch or a relist of the same reading doesn't, so a
 picture read while a watcher catches up after its link came back still loads
@@ -195,8 +211,8 @@ conversation, and once a read of the list completes it names it to its windows w
 came back (`live-listed` with `ownerBack`), once, and forgets it. An owner whose link comes back
 while the list is still being read is named then too, not before: its windows' reads would only be
 refused again. What another account or device was refused is never named: the first list read for
-this one forgets it. The window asks again what it was refused that way (`UNREPAIRED_READ`), and
-only that: a picture or file the transcript shows, the rest of a long tool output and a turn it let go
+this one forgets it. The window asks again what it was refused that way (`UNREPAIRED_READ`), including
+a picture or file the transcript shows, the rest of a long tool output and a turn it let go
 of (`whenReadAgain`), the prompt index once it holds the view again (the same naming reads that view
 again), and an earlier page asked for as the reader reached the top (`readAgain`), with the reader
 still where they were. Until then each says the computer is catching up and that it loads once it

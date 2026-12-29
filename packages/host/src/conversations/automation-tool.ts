@@ -123,11 +123,11 @@ export class AutomationTool {
   }
 
   async #result(automations: AutomationToolApi, own: string, input: AutomationRunInput): Promise<AutomationActResult> {
-    const parsed = AutomationRunReportSchema.safeParse({ decision: input.decision, outcome: input.outcome, title: input.title, summary: input.summary, at: 0 })
+    const parsed = AutomationRunReportSchema.safeParse({ decision: input.decision, outcome: input.outcome, title: input.title, summary: input.summary, items: input.items, at: 0 })
     if (!parsed.success) return { refused: "invalid", why: `result takes decision (notify or silent), outcome (findings, no-findings, changed or needs-you), title (4-8 words) and summary (6-14 words): ${parsed.error.issues.slice(0, 3).map((issue) => `${issue.path.join(".")}: ${issue.message}`).join("; ")}` }
     if (!automations.report) return { refused: "unavailable", why: "This host keeps no run results." }
-    const { decision, outcome, title, summary } = parsed.data
-    const kept = await automations.report(own, { decision, outcome, title, summary })
+    const { decision, outcome, title, summary, items } = parsed.data
+    const kept = await automations.report(own, { decision, outcome, title, summary, items })
     if ("refused" in kept) return { refused: "no-thread", why: kept.refused }
     return { outcome: "reported", decision: parsed.data.decision, next: parsed.data.decision === "silent" ? "Finish your turn without more words: the person hears nothing of this run, and its Thread is archived if it's its own." : "Finish your turn with your report as your last reply: the person reads it." }
   }

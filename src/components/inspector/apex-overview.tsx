@@ -27,7 +27,7 @@ import { useHarnessIdentity } from "@/lib/harness-label"
 import { cn } from "@/lib/utils"
 import { stopFins } from "@/state/live-stop"
 import { overviewSource } from "@/state/agents-offered"
-import { threadRollup } from "@/state/fin-rollup"
+import { stopCounts, threadRollup } from "@/state/apex-fins"
 import { finActionOwner, useRailAcp } from "@/state/acp-state"
 import {
   checksWords,
@@ -92,7 +92,7 @@ export function ApexOverview({
   const deliberate = useApex(notes ? thread : undefined)
   const promotable = usePromoteOffered()
   const counts = useRailAcp((state) => thread ? threadRollup(state, thread) : rollup(overviewChildren(state, thread, conversation)), sameRollup)
-  const stoppable = useRailAcp((state) => overviewChildren(state, thread, conversation).filter((agent) => agent.stoppable).length)
+  const stoppable = useRailAcp((state) => stopCounts(overviewChildren(state, thread, conversation)).reached)
   // Whoever keeps a plan: an Apex, or this Thread once it leads Fins.
   const keeper = notes ? notesKeeper(deliberate, thread, counts.total, apexTitle) : undefined
   const planNeedsCount = usePlanNeedsCount(keeper)

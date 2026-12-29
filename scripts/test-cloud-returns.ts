@@ -30,7 +30,7 @@ import { CloudWorktrees } from "@mako/host/conversations/cloud-worktrees"
 import { CloudArchives } from "@mako/host/conversations/cloud-archives"
 import type { CloudArchiveStep } from "@mako/host/contracts/thread-lifecycle"
 import type { ArchivedThread } from "@mako/protocol/thread-listing"
-import { cloudRuntimeOf, type MovePlanSchema } from "@mako/host/conversations/cloud-moves"
+import { cloudRuntimeOf, MovePlanSchema } from "@mako/host/conversations/cloud-moves"
 import type { ThreadReturnStep } from "@mako/host/contracts/cloud-threads"
 import { encodeRuntimeValue, type EncodedValue } from "@mako/host/contracts/runtime-value"
 import { MoveIdSchema, type MoveId } from "@mako/host/contracts/thread-execution"
@@ -271,6 +271,8 @@ function setup(name: string, options: { worktree?: boolean; branch?: string; ign
   }
   /** The follow whose last checkout the way back merges from, once a case sets one. */
   let following: CloudFollow | undefined
+  /** Names the folder of a continue this Mac couldn't place as it joined it, once a case sets how. */
+  let placing: CloudReturnsOptions["placed"]
   const make = () => new CloudReturns({
     folder: join(folder, "returns"),
     moves: join(folder, "moves"),
@@ -310,10 +312,15 @@ function setup(name: string, options: { worktree?: boolean; branch?: string; ign
       refiled.push([session.conversationId, session.harness, session.nativeId, session.path, within, state()?.state ?? "none"])
       return refile(session.path)
     },
+    placed: async (move) => {
+      if (placing) return placing(move)
+      const plan = MovePlanSchema.parse(JSON.parse(readFileSync(forwardFile, "utf8")))
+      return plan.continued ? plan : assert.fail("its folder is known")
+    },
     step: (_conversationId, _move, step) => steps.push(step),
     rememberMode: (harness, nativeId, modeId) => void remembered.push([harness, nativeId, modeId]),
     worktrees: owner,
-    followed: { laid: async (cloudThread, path) => following?.laid(cloudThread, path), forget: async (cloudThread) => following?.forget(cloudThread) },
+    followed: { laid: async (cloudThread, path) => following?.laid(cloudThread, path), relaid: async (cloudThread, path, now) => following?.relaid(cloudThread, path, now), forget: async (cloudThread) => following?.forget(cloudThread) },
     carryHistory: async (history, map) => (histories.push({ history, map }), true),
   })
   const state = () => threads.execution(placed.session)
@@ -365,8 +372,9 @@ function setup(name: string, options: { worktree?: boolean; branch?: string; ign
   })
   return {
     returns: make(), fresh: make, archives, archiveSteps, account, there, remembered, cloud, conversation, checkout, project, remote, folder, steps, released, captured, capturedWithin, refiled, histories, state, files, device, cloudThread, threads, thread: placed.thread, session: placed.session, tab, fork, handoff,
-    owner, machine, callThread, forward, sentNow,
+    owner, machine, callThread, forward, plan: () => MovePlanSchema.parse(JSON.parse(readFileSync(forwardFile, "utf8"))), sentNow,
     followedBy: (follow: CloudFollow) => (following = follow),
+    placedBy: (next: NonNullable<CloudReturnsOptions["placed"]>) => (placing = next),
     setRestored: (next: ReceivedRecords["restored"]) => (restored = next),
     setRefile: (next: typeof refile) => (refile = next),
     failReceive: (error: Error) => (receiveFails = error),
@@ -717,6 +725,43 @@ try {
     assert.equal(readFileSync(join(s.checkout, "b.txt"), "utf8"), "the cloud's last turn\n")
     assert.equal(readFileSync(join(s.checkout, "a.txt"), "utf8"), "one, changed in the cloud\n")
     assert.deepEqual(sh(s.checkout, "ls-files").split("\n"), ["A.txt", "a.txt"], "both names are still the repository's")
+    assert.equal(s.state()?.state, "here")
+  }
+
+  // A continue this Mac joined while it couldn't name the Thread's folder, its disk being away: the Thread is the cloud's,
+  // followed by nothing here, and asked for it stays there with why. The disk back, both go on as for any other.
+  {
+    const s = setup("unplaced", { at: "C:\\work\\unplaced" })
+    const there = "/home/mako/repos/octocat/hello-world"
+    await s.sentNow()
+    s.forward((plan) => ({ ...plan, folder: there, unplaced: true }))
+    let connected = false
+    const placed = async () => {
+      if (!connected) throw new Error("connect its disk")
+      s.forward((plan) => ({ ...plan, unplaced: undefined, folder: s.checkout, cloudRoot: there }))
+      return s.plan()
+    }
+    s.placedBy(placed)
+    const follow = new CloudFollow({
+      folder: join(s.folder, "follow"), moves: join(s.folder, "moves"), git, worktrees: s.owner, placed,
+      readCheckpoint: async (_cloudThread, sha256, file) => copyFileSync(s.cloud.checkpoints.get(sha256) ?? "/missing", file),
+      callThread: async () => {
+        const { checkpoint, file } = await captureMoveCheckpoint(git, s.machine, mkdtempSync(join(s.folder, "there-")))
+        s.cloud.checkpoints.set(checkpoint.sha256, file)
+        return encodeRuntimeValue({ repositories: [{ path: there, checkpoint }] })
+      },
+      returning: () => false, stopped: () => assert.fail("the person changed nothing"),
+    })
+    s.followedBy(follow)
+    const before = s.files()
+    await assert.rejects(follow.follow(s.cloudThread), /connect its disk/)
+    assert.deepEqual(await s.returns.bringBack(s.conversation, move()), { kind: "stayed", reason: "connect its disk" })
+    assert.deepEqual([s.cloud.calls, s.cloud.records.size, s.files(), s.state()?.state], [[], 0, before, "elsewhere"], "nothing asked of the cloud, nothing written")
+    connected = true
+    assert.equal(await follow.follow(s.cloudThread), "followed")
+    assert.equal(s.plan().folder, s.checkout)
+    assert.deepEqual(await s.returns.bringBack(s.conversation, move()), { kind: "back" })
+    assert.equal(s.files()[0], "one, changed in the cloud\n")
     assert.equal(s.state()?.state, "here")
   }
 

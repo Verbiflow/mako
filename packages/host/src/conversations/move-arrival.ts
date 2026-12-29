@@ -8,7 +8,7 @@ import { join } from "node:path"
 import { createHash } from "node:crypto"
 import { realPath } from "../base/real-folders.js"
 import { nameKey } from "../base/portable-names.js"
-import { within } from "../base/path-style.js"
+import { commonFolder, within } from "../base/path-style.js"
 import { Readable } from "node:stream"
 import { pipeline } from "node:stream/promises"
 import { heavy } from "../base/heavy-packages.js"
@@ -19,7 +19,7 @@ import type { Git } from "@mako/git"
 import { CORRELATION_HEADER, describeGatewayFailure } from "@mako/protocol/gateway-http"
 import type { ThreadFileHistory } from "@mako/protocol"
 import { QUIET_OTHERS_MAX, QuietRepositorySchema } from "@mako/protocol/handoff"
-import { MoveCarryRefSchema, MoveCheckpointSchema, type MoveCarryRepository, type MoveCheckpoint, type MoveTree } from "@mako/protocol/moves"
+import { MoveCarryRefSchema, MoveCheckpointSchema, type MoveCarry, type MoveCarryRepository, type MoveCheckpoint, type MoveTree } from "@mako/protocol/moves"
 import { RecordSessionSchema } from "@mako/protocol/records"
 import type { InstalledReading } from "@mako/sessions/record-writers"
 import { compareVersions } from "../contracts/runtime-version.js"
@@ -407,7 +407,7 @@ async function pulledAhead(deps: Pick<MoveArrivalDeps, "ahead">, folder: string)
   deps.ahead?.delete(folder)
 }
 
-const ArrivedMarkSchema = z.lazy(() => z.object({ move: z.uuid(), sha256: z.string(), project: z.string().optional(), at: z.number(), tree: z.literal(true).optional(), start: MoveCheckpointSchema.optional() }))
+export const ArrivedMarkSchema = z.lazy(() => z.object({ move: z.uuid(), sha256: z.string(), project: z.string().optional(), at: z.number(), tree: z.literal(true).optional(), start: MoveCheckpointSchema.optional() }))
 /** The checkout staged ahead of a move's hand-over, by its checkpoint's hash. */
 const StagedMarkSchema = z.lazy(() => z.object({ move: z.uuid(), sha256: z.string(), at: z.number() }))
 
@@ -718,6 +718,11 @@ export async function applyArrivalCheckout(
         const placed = await timed("carry", () => part("What it carries couldn't be placed here", () => placeCarry(deps, input, opened, gitDir)))
         carried = placed.carried
         tree = placed.tree
+      } else if (others.length) {
+        // What it brought besides the first repository is this list alone. Kept as a carry's is, since a follow, a save
+        // and the way back read there which repositories are the Thread's.
+        const project: MoveCarry = { version: 1, folder: commonFolder(members.map((member) => member.path)), repositories: members, outside: [], gone: [], left: [], history: false }
+        await writeFile(join(gitDir, ARRIVED_CARRY), JSON.stringify(project))
       }
       await writeFileAtomically(mark, JSON.stringify(ArrivedMarkSchema.parse({ move: input.move, sha256: checkpoint.sha256, project, at: Date.now(), ...tree && { tree: true } })))
     } catch (error) {

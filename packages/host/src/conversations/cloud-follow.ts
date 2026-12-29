@@ -8,7 +8,7 @@ import { errorMessage } from "../base/error-message.js"
 import { hostLog, hostWarn } from "../base/host-log.js"
 import { decodeRuntimeValue, type EncodedValue } from "../contracts/runtime-value.js"
 import { verifyReturningWorktree, prepareProjectCheckpoints, captureMoveCheckpoint, sameCheckout, type ProjectCheckpoint, MoveCheckpointError } from "../workspaces/index.js"
-import { MovePlanSchema, onBranchHere } from "./cloud-moves.js"
+import { MovePlanSchema, onBranchHere, repositoriesHere, unplaced } from "./cloud-moves.js"
 import type { cloudRootOf } from "../contracts/cloud-folder.js"
 import { hereOf, placedInCloud, placesHere, thereOf } from "./cloud-place.js"
 import type { CloudWorktrees } from "./cloud-worktrees.js"
@@ -45,6 +45,8 @@ type CloudFollowOptions = {
   moves: string
   git: Git
   readCheckpoint(cloudThread: string, sha256: string, file: string): Promise<void>
+  /** The plan of a continue joined here with its folder and what the cloud began from known (`CloudMoves.placed`); throws while they can't be. */
+  placed?(move: string): Promise<z.infer<typeof MovePlanSchema>>
   callThread(cloudThread: string, channel: string, args: readonly unknown[]): Promise<EncodedValue>
   /** Whether a return of this cloud Thread is under way: nothing follows a Thread coming back. */
   returning(cloudThread: string): boolean
@@ -98,6 +100,16 @@ export class CloudFollow {
     return (await this.state(cloudThread))?.laid[path]
   }
 
+  /**
+   * `path` was deleted here and is made again as `now`: what's there is weighed from that, by the next follow or the way
+   * back, and an edit that stopped the following in it went with the folder.
+   */
+  async relaid(cloudThread: string, path: string, now: MoveCheckpoint): Promise<void> {
+    const state = (await this.state(cloudThread)) ?? { cloudThread, laid: {} }
+    const folders = state.edited?.folders.filter((folder) => folder !== path) ?? []
+    await this.#write({ ...state, laid: { ...state.laid, [path]: now }, edited: folders.length && state.edited ? { ...state.edited, folders } : undefined })
+  }
+
   /** Where `path` of `cloudThread`'s machine is in the copy kept here; undefined without one (a Thread not moved from here). */
   async here(cloudThread: string, path: string): Promise<string | undefined> {
     const [state, plan] = await Promise.all([this.state(cloudThread), this.#forward(cloudThread)])
@@ -128,14 +140,18 @@ export class CloudFollow {
    */
   async follow(cloudThread: string): Promise<"followed" | "unchanged" | "stopped" | "not-followed"> {
     if (this.#options.returning(cloudThread)) return "not-followed"
-    const plan = await this.#forward(cloudThread)
-    if (!plan?.checkpoint) return "not-followed"
+    const found = await this.#forward(cloudThread)
+    // While its folder here can't be named this throws, so the log says why; it follows once it can be.
+    const plan = found && unplaced(found) && this.#options.placed ? await this.#options.placed(found.move) : found
+    if (!plan?.checkpoint || plan.unplaced) return "not-followed"
     const worktrees = this.#options.worktrees
+    // A Thread that was in the main checkout has no worktree to follow in until it first comes back.
+    if (plan.continued?.home && !worktrees.has(plan.thread)) return "not-followed"
     const began = worktrees.returnWrites(cloudThread)
     const bases = new Map([[plan.folder, { checkpoint: onBranchHere(plan.checkpoint, plan), origin: plan.repository.url }]])
     for (const other of plan.others) {
       if (!other.checkpoint || bases.has(other.path)) return "not-followed"
-      bases.set(other.path, { checkpoint: other.checkpoint, origin: other.url })
+      bases.set(other.path, { checkpoint: onBranchHere(other.checkpoint, plan, other), origin: other.url })
     }
     await mkdir(this.#options.folder, { recursive: true })
     const scratch = await mkdtemp(join(this.#options.folder, "follow-"))
@@ -153,10 +169,11 @@ export class CloudFollow {
       const due: Array<{ path: string; checkpoint: MoveCheckpoint; file: string }> = []
       for (const { path, checkpoint } of repositories) {
         const was = first.snapshots.get(path)?.like
-        if (!was || was.sha256 === checkpoint.sha256) continue
+        // One made again here has the same checkpoint's index, but not its files.
+        if (!was || was.sha256 === checkpoint.sha256 && was.work === checkpoint.work) continue
         const file = join(scratch, `${checkpoint.sha256}.bundle`)
         await this.#options.readCheckpoint(cloudThread, checkpoint.sha256, file)
-        due.push({ path, checkpoint: path === plan.folder ? onBranchHere(checkpoint, plan) : checkpoint, file })
+        due.push({ path, checkpoint: onBranchHere(checkpoint, plan, plan.others.find((other) => other.path === path)), file })
       }
       if (!due.length) return "unchanged"
       return await worktrees.write(cloudThread, async () => {
@@ -193,7 +210,7 @@ export class CloudFollow {
    */
   async #asLaid(plan: z.infer<typeof MovePlanSchema>, bases: ReadonlyMap<string, { checkpoint: MoveCheckpoint; origin: string }>, scratch: string): Promise<"stopped" | { state: FollowState; snapshots: Map<string, ProjectCheckpoint["before"]> }> {
     const { cloudThread } = plan
-    const roots = this.#options.worktrees.roots(plan.thread, [...bases.keys()])
+    const roots = this.#options.worktrees.roots(plan.thread, repositoriesHere(plan))
     const state = (await this.state(cloudThread)) ?? { cloudThread, laid: {} }
     if (state.edited) return "stopped"
     const snapshots = new Map<string, ProjectCheckpoint["before"]>()

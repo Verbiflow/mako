@@ -547,7 +547,7 @@ export class DeviceArrivals {
     // The checkpoint builds on the remote's commits as the device last saw them: fetched, so they're here.
     if (!from.transfer) await this.#fetch(repoRoot, "a repository couldn't be fetched for an arriving Thread")
     const here = this.#deps.arrivalFolder(repoRoot, nameOf(asked))
-    const created = await createMoveWorktree(this.#deps.git, repoRoot, here, !!from.transfer)
+    const created = await createMoveWorktree(this.#deps.git, repoRoot, here, { peer: !!from.transfer })
     return { ...base, here, repoRoot, fresh: { move: base.move, members: [{ path: here, url: from.repository.url, created }] } }
   }
 
@@ -578,7 +578,7 @@ export class DeviceArrivals {
       const { repoRoot, path } = made[index]
       await checkProjectFolder(here, path)
       if (!from.transfer) await this.#fetch(repoRoot, "a repository couldn't be fetched for an arriving Thread")
-      fresh.members.push({ path, url: member.remote, created: await createMoveWorktree(this.#deps.git, repoRoot, path, !!from.transfer) })
+      fresh.members.push({ path, url: member.remote, created: await createMoveWorktree(this.#deps.git, repoRoot, path, { peer: !!from.transfer }) })
     }
     return { ...base, fresh, here, repoRoot: join(found.folder, first), project: { folder: join(here, first), root: found.folder, members: made } }
   }

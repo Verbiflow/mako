@@ -33,6 +33,32 @@ export async function workingCheckout(git: Git, folder: string): Promise<boolean
 }
 
 /**
+ * The Git directory of `folder`, a worktree of `repoRoot` whose folder is gone: it still holds its index. Undefined when
+ * the repository doesn't know it. Throws, given `branch`, unless there's exactly one and it's whole on that branch.
+ */
+export async function removedWorktree(git: Git, repoRoot: string, folder: string, branch?: string): Promise<string | undefined> {
+  const common = await git.output(repoRoot, ["rev-parse", "--path-format=absolute", "--git-common-dir"])
+  const entries = join(common, "worktrees")
+  const matches: string[] = []
+  for (const entry of await readdir(entries, { withFileTypes: true }).catch(error => {
+    if (error.code === "ENOENT") return []
+    throw error
+  })) {
+    if (!entry.isDirectory()) continue
+    const dir = join(entries, entry.name)
+    const link = (await readFile(join(dir, "gitdir"), "utf8")).trimEnd()
+    if (sameFolder(resolve(dir, link), join(folder, ".git"))) matches.push(dir)
+  }
+  const [dir] = matches
+  if (dir && branch !== undefined) {
+    if (matches.length !== 1 || !sameFolder(resolve(dir, (await readFile(join(dir, "commondir"), "utf8")).trimEnd()), common) ||
+        (await readFile(join(dir, "HEAD"), "utf8")).trimEnd() !== "ref: refs/heads/" + branch || !(await present(join(dir, "index"))))
+      throw new Error("Restore the original worktree registration before bringing the Thread back.")
+  }
+  return dir
+}
+
+/**
  * Makes `folder` a worktree of `repoRoot` again, keeping whatever files it holds: told where its repository is now when
  * the repository moved (`git worktree repair`), or added to it afresh when the repository doesn't know it (a fresh
  * clone, or a worktree Git pruned). A missing folder requires the verified original branch. Only an existing
@@ -47,24 +73,7 @@ export async function reattachWorktree(git: Git, repoRoot: string, folder: strin
   // without pruning this or any other worktree's registration.
   if (!(await present(folder))) {
     if (!branch) throw new Error("Restore the original worktree branch first.")
-    const common = await git.output(repoRoot, ["rev-parse", "--path-format=absolute", "--git-common-dir"])
-    const entries = join(common, "worktrees")
-    const matches: string[] = []
-    for (const entry of await readdir(entries, { withFileTypes: true }).catch(error => {
-      if (error.code === "ENOENT") return []
-      throw error
-    })) {
-      if (!entry.isDirectory()) continue
-      const dir = join(entries, entry.name)
-      const link = (await readFile(join(dir, "gitdir"), "utf8")).trimEnd()
-      if (sameFolder(resolve(dir, link), join(folder, ".git"))) matches.push(dir)
-    }
-    const [dir] = matches
-    if (dir) {
-      if (matches.length !== 1 || !sameFolder(resolve(dir, (await readFile(join(dir, "commondir"), "utf8")).trimEnd()), common) ||
-          (await readFile(join(dir, "HEAD"), "utf8")).trimEnd() !== "ref: refs/heads/" + branch || !(await present(join(dir, "index"))))
-        throw new Error("Restore the original worktree registration before bringing the Thread back.")
-    }
+    const dir = await removedWorktree(git, repoRoot, folder, branch)
     await mkdir(dirname(folder), { recursive: true, mode: 0o700 })
     await mkdir(folder, { mode: 0o700 })
     if (dir) {

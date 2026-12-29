@@ -65,6 +65,13 @@ export function writesExecutions(text: string): boolean {
   return !READ_ONLY.test(text)
 }
 
+/** A report alone cannot answer a question or set one aside. Unknown writes still drop both views. */
+export function writesAnswersOrAsides(text: string): boolean {
+  const table = TABLE_WRITE.exec(text)?.[1]
+  if (!table) return !READ_ONLY.test(text)
+  return table === "agent_answers" || table === "agent_asks_aside" || !HELD_BY_TABLE.has(table)
+}
+
 /** The tables a device's Session publication is read from (`publication`). */
 const PUBLICATION_READS = new Set(["journal_accounts", "fin_launches", "thread_parents", "threads", "journal_natives", "journals", "memberships", "locators", "sources", "native_claims", "session_reservations", "sessions", "executions"])
 

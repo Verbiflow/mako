@@ -8,6 +8,18 @@ Inbox, Pull requests and Automations each take the full space beside the rail. T
 left gutter. A narrow Pull requests page puts the preview below the list. The Automations “Needs you” filter
 counts the same decisions as its section, including new proposals and problems reading project files.
 
+A checkbox marks each row that can act with others. Click it, drag down or up its column, or use
+Command-click (Ctrl-click on Windows and Linux) on a row. Shift-click adds a range in display order.
+With focus on a row, Space or X toggles it, Shift and the up or down arrow extend the selection, and
+Command-A or Ctrl-A checks all eligible rows in the current view. B focuses the action in the header.
+Enter confirms it. Escape cancels a drag or clears the checks before leaving the page.
+
+Automations turns off enabled switches. Turning one on and approving changes still happen individually.
+Inbox marks finished or failed Threads read, leaving requests and reviews alone. Pull requests copies
+links in display order, including in the Issues view. Changing search, view or account clears the checks.
+A refresh keeps the same rows checked across reordering and drops hidden or changed targets. After a
+partial failure the remaining eligible rows stay checked so the person can review them.
+
 Opening a page parks the whole workbench. Its tabs, splits, panels and drafts stay in place. Only navigation,
 window commands and the page’s own keys apply. Escape goes back within the page first, then returns to the
 workbench. Choosing a Thread or opening a pull request as a diff leaves the page.
@@ -865,8 +877,10 @@ the old status and unread flag on the receiving computer, so an earlier Done can
 The desk shows Done and settled groups 20 Threads at a time. Show more moves focus to the first new row.
 Closing a group resets its page. Reopening one Thread keeps its siblings visible.
 
-Tidy finished work puts one review in Proposed and adds one to the Inbox count. A silent result stays
-in the automation's Runs section. Enter opens the selected review. Space or X toggles a checkbox,
+Automation reviews share one trigger, count and popover in Inbox and on the automation page.
+A run with a list of findings uses its existing To read row. The list is read-only.
+Tidy finished work puts one review in Proposed and adds one to the Inbox count. Silent suggestions
+stay on the automation page. Enter opens the selected review. Space or X toggles a checkbox,
 J and K move between checkboxes, and Shift-click changes a range. Expand a title to inspect the
 reason, device and last activity without changing the selection. A shield marks a protected or
 unverified checkout. The desk checks local files on demand. The phone sends decisions only to a live

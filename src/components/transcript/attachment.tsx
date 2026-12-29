@@ -15,9 +15,11 @@ import type { MediaSize } from "@/components/viewer/media-tile-layout"
 export function TranscriptAttachment({
   attachment,
   open = false,
+  recheck,
   size,
 }: {
   attachment: AttachmentContent
+  recheck?(): void
   /** Drawn open from the start, a page or document included: what the turn made, shown rather than offered. */
   open?: boolean
   /** A picture's pixels, known before it loads: its place is held at its shape. */
@@ -30,7 +32,7 @@ export function TranscriptAttachment({
 
   if (source.kind === "file")
     return (
-      <InlineFilePreview path={source.path} name={name} mimeType={mimeType} purpose="preview" initiallyOpen={open} size={size} />
+      <InlineFilePreview path={source.path} name={name} mimeType={mimeType} purpose="preview" recheck={recheck} initiallyOpen={open} size={size} />
     )
 
   if (/^(?:image|audio|video)\//i.test(mimeType))

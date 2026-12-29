@@ -314,6 +314,23 @@ export const AutomationDefinitionSchema = z.object({
 ), "An external address takes comments or messages for its named Apex in a new local Fin. Use restricted access, no gate, no fallback and skip overlap.")
 export type AutomationDefinition = z.infer<typeof AutomationDefinitionSchema>
 
+/** The scheduler supplies the installation’s minute. The mock desk supplies a fixed one. */
+export function tidyDefinition(timezone: string, minute: number): AutomationDefinition {
+  return AutomationDefinitionSchema.parse({
+    id: "tidy-finished-work",
+    name: "Tidy finished work",
+    execution: "per-device",
+    notificationDelivery: "inbox",
+    prompt: {
+      objective: "Review quiet Threads on this device. Suggest Done only when the answer, verification or your confirmation covers the whole request.",
+      boundaries: ["Read only. Never archive, delete or mark anything Done.", "Use a low-cost utility model for uncertain cases only."],
+    },
+    start: { access: "chat", place: "here", whenAway: "queue" },
+    triggers: [{ kind: "schedule", cron: `${minute} */6 * * *`, timezone }],
+    limits: { overlap: "skip", maxRunsPerDay: 4, timeoutMin: 1, tokenBudget: 10_000 },
+  })
+}
+
 /**
  * What a definition holds, as the `automation` tool's list says it to an agent writing a create: the schema above in
  * a line each, `?` optional, `=` its default. The host checks a proposal against the schema and says what's wrong.
@@ -478,6 +495,8 @@ export const AutomationRunReportSchema = z.lazy(() => z.object({
   outcome: z.enum(["findings", "no-findings", "changed", "needs-you"]),
   title: z.string().trim().min(1).max(120),
   summary: z.string().trim().min(1).max(400),
+  /** Plain text only. Navigation belongs to the desk, never the reporting agent. */
+  items: z.array(z.string().trim().min(1).max(240)).min(1).max(10).optional(),
   at: z.number(),
 }))
 export type AutomationRunReport = z.infer<typeof AutomationRunReportSchema>

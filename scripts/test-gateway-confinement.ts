@@ -5,7 +5,7 @@ import "./lib/scratch-git.mjs"
 import assert from "node:assert/strict"
 import { execFile } from "node:child_process"
 import { randomUUID } from "node:crypto"
-import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from "node:fs/promises"
+import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { basename, dirname, join, parse } from "node:path"
 import { promisify } from "node:util"
@@ -362,6 +362,16 @@ try {
     const [landed] = await held.confirm("c4", [{ callId: "answer:@120", path: streamed }])
     assert.ok(landed?.kind === "kept")
     assert.equal(await held.kept("c4", await realpath(landed.media.file)), true, "the landed answer's copy is the conversation's")
+    const arriving = join(shots, "arriving.png")
+    await writeFile(arriving, await readFile(streamed))
+    const entry = { type: "text" as const, id: "arriving", text: `![chart](${arriving})` }
+    histories.set("c5", { harness: "codex", entries: [entry] })
+    const check = [{ callId: "answer:arriving", path: arriving }]
+    assert.deepEqual(await held.confirm("c5", check), [{ kind: "pending" }], "an untimed embed has no durable grant yet")
+    histories.set("c5", { harness: "codex", entries: [{ ...entry, at: Date.now() }] })
+    const [ready] = await held.confirm("c5", check)
+    assert.ok(ready?.kind === "kept")
+    assert.equal(await held.kept("c5", await realpath(ready.media.file)), true)
     files.close()
     media.close()
   }

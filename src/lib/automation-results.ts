@@ -4,7 +4,7 @@ import type { AutomationRun } from "@mako/host/contracts/automations"
 export function resultText({ report, result }: AutomationRun): string | undefined {
   const summary = result?.summary.trim()
   if (!report) return summary || undefined
-  const heading = [report.title, report.summary].join("\n")
+  const heading = [report.title, report.summary, ...(report.items?.map(item => `• ${item}`) ?? [])].join("\n")
   return summary && summary !== report.summary && summary !== heading ? [heading, summary].join("\n\n") : heading
 }
 

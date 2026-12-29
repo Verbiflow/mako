@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto"
-import { AutomationDefinitionSchema, type AutomationDefinition } from "../contracts/automations.js"
+import { AutomationDefinitionSchema, tidyDefinition, type AutomationDefinition } from "../contracts/automations.js"
 
 /**
  * The automations Mako ships for every person: theirs, not a project's (`USER_AUTOMATIONS`), on for a fresh profile
@@ -190,19 +190,7 @@ export const TIDY_FINISHED_WORK: ShippedDefault = {
   id: "tidy-finished-work",
   off: true,
   intro: "Tidy finished work suggests Threads to mark Done. Only you can mark them Done.",
-  definition: ({ timezone, salt }) => AutomationDefinitionSchema.parse({
-    id: "tidy-finished-work",
-    name: "Tidy finished work",
-    execution: "per-device",
-    notificationDelivery: "inbox",
-    prompt: {
-      objective: "Review quiet Threads on this device. Suggest Done only when the answer, verification or your confirmation covers the whole request.",
-      boundaries: ["Read only. Never archive, delete or mark anything Done.", "Use a low-cost utility model for uncertain cases only."],
-    },
-    start: { access: "chat", place: "here", whenAway: "queue" },
-    triggers: [{ kind: "schedule", cron: `${15 + installJitter(salt, "tidy-finished-work")} */6 * * *`, timezone }],
-    limits: { overlap: "skip", maxRunsPerDay: 4, timeoutMin: 1, tokenBudget: 10_000 },
-  }),
+  definition: ({ timezone, salt }) => tidyDefinition(timezone, 15 + installJitter(salt, "tidy-finished-work")),
 }
 
 /** Every default Mako ships, in the order Automations lists them. */

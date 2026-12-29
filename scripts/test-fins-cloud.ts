@@ -611,21 +611,78 @@ try {
         await host.close()
       }
     }
-    // A folder its machine can't make (not under /Users or /home) is refused before anything leaves.
-    {
+    // A folder no machine can make at its own path (a Windows one, a network share's, one outside a home folder) is
+    // made where its first repository's name says, in lowercase, as a moved Thread's is (`cloudRootOf`): each
+    // repository at its place there, and nothing of the device's path is sent.
+    for (const [from, there] of [
+      ["/srv/project", "/home/mako/projects/acme/app"],
+      ["C:\\Users\\someone\\Größe 1\\project", "/home/mako/projects/acme/app"],
+      ["c:/Users/someone/project/", "/home/mako/projects/acme/app"],
+      ["\\\\server\\share\\project\\", "/home/mako/projects/acme/app"],
+    ] as const) {
+      const named = sealFinSource({ ...project, repository: { url: "https://github.com/Acme/App", branch: "main" } })
       const cloud = account()
-      cloud.fins.capture = async () => project
-      const host = await world("project-elsewhere", cloud.fins)
+      cloud.fins.capture = async () => named
+      const sent: CloudFinPlace[] = []
+      const reserve = cloud.fins.reserve
+      cloud.fins.reserve = async (start) => {
+        const answer = await reserve(start)
+        return answer.ok ? { ...answer, limits: { ...answer.limits, folders: true } } : answer
+      }
+      cloud.fins.start = async (place) => {
+        sent.push(place)
+        const kept = cloud.reservations.get(place.op)!
+        cloud.reservations.set(place.op, { ...kept, phase: "running", generation: 1 })
+        return { ok: true, thread: place.thread, machine: "m-0123456789abcdef", folder: place.folder ?? FOLDER, reservation: cloud.reservations.get(place.op)! }
+      }
+      const link: [string, Json | undefined][] = []
+      const host = new AgentsWorld({ root: join(root, `project-there-${randomUUID()}`), script: () => "Noted.", noRoomWatch: true, remoteOf: async () => undefined, cloudFins: cloud.fins, away: {
+        self: async () => "00000000-0000-4000-8000-0000000000aa",
+        devices: async () => [],
+        call: async (_target, channel, args): Promise<Json> => {
+          link.push([channel, args[0]])
+          if (channel === "mako:agents-capabilities") return { orchestration: { version: ORCHESTRATION_VERSION }, slots: { used: 0, of: 1 }, harnesses: ["codex", "claude"], committedSource: 1, projectSource: 1 }
+          if (channel === "mako:move-ready") return { folder: `${there}/app` }
+          // SAFETY: `mako:agents-place` carries one AgentsPlaceInput, which the sender parsed against its contract before the call.
+          const input = args[0] as { name: string; harness: string }
+          return { child: randomUUID(), name: input.name, harness: input.harness, access: "auto", state: "working", sourceSha256: named.sha256 }
+        },
+      } })
       try {
         const apex = await host.apex("claude")
-        const answer = refused(await host.agents.start(apex.caller, { ...START, cwd: "/srv/project" }))
-        assert.match(answer.why, /under \/Users or \/home.*\(app, web\)/)
-        assert.deepEqual(cloud.calls, [])
+        started(await host.agents.start(apex.caller, { ...START, cwd: from }))
+        assert.deepEqual(sent.map((each) => each.folder), [`${there}/app`], `${from}: the account makes its machine at the first repository's place in the folder its name gives`)
+        assert.deepEqual(link.map(([channel]) => channel), ["mako:agents-capabilities", "mako:move-ready", "mako:agents-place"])
+        assert.deepEqual(link[1]![1], { folder: `${there}/app`, repositories: [{ path: `${there}/web`, url: "https://github.com/acme/web", branch: "main" }], harnesses: ["codex"] }, `${from}: the others are cloned beside it`)
+        // SAFETY: `mako:agents-place` carries one AgentsPlaceInput, which the sender parsed against its contract before the call.
+        assert.equal((link[2]![1] as { workspace: { folder?: string } }).workspace.folder, `${there}/app`, `${from}: the Fin works there`)
+        const wire = JSON.stringify([sent, link])
+        assert.ok(!wire.includes("\\") && !/(?<![a-z])[a-z]:\//i.test(wire) && !wire.includes("someone") && !wire.includes("/srv/"), `${from}: no folder of the device's goes to the cloud: ${wire}`)
+        const edge = host.store.edges().all.find((each) => each.placed)
+        assert.ok(edge?.placed?.target.kind === "cloud", `${from}: its lead keeps it as placed in the cloud`)
       } finally {
         await host.close()
       }
     }
-    console.log("project folder: its machine makes the folder's own path with each repository at its place, or the start is refused with what lets it start")
+    // One repository from a Windows folder: the machine clones it at the folder its name gives, and is sent none.
+    {
+      const cloud = account()
+      const sent: CloudFinPlace[] = []
+      const start = cloud.fins.start
+      cloud.fins.start = async (place) => {
+        sent.push(place)
+        return start(place)
+      }
+      const host = await world("windows-one", cloud.fins)
+      try {
+        const apex = await host.apex("claude")
+        started(await host.agents.start(apex.caller, { ...START, cwd: "C:\\Users\\someone\\app" }))
+        assert.deepEqual(sent.map((each) => [each.repository.url, each.folder]), [[REMOTE, undefined]], "its repository, with no folder of the device's")
+      } finally {
+        await host.close()
+      }
+    }
+    console.log("project folder: its machine makes the folder's own path, or one its first repository names for a Windows folder or one outside a home folder, with each repository at its place; one repository from a Windows folder sends no folder")
   }
 
   // A stop of a Fin whose machine never answers: sent again ever later for an hour, then no more. Its Apex is told once

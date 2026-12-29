@@ -274,6 +274,8 @@ const mockConversationSettings: MockConversationSettings = { value: { continueAf
  * chosen (the folder chooser answers `MOCK_MOVED_PROJECT`). `?return=names`: the cloud added a file whose name differs
  * only by case from another's, which a Windows computer can't hold; brought back once more, it comes.
  * `?return=unsettled-cloud` and `?return=unsettled-here`: the first way back is left unsettled, waiting on the cloud's answer or on this Mac's own work; asked again, it comes.
+ * `?return=guessed`: nothing could say what the cloud began from, so what came back is the person's to check. `?return=apart`:
+ * its work came back to a worktree its conversation can't go on in.
  * `?return=merged`: the person changed its worktree here meanwhile, so it comes back merged, one file in conflict and
  * one outside the worktree the person changed meanwhile, whose cloud copy is kept for them to compare.
  */
@@ -755,7 +757,7 @@ export function installMockBridge() {
       return summaries
     }
     boot.live.push(...listed(search.has("quiet") ? Date.now() - 20 * 60_000 : undefined))
-    awayRepairing(search.has("repairing"))
+    awayRepairing(search.has("repairing"), search.has("missing-chart"))
     const repaired = () => {
       awayRepairing(false)
       emit({ type: "live-listed", summaries: listed(), ownerBack: true })
@@ -4171,6 +4173,13 @@ export function installMockBridge() {
         // The person changed its worktree and a file outside it while it was away: merged, one conflict, one waiting.
         mockReturnScene.value = ""
         const landed = { merged: ["src/webhooks/retry.ts", "notes/todo.md"], conflicts: ["src/webhooks/retry.ts"], outside: { placed: ["/tmp/billing-replay.sh"], removed: [], waiting: ["/Users/you/.config/billing/state.json"], failed: [{ path: "/Users/you/bin/billing-sync", why: "permission denied" }], kept: "/Users/you/.mako/cloud/outside/thread-billing" } }
+        step({ kind: "back", conversations: [conversationId], landed })
+        return { kind: "back" as const, landed }
+      }
+      if (mockReturnScene.value === "guessed" || mockReturnScene.value === "apart") {
+        const nothing = { merged: [], conflicts: [], outside: { placed: [], removed: [], waiting: [] } }
+        const landed = mockReturnScene.value === "guessed" ? { ...nothing, guessed: true as const, mine: "mako/fix-webhooks-mac" } : { ...nothing, apart: { folder: "/Users/you/mako/worktrees/billing/fix-webhooks", conversations: [conversationId] } }
+        mockReturnScene.value = ""
         step({ kind: "back", conversations: [conversationId], landed })
         return { kind: "back" as const, landed }
       }

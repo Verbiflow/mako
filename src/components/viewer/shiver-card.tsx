@@ -52,6 +52,7 @@ import {
   apexConversation,
   openFinInApex,
   useFinOpenable,
+  stopCounts,
   threadRollup,
   useThreadAsks,
   useThreadChildren,
@@ -457,7 +458,7 @@ function ShiverCardBody({
     },
     [routed, thread, apexTitle]
   )
-  const stoppable = conversation ? children.filter((agent) => agent.stoppable).length : 0
+  const stoppable = conversation ? stopCounts(children).reached : 0
   // On the phone one tap stops every Fin; it asks first there, where a thumb brushes it easily.
   const [confirming, setConfirming] = useState<string>()
   const confirmingStop = Boolean(conversation && confirming === conversation)

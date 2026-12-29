@@ -1,6 +1,6 @@
 import { z } from "zod"
 import { ContinueRepositorySchema, type ContinueCheckpoint } from "./continue-rows.js"
-import { QuietProjectSchema, QuietRepositorySchema, QUIET_OTHERS_MAX } from "./handoff.js"
+import { QuietProjectFromSchema, QuietProjectSchema, QuietRepositorySchema, QuietSessionSchema, QUIET_OTHERS_MAX } from "./handoff.js"
 import { ThreadIdSchema } from "./ids.js"
 import { MoveCheckpointSchema, MoveLeftSchema } from "./moves.js"
 
@@ -47,7 +47,7 @@ export const DeviceCheckpointSchema = z.lazy(() => z.object({
   thread: ThreadIdSchema,
   /** When the checkout was read, by the device's clock: only ever shown, against when the device went quiet. */
   at: z.number().int().nonnegative(),
-  /** The folder the Thread's Sessions work in on the device. */
+  /** The folder a machine makes the checkout at: the device's own, or where its `project` puts it when no machine can make that. */
   folder: z.string().min(1).max(4_096),
   /** The remote a machine clones and the branch, only one the remote has: absent, the remote's default branch. */
   repository: ContinueRepositorySchema,
@@ -55,11 +55,14 @@ export const DeviceCheckpointSchema = z.lazy(() => z.object({
   checkpoint: MoveCheckpointSchema,
   /** A project folder's other repositories, each with its own changes (`QuietRepository`). */
   others: z.array(QuietRepositorySchema).max(QUIET_OTHERS_MAX).optional(),
-  /** A project-folder Thread: the worktree its own branch is made at on the machine, and the device folder it mirrors. */
+  /**
+   * A project-folder Thread: the worktree its own branch is made at on the machine, and the device folder it mirrors. Said
+   * of any Thread whose folder no machine can make, too (`CLOUD_PLACE_LINK_VERSION`).
+   */
   project: QuietProjectSchema.optional(),
-  projectFrom: QuietProjectSchema.optional(),
-  /** Each of its Sessions at the generation it held as the checkout was read. */
-  sessions: z.array(z.object({ session: z.uuid(), generation: z.number().int().nonnegative() }).strict()).min(1).max(256),
+  projectFrom: QuietProjectFromSchema.optional(),
+  /** Each of its Sessions at the generation it held as the checkout was read, and where it opens on a machine that can't make its folder. */
+  sessions: z.array(QuietSessionSchema).min(1).max(256),
   /** Turns running as it was taken, which a continue goes on with, uncertain. */
   running: z.array(CheckpointTurnSchema).max(64).optional(),
   /** How many files it changed and commits the remote lacks, for the words a continue says. */

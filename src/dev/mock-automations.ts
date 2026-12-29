@@ -6,6 +6,7 @@ import type { JsonValue } from "@mako/host/contracts/json"
 import {
   AutomationDefinitionSchema,
   automationFingerprint,
+  tidyDefinition,
   isApproved,
   automationClientKey,
   automationWeek,
@@ -219,8 +220,8 @@ const DEFINITIONS = {
   ],
 } satisfies Record<string, AutomationDefinition[]>
 
-/** The ones Mako ships: on by itself, turned off rather than deleted. */
-const SHIPPED = new Set(["loose-ends", "agent-friction"])
+/** The built-in automations can be turned off but never deleted. */
+const SHIPPED = new Set(["loose-ends", "agent-friction", "tidy-finished-work"])
 
 function slot(at: number): string {
   return `${new Date(at).toISOString().slice(0, 16)}Z`
@@ -380,10 +381,13 @@ export const AUTOMATION_TEMPLATES: AutomationTemplate[] = [
 
 export function mockAutomations(emit: (event: HostEvent) => void) {
   const definitions: Record<string, AutomationDefinition[]> = Object.fromEntries(Object.entries(DEFINITIONS).map(([project, list]) => [project, [...list]]))
+  const review = new URLSearchParams(globalThis.location?.search).has("findings")
+  if (review) definitions[USER_AUTOMATIONS] = definitions[USER_AUTOMATIONS]!.map(each =>
+    each.id === "loose-ends" ? { ...each, notificationDelivery: "inbox" } : each)
   const locals = new Map<string, AutomationLocal>(Object.entries(LOCALS))
   // What the person approved, as the host keeps it: each one that's on, its definition as the file has it; the one paused
   // for a change, an earlier prompt, so its page shows what changed.
-  for (const list of Object.values(DEFINITIONS))
+  for (const list of Object.values(definitions))
     for (const each of list) {
       const held = locals.get(each.id)
       if (!held?.enabled) continue
@@ -391,17 +395,18 @@ export function mockAutomations(emit: (event: HostEvent) => void) {
       locals.set(each.id, { ...held, approved: automationFingerprint(approvedAs), approvedDefinition: json(approvedAs) })
     }
   if (new URLSearchParams(globalThis.location?.search).has("tidy")) {
-    definitions[USER_AUTOMATIONS]!.push(definition({
-      id: "tidy-finished-work",
-      name: "Tidy finished work",
-      prompt: { objective: "Review quiet Threads on this device." },
-      start: { access: "chat", place: "here", whenAway: "queue" },
-      triggers: [{ kind: "schedule", cron: "30 */6 * * *", timezone: "Europe/Berlin" }],
-    }))
-    locals.set("tidy-finished-work", local({ enabled: false }))
+    const tidy = tidyDefinition("Europe/Berlin", 17)
+    definitions[USER_AUTOMATIONS]!.push(tidy)
+    locals.set(tidy.id, local({ enabled: false, approved: automationFingerprint(tidy), approvedDefinition: json(tidy) }))
   }
   const key = (project: string, id: string) => `${project}\u0000${id}`
   const runs = seedRuns()
+  const latest = runs[key(USER_AUTOMATIONS, "loose-ends")]?.[0]
+  if (review && latest?.report) {
+    latest.notificationDelivery = "inbox"
+    latest.report.summary = "Review the unfinished work before the next release."
+    latest.report.items = ["Auth refactor · Check the unfinished session tests.", "Flaky suite · Review the merged branch.", "Bundler upgrade · Decide which lockfile changes to keep."]
+  }
   const reports = ["Failed suites: 5", "Failed suites: 3", "Failed suites: 1"]
   const series = "a".repeat(64)
   const triage = runs[key(AUTOMATION_PROJECTS.mako, "nightly-ci-triage")]!.filter(each => each.result)
@@ -418,6 +423,8 @@ export function mockAutomations(emit: (event: HostEvent) => void) {
 
   const view = (project: string, each: AutomationDefinition): AutomationView => {
     const held = runs[key(project, each.id)] ?? []
+    // Simulate a new result after this desk has initialized its read marker.
+    if (review && latest && held[0] === latest) latest.noticeAt ??= Date.now()
     const local = locals.get(each.id) ?? { enabled: false, failures: 0 }
     const active = held.find((entry) => entry.status === "fired" || entry.status === "queued")
     const issues = each.triggers.flatMap((trigger) => (trigger.kind === "unsupported" ? [trigger.why] : []))
@@ -552,6 +559,17 @@ export function mockAutomations(emit: (event: HostEvent) => void) {
         const repeat = held.find((each) => each.occurrence === clientKey)
         if (repeat) return { run: repeat }
         if (held.some((each) => each.status === "fired")) return { refused: "A run is still going, and this automation skips while one is." }
+        if (project === USER_AUTOMATIONS && id === "tidy-finished-work" && current) {
+          const at = Date.now()
+          const finished = run(project, id, {
+            occurrence: clientKey, cause: { kind: "person" }, status: "completed", at, startedAt: at, endedAt: at,
+            notificationDelivery: current.notificationDelivery,
+            report: { decision: "silent", outcome: "no-findings", title: current.name, summary: "No new suggestions.", at },
+          })
+          record(finished)
+          changed(project)
+          return { run: finished }
+        }
         const conversation = RUN_THREADS.byHand.conversation
         const started = run(project, id, { occurrence: clientKey, cause: { kind: "person" }, status: "fired", at: Date.now(), startedAt: Date.now(), thread: { conversation, request: `r-${clientKey}` } })
         record(started)

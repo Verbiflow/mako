@@ -55,6 +55,12 @@ call streamed never landed (`scripts/test-record-merge-read-ends.ts`). Blocks
 may move only under the count the read began with: one a read covers past it,
 as the stale-base read below does, was never covered, so a frame that swapped
 it is a change.
+
+Saving a request's checkpoint during an ordinary record read or its write ahead
+keeps both the checkpoint and the merge. The merge reads no file snapshots.
+Every other request field must still match, including status and identity.
+Completion and recovery still require the original snapshot.
+
 A batch that withdraws blocks takes what the base and each binding cover down
 by the ones it withdrew under them (`withdrawnUnder`, from the indexes
 `deliverLiveUpdates` names): left where it was, the count hid the blocks that
@@ -251,8 +257,17 @@ Four rules hold this together, and each has a specific failure it prevents:
   batches that move none (`railDerived`, `sayings`), and a list of
   conversations goes in as one change (`admitAcpConversations`). The rows
   of a Fin roster share one lookup of the first conversation key per Thread
-  (`childConversation`). The active Session still wins and each row reads
-  its conversation from the current list. A transcript's rows read their
+  (`childConversation`) and the first saved Session per Thread in each
+  catalog (`savedFin`). The active Session still wins and each row reads
+  its conversation from the current list. Compact roster patches already
+  share unchanged entries with the previous roster. `reconcileRoster`
+  skips those entries, compares replacements even when their timestamps
+  match, and builds a lookup only when keys move. The Overview groups the
+  Fins in one pass. The composer and transcript share the roster's
+  questions (`personAsks`), and the transcript indexes decisions and
+  answers once per roster. Each wake keeps its report rows until one of
+  their questions, decisions or answers changes (`wakeReader`).
+  A transcript's rows read their
   own conversation through `useAcpConversation`
   (`keyedSubscriptions` in `store.ts`), which another conversation's batch
   doesn't wake, and find a turn's request with `requestOf`, a map made once
