@@ -49,7 +49,7 @@ import { SessionListingsSchema, type SessionListings } from "@mako/protocol/thre
 import { sameWaiting, WaitingInputSchema, WaitingMessageSchema, type WaitingInput, type WaitingMessage } from "@mako/protocol/waiting"
 import type { SessionPublishing } from "./machine-runtime.js"
 import { ContinueStateSchema, type ContinueState } from "@mako/protocol/continues"
-import { SHARES_PATH, managedShares, ManagedShareSchema, OutputListingSchema, OutputShareStartSchema, type ManagedShare, type OutputShareStart, ShareListingSchema, sharePath, type ShareAudience, type ShareListing } from "@mako/protocol/shares"
+import { SHARES_PATH, managedShares, ShareListSchema, ManagedShareSchema, OutputListingSchema, OutputShareStartSchema, type ManagedShare, type OutputShareStart, ShareListingSchema, sharePath, type ShareAudience, type ShareListing } from "@mako/protocol/shares"
 import { OUTPUTS_PATH, OUTPUT_MAX_BYTES, OUTPUT_HISTORY, OutputSeriesSchema, OutputRevisionSchema, OutputReceiptSchema, type OutputWrite, artifactBlobPath, artifactKeepQuery, ArtifactKeepSchema, ArtifactRecordAnswerSchema, threadArtifactsPath, type ArtifactKeep, type ArtifactManifest, type ArtifactRecordAnswer } from "@mako/protocol/run-artifacts"
 import type { ArtifactBlobBody, ArtifactBlobRequest } from "../contracts/artifact-blobs.js"
 import { checkpointPolicyPath, CheckpointPolicySchema, DeviceCheckpointAnswerSchema, deviceCheckpointBundlePath, DeviceCheckpointListSchema, deviceCheckpointPath, deviceCheckpointsPath, type DeviceCheckpoint, type DeviceCheckpointAnswer, type DeviceCheckpointList } from "@mako/protocol/device-checkpoints"
@@ -1940,12 +1940,12 @@ export class CloudAccounts {
 
   /** The account's shared Threads, live and lately stopped, newest first (`@mako/protocol/shares`). */
   async shares(): Promise<ManagedShare[]> {
-    return managedShares(await (await this.#call("shares.list", "GET", SHARES_PATH)).json())
+    return managedShares(ShareListSchema.parse(await (await this.#call("shares.list", "GET", SHARES_PATH)).json()))
   }
 
   async shareOutput(start: OutputShareStart) {
     const request = OutputShareStartSchema.parse(start)
-    return OutputListingSchema.parse(await (await this.#call("shares.create", "POST", SHARES_PATH, request)).json())
+    return OutputListingSchema.parse(await (await this.#call("shares.output", "POST", SHARES_PATH, request)).json())
   }
 
   /**
@@ -3113,8 +3113,7 @@ export class CloudAccounts {
    */
   async #call(route: CloudRoute, method: CloudRequest["method"], path: string, body?: JsonValue | FileBody | Question, retried = false, answers: readonly number[] | "any" = [], correlationId?: string, original?: AccountEventScope, beforeDispatch?: () => void): Promise<CloudResponse> {
     // Bind the first dispatch and its retry before token acquisition can yield to another sign-in.
-    const outputShare = route === "shares.create" && body !== null && typeof body === "object" && "output" in body
-    const checkReply = outputShare || route === "automations.notebook" || route.startsWith("artifacts.") || route.startsWith("variables.") || route.startsWith("github-account.") || route.startsWith("sign-ins.") || route === "rules.read" || route === "rules.write" || route === "sessions.list" || route === "sessions.retained" || route.startsWith("messages.")
+    const checkReply = route === "shares.output" || route === "automations.notebook" || route.startsWith("artifacts.") || route.startsWith("variables.") || route.startsWith("github-account.") || route.startsWith("sign-ins.") || route === "rules.read" || route === "rules.write" || route === "sessions.list" || route === "sessions.retained" || route.startsWith("messages.")
     const guarded = checkReply || finAdmission(route) || path === ACCOUNT_USAGE_PATH
     const scope = original ?? (guarded ? this.#enrollment : undefined)
     if (guarded && (!scope || this.#closed)) throw new Removed()

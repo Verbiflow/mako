@@ -113,12 +113,11 @@ export class ShareReader {
     const answer = await this.#fetch("GET", sharedPath(this.token))
     const output = SharedOutputSchema.safeParse(answer).data
     if (output) return output
-    this.#acceptThread(answer)
+    this.#acceptThread(SharedThreadSchema.parse(answer))
     return undefined
   }
 
-  #acceptThread(answer: unknown): SharedThread {
-    const thread = SharedThreadSchema.parse(answer)
+  #acceptThread(thread: SharedThread): SharedThread {
     this.#thread = thread
     this.#readAt = Date.now()
     for (const listener of this.#changed) listener()
@@ -127,7 +126,7 @@ export class ShareReader {
 
   async read(): Promise<SharedThread> {
     this.#reading ??= this.#fetch("GET", sharedPath(this.token))
-      .then(answer => this.#acceptThread(answer))
+      .then(answer => this.#acceptThread(SharedThreadSchema.parse(answer)))
       .finally(() => {
         this.#reading = undefined
       })
