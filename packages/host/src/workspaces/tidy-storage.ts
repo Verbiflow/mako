@@ -12,6 +12,7 @@ interface Sources {
   position?: string
   footprints(): Promise<ThreadFootprint[]>
   measure(path: string): Promise<MeasuredFootprint>
+  reserved?(): ThreadId[]
   closed(thread: ThreadId): boolean
   parent(thread: ThreadId): ThreadId | undefined
   copies(thread: ThreadId): Promise<number | undefined>
@@ -160,7 +161,9 @@ export class TidyStorageReview {
     // The cursor carries no selection or permission. Losing it only repeats metadata checks.
     if (sources.position) await publishFile(sources.position, String(this.#offset), { mode: 0o600 }).catch(() => undefined)
     const attention = needsReview(threads) ? this.report?.attention : undefined
-    const checkouts = ranked.filter(item => item.closed && item.row.parts.worktree > 0).map(item => item.row.thread)
+    // Once a move starts, the original checkout can measure zero even while its hold needs review.
+    const measured = ranked.filter(item => item.closed && item.row.parts.worktree > 0).map(item => item.row.thread)
+    const checkouts = [...new Set([...measured, ...(sources.reserved?.() ?? []).filter(sources.closed)])]
     this.report = { at, threads, checkouts, caches, attention, checked: this.#offset, total: ranked.length, remaining: rows.length - threads.length, pending: names.length - caches.length }
   }
 }

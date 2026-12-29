@@ -1000,7 +1000,11 @@ the preview. Related Threads contribute safety checks only. The scratch limit st
 **Retire checkout** consumes a five-minute preview in the same local window. The host checks again,
 including a fetch, and compares the checkout identity, saved commits, receipts, owner generations,
 activity and allocation. A device-wide claim survives an interrupted removal. Unknown outcomes
-block another attempt. A message can restore the checkout from the saved record and pinned commits.
+block another attempt. On the owning desktop, an interrupted checkout’s receipt and refreshed
+preview can show the recovery folder. The host checks the local restore record and the holding
+folder each time. A closed Fin with both a checkout registration and a matching restore record stays
+in the picker even if the move erased its measured footprint. A missing or redirected folder gives no location. The path stays out of the
+stored receipt and shared Done previews. After successful retirement, a message can restore the checkout from the saved record and pinned commits.
 This action never changes status, scratch, shared caches or retention settings. Use the separate
 Tidy finished work suggestions to review Done decisions. No scheduled run requests checkout removal.
 

@@ -78,7 +78,8 @@ try {
 
   const seen = new Set<string>()
   const families = ids.slice(550, 553)
-  const mixed = () => new TidyStorageReview({
+  const mixed = (reserved: typeof ids = []) => new TidyStorageReview({
+    reserved: () => reserved,
     root: join(temp, "absent"), position: join(temp, "cursor"),
     footprints: async () => footprints.slice(0, 532).map(row => ({ ...row, parts: { scratch: 0, data: 0, worktree: row.bytes } })),
     parent: id => {
@@ -106,6 +107,10 @@ try {
   assert.equal(seen.size, 12)
   for (let i = 1; i < 45; i++) await mixed().refresh()
   assert.equal(seen.size, 532, "fresh instances resume beyond the first hundred and visit every family")
+  const interrupted = mixed([ids[0]!, ids[1]!, ids[532]!])
+  await interrupted.refresh()
+  assert.equal(interrupted.report?.checkouts?.length, 532)
+  assert.equal(interrupted.report?.checkouts?.at(-1), ids[532], "a reserved checkout stays reviewable after its measurement disappears")
 } finally {
   await rm(temp, { recursive: true, force: true })
 }

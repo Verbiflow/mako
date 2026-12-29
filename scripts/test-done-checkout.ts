@@ -1,7 +1,7 @@
 import "./lib/scratch-git.mjs"
 import assert from "node:assert/strict"
 import { randomUUID } from "node:crypto"
-import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises"
+import { mkdir, mkdtemp, readFile, realpath, rename, rm, symlink, writeFile } from "node:fs/promises"
 import { mock } from "node:test"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -10,7 +10,8 @@ import { Git } from "@mako/git"
 import { ThreadStore } from "@mako/host/threads/store"
 import { ThreadWorktreeService } from "@mako/host/workspaces/thread-worktrees"
 import { WorktreeRetention } from "@mako/host/workspaces/worktree-retention"
-import { inspectDone } from "@mako/host/workspaces/done-checkout"
+import { coldHolding } from "@mako/host/workspaces/cold-removal"
+import { checkoutRecovery, inspectDone } from "@mako/host/workspaces/done-checkout"
 import { DoneRetirement } from "@mako/host/workspaces/done-retirement"
 
 const root = await realpath(await mkdtemp(join(tmpdir(), "done-checkout-")))
@@ -41,6 +42,7 @@ try {
   })
   const done = new DoneRetirement({
     root, current: id => store.markEntry(id),
+    recovery: id => checkoutRecovery(store, managed, id),
     checkoutOwner: id => online ? store.markEntry(id) : undefined,
     inspect: (id, mark, review) => inspectDone({
       archived: () => archived,
@@ -262,6 +264,39 @@ try {
   assert.equal(store.worktrees().length, 0)
   assert.equal((await worktrees.restoreRetired(path))?.kind, "restored")
   assert.equal(await readFile(join(path, "unique"), "utf8"), "only here")
+  // Occupy the original path after Git moved the checkout, so rollback must leave the actual hold intact.
+  const interrupted = await offer()
+  const hold = coldHolding(path)
+  atHold = async () => {
+    assert.equal(await readFile(join(hold, "0", "unique"), "utf8"), "only here")
+    await mkdir(path)
+    await writeFile(join(path, "new"), "do not overwrite")
+    throw new Error("Interrupted after the move")
+  }
+  const uncertain = await confirm(interrupted)
+  assert.equal(uncertain.state, "uncertain")
+  assert.equal(uncertain.recovery, hold)
+  assert.equal(await readFile(join(path, "new"), "utf8"), "do not overwrite")
+  assert.equal(await readFile(join(hold, "0", "unique"), "utf8"), "only here")
+  assert.equal((await review()).recovery, hold)
+  assert.equal((await review()).generation, undefined)
+  assert.equal((await confirm(interrupted)).state, "kept")
+  const stored = await readFile(join(root, "done-retirement", "checkout-" + thread, "result.json"), "utf8")
+  assert.equal(stored.includes(".mako-retiring-"), false)
+  await rm(join(root, "done-retirement", "checkout-" + thread, "result.json"))
+  assert.equal((await review()).recovery, hold, "an interrupted receipt write leaves the restore record usable")
+  assert.equal((await review()).generation, undefined)
+  online = false
+  assert.equal((await review()).recovery, undefined)
+  online = true
+  const movedHold = join(root, "elsewhere")
+  await rename(hold, movedHold)
+  const missing = await review()
+  assert.equal(missing.recovery, undefined)
+  assert.equal(missing.generation, undefined)
+  assert.match(missing.reason, /partway/)
+  await symlink(movedHold, hold, "junction")
+  assert.equal((await review()).recovery, undefined)
   await done.close()
   retention.close()
   await worktrees.closeSummaries()

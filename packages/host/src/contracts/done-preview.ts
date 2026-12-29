@@ -16,7 +16,13 @@ export interface DoneItem {
   receipt?: DoneReceipt
 }
 
+/** Only the local checkout channels can return a verified recovery folder. Never persisted in a receipt. */
+export interface CheckoutReceipt extends DoneReceipt {
+  recovery?: string
+}
+
 export interface CheckoutPreview extends DoneItem {
+  recovery?: string
   thread: string
   generation?: string
 }

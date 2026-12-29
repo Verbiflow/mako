@@ -1,6 +1,6 @@
 import type { MethodTable } from "../base/methods.js"
 import { GATEWAY_CLIENT, hostClient, hostSocketCall } from "../base/host-client.js"
-import type { CheckoutPreview, DonePreview, DoneReceipt } from "../contracts/done-preview.js"
+import type { CheckoutPreview, CheckoutReceipt, DonePreview, DoneReceipt } from "../contracts/done-preview.js"
 import { ThreadIdSchema } from "../contracts/thread-identity.js"
 import type { DoneRetirement } from "./done-retirement.js"
 
@@ -18,7 +18,7 @@ export function declareDoneMethods(methods: MethodTable, done: DoneRetirement | 
     const { service, stream } = local()
     return service.previewCheckout(ThreadIdSchema.parse(thread), stream)
   })
-  methods.handle("mako:done-checkout-approve", async (thread: string, generation: string): Promise<DoneReceipt> => {
+  methods.handle("mako:done-checkout-approve", async (thread: string, generation: string): Promise<CheckoutReceipt> => {
     const { service, stream } = local()
     return service.approveCheckout(ThreadIdSchema.parse(thread), stream, generation)
   })

@@ -175,7 +175,7 @@ export interface TidyCache {
 }
 
 export interface TidyStorage {
-  /** Closed Fins with cached worktree bytes, including those outside the detail page. Never a removal grant. */
+  /** Closed Fins with measured or partially retired checkouts, including those outside the detail page. Never a removal grant. */
   checkouts?: string[]
   /** Informational only, even if a family has many closed Fins. */
   attention?: { inbox: boolean }

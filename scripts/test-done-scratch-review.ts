@@ -91,7 +91,7 @@ try {
   const checkout = await previewCheckout(thread)
   assert.ok(checkout.approve)
   const before = writes.length
-  for (const result of await Promise.all([checkout.approve(), checkout.approve()])) assert.match(result, /unconfirmed/i)
+  for (const result of await Promise.all([checkout.approve(), checkout.approve()])) assert.match(result.line, /unconfirmed/i)
   assert.equal(writes.length, before + 1)
 } finally {
   Reflect.deleteProperty(globalThis, "window")

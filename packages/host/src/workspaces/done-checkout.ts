@@ -12,7 +12,7 @@ import { Protection } from "./done-retirement.js"
 import type { WorktreeRetention } from "./worktree-retention.js"
 import type { ThreadWorktreeService } from "./thread-worktrees.js"
 import { threadDataAncestorsClosed } from "./thread-scratch.js"
-import { retirementPending } from "./cold-removal.js"
+import { coldHolding, retirementPending } from "./cold-removal.js"
 import { ConversationIdSchema, membersOf, ReceiptSchema } from "./worktree-receipts.js"
 
 const { lstat, mkdir, readFile, readdir, realpath, rmdir } = diskFiles
@@ -109,6 +109,19 @@ export function family(deps: Pick<Deps, "store" | "finished" | "archived">, thre
   if (store.queuedSpawns().some(spawn => seen.has(spawn.tree)))
     throw new Protection("A related Fin is waiting to start.")
   return states
+}
+
+/** Only the local restore record can name the hold. A missing or redirected folder proves nothing. */
+export async function checkoutRecovery(store: Pick<ThreadStore, "retiredWorktrees">, root: string, thread: ThreadId) {
+  const records = store.retiredWorktrees().filter(row => row.thread === thread)
+  const [record] = records
+  if (!record || records.length !== 1 || !strictlyInside(root, record.path)) return
+  const hold = coldHolding(record.path)
+  if (!strictlyInside(root, hold) || await realpath(hold) !== hold || !(await lstat(hold)).isDirectory()) return
+  const entries = await readdir(hold, { withFileTypes: true })
+  const count = record.repositories?.length ?? 1
+  if (!entries.some(entry => entry.isDirectory() && /^(0|[1-9]\d*)$/.test(entry.name) && Number(entry.name) < count)) return
+  return hold
 }
 
 export async function inspectDone(deps: Deps, thread: ThreadId, mark?: ThreadMarkEntry, review?: "preview" | "confirm") {

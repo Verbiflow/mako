@@ -1,7 +1,7 @@
 import { TidyStorageReview } from "./tidy-storage.js"
 import { declareDoneMethods } from "./done-methods.js"
 import { inspectDoneScratch } from "./done-scratch.js"
-import { inspectDone } from "./done-checkout.js"
+import { checkoutRecovery, inspectDone } from "./done-checkout.js"
 import { DoneRetirement } from "./done-retirement.js"
 import type { ThreadMarkEntry } from "../contracts/thread-marks.js"
 import type { PullRequest } from "../contracts/git-workspace-search.js"
@@ -461,6 +461,7 @@ export function openWorkspaces(deps: WorkspacesDeps): Workspaces {
   const done = deps.where?.place === "local" && retention && store && shared && worktrees ? new DoneRetirement({
     root: shared,
     checkoutOwner: thread => deps.checkoutOwner?.(thread),
+    recovery: thread => checkoutRecovery(store, worktrees.root, thread),
     current: thread => deps.currentMark?.(thread),
     scratch: async (thread, mark) => {
       if (!scratch) throw new Error("Scratch is unavailable.")
@@ -579,6 +580,10 @@ export function openWorkspaces(deps: WorkspacesDeps): Workspaces {
         copies: async thread => {
           const item = await done?.previewScratch(thread)
           return item?.generation ? item.allocatedBytes ?? undefined : undefined
+        },
+        reserved: () => {
+          const saved = new Map(store.retiredWorktrees().map(row => [row.path, row.thread]))
+          return store.worktrees().filter(row => saved.get(worktreeCheckout(row)) === row.thread).map(row => row.thread)
         },
         parent: thread => edges.of(thread)?.parent,
         closed: thread => closedFinished(edges.of(thread)),

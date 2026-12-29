@@ -8,10 +8,14 @@ export function localScratchAvailable(): boolean {
   return globalThis.window?.mako?.localWindow === true
 }
 
-export interface StorageChoice {
+interface Result {
   line: string
+  recovery?: string
+}
+
+export interface StorageChoice<T = string | Result> extends Result {
   allocatedBytes?: number
-  approve?: () => Promise<string>
+  approve?: () => Promise<T>
 }
 
 const changed = "The preview changed. Refresh to check again."
@@ -36,25 +40,29 @@ function localReview(thread: string) {
   return { mark, bridge, current }
 }
 
-export async function previewCheckout(thread: string): Promise<StorageChoice> {
+export async function previewCheckout(thread: string): Promise<StorageChoice<Result>> {
   if (!localScratchAvailable() || markPending(thread)) return { line: changed }
   const { bridge, current } = localReview(thread)
   try {
     const item = await bridge.previewFinCheckout(thread)
     if (!current() || item.thread !== thread) return { line: changed }
     const { generation } = item
+    if (item.recovery) return { line: item.reason, recovery: item.recovery }
     if (!item.eligible || !generation) return { line: item.reason }
     let used = false
     return {
       line: item.reason, allocatedBytes: item.allocatedBytes ?? undefined,
       async approve() {
-        if (!current()) return changed
-        if (used) return unknown
+        if (!current()) return { line: changed }
+        if (used) return { line: unknown }
         used = true
         try {
-          return outcome(await bridge.approveFinCheckout(thread, generation))
+          const receipt = await bridge.approveFinCheckout(thread, generation)
+          if (receipt.state === "uncertain" && current() && receipt.recovery)
+            return { line: receipt.reason, recovery: receipt.recovery }
+          return { line: outcome(receipt) }
         } catch {
-          return unknown
+          return { line: unknown }
         }
       },
     }
@@ -63,7 +71,7 @@ export async function previewCheckout(thread: string): Promise<StorageChoice> {
   }
 }
 
-export async function previewScratch(thread: string): Promise<StorageChoice> {
+export async function previewScratch(thread: string): Promise<StorageChoice<string>> {
   if (!localScratchAvailable()) return { line: changed }
   const { mark, bridge, current } = localReview(thread)
   if (mark?.status !== "done" || mark.statusAt === null || !mark.by || markPending(thread)) return { line: changed }

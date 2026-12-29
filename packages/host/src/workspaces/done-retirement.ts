@@ -4,7 +4,7 @@ import { join } from "node:path"
 import { z } from "zod"
 import { writeFileAtomically } from "@mako/lazy/atomic-file"
 import { diskFiles } from "../base/physical-files.js"
-import type { CheckoutPreview, DonePreview, DoneReceipt } from "../contracts/done-preview.js"
+import type { CheckoutPreview, CheckoutReceipt, DonePreview, DoneReceipt } from "../contracts/done-preview.js"
 import { ThreadIdSchema, type ThreadId } from "../contracts/thread-identity.js"
 import type { ThreadMarkEntry } from "../contracts/thread-marks.js"
 
@@ -28,6 +28,7 @@ interface Deps {
   root: string
   current(thread: ThreadId): ThreadMarkEntry | undefined
   scratch?(thread: ThreadId, mark?: ThreadMarkEntry): Promise<Awaited<ReturnType<Deps["inspect"]>> & { generation: string; automatic: boolean }>
+  recovery?(thread: ThreadId): Promise<string | undefined>
   checkoutOwner?(thread: ThreadId): ThreadMarkEntry | undefined
   inspect(thread: ThreadId, mark?: ThreadMarkEntry, review?: "preview" | "confirm"): Promise<{
     proof?: string
@@ -140,6 +141,13 @@ export class DoneRetirement {
     return mark
   }
 
+  async #recovery(thread: ThreadId, mark: ThreadMarkEntry) {
+    try {
+      const path = await this.#deps.recovery?.(thread)
+      if (path && isDeepStrictEqual(mark, this.#owner(thread))) return path
+    } catch { /* Missing evidence or a changed owner leaves the outcome uncertain. */ }
+  }
+
   async previewCheckout(thread: ThreadId, stream: string): Promise<CheckoutPreview> {
     this.#choices.delete(thread)
     const row: CheckoutPreview = { thread, eligible: false, reason: unavailable, allocatedBytes: null }
@@ -147,7 +155,7 @@ export class DoneRetirement {
       const mark = this.#owner(thread)
       const id = request(mark)
       const prior = await this.#read(join(this.#root, "checkout-" + thread)) ?? (id ? await this.#read(join(this.#root, id)) : undefined)
-      if (prior?.state === "uncertain") throw new Protection(unknown)
+      if (prior?.state === "uncertain") return { ...row, reason: unknown, recovery: await this.#recovery(thread, mark) }
       const item = await this.#deps.inspect(thread, mark, "preview")
       if (!item.proof || !isDeepStrictEqual(mark, this.#owner(thread))) throw new Protection("Ownership changed. Review again.")
       const generation = randomUUID()
@@ -162,7 +170,7 @@ export class DoneRetirement {
   }
 
   /** Consume before waiting. A crash leaves a device-wide claim until the outcome is known. */
-  approveCheckout(thread: ThreadId, stream: string, generation: string): Promise<DoneReceipt> {
+  approveCheckout(thread: ThreadId, stream: string, generation: string): Promise<CheckoutReceipt> {
     const choice = this.#choices.get(thread)
     const refused = (reason: string): DoneReceipt => ({ state: "kept", reason, at: Date.now(), freeBefore: null, freeAfter: null })
     const stale = "The preview changed or expired. Review this checkout again."
@@ -180,7 +188,8 @@ export class DoneRetirement {
         const folder = await this.#claim("checkout-" + thread)
         if (!folder) throw new Error(unknown)
         const receipt = await this.#apply(thread, check, folder, async () => item, false)
-        if (receipt.state !== "uncertain") await diskFiles.rename(folder, join(this.#root, "checkout-result-" + generation))
+        if (receipt.state === "uncertain") return { ...receipt, recovery: await this.#recovery(thread, mark) }
+        await diskFiles.rename(folder, join(this.#root, "checkout-result-" + generation))
         return receipt
       } catch (error) {
         if (error instanceof Protection) return refused(error.message)

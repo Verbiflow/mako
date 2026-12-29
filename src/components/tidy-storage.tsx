@@ -1,5 +1,7 @@
 import { useState } from "react"
 import type { TidyStorage } from "@mako/host/contracts/storage"
+import { IfCanReveal } from "@/components/ui/machine-gate"
+import { desktop } from "@/state/desktop"
 import { useThreadTitleLookup } from "@/state/thread-titles"
 import { Action, Select } from "@/components/ui/kit"
 import { formatAgo, formatBytes, plural } from "@/lib/format"
@@ -22,7 +24,8 @@ function Choice({ thread, checkout }: { thread: string; checkout: boolean }) {
     if (!review?.approve) return
     setBusy(true)
     setReview({ line: checkout ? "Retiring the checkout…" : "Removing verified copies…" })
-    setReview({ line: await review.approve() })
+    const result = await review.approve()
+    setReview(typeof result === "string" ? { line: result } : result)
     setBusy(false)
   }
   return (
@@ -40,7 +43,13 @@ function Choice({ thread, checkout }: { thread: string; checkout: boolean }) {
           </p>
         ) : null}
         {review?.line}
+        {review?.recovery ? <p className="mt-1 select-text wrap-anywhere text-foreground">{review.recovery}</p> : null}
       </div>
+      {review?.recovery ? (
+        <IfCanReveal>
+          <Action tone="tonal" size="xs" onClick={() => { if (review.recovery) void desktop.showInFolder(review.recovery) }}>Show recovery folder</Action>
+        </IfCanReveal>
+      ) : null}
       <Action tone="tonal" size="xs" disabled={busy} onClick={read}>{review ? "Refresh" : checkout ? "Preview checkout" : "Preview copies"}</Action>
       {review?.approve ? <Action tone="danger" size="xs" onClick={remove}>{checkout ? "Retire checkout" : "Remove copies"}</Action> : null}
     </div>
@@ -114,7 +123,7 @@ export function TidyStorageList({ report }: { report: TidyStorage }) {
     members.push(row)
     families.set(row.family, members)
   }
-  if (!families.size && !report.caches.length) return null
+  if (!families.size && !report.caches.length && !report.checkouts?.length) return null
   return (
     <section data-tidy-storage className="mb-4 min-w-0 text-label text-muted-foreground">
       <h4 className="text-ui font-medium text-foreground">Local storage by Thread</h4>
