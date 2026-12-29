@@ -305,3 +305,60 @@ test("a partial estimate retries while quiet and a cleanup cancels an unheard wa
   assert.equal((await cache.list())[0]?.partial, false)
   assert.deepEqual(await cache.notices(thread), [])
 })
+
+test("an in-flight change cannot publish the old size with a fresh timestamp", async () => {
+  const thread = id(), scratch = join(root, "racing"), file = join(scratch, "out")
+  await mkdir(scratch)
+  await writeFile(file, "before")
+  let attempt = 0
+  const cache = new ThreadFootprints({
+    file: join(root, "racing.json"), threads: async () => [thread], roots: () => ({ scratch }),
+    working: () => [thread],
+    measure: async (paths) => {
+      const found = await footprintWalk(paths)
+      if (++attempt === 1) await writeFile(file, "after")
+      if (attempt === 3) cache.changed(thread)
+      return found
+    },
+  })
+  await cache.pass()
+  assert.deepEqual(await cache.list(), [])
+  await cache.pass()
+  assert.equal((await cache.list())[0]?.logical, 5)
+  await cache.pass()
+  assert.deepEqual(await cache.list(), [])
+  await cache.pass()
+  assert.equal((await cache.list())[0]?.logical, 5)
+  assert.equal((await footprintWalk({ scratch: file })).partial, true)
+})
+
+test("bulk invalidation hides every stale row while the walk budget drains", async () => {
+  const w = world(), cache = w.make()
+  for (let i = 0; i < 30; i++) w.add(id(), { scratch: join(root, String(i)) })
+  for (let i = 0; i < 3; i++) await cache.pass()
+  for (const thread of w.roots.keys()) cache.changed(thread)
+  w.measured.length = 0
+  await cache.pass()
+  assert.equal(w.measured.length, 12)
+  assert.equal((await w.make().list()).length, 12)
+  await cache.pass()
+  await cache.pass()
+  assert.equal(new Set(w.measured).size, 30)
+})
+
+test("a turn reading a pending line while a walk runs still hears it only once", async () => {
+  const thread = id(), bytes = 25 * GB
+  let delivered: string[] = []
+  const cache = new ThreadFootprints({
+    file: join(root, "concurrent.json"), threads: async () => [thread], roots: () => ({}),
+    working: () => [thread],
+    measure: async () => {
+      delivered = await cache.notices(thread)
+      return { bytes, parts: { scratch: bytes, data: 0, worktree: 0 }, logical: bytes, lengths: false, largest: [], partial: false }
+    },
+  })
+  await cache.pass()
+  await cache.pass()
+  assert.equal(delivered.length, 1)
+  assert.deepEqual(await cache.notices(thread), [])
+})
