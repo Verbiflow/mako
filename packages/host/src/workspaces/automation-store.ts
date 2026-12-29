@@ -98,6 +98,7 @@ const OFF: AutomationLocal = { enabled: false, failures: 0 }
 const RecordSchema = z.lazy(() => z.record(z.string(), z.unknown()))
 const JsonSchema = z.json()
 const UnknownListSchema = z.lazy(() => z.array(z.unknown()))
+const RetiredRunsSchema = z.lazy(() => z.array(z.string()).optional())
 const CursorSchema = z.number().int().nonnegative()
 const NumberSchema = z.number()
 
@@ -147,7 +148,7 @@ export function readState(raw: JsonValue): StateReading {
         automations[id] = { local: OFF, runs }
         continue
       }
-      const retired = z.array(z.string()).optional().safeParse(record?.retired)
+      const retired = RetiredRunsSchema.safeParse(record?.retired)
       if (!retired.success) {
         dropped.push(`retired runs of ${id} in ${project}`)
         automations[id] = { local: OFF, retired: runs.map(run => run.occurrence), runs }
