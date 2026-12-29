@@ -225,6 +225,7 @@ export class SnapshotBudget {
     }
     // A new preview for the same workspace must never substitute other checkpoints at confirmation.
     for (const item of groups.values()) {
+      if (item.class === "now") item.reviewedSet = true
       item.id += `:${createHash("sha256").update(JSON.stringify(item.parts)).digest("hex")}`
     }
     return [...groups.values()].filter((item) => (item.bytes ?? 0) > 0)

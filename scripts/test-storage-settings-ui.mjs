@@ -96,6 +96,40 @@ async function check() {
     await evaluate("gate.resolve()")
     await until(retention)
     await expectCalls("Review storage", reads)
+    const review = "[data-storage-review]"
+    assert.equal(await evaluate('!!document.querySelector("[data-storage-review]")'), true)
+    await evaluate(`{
+      window.removals = []
+      const remove = window.mako.reclaimStorage
+      window.mako.reclaimStorage = (...args) => { removals.push(args); return remove(...args) }
+      const review = document.querySelector("[data-storage-review]")
+      review.style.width = "300px"
+      review.querySelector("summary").focus()
+    }`)
+    const activate = async () => {
+      for (const type of ["keyDown", "keyUp"]) {
+        await page.debugger.sendCommand("Input.dispatchKeyEvent", { type, key: "Enter", code: "Enter", windowsVirtualKeyCode: 13 })
+      }
+      await frames(page)
+    }
+    await activate()
+    await until('!!document.querySelector("[data-family][open]")')
+    assert.match(await evaluate('document.querySelector("[data-family][open]").innerText'), /phone-open-2/)
+    assert.equal(await evaluate('document.querySelectorAll("[data-family] [role=checkbox]").length'), 0)
+    assert.equal(await evaluate('document.querySelectorAll("[data-storage-review] [aria-checked=true]").length'), 0)
+    const check = review + " [role=checkbox]"
+    await press(page, check)
+    await press(page, review + " button", { text: "Review selection" })
+    assert.equal(await evaluate(`(() => {
+      const review = document.querySelector("[data-storage-review]")
+      return review.scrollWidth === review.clientWidth
+    })()`), true, "a narrow confirmation and expanded family fit")
+    await press(page, review + " button", { text: "Cancel" })
+    assert.deepEqual(await evaluate("removals"), [])
+    await press(page, review + " button", { text: "Review selection" })
+    await press(page, review + " button", { text: "Remove checkpoints" })
+    assert.deepEqual(await evaluate("removals"), [["now", ["snapshots:fixture"]]])
+    await evaluate('document.querySelector("[data-storage-review]").style.width = ""')
     const period = `document.querySelector('[aria-label="Quiet period on this device"]')`
     assert.equal(await evaluate(`${period}.value`), "7")
     assert.equal(await evaluate(`document.querySelectorAll('[data-setting-row="quiet-period-on-this-device"]').length`), 1)

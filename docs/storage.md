@@ -6,6 +6,27 @@ A link to Storage or one of its settings opens the report directly. Searching fo
 such as “rewind” or choosing a matching row does the same. Visiting Updates or Diagnostics,
 or scrolling past Storage, leaves the report closed. Agents use the `settings` tool.
 
+### Reviewing historical folders
+
+**What can go** is local to the named device. Related Threads share a row under their oldest known
+ancestor. A missing link leaves the Thread separate. Items without a Thread use the project name when
+available. Expand a row with Enter or Space for the store, last use when known, protection reason and
+a shortcut to the folder on desktops. Show more reveals the next twelve groups or items.
+
+Complete folder measurements show allocated blocks on macOS and Linux or logical file lengths on
+Windows. **Look again** checks eligibility and can reuse folder sizes for up to 30 minutes. Cached
+readings, store estimates and unknown sizes appear separately. A partial walk counts as unknown.
+Shared blocks and other disk activity can affect the result. Recent removals show the observed increase
+in free space only when both disk readings succeeded.
+
+Historical scratch, data, builds and checkouts are for inspection here. A retention verdict alone
+cannot prove the contents of an old folder are disposable. The host still uses its own retention
+policies below. Nothing starts selected. Only a settled Rewind set selected by its active budget
+can be checked here. Review the count and size, then confirm removal. Changing the preview clears
+the selection. A set ID covers its exact parts. The host checks the current budget and active turns
+again, and Keep all blocks removal. Older hosts without this set identity get a read-only review.
+The extra fields are optional local report metadata and leave the link, public API and daemon wires unchanged.
+
 **Quiet period on this device** uses seven elapsed days by default. Pick 3, 7, 14 or 30 days
 or enter a custom whole number from 0 to 3650. Zero allows immediate checkout eligibility
 and disables cold Session record removal. The setting lives in `<shared>/worktree-retention.json`
@@ -86,7 +107,7 @@ With automatic cleanup on, it checks what can go immediately and again every hou
 space stays low. That gives a busy checkout or a failed cloud verification another chance.
 Each pass checks eligibility again and leaves anything needing approval alone.
 
-| Store | Goes by itself | Goes with the person's OK |
+| Store | Goes by itself | What the host can consider with separate consent |
 | --- | --- | --- |
 | Worktrees | A finished Fin's or archived Thread's checkout. It must be clean, quiet for the worktree days, and pushed, landed by a squash merge, or holding no commit of its own. A checkout of several repositories goes whole. | A quiet checkout whose commits are only on this Mac. A ref of Mako's (`refs/mako/retired/<thread>`) keeps those commits from branch deletion and garbage collection. |
 | Installed packages | No independent retirement, including older saved package settings. | Review local changes before removing any checkout explicitly. |
@@ -121,8 +142,7 @@ renders, frames and builds there, and a PC's 640 GiB of it was mostly finished F
 working might read. Off covers every path: the hourly pass, the budget, and the low-disk pass, which takes only what
 can go `now`; off, a root that could go is offered as needing their OK instead (`OFF_REASON` in
 `workspaces/thread-scratch.ts`). A profile that never saved these settings is off, older ones included; one the person
-saved keeps their choice. Settings › Storage still shows scratch's size, and the person removes any root nothing uses
-with one click.
+saved keeps their choice. Settings › Maintenance shows the size and reason for review. It never approves a scratch path.
 
 The worktree plan checks the quiet days before asking Git. A recent Thread, checkout or file
 can already explain why a checkout stays. Installed packages keep a checkout.

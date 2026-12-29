@@ -1,8 +1,8 @@
 // Settings › Maintenance as the production component draws it, from the mock bridge's
 // fixture (`mock-storage.ts`). `?theme=dark` draws the dark theme, anything else the
 // light one; `&storage=low` a disk under the warning line; `&free` presses Free up space
-// once the parts are measured; `&open=now|approve|keep` opens that class's preview, and
-// `&confirm` presses its Remove once. No host is touched.
+// once the parts are measured; `&open` opens the largest family, and
+// `&confirm` reviews the first checkpoint set. No host is touched.
 import { createRoot } from "react-dom/client"
 import { StorageSection } from "@/components/settings/storage-section"
 import { TooltipProvider } from "@/components/ui/tooltip"
@@ -23,15 +23,20 @@ if (root && search.has("free")) {
   })
   press.observe(root, { childList: true, subtree: true })
 }
-const open = search.get("open")
-if (root && open) {
+if (root && (search.has("open") || search.has("confirm"))) {
   const press = new MutationObserver(() => {
-    const card = root.querySelector(`[data-reclaim-class="${open}"]`)
-    const toggle = card?.querySelector<HTMLButtonElement>("button[aria-label^='Preview']")
-    if (!toggle) return
+    const family = root.querySelector<HTMLElement>("[data-family] summary")
+    if (!family) return
+    if (search.has("open") && !root.querySelector("[data-family][open]")) family.click()
+    if (search.has("confirm")) {
+      const card = root.querySelector("[data-checkpoints]")
+      const checkbox = card?.querySelector<HTMLButtonElement>('[role="checkbox"]')
+      if (checkbox?.ariaChecked === "false") { checkbox.click(); return }
+      const review = [...root.querySelectorAll("button")].find(button => button.textContent === "Review selection")
+      if (!review) return
+      review.click()
+    }
     press.disconnect()
-    toggle.click()
-    if (search.has("confirm")) setTimeout(() => [...card!.querySelectorAll("button")].find((button) => button.textContent?.startsWith("Remove"))?.click(), 50)
   })
   press.observe(root, { childList: true, subtree: true })
 }
@@ -39,7 +44,7 @@ if (root)
   createRoot(root).render(
     <TooltipProvider>
       <div className="min-h-screen bg-background p-6 text-foreground">
-        <div className="w-[720px]" data-fixture-storage>
+        <div className="max-w-[720px]" data-fixture-storage>
           <StorageSection />
         </div>
       </div>

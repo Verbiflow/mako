@@ -59,22 +59,17 @@ try {
       assert.match(text, /Collected by Mako/)
       assert.match(text, /\d+\.\d GB free of 926 GB/)
       assert.doesNotMatch(text, /Under 30\.0 GB free\. Mako frees/, "a disk with room isn't warned about")
-      assert.match(text, /Safe to remove now .*Needs your OK .*Kept/, "each class, with its total")
-      assert.match(text, /Biggest Threads .*phone-open-2/)
-      assert.match(text, /Folder sizes are estimates/)
-      assert.match(text, /Review folders/)
-      assert.match(text, /Freed about 14\.2 GB when the disk ran low/)
+      assert.match(text, /Review only .*Mobile release/)
+      assert.match(text, /allocated .*cached/)
+      assert.doesNotMatch(text, /Remove checkpoints/)
+      assert.match(text, /Free space increased by 14\.2 GB when the disk ran low/)
       assert.match(text, /Free space when the disk runs low/)
     })
-    await shot(`storage-now-preview-${theme}.png`, `theme=${theme}&open=now`, (text) => {
-      assert.match(text, /queue-rules .*The Fin finished and has been quiet for 3 days/, "the preview says exactly what goes, and why")
-      assert.match(text, /Remove 35\.4 GB/)
+    await shot(`storage-family-${theme}.png`, `theme=${theme}&open`, (text) => {
+      assert.match(text, /phone-open-2 .*a Thread above it is still open.*queue-rules/)
     })
-    await shot(`storage-approve-confirm-${theme}.png`, `theme=${theme}&open=approve&confirm`, (text) => {
-      assert.match(text, /Remove 6 folders \(98\.6 GB\)/, "the confirmation names the count and the size")
-    })
-    await shot(`storage-keep-${theme}.png`, `theme=${theme}&open=keep`, (text) => {
-      assert.match(text, /uncommitted changes/)
+    await shot(`storage-confirm-${theme}.png`, `theme=${theme}&confirm`, (text) => {
+      assert.match(text, /2 checkpoints .*6\.2 GB estimated .*This can’t be undone.*Cancel .*Remove checkpoints/)
     })
     await shot(`disk-budget-storage-freed-${theme}.png`, `theme=${theme}&free`, (text) => {
       assert.match(text, /Cursor agents: freed .* when you asked/)

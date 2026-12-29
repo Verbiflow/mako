@@ -68,7 +68,10 @@ function planItems(): ReclaimItem[] {
   return ROWS.map(([store, path, label, project, gb, hours, kind, reason], index) => ({
     id: `${store}:${USER_ROOT}/${path}:${index}`, store, path: `${USER_ROOT}/${path}`, label, ...project && { project },
     ...store !== "snapshots" && !path.includes("folder-") && { thread: `thread-${label}` },
-    bytes: gb * GB, usedAt: Date.now() - hours * HOUR, class: kind, reason,
+    ...(store === "snapshots" && kind === "now" && { id: "snapshots:fixture", reviewedSet: true, parts: ["first", "second"] }),
+    ...((index === 0 || index === 3) && { family: { thread: "release", title: "Mobile release" } }),
+    ...(store !== "snapshots" && { measurement: { kind: "allocated" as const, at: Date.now() - 15 * 60_000, cached: index === 3 } }),
+    bytes: label === "storage-settings" ? null : gb * GB, usedAt: Date.now() - hours * HOUR, class: kind, reason,
   }))
 }
 
@@ -88,7 +91,7 @@ export function mockStorage() {
   let saved = savedWorktrees()
   let rewind: SnapshotBudgetSettings = { mode: "evict", maxBytes: 8 * GB }
   const reclaims: ReclaimOutcome[] = low ? [] : [{
-    at: new Date(Date.now() - 2 * HOUR).toISOString(), trigger: "low disk", consent: "now", freedBytes: 14.2 * GB,
+    at: new Date(Date.now() - 2 * HOUR).toISOString(), trigger: "low disk", consent: "now", measuredFreeSpace: true, freedBytes: 14.2 * GB,
     removed: planItems().slice(3, 7), kept: [],
   }]
   const report = (): StorageReport => ({
@@ -125,7 +128,7 @@ export function mockStorage() {
       const freed = removed.reduce((sum, item) => sum + (item.bytes ?? 0), 0) * 0.6
       items = items.filter((item) => !removed.includes(item))
       freeBytes += freed
-      reclaims.unshift({ at: new Date().toISOString(), trigger: "person", consent, freedBytes: freed, removed, kept: [] })
+      reclaims.unshift({ at: new Date().toISOString(), trigger: "person", consent, measuredFreeSpace: true, freedBytes: freed, removed, kept: [] })
       return report()
     },
     setStorageBudget: async (next: StorageBudgetSettings) => {
