@@ -23,9 +23,12 @@ try {
   }
   let activity = 100
   let busy = false
+  let automation = false
+  let held = false
   const decisions = tidyDecisions({
     threads: { get store() { return store }, archives: { hidden: () => new Set() }, catalog: { activity: () => ({}) } },
-    live: { summaries: () => [summary], lastMoved: () => activity, blocksArchive: () => busy },
+    automationStore: { runByConversation: () => automation },
+    live: { requests: () => held ? [{ status: "held" }] : [], summaries: () => [summary], lastMoved: () => activity, blocksArchive: () => busy },
     native: { list: () => [] },
     emit: () => {},
   })
@@ -41,6 +44,12 @@ try {
   function decide(id: string, action: TidyReview["action"], op = randomUUID()) {
     return decisions.review(thread, { id, action }, op)
   }
+  automation = true
+  assert.deepEqual(decisions.candidates(), [])
+  automation = false
+  held = true
+  assert.deepEqual(decisions.candidates(), [])
+  held = false
   const withdrawn = suggest()
   assert.equal(store.workStarted(thread)?.tidy, undefined)
   assert.throws(() => decide(withdrawn.id, "approve"))

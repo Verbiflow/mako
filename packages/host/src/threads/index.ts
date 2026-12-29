@@ -16,7 +16,7 @@ import { ThreadLifecycle, followNativeArchives, type LiveThreads, type NativeQue
 import { declareThreadLifecycleMethods } from "./lifecycle-methods.js"
 import { declareThreadGroupMethods } from "./group-methods.js"
 import { declareThreadTitleMethods } from "./title-methods.js"
-import { tidyDecisions } from "./tidy.js"
+import { tidyDecisions, type TidySources } from "./tidy.js"
 export { tidyDecisions }
 import { declareThreadMarkMethods } from "./mark-methods.js"
 import { declareChatFolderMethods } from "./chat-folder-methods.js"
@@ -188,7 +188,8 @@ function openSessionMemory(userRoot: string, ledger: SessionMemoryHost, readOnly
 interface ThreadMethodsDeps {
   publicationOwner?: () => string | undefined
   threads: Threads
-  live: LiveThreads & { lastMoved?(id: string): number | undefined; announceGroup(thread: string): void }
+  automationStore: TidySources["automationStore"]
+  live: LiveThreads & TidySources["live"] & { announceGroup(thread: string): void }
   native: NativeQueue
   /** Ends a headless run on a native session, given the token its stop control was shown. */
   nativeStops: { token(path: string): string | null; abort(path: string, token: string): void }
@@ -201,7 +202,7 @@ interface ThreadMethodsDeps {
 }
 
 /** Cross-harness threads: every agent's sessions on this machine, and what becomes of them. */
-export function declareThreadMethods(methods: MethodTable, { threads, live, native, nativeStops, homes, emit, archivedThread, publicationOwner, regenerateTitle }: ThreadMethodsDeps): ThreadLifecycle {
+export function declareThreadMethods(methods: MethodTable, { threads, live, native, nativeStops, homes, emit, archivedThread, publicationOwner, regenerateTitle, automationStore }: ThreadMethodsDeps): ThreadLifecycle {
   const { catalog, store, archives } = threads
   methods.handle("mako:threads", async (filter?: { cwd?: string; harness?: string }) => {
     // A caller that hears no events (a command line) is told what the harnesses' processes do now; a window's list
@@ -245,7 +246,7 @@ export function declareThreadMethods(methods: MethodTable, { threads, live, nati
   declareThreadGroupMethods(methods, store, (thread) => live.announceGroup(thread), threads.storeProblem,
     (message) => hostWarn("threads", "a Thread group change failed", { error: message }), publicationOwner)
   declareThreadTitleMethods(methods, { store, emit, ...(regenerateTitle && { regenerate: regenerateTitle }) })
-  declareThreadMarkMethods(methods, { store, emit, review: tidyDecisions({ threads, live, native, emit }).review })
+  declareThreadMarkMethods(methods, { store, emit, review: tidyDecisions({ threads, live, native, emit, automationStore }).review })
   declareChatFolderMethods(methods)
   return lifecycle
 }
