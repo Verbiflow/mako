@@ -1,3 +1,4 @@
+import { preserveRegistration, retirementAdmin } from "./retirement-admin.js"
 import { createHash } from "node:crypto"
 import { dirname, join } from "node:path"
 import type { Git } from "@mako/git"
@@ -38,6 +39,7 @@ interface Move {
   aside: string
   tree: Awaited<ReturnType<typeof retirementTree>>
   id: string
+  admin: Awaited<ReturnType<typeof retirementAdmin>>
 }
 
 interface Checks {
@@ -82,8 +84,9 @@ export async function removeRetiringCheckout(git: Git, record: RetiredWorktree, 
       const aside = join(hold, String(moved.length))
       const id = await identity(member.path)
       const tree = await retirementTree(member.path)
+      const admin = await retirementAdmin(git, member.path)
       await git.output(member.repoRoot, ["worktree", "move", member.path, aside])
-      moved.push({ member, aside, id, tree })
+      moved.push({ member, aside, id, tree, admin })
       await movedRegistration(aside, tree)
     }
     if (repositories) {
@@ -109,12 +112,16 @@ export async function removeRetiringCheckout(git: Git, record: RetiredWorktree, 
     }
     for (const { aside, tree } of moved) await visitRetirement(aside, tree, false)
     await checks.beforeDelete?.(hold)
-    for (const { member, aside, id, tree } of moved) {
+    // Check every repository before committing any part of a project to retirement.
+    for (const { aside, admin } of moved) {
+      const current = await retirementAdmin(git, aside)
+      if (current.folder !== admin.folder || current.identity !== admin.identity) throw new Error(interrupted)
+    }
+    for (const { aside, id, tree, admin } of moved) {
       if (await identity(aside) !== id || !await absent(path) || !checks.current()) throw new Error(interrupted)
       deleting = true
+      await preserveRegistration(admin)
       await visitRetirement(aside, tree, true)
-      // Only the registration remains. Never ask Git to recursively force-remove a folder.
-      await git.output(member.repoRoot, ["worktree", "remove", aside], true)
     }
     if (shellMoved) {
       const again = await markerBytes()

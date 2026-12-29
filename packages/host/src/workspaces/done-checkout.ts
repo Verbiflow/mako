@@ -18,7 +18,7 @@ const { lstat, mkdir, readFile, readdir, realpath, rmdir } = diskFiles
 
 interface Deps {
   root: string
-  store: Pick<ThreadStore, "worktrees" | "thread" | "threadConversations" | "edges" | "armedTurnWaitOf" | "journalPlacement">
+  store: Pick<ThreadStore, "worktrees" | "thread" | "threadConversations" | "edges" | "hasPendingTurnWait" | "journalPlacement" | "queuedSpawns">
   worktrees: Pick<ThreadWorktreeService, "root" | "verifyDone" | "remove">
   retention: Pick<WorktreeRetention, "settings">
   finished(thread: ThreadId): number | undefined
@@ -69,7 +69,7 @@ async function receipts(deps: Deps, path: string, rows: ThreadWorktree[]) {
 function family(deps: Deps, thread: ThreadId) {
   const { store } = deps
   const edges = store.edges()
-  const seen = new Set<ThreadId>()
+  const seen = new Set<string>()
   let root = thread
   while (edges.of(root)) {
     const parent = edges.of(root)!
@@ -88,13 +88,15 @@ function family(deps: Deps, thread: ThreadId) {
     seen.add(id)
     const at = deps.finished(id)
     const sessions = store.threadConversations([id]).get(id)
-    if (!sessions?.length || sessions.some(ids => !ids.length || ids.some(key => store.armedTurnWaitOf(key))))
+    if (!sessions?.length || sessions.some(ids => !ids.length || ids.some(key => store.hasPendingTurnWait(key))))
       throw new Protection("A related conversation is waiting or unavailable.")
     states.push({ id, at, sessions, edge })
     for (const child of edges.children(id)) pending.push(child.child)
   }
   if (!seen.has(thread) || (edges.of(thread) && !threadDataAncestorsClosed(store, deps.archived, thread)))
     throw new Protection("An ancestor still has this Fin open.")
+  if (store.queuedSpawns().some(spawn => seen.has(spawn.tree)))
+    throw new Protection("A related Fin is waiting to start.")
   return states
 }
 
@@ -130,16 +132,20 @@ export async function inspectDone(deps: Deps, thread: ThreadId, mark?: ThreadMar
     (rows.some(row => row.createdAt > approvedAt) || activity.some(state => (state.at ?? Infinity) > approvedAt)))
     throw new Protection("The Thread changed after Done.")
   const ownership = await receipts(deps, path, rows)
+  const current = () => {
+    if (!isDeepStrictEqual(members(), rows) || !isDeepStrictEqual(family(deps, thread), activity) ||
+      store.worktrees().some(row => row.thread !== thread && (inside(path, row.path) || inside(worktreeCheckout(row), path))))
+      throw new Protection("The checkout, its owners or their activity changed.")
+  }
   const guard = async (location: string, check: () => void) => {
     if ((await deps.openFiles(location)).some(file => inside(location, file) || inside(path, file)) ||
       await deps.using(path, thread) || (location !== path && await deps.using(location, thread)))
       throw new Protection("An app, process or conversation has the checkout open.")
     await policy()
-    if (!isDeepStrictEqual(await receipts(deps, path, rows), ownership) ||
-      !isDeepStrictEqual(members(), rows) || !isDeepStrictEqual(family(deps, thread), activity) ||
-      store.worktrees().some(row => row.thread !== thread && (inside(path, row.path) || inside(worktreeCheckout(row), path))))
-      throw new Protection("The checkout, its owners or their activity changed.")
+    if (!isDeepStrictEqual(await receipts(deps, path, rows), ownership))
+      throw new Protection("The checkout’s move receipts changed.")
     if (location !== path && await present(path)) throw new Protection("The original checkout path is back in use.")
+    current()
     check()
   }
   await guard(path, () => {})
@@ -152,12 +158,15 @@ export async function inspectDone(deps: Deps, thread: ThreadId, mark?: ThreadMar
       await mkdir(lock, { mode: 0o700 }).catch(() => { throw new Protection("Another retirement holds this checkout.") })
       const claim = await lstat(lock)
       try {
-        const current = await lstat(path, { bigint: true })
-        if (current.dev !== identity.dev || current.ino !== identity.ino || current.birthtimeNs !== identity.birthtimeNs ||
+        const inspected = await lstat(path, { bigint: true })
+        if (inspected.dev !== identity.dev || inspected.ino !== identity.ino || inspected.birthtimeNs !== identity.birthtimeNs ||
           await realpath(path) !== path) throw new Protection("The checkout changed during review.")
         await guard(path, check)
         try {
-          await worktrees.remove(first.path, "finished", undefined, hold => guard(hold, check), heads)
+          await worktrees.remove(first.path, "finished", undefined, hold => guard(hold, check), {
+            heads,
+            check: () => { current(); check() },
+          })
         } finally {
           // Even an interrupted move can change which roots a new measurement must walk.
           deps.changed?.(thread)

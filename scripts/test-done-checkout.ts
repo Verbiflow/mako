@@ -2,6 +2,7 @@ import "./lib/scratch-git.mjs"
 import assert from "node:assert/strict"
 import { randomUUID } from "node:crypto"
 import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises"
+import { mock } from "node:test"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { Git } from "@mako/git"
@@ -29,6 +30,7 @@ try {
   store.attachWorktree({ path, thread, repoRoot: project, project, branch: "example", base })
   const worktrees = new ThreadWorktreeService({ git, root: managed, threads: store })
   let active = false, held = false, undo = false
+  let atHold: (() => Promise<void>) | undefined
   const retention = new WorktreeRetention({
     file: join(root, "worktree-retention.json"), root: managed, worktrees: () => store.worktrees(), finished: () => 1,
     using: async () => [], openFiles: async () => [], repository: async () => assert.fail(), fetch: async () => assert.fail(), remove: async () => assert.fail(),
@@ -41,6 +43,7 @@ try {
       settled: async () => {},
       using: async () => false,
       openFiles: async folder => {
+        if (folder !== path) await atHold?.()
         if (undo && folder !== path) store.workStarted(thread)
         return held ? [join(folder, ".gitignore")] : []
       },
@@ -65,17 +68,83 @@ try {
   assert.equal((await preview()).eligible, true, (await preview()).reason)
   await done.heard(store.doneRequests())
   assert.equal(store.worktrees().length, 1, "an old protected request never acts on changed files")
+  const conversation = store.threadConversations([thread]).get(thread)![0]![0]!
+  const wait = randomUUID()
+  store.armTurnWait({ id: wait, thread, conversation, description: "Pending", items: [], returnWhen: "any", createdAt: 1, endsBy: 2, met: {}, state: "armed" })
+  assert.equal((await preview()).eligible, false)
+  store.claimTurnWait(wait, { at: 3, why: "time", request: randomUUID(), text: "resuming" })
+  assert.equal((await preview()).eligible, false, "a fired wait can still wake this Thread")
+  await done.heard([approve()])
+  assert.equal(store.worktrees().length, 1)
+  store.markTurnWaitDelivered(wait, 4)
+  const queued = { op: "start:pending:1", tree: thread, at: Date.now(), record: "{}" }
+  store.queueSpawn(queued)
+  assert.equal((await preview()).eligible, false, "a queued Fin has no edge yet")
+  store.unqueueSpawn(queued.op)
+  atHold = async () => store.queueSpawn({ ...queued, away: true })
+  await done.heard([approve()])
+  assert.equal(store.worktrees().length, 1)
+  store.unqueueSpawn(queued.op)
+  atHold = undefined
   undo = true
   await done.heard([approve()])
   assert.equal(store.worktrees().length, 1)
   assert.equal(store.retiredWorktrees().length, 0)
   assert.equal(await readFile(join(path, ".gitignore"), "utf8"), "node_modules/\n")
   undo = false
+  const admin = await git.output(path, ["rev-parse", "--absolute-git-dir"])
+  await git.output(project, ["config", "extensions.worktreeConfig", "true"])
+  await git.output(path, ["config", "--worktree", "example.personal", "unique"])
+  assert.equal((await preview()).eligible, false)
+  await done.heard([approve()])
+  assert.equal(await git.output(path, ["config", "--worktree", "example.personal"]), "unique")
+  await rm(join(admin, "config.worktree"))
+  const patch = join(admin, "personal.patch")
+  for (const file of [patch, join(admin, "index.lock"), join(admin, "logs", "private")]) {
+    await writeFile(file, "unique")
+    assert.equal((await preview()).eligible, false)
+    await rm(file)
+  }
+  await git.output(path, ["update-ref", "refs/worktree/private", base])
+  assert.equal((await preview()).eligible, false)
+  await git.output(path, ["update-ref", "-d", "refs/worktree/private"])
+  assert.equal((await preview()).eligible, true)
+  atHold = async () => writeFile(patch, "late change")
+  await done.heard([approve()])
+  assert.equal(store.worktrees().length, 1)
+  assert.equal(await readFile(patch, "utf8"), "late change")
+  await rm(patch)
+  atHold = undefined
+  await writeFile(join(path, "unique"), "only here")
+  await git.output(path, ["add", "unique"])
+  await git.output(path, ["commit", "-qm", "new tip"])
+  const tip = await git.output(path, ["rev-parse", "HEAD"])
   await done.heard([approve()])
   assert.equal((await preview()).receipt?.state, "retired", JSON.stringify(await preview()))
   assert.equal(store.worktrees().length, 0)
-  assert.ok(store.retiredWorktrees()[0]?.pinned)
-  await worktrees.restoreRetired(path)
+  const pin = store.retiredWorktrees()[0]?.pinned
+  assert.ok(pin)
+  await git.output(project, ["branch", "-f", "example", base])
+  assert.equal((await worktrees.restoreRetired(path))?.kind, "failed")
+  assert.equal(await git.output(project, ["rev-parse", pin]), tip)
+  assert.equal(store.retiredWorktrees()[0]?.head, tip)
+  await git.output(project, ["branch", "-f", "example", tip])
+  // Force a change after the initial branch check, as a checkout hook can.
+  const output = git.output.bind(git)
+  const changing = mock.method(git, "output", async (cwd: string, args: readonly string[], background?: boolean) => {
+    const result = await output(cwd, args, background)
+    if (cwd === path && args.includes("reset")) await output(path, ["reset", "--hard", base])
+    return result
+  })
+  assert.equal((await worktrees.restoreRetired(path))?.kind, "failed")
+  changing.mock.restore()
+  assert.equal(store.retiredWorktrees()[0]?.head, tip)
+  assert.equal(await git.output(project, ["rev-parse", pin]), tip)
+  await git.output(project, ["worktree", "remove", path])
+  await git.output(project, ["branch", "-f", "example", tip])
+  assert.equal((await worktrees.restoreRetired(path))?.kind, "restored")
+  assert.equal(await readFile(join(path, "unique"), "utf8"), "only here")
+  assert.equal(await git.succeeds(project, ["show-ref", "--verify", "--quiet", pin]), false)
   assert.equal(await readFile(join(path, ".gitignore"), "utf8"), "node_modules/\n")
   await done.close()
   retention.close()
