@@ -48,6 +48,7 @@ export interface ReviewInput<T extends ReviewTarget> {
   now: number
   days: number
   idle(): boolean
+  current?(): boolean
   candidates(): T[]
   /** Null means insufficient evidence. Undefined means unavailable, so try again next time. */
   evidence(target: T): Promise<Evidence | null | undefined>
@@ -70,8 +71,8 @@ interface ReviewSources extends Pick<ReviewInput<TidyCandidate>, "file" | "idle"
 
 /** Read only the person's objective and the reply after the final tool, never tool output or attachments. */
 export function tidyReviewer(sources: ReviewSources) {
-  return async (now: number, delivery?: AutomationDelivery) => reviewFinishedWork<TidyCandidate>({
-    file: sources.file, idle: sources.idle, model: sources.model,
+  return async (now: number, delivery: AutomationDelivery | undefined, current: () => boolean) => reviewFinishedWork<TidyCandidate>({
+    file: sources.file, idle: () => current() && sources.idle(), current, model: sources.model,
     now, days: await sources.days(),
     candidates: () => sources.decisions.candidates().filter(row => !sources.excluded(row.conversationId)),
     suggest: (target, reason) => !!sources.decisions.suggest(target, TIDY_REASONS[reason], delivery),
@@ -157,7 +158,7 @@ export async function reviewFinishedWork<T extends ReviewTarget>(input: ReviewIn
     changed = true
   }
   const propose = (row: T, reason: 0 | 1 | 2) => {
-    if (input.suggest(row, reason)) {
+    if (input.current?.() !== false && input.suggest(row, reason)) {
       proposals++
       mark(row, reason)
     }
@@ -176,6 +177,11 @@ export async function reviewFinishedWork<T extends ReviewTarget>(input: ReviewIn
       continue
     }
     const evidence = await input.evidence(row)
+    if (input.current?.() === false) {
+      mark(row)
+      for (const item of batch) mark(item.target)
+      break
+    }
     if (evidence === undefined) continue
     if (!evidence || !evidence.objective || !evidence.latest || !evidence.reply ||
       /\b(?:waiting for (?:your|approval)|still blocked|could not verify|not yet complete|tests? failed)\b/i.test(evidence.reply)) mark(row)
@@ -202,8 +208,13 @@ export async function reviewFinishedWork<T extends ReviewTarget>(input: ReviewIn
   calls.push(now)
   for (const item of batch) mark(item.target)
   await save()
+  if (input.current?.() === false) return local
   changed = false
-  const reply = await model.complete({ instructions, prompt, schema, maxOutputTokens: 256, reasoning: "low" }, AbortSignal.timeout(20_000))
+  const reply = await model.complete({ instructions, prompt, schema, maxOutputTokens: 256, reasoning: "low" }, AbortSignal.timeout(20_000)).catch((error: Error) => {
+    // Keep reported usage when a cancelled call fails, without notifying or pausing a new schedule.
+    if (input.current?.() === false) return ""
+    throw error
+  })
   const verdicts = classify(reply, batch.length)
   for (const [i, item] of batch.entries()) {
     const verdict = verdicts[i]
