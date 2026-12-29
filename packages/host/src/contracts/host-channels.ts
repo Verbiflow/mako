@@ -58,7 +58,6 @@ export const HOST_CHANNELS = [
   "mako:agents-stop",
   "mako:agents-switch-account",
   "mako:agents-thread-spend",
-  "mako:agents-wait",
   "mako:agents-wait-until",
   "mako:apex-act",
   "mako:apex-belongs",
