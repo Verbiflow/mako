@@ -99,7 +99,7 @@ export function AutomationPage({ project, id }: { project: string; id: string })
             <section className="max-w-[800px] bg-raised px-4 py-2" aria-label="Review suggestions">
               <TidyResults />
               <p className="pb-1 text-label leading-relaxed text-muted-foreground">
-                {local.enabled ? "On allows scheduled checks." : "Off stops scheduled checks. Run now checks once."}
+                {local.enabled ? "On allows scheduled checks." : "Scheduled checks are off by default. Run now checks once."}
                 {definition.notificationDelivery === "silent" ? " New suggestions stay here." : " New suggestions appear in Inbox under Proposed."}
                 {" Only you can mark selected Threads Done. This moves them out of active work and can start cleanup on the owning device."}
               </p>
@@ -142,7 +142,7 @@ export function AutomationPage({ project, id }: { project: string; id: string })
             {isUserAutomations(project) ? (
               <p data-automation-page-yours className="text-label leading-relaxed text-muted-foreground">
                 {view.shipped
-                  ? "Mako ships this one and turns it on for you. It spends at most its token budget a run. Edit it and the edit is yours; turn it off and it stays off, on every device."
+                  ? "This built-in automation uses your own settings. Turning it off stops automatic runs on all your devices."
                   : "Yours alone: it isn't in any project's files, and its runs work in a Chats folder of their own."}
               </p>
             ) : (

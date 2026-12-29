@@ -6,6 +6,7 @@ import type { JsonValue } from "@mako/host/contracts/json"
 import {
   AutomationDefinitionSchema,
   automationFingerprint,
+  tidyDefinition,
   isApproved,
   automationClientKey,
   automationWeek,
@@ -219,8 +220,8 @@ const DEFINITIONS = {
   ],
 } satisfies Record<string, AutomationDefinition[]>
 
-/** The ones Mako ships: on by itself, turned off rather than deleted. */
-const SHIPPED = new Set(["loose-ends", "agent-friction"])
+/** The built-in automations can be turned off but never deleted. */
+const SHIPPED = new Set(["loose-ends", "agent-friction", "tidy-finished-work"])
 
 function slot(at: number): string {
   return `${new Date(at).toISOString().slice(0, 16)}Z`
@@ -394,16 +395,9 @@ export function mockAutomations(emit: (event: HostEvent) => void) {
       locals.set(each.id, { ...held, approved: automationFingerprint(approvedAs), approvedDefinition: json(approvedAs) })
     }
   if (new URLSearchParams(globalThis.location?.search).has("tidy")) {
-    definitions[USER_AUTOMATIONS]!.push(definition({
-      id: "tidy-finished-work",
-      name: "Tidy finished work",
-      notificationDelivery: "inbox",
-      execution: "per-device",
-      prompt: { objective: "Review quiet Threads on this device." },
-      start: { access: "chat", place: "here", whenAway: "queue" },
-      triggers: [{ kind: "schedule", cron: "30 */6 * * *", timezone: "Europe/Berlin" }],
-    }))
-    locals.set("tidy-finished-work", local({ enabled: false }))
+    const tidy = tidyDefinition("Europe/Berlin", 17)
+    definitions[USER_AUTOMATIONS]!.push(tidy)
+    locals.set(tidy.id, local({ enabled: false, approved: automationFingerprint(tidy), approvedDefinition: json(tidy) }))
   }
   const key = (project: string, id: string) => `${project}\u0000${id}`
   const runs = seedRuns()
@@ -565,6 +559,17 @@ export function mockAutomations(emit: (event: HostEvent) => void) {
         const repeat = held.find((each) => each.occurrence === clientKey)
         if (repeat) return { run: repeat }
         if (held.some((each) => each.status === "fired")) return { refused: "A run is still going, and this automation skips while one is." }
+        if (project === USER_AUTOMATIONS && id === "tidy-finished-work" && current) {
+          const at = Date.now()
+          const finished = run(project, id, {
+            occurrence: clientKey, cause: { kind: "person" }, status: "completed", at, startedAt: at, endedAt: at,
+            notificationDelivery: current.notificationDelivery,
+            report: { decision: "silent", outcome: "no-findings", title: current.name, summary: "No new suggestions.", at },
+          })
+          record(finished)
+          changed(project)
+          return { run: finished }
+        }
         const conversation = RUN_THREADS.byHand.conversation
         const started = run(project, id, { occurrence: clientKey, cause: { kind: "person" }, status: "fired", at: Date.now(), startedAt: Date.now(), thread: { conversation, request: `r-${clientKey}` } })
         record(started)
