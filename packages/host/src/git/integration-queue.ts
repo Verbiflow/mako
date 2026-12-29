@@ -8,11 +8,11 @@ const key = z.string().min(1).max(200)
 const changeSchema = z.object({
   id: key, head: oid, dependencies: z.array(key), core: z.boolean(), pull: z.number().int().positive().optional(),
 })
-const policySchema = z.object({
+const policySchema = z.lazy(() => z.object({
   mode: z.enum(["direct", "github"]), review: z.boolean(), batch: z.number().int().min(1).max(8), revision: key,
   repository: key.optional(),
-})
-const stateSchema = z.object({
+}))
+const stateSchema = z.lazy(() => z.object({
   policy: policySchema,
   changes: z.array(changeSchema.extend({
     status: z.enum(["queued", "landed", "failed", "interaction", "blocked"]), commit: oid.optional(),
@@ -20,7 +20,7 @@ const stateSchema = z.object({
   turn: z.object({
     owner: z.string(), base: oid, ids: z.array(key), phase: z.enum(["testing", "dispatch", "platform"]), candidate: oid.optional(),
   }).optional(),
-})
+}))
 type State = z.infer<typeof stateSchema>
 type Change = z.infer<typeof changeSchema>
 type Turn = NonNullable<State["turn"]>
@@ -31,18 +31,18 @@ export interface IntegrationWorker {
   authorize(change: Change, base: string): Promise<{ approved: boolean; allowed: boolean }>
   test(candidate: string, changes: readonly Change[]): Promise<"pass" | "fail">
   github?: {
-    enqueue(change: Change): Promise<void>
-    merged(change: Change): Promise<string | undefined>
+    enqueue(change: Change, repository: string, base: string, review: boolean): Promise<void>
+    merged(change: Change, repository: string, base: string): Promise<string | undefined>
   }
 }
 
 /** The normal account, checks and pinned-head landing path, with no route to an ordinary merge. */
-export function platformEnqueue(cwd: string, repository: string, base: string, person: PersonOf) {
-  return async (change: Change) => {
+export function platformEnqueue(cwd: string, person: PersonOf) {
+  return async (change: Change, repository: string, base: string, review: boolean) => {
     if (!change.pull) throw new Error("A platform queue requires a pull request.")
     await landPullRequest(cwd, { number: change.pull, head: change.head }, {
       async begin(pull, repo) {
-        if (repo.toLowerCase() !== repository.toLowerCase() || pull.base !== base || pull.draft) throw new Error("The pull request is not ready for this destination.")
+        if (repo.toLowerCase() !== repository.toLowerCase() || pull.base !== base || pull.draft || (review && pull.reviewDecision !== "approved")) throw new Error("The pull request is not ready for this destination.")
         return { queue: true }
       },
       async end() {},
@@ -64,7 +64,7 @@ export class IntegrationQueue {
     this.#branch = `refs/heads/${branch}`
     this.#journal = `refs/mako/integration/${branch}`
     this.#policy = policySchema.parse(policy)
-    if (policy.mode === "github" && !policy.repository) throw new Error("Pin the platform repository.")
+    if ((policy.mode === "github") !== Boolean(policy.repository)) throw new Error("Pin the platform repository.")
   }
 
   #output(...args: string[]) {
@@ -84,6 +84,7 @@ export class IntegrationQueue {
   }
 
   async read() {
+    await this.#output("check-ref-format", this.#branch)
     const revision = oid.parse(await this.#output("rev-parse", "--verify", this.#journal))
     const state = stateSchema.parse(JSON.parse(await this.#output("show", "-s", "--format=%B", revision)))
     if (JSON.stringify(state.policy) !== JSON.stringify(this.#policy)) throw new Error("The destination policy changed.")
@@ -125,6 +126,7 @@ export class IntegrationQueue {
         return
       }
       if (state.changes.some(row => row.head === change.head)) throw new Error("Head already submitted.")
+      if (state.turn?.phase === "dispatch" && this.#policy.mode === "direct") throw new Error("Publication is pending. Reconcile it before submitting.")
       state.changes.push({ ...change, status: "queued" })
       if (await this.#save(state, [change.head])) return
     }
@@ -165,8 +167,8 @@ export class IntegrationQueue {
   }
 
   async #reconcile(turn: Turn, rows: Change[], worker: IntegrationWorker) {
-    if (this.#policy.mode === "github") {
-      const merged = await worker.github?.merged(rows[0])
+    if (this.#policy.repository) {
+      const merged = await worker.github?.merged(rows[0], this.#policy.repository, this.#branch.slice("refs/heads/".length))
       return merged ? this.#finish(turn, "landed", oid.parse(merged)) : turn.phase === "platform" ? "platform" : "uncertain"
     }
     const base = await this.#base()
@@ -174,12 +176,12 @@ export class IntegrationQueue {
     return this.#finish(turn, "landed", turn.candidate)
   }
 
-  async #allowed(rows: Change[], base: string, worker: IntegrationWorker) {
+  async #blocked(rows: Change[], base: string, worker: IntegrationWorker) {
     for (const row of rows) {
       const decision = await worker.authorize(structuredClone(row), base)
-      if (!decision.allowed || (this.#policy.review && !decision.approved)) return false
+      if (!decision.allowed || (this.#policy.review && !decision.approved)) return row.id
     }
-    return true
+    return undefined
   }
 
   async run(worker: IntegrationWorker): Promise<string> {
@@ -199,11 +201,13 @@ export class IntegrationQueue {
       if (row.core || rows.length === this.#policy.batch || this.#policy.mode === "github") break
     }
     if (!rows.length) return state.changes.some(row => row.status === "queued") ? "waiting" : "idle"
+    if (this.#policy.mode === "github" && !worker.github) throw new Error("No platform queue.")
     const turn: Turn = { owner: randomUUID(), base, ids: rows.map(row => row.id), phase: "testing" }
     state.turn = turn
     if (!await this.#save(state)) return "busy"
     try {
-      if (!await this.#allowed(rows, base, worker)) return await this.#finish(turn, "blocked")
+      const denied = await this.#blocked(rows, base, worker)
+      if (denied) return await this.#finish({ ...turn, ids: [denied] }, "blocked")
       if (this.#policy.mode === "direct") {
         const candidate = await this.#test(base, rows, worker)
         if (!candidate) {
@@ -217,7 +221,8 @@ export class IntegrationQueue {
         }
         turn.candidate = candidate
       }
-      if (!await this.#allowed(rows, base, worker)) return await this.#finish(turn, "blocked")
+      const revoked = await this.#blocked(rows, base, worker)
+      if (revoked) return await this.#finish({ ...turn, ids: [revoked] }, "blocked")
       if (await this.#base() !== base) return await this.#finish(turn, "queued")
       return await this.#dispatch(turn, rows, worker)
     } catch (error) {
@@ -227,18 +232,17 @@ export class IntegrationQueue {
   }
 
   async #dispatch(turn: Turn, rows: Change[], worker: IntegrationWorker) {
-    const state = await this.read()
-    if (state.turn?.owner !== turn.owner || state.turn.phase !== "testing") return "fenced"
-    const dispatch: Turn = { ...turn, phase: "dispatch" }
-    state.turn = dispatch
     const candidate = turn.candidate
-    if (!await this.#save(state, candidate ? [candidate] : [])) {
-      await this.recover(turn.owner)
-      return "fenced"
+    const dispatch: Turn = { ...turn, phase: "dispatch" }
+    for (;;) {
+      const state = await this.read()
+      if (state.turn?.owner !== turn.owner || state.turn.phase !== "testing") return "fenced"
+      state.turn = dispatch
+      if (await this.#save(state, candidate ? [candidate] : [])) break
     }
     if (!candidate) {
-      if (!worker.github) throw new Error("No platform queue.")
-      await worker.github.enqueue(rows[0])
+      if (!worker.github || !this.#policy.repository) throw new Error("No platform queue.")
+      await worker.github.enqueue(rows[0], this.#policy.repository, this.#branch.slice("refs/heads/".length), this.#policy.review)
       const current = await this.read()
       if (current.turn?.owner !== turn.owner) return "fenced"
       current.turn.phase = "platform"
@@ -255,8 +259,18 @@ export class IntegrationQueue {
     delete pending.turn
     const next = await this.#record(pending, [pending.revision])
     try {
-      await this.#output("push", "--atomic", `--force-with-lease=${this.#branch}:${turn.base}`, `--force-with-lease=${this.#journal}:${pending.revision}`, ".", `${candidate}:${this.#branch}`, `${next}:${this.#journal}`)
-      return "landed"
+      const result = await this.#git.run({
+        cwd: this.#root,
+        args: ["push", "--porcelain", "--atomic", `--force-with-lease=${this.#branch}:${turn.base}`,
+          `--force-with-lease=${this.#journal}:${pending.revision}`, ".", `${candidate}:${this.#branch}`, `${next}:${this.#journal}`],
+        codes: [0, 1],
+      })
+      if (result.code === 0) return "landed"
+      // A rejected ref in an atomic push proves that neither ref advanced.
+      if (result.stdout.toString().split("\n").some(line => line.startsWith("!\t"))) {
+        return await this.#finish(dispatch, await this.#base() === turn.base ? "blocked" : "queued")
+      }
+      return "uncertain"
     } catch {
       return "uncertain"
     }

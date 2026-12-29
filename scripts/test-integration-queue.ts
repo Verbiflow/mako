@@ -1,12 +1,13 @@
 import "./lib/scratch-git.mjs"
 import assert from "node:assert/strict"
 import { execFileSync } from "node:child_process"
-import { mkdtempSync, rmSync } from "node:fs"
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { Git } from "@mako/git"
+import { Git, type RunOptions } from "@mako/git"
 import { IntegrationQueue, type IntegrationPolicy, type IntegrationWorker } from "@mako/host/git/integration-queue"
 
+const started = performance.now()
 const root = mkdtempSync(join(process.env.MAKO_THREAD_SCRATCH_DIR ?? tmpdir(), "integration-"))
 const git = (...args: string[]) => execFileSync("git", args, { cwd: root, encoding: "utf8" }).trim()
 const policy: IntegrationPolicy = { mode: "direct", review: true, batch: 3, revision: "one" }
@@ -131,13 +132,36 @@ try {
   assert.equal(git("rev-parse", "platform"), initial)
   console.log("Changed review, policy mismatch and lost platform response passed.")
 
+  const racing = await fixture("racing")
+  await racing.submit(a)
+  class MovedBeforePush extends Git {
+    override async run(options: RunOptions) {
+      if (options.args[0] === "push") git("update-ref", "refs/heads/racing", b.head, initial)
+      return super.run(options)
+    }
+  }
+  assert.equal(await new IntegrationQueue(new MovedBeforePush(), root, "racing", policy).run(worker), "queued")
+  assert.equal(git("rev-parse", "racing"), b.head)
+  assert.equal(await racing.run(worker), "landed")
+  assert.equal(git("rev-parse", "racing^1"), b.head)
+
+  const protectedQueue = await fixture("protected")
+  await protectedQueue.submit(a)
+  const hook = join(root, "hooks", "pre-receive")
+  git("config", "core.hooksPath", join(root, "hooks"))
+  writeFileSync(hook, "#!/bin/sh\nexit 1\n", { mode: 0o755 })
+  assert.equal(await protectedQueue.run(worker), "blocked")
+  assert.equal(git("rev-parse", "protected"), initial)
+  rmSync(hook)
+  console.log("Conditional push and the destination's rejecting hook both prevented publication.")
+
   const lost = await fixture("lost")
   await lost.submit(a)
   let writes = 0
   class LostReply extends Git {
-    override async output(cwd: string, args: readonly string[]) {
-      const value = await super.output(cwd, args)
-      if (args[0] === "push") {
+    override async run(options: RunOptions) {
+      const value = await super.run(options)
+      if (options.args[0] === "push") {
         writes++
         throw new Error("lost reply")
       }
@@ -149,6 +173,22 @@ try {
   assert.equal((await lost.read()).changes[0].commit, git("rev-parse", "lost"))
   assert.equal(writes, 1)
   console.log("A lost direct response left a durable receipt, with one write.")
+  const unknown = await fixture("unknown")
+  await unknown.submit(a)
+  class NoReceipt extends Git {
+    override async run(options: RunOptions) {
+      if (options.args[0] === "push") throw new Error("no reply")
+      return super.run(options)
+    }
+  }
+  assert.equal(await new IntegrationQueue(new NoReceipt(), root, "unknown", policy).run(worker), "uncertain")
+  const owner = (await unknown.read()).turn?.owner
+  assert.ok(owner)
+  assert.equal(await unknown.recover(owner), false)
+  assert.equal(await open("unknown").run(worker), "uncertain")
+  assert.equal(git("rev-parse", "unknown"), initial)
+  console.log("No receipt left the dispatch fenced after restart.")
+  console.log(`Integration queue passed in ${Math.round(performance.now() - started)} ms.`)
 } finally {
   rmSync(root, { recursive: true, force: true })
 }
