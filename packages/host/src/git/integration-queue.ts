@@ -14,15 +14,19 @@ const policySchema = z.lazy(() => z.object({
 }))
 const stateSchema = z.lazy(() => z.object({
   policy: policySchema,
+  attempts: z.array(z.object({
+    batch: z.uuid(), base: oid, ids: z.array(key), candidate: oid.optional(), result: z.enum(["pass", "fail", "conflict"]),
+  })).default([]),
   changes: z.array(changeSchema.extend({
     status: z.enum(["queued", "landed", "failed", "interaction", "blocked"]), commit: oid.optional(),
   })),
   turn: z.object({
-    owner: z.string(), base: oid, ids: z.array(key), phase: z.enum(["testing", "dispatch", "platform"]), candidate: oid.optional(),
+    owner: z.uuid(), batch: z.uuid(), base: oid, ids: z.array(key), phase: z.enum(["testing", "dispatch", "platform"]), candidate: oid.optional(),
   }).optional(),
 }))
 type State = z.infer<typeof stateSchema>
 type Change = z.infer<typeof changeSchema>
+type Attempt = State["attempts"][number]
 type Turn = NonNullable<State["turn"]>
 export type IntegrationPolicy = z.infer<typeof policySchema>
 
@@ -79,7 +83,7 @@ export class IntegrationQueue {
     await this.#output("check-ref-format", this.#branch)
     if (await this.#output("rev-parse", "--is-bare-repository") !== "true") throw new Error("Queue authority requires a bare repository.")
     const base = await this.#base()
-    const first = await this.#record({ changes: [], policy: this.#policy }, [base])
+    const first = await this.#record({ changes: [], attempts: [], policy: this.#policy }, [base])
     await this.#output("update-ref", this.#journal, first, "0".repeat(base.length))
   }
 
@@ -140,7 +144,7 @@ export class IntegrationQueue {
     return this.#save(state)
   }
 
-  async #finish(turn: Turn, status: State["changes"][number]["status"], commit?: string) {
+  async #finish(turn: Turn, status: State["changes"][number]["status"], commit?: string, attempts: Attempt[] = []) {
     for (;;) {
       const state = await this.read()
       if (state.turn?.owner !== turn.owner || state.turn.phase !== turn.phase) return "fenced"
@@ -151,19 +155,26 @@ export class IntegrationQueue {
         }
       }
       delete state.turn
-      if (await this.#save(state)) return status
+      state.attempts.push(...attempts)
+      if (await this.#save(state, attempts.flatMap(attempt => attempt.candidate ? [attempt.candidate] : []))) return status
     }
   }
 
-  async #test(base: string, rows: Change[], worker: IntegrationWorker): Promise<string | undefined> {
-    let tip = base
+  async #test(turn: Turn, rows: Change[], worker: IntegrationWorker, attempts: Attempt[]): Promise<string | undefined> {
+    const test = { batch: turn.batch, base: turn.base, ids: rows.map(row => row.id) }
+    let tip = turn.base
     for (const row of rows) {
       const merge = await this.#git.run({ cwd: this.#root, args: ["merge-tree", "--write-tree", tip, row.head], codes: [0, 1] })
-      if (merge.code === 1) return undefined
+      if (merge.code === 1) {
+        attempts.push({ ...test, result: "conflict" })
+        return undefined
+      }
       const tree = oid.parse(merge.stdout.toString().trim())
       tip = oid.parse(await this.#output("commit-tree", tree, "-p", tip, "-p", row.head, "-m", "Integrate tested change"))
     }
-    return await worker.test(tip, structuredClone(rows)) === "pass" ? tip : undefined
+    const result = await worker.test(tip, structuredClone(rows))
+    attempts.push({ ...test, result, candidate: tip })
+    return result === "pass" ? tip : undefined
   }
 
   async #reconcile(turn: Turn, rows: Change[], worker: IntegrationWorker) {
@@ -202,41 +213,43 @@ export class IntegrationQueue {
     }
     if (!rows.length) return state.changes.some(row => row.status === "queued") ? "waiting" : "idle"
     if (this.#policy.mode === "github" && !worker.github) throw new Error("No platform queue.")
-    const turn: Turn = { owner: randomUUID(), base, ids: rows.map(row => row.id), phase: "testing" }
+    const turn: Turn = { owner: randomUUID(), batch: randomUUID(), base, ids: rows.map(row => row.id), phase: "testing" }
     state.turn = turn
     if (!await this.#save(state)) return "busy"
     try {
       const denied = await this.#blocked(rows, base, worker)
       if (denied) return await this.#finish({ ...turn, ids: [denied] }, "blocked")
+      const attempts: Attempt[] = []
       if (this.#policy.mode === "direct") {
-        const candidate = await this.#test(base, rows, worker)
+        const candidate = await this.#test(turn, rows, worker, attempts)
         if (!candidate) {
           const failed: string[] = []
           if (rows.length > 1) {
-            for (const row of rows) if (!await this.#test(base, [row], worker)) failed.push(row.id)
+            for (const row of rows) if (!await this.#test(turn, [row], worker, attempts)) failed.push(row.id)
           }
-          if (await this.#base() !== base) return await this.#finish(turn, "queued")
-          if (failed.length) return await this.#finish({ ...turn, ids: failed }, "failed")
-          return await this.#finish(turn, rows.length === 1 ? "failed" : "interaction")
+          if (await this.#base() !== base) return await this.#finish(turn, "queued", undefined, attempts)
+          if (failed.length) return await this.#finish({ ...turn, ids: failed }, "failed", undefined, attempts)
+          return await this.#finish(turn, rows.length === 1 ? "failed" : "interaction", undefined, attempts)
         }
         turn.candidate = candidate
       }
       const revoked = await this.#blocked(rows, base, worker)
-      if (revoked) return await this.#finish({ ...turn, ids: [revoked] }, "blocked")
-      if (await this.#base() !== base) return await this.#finish(turn, "queued")
-      return await this.#dispatch(turn, rows, worker)
+      if (revoked) return await this.#finish({ ...turn, ids: [revoked] }, "blocked", undefined, attempts)
+      if (await this.#base() !== base) return await this.#finish(turn, "queued", undefined, attempts)
+      return await this.#dispatch(turn, rows, worker, attempts)
     } catch (error) {
       await this.recover(turn.owner)
       throw error
     }
   }
 
-  async #dispatch(turn: Turn, rows: Change[], worker: IntegrationWorker) {
+  async #dispatch(turn: Turn, rows: Change[], worker: IntegrationWorker, attempts: Attempt[]) {
     const candidate = turn.candidate
     const dispatch: Turn = { ...turn, phase: "dispatch" }
     for (;;) {
       const state = await this.read()
       if (state.turn?.owner !== turn.owner || state.turn.phase !== "testing") return "fenced"
+      state.attempts.push(...attempts)
       state.turn = dispatch
       if (await this.#save(state, candidate ? [candidate] : [])) break
     }

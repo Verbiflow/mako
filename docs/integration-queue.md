@@ -55,3 +55,17 @@ ACL provisioning, review collection, isolated test execution, policy migration, 
 resolution of held changes. Those belong with enrollment and the authority service. The journal stores a full
 snapshot per transition. Measure storage and contention before enabling long-lived queues. Existing manual
 landing, protected branches and CI configuration are unchanged.
+
+## Project evidence
+
+The host may bind a queue to an enrolled project and stable destination ID and supply the authenticated Thread ID.
+Keep those bindings on the host. The read-only `integrationProjection` checks membership through project coordination
+and returns journal revision, changes, active phase and test history. A batch ID groups the initial test with any
+individual retests. A conflict has no tested candidate. The projection grants no actions.
+
+Call `integrationEvidence` separately from the worker. Each completed test produces one immutable evidence row
+per participating change. Its source identifies the destination and change, and its revision is the exact tested
+candidate. An individual pass does not imply publication. A merge conflict or delegated platform check has no local
+test commit to export. Version mismatches stop the pass. A subsequent pass reads existing evidence first and skips
+matching rows. Recording evidence never runs the queue. The coordinator must enforce its own project membership,
+version and capacity limits. This adapter has no desk bridge registration.

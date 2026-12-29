@@ -1,0 +1,67 @@
+import { createHash } from "node:crypto"
+import type { IntegrationQueue } from "./integration-queue.js"
+
+interface Evidence {
+  id: string
+  source: string
+  revision: string
+  summary: string
+}
+
+/** The host binds an enrolled destination and project to the authenticated Thread. */
+interface Scope {
+  projectId: string
+  destination: string
+  threadId: string
+}
+
+interface Snapshot {
+  projectId: string
+  threads: { threadId: string }[]
+  version: number
+  evidence: Evidence[]
+}
+
+interface Coordination {
+  read(threadId: string): Promise<Snapshot>
+  change(threadId: string, row: Evidence & { kind: "evidence"; expectedVersion: number }): Promise<Snapshot>
+}
+
+function membership(current: Snapshot, scope: Scope) {
+  if (current.projectId !== scope.projectId || !current.threads.some(row => row.threadId === scope.threadId)) {
+    throw new Error("Read the queue from a Thread in its project.")
+  }
+  return current
+}
+
+/** A read-only projection. No owner token or write capability crosses this boundary. */
+export async function integrationProjection(queue: IntegrationQueue, project: Coordination, scope: Scope) {
+  membership(await project.read(scope.threadId), scope)
+  const { revision, changes, attempts, turn } = await queue.read()
+  return {
+    destination: scope.destination, revision, changes, attempts,
+    ...(turn && { active: { phase: turn.phase, ids: turn.ids, base: turn.base, candidate: turn.candidate } }),
+  }
+}
+
+/** Record immutable test results separately from publication. A stale version ends this pass. */
+export async function integrationEvidence(queue: IntegrationQueue, project: Coordination, scope: Scope) {
+  let current = membership(await project.read(scope.threadId), scope)
+  const { attempts } = await queue.read()
+  for (const attempt of attempts) {
+    if (!attempt.candidate) continue
+    for (const change of attempt.ids) {
+      const source = `queue/${encodeURIComponent(scope.destination)}/${encodeURIComponent(change)}`
+      const id = createHash("sha256").update(JSON.stringify([source, attempt.batch, attempt.ids])).digest("hex")
+      const revision = attempt.candidate
+      const summary = `Tests ${attempt.result === "pass" ? "passed" : "failed"} for ${attempt.ids.length} change${attempt.ids.length === 1 ? "" : "s"} on ${attempt.base}.`
+      const previous = current.evidence.find(row => row.id === id)
+      if (previous) {
+        if (previous.source !== source || previous.revision !== revision || previous.summary !== summary) throw new Error("Queue evidence differs from the journal.")
+        continue
+      }
+      const next = await project.change(scope.threadId, { kind: "evidence", expectedVersion: current.version, id, source, revision, summary })
+      current = membership(next, scope)
+    }
+  }
+}

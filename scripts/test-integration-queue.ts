@@ -5,6 +5,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { Git, type RunOptions } from "@mako/git"
+import { integrationEvidence, integrationProjection } from "@mako/host/git/integration-evidence"
 import { IntegrationQueue, type IntegrationPolicy, type IntegrationWorker } from "@mako/host/git/integration-queue"
 
 const started = performance.now()
@@ -45,6 +46,28 @@ try {
   assert.deepEqual(tested, [git("rev-parse", "main")])
   assert.equal(await open().run(worker), "idle")
   console.log("Independent clients share one turn and publish exactly the tested merge.")
+  const evidence: { id: string; source: string; revision: string; summary: string }[] = []
+  let conflict = true
+  const project = {
+    read: async (threadId: string) => ({ projectId: "sample", threads: [{ threadId }], version: evidence.length, evidence }),
+    change: async (_thread: string, row: typeof evidence[number] & { expectedVersion: number }) => {
+      assert.equal(row.expectedVersion, evidence.length)
+      if (conflict) throw new Error("stale version")
+      evidence.push(row)
+      return project.read(_thread)
+    },
+  }
+  const scope = { projectId: "sample", threadId: "reader", destination: "sample-main" }
+  await assert.rejects(integrationProjection(queue, project, { ...scope, projectId: "other" }))
+  await assert.rejects(integrationEvidence(queue, project, scope), /stale version/)
+  assert.equal(await queue.run(worker), "idle")
+  conflict = false
+  await integrationEvidence(queue, project, scope)
+  await integrationEvidence(queue, project, scope)
+  assert.equal(evidence.length, 2)
+  assert.deepEqual(evidence.map(row => row.revision), [tested[0], tested[0]])
+  assert.equal(new Set(evidence.map(row => row.source)).size, 2)
+
   const fixture = async (branch: string, rules = policy) => {
     git("update-ref", "refs/heads/" + branch, initial)
     const instance = open(branch, rules)
@@ -96,6 +119,9 @@ try {
       return files.includes("b") && (fault === "failed" || files.includes("a")) ? "fail" : "pass"
     } })
     assert.equal(outcome, fault)
+    const view = await integrationProjection(instance, project, { ...scope, destination: fault })
+    assert.equal(view.attempts.length, 3)
+    assert.deepEqual(view.attempts.map(test => test.result), ["fail", "pass", fault === "failed" ? "fail" : "pass"])
     assert.deepEqual(runs, [["a", "b"], ["a"], ["b"]])
     assert.equal(git("rev-parse", fault), initial)
     if (fault === "failed") {
