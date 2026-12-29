@@ -10,15 +10,15 @@ const evidence = { summary, source: z.string().trim().min(1).max(512), revision:
 const decision = { summary, evidenceIds: z.array(id).max(32) }
 const change = { id, expectedVersion: version }
 
-export const ProjectChangeSchema = z.discriminatedUnion("kind", [
+export const ProjectChangeSchema = z.lazy(() => z.discriminatedUnion("kind", [
   z.strictObject({ ...change, kind: z.literal("claim"), path }),
   z.strictObject({ ...change, kind: z.literal("release") }),
   z.strictObject({ ...change, kind: z.literal("evidence"), ...evidence }),
   z.strictObject({ ...change, kind: z.literal("decide"), ...decision }),
-])
+]))
 export type ProjectChange = z.infer<typeof ProjectChangeSchema>
 
-const member = z.strictObject({ threadId: z.uuid(), parentThreadId: z.uuid().optional(), title: z.string() })
+const member = z.lazy(() => z.strictObject({ threadId: z.uuid(), parentThreadId: z.uuid().optional(), title: z.string() }))
 export const ProjectStateSchema = z.strictObject({
   version,
   claims: z.array(z.strictObject({ ...stamp, path })).max(1024),
