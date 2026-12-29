@@ -4,6 +4,8 @@ This page holds prompt-driven recurring work run as Threads. It was a section of
 
 ## Automations
 
+The list, templates, editor and automation details start at the same left gutter on a wide desk. Run comparisons can use the full page width while the brief and editor stay narrower.
+
 An automation is a stored `agents_start` plus triggers (`contracts/automations.ts`): its brief, start (harness,
 model, access, place, worktree with a branch template), `thread: new|standing`, triggers (`schedule` with a
 timezone, `commit`, `manual` here; GitHub, Slack, Linear, Sentry and webhook ones the cloud fires once it registers

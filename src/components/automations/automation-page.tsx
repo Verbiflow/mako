@@ -65,8 +65,8 @@ export function AutomationPage({ project, id }: { project: string; id: string })
   const decided = (proposals ?? []).filter((proposal) => proposal.status !== "pending").slice(0, 5)
   return (
     <div data-automation-page={definition.id} className="flex min-h-0 flex-1 flex-col">
-      <header className="flex shrink-0 flex-wrap items-center gap-2 px-5 pt-3 pb-2">
-        <button type="button" onClick={automationsBack} aria-label="Back to Automations" title="Back (Esc)" className="pressable flex size-7 items-center justify-center text-muted-foreground hover:bg-fill-hover hover:text-foreground">
+      <header className="flex shrink-0 flex-wrap items-center gap-2 pl-[max(1.75rem,var(--automation-gutter))] pr-(--automation-gutter) pt-3 pb-2">
+        <button type="button" onClick={automationsBack} aria-label="Back to Automations" title="Back (Esc)" className="pressable -ml-7 -mr-2 flex size-7 shrink-0 items-center justify-center text-muted-foreground hover:bg-fill-hover hover:text-foreground">
           <ArrowLeftIcon className="size-3.5" />
         </button>
         <div className="min-w-0 flex-1 basis-40">
@@ -90,9 +90,9 @@ export function AutomationPage({ project, id }: { project: string; id: string })
         </Action>
       </header>
       <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
-        <div className="mx-auto flex w-full max-w-[800px] flex-col gap-6 px-5 pt-3 pb-10">
+        <div className="flex w-full max-w-[1280px] flex-col gap-6 px-(--automation-gutter) pt-3 pb-10">
           {note ? (
-            <p data-automation-page-note={note.tone} className={cn("flex items-start gap-2 bg-raised px-3.5 py-2.5 text-ui", note.tone === "caution" ? "text-caution" : note.tone === "negative" ? "text-negative" : "text-muted-foreground")}>
+            <p data-automation-page-note={note.tone} className={cn("flex max-w-[800px] items-start gap-2 bg-raised px-3.5 py-2.5 text-ui", note.tone === "caution" ? "text-caution" : note.tone === "negative" ? "text-negative" : "text-muted-foreground")}>
               {note.tone === "faint" ? <CloudIcon aria-hidden className="mt-1 size-3.5 shrink-0" /> : <TriangleAlertIcon aria-hidden className="mt-1 size-3.5 shrink-0" />}
               <span>
                 {note.text}
@@ -103,7 +103,7 @@ export function AutomationPage({ project, id }: { project: string; id: string })
           {local.enabled && !approvedNow(view) ? (
             <section data-automation-page-changed aria-label="Changed since you approved it" className="flex flex-col gap-3 bg-raised px-4 py-3.5">
               <h2 className="text-ui font-medium text-foreground">{local.approvedDefinition === undefined ? "Not yet approved: it runs nothing until you approve what it says" : "Changed since you approved it: it runs nothing until you approve what it says now"}</h2>
-              <DefinitionChange change="update" before={local.approvedDefinition} after={shown} className="-mx-2" />
+              <DefinitionChange change="update" before={local.approvedDefinition} after={shown} className="-mx-2 max-w-[816px]" />
               <div>
                 <Action tone="tonal" data-automation-page-approve onClick={() => void automations.setEnabled(project, id, true, true)}>
                   Approve and turn on
@@ -112,13 +112,13 @@ export function AutomationPage({ project, id }: { project: string; id: string })
             </section>
           ) : null}
           {pending.map((proposal) => (
-            <section key={proposal.id} aria-label="Proposed change" className="bg-raised px-4 py-3.5">
+            <section key={proposal.id} aria-label="Proposed change" className="max-w-[800px] bg-raised px-4 py-3.5">
               <ProposalBlock proposal={proposal} onDecide={(approve) => automations.decide(proposal.id, approve).then(Boolean)} />
             </section>
           ))}
 
           {/* What each run runs, as the form the editor fills in: its prompt, when, and what it starts with. */}
-          <AutomationFormView after={shown} nameOf={nameOf} cloudRegistered={local.cloudRegistered} triggerExtra={nextRunsOf} afterTriggers={<RunsOnLine view={view} />} className="-mx-2" />
+          <AutomationFormView after={shown} nameOf={nameOf} cloudRegistered={local.cloudRegistered} triggerExtra={nextRunsOf} afterTriggers={<RunsOnLine view={view} />} className="-mx-2 max-w-[816px]" />
           <AccessLowered harness={definition.start.harness} access={definition.start.access} />
           <Part title="Shared and local">
             {isUserAutomations(project) ? (
@@ -184,7 +184,7 @@ export function AutomationPage({ project, id }: { project: string; id: string })
 
 function Part({ title, wide, children }: { title: string; wide?: boolean; children: ReactNode }) {
   return (
-    <section aria-label={title} className={cn("flex min-w-0 flex-col gap-2", wide && "lg:col-span-2")}>
+    <section aria-label={title} className={cn("flex min-w-0 flex-col gap-2", !wide && "max-w-[760px]")}>
       <h2 className="text-label font-medium text-faint">{title}</h2>
       {children}
     </section>
