@@ -1,6 +1,13 @@
 import assert from "node:assert/strict"
 import { randomUUID } from "node:crypto"
-import { applyProjectChange, ProjectChangeSchema, type ProjectState } from "../packages/protocol/src/project-coordination.js"
+import { applyProjectChange, ProjectChangeSchema, type ProjectState } from "@mako/protocol/project-coordination"
+import { mkdtemp, rm } from "node:fs/promises"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { ProjectCoordinationStore } from "@mako/host/workspaces/project-coordination"
+import { createMakoBridge } from "@mako/host/contracts/renderer-bridge"
+import { hostCallReplay } from "@mako/host/contracts/host-call-policy"
+import { compactionWorld } from "./lib/compaction-world.ts"
 
 const first = randomUUID(), second = randomUUID()
 const empty: ProjectState = { version: 0, claims: [], evidence: [], decisions: [] }
@@ -11,3 +18,70 @@ assert.throws(() => applyProjectChange(held, second, { ...claim, id: "nested", e
 assert.throws(() => applyProjectChange(held, second, { kind: "release", id: claim.id, expectedVersion: 1 }, 3), /owner/)
 for (const path of ["/tmp", "../escape", "C:/escape", "a//b", "a\\b", "./file"])
   assert.equal(ProjectChangeSchema.safeParse({ ...claim, path }).success, false)
+
+
+const root = await mkdtemp(join(process.env.MAKO_THREAD_SCRATCH_DIR ?? tmpdir(), "project-"))
+try {
+  const nested = randomUUID(), peer = randomUUID(), other = randomUUID()
+  const rows = [
+    { threadId: first, title: "First", folder: "main" },
+    { threadId: second, title: "Child", parentThreadId: first, folder: "worktree" },
+    { threadId: nested, title: "Nested", parentThreadId: second, folder: "worktree" },
+    { threadId: peer, title: "Independent", folder: "main" },
+    { threadId: other, title: "Other", folder: "other" },
+  ]
+  let owner = "account-a"
+  const source = {
+    owner: () => owner,
+    listed: () => rows,
+    identities: async () => ({ main: "github.com/example/app", worktree: "github.com/example/app", other: "github.com/example/other" }),
+  }
+  const reopen = () => new ProjectCoordinationStore(join(root, "projects.sqlite"), source)
+  const store = reopen()
+  assert.equal((await store.read(first)).threads.length, 4)
+  assert.equal((await store.read(peer)).threads.find(item => item.threadId === nested)?.parentThreadId, second)
+  const results = await Promise.allSettled([store.change(first, claim), reopen().change(peer, claim)])
+  assert.equal(results.filter(row => row.status === "fulfilled").length, 1)
+  assert.equal((await store.change(other, claim)).version, 1)
+  const evidence = { kind: "evidence", expectedVersion: 1, id: "check", source: "test", summary: "Passed", revision: "abc" } as const
+  await store.change(nested, evidence)
+  const decide = { kind: "decide", expectedVersion: 2, id: "ship", evidenceIds: ["check"], summary: "Keep it" } as const
+  await assert.rejects(store.change(other, { ...decide, expectedVersion: 1, evidenceIds: ["check"] }), /this project/)
+  await store.change(peer, { ...decide, evidenceIds: ["check"] })
+  await assert.rejects(store.change(first, { ...decide, expectedVersion: 3, evidenceIds: [] }), /owner/)
+  await store.change(peer, { ...decide, expectedVersion: 3, evidenceIds: ["check"] })
+  const world = compactionWorld(join(root, "journal"), { id: nested })
+  try {
+    await world.start()
+    await world.owner.act(world.id, { kind: "compact", id: randomUUID() })
+    assert.equal(world.calls.length, 1)
+    world.result(world.calls[0]!, { kind: "completed" })
+    assert.equal(world.prompts.length, 0)
+  } finally {
+    await world.close()
+  }
+  rows.splice(1, 2)
+  const restored = await reopen().read(peer)
+  assert.equal(restored.decisions[0]?.version, 2)
+  assert.equal(restored.evidence[0]?.ownerThreadId, nested)
+  assert.equal(restored.claims.length, 1)
+  owner = "account-b"
+  assert.equal((await store.read(first)).version, 0)
+  store.exchange = async () => { owner = "account-a"; return empty }
+  await assert.rejects(store.read(first), /account/)
+  store.exchange = async () => { throw new Error("Offline") }
+  await assert.rejects(store.change(peer, { ...claim, expectedVersion: 4 }), /Offline/)
+  assert.equal((await reopen().read(peer)).version, 4)
+  const calls: string[] = []
+  const old = createMakoBridge({
+    async invoke(channel) { calls.push(channel); throw new Error("Unknown method") },
+    onEvent: () => () => {}, pathForFile: () => null, resolveFileUrl: url => url,
+  })
+  await assert.rejects(old.projectCoordination({ threadId: first }), /Unknown method/)
+  assert.deepEqual(calls, ["mako:project-coordination"])
+  assert.equal(hostCallReplay("mako:project-coordination"), "read")
+  assert.equal(hostCallReplay("mako:project-coordinate"), "never")
+  console.log("Passed project membership, ownership, restart, compaction, account isolation and old host checks.")
+} finally {
+  await rm(root, { recursive: true, force: true })
+}

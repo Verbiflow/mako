@@ -362,6 +362,7 @@ const reads = [
   /** What another device would clone of a folder: its repositories' folders and remotes, read with Git; changes nothing. */
   "mako:folder-source",
   /** Folders' project identities, read from their Git files; changes nothing. */
+  "mako:project-coordination",
   "mako:project-identities",
   /** A device's harnesses as held there, read there or relayed to it; changes nothing. */
   "mako:place-harnesses",
