@@ -42,7 +42,11 @@ export class ProjectCoordinationStore {
     return this.access(threadId, ProjectChangeSchema.parse(change))
   }
 
-  private async access(threadId: string, change?: ProjectChange): Promise<ProjectCoordination> {
+  recordTest(threadId: string, change: Extract<ProjectChange, { kind: "evidence" }>, destination: string, permits: () => boolean) {
+    return this.access(threadId, ProjectChangeSchema.parse(change), { destination, permits })
+  }
+
+  private async access(threadId: string, change?: ProjectChange, test?: { destination: string; permits(): boolean }): Promise<ProjectCoordination> {
     const owner = this.source.owner()
     const listed = this.source.listed(owner)
     const own = listed.find(row => row.threadId === threadId)
@@ -69,6 +73,8 @@ export class ProjectCoordinationStore {
       if (result) queue = ProjectQueueSchema.parse(result)
       rows = current()
     }
+    if (test && (queue?.destination !== test.destination || !test.permits()))
+      throw new Error("Reconnect the enrolled queue before recording test results.")
     let state: ProjectState
     if (owner && projectKeyOf(projectId)) {
       if (!this.exchange) throw new Error("Reconnect the account before coordinating this project.")

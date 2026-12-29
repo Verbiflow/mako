@@ -69,7 +69,15 @@ or desk request can change the destination, enqueue a change or authorize public
 The store checks Thread membership and applies `ProjectQueueSchema` to the result. This retains the destination, revision, test history,
 changes and active turn. Evidence remains available separately for decisions. The reader must never call back into the store.
 
-Call `integrationEvidence` separately from the worker. Each completed test produces one immutable evidence row
+An optional `dispatch.connect` receives the worker entry point and a stop signal. The host checks
+the acting Thread against the owner's permission and the live project before running and again
+during authorization. A run returns its publication outcome separately from whether
+`integrationEvidence` recorded the results. After an interruption or a failed recording, use
+`reconcile` to read the journal and fill missing evidence without starting a dispatch.
+The ordinary launcher supplies no destination or worker. There is no production enrollment flow,
+submission service, background scheduler or automatic platform dispatch.
+
+Each completed test produces one immutable evidence row
 per participating change. Its source is `queue/<destination>/<batch>/<change>` with URI-encoded destination and change IDs.
 The batch groups split retests. The revision is the exact tested candidate. An individual pass does not imply publication. A merge conflict or delegated platform check has no local
 test commit to export. Version mismatches stop the pass. A subsequent pass reads existing evidence first and skips
