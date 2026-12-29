@@ -17,7 +17,7 @@ import type { DeviceTrustAct, DeviceTrustActed, DeviceTrustView } from "./device
 import type { MachineSetupCall, MachineSetupInput } from "./machine-setups.js"
 import type { AccountUsageAnswer } from "@mako/protocol/account-usage"
 import type { ThreadDesktop } from "@mako/protocol/machine-time"
-import type { ShareAudience, ShareListing } from "@mako/protocol/shares"
+import type { ManagedShare, OutputListing, OutputShareStart, ShareAudience, ShareListing } from "@mako/protocol/shares"
 import type { ApiKey, ApiKeyCreate, ApiKeyCreated } from "@mako/protocol/public-api"
 import type { CloudMachineTimeView, CloudThreadMachineView } from "./cloud-machines.js"
 import type { CheckoutRefreshView } from "./checkout-refresh.js"
@@ -834,10 +834,11 @@ export function createMakoBridge(transport: BridgeTransport) {
      * Shared Threads (`@mako/protocol/shares`): the account's links, one conversation shared or its share stopped, from
      * any device; and what a shared conversation's earlier turns made kept by the host running it (`keepMade`).
      */
-    shares: () => invokeTrustedHost<ShareListing[]>("mako:shares"),
+    shares: () => invokeTrustedHost<ManagedShare[]>("mako:shares"),
+    shareOutput: (start: OutputShareStart) => invokeTrustedHost<OutputListing>("mako:share-output", start),
     shareThread: (conversation: string, audience?: ShareAudience) => invokeTrustedHost<ShareListing>("mako:share-thread", conversation, audience),
     changeShare: (token: string, audience: ShareAudience) => invokeTrustedHost<ShareListing>("mako:share-change", token, audience),
-    stopShare: (token: string) => invokeTrustedHost<ShareListing>("mako:share-stop", token),
+    stopShare: (token: string) => invokeTrustedHost<ManagedShare>("mako:share-stop", token),
     /*
      * The account's API keys (`@mako/protocol/public-api`): listed, made and revoked by the person. A key's secret comes
      * back once, in the answer to `apiKeyMake`, for the window that asked to show it.

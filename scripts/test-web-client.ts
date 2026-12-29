@@ -3189,7 +3189,7 @@ test("sharing from the list or Settings, before any conversation is opened, goes
     })
     await threadShares.load()
     assert.equal(sharesStore.get().listFailure, null)
-    assert.deepEqual(sharesStore.get().shares?.map((share) => share.conversation), ["c-1"], "the live share the panel shows as live")
+    assert.deepEqual(sharesStore.get().shares?.map((share) => "conversation" in share && share.conversation), ["c-1"], "the live share the panel shows as live")
     assert.equal((await threadShares.share("c-1"))?.token, "s1-x")
     assert.equal(await threadShares.stop(listing), true)
     await new Promise((resolve) => setImmediate(resolve))

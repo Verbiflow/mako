@@ -493,3 +493,9 @@ Open an automation’s **Runs** to see its most recent 100 records on this devic
 **Check account files** fetches the account’s recent file records on demand. Files from the same occurrence appear together. Expand **Account files without a run here** for earlier or other-device files whose run record is missing. Revision numbers cover all file names. Compare uses the previous available revision with the same name in the same series. Open displays UTF-8 source up to 128 KiB and 1,000 lines, including HTML as text. Download retrieves the selected revision, including binary files. An older local receipt can outlive the file in the account.
 
 Review never creates a link. A live Thread link covers the conversation and its files, including future updates. It cannot pin a single file version or collect comments tied to that version.
+
+### Share one saved file
+
+On the desktop, open **Runs**, check the file and choose **Share file…** beside the version you want. Review its filename, version and byte count. Enter the readers’ email addresses and check the expiry before choosing **Create link for 7 days**. Copy the link to share it yourself. Mako sends no invitations.
+
+Each link allows only the named people to sign in and download that exact file, including its full unedited contents. HTML downloads as a file. No Thread, other files, newer revisions or comments come with it. To change readers, stop the link in **Shared links** and create another. Links expire at the displayed time or stop working earlier if the revision leaves account history. Sharing does not extend retention. Stopping access cannot recall downloaded copies.

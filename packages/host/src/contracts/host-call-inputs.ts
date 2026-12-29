@@ -5711,6 +5711,26 @@ const inputs = {
         z.object({ kind: z.literal("team"), team: z.string().optional() }),
       ]),
     ]),
+  "mako:share-output": () =>
+    z.tuple([
+      z.object({
+        output: z.object({
+          name: z.string(),
+          file: z.string(),
+          series: z.string(),
+          occurrence: z.string(),
+          at: z.number(),
+          sha256: z.string(),
+          bytes: z.number(),
+          revision: z.number(),
+        }),
+        audience: z.object({
+          kind: z.literal("emails"),
+          emails: z.array(z.string()),
+        }),
+        expiresAt: z.string(),
+      }),
+    ]),
   "mako:share-stop": () => z.tuple([z.string()]),
   "mako:share-thread": () =>
     z.tuple([
@@ -7115,6 +7135,7 @@ const domains = /* @__PURE__ */ new Map<HostChannel, HostMethodDomain>([
   ["mako:setup", "workspaces"],
   ["mako:setup-act", "workspaces"],
   ["mako:share-change", "usage"],
+  ["mako:share-output", "usage"],
   ["mako:share-stop", "usage"],
   ["mako:share-thread", "usage"],
   ["mako:shared-ports", "workspaces"],

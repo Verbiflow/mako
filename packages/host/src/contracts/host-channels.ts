@@ -585,6 +585,7 @@ export const HOST_CHANNELS = [
   "mako:setup",
   "mako:setup-act",
   "mako:share-change",
+  "mako:share-output",
   "mako:share-stop",
   "mako:share-thread",
   "mako:shared-ports",

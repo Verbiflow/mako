@@ -1,7 +1,7 @@
 import type { CloudHistoryAnswer, CloudHistoryRequest } from "@mako/host/contracts/cloud-history"
 import type { DeviceMcpAct, DeviceMcpRow } from "@mako/host/contracts/device-mcp"
 import type { MachineSetup, MachineSetupCall, MachineSetupInput } from "@mako/host/contracts/machine-setups"
-import type { ShareAudience, ShareListing } from "@mako/protocol/shares"
+import type { ManagedShare, OutputShareStart, ShareAudience, ShareListing } from "@mako/protocol/shares"
 import type { DeviceFollowState, PlaceUpdate } from "@mako/host/contracts/place-update"
 import type { DeviceAccessView } from "@mako/host/contracts/device-access"
 import type { DeviceTrustAct, DeviceTrustView } from "@mako/host/contracts/device-trust"
@@ -43,7 +43,7 @@ export const MOCK_GITHUB_USER_ID = "583231"
  */
 /** `titleOf`: a conversation's title as the mock desk lists it, which a share is named by. */
 export function mockCloudAccount(emit: (event: HostEvent) => void, titleOf: (conversation: string) => string | undefined = () => undefined) {
-  const shares = new Map<string, ShareListing>()
+  const shares = new Map<string, ManagedShare>()
   const minutesAgo = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString()
   const params = new URLSearchParams(globalThis.location?.search)
   const signIn = params.get("signin")
@@ -395,16 +395,22 @@ export function mockCloudAccount(emit: (event: HostEvent) => void, titleOf: (con
     cloudSignOut: async () => signedOut(),
     // Shared Threads: one link a conversation, kept here as the account would; stopped ones stay listed, stopped.
     shares: async () => [...shares.values()].sort((a, b) => Number(Boolean(a.stoppedAt)) - Number(Boolean(b.stoppedAt))),
+    shareOutput: async (start: OutputShareStart) => {
+      const token = `s1-${"a".repeat(26)}-${Array.from(crypto.getRandomValues(new Uint8Array(26)), n => String.fromCharCode(97 + n % 26)).join("")}`
+      const link = { ...start, token, url: `https://app.example.com/s/${token}`, createdAt: new Date().toISOString() }
+      shares.set(token, link)
+      return link
+    },
     shareThread: async (conversation: string, audience: ShareAudience = { kind: "link" }): Promise<ShareListing> => {
       await new Promise((resolve) => setTimeout(resolve, 300))
-      const live = [...shares.values()].find((share) => share.conversation === conversation && !share.stoppedAt)
+      const live = [...shares.values()].find((share): share is ShareListing => "conversation" in share && share.conversation === conversation && !share.stoppedAt)
       if (live) return live
       const token = `s1-${"mock".repeat(7).slice(0, 26)}-${conversation.replace(/[^a-z2-7]/g, "").padEnd(26, "a").slice(0, 26)}`
       const share: ShareListing = { token, url: `https://app.example.com/s/${token}`, conversation, thread: `t-${conversation}`, title: titleOf(conversation) ?? "A Thread", harness: "codex", audience, createdAt: new Date().toISOString() }
       shares.set(token, share)
       return share
     },
-    stopShare: async (token: string): Promise<ShareListing> => {
+    stopShare: async (token: string): Promise<ManagedShare> => {
       await new Promise((resolve) => setTimeout(resolve, 300))
       const share = shares.get(token)
       if (!share) throw new Error("No such share")
@@ -415,7 +421,7 @@ export function mockCloudAccount(emit: (event: HostEvent) => void, titleOf: (con
     changeShare: async (token: string, audience: ShareAudience): Promise<ShareListing> => {
       await new Promise((resolve) => setTimeout(resolve, 300))
       const share = shares.get(token)
-      if (!share) throw new Error("No such share")
+      if (!share || "output" in share) throw new Error("No such share")
       const changed = { ...share, audience }
       shares.set(token, changed)
       return changed
