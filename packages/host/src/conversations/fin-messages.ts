@@ -456,21 +456,29 @@ export class FinMessages {
     const between = [...heard.map((request) => ({ mine: false, at: request.createdAt ?? 0 })), ...told.map((report) => ({ mine: true, at: report.at }))].sort((a, b) => a.at - b.at)
     const { recent, answers } = newPeerSends(between, this.now() - HOUR_MS)
     if (!answers && recent.length >= APEX_SENDS_PER_HOUR) return { refused: "rate-limited", why: `fin:${name} had ${APEX_SENDS_PER_HOUR} messages from you in the last hour. If it can't wait, report it to your lead.` }
-    const kept = this.engine.keepReport(own, { id, child: ThreadIdSchema.parse(own.child), status: "progress", summary: `To fin:${name}: ${words}`.slice(0, 16_000), handoff: { to: name, text: words }, ...(input.note?.trim() && { note: sharedLine(input.note) }), ownerGeneration: this.generation, at: this.now() })
+    const handoff = { to: name, text: words, ...(input.deliver === "steer" && { deliver: input.deliver }), ...(input.reply === "none" && { reply: input.reply }) }
+    const kept = this.engine.keepReport(own, { id, child: ThreadIdSchema.parse(own.child), status: "progress", summary: `To fin:${name}: ${words}`.slice(0, 16_000), handoff, ...(input.note?.trim() && { note: sharedLine(input.note) }), ownerGeneration: this.generation, at: this.now() })
     if ("refused" in kept) return kept
-    return { child: name, name, request: id, delivery: "queued", hears: `Your lead's device passes it to fin:${name}; if it can't, your lead hears it.`, ...(kept.deduped && { deduped: true as const }) }
+    const caveat = handoff.deliver || handoff.reply ? " An older device may queue it or report completion. Neither delivery nor reply handling is confirmed." : ""
+    return { child: name, name, request: id, delivery: "queued", hears: `Queued for your lead's device to pass to fin:${name}. If it can't, your lead hears it.${caveat}`, ...(kept.deduped && { deduped: true as const }) }
   }
 
   /** On the lead's device: hands a placed Fin's words to the sibling they're for. False when it couldn't, and the lead is told instead. */
   async passPeerOn(from: ThreadParent, report: Report): Promise<boolean> {
-    const sibling = this.callers.siblingOf(from, report.handoff!.to)
+    const handoff = report.handoff
+    if (!handoff?.text) return false
+    const sibling = this.callers.siblingOf(from, handoff.to)
     if (!sibling || (sibling.placed && !await this.takesPeers(sibling))) return false
+    // The source receipt names this report. Derive both the local request and the onward client key from it.
     const op = `peer:${report.id}`
     const now = this.now()
     const counted = this.store()!.finSendsSince({ request: namedUuid(op), sender: from.child, thread: sibling.child, at: now, since: now - HOUR_MS })
     if (!counted.existed && !counted.answers && counted.recent.length >= APEX_SENDS_PER_HOUR) return false
     this.store()!.addFinMessage({ request: namedUuid(op), sender: from.child, thread: sibling.child, at: now })
-    return !("refused" in await this.reachPeer(from, sibling, op, report.handoff!.text!, {}, [], performance.now()))
+    const sent = await this.reachPeer(from, sibling, op, handoff.text, handoff, [], performance.now())
+    if ("refused" in sent) return false
+    hostLog("agents", "relay sibling", { report: report.id, request: sent.request, delivery: sent.delivery })
+    return true
   }
 
   /** The message the Apex's turn answers: its newest from the person, with what came with it. */

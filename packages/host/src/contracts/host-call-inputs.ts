@@ -906,6 +906,8 @@ const inputs = {
               to: z.string(),
               child: z.string().optional(),
               text: z.string().optional(),
+              deliver: z.literal("steer").optional(),
+              reply: z.literal("none").optional(),
             })
             .optional(),
           awaits: z.literal(true).optional(),
