@@ -1,4 +1,5 @@
 import "./lib/scratch-git.mjs"
+import { DoneRetirement } from "@mako/host/workspaces/done-retirement"
 import { attentionKey } from "@mako/protocol/attention"
 import assert from "node:assert/strict"
 import { randomUUID } from "node:crypto"
@@ -8287,9 +8288,45 @@ test("retirement waits for a complete owner listing on each link and rejects sta
   say!({ seq: ++seq, event: { type: "device-quiet", deviceId: other, since: now } })
   assert.equal(await mark(), undefined)
   owner.markThread({ thread, actor: owner.person(), change: { status: null }, operationId: randomUUID() })
+  const root = testScratch("done-replay-")
+  let replayed = 0
+  let inspections = 0
+  let retirements = 0
+  const done = new DoneRetirement({
+    root,
+    current: id => router.retirementMark(id, store.markEntry(id), [session]),
+    confirm: (id, request) => router.confirmRetirement(id, request, [session]),
+    inspect: async () => {
+      inspections++
+      return {
+        path: root, allocatedBytes: 0,
+        retire: async (check, renew) => {
+          await renew?.()
+          check()
+          retirements++
+        },
+      }
+    },
+  })
+  router.replayDone = () => {
+    const marks = router.listedMarks(store.doneRequests())
+    if (marks.some(mark => mark.doneRequest === row.doneRequest)) replayed++
+    void done.heard(marks)
+  }
   say!({ seq: ++seq, event: { type: "device-quiet", deviceId: other, since: null } })
   await router.relist()
   assert.equal(await mark(), undefined, "a full list still showing Done cannot override Undo while away")
+  await done.heard([])
+  assert.ok(replayed > 0, "presence returned before the owner's report")
+  assert.equal(inspections, 0, "a retained Done cannot reach inspection after Undo")
+  assert.equal(retirements, 0)
+  const renewed = owner.markThread({ thread, actor: owner.person(), change: { status: "done" }, humanDone: true, operationId: randomUUID() })
+  sessions = [{ ...row, doneRequest: renewed.doneRequest, workStatusAt: renewed.statusAt! }]
+  await router.relist()
+  await done.heard([])
+  await done.close()
+  router.replayDone = undefined
+  assert.equal(retirements, 1, "the new owner-confirmed click reaches the checkout once")
   const local = { thread, status: "done" as const, by: "person" as const, statusAt: Date.now(), doneRequest: randomUUID(), unreadAt: null }
   const localMark = () => router.retirementMark(thread, local, [session])
   const here = { kind: "device" as const, deviceId: current }
