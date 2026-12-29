@@ -15,8 +15,8 @@ export { CARRIED_FILES_MAX, CARRIED_FILE_MAX_BYTES }
 
 /** The account, repository and physical main checkout together identify the person's grant. */
 const digest = (data: string | Buffer) => createHash("sha256").update(data).digest("hex")
-const changed = () => new CarryError("The account, project or sharing choice changed. Review In Mako Cloud under Settings → Projects & Git.")
-const uncertain = () => new CarryError("Mako couldn’t confirm a project file change. Check In Mako Cloud under Settings → Projects & Git before continuing.")
+const changed = () => new CarryError("The account, project or sharing choice changed. Review In Mako Cloud under Settings → Projects.")
+const uncertain = () => new CarryError("Mako couldn’t confirm a project file change. Check In Mako Cloud under Settings → Projects before continuing.")
 const none = (): CarriedFilesSync => ({ sent: [], removed: [], unchanged: 0 })
 
 /** A file that holds variables by `NAME=value` lines: env files and their kin, whose names (never values) are read. */
@@ -248,7 +248,7 @@ export class CloudCarriedFiles {
       const changedFiles = going.filter(({ path, sha256 }) => state.sent[path]?.sha256 !== sha256 || state.sent[path]?.version !== versions.get(path))
       const stale = cloud.filter(({ path }) => state.sent[path] && !going.some((local) => local.path === path))
       if (stale.some(({ path, version }) => state.sent[path]?.version !== version))
-        throw new CarryError("Another device changed a file this project no longer carries. Review In Mako Cloud under Settings → Projects & Git.")
+        throw new CarryError("Another device changed a file this project no longer carries. Review In Mako Cloud under Settings → Projects.")
       if (cloud.some(({ path }) => state.kept.includes(path) || staying.some((entry) => entry.path === path || path.startsWith(entry.path + "/")))) throw changed()
       const sync = none()
       sync.unchanged = going.length - changedFiles.length
@@ -301,7 +301,7 @@ export class CloudCarriedFiles {
 
   async #locals(project: string) {
     const read = await this.#options.recipe(project)
-    if (read.kind === "unreadable" || (read.kind === "absent" && read.unapproved)) throw new CarryError("Check the project’s recipe and its approval in Settings → Projects & Git before copying files.")
+    if (read.kind === "unreadable" || (read.kind === "absent" && read.unapproved)) throw new CarryError("Check the project’s recipe and its approval in Settings → Projects before copying files.")
     const entries = read.kind === "recipe" ? (read.recipe.carry ?? []) : []
     const staying = entries.filter((entry) => entry.link).map((entry) => ({ path: entry.path, why: "linked to the main folder, not copied" }))
     const paths = await copyPaths(this.#options.git, project, entries.filter((entry) => !entry.link).map((entry) => entry.path))

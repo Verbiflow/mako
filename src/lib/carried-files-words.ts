@@ -51,7 +51,7 @@ export function carriedQuestionWords(paths: readonly string[]): CarriedQuestion 
   const one = paths.length === 1
   return {
     title: `Copy ${one ? "this file" : "these files"} to the cloud too?`,
-    detail: `Git leaves out ${named}, so ${one ? "it doesn’t" : "they don’t"} go with the worktree. Mako can keep an encrypted copy in your account and give ${one ? "it" : "them"} to this project’s cloud Threads. Agents never see the values. Asked once; change it in Settings › Projects & Git.`,
+    detail: `Git leaves out ${named}, so ${one ? "it doesn’t" : "they don’t"} go with the worktree. Mako can keep an encrypted copy in your account and give ${one ? "it" : "them"} to this project’s cloud Threads. Agents never see the values. Asked once; change it in Settings › Projects.`,
     decline: `Move without ${one ? "it" : "them"}`,
     accept: "Copy and move",
   }

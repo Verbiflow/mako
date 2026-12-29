@@ -201,7 +201,7 @@ assert.deepEqual(sent.at(-1), { call: "saveProjectSettings", args: [API, { baseB
 // Change with an agent: Settings closes, a new Thread in the project, the recipe attached, the words the person's.
 {
   const opened: string[] = []
-  Object.assign(actions, { newConversationIn: async (folder: string) => {
+  Object.assign(actions, { newConversationIn: async (_by: unknown, folder: string) => {
     opened.push(folder)
     // Attachment checks the draft still belongs to the requested folder after opening the tab.
     store.set({ meta: { ...META, cwd: folder } })
@@ -248,7 +248,7 @@ console.log("PASS: a base branch saved, Change with an agent attaches the recipe
   events.length = 0
   mako!.run("")
   assert.equal(projectSettingsStore.get().chosen, MAKO, "it opens mako's page")
-  assert.deepEqual(events.map((event) => [event.type, event.detail]), [["mako:settings", "projects"]], "in Settings › Projects & Git")
+  assert.deepEqual(events.map((event) => [event.type, event.detail]), [["mako:settings", "projects"]], "in Settings › Projects")
   const file = search("open settings file")[0]?.item
   assert.equal(file?.title, "Open settings file")
   file!.run("")

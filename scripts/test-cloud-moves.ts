@@ -2015,7 +2015,7 @@ try {
       failed.work.running = randomUUID()
       const kept = await failed.moves.move(failed.conversation, move(), { why: "asked" })
       assert.equal(kept.kind, "kept-here")
-      assert.match(kept.reason, /Projects & Git/)
+      assert.match(kept.reason, /Settings → Projects/)
       assert.doesNotMatch(kept.reason, /private detail/)
       assert.deepEqual(failed.work.paused, [])
       assert.ok(!failed.gateway.calls.some((call) => call.channel === "mako:move-ready"))
