@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto"
 import type { HostEvent } from "../contracts/host-events-boot.js"
 import type { LiveRequest, LiveSummary } from "../contracts/live-conversations.js"
-import { archivedByKeys, busyFins, liveArchiveKeys } from "../contracts/thread-lifecycle.js"
+import { archivedByKeys, liveArchiveKeys } from "../contracts/thread-lifecycle.js"
 import { ThreadIdSchema, type ThreadId } from "../contracts/thread-identity.js"
 import { TIDY_REASONS, type TidyCandidate, type TidyDecisions, type TidyReview } from "../contracts/tidy.js"
 import type { ThreadMarkEntry } from "../contracts/thread-marks.js"
@@ -16,6 +16,7 @@ export interface TidySources {
   live: Pick<LiveThreads, "blocksArchive"> & {
     summaries(only?: ReadonlySet<string>): LiveSummary[]
     lastMoved(id: string): number | undefined
+    coldSettled(id: string): boolean
     requests(id: string): readonly Pick<LiveRequest, "status">[] | undefined
   }
   native: Pick<NativeQueue, "list">
@@ -30,12 +31,12 @@ interface Owner extends TidyDecisions {
 export function tidyDecisions({ threads, live, native, emit, automationStore }: TidySources): Owner {
   function candidate(store: ThreadStore, thread: ThreadId, rows?: readonly LiveSummary[]): TidyCandidate | undefined {
     const held = store.thread(thread)
-    if (!held || held.id !== thread || !held.sessions.length || store.apex(thread)) return
+    if (!held || held.id !== thread || !held.sessions.length || store.apex(thread) || store.queuedSpawns().some(spawn => spawn.tree === thread)) return
     const ids = new Set<string>()
     const stamps: string[] = []
     for (const session of held.sessions) {
-      const execution = store.executionState(session)
-      if (execution.state !== "here") return
+      const execution = store.execution(session)
+      if (execution?.state !== "here") return
       stamps.push(session + ":" + execution.generation)
       const conversations = store.conversationsOf(session)
       if (!conversations.length) return
@@ -50,9 +51,10 @@ export function tidyDecisions({ threads, live, native, emit, automationStore }: 
       if (!ids.delete(id) || row.threadId !== thread || row.elsewhere || row.parent || row.copy ||
           row.hasCompactionRecovery || row.hasSignInHold || row.hasSessionQuestions || row.folderHold ||
           row.wakeAt || row.waitingOn || (status !== "ready" && status !== "closed") ||
-          busyFins(row.children) || live.blocksArchive(id) || archivedByKeys(liveArchiveKeys(row), hidden, undefined)) return
+          (row.children && row.children.total !== row.children.done) || live.blocksArchive(id) || archivedByKeys(liveArchiveKeys(row), hidden, undefined)) return
       if (automationStore.runByConversation(id)) return
       const requests = live.requests(id)
+      if (!requests && !live.coldSettled(id)) return
       if (requests?.some(request => request.status === "queued" || request.status === "held" ||
           request.status === "dispatching" || request.status === "uncertain")) return
       const paths = new Set(row.nativePaths)

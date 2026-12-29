@@ -562,7 +562,9 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
     : undefined
   let suggestions: PromptSuggestions | undefined
   const contextRoom = new ContextRoom(join(dataRoot, "compaction-points.json"))
+  const retirements = store ? new JournalRetirements() : undefined
   const live: LiveConversations = new LiveConversations({
+    coldSettled: id => retirements?.state(join(dataRoot, "conversations", id + ".sqlite"))?.finished === true,
     listed,
     contextRoom,
     ...warmProviders,
@@ -1108,7 +1110,6 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
   })
   // Each journal's settled state, read off the thread and kept until its file changes: the passes that retire scratch,
   // worktrees and records look at every Thread (`JournalRetirements`).
-  const retirements = store ? new JournalRetirements() : undefined
   const retirementThreads = store ? new WorktreeThreadState({
     store, dataRoot, memory,
     elsewhere: (id) => deps.elsewhere?.(id) ?? false,

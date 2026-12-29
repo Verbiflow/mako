@@ -3,6 +3,9 @@ import { randomUUID } from "node:crypto"
 import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import { unwatchedWork } from "@mako/host/base/event-loop"
+import { HostMethods } from "@mako/host/transport/methods"
+import { declareThreadMarkMethods } from "@mako/host/threads/mark-methods"
 import { ThreadStore } from "@mako/host/threads/store"
 import { tidyDecisions } from "@mako/host/threads/tidy"
 import { ThreadMarkChangeSchema } from "@mako/host/contracts/thread-marks"
@@ -28,7 +31,7 @@ try {
   const decisions = tidyDecisions({
     threads: { get store() { return store }, archives: { hidden: () => new Set() }, catalog: { activity: () => ({}) } },
     automationStore: { runByConversation: () => automation },
-    live: { requests: () => held ? [{ status: "held" }] : [], summaries: () => [summary], lastMoved: () => activity, blocksArchive: () => busy },
+    live: { coldSettled: () => false, requests: () => held ? [{ status: "held" }] : [], summaries: () => [summary], lastMoved: () => activity, blocksArchive: () => busy },
     native: { list: () => [] },
     emit: () => {},
   })
@@ -79,7 +82,14 @@ try {
   at += 86_400_001
   const approved = suggest()
   const op = randomUUID()
-  const done = decide(approved.id, "approve", op)
+  const methods = new HostMethods({ fixtureDesk: false, route: async () => ({ handled: false }), presentHistory: value => value, breadcrumb: () => {}, declaring: async () => {}, work: unwatchedWork })
+  declareThreadMarkMethods(methods, { store, emit: () => {}, review: decisions.review })
+  const click = [op, thread, { review: { id: approved.id, action: "approve" } }]
+  await assert.rejects(methods.invoke("mako:thread-mark", click, "gateway:runtime:machine"))
+  assert.deepEqual(store.doneRequests(), [])
+  await methods.invoke("mako:thread-mark", click, "gateway:desktop:peer")
+  const done = store.markEntry(thread)
+  assert.ok(done)
   assert.equal(done.status, "done")
   assert.equal(done.by, "person")
   assert.ok(done.doneRequest)
