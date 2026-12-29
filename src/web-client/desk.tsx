@@ -5,7 +5,7 @@ import { PullsPageView } from "@/components/pulls/pulls-page"
 import { revealFolder } from "@/state/rail-ranks"
 import { AskBringBack } from "@/components/composer/ask-bring-back"
 import { askBringBack } from "./moves"
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react"
+import { Activity, lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react"
 import type { NativeAgent } from "@mako/host/contracts/native-agents"
 import { LinkIcon, MoonIcon, PanelRightIcon, PlusIcon, SearchIcon, SquareIcon, XIcon, ArchiveIcon, ClipboardCopyIcon, ClipboardListIcon, Share2Icon } from "lucide-react"
 import { toast } from "sonner"
@@ -13,7 +13,7 @@ import { CommandPalette } from "@/components/palette/command-palette"
 import { loadWebSettings, paletteThreads, useThreadOpener } from "./palette-threads"
 import { InboxView } from "@/components/inbox/inbox-view"
 import { inboxShortcut } from "@/components/inbox/open-inbox"
-import { inboxView } from "@/state/inbox"
+import { inboxView, inboxViewStore, standalonePage, useInboxView } from "@/state/inbox-view"
 import { AgentThreads } from "@/components/rail/agent-threads"
 import { Divider } from "@/components/shell/divider"
 import { useSideSlide } from "@/components/shell/side-slide"
@@ -111,6 +111,7 @@ const NEW_THREAD_KEYS = "mod+shift+o"
  * opens comes here (`routeWindow`): a Session is an address, its Thread's page opens it through the gateway.
  */
 export default function Desk({ route, navigate, back, onStarted }: { route: WebRoute; navigate: (route: WebRoute, how?: { replace?: boolean }) => void; back: () => void; onStarted: (started: Started, where: string) => void }) {
+  const page = useInboxView(standalonePage)
   const list = useAccountList((state) => state)
   // The Pull requests page's projects: each folder the account's Sessions are filed under, asked of its own computer.
   const projectFolders = useMemo(() => [...new Set(list.rows.flatMap((row) => row.project?.folder ?? row.folder ?? []))].slice(0, BOARD_MAX_FOLDERS), [list.rows])
@@ -243,28 +244,32 @@ export default function Desk({ route, navigate, back, onStarted }: { route: WebR
           </div>
         ) : null}
         <main ref={pane} className="relative flex min-w-0 flex-1 flex-col bg-surface">
-          {starting ? (
-            <DeskStart key={JSON.stringify(startIn) ?? "new"} startIn={startIn} onDismiss={back} onStarted={onStarted} />
-          ) : under.kind === "thread" ? (
-            <DeskThread key={under.thread} threadId={under.thread} sessionId={under.session} addSessionRef={addSession} onArchived={back} onSession={(session) => navigate({ kind: "thread", thread: under.thread, session }, { replace: true })} onOpenThread={(thread) => navigate({ kind: "thread", thread })} />
-          ) : under.kind === "settings" || under.kind === "setup" ? (
-            <LazyBoundary fallback={() => <ScreenFailed what="Settings" className="bg-shell" />}>
-              <Suspense fallback={<ScreenLoading what="Settings" className="bg-shell" />}>
-                <DeskSettings route={under} open={open} />
-              </Suspense>
-            </LazyBoundary>
-          ) : (
-            <DeskEmpty onNew={() => newThread()} />
-          )}
+          <Activity mode={page ? "hidden" : "visible"}>
+            {starting ? (
+              <DeskStart key={JSON.stringify(startIn) ?? "new"} startIn={startIn} onDismiss={back} onStarted={onStarted} />
+            ) : under.kind === "thread" ? (
+              <DeskThread key={under.thread} threadId={under.thread} sessionId={under.session} addSessionRef={addSession} onArchived={back} onSession={(session) => navigate({ kind: "thread", thread: under.thread, session }, { replace: true })} onOpenThread={(thread) => navigate({ kind: "thread", thread })} />
+            ) : under.kind === "settings" || under.kind === "setup" ? (
+              <LazyBoundary fallback={() => <ScreenFailed what="Settings" className="bg-shell" />}>
+                <Suspense fallback={<ScreenLoading what="Settings" className="bg-shell" />}>
+                  <DeskSettings route={under} open={open} />
+                </Suspense>
+              </LazyBoundary>
+            ) : (
+              <DeskEmpty onNew={() => newThread()} />
+            )}
+          </Activity>
           <InboxView />
           <PullsPageView folders={projectFolders} />
         </main>
-        <DeskSide place={place} pane={thePane}>
-          <ReviewLayer form="desk" place={place} />
-          <FilesLayer form="desk" place={place} />
-          <AgentsLayer place={place} />
-          <SetupLayer place={place} onAll={(project) => open({ kind: "setup", project })} />
-        </DeskSide>
+        <Activity mode={page ? "hidden" : "visible"}>
+          <DeskSide place={place} pane={thePane}>
+            <ReviewLayer form="desk" place={place} />
+            <FilesLayer form="desk" place={place} />
+            <AgentsLayer place={place} />
+            <SetupLayer place={place} onAll={(project) => open({ kind: "setup", project })} />
+          </DeskSide>
+        </Activity>
       </div>
       <CommandPalette threads={paletteRows} settings={loadWebSettings} />
       <ConfirmHost />
@@ -284,6 +289,7 @@ export default function Desk({ route, navigate, back, onStarted }: { route: WebR
  * Changes. The browser's own bar is above it, so there's no window to drag and no traffic lights to make room for.
  */
 function DeskTitleBar({ starting, onNew }: { starting: boolean; onNew: () => void }) {
+  const page = useInboxView(standalonePage)
   const running = useAcp((state) => activeLiveAcp(state)?.session.status === "running")
   const live = useAcp((state) => activeLiveAcp(state)?.key)
   const changes = useReviewOpen((state) => state.open !== null)
@@ -305,7 +311,7 @@ function DeskTitleBar({ starting, onNew }: { starting: boolean; onNew: () => voi
       }
       trailing={
         <>
-          {running ? (
+          {!page && running ? (
             <IconAction label="Stop" keys={formatChord("mod+escape")} tone="danger" onClick={() => void acp.cancel()}>
               <SquareIcon />
             </IconAction>
@@ -313,9 +319,9 @@ function DeskTitleBar({ starting, onNew }: { starting: boolean; onNew: () => voi
           <IconAction label="Search threads and commands" keys={formatChord("mod+k")} onClick={() => window.dispatchEvent(new CustomEvent("mako:palette"))}>
             <SearchIcon />
           </IconAction>
-          <IconAction label={changes || files || agents ? "Hide the right sidebar" : "Show the right sidebar"} data-on={changes || files || agents} disabled={!changes && !files && !agents && !live} onClick={toggleSide}>
+          {page ? null : <IconAction label={changes || files || agents ? "Hide the right sidebar" : "Show the right sidebar"} data-on={changes || files || agents} disabled={!changes && !files && !agents && !live} onClick={toggleSide}>
             <PanelRightIcon />
-          </IconAction>
+          </IconAction>}
         </>
       }
     />
@@ -365,6 +371,7 @@ function useDeskKeys({ threads, selected, open, newThread, settings }: { threads
       const next = rows[at < 0 ? (by > 0 ? 0 : rows.length - 1) : Math.min(rows.length - 1, Math.max(0, at + by))]
       next?.click()
     }
+    const workbench = () => !standalonePage(inboxViewStore.get())
     // In the desktop palette's order: what to look at, then what to do in a Session.
     return registerCommands([
       {
@@ -388,16 +395,16 @@ function useDeskKeys({ threads, selected, open, newThread, settings }: { threads
         },
       },
       // The desk's own command for Changes: the open Session's turns, beside its transcript, and away again.
-      { id: "view.changes", title: "Show changed files", section: "View", keywords: "review diff turn right sidebar", when: () => Boolean(reviewOpenStore.get().open ?? activeLiveAcp(acpStore.get())), run: toggleChanges },
-      { id: "view.files", title: "Browse files", section: "View", keywords: "files tree folder find file search code source explorer", when: () => Boolean(filesOpenStore.get().open ?? activeLiveAcp(acpStore.get())), run: toggleFiles },
+      { id: "view.changes", title: "Show changed files", section: "View", keywords: "review diff turn right sidebar", when: () => workbench() && Boolean(reviewOpenStore.get().open ?? activeLiveAcp(acpStore.get())), run: toggleChanges },
+      { id: "view.files", title: "Browse files", section: "View", keywords: "files tree folder find file search code source explorer", when: () => workbench() && Boolean(filesOpenStore.get().open ?? activeLiveAcp(acpStore.get())), run: toggleFiles },
       { id: "view.settings", title: "Settings", section: "View", keys: "mod+,", keywords: "preferences notifications theme sign out", run: () => latest.current.settings() },
       // The web's Settings opens at Usage as the desk's does (`mako:settings`, `askSettingsSection`).
       { id: "view.usage", title: "Usage", section: "View", keys: "mod+u", hint: "What's left of each plan, and what agents spent", keywords: "limits plan quota left reset spend cost tokens", run: () => void openSettings("usage") },
       { id: "session.new", title: "New thread", section: "Session", keys: NEW_THREAD_KEYS, keywords: "start create", run: () => latest.current.newThread() },
       // The desk's own New Apex form (`ApexDialog`, mounted below), made on the Mac that runs Threads in its folder.
       { id: "apex.new", title: "New Apex", section: "Agent", hint: "A Thread that owns an area of work: its Fins, its plan and its rules", keywords: "lead orchestrate team owner area", run: () => openNewApex() },
-      { id: "session.focus-composer", title: "Focus the composer", section: "Session", keys: "mod+l", run: () => document.querySelector<HTMLTextAreaElement>("main textarea:not([readonly]):not([disabled])")?.focus() },
-      { id: "session.stop", title: "Stop the current turn", section: "Session", keys: "mod+escape", when: () => activeLiveAcp(acpStore.get())?.session.status === "running", run: () => void acp.cancel() },
+      { id: "session.focus-composer", title: "Focus the composer", section: "Session", keys: "mod+l", when: workbench, run: () => document.querySelector<HTMLTextAreaElement>("main textarea:not([readonly]):not([disabled])")?.focus() },
+      { id: "session.stop", title: "Stop the current turn", section: "Session", keys: "mod+escape", when: () => workbench() && activeLiveAcp(acpStore.get())?.session.status === "running", run: () => void acp.cancel() },
       { id: "thread.next", title: "Next thread", section: "Session", keys: "alt+arrowdown", run: step(1) },
       { id: "thread.previous", title: "Previous thread", section: "Session", keys: "alt+arrowup", run: step(-1) },
     ])
