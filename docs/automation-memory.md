@@ -9,8 +9,9 @@ The host still needs room to read a file and stage an edit. Each operation reads
 Under the profile's data folder, look in `automations/memory-v1/`. A filename is the lowercase SHA-256 digest
 of the UTF-8 bytes of `JSON.stringify([project, id])`, followed by `.md`. Use the project key from
 `automations/state.json`, or `user:` for a personal automation. The project key and automation ID define identity.
-Changing either starts a different notebook. Reusing the same pair resumes its notes. Turning off a schedule keeps
-the file. No agent supplies a path. The device and profile each have their own data folder, including when the same
+Turning off a schedule keeps the file. Deleting an automation, replacing its ID or detecting that it left the
+project file retires its notes under a unique name ending in `.retired.md`. Reusing an ID starts with fresh notes
+and a new standing Thread. Retired files remain in the same private folder for manual recovery. No agent supplies a path. The device and profile each have their own data folder, including when the same
 standing schedule runs on multiple devices.
 
 Edit the file in a text editor between runs. The host rereads it each time. Avoid saving from another program
@@ -20,8 +21,9 @@ the repository and schedule definition. Text a run reads becomes part of its mod
 
 ## Reading and editing from a run
 
-The `automation_run` tool uses the calling Thread's local run. If several active runs share an Apex, memory
-access fails instead of guessing which one to use. A short note appears fenced as untrusted data in the opening
+The `automation_run` tool requires the live Session and request of exactly one fired local run. A later turn,
+a finished run, a remote run or several active runs sharing an Apex cannot access notes. The host checks
+ownership again under the file lock, before publishing edits and before returning text. A short note appears fenced as untrusted data in the opening
 message when it fits. For a larger file, the message gives its length and directions for reading it.
 
 1. Call `{"action":"memory"}`. The answer includes `text`, `total`, `revision` and, when more remains, `next`.

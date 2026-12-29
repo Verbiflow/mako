@@ -188,6 +188,7 @@ export interface AutomationsDeps {
    */
   startThread(launch: AutomationLaunch): Promise<{ thread?: string; place?: string; conversation?: string; to?: AutomationRun["to"] }>
   externalTurn?(owner: string, key: string): { conversation: string; request: string } | undefined
+  activeRequest?(conversation: string, session: string): string | null
   threadOf(conversation: string, request: string, exact?: boolean): AutomationThreadReading
   stopThread(conversation: string, request?: string): Promise<void>
   runGate(project: string, command: string, timeoutMs: number): Promise<GateOutcome>
@@ -675,6 +676,7 @@ export class Automations {
     const definition = AutomationDefinitionSchema.parse(raw)
     const prior = await this.#definition(project, replaces ?? definition.id)
     const priorLocal = prior ? this.#local(project, prior) : this.#deps.store.local(project, replaces ?? definition.id)
+    if (!prior || (replaces && replaces !== definition.id)) await this.#deps.store.retireMemory(project, definition.id)
     const clean = prior !== undefined && isApproved(priorLocal, automationFingerprint(prior))
     await this.#write(project, (definitions) => {
       const without = definitions.filter((each) => each.id !== definition.id && each.id !== replaces)
@@ -683,8 +685,11 @@ export class Automations {
     })
     const store = this.#deps.store
     if (replaces && replaces !== definition.id) {
-      store.setLocal(project, definition.id, store.local(project, replaces))
-      store.forget(project, replaces)
+      const previous = store.local(project, replaces)
+      await store.forget(project, replaces)
+      const next = { ...previous }
+      delete next.memory
+      store.setLocal(project, definition.id, next)
     }
     const local = store.local(project, definition.id)
     const fingerprint = automationFingerprint(definition)
@@ -696,6 +701,7 @@ export class Automations {
     // A default Mako ships stays listed, so no later release turns it on again: off is how it goes.
     if (isUserAutomations(project) && (await this.#userFile()).shipped.has(id)) return this.setEnabled(project, id, false)
     const name = (await this.#definition(project, id))?.name ?? id
+    await this.#deps.store.retireMemory(project, id)
     await this.#write(project, (definitions) => definitions.filter((each) => each.id !== id))
     const decided = this.#decided({ ...this.#deps.store.local(project, id), enabled: false })
     this.#deps.store.setLocal(project, id, { ...decided, switched: { ...decided.switched!, gone: { name } } })
@@ -1133,6 +1139,7 @@ export class Automations {
   }
 
   async #runMemory(run: AutomationRun) {
+    if (run.cloud || (run.thread?.place && run.thread.place !== "here")) return undefined
     try {
       return await this.#deps.store.memory(run.project, run.automation, run.thread!.request, { action: "memory" })
     } catch (error) {
@@ -1140,7 +1147,7 @@ export class Automations {
     }
   }
 
-  async #startThread(project: string, definition: AutomationDefinition, run: AutomationRun, memory: AutomationMemoryPage | AutomationNotStartedError, offer?: AutomationOffer): Promise<AutomationRun> {
+  async #startThread(project: string, definition: AutomationDefinition, run: AutomationRun, memory: AutomationMemoryPage | AutomationNotStartedError | undefined, offer?: AutomationOffer): Promise<AutomationRun> {
     const thread = run.thread!
     try {
       const store = this.#deps.store
@@ -1170,6 +1177,7 @@ export class Automations {
         delete binding.prepared
         await store.save(true)
       }
+      if (!store.ownsMemory(run)) throw new AutomationNotStartedError("The automation was removed before its run started.")
       const started = await this.#deps.startThread({
         project,
         definition: offer && definition.thread === "new" && definition.to.startsWith("apex:")
@@ -1288,16 +1296,26 @@ export class Automations {
   }
 
   /** Only a local run can name its notes. A shared Apex can carry more than one run. */
-  async memory(conversation: string, input: AutomationRunInput): Promise<AutomationMemoryPage | { refused: string }> {
-    await this.start()
+  async memory(conversation: string, session: string, input: AutomationRunInput): Promise<(AutomationMemoryPage & { check(): void }) | { refused: string }> {
+    const request = this.#deps.activeRequest?.(conversation, session)
     const store = this.#deps.store
-    const active = store.runsOf(conversation)
-    if (active.length > 1) return { refused: "Several runs share this Thread. Memory needs a single run." }
-    const run = active[0] ?? store.runByConversation(conversation)
-    if (!run?.thread) return { refused: "Read and edit memory from the automation's own Thread." }
-    const page = await store.memory(run.project, run.automation, run.thread.request, input)
-    const gate = run.status === "fired" && input.action === "memory" && !input.offset ? run.gate?.context : undefined
-    return { ...page, ...(gate !== undefined && { gate }) }
+    const current = () => {
+      const runs = store.runsOf(conversation)
+      const run = runs.length === 1 ? runs[0] : undefined
+      if (!request || !run?.thread || run.cloud || (run.thread.place && run.thread.place !== "here")) return
+      if (run.thread.request !== request || this.#deps.activeRequest?.(conversation, session) !== request || !store.ownsMemory(run)) return
+      return run
+    }
+    const run = current()
+    if (!run || !request) return { refused: "Memory requires exactly one active local automation request in this Thread." }
+    const check = () => {
+      const now = current()
+      if (!now || run.project !== now.project || run.automation !== now.automation || run.occurrence !== now.occurrence) throw new Error("This automation request is no longer current.")
+    }
+    const page = await store.memory(run.project, run.automation, request, input, check)
+    check()
+    const gate = input.action === "memory" && !input.offset ? run.gate?.context : undefined
+    return { ...page, ...(gate !== undefined && { gate }), check }
   }
 
   /**
@@ -1431,6 +1449,7 @@ export class Automations {
       for (const id of store.ids(project)) {
         const local = store.local(project, id)
         if (present.has(id) || (!local.enabled && local.approved === undefined)) continue
+        await store.retireMemory(project, id)
         store.setLocal(project, id, { enabled: false, failures: 0, ...(local.switched?.gone && { switched: local.switched }) })
         this.#dropQueued(project, id, "It left the project's file.")
         hostLog("automations", "an automation left its file; what this Mac kept of it is cleared", { automation: id })
@@ -1653,6 +1672,7 @@ export class Automations {
         hostWarn("automations", "a cut-short run wasn't started again: its definition isn't the approved one now", { automation: run.automation, occurrence: run.occurrence })
         continue
       }
+      if (!this.#deps.store.ownsMemory(run)) continue
       const standing = definition.thread === "standing"
       if (!standing && definition.to.startsWith("apex:")) continue
       if (standing && this.#deps.store.standing(run.project, run.automation, standingKey(run.project, run.automation)).prepared !== run.thread.request) continue
@@ -1809,6 +1829,7 @@ export class Automations {
       return
     }
     const after = AutomationDefinitionSchema.parse(proposal.after)
+    if (proposal.change === "create") await this.#deps.store.retireMemory(project, automation)
     await this.#write(project, (definitions) => {
       const at = definitions.findIndex((each) => each.id === automation)
       return at < 0 ? [...definitions, after] : definitions.map((each) => (each.id === automation ? after : each))

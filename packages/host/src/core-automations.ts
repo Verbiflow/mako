@@ -114,6 +114,7 @@ export function openAutomations({ config, fixtureDesk, automationsFolder, automa
     legacyLaunches: join(environment.dataRoot, "automation-launches"),
     startThread: (launch) => startAutomationThread(launch),
     externalTurn: (owner, key) => late.conversations?.automationRoutes?.externalTurn(owner, key),
+    activeRequest: (conversation, session) => config.machineAgentFd === undefined && threads.store?.journalPlacement(conversation)?.session === session ? live.activeRequest(conversation) : null,
     threadOf: (conversation, request, exact) => automationThreadOf(conversation, request, exact),
     stopThread: async (conversation, request) => {
       if (!request) return live.cancel(conversation)
