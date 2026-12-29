@@ -1,7 +1,6 @@
 import { createHash, randomUUID } from "node:crypto"
 import { createReadStream } from "node:fs"
 import {
-  copyFile,
   link,
   lstat,
   mkdir,
@@ -168,7 +167,7 @@ export async function persistThreadAttachments(
       await mkdir(root, { recursive: true })
       temporary = join(root, `${randomUUID()}.tmp`)
       if (input.kind === "file") {
-        await copyFile(input.path, temporary)
+        await cloneFile(input.path, temporary)
         // The original may change between hashing and copying. Address the bytes
         // actually retained, and never substitute new bytes for a historical image.
         digest = await fileDigest(temporary)

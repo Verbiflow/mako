@@ -3,6 +3,8 @@ import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 
 import { ArrowDownIcon, CheckIcon, ClipboardCopyIcon, DownloadIcon, FileIcon, LayersIcon, XIcon } from "lucide-react"
 import { toast } from "sonner"
 import { z } from "zod"
+import { useShareExpiry } from "@/components/share/use-share-expiry"
+import { sharedOutputPath, type SharedOutput } from "@mako/protocol/shares"
 import type { RunArtifact } from "@mako/protocol/run-artifacts"
 import { AcpPanel } from "@/components/viewer/acp-panel"
 import { ConversationSkeleton } from "@/components/viewer/conversation-skeleton"
@@ -319,11 +321,24 @@ export function ShareSignIn({ why, message }: { why: "signIn" | "other"; message
       <MakoMark className="size-8 opacity-60" />
       <p className="text-title font-medium text-foreground">{message}</p>
       <p className="max-w-[340px] text-ui text-muted-foreground">
-        {why === "signIn" ? "It's shared with the people its owner named. Sign in to Mako with your email address to watch it." : "It's shared with the people its owner named, and you're signed in as someone else."}
+        {why === "signIn" ? "It's shared with the people its owner named. Sign in to Mako with your email address to open it." : "It's shared with the people its owner named, and you're signed in as someone else."}
       </p>
       <button type="button" className="web-button" onClick={() => void (why === "signIn" ? signIn() : signOutFirst())}>
         {why === "signIn" ? "Sign in" : "Sign in as someone else"}
       </button>
     </div>
+  )
+}
+
+export function OutputViewer({ output, token }: { output: SharedOutput; token: string }) {
+  const expired = useShareExpiry(output.expiresAt)
+  return (
+    <main className="flex min-h-dvh flex-col items-center justify-center gap-3 bg-shell px-6 text-center text-foreground">
+      <MakoMark className="size-8 opacity-60" />
+      <h1 className="max-w-full text-title font-medium [overflow-wrap:anywhere]">{output.file}</h1>
+      <p className="text-ui text-muted-foreground">Version {output.revision} · {output.bytes.toLocaleString()} bytes</p>
+      <p className="text-ui text-muted-foreground">{expired ? "Expired" : "Expires"} {new Date(output.expiresAt).toLocaleString()}</p>
+      {!expired && <a className="web-button" download href={sharedOutputPath(token)}>Download file</a>}
+    </main>
   )
 }

@@ -7,7 +7,7 @@ import { PrincipalIdSchema, SessionIdSchema } from "@mako/host/contracts/thread-
 import { continueTurnPrompt } from "@mako/host/contracts/turn-continuation"
 import type { Entry } from "@mako/sessions/entries"
 import { headingInto } from "../src/components/transcript/navigator-aim"
-import { navigatorPrompts, navigatorRows } from "../src/components/transcript/navigator-prompts"
+import { navigatorPrompts, navigatorRows, pendingPrompts, navigatorWords } from "../src/components/transcript/navigator-prompts"
 import { projectLive } from "../src/state/live-projection"
 import { snapshotPromptIndex } from "@mako/host/contracts/prompt-index"
 import { arrayBlocks } from "@mako/host/contracts/history-pages"
@@ -168,4 +168,26 @@ assert.equal(headingInto({ x: 110, y: 240 }, { x: 110, y: 226 }, card), false, "
 assert.equal(headingInto({ x: 110, y: 240 }, { x: 112, y: 238 }, card), false, "away from the card reads the next tick")
 assert.equal(headingInto({ x: 110, y: 240 }, { x: 109, y: 200 }, card), false, "a move past the card's top corner is not on its way")
 assert.equal(headingInto({ x: 99, y: 240 }, { x: 98, y: 240 }, card), false, "a pointer already over the card is not heading for it")
+
+// A Fin-heavy Thread can open a page without one question. The snapshot already names dispatched requests
+// in transcript order, even if the index with their exact cursors is still out.
+const history = [
+  ...Array.from({ length: 60 }, (_, i) => request(String(i), { text: `Question ${i}` })),
+  ...Array.from({ length: 471 }, (_, i) => request(`fin-${i}`, { actor: agent, text: report })),
+]
+const earlierIds = history.slice(0, -26).map(r => r.id)
+const byId = new Map(history.map(r => [r.id, r]))
+const pending = pendingPrompts([...earlierIds, "0"], id => byId.get(id))
+const finTail = navigatorPrompts([], promptAuthors(history), pending)
+assert.equal(finTail.prompts.length, 60)
+assert.equal(finTail.active(null), "acp-request-59")
+assert.equal(navigatorWords(finTail.prompts[0]!), "Question 0")
+assert.equal(finTail.prompts[0]!.indexed, undefined)
+assert.equal(navigatorPrompts([], undefined, pending).prompts.length, 60)
+
+const firstLoaded = project([user("59", "Question 59")])
+const mixedPage = navigatorPrompts(firstLoaded, promptAuthors(history), pending)
+assert.deepEqual(ticks(mixedPage), ticks(finTail))
+assert.equal(mixedPage.prompts.at(-1)?.exchange, firstLoaded[0])
+assert.equal(mixedPage.adjacent("acp-request-59", -1), "acp-request-58")
 console.log("Prompt authors, attached context, folded words, jumps, paging, released turns, the prompt index and the card's aim passed.")

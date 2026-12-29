@@ -41,6 +41,11 @@ Native-store threads and live ACP/app-server sessions all project into `ChatMess
 Provider-specific headers, permissions, and modes may wrap that timeline; they
 must not introduce another transcript renderer.
 
+Later reads, inputs and stops fold into the row that started the work, in transcript order.
+The live step can show a read on its own, using the current command or agent name.
+`background-work.ts` reuses the previous links only while those labels, list calls,
+folded actions, handles and roster entries still agree, even if the call counts stay the same.
+
 `src/lib/exchanges.ts` folds messages into one question plus everything the
 agent did to answer it. Two things depend on that grouping and both were wrong
 before it existed: **copy belongs to the whole answer**, not to each fragment
@@ -91,15 +96,22 @@ since, yielding the host loop every 256. On 2,600 turns the first read took 6.5 
 forks and long prompts). The answer is serialized once (`boundedJson`), not walked value by value.
 
 A window reads the index when its window has earlier history (`wantPromptIndex`, `src/state/prompt-index.ts`) and
-reads it again when its start moves past what it holds or its conversation's epoch changes. A read that failed waits
-5 s before the next demand asks again. One refused while this computer reads the account's list again
+reads it again when its start moves past what it holds or its conversation's epoch changes. While the index is on its way, the
+navigator fills gaps from the page's `earlierRequests` in journal order. Only requests with a turn before the page
+count. The same author and message rules exclude Fin reports and service turns. Native prompts with no request appear
+when the index arrives. The navigator keeps both the questions it knows and the reader's selection through a
+failed index read. The mounted transcript asks again after 5 s even when nobody scrolls
+(`src/components/transcript/use-prompt-index.ts`). A different selection, Thread or owner cancels the jump.
+A new owner can supply its own index immediately. Late answers from the old owner are ignored. If the index
+locates the selected question but its page fails to load, Retry asks for that page again.
+One refused while this computer reads the account's list again
 (`UNREPAIRED_READ`) is asked again once the host says it can (`whenReadAgain`) and the window holds a view of the
 conversation again, one wait a conversation however often it's refused meanwhile. The index's whole words
 come on demand (`{kind: "prompt", at}`), for Copy. A Thread on another device or in the cloud answers both reads
 through the same forwarding as its pages (`scripts/test-live-history-transport.ts` reads them through a peer host,
 `scripts/test-peer-history-progress.ts` from an offline device's copy).
 
-The navigator draws a tick per question, and past one row a question (a row is at least 4 px), neighbouring
+The navigator draws a tick from the first question onward, and past one row a question (a row is at least 4 px), neighbouring
 questions share a row whose flyout lists them, with the days they span once at its head. Hovering a tick reads its
 question back without moving the view: its first lines, when it was sent, its files, and a Copy of its whole words
 (read from the owner when only the head is held). The flyout opens level with its tick, measured from where the
@@ -111,7 +123,9 @@ copies the question under focus and Escape closes the flyout. Clicking a questio
 back to it in one read (`loadLiveHistoryTo`), the tick pulsing while it loads, and lands on it as any jump does; a
 jump closes the flyout, and the question it lands on is outlined for a moment (`data-landed`, a still outline with
 reduced motion). `?mock&app=long-thread` is a 2,400-question Thread read a page at a time through the same contract
-functions, `&questions=24` a short one; `&repairing`, `&release` and `window.longScene` refuse its reads as a repair
+functions, `&questions=24` a short one.
+Add `&questions=531&reports=471` for 60 questions followed by enough Fin reports to push every question off the newest page.
+`&repairing`, `&release` and `window.longScene` refuse its reads as a repair
 does and let go of its turns (`docs/development.md`, "Working on the UI").
 
 Words written for the agent never reach the person as markup. Harnesses and
@@ -241,8 +255,20 @@ markup links: it follows names from the page to its stylesheets, scripts and
 modules, JSON and glTF files, and from each to what it names in turn, keeping
 those that are files of the page's folder, at most 200 and 50 MB. A name in a
 script is looked for beside the page, where `fetch` resolves it, and beside the
-script, where `import` does. A page kept by an older build keeps the copy it
-had, since its original folder may have changed since.
+script, where `import` does. Only files up to 2 MiB are scanned for links.
+The snapshot skips missing files, links through symlinks, hard-linked assets,
+hidden and sensitive names, and paths that cannot travel across devices.
+
+The entry's `digest` still verifies the HTML alone. A new `show` also records
+`pageDigest`, the SHA-256 of the JSON pair of the portable entry name and a
+list sorted by relative path. Each row contains the slash-separated path,
+SHA-256 and byte count of one file, including the entry. Unsafe entry names
+become `index.html`. The host publishes the folder in one rename. An edit to
+an imported stylesheet or a missing picture changes the page version even
+when the HTML is unchanged. Identical copies reuse one folder across source
+locations. A saved page must still match its full manifest before the host
+grants it or restores it. Older records can still find their original folder
+by HTML digest and source path.
 A name below the page's folder may be a link elsewhere in the Thread's folder
 the page was read in (`lib -> ../shared/lib`, the grant's `root`), never
 outside it and never to a hidden file. A window loads the page on its own

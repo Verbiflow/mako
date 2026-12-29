@@ -58,7 +58,8 @@ try {
     if (!askWaiting || device !== "studio" || ask !== "ask-1") return false
     askEnds.push(onEnd)
     return true
-  }, watchCheck: async (_conversation, _tier, onEnd) => {
+  }, watchCheck: async (_conversation, _tier, onEnd, _signal, item) => {
+    item.startedAt ??= now()
     if (!checkRunning) return false
     checkEnds.push(onEnd)
     return true
@@ -117,12 +118,25 @@ try {
   assert.ok(keyless.wait)
   await world.agents.turnWait(apex.caller, { action: "cancel" })
 
+  // Retrying a cancelled wait must not promise another wake or replace a later wait.
+  const cancelledInput = { description: "Cancelled timer", seconds: 30, clientKey: "cancelled-timer" }
+  const cancelledTimer = armed(await world.agents.turnWait(apex.caller, cancelledInput))
+  await world.agents.turnWait(apex.caller, { action: "cancel" })
+
   // A time: the Thread is woken when it comes.
   armed(await world.agents.turnWait(apex.caller, { description: "Checking the deploy in a minute", seconds: 60, clientKey: "minute" }))
+  const retry = await world.agents.turnWait(apex.caller, cancelledInput)
+  assert.deepEqual(retry, { outcome: "cancelled", wait: cancelledTimer.wait })
+  assert.equal(world.store.armedTurnWaitOf(apex.conversation)?.description, "Checking the deploy in a minute")
   offset += 61_000
   world.agents.turnWaits.check()
   await world.settle(300)
   assert.ok(apexTexts.some((text) => text.startsWith("Mako: the time you waited for has come: \"Checking the deploy in a minute\"")), JSON.stringify(apexTexts.slice(-2)))
+
+  const elapsed = await world.agents.turnWait(apex.caller, { description: "Checking the deploy in a minute", seconds: 60, clientKey: "minute" })
+  assert.ok("outcome" in elapsed && elapsed.outcome === "already-done", JSON.stringify(elapsed))
+  assert.match(elapsed.next, /continue/i)
+  assert.equal(world.store.armedTurnWaitOf(apex.conversation), undefined)
 
   // A pull request: merged already is never for checks, done already for a merge; open is read until its outcome.
   pull = { ...pull!, state: "merged" }
@@ -268,7 +282,7 @@ try {
   // The person's answer on a device: no such ask waiting is never; one waiting is heard once answered, and a restart
   // reads it again.
   const noAsk = await world.agents.turnWait(apex.caller, { description: "Waiting for the person on studio", on: [{ device: "studio", ask: "ask-1" }], clientKey: "no-ask" })
-  assert.ok("refused" in noAsk && noAsk.refused === "never" && /make the call again/.test(noAsk.why), JSON.stringify(noAsk))
+  assert.ok("refused" in noAsk && noAsk.refused === "never" && /Verify the outcome/.test(noAsk.why), JSON.stringify(noAsk))
   askWaiting = true
   armed(await world.agents.turnWait(apex.caller, { description: "Waiting for the person on studio", on: [{ device: "studio", ask: "ask-1" }], clientKey: "ask" }))
   await world.restart()
@@ -280,7 +294,7 @@ try {
 
   // An app check: none running is never; one running is heard as it ends, and a restart watches it again.
   const noCheck = await world.agents.turnWait(apex.caller, { description: "Waiting for the quick check", on: [{ check: "quick" }], clientKey: "no-check" })
-  assert.ok("refused" in noCheck && noCheck.refused === "never", JSON.stringify(noCheck))
+  assert.ok("refused" in noCheck && noCheck.refused === "never" && noCheck.why.includes('app_check {"tier":"quick"}'), JSON.stringify(noCheck))
   checkRunning = true
   armed(await world.agents.turnWait(apex.caller, { description: "Waiting for the quick check", on: [{ check: "quick" }], clientKey: "check" }))
   assert.equal(checkEnds.length, 1)

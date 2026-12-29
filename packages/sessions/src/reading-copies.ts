@@ -10,7 +10,7 @@ import { NativeStores } from "./read-only-sqlite.js"
 import { inSlices, SLICE_MS } from "./slices.js"
 import { RecordStore, type CaptureHeads } from "./record-store.js"
 import { statRecord } from "./record-files.js"
-import { placeCopy, writeCopy, type WrittenCopy } from "./copy-writes.js"
+import { copyIdentity, placeCopy, writeCopy, type WrittenCopy } from "./copy-writes.js"
 import type { RecordRemote, RecordsLink } from "./record-sync.js"
 import { namedWork, type WorkUnderWay } from "./loop-watch.js"
 import { HistoryLane, HISTORY_PACE, ScopedUploads, uploadRemote, type SyncScope, type UploadsStatus } from "./scoped-uploads.js"
@@ -40,7 +40,7 @@ export { COPY_FORMAT, CopyHeaderSchema, CopyPageSchema, parseCopy, type CopyHead
 export { FolderCopyStore } from "./folder-copy-store.js"
 
 /** How the catalog reads a Session as Mako draws it, decoding only when its view is out of date: what a copy reads of it. */
-type CopySource = { view: Pick<SessionView, "total" | "translator" | "json">; ref: ThreadRef; release?: (() => void) | undefined }
+type CopySource = { view: Pick<SessionView, "total" | "translator" | "json" | "copyPrefix">; ref: ThreadRef; release?: (() => void) | undefined }
 export type CopyViews = {
   view(path: string): Promise<CopySource | null>
   stamp(path: string): string | null
@@ -53,20 +53,17 @@ const BUSY_EVERY_MS = 1_000
 /** And one at rest since before today, after it last went. */
 const REST_EVERY_MS = 60_000
 /**
- * Any copy waits this long for each MiB its last one held, whatever its tier: each copy was written and captured whole,
- * about 4 ms of work a MiB (now about 0.7 ms where it only grew, none of it digesting it whole: `writeCopy`), so a 146 MB Session at work goes about every 15 s at under a twentieth of a core. Writing
- * no longer holds the catalog's thread (`COPY_SLICE_ENTRIES`); this paces only the work. It was 2 s a MiB while a
- * copy was written in one go, which held the thread 1 to 7 s, timed out the sync status, and put a large Session's
- * copy five minutes behind.
+ * Pace the bytes a refresh read. An immutable prefix skipped on the last busy refresh costs no reads.
+ * A cold write, a restart or a copy at rest pays for its full size.
  */
 const MS_PER_MIB = 100
 /**
- * The share of a core every copy at work takes together, at the most: each Session's next copy waits its last copy's
- * time, times the Sessions at work, over this share. A copy of a Fin's transcript cost its whole decode, about 4.6 ms a
+ * The target share of a core for busy refreshes together. Each waits its previous refresh's CPU time,
+ * times the Sessions at work, over this share. A copy of a Fin's transcript cost its whole decode, about 4.6 ms a
  * MiB, not the 0.7 ms its write does, while a decode started again only where a turn began (its harness writes one
  * long turn); paced by size alone, each Session at work took a twentieth of a core, and ten Fins at work kept the sync
  * daemon at 46% of a core and reading 11 MB/s. A decoder that marks points inside a turn makes the decode cost the
- * lines since the last copy, and the copy's read-out of its view the most of what is left. A copy is what another device reads while this one is off; one that's
+ * lines since the last copy, and the writer can skip entries in the first unchanged file. A copy is what another device reads while this one is off; one that's
  * online is read live, so a busy copy a few seconds further behind is never what a reader sees.
  */
 const COPIES_SHARE = 0.05
@@ -135,16 +132,41 @@ export async function readCopyHeader(file: string): Promise<CopyHeader | null> {
   }
 }
 
-/** A copy as last written: its stamp and time, its size, and how long writing it took, when this process wrote it. */
-type Copied = { stamp: string; at: number; bytes: number; workMs?: number }
+// Count worker threads too. Other daemon work running alongside a refresh makes this conservative,
+// while time descheduled or waiting on disk no longer counts as a busy core.
+function processCpuMs(): number {
+  const { user, system } = process.cpuUsage()
+  return (user + system) / 1_000
+}
+
+function sizeInterval(bytes: number): number {
+  return (bytes / (1024 * 1024)) * MS_PER_MIB
+}
+
+/** The busy interval is for one Session. The number sharing it can change between looks. */
+type Copied = {
+  display?: Wanted["display"]
+  stamp: string
+  at: number
+  bytes: number
+  busyIntervalMs?: number
+  prefix?: { id: string; entries: number; bytes: number; identity: string }
+  busyBytes?: number
+}
 type Wanted = SyncScope["sessions"][number]
 const keyOf = (session: { harness: string; nativeId: string }) => `${session.harness}\n${session.nativeId}`
+
+// A legacy file has no placement to contradict. Leave it until its records change.
+function moved(copied: Copied, session: Pick<Wanted, "display">): boolean {
+  return !!copied.display && !!session.display && (copied.display.tag !== session.display.tag || copied.display.session !== session.display.session)
+}
 
 export class ReadingCopies {
   readonly #folder: string
   readonly #views: CopyViews
   readonly #log: (level: "info" | "warn", message: string, fields: Record<string, string | number>) => void
   readonly #now: () => number
+  readonly #cpuMs: () => number
   readonly #remote: (link: LinkCredential) => RecordRemote
   /** Asks the host for this link renewed (`LinkCredential`). */
   readonly #linkDue: (() => void) | undefined
@@ -185,7 +207,7 @@ export class ReadingCopies {
     folder: string,
     views: CopyViews,
     log: (level: "info" | "warn", message: string, fields: Record<string, string | number>) => void,
-    options: { now?: () => number; remote?: (link: LinkCredential) => RecordRemote; work?: WorkUnderWay; budget?: UploadBudget; history?: HistoryLane; linkDue?: () => void } = {}
+    options: { now?: () => number; cpuMs?: () => number; remote?: (link: LinkCredential) => RecordRemote; work?: WorkUnderWay; budget?: UploadBudget; history?: HistoryLane; linkDue?: () => void } = {}
   ) {
     this.#work = options.work
     this.#linkDue = options.linkDue
@@ -195,6 +217,7 @@ export class ReadingCopies {
     this.#views = views
     this.#log = log
     this.#now = options.now ?? Date.now
+    this.#cpuMs = options.cpuMs ?? processCpuMs
     this.#remote = options.remote ?? uploadRemote
   }
 
@@ -307,7 +330,7 @@ export class ReadingCopies {
   current(session: Wanted): boolean {
     const records = this.#views.stamp(session.path)
     const copied = this.#copied.get(keyOf(session))
-    return !records || !copied || copied.stamp === `${records}\n${this.#views.translator(session.harness)}`
+    return !records || !copied || !moved(copied, session) && copied.stamp === `${records}\n${this.#views.translator(session.harness)}`
   }
 
   /**
@@ -444,17 +467,17 @@ export class ReadingCopies {
       const stamp = `${records}\n${this.#views.translator(session.harness)}`
       const file = copyFile(this.#folder, session.harness, session.nativeId)
       const copied = this.#copied.get(key) ?? (await this.#fromFile(session, file))
-      if (copied?.stamp === stamp) continue
+      if (copied?.stamp === stamp && !moved(copied, session)) continue
       const now = this.#now()
       // One at work, or worked in today, goes again within seconds of a change: a turn that just ended is the one another
       // device opens next. Older ones changing again wait a minute. A large one, either way, as its size allows, and every
       // one at work as their copies' time allows together (`COPIES_SHARE`).
       const every = Math.max(
         session.busy || session.tier === "day" ? BUSY_EVERY_MS : REST_EVERY_MS,
-        ((copied?.bytes ?? 0) / (1024 * 1024)) * MS_PER_MIB,
-        session.busy ? ((copied?.workMs ?? 0) * busy) / COPIES_SHARE : 0
+        sizeInterval((session.busy ? copied?.busyBytes : undefined) ?? copied?.bytes ?? 0),
+        session.busy ? (copied?.busyIntervalMs ?? 0) * busy : 0
       )
-      if (copied && now - copied.at < every) {
+      if (copied && !moved(copied, session) && now - copied.at < every) {
         // Changed before its turn: it goes once its turn comes, not at the next look over the scope.
         this.#waiting.set(key, copied.at + every)
         continue
@@ -515,25 +538,30 @@ export class ReadingCopies {
     const header = await readCopyHeader(file)
     if (!header || header.harness !== session.harness || header.nativeId !== session.nativeId) return undefined
     const bytes = (await stat(file).catch(() => null))?.size ?? 0
-    const copied = { stamp: header.stamp, at: header.at, bytes }
+    const copied = { display: header.display, stamp: header.stamp, at: header.at, bytes }
     this.#copied.set(keyOf(session), copied)
     return copied
   }
 
-  async #copy(session: Pick<Wanted, "harness" | "nativeId" | "path">, key: string, file: string, stamp: string, signal?: AbortSignal): Promise<void> {
+  async #copy(session: Pick<Wanted, "harness" | "nativeId" | "path" | "display">, key: string, file: string, stamp: string, signal?: AbortSignal): Promise<void> {
     const uploads = this.#uploads
-    const stopped = () => this.#stopped || !uploads || this.#uploads !== uploads ||
-      (signal ? signal.aborted : uploads.wanted(key)?.path !== session.path)
+    const stopped = () => {
+      if (this.#stopped || !uploads || this.#uploads !== uploads) return true
+      if (signal) return signal.aborted
+      const wanted = uploads.wanted(key)
+      return wanted?.path !== session.path || wanted.display?.tag !== session.display?.tag || wanted.display?.session !== session.display?.session
+    }
     while (this.#drawing.has(key)) await this.#drawing.get(key)
-    if (stopped() || this.#copied.get(key)?.stamp === stamp) return
-    const began = this.#now()
+    const copied = this.#copied.get(key)
+    if (stopped() || copied?.stamp === stamp && !moved(copied, session)) return
+    const cpuBefore = this.#cpuMs()
     const draw = async () => {
       await mkdir(dirname(file), { recursive: true })
       if (stopped()) return
       const served = await this.#views.view(session.path)
       if (!served) return
       try {
-        if (!stopped()) await this.#write(session, key, file, stamp, served, stopped, began)
+        if (!stopped()) await this.#write(session, key, file, stamp, served, stopped, cpuBefore)
       } finally {
         served.release?.()
       }
@@ -544,9 +572,9 @@ export class ReadingCopies {
     if (!signal && !stopped() && this.#copied.get(key)?.stamp === stamp) uploads?.look()
   }
 
-  async #write(session: Pick<Wanted, "harness" | "nativeId">, key: string, file: string, stamp: string, { view, ref }: CopySource, stopped: () => boolean, began: number): Promise<void> {
+  async #write(session: Pick<Wanted, "harness" | "nativeId" | "display">, key: string, file: string, stamp: string, { view, ref }: CopySource, stopped: () => boolean, cpuBefore: number): Promise<void> {
     if (ref.harness !== session.harness || ref.nativeId !== session.nativeId || ref.archived || ref.nativeArchived || ref.copyOnly) return
-    const header: CopyHeader = { copy: COPY_FORMAT, harness: session.harness, nativeId: session.nativeId, translator: view.translator, total: view.total, stamp, at: this.#now() }
+    const header: CopyHeader = { display: session.display, copy: COPY_FORMAT, harness: session.harness, nativeId: session.nativeId, translator: view.translator, total: view.total, stamp, at: this.#now() }
     if (ref.title) header.title = ref.title
     if (ref.cwd) header.cwd = ref.cwd
     if (ref.model) header.model = ref.model
@@ -555,13 +583,24 @@ export class ReadingCopies {
     // A slice of entries at a time, as the view keeps them, the thread free between slices: a 146 MB copy written in
     // one go held it 1 to 7 s. The source stays open through the last slice even if a newer view replaces it.
     const frames = this.#frames
-    const slices = async function* () {
-      for (let start = 0; start < header.total; start += COPY_SLICE_ENTRIES) {
+    const prefix = view.copyPrefix
+    // An interrupted write mustn't leave an offset for a later attempt, even on a coarse file clock.
+    const copied = this.#copied.get(key)
+    const prior = copied?.prefix
+    if (copied) delete copied.prefix
+    const same = prior && prefix?.id === prior.id && prefix.entries >= prior.entries ? prior : undefined
+    let skipped = 0
+    let prefixBytes = 0
+    const slices = async function* (offset = 0) {
+      for (let start = offset; start < header.total; start += COPY_SLICE_ENTRIES) {
         const end = Math.min(header.total, start + COPY_SLICE_ENTRIES)
         const lines = await view.json(start, end, frames)
         if (lines.length !== end - start) throw new Error("A page of the Session was incomplete.")
         // Stopping ends the write before its head goes: one written in place keeps the head before, out of date.
         if (stopped()) throw new Error("stopped")
+        if (prefix) {
+          for (let i = start; i < Math.min(end, prefix.entries); i++) prefixBytes += lines[i - start]!.byteLength + NEWLINE.length
+        }
         yield lines.flatMap((line) => [line, NEWLINE])
       }
       if (stopped()) throw new Error("stopped")
@@ -570,7 +609,14 @@ export class ReadingCopies {
     const uncaptured = uncapturedMark(file)
     await writeFile(uncaptured, "")
     try {
-      written = await writeCopy(file, temporary, JSON.stringify(header), slices())
+      written = await writeCopy(file, temporary, JSON.stringify(header), slices(), same && {
+        identity: same.identity, bytes: same.bytes,
+        tail: () => {
+          skipped = same.bytes
+          prefixBytes = same.bytes
+          return slices(same.entries)
+        },
+      })
     } catch (error) {
       await rm(temporary, { force: true })
       if (stopped()) return
@@ -582,14 +628,22 @@ export class ReadingCopies {
       return
     }
     await placeCopy(file, temporary, written)
+    const identity = prefix && copyIdentity(await stat(file, { bigint: true }))
     const root = join(this.#folder, "files")
     const is = written.kept ? await statRecord(file) : null
     const rewritten = written.kept && is ? { path: file, ...written.kept, is } : undefined
     if (stopped()) return
-    await this.#open().capture({ harness: session.harness, nativeId: session.nativeId, home: root, records: { roots: [{ name: "copy", path: root }], files: [file], databases: [] }, ...rewritten && { rewritten } })
+    await this.#open().capture({ display: session.display, harness: session.harness, nativeId: session.nativeId, home: root, records: { roots: [{ name: "copy", path: root }], files: [file], databases: [] }, ...rewritten && { rewritten } })
     await rm(uncaptured, { force: true })
-    // The whole copy's time, its view's decode first: what the Session's next copy waits by (`COPIES_SHARE`).
-    this.#copied.set(key, { stamp, at: header.at, bytes: written.bytes, workMs: Math.max(0, this.#now() - began) })
+    // Creating the view and capturing every chunk can take tens of seconds. Charging that as a recurring
+    // cost left changes arriving during creation waiting many minutes. For the first refresh only, cap the
+    // interval per busy Session by size. Every refresh then pays its full measured cost, even a slow one.
+    const measured = Math.max(0, this.#cpuMs() - cpuBefore) / COPIES_SHARE
+    const busyIntervalMs = this.#copied.has(key) ? measured : Math.min(measured, Math.max(BUSY_EVERY_MS, sizeInterval(written.bytes)))
+    this.#copied.set(key, {
+      display: header.display, stamp, at: header.at, bytes: written.bytes, busyIntervalMs, busyBytes: written.bytes - skipped,
+      ...prefix && identity && { prefix: { ...prefix, identity, bytes: prefixBytes } },
+    })
   }
 }
 
@@ -628,25 +682,25 @@ export class ReceivedCopies {
   }
 
   /** A page of it, newest first (`ThreadPage`'s paging): entries ending before `before`. */
-  async page(link: RecordsLink, harness: string, nativeId: string, before: number | undefined, limit: number): Promise<CopyPage | null> {
-    const copy = await this.#copy(link, harness, nativeId)
+  async page(link: RecordsLink, harness: string, nativeId: string, before: number | undefined, limit: number, minimum?: number): Promise<CopyPage | null> {
+    const copy = await this.#copy(link, harness, nativeId, before === undefined ? minimum : undefined)
     if (!copy) return null
     const page = await copy.page(before, limit)
     void copy.fill()
-    return page
+    return { ...page, through: copy.manifest.through }
   }
 
   close(): void {
     this.#frames.close()
   }
 
-  #copy(link: RecordsLink, harness: string, nativeId: string): Promise<HeldCopy | null> {
+  #copy(link: RecordsLink, harness: string, nativeId: string, minimum?: number): Promise<HeldCopy | null> {
     const held = this.#links.get(link.id)
     if (held) held.holder.current = link
     else {
       const holder = { current: link }
       this.#links.set(link.id, { holder, remote: this.#remote(holder) })
     }
-    return this.#reader.open(link.id, harness, nativeId)
+    return this.#reader.open(link.id, harness, nativeId, { minimum })
   }
 }

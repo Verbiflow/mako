@@ -2,7 +2,7 @@ import { promptDelivery, type PendingPrompt } from "@/state/prompt-delivery"
 import type { AcpConversation } from "@/state/acp-state"
 import type { LiveSnapshot, ChatMessage } from "@/lib/types"
 import { entriesToMessages, type PlanStep } from "@/lib/entry-messages"
-import { reconcileMessages } from "@/lib/reconcile"
+import { reconcileMessages, sameExact } from "@/lib/reconcile"
 import { foldTools } from "@/lib/tools"
 import { regroupedExchanges, toExchanges, type Exchange } from "@/lib/exchanges"
 import { changedEntryStart, isTurnStart } from "@mako/sessions/live-content"
@@ -43,12 +43,14 @@ export function projectLive(
 ): LiveProjection {
   const held = previous && cache.get(previous)
   if (previous && held && canProjectTail(held, snapshot, pendingPrompts)) {
-    // Only what the tail's own messages don't say moved (a request's status, the outbox): the same projection, held
-    // as of this input so the next one is weighed against it.
-    if (snapshot.blocks === held.input.blocks && snapshot.session.status === held.input.session.status) {
-      if (held.input.requests !== snapshot.requests || held.pending !== pendingPrompts)
-        cache.set(previous, { ...held, input: { ...snapshot, session: { ...snapshot.session } }, pending: pendingPrompts })
-      return previous
+    if (snapshot.session.status === held.input.session.status) {
+      // Request and outbox changes alone can leave the drawing untouched. Remember the latest input either way.
+      const continued = snapshot.blocks === held.input.blocks ? previous : continuedReply(previous, held, snapshot)
+      if (continued) {
+        if (continued !== previous || held.input.requests !== snapshot.requests || held.pending !== pendingPrompts)
+          cache.set(continued, { ...held, input: { ...snapshot, session: { ...snapshot.session } }, pending: pendingPrompts })
+        return continued
+      }
     }
     const live = entriesToMessages(snapshot.blocks, {
       kind: "live",
@@ -154,6 +156,44 @@ export function projectLive(
   }
   remember(result, snapshot, pendingPrompts, Boolean(starting), live.starts)
   return result
+}
+
+/**
+ * A long turn can hold hundreds of calls. When only the final text and its stream frames change, the same
+ * assistant message ends in the same block. Keep its calls and plan, but let grouping read the new words as usual.
+ */
+function continuedReply(previous: LiveProjection, held: ProjectionCache, input: ProjectionInput): LiveProjection | undefined {
+  const last = input.blocks.length - 1
+  const next = input.blocks[last]
+  const before = held.input.blocks[last]
+  if (
+    next?.type !== "text" || before?.type !== "text" || next.text === before.text ||
+    held.input.blocks.length !== input.blocks.length ||
+    last < held.cursor.start || changedEntryStart(held.input.blocks, input.blocks) !== last ||
+    !sameExact({ ...before, text: next.text, stream: next.stream }, { ...next, stream: next.stream })
+  ) return undefined
+  const reply = previous.messages.at(-1)
+  const block = reply?.blocks.at(-1)
+  if (reply?.role !== "assistant" || block?.type !== "text" || block.text !== before.text) return undefined
+  const updated = { ...reply, blocks: reply.blocks.slice() }
+  updated.blocks[updated.blocks.length - 1] = { ...block, text: next.text }
+  if (input.history?.token && before.stream !== next.stream) {
+    // A viewed entry with a stream has one origin. Leave adding or removing an origin to the full drawing.
+    const origin = reply.origin
+    const entry = origin?.entries.at(-1)
+    if (!origin || !entry || !before.stream || !next.stream || entry.at?.kind !== "live" ||
+        entry.at.index !== input.history.blockStart + last) return undefined
+    const entries = origin.entries.slice()
+    entries[entries.length - 1] = { ...entry, stream: next.stream }
+    updated.origin = { ...origin, entries }
+  }
+  const messages = previous.messages.slice()
+  messages[messages.length - 1] = updated
+  return {
+    ...previous,
+    messages,
+    exchanges: releasedExchanges(regroupedExchanges(messages, previous.exchanges, held.messageStart), input.releasedTurns, previous.exchanges),
+  }
 }
 
 function canProjectTail(

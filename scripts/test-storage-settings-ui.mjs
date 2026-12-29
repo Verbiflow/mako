@@ -56,6 +56,11 @@ async function check() {
         const original = window.mako[name]
         window.mako[name] = (...args) => {
           calls.push(name === "storage" ? name + ":" + args[0] : name)
+          if (name === "setWorktreeRetention" && window.saving) {
+            const preview = original(...args)
+            window.writes.push(args[0])
+            return window.saving.promise.then(() => preview)
+          }
           if (name !== "worktreeRetention") return original(...args)
           return window.gate.promise.then(() => original(...args))
         }
@@ -73,7 +78,7 @@ async function check() {
       await open("appearance")
       await until('!document.querySelector("[data-settings-part=storage]")')
     }
-    const retention = '!!document.querySelector("[data-setting-row=worktrees-when-done] input")'
+    const retention = '!!document.querySelector("[data-setting-row=worktrees-when-done] select")'
     await open("updates")
     await until('!!document.querySelector("[data-settings-part=updates]")')
     await expectCalls("Updates", [])
@@ -91,18 +96,89 @@ async function check() {
     await evaluate("gate.resolve()")
     await until(retention)
     await expectCalls("Review storage", reads)
+    const review = "[data-storage-review]"
+    assert.equal(await evaluate('!!document.querySelector("[data-storage-review]")'), true)
     await evaluate(`{
-      const days = document.querySelector('[aria-label="Days Threads stay whole"]')
+      window.removals = []
+      const remove = window.mako.reclaimStorage
+      window.mako.reclaimStorage = async (...args) => {
+        removals.push(args)
+        const report = await remove(...args)
+        const latest = report.reclaims[0]
+        const [set] = latest.removed
+        const kept = { ...set, class: "keep", reviewedSet: false, parts: ["second"], bytes: set.bytes / 2, reason: "A turn needs this checkpoint." }
+        const partial = { ...latest, removed: [{ ...set, parts: ["first"], bytes: set.bytes / 2 }], kept: [kept] }
+        const stale = { ...latest, at: new Date(Date.now() - 10000).toISOString(), removed: [], unmatched: 1 }
+        return { ...report, reclaims: [partial, stale], plan: { ...report.plan, items: [...report.plan.items, kept] } }
+      }
+      const review = document.querySelector("[data-storage-review]")
+      review.style.width = "300px"
+      review.querySelector("summary").focus()
+    }`)
+    for (const type of ["keyDown", "keyUp"]) {
+      await page.debugger.sendCommand("Input.dispatchKeyEvent", { type, key: " ", code: "Space", windowsVirtualKeyCode: 32 })
+    }
+    await until('!!document.querySelector("[data-family][open] [data-reclaim-item]")')
+    assert.match(await evaluate('document.querySelector("[data-family][open]").innerText'), /phone-open-2/)
+    assert.equal(await evaluate('document.querySelectorAll("[data-family] [role=checkbox]").length'), 0)
+    assert.equal(await evaluate('document.querySelectorAll("[data-storage-review] [aria-checked=true]").length'), 0)
+    const check = review + " [role=checkbox]"
+    await press(page, check)
+    await press(page, review + " button", { text: "Review selection" })
+    assert.equal(await evaluate(`(() => {
+      const review = document.querySelector("[data-storage-review]")
+      return review.scrollWidth === review.clientWidth
+    })()`), true, "a narrow confirmation and expanded family fit")
+    await press(page, review + " button", { text: "Cancel" })
+    assert.deepEqual(await evaluate("removals"), [])
+    await press(page, review + " button", { text: "Review selection" })
+    await press(page, review + " button", { text: "Remove checkpoints" })
+    assert.deepEqual(await evaluate("removals"), [["now", ["snapshots:fixture"]]])
+    await until('document.querySelector("[data-storage-reclaims]").innerText.includes("1 checkpoint removed. 1 checkpoint left for review.")')
+    assert.match(await evaluate('document.querySelector("[data-storage-reclaims]").innerText'), /Nothing matched the current preview/)
+    assert.equal(await evaluate('document.querySelectorAll("[data-storage-review] [role=checkbox]").length'), 0)
+    await evaluate('document.querySelector("[data-storage-review]").style.width = ""')
+    const period = `document.querySelector('[aria-label="Quiet period on this device"]')`
+    assert.equal(await evaluate(`${period}.value`), "7")
+    assert.equal(await evaluate(`document.querySelectorAll('[data-setting-row="quiet-period-on-this-device"]').length`), 1)
+    // A second edit while Keep all waits for its preview must preserve the keep flag.
+    const mode = `document.querySelector('[aria-label="Worktrees when work is done"]')`
+    await evaluate(`{
+      window.saving = Promise.withResolvers()
+      window.writes = []
+      const worktrees = ${mode}
+      worktrees.value = "keep"
+      worktrees.dispatchEvent(new Event("change", { bubbles: true }))
+    }`)
+    await until("writes.length === 1")
+    await evaluate(`{
+      const days = ${period}
       days.value = "14"
       days.dispatchEvent(new Event("change", { bubbles: true }))
     }`)
-    await until(`document.querySelector('[aria-label="Quiet days before a checkout goes"]').value === "14"`)
+    await expectCalls("Only Keep all has reached the host", ["setWorktreeRetention"])
+    await evaluate("saving.resolve()")
+    await until(`${period}.value === "14" && ${mode}.value === "keep"`)
+    assert.deepEqual(await evaluate("writes"), [{ kind: "mode", mode: "preview", finishedFins: false }, { kind: "days", days: 14 }])
+    await evaluate("window.saving = undefined")
     await expectCalls("Change days", ["setWorktreeRetention", "planStorage"])
-    for (const link of ["storage", "maintenance#storage", "maintenance#worktrees-when-done"]) {
+    await evaluate(`{
+      const days = ${period}
+      days.value = "custom"
+      days.dispatchEvent(new Event("change", { bubbles: true }))
+    }`)
+    await until('!!document.querySelector("[name=days]")')
+    await evaluate('document.querySelector("[name=days]").value = "21"')
+    await expectCalls("Editing custom days", [])
+    await press(page, "#storage form button", { text: "Save" })
+    await until(`${period}?.value === "21"`)
+    await expectCalls("Save custom days", ["setWorktreeRetention", "planStorage"])
+    for (const link of ["storage", "maintenance#quiet-period-on-this-device", "maintenance#storage", "maintenance#worktrees-when-done"]) {
       await leave()
       await open(link)
       await until(retention)
       await until('!!document.querySelector("#storage[data-setting-reveal], #storage [data-setting-reveal]")')
+      assert.equal(await evaluate(`${period}.value`), "21")
       await expectCalls(link, reads)
     }
     // A second visit joins a pending inspection. A failure releases it so the retry can read again.

@@ -1,11 +1,13 @@
 import assert from "node:assert/strict"
+import { readFileSync } from "node:fs"
 import { mkdir, mkdtemp, readFile, rm, utimes, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { AccountEventSchema } from "@mako/protocol/account-events"
-import { type AccountRules, type AccountRulesAnswer } from "@mako/protocol/account-rules"
+import { rulesForProject, type AccountRules, type AccountRulesAnswer } from "@mako/protocol/account-rules"
 import { applyPreferenceWrites } from "@mako/protocol/preferences"
 import { SyncAreas } from "@mako/host/base/sync-areas"
+import { z } from "zod"
 import { MemorySchema } from "@mako/host/contracts/memory"
 import { recallAnswer } from "@mako/host/contracts/memory-recall"
 import { Apexes } from "@mako/host/conversations/apexes"
@@ -21,6 +23,7 @@ import { projectKeyOf } from "@mako/host/contracts/project-identity"
  * says where it stands in Settings › Diagnostics.
  * Scratch folders, a stand-in for the account.
  */
+const OlderProfileSchema = z.lazy(() => z.looseObject({ version: z.literal(1), folders: z.record(z.string(), z.object({})), memories: z.array(MemorySchema) }))
 const root = await mkdtemp(join(tmpdir(), "mako-rules-sync-"))
 const scope: RulesScope = { cloud: "https://example.com", account: "person", device: "one", createdAt: "1" }
 const apexes = (userRoot: string) => new Apexes({
@@ -66,6 +69,88 @@ async function repository(folder: string, remote: string, modified?: Date): Prom
 }
 
 try {
+  // No Thread is open. An unavailable file is different from an intentional empty document.
+  {
+    const userRoot = join(root, "markdown")
+    const folder = join(root, "markdown-repo")
+    let project = "github.com/acme/markdown"
+    const local = apexes(userRoot)
+    const saved = local.saveMemory({ scope: "you-folder", folder, topic: "Checks", lesson: "Run tests." })
+    if ("refused" in saved) throw new Error(saved.why)
+    const remote = account()
+    const follower = new RulesAccount({
+      scope: () => scope, store: remote.store, projectOf: async () => project,
+      rules: { read: () => local.personRulesFile(), change: change => local.changePersonRules(change), folders: () => local.ruleFolders() },
+      file: join(userRoot, "rules-account.json"),
+    })
+    await follower.follow()
+    const key = `memory:${saved.id}`
+    const original = remote.rules()[key]
+    assert.ok(original?.value)
+    const index = join(accountRulesRoot(userRoot, scope), "rule-layers.json")
+    const backup = await readFile(index)
+    const oldReader = (): PersonRules => {
+      return OlderProfileSchema.parse(JSON.parse(readFileSync(index, "utf8")))
+    }
+    const old = new RulesAccount({
+      scope: () => scope, store: remote.store, projectOf: async () => project,
+      rules: { read: oldReader, change: change => { assert.equal(change(oldReader()), false) }, folders: () => [folder] },
+      file: join(userRoot, "rules-account.json"),
+    })
+    assert.equal(oldReader().memories.length, 1)
+    await old.follow()
+    assert.deepEqual(remote.rules()[key], original)
+    const { memories: omitted, ...partial } = oldReader()
+    assert.equal(omitted.length, 1)
+    await writeFile(index, JSON.stringify(partial))
+    assert.equal(local.personRulesFile(), undefined, "an indexed profile with no projection must never erase Markdown")
+    await follower.follow()
+    assert.deepEqual(remote.rules()[key], original)
+    assert.match(await readFile(saved.file, "utf8"), /Run tests/)
+    await rm(index)
+    assert.equal(local.personRulesFile(), undefined, "a lost index must never look like an empty profile")
+    await follower.follow()
+    assert.deepEqual(remote.rules()[key], original)
+    await writeFile(index, backup)
+    await rm(saved.file)
+    for (const incomplete of [undefined, "## Checks\n", "no heading"]) {
+      if (incomplete !== undefined) await writeFile(saved.file, incomplete)
+      assert.equal(local.personRulesFile(), undefined)
+      local.changePersonRules(() => assert.fail("no edits while a memory file is unavailable"))
+      await follower.follow()
+      assert.deepEqual(remote.rules()[key], original)
+    }
+    await writeFile(saved.file, "## Checks\n\nRun lint first.\n")
+    await follower.follow()
+    assert.match(JSON.stringify(remote.rules()[key]), /Run lint first/)
+    assert.match(JSON.stringify(oldReader().memories), /Run lint first/)
+    const revised = remote.rules()[key]
+    await old.follow()
+    assert.deepEqual(remote.rules()[key], revised, "a downgrade cannot push stale words")
+    const fromOlder = oldReader()
+    const prior = MemorySchema.parse(fromOlder.memories[0])
+    fromOlder.memories = [{ ...prior, lesson: "Keep both checks.", confirmedAt: prior.confirmedAt + 1 }]
+    await writeFile(index, JSON.stringify(fromOlder))
+    await writeFile(saved.file, "## Checks\n\nConflicting edit.\n")
+    assert.equal(local.personRulesFile(), undefined, "conflicting edits keep both sources and pause sync")
+    await writeFile(saved.file, "## Checks\n\nRun lint first.\n")
+    await follower.follow()
+    assert.match(await readFile(saved.file, "utf8"), /Keep both checks/)
+    await writeFile(saved.file, "")
+    assert.deepEqual(local.ruleFolders(), [folder])
+    await follower.follow()
+    assert.equal(remote.rules()[key]?.value, null)
+    await writeFile(saved.file, "## External\n\nOriginal project.\n")
+    await follower.follow()
+    project = "github.com/acme/replacement"
+    await follower.follow()
+    assert.equal(await readFile(saved.file, "utf8"), "")
+    await writeFile(saved.file, "## External\n\nNew project.\n")
+    await follower.follow()
+    assert.deepEqual(rulesForProject(remote.rules(), "github.com/acme/markdown").memories.map(item => item.lesson), ["Original project."])
+    assert.deepEqual(rulesForProject(remote.rules(), "github.com/acme/replacement").memories.map(item => item.lesson), ["New project."])
+    console.log("ok  missing and incomplete files never delete account lessons, an empty file does")
+  }
   // ── Lessons saved before rules followed the account ──
   {
     const userRoot = join(root, "legacy")

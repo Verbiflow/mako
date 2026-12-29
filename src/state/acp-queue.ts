@@ -26,6 +26,7 @@ import { projectAcp } from "@/state/live-projection"
 import { toast } from "sonner"
 import { hostConnectionStore } from "@/state/host-connection"
 import { interruptSendingDraft } from "./send-recovery"
+import { pendingAccountSwitch } from "@/state/account-room"
 import { modeSettled, refusedNarrowing } from "@/state/live-mode"
 import { DeliveryWaitError, WAITING_FOR_MAKO, quietTimer, waitsFor, withinPatience } from "@/state/delivery-policy"
 import { createHook, createStore } from "@/state/store"
@@ -176,6 +177,9 @@ export function sendTo(
   requestId: string = messageRequestId(attachments), bindingId?: string, intent?: "queue" | "live"
 ): Promise<boolean> {
   if (cloudHold(id)) return Promise.resolve(false)
+  // A switch may be waiting on its host or its binding event. A refused move keeps the draft here.
+  const moving = pendingAccountSwitch(id)
+  if (moving) return moving.then((taken) => taken && sendTo(id, text, attachments, requestId, bindingId, intent))
   const existing = deliveries.get(requestId)
   if (existing) return existing
   if (dispatched.has(requestId) || deliveryState(requestId) === "checking") return Promise.resolve(true)

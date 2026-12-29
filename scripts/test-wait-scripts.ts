@@ -184,6 +184,8 @@ const cases = {
     const cancelled = outcome(await world.agents.turnWait(thread.caller, { action: "cancel" }), "cancelled")
     assert.equal(cancelled.stopped?.length, 1, "a cancel says what it stopped")
     await until("it's stopped", () => !runs.left(thread.conversation).length)
+    assert.equal(outcome(await world.agents.turnWait(thread.caller, input), "cancelled").wait, cancelled.wait)
+    assert.equal(count("once"), 1, "a retry after cancellation neither restarts the command nor promises a wake")
     assert.equal(notes(thread, "Once"), 0, "a cancelled wait wakes no one")
   },
   "Stop waiting, Stop and archive end the command with the wait": async () => {

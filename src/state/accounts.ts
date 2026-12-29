@@ -8,7 +8,7 @@ import { ACTION_TOAST_MS } from "@/lib/toast-duration"
 import { providers } from "@/state/providers"
 import { confirmAction } from "@/state/confirm"
 import { desktop } from "@/state/desktop"
-import { hasReset, nextReset, resetWords, type AccountLimitOffer } from "@mako/host/contracts/account-usage"
+import { nextReset, resetWords, type AccountLimitOffer } from "@mako/host/contracts/account-usage"
 import { openSettings } from "@/lib/open-settings"
 
 /**
@@ -152,61 +152,89 @@ export function accountGroups(state: AccountsState): AccountGroup[] {
 }
 
 function setUsage(harness: AccountProvider, name: string, value: AccountUsage) {
+  const key = usageKey(harness, name)
+  const held = accountsStore.get().usage[key]
+  if (held?.status === "ok" && value.status === "ok" && held.readAt !== undefined && value.readAt !== undefined && held.readAt > value.readAt) return false
   accountsStore.set((state) => ({
-    usage: { ...state.usage, [usageKey(harness, name)]: value },
+    usage: { ...state.usage, [key]: value },
   }))
-  scheduleResets()
+  scheduleReset(harness, name)
+  return true
 }
 
 // A focus refresh and a switch can overlap. A live usage event also supersedes the probe in flight.
 let catalogRead = 0
-const probes = new Map<string, { observed: boolean }>()
+let fullRead = 0
+const scopedReads = new Map<string, number>()
+const probes = new Map<string, symbol>()
+const cooldownReads = new Map<string, symbol>()
 
 function readUsage(account: ProviderAccount) {
   const key = usageKey(account.harness, account.name)
-  const probe = { observed: false }
+  const probe = Symbol()
   probes.set(key, probe)
   void getMako()
     .accountUsage(account.harness, account.name)
     .then((value) => {
-      if (probes.get(key) === probe && !probe.observed) setUsage(account.harness, account.name, value)
-    })
-    .catch(() => {})
-  // An older host has no cooldowns to read: its accounts read as held to nothing.
-  void getMako()
-    .accountCooldowns(account.harness, account.name)
-    .then((readings) => {
       if (probes.get(key) !== probe) return
-      accountsStore.set((state) => ({ cooldowns: { ...state.cooldowns, [key]: readings.length ? readings : NO_COOLDOWNS } }))
+      setUsage(account.harness, account.name, value)
+      if (accountsStore.get().cooldowns[key]?.length) readCooldowns(account.harness, account.name)
     })
     .catch(() => {})
+  readCooldowns(account.harness, account.name)
+}
+
+function readCooldowns(harness: string, name: string) {
+  const key = usageKey(harness, name)
+  const probe = Symbol()
+  cooldownReads.set(key, probe)
+  void getMako()
+    .accountCooldowns(harness, name)
+    .then((readings) => {
+      if (cooldownReads.get(key) !== probe) return
+      accountsStore.set((state) => ({ cooldowns: { ...state.cooldowns, [key]: readings.length ? readings : NO_COOLDOWNS } }))
+      scheduleReset(harness, name)
+    })
+    .catch(() => {})
+}
+
+function forgetReading(key: string) {
+  clearTimeout(resetTimers.get(key))
+  resetTimers.delete(key)
+  probes.delete(key)
+  cooldownReads.delete(key)
+  accountsStore.set((state) => {
+    const usage = { ...state.usage }
+    const cooldowns = { ...state.cooldowns }
+    delete usage[key]
+    delete cooldowns[key]
+    return { usage, cooldowns }
+  })
 }
 
 /** A reset's new reading may lag the reset itself by a moment at the provider. */
 const RESET_GRACE_MS = 3_000
 /** Timers far ahead are re-armed rather than trusted across sleep. */
 const MAX_RESET_WAIT_MS = 60 * 60_000
-let resetTimer: ReturnType<typeof setTimeout> | undefined
+const resetTimers = new Map<string, ReturnType<typeof setTimeout>>()
 
-/**
- * Read an account again the moment one of its windows resets, so a meter
- * at its limit empties when the room comes back rather than at the next
- * focus or turn. One timer, for the soonest reset on screen.
- */
-function scheduleResets() {
-  clearTimeout(resetTimer)
+/** A window, a refusal with no window, or a retry on a key can all be the first thing to expire. */
+function scheduleReset(harness: string, name: string) {
+  const key = usageKey(harness, name)
+  const { usage, cooldowns } = accountsStore.get()
   const now = Date.now()
   const soonest = Math.min(
-    ...Object.values(accountsStore.get().usage).map((usage) => nextReset(usage, now) ?? Infinity)
+    nextReset(usage[key], now) ?? Infinity,
+    ...(cooldowns[key] ?? []).map(({ reading }) => reading.state === "out" ? reading.until : reading.next).filter(at => at > now),
   )
-  if (soonest === Infinity) return
-  resetTimer = setTimeout(() => {
-    const at = Date.now()
-    const { accounts: listed, usage } = accountsStore.get()
-    for (const account of listed)
-      if (hasReset(usage[usageKey(account.harness, account.name)], at)) readUsage(account)
-    scheduleResets()
-  }, Math.min(soonest - now + RESET_GRACE_MS, MAX_RESET_WAIT_MS))
+  clearTimeout(resetTimers.get(key))
+  resetTimers.delete(key)
+  if (!Number.isFinite(soonest)) return
+  resetTimers.set(key, setTimeout(() => {
+    resetTimers.delete(key)
+    if (Date.now() >= soonest) accounts.spent(harness, name)
+    scheduleReset(harness, name)
+  }, Math.min(soonest - now + RESET_GRACE_MS, MAX_RESET_WAIT_MS)))
 }
 
 /** Whether the card on screen is still this sign-in's; a newer one or a cancel took it over otherwise. */
@@ -230,23 +258,54 @@ export const accounts = {
   },
 
   /** Read the list now; resolves once it, or its failure, is on screen. */
-  async reload() {
+  async reload(provider?: string, changedName?: string) {
+    const harness = accountsStore.get().loadedAt === undefined ? undefined : provider
     const read = ++catalogRead
-    probes.clear()
-    accountsStore.set({ loadedAt: Date.now() })
+    if (harness) scopedReads.set(harness, read)
+    else {
+      fullRead = read
+      scopedReads.clear()
+      accountsStore.set({ loadedAt: Date.now() })
+    }
+    const current = (id: string) => (scopedReads.get(id) ?? fullRead) === read
     try {
-      const catalog = await quietly("accounts", () => getMako().accounts())
-      if (read !== catalogRead) return
-      accountsStore.set(catalog)
-      for (const account of catalog.accounts) readUsage(account)
+      const catalog = await quietly("accounts", () => getMako().accounts(harness))
+      if (harness ? !current(harness) : fullRead !== read) return
+      // A peer edit can beat a complete list. Replace only the providers this read still owns.
+      const state = accountsStore.get()
+      const incoming = catalog.accounts.filter(entry => current(entry.harness))
+      const listed = incoming.filter(entry => !entry.missing)
+      const keys = new Set(listed.map(entry => usageKey(entry.harness, entry.name)))
+      const previous = new Map(state.accounts.filter(entry => current(entry.harness)).map(entry => [usageKey(entry.harness, entry.name), entry]))
+      for (const [key] of previous) if (!keys.has(key)) forgetReading(key)
+      accountsStore.set({
+        ...(!harness && { providers: catalog.providers }),
+        accounts: [...state.accounts.filter(entry => !current(entry.harness)), ...incoming],
+      })
+      for (const account of listed) {
+        const key = usageKey(account.harness, account.name)
+        const old = previous.get(key)
+        const replaced = old && (old.identity !== account.identity || old.email !== account.email || old.portableIdentity !== account.portableIdentity || old.signedOut !== account.signedOut)
+        if (replaced) forgetReading(key)
+        if (account.removing) continue
+        if (!harness || (changedName ? account.name === changedName : account.active) || replaced || !old || !state.usage[key]) readUsage(account)
+      }
     } catch (error) {
-      if (read !== catalogRead) return
-      // Keep whatever list is already on screen — a transient refresh
-      // failure must not blank two surfaces. Re-arm the staleness guard.
-      // The next look at accounts reads them again; the host's words go to its log.
+      if (harness ? !current(harness) : fullRead !== read) return
       accountsStore.set({ loadedAt: undefined })
       console.warn(`Accounts went unread ${JSON.stringify({ error: errorMessage({ error }) })}`)
     }
+  },
+
+  changed(harness?: string, name?: string) {
+    if (!hasBridge() || (accountsStore.get().loadedAt === undefined && !accountsStore.get().accounts.length)) return
+    if (harness && name) forgetReading(usageKey(harness, name))
+    void accounts.reload(harness, name)
+  },
+
+  cooldownChanged(harness: string, name: string) {
+    if (hasBridge() && accountsStore.get().accounts.some(entry => entry.harness === harness && entry.name === name && !entry.missing))
+      readCooldowns(harness, name)
   },
 
   /** The host found another account with room while the one in use is near its limit, or was refused on it. */
@@ -284,10 +343,11 @@ export const accounts = {
 
   /** A live session reported its account's limits; no request needed. */
   observed(harness: AccountProvider, name: string, usage: AccountUsage) {
-    if (accountsStore.get().loadedAt === undefined) return
-    const probe = probes.get(usageKey(harness, name))
-    if (probe) probe.observed = true
-    setUsage(harness, name, usage)
+    const state = accountsStore.get()
+    if (!state.accounts.some((entry) => entry.harness === harness && entry.name === name && !entry.missing)) return
+    if (!setUsage(harness, name, usage)) return
+    probes.delete(usageKey(harness, name))
+    readCooldowns(harness, name)
   },
 
   /**
@@ -295,10 +355,10 @@ export const accounts = {
    * again. Only once something has asked for accounts, so a desk that never
    * opens them never polls providers for them.
    */
-  spent(harness: AccountProvider) {
+  spent(harness: AccountProvider, name?: string) {
     if (!hasBridge() || accountsStore.get().loadedAt === undefined) return
     for (const account of accountsStore.get().accounts) {
-      if (account.harness !== harness || !account.active) continue
+      if (account.harness !== harness || (name && account.name !== name) || account.missing || account.removing) continue
       readUsage(account)
     }
   },
@@ -310,7 +370,7 @@ export const accounts = {
 
   async addKey(harness: AccountHarness, key: string) {
     await getMako().addAccountKey(harness, key)
-    accounts.load(true)
+    void accounts.reload(harness)
     await providers.refreshAccount(harness)
   },
 
@@ -325,7 +385,7 @@ export const accounts = {
       }))
       toast.dismiss(addedToast(key))
       accounts.declineOffer(harness)
-      accounts.load(true)
+      void accounts.reload(harness)
       void providers.refreshAccount(harness).catch(() => {})
       return true
     } catch (error) {
@@ -436,12 +496,8 @@ export const accounts = {
     // The card gives way to the account's row only once the row shows the new
     // login; a reading from before it would still say signed out.
     const signedInKey = usageKey(harness, result.name)
-    accountsStore.set((state) => {
-      const usage = { ...state.usage }
-      delete usage[signedInKey]
-      return { usage }
-    })
-    await accounts.reload()
+    forgetReading(signedInKey)
+    await accounts.reload(harness, result.name)
     if (!ownsSignIn(login.id)) return
     accountsStore.set({ signIn: undefined })
     void providers.refreshAccount(harness)
@@ -545,7 +601,7 @@ export const accounts = {
     accountsStore.set({ busy: key, busyText: "Removing…" })
     try {
       const outcome = await getMako().removeAccount(harness, name)
-      accounts.load(true)
+      void accounts.reload(harness)
       await providers.refreshAccount(harness)
       if (outcome.status === "pending") removalPending(harness, name, identity)
       else removed(label, outcome)
@@ -564,7 +620,7 @@ export const accounts = {
     try {
       if (!await getMako().keepAccount(harness, name))
         toast("It was already removed", { duration: ACTION_TOAST_MS })
-      accounts.load(true)
+      void accounts.reload(harness)
     } catch (error) {
       toast.error("Account was not kept", {
         duration: ACTION_TOAST_MS,
@@ -578,7 +634,7 @@ export const accounts = {
   /** A removal changed on the host: it began waiting, finished, failed or was withdrawn, maybe from another window. */
   removal(harness: AccountHarness, name: string, event: AccountRemovalEvent) {
     const { label, identity } = describe(harness, name)
-    accounts.load(true)
+    void accounts.reload(harness)
     if (event.status === "removed") {
       void providers.refreshAccount(harness)
       toast(`Removed ${identity}`, { duration: ACTION_TOAST_MS, description: "The work using it has finished." })

@@ -10,6 +10,7 @@ import { join } from "node:path"
 import { renderToStaticMarkup } from "react-dom/server"
 import { z } from "zod"
 import { NativeAgentSchema } from "@mako/host/contracts/native-agents"
+import { identifyTool, type ToolArguments } from "@mako/sessions/tool-identity"
 import type { Entry } from "@mako/sessions/entries"
 import { installBuiltins } from "../src/desk/builtins"
 import { ToolRow } from "../src/components/transcript/tool-row"
@@ -20,6 +21,7 @@ import { TranscriptSourceContext, TurnRunningContext } from "../src/components/t
 import { BackgroundLinksContext } from "../src/lib/background-links"
 import { entriesToMessages } from "../src/lib/entry-messages"
 import { pairTools, summarizeToolWork } from "../src/lib/tools"
+import type { ChatMessage } from "../src/lib/types"
 import { workHeadline } from "../src/lib/work-headline"
 
 // The desk preloads its lazy panels when idle; a static render has no idle time.
@@ -68,6 +70,59 @@ function text(markup: string): string {
   return markup.replace(/<[^>]+>/g, " ").replace(/&quot;/g, '"').replace(/&#x27;/g, "'").replace(/&amp;/g, "&").replace(/\s+/g, " ").trim()
 }
 
+// A pending command can change while the later calls keep their identities.
+function checkLiveLinks(provider: string, shell: string, inputsFor: (command: string) => ToolArguments, output: string, args: ToolArguments) {
+  const message = (id: string, name: string, inputs: ToolArguments): ChatMessage => ({
+    id, provider, role: "assistant",
+    blocks: [{
+      type: "toolCall", id, name, arguments: inputs, at: id === "run" ? 1 : 2,
+      tool: identifyTool({ harness: provider, name, args: inputs }),
+    }],
+  })
+  const command = (words: string) => message("run", shell, inputsFor(words))
+  const first = message("first", output, args)
+  const second = message("second", output, args)
+  const before = linksOf([command("before"), first, second], [], undefined, workKit())
+  assert.equal(before.names.get("first"), "before", provider)
+  const after = command("after")
+  const updated = linksOf([after, first, second], [], before, workKit())
+  assert.equal(updated.names.get("first"), "after", provider)
+  assert.deepEqual(updated, linksOf([after, first, second], [], undefined, workKit()))
+  assert.equal(linksOf([command("after"), first, second], [], updated, workKit()), updated)
+  const reordered = [after, second, first]
+  assert.deepEqual(linksOf(reordered, [], updated, workKit()), linksOf(reordered, [], undefined, workKit()))
+}
+
+checkLiveLinks("codex", "exec_command", (cmd) => ({ cmd }), "write_stdin", { session_id: 17, chars: "" })
+checkLiveLinks("claude", "Bash", (command) => ({ command }), "TaskOutput", { task_id: "task" })
+checkLiveLinks("cursor", "shell", (command) => ({ command }), "AwaitShell", { shell_id: "88213" })
+checkLiveLinks("devin", "exec", (command) => ({ command, shell_id: "task" }), "get_output", { shell_id: "task" })
+checkLiveLinks("grok", "run_terminal_command", (command) => ({ command }), "get_command_or_subagent_output", { task_ids: ["task"] })
+checkLiveLinks("antigravity", "run_command", (CommandLine) => ({ CommandLine }), "manage_task", { Action: "status", TaskId: "task" })
+
+// OpenCode reports a handle without a later call to fold.
+function shellWithHandle(handle: string): ChatMessage {
+  return {
+    id: "run", provider: "opencode", role: "assistant",
+    blocks: [
+      { type: "toolCall", id: "run", name: "shell", arguments: { command: "npm test" } },
+      { type: "toolResult", id: "run", text: `Command moved to the background (shell ID: ${handle})` },
+    ],
+  }
+}
+const oldShell = linksOf([shellWithHandle("sh_old")], [], undefined, workKit())
+const newShell = [shellWithHandle("sh_new")]
+assert.equal(oldShell.handles.get("run"), "sh_old")
+assert.deepEqual(linksOf(newShell, [], oldShell, workKit()), linksOf(newShell, [], undefined, workKit()))
+
+function listMessage(id: string): ChatMessage {
+  return { id, role: "assistant", provider: "antigravity", blocks: [{ type: "toolCall", id, name: "manage_task", arguments: { Action: "list" } }] }
+}
+const oldList = linksOf([listMessage("old")], [], undefined, workKit())
+assert.equal(oldList.lists.get("old"), "command")
+const replacement = [listMessage("new")]
+assert.deepEqual(linksOf(replacement, [], oldList, workKit()), linksOf(replacement, [], undefined, workKit()))
+
 const files = readdirSync(FIXTURES).filter((name) => name.endsWith(".json")).sort()
 assert.ok(files.length >= 8, `a fixture per harness: ${files.join(", ")}`)
 const lines: string[] = []
@@ -85,6 +140,9 @@ for (const file of files) {
   }
   // The roster the turn left, as the host holds it.
   const links = linksOf(messages, fixture.agents, undefined, workKit())
+  assert.equal(linksOf(messages, fixture.agents, links, workKit()), links, harness)
+  const roster = fixture.agents.map((agent) => ({ ...agent, title: "Updated" }))
+  assert.deepEqual(linksOf(messages, roster, links, workKit()), linksOf(messages, roster, undefined, workKit()), harness)
   const shown = calls.filter((call) => !links.into.has(call.id))
   const rows = new Map(shown.map((call) => [call.id, renderToStaticMarkup(
     <TranscriptSourceContext value={{ threadPath: "/fixture/thread" }}>

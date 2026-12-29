@@ -8,8 +8,11 @@
  * test pattern, over UDP between two sockets on this machine: real H.264 reaches the window.
  */
 import assert from "node:assert/strict"
+import { execFileSync } from "node:child_process"
 import { randomUUID } from "node:crypto"
-import type { NetworkInterfaceInfo } from "node:os"
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { tmpdir, type NetworkInterfaceInfo } from "node:os"
+import { join } from "node:path"
 import { test } from "node:test"
 import { Inbox, Payload, type MediaDelivery, type MediaStreamId, type MediaWatch, type Problem } from "@mako/protocol"
 import { callDigest, newRunnerSigner, newNonce, signDeviceCall, signRunnerCert, type CarriedAuth } from "@mako/protocol/device-trust"
@@ -281,6 +284,30 @@ test("a native view that shows nothing gives way to the stream through the link"
   assert.equal((await reading)[0]?.kind, "key")
   assert.ok(addon.viewers[0]!.closed)
   close()
+})
+
+test("a Mac update finds rustup even when Finder leaves Cargo off PATH", { skip: process.platform !== "darwin" }, () => {
+  const home = mkdtempSync(join(process.env.MAKO_THREAD_SCRATCH_DIR || tmpdir(), "screen-build-"))
+  try {
+    const script = join(home, "scripts/build-screen-native.mjs")
+    const bin = join(home, ".cargo/bin")
+    mkdirSync(bin, { recursive: true })
+    mkdirSync(join(home, "scripts"))
+    mkdirSync(join(home, "native/screen"), { recursive: true })
+    writeFileSync(join(home, "native/screen/Cargo.toml"), "[workspace]")
+    copyFileSync(new URL("./build-screen-native.mjs", import.meta.url), script)
+    writeFileSync(join(bin, "cargo"), `#!/bin/sh
+set -eu
+[ "$1" != --version ] || exit 0
+[ "$1" = build ]
+mkdir -p "$CARGO_TARGET_DIR/addon"
+printf addon > "$CARGO_TARGET_DIR/addon/libmako_screen_node.dylib"
+`, { mode: 0o755 })
+    execFileSync(process.execPath, [script, "--addon", "--if-fresh", "--require"], { env: { HOME: home, PATH: "/usr/bin:/bin" } })
+    assert.equal(readFileSync(join(home, "build/mako-screen.node"), "utf8"), "addon")
+  } finally {
+    rmSync(home, { recursive: true, force: true })
+  }
 })
 
 const built = nativeScreensPath()

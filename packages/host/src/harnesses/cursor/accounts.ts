@@ -415,6 +415,11 @@ export function createCursorAccountCapability(
     },
     selectedAccount: (selection) => ({ name: selection ?? "default" }),
     deviceAccounts: {
+      opaque: "native",
+      async savedDefault() {
+        const { credential } = await auth.childLaunch()
+        return credential.kind === "configured" && credential.source === "mako"
+      },
       async list() {
         return ["default", ...await keys.names()].map(name => ({ name, harness: "cursor", dir: "", active: false, source: "mako" }))
       },

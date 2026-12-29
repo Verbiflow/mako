@@ -12,6 +12,7 @@ import { chainFingerprint } from "@mako/host/harnesses/cloud-sign-in"
 import { CloudSignInSync } from "@mako/host/harnesses/cloud-sign-ins"
 import { codexAccountCapability } from "@mako/host/harnesses/codex/accounts"
 import { DiscoveryProcesses } from "@mako/host/harnesses/discovery-process"
+import { UsageProbes } from "@mako/host/harnesses/usage-probes"
 import { ProviderRegistry } from "@mako/host/harnesses/registry"
 
 const dataRoot = await mkdtemp(join(tmpdir(), "offline-renewal-"))
@@ -25,7 +26,7 @@ capabilities.register({ ...capability, listAccounts: async () => [{ name: accoun
 const accounts = new HarnessAccounts(capabilities, root)
 const token = (sub: string, exp: number) => "test." + Buffer.from(JSON.stringify({ sub, exp, chatgpt_account_id: "team" })).toString("base64url") + ".example"
 const expiry = Math.floor(Date.now() / 1000) + 3600
-const login = async (sub: string) => writeFile(file, JSON.stringify({ tokens: { account_id: "team", access_token: token(sub, expiry), refresh_token: randomUUID() } }))
+const login = async (sub: string, grant = randomUUID()) => writeFile(file, JSON.stringify({ tokens: { account_id: "team", access_token: token(sub, expiry), refresh_token: grant } }))
 let compatible = false
 let staged = 0
 let lost = true
@@ -88,7 +89,8 @@ try {
   compatible = true
   const old = (await sync.check()).offlineRenewals?.[0]
   assert.ok(old && !old.enabled)
-  await login("second")
+  const handedOff = randomUUID()
+  await login("second", handedOff)
   await sync.setOfflineRenewal(old.approval, true)
   assert.equal(staged, 0)
   const choice = (await sync.check()).offlineRenewals?.[0]
@@ -107,12 +109,39 @@ try {
   assert.equal(renewals[0]?.state, "staged")
   sync.stop()
   sync = make()
+  const adapter = capability.deviceAccounts!
+  const writeAccess = adapter.writeAccess!
+  for (const afterWrite of [false, true]) {
+    let interrupted = false
+    adapter.writeAccess = async (...args) => {
+      if (afterWrite) assert.ok(await writeAccess.call(adapter, ...args))
+      interrupted = true
+      throw new Error("Stopped during transfer")
+    }
+    try { await sync.check() }
+    finally { adapter.writeAccess = writeAccess }
+    assert.ok(interrupted)
+    sync.stop()
+    const duplicate = new UsageProbes("codex", root)
+    const fingerprint = chainFingerprint(handedOff)
+    assert.ok(await duplicate.held(fingerprint), "both sides of the native write must fence a second profile")
+    let replayed = false
+    await duplicate.read("copy", "old", fingerprint, async () => { replayed = true; return null })
+    assert.equal(replayed, false)
+    assert.equal(renewals[0]?.state, "staged")
+    assert.equal(withdrawals, 0)
+    assert.equal(staged, 1)
+    sync = make()
+  }
   const active = (await sync.check()).offlineRenewals?.[0]
   assert.ok(active?.enabled && !active.pending)
   assert.equal(staged, 1)
   assert.equal(renewals[0]?.state, "active")
   const current = () => readFile(file, "utf8")
   assert.ok(!(await current()).match(/"refresh_token":"[^"]+"/))
+  const backup = await current()
+  const changes: string[] = []
+  const unsubscribe = accounts.onCatalogChange((harness, name) => changes.push(harness + "/" + name))
   const next = token("second", expiry + 3600)
   const row = renewals[0]!
   row.entry.signIn.payload = { auth: { tokens: { account_id: "team", access_token: next, refresh_token: "" } } }
@@ -126,6 +155,43 @@ try {
     clock.mock.restore()
   }
   assert.ok((await current()).includes(next))
+  await writeFile(file, backup)
+  sync.stop()
+  sync = make()
+  await sync.check()
+  assert.equal(withdrawals, 0, "restoring access alone must not withdraw the active grant")
+  assert.equal(renewals.length, 1)
+  assert.ok((await current()).includes(next), "an access-only backup takes the newer service access")
+  assert.deepEqual(changes, ["codex/" + account, "codex/" + account])
+  await sync.check()
+  assert.equal(changes.length, 2, "unchanged access sends no notification")
+  const unknown = backup.replace(token("second", expiry), token("second", expiry + 30))
+  assert.ok(unknown !== backup)
+  await writeFile(file, unknown)
+  await sync.check()
+  assert.ok(await current() === unknown, "unrecognized access cannot be overwritten based only on the principal")
+  assert.equal(changes.length, 2)
+  assert.equal(withdrawals, 0)
+  assert.equal(renewals.length, 1)
+  assert.ok(JSON.stringify(renewals[0]!.entry.signIn).includes(next), "the service keeps its verified access")
+  await login("second", handedOff)
+  sync.stop()
+  sync = make()
+  await sync.check()
+  assert.ok((await current()).includes(next), "an old copy of a transferred grant takes the service replacement")
+  assert.equal(renewals.length, 1)
+  assert.equal(withdrawals, 0)
+  assert.equal(changes.length, 3, "restoring the original pair notifies once")
+  const newer = structuredClone(renewals[0]!.entry.signIn)
+  renewals[0]!.entry.signIn = {
+    ...newer,
+    payload: { auth: { tokens: { account_id: "team", access_token: token("second", expiry), refresh_token: "" } } },
+    expiresAt: new Date(expiry * 1000).toISOString(),
+  }
+  await sync.check()
+  assert.ok((await current()).includes(next), "an older service answer cannot roll back live access")
+  assert.equal(withdrawals, 0)
+  renewals[0]!.entry.signIn = newer
   const priorIdentity = renewals[0]!.entry.id
   renewals[0]!.entry.id = randomUUID()
   await sync.check()
@@ -135,6 +201,9 @@ try {
   renewals[0]!.state = "held"
   const held = (await sync.check()).offlineRenewals?.[0]
   assert.ok(held?.reconnect)
+  assert.equal(changes.length, 3, "rejected and unchanged updates send no notifications")
+  unsubscribe()
+  console.log("ok  restored access follows the same grant, unverified access stays untouched and each native write notifies once")
   failRead = true
   const withdrawing = (await sync.setOfflineRenewal(held.approval, false)).offlineRenewals?.[0]
   assert.ok(withdrawing?.enabled && withdrawing.pending === "disable" && withdrawing.reconnect)
@@ -155,6 +224,7 @@ try {
   sync = make()
   assert.equal((await sync.current()).offlineRenewals?.[0]?.pending, "disable")
   assert.equal((await sync.check()).offlineRenewals, undefined)
+  assert.ok(await capability.usageProbes?.held(chainFingerprint(handedOff)), "withdrawal cannot make a transferred grant reusable")
   console.log("ok  pending choices survive failed reads, failed writes, lost replies and restart")
   await login("third")
   const prior = (await sync.check()).offlineRenewals?.[0]

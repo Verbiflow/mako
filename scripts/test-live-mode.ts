@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import { mock } from "node:test"
 import { toast } from "sonner"
-import type { LiveActionInput, LiveSnapshot } from "@/lib/types"
+import type { LiveActionInput, LiveSnapshot, LiveStartOptions } from "@/lib/types"
 import { auditId, auditSnapshot } from "./performance-audit-fixtures"
 
 /**
@@ -201,5 +201,200 @@ assert.deepEqual(asked, ["mode edits", "mode ask", "prompt after both"])
 applyLiveSnapshot(snapshot("ask"))
 assert.deepEqual(await modeSettled(conversation), { kind: "taken" }, "with nothing on its way, a message doesn't wait")
 
+// Account switches also settle before a prompt can use the binding. The host can refuse the move.
+const { switchThreadAccount } = await import("../src/state/account-room")
+let pinned = "a"
+const dispatched: string[] = []
+mock.method(bridge, "livePrompt", async () => { dispatched.push(pinned) })
+for (const name of ["b", "a", "withdrawn"]) {
+  const move = Promise.withResolvers<boolean>()
+  mock.method(bridge, "agentsSwitchAccount", async (id: string, _request: string, account: string) => {
+    assert.equal(id, conversation)
+    assert.equal(account, name)
+    if (!await move.promise) return false
+    pinned = name
+    const next = snapshot("ask")
+    next.control = { activeBindingId: id, bindings: [{ id, provider: "claude", account, coveredBlocks: 0, includesBase: true }], transfers: [], merges: [], actions: [] }
+    applyLiveSnapshot(next)
+    return true
+  })
+  const count = dispatched.length
+  const moving = switchThreadAccount(conversation, name)
+  const pending = sendTo(conversation, "use my choice", [], crypto.randomUUID())
+  await tick()
+  assert.equal(dispatched.length, count, "no prompt reaches the previous account during the switch")
+  const accepted = name !== "withdrawn"
+  move.resolve(accepted)
+  assert.equal(await moving, accepted)
+  assert.equal(await pending, accepted)
+}
+assert.deepEqual(dispatched, ["b", "a"])
+
+// A draft validates its first message against the same catalog that supplied the account chip.
+const { chooseStartAccount, startAccountStore } = await import("../src/state/start-account")
+const { beginStart, launch, checkStart, restorePendingStart } = await import("../src/state/acp-start")
+const { personNow } = await import("../src/state/screen-origin")
+const { accountsStore } = await import("../src/state/accounts")
+const { providerStore, providerProfileKey } = await import("../src/state/providers")
+const { fixtureHarnesses } = await import("../src/dev/harness-fixtures")
+for (const { provider: harness } of fixtureHarnesses) {
+  const starts: [string | undefined, string | undefined][] = []
+  const cwd = "/repo"
+  const profile = (model: string) => ({ id: harness, label: harness, available: true, transport: "acp" as const,
+    models: [{ id: model, label: model, options: [] }], settings: { model } })
+  providerStore.set({ contexts: { [providerProfileKey(harness, cwd)]: profile("one"), [providerProfileKey(harness, cwd, "b")]: profile("two") } })
+  accountsStore.set({ accounts: [{ harness, name: "a", active: true }, { harness, name: "b", active: false }] })
+  mock.method(bridge, "liveStart", async (provider: string, _cwd: string, input: LiveStartOptions) => {
+    assert.equal(provider, harness)
+    starts.push([input.account, input.tuning?.model])
+    const next = snapshot("ask")
+    next.session.harness = provider
+    next.session.id = input.conversationId
+    return next
+  })
+  for (const name of ["a", "b", "a"]) {
+    chooseStartAccount(harness, { name, label: name })
+    const start = beginStart(personNow(), { harness, cwd, settingsTarget: { kind: "new", harness, cwd }, blocks: [], hiddenUserPrompt: null })
+    assert.ok(await launch(start, {}, "first message"))
+    assert.equal(startAccountStore.get().chosen[harness], undefined)
+  }
+  assert.deepEqual(starts, [["a", "one"], ["b", "two"], ["a", "one"]])
+
+  chooseStartAccount(harness, { name: "b", label: "Team" })
+  accountsStore.set({ loadedAt: Date.now(), accounts: [{ harness, name: "a", active: true }] })
+  const withdrawn = beginStart(personNow(), { harness, cwd, settingsTarget: { kind: "new", harness, cwd }, blocks: [], hiddenUserPrompt: null })
+  assert.equal(await launch(withdrawn, {}, "keep this"), false)
+  assert.equal(starts.length, 3)
+  assert.equal(startAccountStore.get().chosen[harness]?.name, "b", "withdrawing the chosen login never falls through to the default")
+  console.log("PASS: Draft account and model dispatch for", harness)
+}
+// A start may be refused after the picker has moved on. The pin belongs to a rejected
+// draft only until the person chooses again, even when the newer start has already sent.
+{
+  const { HOST_RECONNECTING_MESSAGE } = await import("@mako/host/contracts/host-connection")
+  const { draftsStore, projectDraftKey } = await import("../src/state/drafts")
+  const { pendingMessages } = await import("../src/state/message-outbox")
+  const harness = "claude"
+  const cwd = "/retry"
+  const team = { name: "b", label: "Team" }
+  accountsStore.set({ accounts: [{ harness, name: "a", active: true }, { harness, name: "b", active: false }] })
+  const start = () => beginStart(personNow(), { harness, cwd, settingsTarget: { kind: "new", harness, cwd }, blocks: [], hiddenUserPrompt: null })
+  const calls: LiveStartOptions[] = []
+  let refusal: PromiseWithResolvers<void> | undefined
+  mock.method(bridge, "liveSnapshot", async () => null)
+  mock.method(bridge, "liveStart", async (_provider: string, _cwd: string, input: LiveStartOptions) => {
+    calls.push(input)
+    if (refusal) await refusal.promise
+    const next = snapshot("ask")
+    next.session.id = input.conversationId
+    return next
+  })
+  chooseStartAccount(harness, team)
+  const full = mock.method(localStorage, "setItem", () => { throw new Error("No storage") })
+  try {
+    assert.equal(await launch(start(), {}, "not persisted"), false)
+    assert.deepEqual(startAccountStore.get().chosen[harness], team)
+    assert.equal(calls.length, 0)
+  } finally {
+    full.mock.restore()
+  }
+  for (const race of ["retry", "new choice", "new start", "uncertain"]) {
+    chooseStartAccount(harness, team)
+    const heldStart = start()
+    const before: number = calls.length
+    const answer = Promise.withResolvers<void>()
+    refusal = answer
+    const sending = launch(heldStart, {}, "keep this pin")
+    await tick()
+    assert.equal(calls[before]?.account, "b")
+    refusal = undefined
+    if (race.startsWith("new")) chooseStartAccount(harness, { name: "a", label: "Personal" })
+    if (race === "new start") assert.ok(await launch(start(), {}, "newer"))
+    answer.reject(new Error(race === "uncertain" ? HOST_RECONNECTING_MESSAGE : "refused"))
+    assert.equal(await sending, race === "uncertain")
+    const choice: typeof team | undefined = startAccountStore.get().chosen[harness]
+    if (race === "retry") {
+      assert.equal(draftsStore.get().drafts.find(draft => draft.key === projectDraftKey(cwd))?.text, "keep this pin")
+      assert.deepEqual(choice, { ...team, draftKey: projectDraftKey(cwd) })
+      assert.ok(await launch(start(), {}, "keep this pin"))
+      assert.equal(calls.at(-1)?.account, "b")
+    } else if (race === "new choice") assert.equal(choice?.name, "a")
+    else assert.equal(choice, undefined)
+    if (race === "uncertain") {
+      checkStart(heldStart.key)
+      await tick()
+      const command = pendingMessages().find(each => each.kind === "start" && each.args[2].conversationId === heldStart.key)
+      assert.ok(command?.kind === "start" && command.args[2].account === "b")
+      assert.equal(calls.length, before + 1)
+    }
+  }
+}
+// Reopen the durable outbox without keeping a picker's in-memory claim. Save the
+// actual pre-dispatch state rather than constructing an approximation of a start.
+{
+  const { pendingMessages, commandId, beginDelivery } = await import("../src/state/message-outbox")
+  const { draftsStore, projectDraftKey, restoreEmptyDraft } = await import("../src/state/drafts")
+  const harness = "claude"
+  const team = { name: "b", label: "Team" }
+  const personal = { name: "a", label: "Personal" }
+  const calls: string[] = []
+  let reject = false
+  mock.method(bridge, "liveStart", async (_provider: string, _cwd: string, input: LiveStartOptions) => {
+    calls.push(input.account ?? "default")
+    if (reject) throw new Error("declined")
+    const next = snapshot("ask")
+    next.session.id = input.conversationId
+    return next
+  })
+  for (const race of ["retry", "project", "chosen", "consumed", "occupied", "uncertain", "explicit"]) {
+    const cwd = "/reload-" + race
+    const projectDraft = race === "project" ? { key: "project-draft:original", account: null, folder: cwd, cloud: false } : undefined
+    const draft = () => beginStart(personNow(), { harness, cwd, projectDraft, settingsTarget: { kind: "new", harness, cwd }, blocks: [], hiddenUserPrompt: null })
+    const original = draft()
+    if (race !== "explicit") chooseStartAccount(harness, team)
+    const storage = new Map<string, string>()
+    const write = mock.method(localStorage, "setItem", (key: string, value: string) => {
+      const entry = key.startsWith("mako.message-outbox.") && JSON.parse(value)
+      if (entry?.delivery === "checking" && entry.command?.args?.[2]?.conversationId === original.key)
+        for (const [name, saved] of kept) storage.set(name, saved)
+      kept.set(key, value)
+    })
+    assert.ok(await launch(original, race === "explicit" ? { account: "b" } : {}, "recover " + race))
+    write.mock.restore()
+    assert.ok(storage.size)
+    // Acceptance cleared the old in-memory claim. Recreate the storage of the
+    // desk that closed just before dispatch, without the accepted snapshot.
+    acpStore.set({ conversations: {}, activeKey: null })
+    startAccountStore.set({ chosen: {} })
+    kept.clear()
+    for (const [key, value] of storage) kept.set(key, value)
+    const command = pendingMessages().find(each => each.kind === "start" && each.args[2].conversationId === original.key)
+    assert.ok(command?.kind === "start")
+    if (race === "chosen" || race === "consumed") chooseStartAccount(harness, personal)
+    if (race === "occupied") assert.ok(restoreEmptyDraft(projectDraftKey(cwd), "newer text"))
+    if (race === "consumed") assert.ok(await launch(draft(), {}, "newer"))
+    if (race === "uncertain") assert.ok(await beginDelivery(commandId(command)))
+    const before: number = calls.length
+    reject = true
+    await restorePendingStart(command)
+    reject = false
+    const choice: typeof team | undefined = startAccountStore.get().chosen[harness]
+    if (race === "retry" || race === "project") {
+      const draftKey = projectDraft?.key ?? projectDraftKey(cwd)
+      const text = draftsStore.get().drafts.find(each => each.key === draftKey)?.text
+      assert.equal(text, "recover " + race)
+      assert.deepEqual(choice, { ...team, draftKey })
+      const elsewhere = beginStart(personNow(), { harness, cwd: "/other", settingsTarget: { kind: "new", harness, cwd: "/other" }, blocks: [], hiddenUserPrompt: null })
+      assert.ok(await launch(elsewhere, {}, "unrelated"))
+      assert.ok(await launch(draft(), {}, text))
+      assert.deepEqual(calls.slice(before), ["b", "default", "b"])
+    } else if (race === "chosen") assert.deepEqual(choice, personal)
+    else assert.equal(choice, undefined, race)
+    if (race === "uncertain") assert.equal(calls.length, before)
+  }
+}
+console.log("PASS: Reload restores only the refused draft's own pin")
+console.log("PASS: Failed storage and refused starts keep the pin, later choices win, and uncertain starts check receipts only")
+console.log("PASS: Draft account and model, pending account moves, and refused moves agree with dispatch")
 console.log("PASS: A session's access shows at once, and nothing is sent under a wider level than chosen while it changes")
 process.exit(0)

@@ -43,12 +43,11 @@ const FRESH_MS = 10 * 60_000
 const STDIO_FRESH_MS = 24 * 60 * 60_000
 /** How long Mako waits for a server it reaches for the agent to connect and list. */
 const CONNECT_MS = 30_000
-/** The tools' names `more_tools`'s description gives, at most, in characters: past it, each server's count. */
-const NAMES_CAP = 900
+/** The tools' names `more_tools`'s description gives, at most, in JSON bytes: past it, each server's count. */
+const NAMES_CAP = 850
 /** How long a call may run, as long as a harness lets one of Mako's own (`MAKO_TOOL_TIMEOUT_MS`). */
 const CALL_MS = 15 * 60_000
-/** How many matches `more_tools` describes whole; the rest are named. */
-const DESCRIBED = 8
+const PAGE_SIZE = 24
 
 /** A server as a harness is handed it over ACP. */
 export type HandedServer = AcpMcpServer
@@ -146,6 +145,11 @@ export class ToolListings {
 
   /** `server`'s listing now: asked of it, or kept; undefined if neither comes within `wait`. */
   async listing(server: HandedServer, launch: Launch, wait = MEASURE_WAIT_MS): Promise<Listing | undefined> {
+    // A proxy URL can serve multiple grants. Neither a kept listing nor an in-flight request
+    // belongs to another caller just because the URL matches.
+    if (!("command" in server) && server.type !== "acp" && server.headers.length) {
+      return within(this.#ask(server, launch), wait, server.name).catch(() => undefined)
+    }
     const key = serverKey(server)
     const kept = this.#kept.get(key) ?? await this.#stdioListing(server)
     if (kept && Date.now() - kept.at < ("command" in server ? STDIO_FRESH_MS : FRESH_MS)) return kept
@@ -217,16 +221,17 @@ export class OverflowServers {
     return [...this.#servers.keys()]
   }
 
-  /** The servers and their tools' names as last listed, for `more_tools`'s description: at most `NAMES_CAP` characters of names. */
+  /** The servers and their tools' names as last listed, for `more_tools`'s description: at most `NAMES_CAP` JSON bytes of names. */
   summary(): string {
     const full = [...this.#servers.values()].map(({ server, listing }) => listing ? `${server.name} (${listing.tools.map((tool) => tool.name).join(", ")})` : server.name).join("; ")
-    if (full.length <= NAMES_CAP) return full
+    if (Buffer.byteLength(JSON.stringify(full)) <= NAMES_CAP) return full
     const counted = [...this.#servers.values()].map(({ server, listing }) => listing ? `${server.name} (${listing.tools.length} tools)` : server.name)
     let summary = ""
     for (const [index, each] of counted.entries()) {
       const more = `; and ${counted.length - index} more`
-      if (summary.length + each.length + 2 + more.length > NAMES_CAP) return summary + more
-      summary += (summary ? "; " : "") + each
+      const next = summary ? `${summary}; ${each}` : each
+      if (Buffer.byteLength(JSON.stringify(next + more)) > NAMES_CAP) return summary ? summary + more : `${counted.length} servers`
+      summary = next
     }
     return summary
   }
@@ -284,10 +289,16 @@ export async function fitTools(servers: readonly HandedServer[], budget: number,
   const mine = servers.filter(own)
   const theirs = servers.filter((server) => !own(server) && ("command" in server || server.type === "http" || server.type === "sse"))
   const passed = servers.filter((server) => !own(server) && !theirs.includes(server))
-  const ownBytes = (await Promise.all(mine.map((server) => listings.own(server, launch).then((listing) => listing.bytes, () => 0)))).reduce((sum, bytes) => sum + bytes, 0)
+  const handed = new Set<HandedServer>([...mine, ...passed])
+  const sizes = await Promise.all(mine.map((server) => listings.own(server, launch))).catch(() => undefined)
+  if (!sizes) {
+    // An unknown listing consumes all remaining room. Discovery lists the others on demand.
+    hostWarn("tools", "Could not measure a built-in listing. External tools stay behind more_tools.")
+    return { handed: servers.filter((server) => handed.has(server)), kept: theirs.map((server) => ({ server })), bytes: budget }
+  }
+  const ownBytes = sizes.reduce((sum, listing) => sum + listing.bytes, 0)
   const measured = await Promise.all(theirs.map(async (server) => ({ server, listing: await listings.listing(server, launch) })))
   let left = budget - ownBytes - (theirs.length ? OVERFLOW_RESERVE : 0)
-  const handed = new Set<HandedServer>([...mine, ...passed])
   const kept: Array<{ server: HandedServer; listing?: Listing }> = []
   for (const { server, listing } of measured) {
     if (listing && listing.bytes <= left) {
@@ -300,8 +311,9 @@ export async function fitTools(servers: readonly HandedServer[], budget: number,
 }
 
 const MoreInput = {
-  words: z.string().optional().describe("Words to find in the tools' names and descriptions, or a tool's exact name. None lists every tool by name."),
-  server: z.string().optional().describe("Only this server's tools."),
+  words: z.string().optional().describe("Search names and descriptions. Omit to browse."),
+  server: z.string().optional(),
+  cursor: z.number().int().nonnegative().optional(),
 }
 /** A call's arguments as JSON, which the listing gives as any object. */
 const Arguments = z.lazy(() => z.record(z.string(), z.json()))
@@ -314,14 +326,14 @@ const CallInput = {
 /** A tool as `more_tools` gives it: whole, or named with its first sentence. */
 function described(server: string, tool: Tool, whole: boolean): string {
   const words = tool.description ?? ""
-  if (!whole) return `- ${server} ${tool.name}: ${words.split(/(?<=\.)\s/, 1)[0]!.slice(0, 160)}`
+  if (!whole) return `- ${server} ${tool.name}: ${words.slice(0, 160).split(/(?<=\.)\s/, 1)[0]}`
   return `## ${server} ${tool.name}\n${words}\ninput: ${JSON.stringify(tool.inputSchema)}`
 }
 
-/** The tools of `found` that match `words`: an exact name first, then those with every word, then those with most. */
-function matching(found: ReadonlyArray<{ server: string; tools: Tool[] }>, words: string): Array<{ server: string; tool: Tool }> {
-  const all = found.flatMap(({ server, tools }) => tools.map((tool) => ({ server, tool })))
-  const exact = all.filter(({ tool }) => tool.name === words.trim())
+/** The tools of `all` that match `words`: an exact name first, then those with every word, then those with most. */
+function matching(all: Array<{ server: string; tool: Tool }>, words: string) {
+  if (!words) return all
+  const exact = all.filter(({ tool }) => tool.name === words)
   if (exact.length) return exact
   const terms = words.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean)
   const scored = all.map((each) => {
@@ -337,24 +349,40 @@ function matching(found: ReadonlyArray<{ server: string; tools: Tool[] }>, words
  */
 export function registerOverflowTools(server: McpServer, overflow: OverflowServers, conversationId: () => string): void {
   server.registerTool("more_tools", {
-    description: `The person's other MCP tools, which don't fit your tool list: ${overflow.summary()}. Find one by words or name to read its description and input schema, then run it with call_tool.`,
+    description: `Other MCP tools: ${overflow.summary()}. Browse or search. Pass an exact tool name as words for its schema, then use call_tool. Continue with the same filters and returned cursor.`,
     inputSchema: MoreInput,
     annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
   }, async (input) => {
     conversationId()
     const found = await overflow.tools(input.server)
-    const problems = found.filter((each) => each.problem).map((each) => `${each.server} couldn't be reached: ${each.problem}`)
     const words = input.words?.trim()
+    const all = found.flatMap(({ server: name, tools }) => tools.map((tool) => ({ server: name, tool })))
+    const matches = matching(all, words ?? "")
+    const start = input.cursor ?? 0
+    const page = matches.slice(start, start + PAGE_SIZE)
+    const end = start + page.length
     const lines: string[] = []
-    if (!words) {
-      for (const { server: name, tools } of found) for (const tool of tools) lines.push(described(name, tool, false))
+    if (!found.length && input.server !== undefined) {
+      lines.push(`Unknown server. Try: ${overflow.names.slice(0, 4).join(", ")}. Omit server to browse.`)
+    } else if (!matches.length && words) {
+      const prefix = words.slice(0, 3).toLowerCase()
+      const close = all.filter(({ tool }) => tool.name.toLowerCase().includes(prefix))
+      const suggestions = (close.length ? close : all).slice(0, 3).map(({ server: name, tool }) => `${name} ${tool.name}`)
+      lines.push(`No tool matches. ${suggestions.length ? `Try: ${suggestions.join(", ")}. ` : ""}Omit words to browse.`)
+    } else if (!page.length) {
+      lines.push(matches.length ? `${matches.length} total. Omit cursor to start over.` : "No tools.")
     } else {
-      const matches = matching(found, words)
-      lines.push(...matches.slice(0, DESCRIBED).map(({ server: name, tool }) => described(name, tool, true)))
-      if (matches.length > DESCRIBED) lines.push(`Also: ${matches.slice(DESCRIBED).map(({ server: name, tool }) => `${name} ${tool.name}`).join(", ")}`)
-      if (!matches.length) lines.push(`No tool matches "${words}". Every tool here: ${found.flatMap(({ server: name, tools }) => tools.map((tool) => `${name} ${tool.name}`)).join(", ") || "none"}.`)
+      if (matches.length > 1 || start) lines.push(`${matches.length} total${end < matches.length ? `, next cursor=${end}` : ""}`)
+      for (const [index, { server: name, tool }] of page.entries()) {
+        const row = described(name, tool, Boolean(words) && index === 0)
+        // Keep a large schema intact for an exact lookup without filling a broad search with it.
+        lines.push(row.length > 2048 && words !== tool.name ? described(name, tool, false) : row)
+      }
     }
-    return { content: [{ type: "text" as const, text: [...lines, ...problems].join("\n\n") || "No tools." }] }
+    const problems = found.filter((each) => each.problem)
+    for (const each of problems.slice(0, 3)) lines.push(`${each.server} couldn't be reached: ${each.problem}`)
+    if (problems.length > 3) lines.push(`${problems.length - 3} more unreachable. Specify server for details.`)
+    return { content: [{ type: "text" as const, text: lines.join("\n") }] }
   })
   server.registerTool("call_tool", {
     description: "Runs one of the tools more_tools finds: its server, its name and its arguments.",

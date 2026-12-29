@@ -431,6 +431,7 @@ export interface ProviderStartOptions extends LiveStartOptions {
    * reopens the session on the account it names, as a change of selection does. Absent: the selected account.
    */
   pinnedAccount?: () => string | undefined
+  approvedLogin?: () => string | undefined
   /**
    * Whether this launch carries Mako's instruction blocks (`primerText`),
    * and on Claude the `fin` subagent and the in-process `mako` server.

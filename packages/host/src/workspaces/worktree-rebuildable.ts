@@ -1,14 +1,6 @@
 import { matchesGlob } from "node:path"
 
-/**
- * Why an ignored entry of a worktree may go with it: an install or a build makes it again from what's tracked, and
- * nothing else. On 2026-11-30, 83 of one Mac's 103 Thread worktrees held ignored files besides installed packages,
- * nearly all `dist`, `*.tsbuildinfo` and `__pycache__`.
- *
- * The list is explicit, and nothing else is left out: caches that take a long run to fill (`.cache`, `.turbo`,
- * `target`), virtual environments, `.env` files, local databases, notes and recordings stay with the worktree or in
- * its checkpoint, even when the main checkout holds the same bytes today. When unsure, keep it.
- */
+/** Legacy checkpoint exclusions. Names help identify omissions but cannot prove the bytes can be recreated. */
 export const REBUILDABLE = ["installed packages", "build output", "the recipe's install"] as const
 export type Rebuildable = (typeof REBUILDABLE)[number]
 
@@ -19,10 +11,7 @@ const BUILD_FOLDERS = new Set(["dist", "dist-electron", "dist-browser-extension"
 /** Files a build or the system writes: compiled Python, TypeScript's build info, Finder's folder state. */
 const BUILD_FILE = /(?:\.tsbuildinfo|\.pyc|\.pyo|^\.DS_Store)$/
 
-/**
- * Why `entry` (as `git ls-files --others --ignored --directory` names it) is made again by an install or a build;
- * undefined when it isn't provably, and it's kept. `outputs`: the recipe's install steps' outputs, as globs.
- */
+/** Whether an older checkpoint would omit this ignored entry. Any match now keeps the checkout. */
 export function rebuildable(entry: string, outputs: readonly string[] = []): Rebuildable | undefined {
   const path = entry.replace(/\/$/, "")
   const parts = path.split("/")
@@ -32,9 +21,4 @@ export function rebuildable(entry: string, outputs: readonly string[] = []): Reb
   if (!entry.endsWith("/") && BUILD_FILE.test(name)) return "build output"
   if (outputs.some((glob) => matchesGlob(path, glob.replace(/\/$/, "")))) return "the recipe's install"
   return undefined
-}
-
-/** The ignored entries of a worktree that must be kept: every one an install or a build doesn't make again. */
-export function keptIgnored(entries: readonly string[], outputs: readonly string[] = []): string[] {
-  return entries.filter((entry) => rebuildable(entry, outputs) === undefined)
 }

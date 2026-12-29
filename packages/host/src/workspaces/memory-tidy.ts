@@ -1,13 +1,13 @@
 import { createHash } from "node:crypto"
 import { readFile } from "node:fs/promises"
-import { join } from "node:path"
 import { z } from "zod"
-import { MemorySchema, type Memory, type MemoryScope } from "../contracts/memory.js"
+import { MemoryFiles, memoryProjection, MemoryFilesSchema, memoryIndexPath } from "../base/memory-files.js"
+import type { MemoryScope } from "../contracts/memory.js"
 import { memoryCandidates } from "../contracts/memory-recall.js"
 
 /**
  * What Tidy memories' gate reads (`mako diagnostics memories`): the person's lessons on this device, from
- * `rule-layers.json`, read only, grouped where two or more look like they say the same thing or one may replace
+ * the scoped Markdown files or an older profile, read only, grouped where two or more look like they say the same thing or one may replace
  * another (`memoryCandidates`). Free and deterministic: a week with no such group costs no model call. The run's agent
  * decides each group, and proposes a merge for the person to approve; nothing here changes a lesson.
  */
@@ -30,13 +30,16 @@ export interface MemoryTidyReading {
 const GROUPS_A_RUN = 6
 const LESSONS_A_GROUP = 4
 
-/** `rule-layers.json` as far as this reads it: its lessons, each parsed on its own so one bad entry passes over. */
-const LayersFileSchema = z.lazy(() => z.looseObject({ memories: z.array(z.unknown()).catch([]) }))
+const LayersFileSchema = z.lazy(() => z.object({
+  version: z.literal(1),
+  memories: z.array(z.unknown()).optional(),
+  memoryFiles: MemoryFilesSchema.optional(),
+}).transform((file, context) => memoryProjection(file, context)))
 
 export async function readMemoryTidy(userRoot: string): Promise<MemoryTidyReading> {
-  const raw = await readFile(join(userRoot, "rule-layers.json"), "utf8").catch(() => undefined)
-  const list = raw ? LayersFileSchema.safeParse(JSON.parse(raw)).data?.memories ?? [] : []
-  const memories: Memory[] = list.flatMap((each) => MemorySchema.safeParse(each).data ?? [])
+  const path = memoryIndexPath(userRoot)
+  const raw = path ? await readFile(path, "utf8") : undefined
+  const memories = raw === undefined ? [] : new MemoryFiles(userRoot, raw).read(LayersFileSchema.parse(JSON.parse(raw)))
   const live = memories.filter((memory) => !memory.supersededBy)
   const byId = new Map(live.map((memory) => [memory.id, memory]))
   const candidates = memoryCandidates(live).slice(0, GROUPS_A_RUN)

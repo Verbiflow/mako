@@ -137,7 +137,7 @@ try {
     try {
       const apex = await host.apex("claude")
       const answer = refused(await host.agents.start(apex.caller, { ...START, cwd: host.root }))
-      assert.deepEqual([answer.refused, answer.why], ["place-unavailable", "A Fin can't be placed in the cloud yet: name one of the person's devices with device:<name>, or leave place out to start it here."])
+      assert.deepEqual([answer.refused, answer.why], ["place-unavailable", "A Fin can't be placed in the cloud yet: name one of the person's devices with device:<name>, or use place: here."])
       assert.equal(host.store.queuedSpawns().length, 0)
       console.log("closed: place: cloud is refused as it ships, and nothing is recorded or sent")
     } finally {
@@ -840,7 +840,7 @@ try {
     try {
       const apex = await host.apex("claude")
       const named = refused(await host.agents.start(apex.caller, { ...START, harness: "cursor", cwd: host.root }))
-      assert.deepEqual([named.refused, named.why], ["place-unavailable", "Cursor can't run in the cloud yet: Not proven on a machine. Tell the person, and offer Claude in the cloud (harness: claude) or Cursor on this device (leave place out)."])
+      assert.deepEqual([named.refused, named.why], ["place-unavailable", "Cursor can't run in the cloud yet: Not proven on a machine. Tell the person, and offer Claude in the cloud (harness: claude) or Cursor on this device (place: here)."])
       assert.deepEqual([cloud.calls, link, host.store.queuedSpawns().length], [[], [], 0], "nothing reserved, made, placed or queued")
       const lead = await host.apex("cursor")
       const inherited = started(await host.agents.start(lead.caller, { brief: { objective: "Fix the lexer." }, name: "lexer", place: "cloud", clientKey: "k2", cwd: host.root }))

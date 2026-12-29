@@ -75,7 +75,8 @@ waits for it. What it finds of other devices' Threads goes into this file, so th
 
 ## Where it's asked
 
-- **The rail.** Search adds the index's hits after the rows the window lists, with a snippet line. Below the list,
+- **The rail.** Search adds the index's hits after the rows the window lists, with a snippet line. Search includes archived
+  Threads and offers Restore. The Archived view searches only archived Threads. Below the list,
   "Older Threads N" opens a page of 50 at a time of the Threads older than the oldest listed one (no Fins, nothing
   archived).
 - **⌘K.** Typed words add the index's Threads the catalog doesn't already offer.
@@ -93,6 +94,13 @@ reads the records back from the account first if they were retired (`ensureLocal
 device's Thread (a Fin placed there from here among them), its conversation there while the window lists it, then the
 account's Cloud history; else it's missing. Surfaces open a Thread the window lists by its ID
 first and ask the index only for one it doesn't.
+
+Opening an indexed cold Session pulls its originals on demand. Concurrent opens of the same Session
+share one pull. The catalog announces the row from its saved listing without rereading the other
+Sessions, including related Fins. If the listing is unreadable or its harness, native ID or path
+doesn't match the recovered Session, the catalog skips the announcement. The verified records still
+open. The row stays marked cold until the harness has the Session back.
+Older recovery marks without a saved listing still need a catalog refresh.
 
 ## Files
 

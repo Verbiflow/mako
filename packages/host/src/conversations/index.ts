@@ -1,3 +1,4 @@
+import type { CheckWatch } from "../contracts/turn-waits.js"
 import { copyRefusals } from "../contracts/copy-history.js"
 import { WorkspaceLog } from "../base/workspace-log.js"
 import { readLastSleep } from "../base/machine-sleep.js"
@@ -129,7 +130,7 @@ import { SideQuestionCommandSchema, type SideQuestionCommand } from "../contract
 import { ReviewTargetSchema, type ReviewTarget } from "../contracts/live-reviews.js"
 import type { ForkInput, TransferInput } from "../contracts/conversation-control.js"
 import { REWIND_CUT_SHORT, type HostEvent } from "../contracts/host-events-boot.js"
-import type { LivePermissionResponse, PromptAttachment } from "../contracts/providers-acp.js"
+import type { LivePermissionResponse, LiveSessionState, PromptAttachment } from "../contracts/providers-acp.js"
 import type { CloudCheckpointItem, CloudPrepareLaunch, CloudPrepareOutcome, CloudProjectsOffer, HandOffCandidate, HandOffChange, HandOffResult, HandOffSettings, ThreadContinueOffer, ThreadContinueOutcome, ThreadHandOff, MoveTarget, ThreadMoveTarget, ThreadMoveOutcome, ThreadReturnOptions, ThreadReturnOutcome } from "../contracts/cloud-threads.js"
 import type { ContinueReading } from "../contracts/cloud-continues.js"
 import { DEVICE_MOVES_VERSION } from "@mako/protocol/moves"
@@ -251,6 +252,7 @@ export interface Conversations {
    * waits on it (`HarnessAccounts.gateLaunches`), so none starts before what the last host left is in place.
    */
   resumed: Promise<void>
+  settleJournals(): Promise<void>
   continuation: ContinuationPlanner<unknown>
   /** Replies with their history as pages, for clients that page it. */
   history: LiveHistoryReader
@@ -292,6 +294,9 @@ export interface ConversationsDeps {
   sessionProof?(session: string): string | undefined
   /** The active account's layers and lessons, or the local files when signed out. */
   rulesRoot?(): string
+  /** A signed-in device can recognize its own memory edits without naming the device to a Thread. */
+  memoryDevice?(): string | undefined
+  memoryDevices?(): Promise<readonly { id: string; name: string }[] | undefined>
   /** The rules file changed here: the account's rules look runs soon. */
   rulesEdited?(): void
   /** The folders whose rules stay on this device, for Settings to say so. */
@@ -328,9 +333,9 @@ export interface ConversationsDeps {
   /** Git for Fins' pull requests beside their bases (built after the conversations). */
   pullBases?: AgentsDeps["pullBases"]
   /** A conversation's app check under way, heard as it ends (`EnvironmentTools.watchCheck`, built after the conversations). */
-  watchCheck?(conversation: string, tier: "quick" | "full", onEnd: (words: string) => void): Promise<boolean>
+  watchCheck?(conversation: string, tier: "quick" | "full", onEnd: (words: string) => void, signal: AbortSignal, item: CheckWatch): Promise<boolean>
   /** The person's answer on a device to a conversation's call that waits for it (`RemoteControl.watchAsk`, built after the conversations). */
-  watchDeviceAsk?(conversation: string, device: string, ask: string, onEnd: (words: string) => void): Promise<boolean>
+  watchDeviceAsk?(conversation: string, device: string, ask: string, onEnd: (words: string) => void, signal: AbortSignal): Promise<boolean>
   /** The conversation's app checks under way now (`EnvironmentTools.checksUnderWay`, built after the conversations). */
   checksUnderWay?(conversation: string): Promise<readonly { tier: "quick" | "full"; since: number }[]>
   /** One operation of a conversation's Thread on another of the person's devices (`RemoteControl.call`). */
@@ -395,7 +400,8 @@ export interface ConversationsDeps {
   /** Calls this host's own methods, as a client would: a child starts through `mako:live-start`. */
   invoke: HostMethods["invoke"]
   /** The person's model choices for Fins (Settings › Models) and what they use on each harness. */
-  finDefaults?: Pick<FinDefaultsStore, "reading">
+  finDefaults?: Pick<FinDefaultsStore, "reading"> & Partial<Pick<FinDefaultsStore, "limitApproval">>
+  autoResetEnabled?(): boolean
   /** The person's own prices for models no list names (the `usage.prices` preference), as each figure is worked out. */
   prices?(): OwnPrices | undefined
   /** On a cloud machine: the person's rules and lessons for a folder's project, from their account (`ApexesDeps.accountRules`). */
@@ -555,7 +561,9 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
     : undefined
   let suggestions: PromptSuggestions | undefined
   const contextRoom = new ContextRoom(join(dataRoot, "compaction-points.json"))
+  const retirements = store ? new JournalRetirements() : undefined
   const live: LiveConversations = new LiveConversations({
+    coldSettled: id => retirements?.state(join(dataRoot, "conversations", id + ".sqlite"))?.finished === true,
     listed,
     contextRoom,
     ...warmProviders,
@@ -715,8 +723,10 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
   })
   const continueOn = continuing({
     live,
-    resolveLaunch: (provider, cwd, tuning, changedModel) => harnesses.profiles.resolveLaunch(provider, cwd, tuning,
-      changedModel && !deps.unattended && hostClient().startsWith(GATEWAY_CLIENT) ? { fromDevice: true } : undefined),
+    resolveLaunch: (provider, cwd, tuning, changedModel, account) => harnesses.profiles.resolveLaunch(provider, cwd, tuning, {
+      ...(changedModel && !deps.unattended && hostClient().startsWith(GATEWAY_CLIENT) && { fromDevice: true }),
+      ...(account && { account }),
+    }),
     carried: (provider, cwd, tuning) => harnesses.profiles.carried(provider, cwd, tuning),
     resumesUnderAccount: (harness) => host.liveDrivers.get(harness)?.accountContinuation?.kind === "resumes",
     switched: (provider) => deps.telemetry.feature("harness.switched", provider),
@@ -795,10 +805,12 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
       ...(deps.movePending && { movePending: deps.movePending }),
       ...(deps.toolsListed && { toolsListed: deps.toolsListed }),
       ...(deps.archived && { archived: deps.archived }),
-      finChoices: async (harness, cwd) => {
-        const profile = await harnesses.profiles.forSend(harness, cwd)
+      finAccount: (harness) => deps.finDefaults?.reading().chosen[harness]?.account,
+      finChoices: async (harness, cwd, account) => {
+        const profile = account ? await harnesses.profiles.get(harness, false, cwd, account) : await harnesses.profiles.forSend(harness, cwd)
         const reading = deps.finDefaults?.reading()
-        const chosen = reading?.chosen[harness]
+        const saved = reading?.chosen[harness]
+        const chosen = saved?.model ? { model: saved.model, ...(saved.options && { options: saved.options }) } : undefined
         const used = reading?.used[harness]
         return {
           models: profile.available ? profile.models : [],
@@ -814,7 +826,8 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
       finPolicy: () => deps.finDefaults?.reading().policy,
       ...(deps.globalInstructions && { globalInstructions: deps.globalInstructions }),
       ...(deps.carryHome && { carryHome: deps.carryHome }),
-      accounts: (harness, on, all) => harnesses.accounts.standing(harness, on, all),
+      finLoginName: (harness, choice) => harnesses.accounts.finLoginName(harness, choice),
+      accounts: (harness, on, all, model) => harnesses.accounts.standing(harness, on, all, model),
       limitWindow: (harness, account, model, until) => harnesses.accounts.limitWindow(harness, account, model, until),
       connections: async (harness) => {
         const adapter = host.liveDrivers.get(harness)?.modelRoutes
@@ -829,6 +842,11 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
         }))
       },
       accountContinuation: (harness) => host.liveDrivers.get(harness)?.accountContinuation,
+      ...(!deps.unattended && deps.finDefaults?.limitApproval && {
+        limitApproval: () => deps.finDefaults!.limitApproval!(),
+        verifyLimitAccount: (harness, account, login, model, source) =>
+          harnesses.accounts.verifyLimitAccount(harness, account, login, model, source, deps.autoResetEnabled?.() !== false),
+      }),
       runOut: () => deps.finDefaults?.reading().onRunOut ?? "ask",
       harnessOrder: personHarnessOrder,
       exiting: () => deps.admission.closed || deps.stopping?.() === true,
@@ -849,8 +867,8 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
       readPull: (target) => readPull(target, undefined, requiredChecks),
       ...(deps.landing && { landing: deps.landing }),
       ...(deps.pullBases && { pullBases: deps.pullBases }),
-      watchCheck: (conversation, tier, onEnd) => deps.watchCheck?.(conversation, tier, onEnd) ?? Promise.resolve(false),
-      watchDeviceAsk: (conversation, device, ask, onEnd) => deps.watchDeviceAsk?.(conversation, device, ask, onEnd) ?? Promise.resolve(false),
+      watchCheck: (conversation, tier, onEnd, signal, item) => deps.watchCheck?.(conversation, tier, onEnd, signal, item) ?? Promise.reject(new Error("Watch unavailable")),
+      watchDeviceAsk: (conversation, device, ask, onEnd, signal) => deps.watchDeviceAsk?.(conversation, device, ask, onEnd, signal) ?? Promise.reject(new Error("Watch unavailable")),
       checksUnderWay: (conversation) => deps.checksUnderWay?.(conversation) ?? Promise.resolve([]),
       deviceWork: (conversation) => deps.deviceWork?.(conversation) ?? [],
       waitRuns: () => workspaces.waitRuns ?? undefined,
@@ -947,6 +965,8 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
       ...(deps.archived && { archived: deps.archived }),
       userRoot: environment.userRoot,
       rulesRoot: deps.rulesRoot,
+      memoryDevice: deps.memoryDevice,
+      memoryDevices: deps.memoryDevices,
       ...(deps.rulesEdited && { rulesEdited: deps.rulesEdited }),
       ...(deps.rulesStaying && { rulesStaying: deps.rulesStaying }),
       emit,
@@ -1089,7 +1109,6 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
   })
   // Each journal's settled state, read off the thread and kept until its file changes: the passes that retire scratch,
   // worktrees and records look at every Thread (`JournalRetirements`).
-  const retirements = store ? new JournalRetirements() : undefined
   const retirementThreads = store ? new WorktreeThreadState({
     store, dataRoot, memory,
     elsewhere: (id) => deps.elsewhere?.(id) ?? false,
@@ -1113,6 +1132,7 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
     commitAttribution,
     live,
     resumed,
+    settleJournals: async () => retirements?.settled(),
     finishedThreadAt: (thread) => retirementThreads?.finished(thread),
     scratchQuietSince: (thread) => retirementThreads?.quietSince(thread),
     continueOn,
@@ -1227,6 +1247,11 @@ export function declareConversationMethods(methods: MethodTable, deps: Conversat
   const { conversations, profiles, threads, workspaces, movers, lifecycle, telemetry, files, emit } = deps
   const { live, runs, native, continuation, history } = conversations
   const restored = restoreBeforeUse(live, deps.journalRestore)
+  const localHost = !deps.arrival && !deps.slotFolders
+  const sessionTarget = (id: string, session: LiveSessionState) => ({
+    account: live.pinnedAccount(id, session.harness),
+    nativeSessionModel: session.nativeId && localHost ? session.settings?.model : undefined,
+  })
   declareTranscriptMethods(methods, { snapshot: (id) => live.historySnapshot(id), openThread: (path) => threads.catalog.open(path), label: (harness) => conversations.harnessLabel(harness) })
   const { worktrees, environments } = workspaces
   const worktreeMove = () => {
@@ -1339,7 +1364,12 @@ export function declareConversationMethods(methods: MethodTable, deps: Conversat
       await copying
       trace("copy")
       const device = fresh && !options.parent && deps.deviceArrivals && hostClient().startsWith(GATEWAY_CLIENT)
-      const tuning = opened ? options.tuning : await profiles.resolveLaunch(harness, startCwd, options.tuning ?? remembered?.settings, { fromDevice: device ? true : undefined, account: options.account })
+      const tuning = opened ? options.tuning : await profiles.resolveLaunch(harness, startCwd, options.tuning ?? remembered?.settings, {
+        fromDevice: device ? true : undefined, account: options.account,
+        // Only a verified resume can use the model the host recorded. A new pin needs its own listing.
+        nativeSessionModel: options.threadPath && !options.account && !options.parent && !options.apiRun && localHost
+          ? remembered?.settings?.model : undefined,
+      })
       trace("profile")
       // A Fin's start is its Apex's choice, and a resume names no new one: neither says what the person uses.
       if (!options.parent && !options.resume) deps.used?.(harness, options.tuning)
@@ -1571,6 +1601,11 @@ export function declareConversationMethods(methods: MethodTable, deps: Conversat
   methods.handle("mako:live-prompt", async (id: string, requestId: string, text: string, attachments?: PromptAttachment[], tuning?: SessionSettings, options?: "queue" | { actor?: { kind: "service"; name: "turn-wait" } }, carried?: { displayText?: string; hold?: "stop" | { at: number; after: string; since?: number } }) => {
     const restoring = restored(id)
     if (restoring) await restoring
+    const moving = conversations.agents?.pendingAccount(id)
+    if (moving) {
+      const result = await moving
+      if ("refused" in result) throw new Error(result.why)
+    }
     const session = live.session(id)
     if (!session) throw new Error("This conversation is no longer available")
     if (options === "queue") throw new Error(copyRefusals.returned)
@@ -1578,7 +1613,9 @@ export function declareConversationMethods(methods: MethodTable, deps: Conversat
     // The settings and the attachments' files are readied together; the message is admitted in one turn after both.
     const held = live.holdAttachments(requestId, attachments)
     const changed = tuning?.model && tuning.model !== session.settings?.model && deps.deviceArrivals && hostClient().startsWith(GATEWAY_CLIENT)
-    const ready = Promise.all([stagedWait(id, "launch settings", () => profiles.resolveLaunch(session.harness, session.cwd, tuning, { fromDevice: changed ? true : undefined, account: live.pinnedAccount(id, session.harness) })), held]).then(([selected]) => selected)
+    const ready = Promise.all([stagedWait(id, "launch settings", () => profiles.resolveLaunch(session.harness, session.cwd, tuning, {
+      ...sessionTarget(id, session), fromDevice: changed ? true : undefined,
+    })), held]).then(([selected]) => selected)
     return live.admitInOrder(id, ready,
       (selected) => live.submit(id, requestId, text, attachments, selected, undefined, carried?.displayText, options?.actor,
         carried?.hold === "stop" ? { pause: "stop" } : carried?.hold ? { wake: carried.hold } : {}))
@@ -1626,7 +1663,7 @@ export function declareConversationMethods(methods: MethodTable, deps: Conversat
   methods.handle("mako:live-goal", async (id: string, command: GoalCommand, tuning?: SessionSettings) => {
     const session = live.session(id)
     if (!session) throw new Error("This conversation is no longer available")
-    const selected = tuning && await profiles.resolveLaunch(session.harness, session.cwd, tuning, { account: live.pinnedAccount(id, session.harness) })
+    const selected = tuning && await profiles.resolveLaunch(session.harness, session.cwd, tuning, sessionTarget(id, session))
     return live.goal(id, GoalCommandSchema.parse(command), selected)
   })
   methods.handle("mako:live-side-question", (id: string, command: SideQuestionCommand) =>
@@ -1634,7 +1671,7 @@ export function declareConversationMethods(methods: MethodTable, deps: Conversat
   methods.handle("mako:live-review", async (id: string, target: ReviewTarget, tuning?: SessionSettings) => {
     const session = live.session(id)
     if (!session) throw new Error("This conversation is no longer available")
-    const selected = tuning && await profiles.resolveLaunch(session.harness, session.cwd, tuning, { account: live.pinnedAccount(id, session.harness) })
+    const selected = tuning && await profiles.resolveLaunch(session.harness, session.cwd, tuning, sessionTarget(id, session))
     return live.review(id, ReviewTargetSchema.parse(target), selected)
   })
   methods.handle("mako:live-close", (id: string) => {

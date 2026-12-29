@@ -1,6 +1,12 @@
+import { OutputFiles } from "./output-files"
+import { accountOutputs } from "@/state/automation-outputs"
+import { outputHistory, type FileVersion } from "@/lib/automation-outputs"
+import { Action } from "@/components/ui/kit"
+import { RunResult } from "./run-result"
+import { hasResult, previousResults } from "@/lib/automation-results"
 import { memo, useEffect, useState } from "react"
 import { ChevronRightIcon, ExternalLinkIcon, GitPullRequestIcon, KeyRoundIcon } from "lucide-react"
-import type { AutomationDefinition, AutomationRun } from "@mako/host/contracts/automations"
+import { isUserAutomations, type AutomationOutput, type AutomationDefinition, type AutomationRun } from "@mako/host/contracts/automations"
 import { LooseEndItems } from "@/components/automations/loose-end-items"
 import { WaitingRunActions } from "@/components/automations/automation-placement"
 import { placementWords } from "@/lib/automation-placement-words"
@@ -18,21 +24,70 @@ import { desktop } from "@/state/desktop"
  * a row fold into one line that opens to show each.
  */
 export function AutomationRuns({ project, id, harness, definition }: { project: string; id: string; harness?: string; definition?: Pick<AutomationDefinition, "start"> }) {
-  const runs = useAutomations((state) => state.runs[runsKey(project, id)])
+  const [account, setAccount] = useState<AutomationOutput[]>([])
+  const [reading, setReading] = useState<"idle" | "loading" | "failed" | "loaded">("idle")
+  async function refresh() {
+    setReading("loading")
+    try {
+      setAccount(await accountOutputs(project, id))
+      setReading("loaded")
+    } catch {
+      setAccount([])
+      setReading("failed")
+    }
+  }
+  const [failed, setFailed] = useState(false)
+  const [resultsOnly, setResultsOnly] = useState(false)
+  const recorded = useAutomations((state) => state.runs[runsKey(project, id)])
   useEffect(() => {
-    void automations.loadRuns(project, id)
+    void automations.loadRuns(project, id).then(ok => setFailed(!ok))
   }, [project, id])
-  if (!runs) return <Skeleton className="h-24 w-full" />
-  if (!runs.length)
-    return <p data-runs-empty className="py-3 text-ui text-faint">No runs yet. Run now starts one; its Thread shows here.</p>
+  const runs = recorded ?? []
+  if (!recorded && !failed) return <Skeleton className="h-24 w-full" />
+  const tidy = isUserAutomations(project) && id === "tidy-finished-work"
+  const { byRun, other } = outputHistory(runs, account)
+  const previous = previousResults(runs)
+  const results = runs.filter(run => hasResult(run) || byRun.has(run.occurrence))
+  const visible = resultsOnly && results.length ? results : runs
   return (
-    <ol data-automation-runs={runs.length} className="-mx-2 flex flex-col">
-      {foldSkips(runs).map((entry) => (
-        <li key={entry.kind === "run" ? entry.run.occurrence : `skips:${entry.runs[0]!.occurrence}`}>
-          {entry.kind === "run" ? <RunRow run={entry.run} harness={harness} definition={definition} /> : <SkipFold entry={entry} harness={harness} />}
-        </li>
-      ))}
-    </ol>
+    <>
+      <div className="flex flex-wrap items-center justify-between gap-1 text-label text-faint">
+        <span>Recent local and synced runs ({runs.length})</span>
+        {!tidy && (
+          <Action tone="quiet" size="xs" data-read-outputs disabled={reading === "loading"} onClick={() => void refresh()}>
+            {reading === "loading" ? "Checking account…" : reading === "failed" ? "Retry account files" : reading === "loaded" ? "Refresh account files" : "Check account files"}
+          </Action>
+        )}
+        {results.length > 0 && (
+          <label className="flex cursor-pointer items-center gap-1.5 text-muted-foreground">
+            <input type="checkbox" data-results-only checked={resultsOnly} onChange={event => setResultsOnly(event.target.checked)} />
+            Results only ({results.length})
+          </label>
+        )}
+      </div>
+      {failed && <Action tone="quiet" size="xs" onClick={() => void automations.loadRuns(project, id).then(ok => setFailed(!ok))}>Retry loading runs</Action>}
+      {!failed && !runs.length && !tidy && <p data-runs-empty className="text-ui text-faint">No runs recorded here yet.</p>}
+      {reading === "failed" && <p role="alert" className="text-label text-caution">Couldn’t check account files. Reconnect and try again.</p>}
+      {reading === "loaded" && <p role="status" className="text-label text-faint">{account.length ? "Recent private files in your account (" + account.length + ")" : "No files returned by this account"}</p>}
+      {other.length > 0 && (
+        <details className="text-label" open={!runs.length}>
+          <summary className="cursor-pointer py-1 font-medium">Account files without a run here ({other.length})</summary>
+          {other.map(([occurrence, files]) => (
+            <div key={occurrence}>
+              <span className="text-faint">{new Date(files[0]!.output.at).toLocaleString()}</span>
+              <OutputFiles files={files} />
+            </div>
+          ))}
+        </details>
+      )}
+      <ol data-automation-runs={visible.length} className="-mx-2 flex flex-col">
+        {foldSkips(visible).map((entry) => (
+          <li key={entry.kind === "run" ? entry.run.occurrence : `skips:${entry.runs[0]!.occurrence}`}>
+            {entry.kind === "run" ? <RunRow files={byRun.get(entry.run.occurrence)} previous={previous.get(entry.run)} run={entry.run} harness={harness} definition={definition} /> : <SkipFold entry={entry} harness={harness} />}
+          </li>
+        ))}
+      </ol>
+    </>
   )
 }
 
@@ -60,8 +115,10 @@ function RequestStatus({ request }: { request: NonNullable<AutomationRun["extern
   )
 }
 
-const RunRow = memo(function RunRow({ run, harness, definition }: { run: AutomationRun; harness?: string; definition?: Pick<AutomationDefinition, "start"> }) {
+const RunRow = memo(function RunRow({ run, files, previous, harness, definition }: { files?: FileVersion[]; run: AutomationRun; previous?: AutomationRun; harness?: string; definition?: Pick<AutomationDefinition, "start"> }) {
   const [open, setOpen] = useState(false)
+  const [review, setReview] = useState(false)
+  const result = hasResult(run)
   const status = runStatus(run)
   const line = runLine(run)
   // A run that ran here or in the cloud after its preferred place couldn't take it says so above its result.
@@ -69,8 +126,8 @@ const RunRow = memo(function RunRow({ run, harness, definition }: { run: Automat
   const checked = run.runWhen?.verdict === "run" ? runWhenWords(run) : undefined
   const eventUrl = run.cause.kind === "event" ? run.cause.url : undefined
   const thread = run.thread
-  const context = run.gate?.context !== undefined ? JSON.stringify(run.gate.context, null, 2) : undefined
-  const details = Boolean(run.gate || run.thread?.branch || (line && line.length > 90) || checked || eventUrl)
+  const context = open && run.gate?.context !== undefined ? JSON.stringify(run.gate.context, null, 2) : undefined
+  const details = Boolean(run.gate || run.thread?.branch || (!result && line && line.length > 90) || checked || eventUrl)
   return (
     <div data-run={run.occurrence} data-run-status={run.status} className="group/run flex flex-col">
       <div className="flex min-w-0 items-start gap-2.5 px-2 py-2 transition-colors hover:bg-fill-hover">
@@ -84,7 +141,7 @@ const RunRow = memo(function RunRow({ run, harness, definition }: { run: Automat
           )}
         </span>
         <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-          <div className="flex min-w-0 items-center gap-2">
+          <div className="flex min-w-0 flex-wrap items-center gap-x-2">
             <span className={cn("shrink-0 text-ui font-medium", TONE_TEXT[status.tone])}>{status.label}</span>
             <span className="min-w-0 truncate text-label text-muted-foreground" title={causeWords(run.cause)}>
               {causeWords(run.cause)}
@@ -106,9 +163,16 @@ const RunRow = memo(function RunRow({ run, harness, definition }: { run: Automat
           </div>
           {run.external ? <RequestStatus request={run.external.request} /> : null}
           {placed ? <p data-run-placed className="text-label text-muted-foreground">{placed}</p> : null}
-          {line ? <p data-run-line className={cn("text-label leading-relaxed", status.tone === "negative" ? "text-negative/90" : status.tone === "caution" ? "text-caution" : "text-muted-foreground", !open && "line-clamp-2")}>{line}</p> : null}
+          {line && !review ? <p data-run-line className={cn("text-label leading-relaxed", status.tone === "negative" ? "text-negative/90" : status.tone === "caution" ? "text-caution" : "text-muted-foreground", !open && "line-clamp-2")}>{line}</p> : null}
+          {review && <RunResult run={run} previous={previous} />}
+          <OutputFiles files={files} />
           {thread && run.report?.decision !== "silent" ? <LooseEndItems run={run} /> : null}
           <div className="flex min-w-0 flex-wrap items-center gap-1 pt-0.5">
+            {result && (
+              <button type="button" data-review-result aria-expanded={review} onClick={() => setReview(!review)} className="pressable flex h-6 items-center px-1.5 text-label text-foreground hover:bg-fill-selected">
+                {review ? "Close result" : "Review result"}
+              </button>
+            )}
             <WaitingRunActions run={run} definition={definition} />
             {thread ? (
               <button type="button" data-run-thread={thread.conversation} onClick={() => void openRunThread(run)} className="pressable flex h-6 items-center gap-1 px-1.5 text-label text-muted-foreground hover:bg-fill-selected hover:text-foreground">

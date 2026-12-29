@@ -81,7 +81,7 @@ export class AppearanceTool {
     if ("refused" in chosen) return chosen
     const problems = themeProblems(chosen)
     if (problems.length) return { refused: "contrast", why: `It doesn't read well enough (WCAG AA): ${problems.join("; ")}.` }
-    const builtIn = builtInTheme(chosen.name)
+    const builtIn = BUILT_IN_THEMES.includes(chosen)
     // An agent's change over another agent's keeps what the person last chose, so Undo goes back past both.
     const previous = appearance ? { theme: appearance.theme, ...(appearance.custom && { custom: appearance.custom }), ...(appearance.background && { background: appearance.background }), ...(appearance.sidebar && { sidebar: appearance.sidebar }) } : null
     const title = own ? (this.#deps.titleOf(own) ?? "").slice(0, 120) : ""
@@ -111,7 +111,7 @@ export class AppearanceTool {
   /** The palette in effect, Mako's when none is chosen or the one chosen is gone. */
   #current(appearance: Appearance | undefined, saved: readonly Theme[]): Theme {
     const name = appearanceName(appearance)
-    return builtInTheme(name) ?? appearance?.custom ?? saved.find((theme) => theme.name === name) ?? mako()
+    return appearance?.custom ?? builtInTheme(name) ?? saved.find((theme) => theme.name === name) ?? mako()
   }
 
   #named(name: string | undefined, saved: readonly Theme[]): Theme | Extract<AppearanceResult, { refused: string }> {

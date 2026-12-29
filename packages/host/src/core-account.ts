@@ -321,7 +321,7 @@ export async function openAccount({ config, machineLink, accountProject, late, p
   declareFinDefaultMethods(methods, finDefaults, () => {
     const reading = finCapacity.reading()
     return lent.count() ? { ...reading, lent: lent.words() } : reading
-  }, () => cloudFinLimits(late.cloud?.heldCloudFinLimits?.()))
+  }, () => cloudFinLimits(late.cloud?.heldCloudFinLimits?.()), config.machineAgentFd === undefined)
   // Every check run holds one of the builds capacity keeps room for, and the rest wait their turn.
   const buildSlots = new BuildSlots(() => finCapacity.builds())
   finCapacity.subscribe(() => buildSlots.changed())

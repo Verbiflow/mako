@@ -279,12 +279,31 @@ export interface WorktreeStartPoint {
  */
 export interface WorktreeRetentionSettings {
   mode: "preview" | "packages" | "checkout"
-  /** Quiet days for checkout removal only; finished Threads' packages need no age or Git proof. */
+  /** Quiet days for checkout removal. Older settings can name packages, which now stay in place. */
   days: number
   /** Explicitly kept checkouts are never retired automatically. */
   kept: string[]
   /** False keeps the worktrees of Fins closed as finished, as every other checkout is kept in preview. Absent: retired. */
   finishedFins?: boolean
+}
+
+/** Each Settings window edits just one choice, even when its preview predates another window's save. */
+export type WorktreeRetentionEdit =
+  | { kind: "days"; days: number }
+  | { kind: "mode"; mode: WorktreeRetentionSettings["mode"]; finishedFins: boolean }
+  | { kind: "keep"; path: string; keep: boolean }
+
+export function editWorktreeRetention(current: WorktreeRetentionSettings, edit: WorktreeRetentionEdit): WorktreeRetentionSettings {
+  switch (edit.kind) {
+    case "days": return { ...current, days: edit.days }
+    case "mode": return { ...current, mode: edit.mode, finishedFins: edit.finishedFins }
+    case "keep": {
+      const kept = new Set(current.kept)
+      if (edit.keep) kept.add(edit.path)
+      else kept.delete(edit.path)
+      return { ...current, kept: [...kept] }
+    }
+  }
 }
 
 /**

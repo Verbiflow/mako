@@ -1,19 +1,34 @@
 import { net, protocol } from "electron"
+import { readFile } from "node:fs/promises"
 import { resolve } from "node:path"
 import { pathToFileURL } from "node:url"
+import { z } from "zod"
 import { DESK_SCHEME, PAGE_SCHEME, deskPreviewFile } from "@mako/host/contracts/desk-url"
 import { deskFile, isDeskDocument } from "./desk-scheme.js"
 
+const DeskScriptsSchema = z.lazy(() => z.array(z.string().endsWith(".js")))
+
+// Older bundles have no list. Keep the file loader available if the build metadata is missing or unreadable.
+async function deskScripts(root: string): Promise<Set<string>> {
+  try {
+    const names = DeskScriptsSchema.parse(JSON.parse(await readFile(resolve(root, "desk-scripts.json"), "utf8")))
+    return new Set(names.map((name) => resolve(root, name)))
+  } catch {
+    return new Set()
+  }
+}
+
 /**
  * The request handler for `mako-app://desk/<path>`: the file at `<path>`
- * under the renderer bundle, through Electron's own file loader so types,
- * ranges and `app.asar` behave exactly as `loadFile` did. A path that
+ * under the renderer bundle. Read whole scripts directly to avoid a second
+ * request per chunk. Electron handles ranges and all other assets. A path that
  * escapes the bundle, another host, or a missing file is a plain 404. The
  * reserved preview route delegates authorization, ranges and cancellation to
  * the same owner as `mako-file`; it never resolves a filesystem path itself.
  */
 export function deskFileHandler(dist: string, preview?: (request: Request) => Promise<Response>): (request: Request) => Promise<Response> {
   const root = resolve(dist)
+  const scripts = deskScripts(root)
   return async (request) => {
     const previewUrl = deskPreviewFile(request.url)
     if (previewUrl) {
@@ -23,6 +38,10 @@ export function deskFileHandler(dist: string, preview?: (request: Request) => Pr
     const file = deskFile(root, request.url)
     if (!file) return new Response("Not found", { status: 404 })
     try {
+      if (request.method === "GET" && !request.headers.has("range") && (await scripts).has(file)) {
+        const bytes = await readFile(file, { signal: request.signal })
+        return new Response(bytes, { headers: { "Content-Type": "text/javascript", "Content-Length": String(bytes.length) } })
+      }
       const response = await net.fetch(pathToFileURL(file).href)
       if (!response.ok || !isDeskDocument(request.url)) return response
       const headers = new Headers(response.headers)

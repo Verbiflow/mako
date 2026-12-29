@@ -126,7 +126,7 @@ describe("versions", () => {
   })
   test("envelopes stay at version 1 on every link version, so a runtime from before link version 2 reads every operation", () => {
     assert.equal(PROTOCOL_VERSION, 1)
-    assert.equal(SUPPORTED_VERSIONS.max, 46)
+    assert.equal(SUPPORTED_VERSIONS.max, 47)
     const operation = { v: 1, id: crypto.randomUUID(), op: "thread.send", target: { kind: "thread", threadId: "th-1" }, input: Payload.of({}), correlationId: crypto.randomUUID(), actor: { kind: "client", client: "desktop", deviceId: "d-1" }, attempt: 1 }
     assert.equal(decodeOperation(encodeOperation(operation)).v, 1)
   })
@@ -3433,6 +3433,12 @@ describe("an account's list of Threads, one row per Session", () => {
     const terminal = { ...session, nativeId: "0b7e", capture: { path: "/Users/ana/.claude/projects/-Users-ana-api/0b7e.jsonl" } }
     assert.deepEqual(ReportedSessionSchema.parse(terminal), terminal, "a session Mako hasn't opened, with how its owner opens it")
     assert.throws(() => ReportedSessionSchema.parse({ ...terminal, capture: { path: "" } }))
+    const proposal = { thread: session.thread, id: "2430d513-430a-437c-b940-0352585bd123", activity: 10, createdAt: 11, reason: "The requested answer was delivered." }
+    const offered = ReportedSessionSchema.parse({ ...session, tidy: proposal })
+    assert.deepEqual(rowsForLink([offered], 45), [session])
+    assert.deepEqual(rowsForLink([offered], 46)[0].tidy, proposal)
+    assert.equal(sameListed(listed, { ...listed, tidy: proposal }), false)
+    assert.throws(() => ReportedSessionSchema.parse({ ...session, tidy: { ...proposal, reason: "Free text" } }))
     assert.deepEqual(rowsForLink([session, terminal], 5), [session], "a link older than 6 hears neither")
     assert.deepEqual(rowsForLink([session, terminal], 6), [session, terminal])
     const asking = { ...session, waitingFor: "approval" }
@@ -3896,4 +3902,24 @@ describe("a Session continued in the cloud while its device is off", () => {
     const again = await continueHandOver(state, { account: "33333333-4444-4555-8666-777777777777", actor, waiting, releasedAt: 1_000 })
     assert.deepEqual(again.operations.map((text) => decodeOperation(text).id), operations.map((each) => each.id), "the same IDs each time")
   })
+})
+
+test("copy watches bind a Session and disclose only the newer version", async () => {
+  const { copyBinding, copyPlacementText } = await import("../dist/records.js")
+  const watch = crypto.randomUUID()
+  const binding = { session: crypto.randomUUID(), tag: "c".repeat(64) }
+  const row = { session: binding.session, thread: crypto.randomUUID(), generation: 1, harness: "h", nativeId: "n", conversation: "c" }
+  const identity = copyPlacementText("a", "d", row)
+  for (const key of Object.keys(row)) assert.notEqual(identity, copyPlacementText("a", "d", { ...row, [key]: 2 }))
+  assert.notEqual(identity, copyPlacementText("b", "d", row))
+  assert.notEqual(identity, copyPlacementText("a", "e", row))
+  assert.deepEqual(copyBinding(JSON.stringify({ path: "file", display: binding })), binding)
+  for (const detail of [null, "{", '{"path":"file"}']) assert.equal(copyBinding(detail), undefined)
+  for (const frame of [{ type: "copy-watch", watch, binding, after: 0 }, { type: "copy-unwatch", watch }])
+    assert.deepEqual(decodeClientFrame(encodeClientFrame(frame)), frame)
+  const change = { type: "copy-changed", watch, through: 2 }
+  for (const frame of [change, { type: "copy-ready", version: 1 }])
+    assert.deepEqual(decodeGatewayClientFrame(encodeGatewayClientFrame(frame)), frame)
+  assert.throws(() => decodeGatewayClientFrame(encodeGatewayClientFrame({ ...change, binding })))
+  assert.throws(() => decodeClientFrame(encodeClientFrame({ type: "copy-watch", watch, after: 1 })))
 })

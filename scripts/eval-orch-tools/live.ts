@@ -73,6 +73,7 @@ function prompt(orchCase: OrchCase, primer: boolean, note: boolean): string {
 }
 
 export async function liveSample(input: {
+  read?: import("./recall.ts").RecallReader
   harness: string; driver: ProviderLiveDriver; stub: StubMako; orchCase: OrchCase; routing: "on" | "off"
   /** Off is the launch before the primer: the show line only, over HTTP, with no `fin` agent. */
   primer?: boolean
@@ -111,7 +112,7 @@ export async function liveSample(input: {
     const mode = ASKING_MODE.get(harness)
     // The project's branch is the one the case's Thread works on: main in the main checkout, the Thread's own in its worktree.
     await execFileAsync("git", ["-C", project, "checkout", "-q", "-f", orchCase.setup.thread?.place === "main" ? "main" : "mako/thread-work"]).catch(() => undefined)
-    const granted = stub.grant(id, apexesAnswer(orchCase))
+    const granted = stub.grant(id, apexesAnswer(orchCase), input.read)
     const grant = input.fullListing && granted.makoUrl ? { ...granted, makoUrl: `${granted.makoUrl}?${FIELD_WORDS_PARAM}=1` } : granted
     if (routing === "on") stub.routes(id, caseCallThread(orchCase, project), driver.nativeRouting.kind === "per-call" ? driver.nativeRouting.spawns : undefined)
     if (orchCase.setup.answers) stub.answers(id, orchCase.setup.answers)

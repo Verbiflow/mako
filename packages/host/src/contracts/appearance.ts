@@ -98,10 +98,13 @@ export const BACKGROUNDS = [
   { id: "aurora", name: "Aurora", moves: true },
   // Still: its lines are a mask, which the compositor redrew every frame it rolled (12% of a core).
   { id: "swell", name: "Swell", moves: false },
+  { id: "golden-gate", name: "Golden Gate", moves: false },
+  { id: "fjord", name: "Fjord", moves: false },
+  { id: "isles", name: "Isles", moves: false },
 ] as const
 export type BackgroundId = (typeof BACKGROUNDS)[number]["id"]
 const DEFAULT_BACKGROUND: BackgroundId = "engraving"
-const BackgroundSchema = z.lazy(() => z.enum(["engraving", "moonlit", "tide", "still", "aurora", "swell"] satisfies BackgroundId[]))
+const BackgroundSchema = z.lazy(() => z.enum(BACKGROUNDS.map(({ id }) => id)))
 
 /** The background `appearance` names, today's engraving for none or one this build doesn't know. */
 export function appearanceBackground(appearance: { background?: string } | null | undefined): BackgroundId {
@@ -143,6 +146,12 @@ export const LOOKS = [
   { name: "Driftwood", theme: "Driftwood", background: "engraving", sidebar: "glass" },
   { name: "Ink", theme: "Ink", background: "still", sidebar: "glass" },
   { name: "Dusk", theme: "Dusk", background: "aurora", sidebar: "glass" },
+  { name: "Coral", theme: "Coral", background: "golden-gate", sidebar: "glass" },
+  { name: "Lagoon", theme: "Lagoon", background: "tide", sidebar: "glass" },
+  { name: "Iris", theme: "Iris", background: "aurora", sidebar: "glass" },
+  { name: "Honey", theme: "Honey", background: "engraving", sidebar: "glass" },
+  { name: "Fern", theme: "Fern", background: "fjord", sidebar: "glass" },
+  { name: "Orchid", theme: "Orchid", background: "isles", sidebar: "glass" },
 ] as const satisfies readonly { name: string; theme: string; background: BackgroundId; sidebar: SidebarLook }[]
 export type Look = (typeof LOOKS)[number]
 
@@ -200,6 +209,12 @@ export const PALETTE_SEEDS = {
   Ink: { neutralHue: 0, neutralChroma: 0, neutralChromaLight: 0, accentHue: 245, accentChroma: 0.08 },
   /** A faint violet cast, an ice accent. */
   Dusk: { neutralHue: 300, neutralChroma: 0.016, neutralChromaLight: 0.004, accentHue: 232, accentChroma: 0.07 },
+  Coral: { neutralHue: 16, neutralChroma: 0.032, neutralChromaLight: 0.018, accentHue: 26, accentChroma: 0.148 },
+  Lagoon: { neutralHue: 213, neutralChroma: 0.035, neutralChromaLight: 0.018, accentHue: 165, accentChroma: 0.125 },
+  Iris: { neutralHue: 277, neutralChroma: 0.04, neutralChromaLight: 0.019, accentHue: 301, accentChroma: 0.145 },
+  Honey: { neutralHue: 76, neutralChroma: 0.029, neutralChromaLight: 0.02, accentHue: 66, accentChroma: 0.14 },
+  Fern: { neutralHue: 146, neutralChroma: 0.026, neutralChromaLight: 0.019, accentHue: 134, accentChroma: 0.13 },
+  Orchid: { neutralHue: 324, neutralChroma: 0.034, neutralChromaLight: 0.017, accentHue: 348, accentChroma: 0.15 },
 } as const satisfies Record<string, PaletteSeeds>
 
 export const BUILT_IN_THEMES: readonly Theme[] = [
@@ -226,14 +241,15 @@ export function builtInTheme(name: string): Theme | undefined {
 /** The palette `appearance` puts on the page: undefined for Mako's own, which puts nothing there. */
 export function appearanceTheme(appearance: Appearance | undefined): Theme | undefined {
   if (!appearance) return undefined
+  // A palette saved before a built-in took its name still owns its colours.
+  if (appearance.custom) return appearance.custom
   const builtIn = builtInTheme(appearance.theme)
-  if (builtIn) return builtIn.name === MAKO_THEME ? undefined : builtIn
-  return appearance.custom
+  return builtIn?.name === MAKO_THEME ? undefined : builtIn
 }
 
 /** The palette's name as the picker and an agent read it: Mako's when nothing is chosen. */
 export function appearanceName(appearance: Appearance | undefined): string {
-  return appearance ? (builtInTheme(appearance.theme)?.name ?? appearance.custom?.name ?? MAKO_THEME) : MAKO_THEME
+  return appearance ? (appearance.custom?.name ?? builtInTheme(appearance.theme)?.name ?? MAKO_THEME) : MAKO_THEME
 }
 
 // ---------------------------------------------------------------------------------------------------------------------

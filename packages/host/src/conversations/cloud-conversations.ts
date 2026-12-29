@@ -1,3 +1,5 @@
+import { displayBinding } from "./copy-binding.js"
+import { SelectedCopies } from "./selected-copies.js"
 import type { MethodTable } from "../base/methods.js"
 import { absolutePath, insideOf } from "../base/path-style.js"
 import { pathInside, plainPath } from "../contracts/worktree-paths.js"
@@ -21,6 +23,7 @@ import { prepareFiles, type UploadCall } from "./prompt-files.js"
 import type { PromptAttachment } from "../contracts/providers-acp.js"
 import { remotePromptArgs } from "./remote-prompt.js"
 import { createHash, randomBytes, randomUUID } from "node:crypto"
+import { isDeepStrictEqual } from "node:util"
 import { mkdir, readFile, writeFile } from "node:fs/promises"
 import { dirname, join } from "node:path"
 import { writeFileAtomically } from "@mako/lazy/atomic-file"
@@ -38,7 +41,8 @@ import { CLOUD_FOLDER_WHERE, listedContinueChoice, listedOwner, listedPromptedAt
 import { laterPrompt, promptedAfter } from "../contracts/worked-at.js"
 import type { FollowRecorder, SyncRecorder } from "../contracts/sync-readings.js"
 import { listedArchiveInputs, type ArchiveInputs } from "../contracts/cloud-archive.js"
-import { GATEWAY_CLIENT, hostClient, hostCorrelation, hostHistoryPaging, withCorrelation, withHostClient } from "../base/host-client.js"
+import { ThreadMarkChangeSchema, markOwner, marksNothing, type ThreadMarkEntry } from "../contracts/thread-marks.js"
+import { GATEWAY_CLIENT, hostClient, hostSocketCall, hostCorrelation, hostHistoryPaging, withCorrelation, withHostClient } from "../base/host-client.js"
 import { hostLog, hostWarn, logOutcome } from "../base/host-log.js"
 import { bootFolder, CloudRepositorySchema, githubRepositoryUrl, type CloudPrepareLaunch, type CloudPrepareOutcome, type CloudProjectsOffer, type CloudRepository, type CloudStartStep } from "../contracts/cloud-threads.js"
 import { deferredWhenAsleep, hostCallReplay } from "../contracts/host-call-policy.js"
@@ -52,7 +56,7 @@ import { decodeRuntimeValue, encodeRuntimeEvent, encodeRuntimeValue, readEventLi
 import { COMPACT_LIVE_FORM } from "@mako/protocol/live-form"
 import { DeviceIdSchema, type ExecutionOwner, type SessionExecution } from "../contracts/thread-execution.js"
 import type { CloudMachineState, ThreadAppView } from "../contracts/thread-app.js"
-import { SessionIdSchema, type Actor as StoreActor, type SessionId, type ThreadPlacement } from "../contracts/thread-identity.js"
+import { SessionIdSchema, ThreadIdSchema, type ThreadId, type Actor as StoreActor, type SessionId, type ThreadPlacement } from "../contracts/thread-identity.js"
 import { OperationLog, gatewayHostCalls, type GatewayHostCallsOptions } from "../transport/index.js"
 import { safeCorrelation, sampledTrace } from "../contracts/correlation.js"
 import { hostOperationName, hostOperations } from "../contracts/host-operations.js"
@@ -87,7 +91,7 @@ import { errorMessage } from "../base/error-message.js"
 import { cloneableMembers, PlaceCheckoutSchema, unclonableLine, type FolderSource, type PlaceCheckoutInput } from "../contracts/place-checkout.js"
 
 /** A move's first argument: the conversation it moves. */
-const ConversationArgSchema = z.string()
+const IdentifierArgSchema = z.string()
 /** The newest this many are kept, and followed while they're open. */
 const KEPT = 50
 /** How many of a device's conversation's ended preview sources are remembered: a source's repeats arrive soon after it. */
@@ -422,11 +426,12 @@ export type CloudConversationsOptions = {
 
 /** Copies another device keeps of its Sessions in the account (`ReadingCopies`), by that device, read here (`HostCatalog.copyPage`). */
 export type CloudCopies = {
-  page(device: string, harness: string, nativeId: string, before: number | undefined, limit: number): Promise<CopyPage | null>
+  page(device: string, harness: string, nativeId: string, before: number | undefined, limit: number, demand?: { scope: string; minimum?: number }): Promise<CopyPage | null>
 }
 
 /** What a conversation begun in a moved Thread reads and records of this Mac's Thread store. */
 type AwayThreads = {
+  markEntry(id: ThreadId): ThreadMarkEntry | undefined
   execution(session: SessionId): SessionExecution | undefined
   /** `execution` for many Sessions in one read (`ThreadStore.executionsOf`). */
   executionsOf(sessions: Iterable<SessionId>): ReadonlyMap<SessionId, SessionExecution>
@@ -749,6 +754,7 @@ export class CloudConversations {
   #stalled = false
   #repairThrough = 0
   #completeListing = false
+  readonly #retirementDevices = new Set<string>()
   #recent?: RecentProjects
   #awaitingRoster = true
   // A stream can overtake the roster read. Remember only the last uninterrupted
@@ -782,6 +788,11 @@ export class CloudConversations {
   /** An older peer can still forward its own, unrelated journal to this device. */
   readonly #otherJournals = new Map<string, Set<string>>()
   readonly #pendingCatalog = new Map<string, ReadingKey>()
+  #markOwners = new Map<string, ListedSession | null>()
+  replayDone?: () => void
+  #listedMarks = new Map<string, ThreadMarkEntry>()
+  /** Local marks visible before the initial listing or between a withdrawal and its replacement. */
+  #unplacedMarks = new Set<string>()
   readonly #finOwners = new Map<string, string | null>()
   readonly #peers = new Map<string, Peer>()
   /** The next look at whether a device found off is back, while a window has one of its conversations open. */
@@ -808,6 +819,7 @@ export class CloudConversations {
    */
   readonly #startedOn = new Map<string, number>()
   /** The windows' reads of copies, answered as every client answers them (`CopyHistory`). */
+  readonly #selected = new SelectedCopies()
   readonly #copyHistory = new CopyHistory()
   /** Never broadcast passive access changes for rows no window has opened. */
   readonly #openedHistory = new WeakSet<Entry>()
@@ -884,6 +896,7 @@ export class CloudConversations {
         if (readRefusal) this.refreshWorktrees()
         const entry = this.#entries.get(id)
         if (!entry) return
+        if (readRefusal) this.#selected.release(entry)
         const workspace = this.#workspaceReads.has(entry)
         if (workspace) this.#workspaceReads.set(entry, { refusal: readRefusal ? PEER_REFUSALS[readRefusal] : undefined })
         const restored = !readRefusal && this.#shownRefusals.delete(entry)
@@ -1103,11 +1116,13 @@ export class CloudConversations {
   }
 
   revoked(device: string): void {
+    this.#retirementDevices.delete(device)
     if (this.#closed) return
     this.#routeChanged("d-" + device, { via: "gateway", why: "removed", failures: 0 })
   }
 
   disconnected(client: string): void {
+    this.#selected.blur(client)
     this.#reading?.disconnected(client)
   }
 
@@ -1261,6 +1276,30 @@ export class CloudConversations {
    * said `elsewhere`, unsent.
    */
   async route(channel: string, args: unknown[], here?: true): Promise<ConversationRoutingResult> {
+    // A window can mark an unopened Thread. An incoming call already reached its owner and must never bounce.
+    if (channel === "mako:thread-mark" && !here && !hostClient().startsWith(GATEWAY_CLIENT) && !hostSocketCall()?.sessionProof) {
+      const thread = IdentifierArgSchema.parse(args[1])
+      const selected = this.#markOwners.get(thread)
+      const account = this.#options.account()?.currentDevice?.()
+      if (this.#closed || this.#repairThrough || selected === null ||
+          (account && (!this.#list.known || account.account !== this.#accountId || account.device !== this.#device)))
+        throw new Error("Waiting for this Thread’s current computer. Try again after the list updates.")
+      // The local method verifies every Session still executes here, even when this listing has no row.
+      if (!selected || (selected.runsOn.kind === "device" && selected.runsOn.deviceId === this.#device)) return { handled: false }
+      const review = ThreadMarkChangeSchema.parse(args[2]).review
+      if (review) {
+        if (selected.runsOn.kind !== "device") throw new Error("Review this Thread on its own device.")
+        if (this.#list.quietSince(selected.runsOn.deviceId)) throw new Error("Review this Thread once its device is online.")
+        if (review.action !== "undo" && selected.tidy?.id !== review.id) throw new Error("Review this Thread’s latest suggestion.")
+      }
+      const entry = await this.#current(this.#views.id(selected))
+      const owner = listedOwner(selected)
+      if (!entry?.summary || entry.finOf || entry.summary.threadId !== thread || entry.summary.sessionId !== selected.session ||
+          this.#markOwners.get(thread) !== selected || this.#list.sessions().get(selected.session) !== selected ||
+          (owner.kind === "device" ? entry.runtime !== owner.runtimeId : entry.runtime || entry.threadId !== owner.threadId))
+        throw new Error("This Thread changed computers. Open it again to change its status.")
+      return { handled: true, value: await this.#call(entry, channel, args) }
+    }
     if (channel === "mako:remote-fin") {
       // SAFETY: the dispatcher checked both IDs against the remote-fin argument schema.
       const [parent, thread] = args as [string, string]
@@ -1336,6 +1375,7 @@ export class CloudConversations {
     if (!id) return { handled: false }
     await this.start()
     if (id.startsWith(VIEW_PREFIX) && hostClient().startsWith(GATEWAY_CLIENT)) return this.#localView(channel, id, args)
+    if (channel === "mako:live-close" || channel === "mako:thread-watched" && !args[1]) this.#selected.blur(hostClient(), id)
     const entry = await this.#current(id)
     if (!entry) return { handled: false }
     if (here) return { handled: false, elsewhere: true }
@@ -1353,6 +1393,7 @@ export class CloudConversations {
       return { handled: true, value: await this.#offCall(entry, channel, args) }
     }
     if (channel === "mako:thread-watched") {
+      if (args[1] && entry.runtime && !entry.finOf && !hostClient().startsWith(GATEWAY_CLIENT)) this.#selected.focus(hostClient(), entry)
       if (!entry.capture && !(entry.runtime && (this.#peers.get(entry.runtime)?.off?.until ?? 0) > Date.now()))
         await this.#call(entry, channel, args, true)
       return { handled: true, value: undefined }
@@ -1469,6 +1510,11 @@ export class CloudConversations {
         this.#cloudTakes(input.provider)
       }
       let value: EncodedValue
+      // The pending account view belongs only to this desktop. An owner gets the ordinary read.
+      if (request?.kind === "snapshot" && request.confirmCopy) {
+        delete request.confirmCopy
+        args = [id, request]
+      }
       const asked = performance.now()
       try {
         value = await this.#call(entry, channel, args)
@@ -1812,7 +1858,7 @@ export class CloudConversations {
    * included. A cloud Thread's, or this device's own, is answered here.
    */
   async #ownerMove(channel: string, args: unknown[]): Promise<ConversationRoutingResult> {
-    const id = ConversationArgSchema.safeParse(args[0]).data
+    const id = IdentifierArgSchema.safeParse(args[0]).data
     if (id === undefined) return { handled: false }
     await this.start()
     if (id.startsWith(VIEW_PREFIX) && hostClient().startsWith(GATEWAY_CLIENT)) return this.#localView(channel, id, args)
@@ -1924,6 +1970,7 @@ export class CloudConversations {
     const off = peer.off
     if (!off) return
     peer.off = undefined
+    this.#selected.reconcile()
     this.#reading?.reconnect(runtime.slice(2))
     off.checking?.abort()
     const summaries: LiveSummary[] = []
@@ -1943,6 +1990,7 @@ export class CloudConversations {
 
   /** A reconnect can leave the list unchanged. Check once on the new link after reconciling its owners. */
   #gatewayBack(why: "linked" | "wake"): void {
+    this.#retirementDevices.clear()
     this.#writes.back()
     this.#suspendProjects()
     for (const peer of this.#peers.values()) if (!peer.direct) {
@@ -2192,26 +2240,69 @@ export class CloudConversations {
         await this.#afterRepair(reading, entry.conversationId)
         if (!reading.authorized(row)) throw changed()
       }
-      if (captured) return captured
+      if (captured) {
+        this.#selected.release(entry)
+        return captured
+      }
     }
     if (interrupted) throw interrupted
     if (entry.finOf?.finOf && !row?.rosterOnly) throw new Error(copyRefusals.none(entry.summary?.elsewhere ?? "Its computer"))
-    const device = entry.runtime.slice("d-".length)
-    const { nativeId, harness } = entry
+    const { nativeId, harness, runtime } = entry
+    const device = runtime.slice("d-".length)
+    const off = this.#peers.get(runtime)?.off
+    const enrollment = account.sessionEnrollment?.()
+    const owner = this.#accountId
+    const listed = session && this.#list.sessions().get(session)
+    const binding = owner && enrollment && listed && listed.nativeId === nativeId && listed.harness === harness && nativeId
+      ? displayBinding(owner, device, listed) : undefined
+    const client = hostClient()
+    // A relist may replace the row in place. Compare placement, enrollment and the
+    // actual outage across a network read.
+    const current = () => {
+      const now = session && this.#list.sessions().get(session)
+      return !!(owner && binding && now && this.#accountId === owner && account.sessionEnrollment?.() === enrollment &&
+        this.#waitingSession(entry) === session && this.#peers.get(runtime)?.off === off &&
+        (!reading || this.#continuable && (!row || reading.refusable(row) && !reading.denied(entry.conversationId))) &&
+        displayBinding(owner, device, now).tag === binding.tag)
+    }
+    const minimum = binding && this.#selected.minimum(entry, client, binding)
+    const scope = binding && enrollment && createHash("sha256").update(enrollment).update(binding.tag).digest("hex")
     const source: CopySource = { page: async (before, limit) => {
       const copies = this.#options.copies
       if (row?.rosterOnly || !copies || !nativeId || (this.#reading && !this.#continuable)) return null
-      const page = await copies.page(device, harness, nativeId, before, limit)
+      if (binding && !current()) throw new Error("This Session has changed. Open it again from its Thread.")
+      const demand = scope ? { scope, minimum: before === undefined ? minimum : undefined } : undefined
+      const page = await copies.page(device, harness, nativeId, before, limit, demand)
+      const drawn = page?.header.display
+      if (binding && (!current() || (drawn ? drawn.tag !== binding.tag || drawn.session !== binding.session :
+          demand?.minimum && page && (page.through ?? 0) >= demand.minimum)))
+        throw new Error("This Session has changed. Open it again from its Thread.")
       return page?.header.harness === harness && page.header.nativeId === nativeId ? page : null
     } }
     const page = await source.page(undefined, COPY_PAGE)
+    if (binding && off && account.watchDisplay && current() && !client.startsWith(GATEWAY_CLIENT) && !row?.rosterOnly && this.#options.copies) {
+      this.#selected.read(entry, {
+        binding, current, watch: account.watchDisplay, through: page?.through ?? 0,
+        changed: () => this.#options.emit(encodeRuntimeEvent({ type: "live-listed", summaries: [], copyChanged: entry.conversationId })),
+      }, minimum)
+    }
     if (this.#entries.get(entry.conversationId) !== entry || session !== this.#waitingSession(entry))
       throw new Error("This Session has changed. Open it again from its Thread.")
     if (!page && !entry.finOf && !(session && account.waitMessage && account.editWaiting && account.unwaitMessage)) {
       if (this.#reading) throw new Error(copyRefusals.none(entry.summary?.elsewhere ?? "Its computer"))
       return null
     }
-    return { snapshot: copySnapshot(conversation, page ? copyThreadPage(page, `copy:${entry.conversationId}`) : null), source }
+    const snapshot = copySnapshot(conversation, page ? copyThreadPage(page, `copy:${entry.conversationId}`) : null)
+    // Waiting messages and entries can change under the same timestamp. Bind the whole head
+    // to this display version and recheck the original outage on a subsequent capture.
+    const proof: CopyCapture["proof"] = scope && off && !interrupted && !client.startsWith(GATEWAY_CLIENT) && page?.header.display && page.through !== undefined
+      ? {
+          client, current, version: `${scope}:${page.through}`,
+          sameHead: other => isDeepStrictEqual(snapshot, other),
+          digest: () => createHash("sha256").update(JSON.stringify(snapshot)).digest("hex"),
+        }
+      : undefined
+    return { snapshot, source, proof }
   }
 
   /** Another device changed a Session's waiting messages: a window reading one of its conversations from its copy reads it again. */
@@ -2700,6 +2791,7 @@ export class CloudConversations {
    */
   dispose(): Promise<void> {
     this.#closed = true
+    this.#selected.close()
     this.#writes.close()
     clearTimeout(this.#listFailure?.wait?.timer)
     this.#suspendProjects()
@@ -3357,6 +3449,7 @@ export class CloudConversations {
     const row = this.#reading?.current(entry.conversationId)
     if (row) this.#reading?.remove(row)
     this.#entries.delete(entry.conversationId)
+    this.#selected.release(entry)
     for (const child of this.#entries.values()) if (child.finOf === entry) this.#forget(child)
     this.#copyHistory.released(entry.conversationId)
     this.#ended.delete(entry.conversationId)
@@ -3452,6 +3545,61 @@ export class CloudConversations {
   listedRow(conversationId: string): ListedSession | undefined {
     const row = this.#listedConversations.get(conversationId)
     return row && this.#list.sessions().get(row.session)
+  }
+
+  #useLocalMarks(owner: ListedSession | null | undefined): boolean {
+    return owner === undefined || (owner?.runsOn.kind === "device" && owner.runsOn.deviceId === this.#device)
+  }
+
+  /** A listing can veto a request. Only the local store can confirm one synchronously. */
+  retirementMark(thread: string, local?: ThreadMarkEntry, sessions?: readonly SessionId[]): ThreadMarkEntry | undefined {
+    if (!local || local.by !== "person") return
+    const account = this.#options.account()
+    const device = account?.currentDevice?.()
+    const owner = this.#markOwners.get(thread)
+    if (this.#closed || this.#repairThrough || owner === null) return
+    const store = this.#options.threads?.()
+    if (!sessions?.length || !store) return
+    const localOnly = () => sessions.every(session => {
+      const execution = store.execution(session)
+      return execution?.state === "here" && execution.generation === 1 && !this.#list.sessions().has(session)
+    }) ? local : undefined
+    if (!device) return owner === undefined && !this.#accountId ? localOnly() : undefined
+    if (account?.accountHeard?.() !== true) {
+      this.#retirementDevices.clear()
+      return
+    }
+    if (!this.#list.known || device.account !== this.#accountId || device.device !== this.#device ||
+        !this.#completeListing || this.#ownerCheck.waiting() !== undefined || !this.#retirementDevices.has(device.device)) return
+    const source = device.device
+    if (owner && (owner.runsOn.kind !== "device" || owner.runsOn.deviceId !== source)) return
+    if (this.#list.quietSince(source)) return
+    // A newly listed Session or a capped owner could hide work even on the computer that received the click.
+    let count = 0
+    const known = new Set<string>(sessions)
+    for (const row of this.#list.sessions().values()) {
+      if (row.runsOn.kind === "device" && row.runsOn.deviceId === source && ++count >= LISTED_PER_OWNER) return
+      if (row.thread === thread && !known.has(row.session)) return
+    }
+    if (!owner) return localOnly()
+    for (const session of sessions) {
+      const execution = store.execution(session)
+      const row = this.#list.sessions().get(session)
+      if (!row || row.thread !== thread || row.state !== "idle" || row.move || row.fins?.length ||
+          row.waitingFor || row.waitingOn || row.background || row.runsOn.kind !== "device" ||
+          row.runsOn.deviceId !== source || execution?.generation !== row.generation) return
+      if (execution.state !== "here") return
+    }
+    return local
+  }
+
+  /** A new window needs the same marks as one that heard the list arrive. */
+  listedMarks(local: readonly ThreadMarkEntry[] = []): readonly ThreadMarkEntry[] {
+    return [...local.filter(mark => {
+      const owner = this.#markOwners.get(mark.thread)
+      if (owner === undefined) this.#unplacedMarks.add(mark.thread)
+      return this.#useLocalMarks(owner)
+    }), ...this.#listedMarks.values()]
   }
 
   /** Every Session the account lists now. */
@@ -4072,6 +4220,7 @@ export class CloudConversations {
     this.#waking = undefined
     for (const peer of this.#peers.values()) peer.off?.checking?.abort()
     this.#peers.clear()
+    this.#selected.reconcile()
     this.#lookups = new WeakMap()
   }
 
@@ -4520,6 +4669,7 @@ export class CloudConversations {
       // refuses as off after that gets its own word at the device's next link.
       const linked = event.type === "device-quiet" && event.since === null && seq !== undefined && heard.seq > seq ? event.deviceId : undefined
       const away = !!linked && this.#list.quiet().some((quiet) => quiet.deviceId === linked)
+      if (away && linked) this.#retirementDevices.delete(linked)
       if (this.#list.heard(heard)) {
         if (event.type === "device-quiet") {
           const peer = this.#peers.get("d-" + event.deviceId)
@@ -4546,7 +4696,9 @@ export class CloudConversations {
       // the account relaying a change shows its service answering.
       else if (!this.#list.known && !this.#listFailure) void this.#readList()
       if (this.#listFailure) this.#cure("word")
-      if (linked) this.#deviceLinked(linked, away)
+      if (linked) {
+        this.#deviceLinked(linked, away)
+      }
     })
     // A read that failed after a gap or a new link left what it was for undone (the gap repaired, the owner check
     // answered), and the stream may say nothing more for hours. The link's heartbeat answering and the cloud answering
@@ -4701,6 +4853,11 @@ export class CloudConversations {
             this.#takeWaiting()
             if (deviceId) this.#sendKept(accountId, deviceId)
             this.#ownerCheck.read(generation, this.#heldQuiet())
+            this.#retirementDevices.clear()
+            if (this.#completeListing && devices && !this.#ownerCheck.behind(generation)) {
+              for (const device of devices.devices) this.#retirementDevices.add(device.id)
+              this.replayDone?.()
+            }
             if (devices && devices.current === deviceId) {
               this.#reading?.reconnect()
               if (this.#awaitingRoster && roster) {
@@ -4715,6 +4872,7 @@ export class CloudConversations {
               if (peer.off && !peer.direct) void this.#checkOwner(runtime, peer)
             }
           } catch (error) {
+            this.#retirementDevices.clear()
             // Its reads already went again where a kept connection closed under them. What can cure how it failed
             // decides when it's read again (`#cure`), never a timer. The sync area says it's failing meanwhile, a line
             // each time how it fails changes. A sign-out or switch under it is no failure: the account's change reads
@@ -5061,11 +5219,48 @@ export class CloudConversations {
       listed.push(fact ? { ...summary, attention: { kind: fact.kind, key: fact.key } } : summary)
     }
     this.#finOwners.clear()
+    const owners = new Map<string, ListedSession | null>()
     for (const row of everyRow) {
+      owners.set(row.thread, markOwner(owners.get(row.thread), row))
       const owner = row.runsOn.kind === "device" && !row.capture && !row.move ? `d-${row.runsOn.deviceId}` : null
       const previous = this.#finOwners.get(row.thread)
       this.#finOwners.set(row.thread, previous === undefined || previous === owner ? owner : null)
     }
+    // A status can change without a live update, including on the Thread a window is already following.
+    const listedMarks = new Map<string, ThreadMarkEntry>()
+    const reconsider = new Set(this.#listedMarks.keys())
+    for (const thread of this.#markOwners.keys()) if (!owners.has(thread)) reconsider.add(thread)
+    for (const [thread, row] of owners) {
+      const previous = this.#markOwners.get(thread)
+      if (this.#unplacedMarks.delete(thread) ||
+          (previous !== undefined && this.#useLocalMarks(previous) !== this.#useLocalMarks(row))) reconsider.add(thread)
+      if (this.#useLocalMarks(row)) continue
+      if (!row || (!row.workStatus && !row.markedUnread && !row.tidy) ||
+          this.#entries.get(this.#views.id(row))?.summary?.sessionId !== row.session) continue
+      listedMarks.set(thread, {
+        ...(row.tidy?.thread === thread && row.runsOn.kind === "device" && { tidy: row.tidy }),
+        ...(row.workStatus === "done" && row.doneRequest && { doneRequest: row.doneRequest }),
+        thread, by: null, status: row.workStatus ?? null, statusAt: row.workStatusAt ?? null, unreadAt: row.markedUnread ? 0 : null,
+      })
+    }
+    const marks: ThreadMarkEntry[] = []
+    for (const [thread, mark] of listedMarks) {
+      const old = this.#listedMarks.get(thread)
+      if (old?.tidy?.id !== mark.tidy?.id || old?.status !== mark.status || old.doneRequest !== mark.doneRequest || old.statusAt !== mark.statusAt || old.unreadAt !== mark.unreadAt) marks.push(mark)
+    }
+    // On withdrawal or return the store may already have a new mark, or a cancelled move may
+    // have restored the old one. Resolve it just as a fresh window would, only for changed owners.
+    for (const thread of reconsider) {
+      if (listedMarks.has(thread)) continue
+      const owner = owners.get(thread)
+      const id = this.#useLocalMarks(owner) && ThreadIdSchema.safeParse(thread)
+      const local = id && id.success ? this.#options.threads?.()?.markEntry(id.data) : undefined
+      if (owner === undefined && (this.#markOwners.get(thread) === null || (local && !marksNothing(local)))) this.#unplacedMarks.add(thread)
+      marks.push(local ?? { thread, status: null, statusAt: null, by: null, unreadAt: null })
+    }
+    this.#markOwners = owners
+    this.#listedMarks = listedMarks
+    if (marks.length) this.#options.emit(encodeRuntimeEvent({ type: "thread-marks", marks }))
     // A cold catalog can still recognize a Session kept here. Until it answers there is no
     // entry to open. Keep the prior placement only while all its other evidence agrees.
     if (this.#reading && this.#accountId) {
@@ -5084,6 +5279,7 @@ export class CloudConversations {
     this.#reading?.listed(everyRow, only, device => !!this.#list.quietSince(device), this.#views.active ? row => this.#views.project(row) : undefined)
     this.#reconcileFins()
     if (this.#list.known) this.#reading?.restored(everyRow, this.#completeListing && !this.#pendingCatalog.size && !undecided.size, this.#finIndex.suspended())
+    this.#selected.reconcile()
     if (this.#recent && !this.#awaitingRoster) this.#recentRows(rows, only)
     // A Session that moved (another device's to the cloud, or back) is listed where it runs now, never unlisted on the way.
     const relisted = new Set(listed.map((summary) => summary.session.id))

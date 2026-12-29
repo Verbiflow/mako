@@ -45,7 +45,7 @@ export function ComposerAdditions({ onAttach, onReference, ...controls }: Compos
         <Slot name="composer.controls" {...controls} dismiss={() => setOpen(false)} />
         <div className="h-2" />
         <button type="button" data-add="reference" className={itemClass} onClick={() => reference("@")}>
-          <AtSignIcon className="size-4 text-muted-foreground" />Add context<span className="ml-auto text-label text-faint">@</span>
+          <AtSignIcon className="size-4 text-muted-foreground" />Mention files, Threads or models<span className="ml-auto text-label text-faint">@</span>
         </button>
         <button type="button" data-add="skill" className={itemClass} onClick={() => reference("/")}>
           <BookOpenIcon className="size-4 text-muted-foreground" />Use a skill or command<span className="ml-auto text-label text-faint">/</span>

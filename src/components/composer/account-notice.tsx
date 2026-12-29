@@ -6,12 +6,11 @@ import { LIMIT_NEAR_PERCENT, windowsAt, type AccountLimitOffer } from "@mako/hos
 import type { RunOut } from "@mako/host/contracts/fin-tuning"
 import { hitWords, limitWindowName } from "@mako/host/contracts/limit-window"
 import { accounts, useAccounts, type ProviderAccount } from "@/state/accounts"
-import { acp, activeLiveAcp, useAcp } from "@/state/acp"
+import { acp, useAcp } from "@/state/acp"
 import { useLimitLine, type LimitLine } from "@/state/limit-continue"
 import { switchThreadAccount, useAccountRoom, type AccountRoomLine } from "@/state/account-room"
 import { askWaitAt, tomorrowMorning } from "@/state/wait-at"
 import { harnessLabel } from "@/lib/harness-label"
-import type { LiveAcpConversation } from "@/state/acp-state"
 import { useLimitBack, type LimitBack } from "@/state/limit-back"
 import { loadFinDefaults, useFinDefaults } from "@/state/fin-defaults"
 import { useThreadAccount } from "@/state/thread-account"
@@ -37,15 +36,15 @@ const NONE: ProviderAccount[] = []
  * A notice producer (`registerNotice`).
  */
 export function useAccountSwitchNotice(): ComposerNotice | null {
+  const { conversation, pinned, elsewhere, unavailable } = useThreadAccount()
   const live = useAcp((state) => {
-    const current = activeLiveAcp(state)
-    return current ? { harness: current.harness, session: current.session, requests: current.requests, canceling: current.canceling } : null
+    const current = conversation && !elsewhere && !unavailable ? state.conversations[conversation] : undefined
+    return current?.kind === "live" ? { harness: current.harness, session: current.session, requests: current.requests, canceling: current.canceling } : null
   }, shallowEqual)
   const harness = live?.harness
   const listed = useAccounts((state) => harness ? state.accounts.filter((account) => account.harness === harness) : NONE, shallowEqual)
   const label = useAccounts((state) => state.providers.find((provider) => provider.provider === harness && provider.mode === "selectable")?.label)
   useEffect(() => { if (harness) accounts.load() }, [harness])
-  const pinned = useAcp((state) => pinnedAccount(activeLiveAcp(state)))
   const reading = live && label ? accountReading(live, listed) : null
   // A Thread pinned to its account stays there whatever Settings selects (`docs/multiple-accounts.md`, Stay put).
   if (!live || !label || !reading || (pinned !== undefined && reading.kind !== "differs")) return null
@@ -53,7 +52,7 @@ export function useAccountSwitchNotice(): ComposerNotice | null {
 
   const actions: ComposerNoticeAction[] = []
   if (reading.kind === "waiting" && stopSwitches(reading.waitingFor))
-    actions.push({ label: live.canceling ? "Stopping…" : "Stop and switch", primary: true, disabled: live.canceling, onClick: () => void acp.cancel() })
+    actions.push({ label: live.canceling ? "Stopping…" : "Stop and switch", primary: true, disabled: live.canceling, onClick: () => void acp.cancelConversation(conversation!) })
   if (reading.kind === "differs")
     actions.push({ label: "Settings", primary: true, onClick: () => openSettings("agents") })
   return {
@@ -314,10 +313,4 @@ function limitText(offer: AccountLimitOffer, label: string, onward: RunOut | und
 /** An account as a line names it (`accountIdentity`), the CLI's own login in words that read mid-sentence. */
 function offerName(account: AccountLimitOffer["from"]): string {
   return account.name === "default" && !account.email && !account.label ? "your terminal's login" : accountIdentity(account)
-}
-
-/** The account a Thread's binding is pinned to, if any (`ProviderBinding.account`). */
-function pinnedAccount(live: LiveAcpConversation | null): string | undefined {
-  const control = live?.control
-  return control?.bindings.find((binding) => binding.id === control.activeBindingId)?.account
 }

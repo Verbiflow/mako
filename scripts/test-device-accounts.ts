@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { randomUUID } from "node:crypto"
+import { createHash, randomUUID } from "node:crypto"
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import { syncBuiltinESMExports } from "node:module"
 import os from "node:os"
@@ -7,6 +7,9 @@ import { join } from "node:path"
 import { mock } from "node:test"
 import { fileURLToPath } from "node:url"
 import { AGY_RUNS, agySignInDirectory } from "@mako/sessions"
+import { NativeStores } from "@mako/sessions/read-only-sqlite"
+import { finLogin } from "@mako/host/contracts/fin-tuning"
+import { openCodeAccounts } from "@mako/host/harnesses/opencode/zen"
 import { memorySecrets } from "@mako/host/base/secrets"
 import type { ProviderAccountCapability } from "@mako/host/harnesses/account-capability"
 import { HarnessAccounts } from "@mako/host/harnesses/accounts"
@@ -19,6 +22,7 @@ import { createCursorAccountCapability } from "@mako/host/harnesses/cursor/accou
 import { CursorSdkAuth } from "@mako/host/harnesses/cursor/sdk/auth"
 import { CursorCredentialStore, CursorAccountKeys } from "@mako/host/harnesses/cursor/sdk/credentials"
 import { createDevinAccountCapability } from "@mako/host/harnesses/devin/accounts"
+import { OfflineRenewals } from "@mako/host/harnesses/offline-renewals"
 import { DeviceSignInSync } from "@mako/host/harnesses/device-sign-in-sync"
 import { DeviceSignInsReadSchema } from "@mako/protocol/device-sign-ins"
 import { deviceAccounts } from "@mako/host/harnesses/device-accounts"
@@ -40,6 +44,8 @@ function device(dir: string) {
   const credentials = new CursorCredentialStore(secrets)
   const keys = new CursorAccountKeys(secrets)
   const auth = new CursorSdkAuth({ credentials, env: async () => ({}), openUrl: async () => {}, cliKey: async () => null })
+  mock.method(auth, "status", async () => ({ state: { status: "signed-in", source: "mako" }, checkedAt: Date.now() }))
+  registry.register(openCodeAccounts(new NativeStores(true), root, secrets))
   const processes = new DiscoveryProcesses()
   registry.register(withApiKeyAccounts(claudeAccountCapability(root), root, secrets, claudeKeyEnvironment))
   registry.register(codexAccountCapability(root, processes))
@@ -54,10 +60,10 @@ function device(dir: string) {
 
 const first = "account-11111111"
 const second = "account-22222222"
-const profile = async (dir: string, user: string, accessToken = randomUUID()) => {
+const profile = async (dir: string, user: string, organizationUuid: string | null = "organization") => {
   await mkdir(dir, { recursive: true })
-  await writeFile(join(dir, ".claude.json"), JSON.stringify({ oauthAccount: { accountUuid: user, emailAddress: user + "@example.com" } }))
-  await writeFile(join(dir, ".credentials.json"), JSON.stringify({ claudeAiOauth: { accessToken, refreshToken: "source-only" } }))
+  await writeFile(join(dir, ".claude.json"), JSON.stringify({ oauthAccount: { accountUuid: user, organizationUuid: organizationUuid ?? undefined, emailAddress: user + "@example.com" } }))
+  await writeFile(join(dir, ".credentials.json"), JSON.stringify({ claudeAiOauth: { accessToken: randomUUID(), refreshToken: "source-only" } }))
 }
 const key = () => randomUUID()
 try {
@@ -87,7 +93,7 @@ else process.exit(1)
   await source.keys.store(first).save({ ...saved, method: "browser", apiKey: key() })
   await destination.credentials.save({ ...saved, apiKey: key() })
   const localKey = (await destination.credentials.load())?.apiKey
-  for (const provider of ["antigravity", "claude", "grok"]) await source.accounts.addApiKey(provider, key())
+  for (const provider of ["antigravity", "claude", "grok", "opencode"]) await source.accounts.addApiKey(provider, key())
   const token = (sub: string) => "test." + Buffer.from(JSON.stringify({ sub, chatgpt_account_id: "workspace" })).toString("base64url") + ".example"
   const login = (sub: string) => ({ tokens: { account_id: "workspace", access_token: token(sub), refresh_token: "source-only" } })
   for (const [name, auth] of [
@@ -105,7 +111,7 @@ else process.exit(1)
   await writeFile(join(devin, "credentials.toml"), 'windsurf_api_key = "' + key() + '"')
   const grok = source.root.dir("grok", first)
   await mkdir(grok, { recursive: true })
-  await writeFile(join(grok, "auth.json"), JSON.stringify({ login: { oidc_issuer: "https://auth.x.ai", key: key(), refresh_token: "source-only", email: "work@example.com" } }))
+  await writeFile(join(grok, "auth.json"), JSON.stringify({ login: { oidc_issuer: "https://auth.x.ai", user_id: "person", team_id: "team", key: key(), refresh_token: "source-only", email: "work@example.com" } }))
 
   const sourceGemini = join(home, "gemini-source")
   const targetGemini = join(home, "gemini-target")
@@ -125,7 +131,7 @@ else process.exit(1)
   // must not overwrite a fresh login, even one for the very same principal.
   const transfer = device("transfer")
   const folder = transfer.root.dir("claude", first)
-  await profile(folder, "alice")
+  await profile(folder, "alice", null)
   await mkdir(transfer.root.dir("codex", first), { recursive: true })
   const codexFile = join(transfer.root.dir("codex", first), "auth.json")
   await writeFile(codexFile, JSON.stringify(login("alice")))
@@ -151,7 +157,7 @@ else process.exit(1)
       assert.equal(eligible("alice", "workspace"), true)
     }
     assert.equal(await adapter.writeAccess(first, before, other), false)
-    if (provider === "claude") await profile(folder, "alice")
+    if (provider === "claude") await profile(folder, "alice", null)
     else await writeFile(codexFile, JSON.stringify({ tokens: { ...login("alice").tokens, refresh_token: key() } }))
     assert.equal(await adapter.writeAccess(first, before, take), false)
     const now = await chain(env)
@@ -165,7 +171,50 @@ else process.exit(1)
     assert.equal(await adapter.writeAccess("default", accessOnly, take), false)
   }
   const entries = await source.sync().list()
-  assert.equal(entries.length, 14)
+  assert.equal(entries.length, 15)
+  for (const entry of entries) {
+    if (entry.kind !== "chain" || entry.harness === "antigravity") {
+      assert.match(entry.account, /^shared\.[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}\./)
+      const capability = source.registry.get(entry.harness)
+      assert.ok(capability?.mode === "selectable")
+      const payload = entry.signIn.payload
+      const principal = payload.savedApiKey ?? capability.deviceAccounts?.identity(payload)?.principal
+      assert.ok(principal && createHash("sha256").update(JSON.stringify([entry.harness, entry.kind, principal])).digest("hex") === entry.id,
+        "an older receiver can verify the sealed entry")
+    }
+    assert.ok(!("renewalFingerprint" in entry))
+  }
+  const opaque = entries.filter(entry => entry.account.startsWith("shared."))
+  const grants = new OfflineRenewals()
+  const prepared = await grants.prepare("first", opaque, { mine: null, revision: null, renewals: [] }, source.accounts, source.registry,
+    () => true, () => true, async () => {})
+  assert.equal(prepared.entries.length, opaque.length)
+  assert.equal(prepared.renewals, undefined)
+  assert.deepEqual(grants.rows("first"), [], "opaque shares cannot authorize offline renewal")
+  const catalog = await source.accounts.list()
+  assert.equal(catalog.find(item => item.harness === "opencode" && item.name === "default")?.portableIdentity, undefined)
+  const choices = entries.map(entry => {
+    const slot = entry.account.replace(/^shared\.[^.]+\./, "")
+    const name = slot === "saved" ? "default" : slot
+    const row = catalog.find(item => item.harness === entry.harness && item.name === name)
+    assert.ok(row)
+    const choice = finLogin(row)
+    assert.ok(choice, entry.harness + " " + entry.kind + " needs a saved choice")
+    return { harness: entry.harness, name, choice }
+  })
+  assert.equal(new Set(choices.map(item => item.choice)).size, entries.length)
+  for (const harness of new Set(choices.map(item => item.harness))) {
+    const scoped = await source.accounts.catalog(harness)
+    for (const { name, choice } of choices.filter(item => item.harness === harness)) {
+      const row = scoped.accounts.find(item => item.name === name)
+      assert.ok(row && finLogin(row) === choice, harness + " lost a saved choice on scoped refresh")
+    }
+  }
+  function choiceFor(harness: string, name: string) {
+    const saved = choices.find(item => item.harness === harness && item.name === name)
+    assert.ok(saved)
+    return saved.choice
+  }
   const team = entries.filter(entry => entry.harness === "codex" && entry.kind === "chain")
   assert.deepEqual(team.map(entry => entry.account).sort(), [first, second])
   assert.equal(new Set(team.map(entry => entry.id)).size, 2)
@@ -205,6 +254,11 @@ else process.exit(1)
   assert.equal(await destination.root.readSelection("claude"), first)
   assert.equal(await destination.root.readSelection("cursor"), null)
   assert.ok(localKey === (await destination.credentials.load())?.apiKey)
+  for (const { harness, name, choice } of choices) {
+    const resolved = await destination.accounts.finLoginName(harness, choice)
+    assert.ok(resolved && await target.isImported(harness, resolved), harness + " must resolve to the shared login")
+    if (name === "default" || harness === "claude" && name === first) assert.notEqual(resolved, name)
+  }
   assert.equal((await destination.keys.names()).length, 2)
   assert.ok((await destination.keys.store(first).load())?.method === "pasted")
   assert.equal((await destination.sync().list()).length, 2, "only local accounts can be sent back")
@@ -220,14 +274,29 @@ else process.exit(1)
   const before = await claude.cloudSignIn?.export(launched)
   await profile(source.root.dir("claude", second), "work")
   process.env.GEMINI_HOME = sourceGemini
+  const google = join(sourceGemini, agySignInDirectory(first), "antigravity-oauth-token")
+  const signIn = (refresh: string) => writeFile(google, JSON.stringify({
+    auth_method: "consumer", id_token_email: "work@example.com", token: { access_token: key(), refresh_token: refresh },
+  }))
+  await signIn("source-only")
   const renewed = await source.sync().list()
   process.env.GEMINI_HOME = targetGemini
+  const edits: string[] = []
+  const unsubscribe = destination.accounts.onCatalogChange((provider, name) => edits.push(provider + ":" + name))
   assert.ok(await target.apply(renewed))
   assert.ok(JSON.stringify(before) !== JSON.stringify(await claude.cloudSignIn?.export(launched)))
   assert.equal(await target.apply(renewed), false)
+  assert.equal(await destination.accounts.finLoginName("antigravity", choiceFor("antigravity", first)), first)
+  process.env.GEMINI_HOME = sourceGemini
+  await signIn(key())
+  assert.equal(await source.accounts.finLoginName("antigravity", choiceFor("antigravity", first)), undefined, "same email and method cannot authorize a replacement")
+  process.env.GEMINI_HOME = targetGemini
+  unsubscribe()
+  assert.deepEqual(edits.sort(), ["antigravity:" + first, "claude:" + second], "each changed peer login needs one fresh reading")
   await assert.rejects(destination.sync("first", () => false).apply([]))
   assert.ok(await target.isImported("claude", second))
   await destination.keys.store(first).save({ ...saved, apiKey: key() })
+  assert.equal(await destination.accounts.finLoginName("cursor", choiceFor("cursor", first)), undefined, "a replaced mirror cannot use its old provenance")
   await destination.root.writeSelection("claude", second)
   await assert.rejects(destination.sync("signed-out").apply(entries))
   const run = join(targetGemini, AGY_RUNS, agySignInDirectory(first), "active")
@@ -254,6 +323,7 @@ else process.exit(1)
   assert.ok((await readFile(join(destination.root.dir("claude", first), ".claude.json"), "utf8")).includes("existing"))
   assert.deepEqual(await destination.keys.names(), [first], "a locally replaced key survives")
   assert.equal(await destination.sync("signed-out").apply([]), false)
+  for (const { harness, choice } of choices) assert.equal(await destination.accounts.finLoginName(harness, choice), undefined, "withdrawal left a saved choice on " + harness)
   const isolated = device("isolated")
   const pending = isolated.sync("one")
   const claudeOnly = entries.filter(entry => entry.harness === "claude" && entry.kind === "chain")

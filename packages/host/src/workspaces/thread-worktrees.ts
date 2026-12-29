@@ -1,3 +1,5 @@
+import { retirementAdmin } from "./retirement-admin.js"
+import { Protection } from "./done-retirement.js"
 import { inSlices } from "@mako/sessions/slices"
 import { summaryRows, summaryTips, summaryChanges } from "./worktree-summary-rows.js"
 import { createHash, randomUUID } from "node:crypto"
@@ -15,10 +17,9 @@ import type { ThreadStore } from "../threads/index.js"
 import { SessionIdSchema, type ThreadId } from "../contracts/thread-identity.js"
 import { WORKTREE_BRANCH_PREFIX as BRANCH_PREFIX, PROJECT_CHECKOUT_FILE, projectCheckoutText, retiredRef, worktreeCheckout, worktreeSlug, type RetiredRepository, type RetiredWork } from "../contracts/thread-worktrees.js"
 import { liveSource, sourcePresent, verifySource, WorktreeSources } from "./worktree-sources.js"
-import { keptIgnored } from "./worktree-rebuildable.js"
 import { applyMoveCheckpoint, verifyReturningWorktree } from "./move-checkpoint.js"
-import { coldHolding, removeCold, retirementPending } from "./cold-removal.js"
-import { captureColdRepository, coveredCheckout, verifyColdRepository, type ColdCapture } from "./cold-worktree-checkpoint.js"
+import { coldHolding, removeRetiringCheckout, retirementPending } from "./cold-removal.js"
+import { captureColdRepository, coveredCheckout, ignoredEntries, verifyRetiringIndex, verifyColdRepository, type ColdCapture } from "./cold-worktree-checkpoint.js"
 import { isDeepStrictEqual } from "node:util"
 import type { MoveCheckpoint } from "@mako/protocol/moves"
 import type { GitDiff } from "../contracts/git-workspace-search.js"
@@ -28,7 +29,7 @@ import { checkoutStatuses, previewDiffs, projectRepositories, type CheckoutStatu
 import { CheckoutBorrowing } from "./checkout-borrowing.js"
 import type { SharedInstalls } from "./shared-installs.js"
 import { carryOutputs, outputNames, removeBelowAgents, withInstructionFiles, type CheckoutSetup, type OutputsCarry } from "./worktree-carry.js"
-import { commonDirOf, gitFileText, GitError, NO_INDEX_REFRESH, numstatEntries, untrackedLines, type Git } from "@mako/git"
+import { commonDirOf, gitFileText, GitError, NO_INDEX_REFRESH, numstatEntries, parseStatus, untrackedLines, type Git } from "@mako/git"
 import { locateGitDir } from "../base/checkout-location.js"
 import { CommitAnswers, WorktreeSummaryCache, type HeldPoint, type HeldSummary, type SummaryMemory } from "./worktree-summary-cache.js"
 import { storedRefs, WorktreeSizes } from "./worktree-status.js"
@@ -105,8 +106,6 @@ const FILES_SETTLE_MS = 3_000
 const FILES_GAP_MAX_MS = 30_000
 /** A window coming to focus reads a worktree it shows that no tree watch covers, at most this often. */
 const FOCUS_GAP_MS = 60_000
-/** A worktree asked of alone (an agent's `worktree_status`) reads its status again past this, whatever was heard. */
-const STATUS_FRESH_MS = 15_000
 /**
  * When the branch the main checkout has out moves, every open branch's landing is asked again, a merge in memory
  * each. Those a window shows or a conversation works in are read first; the rest one at a time, this far apart.
@@ -357,6 +356,7 @@ async function sameRestoreFolder(path: string, add: RestoreAdd): Promise<boolean
 async function unchangedRestore(git: Git, path: string, add: RestoreAdd): Promise<boolean> {
   const { gitDir, checkpoint, head } = add
   if (!await sameRestoreFolder(path, add)) return false
+  await retirementAdmin(git, path)
   const admin = await readdir(gitDir)
   if (UNDER_WAY.some(([marker]) => admin.includes(marker)) || admin.some((file) => file.endsWith(".lock"))) return false
   const branch = checkpoint ? checkpoint.branch : add.on
@@ -861,46 +861,108 @@ export class ThreadWorktreeService {
     this.wanted.set(conversationId, wanted)
   }
 
+  private async switchState(checkout: string, member: ThreadWorktree) {
+    const wrong = `The checkout changed at ${member.path}. Restore the original worktree before switching.`
+    const physical = await realpath(checkout)
+    if (worktreePathKey(join(await realpath(dirname(checkout)), basename(checkout))) !== worktreePathKey(physical)) throw new Error(wrong)
+    const dir = await this.checkMember(checkout, physical, member, wrong)
+    const status = await this.git.run({
+      cwd: member.path, read: true,
+      args: ["status", "--porcelain=v2", "--branch", "--no-ahead-behind", "--untracked-files=no", "--no-renames", "-z"],
+    })
+    const { head, entries } = parseStatus(status.stdout)
+    if (status.truncated || !head.oid) throw new Error(`Cannot verify the branch and index in ${member.path}.`)
+    const changes = [
+      entries.some(entry => entry.index || entry.conflicted) && "staged or conflicted changes",
+      entries.some(entry => entry.worktree) && "unstaged changes",
+    ].filter(Boolean).join(" and ")
+    // Porcelain also spells a real branch named "(detached)" this way.
+    let branch = head.branch
+    if (branch === null) {
+      const ref = await this.git.run({ cwd: member.path, args: ["symbolic-ref", "--quiet", "HEAD"], codes: [1], read: true })
+      if (ref.code === 0) branch = ref.stdout.toString("utf8").trim().replace(/^refs\/heads\//, "")
+    }
+    const description = `${branch ?? "detached HEAD"} at ${head.oid} with ${changes || "a clean index and tracked files"}`
+    return { dir, branch, tip: head.oid, dirty: entries.length > 0, description }
+  }
+
   /**
    * Moves this conversation's Thread onto a new branch inside the worktree it already has, every repository of it at
    * once, from `base` (a ref each one resolves) or where each is now: a Thread keeps one worktree per device, so a move
    * out of it would make a second. Its repositories must have nothing uncommitted, which would otherwise ride onto the
-   * new branch. Answers what it did; throws, changing nothing, with what to do instead.
+   * new branch. A failed move reports any branches left behind for recovery.
    */
   async switchBranch(conversationId: string, wanted: { branch: string; base?: string }): Promise<string> {
     const current = this.threadCheckout(conversationId)
     if (!current) throw new Error("This Thread has no worktree of its own here to switch.")
     const { branch, base } = wanted
     if (current.branch === branch) throw new Error(`This Thread's worktree is on ${branch} already: continue here.`)
-    const members = current.worktrees.map((worktree) => ({ path: worktree.path, repoRoot: worktree.repoRoot, name: relative(current.path, worktree.path) || basename(worktree.path) }))
+    const members = current.worktrees.map((worktree) => ({ ...worktree, name: relative(current.path, worktree.path) || basename(worktree.path) }))
     await this.checkBranchName(members[0]!.path, branch)
+    const bases = new Map<string, string>()
+    type State = Awaited<ReturnType<typeof this.switchState>>
+    const plan: Array<{ member: ThreadWorktree; before: State; target: string }> = []
     for (const member of members) {
+      const before = await this.switchState(current.path, member)
+      if (before.branch !== null && before.branch !== current.branch)
+        throw new Error(`Check ${member.path} before switching. Expected ${current.branch}, found ${before.description}.`)
+      let target = before.tip
       if (await this.hasBranch(member.repoRoot, branch))
         throw new Error(`${branch} already exists in ${member.name}. worktree_move makes a new branch; name another, or start a Fin with agents_start and workspace.branch to work on that one.`)
-      if (base !== undefined && !(await this.git.succeeds(member.path, ["rev-parse", "--verify", "--quiet", "--end-of-options", `${base}^{commit}`])))
-        throw new Error(`${base} isn't a commit, branch or tag in ${member.name}${members.length > 1 ? `; a base names a ref every repository of this project has (${members.map((each) => each.name).join(", ")}), or leave base out to branch from where each is` : ""}.`)
-      if (await this.git.readOutput(member.path, ["status", "--porcelain", "--untracked-files=no"]))
-        throw new Error(`${member.name} has uncommitted changes, which would ride onto ${branch}. Commit them on ${current.branch} first, then move.`)
-    }
-    // Every repository moves or none does: one that refuses puts the ones already switched back where they were, so the
-    // worktree is never on two branches at once.
-    const bases = new Map<string, string>()
-    const switched: Array<{ path: string; was: string; at: string }> = []
-    try {
-      for (const member of members) {
-        const [was, at] = await Promise.all([this.git.output(member.path, ["rev-parse", "--abbrev-ref", "HEAD"]), this.git.output(member.path, ["rev-parse", "HEAD"])])
-        await this.git.output(member.path, ["switch", "--no-track", "-c", branch, ...(base === undefined ? [] : [base])])
-        switched.push({ path: member.path, was, at })
-        bases.set(member.path, await this.git.output(member.path, ["rev-parse", "HEAD"]))
+      if (base !== undefined) {
+        target = await this.git.output(member.path, ["rev-parse", "--verify", "--quiet", "--end-of-options", `${base}^{commit}`]).catch(() => "")
+        if (!target)
+          throw new Error(`${base} isn't a commit, branch or tag in ${member.name}${members.length > 1 ? `; a base names a ref every repository of this project has (${members.map((each) => each.name).join(", ")}), or leave base out to branch from where each is` : ""}.`)
       }
+      if (before.dirty)
+        throw new Error(`${member.name} has uncommitted changes, which would ride onto ${branch}. Commit them on ${current.branch} first, then move.`)
+      bases.set(member.path, target)
+      plan.push({ member, before, target })
+    }
+    type Step = typeof plan[number]
+    const verify = async ({ member, before, target }: Step, moved: boolean) => {
+      const state = await this.switchState(current.path, member)
+      if (state.dirty || state.dir !== before.dir || state.branch !== (moved ? branch : before.branch) || state.tip !== (moved ? target : before.tip))
+        throw new Error(`The checkout changed at ${member.path}. Found ${state.description}.`)
+    }
+    // Git can update the index before failing to create a ref, or switch successfully before a hook fails.
+    // Never try to undo a command whose outcome is uncertain.
+    const switched: Step[] = []
+    let attempted: Step | undefined
+    try {
+      for (const step of plan) {
+        await verify(step, false)
+        attempted = step
+        await this.git.output(step.member.path, ["switch", "--no-overwrite-ignore", "--no-track", "-c", branch, step.target])
+        switched.push(step)
+        attempted = undefined
+      }
+      for (const step of plan) await verify(step, true)
       this.threads.rebranchWorktree(current.path, branch, bases)
     } catch (error) {
-      for (const back of switched.reverse()) {
-        const restored = await this.git.succeeds(back.path, back.was === "HEAD" ? ["switch", "--detach", back.at] : ["switch", back.was])
-        if (restored) await this.git.succeeds(back.path, ["branch", "-D", branch])
-        else hostLog("worktrees", "a repository couldn't go back to its branch after a move failed", { checkout: back.path, branch: back.was })
+      const recovery: string[] = []
+      const inspect = async ({ member, before }: Step) => {
+        const actual = await this.switchState(current.path, member).then(state => state.description, () => "checkout could not be verified")
+        recovery.push(`Check ${member.path} before returning to ${before.branch ?? before.tip}. Originally ${before.description}. Now ${actual}.`)
       }
-      throw error
+      if (attempted) await inspect(attempted)
+      // Keep the new refs because another writer may have advanced or borrowed one before we get back to it.
+      if (switched.length) recovery.push(`Kept ${branch} in ${switched.map(({ member }) => member.path).join(", ")}.`)
+      for (const step of switched.reverse()) {
+        const { member, before } = step
+        try {
+          if (before.branch !== null && await this.git.readOutput(member.path, ["rev-parse", "--verify", `refs/heads/${before.branch}`]) !== before.tip)
+            throw new Error(`${before.branch} changed during the move.`, { cause: error })
+          await verify(step, true)
+          await this.git.output(member.path, ["switch", "--no-overwrite-ignore", ...(before.branch === null ? ["--detach", before.tip] : [before.branch])])
+          await verify(step, false)
+        } catch (failure) {
+          await inspect(step)
+          recovery.push(failure instanceof Error ? failure.message : String(failure))
+        }
+      }
+      if (!recovery.length) throw error
+      throw new Error(`${error instanceof Error ? error.message : String(error)}\n${recovery.join("\n")}`, { cause: error })
     }
     hostLog("worktrees", "a Thread's worktree moved onto a new branch where it is", { checkout: current.path, from: current.branch, to: branch, repositories: members.length })
     return `This Thread's worktree, ${current.path}, is on ${branch} now${base === undefined ? `, from where ${current.branch} was` : `, from ${base}`}${members.length > 1 ? ` in ${members.map((each) => each.name).join(" and ")}` : ""}. Continue here; ${current.branch} keeps its commits.`
@@ -996,18 +1058,20 @@ export class ThreadWorktreeService {
     const physical = await realpath(checkout)
     if (!worktreeIn(members, cwd) || !pathInside(physical, await realpath(cwd)) ||
         worktreePathKey(join(await realpath(dirname(checkout)), basename(checkout))) !== worktreePathKey(physical)) throw new Error(wrong)
-    // Read Git afresh. A folder recreated at a remembered path can now be
-    // another clone, even with the same remote and branch.
-    for (const member of members) {
-      const expected = join(physical, relative(checkout, member.path))
-      if (checkoutOf(member) !== checkout || !pathInside(physical, expected) ||
-          worktreePathKey(await realpath(member.path)) !== worktreePathKey(expected)) throw new Error(wrong)
-      const [root, common, dir] = (await this.git.readOutput(member.path,
-        ["rev-parse", "--path-format=absolute", "--show-toplevel", "--git-common-dir", "--git-dir"])).split("\n")
-      const source = await this.git.readOutput(member.repoRoot, ["rev-parse", "--path-format=absolute", "--git-common-dir"])
-      if (!dir || !sameFolder(root, member.path) || !sameFolder(common, source) || sameFolder(dir, common) ||
-          !sameFolder(resolve(dir, (await readFile(join(dir, "gitdir"), "utf8")).trim()), join(member.path, ".git"))) throw new Error(wrong)
-    }
+    for (const member of members) await this.checkMember(checkout, physical, member, wrong)
+  }
+
+  // A folder recreated at a remembered path can be another clone, even with the same remote and branch.
+  private async checkMember(checkout: string, physical: string, member: ThreadWorktree, wrong: string): Promise<string> {
+    const expected = join(physical, relative(checkout, member.path))
+    if (checkoutOf(member) !== checkout || !pathInside(physical, expected) ||
+        worktreePathKey(await realpath(member.path)) !== worktreePathKey(expected)) throw new Error(wrong)
+    const [root, common, dir] = (await this.git.readOutput(member.path,
+      ["rev-parse", "--path-format=absolute", "--show-toplevel", "--git-common-dir", "--git-dir"])).split("\n")
+    const source = await this.git.readOutput(member.repoRoot, ["rev-parse", "--path-format=absolute", "--git-common-dir"])
+    if (!dir || !sameFolder(root, member.path) || !sameFolder(common, source) || sameFolder(dir, common) ||
+        !sameFolder(resolve(dir, (await readFile(join(dir, "gitdir"), "utf8")).trim()), join(member.path, ".git"))) throw new Error(wrong)
+    return dir
   }
 
   /** The checkout of the Thread this conversation's journal joined, on this device. */
@@ -1877,9 +1941,12 @@ export class ThreadWorktreeService {
             this.landingsLater.set(worktree.path, { refs, awaiting, tip, read: job })
           },
         } : undefined
-        const summary = await this.summarize(worktree, from, known, head, { fresh: false, idle: true, later })
+        const [branch, changes] = await Promise.all([
+          this.branchSummary(worktree, from, known, head, { idle: true, later }),
+          this.statusOf(worktree.path),
+        ])
         if (!putOff) this.landingsLater.delete(worktree.path)
-        this.hold(worktree.path, summary, putOff ? awaiting : refs)
+        this.hold(worktree.path, { ...branch, changes }, putOff ? awaiting : refs)
       }
       const pullMoved = (from: readonly WorktreeBranchPull[] | null) =>
         JSON.stringify(branchPull(from ?? [], worktree.branch) ?? null) !== JSON.stringify(this.heldSummaries.get(worktree.path)?.summary.pull ?? null)
@@ -1999,14 +2066,12 @@ export class ThreadWorktreeService {
 
   /**
    * How many files a worktree's `git status` lists, for its summary: read again when its index changed, when an
-   * event dropped what was held (`readListed`), or once the answer is `STATUS_BACKSTOP_MS` old; `fresh`, for a
-   * worktree asked of alone, past `STATUS_FRESH_MS`. Each read is a spawn, which holds the host's thread (hundreds of
-   * milliseconds each on a loaded Linux machine), and walks the worktree in the kernel.
+   * event dropped what was held (`readListed`), or once the answer is `STATUS_BACKSTOP_MS` old.
    */
-  private async statusOf(path: string, fresh: boolean, idle: boolean): Promise<number> {
+  private async statusOf(path: string): Promise<number> {
     const index = await this.indexTime(path)
     const known = this.statuses.get(path)
-    if (known && index !== 0 && known.index === index && Date.now() - known.at < (fresh ? STATUS_FRESH_MS : this.backstop(path))) return known.changes
+    if (known && index !== 0 && known.index === index && Date.now() - known.at < this.backstop(path)) return known.changes
     // Read because something moved or its answer aged out: whatever is held for those who only show it goes too.
     this.shared.touched(path)
     this.unseen.delete(path)
@@ -2014,7 +2079,7 @@ export class ThreadWorktreeService {
       at: Date.now(),
       index,
       // A read that failed (a timeout under load) counts nothing and isn't kept: the next look reads it again.
-      changes: this.shared.read(path, { idle, fresh }).then((status) => inSlices(summaryChanges(status)), () => {
+      changes: this.shared.read(path, { idle: true }).then((status) => inSlices(summaryChanges(status)), () => {
         if (this.statuses.get(path) === read) this.statuses.delete(path)
         return 0
       }),
@@ -2023,8 +2088,8 @@ export class ThreadWorktreeService {
     return read.changes
   }
 
-  /** One worktree's summary, with where its branch started; undefined for a folder that isn't one of Mako's worktrees. */
-  async summary(path: string, pullsOf?: PullsOf): Promise<(WorktreeSummary & { startedFrom: string | null; target?: string }) | undefined> {
+  /** An agent asks for branch facts here. Its worktree_status already read the files in the Session’s folder. */
+  async summary(path: string, pullsOf?: PullsOf): Promise<(Omit<WorktreeSummary, "changes"> & { startedFrom: string | null; target?: string }) | undefined> {
     const { worktrees } = await this.list()
     const worktree = worktrees.find(entry => entry.path === path)
     if (!worktree) return undefined
@@ -2032,7 +2097,7 @@ export class ThreadWorktreeService {
     const facts = await this.repositoryFacts(worktree.repoRoot, false, worktrees)
     const head = await worktreeHead(worktree.path, facts.tips)
     const pulls = await this.pullsIn(worktree.repoRoot, pullsOf, await this.repositoryPoints(worktree.repoRoot, worktrees, facts))
-    const summary = await this.summarize(worktree, pulls, facts, head, { fresh: true, idle: false })
+    const summary = await this.branchSummary(worktree, pulls, facts, head, { idle: false })
     const target = await this.targets.get(path)
     if (target === undefined) return { ...summary, startedFrom: worktree.start?.from ?? null }
     // Behind its target, not the start point: what Update would bring.
@@ -2152,19 +2217,15 @@ export class ThreadWorktreeService {
     return pulls
   }
 
-  /**
-   * A worktree's summary at the commits `facts` and `head` name. Its counts and its landing are kept by those commits
-   * (`CommitAnswers`), and its `status` while its index stands (`statusOf`), so only what moved is asked of Git.
-   */
-  private async summarize(worktree: ThreadWorktree, pulls: readonly WorktreeBranchPull[] | null, facts: RepositoryFacts, head: string | undefined, how: { fresh: boolean; idle: boolean; later?: LaterLanding }): Promise<WorktreeSummary> {
+  /** Counts and landing depend on the commits alone, so even a cold branch lookup needs no file walk. */
+  private async branchSummary(worktree: ThreadWorktree, pulls: readonly WorktreeBranchPull[] | null, facts: RepositoryFacts, head: string | undefined, how: { idle: boolean; later?: LaterLanding }): Promise<Omit<WorktreeSummary, "changes">> {
     const { into, point } = facts
     const { repoRoot } = worktree
     const tip = facts.tips.get(worktree.branch) ?? ""
     const from = into ? facts.tips.get(into) : worktree.base
     const count = (cwd: string, range: string) => (how.idle ? this.git.idleOutput(cwd, ["rev-list", "--count", range]) : this.git.readOutput(cwd, ["rev-list", "--count", range])).then(Number)
     const aheadRange = into ? `${into}..${worktree.branch}` : `${worktree.base}..${worktree.branch}`
-    const [changes, aheadRead, behindBy] = await Promise.all([
-      this.statusOf(worktree.path, how.fresh, how.idle),
+    const [aheadRead, behindBy] = await Promise.all([
       (tip && from ? this.counts.ask(aheadKey(repoRoot, from, tip), () => count(repoRoot, `${from}..${tip}`)) : count(repoRoot, aheadRange)).catch(() => undefined),
       point && (head ? this.counts.ask(behindKey(repoRoot, head, point.commit), () => count(repoRoot, `${head}..${point.commit}`)) : count(worktree.path, `HEAD..${point.commit}`)).catch(() => null),
     ])
@@ -2177,7 +2238,6 @@ export class ThreadWorktreeService {
       path: worktree.path,
       into: into || null,
       ahead: aheadRead ?? 0,
-      changes,
       landing: squashedThere ? { kind: "merged", into: landing.into } : landing,
       pull,
       behind: behind && { from: behind.from, commits: behind.commits },
@@ -2418,12 +2478,36 @@ export class ThreadWorktreeService {
     await fetchQuietly(this.git, common, ["--all", "--prune"])
   }
 
+  /** Check the registered checkout against the source object store before any file moves. */
+  async verifyDone(path: string, rows: ThreadWorktree[]): Promise<Map<string, string>> {
+    if (this.sources.dependency(path, rows) || this.sources.retiredAt(path) || !await coveredCheckout(path, rows))
+      throw new Protection("Other work or loose project files still need this checkout.")
+    const heads = new Map<string, string>()
+    for (const row of rows) {
+      await verifySource(this.git, row)
+      await retirementAdmin(this.git, row.path)
+      const branch = await this.git.readOutput(row.path, ["symbolic-ref", "-q", "--short", "HEAD"])
+      if (branch !== row.branch || await removalBlocker(this.git, row.path, undefined, true))
+        throw new Protection("The branch changed or has work outside a commit.")
+      if ((await ignoredEntries(this.git, row.path)).length)
+        throw new Protection("Ignored files, installs and build outputs can contain local changes.")
+      await verifyRetiringIndex(this.git, row.path)
+      const head = await this.git.readOutput(row.path, ["rev-parse", "HEAD"])
+      if (!await restoredFilesMatch(this.git, row.path, head, false, true))
+        throw new Protection("Some files or folders don’t match the saved commit.")
+      const objects = await this.git.run({ cwd: row.repoRoot, args: ["rev-list", "--objects", "--no-object-names", "--missing=print", `${head}^{tree}`], read: true })
+      if (objects.truncated || !objects.stdout.length || objects.stdout.includes("?"))
+        throw new Protection("The source repository doesn’t have a complete copy.")
+      heads.set(row.path, head)
+    }
+    return heads
+  }
+
   /**
    * How current HEAD's work survives the worktree: `remote` when a fetched remote ref holds it (even detached or
    * switched); `landed` when merging it into a remote's default branch changes nothing (a squash merge); `empty` when the
    * branch has no commit of its own; `local` when its commits are only in this Mac's repository, where a ref of Mako's
-   * keeps them once the worktree goes. `ignored` is what only this worktree holds of its ignored files: not installed
-   * packages, a build's output, or the same bytes as in the main checkout.
+   * keeps them once the worktree goes. Every ignored entry keeps a checkout without a checkpoint.
    */
   async retirementRepository(worktree: ThreadWorktree, refresh: (common: string) => Promise<void>): Promise<{ head: string; blocked: string | null; remote: boolean; kept: RetiredWork; ignored: string[] }> {
     const head = await this.git.readOutput(worktree.path, ["rev-parse", "HEAD"])
@@ -2433,15 +2517,10 @@ export class ThreadWorktreeService {
     await refresh(common)
     const remotes = (await this.git.readOutput(worktree.path, ["remote"])).split("\n").filter(Boolean)
     const refs = remotes.length ? await this.git.readOutput(worktree.path, ["for-each-ref", "--contains", head, "--format=%(refname)", ...remotes.map(remote => `refs/remotes/${remote}/`)]) : ""
-    const entries = await this.ignoredEntries(worktree.path)
+    const entries = await ignoredEntries(this.git, worktree.path)
     if (entries.length) await verifySource(this.git, worktree)
-    const ignored = keptIgnored(entries)
     const kept: RetiredWork = refs ? "remote" : head === worktree.base ? "empty" : await this.landedOnRemote(worktree.path, remotes, head) ? "landed" : "local"
-    return { head, blocked: null, remote: kept !== "local", kept, ignored }
-  }
-
-  private async ignoredEntries(path: string): Promise<string[]> {
-    return (await this.git.readOutput(path, ["ls-files", "--others", "--ignored", "--exclude-standard", "--directory", "-z"])).split("\0").slice(0, -1)
+    return { head, blocked: null, remote: kept !== "local", kept, ignored: entries }
   }
 
   /** Whether merging `head` into a remote's default branch, as fetched, would leave that branch's tree as it is. */
@@ -2503,25 +2582,24 @@ export class ThreadWorktreeService {
    * conversations stay where they are, asleep in a folder that's gone, because the next thing to reach the Fin makes the
    * worktree again at that path (`restoreRetired`) and it goes on there, on its branch, never in the main checkout.
    */
-  async remove(path: string, retirement: boolean | "finished" = false, checkpoints?: ReadonlyMap<string, MoveCheckpoint>): Promise<ThreadWorktreeList> {
+  async remove(path: string, retirement: boolean | "finished" = false, checkpoints?: ReadonlyMap<string, MoveCheckpoint>, beforeDelete?: (hold: string) => Promise<void>, approval?: { heads: ReadonlyMap<string, string>; check(): void }): Promise<ThreadWorktreeList> {
     const { attached, receipts, checkout, home, together } = await this.made(path)
     // A repository whose state the account holds whole (a cold Thread's, `cold-worktrees.ts`) goes even with work in it.
     if (checkpoints && (retirement !== "finished" || together.some((worktree) => !checkpoints.has(worktree.path))))
       throw new Error("Every repository of a checkout leaving with checkpoints needs its own; this checkout was kept.")
     if (await retirementPending(checkout) || this.sources.retiredAt(checkout))
       throw new Error("This checkout has an unfinished retirement. Check its saved files before removing it.")
-    if (checkpoints && (checkpoints.size !== together.length || !await coveredCheckout(checkout, together)))
+    if (retirement && ((checkpoints && checkpoints.size !== together.length) || !await coveredCheckout(checkout, together)))
       throw new Error("Files outside the repositories keep this project checkout.")
     const held = await this.held(checkout, checkpoints ? [] : together)
     if (held) throw new Error(held)
     const dependency = this.sources.dependency(checkout, together)
     if (dependency) throw new Error(dependency)
     for (const member of together) if (retirement || await present(member.path)) await verifySource(this.git, member)
-    // Retirement without a checkpoint keeps nothing but commits, so an ignored file that isn't on the rebuildable list
-    // (an .env, a local database, notes) keeps the checkout, however the retention pass judged it.
+    // Only commits survive this retirement. An ignored install can hold the sole copy of a patch.
     if (retirement && !checkpoints) {
       for (const member of together) {
-        if (await present(member.path) && keptIgnored(await this.ignoredEntries(member.path)).length)
+        if (await present(member.path) && (await ignoredEntries(this.git, member.path)).length)
           throw new Error("Ignored files only this worktree holds keep it.")
       }
     }
@@ -2534,57 +2612,73 @@ export class ThreadWorktreeService {
       }
       for (const { id } of receipts) await this.dropReceipt(id)
     }
-    if (retirement === "finished") {
+    if (retirement !== "finished") {
+      const stayed = await this.conversations?.leave(checkout, home) ?? []
+      if (stayed.length) throw new Error(inUseBy(checkout, stayed))
+    }
+    if (retirement) {
       if (!attached) throw new Error("Only a Thread's own worktree is made again by itself; this checkout was kept.")
       // Each repository's worktree as it is, and its commits that are on no remote kept by a ref of Mako's, before any goes.
       const rows = this.sources.registered(checkout)
       const repositories: RetiredRepository[] = []
       for (const worktree of together) {
         const row = rows.find((each) => each.path === worktree.path)
-        repositories.push(await this.retiredRepository(attached.thread, worktree, row?.branch ?? attached.branch, row?.base ?? attached.base, checkpoints?.get(worktree.path)))
+        repositories.push(await this.retiredRepository(retirement === "finished" ? attached.thread : undefined, worktree, row?.branch ?? attached.branch, row?.base ?? attached.base, checkpoints?.get(worktree.path)))
+      }
+      if (approval) {
+        const approvedHeads = approval.heads
+        if (approvedHeads.size !== repositories.length || repositories.some(member => approvedHeads.get(member.path) !== member.head ||
+          member.branch !== member.recorded)) throw new Protection("The reviewed checkout changed.")
+        // All Done checkouts keep their own ref even if the remote or the original branch later disappears.
+        for (const member of repositories) member.pinned = retiredRef(attached.thread)
       }
       const [only] = repositories
       if (!only) throw new Error("The checkout has no repository to keep; it was kept.")
       const record: RetiredWorktree = checkout === path && repositories.length === 1
         ? { ...only, thread: attached.thread, project: attached.project, at: Date.now() }
         : { path: checkout, thread: attached.thread, repoRoot: home, project: attached.project, recorded: attached.branch, head: only.head, base: attached.base, at: Date.now(), repositories }
-      if (checkpoints) {
-        if (rows.length !== repositories.length || rows.some(row => row.thread !== attached.thread || !checkpoints.has(row.path)))
-          throw new Error("The checkout changed while its work was being saved.")
-        const reserved = () => isDeepStrictEqual(this.retiredAt(checkout), record)
-        // Read while the checkout is in place: verification looks again at each repository once it's moved aside.
-        const outputs = new Map(await Promise.all(together.map(async (worktree) => [worktree.path, await this.installOutputs(checkout, worktree.path)] as const)))
-        await removeCold(this.git, record, {
-          finish,
-          reserve: () => {
-            if (this.retiredAt(checkout)) throw new Error("A retirement already holds this checkout.")
-            this.threads.retireWorktree(record)
-            if (!reserved()) throw new Error("The checkout could not be recorded for restore.")
-          },
-          undo: () => {
-            if (!reserved()) throw new Error("The saved retirement changed.")
-            this.threads.forgetRetiredWorktree(checkout)
-          },
-          current: () => reserved() && !this.sources.dependency(checkout, rows) &&
-            isDeepStrictEqual(rows, this.sources.registered(checkout)),
-          verify: async (member, aside) => {
-            if (!member.checkpoint) throw new Error("The saved worktree is incomplete.")
-            const folder = await mkdtemp(join(tmpdir(), "mako-cold-check-"))
-            try {
-              await verifyColdRepository(this.git, { path: aside, repoRoot: member.repoRoot }, folder, outputs.get(member.path) ?? [], member.checkpoint)
-            } finally {
-              await rm(folder, { recursive: true, force: true })
-            }
-          },
-        })
-        return this.list()
-      }
-      this.threads.retireWorktree(record)
-    } else {
-      const stayed = await this.conversations?.leave(checkout, home) ?? []
-      if (stayed.length) throw new Error(inUseBy(checkout, stayed))
+      if (rows.length !== repositories.length || rows.some(row => row.thread !== attached.thread || !repositories.some(member => member.path === row.path)))
+        throw new Error("The checkout changed while its work was being saved.")
+      const reserved = () => isDeepStrictEqual(this.retiredAt(checkout), retirement === "finished" ? record : undefined)
+      // Read while the checkout is in place: verification looks again at each repository once it's moved aside.
+      const outputs = new Map(checkpoints && await Promise.all(together.map(async (worktree) => [worktree.path, await this.installOutputs(checkout, worktree.path)] as const)))
+      await removeRetiringCheckout(this.git, record, {
+        finish, beforeDelete, recheck: approval ? beforeDelete : undefined,
+        reserve: () => {
+          if (this.retiredAt(checkout)) throw new Error("A retirement already holds this checkout.")
+          if (retirement === "finished") this.threads.retireWorktree(record)
+          if (!reserved()) throw new Error("The checkout could not be recorded for restore.")
+        },
+        undo: () => {
+          if (!reserved()) throw new Error("The saved retirement changed.")
+          if (retirement === "finished") this.threads.forgetRetiredWorktree(checkout)
+        },
+        current: () => {
+          approval?.check()
+          return reserved() && !this.sources.dependency(checkout, rows) && isDeepStrictEqual(rows, this.sources.registered(checkout))
+        },
+        verify: async (member, aside) => {
+          if (!member.checkpoint) {
+            await verifySource(this.git, { path: aside, repoRoot: member.repoRoot })
+            await verifyRetiringIndex(this.git, aside)
+            if (await removalBlocker(this.git, aside) || (await ignoredEntries(this.git, aside)).length ||
+              await this.git.readOutput(aside, ["rev-parse", "HEAD"]) !== member.head ||
+              !await this.git.succeeds(aside, ["diff-index", "--cached", "--quiet", member.head, "--"]) ||
+              !await restoredFilesMatch(this.git, aside, member.head, !approval, Boolean(approval)))
+              throw new Error("The checkout changed during retirement.")
+            return
+          }
+          const folder = await mkdtemp(join(tmpdir(), "mako-cold-check-"))
+          try {
+            await verifyColdRepository(this.git, { path: aside, repoRoot: member.repoRoot }, folder, outputs.get(member.path) ?? [], member.checkpoint)
+          } finally {
+            await rm(folder, { recursive: true, force: true })
+          }
+        },
+      })
+      return this.list()
     }
-    if (attached && !retirement) {
+    if (attached) {
       await this.environment?.stop(attached.thread, checkout)
       if (await present(checkout)) await this.environment?.cleanup?.(attached.thread, checkout)
     }
@@ -2735,7 +2829,7 @@ export class ThreadWorktreeService {
     // A failed fill can leave a readable checkout without a restored Thread. Its record still protects the checkpoint.
     if (there && this.retiredAt(path)?.path === path) {
       const attached = this.threads.worktrees().some((row) => row.thread === retired.thread && row.path === (retired.repositories?.[0]?.path ?? path))
-      if (!attached || retired.checkpoint || retired.repositories?.some(member => member.checkpoint)) return { kind: "failed", path, why: `${path} holds an unfinished checkout. Save its files and move it aside before trying again.` }
+      if (!attached || retired.pinned || retired.checkpoint || retired.repositories?.some(member => member.checkpoint || member.pinned)) return { kind: "failed", path, why: `${path} holds an unfinished checkout. Save its files and move it aside before trying again.` }
     }
     if (there || !this.threads.thread(retired.thread)) {
       this.threads.forgetRetiredWorktree(path)
@@ -2765,6 +2859,16 @@ export class ThreadWorktreeService {
         return failed(result.why, result.project)
       }
     }
+    // A fill runs checkout hooks, and a second repository can take time. Keep every pin and the record
+    // if any of the restored checkouts or branches moved while the rest were being made.
+    for (const add of made) {
+      const { member } = add
+      if (!member.pinned) continue
+      const matches = async (ref: string) => await this.git.readOutput(member.path, ["rev-parse", "--verify", ref]).catch(() => "") === member.head
+      if (add.head !== member.head || !await sameRestoreFolder(member.path, add) || !await matches("HEAD") ||
+          !await matches(member.pinned) || (member.branch && !await matches(`refs/heads/${member.branch}`)))
+        return failed(`The restored branch changed. Save the files at ${path} and move the checkout aside before trying again. The saved commit is still on record.`)
+    }
     if (retired.repositories) {
       await writeFile(join(path, PROJECT_CHECKOUT_FILE), projectCheckoutText(retired.project), { mode: 0o600 })
       const [first] = made
@@ -2777,7 +2881,12 @@ export class ThreadWorktreeService {
       this.threads.attachWorktree({ path, thread: retired.thread, repoRoot, project: retired.project, branch: only?.on ?? retired.recorded, base: retired.base })
     }
     this.threads.forgetRetiredWorktree(path)
-    for (const { member } of made) if (member.pinned) await this.git.output(member.repoRoot, ["update-ref", "-d", member.pinned, member.head]).catch(() => "")
+    // Only release the pin in a transaction with the restored HEAD. A concurrent branch move leaves the pin intact.
+    for (const { member } of made) {
+      if (member.pinned !== retiredRef(retired.thread) || !/^[a-f0-9]{40,64}$/.test(member.head)) continue
+      await this.git.run({ cwd: member.path, args: ["update-ref", "--stdin"],
+        input: Buffer.from(`verify HEAD ${member.head}\ndelete ${member.pinned} ${member.head}\n`) }).catch(() => undefined)
+    }
     const notes = made.map(({ member, note }) => (made.length > 1 ? `${relative(path, member.path)} ${note}` : note))
     const [first] = made
     const carried = await this.carryRestored(retired)
@@ -2826,10 +2935,10 @@ export class ThreadWorktreeService {
     if (member.pinned && await this.git.readOutput(repoRoot, ["rev-parse", "--verify", member.pinned]).catch(() => "") !== head)
       return { why: `Restore the original repository at ${repoRoot}. Its saved commit reference changed.` }
     const has = branch !== undefined && (await this.git.succeeds(repoRoot, ["show-ref", "--verify", "--quiet", `refs/heads/${branch}`]))
-    if (member.checkpoint && (member.checkpoint.head !== head || member.checkpoint.branch !== branch ||
-        (branch && has && await this.git.readOutput(repoRoot, ["rev-parse", "--verify", `refs/heads/${branch}`]) !== head)))
+    if ((member.checkpoint && (member.checkpoint.head !== head || member.checkpoint.branch !== branch)) ||
+        ((member.pinned || member.checkpoint) && branch && has && await this.git.readOutput(repoRoot, ["rev-parse", "--verify", `refs/heads/${branch}`]) !== head))
       return { why: "The branch changed since retirement. Preserve its new work and restore the original branch tip before trying again." }
-    await this.git.output(repoRoot, ["worktree", "prune"]).catch(() => "")
+    if (!member.pinned) await this.git.output(repoRoot, ["worktree", "prune"]).catch(() => "")
     const elsewhere = has ? worktreeHolding(await this.git.output(repoRoot, ["worktree", "list", "--porcelain"]), branch) : undefined
     let note: string
     let on: string | undefined
@@ -2897,7 +3006,7 @@ export class ThreadWorktreeService {
    * One repository's worktree as a retirement keeps it. Its commits that are on no remote ref are kept by a ref of
    * Mako's (`retiredRef`), so neither deleting the branch nor Git's garbage collection takes them while it's gone.
    */
-  private async retiredRepository(thread: ThreadId, worktree: { path: string; repoRoot: string }, recorded: string, base: string, checkpoint?: MoveCheckpoint): Promise<RetiredRepository> {
+  private async retiredRepository(thread: ThreadId | undefined, worktree: { path: string; repoRoot: string }, recorded: string, base: string, checkpoint?: MoveCheckpoint): Promise<RetiredRepository> {
     const head = await this.git.readOutput(worktree.path, ["rev-parse", "HEAD"])
     const branch = await this.git.output(worktree.path, ["symbolic-ref", "-q", "--short", "HEAD"]).catch(() => "")
     if (checkpoint && (checkpoint.head !== head || (checkpoint.branch ?? "") !== branch))
@@ -2907,10 +3016,7 @@ export class ThreadWorktreeService {
     let pinned: string | undefined
     // A checkpoint also needs its original object store. A clone at the same
     // path can have the same commit and branch without this local reference.
-    if (checkpoint || (!onRemote && head !== base)) {
-      pinned = retiredRef(thread)
-      if (!checkpoint) await this.git.output(worktree.repoRoot, ["update-ref", pinned, head])
-    }
+    if (thread && (checkpoint || (!onRemote && head !== base))) pinned = retiredRef(thread)
     return { path: worktree.path, repoRoot: worktree.repoRoot, recorded, ...(branch && { branch }), head, base, ...(pinned && { pinned }), ...(checkpoint && { checkpoint }) }
   }
 

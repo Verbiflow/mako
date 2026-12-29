@@ -7,13 +7,13 @@ each harness declares about it in the contract. The PRs that build it are listed
 
 ## The person's rules
 
-1. **Mako never switches accounts by itself.** When an account hits a limit, the composer shows one line, "Continue on
+1. **Account switches require approval.** By default, when an account hits a limit, the composer shows one line, "Continue on
    work · personal is out until 5:00 PM", and the person clicks it. Fins wait until that click. A tree of Fins gets one
    notice in Needs you, with "Switch all" and an action per Fin.
 2. **Mako never rotates accounts to spread usage.**
 3. **Resuming on the same account when it resets is not a switch.** A held message goes again at the reset without
    asking.
-4. **Moving to another harness or model is also a click.** It is never automatic.
+4. **Only unattended Fins can change harnesses automatically**, along an explicitly approved list.
 5. **No variable in the environment chooses the account.** A harness runs on the account its row names: the one
    selected, or the default, which is the harness's own sign-in. A key, token or key file that the host's environment
    carries for a harness never reaches its launch. Mako drops each harness's credential variables (`AUTH_ENV` in Claude
@@ -23,9 +23,39 @@ each harness declares about it in the contract. The PRs that build it are listed
    `GEMINI_API_KEY` and so names the key it runs on, and Cursor's `CURSOR_API_KEY`, which its default row verifies.
    Since #2077 the login shell gives a launch only its `PATH`.
 
-Settings › Models' "When a model runs out" keeps two choices: **Ask me** (the default) and **Wait for the reset**. Both
+Settings › Models' "When a model runs out" keeps two choices: **Ask me** (the default) and **Wait for the reset**. When no approved move applies, both
 hold the work and show the one-click line. Only Ask me also raises the notice in Needs you. "Continue with the next" is
 gone; how that is migrated is under [Migrations](#migrations).
+
+## Automatic moves at a plan limit
+
+In desktop Settings › Models, open **Automatic moves** and choose **Configure**. Both lists start empty.
+Only **Approve moves** grants permission. To revoke everything, choose **Clear all** and **Save**.
+This device keeps the lists for the signed-in Mako account. They do not sync. The web, agents’ settings tool,
+machines and other devices cannot grant permission here. A stale editor must reopen Settings.
+Changing Ask me or Wait only changes how the remaining holds are presented. Legacy `continue` grants nothing.
+
+- **Same model, another login** applies to local Threads and their Mako-started Fins. Select two or more verified
+  logins per harness. Any one may continue on another in that harness’s Accounts order, on the exact model in use.
+- **Another harness for unattended Fins** is a separate, ordered list of harness, login and model choices.
+  Include the starting choice. Each harness appears once. Only a Fin currently on an exact entry can go forward
+  to a later one, after trying the same-model list. After a same-model switch, that new login must itself appear
+  in the ordered list to go further. Person-authored turns in a Fin, external work and remotely placed Fins stay put.
+  The receiving harness can see the conversation and use the chosen plan or prepaid credits. Access cannot increase.
+
+A start first tries the requested account. Automatic moves require a single held plan retry for a refused message
+or Mako’s continuation of a cut turn, a pinned launch, and a fresh, spent usage window for that model.
+A pending reset takes priority. An eligible automatic reset or remaining prepaid room prevents the move.
+Short throttles, sign-in errors, ambiguous deliveries, extra usage, API keys, unknown usage, unverified identities
+and unsupported models never authorize it. All harnesses use the same checks. A label, local slot or model family
+cannot stand in for the login or model. Only a harness offering the required evidence can participate.
+
+The host checks the approval revision, wait, Stop, binding and access again when admitting and committing the
+move. A manual choice or a changed queue can cancel it. The normal move claim records visited logins before
+the switch so a restart cannot cycle back. If a move cannot be verified, the usual manual controls remain.
+The model comes from the held request or the interrupted turn it continues. A canceled queue entry cannot authorize a move.
+The binding keeps the approved login identity. Mako checks it again before launch and dispatch, including after restart.
+A move changes only this Thread. It stays on the new login until another approved move or an explicit switch.
 
 ## Accounts from another device
 
@@ -78,7 +108,20 @@ requires a Gemini API key for Antigravity.
   surface says it with the one function in `contracts/limit-window.ts`: "personal hit its 5-hour limit". Where nothing
   names it, the composer says "personal is out of usage" and a move "personal ran out, until 5:00 PM".
 
+A draft keeps its account until the outbox saves the start. A definite refusal returns the choice with the
+original draft even after a reload, unless the person has chosen again or started a newer Thread. An explicit
+start outside the composer cannot set a draft choice. While acceptance is uncertain the pin stays
+with the original outbox command. A send that races an account change waits for the host to
+confirm this Thread's new binding. A refused move leaves the message unsent. A withdrawn draft choice stays
+visible as a choice to replace, even with only one login left.
+
 ## Account health
+
+Live and headless turns report the login they launched on, even if the default changed since.
+Only that login's usage expires. Each login gets an immediate refresh and one trailing refresh for
+a burst within 20 seconds. A native store write or an older host without launch evidence still
+refreshes the harness. A live reading supersedes an outstanding probe. Withdrawing a login
+drops its readings before another import can reuse its name. Cooldowns stop counting at their reset or retry time.
 
 Every account is in exactly one state. Each state names the one action that fixes it, and every surface uses the same
 words: the model picker's accounts table, Settings › Accounts, the composer line and the Needs you notice.
@@ -191,7 +234,7 @@ process then doesn't find the thread "open in another Codex client".
   offers "Back to personal" (`useLimitBack`) once personal has room. When clicked, the Thread shows "Back on personal".
   The automatic way back (`goBack` under continue) is removed.
 - **What moves a Thread:** the person's click on a limit, on a login failure ("Continue on work · personal is signed
-  out"), or on the model picker. Nothing else.
+  out"), on the model picker, or a previously approved move at a plan limit.
 - **Only a sign-in change restarts a session's account.** Each prompt and steer checks that the launch's sign-in is
   still the one it started on (`assertLaunch`, compared by `credentialRevision`). A harness's revision covers who is
   signed in and what can choose the sign-in or backend, not the preferences the harness writes itself: Claude Code's
@@ -231,7 +274,7 @@ same switch. With no other account, the existing notice stands.
 
 ### A tree of Fins
 
-Fins that hit the limit hold (`holdLimit`) and do nothing until the person acts. Needs you shows one notice per tree
+Fins without an approved move hold (`holdLimit`) until the reset or the person acts. Needs you shows one notice per tree
 and episode (`limitNoticeId`): "personal is out until 5:00 PM PST · it hit its 5-hour limit · 3 Fins wait", the host's
 line (`limitNoticeWords`) in the row's own words, its count from the list the row draws (`noticeWaits`), as the
 Apex's digest, Needs you, the phone and the Inbox read it. Today that notice is a row in the Shiver card
@@ -378,11 +421,34 @@ same login can be in use on the Mac, on a cloud machine, and in the person's own
     refresh lock (`CloudSignInMirror.hold`). Mako never refreshes it.
 - **Cloud machines never refresh.** They receive an access token with the refresh token withheld, as now, and ask the
   owner for a newer one when theirs nears expiry.
-- **Claim before sending.** The owner writes a claim (grant fingerprint, its own id, time) under the account's folder
-  with an exclusive create before it sends a refresh. A program that finds a fresh claim waits and re-reads the store.
-- **Never retry an ambiguous refresh.** If a refresh was sent and no answer came back (timeout, dropped connection),
-  the old token may already be spent. Mako re-reads the store. If no newer pair is there, the account reads Login
-  expiring with "Sign in again". Mako never resends the old token.
+- **Claim before sending.** A native probe takes a per-grant operating system lock shared by profiles.
+  It publishes a receipt under `.renewals/<harness>` before dispatch. The lock ends on process exit.
+  The receipt survives exit, sleep, clock changes and removing an account. Keep these files with the
+  account root when backing it up. They contain no credentials.
+- **Never retry an ambiguous refresh.** A lost answer leaves an uncertain receipt. A refusal and an
+  observed replacement have separate receipts. All three keep the old grant out of later probes and
+  transfers. The next read uses the current native store, so a late replacement with a new grant
+  works without clearing the old receipt. A second copy of the old grant stays blocked.
+- **Check access as well as the grant.** If a mirror reports a successful refresh with the same
+  grant and a later access expiry, the host pulls it and checks local expiry again before writing.
+  A setup failure before the native process can renew backs off without asking the person to sign in.
+  After access expires, an unresolved local renewal offers **Sign in again** on the affected login.
+
+Google can give Antigravity new access on the same grant. After a successful native usage
+response, a different access token and a later, still valid expiry allow that exact version
+to renew again. The receipt keeps a digest so an older profile cannot renew after restart.
+A changed file with an unconfirmed response stays on hold. Codex keeps its single-use rule.
+
+For a named Codex login, Mako reads ordinary limits and reset credits in a temporary Codex home
+with access only. A failed limits read cannot block the next renewal. Within ten minutes of expiry,
+Mako starts Codex on the native store, checks the grant and its owner again after initialization,
+and records the claim before asking Codex to refresh. A startup failure backs off. A lost answer
+leaves that grant on hold across restarts, even if the failure happened on an older build.
+
+Mako reads the native store again after a failed request. If Codex saved fresh access, device
+sharing can publish it immediately. If access expired and the local grant is still on hold,
+choose **Sign in again** on that login in Usage or Settings. The replacement keeps the same
+account name, Thread pins and selection. Other logins keep their own credentials.
 
 What's true now:
 
@@ -472,6 +538,23 @@ Devin's are left as they were: neither has been seen to ignore `USERPROFILE` on 
 `XDG_DATA_HOME` would change where every tool its agent runs keeps data. `scripts/test-codex-default-home.ts` launches
 the default Codex account under a temporary profile.
 
+## Managed Claude Code accounts on Windows
+
+Windows junctions share directories without elevation. For `settings.json` and `CLAUDE.md`, a named login gets a
+private copy on launch. Mako keeps an existing symbolic link to the same source, even if the optional file
+is removed and later recreated. A link to another path still blocks launch. Mako never needs permission to make
+a file symlink. Even a failed attempt can briefly block another reader. On Windows build 26300 with Node 24.22.3,
+concurrent reads of a missing test file returned both `EPERM` and `EBUSY` while file symlink attempts failed.
+Without the attempts all 1,000 reads returned `ENOENT`. A file already in the account, or one edited there later,
+stays the account's own.
+
+A receipt beside each copy records file identity, size and timestamps. While those still match, Mako follows
+changes to the original on the next launch, including replacement by rename and removal. Launches and sign-in
+checks take the same per-file lock. A warm sign-in check reads the source for a managed copy so a change to
+authentication or routing takes effect before another launch. Mako checks settings before copying them and
+checks the account's own settings too. A persistent open denial stops the check. Only a missing file counts as absent.
+`scripts/test-windows-claude-settings.ts` exercises these paths with ordinary file symlinks denied.
+
 ## Managed Codex accounts on Windows
 
 Codex keeps each login in its own `CODEX_HOME`. Mako connects the sessions, archives, writer locks, MCP OAuth locks
@@ -515,7 +598,7 @@ what proves it.
 | Grok | `GROK_AUTH_PATH` per account; sessions, config and skills shared in `~/.grok`. | `handoff` unless a stand-in shows `session/load` under another login sends the history; a refusal of encrypted reasoning hands off. | Billing reading; `rate_limited` events; refusal words. | Scratch HOME with two auth paths and the scripted model. |
 | Devin | `XDG_DATA_HOME` per account, all but `credentials.toml` linked, one `sessions.db`. | Its reason is corrected; `resumes` or `handoff` decided by the scripted Windsurf stand-in. | Plan status; `quota_exhausted`. | Scripted Windsurf stand-in. |
 | Antigravity | Today: `default` (the terminal's Google sign-in), and kept in Mako saved keys, Google sign-ins, Gemini Enterprise sign-ins and Agent Platform projects (formerly Vertex AI: a Google Cloud project and location, on a service account key or Application Default Credentials); each gets its own `--app-data-dir` (`MAKO_AGY_DATA_DIRECTORY`) holding its sign-in, whose `conversations`, `brain`, `annotations` and `implicit` link the one store in `antigravity-cli` (`ensureAgyAccountDirectory`). A launch while another agy runs in that folder runs in `mako-antigravity-runs/<folder>/<n>` beside it, all but its summaries, state and logs linked to it: agy resumes, as it starts, whatever its folder's summaries say was running, and would take the other's turn (`claimAgyRunDirectory`). Enterprise and Agent Platform sign in through ACP's `authenticate` (`oauth-business`, `agent-platform`) on the `settings.json` agy reads in that folder; an Enterprise sign-in and a Google one under one email are two accounts. A key's and an Agent Platform project's usage read `unavailable`; only keys reach cloud machines. An Agent Platform process is let go between turns from 45 minutes, since agy stops reaching its model an hour into one (`AcpLaunch.lifetime`), and a sign-out found as a session opens offers Sign in (`accountSignIn`). | `resumes` on a shared store, else `handoff`. | `agy usage --json` per model group (model-scoped); refusal quota errors. | agy against the scripted Gemini endpoint in a scratch HOME with two credentials. |
-| OpenCode | Observed: every login lists as active. | `unsupported`: Mako doesn't choose OpenCode's logins. | Limits are read for the login of the model's provider only. | `test:accounts`. |
+| OpenCode | The terminal uses its providers together. Each saved Zen key is selectable in Mako. | A Zen launch uses its own store and refuses a conflicting provider login. | Limits are read for the login of the model's provider only. | `test:accounts`. |
 
 ### Antigravity on Windows
 
@@ -624,5 +707,74 @@ renewed access on reconnect. No peer receives a refresh token.
 confirms it, including after a restart. A staged grant cannot renew. Turning renewal off withdraws
 the grant on the next successful publication. This can require a fresh
 sign-in because the local store no longer has a refresh token.
+Once the native store relinquishes an offline grant, a receipt shared by profiles keeps it out of
+local renewal even after withdrawal. Restoring that same grant while its service owner is active
+takes the owner's access again. The device keeps up to 128 prior access digests per grant so
+a recognized access-only backup can catch up after restart. An unrecognized access-only copy stays untouched
+and leaves the existing owner in place. A different login cannot inherit the approval.
+
 A machine grant stays reserved against local renewal throughout a pending withdrawal. If a refresh outcome is uncertain, the
 grant stays on hold. Sign in again to replace it. Older gateways continue with access-only sharing.
+
+### Choosing an account for Fins
+
+In Settings › Models, choose an account beside a harness’s Fin model or on a rule’s target.
+Changing the model keeps the account. Changing the harness clears the rule’s account.
+A start uses the account the person named, then the matching rule’s account, then the
+Fin default for that harness. With none it uses the destination’s normal launch selection.
+These choices leave existing Threads and the harness’s own default alone.
+
+Use `agents_start` or `agents_move` with the harness and `account` only when the person
+chose that login. The CLI takes `--account` on both commands. Use the saved account name,
+never its credentials. To change only the account, move to the same harness and omit
+the model. A model change alone keeps the current pin. Open a Fin’s Thread to switch it
+directly in the composer.
+
+The host running the Fin checks the login there. An unavailable or spent choice does
+not authorize another login. Messages arriving while the host checks an account move
+wait for the result. If the move fails, the host refuses those messages too.
+A move keeps the Thread and checkout. The harness either
+resumes its session or takes the history on its next message. A stopped Fin stays stopped.
+Account-specific placements use version 2 so earlier hosts refuse them instead of dropping
+the choice. Placements without an account still use version 1.
+
+An Apex running in the cloud cannot use `agents_move` to change a Fin on a device or in another cloud Thread,
+including an account-only change. The relay supports listing, reading, messaging,
+answering and stopping those Fins. Open the Fin’s Thread to change its account there.
+
+Settings saves a digest of the provider’s user and account scope IDs or a random ID assigned to a specific shared sign-in.
+Local paths,
+cloud projects, workspace-only IDs and email labels cannot authorize saved selections. The destination must find exactly one
+matching login, even if its local name differs. A missing or ambiguous identity or
+an older name-only preference requires choosing the login again. An explicit account
+name on a start or move refers to the destination’s own named login.
+
+#### Which sign-ins can follow a saved choice?
+
+| Harness | A saved choice can identify | Local only or unavailable for saved choices |
+| --- | --- | --- |
+| Claude Code | Account UUID and organization UUID, or a saved API key | A profile missing either UUID |
+| Codex | User and workspace from consistent login claims, or a managed API key | Workspace alone, conflicting claims or an environment key |
+| Cursor | A key Mako keeps, including its default key when that key controls the launch | Shell keys, CLI credentials and the SDK’s own login |
+| Grok | One login with a user or principal ID and its team where present, or a saved API key | Email alone or multiple logins in one store |
+| Antigravity | Managed Google and Gemini Enterprise grants, or a saved Gemini API key | Terminal sign-in, Agent Platform ADC and service account files |
+| Devin | A managed sign-in with a supported server | Terminal credentials and custom servers |
+| OpenCode | A saved Zen API key | The terminal’s provider set, even with only one provider |
+
+For keys and managed Google grants the source assigns a random ID. A receiving device checks the imported
+credential against its last recorded write before using that ID. Two independent saves do not share an ID.
+Changing a key or replacing a Google refresh grant requires a new choice. Refreshing access under the same
+grant keeps the choice. Without a refresh grant, only the exact access can be recognized.
+The login ID grants no permission to share an account, renew it offline or use it on a cloud machine.
+
+The sealed publication keeps the original credential digest in `id` so older receivers can
+validate, refresh and withdraw their copies. This digest never names a Fin choice or a catalog row.
+For opaque sign-ins, the publication’s account field carries a random UUID and a slot hint.
+An older receiver treats it as an unfamiliar name and assigns a local slot on first import.
+A newer receiver verifies the entire sign-in before reading the hint. Only a safe slot name can
+be reused, and an existing mirror keeps its name. Neither version launches the synthetic name.
+
+An older publication alone cannot establish a saved choice. An upgrade can add the UUID to an
+existing mirror when exactly one publication matches its recorded access. A downgrade preserves
+the proven choice while the exact credential remains. A stale read, a changed credential or a
+withdrawal cannot authorize the saved choice. These IDs never authorize offline renewal.

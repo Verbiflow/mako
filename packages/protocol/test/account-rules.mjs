@@ -67,3 +67,25 @@ test("device renewals are negotiated and absent on the original strict wire", as
   assert.ok(!DeviceSignInsWriteSchema.safeParse({ ...oldWrite, renewals: [{ index: 0, grant }] }).success)
   assert.ok(!DeviceSignInsReadSchema.safeParse({ ...oldRead, renewals: [{ grant, stage: grant }] }).success)
 })
+
+test("only the account supplies writers, outside the strict lesson and the machine snapshot", async () => {
+  const { AccountRulesAnswerSchema, memoryWriters, memoryOperation } = await import("../dist/account-rules.js")
+  const key = "memory:m"
+  const original = "11111111-1111-4111-8111-111111111111"
+  const editor = "22222222-2222-4222-8222-222222222222"
+  const value = lesson("you", undefined, "tests")
+  const rules = { [key]: entry(value, 1, memoryOperation("a", "created")) }
+  assert.deepEqual(AccountRulesSchema.parse(rules), rules)
+  const writers = memoryWriters({ rules: {}, revision: 0 }, rules, original)
+  assert.deepEqual(writers, { [key]: { original, editor: original } })
+  const held = AccountRulesAnswerSchema.parse({ rules, revision: 1, writers })
+  assert.equal(AccountRulesWritesSchema.safeParse({ rules, writers }).success, false)
+  assert.deepEqual(rulesForProject(held.rules, APP), { memories: [value] })
+  const edit = (op, change) => memoryWriters(held, { [key]: entry({ ...value, ...change }, 2, op) }, editor)
+  assert.deepEqual(edit("old", { lesson: "manual" }), { [key]: { original } })
+  assert.deepEqual(edit("old", { confirmedAt: 2 }), writers)
+  assert.deepEqual(edit(memoryOperation("b", "created"), { lesson: "collision" }), { [key]: { original, editor } })
+  assert.deepEqual(edit(memoryOperation("b", "created"), { savedAt: 2, lesson: "independent" }), { [key]: { original: editor, editor } })
+  assert.deepEqual(edit(memoryOperation("b", "edited"), {}), { [key]: { original, editor } })
+  assert.deepEqual(memoryWriters(held, { [key]: entry(null) }, editor), {})
+})

@@ -127,20 +127,33 @@ export function linksOf(messages: Iterable<ChatMessage>, roster: readonly Native
   return previous && sameLinks(previous, next) ? previous : next
 }
 
-/** Whether two readings fold the same calls the same way: what decides whether the transcript's rows draw again. */
+function sameValues<T extends string | NativeAgent>(one: ReadonlyMap<string, T>, other: ReadonlyMap<string, T>): boolean {
+  if (one.size !== other.size) return false
+  for (const [id, value] of one) if (other.get(id) !== value) return false
+  return true
+}
+
+function sameIds(one: ReadonlySet<string>, other: ReadonlySet<string>): boolean {
+  if (one.size !== other.size) return false
+  for (const id of one) if (!other.has(id)) return false
+  return true
+}
+
+/** Rows look up calls by id. Only the acts inside a row are drawn in transcript order. */
 function sameLinks(one: BackgroundLinks, other: BackgroundLinks): boolean {
-  if (one.into.size !== other.into.size || one.acts.size !== other.acts.size || one.handles.size !== other.handles.size || one.refused.size !== other.refused.size) return false
+  if (one.acts.size !== other.acts.size) return false
   for (const [id, acts] of one.acts) {
     const others = other.acts.get(id)
-    if (!others || others.length !== acts.length || acts.some((each, index) => each.call !== others[index]!.call)) return false
+    if (!others || others.length !== acts.length) return false
+    for (let index = 0; index < acts.length; index++) {
+      const each = acts[index]!
+      const next = others[index]!
+      if (each.call !== next.call || each.act !== next.act) return false
+    }
   }
-  for (const [id, handle] of one.handles) if (other.handles.get(id) !== handle) return false
-  for (const id of one.refused) if (!other.refused.has(id)) return false
-  if (one.over.size !== other.over.size || [...one.over].some((id) => !other.over.has(id))) return false
-  if (one.lists.size !== other.lists.size) return false
-  if (one.entries.size !== other.entries.size) return false
-  for (const [id, entry] of one.entries) if (other.entries.get(id) !== entry) return false
-  return true
+  return sameValues(one.into, other.into) && sameValues(one.names, other.names) &&
+    sameValues(one.lists, other.lists) && sameValues(one.handles, other.handles) &&
+    sameValues(one.entries, other.entries) && sameIds(one.refused, other.refused) && sameIds(one.over, other.over)
 }
 
 const indexed = new WeakMap<readonly NativeAgent[], Map<string, NativeAgent>>()

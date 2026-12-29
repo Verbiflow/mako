@@ -1,11 +1,13 @@
-import { randomUUID } from "node:crypto"
+import type { OpenFiles } from "./open-files.js"
+import { createHash, randomUUID } from "node:crypto"
 import { join, sep } from "node:path"
 import { AppKeySchema, type AppKey } from "../contracts/thread-environments.js"
 import { ThreadIdSchema, type ThreadId } from "../contracts/thread-identity.js"
 import type { ReclaimClass, ReclaimItem } from "../contracts/storage.js"
 import { localWords } from "@mako/protocol/computer-words"
 import { hostLog } from "../base/host-log.js"
-import { diskFiles, removeTree } from "../base/physical-files.js"
+import { recoveryFolder, retirementTree, visitRetirement } from "./retirement-tree.js"
+import { diskFiles } from "../base/physical-files.js"
 import { OpenFileIndex } from "./open-file-index.js"
 import { TreeWalks, type FolderFacts } from "./tree-walks.js"
 
@@ -19,12 +21,6 @@ const RECENT_WALK_LIMIT = 20_000
 const RECENT_MS = 2 * 86_400_000
 /** A Thread's own folder in `thread-data` holds its registered scratch too, and the retirements under way of either. */
 const REGISTERED = new Set(["scratch"])
-const RETIRING = /^\.(?:scratch|data|app-data)-retiring-/
-/**
- * How old a look at open files and running apps may be when an item is removed against it. Removing many items used to
- * run lsof once for each: a person's OK for the 3,000 entries of one folder's app data was 3,000 runs.
- */
-const FRESH_LOOK_MS = 5_000
 /** A folder's newest write, saved by a pass, is read again after this long even when its own entry hasn't changed. */
 const RESTAMP_MS = 86_400_000
 
@@ -45,7 +41,7 @@ interface Deps {
   runningApps(): Promise<readonly AppKey[]>
   using(path: string): Promise<string[]>
   /** A complete open-file snapshot; rejection is unknown, not an empty list. */
-  openFiles(): Promise<string[]>
+  openFiles: OpenFiles
   idleDays(): Promise<number>
   /**
    * Whether Mako may remove these folders by itself: it follows the person's choice for Thread scratch, off unless
@@ -70,8 +66,7 @@ class Kept extends Error {}
  * `open` unknown; running apps are read the first time an item asks, and a failed read keeps each item that asked.
  */
 interface Look {
-  at: number
-  open: OpenFileIndex | undefined
+  open(path: string): Promise<OpenFileIndex | undefined>
   running(): Promise<ReadonlySet<AppKey>>
 }
 
@@ -112,10 +107,18 @@ export class AppDataRetention {
 
   #now(): number { return (this.#deps.now ?? Date.now)() }
 
-  async #look(): Promise<Look> {
-    const open = await this.#deps.openFiles().then((paths) => new OpenFileIndex(paths), () => undefined)
+  #look(): Look {
+    let snapshot: Promise<OpenFileIndex | undefined> | undefined
+    let root: string | undefined
+    const open = (path: string) => {
+      if (!snapshot || (this.#deps.openFiles.scoped && root !== path)) {
+        root = path
+        snapshot = this.#deps.openFiles(path).then(paths => new OpenFileIndex(paths), () => undefined)
+      }
+      return snapshot
+    }
     let running: Promise<ReadonlySet<AppKey>> | undefined
-    return { at: performance.now(), open, running: () => running ??= this.#deps.runningApps().then((apps) => new Set(apps)) }
+    return { open, running: () => running ??= this.#deps.runningApps().then((apps) => new Set(apps)) }
   }
 
   /**
@@ -152,7 +155,7 @@ export class AppDataRetention {
     const names = await readdir(this.#deps.root).catch((error: NodeJS.ErrnoException) => { if (error.code === "ENOENT") return []; throw error })
     // Open files are listed only when there is a folder to judge: the hourly pass of an idle host starts no process.
     if (!names.some((name) => AppKeySchema.safeParse(name).success)) return []
-    const look = await this.#look()
+    const look = this.#look()
     const candidates: Candidate[] = []
     for (const name of names.sort()) {
       const app = AppKeySchema.safeParse(name)
@@ -176,15 +179,39 @@ export class AppDataRetention {
   /** Removes each item a fresh look still puts within `consent`; the rest are kept, each with why. */
   async reclaim(items: readonly ReclaimItem[], consent: "now" | "approve"): Promise<Map<string, true | string>> {
     const outcome = new Map<string, true | string>()
-    let look: Look | undefined
     for (const item of items) {
       try {
-        if (!look || performance.now() - look.at > FRESH_LOOK_MS) look = await this.#look()
-        const current = await this.#current(item, look)
-        if (!current) throw new Kept("It is no longer there.")
-        const offered = this.#offered(current, consent === "approve" || await this.#removing())
-        if (offered.class === "keep" || (offered.class === "approve" && consent === "now")) throw new Kept(offered.reason)
-        for (const part of current.parts ?? [current.path]) await this.#remove(part)
+        const candidate = await this.#candidate(item)
+        if (!candidate) throw new Kept("It is no longer there.")
+        const moves = []
+        for (const path of candidate.parts) {
+          const aside = join(path.slice(0, path.lastIndexOf(sep)), `.app-data-retiring-${randomUUID()}`)
+          moves.push({ path, aside, tree: await retirementTree(path) })
+        }
+        const confirm = async (current: Candidate) => {
+          const look = this.#look()
+          const facts = (await this.#facts([current], false))?.[0]
+          const checked = await this.#item(current, facts, look)
+          if (current === candidate && checked.id !== item.id) throw new Kept("The files changed since inspection.")
+          const offered = this.#offered(checked, consent === "approve" || await this.#removing())
+          if (offered.class === "keep" || (offered.class === "approve" && consent === "now")) throw new Kept(offered.reason)
+          return look
+        }
+        await confirm(candidate)
+        for (const { path, tree } of moves) await visitRetirement(path, tree, false)
+        for (const { path, aside } of moves) await rename(path, aside)
+        const moved = { ...candidate, path: candidate.thread ? candidate.path : moves[0]!.aside, parts: moves.map(move => move.aside) }
+        const look = await confirm(moved)
+        const open = await look.open(moved.path)
+        if (!open || open.holds(item.path) || (await this.#deps.using(item.path)).length ||
+          await lstat(join(moved.path, ".keep")).then(() => true, error => error.code !== "ENOENT" && error.code !== "ENOTDIR"))
+          throw new Kept("The folder is open or explicitly kept.")
+        for (const { path, aside, tree } of moves) {
+          if (await lstat(path).then(() => true, error => error.code !== "ENOENT") || open.holds(aside) || (await this.#deps.using(aside)).length)
+            throw new Kept("The folder changed during retirement.")
+          await visitRetirement(aside, tree, false)
+        }
+        for (const { aside, tree } of moves) await visitRetirement(aside, tree, true)
         outcome.set(item.id, true)
       } catch (error) { outcome.set(item.id, error instanceof Kept ? error.message : `Kept: ${error instanceof Error ? error.message : String(error)}`) }
     }
@@ -200,16 +227,15 @@ export class AppDataRetention {
     return removing || item.class !== "now" ? item : { ...item, class: "approve", reason: "Mako removes nothing here by itself; it goes when you choose to remove it." }
   }
 
-  /** The item as it is now, its newest write read again whatever a pass saved. */
-  async #current(item: ReclaimItem, look: Look): Promise<ReclaimItem | undefined> {
+  async #candidate(item: ReclaimItem): Promise<Candidate | undefined> {
     const relative = item.path.startsWith(`${this.#deps.root}${sep}`) ? item.path.slice(this.#deps.root.length + 1).split(sep) : []
     const app = AppKeySchema.safeParse(relative[0])
     if (!app.success) return undefined
     const thread = ThreadIdSchema.safeParse(relative[0])
     let candidate: Candidate | undefined
     if (thread.success && relative.length === 1) candidate = await this.#threadCandidate(app.data, thread.data)
-    else if (!thread.success && relative.length === 2 && await lstat(item.path).then(() => true, () => false)) candidate = { app: app.data, path: item.path, parts: [item.path] }
-    return candidate && this.#item(candidate, (await this.#facts([candidate], false))?.[0], look)
+    else if (!thread.success && relative.length === 2 && !recoveryFolder(relative[1]!) && await lstat(item.path).then(() => true, () => false)) candidate = { app: app.data, path: item.path, parts: [item.path] }
+    return candidate
   }
 
   /** The folder's own entries, never its registered scratch or a retirement under way. */
@@ -218,7 +244,7 @@ export class AppDataRetention {
     if (!info.isDirectory() || info.isSymbolicLink()) return []
     const scratchRegistered = thread === undefined || (await this.#deps.registered?.(thread)) !== false
     const registered = (name: string) => REGISTERED.has(name) && scratchRegistered
-    return (await readdir(folder)).filter((name) => !registered(name) && !RETIRING.test(name) && name !== ".keep" && name !== ".DS_Store").sort().map((name) => join(folder, name))
+    return (await readdir(folder)).filter((name) => !registered(name) && !recoveryFolder(name) && name !== ".keep" && name !== ".DS_Store").sort().map((name) => join(folder, name))
   }
 
   async #threadCandidate(app: AppKey, thread: ThreadId): Promise<Candidate | undefined> {
@@ -231,7 +257,7 @@ export class AppDataRetention {
    * Every candidate's facts in one answer from the walk worker, or none if it couldn't answer, which keeps them all.
    * `saved`, for a pass: a part's newest write is reused while its own entry is unchanged and the reading is under a
    * day old. A write deep inside changes no entry above it, so what a pass shows can be that late, but nothing is
-   * removed on it: a removal (`#current`) reads every part again. Each pass read every entry of 3,700 folders.
+   * removed on it: a removal (`reclaim`) reads every part again. Each pass read every entry of 3,700 folders.
    */
   async #facts(candidates: readonly Candidate[], saved: boolean): Promise<FolderFacts[] | undefined> {
     if (!candidates.length) return []
@@ -251,8 +277,12 @@ export class AppDataRetention {
     return facts
   }
 
-  #item(candidate: Candidate, facts: FolderFacts | undefined, look: Look): Promise<ReclaimItem> {
-    return candidate.thread === undefined ? this.#folderItem(candidate.app, candidate.path, facts, look) : this.#threadItem(candidate.app, candidate.thread, candidate.parts, facts, look)
+  async #item(candidate: Candidate, facts: FolderFacts | undefined, look: Look): Promise<ReclaimItem> {
+    const item = await (candidate.thread === undefined ? this.#folderItem(candidate.app, candidate.path, facts, look) : this.#threadItem(candidate.app, candidate.thread, candidate.parts, facts, look))
+    // Consent follows the parts that were offered, even if another pass refreshed the cache.
+    const entries = facts?.parts.map(part => "entry" in part ? part.entry : null)
+    const generation = createHash("sha256").update(JSON.stringify([candidate.parts, entries])).digest("hex")
+    return { ...item, id: item.id + ":" + generation }
   }
 
   async #threadItem(app: AppKey, thread: ThreadId, parts: string[], facts: FolderFacts | undefined, look: Look): Promise<ReclaimItem> {
@@ -266,8 +296,8 @@ export class AppDataRetention {
       if (!known) return ["approve", localWords("Its Thread is no longer listed on this Mac.")]
       if ((await look.running()).has(app)) throw new Kept("The Thread's app is running.")
       const owner = this.#deps.owner(thread)
-      if (this.#deps.archived(thread)) return ["now", "The Thread is archived."]
       if (!owner) throw new Kept("The Thread is active, elsewhere, or its state is unknown.")
+      if (this.#deps.archived(thread)) return ["now", "The Thread is archived."]
       item.usedAt = owner.quietAt
       const days = await this.#deps.idleDays()
       const quiet = this.#now() - owner.quietAt >= days * 86_400_000
@@ -299,8 +329,9 @@ export class AppDataRetention {
       if (!facts || facts.real === null) throw new Error("The folder's facts couldn't be read.")
       if (facts.real !== path) throw new Kept("The folder is a link.")
       if (facts.keep) throw new Kept("Explicitly kept.")
-      if (!look.open) throw new Kept("Open-file inspection is unavailable.")
-      if (look.open.holds(path) || (await this.#deps.using(path)).length)
+      const open = await look.open(path)
+      if (!open) throw new Kept("Open-file inspection is unavailable.")
+      if (open.holds(path) || (await this.#deps.using(path)).length)
         throw new Kept("A provider, terminal or process has it open.")
       for (const part of facts.parts) {
         if ("error" in part) throw new Error(part.error)
@@ -314,16 +345,6 @@ export class AppDataRetention {
     }
   }
 
-  async #remove(path: string): Promise<void> {
-    const parent = path.slice(0, path.lastIndexOf(sep))
-    const info = await lstat(path)
-    const aside = join(parent, `.app-data-retiring-${randomUUID()}`)
-    await rename(path, aside)
-    const moved = await lstat(aside)
-    if (moved.ino !== info.ino || moved.dev !== info.dev) throw new Kept("The folder changed as it was removed; it is kept aside for review.")
-    // Links inside are removed as links, never followed.
-    await removeTree(aside)
-  }
 }
 
 /** What a pass removed by itself, and what a fresh look kept. */

@@ -1,3 +1,4 @@
+import type { FootprintRoots } from "./thread-footprints.js"
 import { Worker } from "node:worker_threads"
 import { z } from "zod"
 import { workerLimits } from "../base/worker-limits.js"
@@ -18,9 +19,13 @@ const CheckoutWalkSchema = z.lazy(() => z.object({
 }))
 
 const AllocatedSchema = z.lazy(() => z.number())
-const FootprintSchema = z.lazy(() => z.object({ bytes: z.number(), largest: z.array(z.object({ path: z.string(), bytes: z.number() })) }))
-/** A folder's allocated bytes and its biggest entries (`tree-walk-worker.ts`); a missing folder holds nothing. */
-export type FolderFootprint = z.infer<typeof FootprintSchema>
+const FootprintSchema = z.lazy(() => z.object({
+  bytes: z.number(), parts: z.object({ scratch: z.number(), data: z.number(), worktree: z.number() }),
+  largest: z.array(z.object({ path: z.string(), bytes: z.number() })).max(3),
+  sharing: z.object({ covered: z.number(), privateBytes: z.number() }).optional(),
+  stamp: z.string().optional(), partial: z.boolean(), logical: z.number(), lengths: z.boolean(),
+}))
+export type MeasuredFootprint = z.infer<typeof FootprintSchema>
 const FolderFactsSchema = z.lazy(() => z.array(z.object({
   real: z.string().nullable(),
   keep: z.boolean(),
@@ -57,20 +62,6 @@ interface CheckoutWalkJob {
   limit: number
 }
 
-const CacheSizeSchema = z.lazy(() => z.object({ bytes: z.number(), nestedGit: z.boolean(), stopped: z.string().optional() }))
-/** What removing a build cache frees, whether a repository is inside it, and why its walk stopped early, if it did. */
-export type CacheSize = z.infer<typeof CacheSizeSchema>
-/** What the folder a cache walk measures is: asked of every caller, so none passes over a clone by default. */
-export interface CacheWalk {
-  /** It holds a cache directory tag now (`cacheTagged`), as a Cargo target does; installed packages don't. */
-  tagged: boolean
-  /** Folders inside it whose files share their blocks with a store elsewhere (pnpm's), so free nothing. */
-  shared?: readonly string[]
-}
-const TaggedSchema = z.lazy(() => z.object({ tagged: z.array(z.string()), repositories: z.array(z.string()), stopped: z.string().optional() }))
-/** The folders a tool tagged as its cache under a root, and the repositories there, each walked no further. */
-export type TaggedFolders = z.infer<typeof TaggedSchema>
-
 type Reply = z.infer<typeof ReplySchema>
 /** A walk asked and not yet answered: what reads its reply, and what fails it. */
 interface Asked {
@@ -81,10 +72,8 @@ interface Asked {
 type Job =
   | { kind: "folders"; folders: FolderAsk[]; limit: number }
   | { kind: "allocated"; paths: string[] }
-  | { kind: "footprint"; path: string; skip: string[]; largest: number }
+  | { kind: "footprint"; roots: FootprintRoots }
   | ({ kind: "checkout" } & CheckoutWalkJob)
-  | { kind: "cache"; path: string; limit: number; tagged: boolean; shared?: string[] }
-  | { kind: "tagged"; path: string; depth: number; limit: number }
 
 /**
  * The retention passes' tree walks, run on a worker so the host's main thread only reads their answers: on
@@ -110,28 +99,13 @@ export class TreeWalks {
     return this.#ask({ kind: "allocated", paths: [...paths] }, AllocatedSchema)
   }
 
-  /** What the folder at `path` holds and its `largest` biggest entries, the top-level names in `skip` left out. */
-  async footprint(path: string, options: { skip?: readonly string[]; largest?: number } = {}): Promise<FolderFootprint> {
-    return this.#ask({ kind: "footprint", path, skip: [...options.skip ?? []], largest: options.largest ?? 3 }, FootprintSchema)
+  /** All of one Thread's roots together so a file linked between them counts once. */
+  async footprint(roots: FootprintRoots): Promise<MeasuredFootprint> {
+    return this.#ask({ kind: "footprint", roots }, FootprintSchema)
   }
 
   async checkout(job: CheckoutWalkJob): Promise<CheckoutWalk> {
     return this.#ask({ kind: "checkout", ...job }, CheckoutWalkSchema)
-  }
-
-  /**
-   * What removing the folder at `path` frees, a file with another name, or one in a folder of `of.shared`, counted as
-   * nothing, reading at most `limit` entries. Only in a folder its tool tagged as a cache (`of.tagged`) is a build
-   * script's clone in its output folder passed over (`build-script-output.ts`); anywhere else every `.git` keeps the
-   * folder.
-   */
-  async cacheSize(path: string, limit: number, of: CacheWalk): Promise<CacheSize> {
-    return this.#ask({ kind: "cache", path, limit, tagged: of.tagged, ...of.shared?.length && { shared: [...of.shared] } }, CacheSizeSchema)
-  }
-
-  /** The tagged cache folders and the repositories under `path`, to `depth` folders down, reading at most `limit`. */
-  async taggedFolders(path: string, depth: number, limit: number): Promise<TaggedFolders> {
-    return this.#ask({ kind: "tagged", path, depth, limit }, TaggedSchema)
   }
 
   /** Ends the worker; walks still asked fail. */

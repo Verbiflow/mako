@@ -23,6 +23,7 @@ export const section = {
     "records",
   ],
   rows: [
+    { title: "Quiet period on this device", keywords: ["retention", "local", "keep", "days", "history", "offline"] },
     { title: "How long Mako keeps things", keywords: ["retention", "keep", "days", "clean up"] },
     { title: "Free space when the disk runs low", keywords: ["disk", "low", "auto free", "space"] },
     { title: "Thread scratch and Fins' data", anchor: "thread-scratch", keywords: ["scratch", "data folder", "days", "fins", "data"] },
@@ -38,7 +39,7 @@ export const section = {
     if (!open && target && wantsStorage(target.anchor, target.search)) setOpen(true)
     if (open) return <StorageSection />
     return (
-      <SettingRow title="Disk use and cleanup" description="Measure Mako's folders and review what can go.">
+      <SettingRow title="Disk use and cleanup" description="Choose how long to keep quiet Threads on this device and see what uses space.">
         <Action size="xs" tone="tonal" onClick={() => setOpen(true)}>Review storage</Action>
       </SettingRow>
     )

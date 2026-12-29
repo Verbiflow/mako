@@ -1,5 +1,7 @@
 import assert from "node:assert/strict"
 import { hostCallReplay } from "@mako/host/contracts/host-call-policy"
+import { mock } from "node:test"
+import { ThreadIdSchema } from "@mako/host/contracts/thread-identity"
 import { randomUUID } from "node:crypto"
 import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
@@ -29,6 +31,33 @@ async function until(what: string, done: () => boolean, timeoutMs = 15_000): Pro
 }
 
 try {
+  // A project can have several worktrees for one Thread. The first branch wins for this list only.
+  {
+    const world = new AgentsWorld({ root: join(root, "branches"), script: () => "ok" })
+    try {
+      const observer = await world.apex("claude")
+      for (const name of ["Mobile", "Backend"]) {
+        const peer = await world.apex("codex", "full", undefined, name)
+        assert.ok(!("refused" in world.apexes.promote(peer.conversation, { name, description: name }, "person")))
+      }
+      const listed = async () => {
+        const answer = await world.agents.list(observer.caller, { scope: "apexes" })
+        assert.ok("apexes" in answer && answer.apexes.length === 2)
+        return answer.apexes
+      }
+      const [first] = await listed()
+      const thread = ThreadIdSchema.parse(first.thread)
+      const rows = ["first", "second"].map(branch => ({ thread, path: join(root, branch), branch, repoRoot: root, project: root, base: "main", createdAt: 1 }))
+      const worktrees = mock.method(world.store, "worktrees", () => rows)
+      const branch = async () => (await listed()).find(peer => peer.thread === thread)?.branch
+      assert.equal(await branch(), "first")
+      rows.shift()
+      assert.equal(await branch(), "second")
+      assert.equal(worktrees.mock.callCount(), 2, "one worktree resolution per list")
+    } finally {
+      await world.close()
+    }
+  }
   // ── The line: read from the header the recipient's agent reads, whatever the kind.
   {
     const now = Date.now()

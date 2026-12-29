@@ -33,7 +33,7 @@ import { CHILD_GROUPS, askWords, childGroup, childStateOf, finLine, landingLine,
 import { FIN_WORD, finsWord } from "@mako/host/contracts/agents"
 import { isLimitAsk } from "@mako/host/contracts/fin-fallback"
 import type { NativeAgent } from "@mako/host/contracts/native-agents"
-import { buildRows, waitsOutside, type ShiverRow } from "@/lib/shiver-rows"
+import { buildRows, shiverRowKey, waitsOutside, type ShiverRow } from "@/lib/shiver-rows"
 import { FinMark } from "@/components/stage/child-tabs"
 import { NOT_OPENABLE } from "@/components/rail/apex-asks"
 import { RoutedOpenContext } from "@/components/transcript/routed-open"
@@ -52,6 +52,7 @@ import {
   apexConversation,
   openFinInApex,
   useFinOpenable,
+  stopCounts,
   threadRollup,
   useThreadAsks,
   useThreadChildren,
@@ -444,13 +445,7 @@ function ShiverCardBody({
     useAnimationFrameWithResizeObserver: true,
     getItemKey: (index) => {
       const row = rows[index]
-      return row?.kind === "heading"
-        ? `heading:${row.group}`
-        : row?.kind === "settled"
-          ? "settled"
-          : row
-          ? `child:${row.agent.nativeId}:${row.question?.ask?.id ?? ""}`
-          : index
+      return row ? shiverRowKey(row) : index
     },
   })
   const measureRow = useRowRef(virtualizer)
@@ -463,7 +458,7 @@ function ShiverCardBody({
     },
     [routed, thread, apexTitle]
   )
-  const stoppable = conversation ? children.filter((agent) => agent.stoppable).length : 0
+  const stoppable = conversation ? stopCounts(children).reached : 0
   // On the phone one tap stops every Fin; it asks first there, where a thumb brushes it easily.
   const [confirming, setConfirming] = useState<string>()
   const confirmingStop = Boolean(conversation && confirming === conversation)

@@ -53,6 +53,8 @@ export interface HarnessAccount {
    * none Mako reads; the email stands in then (`sameLogin`).
    */
   identity?: string
+  /** A digest of a verified user and scope or the random ID of a specific shared sign-in. */
+  portableIdentity?: string
   providerId?: string
   authType?: OpenCodeAuthType
   /** The isolated config home or credential file this account lives in. */

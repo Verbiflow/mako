@@ -241,7 +241,7 @@ export const TurnNavigator = memo(function TurnNavigator({
       <div
         ref={column}
         role="group"
-        aria-label={`${total} questions`}
+        aria-label={prompts.length === 1 ? "1 question" : `${total} questions`}
         onKeyDown={onColumnKey}
         onPointerMove={(event) => {
           const box = column.current?.getBoundingClientRect()

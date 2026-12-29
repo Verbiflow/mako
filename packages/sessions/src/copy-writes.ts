@@ -1,3 +1,4 @@
+import type { BigIntStats } from "node:fs"
 import { open, rename, type FileHandle } from "node:fs/promises"
 import { statRecord } from "./record-files.js"
 import type { RewrittenFile } from "./record-store.js"
@@ -20,6 +21,14 @@ const HEAD_MOST_SPACES = 1024
  */
 export type WrittenCopy = { bytes: number; kept: Pick<RewrittenFile, "was" | "kept"> | null; inPlace: boolean }
 
+/** Include change time as well as modification time so restoring a file's date cannot validate old offsets. */
+export function copyIdentity(info: BigIntStats): string {
+  return [info.dev, info.ino, info.size, info.mtimeNs, info.ctimeNs].join("/")
+}
+
+type CopyBody = AsyncIterable<readonly Uint8Array[]>
+type Prefix = { identity: string; bytes: number; tail: () => CopyBody }
+
 /**
  * Writes a reading copy's next version at `file`, its first line (`header`, JSON, padded: `copyHead`) and then each
  * slice of `body`, byte for byte what writing it from the start with that head writes, and finds what of the copy
@@ -36,7 +45,7 @@ export type WrittenCopy = { bytes: number; kept: Pick<RewrittenFile, "was" | "ke
  * again, and the capture, finding the file other than the writer left it, reads it whole. Otherwise the copy is
  * written whole at `temporary`, and moved over the one before.
  */
-export async function writeCopy(file: string, temporary: string, header: string, body: AsyncIterable<readonly Uint8Array[]>): Promise<WrittenCopy> {
+export async function writeCopy(file: string, temporary: string, header: string, body: CopyBody, prefix?: Prefix): Promise<WrittenCopy> {
   const before = await open(file, "r+").catch(() => null)
   try {
     const was = before ? await statRecord(file, await before.stat()) : null
@@ -49,26 +58,30 @@ export async function writeCopy(file: string, temporary: string, header: string,
       let at = head.length
       // The first byte of the body that isn't the copy before's; null while every one so far is.
       let differs: number | null = beforeHead === null ? at : null
-      if (!inPlace) await out.write(head, 0, head.length, 0)
-      for await (const parts of body) {
+      if (!inPlace) await writeSlice(out, [head], 0, head.length)
+      // An immutable run of the same view is already on disk only if the copy itself is unchanged.
+      const reuse = inPlace && prefix && was && head.length + prefix.bytes <= was.bytes &&
+        copyIdentity(await before.stat({ bigint: true })) === prefix.identity
+      if (reuse) at += prefix.bytes
+      for await (const parts of reuse ? prefix.tail() : body) {
         let length = 0
         for (const part of parts) length += part.byteLength
         if (differs === null && before) {
           const first = await firstDiffering(before, at - shift, parts, length)
           if (first === null) {
-            if (!inPlace) await out.writev(parts, at)
+            if (!inPlace) await writeSlice(out, parts, at, length)
             at += length
             continue
           }
           differs = at + first
           if (inPlace) {
             await out.truncate(differs)
-            await out.writev(after(parts, first), differs)
+            await writeSlice(out, after(parts, first), differs, length - first)
             at += length
             continue
           }
         }
-        await out.writev(parts, at)
+        await writeSlice(out, parts, at, length)
         at += length
       }
       differs ??= at
@@ -77,7 +90,7 @@ export async function writeCopy(file: string, temporary: string, header: string,
       // the head itself needn't be durable, as one lost is the head before. A copy written whole the same, before its move.
       if (inPlace) await out.truncate(at)
       await out.datasync()
-      if (inPlace) await out.write(head, 0, head.length, 0)
+      if (inPlace) await writeSlice(out, [head], 0, head.length)
       return { bytes: at, kept: was && beforeHead !== null ? { was, kept: { from: head.length, to: differs, shift } } : null, inPlace }
     } finally {
       if (!inPlace) await out.close()
@@ -133,6 +146,11 @@ async function firstDiffering(handle: FileHandle, from: number, parts: readonly 
     return offset + index
   }
   return null
+}
+
+/** A short write cannot establish offsets for a later refresh. Leave the uncaptured marker in place. */
+async function writeSlice(out: FileHandle, parts: readonly Uint8Array[], at: number, length: number): Promise<void> {
+  if ((await out.writev(parts, at)).bytesWritten !== length) throw new Error("Incomplete copy write")
 }
 
 /** The bytes of `parts` from `offset` on. */

@@ -5,7 +5,7 @@ import { errorMessage } from "../base/error-message.js"
 import { hostWarn, logOutcome } from "../base/host-log.js"
 import { publishFile } from "../base/published-files.js"
 import { syncArea } from "../base/sync-areas.js"
-import type { ReclaimItem } from "../contracts/storage.js"
+import { PartialReclaim, type ReclaimItem, type ReclaimResult } from "../contracts/storage.js"
 
 /** The account verifies one Session at a time. A Thread can have many Sessions. */
 const PASS_SESSIONS = 3
@@ -244,30 +244,42 @@ export class ColdRecords {
   }
 
   /** The cold Threads asked for: each looked at again, and its Sessions' records gone where the account holds them whole. */
-  async reclaim(items: readonly ReclaimItem[]): Promise<Map<string, true | string>> {
-    const outcome = new Map<string, true | string>()
+  async reclaim(items: readonly ReclaimItem[]): Promise<Map<string, ReclaimResult>> {
+    const outcome = new Map<string, ReclaimResult>()
     if (!items.length) return outcome
     const unavailable = await this.#deps.unavailable()
     const plan = unavailable ? undefined : await this.#cold(new Set(items.map(item => item.id.slice(PREFIX.length))))
     for (const item of items) {
       const thread = item.id.slice(PREFIX.length)
       const sessions = plan?.group(thread)?.sessions
-      outcome.set(item.id, plan && sessions ? await this.#take(thread, sessions, plan.beforeMs, false)
+      outcome.set(item.id, plan && sessions ? await this.#take(thread, sessions, plan.beforeMs, plan.days, false)
         : unavailable ?? "Its Thread was worked in since; its records stay.")
     }
     return outcome
   }
 
-  async #take(thread: string, sessions: ColdSession[], beforeMs: number, background: boolean): Promise<true | string> {
+  async #take(thread: string, sessions: ColdSession[], beforeMs: number, days: number, background: boolean): Promise<ReclaimResult> {
+    const results: ColdOutcome[] = []
+    let stopped: string | undefined
     try {
-      const results = await this.#deps.evict(this.#queries(sessions, beforeMs, background), true)
-      const went = results.filter(each => each.state === "evicted")
-      if (!went.length) return results.find(each => each.state === "kept")?.why ?? "Its records were already in the account."
-      logOutcome({ area: "cold-records", op: "move records", outcome: "ok", ids: { thread }, fields: { sessions: went.length, bytes: went.reduce((total, each) => total + each.bytes, 0), kept: results.filter(each => each.state === "kept").length } })
-      return true
+      // Account verification can outlast a settings change, even between siblings in a manual request.
+      for (const session of sessions) {
+        if (await this.#deps.hotDays() !== days) {
+          stopped = "The quiet period changed. Review storage again."
+          break
+        }
+        results.push(...await this.#deps.evict(this.#queries([session], beforeMs, background), true))
+      }
     } catch (error) {
-      return error instanceof Error ? error.message : "Its records couldn't go to the account; they stay."
+      stopped = error instanceof Error ? error.message : "The remaining records could not be verified."
     }
+    const went = results.filter(each => each.state === "evicted")
+    const why = stopped ?? results.find(each => each.state === "kept")?.why ?? "Its records were already in the account."
+    if (!went.length) return why
+    const bytes = went.reduce((total, each) => total + each.bytes, 0)
+    const kept = sessions.length - went.length
+    logOutcome({ area: "cold-records", op: "move records", outcome: "ok", ids: { thread }, fields: { sessions: went.length, bytes, kept } })
+    return kept ? new PartialReclaim(bytes, why) : true
   }
 
   /** A short slice while a backlog remains, at most one new round per hour. */
@@ -340,7 +352,7 @@ export class ColdRecords {
       await this.#fill()
       if (!this.#waiting.length || await this.#deps.unavailable()) return 0
     }
-    const { group, beforeMs } = await this.#cold(new Set(this.#waiting.map(row => row.thread)))
+    const { group, beforeMs, days } = await this.#cold(new Set(this.#waiting.map(row => row.thread)))
     const went = new Set<string>()
     let attempted = 0
     while (this.#waiting.length && attempted < PASS_SESSIONS) {
@@ -348,9 +360,10 @@ export class ColdRecords {
       const session = group(thread)?.sessions.find(row => keyOf(queryOf(row)) === key)
       if (!session) continue
       attempted++
-      const result = await this.#take(thread, [session], beforeMs, true)
-      this.#verdicts.set(key, result === true ? { thread, state: "evicted", at: this.#now() } : { thread, state: "kept", why: result, at: this.#now() })
-      if (result === true) went.add(thread)
+      const result = await this.#take(thread, [session], beforeMs, days, true)
+      const evicted = result === true || result instanceof PartialReclaim
+      this.#verdicts.set(key, evicted ? { thread, state: "evicted", at: this.#now() } : { thread, state: "kept", why: result, at: this.#now() })
+      if (evicted) went.add(thread)
       else logOutcome({ area: "cold-records", op: "move records", outcome: "skipped", reason: "kept", ids: { thread, session: session.nativeId }, fields: { why: result } })
     }
     await this.#save()

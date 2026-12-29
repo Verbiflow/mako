@@ -94,7 +94,7 @@ function described(): void {
   assert.deepEqual(properties.wake?.enum?.sort(), ["decisions", "never"])
   assert.ok(agentToolSchema(start).safeParse({ brief: { objective: "Look" }, wake: "finish" }).success)
   for (const field of ["mode", "wake", "timeoutMs"]) assert.equal(properties[field]?.description, start.mcp.fields[field], `${field} is described to the model`)
-  assert.match(start.mcp.description, /mode wait only when your next step can't go on without its result/)
+  assert.match(start.mcp.description, /mode wait only when you need the result now/)
   assert.match(start.mcp.fields.mode!, /Never wait on work that can run while you do other things/)
   assert.match(start.mcp.fields.wake!, /questions go to the person/)
   assert.match(start.mcp.description, new RegExp(`${WAIT_LIMIT_MS / 1000} seconds`))
@@ -476,10 +476,12 @@ function waitingApex(input: Omit<AgentsStartInput, "cwd" | "clientKey"> & { clie
 
 /** The result comes within the window: the start answers it in full, and no wake follows. */
 async function waitSettles(): Promise<void> {
+  const action = "Review counts"
+  const followUp = { ref: "counts.txt", version: "1" }
   const { answers, script } = waitingApex({ brief: { objective: "Count the files" }, harness: "codex", mode: "wait" }, async (turn) => {
     if (!turn.text.includes("You're fin:")) return "ok"
     await delay(300)
-    await turn.world.agents.report(turn.caller, { status: "done", summary: RESULT, artifacts: [{ kind: "file", ref: "counts.txt" }], clientKey: "r" })
+    await turn.world.agents.report(turn.caller, { status: "done", summary: RESULT, action, followUp, artifacts: [{ kind: "file", ref: "counts.txt" }], clientKey: "r" })
     // Its turn goes on after the report: an answer that waited for the turn's end never comes.
     await turn.world.hold(turn.conversation)
     return "Reported."
@@ -492,7 +494,10 @@ async function waitSettles(): Promise<void> {
     const answer = started(answers[0])
     assert.equal(w.live.session(answer.conversation!)?.status, "running", "it answered as the result came, while the child's turn went on")
     w.release(answer.conversation!)
-    assert.deepEqual(answer.waited, { outcome: "result", report: { status: "done", summary: RESULT, artifacts: [{ kind: "file", ref: "counts.txt" }] } }, "the whole report, not its first line")
+    const pending = w.store.reportAction(`report:${answer.child}:r`)
+    assert.deepEqual(pending?.target, followUp)
+    assert.equal(pending?.disposition.kind, "pending")
+    assert.deepEqual(answer.waited, { outcome: "result", report: { status: "done", summary: RESULT, action, followUp: pending, artifacts: [{ kind: "file", ref: "counts.txt" }] } }, "the whole report, not its first line")
     assert.match(answer.next, /its report is above/)
     await w.settle()
     assert.equal(wakesOf(w, apex.conversation).length, 0, "the Apex heard it in the answer, so nothing wakes it")

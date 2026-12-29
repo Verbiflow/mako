@@ -1,4 +1,4 @@
-import type { ReportAction, ReportActionsPage } from "../contracts/report-actions.js"
+import type { ReportAction } from "../contracts/report-actions.js"
 import { hostLog } from "../base/host-log.js"
 import { noteLineMark } from "../base/control-launch.js"
 import type { ReminderCadence } from "./control-cadence.js"
@@ -124,12 +124,6 @@ export class FinOwed {
     const request = receiver ? this.deps.live.snapshot(receiver)?.requests.find(item => item.id === action.custody!.request) : undefined
     const state = receiverEdge?.closedAt !== undefined ? "stopped" : receiver && this.deps.archived?.(receiver) ? "archived" : "present"
     return ` · custodian ${state} · request ${request?.status ?? "unavailable"}`
-  }
-
-  pendingActions(parent: string, child?: string, after?: string): ReportActionsPage {
-    // Action decisions are silent and outlive native work. Stop/archive never sends or cancels a disposition.
-    const children = this.store()!.edges().children(parent).filter(edge => child === undefined || edge.child === child)
-    return this.store()!.reportActions(parent, children.map(edge => edge.child), after)
   }
 
   /**

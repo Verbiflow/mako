@@ -135,8 +135,13 @@ try {
   assert.match(said, /^Waiting for the person on studio to allow it: .*Call wait with on: \[\{device: "studio", ask: "[^"]+"\}\] and end your turn; once they allow it, make the same call again\.$/)
   const heard: string[] = []
   assert.equal(await caller.watchAsk("c1", "studio", "no-such-ask", (words) => heard.push(words)), false, "no such ask: nothing to wait on")
-  assert.equal(await caller.watchAsk("c1", "studio", ask!, (words) => heard.push(words)), true)
+  const retired = new AbortController()
+  assert.equal(await caller.watchAsk("c1", "studio", ask!, (words) => heard.push(words), retired.signal), true)
   await trust.act({ kind: "answer", ask: ask!, answer: "once" })
+  const replacement: string[] = []
+  assert.equal(await caller.watchAsk("c1", "studio", ask!, (words) => replacement.push(words)), true)
+  retired.abort()
+  assert.match(replacement[0]!, /allowed it/, "a second subscriber hears the answer even before the first polls")
   assert.deepEqual(await caller.call("c1", "studio", waited, signal), { ok: true, action: "dispatch" }, "the same call goes, once")
   // The poll reads it on its next round: read here directly as the wait does.
   assert.deepEqual(Answer.parse(await caller.call("c1", "studio", { action: "approval", ask: ask! }, signal)), { ask: ask!, state: "allowed" })

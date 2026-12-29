@@ -392,10 +392,13 @@ nothing is published because a file exists. A native capture's video is read
 the same way, its idle stretches are cut by writing its packets again at new
 times (no decode), and its pointer is drawn by the Mac helper's `overlay` mode
 (AVFoundation decodes the video, CoreGraphics draws the pointer pictures over
-each frame in the video's own color space, VideoToolbox encodes). A Linux
-driver records through an FFmpeg on PATH, so there that FFmpeg draws the
-pointer; without one the video is kept as it is and the pointer stays in the
-timeline. Every stream says BT.709, so FFmpeg's decoder and a browser's give
+each frame in the video's own color space, VideoToolbox encodes). On Linux the host feeds the X11 window's H.264 units
+to the helper's `composite` mode in time order. OpenH264 decodes them. Each
+overlay uses the most recent decoded picture, even when only the pointer moves.
+Both platforms send cached sprites and placements when the helper advertises
+`overlay` at the recording picture version. Older helpers get RGBA sheets.
+The picture layout is unchanged, so this needs no version bump. A suitable
+AVC recording without pointer events skips composition altogether. Every stream says BT.709, so FFmpeg's decoder and a browser's give
 back the colors that went in (they read the Mac's untagged stream as BT.601,
 seven levels off).
 

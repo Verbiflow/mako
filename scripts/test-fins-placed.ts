@@ -15,12 +15,15 @@ import { createFakeGateway, type FakeGateway } from "@mako/protocol/fake-gateway
 import { unwatchedWork } from "@mako/host/base/event-loop"
 import type { AccessTier } from "@mako/host/contracts/access"
 import { listedUnderApex, ORCHESTRATION_VERSION, PlacedRulesSchema, type AgentCaller, type AgentRefused, type AgentsNoticed, type AgentsNoticeInput, type AgentsPlaced, type AgentsPlaceInput, type ThreadParent } from "@mako/host/contracts/agents"
-import type { AgentsMoveResult, AgentsReadResult, AgentsSendResult, AgentsStarted, AgentsStartResult, AgentsStopResult } from "@mako/host/contracts/agent-tools"
+import type { AgentsMoveResult, AgentsReadResult, AgentsSendResult, AgentsStarted, AgentsStartInput, AgentsStartResult, AgentsStopResult } from "@mako/host/contracts/agent-tools"
 import { gatewayHostCalls, sendWithRepeats } from "@mako/host/contracts/gateway-host-calls"
 import { RuntimeDisconnectedError, ThreadFencedError } from "@mako/host/contracts/host-connection"
 import { decodeRuntimeValue } from "@mako/host/contracts/runtime-value"
 import { OUTBOX_JOB, type PlaceDevice, type PlaceLink } from "@mako/host/conversations/agent-places"
-import { declareAgentMethods, type AgentCallTrust } from "@mako/host/conversations/agent-tools"
+import { Client } from "@modelcontextprotocol/sdk/client/index.js"
+import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js"
+import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
+import { registerAgentTools, AgentAnswerSchema, declareAgentMethods, type AgentCallTrust } from "@mako/host/conversations/agent-tools"
 import { hostAgentCallTrust, machineAgentCallTrust } from "@mako/host/control/machine-agent-calls"
 import { MachineRunner } from "@mako/host/control/machine-runner"
 import { machineDevicesPath } from "@mako/protocol/device-control"
@@ -445,6 +448,11 @@ async function retainedQuestionCapability(): Promise<void> {
     assert.ok("refused" in page && page.refused === "unsupported")
     const answer = await mac.world.agents.answer(apex.caller, { to: fin.name, ask: report.id, answer: "Review", clientKey: "exact" })
     assert.ok("refused" in answer && answer.refused === "unsupported")
+    const target = { ref: "fixture:review", version: "first" }
+    const followUp = await studio.world.agents.report(caller, { status: "done", summary: "Review ready.", action: "Review it.", followUp: target, clientKey: "unsupported-action" })
+    assert.ok("refused" in followUp && followUp.refused === "unsupported" && followUp.why.includes("omit followUp"))
+    const settle = await mac.world.agents.settle(apex.caller, { to: fin.name, report: report.id, version: 1, target, disposition: { kind: "resolve", evidence: "Checked" }, clientKey: "unsupported-settle" })
+    assert.ok("refused" in settle && settle.refused === "unsupported")
     const person = await mac.world.agents.respond(apex.conversation, { fin: fin.child!, ask: report.id, answer: "Review", request: randomUUID() })
     assert.ok("refused" in person && person.refused === "unsupported", "person responses cannot bypass the unknown receiver capability")
     assert.equal(calls(), before, "no exact request was silently downgraded and sent to the receiver")
@@ -612,7 +620,7 @@ async function refusals(): Promise<void> {
       const shedApex = await bare.world.apex("codex")
       const noRemote = refused(await bare.world.agents.start(shedApex.caller, { brief: { objective: "Look." }, harness: "claude", place: "device:Studio", clientKey: "n", cwd: bare.world.root }))
       assert.equal(noRemote.refused, "place-unavailable")
-      assert.equal(noRemote.why, "Studio doesn't have this project yet, and its repository has no remote Studio can clone. Give it a remote Studio can clone, or leave place out to start it here.", "a project with no remote is refused with why, never as though the device were away")
+      assert.equal(noRemote.why, "Studio doesn't have this project yet, and its repository has no remote Studio can clone. Give it a remote Studio can clone, or use place: here.", "a project with no remote is refused with why, never as though the device were away")
     } finally {
       await bare.close()
     }
@@ -631,6 +639,60 @@ async function refusals(): Promise<void> {
   } finally {
     await mac.close()
     await studio.close()
+  }
+}
+
+const McpStartAnswer = z.object({ error: z.string().optional(), state: z.string().optional(), child: z.string().optional(), place: z.string().optional(), deduped: z.boolean().optional() })
+const McpText = z.array(z.object({ text: z.string() }))
+
+/** With another host idle, only omission lets the scheduler choose it. Exercise the MCP and host parsers together. */
+async function pinnedStart(): Promise<void> {
+  const cloud = account()
+  const slot = Promise.withResolvers<void>()
+  const local = await device(cloud, "Laptop", async (turn) => {
+    if (isBrief(turn.text) && turn.text.includes("Hold this slot")) await slot.promise
+    return "Done."
+  }, { finLimit: () => 1 })
+  const other = await device(cloud, "Studio", () => "Done.")
+  const server = new McpServer({ name: "mako", version: "1" })
+  const client = new Client({ name: "placement", version: "1" })
+  try {
+    const apex = await local.world.apex("claude")
+    registerAgentTools(server, {
+      caller: () => apex.caller,
+      filled: () => ({ cwd: local.world.root }),
+      invoke: async (channel, args) => AgentAnswerSchema.parse(decodeRuntimeValue(await local.methods.invoke(channel, args))),
+    })
+    const [host, peer] = InMemoryTransport.createLinkedPair()
+    await server.connect(host)
+    await client.connect(peer)
+    const ask = async (name: string, options: Pick<AgentsStartInput, "place" | "queue">) => {
+      const args = { brief: { objective: name === "first" ? "Hold this slot." : "Check " + name }, name, clientKey: name, harness: "codex", ...options }
+      const result = await client.callTool({ name: "agents_start", arguments: args })
+      const text = McpText.parse(result.content)[0]!.text
+      return McpStartAnswer.parse(result.isError ? { error: text } : JSON.parse(text))
+    }
+    const first = await ask("first", { place: "here" })
+    assert.ok(first.child)
+    await until("local slot taken", () => local.world.prompts.some((prompt) => isBrief(prompt.text)))
+    const pin = { place: "device:laPTop" }
+    assert.match((await ask("second", { ...pin, queue: false })).error ?? "", /budget/)
+    const queued = await ask("second", pin)
+    assert.equal(queued.state, "queued")
+    assert.equal((await ask("second", pin)).deduped, true)
+    assert.equal(local.world.store.queuedSpawns().length, 1)
+    assert.equal(other.world.store.edges().all.length, 0)
+    assert.equal((await ask("auto", {})).place, "device:Studio")
+    assert.equal((await ask("named", { place: "device:Studio" })).place, "device:Studio")
+    slot.resolve()
+    await until("queued start stays local", () => local.world.store.edges().all.some(edge => edge.op.endsWith(":second") && !edge.placed))
+    console.log("MCP placement keeps a named local start here through refusal, retry and queue drain. Automatic and named remote starts reach Studio.")
+  } finally {
+    slot.resolve()
+    await client.close()
+    await server.close()
+    await local.close()
+    await other.close()
   }
 }
 
@@ -1206,7 +1268,7 @@ async function apiRunTreeKeepsToItsPlaces(): Promise<void> {
     assert.equal(notAccepting.refused, "place-unavailable")
     assert.match(notAccepting.why, /API run \(key "CI"\).*Studio doesn't accept API runs.*Settings › Devices/, notAccepting.why)
     const unnamed = refused(await ask("device:Spare", "spare"))
-    assert.match(unnamed.why, /its key doesn't name Spare\. Leave place out to start it here\./, unnamed.why)
+    assert.match(unnamed.why, /its key doesn't name Spare\. Use place: here to start it locally\./, unnamed.why)
     const theCloud = refused(await ask("cloud", "cloud"))
     assert.equal(theCloud.refused, "place-unavailable", theCloud.why)
     assert.equal(studio.world.store.edges().all.length + spare.world.store.edges().all.length, 0, "nothing started where the key doesn't reach")
@@ -1369,6 +1431,44 @@ async function apiRunTreeKeepsToItsPlaces(): Promise<void> {
   }
 }
 
+async function placedFinAccounts(): Promise<void> {
+  const cloud = account()
+  let saved = "login:" + "a".repeat(64)
+  const mac = await device(cloud, "MacBook", () => "Noted.", {
+    accounts: { claude: [{ name: "default", portableIdentity: "a".repeat(64) }] },
+    policy: () => ({ rules: [{ id: "work", when: "Fix headers", target: { harness: "claude", account: saved } }] }),
+  })
+  const studio = await device(cloud, "Studio", () => "Done.", {
+    accounts: { claude: [{ name: "default", portableIdentity: "b".repeat(64) }, { name: "team", portableIdentity: "c".repeat(64) }] },
+    catalogs: { claude: recordedCatalog("claude")!.models },
+  })
+  try {
+    const apex = await mac.world.apex("claude", "full")
+    const start = { brief: { objective: "Fix the header." }, harness: "claude", name: "header", place: "device:Studio", cwd: mac.world.root }
+    const byRule = () => mac.world.agents.start(apex.caller, { ...start, rule: 1, clientKey: "rule-" + saved })
+    assert.equal(refused(await byRule()).refused, "unavailable", "a different default login cannot take a saved choice")
+    saved = "default"
+    assert.equal(refused(await byRule()).refused, "unavailable", "a preference without identity is unverifiable")
+    saved = "login:" + "c".repeat(64)
+    const there = started(await byRule())
+    await studio.world.settle(40, 20_000)
+    assert.equal(studio.world.launches.at(-1)?.account, "team")
+    const conversation = studio.world.launches.at(-1)!.conversation
+    const modelOnly = await mac.world.agents.move(apex.caller, { child: there.child!, harness: "claude", model: "claude-sonnet-5", clientKey: "retune" })
+    assert.ok("moved" in modelOnly, JSON.stringify(modelOnly))
+    assert.equal(studio.world.live.pinnedAccount(conversation, "claude"), "team", "a model change preserves the destination pin")
+    const move = (account: string) => mac.world.agents.move(apex.caller, { child: there.child!, harness: "claude", model: "claude-opus-5-5", account, clientKey: account })
+    assert.equal(refused(await move("local")).refused, "unavailable")
+    const moved = await move("default")
+    assert.ok("moved" in moved, JSON.stringify(moved))
+    assert.equal(studio.world.live.pinnedAccount(conversation, "claude"), "default")
+    assert.equal(studio.world.live.session(conversation)?.settings?.model, "claude-opus-5-5")
+  } finally {
+    await mac.close()
+    await studio.close()
+  }
+}
+
 /**
  * A placed Fin that names no model runs on its lead's, held to its own device's catalog, as one beside its lead does;
  * and its lead's device says what it runs on and why (its roster's model, `runsOn` and note), as for one of its own.
@@ -1444,7 +1544,7 @@ async function projectFolderOnAnotherDevice(): Promise<void> {
     try {
       const shedApex = await partial.world.apex("codex")
       const half = refused(await partial.world.agents.start(shedApex.caller, { brief: { objective: "Look." }, harness: "claude", place: "device:Studio", clientKey: "p3", cwd: partial.world.root }))
-      assert.equal(half.why, "Studio doesn't have this project yet, and docs has no remote Studio can clone. Give each a remote Studio can clone, or leave place out to start it here.")
+      assert.equal(half.why, "Studio doesn't have this project yet, and docs has no remote Studio can clone. Give each a remote Studio can clone, or use place: here.")
     } finally {
       await partial.close()
     }
@@ -1565,17 +1665,22 @@ async function filesCross(): Promise<void> {
 
     const text = join(root, "notes.txt")
     writeFileSync(text, "Use the darker blue.\n")
-    const sent = await mac.world.agents.send(apex.caller, { to: "match", text: "And these.", files: [text], clientKey: "more" })
+    const sent = await mac.world.agents.send(apex.caller, { to: "match", text: "And these.", note: "Avoid slate backgrounds.", files: [text], clientKey: "more" })
     assert.ok(!("refused" in sent), JSON.stringify(sent))
     await until("the file there", () => last().attachments[0]?.name === "notes.txt")
     assert.equal(readFileSync(last().attachments[0]!.path!, "utf8"), "Use the darker blue.\n")
 
+    assert.equal(last().text.match(/Avoid slate backgrounds/g)?.length, 1)
+    await studio.world.settle()
+
     // What the person attached goes with their words; what can't is said to the lead, and their words go all the same.
     mac.world.live.submit(apex.conversation, randomUUID(), "Like this one.", [{ name: "shot.png", mimeType: "image/png", path: shot, size: 70 }, { name: "notes.txt", mimeType: "text/plain", path: text, size: 21 }])
     await mac.world.settle(100)
-    const forwarded = await mac.world.agents.send(apex.caller, { to: "match", forward: true, clientKey: "fwd" })
+    const forwarded = await mac.world.agents.send(apex.caller, { to: "match", forward: true, note: "Use an ivory background.", clientKey: "fwd" })
     assert.ok(!("refused" in forwarded), JSON.stringify(forwarded))
     await until("the person's files there", () => last().text.includes("Like this one.") && last().attachments.length === 2)
+    assert.match(last().text, /Use an ivory background/)
+    assert.doesNotMatch(last().text, /Avoid slate backgrounds/)
     const offers = studio.world.agents.capabilities.bind(studio.world.agents)
     studio.world.agents.capabilities = () => ({ ...offers(), files: undefined })
     assert.match(refused(await mac.world.agents.send(apex.caller, { to: "match", text: "Again.", files: [shot], clientKey: "old" })).why, /from before messages carried files/)
@@ -2465,6 +2570,7 @@ const CASES = {
   "apex-offline": apexOfflineThenBack,
   notices: dedupeAndStaleOwners,
   refusals,
+  "pinned": pinnedStart,
   "full-place": fullPlaceQueues,
   access: accessIsCapped,
   wait: waitsForAPlacedResult,
@@ -2480,6 +2586,7 @@ const CASES = {
   "old-notice": anOldNoticeLowersNothing,
   "two-sessions": aPlacedFinsNewestSessionOnItsDevice,
   "api-run": apiRunTreeKeepsToItsPlaces,
+  "placed-account": placedFinAccounts,
   "lead-model": placedFinRunsOnItsLeadsModel,
   peers: finsOnTwoDevicesTalk,
   files: filesCross,

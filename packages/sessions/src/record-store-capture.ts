@@ -53,6 +53,8 @@ export const LISTING = "listing"
 export const CHILDREN_LINKED = "children linked"
 
 export interface CaptureInput {
+  /** Bound at draw time so an upload delayed across a move retains its original placement. */
+  display?: import("@mako/protocol/records").CopyBinding
   harness: string
   nativeId: string
   /** The machine's home: a restore elsewhere puts each root that was under it at the same place under the destination's home. */
@@ -307,7 +309,7 @@ export class RecordStoreCapture extends RecordStoreCrossing {
 
   // Capture
 
-  protected async captureNow({ harness, nativeId, home, records, path: read, stamp, listing, observed, rewritten }: CaptureInput): Promise<CaptureReport> {
+  protected async captureNow({ harness, nativeId, home, records, path: read, stamp, listing, observed, rewritten, display }: CaptureInput): Promise<CaptureReport> {
     checkRoots(records.roots)
     const folders = rootFolders(records.roots)
     const started = Date.now()
@@ -339,7 +341,7 @@ export class RecordStoreCapture extends RecordStoreCrossing {
       const files = [...records.files.filter((path) => qualify(records.roots, path).startsWith(streams)), ...records.files.filter((path) => !qualify(records.roots, path).startsWith(streams))]
       let ownGone = false
       for (const path of files) {
-        const unit = await this.captureFile(harness, session, records, path, report, rewritten?.path === path ? rewritten : undefined)
+        const unit = await this.captureFile(harness, session, records, path, report, rewritten?.path === path ? rewritten : undefined, display)
         if (unit !== null) seen.add(unit)
         else if (own && path === read) ownGone = true
         await this.slice(report)
@@ -377,7 +379,7 @@ export class RecordStoreCapture extends RecordStoreCrossing {
     }
   }
 
-  private async captureFile(harness: string, session: number, records: SessionRecords, path: string, report: CaptureReport, rewritten?: RewrittenFile): Promise<number | null> {
+  private async captureFile(harness: string, session: number, records: SessionRecords, path: string, report: CaptureReport, rewritten?: RewrittenFile, display?: CaptureInput["display"]): Promise<number | null> {
     const seenPath = qualify(records.roots, path)
     const placed = records.place?.(plainRecordPath(seenPath)) ?? null
     const unit = this.unit(harness, placed?.key ?? plainRecordPath(seenPath), "file", session)
@@ -414,7 +416,7 @@ export class RecordStoreCapture extends RecordStoreCrossing {
       const { chunks, digest, tail } = kept ?? (await this.storeStream(take(0, size), report, true, this.fileDigests, scan, this.copyLayout))
       if (head && head.kind !== "delete" && head.size === size && (digest ? head.digest?.equals(digest) : this.sameChunks(head, chunks))) report.unchanged += 1
       else {
-        this.addVersion(unit, "replace", 0, size, digest, tail, chunks, { path: seenPath }, this.stamped(report, unit.id, scan, stream))
+        this.addVersion(unit, "replace", 0, size, digest, tail, chunks, { path: seenPath, display }, this.stamped(report, unit.id, scan, stream))
         countVersion(report, { unit: unit.key, kind: "replace", bytes: size })
         if (this.step) await this.step("versioned")
       }

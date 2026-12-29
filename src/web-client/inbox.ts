@@ -96,5 +96,5 @@ export function waitingThreads(threads: readonly WebThread[], fins: readonly Web
  */
 export function webInboxCount(threads: readonly WebThread[], fins: readonly WebFinAsk[], placed: readonly WebThread[], plans: readonly WebPlanAsk[], dismissed: Dismissed, now: number): number {
   const asks = sortAsks({ fins: asksBesidePlaced(fins, placed), waiting: waitingThreads(threads, fins, placed), dismissed, now })
-  return asks.fins.length + asks.waiting.length + plans.length
+  return asks.fins.length + asks.waiting.length + plans.length + Number(threads.some(thread => thread.tidy))
 }

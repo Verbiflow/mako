@@ -110,19 +110,25 @@ const key = (session: string, id: string) => `${session}\u0000${id}`
 /**
  * The changes new evidence can give another author: those heard between
  * `from` and `to` (by any of their times), only on or under `paths` when
- * given; or, for a Thread's work reaching more paths, the changes timing
- * alone puts on that Thread on or under `paths`.
+ * given. The `names` limit applies only to named or proven writes.
+ * When a Thread works on more paths, reconsider the changes there that
+ * timing alone puts on that Thread.
  */
-export type Reach = { from: number; to: number; paths?: readonly string[] } | { thread: string; paths: readonly string[] }
+export type Reach = { from: number; to: number; paths?: readonly string[]; names?: readonly string[] } | { thread: string; paths: readonly string[] }
 
 /** Whether `reach` takes in `change`, whose author stands at `author`. */
 export function reaches(reach: Reach, change: ObservedChange, author: Attribution | null): boolean {
-  if (reach.paths && !reach.paths.some((folder) => within(folder, change.path) || (change.from !== undefined && within(folder, change.from)))) return false
-  if ("thread" in reach) return author?.certainty === "window" && author.author.thread === reach.thread
-  const heard = change.heard ?? change.changedAt
-  const from = Math.min(change.changedAt, heard, change.lost?.from ?? heard)
-  const to = Math.max(change.changedAt, heard, change.lost?.to ?? heard)
-  return from <= reach.to && to >= reach.from
+  let paths = reach.paths
+  if ("thread" in reach) {
+    if (author?.certainty !== "window" || author.author.thread !== reach.thread) return false
+  } else {
+    const heard = change.heard ?? change.changedAt
+    const from = Math.min(change.changedAt, heard, change.lost?.from ?? heard)
+    const to = Math.max(change.changedAt, heard, change.lost?.to ?? heard)
+    if (from > reach.to || to < reach.from) return false
+    if (author?.certainty === "named" || author?.certainty === "exact") paths ??= reach.names
+  }
+  return !paths || paths.some((folder) => within(folder, change.path) || (change.from !== undefined && within(folder, change.from)))
 }
 
 /** When something could have written, as far as any rule reads it: an open end runs on. */
@@ -175,29 +181,25 @@ export class Evidence {
     return this.touched
   }
 
-  mark(mark: ActivityMark): Interval {
-    this.workedMore(mark.thread, { cwd: mark.cwd, named: mark.named ?? [] })
+  // Publish only after the journal accepts the merged edge. Another follower can finish this same call.
+  mark(mark: ActivityMark, persist?: (interval: Interval) => void): Interval {
     const id = key(mark.session, `${mark.kind}:${mark.id}`)
-    let interval = this.intervals.get(id)
+    const previous = this.intervals.get(id)
     const call = mark.kind === "call" ? this.reports.get(key(mark.session, mark.id)) : undefined
-    const was = [...(interval ? this.extentsOf(interval) : []), call && this.callSpan(call)]
-    if (!interval) {
-      interval = {
-        kind: mark.kind,
-        id: mark.id,
-        thread: mark.thread,
-        session: mark.session,
-        turn: mark.turn ?? (mark.kind === "turn" ? mark.id : undefined),
-        checkout: mark.checkout,
-        cwd: mark.cwd,
-        label: mark.label,
-        named: mark.named ?? [],
-        record: mark.record,
-        start: mark.at,
-        end: null,
-      }
-      this.intervals.set(id, interval)
-      this.sessionOf(mark.session).intervals.set(id, interval)
+    const was = [...(previous ? this.extentsOf(previous) : []), call && this.callSpan(call)]
+    const interval: Interval = previous ? { ...previous } : {
+      kind: mark.kind,
+      id: mark.id,
+      thread: mark.thread,
+      session: mark.session,
+      turn: mark.turn ?? (mark.kind === "turn" ? mark.id : undefined),
+      checkout: mark.checkout,
+      cwd: mark.cwd,
+      label: mark.label,
+      named: mark.named ?? [],
+      record: mark.record,
+      start: mark.at,
+      end: null,
     }
     if (mark.named) interval.named = [...new Set([...interval.named, ...mark.named])]
     if (mark.checkout) interval.checkout = mark.checkout
@@ -208,14 +210,18 @@ export class Evidence {
     if (mark.standing) interval.standing = true
     if (mark.edge === "start") interval.start = Math.min(interval.start, mark.at)
     else interval.end = Math.max(mark.at, interval.start)
-    // Only this interval's span moved, and its call's, which reads its marks.
-    this.forget(interval, call)
-    this.touch(mark.session, { interval, call: mark.kind === "call" ? mark.id : undefined }, [...was, ...this.extentsOf(interval), call && this.callSpan(call)])
+    persist?.(interval)
+    this.workedMore(mark.thread, { cwd: mark.cwd, named: mark.named ?? [] })
+    this.intervals.set(id, interval)
+    this.sessionOf(mark.session).intervals.set(id, interval)
+    this.forget(previous, call)
+    // A mark alone competes with a named writer only where it names a path. Keep every name
+    // from both edges. With a report the mark can also move the span of any of its effects.
+    this.touch(mark.session, { interval, names: call ? this.competingPaths(interval, call) : interval.named, call: mark.kind === "call" ? mark.id : undefined }, [...was, ...this.extentsOf(interval), call && this.callSpan(call)])
     return interval
   }
 
-  report(call: ReportedCall): void {
-    if (call.status !== "refused") this.workedMore(call.thread, { named: [], effects: call.effects.filter((effect) => !seen(effect)) })
+  report(call: ReportedCall, persist?: (merged: ReportedCall) => void): void {
     const id = key(call.session, call.call)
     const known = this.reports.get(id)
     const marked = this.intervals.get(key(call.session, `call:${call.call}`))
@@ -226,6 +232,8 @@ export class Evidence {
     const merged: ReportedCall = known ? { ...known, ...call, effects: call.effects.length ? call.effects : known.effects } : { ...call }
     if (exact) merged.exact = exact
     if (known?.endedAt !== undefined && merged.endedAt !== undefined) merged.endedAt = Math.max(known.endedAt, merged.endedAt)
+    persist?.(merged)
+    if (call.status !== "refused") this.workedMore(call.thread, { named: [], effects: call.effects.filter((effect) => !seen(effect)) })
     this.reports.set(id, merged)
     const own = this.sessionOf(call.session)
     own.reports.set(id, merged)
@@ -233,9 +241,29 @@ export class Evidence {
     this.forget(marked, known)
     this.exactSessions.delete(call.session)
     if (exactBefore !== this.exactSession(call.session)) for (const interval of own.intervals.values()) if (interval.kind === "turn") this.intervalSpans.delete(interval)
-    this.touch(call.session, { call: call.call }, [...was, this.callSpan(merged), ...(marked ? this.extentsOf(marked) : []), exact && { start: exact.start, end: exact.detached ? null : exact.end }])
+    this.touch(call.session, { call: call.call, names: this.competingPaths(marked, merged, known) }, [...was, this.callSpan(merged), ...(marked ? this.extentsOf(marked) : []), exact && { start: exact.start, end: exact.detached ? null : exact.end }])
     // A turn's span is exact once a hook bounds its Session's calls, and `between` reads every one of them.
     if (exactBefore !== this.exactSession(call.session)) this.touchTurns(call.session)
+  }
+
+  /** A named or proven change can only gain or lose a competitor on a path the call names.
+   * Commands and the scripts they ran can name a file by its contents alone. */
+  private competingPaths(marked: Interval | undefined, call: ReportedCall, previous?: ReportedCall): string[] | undefined {
+    if (this.ranBy(call.session, call.call)?.length) return undefined
+    const paths = [...(marked?.named ?? [])]
+    for (const report of [previous, call]) {
+      if (!report) continue
+      for (const file of report.exact?.files ?? []) paths.push(file.path)
+      for (const effect of report.effects) {
+        if (effect.kind === "command") {
+          if (!readOnlyReport(report)) return undefined
+          continue
+        }
+        if (effect.kind === "rename") paths.push(effect.from, effect.to)
+        else paths.push(effect.path)
+      }
+    }
+    return paths
   }
 
   /** Text a reported call's commands ran, read as it was when the call started: it names files as the command line does. */
@@ -281,7 +309,7 @@ export class Evidence {
     // A later change there that the call's span covers is now someone else's write.
     const report = this.reports.get(key(author.session, author.call))
     const marked = this.intervals.get(key(author.session, `call:${author.call}`))
-    this.touchTimes([report && this.callSpan(report), ...(marked ? this.extentsOf(marked) : [])], [path])
+    this.touchTimes([report && this.callSpan(report), ...(marked ? this.extentsOf(marked) : [])], { paths: [path] })
   }
 
   /** When this call's effect on `path` proved a change, if it did. */
@@ -375,7 +403,7 @@ export class Evidence {
   }
 
   /** The changes something spanning `extents` could cover, on or under `paths` when given. */
-  private touchTimes(extents: readonly (Extent | undefined | false)[], paths?: readonly string[]): { from: number; to: number } | undefined {
+  private touchTimes(extents: readonly (Extent | undefined | false)[], scope?: { paths?: readonly string[]; names?: readonly string[] }): { from: number; to: number } | undefined {
     let from = Infinity
     let to = -Infinity
     for (const extent of extents) {
@@ -384,7 +412,7 @@ export class Evidence {
       to = Math.max(to, extent.end ?? Infinity)
     }
     if (from === Infinity) return undefined
-    this.touched.push({ from: from - LEAD_MS, to: to + TRAIL_MS, ...(paths && { paths }) })
+    this.touched.push({ from: from - LEAD_MS, to: to + TRAIL_MS, ...scope })
     return { from, to }
   }
 
@@ -395,8 +423,8 @@ export class Evidence {
    * the calls either side of a change, so a call moves the answer from the
    * start of the call before it on.
    */
-  private touch(session: string, moved: { interval?: Interval; call?: string }, extents: readonly (Extent | undefined | false)[]): void {
-    const times = this.touchTimes(extents)
+  private touch(session: string, moved: { interval?: Interval; call?: string; names?: readonly string[] }, extents: readonly (Extent | undefined | false)[]): void {
+    const times = this.touchTimes(extents, moved.names && { names: moved.names })
     if (!times || !this.exactSession(session)) return
     const turns = this.turnsOf(session)
     if (!turns) return
@@ -569,31 +597,45 @@ function readOnlyReport(report: ReportedCall): boolean {
   return found
 }
 
-/** Which effect, if any, a reported call's effects claim for this change, and whether the content proves it. */
-export function claim(effects: readonly ReportedEffect[], change: ObservedChange): { effect: "create" | "modify" | "write" | "delete" | "rename"; proven: boolean } | undefined {
+interface Claim {
+  effect: "create" | "modify" | "write" | "delete" | "rename"
+  proven: boolean
+  conflict?: boolean
+}
+
+/** Which effect, if any, a reported call claims for this change, and whether the content proves it. */
+export function claim(effects: readonly ReportedEffect[], change: ObservedChange, status: ReportedCall["status"]): Claim | undefined {
   for (const effect of effects) {
     if (seen(effect)) continue
     switch (effect.kind) {
       case "create":
       case "write": {
-        if (effect.path !== change.path || (change.kind !== "create" && change.kind !== "modify")) break
+        if (effect.path !== change.path) break
+        if (change.kind !== "create" && change.kind !== "modify") return { effect: effect.kind, proven: false, conflict: true }
         const proven = effect.content !== undefined && change.after === effect.content
         // A harness's add-file over a path that exists overwrites it: its whole content proves that, and nothing less does.
         if (effect.kind === "create" && change.kind !== "create") {
           if (proven) return { effect: "write", proven }
+          if (effect.content !== undefined) return { effect: "write", proven, conflict: true }
           break
         }
-        return { effect: effect.kind, proven }
+        return { effect: effect.kind, proven, conflict: !proven && effect.content !== undefined }
       }
-      case "modify":
-        if (effect.path !== change.path || change.kind !== "modify") break
-        return { effect: "modify", proven: change.before !== undefined && change.before !== null && change.after !== undefined && provenModify(effect, change.before, change.after) }
+      case "modify": {
+        if (effect.path !== change.path) break
+        if (change.kind !== "modify") return { effect: "modify", proven: false, conflict: true }
+        const proven = change.before !== undefined && change.before !== null && change.after !== undefined && provenModify(effect, change.before, change.after)
+        return { effect: "modify", proven, conflict: !proven && (effect.patch !== undefined || Boolean(effect.edits?.length)) }
+      }
       case "delete":
-        if (effect.path === change.path && change.kind === "delete") return { effect: "delete", proven: true }
+        if (effect.path === change.path) {
+          const proven = change.kind === "delete" && status === "completed"
+          return { effect: "delete", proven, conflict: !proven }
+        }
         break
       case "rename":
-        if (change.kind === "rename" && effect.to === change.path && effect.from === change.from) return { effect: "rename", proven: true }
-        if ((change.kind === "delete" && effect.from === change.path) || (change.kind === "create" && effect.to === change.path)) return { effect: "rename", proven: true }
+        if (change.kind === "rename" && effect.to === change.path && effect.from === change.from) return { effect: "rename", proven: status === "completed", conflict: status !== "completed" }
+        if ((change.kind === "delete" && effect.from === change.path) || (change.kind === "create" && effect.to === change.path)) return { effect: "rename", proven: status === "completed", conflict: status !== "completed" }
         break
       case "read":
       case "command":
@@ -604,12 +646,13 @@ export function claim(effects: readonly ReportedEffect[], change: ObservedChange
 }
 
 /** A hook's own record of a file it saw the call change (`ExactBounds.files`): exactly this change, by content on both sides. */
-function hashed(report: ReportedCall, change: ObservedChange): { effect: "create" | "modify" | "delete"; proven: true } | undefined {
+function hashed(report: ReportedCall, change: ObservedChange): Claim | undefined {
   const refs = change.refs
   if (!refs || change.from) return undefined
   const file = report.exact?.files?.find((item) => item.path === change.path)
-  if (!file || file.before !== refs.before || file.after !== refs.after) return undefined
-  return { effect: refs.before === null ? "create" : refs.after === null ? "delete" : "modify", proven: true }
+  if (!file) return undefined
+  const proven = file.before === refs.before && file.after === refs.after
+  return { effect: refs.before === null ? "create" : refs.after === null ? "delete" : "modify", proven, conflict: !proven }
 }
 
 /** Whether the reported patch or edits, applied to `before`, give exactly `after`. */
@@ -769,31 +812,44 @@ export function attribute(change: ObservedChange, evidence: Evidence): Attributi
     const spent = (session: string, call: string) => (evidence.provedAt(session, call, change.path) ?? Infinity) < at
     const exact: { author: Author; effect: "create" | "modify" | "write" | "delete" | "rename"; start: number }[] = []
     const named: { author: Author; by: keyof typeof NAMING_RANK; start: number }[] = []
+    const uncertain: Author[] = []
     for (const report of evidence.calls()) {
       if (report.status === "refused") continue
       const span = evidence.callSpan(report)
       if (!span || !covers(span, change)) continue
       const author = authorOf(report, report.call)
-      const claimed = hashed(report, change) ?? claim(report.effects, change)
-      if (!claimed?.proven && spent(report.session, report.call)) continue
+      const claimed = hashed(report, change) ?? claim(report.effects, change, report.status)
+      // A failed tool may have finished some writes. Only matching content or a hook's
+      // before and after hashes can distinguish those from somebody else's changes.
       if (claimed?.proven) exact.push({ author, effect: claimed.effect, start: span.start })
+      else if (claimed && (report.status === "failed" || claimed.conflict)) uncertain.push(author)
+      else if (spent(report.session, report.call)) continue
       else if (claimed) named.push({ author, by: "effect", start: span.start })
       else if (!readOnlyReport(report)) {
         const by = naming(undefined, report, change) ?? echoed(report, change) ?? spelled(report, change, evidence.ranBy(report.session, report.call) ?? [])
-        if (by) named.push({ author, by, start: span.start })
+        if (by && report.status === "failed") uncertain.push(author)
+        else if (by) named.push({ author, by, start: span.start })
       }
     }
     for (const interval of evidence.all()) {
       if (interval.kind === "turn" || interval.readOnly || !covers(evidence.span(interval), change)) continue
       if (interval.kind === "call" && spent(interval.session, interval.id)) continue
       const by = naming(interval, undefined, change)
-      if (by) named.push({ author: authorOf(interval, interval.kind === "call" ? interval.id : undefined, interval.kind === "background" ? interval.id : undefined), by, start: interval.start })
+      if (!by) continue
+      const author = authorOf(interval, interval.kind === "call" ? interval.id : undefined, interval.kind === "background" ? interval.id : undefined)
+      if (interval.kind === "call" && evidence.reportOf(interval.session, interval.id)?.status === "failed") uncertain.push(author)
+      else named.push({ author, by, start: interval.start })
     }
     const threads = (found: readonly { author: Author }[]) => new Set(found.map((item) => item.author.thread))
     if (exact.length) {
       if (threads(exact).size > 1) return { certainty: "ambiguous", candidates: candidates(exact.map((item) => item.author)), reason: "several-threads" }
       const latest = exact.reduce((best, item) => (item.start >= best.start ? item : best))
       return { certainty: "exact", author: latest.author, effect: latest.effect }
+    }
+    // A target or a nearby call cannot explain bytes that disagree with the report.
+    if (uncertain.length) {
+      const possible = candidates([...uncertain, ...named.map(item => item.author)])
+      return { certainty: "ambiguous", candidates: possible, reason: new Set(possible.map(item => item.thread)).size > 1 ? "several-threads" : "outside-mako" }
     }
     if (named.length) {
       if (threads(named).size > 1) return { certainty: "ambiguous", candidates: candidates(named.map((item) => item.author)), reason: "several-threads" }
@@ -825,7 +881,9 @@ export function attribute(change: ObservedChange, evidence: Evidence): Attributi
   const inside = scoped.length ? scoped : holding
   if (inside.length === 1) {
     const interval = inside[0]!
-    if (change.outsider && !change.lost) return { certainty: "ambiguous", candidates: [author(interval)], reason: "outside-mako" }
+    // A failed call can reach a sibling file through its working folder. That alone cannot own the save.
+    const failed = interval.kind === "call" && evidence.reportOf(interval.session, interval.id)?.status === "failed"
+    if ((change.outsider || failed) && !change.lost) return { certainty: "ambiguous", candidates: [author(interval)], reason: "outside-mako" }
     const window: Extract<Attribution, { certainty: "window" }> = { certainty: "window", author: author(interval), during: interval.kind }
     if (interval.end !== null && to > interval.end) window.trailing = true
     if (interval.standing || (interval.kind === "call" && from - interval.start > STANDING_MS)) window.standing = true

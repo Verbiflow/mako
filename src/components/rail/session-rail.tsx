@@ -1,3 +1,4 @@
+import { pickedForSettle, settleRows, SETTLE_HINT, SHOW_THREADS_HINT, useRailRest } from "@/state/rail-settle"
 import { useEffect, useLayoutEffect, useState, type ReactNode } from "react"
 import { ArchiveIcon, CheckIcon, ChevronDownIcon, ListChecksIcon, MailOpenIcon, XIcon } from "lucide-react"
 import { mcpServerUnreachable } from "@mako/host/contracts/mcp-sign-ins"
@@ -12,7 +13,7 @@ import { cn } from "@/lib/utils"
 import { useCloudAccount, watchAccountDetail } from "@/state/cloud-account"
 import { useMcpSignIns } from "@/state/mcp-sign-ins"
 import { usePrefs } from "@/state/prefs"
-import { archivePicked, clearPicked, markPickedRead, useRailSelection } from "@/state/rail-selection"
+import { archivePicked, clearPicked, markPickedDone, markPickedRead, useRailSelection } from "@/state/rail-selection"
 import { putSetupChecklistAway, toggleSetupChecklist, useChecklistShown, useSetupSteps } from "@/state/setup-checklist"
 import { useStoreFormats } from "@/state/store-formats"
 import { threadStoreChanged } from "@/lib/store-formats"
@@ -125,20 +126,54 @@ function RailIssues() {
   )
 }
 
-/** While Threads are picked, the footer is what a selection can do: Mark read (U), Archive (E), and Esc to let go. */
-function SelectionBar({ count }: { count: number }) {
+function SettlePicked() {
+  const picked = useRailSelection(state => state.picked)
+  const visible = useRailRest(state => state.visible)
+  const rows = pickedForSettle(picked, visible)
+  const first = rows[0]
+  if (!first) return null
   return (
-    <div data-selection-bar={count} role="toolbar" aria-label={`${count} selected`} className="flex h-11 shrink-0 items-center gap-0.5 px-2">
-      <span className="tabular min-w-0 flex-1 truncate pl-2 text-ui whitespace-nowrap text-foreground">{count} selected</span>
+    <button
+      type="button"
+      data-selection-action={first.settled ? "show-in-threads" : "fold-away"}
+      title={first.settled ? SHOW_THREADS_HINT : SETTLE_HINT}
+      className="pressable min-h-7 px-1 text-ui leading-4 text-balance text-foreground/80 hover:bg-fill-hover hover:text-foreground"
+      onClick={() => {
+        settleRows(rows)
+        clearPicked()
+      }}
+    >
+      {first.settled ? "Show in Threads" : "Fold away"}{rows.length < picked.length ? ` ${rows.length}` : ""}
+    </button>
+  )
+}
+
+/** While Threads are picked, the footer offers the actions they can take. */
+function SelectionBar({ count }: { count: number }) {
+  const eligible = useRailSelection(state => state.picked.filter(row => row.doneCandidate).length)
+  return (
+    <div data-selection-bar={count} role="toolbar" aria-label={`${count} selected`} className="@container/selection flex shrink-0 flex-wrap items-center gap-0.5 px-1 py-2">
+      <span className="tabular min-w-0 flex-1 truncate pl-1 text-ui whitespace-nowrap text-foreground">{count} selected</span>
       <button type="button" data-selection-action="read" onClick={() => void markPickedRead()} title="Mark read  U" aria-label="Mark read" className="pressable flex size-7 shrink-0 items-center justify-center text-faint hover:bg-fill-hover hover:text-foreground">
         <MailOpenIcon className="size-3.5" />
       </button>
-      <button type="button" data-selection-action="archive" onClick={() => void archivePicked()} title="Archive  E" className="pressable flex h-7 shrink-0 items-center gap-1.5 px-1.5 text-ui text-foreground/80 hover:bg-fill-hover hover:text-foreground">
-        <ArchiveIcon className="size-3.5 text-faint" />Archive
+      <button type="button" data-selection-action="archive" onClick={() => void archivePicked()} title="Archive  E" aria-label="Archive" className="pressable flex h-7 shrink-0 items-center gap-1.5 px-1.5 text-ui text-foreground/80 hover:bg-fill-hover hover:text-foreground">
+        <ArchiveIcon className="size-3.5 text-faint" /><span className="hidden @min-[230px]/selection:inline">Archive</span>
       </button>
       <button type="button" data-selection-action="clear" aria-label="Clear selection" title="Clear  Esc" onClick={clearPicked} className="pressable flex size-7 shrink-0 items-center justify-center text-faint hover:bg-fill-hover hover:text-foreground">
         <XIcon className="size-3.5" />
       </button>
+      <div className="flex w-full items-center justify-around gap-1 empty:hidden">
+        {eligible ? (
+          <button type="button" data-selection-action="done" aria-label={`Mark ${eligible} as done`}
+            title={`Mark ${eligible} as done across devices. Files stay in place.`}
+            className="pressable min-h-7 leading-4 text-balance px-1 text-ui text-foreground hover:bg-fill-hover"
+            onClick={() => void markPickedDone()}>
+            Mark {eligible} as done
+          </button>
+        ) : null}
+        <SettlePicked />
+      </div>
     </div>
   )
 }

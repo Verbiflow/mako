@@ -75,7 +75,7 @@ export class AccountRenewals {
     const last = this.attempts.get(key)
     const same = last?.revision === pair.revision
     if (same && last.retryAt > Date.now()) return
-    if (usageProbes?.mayRefresh?.(pair.fingerprint) === false || await usageProbes?.held(pair.fingerprint)) return
+    if (usageProbes?.mayRefresh?.(pair.fingerprint) === false || await usageProbes?.held(pair.fingerprint, pair.reusableAccess)) return
     const hold = await root.withMutation(provider, async () => {
       if (!await writableSource(root, provider, name)) return
       if ((await renewal.inspect(name))?.revision !== pair.revision || removed()) return

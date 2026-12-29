@@ -3,9 +3,15 @@ import type { ChildState } from "@mako/host/contracts/agents"
 import type { NativeAgent } from "@mako/host/contracts/native-agents"
 
 export type ShiverRow =
-  | { kind: "heading"; group: ChildGroup; count: number }
+  | { kind: "heading"; section: "live" | "settled"; group: ChildGroup; count: number }
   | { kind: "child"; agent: NativeAgent; group: ChildGroup; question?: OpenAsk }
   | { kind: "settled"; done: number; idle: number; open: boolean }
+
+export function shiverRowKey(row: ShiverRow): string {
+  if (row.kind === "heading") return `heading:${row.section}:${row.group}`
+  if (row.kind === "settled") return "settled"
+  return `child:${row.agent.nativeId}:${row.question?.ask?.id ?? ""}`
+}
 
 /** Finished and idle: nothing to watch or answer, so they fold into one line the person opens when they want them. */
 const SETTLED: ReadonlySet<ChildGroup> = new Set(["idle", "done"])
@@ -34,14 +40,14 @@ export function buildRows(children: readonly NativeAgent[], settledOpen: boolean
     if (out === settled && (next === "done" || next === "idle")) counts[next] += 1
     let heading = headings.get(out)
     if (heading?.group !== next) {
-      heading = { kind: "heading", group: next, count: 0 }
+      heading = { kind: "heading", section: out === settled ? "settled" : "live", group: next, count: 0 }
       headings.set(out, heading)
       out.push(heading)
     }
     heading.count += 1
     out.push({ kind: "child", agent, group: next })
   }
-  const rows: ShiverRow[] = needs.length ? [{ kind: "heading", group: "needs", count: asking }, ...needs, ...live] : live
+  const rows: ShiverRow[] = needs.length ? [{ kind: "heading", section: "live", group: "needs", count: asking }, ...needs, ...live] : live
   if (!settled.length) return rows
   return [...rows, { kind: "settled", ...counts, open: settledOpen }, ...(settledOpen ? settled : [])]
 }

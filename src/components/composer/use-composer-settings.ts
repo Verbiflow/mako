@@ -7,6 +7,7 @@ import { useSession } from "@/state/session"
 import { providerProfileKey, providers, useProviders } from "@/state/providers"
 import {
   composerModelLabel,
+  composerModelSummary,
   composerProfile,
   observedSessionSettings,
   resolveComposerSettingsInput,
@@ -82,7 +83,7 @@ export function useComposerSettings(provider?: string) {
   const overrides = usePrefs((prefs) => prefs.settingsOverrides[key])
   const preference = usePrefs((prefs) => prefs.providerSettings[harness])
   const thread = useThreadAccount(harness)
-  const account = thread.account && !thread.account.active ? thread.account.name : undefined
+  const account = thread.account?.active ? undefined : thread.pinned ?? thread.chosen
   const profileKey = providerProfileKey(harness, target.cwd, account)
   const profile = useProviders((state) =>
     composerProfile(state.contexts[profileKey], account === undefined ? state.profiles[harness] : undefined)
@@ -125,8 +126,10 @@ export function useComposerSettings(provider?: string) {
       (live.settingsTarget !== undefined ||
         live.status === "starting" ||
         live.status === "running"))
+  const labels = useProviders((state) => account && !profile?.models.length ? state.profiles[harness] : undefined)
+  const summary = composerModelSummary(resolved.settings.model, labels)
   const modelLabel =
-    model?.label ??
+    model?.label ?? summary.label ??
     (resolved.model.kind === "known" ? resolved.model.value : undefined) ??
     (live.elsewhere ? "Model not reported" : composerModelLabel({ target, profile, error, reporting }))
   return {
@@ -137,6 +140,8 @@ export function useComposerSettings(provider?: string) {
     resolved,
     model,
     modelLabel,
+    accountName: thread.pinned ?? thread.chosen ?? thread.account?.name,
+    summaryOptions: model ? options : summary.options,
     options,
     error,
     refresh,

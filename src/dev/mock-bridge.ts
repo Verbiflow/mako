@@ -1,3 +1,6 @@
+import { TIDY_REASONS } from "@mako/host/contracts/tidy"
+import type { DonePreview } from "@mako/host/contracts/done-preview"
+import { noFallback, type LimitApproval } from "@mako/host/contracts/limit-policy"
 import type { PinTarget } from "@/lib/frozen-pins"
 import type { LifecycleBackground, LifecycleState, LifecycleWork } from "@mako/host/contracts/app-lifecycle"
 import { suggestionTurn, type PromptSuggestion } from "@mako/host/contracts/prompt-suggestions"
@@ -35,7 +38,7 @@ import type { TurnUndoScope } from "@mako/host/contracts/turn-review"
 import type { WorkspaceMoves } from "@mako/host/contracts/workspace-moves"
 import type { PlanBuilds } from "@mako/host/contracts/plan-builds"
 import type { AccessChoices } from "@mako/host/contracts/access-choices"
-import { readPreference, type PreferenceValues } from "@mako/host/contracts/preferences"
+import { readPreference, type PreferenceSnapshot, type PreferenceValues } from "@mako/host/contracts/preferences"
 import { CLOUD_SPEND_DEFAULT_CENTS, type FinChoicesReading } from "@mako/host/contracts/fin-tuning"
 import { SessionIdSchema, ThreadIdSchema, type ThreadId, type ThreadPlacement } from "@mako/host/contracts/thread-identity"
 import type { ThreadOrigin } from "@mako/host/contracts/thread-origins"
@@ -752,7 +755,7 @@ export function installMockBridge() {
       return summaries
     }
     boot.live.push(...listed(search.has("quiet") ? Date.now() - 20 * 60_000 : undefined))
-    awayRepairing(search.has("repairing"))
+    awayRepairing(search.has("repairing"), search.has("missing-chart"))
     const repaired = () => {
       awayRepairing(false)
       emit({ type: "live-listed", summaries: listed(), ownerBack: true })
@@ -1048,6 +1051,8 @@ export function installMockBridge() {
   const titles = new Map<string, ThreadTitleEntry>()
   /** The person's marks on Threads (`mako:thread-marks`), as the host's store keeps them. */
   const marks = new Map<string, ThreadMarkEntry>()
+  // An indexed result must have the same identity as the rail row it can also match.
+  const indexedThreads = () => mockThreads().threads.map(ref => withThreadId(scene === "rail" ? railRef(ref) : ref))
   const doneBuildsScene = new URLSearchParams(globalThis.location?.search).has("done-builds")
   /** The first project's three oldest Threads, as `?done-builds` marks them Done. */
   const doneBuildsThreads = () => {
@@ -1055,8 +1060,29 @@ export function installMockBridge() {
     const cwd = threads[0]?.cwd
     return threads.filter((ref) => ref.cwd === cwd).slice(-3).flatMap((ref) => ref.threadId ?? [])
   }
+  const tidy = new URLSearchParams(globalThis.location?.search).get("tidy")
+  let previewUnavailable = tidy === "refresh"
+  const approvals = new Map<string, string>()
+  if (tidy !== null) {
+    const names = ["Trace the webhook delay", "Update keyboard shortcuts", "Polish the export dialog"]
+    for (const [index, summary] of automationSummaries().slice(1, 4).entries()) {
+      const thread = summary.threadId!
+      summary.threadTitle = names[index]!
+      if ((tidy === "offline" || tidy === "refresh" || tidy === "remote") && index === 2) {
+        summary.elsewhere = "Studio"
+        if (tidy !== "remote") summary.quietSince = Date.now()
+      }
+      boot.live.push(summary)
+      titles.set(thread, { thread, title: names[index]!, source: "user" })
+      const createdAt = Date.now() - index
+      marks.set(thread, {
+        thread, status: null, statusAt: null, by: null, unreadAt: null,
+        tidy: { thread, id: crypto.randomUUID(), createdAt, activity: summary.promptedAt ?? summary.createdAt, reason: TIDY_REASONS[index]! },
+      })
+    }
+  }
   /** What Done Threads' build output came to: their Cargo targets freed, and a Fin's held while its starting Thread works. */
-  let doneBuildsReport: DoneBuildsReport = doneBuildsScene
+  const doneBuildsReport: DoneBuildsReport = doneBuildsScene
     ? (() => {
       const [first, second, third] = doneBuildsThreads()
       return {
@@ -1385,7 +1411,7 @@ export function installMockBridge() {
   let workspaceMoves: WorkspaceMoves = { requests: [], alwaysAllowed: [] }
   let planBuilds: PlanBuilds = {}
   let accessChoices: AccessChoices = {}
-  let preferenceValues: PreferenceValues = scene === PROJECT_IDENTITY_SCENE && oneProjectScene() ? { "projects.folders": ONE_PROJECT_RECORDS, "rail.grouping": "project" } : {}
+  let preferenceValues: PreferenceSnapshot = scene === PROJECT_IDENTITY_SCENE && oneProjectScene() ? { "projects.folders": ONE_PROJECT_RECORDS, "rail.grouping": "project" } : { localScope: "mock" }
   // Every mock window of this page is one host's: a preference set in one is announced in each, as the host announces it.
   // A page's alone: in Node (the tests that load this mock) an open channel would hold the process up.
   const preferenceWindows = "document" in globalThis ? new BroadcastChannel("mako.mock.preferences") : undefined
@@ -1394,6 +1420,7 @@ export function installMockBridge() {
     emit({ type: "preferences", values: preferenceValues })
   })
   // Codex's Fins chosen in Settings › Models; the rest as the person uses each harness.
+  let approval: LimitApproval = noFallback
   let finChoices: FinChoicesReading = {
     chosen: { codex: { model: "gpt-6.1-sol", options: { effort: "high", fast: true } } },
     used: { claude: { model: "claude-opus-5-5", options: { effort: "high" } }, cursor: { model: "composer-2.5", options: { fast: true } }, devin: { model: "swe-2", options: { effort: "max" } } },
@@ -1480,24 +1507,46 @@ export function installMockBridge() {
       if (doneBuildsScene && !marks.size) for (const thread of doneBuildsThreads()) marks.set(thread, { thread, status: "done", statusAt: Date.now() - 4 * 24 * 3_600_000, by: "pull", unreadAt: null })
       return [...marks.values()]
     },
-    doneBuilds: async () => doneBuildsReport,
-    freeDoneBuilds: async () => {
-      const at = Date.now()
-      const freedBytes = doneBuildsReport.held.filter((held) => held.hold !== "working" && held.hold !== "in use").reduce((sum, held) => sum + held.bytes, 0)
-      doneBuildsReport = {
-        ...doneBuildsReport,
-        at,
-        freed: [...doneBuildsReport.held.map((held) => ({ thread: held.thread, bytes: held.bytes, at })), ...doneBuildsReport.freed],
-        held: doneBuildsReport.held.filter((held) => held.hold === "working" || held.hold === "in use"),
+    previewDone: async (threads: string[]): Promise<DonePreview[]> => {
+      if (tidy === "error" || previewUnavailable) {
+        previewUnavailable = false
+        throw new Error("Preview unavailable")
       }
-      emit({ type: "done-builds", report: doneBuildsReport })
-      return { report: doneBuildsReport, freedBytes }
+      return threads.map(thread => {
+        const eligible = titles.get(thread)?.title !== "Polish the export dialog"
+        const at = tidy === "remote" && !eligible ? null : marks.get(thread)?.statusAt
+        return {
+          thread, eligible, allocatedBytes: eligible ? 256 * 1024 ** 2 : null,
+          scratch: {
+            eligible: true, allocatedBytes: 16 * 1024 ** 2, reason: "Only managed temporary files remain.",
+            ...(at && { receipt: { state: "retired" as const, at, freeBefore: null, freeAfter: null, reason: "Removed temporary files." } }),
+          },
+          reason: eligible ? "No unique changes found." : "Local changes protect this worktree.",
+          ...(at && { receipt: {
+            state: eligible ? "retired" : "kept", at, freeBefore: null, freeAfter: null,
+            reason: eligible ? "Removed the disposable worktree." : "Kept the worktree with local changes.",
+          } }),
+        }
+      })
     },
+    approveDoneScratch: async () => { throw new Error("No disposable fixtures in this preview.") },
+    doneBuilds: async () => doneBuildsReport,
+    freeDoneBuilds: async () => ({ report: doneBuildsReport, freedBytes: 0 }),
     markThread: async (_operationId: string, thread: string, change: ThreadMarkChange) => {
       const now = Date.now()
       const held = marks.get(thread) ?? { thread, status: null, statusAt: null, by: null, unreadAt: null }
+      if (change.review) {
+        const { action, id } = change.review
+        if (tidy === "partial" && titles.get(thread)?.title === "Update keyboard shortcuts") throw new Error("Owner unavailable")
+        if (tidy === "error" || (action === "undo" ? approvals.get(thread) !== id : held.tidy?.id !== id)) throw new Error("Suggestion changed")
+        if (action === "approve") approvals.set(thread, id)
+        else approvals.delete(thread)
+        change = { status: action === "approve" ? "done" : null }
+      }
       const entry: ThreadMarkEntry = {
         ...held,
+        tidy: undefined,
+        doneRequest: change.status === "done" ? crypto.randomUUID() : undefined,
         ...(change.status !== undefined && { status: change.status, statusAt: change.status === null ? null : now, by: change.status === null ? null : "person" }),
         ...(change.unread !== undefined && { unreadAt: change.unread ? now : null }),
       }
@@ -1691,6 +1740,7 @@ export function installMockBridge() {
     resolveFileReferences: async () => null,
     liveTurnMedia: (_id, checks) => mockTurnMedia(checks),
     resolveTurnMedia: mockTurnMedia,
+    pageBundle: async () => ({ kind: "off" }),
     chooseFileReference: async () => undefined,
     lostVersions: async () => [],
     restoreVersion: async () => { throw new Error("The mock bridge keeps no versions") },
@@ -1714,6 +1764,10 @@ export function installMockBridge() {
       emit({ type: "preferences", values: preferenceValues })
       preferenceWindows?.postMessage(preferenceValues)
       return preferenceValues
+    },
+    limitApproval: async (_scope, edit) => {
+      if (edit) approval = { ...edit, revision: crypto.randomUUID() }
+      return approval
     },
     finDefaults: async () => finChoices,
     chooseFinDefault: async (harness, settings) => {
@@ -2592,10 +2646,11 @@ export function installMockBridge() {
         ["antigravity", "https://accounts.google.com/o/oauth2/auth?client_id=fixture"],
       ])
       let list: HarnessAccount[] = [
-        { harness: "claude", name: "default", email: "personal@example.com", dir: "~/.claude", active: true, route: "native" },
+        { harness: "claude", name: "default", portableIdentity: "a".repeat(64), email: "personal@example.com", dir: "~/.claude", active: true, route: "native" },
         {
           harness: "claude",
           name: "account-work",
+          portableIdentity: "b".repeat(64),
           email: "work@example.com",
           plan: "team",
           dir: "~/.mako/accounts/claude/account-work",
@@ -2607,13 +2662,14 @@ export function installMockBridge() {
         {
           harness: "claude",
           name: "account-team",
+          portableIdentity: "c".repeat(64),
           email: "team@example.com",
           dir: "~/.mako/accounts/claude/account-team",
           active: false,
           source: "mako",
           route: "managed",
         },
-        { harness: "codex", name: "default", email: "codex@example.com", dir: "~/.codex", active: false, route: "native" },
+        { harness: "codex", name: "default", portableIdentity: "d".repeat(64), email: "codex@example.com", dir: "~/.codex", active: false, route: "native" },
         {
           harness: "codex",
           name: "personal",
@@ -4150,10 +4206,14 @@ export function installMockBridge() {
       acpSessions.delete(id)
     },
     threadRun: async () => null,
-    threadIndexSearch: async (query: ThreadIndexQuery) => mockIndexSearch(mockThreads().threads.map(withThreadId), query),
+    threadIndexSearch: async (query: ThreadIndexQuery) => mockIndexSearch(indexedThreads(), query),
     threadIndexOlder: async (query: ThreadIndexOlder) => mockIndexOlder(query),
-    threadIndexOpen: async (thread: string) => mockIndexOpen(mockThreads().threads.map(withThreadId), thread),
-    harnessTuning: async (harness: string, _cwd?: string, force?: boolean) => {
+    threadIndexOpen: async (thread: string) => mockIndexOpen(indexedThreads(), thread),
+    harnessTuning: async (harness: string, _cwd?: string, force?: boolean, account?: string) => {
+      if (harness === "claude" && account === "account-team") {
+        const team = { id: "team-model", label: "Team model", options: [] }
+        return { id: harness, label: "Claude Code", available: true, transport: "acp" as const, models: [team], settings: { model: team.id } }
+      }
       // The new account's models take a discovery to list, a few seconds on a real host.
       if (force && Date.now() - (accountSwitchedAt.get(harness) ?? 0) < 5_000) await new Promise((resolve) => setTimeout(resolve, 2_500))
       return profiles().find((profile) => profile.id === harness) ?? {

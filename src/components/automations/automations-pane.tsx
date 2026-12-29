@@ -10,10 +10,11 @@ import { TRIGGER_ICONS } from "@/components/automations/trigger-icons"
 import { Action, Keys } from "@/components/ui/kit"
 import { ListPage, ListSearch, ListSection, ListToolbar, ViewChips, type ListView } from "@/components/ui/list"
 import { Skeleton } from "@/components/ui/skeleton"
+import { useListBulk } from "@/components/ui/use-list-bulk"
 import { useListKeys } from "@/components/ui/use-list-keys"
 import { automationFix } from "@/lib/automation-fix"
 import { everyWhileShown } from "@/lib/window-shown"
-import { hasSchedule, lowerFirst, needsYou, nextRunOf, projectName, readTriggers, shortTriggers, triggersLine } from "@/lib/automation-words"
+import { hasSchedule, lowerFirst, nextRunOf, projectName, readTriggers, shortTriggers, triggersLine } from "@/lib/automation-words"
 import { cn } from "@/lib/utils"
 import { automationOwner, isUserAutomations } from "@mako/host/contracts/automations"
 import { apexNamedBy } from "@mako/host/contracts/apexes"
@@ -51,7 +52,7 @@ export function AutomationsPane() {
     return () => window.removeEventListener("keydown", onKey)
   }, [route.kind])
   return (
-    <section data-automations={route.kind} aria-label="Automations" className="absolute inset-0 z-30 flex min-h-0 flex-col bg-surface">
+    <section data-automations={route.kind} aria-label="Automations" className="[--automation-gutter:clamp(1rem,2vw,2rem)] absolute inset-0 z-30 flex min-h-0 flex-col bg-surface">
       {route.kind === "list" ? <AutomationsList /> : route.kind === "detail" ? <AutomationPage key={`${route.project}#${route.id}`} project={route.project} id={route.id} /> : route.kind === "new" ? <NewPage project={route.project} /> : <AutomationEditor key={`${route.project}#${route.id ?? "new"}#${route.source}`} route={route} />}
       <AutomationReviewHost />
     </section>
@@ -67,9 +68,9 @@ const FILTERS: Array<ListView<FixedFilter>> = [
   { value: "paused", label: "Paused" },
 ]
 
-function matches(reading: AutomationProjectReading, filter: AutomationsFilter, query: string) {
+function matches(rows: readonly Entry[], filter: AutomationsFilter, query: string) {
   const words = query.trim().toLowerCase()
-  return reading.automations.filter((view) => {
+  return rows.filter(({ view, attention }) => {
     if (words && !`${view.definition.name} ${view.definition.id} ${triggersLine(view.definition)} ${view.definition.prompt.objective} ${automationOwner(view.definition) ?? ""}`.toLowerCase().includes(words)) return false
     if (filter.startsWith("apex:")) return automationOwner(view.definition) === filter.slice(5)
     switch (filter) {
@@ -78,7 +79,7 @@ function matches(reading: AutomationProjectReading, filter: AutomationsFilter, q
       case "scheduled":
         return hasSchedule(view.definition)
       case "needs":
-        return needsYou(view, reading.proposals)
+        return attention
       case "paused":
         return view.standing === "paused"
       default:
@@ -88,6 +89,7 @@ function matches(reading: AutomationProjectReading, filter: AutomationsFilter, q
 }
 
 interface Entry {
+  attention: boolean
   view: AutomationView
   proposals: readonly AutomationProposal[]
 }
@@ -102,7 +104,7 @@ interface Groups {
 function groupsOf(entries: readonly Entry[], now: number): Groups {
   const needs: Entry[] = []
   const rest: Entry[] = []
-  for (const entry of entries) (automationFix(entry.view, entry.proposals, () => undefined) ? needs : rest).push(entry)
+  for (const entry of entries) (entry.attention ? needs : rest).push(entry)
   const resting = (entry: Entry) => entry.view.activeRun?.status !== "fired" && (entry.view.standing === "off" || entry.view.standing === "paused" || entry.view.standing === "unsupported")
   const soon = (entry: Entry) => (entry.view.activeRun?.status === "fired" ? 0 : nextRunOf(entry.view, now)?.at ?? Number.POSITIVE_INFINITY)
   const next = rest.filter((entry) => !resting(entry)).sort((left, right) => soon(left) - soon(right) || left.view.definition.name.localeCompare(right.view.definition.name))
@@ -127,7 +129,6 @@ function AutomationsList() {
   const filter = useAutomationsView((state) => state.filter)
   const query = useAutomationsView((state) => state.query)
   const selected = useAutomationsView((state) => state.focused)
-  const checked = useAutomationsView((state) => state.checked)
   const templatesOpen = useAutomationsView((state) => state.templatesOpen)
   const now = useMinute()
   const list = useRef<HTMLDivElement>(null)
@@ -135,10 +136,23 @@ function AutomationsList() {
   const reviewing = useAutomationsView((state) => state.reviewing)
   const select = useCallback((key: string | undefined) => automationsViewStore.set({ focused: key }), [])
   const review = useCallback((key: string) => automationsViewStore.set({ focused: key, reviewing: automationsViewStore.get().reviewing === key ? undefined : key }), [])
-  const counts = useMemo(() => {
-    const count = (filter: AutomationsFilter) => projects.reduce((sum, reading) => sum + matches(reading, filter, "").length, 0)
+  // Decide once per reading. Proposals for new automations and unreadable files have their own rows.
+  const { rows, proposals, problems, counts } = useMemo(() => {
+    const rows = projects.flatMap((reading) => reading.automations.map((view) => {
+      const proposals = reading.proposals.filter((proposal) => proposal.automation === view.definition.id && proposal.change !== "create")
+      return { view, proposals, attention: Boolean(automationFix(view, proposals, () => undefined)) }
+    }))
+    const proposals = projects.flatMap((reading) => reading.proposals.filter((proposal) => proposal.status === "pending" && proposal.change === "create"))
+    const problems = projects.filter((reading) => reading.file.error || reading.file.skipped?.length)
+    const count = (filter: AutomationsFilter) => matches(rows, filter, "").length
     const pausedElsewhere = others.filter((each) => each.on && each.paused !== undefined).length
-    return { all: count("all") + others.length, scheduled: count("scheduled"), needs: count("needs"), paused: count("paused") + pausedElsewhere }
+    const counts = {
+      all: rows.length + others.length,
+      scheduled: count("scheduled"),
+      needs: count("needs") + proposals.length + problems.length,
+      paused: count("paused") + pausedElsewhere,
+    }
+    return { rows, proposals, problems, counts }
   }, [projects, others])
   const total = counts.all
   const apexes = useApexList()
@@ -155,16 +169,17 @@ function AutomationsList() {
   // What only other devices have: by name and switch, so nothing runs that isn't listed here.
   const words = query.trim().toLowerCase()
   const elsewhere = others.filter((each) => (filter === "all" || (filter === "paused" && each.on && each.paused !== undefined)) && each.name.toLowerCase().includes(words))
-  const creates = filter === "all" || filter === "needs" ? (query ? [] : projects.flatMap((reading) => reading.proposals.filter((proposal) => proposal.status === "pending" && proposal.change === "create"))) : []
-  const entries = projects.flatMap((reading) => matches(reading, filter, query).map((view) => ({ view, proposals: reading.proposals.filter((proposal) => proposal.automation === view.definition.id && proposal.change !== "create") })))
-  // The person's own (Mako's defaults among them) stand above every project's, each with its switch on the row.
-  const yours = entries.filter((entry) => isUserAutomations(entry.view.project))
-  const groups = groupsOf(entries.filter((entry) => !isUserAutomations(entry.view.project)), now)
-  const files = filter === "all" && !query ? projects.filter((reading) => reading.file.error || reading.file.skipped?.length) : []
+  const decisions = (filter === "all" || filter === "needs") && !words
+  const creates = decisions ? proposals : []
+  const files = decisions ? problems : []
+  const entries = matches(rows, filter, query)
+  const personal = (entry: Entry) => !entry.attention && isUserAutomations(entry.view.project)
+  const yours = entries.filter(personal)
+  const groups = groupsOf(entries.filter((entry) => !personal(entry)), now)
   const showProject = projects.filter((reading) => !isUserAutomations(reading.project)).length > 1
   const ownCount = projects.filter((reading) => isUserAutomations(reading.project)).reduce((sum, reading) => sum + reading.automations.length, 0)
   // Mako's own defaults don't make the list "not empty": with nothing else, it still asks what should run.
-  const empty = loaded && !failed && total === ownCount && !proposed
+  const empty = loaded && !failed && total === ownCount && !proposed && !counts.needs
 
   useEffect(() => {
     for (const reading of projects)
@@ -180,10 +195,21 @@ function AutomationsList() {
     run(parts.project, parts.id)
     return true
   }
-  const setEach = (enabled: boolean) => {
-    for (const key of checked) each(key, (project, id) => void automations.setEnabled(project, id, enabled))
-    automationsViewStore.set({ checked: [] })
-  }
+  const bulk = useListBulk(list, {
+    label: "Turn off",
+    scope: JSON.stringify([filter, query]),
+    run: async (rows, current) => {
+      const completed: string[] = []
+      for (const row of rows) {
+        const parts = splitKey(row.key)
+        if (!parts || !current(row)) continue
+        const view = automationView(automationsStore.get(), parts.project, parts.id)
+        if (!view?.local.enabled || view.fingerprint !== row.revision) continue
+        if (await automations.turnOff(view)) completed.push(row.key)
+      }
+      return completed
+    },
+  })
 
   useListKeys({
     root: list,
@@ -194,11 +220,6 @@ function AutomationsList() {
     onOpen: (key) => (key.startsWith("proposed:") ? review(key) : void each(key, (project, id) => showAutomation(personNow(), project, id))),
     search,
     views: { count: FILTERS.length + owners.length, pick: (index) => automationsViewStore.set({ filter: FILTERS[index]?.value ?? `apex:${owners[index - FILTERS.length]?.handle ?? ""}` }) },
-    onCheck: (key) => {
-      if (!splitKey(key)) return
-      const held = automationsViewStore.get().checked
-      automationsViewStore.set({ checked: held.includes(key) ? held.filter((each) => each !== key) : [...held, key] })
-    },
     onKey: (event, key, typing) => {
       if (typing) {
         if (event.key !== "Escape" || !(event.target instanceof HTMLInputElement) || !event.target.matches("[data-automations-search]")) return false
@@ -228,12 +249,13 @@ function AutomationsList() {
   ]
   const row = ({ view, proposals }: Entry) => {
     const key = rowKey(view.project, view.definition.id)
-    return <AutomationRow key={key} view={view} proposals={proposals} now={now} selected={selected === key} reviewing={reviewing === key} checked={checked.includes(key)} showProject={showProject} onSelect={select} onReview={review} />
+    return <AutomationRow key={key} view={view} proposals={proposals} now={now} selected={selected === key} reviewing={reviewing === key} showProject={showProject} onSelect={select} onReview={review} />
   }
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <ListPage
+        bulk={bulk}
         scrollRef={list}
         title="Automations"
         summary={<span data-automations-summary>{summary || "Nothing runs on its own yet"}</span>}
@@ -248,16 +270,7 @@ function AutomationsList() {
         toolbar={
           empty || !loaded ? undefined : (
             <ListToolbar>
-              {checked.length ? (
-                <div data-automations-checked={checked.length} className="flex min-w-0 items-center gap-1 text-label">
-                  <span className="px-2 font-medium text-foreground">{checked.length} selected</span>
-                  <Action size="sm" data-automations-bulk="on" onClick={() => setEach(true)}>Turn on</Action>
-                  <Action size="sm" data-automations-bulk="off" onClick={() => setEach(false)}>Turn off</Action>
-                  <Action size="sm" onClick={() => automationsViewStore.set({ checked: [] })}>Clear</Action>
-                </div>
-              ) : (
-                <ViewChips views={views} value={filter} onChange={(value) => automationsViewStore.set({ filter: value })} />
-              )}
+              <ViewChips views={views} value={filter} onChange={(value) => automationsViewStore.set({ filter: value })} />
               <ListSearch
                 ref={search}
                 data-automations-search
@@ -331,7 +344,7 @@ function AutomationsList() {
                 ))}
               </ListSection>
             ) : null}
-            {!creates.length && !entries.length && !elsewhere.length ? (
+            {!files.length && !creates.length && !entries.length && !elsewhere.length ? (
               <p data-automations-none className="py-12 text-center text-ui text-faint">
                 {query ? `No automation matches “${query.trim()}”` : filter === "needs" ? "Nothing needs you here" : filter === "paused" ? "None is paused" : "None runs on a schedule"}
               </p>
@@ -349,7 +362,7 @@ function FileNote({ reading }: { reading: AutomationProjectReading }) {
   const { file } = reading
   const path = `${reading.project}/.mako/automations.json`
   return (
-    <div data-automations-file={file.error ? "error" : "skipped"} className="flex min-h-10 min-w-0 items-center gap-2.5 px-2 py-2">
+    <div data-automations-file={file.error ? "error" : "skipped"} className="flex min-h-10 min-w-0 items-center gap-2.5 pr-2 pl-8.5 py-2">
       <span className="flex size-4 shrink-0 items-center justify-center text-negative">
         <FileWarningIcon aria-hidden className="size-3.5" />
       </span>
@@ -438,7 +451,7 @@ function Templates({ open, onFold, project: asked }: { open: boolean; onFold: ((
   )
 }
 
-const TILE = "pressable flex min-w-0 flex-col items-start gap-1 px-3 py-2.5 text-left transition-colors duration-100 hover:bg-fill-hover disabled:opacity-50"
+const TILE = "pressable flex min-w-0 flex-col items-start gap-1 px-2 py-2.5 text-left transition-colors duration-100 hover:bg-fill-hover disabled:opacity-50"
 
 /** Describe it, blank, or a template: each says what it does and when it runs, a tone and never a box. */
 function TemplateGrid({ templates, project }: { templates: AutomationTemplate[] | null; project: string | undefined }) {
@@ -496,9 +509,9 @@ function NewPage({ project: asked }: { project?: string }) {
         title="New automation"
         toolbar={
           <ListToolbar>
-            <label className="flex h-7 items-center gap-1.5 px-2 text-label text-muted-foreground hover:bg-fill-hover">
+            <label className="flex h-7 min-w-0 items-center gap-1.5 px-2 text-label text-muted-foreground hover:bg-fill-hover">
               In
-              <select aria-label="Project" data-new-project className="bg-transparent text-label font-medium text-foreground focus:outline-none" value={chosen ?? ""} onChange={(event) => setProject(event.target.value)}>
+              <select aria-label="Project" data-new-project className="min-w-0 max-w-full bg-transparent text-label font-medium text-foreground focus:outline-none" value={chosen ?? ""} onChange={(event) => setProject(event.target.value)}>
                 {[...new Set([...(chosen ? [chosen] : []), ...projects])].map((each) => (
                   <option key={each} value={each}>
                     {projectName(each)}

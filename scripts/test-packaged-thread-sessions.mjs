@@ -161,6 +161,8 @@ async function runHarness(provider) {
     const on = `${picker}?.getAttribute('data-harness') === ${JSON.stringify(provider)}`
     if (await evaluate(on)) return { via: "already" }
     await click(picker, { label: "the composer's agent and model" })
+    await click("document.querySelector('[data-all-models]')", { label: "All models" })
+    await click("document.querySelector('[data-model-settings]')", { label: "Harnesses and model settings" })
     const name = JSON.stringify(AGENT_NAMES[provider] ?? provider)
     const row = `[...document.querySelectorAll('[role="menuitem"][aria-haspopup="menu"]')].find(e => e.getClientRects().length && e.textContent.replace(/\\s+/g, '').toLowerCase().startsWith(${name}))`
     // The row names the harness, then the model it would run.

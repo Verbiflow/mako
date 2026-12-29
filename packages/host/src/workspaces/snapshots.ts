@@ -8,7 +8,8 @@ import { createHash, randomUUID } from "node:crypto"
 import { mkdirSync } from "node:fs"
 import { diskFiles, removeTree } from "../base/physical-files.js"
 import { present } from "../base/present.js"
-import { copyFile, mkdir, mkdtemp, readFile, rename, rm } from "node:fs/promises"
+import { cloneFile } from "@mako/lazy/clone-file"
+import { mkdir, mkdtemp, readFile, rename, rm } from "node:fs/promises"
 import { homedir } from "node:os"
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path"
 import { DatabaseSync } from "node:sqlite"
@@ -1992,7 +1993,7 @@ export class WorkspaceSnapshots {
         // The actual index.lock is held by locked(). Rename on the same filesystem.
         const staged = join(target.gitDir, `mako-index-${randomUUID()}`)
         try {
-          await copyFile(join(this.root, target.id, "index"), staged)
+          await cloneFile(join(this.root, target.id, "index"), staged)
           const { rename } = await import("node:fs/promises")
           await rename(staged, destination)
         } finally {

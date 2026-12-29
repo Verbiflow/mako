@@ -23,7 +23,7 @@ import { hostLog, hostWarn } from "../base/host-log.js"
 import { asBackground } from "../base/interactive-gate.js"
 import type { AccountRemovalSession } from "../contracts/accounts.js"
 import type { LifecycleBackground, LifecycleWork } from "../contracts/app-lifecycle.js"
-import { backgroundProcesses, processLabel } from "../contracts/background-work.js"
+import { backgroundProcesses, backgroundWork, onlyProcesses, processLabel } from "../contracts/background-work.js"
 import type { ContextTransfer, ForkInput, ProviderBinding, TransferInput } from "../contracts/conversation-control.js"
 import type { ThreadMove } from "./continue-on.js"
 import { ASLEEP_AFTER_MS } from "../contracts/session-choice.js"
@@ -614,6 +614,14 @@ export class LiveConversations {
     return (resident && residentWork(resident)) ?? (this.launches.starting(id) ? startingWork(id) : undefined)
   }
 
+  /** An archive ends waits even after a turn has returned. Check the stored wait even for an unloaded Session. */
+  blocksArchive(id: string): boolean {
+    if (this.atWork(id) || this.workOf(id) || this.dependencies.threads?.hasPendingTurnWait(id)) return true
+    const held = this.held(id)
+    const work = backgroundWork(held?.session, held?.nativeAgents)
+    return Boolean(work && (work.unnamed || !onlyProcesses(work)))
+  }
+
   closeForExit(ids?: string[]): Promise<void> {
     return this.closing.closeForExit(ids)
   }
@@ -793,6 +801,11 @@ export class LiveConversations {
     hostLog("live", "resume all", { conversations: resumed, ...(conversations && { only: conversations.length }) })
     this.dependencies.emit({ type: "pause-all", paused: this.pausedAll ? { at: this.pausedAll.at } : null })
     return resumed
+  }
+
+  /** No in-memory requests is not evidence of completion. A cold or changed journal waits for its reader. */
+  coldSettled(id: string): boolean {
+    return this.dependencies.coldSettled?.(id) === true
   }
 
   /** The requests of a conversation this host holds in memory; undefined for one only its journal has. */
@@ -2206,7 +2219,7 @@ export class LiveConversations {
     const wanted = () => !(move.unlessStopped && resident.snapshot.requests.some((request) => request.status === "held" && request.pause === "stop")) && (stillDecided?.() ?? true)
     if (!wanted()) return undefined
     const { to } = move
-    if (!stays) return this.transfers.accept(id, { id: move.id, provider: to.harness, text: "", attachments: [], ...(to.tuning && { tuning: to.tuning }), ...(to.modeId && { modeId: to.modeId }), ...(to.account && { account: to.account }) }, this.threads.actor(actor), undefined, { wanted, ...(move.first !== undefined && { first: move.first }) })
+    if (!stays) return this.transfers.accept(id, { id: move.id, provider: to.harness, text: "", attachments: [], ...(to.tuning && { tuning: to.tuning }), ...(to.modeId && { modeId: to.modeId }), ...(to.account && { account: to.account }) }, this.threads.actor(actor), undefined, { wanted, approvedLogin: to.approvedLogin, ...(move.first !== undefined && { first: move.first }) })
     const previous = resident.snapshot
     const control = conversationControl(resident)
     // A move that names a model on the harness it's on retunes the session: its binding and settings take it, so a
@@ -2215,7 +2228,7 @@ export class LiveConversations {
     // A session re-pinned to another account remembers the one it ran on: if the provider refuses its history under the
     // new one, its message goes on once in a new session with the conversation (`continueWithHistory`).
     const pinned = (binding: ProviderBinding): ProviderBinding => binding.id !== control.activeBindingId ? binding
-      : { ...binding, ...(to.account && { account: to.account }), ...(to.account && binding.nativeId && to.account !== (binding.account ?? binding.accountFrom) && { accountFrom: binding.account ?? "default" }), ...(retune && { tuning: retune }) }
+      : { ...binding, ...(to.account && { account: to.account, approvedLogin: to.approvedLogin }), ...(to.account && binding.nativeId && to.account !== (binding.account ?? binding.accountFrom) && { accountFrom: binding.account ?? "default" }), ...(retune && { tuning: retune }) }
     resident.snapshot = {
       ...previous,
       requests: arriving(previous.requests, { harness: to.harness, account: to.account, tuning: to.tuning }, false, move.first),

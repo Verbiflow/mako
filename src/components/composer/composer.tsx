@@ -1,3 +1,4 @@
+import { useRailAcp } from "@/state/acp-state"
 import { composerMention, referenceName, useReferenceLabelKey } from "@/state/reference-names"
 import { GIT_CONFLICT_CONTEXT } from "@/lib/git-conflict-context"
 import { enterWaitsQuietly, openingHeldNotice, sendWaitingWords, sendWaitsForFreshRead } from "@/lib/opening-send"
@@ -7,7 +8,7 @@ import { remoteDestination, sendTo, takesSteer, type QueueTarget } from "@/state
 import { keepRoutedSend } from "@/state/routing"
 import { ChildComposerNote } from "@/components/stage/child-view"
 import { useApexStop } from "@/components/composer/stop-apex"
-import { address, addressableFins, addresseeOf, addresseeStore, pickedFin, sendDirect, sendToApex, threadChildren, unaddress, useAddressee, useThreadChildren, type Addressee } from "@/state/apex-fins"
+import { address, addresseeOf, addresseeStore, pickedFin, sendDirect, sendToApex, threadChildren, unaddress, useAddressee, type Addressee } from "@/state/apex-fins"
 import { personNow, type Origin } from "@/state/screen-origin"
 import { savedContinuation } from "@mako/host/contracts/turn-continuation"
 import { FIN_WORD } from "@mako/host/contracts/agents"
@@ -1573,7 +1574,7 @@ function ComposerEditor({ here }: { here: ReturnType<typeof useOnScreen> }) {
   const viewingOutdated = useRestorePlans((state) => viewingPath !== undefined && state.plans[viewingPath]?.kind === "update")
   const newHarness = useThreads((state) => state.composerHarness)
   const { thread, session: shownSession } = here
-  const finsHere = addressableFins(useThreadChildren(thread)).length > 0
+  const finsHere = useRailAcp(state => threadChildren(state, thread).some(agent => agent.child?.name))
   const apexAddressee = useApexAddressee((state) => state.to[draftKey])
   // An element pick can outlive a render, a draft or a Thread. Bind to this mount and
   // recheck the stores as well, since navigation can precede the next layout effect.
@@ -1946,12 +1947,7 @@ function ComposerEditor({ here }: { here: ReturnType<typeof useOnScreen> }) {
                 }}
               />
             )}
-            {/*
-             * The model and its reasoning are what people read here, so they
-             * are never shortened; whatever does not fit scrolls behind a
-             * faded edge instead of being cut off with no sign that anything
-             * is missing.
-             */}
+            {/* Reader wraps these controls in a narrow pane. Console scrolls them behind a faded edge. */}
             <div ref={routingRow} className={COMPOSER_ROUTING}>
               {wordsOnly ? null : <StillComposerRouting plan={plan} onPlanning={setPlanning} />}
             </div>
@@ -1969,13 +1965,7 @@ function ComposerEditor({ here }: { here: ReturnType<typeof useOnScreen> }) {
               {draft.length > 0 || expanded ? <IconAction label={expanded ? "Collapse draft" : "Expand draft"} size="xs" side="top" onClick={() => { setExpanded((value) => !value); textarea.current?.focus({ preventScroll: true }) }}>
                 {expanded ? <Minimize2Icon /> : <Maximize2Icon />}
               </IconAction> : null}
-              {/*
-               * How full the context is sits beside the send it prices, inside
-               * the box. With the send it is the row's fixed end: short of
-               * room, the model chip scrolls behind its fade before the ring
-               * ever gives way. It once stood under the box at the status
-               * line's end, outside the thing it measures.
-               */}
+              {/* Keep the context ring beside the send it prices. */}
               {liveOwnsComposer && !wordsOnly ? <ContextMeter /> : null}
               {/*
                * What Enter does is said once, by the placeholder, and shown

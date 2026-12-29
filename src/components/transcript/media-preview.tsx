@@ -52,18 +52,18 @@ export function MediaPreview({
   useEffect(() => {
     const element = container.current
     if (!path || !element || held) return
-    let canceled = false
+    const controller = new AbortController()
     const observer = new IntersectionObserver(
       (entries) => {
         if (!entries.some((entry) => entry.isIntersecting)) return
         observer.disconnect()
-        void readTranscriptMedia({ path, threadPath, liveId, settled: true }, { fresh: attempt > 0 }).then(
+        void readTranscriptMedia({ path, threadPath, liveId, settled: true }, { fresh: attempt > 0, signal: controller.signal }).then(
           (media) => {
-            if (!canceled)
+            if (!controller.signal.aborted)
               setResolved({ key, preview: { kind: "ready", url: media.previewUrl, mimeType: media.mimeType, file: media } })
           },
           (error) => {
-            if (!canceled)
+            if (!controller.signal.aborted)
               setResolved({
                 key,
                 preview: {
@@ -81,7 +81,7 @@ export function MediaPreview({
     )
     observer.observe(element)
     return () => {
-      canceled = true
+      controller.abort()
       observer.disconnect()
     }
   }, [path, threadPath, liveId, key, held, attempt])

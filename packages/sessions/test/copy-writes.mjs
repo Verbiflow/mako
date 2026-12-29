@@ -252,7 +252,7 @@ test("a copy's body reaches the disk before the head that says it's current, in 
     return write.call(this, buffer, offset, length, position)
   }
   handle.writev = function (...args) {
-    steps.push("body")
+    steps.push(args[1] === 0 ? "head" : "body")
     return writev.apply(this, args)
   }
   handle.truncate = function (...args) {

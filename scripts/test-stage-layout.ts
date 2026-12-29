@@ -239,9 +239,13 @@ const oceanSource = readFileSync(
   new URL("../src/components/ui/ocean-scene.tsx", import.meta.url),
   "utf8"
 )
+// A still background or a caller opting out stops the scene before it starts watching visibility.
+assert.match(oceanSource, /const motion = \(animated \?\? true\) && BACKGROUNDS\.some\(\(each\) => each\.id === background && each\.moves\)/)
+assert.match(oceanSource, /if \(!motion\) \{\s*element\.removeAttribute\("data-water-moving"\)\s*return\s*\}/)
+assert.match(oceanSource, /const media = matchMedia\("\(prefers-reduced-motion: reduce\)"\)/)
 assert.match(
   oceanSource,
-  /motion && visible && !document\.hidden && !media\.matches/
+  /const next = visible && !document\.hidden && !media\.matches && document\.hasFocus\(\) && !resting && !scrolling && !composing && !saving && !windowCovered\(\)\s*element\.toggleAttribute\("data-water-moving", next\)/
 )
 assert.match(threadViewerSource, /Loading the conversation…/)
 assert.doesNotMatch(threadViewerSource, /Opening \{opening/)

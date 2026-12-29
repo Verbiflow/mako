@@ -29,6 +29,7 @@ import { layerOf } from "@mako/host/harnesses/mako-layer"
 import { MAKO_INSTRUCTIONS, startConversationMcp } from "@mako/host/tools/conversation-mcp"
 
 /** A listed tool's schema as far as its `clientKey` field's words. */
+const WaitKeySchema = z.object({ clientKey: z.string().min(1) })
 const KeyedSchema = z.object({ properties: z.object({ clientKey: z.object({ description: z.string() }).optional() }).catchall(z.unknown()).optional() }).catchall(z.unknown())
 /** A listed tool's schema as far as its `rule` field's words. */
 const RuledSchema = z.object({ properties: z.object({ rule: z.object({ description: z.string() }).optional() }).catchall(z.unknown()).optional() }).catchall(z.unknown())
@@ -49,7 +50,7 @@ assert.ok(ORCHESTRATION_INSTRUCTIONS.length <= CLAUDE_INSTRUCTIONS_CUT, "mako mc
 // What must survive the cut, wherever it sits in the text.
 for (const rule of [
   "MAKO_NATIVE=1",
-  "After starting, end your turn: reports wake you.",
+  "After background starts, end your turn unless wake is never.",
   "`forward: true`",
   "`agents_move`",
   "call `agents_report`",
@@ -58,7 +59,7 @@ for (const rule of [
   "`scope: apexes`",
   "thread_move: ",
   "That's this Thread going on elsewhere, not new work for a Fin",
-  "end your turn: Mako wakes you",
+  "End your turn if armed.",
   "`decides`",
   // #827's reporting rules: what's ready for review or waits on someone is a result, and a turn ending on progress is one.
   "Ready for review, or waiting on your lead or the person, is done with an `action`, never progress",
@@ -77,7 +78,7 @@ for (const rule of ["call `agents_report`", "Separate pieces of work start in on
 
 // Each fact once: the routes are the primer's, the follow-up rule the Fin's brief's and agents_report's.
 const primer = primerText({ role: "thread", noRecipe: false, computer: true })
-for (const route of ["worktree_move", "pull_request_open", "never a server started by hand", "recipe_save", "port_holder", "Prefer show", "Prefer thread_search"]) {
+for (const route of ["memory_recall", "MEMORY.md", "remove just that ## section", "worktree_move", "pull_request_open", "never a server started by hand", "recipe_save", "port_holder", "Prefer show", "Prefer thread_search"]) {
   assert.ok(primer.includes(route), `the primer says ${route}`)
   assert.equal(MAKO_INSTRUCTIONS.includes(route), false, `the server's instructions don't repeat ${route}`)
 }
@@ -208,7 +209,8 @@ for (const rule of ["thread_move: ", "Their words:", "MAKO_NATIVE=1"]) assert.ok
 assert.equal(serverTailBlock(CLAUDE_INSTRUCTIONS_CUT), undefined, "nothing is past a cut the text fits")
 
 // Over HTTP, as the harnesses connect: the plain URL serves the instructions, Codex's serves none.
-const door = { invoke: async () => ({}), caller: () => ({ kind: "person" as const }), filled: () => ({}) }
+const handed: unknown[] = []
+const door = { invoke: async (_channel: string, args: unknown[]) => { handed.push(args[1]); return {} }, caller: () => ({ kind: "person" as const }), filled: () => ({}) }
 let active = true
 let calls = 0
 const servers = await startConversationMcp({ authorizeAgent() { if (!active) throw new Error("No active turn") } }, async () => ({ content: [] }), [
@@ -265,11 +267,53 @@ try {
   const leanKeys = lean.flatMap((tool) => KeyedSchema.parse(tool.inputSchema).properties?.clientKey ? [tool.name] : [])
   assert.ok(leanKeys.includes("agents_send") && leanKeys.includes("agents_start"), "the lean listing says what clientKey is")
   assert.ok(lean.some((tool) => tool.name === "memory_save" && RuledSchema.parse(tool.inputSchema).properties?.rule), "and what memory_save's rule is")
+  const startWords = lean.find((tool) => tool.name === "agents_start")?.description ?? ""
+  assert.match(startWords, /Omit place for automatic placement.*place: "here" for this host.*"device:<name>" for a named device.*"cloud" for cloud/)
+  assert.match(startWords, /Continue on an inline result/)
   assert.match(lean.find((tool) => tool.name === "wait")?.description ?? "", /requires a description/i)
   assert.match(lean.find((tool) => tool.name === "mcp")?.description ?? "", /secret names only/i)
   assert.match(JSON.stringify(lean.find((tool) => tool.name === "settings")?.inputSchema), /hot-days/)
   const unkept = lean.map((tool) => ({ ...tool.inputSchema, properties: Object.fromEntries(Object.entries(tool.inputSchema.properties ?? {}).filter(([name]) => !KEPT_FIELD_WORDS.has(name))) }))
   assert.equal(JSON.stringify(unkept).includes("\"description\":\""), false, "and describes no other field")
+  assert.match(grokSees, /End your turn if armed or asked. Otherwise continue/)
+  for (const url of [grant.makoUrl!, withoutFieldWords(grant.makoUrl!)]) {
+    const client = new Client({ name: "wait-inputs", version: "1" })
+    await client.connect(new StreamableHTTPClientTransport(new URL(url), { requestInit: { headers: { Authorization: `Bearer ${grant.token}` } } }))
+    try {
+      handed.length = 0
+      const start = { description: "Run this project's tests" }
+      const invalid = async (name: string, args: Record<string, z.core.util.JSONType>, hint: RegExp) => {
+        const result = await client.callTool({ name, arguments: args })
+        assert.equal(result.isError, true)
+        assert.match(JSON.stringify(result.content), hint)
+      }
+      await invalid("wait", { action: "cancel", on: [{ fin: "worker" }], seconds: 1 }, /cancel.*on/)
+      await invalid("wait", { action: "list", at: "now" }, /list.*at/)
+      await invalid("wait", { action: "hold", returnWhen: "all" }, /hold.*returnWhen/)
+      await invalid("wait", { on: [{ run: "marker" }] }, /description/)
+      await invalid("wait", { ...start, seconds: 30, run: "npm test" }, /Unrecognized key.*run/)
+      await invalid("wait", { ...start, on: [{ fin: "worker", run: "npm test" }] }, /one event per object/)
+      await invalid("wait", { ...start, on: [{ run: "npm test", place: "studio" }] }, /place.*on\[0\]/)
+      await invalid("wait", { ...start, on: [{ command: "npm test" }] }, /run.*device/)
+      await invalid("thread_move", { to: "cloud", place: "studio", clientKey: "move" }, /place/)
+      await invalid("thread_move", { to: "cloud", device: "studio", clientKey: "move" }, /omit device/)
+      assert.deepEqual(handed, [], "ambiguous commands and destinations never reach the host")
+      const valid = [
+        { ...start, on: [{ run: "npm test", device: "studio", cwd: "." }, { fin: "worker" }], returnWhen: "all", clientKey: "tests" },
+        { action: "hold", on: [{ fin: "worker" }], after: 2 },
+        { action: "list" },
+        { action: "cancel" },
+      ]
+      for (const args of valid) await client.callTool({ name: "wait", arguments: args })
+      assert.deepEqual(handed, valid, "all wait modes keep their arguments")
+      const keyless = { ...start, on: [{ run: "marker" }] }
+      for (let i = 0; i < 2; i++) await client.callTool({ name: "wait", arguments: keyless })
+      const keys = handed.slice(-2).map((args) => WaitKeySchema.parse(args).clientKey)
+      assert.notEqual(keys[0], keys[1], "transport retries keep a key, separate legacy calls stay separate")
+    } finally {
+      await client.close()
+    }
+  }
   const agyServers = acpLayer("antigravity", antigravityAcp.layer, antigravityAcp.nativeRouting).apply(layerOf({ conversationTools: tools }), "c").servers
   const agyMako = agyServers.find((server) => server.name === MAKO_THREAD_SERVER)
   assert.equal(agyMako && "url" in agyMako ? agyMako.url : undefined, withoutFieldWords(tools.makoUrl), "agy, which keeps what fits its tool budget, is served mako lean")

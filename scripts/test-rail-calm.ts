@@ -3,12 +3,14 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { repoAvatar } from "@mako/host/git/github"
+import { finDisclosure } from "@/components/rail/fin-disclosure"
 import { finNeedsYou, moreFoldersWords, purposeWords, RAIL_GROUPING_WORDS, railIssueCount, threadRowTip, titleTone, type ThreadRowTip } from "@/lib/rail-marks"
 import { githubOwner } from "@/state/repo-avatars"
 import { orderByHand, placeProject, placedByHand, projectOrderStore, UNPLACED } from "@/state/project-order"
-import { clearPicked, pickRange, railSelectionStore, togglePicked, type PickedRow } from "@/state/rail-selection"
+import { indexPage } from "@/state/thread-index"
+import { archivePicked, offerPick, clearPicked, pickRange, railSelectionStore, togglePicked, type PickedRow } from "@/state/rail-selection"
 import { checklistShown, phoneLinked, putSetupChecklistAway, setupSteps, showSetupChecklist, toggleSetupChecklist } from "@/state/setup-checklist"
-import { failedAutomationRuns } from "@/state/automations"
+import { failedAutomationRuns, unreadAutomation } from "@/state/automations"
 import { railTopRows } from "@/lib/rail-top-rows"
 import { prefsStore, setRailNav, toggleApexOpen } from "@/state/prefs"
 import { threadMarkState } from "@/lib/live-mark-state"
@@ -17,7 +19,7 @@ import { HANDLE_ALPHABET, HANDLE_LENGTH, handleCode, threadCode } from "@mako/ho
 import { codeOfThread, handleOfThread, handleSearchKey } from "@/lib/thread-handle"
 import { fuzzy } from "@/lib/fuzzy"
 import { JUMP_HINT_MS, jumpHintsStart, jumpRow } from "@/components/rail/rail-keys"
-import { applyThreadMarks, foldedAsDone, markedUnread, markThreads, readThreadMark, setWorkStatus, threadMarksStore } from "@/state/thread-marks"
+import { applyThreadMarks, loadThreadMarks, splitDone, markedUnread, markThreads, readThreadMark, setWorkStatus, threadMarksStore } from "@/state/thread-marks"
 
 /**
  * The calm rail's rules that hold without a window (project icons are `test-project-icons.ts`'s): a row's title tone, the GitHub owner a
@@ -27,6 +29,11 @@ import { applyThreadMarks, foldedAsDone, markedUnread, markThreads, readThreadMa
  * a handle typed after `@`, ⌘1–9, Status, Mark as unread and Done folding, Finish setting up, an Apex's hung Fins, and
  * a dragged order sent to the account.
  */
+
+assert.equal(finDisclosure(true, false, true), "menu", "a project Thread with Fins leaves no leading slot")
+assert.equal(finDisclosure(true, false, false), undefined, "a plain Thread has no fold action")
+assert.equal(finDisclosure(true, true, true), "mark", "a project Apex keeps its avatar")
+assert.equal(finDisclosure(false, false, true), "mark", "top-level rows still fold from the project tile")
 
 // A title's tone: lit, then what needs the person or waits to be read, then Done faded, then quiet.
 assert.equal(titleTone(true, { kind: "needs-permission", since: 0 }), "font-medium text-foreground")
@@ -91,6 +98,43 @@ clearPicked()
 pickRange(rows[2]!, rows)
 assert.deepEqual(railSelectionStore.get().picked.map((row) => row.key), ["r3"], "⇧ with nothing picked picks the one")
 clearPicked()
+
+const hide = offerPick(rows[0]!)
+togglePicked(rows[0]!)
+hide()
+await Promise.resolve()
+togglePicked(rows[1]!)
+assert.deepEqual(railSelectionStore.get().picked, [rows[1]], "a folded selection cannot join the next archive")
+clearPicked()
+
+// The second row looks idle. Only its owner knows a fired wait is still held.
+const inspected: string[] = []
+let archiveWrites = 0
+const unoffer = rows.slice(0, 2).map(offerPick)
+Object.assign(globalThis, { window: { mako: {
+  threadControls: async ({ id }: { id: string }) => {
+    inspected.push(id)
+    return { archiveBlocked: id === "r2" }
+  },
+  archiveThread: async () => { archiveWrites++ },
+} } })
+try {
+  togglePicked(rows[0]!)
+  togglePicked(rows[1]!)
+  await archivePicked()
+  assert.deepEqual(inspected, ["r1", "r2"])
+  assert.equal(archiveWrites, 0)
+  assert.deepEqual(railSelectionStore.get().picked, rows.slice(0, 2))
+} finally {
+  clearPicked()
+  unoffer.forEach(remove => remove())
+  Reflect.deleteProperty(globalThis, "window")
+}
+
+const hits = Array.from({ length: 51 }, (_, index) => ({ thread: String(index) }))
+const duplicates = new Set(hits.slice(0, 50).map(hit => hit.thread))
+assert.deepEqual(indexPage({ hits: hits.slice(0, 50), total: 51 }, duplicates, 50), { hits: [], more: true })
+assert.deepEqual(indexPage({ hits, total: 51 }, duplicates, 100), { hits: [hits[50]], more: false })
 
 // Get Mako on your phone: a browser session on a phone or a tablet.
 assert.equal(phoneLinked(undefined), false)
@@ -174,7 +218,7 @@ assert.equal(jumpRow(key("Digit0", { metaKey: true })), undefined)
 assert.equal(jumpRow(key("Digit2")), undefined, "a digit alone is typing")
 
 // The Thread menu's Status and Mark as unread, kept in the Thread store and shown at once; opening reads it again;
-// the host's word that work started ends a Done; Done for three days folds into "N done".
+// the host's word that work started ends a Done; Done immediately folds into "N done".
 await setWorkStatus("t-status", "in-review")
 assert.equal(threadMarksStore.get().byThread["t-status"]?.status, "in-review", "the row's Status")
 await markThreads(["t-unread"], { unread: true })
@@ -182,12 +226,17 @@ assert.equal(markedUnread("t-unread"), true, "marked unread")
 readThreadMark("t-unread")
 await Promise.resolve()
 assert.equal(markedUnread("t-unread"), false, "opening it reads it")
-const days = (n: number) => n * 24 * 3600_000
-applyThreadMarks([{ thread: "t-done", status: "done", statusAt: Date.now() - days(4), by: "person", unreadAt: null }])
-assert.equal(foldedAsDone(threadMarksStore.get().byThread["t-done"], Date.now()), true, "Done for three days folds")
+const searchRows = ["t-status", "t-done", "t-unread"]
+const searchResults = () => splitDone(searchRows, threadMarksStore.get().byThread, id => id)
+await setWorkStatus("t-done", "done")
+assert.deepEqual(searchResults(), { open: ["t-status", "t-unread"], done: ["t-done"] })
+await setWorkStatus("t-done", null)
+assert.deepEqual(searchResults(), { open: searchRows, done: [] }, "Reopen restores search order")
+applyThreadMarks([{ thread: "t-done", status: "done", statusAt: null, by: "pull", unreadAt: null }])
+assert.deepEqual(searchResults().done, ["t-done"], "a synced Done needs no local timestamp")
 applyThreadMarks([{ thread: "t-done", status: null, statusAt: null, by: null, unreadAt: null }])
 assert.equal(threadMarksStore.get().byThread["t-done"], undefined, "work starting in it brings it back, with no Status")
-assert.equal(foldedAsDone(threadMarksStore.get().byThread["t-done"], Date.now()), false)
+assert.deepEqual(searchResults().open, searchRows)
 
 // Finish setting up: five steps from real facts, the project's done once one is open; put away, the palette brings it
 // back open.
@@ -212,6 +261,49 @@ toggleApexOpen("apex-1")
 assert.deepEqual(prefsStore.get().openApexes, [], "← folds it again")
 assert.equal(finNeedsYou("Which group gets the build?"), "A Fin needs you: Which group gets the build?")
 
+const done = { thread: "boot", status: "done" as const, by: "person" as const, statusAt: 1, unreadAt: null }
+const cleared = { ...done, status: null, by: null, statusAt: null }
+const writes: Array<ReturnType<typeof Promise.withResolvers<typeof done | typeof cleared>>> = []
+Object.assign(globalThis, { window: { mako: {
+  threadMarks: async () => [],
+  markThread: () => {
+    const write = Promise.withResolvers<typeof done | typeof cleared>()
+    writes.push(write)
+    return write.promise
+  },
+} } })
+try {
+  const boot = loadThreadMarks()
+  applyThreadMarks([done])
+  applyThreadMarks([cleared])
+  await boot
+  assert.equal(threadMarksStore.get().byThread.boot, undefined, "Done then clear during initial load")
+  const first = setWorkStatus("boot", "done")
+  const second = setWorkStatus("boot", null)
+  writes[1]!.resolve(cleared)
+  await second
+  writes[0]!.resolve(done)
+  await first
+  assert.equal(threadMarksStore.get().byThread.boot, undefined, "an older reply cannot restore Done")
+  for (const reverse of [false, true]) {
+    const offset = writes.length
+    const complete = setWorkStatus("boot", "done")
+    const reopen = setWorkStatus("boot", null)
+    writes[offset + Number(reverse)]!.reject(new Error("refused"))
+    await (reverse ? reopen : complete)
+    writes[offset + Number(!reverse)]!.reject(new Error("refused"))
+    await (reverse ? complete : reopen)
+    assert.equal(threadMarksStore.get().byThread.boot, undefined, "two refusals restore the confirmed clear")
+  }
+  const failed = setWorkStatus("boot", "done")
+  applyThreadMarks([{ ...done, status: "in-review" }])
+  writes.at(-1)!.reject(new Error("refused"))
+  await failed
+  assert.equal(threadMarksStore.get().byThread.boot?.status, "in-review", "a late refusal cannot roll back an owner event")
+} finally {
+  Reflect.deleteProperty(globalThis, "window")
+}
+
 // A folder without a stable Session stays local.
 const sent: Array<[string, readonly string[]]> = []
 // The desktop bridge reduced to the one call a drop makes, with the order it sends.
@@ -225,3 +317,19 @@ try {
   projectOrderStore.set({ order: [] })
 }
 console.log("Calm rail checks clean: avatars, title tones, GitHub owners, project order, picking rows, phones, failed automations, top rows, tips, handles, ⌘ keys, marks, Finish setting up, Apex Fins")
+
+assert.equal(finDisclosure(false, true, true, true), "fixed", "Show Fins leaves the Apex avatar in place without a fold")
+assert.equal(finDisclosure(true, false, true, true), "fixed", "Show Fins never offers a menu fold")
+assert.equal(finDisclosure(false, false, false, true), undefined, "Show Fins leaves plain Threads alone")
+
+const finding = { status: "completed", notificationDelivery: "inbox", at: 300, noticeAt: 100, report: { decision: "notify", outcome: "findings", title: "Check the build", summary: "Review it.", at: 300 } } as const
+const grouped = { ...finding, report: { ...finding.report, items: ["One", "Two"] } }
+assert.equal(failedAutomationRuns({ projects: [{ automations: [{ lastRun: grouped }] }] }, 0), 1)
+assert.equal(unreadAutomation({ ...grouped, notificationDelivery: undefined }, 0), undefined)
+assert.equal(unreadAutomation({ ...grouped, notificationDelivery: "silent" }, 0), undefined)
+assert.equal(unreadAutomation(finding, 100), undefined, "a repeated finding stays read")
+assert.deepEqual(unreadAutomation(finding, 0), { kind: "finished", at: 100 })
+assert.equal(unreadAutomation({ ...finding, notificationDelivery: "silent", status: "failed" }, 0), undefined)
+assert.equal(unreadAutomation({ ...finding, report: { ...finding.report, decision: "silent" } }, 0), undefined)
+for (const outcome of ["changed", "no-findings"] as const)
+  assert.equal(unreadAutomation({ ...finding, report: { ...finding.report, outcome } }, 0), undefined)
