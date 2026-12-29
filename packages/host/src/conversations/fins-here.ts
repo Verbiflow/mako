@@ -214,6 +214,7 @@ export class FinsHere {
         // SAFETY: read by `mako:agents-list`'s own schema just above.
         return this.engine.list(caller, asked as AgentsListInput)
       case "mako:agents-read":
+        if ("select" in asked) return Promise.resolve({ refused: "unsupported", why: "Select reports on the owning host." } satisfies AgentRefused)
         // SAFETY: read by `mako:agents-read`'s own schema just above.
         return this.engine.read(caller, asked as AgentsReadInput)
       case "mako:agents-send":

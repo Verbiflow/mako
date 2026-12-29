@@ -1,8 +1,10 @@
 import assert from "node:assert/strict"
 import { mkdtempSync, rmSync } from "node:fs"
+import { mock } from "node:test"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { compactAnswer } from "@mako/host/conversations/agent-tool-compact"
+import { selectReports } from "@mako/host/conversations/select-reports"
 import { finTranscript } from "@mako/host/conversations/fin-transcript"
 import { readWithArtifacts } from "@mako/host/conversations/report-artifacts"
 import type { Entry } from "@mako/sessions/entries"
@@ -111,6 +113,29 @@ try {
     const outside = await world.agents.read(caller, { child: cache.child! })
     assert.ok("refused" in outside && !/tenant|(a{64})|(b{64})/.test(JSON.stringify(outside)), "another lead and its Fins read nothing of it")
   }
+  const stored = world.store.reportsOf(cache.child!)[0]!
+  const pair = { child: cache.child!, report: stored.id }
+  const input = { ...pair, select: { also: [{ child: slow.child!, report: stored.id }, { child: stranger.child!, report: stored.id }] } }
+  const batch = world.agents.selectReports(apex.caller, input)
+  assert.ok("results" in batch && "status" in batch.results[0]! && "refused" in batch.results[1]! && "refused" in batch.results[2]!)
+  for (const caller of [other.caller, world.caller(slow.conversation!)]) {
+    const unauthorized = world.agents.selectReports(caller, { ...pair, select: {} })
+    assert.ok("results" in unauthorized && "refused" in unauthorized.results[0]! && !JSON.stringify(unauthorized).includes("tenant"))
+  }
+  const edge = world.store.edges().of(pair.child)!
+  const remote = selectReports(input, () => ({ ...edge, placed: { target: { kind: "cloud", thread: "t-0123456789abcdef" } } }), {
+    reportOf: () => assert.fail("A placed Fin cannot be read from a local record"),
+  })
+  assert.ok("results" in remote && remote.results.every(row => "refused" in row && row.refused === "unsupported"))
+  const wide = selectReports({ ...pair, maxChars: 2048, select: { also: Array.from({ length: 7 }, () => pair) } }, () => edge, {
+    reportOf: () => ({ ...stored, summary: "界".repeat(3000) }),
+  })
+  assert.ok("results" in wide && wide.nextIndex === wide.results.length && wide.results.length > 0 && Buffer.byteLength(JSON.stringify(wide)) < 24100)
+  let revision = 0
+  const version = mock.method(world.store, "version", () => String(++revision))
+  const stale = world.agents.selectReports(apex.caller, input)
+  version.mock.restore()
+  assert.ok("refused" in stale && stale.refused === "stale-owner" && !JSON.stringify(stale).includes("tenant"))
   const none = await world.agents.read(apex.caller, { child: "slow", view: "outcome" })
   assert.ok(!("refused" in none) && none.text.startsWith("No result yet. It is working"), `a Fin with no result says so: ${JSON.stringify(none)}`)
 

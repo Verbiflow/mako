@@ -1,19 +1,20 @@
 import { pendingReportAction, settleCall } from "../contracts/report-actions.js"
 import { hostLog } from "../base/host-log.js"
-import { APEX_DIGEST_FINS, LIST_ENDED_FOR_MS, type AgentsApexes, type AgentsShiver, type OtherApex, type AgentStrip, type ShiverMate, type AgentsListInput, type AgentsListed, type AgentsListResult, type AgentsStatusInput, type AgentsStatusResult, type AgentsReadInput, type AgentsReadResult, type ThreadSpend, type FrontDoorChild, LEGACY_SHIVER_SCOPE } from "../contracts/agent-tools.js"
+import { APEX_DIGEST_FINS, LIST_ENDED_FOR_MS, type AgentsApexes, type AgentsShiver, type OtherApex, type AgentStrip, type ShiverMate, type AgentsListInput, type AgentsListed, type AgentsListResult, type AgentsStatusInput, type AgentsStatusResult, type AgentsReadCall, type ReportSelection, type AgentsReadInput, type AgentsReadResult, type ThreadSpend, type FrontDoorChild, LEGACY_SHIVER_SCOPE } from "../contracts/agent-tools.js"
 import { errorMessage } from "../base/error-message.js"
 import { ruleWords, decisionOn, decisionWords, waitingStateWords, waitingWords, type ChildRole, reportPhase, reportWord, FIN_WORD, type AgentCaller, type AgentRefused, type ChildState, queuedWords, type Report, type ThreadParent, closedFinished } from "../contracts/agents.js"
 import { CHILD_GROUPS, childGroup, childLine, rollup } from "../contracts/children.js"
 import type { BillingRoute, HarnessStanding } from "../contracts/account-usage.js"
 import { conversationBuckets, harnessRow, spendByRole, spendOf, statusAnswer, threadSpendOf, type SpendBucket, type StatusFinFacts, type TreeThreadSpend } from "./agent-status.js"
 import { finTuningLine } from "../contracts/fin-tuning.js"
-import { ThreadIdSchema } from "../contracts/thread-identity.js"
+import { SessionIdSchema, ThreadIdSchema } from "../contracts/thread-identity.js"
 import { threadHandle } from "../contracts/thread-handles.js"
 import type { PendingActionThreads, ThreadStore } from "../threads/index.js"
 import { type AgentRuns, lastStep } from "./agent-runs.js"
 import { foldList, foldShiver } from "./agent-list-fold.js"
 import type { FinChanges, ChangeFacts } from "./fin-changes.js"
 import { readWithArtifacts, reportedArtifacts } from "./report-artifacts.js"
+import { selectReports } from "./select-reports.js"
 import { finTranscript } from "./fin-transcript.js"
 import { firstParagraph } from "./agent-wakes.js"
 import { noteLine } from "./agent-tool-compact.js"
@@ -46,6 +47,8 @@ import type { FrontDoor } from "./front-door.js"
 const READ_ENTRIES = 120
 
 const READ_CHARS = 8_000
+// Fit all 16,000 summary characters with room for the heading, a question and evidence.
+const REPORT_CHARS = 24_000
 
 /** A cloud Fin last known working whose machine a passive look found asleep, as `agents_list` and `agents_status` say it. */
 const CLOUD_FIN_ASLEEP = "Its cloud machine is asleep, so it runs no turn now. It was last known working, and it's asked how it stands once its machine is heard awake. A message wakes it."
@@ -468,6 +471,19 @@ export class FinViews {
     })
   }
 
+  selectReports(caller: AgentCaller, input: AgentsReadCall): ReportSelection {
+    if (caller.kind !== "agent") return { refused: "unsupported", why: "Select reports on the owning host." }
+    const apex = this.callers.apexOf(caller)
+    if ("refused" in apex) return apex
+    const store = this.store()!
+    const version = store.version()
+    const result = selectReports(input, child => this.callers.resolve(apex, child, true), store)
+    // No awaits between authorization and return. A second writer can still move a Thread.
+    if (this.stopped() || this.store() !== store || store.version(true) !== version)
+      return { refused: "stale-owner", why: "The store changed during selection. Read again on the current owner." }
+    return result
+  }
+
   async read(caller: AgentCaller, input: AgentsReadInput): Promise<AgentsReadResult> {
     const apex = this.callers.apexOf(caller)
     if ("refused" in apex) return apex
@@ -533,7 +549,10 @@ export class FinViews {
           after.generation !== owner.generation) return unknownFin(input.child)
       edge = current
     }
-    if (edge && input.search !== undefined) return this.searchFin(apex, edge, input)
+    if (edge && input.search !== undefined) {
+      const result = await this.searchFin(apex, edge, input)
+      return this.stillVisible(apex, edge, store) ? result : unknownFin(input.child)
+    }
     if (!edge) {
       const held = this.queue.heldNamed(apex, input.child)
       if (!held) return this.readSibling(apex, input) ?? unknownFin(input.child)
@@ -543,7 +562,8 @@ export class FinViews {
         text: queuedWords(state), next: "Read the named Fin for its exact report. To change a requirement, use agents_stop on the queued start, then agents_start with a fresh key." }
       return { child: held.placeholder.child, name: held.placeholder.name, state, text: `Queued, not started yet: ${queuedWords(state)}. It has nothing to read until it starts.` }
     }
-    const limit = Math.max(200, Math.min(input.maxChars ?? READ_CHARS, 64_000))
+    const fallback = saved || input.view === "transcript" ? READ_CHARS : REPORT_CHARS
+    const limit = Math.max(200, Math.min(input.maxChars ?? fallback, 64_000))
     if (!saved && edge.placed && !edge.placed.routed && (input.report !== undefined || input.afterAsk !== undefined || input.afterAction !== undefined)) return { refused: "unsupported", why: "Exact report reads and question paging for placed Fins need verified receiver capability. Read the specific report on the Fin's owning device." }
     const reports = this.store()!.reportsOf(edge.child)
     const selected = input.report !== undefined ? reports.find((report) => report.id === input.report) : undefined
@@ -567,6 +587,7 @@ export class FinViews {
     } else if (edge.placed) {
       // Its device reads it: its transcript is there, and so is how it stands now.
       const read = await this.placed.askPlace<Exclude<AgentsReadResult, AgentRefused>>(apex, edge, "mako:agents-read", { ...input, child: edge.child }, "read")
+      if (!this.stillVisible(apex, edge, store)) return unknownFin(input.child)
       if (!("refused" in read)) return read
       const missing = read.refused === "unknown-child" && edge.placed.target.kind === "cloud"
       if (read.refused !== "place-unavailable" && read.refused !== "unavailable" && !missing) return read
@@ -574,13 +595,15 @@ export class FinViews {
         unconfirmed = this.placed.missedStanding(edge, missing ? `The cloud owner did not recognize this Fin under its parent. Use agents_read with child ${edge.child} and view saved for the parent’s records.` : read.why).unconfirmed
       if (missing && (apex.away || !reports.length || input.view === "transcript"))
         return apex.away ? read : { ...read, why: `The owner has no parent record. Use agents_read with child ${edge.child} and view saved for the parent's own records.` }
-      away = `${unconfirmed ?? read.why}\nWhat it last reported to this device:`
+      unconfirmed ??= read.why
+      away = `${unconfirmed}\nWhat it last reported to this device:`
     }
     // Its outcome: the latest result it reported, without the progress after it or a transcript.
     const outcome = input.view === "outcome" && !selected ? [...reports].reverse().find((report) => report.status !== "progress") : undefined
-    const { text: local, artifacts } = input.view === "transcript" && !away ? { text: await this.transcript(edge) }
+    const { text: local, artifacts, report } = input.view === "transcript" && !away ? { text: await this.transcript(edge) }
       : input.view === "outcome" && !selected && !outcome ? { text: unconfirmed ? "No result has reached this device." : `No result yet. It is ${state.kind}${state.kind === "working" && state.step ? `: ${state.step}` : ""}.` }
       : this.reportText(edge, state, selected ?? outcome)
+    if (input.view === "transcript" && !away && !this.stillVisible(apex, edge, store)) return unknownFin(input.child)
     const text = saved ? [
       evidence ?? "The account could not verify the saved Session.",
       ...(selected ? [local] : []),
@@ -617,10 +640,23 @@ export class FinViews {
       ...(followUp && { followUp }),
       ...(asks.length && { pending: { asks, ...(pending.length > asks.length && { more: pending.length - asks.length, next: asks.at(-1)!.id }) } }),
       text: bounded.text,
+      ...(report && { ...(input.report === undefined && { report }), complete: !bounded.truncated && !away && !saved }),
       ...(bounded.truncated && { truncated: true as const }),
       ...(next && { next }),
       ...(input.view === "transcript" && !unconfirmed && { whole: `That's the last ${READ_ENTRIES} entries of its newest session at most. thread_read with thread: "${edge.child}" reads every turn of every harness it ran on, thread_search finds words in them, and export: true writes it to a file.` }),
     }
+  }
+
+  /** An owner or history reply can arrive after a move or a loss of access. */
+  private stillVisible(apex: Apex, edge: ThreadParent, store: ThreadStore): boolean {
+    if (this.stopped() || this.store() !== store) return false
+    if (!apex.away) {
+      const session = SessionIdSchema.safeParse(apex.session).data
+      if (!session || store.sessionPlacement(session)?.thread !== apex.thread || store.execution(session)?.state !== "here") return false
+    }
+    const current = this.callers.resolve(apex, edge.child, true)
+    return current?.op === edge.op && current.child === edge.child && current.parentSession === edge.parentSession &&
+      JSON.stringify(current.placed?.target) === JSON.stringify(edge.placed?.target)
   }
 
   /**
@@ -635,8 +671,8 @@ export class FinViews {
     const report = this.notes.resultOf(mate.child)
     const state = this.states.stateOf(mate)
     const text = report ? [report.summary, ...reportedArtifacts(report.artifacts ?? [])].join("\n") : `No result yet. It is ${state.kind}.`
-    const limit = Math.max(200, Math.min(input.maxChars ?? READ_CHARS, 64_000))
-    return { child: mate.child, name: mate.name, state, text: text.slice(0, limit), ...(text.length > limit && { truncated: true as const }) }
+    const limit = Math.max(200, Math.min(input.maxChars ?? REPORT_CHARS, 64_000))
+    return { child: mate.child, name: mate.name, state, text: text.slice(0, limit), complete: text.length <= limit, ...(text.length > limit && { truncated: true as const }) }
   }
 
   /**
@@ -738,7 +774,7 @@ export class FinViews {
     // Reserve the hashes until we know how much of the report the caller can see.
     const artifacts = latest.artifacts?.some(item => item.sha256) ? latest.artifacts : undefined
     if (!artifacts) lines.push(...reportedArtifacts(latest.artifacts ?? []))
-    return { text: lines.join("\n"), artifacts }
+    return { text: lines.join("\n"), artifacts, report: latest.id }
   }
 
   private async transcript(edge: ThreadParent): Promise<string> {

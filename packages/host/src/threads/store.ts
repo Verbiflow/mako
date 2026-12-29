@@ -1936,6 +1936,15 @@ export class ThreadStore {
     return kept
   }
 
+  /** Exact reads use the report index without decoding the rest of a Fin's history. */
+  reportOf(child: string, id: string): Report | undefined {
+    this.syncVersion()
+    const row = this.sql("SELECT record FROM thread_reports WHERE child_thread = ? AND id = ?").get(child, id)
+    if (!row) return undefined
+    const report = ReportSchema.safeParse(JSON.parse(RecordRowSchema.parse(row).record)).data
+    return report?.child === child && report.id === id ? report : undefined
+  }
+
   /** Whether a report of this id is kept. */
   hasReport(id: string): boolean {
     this.syncVersion()
@@ -2118,8 +2127,8 @@ export class ThreadStore {
   }
 
   /** Moves with every write to this store, this host's or another's, without reading a table. */
-  version(): string {
-    this.syncVersion()
+  version(fresh = false): string {
+    this.syncVersion(fresh)
     // Connection's own counters: a snapshot reopened on a newer file starts them again, so the reopening has to count.
     return `${this.reopened}:${this.dataVersion}:${TotalChangesSchema.parse(this.sql("SELECT total_changes() AS count").get()).count}`
   }

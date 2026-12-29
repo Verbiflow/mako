@@ -442,6 +442,8 @@ async function retainedQuestionCapability(): Promise<void> {
     await until("the retained question on the Apex's device", () => mac.world.store.openReportAsks(fin.child!).some((ask) => ask.id === report.id))
     const calls = () => cloud.sent.filter((call) => ["mako:agents-read", "mako:agents-answer", "mako:agents-respond", "mako:agents-send"].includes(call.channel)).length
     let before = calls()
+    const local = mac.world.agents.selectReports(apex.caller, { child: fin.name, report: report.id, select: {} })
+    assert.ok("results" in local && local.results.every(row => "refused" in row && row.refused === "unsupported"))
     const exact = await mac.world.agents.read(apex.caller, { child: fin.name, report: report.id })
     assert.ok("refused" in exact && exact.refused === "unsupported")
     const page = await mac.world.agents.read(apex.caller, { child: fin.name, afterAsk: report.id })

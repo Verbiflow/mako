@@ -100,10 +100,12 @@ try {
 
   const inThread = new McpServer({ name: "mako", version: "1.0.0" }, { instructions: ORCHESTRATION_INSTRUCTIONS })
   const olderStart = hostCallSchema("mako:agents-start").def.items[1].omit({ requires: true }).strip()
+  const olderRead = hostCallSchema("mako:agents-read").def.items[1].omit({ select: true }).strip()
   let olderHost = false
   registerAgentTools(inThread, {
     invoke: async (channel, args) => {
-      const wire = olderHost && channel === "mako:agents-start" ? [args[0], olderStart.parse(args[1])] : args
+      const old = channel === "mako:agents-start" ? olderStart : channel === "mako:agents-read" ? olderRead : undefined
+      const wire = olderHost && old ? [args[0], old.parse(args[1])] : args
       return AgentAnswerSchema.parse(decodeRuntimeValue(await methods.invoke(channel, wire)))
     },
     caller: () => apex.caller,
@@ -214,6 +216,38 @@ try {
   const question = await world.agents.report(world.caller(first.conversation), { status: "done", artifacts, summary: "The review needs a decision.", question: "Route the review?", clientKey: "retained-question" })
   assert.ok(!("refused" in question), JSON.stringify(question))
   await world.agents.report(world.caller(first.conversation), { status: "progress", summary: "Additional review evidence.", clientKey: "quiet-progress" })
+  const long = await world.agents.report(world.caller(first.conversation), { status: "progress", summary: "a".repeat(15000) + "🧪hit hit", clientKey: "long" })
+  assert.ok(!("refused" in long))
+  const ref = { child: first.child, report: long.id }
+  olderHost = true
+  assert.equal((await call(thread, "agents_read", { ...ref, select: {} })).refused, "unsupported")
+  olderHost = false
+  const whole = await call(thread, "agents_read", { child: first.child })
+  assert.equal(whole.report, long.id)
+  assert.equal(whole.complete, true)
+  assert.ok(ReadSchema.parse(whole).text.endsWith("🧪hit hit"))
+  const select = async (args: Record<string, string | number>, maxChars = 8) => {
+    const input = { ...ref, select: args, maxChars }
+    const read = await call(thread, "agents_read", input)
+    assert.deepEqual(await call(stdio, "agents_read", input), read)
+    return z.object({ results: z.array(z.looseObject({ complete: z.boolean() })) }).parse(read).results[0]!
+  }
+  assert.equal((await select({ start: -7 })).text, "hit hit")
+  assert.equal((await select({ start: 15000 }, 2)).text, "🧪")
+  assert.equal((await select({ find: "absent" })).found, false)
+  const hit = await select({ find: "hit" }, 3)
+  assert.equal(hit.complete, false)
+  assert.equal(hit.next, 15006)
+  assert.equal((await select({ find: "hit", start: 15006 })).complete, true)
+  assert.equal((await select({ field: "note" })).missing, true)
+  assert.equal((await select({ field: "status" })).status, "progress")
+  const batch = await call(thread, "agents_read", { ...ref, select: { field: "question", also: [{ child: first.child, report: question.id }, ref, { child: "unknown", report: long.id }] } })
+  const rows = z.object({ results: z.array(z.record(z.string(), z.json())) }).parse(batch).results
+  assert.deepEqual(rows[0], rows[2])
+  assert.equal(rows[1]?.text, "Route the review?")
+  assert.equal(rows[3]?.refused, "unknown-child")
+  assert.equal((await call(thread, "agents_read", { ...ref, view: "saved", select: {} })).refused, "conflict")
+  assert.equal((await call(thread, "agents_read", { ...ref, select: { also: Array(8).fill(ref) } })).refused, "conflict")
   const exact = await call(thread, "agents_read", { child: "sidebar", report: question.id })
   assert.match(ReadSchema.parse(exact).text, /The review needs a decision/)
   assert.ok(ReadSchema.parse(exact).text.includes(`file: /tmp/review.md (Review notes) · reported SHA-256 ${sha256}`))

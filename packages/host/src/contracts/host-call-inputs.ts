@@ -1277,6 +1277,24 @@ const inputs = {
     z.tuple([
       sharedInput1(),
       z.object({
+        select: z
+          .object({
+            field: z
+              .union([
+                z.literal("action"),
+                z.literal("summary"),
+                z.literal("status"),
+                z.literal("question"),
+                z.literal("note"),
+              ])
+              .optional(),
+            find: z.string().optional(),
+            start: z.number().optional(),
+            also: z
+              .array(z.object({ child: z.string(), report: z.string() }))
+              .optional(),
+          })
+          .optional(),
         child: z.string(),
         view: z
           .union([

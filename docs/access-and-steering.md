@@ -841,6 +841,25 @@ says why. The original caller and role can page on that grant for up to 30 minut
 eight-list and two-million-character cache limit. For an expired cursor, use the file or refresh
 without `since`. Paging makes no host list call and never reads a path from the caller.
 
+A report read says whether the rendered text is `complete` and returns the stored `report` ID when the caller did not supply it.
+The default 24,000 characters fit a full 16,000-character summary plus its heading.
+A transcript or saved record still defaults to 8,000 characters.
+
+For an exact local field, use `agents_read` with `child`, `report` and
+`select: {field: "summary", start: -100}` for the last 100 UTF-16 units.
+A positive start is zero-based. `maxChars` bounds each window (2–2,048, default 256).
+`find` selects the first case-sensitive literal match at or after start. Continue with
+`start` set to `next` for the next match, or the next slice without a search.
+Here `complete` means no more matching starts or slices remain from the requested
+offset. A missing field, a miss and an inaccessible report are distinct.
+Other fields are `question`, `note`, `action` and `status`. Every result includes
+the original report status. For the same query on more local reports add up to seven
+`{child, report}` pairs in `select.also`. Results follow request order, including
+duplicates and refusals. If the 24 KB row budget fills, resubmit the remaining
+pairs beginning at `nextIndex` (zero-based, including the first pair).
+The host checks ownership each time. Use an ordinary read for placed Fins,
+current actions, questions and evidence. An original field cannot establish current custody.
+
 For the oldest pending action, call `agents_status` and pass `actions.oldest.agents_read` to `agents_read`.
 This works even when the latest changes push that action out of the reminder. For an overview by Fin,
 `agents_list` gives pending counts. For each Fin, `agents_read` returns questions and actions.

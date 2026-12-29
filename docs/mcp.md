@@ -563,6 +563,18 @@ counts the original text including that line. Read `overflow.file` for the
 complete text. If storage failed or the Thread has no scratch folder,
 `overflow.unkept` says why. No operation runs again to recover its answer.
 
+A scoped `agents_read`, `thread_read` or `thread_search` never creates an automatic overflow file.
+The grant is checked again before returning. Large report replies keep the report ID when
+available. Reduce `maxChars` or use `select` to read the original field. Explicit history
+exports still require their own authorization.
+
+For exploratory local logs, `app_logs` with `jsonl: true` leaves short replies inline.
+A successful reply over the limit replaces its usual preview and file with one local
+scratch file and a receipt giving its size and SHA-256. Each JSON line contains `line`
+(one-based) and `text` from the cleaned, scrubbed tail, including empty lines.
+Search that file on the same host. It describes only the returned lines, may disappear
+with scratch cleanup and grants no right to run a command or settle work.
+
 The object keeps outcomes and references first. Long explanations show
 their beginning and end. `overflow.counts` gives row counts, including
 pending stops, moves still in flight (`moving`) and unconfirmed children.

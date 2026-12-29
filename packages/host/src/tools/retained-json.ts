@@ -85,11 +85,11 @@ function summary(reply: Record<string, Json>, overflow: { chars: number; file?: 
   keep("refused", reply.refused)
   const { totals, examples } = batch(reply)
   keep("overflow", { ...overflow, ...totals })
-  for (const key of ["outcome", "status", "deduped", "delivery", "answered", "timedOut", "cursor", "what", "live", "cut", "truncated", "more"])
+  for (const key of ["outcome", "status", "deduped", "delivery", "answered", "timedOut", "cursor", "what", "live", "cut", "truncated", "complete", "more"])
     keep(key, reply[key])
   for (const key of ["unconfirmed", "unconfirmedWhy", "why", "error", "reason", "next", "fix", "note"])
     if (reply[key] !== undefined) keep(key, Message.safeParse(reply[key]).data)
-  for (const key of ["id", "child", "name", "request", "ask", "questionRef", "proposal", "expiresAt", "wait", "move", "path", "artifact", "whole"])
+  for (const key of ["id", "child", "report", "name", "request", "ask", "questionRef", "proposal", "expiresAt", "wait", "move", "path", "artifact", "whole"])
     keep(key, reply[key])
 
   if (reply.state && !Array.isArray(reply.state) && !keep("state", reply.state)) keep("state", State.safeParse(reply.state).data)
@@ -119,6 +119,7 @@ export async function retainMakoReply(text: string, folder: string | undefined, 
   const reply = structured && text.startsWith("{", prefix.length) ? parseBody(text.slice(prefix.length)) : undefined
   if (!reply || (prefix && prefix !== `refused: ${reply.refused}\n`)) return retainText(text, folder, tool)
 
+  if (tool === "agents_read") return summary({ ...reply, truncated: true, complete: false }, { chars: text.length, unkept: "Scoped read. Use select for local report fields or reduce maxChars." }, prefix)
   const saved = await saveOutput(text, folder, tool)
   const overflow = "file" in saved ? saved : { unkept: diagnostic(saved.unkept) }
   return summary(reply, { chars: text.length, ...overflow }, prefix)

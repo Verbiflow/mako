@@ -16,7 +16,7 @@ import { MAKO_SERVER_INSTRUCTIONS } from "../contracts/primer.js"
 import { FIELD_WORDS_PARAM, INSTRUCTIONS_PARAM } from "../contracts/mcp-reach.js"
 import { hostLog } from "../base/host-log.js"
 import { compactToolLists } from "./compact-schema.js"
-import { fitsReply, retainText } from "../base/retained-output.js"
+import { fitsReply, retainLogLines, retainText } from "../base/retained-output.js"
 import { retainMakoReply } from "./retained-json.js"
 import type { HandedStdio, McpProxy } from "./mcp-proxy.js"
 import { OAUTH_CALLBACK_PATH } from "./mcp-oauth.js"
@@ -505,6 +505,7 @@ export async function startConversationMcp(
 const CallContent = z.object({ isError: z.boolean().optional(), content: z.array(z.json()) })
 const CallAnswer = CallContent.catchall(z.json())
 const TextContent = z.lazy(() => z.object({ type: z.literal("text"), text: z.string() }).catchall(z.json()))
+const LogReceipt = z.lazy(() => z.object({ params: z.object({ arguments: z.object({ jsonl: z.literal(true) }) }) }))
 const ToolCall = z.lazy(() => z.object({ method: z.literal("tools/call"), params: z.object({ name: z.string() }) }))
 
 /**
@@ -512,13 +513,14 @@ const ToolCall = z.lazy(() => z.object({ method: z.literal("tools/call"), params
  * by a JSON receipt or a text excerpt with the file's path, so no answer of Mako's floods an agent's context or meets a
  * harness's own cap on a tool result, which cuts blindly. Run logs are scrubbed before retention, even when they fit.
  */
-async function retainedContent(content: readonly JsonValue[], folder: string | undefined, tool: string, mako?: { failed: boolean }): Promise<JsonValue[] | undefined> {
+async function retainedContent(content: readonly JsonValue[], folder: string | undefined, tool: string, mako?: { failed: boolean; jsonl: boolean }): Promise<JsonValue[] | undefined> {
   const texts = content.map((block) => TextContent.safeParse(block).data)
   const run = ["app_logs", "app_check", "app_start", "recipe_publish"].includes(tool)
   if (!run && texts.every((text) => text === undefined || fitsReply(text.text))) return undefined
   return Promise.all(content.map(async (block, index) => {
     const text = texts[index]
     if (!text) return block
+    if (mako?.jsonl && !mako.failed) return { ...text, text: await retainLogLines(scrubRun(text.text), folder, runExcerpt) }
     if (run) return { ...text, text: await retainText(scrubRun(text.text), folder, tool, { excerpt: runExcerpt }) }
     if (fitsReply(text.text)) return block
     return { ...text, text: mako ? await retainMakoReply(text.text, folder, tool, mako.failed) : await retainText(text.text, folder, tool) }
@@ -545,8 +547,16 @@ function guardToolCalls(server: McpServer, authorize: () => string, folder: () =
       const call = ToolCall.safeParse(request)
       if (call.success) authorize()
       const result = await handler(request, extra)
-      const answer = call.success ? CallContent.safeParse(result) : undefined
-      const content = answer?.success && call.success ? await retainedContent(answer.data.content, folder(), call.data.params.name, { failed: answer.data.isError === true }) : undefined
+      if (!call.success) return result
+      const tool = call.data.params.name
+      // A history or report grant can go away. A copy on disk cannot.
+      const scoped = tool === "agents_read" || tool === "thread_read" || tool === "thread_search"
+      const logs = tool === "app_logs"
+      if (scoped || logs) authorize()
+      const answer = CallContent.safeParse(result)
+      const content = answer.success ? await retainedContent(answer.data.content, scoped ? undefined : folder(), tool,
+        { failed: answer.data.isError === true, jsonl: logs && LogReceipt.safeParse(request).success }) : undefined
+      if (content && (scoped || logs)) authorize()
       return content ? Object.assign(result, { content }) : result
     })
 }

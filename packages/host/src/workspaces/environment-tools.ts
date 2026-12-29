@@ -2922,6 +2922,7 @@ export function registerEnvironmentTools(server: McpServer, tools: EnvironmentTo
         check: z.enum(["quick", "full"]).optional(),
         step: z.string().min(1).max(32).optional().describe("One of the check's named steps, such as lint."),
         lines: z.number().int().min(1).max(1_000).default(100),
+        jsonl: z.boolean().optional().describe("For large replies, return a local scratch file of {line,text} rows to search. Only the requested log tail."),
       }).strict()
         .refine((input) => (input.process === undefined) !== (input.check === undefined), "Name a process or a check, not both")
         .refine((input) => input.step === undefined || input.check !== undefined, "A step belongs to a check: name the check too"),
