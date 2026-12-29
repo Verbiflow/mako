@@ -164,7 +164,7 @@ export interface SessionStore {
 
 const empty: Capabilities = { tools: [], commands: [], skills: [] }
 let workspaceGeneration = 0
-let openingWorkspace: { folder: string; elsewhere: string; owner: number; generation: number; done: Promise<void> } | undefined
+let openingWorkspace: { folder: string; elsewhere: string | undefined; owner: number | undefined; generation: number; done: Promise<void> } | undefined
 let gitRefreshGeneration = 0
 let readingGit: (() => boolean) | undefined
 
@@ -1533,6 +1533,10 @@ export const actions = {
     const pending = openingWorkspace
     if (pending && pending.generation === workspaceGeneration && pending.folder === folder &&
         pending.elsewhere === elsewhere && pending.owner === owner) return pending.done
+    // A repeated local focus can keep showing the current checkout while its watcher catches up.
+    const { meta, git } = store.get()
+    if (!elsewhere && !store.get().elsewhere && workspaceTransitionStore.get().kind === "ready" &&
+        folder === meta?.cwd && git?.cwd === folder) return actions.refreshGit("focus")
     const mine = ++workspaceGeneration
     const bind = async () => {
       const current = () => mine === workspaceGeneration && (!elsewhere || transcriptOwner(elsewhere).generation === owner)
@@ -1556,7 +1560,7 @@ export const actions = {
       void actions.refreshModels()
     }
     const done = bind()
-    if (elsewhere && owner !== undefined) openingWorkspace = { folder, elsewhere, owner, generation: mine, done }
+    openingWorkspace = { folder, elsewhere, owner, generation: mine, done }
     try { await done }
     finally { if (openingWorkspace?.generation === mine) openingWorkspace = undefined }
   },

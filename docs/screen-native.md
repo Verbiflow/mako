@@ -41,6 +41,9 @@ until no window shows that screen.
   asks again for missing shards (NACK) after 3 ms without one. A frame it can't finish by its deadline is dropped, not
   waited for. The deadline is twice the round trip plus 6 ms, between 10 and 80 ms. No frame waits more than 300 ms.
   A key frame is sent only when the viewer asks: at the start, after a loss it can't repair, or for a new window.
+- **Parity.** The sender shares a Reed-Solomon encoder for each pair of data and parity counts. Only the matrix
+  depends on those counts. Frame bytes stay with the stream. The viewer builds a decoder for each repair so its
+  cache of missing shard combinations goes away with the repair.
 - **Rate.** AIMD on the loss and delay the viewer reports. The pacer sends in bursts of 16 at 400 Mbit/s, so a large
   key frame doesn't overrun a Wi-Fi queue.
 - **Input** is sequenced, acknowledged and sent again until acknowledged. A click is never lost or replayed twice.
@@ -128,8 +131,10 @@ gateway to forward them unreliably. That's the relay's work, not mako-screen's.
   addon.
 - `npm run test:screen-native-rust`: the core's tests (wire, sealing, FEC, sessions, rate, input keys, H.264 parsing,
   the glass-to-glass matcher).
-- `mako-screen bench` is the per-stage check on one machine. `flip`, `watch` and `glass` are the two-machine benchmark
-  above.
+- `build/mako-screen bench --source pattern --fps 60 --seconds 4` measures a moving test picture over loopback,
+  including encode and decode. Add `--encoder synthetic --bitrate 40000000` to measure transport alone at a target
+  of 40 Mbit/s. Both modes leave the screen alone. Compare CPU for both ends, memory, capture to arrival and drops.
+  `flip`, `watch` and `glass` are the two-machine benchmark above.
 
 ## Not yet verified
 

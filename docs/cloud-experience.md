@@ -485,13 +485,16 @@ while it sleeps. So a Thread that keeps its artifacts copies what each turn made
 
 ## 10. Sharing a Thread
 
-A person shares a Thread with anyone by a link: they watch it live, read-only, with everything it made, until the
-person stops it (`@mako/protocol/shares`). Nobody signs in to watch, and nothing a viewer does reaches the Thread.
+A Thread link lets viewers follow messages, steps and saved results live until the owner stops sharing
+(`@mako/protocol/shares`). It gives no control over the Thread or the [device screen](screen-view.md).
 
-- **One action, the same words everywhere**: Share… in a Thread's menu on the desk, in a laptop's browser and on a
-  phone opens the same panel (`components/share`): one line saying what's shared, Create link (it copies the link too),
-  then Copy link and Stop sharing. A conversation has one live link; sharing it again gives the same one. Shares are
-  off until made, and offered on the desk once it's signed in to the account.
+- **Share Thread…** opens the same panel from the Thread menu on desktop, web and phone. The signed-in desktop
+  also offers Share in the live Thread header. In a browser, Copy private link copies the account's own Thread
+  address without changing access.
+- **Create link** copies the link too. Anyone with the link can watch without signing in unless the owner chooses
+  Only people you add. Send those people the link yourself. Each conversation has one live link. While editing
+  its audience, Save replaces Copy link until the change is saved or undone. If Mako cannot check the audience,
+  Try again reads the list without creating a share. A known link can still be stopped.
 - **What the viewer sees** (`web-client/share`, its own page and entry, `/s/<token>`): the desktop's transcript, as
   `AcpPanel` draws it, in a laptop's browser, and the phone's look on a phone, with new messages, steps and results as
   they come; what its turns made beside it (pictures and recordings shown, pages, files and the diff summary opened or

@@ -10,6 +10,14 @@ rename one independently. The worktree record identifies the checkout for action
 selected repository’s status names its current branch or detached commit. The merge command
 uses the recorded branch, so the window only offers that merge while the names agree.
 
+The composer shows no placeholder while the checkout is unknown or the local folder has no
+repository. The desk shares simultaneous opens for one folder and owner. Reopening the same
+local folder keeps the current selection and watcher while status refreshes. Changing folders
+drops that selection and the old watch. The window asks for status after the bind, so the host
+does not also start a read during the switch. Home, the disk root and the Chats container have
+no automatic checkout. Elsewhere a local marker check precedes Git discovery and still follows
+linked worktrees and parent repositories. A project can also contain repositories below it.
+
 A paired Session needs the owner’s status for this opening, even when another computer has
 the same folder path. A saved conversation or a failed read cannot supply a current branch.
 The checkout menu on a paired desk can copy the owner’s path and branch name. The composer

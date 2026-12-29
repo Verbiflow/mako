@@ -9,6 +9,8 @@ import { goalTokens } from "../contracts/live-goals.js"
 import { fastModel, listPrice } from "../contracts/model-prices.js"
 import { costOf } from "../contracts/own-prices.js"
 import type { TokenCounts } from "../contracts/providers-acp.js"
+import { localVerdict, quietEnough, quietHours, tidyEvidence, type Evidence } from "./tidy-evidence.js"
+export { quietHours } from "./tidy-evidence.js"
 
 const HOUR = 3_600_000
 const READ_LIMIT = 12
@@ -30,12 +32,6 @@ interface ReviewTarget {
   thread: string
   stamp: string
   activity: number
-}
-
-interface Evidence {
-  objective: string
-  latest: string
-  reply: string
 }
 
 interface ReviewModel {
@@ -86,16 +82,9 @@ export function tidyReviewer(sources: ReviewSources) {
       const asks = held.requests.filter(request => !request.actor || request.actor.kind === "person")
       if (!asks.length || asks.some(request => request.attachments.length)) return null
       const requests = asks.map(request => (request.displayText ?? request.text).trim())
-      const latest = requests.at(-1)!
-      const objective = [held.goal?.objective, ...requests.slice(0, -1)].filter(Boolean).join("\n") || latest
-      const reply = sources.reply(conversationId, last.id)?.trim()
-      return reply ? { objective, latest, reply } : null
+      return tidyEvidence(requests, sources.reply(conversationId, last.id), held.goal?.objective)
     },
   })
-}
-
-export function quietHours(days: number): number {
-  return Math.min(72, Math.max(6, days * 8))
 }
 
 const Review = z.lazy(() => z.object({
@@ -137,7 +126,7 @@ export async function reviewFinishedWork<T extends ReviewTarget>(input: ReviewIn
   }
   const calls = before.calls.filter(at => now - at < 24 * HOUR)
   const cutoff = now - quietHours(input.days) * HOUR
-  const targets = input.candidates().filter(row => row.activity > 0 && row.activity <= cutoff && previous(row) !== "checked")
+  const targets = input.candidates().filter(row => quietEnough(row.activity, cutoff) && previous(row) !== "checked")
   if (!targets.length) return
   // Give old work a turn even when new work becomes eligible faster than we can review it.
   targets.sort((a, b) => b.activity - a.activity || a.thread.localeCompare(b.thread))
@@ -183,12 +172,11 @@ export async function reviewFinishedWork<T extends ReviewTarget>(input: ReviewIn
       break
     }
     if (evidence === undefined) continue
-    if (!evidence || !evidence.objective || !evidence.latest || !evidence.reply ||
-      /\b(?:waiting for (?:your|approval)|still blocked|could not verify|not yet complete|tests? failed)\b/i.test(evidence.reply)) mark(row)
-    else if (evidence.latest !== evidence.objective && /^(?:that fixed it|this is complete|everything works now|that answers my question)[.!]?$/i.test(evidence.latest)) {
+    const result = localVerdict(evidence)
+    if (result === "confirmed") {
       mark(row)
       propose(row, 2)
-    } else if (Buffer.byteLength(JSON.stringify(evidence)) <= 7600) {
+    } else if (evidence && result === "uncertain") {
       batch.push({ target: row, evidence })
     } else mark(row)
   }

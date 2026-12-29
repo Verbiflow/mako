@@ -1301,14 +1301,14 @@
     "versions": {
       "PROTOCOL_VERSION": 38
     },
-    "sha256": "d92dfd1c17287846e315c94d067bd8512bfd46c2bcb69c3a90c660d9511aeb81",
+    "sha256": "d3d1f5ae949f454dbecf3d553416caa880b53fc38bbc69a5309b29c80cd3e397",
     "keys": {
       "daemon-wire:frames.answers.CatalogSyncStatusSchema": "0853f0d7d2475690",
       "daemon-wire:frames.answers.ChildTranscriptsSchema": "f6bc93031e00a15c",
       "daemon-wire:frames.answers.ColdOutcomeList": "b4df24fb1bb73f80",
-      "daemon-wire:frames.answers.CopyPageSchema": "dcc2d086d00daa5c",
+      "daemon-wire:frames.answers.CopyPageSchema": "6cad5b4cfa41e02c",
       "daemon-wire:frames.answers.EntryOriginalSchema": "4dbcf26f0a1837e0",
-      "daemon-wire:frames.answers.EntrySchema": "057eb18c7caa60fc",
+      "daemon-wire:frames.answers.EntrySchema": "e451521d03c6aae2",
       "daemon-wire:frames.answers.ForeignWritesSchema": "dd367ca6f95de978",
       "daemon-wire:frames.answers.HeldVerdictList": "4653e810ed5b5000",
       "daemon-wire:frames.answers.InstalledReadingSchema": "15c0035f2be53727",
@@ -1356,6 +1356,11 @@
       "daemon-wire:frames.requests.sync-scope": "9c783b29df6532b1",
       "daemon-wire:frames.requests.verify-held": "41ff8f43291ea1d9"
     },
-    "compatibleChanges": []
+    "compatibleChanges": [
+      {
+        "sha256": "d3d1f5ae949f454dbecf3d553416caa880b53fc38bbc69a5309b29c80cd3e397",
+        "reason": "Tool media adds only an optional pageDigest on a non-strict file object. Older readers ignore it and keep the entry digest. scripts/test-turn-media.ts reads both shapes."
+      }
+    ]
   }
 }

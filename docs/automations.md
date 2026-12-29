@@ -448,6 +448,22 @@ at most 8,000 bytes of evidence and 256 output tokens. Each device reserves at m
 including manual reviews and unsuccessful calls. Only fixed verdicts in the expected order and count can propose
 anything. Reports stay silent. The run keeps reported tokens and estimated cost when available.
 
+For a local backlog estimate, run `npx tsx scripts/tidy-dry-run.ts USER_ROOT DATA_ROOT` after building the
+workspace. Supply the folders containing `threads.sqlite` and `thread-index.sqlite`, respectively. The second
+also holds `conversations/`. Use canonical local paths. The command prints counts by first exclusion. Add
+`--private-list` only in a private terminal to include Thread IDs for manual review. Open each Thread by ID
+and verify current work, holds and the full request before deciding. A direct confirmation means the person's
+last request matches a confirmation phrase. Uncertain means the evidence would need judgment. Unavailable
+means the reader couldn't establish the evidence, including a journal with pending WAL data.
+
+The estimate uses independent immutable checkpoints, without WAL updates. It assumes seven days of retention
+(56 quiet hours), skips known decisions and reports whether the decision table exists. It considers only a
+single local journal per Thread, up to 256 journals, 32 explicitly personal requests and 64 trailing blocks
+per journal. It reads only request text and final text after the last tool for evaluation, with a 7,600-byte
+limit on each side. No host, provider, history writes, marks or cleanup are involved. Live activity, native
+queues, automation history, current ownership and unsaved changes cannot be verified this way. Neither
+the counts nor the IDs establish eligibility for Done or storage recovery.
+
 Turning Tidy off invalidates pending reviews on the device as soon as the switch changes here or syncs from
 another device. Turning it back on cannot revive a late result. A call already sent still counts against the
 budget and keeps its reported usage, even if it fails. It cannot publish a suggestion or a failure notice.

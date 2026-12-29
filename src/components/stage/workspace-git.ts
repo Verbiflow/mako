@@ -54,8 +54,8 @@ export function useCurrentCheckout(cwd?: string, device?: string) {
   if (!selected) {
     const unavailable = focus.off || held || failure || transition.kind === "failed"
     const empty = git && !git.root && !git.repositories?.length && !git.discoveryLimited
-    if (empty) return { message: device ? "No repository" : "No Git" }
-    return { message: git || unavailable ? "Git unavailable" : "Reading Git…" }
+    if (empty) return { message: device ? "No repository" : undefined }
+    return { message: git || unavailable ? "Git unavailable" : undefined }
   }
   const folder = worktree?.path ?? (selected.member ? selected.root : cwd ?? selected.root)
   const linked = Boolean(worktree || outside || focus.remoteWorktree)

@@ -145,7 +145,7 @@ export function RowMenu({ thread, open, anchor, onDismiss, onArchive, unread }: 
             ) : null}
             <button type="button" className="web-choice" onClick={() => void copyLink()}>
               <LinkIcon aria-hidden className="size-[18px] text-muted-foreground" />
-              Copy link
+              Copy private link
             </button>
             {conversation ? (
               <button
