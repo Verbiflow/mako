@@ -131,7 +131,7 @@ const bounded = new ProjectPeers(":memory:")
 try {
   const scope = { project: projectId, self: a.thread, members: new Map([[a.thread, "Tester"], [b.thread, "Builder"]]) }
   const progress = { ...message, kind: "progress" as const }
-  for (let key = 0; key < 4096; key++) {
+  for (let key = 0; key < 32; key++) {
     assert.equal(bounded.send(scope, { ...progress, clientKey: String(key) }), key ? "coalesced" : "stored")
   }
   assert.equal(bounded.send(scope, progress), "full")
