@@ -9,6 +9,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js"
 import type { Entry } from "@mako/sessions/entries"
+import { ToolDetailSchema } from "@mako/sessions/content"
 import { reduceLiveUpdates, type LiveUpdate } from "@mako/sessions/live-content"
 import { identifyTool } from "@mako/sessions/tool-identity"
 import { callMedia, MEDIA_META, mediaDetails, mediaFacts, mediaKind, SHOW_MEDIA_LINE, turnMedia } from "@mako/sessions/turn-media"
@@ -324,6 +325,9 @@ const original = savedCheck(firstSite, "site-one")
 const edited = savedCheck(changedSite, "site-two")
 assert.equal(original.digest, edited.digest)
 assert.notEqual(original.pageDigest, edited.pageDigest)
+assert.deepEqual(ToolDetailSchema.parse(firstSite), firstSite, "the daemon preserves the page identity")
+const oldShow = { type: "media", via: "show", files: [{ path: original.path, digest: original.digest }] }
+assert.deepEqual(ToolDetailSchema.parse(oldShow), oldShow, "a recorded show from before page hashes still reads")
 assert.equal(media.shownFile("conversation", original.path), null, "a bare path cannot choose a page version")
 await rm(join(site, "theme.css"))
 assert.equal((await showSite()).version, 3, "a missing import no longer rides along")

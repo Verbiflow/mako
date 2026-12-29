@@ -141,7 +141,7 @@ export async function intactPage(file: string, digest: string, pageDigest: strin
 /** Publish only the exact tree the call saw. Concurrent writers can reuse an intact winner. */
 export async function keepPage(page: string, size: number, root: string, expected?: string) {
   const entry = entryName(page)
-  const staging = join(root, PAGES_FOLDER, randomUUID() + ".tmp")
+  const staging = join(root, PAGES_FOLDER, `${randomUUID()}.tmp`)
   try {
     await mkdir(staging, { recursive: true, mode: 0o700 })
     const files = await capture(page, staging, entry, size)
