@@ -211,6 +211,7 @@ export function scheduleWords(cron: string, timezone: string, now = Date.now(), 
     const text = `On a custom schedule, ${preset.cron.trim()} ${zoneWords(timezone)}`
     return next ? { text, note: `Next ${whenAhead(next, now)}${same ? "" : " your time"}` } : { text }
   }
+  if (preset.kind === "sixHours") return { text: `Every 6 hours from ${clockWords(0, preset.minute)}${same ? "" : " " + zoneWords(timezone)}` }
   if (preset.kind === "hourly") {
     const minute = next === undefined || same ? preset.minute : wallAt(next, local).minute
     return { text: minute === 0 ? "Every hour, on the hour" : `Every hour at :${String(minute).padStart(2, "0")}` }

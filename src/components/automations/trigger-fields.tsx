@@ -325,10 +325,11 @@ export function ScheduleSentence({ cron, timezone, onChange }: { cron: string; t
       )
       break
     case "hourly":
+    case "sixHours":
       middle = (
         <>
           <span className={WORD}>at</span>
-          <select aria-label="Minute past the hour" className={cn(CHIP, "tabular")} value={preset.minute} onChange={(event) => write({ kind: "hourly", minute: Number(event.target.value) })}>
+          <select aria-label="Minute past the hour" className={cn(CHIP, "tabular")} value={preset.minute} onChange={(event) => write({ kind: preset.kind, minute: Number(event.target.value) })}>
             {[...new Set([...MINUTES_OF_HOUR, preset.minute])].sort((a, b) => a - b).map((minute) => (
               <option key={minute} value={minute}>
                 :{String(minute).padStart(2, "0")}

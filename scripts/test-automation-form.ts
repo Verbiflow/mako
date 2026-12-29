@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { z } from "zod"
-import { accessLoweredWords } from "@/lib/automation-words"
+import { accessLoweredWords, cronOf, presetOf } from "@/lib/automation-words"
 import { automationForm, clockWords, compareItems, createApprovalWords, durationWords, paragraphs, scheduleWords, secondsWords } from "@/lib/automation-form"
 
 /**
@@ -131,3 +131,5 @@ console.log("PASS: a create's card says whether approving turns it on, and when 
 
 const deliveryChange = automationForm(JSON_VALUE.parse({ ...AFTER, notificationDelivery: "desktop" }), JSON_VALUE.parse(AFTER), { harnessLabel, now: NOW, zone: LA })
 assert.ok(deliveryChange.sections.some(section => section.fields.some(field => field.label === "Notifications" && field.value === "Inbox and desktop" && field.mark !== "same")))
+assert.equal(cronOf(presetOf("23 */6 * * *")), "23 */6 * * *")
+assert.deepEqual(scheduleWords("23 */6 * * *", LA, NOW, LA), { text: `Every 6 hours from ${clockWords(0, 23)}` })

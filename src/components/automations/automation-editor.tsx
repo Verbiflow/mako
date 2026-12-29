@@ -380,12 +380,14 @@ export function AutomationEditor({ route }: { route: EditRoute }) {
           {draft.deviceTask ? (
             <>
               <Block title="On each device" help="Reviews finished work on this device. Nothing is marked Done until you approve it.">
-                <p className={HELP}>Each device runs its own schedule. Suggestions appear together for review.</p>
+                <p className={HELP}>Each device runs up to four checks a day. Suggestions appear together for review.</p>
               </Block>
               <Block title={FORM_SECTIONS.triggers}>
                 {draft.triggers.map((trigger, index) => trigger.kind === "schedule" ? (
                   <div key={index} className="flex flex-col gap-2 text-ui">
-                    <ScheduleSentence cron={trigger.cron} timezone={trigger.timezone} onChange={(cron, timezone) => set("triggers", draft.triggers.map((item, at) => index === at ? { ...trigger, cron, timezone } : item))} />
+                    <div data-trigger-index={index} className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1">
+                      <ScheduleSentence cron={trigger.cron} timezone={trigger.timezone} onChange={(cron, timezone) => set("triggers", draft.triggers.map((item, at) => index === at ? { ...trigger, cron, timezone } : item))} />
+                    </div>
                     <NextRuns cron={trigger.cron} timezone={trigger.timezone} />
                     <Problem field={`trigger:${index}`} text={triggerProblems[index]} />
                   </div>
