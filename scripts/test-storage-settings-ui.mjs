@@ -104,6 +104,7 @@ async function check() {
       window.mako.reclaimStorage = async (...args) => {
         removals.push(args)
         const report = await remove(...args)
+        if (args[0] === "approve") return report
         const latest = report.reclaims[0]
         const [set] = latest.removed
         const kept = { ...set, class: "keep", reviewedSet: false, parts: ["second"], bytes: set.bytes / 2, reason: "A turn needs this checkpoint." }
@@ -136,6 +137,10 @@ async function check() {
     assert.deepEqual(await evaluate("removals"), [["now", ["snapshots:fixture"]]])
     await until('document.querySelector("[data-storage-reclaims]").innerText.includes("1 checkpoint removed. 1 checkpoint left for review.")')
     assert.match(await evaluate('document.querySelector("[data-storage-reclaims]").innerText'), /Nothing matched the current preview/)
+    await press(page, "[data-packages] [role=checkbox]")
+    await press(page, "[data-packages] button", { text: "Review selection" })
+    await press(page, "[data-packages] button", { text: "Replace copies" })
+    assert.deepEqual(await evaluate("removals[1]"), ["approve", ["build-output:fixture"]])
     assert.equal(await evaluate('document.querySelectorAll("[data-storage-review] [role=checkbox]").length'), 0)
     await evaluate('document.querySelector("[data-storage-review]").style.width = ""')
     const period = `document.querySelector('[aria-label="Quiet period on this device"]')`

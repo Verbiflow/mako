@@ -139,9 +139,9 @@ export function StorageSection() {
     follow.current = setTimeout(() => settle("Mako's folders weren't measured", () => readStorage(false)), FOLLOW_MS)
     return () => clearTimeout(follow.current)
   }, [report, settle])
-  const remove = (ids: string[]) => {
+  const remove = (ids: string[], consent: "now" | "approve") => {
     setSubmitting(true)
-    void reclaimStorage("now", ids).then(
+    void reclaimStorage(consent, ids).then(
       next => { setReport(next); setFailure(null) },
       reason => setFailure(mend("Check what was removed", reason, "Read again", () => settle("Storage wasn't read", () => readStorage(false)))),
     ).finally(() => setSubmitting(false))

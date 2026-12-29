@@ -57,6 +57,7 @@ const ROWS: Row[] = [
   ["worktrees", "worktrees/makomono-f6c41fc1/host-loop-holds", "loop-holds", "makomono", 4.5, 45, "now", "Clean, pushed and quiet; its Thread finished or is archived, and a message makes it again."],
   ["worktrees", "worktrees/makomono-f6c41fc1/rail-fast-load", "rail-order-2", "makomono", 4.1, 60, "now", "Clean, pushed and quiet; its Thread finished or is archived, and a message makes it again."],
   ["snapshots", "Library/workspace-snapshots", "Rewind checkpoints in mako-backend", "mako-backend", 6.2, 200, "now", "Settled turns past the rewind budget, oldest first."],
+  ["build-output", "worktrees/example/node_modules/example/tool", "Desktop release", "example", 0.2, 200, "approve", "node_modules/example/tool"],
   ["snapshots", "Library/workspace-snapshots", "Rewind checkpoints in makomono", "makomono", 3.4, 30, "approve", "Settled turns; Rewind no longer reaches them once they go."],
   ["worktrees", "worktrees/makomono-f6c41fc1/mako-fin-move", "fin-move", "makomono", 3.0, 20, "keep", "Its current HEAD is not reachable from a fetched remote ref."],
   ["worktrees", "worktrees/makomono-f6c41fc1/web-fast-load", "web-fast-load", "makomono", 2.9, 3, "keep", "The checkout has uncommitted changes."],
@@ -68,6 +69,7 @@ function planItems(): ReclaimItem[] {
   return ROWS.map(([store, path, label, project, gb, hours, kind, reason], index) => ({
     id: `${store}:${USER_ROOT}/${path}:${index}`, store, path: `${USER_ROOT}/${path}`, label, ...project && { project },
     ...store !== "snapshots" && !path.includes("folder-") && { thread: `thread-${label}` },
+    ...(store === "build-output" && { id: "build-output:fixture", reviewedSet: true }),
     ...(store === "snapshots" && kind === "now" && { id: "snapshots:fixture", reviewedSet: true, parts: ["first", "second"] }),
     ...((index === 0 || index === 3) && { family: { thread: "release", title: "Mobile release" } }),
     ...(store !== "snapshots" && { measurement: { kind: "allocated" as const, at: Date.now() - 15 * 60_000, cached: index === 3 } }),

@@ -63,10 +63,15 @@ interface Group {
 /** Keep estimates out of measured totals. A family can include a mix of stores and protection reasons. */
 function groupPlan(plan: ReclaimPlan) {
   const groups = new Map<string, Group>()
+  const packages: ReclaimItem[] = []
   const ready: ReclaimItem[] = []
   for (const item of plan.items) {
     if (item.reviewedSet && item.store === "snapshots" && item.class === "now" && item.parts?.length && item.bytes !== null) {
       ready.push(item)
+      continue
+    }
+    if (item.reviewedSet && item.store === "build-output" && item.class === "approve" && item.bytes !== null) {
+      packages.push(item)
       continue
     }
     const thread = item.family?.thread ?? item.thread
@@ -85,7 +90,7 @@ function groupPlan(plan: ReclaimPlan) {
       group.logical = item.measurement.kind === "logical"
     }
   }
-  return { ready, groups: [...groups.values()].sort((a, b) => b.measured - a.measured || b.cached - a.cached || b.estimates - a.estimates) }
+  return { ready, packages, groups: [...groups.values()].sort((a, b) => b.measured - a.measured || b.cached - a.cached || b.estimates - a.estimates) }
 }
 
 function Family({ group }: { group: Group }) {
@@ -120,16 +125,16 @@ function Family({ group }: { group: Group }) {
   )
 }
 
-function Checkpoints({ items, onRemove }: { items: ReclaimItem[]; onRemove: (ids: string[]) => void }) {
+function Selection({ items, onRemove, packages = false }: { packages?: boolean; items: ReclaimItem[]; onRemove: (ids: string[], consent: "now" | "approve") => void }) {
   const [selected, setSelected] = useState<string[]>([])
   const [confirming, setConfirming] = useState(false)
   const [limit, setLimit] = useState(PAGE)
   const chosen = items.filter(item => selected.includes(item.id))
   const count = chosen.reduce((sum, item) => sum + (item.parts?.length ?? 0), 0)
   return (
-    <div data-checkpoints>
-      <h4 className="text-ui font-medium">Rewind checkpoints</h4>
-      <p className="mt-1 text-label text-muted-foreground">Choose sets to remove. Mako checks the budget and active turns again before removal.</p>
+    <div data-checkpoints={packages ? undefined : true} data-packages={packages || undefined}>
+      <h4 className="text-ui font-medium">{packages ? "Duplicate package files" : "Rewind checkpoints"}</h4>
+      <p className="mt-1 text-label text-muted-foreground">{packages ? "Choose matching files in Done checkouts. Each copy stays independently editable. Files may already share disk space." : "Choose sets to remove. Mako checks the budget and active turns again before removal."}</p>
       <ListCard>
         {items.slice(0, limit).map(item => (
           <ItemRow key={item.id} item={item} checked={selected.includes(item.id)} onCheck={() => {
@@ -141,13 +146,13 @@ function Checkpoints({ items, onRemove }: { items: ReclaimItem[]; onRemove: (ids
         {chosen.length ? (
           <ListCardRow className="flex flex-wrap items-center gap-2">
             <span className="flex-auto text-label text-muted-foreground" aria-live="polite">
-              {plural(count, "checkpoint")} · {formatBytes(chosen.reduce((sum, item) => sum + (item.bytes ?? 0), 0))} estimated
+              {packages ? plural(chosen.length, "file") : plural(count, "checkpoint")} · {formatBytes(chosen.reduce((sum, item) => sum + (item.bytes ?? 0), 0))} {packages ? "allocated" : "estimated"}
             </span>
             {confirming ? <>
-              <p className="w-full text-label text-foreground">Rewind will no longer reach these turns. This can’t be undone.</p>
+              <p className="w-full text-label text-foreground">{packages ? "Replace the selected files with identical copies that share disk space until edited?" : "Rewind will no longer reach these turns. This can’t be undone."}</p>
               <Action size="xs" onClick={() => setConfirming(false)}>Cancel</Action>
-              <Action size="xs" tone="tonal" className="text-negative" onClick={() => onRemove(chosen.map(item => item.id))}>
-                <Trash2Icon className="size-3" />Remove checkpoints
+              <Action size="xs" tone="tonal" className={packages ? undefined : "text-negative"} onClick={() => onRemove(chosen.map(item => item.id), packages ? "approve" : "now")}>
+                {packages ? "Replace copies" : <><Trash2Icon className="size-3" />Remove checkpoints</>}
               </Action>
             </> : <Action size="xs" tone="tonal" onClick={() => setConfirming(true)}>Review selection</Action>}
           </ListCardRow>
@@ -157,9 +162,9 @@ function Checkpoints({ items, onRemove }: { items: ReclaimItem[]; onRemove: (ids
   )
 }
 
-export function StorageReview({ plan, busy, onRemove }: { plan: ReclaimPlan; busy: boolean; onRemove: (ids: string[]) => void }) {
+export function StorageReview({ plan, busy, onRemove }: { plan: ReclaimPlan; busy: boolean; onRemove: (ids: string[], consent: "now" | "approve") => void }) {
   const [limit, setLimit] = useState(PAGE)
-  const { ready, groups } = useMemo(() => groupPlan(plan), [plan])
+  const { ready, groups, packages } = useMemo(() => groupPlan(plan), [plan])
   const device = useCloudAccount(({ account }) => account?.state.status === "signed-in" ? account.state.device.name : undefined)
   return (
     <div className="flex min-w-0 flex-col gap-4" data-storage-review>
@@ -169,7 +174,8 @@ export function StorageReview({ plan, busy, onRemove }: { plan: ReclaimPlan; bus
           Allocated space may include shared blocks. Logical sizes count file lengths. Cached sizes may be out of date. Removing files can free less space.
         </p>
       </div>
-      {!busy && ready.length ? <Checkpoints key={plan.at} items={ready} onRemove={onRemove} /> : null}
+      {!busy && ready.length ? <Selection key={"rewind" + plan.at} items={ready} onRemove={onRemove} /> : null}
+      {!busy && packages.length ? <Selection key={"packages" + plan.at} items={packages} onRemove={onRemove} packages /> : null}
       {groups.length ? <div>
         <h4 className="text-ui font-medium">Review only · {plural(groups.length, "group")}</h4>
         <p className="mt-1 text-label leading-relaxed text-muted-foreground">
@@ -193,6 +199,7 @@ function reclaimLine(outcome: ReclaimOutcome): string {
     return `Nothing matched the current preview ${when}. Choose Look again to review the available sets.`
   }
   const rows = [...outcome.removed, ...outcome.kept]
+  const packages = rows.length > 0 && rows.every(item => item.store === "build-output" && item.reviewedSet)
   const checkpoints = rows.length > 0 && rows.every(item => item.store === "snapshots" && item.parts?.length)
   const count = (items: ReclaimItem[]) => checkpoints
     ? plural(items.reduce((total, item) => total + (item.parts?.length ?? 0), 0), "checkpoint")
@@ -201,7 +208,7 @@ function reclaimLine(outcome: ReclaimOutcome): string {
     : outcome.freedBytes ? `Free space increased by ${formatBytes(outcome.freedBytes)}` : "No increase in free space"
   const kept = outcome.kept.length ? ` ${count(outcome.kept)} left for review. ${outcome.kept[0]!.reason}` : ""
   const unmatched = outcome.unmatched ? ` ${plural(outcome.unmatched, "selection")} no longer matched. Choose Look again.` : ""
-  return `${change} ${when}. ${count(outcome.removed)} removed.${kept}${unmatched}`
+  return `${change} ${when}. ${count(outcome.removed)} ${packages ? "replaced" : "removed"}.${kept}${unmatched}`
 }
 
 /** The latest removals, the person's and the low-disk pass's, newest first. */
