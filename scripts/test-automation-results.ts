@@ -21,3 +21,19 @@ assert.equal(resultText({ ...run, result: undefined }), "Two changes\nReview bot
 assert.doesNotMatch(resultFilename(run), /[/:]/)
 assert.notEqual(resultFilename(run), resultFilename(account))
 console.log("Run review compares available results across sources and exports only result text.")
+
+import { outputHistory, outputSource } from "../src/lib/automation-outputs"
+import type { AutomationOutput } from "@mako/host/contracts/automations"
+
+const file: AutomationOutput = { name: "Report", file: "report.html", series: "a".repeat(64), occurrence: run.occurrence, state: "kept", revision: 5, at: 200 }
+const older = { ...file, occurrence: "past", at: 100, revision: 2 }
+const history = outputHistory([{ ...run, outputs: [{ ...file, revision: undefined, state: "pending" }] }], [
+  file, { ...older, name: "Notes", revision: 4 }, { ...older, series: "b".repeat(64), revision: 3 }, older,
+])
+assert.deepEqual(history.byRun.get(run.occurrence), [{ output: file, previous: older }])
+assert.equal(history.other.length, 1)
+assert.equal(outputSource(new Uint8Array([255])), undefined)
+assert.equal(outputSource(new Uint8Array(131073)), undefined)
+assert.equal(outputSource(new Uint8Array(1001).fill(10)), undefined)
+assert.equal(outputSource(new TextEncoder().encode("<b>text</b>")), "<b>text</b>")
+console.log("Account revisions reconcile with local receipts and compare only within their named series.")
