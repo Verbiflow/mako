@@ -993,6 +993,7 @@ export interface NotebookReview {
   revision: number
   local?: string
   oversized?: boolean
+  localBytes?: number
   remote?: string
   draft?: string
   canPublish?: boolean

@@ -2,7 +2,7 @@ import { createHash, randomUUID } from "node:crypto"
 import { lstat, mkdir, rename, unlink } from "node:fs/promises"
 import { join } from "node:path"
 import { z } from "zod"
-import { NotebookChangeSchema, NotebookTextSchema, type NotebookAnswer, type NotebookChange } from "@mako/protocol/automation-notebooks"
+import { NOTEBOOK_BYTES, NotebookChangeSchema, NotebookTextSchema, type NotebookAnswer, type NotebookChange } from "@mako/protocol/automation-notebooks"
 import { withFileLock } from "../base/file-lock.js"
 import { publishFile } from "../base/published-files.js"
 import type { NotebookAction, NotebookReview } from "../contracts/automations.js"
@@ -30,6 +30,7 @@ const journalSchema = z.lazy(() => z.object({
 type Journal = z.infer<typeof journalSchema>
 type Target = { project: string; id: string; approved: string }
 const changed = "Open Notebook and review the latest versions before continuing."
+const tooLarge = "Keep the notebook within 64 KiB of UTF-8 text."
 const unavailable = "Reconnect to your account and open Notebook to check sync."
 const hash = (...parts: unknown[]) => createHash("sha256").update(JSON.stringify(parts)).digest("hex")
 
@@ -125,12 +126,14 @@ export class AutomationNotebooks {
       current()
       const proof = hash(key, owner, device, target.approved, held, remote.revision, local)
       const status = held?.draft !== undefined ? "conflict" : linked ? "synced" : held ? "detached" : "local"
+      const fits = NotebookTextSchema.safeParse(local).success
       if (action === "review") return {
         status, token: proof, revision: remote.revision,
-        ...(NotebookTextSchema.safeParse(local).success ? { local } : { oversized: true }),
+        ...(fits ? { local } : { oversized: true, localBytes: Buffer.byteLength(local) }),
         ...(remote.book && { remote: remote.book.text }), ...(held?.draft !== undefined && { draft: held.draft, canPublish: held.generation === remote.book?.generation }),
       }
       if (token !== proof) throw new Error(changed)
+      if (action === "import" && !fits) throw new Error(tooLarge)
       if (["empty", "import", "local", "join", "forget"].includes(action)) {
         await separate?.()
         current()
@@ -141,7 +144,7 @@ export class AutomationNotebooks {
       else if (action === "accept" && remote.book && held?.draft !== undefined) await opened.save(entry)
       else if (action === "publish" && remote.book && held?.draft !== undefined && held.generation === remote.book.generation) await opened.write(entry, held.draft)
       else if (action === "join" && remote.book && held?.draft === undefined) await opened.save(entry)
-      else if (!remote.book && (action === "empty" || action === "import")) await opened.write(entry, action === "empty" ? "" : NotebookTextSchema.parse(local))
+      else if (!remote.book && (action === "empty" || action === "import")) await opened.write(entry, action === "empty" ? "" : local)
       else throw new Error(changed)
       current()
       return { status: action === "local" ? "local" : action === "forget" ? "detached" : "synced", token: "", revision: remote.revision }
@@ -163,14 +166,16 @@ export class AutomationNotebooks {
       if (input.action === "memory_edit") {
         if (input.text === undefined || input.offset !== undefined) throw new Error("Supply text and a revision to edit.")
         const text = edit(remote.book.text, input.find, input.text)
-        if (!NotebookTextSchema.safeParse(text).success) throw new Error("Keep the notebook within 64 KiB of UTF-8 text.")
+        if (!NotebookTextSchema.safeParse(text).success) throw new Error(tooLarge)
         await verify?.()
         answer = await write(held, text)
       } else if (input.text !== undefined || input.find !== undefined) throw new Error("Read first, then use memory_edit.")
       if (answer.book?.generation !== held.generation) throw new Error(changed)
       await verify?.()
       current()
-      return { page: memoryPage(answer.book.text, offset, revision(answer.revision)), full: answer.book.text, current }
+      const page = memoryPage(answer.book.text, offset, revision(answer.revision))
+      page.remainingBytes = NOTEBOOK_BYTES - Buffer.byteLength(answer.book.text)
+      return { page, full: answer.book.text, current }
     })
   }
 }

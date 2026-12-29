@@ -50,8 +50,15 @@ try {
   let a = client("first")
   const b = client("second")
   await mkdir(join(root, "first", "memory-v1"), { recursive: true })
-  await writeFile(a.path, "😀".repeat(17000))
-  assert.equal((await a.review()).oversized, true)
+  const oversized = "😀".repeat(17000)
+  await writeFile(a.path, oversized)
+  const over = await a.review()
+  assert.equal(over.oversized, true)
+  assert.equal(over.local, undefined)
+  assert.equal(over.localBytes, Buffer.byteLength(oversized + "\ninline first"))
+  await assert.rejects(a.review("import", over.token), /64 KiB/)
+  assert.equal(writes, 0)
+  assert.equal(await readFile(a.path, "utf8"), oversized)
   const text = "x".repeat(8191) + "😀\r\n"
   await writeFile(a.path, text)
   const preview = await a.review()
@@ -64,6 +71,10 @@ try {
   await b.review("join", (await b.review()).token)
   const first = (await b.read())!.page
   assert.equal(first.next, 8191)
+  assert.equal(first.remainingBytes, 65536 - Buffer.byteLength(text + "\ninline first"))
+  await assert.rejects(b.append(first.revision, "😀".repeat(16384)), /64 KiB/)
+  assert.equal(writes, 1)
+  assert.equal((await b.read())!.page.revision, first.revision)
   assert.equal(first.text + (await b.read(first.revision, first.next))!.page.text, text + "\ninline first")
   assert.equal((await b.review()).local, "inline second")
   lost = true

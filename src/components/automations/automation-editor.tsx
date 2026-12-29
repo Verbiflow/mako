@@ -1,3 +1,4 @@
+import { AutomationNotebook } from "./automation-notebook"
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react"
 import { toast } from "sonner"
 import { ACTION_TOAST_MS } from "@/lib/toast-duration"
@@ -469,6 +470,12 @@ export function AutomationEditor({ route }: { route: EditRoute }) {
               <input aria-label="Output" className={cn(FIELD, "w-full")} placeholder="Each failure, its cause, and the pull request that fixes it" value={draft.output} onChange={(event) => set("output", event.target.value)} />
             </Labeled>
           </Block>
+
+          {existing && route.id && draft.id === route.id && (
+            <Block title="Notebook">
+              <AutomationNotebook project={route.project} id={route.id} fingerprint={existing.fingerprint} readOnly />
+            </Block>
+          )}
 
           <Block title={FORM_SECTIONS.triggers} help="Any of these starts a run. Run now always works, whatever's here.">
             <TriggerList triggers={draft.triggers} cloudRegistered={cloudRegistered} problems={triggerProblems} onChange={(next) => set("triggers", next)} />

@@ -260,6 +260,7 @@ await test("account notes require enrollment and reach only the active tool, nev
   const read = () => world.tool.act({ kind: "agent", session }, { action: "memory" })
   const page = await read()
   assert.ok("outcome" in page && page.outcome === "memory" && page.text === "only through the active tool")
+  assert.equal(page.remainingBytes, 65536 - Buffer.byteLength(page.text))
   await assert.rejects(world.automations.notebook(folder, "linked", approved, "local", (await review()).token), /Wait/)
   desktop = false
   assert.ok("refused" in await read())

@@ -198,6 +198,7 @@ export interface AutomationRunInput {
 }
 
 export interface AutomationMemoryPage {
+  remainingBytes?: number
   text: string
   revision: string
   next?: number

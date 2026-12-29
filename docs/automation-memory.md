@@ -67,7 +67,11 @@ approved definition and notebook generation. Changes require review. A device-on
 notebook. Tidy finished work has none either. Its decisions and evidence never come from this feature.
 Cloud runs and older builds cannot use account notebooks. Older builds keep working with local notes.
 
-Account text is limited to 64 KiB of UTF-8. Local files have no new size limit. A linked run needs a
+Account text is limited to 64 KiB (65,536 UTF-8 bytes). Review shows each copy’s byte count.
+In the editor, **Check notebook size** shows the saved automation’s counts without displaying its text or changing sync.
+An oversized local file stays intact. You can start empty or shorten it before importing.
+Account reads and edits report the space left in the whole notebook as `remainingBytes`.
+Local files have no new size limit. A linked run needs a
 fresh read and uses the same paged tool. Text it reads can reach the model and remain in Thread history.
 When offline or signed out, linked runs cannot fall back to device notes. Reconnect and refresh before
 editing or forgetting. After a concurrent edit, review both versions and choose which to keep.
