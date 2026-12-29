@@ -14,7 +14,7 @@ export interface ReviewRow extends TidyProposal {
   title: string
   device: string
   project?: string
-  offline: boolean
+  blocked?: string
 }
 
 type Decision = Parameters<typeof reviewTidy>[1]
@@ -67,7 +67,7 @@ function walk(event: KeyboardEvent<HTMLDivElement>) {
 
 function Review({ rows, decide, preview }: Props) {
   const [shown, setShown] = useState(rows)
-  const [picked, setPicked] = useState(() => new Set(rows.filter(row => !row.offline).map(row => row.id)))
+  const [picked, setPicked] = useState(() => new Set(rows.filter(row => !row.blocked).map(row => row.id)))
   const anchor = useRef<string | undefined>(undefined)
   const [busy, setBusy] = useState(false)
   const [message, setMessage] = useState("")
@@ -86,7 +86,7 @@ function Review({ rows, decide, preview }: Props) {
     return () => { active = false }
   }, [subjects, preview, result, revision])
 
-  const { checked, unchecked, stale, offline, added } = reviewSelection(shown, rows, picked)
+  const { checked, unchecked, stale, blocked, added } = reviewSelection(shown, rows, picked)
   const disabled = busy || !checked.length || !!message
   const all = !unchecked.length
 
@@ -120,12 +120,12 @@ function Review({ rows, decide, preview }: Props) {
           </div>
           <div className="min-h-24 overflow-y-auto overscroll-contain px-2" onKeyDown={walk}>
             {shown.map(row => {
-              const selected = !stale.has(row.id) && !offline.has(row.id) && picked.has(row.id)
+              const selected = !stale.has(row.id) && !blocked.has(row.id) && picked.has(row.id)
               const detail = data?.get(row.thread)
-              const blocked = offline.has(row.id) ? "Device offline · Pending" : stale.has(row.id) ? "Changed since review · Skipped" : undefined
+              const reason = blocked.get(row.id) ?? (stale.has(row.id) ? "Changed since review · Skipped" : undefined)
               return (
                 <div key={row.id} className="flex items-start hover:bg-fill-hover">
-                  <button type="button" role="checkbox" aria-label={row.title} aria-checked={selected} disabled={busy || !!blocked}
+                  <button type="button" role="checkbox" aria-label={row.title} aria-checked={selected} disabled={busy || !!reason}
                     className="flex size-10 shrink-0 items-center justify-center outline-offset-[-6px] disabled:opacity-40 pointer-coarse:size-11"
                     onClick={event => {
                       setPicked(toggleReview(shown, picked, row.id, event.shiftKey ? anchor.current : undefined))
@@ -139,7 +139,7 @@ function Review({ rows, decide, preview }: Props) {
                     <summary className="flex cursor-pointer list-none items-center gap-3 pt-2.5">
                       <span className="min-w-0 flex-1">
                         <span className="block truncate text-ui font-medium group-open:whitespace-normal group-open:wrap-anywhere">{row.title}</span>
-                        <span className="block truncate text-label text-muted-foreground group-open:whitespace-normal">{blocked ?? row.reason}</span>
+                        <span className="block truncate text-label text-muted-foreground group-open:whitespace-normal">{reason ?? row.reason}</span>
                       </span>
                       {detail?.eligible === false ? <ShieldIcon aria-label="Protected or unverified files" className="size-3.5 shrink-0 text-muted-foreground" /> : null}
                       <ChevronDownIcon className="size-3.5 shrink-0 text-faint group-open:rotate-180" />

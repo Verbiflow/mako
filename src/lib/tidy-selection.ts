@@ -4,14 +4,14 @@ interface Suggestion {
   id: string
   thread: string
   activity: number
-  offline?: boolean
+  blocked?: string
 }
 
 /** Only act on the revision the person saw, including when remembering unchecked rows. */
 export function reviewSelection<T extends Suggestion>(shown: readonly T[], current: readonly T[], picked: ReadonlySet<string>) {
   const live = new Map(current.map(row => [row.id, row]))
   const stale = new Set<string>()
-  const offline = new Set<string>()
+  const blocked = new Map<string, string>()
   const checked: T[] = []
   const unchecked: T[] = []
   for (const row of shown) {
@@ -21,18 +21,18 @@ export function reviewSelection<T extends Suggestion>(shown: readonly T[], curre
       continue
     }
     live.delete(row.id)
-    if (now.offline) {
-      offline.add(row.id)
+    if (now.blocked) {
+      blocked.set(row.id, now.blocked)
       continue
     }
-    if (row.offline) {
+    if (row.blocked) {
       stale.add(row.id)
       continue
     }
     if (picked.has(row.id)) checked.push(row)
     else unchecked.push(row)
   }
-  return { checked, unchecked, stale, offline, added: live.size }
+  return { checked, unchecked, stale, blocked, added: live.size }
 }
 
 export function toggleReview(order: readonly Suggestion[], picked: ReadonlySet<string>, id: string, anchor?: string) {

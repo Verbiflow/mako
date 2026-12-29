@@ -1064,12 +1064,19 @@ export function installMockBridge() {
   const approvals = new Map<string, string>()
   if (tidy !== null) {
     const names = ["Trace the webhook delay", "Update keyboard shortcuts", "Polish the export dialog"]
-    for (const [index, thread] of doneBuildsThreads().entries()) {
+    for (const [index, summary] of automationSummaries().slice(1, 4).entries()) {
+      const thread = summary.threadId!
+      summary.threadTitle = names[index]!
+      if (tidy === "offline" && index === 2) {
+        summary.elsewhere = "Studio"
+        summary.quietSince = Date.now()
+      }
+      boot.live.push(summary)
       titles.set(thread, { thread, title: names[index]!, source: "user" })
       const createdAt = Date.now() - index
       marks.set(thread, {
         thread, status: null, statusAt: null, by: null, unreadAt: null,
-        tidy: { thread, id: crypto.randomUUID(), createdAt, activity: createdAt - (index + 1) * 86_400_000, reason: TIDY_REASONS[index]! },
+        tidy: { thread, id: crypto.randomUUID(), createdAt, activity: summary.promptedAt ?? summary.createdAt, reason: TIDY_REASONS[index]! },
       })
     }
   }
