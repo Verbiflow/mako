@@ -300,16 +300,10 @@ export async function openConversationTools({ methods, deviceInventory, publicat
   const peers = project?.peers
   const mailbox = peers && new ProjectPeers(join(environment.dataRoot, "project-mail.sqlite"))
   if (mailbox) shell.stopping.register("project mail", () => mailbox.close())
-  function peerGrant(authorized: () => string) {
-    let conversation
-    try {
-      conversation = authorized()
-    } catch {
-      return
-    }
+  function peerGrant(conversation: string, listing = false) {
     if (!project || !peers || shell.stopping.signal.aborted ||
         apiRunOfConversation(conversation) || late.archivedHere?.(conversation) ||
-        sessionAccessTier(live.session(conversation)) !== "full") return
+        (!listing && sessionAccessTier(live.session(conversation)) !== "full")) return
     const owner = publicationOwner()
     if ("owner" in project.scope ? !owner || owner !== project.scope.owner : owner !== undefined) return
     const store = threads.store
@@ -331,11 +325,14 @@ export async function openConversationTools({ methods, deviceInventory, publicat
     }, conversationId, conversation === undefined ? undefined : late.conversations?.agents?.toolRole(conversation))] satisfies MakoTools[] : []),
     (server, authorized, conversation) => {
       if (!mailbox || !peers || !conversation) return
+      // Providers may list tools before the first turn. Only a call needs the active binding.
+      const grant = peerGrant(conversation, true)
+      if (!grant) return
       registerProjectPeers(server, mailbox, {
-        caller: () => peerGrant(authorized),
+        caller: () => peerGrant(authorized()),
         read: thread => opened.projectCoordination.read(thread),
         canContact: (from, to) => peers.includes(from) && peers.includes(to) && peers.canContact(from, to),
-      })
+      }, grant)
     },
     (server, conversationId) => registerThreadHistoryTools(server, history, conversationId),
     (server, conversationId) => registerShowTool(server, { media: turnMedia, cwd: (id) => live.session(id)?.cwd, thread: (id) => threads.store?.journalPlacement(id)?.thread }, conversationId),
@@ -386,7 +383,7 @@ export async function openConversationTools({ methods, deviceInventory, publicat
       }
       return sessionAccessTier(live.session(conversation)) === "full"
     })(),
-    peers && peerGrant(authorized),
+    peers && peerGrant(conversation, true),
     simulatorTools.lists(simulatorDoor(authorized, conversation)),
   ]))
   return { mcpProxy, workspaceMovers, turnMedia, lifecycle, archiveInCloud, machineArtifacts }

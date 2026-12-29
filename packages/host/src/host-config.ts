@@ -20,7 +20,16 @@ export interface HostConfig {
       includes(thread: string): boolean
       canContact(sender: string, recipient: string): boolean
     }
-    integration?: { queue: import("./git/index.js").IntegrationQueue; destination: string }
+    integration?: {
+      queue: import("./git/index.js").IntegrationQueue
+      destination: string
+      /** The trusted destination owner alone gets this capability. Omit it for a read-only mirror. */
+      dispatch?: {
+        worker: import("./git/index.js").IntegrationWorker
+        permits(threadId: string): boolean
+        connect(run: (threadId: string, action: "run" | "reconcile") => Promise<{ outcome: string; recorded: boolean }>, signal: AbortSignal): void
+      }
+    }
   }
   /**
    * One data directory per instance. The host's lock is per data directory

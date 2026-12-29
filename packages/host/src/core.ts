@@ -14,7 +14,7 @@ import { watchTree, watchOutsideGitDir } from "./workspaces/index.js"
 import type { ThreadRef } from "@mako/sessions"
 import { unreadCounts } from "@mako/sessions/unread-index"
 import { watchWake } from "./base/wake.js"
-import { integrationReader } from "./git/index.js"
+import { integrationEvidence, integrationReader } from "./git/index.js"
 import { projectTransport, declareTelemetryMethods, type MachineGatewayLink } from "./usage/index.js"
 import { liveToolEffects, mcpSetupFailures, liveCallBounds, AccessChoiceStore, declareAccessChoiceMethods, PreferenceStore, declarePreferenceMethods, type CloudSignInPlace, type PrefetchOutcome } from "./harnesses/index.js"
 import type { CloudAccountSignIn, CloudSignIn, CloudSignInInstall, CloudWantedAccount } from "./contracts/cloud-sign-ins.js"
@@ -358,9 +358,41 @@ export async function openCore(shell: CoreShell): Promise<Core> {
   const { opened, oneShotRoutes, helperOrigin } = await openCoreConversations({ late, workspaces, controlSessions, control, environment, providerHost, preferences, harnesses, preferenceListeners, config, checkoutRepositories, children, deviceInventory, publicationOwner, enrollment, threads, reportWindow, reportedRows, shell, rulesRoot, rulesEdited, rulesAccount, variableValues, sessions, owner, streams, writeHolds, fixtureDesk, machinePeers, machineLink, machineRunner, deviceTrust, finDefaults, machineRules, globalInstructions, carryHome, finCapacity, lent, buildSlots, methods, cloudConversations, cloudMachine, git, telemetry, emit, tools, linkMentionedIssues, movesUnderWay, admission, trace, conversationsOpen, recipes, followedChanged })
   const project = config.project
   if (project?.integration && !fixtureDesk && !cloudMachine) {
-    const { queue, destination } = project.integration
+    const { queue, destination, dispatch } = project.integration
     // Local and account bindings must never alias. Only the worker holds dispatch permission.
-    opened.projectCoordination.queue = integrationReader(queue, { ...project.scope, destination, projectId: project.projectId })
+    const coordination = opened.projectCoordination
+    const { projectId } = project
+    coordination.queue = integrationReader(queue, { ...project.scope, destination, projectId })
+    if (dispatch) {
+      const { worker } = dispatch
+      const { signal } = shell.stopping
+      dispatch.connect((threadId, action) => shell.stopping.run(async () => {
+        const permits = () => !signal.aborted && dispatch.permits(threadId)
+        const read = async () => {
+          if (!permits()) throw new Error("This Thread cannot run the project queue.")
+          const current = await coordination.read(threadId)
+          if (!permits() || current.projectId !== projectId || current.queue?.destination !== destination)
+            throw new Error("Reconnect the enrolled project queue.")
+          return current
+        }
+        await read()
+        const outcome = action === "run" ? await queue.run({
+          test: (candidate, changes) => worker.test(candidate, changes),
+          github: worker.github,
+          authorize: async (change, base) => {
+            const result = await worker.authorize(change, base)
+            await read()
+            return result
+          },
+        }) : "reconcile"
+        // A failed projection must never hide a completed publication or invite another dispatch.
+        const recorded = await integrationEvidence(queue, {
+          read,
+          change: (id, change) => coordination.recordTest(id, change, destination, permits),
+        }, { threadId, projectId, destination }).then(() => true, () => false)
+        return { outcome, recorded }
+      }), signal)
+    }
   }
   opened.projectCoordination.exchange = projectTransport({
     rows: () => sessions.inventory(),

@@ -23,7 +23,7 @@ const dataRoot = join(root, "profile")
 mkdirSync(dataRoot)
 const socket = join("/tmp", "project-" + randomUUID(), "host.sock")
 const port = Number(process.env.PROJECT_PROOF_PORT)
-assert.ok(Number.isInteger(port) && port > 1024 && port <= 65531)
+assert.ok(Number.isInteger(port) && port > 1024 && port <= 65530)
 Object.assign(process.env, {
   MAKO_SCREENLESS: "1", MAKO_CONVERSATION_MCP_PORT: String(port + 1), MAKO_OPENCODE_API_PORT: String(port + 2),
   MAKO_DESK_BROWSER_PORT: String(port + 3), MAKO_RUNTIME_CONTROL_PORT: String(port + 4),
@@ -45,14 +45,30 @@ const base = bare("commit-tree", tree, "-m", "base")
 bare("update-ref", "refs/heads/main", base)
 const head = bare("commit-tree", tree, "-p", base, "-m", "repair")
 const service = new Git()
-const queue = new IntegrationQueue(service, destination, "main", { mode: "direct", review: true, batch: 2, revision: "one" })
+const openQueue = () => new IntegrationQueue(service, destination, "main", { mode: "direct", review: true, batch: 2, revision: "one" })
+const queue = openQueue()
 await queue.initialize()
 await queue.submit({ id: "repair", dependencies: [], core: false, head })
-const enrolled = new Set()
+const revoked = new Set()
+let run, first
+const read = () => call("project-coordination", { threadId: first })
+const worker = {
+    authorize: async () => ({ approved: true, allowed: true }),
+    test: async candidate => {
+      const { active } = (await read()).queue
+      assert.equal(active.phase, "testing")
+      assert.ok(!("owner" in active))
+      assert.equal(bare("rev-parse", candidate + "^{tree}"), tree)
+      return "pass"
+    },
+  }
 config.project = {
   scope: { localOnly: true }, projectId: "example.com/image/render",
-  peers: { enrollment: randomUUID(), includes: id => enrolled.has(id), canContact: (from, to) => from !== to },
-  integration: { queue, destination: "render/main" },
+  peers: { enrollment: randomUUID(), includes: id => !revoked.has(id), canContact: (from, to) => from !== to },
+  integration: {
+    queue, destination: "render/main",
+    dispatch: { worker, permits: id => id === first, connect: runner => { run = runner } },
+  },
 }
 const replies = new Map()
 const model = await scriptedModel({
@@ -72,11 +88,13 @@ const model = await scriptedModel({
 const settings = join(homedir(), ".config", "opencode")
 mkdirSync(settings, { recursive: true })
 writeFileSync(join(settings, "opencode.json"), JSON.stringify(openCodeStandIn(model.url + "/v1", "project-proof")))
-const host = createHost(config, {
+const crashes = installCrashReporting({ root: dataRoot, version: config.environment.version })
+const open = () => createHost(config, {
   lifecycle: { running: () => true, stop: async () => host.stop() },
-  crashes: installCrashReporting({ root: dataRoot, version: config.environment.version }),
+  crashes,
   logPath: join(root, "proof.log"),
 })
+let host = open()
 const client = randomUUID()
 const call = (method, ...args) => invokeRuntime(socket, client, "mako:" + method, args)
 async function turn(id, text, title) {
@@ -99,38 +117,55 @@ async function exercise(id, tag, code, expected) {
 try {
   await host.start()
   const a = randomUUID(), b = randomUUID()
-  const first = await turn(a, "Check gamma413", "Tester")
+  first = await turn(a, "Check gamma413", "Tester")
+  process.env.MAKO_OPENCODE_API_PORT = String(port + 5)
   const second = await turn(b, "Check output", "Renderer")
   assert.ok(first && second && first !== second)
-  enrolled.add(first)
-  enrolled.add(second)
-  const read = () => call("project-coordination", { threadId: first })
   const record = await read()
   assert.equal(record.projectId, config.project.projectId)
   assert.equal(record.queue.destination, "render/main")
-  assert.equal(await queue.run({
-    authorize: async () => ({ approved: true, allowed: true }),
-    test: async candidate => {
-      const { active } = (await read()).queue
-      assert.equal(active.phase, "testing")
-      assert.ok(!("owner" in active))
-      assert.equal(bare("rev-parse", candidate + "^{tree}"), tree)
-      return "pass"
-    },
-  }), "landed")
+  await assert.rejects(run(second, "run"), /cannot run/)
+  assert.equal(bare("rev-parse", "main"), base)
+  assert.deepEqual(await run(first, "run"), { outcome: "landed", recorded: true })
   const { queue: result } = await read()
   assert.equal(result.attempts.length, 1)
   assert.equal(result.attempts[0].candidate, bare("rev-parse", "main"))
-  console.log("passed queue read and conditional publish")
+  const recorded = await read()
+  assert.equal(recorded.evidence.length, 1)
+  assert.equal(recorded.evidence[0].revision, result.attempts[0].candidate)
+  assert.equal(recorded.evidence[0].source, "queue/render%2Fmain/" + result.attempts[0].batch + "/repair")
+  console.log("passed worker authorization, conditional publish and evidence read")
   await exercise(a, "discovery", 'return await tools.mako.project_peers({query:"Renderer"})', new RegExp(second))
   await exercise(a, "send", 'return await tools.mako.project_send(' + JSON.stringify({ to: second, topic: "image", kind: "evidence", text: "case413", clientKey: "once" }) + ')', /stored/)
   await exercise(b, "receive", 'return await tools.mako.project_inbox({})', /case413/)
   await exercise(b, "search", 'return await tools.mako.thread_search({thread:"project",query:["gamma413"]})', /gamma413/)
-  enrolled.delete(first)
+  revoked.add(first)
   await exercise(b, "revoked", 'return await tools.mako.project_peers({query:"Tester"})', /peers/)
   assert.ok(!replies.get("revoked").includes(first))
+  const oldRun = run
+  await host.stop()
+  await assert.rejects(oldRun(first, "run"))
+  config.project.integration.queue = openQueue()
+  host = open()
+  await host.start()
+  await read()
+  assert.deepEqual(await run(first, "reconcile"), { outcome: "reconcile", recorded: true })
+  assert.deepEqual(await run(first, "run"), { outcome: "idle", recorded: true })
+  const restored = await read()
+  assert.equal(restored.version, recorded.version)
+  assert.deepEqual(restored.evidence, recorded.evidence)
+  assert.deepEqual(restored.queue, recorded.queue)
+  console.log("passed restart and idempotent worker reconciliation")
+  await host.stop()
+  delete config.project
+  host = open()
+  await host.start()
+  assert.equal((await read()).queue, undefined)
+  console.log("passed unenrolled queue absence")
 } finally {
   await host.stop()
   await service.close()
   await model.close()
 }
+// End the sealed host process after all three hosts and their external resources have closed.
+process.exit(process.exitCode ?? 0)

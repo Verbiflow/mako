@@ -147,8 +147,7 @@ export class ProjectPeers {
 }
 
 /** Opt-in only. A caller cannot choose the project, its identity or the routing authority. */
-export function registerProjectPeers(server: McpServer, mailbox: ProjectPeers, authority: PeerAuthority): void {
-  const initial = authority.caller()
+export function registerProjectPeers(server: McpServer, mailbox: ProjectPeers, authority: PeerAuthority, initial = authority.caller()): void {
   if (!initial) return
   const grant = { ...initial }
   const current = () => {
