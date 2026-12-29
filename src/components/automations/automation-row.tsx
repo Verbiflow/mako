@@ -47,7 +47,7 @@ function nextWords(view: AutomationView, now: number): NextWords {
 function FixLine({ fix }: { fix: AutomationFix }) {
   return (
     <span data-automation-fix={fix.tone} className="flex w-full min-w-0 items-center gap-2 pl-6.5">
-      <span className={cn("min-w-0 flex-1 truncate text-label", FIX_TONE[fix.tone])} title={fix.text}>
+      <span className={cn("min-w-0 max-w-[96ch] flex-1 truncate text-label", FIX_TONE[fix.tone])} title={fix.text}>
         {fix.text}
       </span>
       <Action
@@ -58,7 +58,7 @@ function FixLine({ fix }: { fix: AutomationFix }) {
           event.stopPropagation()
           fix.action.run()
         }}
-        className="text-label"
+        className="ml-auto text-label"
       >
         {fix.action.label}
       </Action>
@@ -104,13 +104,13 @@ export const AutomationRow = memo(function AutomationRow({ view, proposals, now,
         </span>
         <span className={cn("min-w-0 flex-1 truncate text-ui font-medium", off ? "text-foreground/60" : "text-foreground")}>{definition.name}</span>
         {owner ? (
-          <span data-automation-owner={owner} className={cn(ROW_META, "hidden max-w-32 shrink-0 items-center gap-1 @md/list:flex")} title={`Its runs go to ${owner}`}>
+          <span data-automation-owner={owner} className={cn(ROW_META, "hidden max-w-24 shrink-0 items-center gap-1 @4xl/list:flex")} title={`Its runs go to ${owner}`}>
             <ApexMark className="size-3 shrink-0" />
             <span className="truncate">{owner}</span>
           </span>
         ) : null}
         {showProject && !isUserAutomations(project) ? (
-          <span className={cn(ROW_META, "hidden max-w-32 shrink-0 @xl/list:block")} title={project}>
+          <span className={cn(ROW_META, "hidden w-28 shrink-0 @3xl/list:block")} title={project}>
             {projectName(project)}
           </span>
         ) : null}
@@ -118,7 +118,7 @@ export const AutomationRow = memo(function AutomationRow({ view, proposals, now,
         <span className={cn(ROW_META, "hidden w-32 shrink-0 @lg/list:block")} title={note ? `${triggersLine(definition)}. ${note.text}` : triggersLine(definition)} data-automation-when>
           {shortTriggers(definition)}
         </span>
-        <span className="tabular w-24 shrink-0 truncate text-right text-label text-muted-foreground" title={next.title} data-automation-next>
+        <span className="tabular hidden w-24 shrink-0 truncate text-right @md/list:block text-label text-muted-foreground" title={next.title} data-automation-next>
           {next.text}
         </span>
         {isUserAutomations(project) ? (
@@ -126,7 +126,7 @@ export const AutomationRow = memo(function AutomationRow({ view, proposals, now,
           <span data-automation-row-switch className="flex shrink-0 items-center" onClick={(event) => event.stopPropagation()} onKeyDown={(event) => event.stopPropagation()}>
             <Toggle label={`${definition.name} ${local.enabled ? "on" : "off"}`} on={local.enabled} onChange={() => void automations.setEnabled(project, definition.id, !local.enabled)} />
           </span>
-        ) : null}
+        ) : <span aria-hidden className="hidden w-7 shrink-0 @md/list:block" />}
         <RowEnd
           className="w-20"
           age={

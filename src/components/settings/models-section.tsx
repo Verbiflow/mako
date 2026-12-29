@@ -52,7 +52,7 @@ export function ModelsSection() {
         </div>
         <YourModels key={scope.generation} />
         <RunOutRow />
-        <AutomaticMoves key={scope.generation} />
+        <AutomaticMoves key={`moves-${scope.generation}`} />
       </section>
     </>
   )

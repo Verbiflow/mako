@@ -128,9 +128,23 @@ async function checkWindow() {
   // 1. The rail's row: a decision waits, so its reading is the attention count; pressing it opens the view, not Settings.
   assert.equal(await evaluate(`document.querySelector('[data-rail-top-row="automations"]')?.dataset.automationsProposed ?? null`), "2", "two proposals wait")
   await capture("rail-row.png")
+  const workbench = `[...document.querySelectorAll('[data-workbench], .companion-panel')].map((node) => node.offsetWidth)`
+  const widths = await evaluate(workbench)
+  assert.equal(widths.length, 2, "a Thread with its right sidebar open")
   await click('[data-rail-top-row="automations"]')
   await until(`document.querySelector('[data-automations="list"] [data-automation-row]') !== null`, "the list")
   assert.equal(await evaluate(`Boolean(document.querySelector('[aria-label="Search settings"]'))`), false, "not Settings")
+  assert.deepEqual(await evaluate(workbench), [0, 0], "the entire Thread workbench is hidden")
+  assert.equal(await evaluate(`Boolean(document.querySelector('[aria-label="Hide the right sidebar"], [aria-label="Show the right sidebar"]'))`), false)
+  await press("b", MOD | 1)
+  await press("Escape")
+  await until(`document.querySelector('[data-workbench]').offsetWidth > 0`, "back to the Thread")
+  assert.deepEqual(await evaluate(workbench), widths, "the sidebar shortcut leaves the parked layout alone")
+  await click('[data-rail-top-row="automations"]')
+  await until(`document.querySelector('[data-automation-row]') !== null`, "the list again")
+  assert.equal(await evaluate(`document.querySelector("[data-list-header]").getBoundingClientRect().left - document.querySelector("[data-rail]").getBoundingClientRect().right < 40`), true, "the list starts beside the rail")
+  const attention = await evaluate(`document.querySelectorAll('[data-automations-group="needs"] [data-list-row]').length`)
+  assert.equal(await text('[data-list-view="needs"] span'), String(attention), "the chip counts every decision")
   // Grouped by what each needs: Needs you (a proposal, a pause, a failure, a refused registration), Up next by its next
   // run, then what's off or paused; one line each, the project a cell of its own.
   const groups = await evaluate(`[...document.querySelectorAll('[data-automations-group]')].map((node) => ({ group: node.dataset.automationsGroup, rows: [...node.querySelectorAll('[data-automation-row]')].map((row) => row.dataset.automationRow.split('#')[1]) }))`)
@@ -224,6 +238,7 @@ async function checkWindow() {
     await until(`document.activeElement?.matches('[data-automation-row]')`, "focus back on a row")
     await press(key)
     await until(`document.querySelector('[data-list-view="${filter}"][aria-selected="true"]') !== null`, `${filter} by its key`)
+    if (filter === "needs") assert.equal(await evaluate(`document.querySelectorAll('[data-automations-group="needs"] [data-list-row]').length`), attention)
     await capture(`list-${filter}.png`)
   }
   assert.deepEqual(await evaluate(`[...document.querySelectorAll('[data-automation-row]')].map((node) => node.dataset.automationRow.split('#')[1]).sort()`), ["agent-friction", "broken-links", "flaky-tests", "loose-ends", "nightly-ci-triage", "token-rotation", "weekly-deps"], "Scheduled: those with a schedule")

@@ -1,3 +1,4 @@
+import { useWindowRoutes } from "@/state/window-routes"
 import { useEffect, useState } from "react"
 import { CheckIcon, CircleDotIcon, ExternalLinkIcon, MinusIcon, XIcon } from "lucide-react"
 import { needsYou, rowCode, type BoardIssue, type BoardPull, type BoardPullDetail } from "@mako/host/contracts/project-pulls"
@@ -54,8 +55,9 @@ export function BoardPreview({ row, multi, project, onStart }: { row: BoardPull 
   const pull = "head" in row ? row : undefined
   const issue = "head" in row ? undefined : row
   const held = usePullDetail(pull)
+  const routed = useWindowRoutes((state) => state.routes !== null)
   return (
-    <aside data-board-preview={row.key} aria-label="Preview" className="flex min-h-0 w-[min(420px,42%)] shrink-0 flex-col overflow-y-auto overscroll-contain bg-shell/40 px-5 pt-5 pb-16">
+    <aside data-board-preview={row.key} aria-label="Preview" className="flex h-[36%] min-h-0 @3xl/board:h-auto @3xl/board:w-[min(420px,38%)] shrink-0 flex-col overflow-y-auto overscroll-contain bg-shell/40 px-5 pt-5 pb-16">
       <div className="flex items-center gap-2 text-label text-faint">
         {pull ? <PullGlyph pull={pull} /> : issue ? <IssueGlyph issue={issue} /> : null}
         <span className="tabular">{rowCode(row, multi)}</span>
@@ -71,7 +73,7 @@ export function BoardPreview({ row, multi, project, onStart }: { row: BoardPull 
         <>
           {pullNote(pull) ? <p className={cn("mt-2 text-label", needsYou(pull) ? "text-attention" : "text-muted-foreground")}>{pullNote(pull)}</p> : null}
           <div className="mt-4 flex items-center gap-2">
-            <Action tone="quiet" size="sm" onClick={() => openBoardRow(pull, multi)}>Open as tab <Keys keys={["↵"]} /></Action>
+            <Action tone="quiet" size="sm" onClick={() => openBoardRow(pull, multi)}>{routed ? "Open on GitHub" : "Open as tab"} <Keys keys={["↵"]} /></Action>
           </div>
           <PullFacts held={held} />
         </>

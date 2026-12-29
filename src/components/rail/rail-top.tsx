@@ -13,10 +13,8 @@ import { toggleAutomations } from "@/state/automations-view"
 import { inboxView, useInboxCount, useInboxRosters, useInboxView } from "@/state/inbox"
 import { boardReading } from "@mako/host/contracts/project-pulls"
 import { usePanelFolders } from "@/components/pulls/pulls-offered"
-import { openPullsPage } from "@/components/pulls/open-pulls-page"
 import { useBoardWatch, usePullBoard } from "@/state/project-board"
 import { pullsPane } from "@/state/inbox-view"
-import { activeDocument, useViewer } from "@/state/viewer"
 import { RAIL_NAV, setRailNav, usePrefs, type RailNavId } from "@/state/prefs"
 import { openProjectSetup } from "@/state/project-setup"
 import { useWindowRoutes } from "@/state/window-routes"
@@ -163,8 +161,6 @@ function PullsRow() {
   const { rows } = usePullBoard(folders)
   const reading = boardReading(rows)
   const open = useInboxView((state) => state.pulls)
-  // Under a document's tab the page is still open but out of sight: the row brings it back rather than closing it.
-  const covered = useViewer((state) => Boolean(activeDocument(state.documents, state.panes, state.focusedPaneId)))
   return (
     <RailRow
       data-rail-top-row="pulls"
@@ -173,7 +169,7 @@ function PullsRow() {
       spoken={reading ? `Pull requests, ${reading.text}` : "Pull requests"}
       title={reading ? `${reading.text} in this project` : undefined}
       open={open}
-      onClick={() => (open && !covered ? pullsPane.close() : openPullsPage())}
+      onClick={() => (open ? pullsPane.close() : pullsPane.open())}
     />
   )
 }

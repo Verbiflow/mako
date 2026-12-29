@@ -631,15 +631,6 @@ export function foldSkips(runs: readonly AutomationRun[]): RunEntry[] {
 /* an automation as its row stands                                      */
 /* ------------------------------------------------------------------ */
 
-/** Whether the automation waits on the person: a proposal, a pause, a failure, an issue. */
-export function needsYou(view: AutomationView, proposals: readonly AutomationProposal[]): boolean {
-  if (proposals.some((proposal) => proposal.status === "pending" && proposal.automation === view.definition.id)) return true
-  if (view.standing === "paused") return true
-  if (view.issues.length) return true
-  const last = view.lastRun
-  return Boolean(last && (last.status === "failed" || last.status === "failed-to-start" || (last.status === "completed" && last.result && last.result.status !== "done")))
-}
-
 export function hasSchedule(definition: Pick<AutomationDefinition, "triggers">): boolean {
   return definition.triggers.some((trigger) => trigger.kind === "schedule")
 }

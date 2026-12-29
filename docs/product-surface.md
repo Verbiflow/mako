@@ -4,6 +4,14 @@ This page holds what the desk shows and doesn't, the calm rail, and notification
 
 ## Product surface
 
+Inbox, Pull requests and Automations each take the full space beside the rail. Their lists start at the same
+left gutter. A narrow Pull requests page puts the preview below the list. The Automations “Needs you” filter
+counts the same decisions as its section, including new proposals and problems reading project files.
+
+Opening a page parks the whole workbench. Its tabs, splits, panels and drafts stay in place. Only navigation,
+window commands and the page’s own keys apply. Escape goes back within the page first, then returns to the
+workbench. Choosing a Thread or opening a pull request as a diff leaves the page.
+
 Provider sessions and the current git diff. No worktree manager. There is no status bar, and the titlebar is not
 one either: its right cluster carries only what has something to say — a
 lost host, a downloaded update — and the context/cost readings sit beside

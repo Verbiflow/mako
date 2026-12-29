@@ -254,6 +254,7 @@ async function checkWindow() {
   await until(`document.querySelector('[data-inbox]') !== null`, "Cmd+Shift+U opens the Inbox")
   await until(`document.activeElement?.matches('[data-inbox-item]')`, "the first item focused")
   assert.equal(await evaluate(`document.querySelector('[data-rail-top-row="inbox"]').getAttribute('aria-current')`), "page", "the Inbox row is the open one")
+  assert.equal(await evaluate("document.querySelector('[data-workbench]').offsetWidth"), 0, "Inbox replaces the workbench")
   const items = await evaluate(`[...document.querySelectorAll('[data-inbox-section="needs"] [data-inbox-item]')].map((node) => ({ key: node.dataset.inboxItem, kind: node.dataset.inboxKind, fin: node.dataset.fin, text: node.innerText.replace(/\\s+/g, ' ') }))`)
   console.log("INBOX", JSON.stringify(items))
   assert.equal(items.length, expected, "the Inbox lists every fact")
@@ -347,7 +348,10 @@ async function checkWindow() {
   await evaluate(`import('/src/web-client/read-state.ts').then(({ markUnread }) => markUnread(${JSON.stringify(settled)}))`)
   await until(`document.querySelector('[data-finished="${settled}"]') !== null && document.querySelector('[data-project-group] [data-thread="${settled}"]')?.closest('.web-swipe')?.querySelector('[data-swipe-action="done"]') != null`, "the unread Thread under Finished, its row offering Done")
   await evaluate(`document.querySelector('[data-project-group] [data-thread="${settled}"]').closest('.web-swipe').querySelector('[data-swipe-action="done"]').click()`)
-  await until(`document.querySelector('[data-finished="${settled}"]') === null && document.querySelector('[data-project-group] [data-thread="${settled}"]') !== null && document.querySelector('[data-project-group] [data-thread="${settled}"]')?.closest('.web-swipe')?.querySelector('[data-swipe-action="done"]') == null`, "Done: out of Finished, still listed, no Done left")
+  await until(`document.querySelector('[data-finished="${settled}"]') === null && !document.querySelector('[data-project-group] [data-thread="${settled}"]') && Boolean(document.querySelector('[data-done-fold][aria-expanded="false"]'))`, "Done leaves Finished and folds the Thread")
+  await click('[data-done-fold]')
+  await until(`Boolean(document.querySelector('[data-done-rows] [data-thread="${settled}"]'))`, "Done keeps the Thread under its project")
+  assert.equal(await evaluate(`Boolean(document.querySelector('[data-done-rows] [data-thread="${settled}"]').closest('.web-swipe')?.querySelector('[data-swipe-action="done"]'))`), false, "the finished Thread no longer offers Done")
   console.log(`PASS: the phone's Working line (${workingLine}) unfolds and folds; Done reads a finished Thread out of Finished`)
 
   // 6. The phone's Inbox screen: the asks answered in place.
