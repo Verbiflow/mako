@@ -1,3 +1,5 @@
+import { inTidyInbox } from "@/lib/tidy-review"
+import { useTidyProposals } from "@/state/tidy"
 import { memo, useEffect, type ReactNode } from "react"
 import { CheckIcon, GitPullRequestIcon, InboxIcon, PackageIcon, SearchIcon, SquarePenIcon, WorkflowIcon } from "lucide-react"
 import { ContextMenu, ContextMenuContent, ContextMenuTrigger, MenuItem, MenuLabel } from "@/components/ui/menu"
@@ -134,7 +136,8 @@ function InboxRow() {
   useEffect(() => {
     void automations.load()
   }, [])
-  const count = asks + failedSince
+  const tidy = useTidyProposals().filter(inTidyInbox)
+  const count = asks + failedSince + Number(tidy.length > 0)
   const open = useInboxView((state) => state.open)
   return (
     <RailRow
