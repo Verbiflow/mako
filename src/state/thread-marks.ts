@@ -19,7 +19,7 @@ export const useThreadMarks = createHook(threadMarksStore)
 let told: ThreadMarkEntry[] | null = null
 
 function sameMark(current: ThreadMarkEntry, entry: ThreadMarkEntry): boolean {
-  return current.status === entry.status && current.statusAt === entry.statusAt && current.unreadAt === entry.unreadAt && current.by === entry.by
+  return current.tidy?.id === entry.tidy?.id && current.status === entry.status && current.statusAt === entry.statusAt && current.unreadAt === entry.unreadAt && current.by === entry.by
 }
 
 function merge(byThread: Readonly<Record<string, ThreadMarkEntry>>, entries: readonly ThreadMarkEntry[]): Readonly<Record<string, ThreadMarkEntry>> {
