@@ -1,6 +1,7 @@
 import "./lib/scratch-git.mjs"
 import assert from "node:assert/strict"
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs"
+import { DatabaseSync } from "node:sqlite"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { test } from "node:test"
@@ -68,6 +69,113 @@ test("the host opens only committed read connections, even when it owns the jour
   } finally {
     JournalStore.open = original
     await journal?.close()
+    removeScratch(root)
+  }
+})
+
+function connectFollower(deps: AttributionDeps, label: string) {
+  return SharedJournal.open({
+    folder: sharedJournalFolder(deps.userRoot), host: { pid: process.pid, dataRoot: deps.dataRoot, label },
+    own: async () => { throw new Error("expected a worker") }, alone: async () => { throw new Error("expected a shared journal") },
+    follow() {}, log() {},
+  })
+}
+
+test("a running report and a start from different clients reopen only estimated ends in either order after restart", async () => {
+  const root = scratch()
+  const deps = dependencies(root)
+  const file = join(sharedJournalFolder(deps.userRoot), "journal.sqlite")
+  const at = Date.now() - 10_000
+  const seed = JournalStore.open(file, { device: "fixture" })
+  const ids = ["report-first", "start-first", "ended-report-first", "ended-start-first"]
+  for (const id of ids) seed.saveActivity({
+    kind: "call", thread: "thread", session: "session", id, named: [], start: at, end: id.startsWith("ended") ? at + 100 : null,
+  })
+  seed.closeOpenActivity(at + 100)
+  seed.close()
+  const owner = await openAttribution(deps)
+  const reports = await connectFollower(deps, "reports"), marks = await connectFollower(deps, "marks")
+  const reader = JournalStore.open(file, { device: "reader", readOnly: true })
+  try {
+    for (const id of ids) {
+      const report = () => {
+        reports.writes.reported({ thread: "thread", session: "session", call: id, status: "running", startedAt: at, effects: [] })
+        return reports.applied()
+      }
+      const start = () => {
+        marks.writes.activity({ kind: "call", thread: "thread", session: "session", edge: "start", at, id })
+        return marks.applied()
+      }
+      for (const send of id.endsWith("report-first") ? [report, start] : [start, report]) {
+        await send()
+        assert.equal(reader.activity("session", "call", id)?.end, id.startsWith("ended") ? at + 100 : null, id)
+      }
+    }
+    assert.equal(await owner.heard([root]), true)
+    assert.equal(reader["db"].prepare("SELECT count(*) AS n FROM estimated_activity_ends").get()?.n, 0)
+  } finally {
+    reader.close()
+    await reports.close()
+    await marks.close()
+    await owner.close()
+    removeScratch(root)
+  }
+})
+
+test("a refused start cannot supply names to another follower or certify a checkpoint", async () => {
+  const root = scratch()
+  const deps = dependencies(root)
+  const journal = await openAttribution(deps)
+  const db = new DatabaseSync(journal.sharing().path)
+  const first = await connectFollower(deps, "first"), other = await connectFollower(deps, "other")
+  try {
+    db.exec("CREATE TRIGGER refuse_start BEFORE INSERT ON activity WHEN NEW.ended_at IS NULL BEGIN SELECT RAISE(ABORT, 'refused start'); END")
+    const call = { kind: "call" as const, id: "call", session: "session", thread: "thread", at: Date.now() }
+    first.writes.activity({ ...call, edge: "start", named: [join(root, "refused")] })
+    await assert.rejects(first.applied(), /rejected/)
+    assert.equal(db.prepare("SELECT count(*) AS n FROM activity").get()?.n, 0)
+    other.writes.activity({ ...call, edge: "end", at: call.at + 1000 })
+    await other.applied()
+    assert.equal(await other.writes.settled(), false)
+    assert.equal(await journal.heard([root]), false)
+    await assert.rejects(journal.settled([root]), /incomplete/)
+    await assert.rejects(journal.checkpointFingerprint(root, "thread"), /incomplete/)
+    await assert.rejects(journal.partitionOffLoop(root, "thread"), /incomplete/)
+    assert.equal(await journal.countTurn("thread", "turn", "settled"), undefined)
+    await assert.rejects(journal.threadHistory("thread"), /incomplete/)
+    assert.throws(() => journal.outside("thread"), /incomplete/)
+    const row = db.prepare("SELECT ended_at - started_at AS duration, named FROM activity").get()
+    assert.equal(row?.duration, 0)
+    assert.equal(row?.named, "[]")
+    const late = await connectFollower(deps, "late")
+    try { assert.equal(await late.writes.settled(), false) } finally { await late.close() }
+  } finally {
+    await first.close()
+    await other.close()
+    db.close()
+    await journal.close()
+    removeScratch(root)
+  }
+})
+
+test("a rejected move reaches the host's readiness, diagnostics and close while later moves drain", async () => {
+  const root = scratch()
+  const journal = await openAttribution(dependencies(root))
+  const db = new DatabaseSync(journal.sharing().path)
+  try {
+    db.exec("CREATE TRIGGER refuse_move BEFORE INSERT ON moves WHEN NEW.files=2 BEGIN SELECT RAISE(ABORT, 'refused move'); END")
+    const move = (files: number) => journal.moved({ thread: "thread", kind: "move", files, guessed: 0, offered: 0 })
+    move(1)
+    move(2)
+    assert.equal(await journal.heard([root]), false)
+    assert.match(journal.failure() ?? "", /moved.*rejected/)
+    assert.equal(journal.sharing().failure, journal.failure())
+    move(3)
+    await assert.rejects(journal.close(), (error) => error instanceof AggregateError && error.errors.length === 1 && /rejected/.test(error.errors[0].message))
+    assert.deepEqual(db.prepare("SELECT files FROM moves ORDER BY files").all().map(row => row.files), [1, 3])
+  } finally {
+    await journal.close().catch(() => undefined)
+    db.close()
     removeScratch(root)
   }
 })
@@ -208,10 +316,11 @@ test("a stopping host commits a turn that ends while its calls drain", async () 
 })
 
 
-test("a worker lost after commit survives a failed restart and replays its unacknowledged message once", async () => {
+test("a worker lost after commit survives a failed restart without replaying the uncertain write", async () => {
   const root = scratch()
   const deps = dependencies(root)
   const marker = join(root, "committed")
+  const duplicate = join(root, "duplicate")
   const restart = join(root, "restart-failed")
   const entry = join(root, "crash-after-commit.ts")
   const storeModule = new URL("../packages/host/src/attribution/journal-store.ts", import.meta.url).href
@@ -227,6 +336,7 @@ test("a worker lost after commit survives a failed restart and replays its unack
     const saveActivity = JournalStore.prototype.saveActivity;
     JournalStore.prototype.saveActivity = function(activity) {
       const result = saveActivity.call(this, activity);
+      if (activity.thread === "replay-thread" && existsSync(${JSON.stringify(marker)})) writeFileSync(${JSON.stringify(duplicate)}, "replayed");
       if (activity.thread === "replay-thread" && !existsSync(${JSON.stringify(marker)})) {
         writeFileSync(${JSON.stringify(marker)}, "committed before ACK");
         process.exit(23);
@@ -240,11 +350,19 @@ test("a worker lost after commit survives a failed restart and replays its unack
   try {
     client = await follower(writer, deps)
     client.writes.activity({ kind: "turn", edge: "start", id: "replayed-turn", session: "session", thread: "replay-thread", at: Date.now() })
-    await until(() => existsSync(marker))
-    await client.writes.settled({ rescans: false })
-    await until(() => client!.status().unsent === 0)
+    await assert.rejects(client.applied(), /uncertain/)
+    assert.ok(existsSync(marker))
+    client.writes.activity({ kind: "turn", edge: "start", id: "later", session: "session", thread: "later-thread", at: Date.now() })
+    assert.equal(await client.writes.settled({ rescans: false }), false)
+    assert.ok(existsSync(restart))
+    await assert.rejects(client.applied(), /uncertain/)
+    assert.equal(client.status().unsent, 0)
+    assert.equal(existsSync(duplicate), false)
     const store = JournalStore.open(writer.snapshot()!.path, { device: "reader", readOnly: true })
-    try { assert.equal(store.activityOfThread("replay-thread").length, 1) } finally { store.close() }
+    try {
+      assert.equal(store.activityOfThread("replay-thread").length, 1)
+      assert.equal(store.activityOfThread("later-thread").length, 1)
+    } finally { store.close() }
   } finally {
     await client?.close()
     await writer.close()

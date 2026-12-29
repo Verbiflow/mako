@@ -53,10 +53,10 @@ export function registerShowTool(server: McpServer, deps: ShowToolDeps, conversa
           if (!isAbsolute(file.path) && !folder) throw new Error(`${file.path} is relative and Mako doesn't know this session's folder. Pass an absolute path.`)
           const path = isAbsolute(file.path) ? resolve(file.path) : resolve(folder!, file.path)
           const kept = await deps.media.show(path, { conversation: id, ...(file.caption && { caption: file.caption }) })
-          shown.push({ path, ...file.caption && { caption: file.caption }, ...kept.digest && { digest: kept.digest } })
+          shown.push({ path, ...file.caption && { caption: file.caption }, ...kept.digest && { digest: kept.digest }, ...kept.pageDigest && { pageDigest: kept.pageDigest } })
         }
         const report: MediaReport = { via: "show", files: shown, ...input.title && { title: input.title } }
-        if (input.name) Object.assign(report, { name: input.name, version: deps.media.version(deps.thread(id) ?? id, input.name, shown.map((file) => file.digest ?? file.path)) })
+        if (input.name) Object.assign(report, { name: input.name, version: deps.media.version(deps.thread(id) ?? id, input.name, shown.map((file) => file.pageDigest ?? file.digest ?? file.path)) })
         const names = shown.map((file) => basename(file.path)).join(", ")
         const as = report.version ? ` as ${input.name} v${report.version}` : ""
         return {

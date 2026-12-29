@@ -1,4 +1,11 @@
 import { z } from "zod"
+import type { Rollup } from "./children.js"
+
+export const ARCHIVE_BUSY = "Wait for this Thread and its Fins to finish before archiving."
+
+export function busyFins(counts: Rollup | undefined): boolean {
+  return Boolean(counts && (counts.working || counts.queued || counts.needs))
+}
 
 const ThreadTargetSchema = z.lazy(() => z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("live"), id: z.string().uuid() }),
@@ -38,7 +45,7 @@ export const StopTargetSchema = z.lazy(() => z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("native"), path: z.string(), token: z.string().uuid() }),
 ]))
 export type StopTarget = z.infer<typeof StopTargetSchema>
-export interface ThreadControls { archived: boolean; stop: StopTarget | null; external: boolean }
+export interface ThreadControls { archiveBlocked?: boolean; archived: boolean; stop: StopTarget | null; external: boolean }
 export function threadArchiveKey(target: ThreadTarget): string {
   if (target.kind === "live") return `live:${target.id}`
   if (target.kind === "file") return `file:${target.path}`

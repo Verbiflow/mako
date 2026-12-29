@@ -1,5 +1,4 @@
-import type { SessionSettings } from "@mako/sessions/settings"
-import type { FinChoicesReading, FinPolicy, RoleRules, RunOut } from "@mako/host/contracts/fin-tuning"
+import type { FinDefault, FinChoicesReading, FinPolicy, RoleRules, RunOut } from "@mako/host/contracts/fin-tuning"
 import { getMako } from "@/lib/bridge"
 import { preferenceScope, type PreferenceScope } from "./preference"
 import { createHook, createStore } from "./store"
@@ -47,7 +46,7 @@ async function saveReading(
 }
 
 /** Fins on `harness` run on `settings`, or with null, on what the person uses there. */
-export function chooseFinDefault(harness: string, settings: SessionSettings | null, scope = preferenceScope.get()): Promise<void> {
+export function chooseFinDefault(harness: string, settings: FinDefault | null, scope = preferenceScope.get()): Promise<void> {
   return saveReading(scope, (before) => {
     const chosen = { ...before.chosen }
     if (settings) chosen[harness] = settings
@@ -69,4 +68,9 @@ export function saveRoleRules(role: RoleRules, text: string, scope = preferenceS
 
 export function saveFinPolicy(policy: FinPolicy, scope = preferenceScope.get()): Promise<void> {
   return saveReading(scope, (before) => ({ ...before, policy }), () => getMako().saveFinPolicy(policy, scope.localScope))
+}
+
+export function limitApproval(scope: PreferenceScope, edit?: import("@mako/host/contracts/limit-policy").LimitApproval) {
+  if (scope !== preferenceScope.get() || !scope.localScope) return Promise.reject(new Error("Reopen Settings to check the account."))
+  return getMako().limitApproval(scope.localScope, edit)
 }

@@ -14,7 +14,7 @@ import type { AccountContinuation, FallbackConnection } from "@mako/host/contrac
 import type { UsageLimit } from "@mako/sessions/events"
 import { ExecutionAccountChanged, ExecutionIdentityMismatch } from "@mako/host/harnesses/accounts"
 import { withExecutionAdmission, type AccountAdmission } from "@mako/host/harnesses/execution-admission"
-import type { FinPolicy, RunOut } from "@mako/host/contracts/fin-tuning"
+import { FIN_LOGIN_PREFIX, finLoginName, type FinPolicy, type RunOut } from "@mako/host/contracts/fin-tuning"
 import type { LiveStartOptions } from "@mako/host/contracts/live-conversations"
 import { HostJobs } from "@mako/host/base/host-jobs"
 import { HostCallInputs } from "@mako/host/contracts/host-call-inputs"
@@ -106,7 +106,9 @@ export type Script = (turn: ScriptedTurn) => Promise<string> | string
 /** One of a harness's accounts as the world's person keeps it: at its limit until `spentUntil` (null: no reset named). */
 export interface WorldAccount {
   name: string
+  portableIdentity?: string
   spentUntil?: number | null
+  spentModel?: string
   /** The limit it's out on, as its reading or cooldown names it ("5-hour limit", `HarnessAccounts.limitWindow`). */
   window?: string
 }
@@ -120,6 +122,7 @@ export interface WorldLaunch {
 }
 
 export interface WorldOptions {
+  resolvingLaunch?: (provider: string, account?: string) => Promise<void>
   root: string
   /** Whether the store is one conversation per Thread (`ThreadStoreOptions.oneConversation`); a test may switch it before `restart`. */
   oneConversation?: boolean
@@ -284,6 +287,7 @@ export interface WorldOptions {
   /** The person's model connections as each harness's routes take them. */
   connections?: Partial<Record<string, FallbackConnection[]>>
   /** When a plan runs out (`RunOut`), as it stands when read; absent, continue. */
+  approval?: AgentsDeps["limitApproval"]
   runOut?: () => RunOut
   /** Runs as a harness's catalog is read for a Fin, before it answers: a hand-off's preparation reads it. */
   readingChoices?: (harness: string) => Promise<void> | void
@@ -477,7 +481,10 @@ export class AgentsWorld {
         : async () => ({ kind: "resumable", record: "same" })),
     })
     this.live = live
-    const continuing = continueOn({ live, resolveLaunch: async (_provider, _cwd, tuning) => tuning, carried: async (provider, _cwd, tuning) => tuning && carriedTuning(this.options.catalogs?.[provider], tuning), switched: () => {}, resumesUnderAccount: (harness) => this.options.resumesUnderAccount?.includes(harness) ?? (this.options.continuation?.[harness]?.kind ?? "resumes") === "resumes"})
+    const continuing = continueOn({ live, resolveLaunch: async (provider, _cwd, tuning, _changed, account) => {
+      await this.options.resolvingLaunch?.(provider, account)
+      return tuning
+    }, carried: async (provider, _cwd, tuning) => tuning && carriedTuning(this.options.catalogs?.[provider], tuning), switched: () => {}, resumesUnderAccount: (harness) => this.options.resumesUnderAccount?.includes(harness) ?? (this.options.continuation?.[harness]?.kind ?? "resumes") === "resumes"})
     this.continueOn = (id, continuation, actor, stillDecided) => {
       const to = continuation.kind === "words" ? continuation.input.provider : continuation.kind === "move" ? continuation.move.to.harness : continuation.reply.provider
       this.continued.push({ conversation: id, to, kind: continuation.kind, by: actor?.kind ?? "person" })
@@ -524,18 +531,28 @@ export class AgentsWorld {
       catalogOf: (harness) => this.options.catalogs?.[harness],
       ...((this.options.limits || this.options.accounts) && { limited: async (harness: string) => this.options.limits?.[harness] ?? this.selectedLimit(harness) }),
       ...(this.options.accounts && {
-        accounts: async (harness: string, _on?: string, all = false) => {
+        finLoginName: async (harness, choice) => choice.startsWith(FIN_LOGIN_PREFIX) ? finLoginName(this.options.accounts?.[harness] ?? [], choice) : choice,
+        accounts: async (harness: string, _on?: string, all = false, model?: string) => {
           await this.options.readingAccounts?.(harness, all)
           return (this.options.accounts?.[harness] ?? []).map((account) => ({
           name: account.name,
           label: account.name,
           active: account.name === (this.options.selected?.[harness] ?? "default"),
-          ...(account.spentUntil !== undefined && { spent: { until: account.spentUntil } }),
+          ...(account.spentUntil !== undefined && (!account.spentModel || account.spentModel === model) && { spent: { until: account.spentUntil } }),
           }))
         },
         limitWindow: async (harness: string, account: string) => this.options.accounts?.[harness]?.find((each) => each.name === account)?.window,
         connections: async (harness: string) => this.options.connections?.[harness] ?? [],
         accountContinuation: (harness: string) => this.options.continuation?.[harness] ?? { kind: "resumes" as const, via: "Scripted model" },
+        ...(this.options.approval && {
+          limitApproval: this.options.approval,
+          verifyLimitAccount: async (harness, name, login, model, source) => {
+            const entries = this.options.accounts?.[harness] ?? []
+            const row = entries.find(entry => entry.name === name)
+            if (finLoginName(entries, login) !== name) return
+            return () => (row?.spentUntil !== undefined && (!row.spentModel || row.spentModel === model)) === source
+          },
+        }),
         ...(this.options.runOut && { runOut: this.options.runOut }),
       }),
       ...(this.options.now && { now: this.options.now }),
@@ -655,8 +672,9 @@ export class AgentsWorld {
         const name = wanted(provider, pinned)
         return { env: {}, account: { name }, selection: { kind: "selectable", name, ...(pinned !== undefined && { pinned: true as const }) } }
       },
-      assertCurrent: async (provider, launch, pinned) => {
+      assertCurrent: async (provider, launch, pinned, login) => {
         if (launch.selection.kind === "selectable" && launch.selection.name !== wanted(provider, pinned)) throw new ExecutionAccountChanged("selection")
+        if (login && finLoginName(this.options.accounts?.[provider] ?? [], login) !== launch.account.name) throw new Error("The approved login changed.")
       },
       principal: async () => undefined,
       mismatch: (principal, expected) => new ExecutionIdentityMismatch(principal, expected),

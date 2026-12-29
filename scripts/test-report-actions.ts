@@ -1,5 +1,6 @@
 import assert from "node:assert/strict"
 import { DatabaseSync } from "node:sqlite"
+import { mock } from "node:test"
 import { randomUUID } from "node:crypto"
 import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
@@ -49,6 +50,7 @@ try {
   assert.equal(b.action.report, reports[1]!.id)
   const inspected = kept(await world.agents.read(apex.caller, { child: "b", report: reports[1]!.id }))
   assert.equal(inspected.followUp?.disposition.kind, "dismiss")
+  assert.equal(inspected.next, undefined, "no disposition for a terminal action")
   assert.equal(inspected.followUp?.version, 2, "exact report inspection retains terminal receipt without reintroducing pending work")
   assert.equal(kept(await resolve(1)).deduped, true)
   const sent = kept(await world.agents.send(apex.caller, { to: "b", text: "Review the exact fixture targets4 and5.", reply: "none", clientKey: "actual-dispatch" }))
@@ -80,7 +82,17 @@ try {
   const deferred = kept(await resolve(0, { disposition: { kind: "defer", reason: "Target awaiting evidence.", resume: "A verified new target result." }, clientKey: "defer-a" }))
   assert.equal(deferred.action.version, 2)
   assert.equal((await all()).length, 8, "defer retains pending ownership")
-  assert.ok("refused" in await resolve(0, { clientKey: "old-after-defer" }))
+  const beforeStale = world.store.reportAction(reports[0]!.id)
+  const staleVersion = await resolve(0, { clientKey: "old-after-defer" })
+  const staleTarget = await resolve(0, { version: 2, target: target(2), clientKey: "old-target" })
+  for (const result of [staleVersion, staleTarget]) {
+    assert.ok("refused" in result && result.why.includes(`agents_read ${JSON.stringify({ child: fins[0]!.child, report: reports[0]!.id })}`))
+    assert.ok(!result.why.includes("settle it again"))
+  }
+  assert.equal((await read(0)).next, undefined, "ordinary reads omit settlement templates")
+  const selected = kept(await world.agents.read(apex.caller, { child: "a", report: reports[0]!.id }))
+  assert.ok(selected.next?.includes(`agents_settle ${JSON.stringify({ to: fins[0]!.child, report: reports[0]!.id, version: 2, target: target(0), disposition: { kind: "resolve", evidence: "<what shows it's done>" }, clientKey: "<a new key>" })}`))
+  assert.deepEqual(world.store.reportAction(reports[0]!.id), beforeStale)
   const replacement = await report(0, "replacement-a", { followUp: { ...target(0), version: "head-new" } })
   kept(await resolve(0, { version: 2, disposition: { kind: "supersede", report: replacement.id, reason: "Exact newer target replaces this one." }, clientKey: "supersede-a" }))
   assert.ok((await all()).some(a => a.report === replacement.id))
@@ -88,6 +100,18 @@ try {
   const handed = kept(await resolve(5, { disposition: { kind: "handoff", to: "b", request: sent.request }, clientKey: "handoff-c" }))
   assert.equal(handed.action.owner, fins[1]!.child, "accepted handoff names the next owner, not work completion")
   assert.ok(front().includes(` · owner ${handed.action.owner} · handoff`), "mixed custody keeps the owner beside the action")
+  const scans = mock.method(world.store, "pendingActionThreads")
+  const pages = mock.method(world.store, "reportActions")
+  const custody = mock.method(world.store, "reportCustody")
+  const siblings = await world.agents.list(caller(0), { scope: "shiver", ended: true })
+  assert.ok("shiver" in siblings)
+  assert.equal(scans.mock.callCount(), 1, "one pending action scan for all siblings")
+  const listed = await world.agents.list(apex.caller, { scope: "all" })
+  assert.ok("children" in listed)
+  assert.deepEqual(listed.children.map(row => [row.name, row.pendingActions, row.custodyActions]).sort(),
+    [["a", 4, undefined], ["b", 1, 1], ["c", 3, undefined]], "handoff leaves the source count and adds separate custody")
+  assert.equal(pages.mock.callCount() + custody.mock.callCount(), 0, "counts need no action pages")
+  mock.restoreAll()
   const beforeAnswers = (await all()).map(a => a.report).sort()
   const question = kept(await world.agents.report(caller(1), { clientKey: "person-question", status: "done", summary: "Person decides this distinct question.", question: "Choose this separate option?", decides: "person" }))
   kept(await world.agents.respond(apex.conversation, { fin: fins[1]!.child!, ask: question.id, answer: "Park", request: randomUUID() }))

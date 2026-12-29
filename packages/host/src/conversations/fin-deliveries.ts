@@ -1,6 +1,6 @@
 import { hostLog, hostWarn } from "../base/host-log.js"
 import { baseStanding, branchSince, checkoutSince } from "../base/checkout-since.js"
-import { WAIT_LIMIT_MS } from "../contracts/agent-tools.js"
+import { WAIT_LIMIT_MS, type AgentMoved } from "../contracts/agent-tools.js"
 import { finResumedText, worktreeRemadeText, worktreeRemadeWords } from "../contracts/resume-account.js"
 import type { WorktreeRestored } from "../contracts/thread-worktrees.js"
 import { errorMessage } from "../base/error-message.js"
@@ -57,6 +57,7 @@ function unconfirmedDelivery(name: string): Delivered {
 /** What `FinDeliveries` asks of the parts of the engine built on it. */
 interface FinDeliveriesEngine {
   finWritten(child: string): void
+  pendingAccount(conversation: string): Promise<AgentMoved | AgentRefused> | undefined
 }
 
 /** What `FinDeliveries` is built on. */
@@ -221,6 +222,11 @@ export class FinDeliveries {
     const crossings = this.crossings.get(stopped.child) ?? new Set()
     this.crossings.set(stopped.child, crossings.add(crossing))
     try {
+      const moving = conversation && this.engine.pendingAccount(conversation)
+      if (moving) {
+        const result = await moving
+        if ("refused" in result) return result
+      }
       const sent = await this.sendInto(stopped, request, text, attachments, actor, want, crossing, automatic, attaching)
       if ("refused" in sent) return sent
       const transfer = conversation ? this.deps.live.held(conversation)?.control?.transfers.find(item => item.input.id === request) : undefined

@@ -1,3 +1,4 @@
+import { archiveBlockedBy } from "@/lib/rail-listing"
 import { personNow } from "@/state/screen-origin"
 import { memo, use, useEffect, useMemo } from "react"
 import { threadName } from "@mako/host/contracts/thread-names"
@@ -11,9 +12,9 @@ import { useTabDrag } from "@/state/tab-drag"
 import { MonitorOffIcon, TerminalIcon } from "lucide-react"
 import { ApexAsks } from "@/components/rail/apex-asks"
 import { harnessLabel } from "@/components/rail/harness-meta"
-import { ArchiveButton, ThreadActions, ThreadContextMenu, type ThreadMenuProps } from "@/components/rail/thread-actions"
+import { ArchiveButton, DoneButton, ThreadActions, ThreadContextMenu, type ThreadMenuProps } from "@/components/rail/thread-actions"
 import { ApexesOpen } from "@/components/rail/apexes-open"
-import { ApexFold, ApexLine, FoldChevron, ROW_ACTIONS, ROW_SURFACE, RowEnd, TWO_LINE_ACTIONS } from "@/components/rail/thread-row"
+import { ApexFold, ApexLine, ROW_ACTIONS, ROW_SURFACE, RowEnd, TWO_LINE_ACTIONS } from "@/components/rail/thread-row"
 import { purposeWords, titleTone } from "@/lib/rail-marks"
 import { useApexFins, useLeadsFins, useShownApexAsk } from "@/state/fin-pips"
 import { useIsMadeApex } from "@/state/apexes"
@@ -33,6 +34,7 @@ import { useApexProject } from "@/components/rail/apex-project"
 import { pressApex } from "@/components/rail/apex-drag"
 import { ProjectAvatar } from "@/components/rail/rail-avatars"
 import { apexMark, threadMarkState, threadStatusLabel, waitingCount } from "@/lib/live-mark-state"
+import { finDisclosure, keepFinMenuOpen } from "@/components/rail/fin-disclosure"
 import { finNeedsYou } from "@/lib/rail-marks"
 import { threadStatus, useThreads, type ThreadStatus } from "@/state/threads"
 import { remoteProjectName, threadFolderKey } from "@/lib/thread-folders"
@@ -88,10 +90,11 @@ export const LiveAgentRow = memo(function LiveAgentRow({
   const madeApex = useIsMadeApex(thread)
   const leads = useLeadsFins(thread)
   // Fins hang under an Apex and under any Thread that leads them; the avatar, the drop and the drag are an Apex's alone.
-  const withFins = madeApex || leads
+  const allOpen = use(ApexesOpen)
+  const disclosure = finDisclosure(indent, madeApex, leads, allOpen)
+  const withFins = disclosure !== undefined
   // An Apex here takes a Thread dragged onto it (Move into Apex), softly lit while one is over it.
   const dropping = useTabDrag((state) => Boolean(madeApex && thread && state.zone && "apex" in state.zone && state.zone.apex === thread))
-  const allOpen = use(ApexesOpen)
   const shownFins = useApexFins(thread, withFins)
   const fins = allOpen && withFins ? { ...shownFins, open: true } : shownFins
   const work = useThreadMarks((state) => (thread ? state.byThread[thread]?.status : undefined)) ?? null
@@ -109,10 +112,6 @@ export const LiveAgentRow = memo(function LiveAgentRow({
     )
   )
   const lit = draftOpen || (viewedMember ?? liveOnScreen)
-  // ⌘-click and ⇧-click pick the row instead of opening it (`rail-selection.ts`).
-  const pickRow = useMemo(() => ({ key: presence.key, thread, target: { kind: "live" as const, id: presence.key } }), [presence.key, thread])
-  useEffect(() => offerPick(pickRow), [pickRow])
-  const picked = useRailSelection((state) => state.picked.some((row) => row.key === presence.key))
   // In a browser every computer is elsewhere: the cloud and a machine of the person's own are marked, as the places
   // apart from their Macs. The row's tip names the place.
   const routed = useWindowRoutes((state) => state.routes !== null)
@@ -163,7 +162,11 @@ export const LiveAgentRow = memo(function LiveAgentRow({
     member.kind === "native" ? nativeThreadTarget(member.ref) : { kind: "live", id: member.key }
   )
   const pinned = usePrefs((prefs) => Boolean(thread && prefs.railPins.includes(thread)))
+  const waiting = useRailAcp(state => Boolean(state.conversations[presence.key]?.turnWait))
+  const archiveBlocked = archiveBlockedBy(status, fins.counts, waiting)
   const menu: ThreadMenuProps = {
+    finsOpen: disclosure === "menu" ? fins.open : undefined,
+    archiveBlocked,
     target: { kind: "live", id: presence.key },
     title,
     archived,
@@ -176,6 +179,10 @@ export const LiveAgentRow = memo(function LiveAgentRow({
     cwd: presence.cwd,
     archiveTargets,
   }
+  // ⌘-click and ⇧-click pick the row instead of opening it (`rail-selection.ts`).
+  const pickRow = useMemo(() => ({ key: presence.key, thread, archiveBlocked, archived, target: { kind: "live" as const, id: presence.key } }), [presence.key, thread, archiveBlocked, archived])
+  useEffect(() => offerPick(pickRow), [pickRow])
+  const picked = useRailSelection((state) => state.picked.some((row) => row.key === presence.key))
   const markLabel = otherSession ? threadStatusLabel(status, markHarness) : label
   const projectName = presence.elsewhere ? remoteProjectName(presence) ?? "Other sessions"
     : threadFolderKey(presence) ? workspaceName(presence.workspace ?? presence.cwd) : "tmp"
@@ -239,6 +246,8 @@ export const LiveAgentRow = memo(function LiveAgentRow({
         data-active={lit || undefined}
         data-picked={picked || undefined}
         aria-selected={picked || undefined}
+        aria-expanded={menu.finsOpen}
+        onPointerUp={menu.finsOpen === undefined ? undefined : keepFinMenuOpen}
         aria-current={lit || undefined}
         onPointerDown={madeApex && thread ? (event) => pressApex(event, { thread, title, project: apexProject }) : undefined}
         onClick={(event) => {
@@ -250,17 +259,17 @@ export const LiveAgentRow = memo(function LiveAgentRow({
         data-made-apex={madeApex || undefined}
         data-apex-drop={madeApex && thread && !presence.elsewhere ? thread : undefined}
         data-apex-dropping={dropping || undefined}
-        data-apex-open={withFins ? fins.open : undefined}
+        data-apex-open={withFins && !allOpen ? fins.open : undefined}
         data-fin-counts={fins.label}
         data-thread-purpose={setup ? "setup" : undefined}
         data-work-status={work ?? undefined}
         data-marked-unread={unreadMark || undefined}
         data-row-detailed={twoLines || undefined}
-        className={cn("pressable", ROW_SURFACE, twoLines && "h-11 gap-2.5", !(withFins && thread) && indent && "pl-2.5", dropping && "bg-fill-selected hover:bg-fill-selected")}
+        className={cn("pressable", ROW_SURFACE, twoLines && "h-11 gap-2.5", disclosure !== "mark" && indent && "pl-2.5", dropping && "bg-fill-selected hover:bg-fill-selected")}
       >
-        {withFins && thread ? (
-          <ApexFold thread={thread} open={fins.open} label={markLabel}>
-            {madeApex ? <ApexAvatar project={apexProject} size={twoLines ? 22 : 16} /> : !indent ? <span data-row-project className="flex opacity-85">{projectMark}</span> : <FoldChevron open={fins.open} />}
+        {(disclosure === "mark" || disclosure === "fixed") && thread ? (
+          <ApexFold thread={disclosure === "fixed" ? undefined : thread} open={fins.open} label={markLabel}>
+            {madeApex ? <ApexAvatar project={apexProject} size={twoLines ? 22 : 16} /> : <span data-row-project className="flex opacity-85">{projectMark}</span>}
           </ApexFold>
         ) : !indent ? (
           <span data-row-project className="flex size-[18px] shrink-0 items-center justify-center opacity-85">
@@ -276,6 +285,7 @@ export const LiveAgentRow = memo(function LiveAgentRow({
             {presence.processes && status.kind === "idle" ? (
               <TerminalIcon aria-hidden data-row-processes={presence.processes} className="size-3 shrink-0 text-faint/80" />
             ) : null}
+            {archived ? <span className="shrink-0 text-label text-faint">Archived</span> : null}
             {twoLines ? end : null}
           </span>
           {twoLines ? <ApexLine project={apexProject} line={fins.line} ask={ask} /> : null}
@@ -286,6 +296,7 @@ export const LiveAgentRow = memo(function LiveAgentRow({
           className={cn("rail-row-actions", ROW_ACTIONS, twoLines && TWO_LINE_ACTIONS)}
           onClick={(event) => event.stopPropagation()}
         >
+          {thread && !archived ? <DoneButton thread={thread} title={title} done={work === "done"} /> : null}
           <ArchiveButton {...menu} />
           <ThreadActions {...menu} />
         </span>

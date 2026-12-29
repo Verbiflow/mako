@@ -109,7 +109,7 @@ const until = async (done, what) => {
   assert.fail(`waited for ${what}`)
 }
 
-test("retirement verifies both destinations and restores by exact identity only on demand", async () => {
+test("retirement verifies both destinations and restores by exact identity only on demand", async t => {
   const root = await mkdtemp(join(tmpdir(), "mako-cold-records-"))
   const realFetch = globalThis.fetch
   const account = new Account()
@@ -128,7 +128,13 @@ test("retirement verifies both destinations and restores by exact identity only 
   }
   const units = n => query("SELECT count(*) AS n FROM session_units su JOIN sessions s ON s.id = su.session WHERE s.native_id = ?", id(n)).n
   const state = n => query("SELECT state FROM retired WHERE native_id = ?", id(n))?.state
-  const all = [1, 2, 3, 4, 5, 6]
+  const damage = new Map([
+    [7, () => "{"],
+    [8, row => JSON.stringify({ ...row, nativeId: id(5) })],
+    [9, row => JSON.stringify({ ...row, harness: "other" })],
+  ])
+  const damagedListings = [...damage.keys()]
+  const all = [1, 2, 3, 4, 5, 6, ...damagedListings]
   const ask = (...ns) => ns.map(n => ({ harness: "claude", nativeId: id(n), beforeMs: Date.now(), installed: "1.0" }))
   const scope = (enrollment = "first") => ({
     sessions: all.map(n => ({ harness: "claude", nativeId: id(n), path: file(n), thread: `t-${n}`, busy: false, tier: "day" })),
@@ -224,10 +230,10 @@ test("retirement verifies both destinations and restores by exact identity only 
     assert.equal((await catalog.evictCold([{ ...ask(1)[0], beforeMs: 1 }], true))[0].state, "kept")
 
     // A pruned native session and one whose provider keeps its files can both give up Mako's copies.
-    await rm(file(2))
+    for (const n of [2, ...damagedListings]) await rm(file(n))
     await catalog.scan({ emitChanges: true })
     const listed = catalog.list().find(ref => ref.path === file(2))
-    const went = await catalog.evictCold(ask(1, 2, 6), true)
+    const went = await catalog.evictCold(ask(1, 2, 6, ...damagedListings), true)
     assert.ok(went.every(row => row.state === "evicted"), JSON.stringify(went))
     assert.deepEqual([units(1), units(2)], [0, 0])
     assert.equal((await catalog.open(file(1))).entries.at(-1).text, "Fix the login redirect, step 2")
@@ -330,11 +336,19 @@ test("retirement verifies both destinations and restores by exact identity only 
       renewals++
       catalog.syncOriginals({ ...link, authorization: "renewed fixture" })
     })
+    const listings = t.mock.method(RecordStore.prototype, "listings")
+    const added = []
+    catalog.onEvent(event => {
+      if (event.type === "added") added.push(event.ref)
+    })
     const beforeRead = performance.now()
     const [page, thread] = await Promise.all([catalog.page(file(2)), catalog.open(file(2))])
     assert.equal(page?.entries.at(-1)?.text, "Fix the login redirect, step 2")
     assert.equal(thread?.entries.length, 2)
     const read = performance.now()
+    assert.deepEqual(added, [{ ...listed, cold: true }])
+    assert.deepEqual(catalog.list().find(ref => ref.path === file(2)), added[0])
+    assert.equal(listings.mock.callCount(), 0, "opening one indexed Session leaves unrelated listings alone")
     assert.equal((await catalog.page(file(2)))?.entries.length, 2)
     const warm = performance.now()
     assert.equal(renewals, 1)
@@ -342,6 +356,19 @@ test("retirement verifies both destinations and restores by exact identity only 
     assert.ok(account.calls.includes("POST /chunks/read"))
     assert.ok(account.calls.every(call => call === "GET /sessions/pull" || call === "POST /chunks/read"))
     assert.equal(state(2), "read")
+    // The rail already has these rows. Damage only the persisted listing, leaving the verified records intact.
+    for (const [n, corrupt] of damage) {
+      const cached = catalog.list().find(ref => ref.path === file(n))
+      assert.equal(cached?.nativeId, id(n))
+      query("UPDATE retired SET mark = json_set(mark, '$.stub.listing', ?) WHERE native_id = ?", corrupt(cached), id(n))
+      const opened = await catalog.open(file(n))
+      assert.equal(state(n), "read")
+      assert.equal(opened?.entries.length, 2, "bad listing metadata must not turn a committed recovery into a failed open")
+      assert.deepEqual(catalog.list().find(ref => ref.path === file(n)), cached)
+      assert.equal(added.length, 1, "a damaged listing cannot announce a different Session")
+      assert.equal(listings.mock.callCount(), 0)
+    }
+    listings.mock.restore()
     const pulls = account.calls.length
     const [recent] = await catalog.evictCold([{ ...ask(2)[0], beforeMs: Date.now() - 60_000 }], true)
     assert.equal(recent.state, "kept")

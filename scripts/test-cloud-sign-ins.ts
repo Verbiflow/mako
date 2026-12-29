@@ -309,6 +309,7 @@ else process.exit(1);
     cloud.set(harness, { ...kept, payload, token: fingerprint, held: [...kept.held, fingerprint], refreshedAt: new Date().toISOString() })
     return token
   }
+  let duringPull: (() => Promise<void>) | undefined
   const store = {
     blocked: async () => undefined,
     list: async () => ({
@@ -327,6 +328,7 @@ else process.exit(1);
     },
     pull: async (harness: CloudSignInHarness): Promise<CloudSharedChain | null> => {
       calls.push(`pull ${harness}`)
+      await duringPull?.()
       const kept = cloud.get(harness)
       return kept?.mine && kept.state !== "needs-reconnect" ? { harness, label: kept.label, token: kept.token!, expiresAt: kept.expiresAt, payload: kept.payload } : null
     },
@@ -425,6 +427,30 @@ else process.exit(1);
   await sync.check()
   assert.deepEqual([...calls], [], "in step again")
   console.log("ok  each refresh the cloud makes is written into the harness's own store, everything else in it kept")
+
+  // A provider can renew access without changing its refresh token. Lose the first
+  // response and let the next listing reconcile it without asking for another refresh.
+  const sameGrant = cloud.get("codex")!
+  const expires = Math.floor(later(300 * hour).getTime() / 1000)
+  const laterAccess = jwt({ exp: expires, n: ++rotations })
+  const auth = JsonObject.parse(sameGrant.payload.auth)
+  sameGrant.payload = { auth: { ...auth, tokens: { ...JsonObject.parse(auth.tokens), access_token: laterAccess } } }
+  sameGrant.expiresAt = new Date(expires * 1000).toISOString()
+  sameGrant.refreshedAt = new Date().toISOString()
+  await sync.check()
+  assert.deepEqual([...calls], ["pull codex"])
+  assert.ok((await readStores()).codex.tokens.access_token === laterAccess)
+  calls.length = 0
+  await sync.check()
+  assert.deepEqual([...calls], [], "new access under the same grant is applied once")
+  sameGrant.expiresAt = new Date((expires + 60) * 1000).toISOString()
+  const native = jwt({ exp: expires + 120, n: ++rotations })
+  duringPull = () => write(join(mac, ".codex", "auth.json"), JSON.stringify({ ...local.codex, tokens: { ...local.codex.tokens, access_token: native } }))
+  await sync.check()
+  duringPull = undefined
+  assert.deepEqual([...calls], ["pull codex"])
+  assert.ok((await readStores()).codex.tokens.access_token === native, "newer native access wins during a pull")
+  console.log("ok  a late service replacement under the same grant catches up once and preserves concurrent native access")
 
   // Codex refreshed by itself here: its new pair is newer than anything the cloud has, and is taken.
   local.codex.tokens.refresh_token = "codex-cli-rotated"

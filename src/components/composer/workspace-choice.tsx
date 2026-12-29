@@ -257,7 +257,7 @@ function ThreadWorkspace({ thread, cwd }: { thread: string; cwd: string | undefi
   const [moving, setMoving] = useState(false)
   const [open, setOpen] = useState(false)
   const hold = useMoveHold(open && !!selected && !checking && !worktree && !outside, thread, cwd)
-  if (!cwd) return null
+  if (!cwd || (!selected && !message)) return null
   if (!selected) return <span className={triggerClass}>{message}</span>
   const { changed, label } = selected
   const offer = moveOffer(ready, hold, { hasWorktree, changed }, live)

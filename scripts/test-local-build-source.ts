@@ -2,6 +2,8 @@ import "./lib/scratch-git.mjs"
 import { Git } from "@mako/git"
 import assert from "node:assert/strict"
 import {
+  chmod,
+  lstat,
   mkdir,
   readdir,
   readFile,
@@ -56,6 +58,66 @@ try {
   for (const name of [".env", "ignore", "release"])
     await assert.rejects(realpath(join(isolated, name)), { code: "ENOENT" })
 
+  const invalid = join(root, "invalid")
+  await mkdir(invalid)
+  const invalidModules = join(invalid, "node_modules")
+  await symlink(join(source, "packages"), invalidModules)
+  for (const copy of [copyBuildSource, syncBuildCheckout])
+    await assert.rejects(copy(invalid, isolated), /node_modules must be a directory/)
+  await rm(invalidModules)
+  await writeFile(invalidModules, "file")
+  for (const copy of [copyBuildSource, syncBuildCheckout])
+    await assert.rejects(copy(invalid, isolated), /node_modules must be a directory/)
+  assert.equal(await readFile(join(isolated, "node_modules/@mako/sessions/value.txt"), "utf8"), "isolated")
+
+  // A → rejected B → A must never reuse B, even when A's sentinel matches.
+  const retry = join(root, "retry")
+  const target = join(root, "target")
+  const readOnly = join(retry, "node_modules/locked")
+  const saved = join(target, "node_modules/locked/tool")
+  const escape = join(retry, "node_modules/escape")
+  const projectLock = join(retry, "package-lock.json")
+  await mkdir(readOnly, { recursive: true })
+  await writeFile(join(retry, "node_modules/.package-lock.json"), "{}")
+  await writeFile(join(readOnly, "tool"), "A")
+  const sourceRoot = join(retry, "node_modules")
+  const installedRoot = join(target, "node_modules")
+  await chmod(readOnly, 0o555)
+  await chmod(sourceRoot, 0o555)
+  const rootMode = (await stat(sourceRoot)).mode
+  try {
+    const first = await syncBuildCheckout(retry, target)
+    assert.equal((await stat(installedRoot)).mode, rootMode)
+    const inode = (await stat(saved)).ino
+    await writeFile(projectLock, "B")
+    await chmod(sourceRoot, 0o755)
+    await symlink(source, escape)
+    await chmod(sourceRoot, 0o555)
+    await assert.rejects(syncBuildCheckout(retry, target), /leaves the private/)
+    assert.equal((await stat(saved)).ino, inode)
+    assert.equal(await readFile(saved, "utf8"), "A")
+    assert.deepEqual((await readdir(target)).sort(), ["node_modules", "package-lock.json"])
+    assert.equal((await stat(installedRoot)).mode, rootMode)
+    await chmod(sourceRoot, 0o755)
+    await rm(escape)
+    await chmod(sourceRoot, 0o555)
+    await rm(projectLock)
+    assert.equal(await syncBuildCheckout(retry, target), first)
+    await assert.rejects(lstat(join(target, "node_modules/escape")), { code: "ENOENT" })
+    await writeFile(projectLock, "C")
+    await writeFile(join(readOnly, "tool"), "C")
+    await syncBuildCheckout(retry, target)
+    assert.equal((await stat(installedRoot)).mode, rootMode)
+    assert.equal(await readFile(saved, "utf8"), "C")
+    assert.equal((await stat(join(target, "node_modules/locked"))).mode, (await stat(readOnly)).mode)
+    assert.ok(!(await readdir(target)).some(name => name.startsWith(".deps-")))
+  } finally {
+    await chmod(sourceRoot, 0o755)
+    await chmod(installedRoot, 0o755).catch(() => undefined)
+    await chmod(readOnly, 0o755)
+    await chmod(join(target, "node_modules/locked"), 0o755).catch(() => undefined)
+  }
+
   // A workspace can be added after npm wrote its hidden lockfile. The
   // project's lockfile must invalidate the cached dependency copy too.
   const syncSource = join(root, "sync-source")
@@ -93,6 +155,32 @@ try {
     "import assert from 'node:assert/strict'; assert.equal((await import('@mako/git')).copied, true)"],
     { cwd: syncCheckout })
   assert.equal(await syncBuildCheckout(syncSource, syncCheckout), afterWorkspace)
+
+  // A missing tree forces a fresh copy even with matching lockfiles.
+  // Repeated failures must never turn an escaping link into a cached hit.
+  const modules = join(syncSource, "node_modules")
+  const installed = join(syncCheckout, "node_modules")
+  await rm(installed, { recursive: true })
+  await symlink(source, join(modules, "escape"))
+  for (let attempt = 0; attempt < 2; attempt++)
+    await assert.rejects(syncBuildCheckout(syncSource, syncCheckout), /leaves the private/)
+  await rm(join(modules, "escape"))
+  const tool = process.platform === "win32" ? "@mako/tool name" : "@mako/tool\nname"
+  await writeFile(join(modules, tool), "original", { mode: 0o751 })
+  await utimes(join(modules, tool), 1, 1)
+  const omitted = [".env.local", ".cache", ".git", "build.tsbuildinfo"]
+  for (const name of omitted) await writeFile(join(modules, "@mako", name), "omit")
+  await syncBuildCheckout(syncSource, syncCheckout)
+  for (const name of omitted)
+    await assert.rejects(stat(join(installed, "@mako", name)), { code: "ENOENT" })
+  const copiedTool = await stat(join(installed, tool))
+  assert.equal(copiedTool.mode, (await stat(join(modules, tool))).mode)
+  assert.ok(copiedTool.mtimeMs > 1000)
+  await writeFile(join(installed, tool), "private")
+  assert.equal(await readFile(join(modules, tool), "utf8"), "original")
+  await syncBuildCheckout(syncSource, syncCheckout)
+  assert.equal(await readFile(join(installed, tool), "utf8"), "private")
+  assert.ok(!(await readdir(syncCheckout)).some(name => name.startsWith(".deps-")))
 
   await symlink(
     join(source, "packages/sessions"),

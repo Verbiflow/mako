@@ -30,6 +30,7 @@ interface Observed {
   element: Animated
   intersecting: boolean
   phaseLocked?: boolean
+  needsFocus: boolean
 }
 
 const observed = new Map<Element, Observed>()
@@ -55,10 +56,11 @@ function apply(entry: Observed, running: boolean) {
  * size still reads `visible` to Chromium on macOS, so a desk left behind a maximized editor with a Fin working drew
  * every frame all day: 12–14% of a core in the GPU process and as much again in its renderer (`npm run audit:desk --
  * --phases gpu`). The desktop app on a Mac says when its window is covered (`window-cover-electron.ts`,
- * `setWindowCovered`), and then this stand-in steps aside: a covered window rests at once, and one in view keeps
- * moving however long it goes without focus, since frozen marks beside the person's editor would read as stopped work.
+ * `setWindowCovered`), and then this stand-in steps aside: a covered window rests at once, and progress indicators in view keep
+ * moving however long they go without focus. Fin gestures and Shiver sweeps also require focus.
  */
 const unattendedMs = 120_000
+let focused = false
 let attended = true
 let unattendedTimer: ReturnType<typeof setTimeout> | undefined
 /** Whether other windows wholly cover this one, where the desktop app says; `null` where nothing does. */
@@ -67,16 +69,21 @@ let covered: boolean | null = null
 /** The person may be looking: move again, and in a window without focus, wait again for them to stop. */
 function attention() {
   clearTimeout(unattendedTimer)
+  const wasFocused = focused
+  focused = document.hasFocus()
   unattendedTimer =
-    document.hasFocus() || covered !== null
+    focused || covered !== null
       ? undefined
       : setTimeout(() => {
           attended = document.hasFocus()
           updateAll()
         }, unattendedMs)
-  if (attended) return
-  attended = true
-  updateAll()
+  if (!attended) {
+    attended = true
+    updateAll()
+  } else if (wasFocused !== focused) {
+    for (const entry of observed.values()) if (entry.needsFocus) update(entry)
+  }
 }
 
 /**
@@ -107,7 +114,7 @@ export function onWindowCovered(listener: () => void): () => void {
 const ATTENTION_EVENTS = ["focus", "blur", "pointermove", "keydown", "wheel"] as const
 
 function update(entry: Observed) {
-  apply(entry, entry.intersecting && attended && covered !== true && document.visibilityState === "visible" && !reducedMotion?.matches)
+  apply(entry, entry.intersecting && (!entry.needsFocus || focused) && attended && covered !== true && document.visibilityState === "visible" && !reducedMotion?.matches)
 }
 
 function updateAll() {
@@ -127,7 +134,10 @@ function shownAgain() {
  */
 export function observeVisibleAnimation(element: Animated | null, phaseLocked = false): (() => void) | undefined {
   if (element === null) return undefined
-  const entry: Observed = { element, intersecting: false, phaseLocked }
+  // The Fin's label and the Shiver's counts still say what is running. Gate their decoration here so a mark
+  // rejoining the shared clock can't restart itself on a scroll or status change in a blurred window.
+  const needsFocus = element.matches('.live-mark[data-kind="fin"] > :is(.live-mark-body, .live-mark-water), [data-shiver] :is(.shimmer-text, .shiver-bar-working)')
+  const entry: Observed = { element, intersecting: false, phaseLocked, needsFocus }
   apply(entry, false)
   if (observer === null) {
     reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)")

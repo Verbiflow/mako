@@ -4,7 +4,9 @@ import { ListItem } from "./list-item"
 import { DiagramPreview, HighlightedCode } from "./code-preview"
 import { TranscriptAttachment } from "./attachment"
 import { embeddedCheck, keptEmbed, markdownMedia, previewableMediaUrl } from "@/lib/transcript-media"
-import { useMediaAnswers } from "@/state/turn-media"
+import { Skeleton } from "@/components/ui/skeleton"
+import { peerFile } from "@/state/transcript-owner"
+import { recheckEmbed, useMediaAnswers } from "@/state/turn-media"
 import type { AttachmentContent } from "@mako/sessions"
 import { Paragraph } from "./paragraph"
 import { useParsedProse, useSettledProse } from "./use-parsed-prose"
@@ -367,11 +369,23 @@ function MarkdownMedia({ src, alt }: ComponentProps<"img">) {
 function KeptMarkdownMedia({ attachment, keeps }: { attachment: AttachmentContent; keeps: AnswerMedia | undefined }) {
   // Asked about once near the screen, as a turn's own media is (`TurnMedia`): an earlier page loads asking nothing.
   const { ref, visible } = useVisible()
-  const [answer] = useMediaAnswers(useTranscriptSource(), [embeddedCheck(attachment, keeps)], visible)
+  const source = useTranscriptSource()
+  const check = embeddedCheck(attachment, keeps)
+  const [answer] = useMediaAnswers(source, [check], visible)
+  // The original and the retained file are different reads. Wait for the owner to name
+  // its copy before asking for bytes, so an early miss cannot replace the picture.
+  const remote = check && !source.owner?.unavailable && peerFile(source.liveId) ? check : undefined
   return (
     <>
       <span ref={ref} aria-hidden="true" />
-      <TranscriptAttachment attachment={keptEmbed(attachment, answer)} />
+      {remote && !answer
+        ? <Skeleton className="block h-24 w-full" />
+        : remote && answer?.kind === "pending" ? (
+          <span className="inline-flex items-center gap-2 text-label text-muted-foreground">
+            <span role="status">Waiting for {attachment.name}</span>
+            <button type="button" className="pressable font-medium" onClick={() => recheckEmbed(source, remote)}>Try again</button>
+          </span>
+        ) : <TranscriptAttachment attachment={keptEmbed(attachment, answer)} recheck={remote ? () => recheckEmbed(source, remote) : undefined} />}
     </>
   )
 }

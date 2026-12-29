@@ -1488,19 +1488,27 @@ function isFork(snapshot: LiveSnapshot): boolean {
 
 /**
  * Whether `now` moved from `before` only by frames that flushed updates into the first `covered` blocks: however those
- * blocks changed, as many blocks as before, every block past them the same, and nothing else but the revision and when
- * it last showed work. A merge takes those blocks from the record, so what such a frame changed is nothing the merge
+ * blocks changed, as many blocks as before, every block past them the same, and nothing else but checkpoints, the revision
+ * and when it last showed work. A merge takes those blocks from the record, so what such a frame changed is nothing the merge
  * keeps. A frame that withdrew one moves what the base and its binding cover (`withdrawnUnder`), so it is no such
  * frame.
  */
 function movedUnder(before: LiveSnapshot, now: LiveSnapshot, covered: number): boolean {
   if (now.blocks.length !== before.blocks.length || covered > before.blocks.length) return false
   for (let index = covered; index < before.blocks.length; index++) if (now.blocks[index] !== before.blocks[index]) return false
-  const fields = (snapshot: LiveSnapshot) => Object.entries(snapshot).filter(([key, value]) =>
-    key !== "blocks" && key !== "revision" && key !== "activityAt" && value !== undefined)
+  if (!sameFieldsExcept(before, now, ["blocks", "revision", "activityAt", "requests"])) return false
+  // Saving a checkpoint replaces the request while the record is being read. The merge keeps the latest
+  // checkpoints. A different request, a dispatch or a cut-off must still invalidate the read.
+  return before.requests === now.requests || (before.requests.length === now.requests.length &&
+    before.requests.every((request, index) => request === now.requests[index] || sameFieldsExcept(request, now.requests[index]!, ["snapshots"])))
+}
+
+function sameFieldsExcept<T extends LiveSnapshot | LiveRequest>(before: T, now: T, ignored: readonly (keyof T)[]): boolean {
+  const fields = (value: T) => Object.entries(value).filter(([key, item]) =>
+    item !== undefined && !ignored.some(field => key === field))
   const was = new Map(fields(before))
   const is = fields(now)
-  return is.length === was.size && is.every(([key, value]) => was.has(key) && was.get(key) === value)
+  return is.length === was.size && is.every(([key, value]) => was.get(key) === value)
 }
 
 /**

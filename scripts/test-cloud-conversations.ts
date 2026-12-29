@@ -1,4 +1,5 @@
 import "./lib/scratch-git.mjs"
+import { DoneRetirement } from "@mako/host/workspaces/done-retirement"
 import { attentionKey } from "@mako/protocol/attention"
 import assert from "node:assert/strict"
 import { randomUUID } from "node:crypto"
@@ -70,9 +71,9 @@ import type { ThreadAppView } from "@mako/host/contracts/thread-app"
 import { finLocation } from "@mako/host/conversations/fin-location"
 import { LiveHistoryReader } from "@mako/host/conversations/live-history-reader"
 import { createMakoBridge } from "@mako/host/contracts/renderer-bridge"
-import { LiveHistoryChunkSchema, LiveHistoryReadSchema, readHistoryParts } from "@mako/host/contracts/live-history"
+import { type LiveHistorySnapshot, LiveHistoryChunkSchema, LiveHistoryReadSchema, readHistoryParts } from "@mako/host/contracts/live-history"
 import { listedSummary } from "@mako/host/contracts/listed-conversations"
-import { finsAsChildren } from "@mako/host/contracts/children"
+import { finsAsChildren, THREAD_WATCHED_LEASE_MS } from "@mako/host/contracts/children"
 import { declareConversationMethods } from "@mako/host/conversations/index"
 import type { LiveBatch, LiveSummary, LiveSnapshot, LiveStartOptions } from "@mako/host/contracts/live-conversations"
 import { TURN_CHANGES_VERSION } from "@mako/host/contracts/turn-changes"
@@ -2911,10 +2912,11 @@ test("every Session the account lists is listed here, unopened and waking nothin
     ...extra,
   })
   const inCloud = (state: ListedState, extra: Partial<ListedSession> = {}) => row(cloudConversation, { kind: "cloud", threadId: theirs }, state, extra)
-  const onStudio = (state: ListedState, extra: Partial<ListedSession> = {}) => row(studioConversation, { kind: "device", deviceId: studio }, state, extra)
+  const onStudio = (state: ListedState, extra: Partial<ListedSession> = {}) => row(studioConversation, { kind: "device", deviceId: studio }, state, { thread: studioConversation, ...extra })
   const mine = row(randomUUID(), { kind: "device", deviceId: myDevice! }, "working")
   const listeners = new Set<(heard: AccountListHeard | "account-changed") => void>()
-  let answer: SessionListings = { sessions: [inCloud("working"), onStudio("waiting", { waitingOn: "Approve: npm test" }), mine], seq: 5 }
+  const oldTab = row(randomUUID(), mine.runsOn, "idle", { thread: studioConversation, activityAt: "2026-10-20T20:00:00.000Z" })
+  let answer: SessionListings = { sessions: [inCloud("working"), onStudio("waiting", { waitingOn: "Approve: npm test", workStatus: "done", workStatusAt: 123 }), mine, oldTab], seq: 4 }
   let reads = 0
   machine.account.sessionListings = async () => (reads++, answer)
   machine.account.devices = async () => ({ devices: [{ id: studio, name: "Studio" }], current: myDevice! })
@@ -2948,6 +2950,18 @@ test("every Session the account lists is listed here, unopened and waking nothin
   assert.equal(shown(studioConversation)?.waitingFor, "approval", "what it waits for, read once by the account's rule")
   assert.deepEqual([machine.calls.length, studioCalls.length], [0, 0], "listing them called nothing anywhere")
 
+  await assert.rejects(router.route("mako:thread-mark", [randomUUID(), mine.thread, { status: "done" }]), /current computer/, "a local and cloud Session cannot choose an owner by activity")
+  await assert.rejects(router.route("mako:thread-mark", [randomUUID(), studioConversation, { status: "done" }]), /current computer/, "an older local tab must not silently take a Studio Thread")
+  assert.equal(router.listedMarks().length, 0, "conflicting ownership masks both reports")
+  say({ seq: 5, event: { type: "sessions-unlisted", sessions: [oldTab.session] } })
+  assert.equal(router.listedMarks().find(mark => mark.thread === studioConversation)?.status, "done")
+  assert.equal(told("thread-marks").at(-1).marks[0].status, "done", "open windows hear the same mark")
+  const change = [randomUUID(), studioConversation, { status: null }]
+  assert.ok((await router.route("mako:thread-mark", change)).handled)
+  assert.deepEqual(studioCalls, ["mako:thread-mark"], "Reopen goes to the owner without opening a Session")
+  studioCalls.length = 0
+  assert.equal((await router.route("mako:thread-mark", change, true)).handled, false, "a local-only call stays local")
+
   // A rail menu can ask the owner about a Session before anyone opens its transcript.
   assert.ok((await router.route("mako:thread-controls", [{ kind: "live", id: studioConversation }])).handled)
   assert.deepEqual(studioCalls, ["mako:thread-controls"])
@@ -2958,12 +2972,22 @@ test("every Session the account lists is listed here, unopened and waking nothin
   assert.equal(shown(cloudConversation)?.session.status, "running", "a change from before the list read changes nothing")
   say({ seq: 6, event: { type: "sessions-listed", sessions: [onStudio("idle", { title: "Retry the webhooks with backoff" })] } })
   assert.deepEqual([shown(studioConversation)?.session.status, shown(studioConversation)?.waitingOn, shown(studioConversation)?.session.title], ["ready", undefined, "Retry the webhooks with backoff"])
+  assert.deepEqual(router.listedMarks([{ thread: studioConversation, status: "done", statusAt: 1, by: "person", unreadAt: null }]), [], "an owner clear masks an old local Done on reload")
+  assert.equal(router.listedMarks().length, 0)
+  assert.equal(told("thread-marks").at(-1).marks[0].status, null, "the owner cleared Done")
   const finished = told("live-listed").at(-1).summaries.find((summary: LiveSummary) => summary.session.id === studioConversation)
   assert.deepEqual(finished?.attention, { kind: "finished", key: attentionKey(onStudio("idle")) }, "the Studio's turn ended: what the account would tell the phone, under its key")
   assert.equal(shown(studioConversation)?.attention, undefined, "said on that listing alone, so a window reloaded since never hears it again")
   const before = told("live-listed").length
-  say({ seq: 7, event: { type: "sessions-listed", sessions: [onStudio("idle", { title: "Retry the webhooks with backoff", listedAt: "2026-10-24T21:00:00.000Z" })] } })
-  assert.equal(told("live-listed").length, before, "a change a row wouldn't show tells nobody")
+  const tidy = { thread: studioConversation, notificationDelivery: "desktop", id: randomUUID(), activity: 100, createdAt: 200, reason: "The requested answer was delivered." } as const
+  say({ seq: 7, event: { type: "sessions-listed", sessions: [onStudio("idle", { tidy, title: "Retry the webhooks with backoff", listedAt: "2026-10-24T21:00:00.000Z" })] } })
+  assert.deepEqual(router.listedMarks()[0]?.tidy, tidy)
+  assert.deepEqual(told("thread-marks").at(-1).marks[0].tidy, tidy)
+  const review = { review: { id: tidy.id, action: "approve" } }
+  assert.ok((await router.route("mako:thread-mark", [randomUUID(), studioConversation, review])).handled)
+  assert.deepEqual(studioCalls, ["mako:thread-mark"])
+  studioCalls.length = 0
+  assert.equal(told("live-listed").length, before, "a proposal updates the marks alone")
   const remembered = await readFile(file, "utf8").catch(() => "{\"conversations\":[]}")
   assert.equal(JSON.parse(remembered).conversations.length, 0, "listed ones aren't remembered; the list says them again")
 
@@ -3033,11 +3057,88 @@ test("every Session the account lists is listed here, unopened and waking nothin
   assert.equal(shown(cloudConversation), undefined, "taken back by its Mac, which lists it as its own")
   assert.equal((await router.route("mako:live-snapshot", [cloudConversation])).handled, false, "no longer answered here")
 
+  // An open window had a local Done. Its new owner has never listed any mark for it.
+  const local = row(randomUUID(), mine.runsOn, "idle", { thread: randomUUID() })
+  say({ seq: 14, event: { type: "sessions-listed", sessions: [local] } })
+  const previous = { thread: local.thread, status: "done" as const, statusAt: 12, by: "person" as const, unreadAt: null }
+  assert.ok(router.listedMarks([previous]).includes(previous))
+  const count = told("thread-marks").length
+  const transferred = { ...local, runsOn: onStudio("idle").runsOn, generation: 3 }
+  say({ seq: 15, event: { type: "sessions-listed", sessions: [transferred] } })
+  assert.deepEqual(told("thread-marks").slice(count).flatMap(event => event.marks), [
+    { thread: local.thread, status: null, statusAt: null, by: null, unreadAt: null },
+  ], "the first remote clear reaches an already open window")
+  assert.deepEqual(router.listedMarks([previous]), [], "a new window agrees")
+  const early = row(randomUUID(), transferred.runsOn, "idle", { thread: randomUUID() })
+  const bootMark = { ...previous, thread: early.thread }
+  assert.ok(router.listedMarks([bootMark]).includes(bootMark))
+  say({ seq: 16, event: { type: "sessions-listed", sessions: [early] } })
+  assert.equal(told("thread-marks").at(-1).marks[0].thread, early.thread, "the local snapshot preceded the listing")
+  assert.equal(told("thread-marks").at(-1).marks[0].status, null)
+
   // Another account: whatever the last one listed is gone, and the new account's list is read.
   answer = { sessions: [inCloud("idle")], seq: 1 }
   const reading = reads
   say("account-changed")
   await until("the new account's list read", () => reads > reading && shown(cloudConversation) !== undefined && shown(studioConversation) === undefined)
+})
+
+test("an open window follows persisted marks across listing gaps, cancelled moves and late remote removals", async () => {
+  const { account } = await cloudMachine()
+  const current = randomUUID()
+  const other = randomUUID()
+  const store = new ThreadStore(join(scratch, current + ".sqlite"), { now: Date.now, realPath: path => path })
+  after(() => store.close())
+  const conversation = randomUUID()
+  const actor = store.person()
+  const placed = store.registerJournal({ conversationId: conversation, createdAt: Date.now(), harness: "codex",
+    bindings: [{ provider: "codex", nativeId: conversation, path: CLONE + "/" + conversation }] }, actor)
+  const now = new Date().toISOString()
+  const local: ListedSession = { ...placed, conversation, harness: "codex", state: "idle", generation: 1,
+    runsOn: { kind: "device", deviceId: current }, createdAt: now, activityAt: now, listedAt: now }
+  const remote: ListedSession = { ...local, conversation: randomUUID(), session: randomUUID(), runsOn: { kind: "device", deviceId: other } }
+  let say: ((heard: AccountListHeard) => void) | undefined
+  let seq = 1
+  const { router, events } = conversations({
+    ...account, deviceId: async () => current, cloudBlocked: async () => "no-cloud",
+    devices: async () => ({ current, devices: [current, other].map(id => ({ id, name: "Desktop", kind: "desktop" })) }),
+    sessionListings: async () => ({ sessions: [local], seq }),
+    onThreadListings: listener => { say = listener; return () => {} },
+  }, join(scratch, current, "conversations.json"), undefined, undefined, undefined, { threads: () => store })
+  await router.start()
+  await until("local placement listed", () => [...router.listedRows()].length === 1)
+  const fresh = () => router.listedMarks(store.marks()).find(mark => mark.thread === placed.thread)?.status ?? null
+  const mark = (status: "done" | "in-review") => store.markThread({ operationId: randomUUID(), thread: placed.thread, change: { status }, actor }).status
+  let shown = mark("done")
+  const delta = (event: AccountListHeard["event"], reason: string) => {
+    const start = events.length
+    say!({ seq: ++seq, event })
+    for (const heard of events.slice(start)) if (heard.type === "thread-marks") {
+      for (const entry of JSON.parse(heard.payload).marks) if (entry.thread === placed.thread) shown = entry.status
+    }
+    // Reading a new window during the gap itself would tell the router about an unplaced mark.
+    assert.equal(shown, event.type === "sessions-unlisted" ? store.markEntry(placed.thread)?.status ?? null : fresh(), reason)
+  }
+  delta({ type: "sessions-unlisted", sessions: [local.session] }, "the local mark survives a gap")
+  delta({ type: "sessions-listed", sessions: [remote] }, "an unmarked remote owner clears it after the gap")
+  assert.equal(shown, null)
+  delta({ type: "sessions-listed", sessions: [{ ...remote, workStatus: "done", workStatusAt: 42 }] }, "the remote mark arrives")
+  assert.equal(shown, "done")
+  shown = mark("in-review")
+  delta({ type: "sessions-unlisted", sessions: [remote.session] }, "late removal cannot erase a newer local mark")
+  assert.equal(shown, "in-review")
+  delta({ type: "sessions-listed", sessions: [local] }, "local placement restored")
+  shown = mark("done")
+  for (const split of [false, true]) {
+    const move = MoveIdSchema.parse(randomUUID())
+    store.beginMove({ move, thread: placed.thread, target: { kind: "cloud", runtime: cloudRuntimeOf("t-00000000000000ac") }, actor })
+    delta({ type: "sessions-listed", sessions: [{ ...local, state: "moving" }] }, "a moving Thread hides its mark")
+    assert.equal(shown, null)
+    if (split) delta({ type: "sessions-unlisted", sessions: [local.session] }, "a withdrawal during the move still hides the mark")
+    store.cancelMove({ move, operationId: randomUUID(), actor })
+    delta({ type: "sessions-listed", sessions: [local] }, "cancel restores the existing mark without another edit")
+    assert.equal(shown, "done")
+  }
 })
 
 test("a Thread this Mac moved to the cloud that another device took from there: its store records it as that device's, once, and it's listed as that device's", async () => {
@@ -3383,6 +3484,9 @@ test("a quiet device's rows are listed as it left them, but none at work or wait
   const shown = (each: ListedSession) => router.summaries().find((summary) => summary.session.id === each.conversation)
   const states = () => [working, waiting, failed, inCloud].map((each) => [shown(each)?.session.status, shown(each)?.waitingOn])
   await until("the list read and listed here", () => shown(working)?.elsewhere === "Studio")
+  const review = { review: { id: randomUUID(), action: "approve" } }
+  await assert.rejects(router.route("mako:thread-mark", [randomUUID(), working.thread, review]), /online/)
+  await assert.rejects(router.route("mako:thread-mark", [randomUUID(), inCloud.thread, review]), /own device/)
   assert.deepEqual(states(), [["ready", undefined], ["ready", undefined], ["failed", undefined], ["running", undefined]], "nothing on the quiet Studio shown at work or asking; the cloud machine's is")
   assert.deepEqual([working, failed, inCloud].map((each) => shown(each)?.quietSince), [Date.parse(since), Date.parse(since), undefined], "and when the Studio was last heard from, for the rail to say")
 
@@ -5540,6 +5644,42 @@ test("a listed Session without history shows only its own waiting messages and p
   assert.ok("requests" in removed && !removed.requests.length)
 })
 
+for (const mixed of [false, true]) test(`account reads skip hashing tool output ${mixed ? "outside the page" : "behind a preview"}`, async () => {
+  const id = randomUUID()
+  const history = new CopyHistory()
+  const tool = { type: "tool" as const, id: "tool", title: "Read", status: "completed" as const, output: "x".repeat(100_000) }
+  const entries = mixed ? [
+    ...Array.from({ length: 10 }, (_, i) => ({ ...tool, id: `tool-${i}` })),
+    ...Array.from({ length: 80 }, (_, i) => ({ type: "text" as const, id: `text-${i}`, text: "x" })),
+  ] : [tool]
+  let digests = 0
+  const capture = async () => ({
+    snapshot: copySnapshot({ conversationId: id, harness: "fixture", waiting: [], waitingChanges: 0, createdAt: 1 }, {
+      ref: { path: "/copy", harness: "fixture", nativeId: id, revision: "one", updatedAt: new Date(100).toISOString() },
+      entries, start: 0, total: entries.length, hasEarlier: false,
+    }),
+    source: { page: async () => null },
+    proof: { client: "one", version: "one", current: () => true, sameHead: () => true,
+      digest: () => { digests++; return tool.output } },
+  })
+  const read = (why: string, confirmCopy?: string) => readHistoryParts<LiveHistorySnapshot>(
+    { kind: "snapshot", epoch: "copy-50", why, confirmCopy },
+    part => history.read(id, part, { conversationId: id, where: "Studio", capture, retold: () => {} }))
+  const ordinary = await read("asked")
+  assert.ok(ordinary && !("kind" in ordinary) && JSON.stringify(ordinary).length < 5000)
+  assert.equal(digests, 0)
+  const pending = await read("copy-changed")
+  assert.ok(pending && !("kind" in pending) && pending.history)
+  assert.equal(pending.base?.start, mixed ? 10 : 0)
+  assert.equal(digests, 0)
+  const first = entries[0]!
+  assert.ok(first.type === "tool")
+  first.output = first.output.slice(0, -1) + "y"
+  const changed = await read("unplaced", pending.history.token)
+  assert.ok(changed && !("kind" in changed), "a change beyond the preview cannot confirm the pending view")
+  assert.equal(digests, 0)
+})
+
 test("an offline copy only accepts a new message for its own conversation and Session", async () => {
   const peer = await peerRoutes("lan")
   const calls: string[] = []
@@ -6045,10 +6185,27 @@ test("a device whose Mako quits keeps every Thread listed here, marked quiet sin
   let tell: ((heard: AccountListHeard | "account-changed") => void) | undefined
   machine.account.onThreadListings = (listener) => ((tell = listener), () => {})
   const at = Date.parse("2026-12-19T03:39:00.000Z")
+  const watches: Parameters<NonNullable<CloudAccount["watchDisplay"]>>[0][] = []
+  let stopped = 0
+  machine.account.watchDisplay = request => {
+    watches.push(request)
+    return () => { stopped++ }
+  }
+  const demands: (number | undefined)[] = []
+  let through = 1
+  let updated = "New text."
+  const pendingPage = Promise.withResolvers<void>()
+  const askedPage = Promise.withResolvers<void>()
   const copies: CloudCopies = {
-    page: async (_device, harness, nativeId, before, limit) => {
-      const entries = [{ id: "e-0", type: "text" as const, text: "The key now syncs." }]
-      return { header: { copy: 1, harness, nativeId, title: "Fix the key sync", cwd: CLONE, translator: "t-1", total: 1, stamp: "n:1", at }, entries: entries.slice(0, before ?? limit), start: 0, total: 1 }
+    page: async (_device, harness, nativeId, before, limit, demand) => {
+      demands.push(demand?.minimum)
+      if (demand?.minimum === 4) {
+        askedPage.resolve()
+        await pendingPage.promise
+      }
+      through = demand?.minimum ?? through
+      const entries = [{ id: "e-0", type: "text" as const, text: through > 1 ? updated : "The key now syncs." }]
+      return { through, header: { display: watches.at(-1)?.binding, copy: 1, harness, nativeId, title: "Fix the key sync", cwd: CLONE, translator: "t-1", total: 1, stamp: "n:" + through, at: at + through - 1 }, entries: entries.slice(0, before ?? limit), start: 0, total: 1 }
     },
   }
   // The Studio's link to the account hasn't dropped yet: any call this device made it would answer, and is counted.
@@ -6087,6 +6244,79 @@ test("a device whose Mako quits keeps every Thread listed here, marked quiet sin
   assert.deepEqual([snapshot.copy, snapshot.elsewhere], [{ at }, "Studio"], "read from the copy the Studio keeps in the account")
   assert.deepEqual(snapshot.base?.entries.map((entry) => entry.text), ["The key now syncs."], "with its transcript")
   assert.deepEqual(studioCalls, [], "no call to the Studio first, nor one that waits for it")
+  assert.equal(watches.length, 0, "reading in the background does not subscribe")
+  const id = rows[0]!.conversation
+  const focus = (client: string, shown: boolean) => withHostClient(client, () => router.route("mako:thread-watched", [id, shown]))
+  await focus("one", true)
+  await focus("two", true)
+  assert.equal(watches.length, 1)
+  const first = watches[0]!
+  assert.equal(first.after(), 1)
+  const hints = () => events.filter(event => event.type === "live-listed" && "copyChanged" in decodeRuntimeEvent(event.payload))
+  first.changed(2)
+  first.changed(2)
+  first.changed(1)
+  assert.equal(hints().length, 1)
+  await focus("one", false)
+  assert.equal(stopped, 0)
+  const refreshed = await withHostClient("two", () => router.route("mako:live-snapshot", [id]))
+  assert.ok(refreshed.handled)
+  assert.match(String(refreshed.value), /New text/)
+  assert.deepEqual(demands, [undefined, 2])
+  const read = (client: string, confirmCopy?: string, base = 0) => withHostClient(client, () =>
+    readHistoryParts<LiveHistorySnapshot>({ kind: "snapshot", epoch: "copy-" + at, from: { blocks: 0, base },
+      why: confirmCopy ? "unplaced" : "copy-changed", ...confirmCopy && { confirmCopy } }, async part => {
+      const answer = await router.route("mako:live-read", hostCallSchema("mako:live-read").parse([id, part]))
+      assert.ok(answer.handled)
+      return LiveHistoryChunkSchema.parse(decodeRuntimeValue(answer.value))
+    }))
+  const pending = await read("two")
+  assert.ok(pending && !("kind" in pending) && pending.history)
+  const token = pending.history.token
+  assert.deepEqual(await read("two", token), { kind: "unchanged", token, epoch: pending.epoch, revision: pending.revision })
+  assert.equal(demands.length, 4, "confirmation read the account copy again")
+  await read("two")
+  assert.match(JSON.stringify(await read("one", token)), /New text/, "another window reads its own page")
+  await read("two")
+  assert.match(JSON.stringify(await read("two", token, 1)), /New text/, "another range gets a page")
+  await read("two")
+  updated = "Same stamp, different text."
+  assert.match(JSON.stringify(await read("two", token)), /different text/, "neither timestamp nor stamp proves equality")
+  updated = "New text."
+  await read("two")
+  machine.account.sessionEnrollment = () => studio
+  await assert.rejects(read("two", token), /changed/, "a changed enrollment cannot confirm a pending page")
+  machine.account.sessionEnrollment = () => myDevice!
+  assert.deepEqual(studioCalls, [])
+  router.disconnected("two")
+  assert.equal(stopped, 1)
+  first.changed(3)
+  assert.equal(hints().length, 1)
+  mock.timers.enable({ apis: ["setTimeout"] })
+  try {
+    await focus("one", true)
+    await focus("two", true)
+    assert.equal(watches.length, 2, "refocus resumes without a new read")
+    mock.timers.tick(THREAD_WATCHED_LEASE_MS)
+    assert.equal(stopped, 2)
+  } finally {
+    mock.timers.reset()
+  }
+  await focus("one", true)
+  assert.equal(watches.length, 3)
+  assert.equal(watches[2]!.after(), 2)
+  watches[1]!.changed(4)
+  assert.equal(hints().length, 1, "expired watch")
+  await withHostClient("one", () => router.route("mako:live-snapshot", [id]))
+  watches[2]!.changed(4)
+  const obsolete = withHostClient("one", () => router.route("mako:live-snapshot", [id]))
+  await askedPage.promise
+  tell?.({ seq: 3, event: { type: "device-quiet", deviceId: studio, since: null } })
+  pendingPage.resolve()
+  await assert.rejects(obsolete, /changed/)
+  assert.equal(stopped, 3)
+  watches[2]!.changed(5)
+  assert.equal(hints().length, 2, "a late notice cannot reclaim a live owner")
 })
 
 test("another Mac's conversation while that Mac is off reads from the copy it keeps in the account, saying so, a page at a time; anything else is refused, saying why", async () => {
@@ -7969,4 +8199,130 @@ test("a list failing one way and then another says each", async () => {
     stopHearing()
     stopKeeping()
   }
+})
+
+test("retirement waits for a complete owner listing on each link and rejects stale copies", async () => {
+  const { account } = await cloudMachine()
+  const current = randomUUID()
+  const other = DeviceIdSchema.parse(randomUUID())
+  const home = testScratch("tidy-authority-")
+  const owner = new ThreadStore(join(home, "threads.sqlite"))
+  after(() => owner.close())
+  const conversation = randomUUID()
+  const activity = Date.now() - 100
+  const { thread, session } = owner.registerJournal({ conversationId: conversation, harness: "codex", createdAt: activity, bindings: [] }, owner.person())
+  const grant = owner.markThread({ thread, change: { status: "done" }, humanDone: true, actor: owner.person(), operationId: randomUUID() })
+  const now = new Date(activity).toISOString()
+  const row: ListedSession = {
+    thread, session, conversation, harness: "codex", generation: 1, state: "idle",
+    runsOn: { kind: "device", deviceId: other }, createdAt: now, activityAt: now, listedAt: now,
+    workStatus: "done", doneRequest: grant.doneRequest, workStatusAt: grant.statusAt!,
+  }
+  const store = new ThreadStore(join(testScratch("tidy-owner-"), "threads.sqlite"))
+  after(() => store.close())
+  store.execution = () => ({ state: "elsewhere", generation: 1, owner: { kind: "device", device: other } })
+  let say: ((message: AccountListNotice) => void) | undefined
+  let heard = true
+  let member = true
+  let fail = false
+  let seq = 0
+  let sessions = [row]
+  const { router } = conversations({
+    ...account, deviceId: async () => current,
+    currentDevice: () => ({ account: "account", device: current, origin: "https://example.com", revision: 1 }),
+    accountHeard: () => heard,
+    devices: async () => ({ current, devices: (member ? [current, other] : [current]).map(id => ({ id, name: "Desktop", kind: "desktop" })) }),
+    sessionListings: async () => {
+      if (fail) throw new Error("Unavailable")
+      return { sessions, seq: ++seq }
+    },
+    onThreadListings: listener => { say = listener; return () => {} },
+  }, join(scratch, current, "conversations.json"), undefined, undefined, undefined, { threads: () => store })
+  const mark = () => router.retirementMark(thread, grant, [session])
+  await router.start()
+  await router.relist()
+  assert.equal(mark(), undefined)
+  heard = false
+  assert.equal(mark(), undefined)
+  heard = true
+  sessions = []
+  say!("linked")
+  assert.equal(mark(), undefined, "the old link cannot authorize work before the new snapshot")
+  await router.relist()
+  assert.equal(mark(), undefined)
+  sessions = [row, { ...row, session: randomUUID(), conversation: randomUUID(), state: "working" }]
+  await router.relist()
+  assert.equal(mark(), undefined, "an additional unverified Session vetoes retirement")
+  sessions = [row]
+  member = false
+  await router.relist()
+  assert.equal(mark(), undefined)
+  member = true
+  await router.relist()
+  assert.equal(mark(), undefined)
+  assert.equal(router.retirementMark(thread, undefined, [session]), undefined, "a cached listing alone is never consent")
+  say!({ seq: ++seq, event: { type: "device-quiet", deviceId: other, since: now } })
+  assert.equal(mark(), undefined)
+  owner.markThread({ thread, actor: owner.person(), change: { status: null }, operationId: randomUUID() })
+  const root = testScratch("done-replay-")
+  let replayed = 0
+  let inspections = 0
+  let retirements = 0
+  const done = new DoneRetirement({
+    root,
+    current: id => router.retirementMark(id, store.markEntry(id), [session]),
+    inspect: async () => {
+      inspections++
+      return {
+        path: root, allocatedBytes: 0,
+        retire: async check => {
+          check()
+          retirements++
+        },
+      }
+    },
+  })
+  router.replayDone = () => {
+    const marks = router.listedMarks(store.doneRequests())
+    if (marks.some(mark => mark.doneRequest === row.doneRequest)) replayed++
+    void done.heard(marks)
+  }
+  say!({ seq: ++seq, event: { type: "device-quiet", deviceId: other, since: null } })
+  await router.relist()
+  assert.equal(mark(), undefined, "a full list still showing Done cannot override Undo while away")
+  await done.heard([])
+  assert.ok(replayed > 0, "presence returned before the owner's report")
+  assert.equal(inspections, 0, "a retained Done cannot reach inspection after Undo")
+  assert.equal(retirements, 0)
+  const renewed = owner.markThread({ thread, actor: owner.person(), change: { status: "done" }, humanDone: true, operationId: randomUUID() })
+  sessions = [{ ...row, doneRequest: renewed.doneRequest, workStatusAt: renewed.statusAt! }]
+  await router.relist()
+  await done.heard([])
+  assert.equal(inspections, 0)
+  await done.close()
+  router.replayDone = undefined
+  assert.equal(retirements, 0, "even a fresh owner click cannot authorize the second device")
+  const local = { thread, status: "done" as const, by: "person" as const, statusAt: Date.now(), doneRequest: randomUUID(), unreadAt: null }
+  const localMark = () => router.retirementMark(thread, local, [session])
+  const here = { kind: "device" as const, deviceId: current }
+  let generation = 1
+  store.execution = () => ({ state: "here", generation, owner: { kind: "device", device: DeviceIdSchema.parse(current) } })
+  sessions = [{ ...row, runsOn: here, generation: 3 }]
+  await router.relist()
+  assert.equal(localMark(), undefined, "an older local generation cannot retire")
+  sessions = [{ ...row, runsOn: here }, { ...row, runsOn: here, session: randomUUID(), conversation: randomUUID(), state: "working" }]
+  await router.relist()
+  assert.equal(localMark(), undefined, "a working Session outside the local store still counts")
+  sessions = [{ ...row, runsOn: here }]
+  await router.relist()
+  assert.equal(localMark()?.doneRequest, local.doneRequest, "the current local owner can act on a new click")
+  sessions = []
+  generation = 2
+  await router.relist()
+  assert.equal(localMark(), undefined, "a missing transferred owner cannot act")
+  generation = 1
+  assert.equal(localMark()?.doneRequest, local.doneRequest, "a genuine local-only Thread remains eligible")
+  fail = true
+  await router.relist()
+  assert.equal(localMark(), undefined)
 })

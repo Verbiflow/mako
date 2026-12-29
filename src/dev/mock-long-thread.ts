@@ -33,7 +33,10 @@ const PATH = "/mock/long-thread.jsonl"
 /** `&questions=60`: a shorter Thread, a tick a question, for the single question's flyout. */
 const asked = Number(new URLSearchParams(globalThis.location?.search).get("questions"))
 const TURNS = Number.isInteger(asked) && asked > 0 ? asked : 2_400
-const RECORDED = Math.floor(TURNS / 4)
+// A long run of Fin reports can push every question off the newest page.
+const reports = Number(new URLSearchParams(globalThis.location?.search).get("reports"))
+const questions = Number.isSafeInteger(reports) && reports > 0 ? Math.max(1, TURNS - reports) : TURNS
+const RECORDED = questions < TURNS ? 0 : Math.floor(TURNS / 4)
 const STARTED = Date.now() - 40 * 86_400_000
 const EPOCH = "10a90000-0000-4000-8000-00000000e90c"
 
@@ -63,6 +66,7 @@ const ANSWERS = [
 ]
 
 function question(turn: number): string {
+  if (turn >= questions) return `[mako · from reader-${turn} (agent), not the person]\nFinished reviewing page ${turn}.`
   const ask = ASKS[turn % ASKS.length]!
   if (turn === 2) return `${ask}\n\nWhat I see: the first page arrives fast, then the window stalls while it reads every request again.\n\n${DETAIL.join("\n")}\n\n${"Notes from the trace: each read walks the journal from its start. ".repeat(14)}`
   if (turn % 9 === 4) return `${ask}\n\n${DETAIL[turn % DETAIL.length]}`

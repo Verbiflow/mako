@@ -106,7 +106,7 @@ try {
     file: join(base, "worktree-retention.json"), root: checkouts, worktrees: () => rows, finished: () => Date.now() - 20 * DAY,
     closedFinished: () => true, using: async () => [], openFiles,
     repository: async () => ({ head: "1".repeat(40), blocked: null, remote: true, ignored: [] }),
-    fetch: async () => {}, remove: async () => {}, packagesRemoved: async () => {},
+    fetch: async () => {}, remove: async () => {},
   })
   const { result, mainMs, wallMs } = await busy(() => worktrees.preview())
   console.log(`worktrees: ${result.checkouts.length} checkout of ${CHECKOUT_FILES} files, main thread ${mainMs} ms busy, ${wallMs} ms in all`)

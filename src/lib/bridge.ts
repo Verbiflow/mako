@@ -1,9 +1,15 @@
 import type { MakoBridge } from "@mako/host/contracts/renderer-bridge"
 import type { HostEvent } from "@mako/host/contracts/host-events-boot"
+import { decodeRuntimeEvent } from "@mako/host/contracts/runtime-value"
+
+type WindowBridge = MakoBridge & {
+  localWindow?: true
+  onEncodedEvent?(listener: (payload: string) => void): () => void
+}
 
 declare global {
   interface Window {
-    mako?: MakoBridge
+    mako?: WindowBridge
   }
 
   interface WindowEventMap {
@@ -44,12 +50,11 @@ export function getMako(): MakoBridge {
 /**
  * One subscription to the bridge's events for the whole page, handed to each listener in the order they subscribed.
  *
- * The preload decodes an event for each of its listeners and copies it across the context bridge for each: with the
- * desk's eleven listeners, a status push of 13,000 changed files took 118 ms to reach the last of them, and 13 ms with
- * one. A listener that subscribes while an event is handed out hears from the next one; one that leaves meanwhile
+ * Decode the text here so Electron needn't copy every field of a large Git status across worlds.
+ * A listener that subscribes while an event is handed out hears from the next one. One that leaves meanwhile
  * still hears this one, as with Electron's own listeners. One that throws no longer keeps the event from the rest.
  */
-function sharedEvents(bridge: MakoBridge): MakoBridge["onEvent"] {
+function sharedEvents(bridge: WindowBridge): MakoBridge["onEvent"] {
   let listeners: ReadonlyArray<(event: HostEvent) => void> = []
   let release: (() => void) | undefined
   const deliver = (event: HostEvent) => {
@@ -63,7 +68,9 @@ function sharedEvents(bridge: MakoBridge): MakoBridge["onEvent"] {
     // Its own entry, so the same function subscribed twice hears twice and leaves once per disposer, as before.
     const entry = (event: HostEvent) => listener(event)
     listeners = [...listeners, entry]
-    release ??= bridge.onEvent(deliver)
+    release ??= bridge.onEncodedEvent
+      ? bridge.onEncodedEvent((payload) => deliver(decodeRuntimeEvent<HostEvent>(payload)))
+      : bridge.onEvent(deliver)
     let subscribed = true
     return () => {
       if (!subscribed) return

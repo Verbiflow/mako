@@ -29,7 +29,7 @@ import { applyMcpSignIns, loadMcpSignIns } from "@/state/mcp-sign-ins"
 import { loadUnopened } from "@/state/unopened-conversations"
 import { applyThreadTitles, loadThreadTitles } from "@/state/thread-titles"
 import { applyThreadMarks, loadThreadMarks } from "@/state/thread-marks"
-import { applyDoneBuilds, freeDoneBuilds, loadDoneBuilds } from "@/state/done-builds"
+import { applyDoneBuilds, loadDoneBuilds } from "@/state/done-builds"
 import { applyApexes, applyApexPlan, applyApexRules, loadApexes } from "@/state/apexes"
 import { applyPauseAll, loadPauseAll } from "@/state/pause-all"
 import { applyWorktreeSummaries, applyWorktreeSummaryChanges, refreshWorktrees, refreshWorktreeSummaries, worktreeSizesWereMeasured } from "@/state/worktrees"
@@ -62,7 +62,7 @@ import { cloudAccountStore, heardAccountEvent, receivedAccount } from "@/state/c
 import { offerCloudProjects } from "@/state/cloud-projects"
 import { cloudTurnOn } from "@/state/cloud-turn-on"
 import { simulatorSetup } from "@/state/simulator-setup"
-import { applyLiveAhead, applyLiveBatch, refreshAfterGap, hydrateLiveSummaries, hydrateLive, refreshReconnectedOwner, retryLiveRead, listLive, markLiveOwnerDisconnected, unlistLive } from "@/state/live-recovery"
+import { applyLiveAhead, applyLiveBatch, refreshAfterGap, hydrateLiveSummaries, hydrateLive, refreshReconnectedOwner, retryLiveRead, refreshSelectedCopy, listLive, markLiveOwnerDisconnected, unlistLive } from "@/state/live-recovery"
 import { heldMessagesChanged, recoverPendingPrompts, restorePendingMessages } from "@/state/acp-queue"
 import { watchPendingMessages } from "@/state/message-outbox"
 import { createHook, createStore, shallowEqual } from "@/state/store"
@@ -97,7 +97,7 @@ import {
   writeCache,
   type TabCache,
 } from "@/state/tabs"
-import { formatBytes, workspaceName } from "@/lib/format"
+import { workspaceName } from "@/lib/format"
 import { viewer, viewerStore } from "@/state/viewer"
 import { stage } from "@/state/stage"
 import { applyUpdate, updates } from "@/state/updates"
@@ -164,7 +164,7 @@ export interface SessionStore {
 
 const empty: Capabilities = { tools: [], commands: [], skills: [] }
 let workspaceGeneration = 0
-let openingWorkspace: { folder: string; elsewhere: string; owner: number; generation: number; done: Promise<void> } | undefined
+let openingWorkspace: { folder: string; elsewhere: string | undefined; owner: number | undefined; generation: number; done: Promise<void> } | undefined
 let gitRefreshGeneration = 0
 let readingGit: (() => boolean) | undefined
 
@@ -407,8 +407,16 @@ function apply(event: HostEvent) {
     void refreshWorktreeSummaries().catch(() => {})
     return
   }
+  if (event.type === "account-catalog") {
+    accounts.changed(event.harness, event.name)
+    return
+  }
+  if (event.type === "account-cooldown") {
+    accounts.cooldownChanged(event.harness, event.name)
+    return
+  }
   if (event.type === "account-usage-spent") {
-    accounts.spent(event.harness)
+    accounts.spent(event.harness, event.name)
     return
   }
   if (event.type === "account-usage") {
@@ -426,7 +434,7 @@ function apply(event: HostEvent) {
   if (event.type === "account-removal") {
     // The window that asked already said it is waiting.
     if (event.event.status !== "pending") accounts.removal(event.harness, event.name, event.event)
-    else accounts.load(true)
+    else accounts.changed(event.harness)
     return
   }
   if (event.type === "workspace-moves") {
@@ -510,6 +518,7 @@ function apply(event: HostEvent) {
     // and it isn't an outage. One that fails says so itself.
     hostConnectionStore.set({ kind: "connected" })
     shownFollower?.renewed()
+    accounts.changed()
     void actions.reconnect(personNow())
     return
   }
@@ -543,6 +552,7 @@ function apply(event: HostEvent) {
     return
   }
   if (event.type === "live-listed") {
+    if ("copyChanged" in event && event.copyChanged) return refreshSelectedCopy(event.copyChanged)
     listLive(event.summaries, "ownerBack" in event && event.ownerBack === true)
     return
   }
@@ -868,15 +878,8 @@ function act(action: NoticeAction): void {
     return
   }
   if (action.does === "free-done-builds") {
-    // The toast says what this Remove freed; with nothing freed, Maintenance says what holds the rest.
-    void freeDoneBuilds().then(
-      (pass) => {
-        const freed = pass?.freedBytes ?? 0
-        if (freed) toast.success(`Freed ${formatBytes(freed)} of build output.`)
-        else openSettings("storage")
-      },
-      () => openSettings("storage"),
-    )
+    // A notice from an older host names no reviewed folders.
+    openSettings("storage")
     return
   }
   if (action.does === "restart") void updates.relaunch()
@@ -885,7 +888,7 @@ function act(action: NoticeAction): void {
 
 /** A host's notice: news, or something to do with its one button. What Mako handled or nobody can act on isn't sent. */
 function notice(event: Extract<HostEvent, { type: "notice" }>): void {
-  const options = event.action ? { duration: ACTION_TOAST_MS, action: { label: event.action.label, onClick: () => act(event.action!) } } : undefined
+  const options = event.action ? { duration: ACTION_TOAST_MS, action: { label: event.action.does === "free-done-builds" ? "Review storage" : event.action.label, onClick: () => act(event.action!) } } : undefined
   if (event.level === "error") toast.error(event.message, options ?? { duration: ACTION_TOAST_MS })
   else if (event.level === "success") toast.success(event.message, options)
   else toast(event.message, options)
@@ -1530,6 +1533,10 @@ export const actions = {
     const pending = openingWorkspace
     if (pending && pending.generation === workspaceGeneration && pending.folder === folder &&
         pending.elsewhere === elsewhere && pending.owner === owner) return pending.done
+    // A repeated local focus can keep showing the current checkout while its watcher catches up.
+    const { meta, git } = store.get()
+    if (!elsewhere && !store.get().elsewhere && workspaceTransitionStore.get().kind === "ready" &&
+        folder === meta?.cwd && git?.cwd === folder) return actions.refreshGit("focus")
     const mine = ++workspaceGeneration
     const bind = async () => {
       const current = () => mine === workspaceGeneration && (!elsewhere || transcriptOwner(elsewhere).generation === owner)
@@ -1553,7 +1560,7 @@ export const actions = {
       void actions.refreshModels()
     }
     const done = bind()
-    if (elsewhere && owner !== undefined) openingWorkspace = { folder, elsewhere, owner, generation: mine, done }
+    openingWorkspace = { folder, elsewhere, owner, generation: mine, done }
     try { await done }
     finally { if (openingWorkspace?.generation === mine) openingWorkspace = undefined }
   },

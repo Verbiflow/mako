@@ -639,3 +639,12 @@ The public API's v1 promises the names in `packages/protocol/stable-public-api.j
 it takes and answers, its events and their fields, and its words (scopes, statuses, webhooks, problem codes). A name
 v1 promised stays; a new one ships as `experimental_<name>` (a field, an event type or a word) until
 `npm run protocol:record -- --promote` makes it part of the promise (`scripts/lib/public-api-names.ts`).
+
+### Selected display copies
+
+A desktop offers `copyWatch=1` on its account socket. Only a gateway that accepts that version answers
+`copy-ready`. Until then the desktop sends no watches. The runtime link and older account connections
+keep their existing frames. Each `copy-watch` names an opaque watch, the Session, its placement tag and
+the last version read. A matching committed display can prompt a reread with just the watch ID and
+the newer version. The tag covers the account, device, Session, Thread, conversation, generation,
+harness and native ID as of capture. It grants no access. An untagged version never prompts a reread.

@@ -55,6 +55,12 @@ call streamed never landed (`scripts/test-record-merge-read-ends.ts`). Blocks
 may move only under the count the read began with: one a read covers past it,
 as the stale-base read below does, was never covered, so a frame that swapped
 it is a change.
+
+Saving a request's checkpoint during an ordinary record read or its write ahead
+keeps both the checkpoint and the merge. The merge reads no file snapshots.
+Every other request field must still match, including status and identity.
+Completion and recovery still require the original snapshot.
+
 A batch that withdraws blocks takes what the base and each binding cover down
 by the ones it withdrew under them (`withdrawnUnder`, from the indexes
 `deliverLiveUpdates` names): left where it was, the count hid the blocks that
@@ -165,10 +171,13 @@ renderer side components subscribe through selectors, so a token wakes the one
 turn rendering it — not the rail, the stage strip, or the titlebar's readings.
 
 **The page subscribes to the host's events once** (`getMako().onEvent`,
-`src/lib/bridge.ts`). The preload decodes each event, and the context bridge
-copies it into the page, once for each of the preload's listeners: with the
-desk's eleven, a status push of 13,000 changed files (1.6 MB) took 118 ms to
-reach the last of them, 13 ms with one. Every listener in the page shares that
+`src/lib/bridge.ts`). On Electron the preload passes the host's JSON text
+through the context bridge on a fixed event channel. The page decodes it once,
+so Electron avoids copying every field of a large Git status between worlds.
+The page uses the original object subscription when the preload lacks
+`onEncodedEvent`. Direct callers of `window.mako.onEvent` still get objects.
+This changes only where the desktop decodes events. The host wire and call
+replies stay the same. Every listener in the page shares that
 one subscription, hears events in the order it subscribed, and a listener that
 throws is reported without keeping the event from the rest
 (`scripts/test-bridge-events.ts`).
@@ -206,10 +215,11 @@ audit:desk -- --phases gpu`). On a Mac the desktop app reads it itself
 focus, `mako-sleep-watch --covered` reads where the app windows above it
 are once a second, by bounds and level only (no permission), and the page
 hears `window-covered`; covered, the animation gate
-(`lib/visible-animation.ts`) rests every mark at once. A desk in view without
-focus (read beside an editor while Fins work) keeps its marks moving for as
-long as it shows: frozen marks there read as stopped work. So on a Mac motion
-rests only covered, minimized or hidden, never for want of attention. Where
+(`lib/visible-animation.ts`) rests every mark at once. On blur, Fin gestures and glints,
+the Shiver card's text shimmer and its working bar sweep rest even in view.
+Status labels, counts and bar widths keep updating. Focus brings visible
+marks back onto the shared clock when motion is allowed. Spinners and other
+progress indicators in view still move beside an editor on a Mac. Where
 nothing says whether the window is covered (Windows, Linux, the browser, the
 phone, or a Mac whose helper is gone: `covered: null`), the gate falls
 back to a stand-in: two minutes with neither focus nor a pointer, key or
@@ -247,8 +257,17 @@ Four rules hold this together, and each has a specific failure it prevents:
   batches that move none (`railDerived`, `sayings`), and a list of
   conversations goes in as one change (`admitAcpConversations`). The rows
   of a Fin roster share one lookup of the first conversation key per Thread
-  (`childConversation`). The active Session still wins and each row reads
-  its conversation from the current list. A transcript's rows read their
+  (`childConversation`) and the first saved Session per Thread in each
+  catalog (`savedFin`). The active Session still wins and each row reads
+  its conversation from the current list. Compact roster patches already
+  share unchanged entries with the previous roster. `reconcileRoster`
+  skips those entries, compares replacements even when their timestamps
+  match, and builds a lookup only when keys move. The Overview groups the
+  Fins in one pass. The composer and transcript share the roster's
+  questions (`personAsks`), and the transcript indexes decisions and
+  answers once per roster. Each wake keeps its report rows until one of
+  their questions, decisions or answers changes (`wakeReader`).
+  A transcript's rows read their
   own conversation through `useAcpConversation`
   (`keyedSubscriptions` in `store.ts`), which another conversation's batch
   doesn't wake, and find a turn's request with `requestOf`, a map made once
@@ -273,8 +292,13 @@ Four rules hold this together, and each has a specific failure it prevents:
   nothing isn't one left out, `-0` isn't `0`, and the same keys in another
   order differ. Beyond plain JSON values it is neither: two Maps, Sets or
   Dates have no own keys and compare the same, and a prototype isn't read.
-  A batch
-  re-projects the tail from its last turn's start (`projectLive`), through a
+  When only the last text entry changes, `continuedReply` copies the last
+  block and updates its stream ranges for Show original. A turn can have
+  hundreds of calls before those words. Drawing them all again and comparing
+  their results on every batch takes time away from typing. The desk still
+  groups the updated messages. A changed earlier entry, a new phase, a change
+  of status or adding or removing a viewed origin takes the usual path.
+  That path re-projects the tail from its last turn's start (`projectLive`), through a
   change of requests or status too, where the prompts they name stand. It
   keeps the messages before the tail by where each message it drew starts,
   so a tail no live block opens (a saved prompt whose answer is live) keeps
@@ -464,6 +488,10 @@ Four rules hold this together, and each has a specific failure it prevents:
   the transcript's code, not the transcript once that code is here: opened by
   the transcript, a cold Apex open asked its owner only once the code had
   arrived, 42 frames after the tap on a loaded runner (#2077's run).
+- **A snapshot can finish a link.** The turn waits for its next draw only while both versions of the
+  answer are streaming. A settled answer has no subscription to new words. A longer snapshot on reopening
+  used to leave a cached prefix on screen for up to a second, even after the full text arrived.
+  A stream ending with new words also needs its final Markdown parse at once (`test-stream-pace.ts`).
 - **Streamed prose is throttled, not debounced.** `useStreamedText`
   (`use-live-answer.ts`) paints through `StreamFrames`
   (`src/lib/stream-frames.ts`): the first token of a burst at once, then at
@@ -511,6 +539,19 @@ Four rules hold this together, and each has a specific failure it prevents:
   line said ahead. `test-performance-budgets.ts` holds both, and
   `test-streaming-markdown.ts` holds the kept readings to the whole ones on
   every prefix of answers built to change them.
+- **A growing table can reuse its body rows.** When the last worker parse was
+  one table with a body and the answer adds whole lines starting with a
+  pipe, `growingTable` sends the same header and delimiter with just those
+  lines. The Markdown parser still decides column alignment, escaped pipes,
+  inline links and citations. The page shifts the reply's source positions
+  by the omitted rows and joins the bodies before the usual React render.
+  For one table the renderer copies the elements, properties and child lists
+  that URL and preview handling can change, sharing text and positions.
+  Rewrites, possible definitions and other blocks take the whole parse.
+  The worker queue and cancellation still belong to the prose owner. A
+  settled answer always reads the whole source again. The differential
+  tests in `test-streaming-markdown.ts` include positions and check that the
+  tree still on screen is untouched.
 - **Heavy content is made once, off the page.** A code block's tokens come
   from a worker and are kept by language and source (`codeHighlights`), so a
   block mounting again draws its colours in its first render and an answer's
@@ -535,6 +576,12 @@ rows in view and the list's height as values. react-virtual's `useVirtualizer`
 has the component read them off one mutable object, which the React Compiler
 cannot memoize, so lint reports every component calling it. Only the
 transcript's timeline still calls it, for `directDomUpdates`.
+
+When a native record moves, `acp.bindThreads` follows it only after its old path leaves the catalog.
+A single record update rules out unrelated Sessions before looking up paths. On a relist only
+Sessions that need a replacement enter the lookup by harness and native id. The first
+record still wins when several stores share an id. Only a possible move needs the set of paths other
+live Sessions already claim. `scripts/test-thread-moves.ts` counts reads in both cases.
 
 Native JSONL files can contain multi-gigabyte tool output. Readers must cap one
 record before retaining it, skip into a tail from the next newline, and collect

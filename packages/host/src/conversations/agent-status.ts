@@ -28,6 +28,8 @@ export interface StatusFinFacts {
   startedAt: number
   /** Working with nothing to show since. */
   quietSince?: number
+  /** What keeps a Fin at work between turns. */
+  awaiting?: string
   report?: { status: Parameters<typeof reportWord>[0]["status"]; unfinished?: true; line: string; at: number }
   prs?: readonly FinPullRequest[]
   /** What it waits on when it reads as working only because its harness's usage limit must reset first. */
@@ -58,6 +60,8 @@ function whyOf(fin: StatusFinFacts, now: number): string | undefined {
   if (fin.limit) return fin.limit
   const state = fin.state
   switch (state.kind) {
+    case "working":
+      return fin.awaiting && cut(oneLine(fin.awaiting), 160)
     case "queued":
       return queuedWords(state)
     case "blocked":

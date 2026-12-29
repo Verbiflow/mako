@@ -4,8 +4,8 @@ import type { MakoBridge } from "@mako/host/contracts/renderer-bridge"
 import { getMako } from "../src/lib/bridge"
 
 /*
- * The page's listeners share one subscription to the bridge's events: the preload decodes and copies an event across
- * the context bridge once for each of its own listeners, so eleven of them paid for a large status push eleven times.
+ * The page's listeners share one subscription to the bridge's events: only one event crosses into the page,
+ * even when eleven listeners need a large status push.
  * Each listener still hears every event in the order it subscribed, as Electron's own listeners did.
  */
 const subscribed: Array<(event: HostEvent) => void> = []
@@ -90,5 +90,40 @@ const two = getMako().onEvent(() => {})
 assert.equal(subscribed.length, 1, "a frozen bridge's listeners share one subscription too")
 one()
 two()
+
+// A newer preload can pass the producer's text across the sandbox. Never also request the decoded copy.
+const encoded = new Set<(payload: string) => void>()
+const desktop = Object.freeze({
+  ...bridge,
+  onEncodedEvent(listener: (payload: string) => void) {
+    encoded.add(listener)
+    return () => { encoded.delete(listener) }
+  },
+})
+Object.assign(globalThis, { window: { mako: desktop } })
+const received: HostEvent[] = []
+const stop = Array.from({ length: 11 }, () => getMako().onEvent((each) => received.push(each)))
+assert.equal(encoded.size, 1, "only one encoded subscription")
+assert.equal(subscribed.length, 0, "no decoded subscription")
+const push = (payload: string) => { for (const listener of encoded) listener(payload) }
+assert.throws(() => push("{"), SyntaxError)
+assert.equal(received.length, 0)
+const status: HostEvent = {
+  type: "git", tabId: "fixture", cause: "workspace",
+  git: {
+    cwd: "/fixture", root: "/fixture", branch: "main", head: "a".repeat(40), upstream: "origin/main", ahead: 2, behind: 0,
+    files: Array.from({ length: 13_000 }, (_, index) => ({
+      path: `file-${String(index).padStart(5, "0")}.ts`, status: "modified", staged: false, insertions: null, deletions: null, binary: false,
+    })),
+  },
+}
+push(JSON.stringify(status))
+assert.equal(received.length, 11)
+assert.deepEqual(received[0], status)
+assert.ok(received.every((each) => each === received[0]), "everyone sees the same decoded event")
+for (const dispose of stop) dispose()
+assert.equal(encoded.size, 0)
+getMako().onEvent(() => {})()
+assert.equal(encoded.size, 0)
 
 console.log("bridge events: one subscription for the page, every listener in order")

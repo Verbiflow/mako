@@ -17,6 +17,7 @@ import { OwnerUnavailableError } from "@mako/host/contracts/host-connection"
 import type { ListedSession } from "@mako/protocol/thread-listing"
 import { z } from "zod"
 import { JsonSchema } from "@mako/protocol/ids"
+import { answerLiveApproval } from "@/state/live-approvals"
 import { applyLiveBatch, hydrateLive, keepLivePages, listLive, previewKeptPage, unloadLive } from "@/state/live-recovery"
 import { keepPage, keptPage } from "./kept-pages"
 import { watchLiveResidency } from "@/state/live-residency"
@@ -460,9 +461,16 @@ export class WebConversations {
    * owner's harness keeps that Mako there hasn't opened (a terminal's, `capture`) is opened there first, as the
    * conversation the list named, once, as a Mac's window does (`CloudConversations.#captureListed`).
    */
-  async call(conversation: string, channel: string, args: readonly unknown[]): Promise<Json | undefined> {
+  async call(conversation: string, channel: string, args: readonly unknown[], expected?: ListedSession): Promise<Json | undefined> {
     const row = this.#row(conversation)
     if (!row) throw new Error("This conversation isn't in your account's list any more.")
+    // Conversation IDs can repeat on different devices. Refuse before even capturing a terminal Session.
+    const verify = () => {
+      if (expected && (row !== expected || this.#row(conversation) !== expected ||
+          accountListStore.get().rows.some(other => other !== expected && other.conversation === conversation)))
+        throw new Error("This Thread changed. Open it from the current list and try again.")
+    }
+    verify()
     const capture = row.capture?.path
     if (capture && channel !== "mako:live-capture") {
       let captured = this.#captures.get(conversation)
@@ -473,6 +481,7 @@ export class WebConversations {
         captured.catch(() => this.#captures.delete(conversation))
       }
       await captured
+      verify()
     }
     const owner = listedOwner(row)
     const actor: Actor = { kind: "client", client: "web", deviceId: this.#deviceId }
@@ -517,6 +526,9 @@ export class WebConversations {
       if (acpStore.get().activeKey === conversation) acp.deactivate(personNow())
     }
   }
+
+  // A list card can only answer after peek has loaded the conversation. Keep live recovery out of the list bundle.
+  readonly answerLiveApproval = answerLiveApproval
 
   /**
    * Follows a Session that waits on the person without opening it: listed as `open` lists it, its owner's stream

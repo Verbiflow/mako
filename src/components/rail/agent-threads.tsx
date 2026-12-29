@@ -1,6 +1,12 @@
+import { offerSettle, useRailRest } from "@/state/rail-settle"
+import { railResting, restActivity, sameResting } from "@/state/rail-resting"
+import { preferenceScope, usePreferenceScope } from "@/state/preference"
 import { claimOpen } from "@/state/screen-origin"
 import { OlderProjectRows } from "@/components/search/cloud-history"
 import { useCloudProjects } from "@/state/cloud-history"
+import { PagedRows } from "@/components/rail/paged-rows"
+import { useDoneFold } from "@/components/rail/use-done-fold"
+import { DoneRows } from "@/components/rail/done-rows"
 import { IndexedSearchResults, OlderThreads } from "@/components/rail/indexed-threads"
 import { useCloudHistory } from "@/state/cloud-account"
 import { search } from "@/state/search"
@@ -14,17 +20,18 @@ import { nudgeProject, startProjectDrag, useProjectDrag } from "@/components/rai
 import { ProjectDragLayer } from "@/components/rail/project-drag-layer"
 import { combinedOrder, orderByHand, placedByHand, useProjectOrder } from "@/state/project-order"
 import { WorkGlyph } from "@/components/rail/work-status"
-import { foldedAsDone, useThreadMarks } from "@/state/thread-marks"
+import { splitDone, useThreadMarks } from "@/state/thread-marks"
 import { freedBy, useDoneBuilds } from "@/state/done-builds"
 import { formatBytes } from "@/lib/format"
 import { BUILD_CACHE_MIN_BYTES } from "@mako/host/contracts/done-builds"
 import { rowStarted, rowThread } from "@/state/thread-groups"
-import { JUMP_HINT_MS, jumpHintsStart, jumpRow, railThreadRows } from "@/components/rail/rail-keys"
+import { JUMP_HINT_MS, jumpHintsStart, jumpRow, railThreadRows, visibleRailRow } from "@/components/rail/rail-keys"
 import { moreFoldersWords, projectHints, railAge, RAIL_GROUPING_WORDS } from "@/lib/rail-marks"
-import { archivePicked, clearPicked, markPickedRead, pickableRows, railSelectionStore, togglePicked } from "@/state/rail-selection"
+import { offerDone } from "@/state/rail-done"
+import { selectQuietThreads, archivePicked, clearPicked, markPickedRead, pickableRows, railSelectionStore, togglePicked } from "@/state/rail-selection"
 import { markThreads, markedUnread } from "@/state/thread-marks"
 import { everyWhileShown } from "@/lib/window-shown"
-import { memo, startTransition, useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react"
+import { memo, startTransition, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react"
 import { RailAnnouncer } from "@/components/rail/thread-status"
 import type { RailAsk } from "@/lib/rail-announcement"
 import { busyArchivedPaths, railListed, splitRailListing } from "@/lib/rail-listing"
@@ -85,7 +92,7 @@ import { useTabs } from "@/state/tabs"
 import { IfCanChooseFolder, IfCanReveal } from "@/components/ui/machine-gate"
 import { checkoutSentence, followCheckouts, useCheckoutHead } from "@/state/checkout-heads"
 import { useThreadTitleLookup } from "@/state/thread-titles"
-import { useRailAcp, type AcpState } from "@/state/acp-state"
+import { acpStore, useRailAcp, type AcpState } from "@/state/acp-state"
 import { useApexes } from "@/state/apexes"
 import { runCommand, useCommandOffered } from "@/extend/commands"
 import { ApexMark } from "@/components/ui/apex-mark"
@@ -129,7 +136,7 @@ import { FirstProject } from "@/components/rail/first-project"
 import { FolderDrop } from "@/components/shell/folder-drop"
 import { openProjectPalette } from "@/state/open-project"
 import { CustomizeItems, RailTop } from "@/components/rail/rail-top"
-import { useInboxView } from "@/state/inbox"
+import { standalonePage, useInboxView } from "@/state/inbox-view"
 import { archivedLive, archivedThread, useThreadArchives } from "@/state/thread-lifecycle"
 import { RailSkeleton } from "@/components/rail/rail-activity"
 import { ProjectAvatar } from "@/components/rail/rail-avatars"
@@ -263,7 +270,7 @@ function useSought(): string {
 function foldByKey(event: ReactKeyboardEvent<HTMLElement>): void {
   if (!(event.target instanceof HTMLElement) || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return
   const open = event.key === "ArrowRight"
-  const row = event.target.closest<HTMLElement>("[data-thread-row][data-apex-row]")
+  const row = event.target.closest<HTMLElement>("[data-thread-row][data-apex-open]")
   if (row === event.target && row.dataset.threadId) {
     event.preventDefault()
     toggleApexOpen(row.dataset.threadId, open)
@@ -398,6 +405,7 @@ export function AgentThreads() {
       }
       const key = event.key.toLowerCase()
       if (key !== "u" && key !== "e") return
+      if (key === "e" && event.repeat) return
       if (picked.length) {
         event.preventDefault()
         void (key === "u" ? markPickedRead() : archivePicked())
@@ -436,10 +444,10 @@ export function AgentThreads() {
       (presence) =>
         // A Fin shows inside its Apex's Thread, as its catalog row does (`listedAsThread`).
         presence.apex === undefined &&
-        (grouping === "archived" ? archivedLive(presence, archiveKeys) : !archivedLive(presence, archiveKeys) || presence.status === "running" || presence.status === "starting" || presence.status === "needs-permission") &&
+        (grouping === "archived" ? archivedLive(presence, archiveKeys) : searchActive || !archivedLive(presence, archiveKeys) || presence.status === "background" || presence.status === "running" || presence.status === "starting" || presence.status === "needs-permission") &&
         !bound(presence)
     )
-  }, [all, liveAgents, archiveKeys, grouping])
+  }, [all, liveAgents, archiveKeys, grouping, searchActive])
   const counts = useMemo(() => {
     const byHarness = new Map<string, number>()
     for (const row of [...all, ...unbound]) byHarness.set(row.harness, (byHarness.get(row.harness) ?? 0) + 1)
@@ -454,8 +462,8 @@ export function AgentThreads() {
   // A mark changing reads only the archived Threads again, and builds the list again only when one starts or stops
   // working (`rail-listing.ts`).
   const listing = useMemo(
-    () => splitRailListing(all, inScope, (ref) => archivedThread(ref, archiveKeys), grouping === "archived"),
-    [all, inScope, archiveKeys, grouping]
+    () => splitRailListing(all, inScope, (ref) => (!searchActive || grouping === "archived") && archivedThread(ref, archiveKeys), grouping === "archived"),
+    [all, inScope, archiveKeys, grouping, searchActive]
   )
   const busyArchived = useMemo(() => {
     if (!listing.archived.length) return ""
@@ -484,10 +492,21 @@ export function AgentThreads() {
     [fold, unboundLiveAgents]
   )
 
-  const pinned = useMemo(
+  const marks = useThreadMarks((state) => state.byThread)
+  // Keep the pin itself. Reopening a Done Thread returns it to its pinned position.
+  const pins = useMemo(
     () => pinnedRowKeys(shownRefs, shownLive, threadOf, threadPins, localPins),
     [shownRefs, shownLive, threadOf, threadPins, localPins]
   )
+
+  const pinned = useMemo(() => {
+    if (!byProject || !pins.length) return pins
+    const done = new Set<string>()
+    for (const row of [...shownRefs, ...shownLive]) {
+      if (marks[rowThread(row, threadOf) ?? ""]?.status === "done") done.add(projectRowKey(row))
+    }
+    return done.size ? pins.filter(key => !done.has(key)) : pins
+  }, [byProject, pins, marks, shownRefs, shownLive, threadOf])
 
   const { priorities, threadActivity, statuses, countedLive } = useMemo(() => {
     const state = {
@@ -696,30 +715,67 @@ export function AgentThreads() {
   }, [nativeRefs])
   const [page, setPage] = useState({ grouping, needle, limit: RECENT_PAGE })
   const limit = page.grouping === grouping && page.needle === needle ? page.limit : RECENT_PAGE
-  const recent = useMemo(() => organised ? [] : results.slice(0, limit), [organised, results, limit])
+  const { open, done } = useMemo(() => grouping === "archived"
+    ? { open: results, done: [] }
+    : splitDone(results, marks, row => row.thread), [results, marks, grouping])
+  const recent = useMemo(() => organised ? [] : open.slice(0, limit), [organised, open, limit])
   const sections = useMemo(() => {
     if (!organised) return null
     const pinnedAt = new Map(pinned.map((path, index) => [path, index]))
     const apexes: OrganisedRow[] = []
     const others: OrganisedRow[] = []
-    for (const row of ordered) (row.thread && (apexThreads.has(row.thread) || foldered.has(row.thread)) ? apexes : others).push(row)
+    for (const row of open) (row.thread && (apexThreads.has(row.thread) || foldered.has(row.thread)) ? apexes : others).push(row)
     const pinnedFirst = [...others.filter((row) => pinnedAt.has(row.key)).sort((a, b) => pinnedAt.get(a.key)! - pinnedAt.get(b.key)!), ...others.filter((row) => !pinnedAt.has(row.key))]
     return { apexes, made: apexThreads, others: pinnedFirst, pinned }
-  }, [organised, ordered, apexThreads, foldered, pinned])
-  // Threads at rest wait under one "N settled" line at the list's foot: Done for three days, as in a project, or quiet
-  // for a week with nothing waiting, unread or given a Status. A pinned one stays.
-  const settledKeys = useThreadMarks((state) => {
-    if (!sections) return ""
-    const quietBefore = new Date(now - SETTLED_QUIET_MS).toISOString()
-    let keys = ""
-    for (const { row, thread, key, at } of sections.others) {
-      if (pinned.includes(key)) continue
-      const mark = state.byThread[thread ?? ""]
-      const quiet = at !== "" && at < quietBefore && mark?.unreadAt == null && !mark?.status && ("path" in row ? restingStatus(statuses[key]) : row.status === "ready")
-      if (foldedAsDone(mark, now) || quiet) keys += `${key}\n`
+  }, [organised, open, apexThreads, foldered, pinned])
+  const choices = useRailRest(state => state.choices)
+  const partition = usePreferenceScope()
+  useLayoutEffect(() => {
+    if (searchActive || grouping === "archived") return
+    // Index only on demand. A harness filter can hide a busy Session of a visible Thread.
+    let members: Map<string, ProjectRow[]> | undefined
+    const protectedKeys = new Set(pins)
+    return offerDone((key, thread) => {
+      if (partition !== preferenceScope.get() || apexThreads.has(thread) || foldered.has(thread)) return
+      if (!members) {
+        members = new Map()
+        for (const row of [...all, ...unbound]) {
+          const id = rowThread(row, threadOf)
+          if (!id) continue
+          const list = members.get(id)
+          if (list) list.push(row)
+          else members.set(id, [row])
+        }
+      }
+      const rows = members.get(thread)
+      if (!rows?.some(row => projectRowKey(row) === key)) return
+      let latest = 0
+      for (const row of rows) {
+        const member = projectRowKey(row)
+        if (protectedKeys.has(member) || ("path" in row ? archivedThread(row, archiveKeys) : archivedLive(row, archiveKeys))) return
+        const at = restActivity({ key: member, thread, row, at: "" }, acpStore.get(), EMPTY_FOLD, rowTimes)
+        if (at === undefined) return
+        latest = Math.max(latest, at)
+      }
+      return latest
+    })
+  }, [all, unbound, threadOf, pins, partition, grouping, searchActive, apexThreads, foldered, archiveKeys, rowTimes])
+  const { settledKeys, visible } = useRailAcp(useCallback((state: AcpState) =>
+    railResting(sections?.others ?? [], pinned, marks, now, choices, threadPages * THREAD_PAGE, showSettled,
+      row => restActivity(row, state, fold, rowTimes, statuses)),
+  [sections, pinned, marks, now, choices, threadPages, showSettled, fold, rowTimes, statuses]), sameResting)
+  if (showSettled && !settledKeys) setShowSettled(false)
+  useLayoutEffect(() => {
+    if (!sections) return
+    const rows = new Map<string, OrganisedRow>()
+    for (const row of sections.others) {
+      if (row.thread && visible.has(row.thread)) rows.set(row.key, row)
     }
-    return keys
-  })
+    return offerSettle(visible, candidate => {
+      const row = rows.get(candidate.key)
+      return !!row && restActivity(row, acpStore.get(), fold, rowTimes) === candidate.activity
+    })
+  }, [visible, partition, sections, fold, rowTimes])
   const showPages = useCallback((key: string, next: number) => setPages((prev) => ({ ...prev, [key]: next })), [])
   const hiddenFold = useFoldAway(!showHidden)
   // The folders that would draw a header and nothing under it, by key: every Thread in them is pinned or folded as
@@ -727,7 +783,7 @@ export function AgentThreads() {
   const rowlessKeys = useThreadMarks((state) => {
     let keys = ""
     for (const folder of folders)
-      if (folder.rows.every((ref) => foldedAsDone(state.byThread[rowThread(ref, threadOf) ?? ""], now))) keys += `${folder.key}\n`
+      if (folder.rows.every((ref) => state.byThread[rowThread(ref, threadOf) ?? ""]?.status === "done")) keys += `${folder.key}\n`
     return keys
   })
   const localOrder = useProjectOrder((state) => state.order)
@@ -751,7 +807,7 @@ export function AgentThreads() {
     [folders, listed, resting, held, recent, sections, settledKeys, threadPages, showSettled, pages, collapsed, hiddenProjects, showAllPinned, showAllFolders, showHidden, apexPlaces]
   )
   useRowFlip(scroller, `${grouping}:${searchActive}`, rowOrder)
-  const inboxOpen = useInboxView((state) => state.open || state.automations || state.pulls)
+  const inboxOpen = useInboxView(standalonePage)
   const quietPinned = held
   const shownPinned = showAllPinned
     ? quietPinned
@@ -825,8 +881,9 @@ export function AgentThreads() {
         if (!current) return
         const rows = [
           ...(rail.current?.querySelectorAll<HTMLElement>(ROWS) ?? []),
-        ].filter((row) => row.offsetParent !== null)
+        ].filter(visibleRailRow)
         const at = rows.indexOf(current)
+        if (at < 0) return
         const next = rows[at + (event.key === "ArrowDown" ? 1 : -1)]
         if (!next) return
         event.preventDefault()
@@ -882,27 +939,31 @@ export function AgentThreads() {
               />
             )
           ) : organised && sections ? (
-            <OrganisedList
-              sections={sections}
-              times={rowTimes}
-              fold={fold}
-              now={now}
-              finsShown={grouping === "apex-fins"}
-              settled={settledKeys}
-              showSettled={showSettled}
-              onShowSettled={() => setShowSettled((shown) => !shown)}
-              pages={threadPages}
-              onMore={() => setThreadPages((count) => count + 1)}
-            />
+            <ApexesOpen value={grouping === "apex-fins"}>
+              <OrganisedList
+                sections={sections}
+                times={rowTimes}
+                fold={fold}
+                now={now}
+                finsShown={grouping === "apex-fins"}
+                settled={settledKeys}
+                showSettled={showSettled}
+                onShowSettled={() => setShowSettled((shown) => !shown)}
+                pages={threadPages}
+                onMore={() => setThreadPages((count) => count + 1)}
+              />
+              <DoneRows rows={done} render={({ row }) => railRow(row, fold, rowTimes, now, "top")} />
+            </ApexesOpen>
           ) : !byProject ? (
             <div className="pt-1">
               {!searchActive && grouping !== "archived" ? <DraftThreads /> : null}
               {recent.map(({ row }) => railRow(row, fold, rowTimes, now, "top"))}
-              {results.length > recent.length ? (
-                <button type="button" data-recent-more={results.length - recent.length} onClick={() => setPage({ grouping, needle, limit: limit + RECENT_PAGE })} className="pressable h-7 w-full px-2 text-left text-label text-faint hover:text-foreground">
-                  Show {Math.min(RECENT_PAGE, results.length - recent.length)} more
+              {open.length > recent.length ? (
+                <button type="button" data-recent-more={open.length - recent.length} onClick={() => setPage({ grouping, needle, limit: limit + RECENT_PAGE })} className="pressable h-7 w-full px-2 text-left text-label text-faint hover:text-foreground">
+                  Show {Math.min(RECENT_PAGE, open.length - recent.length)} more
                 </button>
               ) : null}
+              <DoneRows key={needle} rows={done} render={({ row }) => railRow(row, fold, rowTimes, now, "top")} />
               {searchActive ? <IndexedSearchResults needle={needle} shown={shownThreads} archived={grouping === "archived"} /> : null}
             </div>
           ) : (
@@ -1151,6 +1212,18 @@ function RailView({ grouping }: { grouping: RailGrouping }) {
         <MenuSeparator />
         {item("recent")}
         {item("archived")}
+        {grouping !== "archived" ? <>
+          <MenuSeparator />
+          <MenuItem data-select-quiet className="flex-col items-start gap-0.5" onSelect={() => {
+            const rows = railThreadRows()
+            const first = selectQuietThreads(rows.flatMap(row => row.dataset.flipKey ?? []))
+            if (first) rows.find(row => row.dataset.flipKey === first)?.scrollIntoView({ block: "center" })
+          }}>
+            <span>Select quiet Threads</span>
+            <span className="text-label text-faint">Visible · Read · Idle for 24h+</span>
+            <span className="text-label text-faint">No pins, status or open Fins</span>
+          </MenuItem>
+        </> : null}
       </MenuContent>
     </Menu>
   )
@@ -1476,7 +1549,9 @@ const FolderSection = memo(function FolderSection({
   // A reveal opens it for this view alone; folding it hands it back to the stored choice, closed.
   const closed = folderClosed(cold, collapsed, revealed)
   const rows = useFoldAway(closed)
+  const toggleButton = useRef<HTMLButtonElement>(null)
   const onToggle = () => {
+    if (!closed && document.getElementById(contentId)?.contains(document.activeElement)) toggleButton.current?.focus()
     rows.fold()
     const press = folderPress(cold, collapsed, revealed)
     if (press.release) releaseRevealedFolder(folder.key)
@@ -1488,11 +1563,11 @@ const FolderSection = memo(function FolderSection({
   const head = useCheckoutHead(folder.remote ? undefined : folder.cwd ?? undefined)
   const contentId = `folder-${folder.key.replace(/[^a-zA-Z0-9_-]/g, "-")}`
 
-  // A Thread Done for three days leaves the rows for one "N done" line, which opens them in place.
+  // A Done Thread leaves the rows for one "N done" line, which opens them in place.
   const threadOf = useThreadGroups((state) => state.threadOf)
-  const doneKeys = useThreadMarks((state) => folder.rows.filter((ref) => foldedAsDone(state.byThread[rowThread(ref, threadOf) ?? ""], now)).map(projectRowKey).join("\n"))
-  const [showDone, setShowDone] = useState(false)
+  const doneKeys = useThreadMarks((state) => folder.rows.filter((ref) => state.byThread[rowThread(ref, threadOf) ?? ""]?.status === "done").map(projectRowKey).join("\n"))
   const folded = doneKeys ? new Set(doneKeys.split("\n")) : null
+  const { shown: showDone, toggle: toggleDone } = useDoneFold(folded?.size ?? 0)
   const refs = folded ? folder.rows.filter((row) => !folded.has(projectRowKey(row))) : folder.rows
   const doneRefs = folded && showDone ? folder.rows.filter((row) => folded.has(projectRowKey(row))) : []
   // What their build output gave back, said once on the line, faintly: no notice per Thread.
@@ -1516,6 +1591,7 @@ const FolderSection = memo(function FolderSection({
     <div data-flip-key={`folder:${folder.key}`} data-folder-hidden={hidden || undefined} className="rail-folder rail-calm group/folder relative flex h-7 w-full items-center transition-colors duration-100 hover:bg-fill-hover data-[state=open]:bg-fill-hover">
       <button
         type="button"
+        ref={toggleButton}
         data-folder-toggle={folder.key}
         onPointerDown={movable && project ? (event) => startProjectDrag(event, { key: folder.key, name: folder.name, folder: project.cwd }) : undefined}
         data-tip={[folder.remote ? folder.name : folder.cwd ?? folder.name, head ? (head.kind === "branch" ? `On ${checkoutSentence(head)}` : checkoutSentence(head)) : undefined, folder.pinned ? "Pinned" : undefined].filter(Boolean).join("\n")}
@@ -1583,6 +1659,7 @@ const FolderSection = memo(function FolderSection({
       ) : header}
       <div
         id={contentId}
+        inert={closed}
         className={cn(
           "grid transition-[grid-template-rows] duration-200 ease-out",
           closed ? "grid-rows-[0fr]" : "grid-rows-[1fr]"
@@ -1624,35 +1701,26 @@ const FolderSection = memo(function FolderSection({
               type="button"
               aria-expanded={showDone}
               data-folder-done={folded.size}
-              onClick={() => setShowDone((current) => !current)}
+              onClick={toggleDone}
               className="flex h-7 w-full items-center gap-2 pl-2.5 text-left text-label text-faint transition-colors duration-100 hover:bg-fill-hover hover:text-muted-foreground"
             >
               <WorkGlyph status="done" className="text-faint" />
               {folded.size} done
               <ChevronRightIcon className={cn("size-3 transition-transform duration-200 ease-out", showDone && "rotate-90")} />
               {freed >= BUILD_CACHE_MIN_BYTES ? (
-                <span data-folder-done-freed className="ml-auto pr-2.5 tabular-nums" title="Build output their Threads gave back once Done. Their next build makes it again.">
+                <span data-folder-done-freed className="ml-auto pr-2.5 tabular-nums" title="Build output removed by earlier versions of Mako.">
                   {formatBytes(freed)} freed
                 </span>
               ) : null}
             </button>
           ) : null}
-          {/* The Done Threads it holds, under it, all of them: they're out of the project's paging. */}
-          {doneRefs.map(renderRow)}
+          {showDone ? <PagedRows rows={doneRefs} render={renderRow} /> : null}
           </> : null}
         </div>
       </div>
     </section>
   )
 }, sameFolderSection)
-
-/** How long a quiet Thread stays in the list before it rests under "N settled". */
-const SETTLED_QUIET_MS = 7 * 24 * 3600_000
-
-/** A Thread that asks nothing of the person: idle, or its answer already read. */
-function restingStatus(status: ThreadStatus | undefined): boolean {
-  return status === undefined || status.kind === "idle" || (status.kind === "review" && !status.unread)
-}
 
 /** A group's title in the organised list: its name, how many at rest faintly, and its one action under the pointer. */
 function SectionTitle({ id, label, count, action, className }: { id: string; label: string; count?: number; action?: ReactNode; className?: string }) {
@@ -1690,7 +1758,7 @@ function railRow(row: ProjectRow, fold: ThreadFold, times: RailTimes, now: numbe
  * The rail's default: the Apexes the person made, each two lines (its name, then its project and what its Fins ask or
  * where they stand), its open Fins under it once unfolded; a calm gap; then every other Thread with its project's icon,
  * pinned ones first, a page at a time, a Thread that leads Fins two lines with them hung under it, and those at rest
- * (Done for three days, or quiet for a week) under one "N settled" line. With `finsShown` every row shows its open Fins.
+ * (quiet for a week) under one "N settled" line. With `finsShown` every row shows its open Fins.
  */
 function OrganisedList({ sections, fold, times, now, finsShown, settled, showSettled, onShowSettled, pages, onMore }: {
   sections: { apexes: readonly OrganisedRow[]; made: ReadonlySet<string>; others: readonly OrganisedRow[]; pinned: readonly string[] }
@@ -1698,7 +1766,7 @@ function OrganisedList({ sections, fold, times, now, finsShown, settled, showSet
   times: RailTimes
   now: number
   finsShown: boolean
-  /** The rows Done long enough to rest at the foot, one key a line. */
+  /** The quiet rows that rest at the foot, one key a line. */
   settled: string
   showSettled: boolean
   onShowSettled: () => void
@@ -1718,7 +1786,6 @@ function OrganisedList({ sections, fold, times, now, finsShown, settled, showSet
   // An Apex dragged over the title goes to the top level, out of any folder.
   const dropOnTop = useApexDrag((state) => state.drag?.into === "")
   return (
-    <ApexesOpen value={finsShown}>
     <div className="pt-0.5" data-organised={finsShown ? "apex-fins" : "apexes"}>
       <DraftThreads />
       <SectionTitle
@@ -1764,18 +1831,17 @@ function OrganisedList({ sections, fold, times, now, finsShown, settled, showSet
           <button
             type="button"
             aria-expanded={showSettled}
-            data-threads-done={rested.length}
+            data-threads-settled={rested.length}
+            title="Quiet Threads settle after 7 days. New activity brings them back."
             onClick={onShowSettled}
             className="pressable mt-1 flex h-7 w-full items-center gap-2 px-2.5 text-left text-label text-faint transition-colors duration-100 hover:bg-fill-hover hover:text-muted-foreground"
           >
-            <WorkGlyph status="done" className="text-faint" />
             {rested.length} settled
             <ChevronRightIcon className={cn("size-3 transition-transform duration-200 ease-out", showSettled && "rotate-90")} />
           </button>
-          {showSettled ? rested.map((row) => render(row, "top")) : null}
+          {showSettled ? <PagedRows rows={rested} render={(row) => render(row, "top")} /> : null}
         </>
       ) : null}
     </div>
-    </ApexesOpen>
   )
 }

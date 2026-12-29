@@ -348,7 +348,7 @@ export interface ThreadCatalog {
    */
   recent(since: string, paths?: Map<string, string>, kept?: Map<string, string>): ThreadRef[]
   /** A page of the copy another device keeps of a Session, at its records in the account (`SessionCatalog.copyPage`). */
-  copyPage(link: RecordsLink, harness: string, nativeId: string, before: number | undefined, limit: number): Promise<CopyPage | null>
+  copyPage(link: RecordsLink, harness: string, nativeId: string, before: number | undefined, limit: number, minimum?: number): Promise<CopyPage | null>
   /** Sends the sessions at `paths` to a remote store now and through to their newest, as a move hands them on (`SessionCatalog.sendRecords`). */
   sendRecords(link: RecordsLink, paths: string[]): Promise<SentRecords[]>
   /** Takes sessions from a remote store into their harnesses' own stores here, as a move's destination does (`SessionCatalog.receiveRecords`). */
@@ -1559,10 +1559,10 @@ export function threadCatalog(deps: ThreadCatalogDeps): ThreadCatalog {
     await source.syncCopies(link)
   }
 
-  async function copyPage(link: RecordsLink, harness: string, nativeId: string, before: number | undefined, limit: number): Promise<CopyPage | null> {
+  async function copyPage(link: RecordsLink, harness: string, nativeId: string, before: number | undefined, limit: number, minimum?: number): Promise<CopyPage | null> {
     const { source, signal } = await awaitCatalogReady()
     signal.throwIfAborted()
-    return source.copyPage(link, harness, nativeId, before, limit)
+    return source.copyPage(link, harness, nativeId, before, limit, minimum)
   }
 
   async function syncOriginals(link: RecordsLink | null): Promise<void> {

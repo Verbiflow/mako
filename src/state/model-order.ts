@@ -13,7 +13,7 @@ import {
 } from "@mako/host/contracts/model-order"
 import { getMako } from "@/lib/bridge"
 import type { HarnessProfile } from "@/lib/types"
-import { chooseComposerModel, currentSettingsTarget, harnessDefaults } from "@/state/composer-settings"
+import { chooseComposerModel, composerAccount, currentSettingsTarget, harnessDefaults, type ComposerTarget } from "@/state/composer-settings"
 import { currentHarnessOrder, knownHarnessOrder, saveHarnessOrder, useHarnessOrder } from "@/state/harness-order"
 import { prefsStore, setPref } from "@/state/prefs"
 import { profileUnread, providerProfileKey, providerStore, providers, useProviders } from "@/state/providers"
@@ -102,12 +102,14 @@ export function rowAvailability(entry: ModelEntry, profile: HarnessProfile | und
 }
 
 /** The menu and the chord both check the current workspace's catalog before changing anything. */
-export function readyModel(entry: ModelEntry, cwd: string): { model: string | undefined } | undefined {
+export function readyModel(entry: ModelEntry, target: ComposerTarget) {
+  const { cwd } = target
+  const account = composerAccount(target)
   const state = providerStore.get()
-  const profile = state.contexts[providerProfileKey(entry.harness, cwd)] ?? state.profiles[entry.harness]
+  const profile = state.contexts[providerProfileKey(entry.harness, cwd, account)] ?? (account ? undefined : state.profiles[entry.harness])
   const availability = rowAvailability(entry, profile)
-  if (availability.kind === "ready") return { model: availability.model }
-  if (availability.kind === "loading") void providers.load(entry.harness, false, cwd).catch(() => {})
+  if (availability.kind === "ready") return availability
+  if (availability.kind === "loading") void providers.load(entry.harness, false, cwd, account).catch(() => {})
   toast(availability.label, { description: availability.reason })
   return undefined
 }
@@ -173,9 +175,9 @@ export function applyModelSlot(slot: number): void {
   if (!row) return
   const { entry } = row
   const target = currentSettingsTarget()
-  const ready = readyModel(entry, target.cwd)
+  const ready = readyModel(entry, target.harness === entry.harness ? target : { kind: "new", harness: entry.harness, cwd: target.cwd })
   if (!ready) return
-  const label = rowAvailability(entry, providerStore.get().profiles[entry.harness]).label
+  const { label } = ready
   if (entry.harness === target.harness) {
     if (ready.model) chooseComposerModel(target, ready.model)
     toast(`Model: ${label}`)

@@ -1,3 +1,4 @@
+import { inlineOptions } from "@/lib/inline-options"
 import {
   modelByIdentity,
   optionDefault,
@@ -10,7 +11,8 @@ import {
 } from "@mako/sessions/settings"
 import type { HarnessProfile, ThreadRef } from "@/lib/types"
 import { accountsStore } from "@/state/accounts"
-import { startAccountStore } from "@/state/start-account"
+import { composerDraftKey } from "@/state/run-place"
+import { startAccountFor } from "@/state/start-account"
 import { prefsStore, setPref } from "@/state/prefs"
 import { profileUnread, providerStore, providerProfileKey, providers } from "@/state/providers"
 import { threadsStore } from "@/state/thread-store"
@@ -219,17 +221,25 @@ export function settingsConversation(
 }
 
 /** Only a pin different from the default needs a separate catalog. */
-function composerAccount(target: ComposerTarget): string | undefined {
+export function composerAccount(target: ComposerTarget): string | undefined {
   const conversation = settingsConversation(target)
   if (conversation?.elsewhere) return undefined
   const control = conversation?.control
-  const name = target.kind === "new" ? startAccountStore.get().chosen[target.harness]?.name
+  const name = target.kind === "new" ? startAccountFor(target.harness, composerDraftKey(target.cwd))?.name
     : control?.bindings.find((binding) => binding.id === control.activeBindingId && binding.provider === target.harness)?.account
-  return name && accountsStore.get().accounts.some((entry) => entry.harness === target.harness && !entry.active && !entry.missing && entry.name === name) ? name : undefined
+  // An unresolved pin is still a pin. A missing account must never fall through to the default catalog.
+  return accountsStore.get().accounts.some((entry) => entry.harness === target.harness && entry.active && !entry.missing && entry.name === name) ? undefined : name
 }
 
 function composerProfileKey(target: ComposerTarget): string {
   return providerProfileKey(target.harness, target.cwd, composerAccount(target))
+}
+
+/** Only the name and the labels for explicitly chosen values travel between accounts. The picker and send
+ * still resolve against the selected account alone, including its defaults, options and refusals. */
+export function composerModelSummary(identity: string | undefined, catalog: HarnessProfile | undefined) {
+  const model = modelByIdentity(catalog?.models ?? [], identity)
+  return { label: model?.label, options: model?.options ?? [] }
 }
 
 interface ComposerSettingsInput {
@@ -325,7 +335,7 @@ export async function settingsForSend(
     if (!prefsStore.get().settingsOverrides[settingsTargetKey(target)]) return settingsSession(target) ?? {}
   } else {
     const cached = providerStore.get().contexts[composerProfileKey(target)]
-    // A catalogue kept through a failed refresh still validates the send. Its retry has its own clock.
+    // The host validates the final selection, even when the picker still shows an expired list.
     if (!cached?.available || !cached.models.length) void providers.load(target.harness, false, target.cwd, composerAccount(target)).catch(() => {})
   }
   const { resolved } = composerSettingsInput(target)
@@ -445,14 +455,6 @@ export function cycleComposerRole(role: "reasoning" | "speed"): string | null {
   )
 }
 
-/** A model's reasoning setting that can be changed here: its levels in the provider's order, lowest first. */
-function reasoningLevels(model: SessionModel | undefined): { id: string; values: SettingValue[]; start: SettingValue | undefined } | undefined {
-  const option = model?.options.find((entry) => entry.role === "reasoning" && entry.disabledReason === undefined)
-  if (!option) return undefined
-  const values: SettingValue[] = option.kind === "boolean" ? [false, true] : option.kind === "select" ? option.values.map((choice) => choice.value) : []
-  return values.length > 1 ? { id: option.id, values, start: optionDefault(option) } : undefined
-}
-
 /**
  * The model picker's ←/→ on a model's row: that model's reasoning one level down (`-1`) or up (`1`) on `target`. A
  * model `target` doesn't run yet becomes its model first, then steps from the level it starts on. True when the model
@@ -464,17 +466,19 @@ export function stepComposerReasoning(target: ComposerTarget, model: string, ste
   const switching = before.model?.id !== model
   if (switching) {
     const catalog = profile ?? providerStore.get().contexts[composerProfileKey(target)] ?? providerStore.get().profiles[target.harness]
-    if (!reasoningLevels(modelByIdentity(catalog?.models ?? [], model))) return false
+    const candidate = modelByIdentity(catalog?.models ?? [], model)
+    if (!candidate?.options.some((entry) => entry.role === "reasoning" && !entry.disabledReason && (entry.kind === "boolean" || entry.values.length > 1))) return false
     chooseComposerModel(target, model)
   }
   const { model: running, resolved } = switching ? composerSettingsInput(target, profile) : before
-  const levels = reasoningLevels(running)
+  if (!running) return switching
+  const { effort, effortMenu } = inlineOptions(running.options, resolved.options, running)
+  const levels = effort ?? effortMenu
   if (!levels) return switching
-  const current = resolved.settings.options?.[levels.id] ?? levels.start
-  const at = levels.values.findIndex((value) => String(value) === String(current))
-  const next = levels.values[at === -1 ? (step > 0 ? 0 : levels.values.length - 1) : at + step]
-  if (next === undefined) return switching
-  chooseComposerOption(target, levels.id, next)
+  const { level, values } = levels
+  const next = values[level === -1 ? (step > 0 ? 0 : values.length - 1) : level + step]
+  if (!next) return switching
+  chooseComposerOption(target, levels.id, next.value)
   return true
 }
 

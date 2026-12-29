@@ -33,6 +33,125 @@ writeFileSync(join(main, ".env"), `API_KEY=${CANARY}\n`)
 writeFileSync(join(main, "local.json"), "{}\n")
 writeFileSync(join(main, "models", "weights.bin"), "weights\n")
 
+// A bring lists the source again after borrowing. One entry became tracked while the broker decided.
+{
+  const source = join(root, "inventory")
+  const target = join(root, "destination")
+  mkdirSync(source)
+  mkdirSync(target)
+  run(source, "init", "-q")
+  writeFileSync(join(source, ".gitignore"), "*.local\ncache/\n")
+  const entries = Array.from({ length: 12 }, (_, index) => ({ path: `file-${index}.local` }))
+  for (const { path } of entries) writeFileSync(join(source, path), path)
+  class CountingGit extends Git {
+    walks = 0
+    checks = 0
+
+    override async run(options: Parameters<Git["run"]>[0]) {
+      if (options.args.includes("check-ignore")) this.checks++
+      return super.run(options)
+    }
+
+    override async output(cwd: string, args: readonly string[], background = false) {
+      const listing = await super.output(cwd, args, background)
+      if (args.includes("--directory") && args.includes("--ignored") && ++this.walks === 1) run(source, "add", "-f", "file-7.local")
+      return listing
+    }
+  }
+  const runner = new CountingGit()
+  const broker = CheckoutBorrowing.inMemory(runner)
+  const report = await broker.bring("inventory", source, target, [...entries, { path: "absent" }])
+  assert.equal(runner.walks, 2, "one walk to decide and one to check every grant before placing")
+  assert.equal(runner.checks, 1, "one batch for effective ignore rules")
+  assert.deepEqual(report.copied, entries.map(({ path }) => path).filter((path) => path !== "file-7.local"))
+  assert.deepEqual(report.missing, ["file-7.local", "absent"])
+  assert.ok(!existsSync(join(target, "file-7.local")))
+  assert.equal((await broker.borrowing.leases()).length, 11)
+
+  mkdirSync(join(source, "cache"))
+  writeFileSync(join(source, "cache", "[a]"), "wanted")
+  writeFileSync(join(source, "cache", "a"), "other")
+  const nested = await broker.bring("inventory", source, target, [{ path: "cache/???" }])
+  assert.deepEqual(nested.copied, ["cache/[a]"], "a granted filename is never expanded as a new pattern")
+  assert.ok(!existsSync(join(target, "cache", "a")))
+  const carriedTo = join(root, "carried")
+  mkdirSync(carriedTo)
+  const carryStart = runner.walks
+  await broker.carry("recipe", source, carriedTo, [{ path: "cache/???", link: false }])
+  assert.equal(runner.walks, carryStart + 1)
+  assert.deepEqual(readdirSync(join(carriedTo, "cache")), ["[a]"])
+  run(source, "add", "-f", "cache/a")
+  const again = await broker.bring("inventory", source, target, [{ path: "cache/???" }])
+  assert.deepEqual(again.existing, ["cache/[a]"], "tracking a does not hide the ignored name [a]")
+  await broker.borrowing.revoke(CHECKOUT_GRANTS.copy, { kind: "person", account: LOCAL_ACCOUNT })
+  const before = runner.walks
+  assert.equal((await broker.bring("inventory", source, target, entries)).refused.length, 11)
+  assert.equal(runner.walks, before + 1, "no placement scan when nothing was granted")
+  await broker.borrowing.close()
+}
+
+// A collapsed directory can stop being wholly ignored while Git is returning the placement listing.
+for (const change of ["index", "rules", "unstable", "configured", "ancestor"]) {
+  const repo = join(root, change)
+  const source = change === "ancestor" ? join(repo, "sub") : repo
+  const target = join(root, change + "-target")
+  mkdirSync(join(source, "cache"), { recursive: true })
+  mkdirSync(target)
+  run(repo, "init", "-q")
+  const rules = join(repo, change === "configured" ? "custom-rules" : ".gitignore")
+  if (change === "configured") run(repo, "config", "--local", "core.excludesFile", rules)
+  writeFileSync(rules, change === "configured" || change === "ancestor" ? "first\nitem\n" : "cache/\n")
+  for (const name of ["first", "item"]) writeFileSync(join(source, "cache", name), name)
+  class ChangingGit extends Git {
+    walks = 0
+
+    override async output(cwd: string, args: readonly string[], background = false) {
+      const listing = await super.output(cwd, args, background)
+      if (args.includes("--directory") && args.includes("--ignored") && ++this.walks >= 2) {
+        if (change === "unstable") run(repo, "add", "-f", this.walks === 2 ? "cache/item" : "cache/first")
+        else if (this.walks !== 2) return listing
+        else if (change === "index") run(source, "add", "-f", "cache/item")
+        else writeFileSync(rules, "first\n")
+      }
+      return listing
+    }
+  }
+  const runner = new ChangingGit()
+  const broker = CheckoutBorrowing.inMemory(runner)
+  const report = await broker.bring(change, source, target, [{ path: "cache/first" }, { path: "cache/item" }])
+  assert.ok(runner.walks <= 3, "at most one retry")
+  if (change === "unstable") {
+    assert.deepEqual(report.missing, ["cache/first", "cache/item"])
+    assert.deepEqual(readdirSync(target), [])
+    assert.deepEqual(await broker.borrowing.leases(), [])
+  } else {
+    assert.deepEqual(report.copied, ["cache/first"])
+    assert.deepEqual(report.missing, ["cache/item"])
+    assert.deepEqual(readdirSync(join(target, "cache")), ["first"])
+  }
+  await broker.borrowing.close()
+}
+
+// A child link needs its own live lease even when a parent copy was granted first.
+for (const operation of ["bring", "carry"] as const) {
+  const target = join(root, operation)
+  mkdirSync(join(target, "models"), { recursive: true })
+  const local = new LocalBorrowing({ device: LOCAL_DEVICE, account: LOCAL_ACCOUNT, sources: CHECKOUT_SOURCES })
+  const broker: CheckoutBorrowing = new CheckoutBorrowing({
+    git,
+    borrowing: local,
+    beforeLanding: async () => {
+      await local.revoke(CHECKOUT_GRANTS.live, { kind: "person", account: LOCAL_ACCOUNT })
+      await broker.keep()
+    },
+  })
+  const result = await broker[operation](operation, main, target, [{ path: "models", link: false }, { path: "models/weights.bin", link: true }])
+  assert.deepEqual(readdirSync(join(target, "models")), [], "the parent's copy grant cannot publish the revoked child link")
+  assert.deepEqual(result.refused, ["models/weights.bin: the grant for it was revoked"])
+  assert.deepEqual(await local.leases(), [])
+  await local.close()
+}
+
 const worktree = join(root, "worktrees", "shop-1")
 run(main, "worktree", "add", "-q", "-b", "mako/one", worktree)
 const folder = join(root, "borrowing")

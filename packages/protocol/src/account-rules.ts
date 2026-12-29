@@ -71,8 +71,43 @@ export function accountRulesPath(account: string): string {
 }
 
 /** `GET`, and what a `PATCH` answers: every entry, and their revision, which each change raises by one. */
-export const AccountRulesAnswerSchema = z.lazy(() => z.object({ rules: AccountRulesSchema, revision: z.number().int().nonnegative() }))
+export const AccountRulesAnswerSchema = z.lazy(() => z.object({ rules: AccountRulesSchema, revision: z.number().int().nonnegative(),
+  // Older readers strip this field. Keep device IDs out of lesson values and project snapshots.
+  writers: z.record(AccountRuleKeySchema, z.object({ original: z.uuid().optional(), editor: z.uuid().optional() })).optional(),
+}))
 export type AccountRulesAnswer = z.infer<typeof AccountRulesAnswerSchema>
+
+/** Describe the observed action in the opaque operation ID. Older accounts accept it unchanged. */
+export function memoryOperation(op: string, action: "created" | "edited" | "confirm"): string {
+  return op + ":" + action
+}
+
+/** A confirmation may refresh the same lesson but cannot replace another edit or undo Forget. */
+export function sameAccountLesson(left: PreferenceEntry["value"] | undefined, right: PreferenceEntry["value"]): boolean {
+  const a = AccountMemorySchema.safeParse(left).data
+  const b = AccountMemorySchema.safeParse(right).data
+  return !!a && !!b && a.scope === b.scope && a.project === b.project && a.savedAt === b.savedAt && a.topic === b.topic && a.lesson === b.lesson
+}
+
+/** Only the account calls this with the authenticated desktop and the writes that won reconciliation. */
+export function memoryWriters(held: AccountRulesAnswer, changed: AccountRules, device?: string): NonNullable<AccountRulesAnswer["writers"]> {
+  const writers = { ...held.writers }
+  for (const [key, entry] of Object.entries(changed)) {
+    if (!key.startsWith("memory:")) continue
+    const next = AccountMemorySchema.safeParse(entry.value).data
+    const previous = AccountMemorySchema.safeParse(held.rules[key]?.value).data
+    const prior = previous && previous.scope === next?.scope && previous.project === next.project && previous.savedAt === next.savedAt ? writers[key] : undefined
+    delete writers[key]
+    if (!next) continue
+    const created = entry.op.endsWith(":created")
+    // Independently created lessons can share a topic-derived key. Follow the winning creation.
+    const original = created && previous?.savedAt !== next.savedAt ? device : prior?.original
+    const edited = created || entry.op.endsWith(":edited")
+    const editor = edited ? device : previous?.lesson === next.lesson && previous.topic === next.topic ? prior?.editor : undefined
+    if (original || editor) writers[key] = { ...(original && { original }), ...(editor && { editor }) }
+  }
+  return writers
+}
 
 /** `PATCH`: each entry named is kept where it's a later edit than the account's (`applyPreferenceWrites`). */
 export const AccountRulesWritesSchema = z.lazy(() => z.object({ rules: AccountRulesSchema }).strict())

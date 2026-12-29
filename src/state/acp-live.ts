@@ -186,7 +186,7 @@ function noteLiveOutcome(
   // A drop Mako is about to continue itself is not an outcome yet: the thread
   // is running again in seconds, and a banner for it would be noise. If the
   // continuation drops too, that second failure announces itself.
-  if (session.status === "failed" && previousStatus !== "failed" && !autoContinuePending(conversation.requests))
+  if (session.status === "failed" && previousStatus !== "failed" && !autoContinuePending(conversation.requests) && !managedRun(conversation))
     noteOutcome({
       kind: "failed",
       subject,
@@ -221,6 +221,7 @@ function answeredTurn(conversation: LiveAcpConversation, previousStatus: LiveSes
     conversation.queued.length === 0 &&
     !stoppedTurn(conversation.session.lastStop) &&
     !quietWake(conversation) &&
+    !managedRun(conversation) &&
     !quietRun(conversation.key)
   )
 }
@@ -235,6 +236,14 @@ function quietWake(conversation: LiveAcpConversation): boolean {
   if (prompt?.type !== "user" || !prompt.requestId) return false
   const request = conversation.requests?.find((each) => each.id === prompt.requestId)
   return Boolean(request?.digest) && !lastReplyText(conversation.blocks).trim()
+}
+
+/** Configured outcomes arrive through automation-run. Never silence a later personal turn in a standing Thread. */
+function managedRun(conversation: LiveAcpConversation): boolean {
+  const run = automationsStore.get().byConversation[conversation.key]
+  if (!run?.notificationDelivery) return false
+  const prompt = conversation.blocks.findLast(block => block.type === "user")
+  return prompt?.type === "user" && prompt.requestId ? prompt.requestId === run.thread?.request : run.status === "fired"
 }
 
 /**
@@ -268,7 +277,7 @@ export function noteListedOutcome(
   }
   if (conversation.session.status === "running" && !conversation.waitingOn && previous.session.status !== "running")
     for (const id of ids) retireSubject(id)
-  if (!attention) return
+  if (!attention || (!asks(attention.kind) && managedRun(conversation))) return
   const subject = liveSubject(conversation)
   noteOutcome({
     kind: attention.kind,
@@ -373,7 +382,7 @@ export function syncThreadStatus(
     if (previousStatus !== "failed" || previousPath !== threadPath)
       setThreadAttention(
         threadPath,
-        activeIs(session.id)
+        activeIs(session.id) || managedRun(conversation)
           ? null
           : { kind: "failed", at: Date.now(), detail: session.error }
       )

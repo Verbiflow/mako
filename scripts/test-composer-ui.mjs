@@ -125,13 +125,17 @@ async function checkComposer() {
         continue
       }
       await click('[data-composer] [data-model-picker]')
+      await until("Boolean(document.querySelector('[data-all-models]'))")
+      await click('[data-all-models]')
+      await until("Boolean(document.querySelector('[data-model-settings]'))")
+      await click('[data-model-settings]')
       await until(`Boolean([...document.querySelectorAll('[role="menu"] [role="menuitem"]')].find(node => node.textContent.startsWith(${JSON.stringify(label)})))`)
       await click('[role="menu"] [role="menuitem"]', label)
       await key("Escape", "Escape", 27)
       await until(`Boolean(document.querySelector(${JSON.stringify(`[data-composer] [data-model-picker][data-harness="${id}"][aria-label="Model: ${result.modelLabel}"]`)}))`)
       await until("!document.querySelector('[role=\"menu\"]')")
-      // Reasoning and speed ride in the one picker: its face names the effort, and a zap marks Fast.
-      for (const expected of result.expectedControls.filter(Boolean)) await until(`(() => { const picker = document.querySelector('[data-composer] [data-model-picker]'); const expected = ${JSON.stringify(expected)}; return expected.endsWith(' reasoning') ? picker.textContent.includes(expected.slice(0, -' reasoning'.length)) : expected !== 'Fast' || Boolean(picker.querySelector('[aria-label="Fast"]')) })()`)
+      // Read the controls beside the picker.
+      for (const expected of result.expectedControls.filter(Boolean)) await until(`(() => { const picker = document.querySelector('[data-composer] .composer-routing'); const expected = ${JSON.stringify(expected)}; return expected.endsWith(' reasoning') ? picker.textContent.includes(expected.slice(0, -' reasoning'.length)) : expected !== 'Fast' || Boolean(picker.querySelector('[data-fast][aria-checked=true]')) })()`)
       result.controls = await evaluate("[...document.querySelectorAll('[data-composer] button[aria-label]')].map(node => node.getAttribute('aria-label'))")
       assert.ok(!result.controls.some((label) => /Provider default|: unknown/.test(label)))
       assert.equal(await inputValue(), "")

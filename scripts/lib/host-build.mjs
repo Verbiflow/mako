@@ -1,3 +1,4 @@
+import { buildMacPublication } from "../build-mac-publication.mjs"
 import { spawn } from "node:child_process"
 import { readdirSync, statSync } from "node:fs"
 import { mkdir, readFile, rm } from "node:fs/promises"
@@ -129,6 +130,7 @@ function staleDependencies(root) {
  * newer than its output transpiled. Returns what it did and how long it took.
  */
 export async function buildHost(root) {
+  buildMacPublication()
   const began = performance.now()
   // A checkout that never built the host, a fresh clone, has nothing yet to transpile beside: one `tsgo -b` builds it
   // and every package it references, as `npm run build` would, and edits after it take the quick path.

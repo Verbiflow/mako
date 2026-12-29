@@ -560,6 +560,17 @@ export function refreshAfterGap(id: string): void {
 /** Refreshes that must run again once the one in flight lands, over the window on screen by then, and why. */
 const rereads = new Map<string, LiveReadCause>()
 
+/** A notification can overtake the snapshot that opened this copy. Recheck focus
+ * after that read lands, and let the normal read choose the best available source. */
+export function refreshSelectedCopy(id: string): void {
+  const { activeKey, conversations } = acpStore.get()
+  const held = conversations[id]
+  if (activeKey !== id || held?.kind !== "live" || held.readRefusal || !document.hasFocus() || document.visibilityState !== "visible") return
+  if (fetching.has(id)) {
+    if (!rereads.has(id)) rereads.set(id, "copy-changed")
+  } else if (held.copy) void hydrateLive(id, false, false, false, "copy-changed")
+}
+
 function rereadLive(id: string, why: LiveReadCause): void {
   if (fetching.has(id)) rereads.set(id, why)
   else void hydrateLive(id, false, false, false, why)
@@ -667,7 +678,7 @@ function waitForNaming(id: string, askedAt: number): void {
   }))
 }
 
-export async function hydrateLive(id: string, quiet = false, checkHold = false, opening = false, why: LiveReadCause = "asked"): Promise<boolean> {
+export async function hydrateLive(id: string, quiet = false, checkHold = false, opening = false, why: LiveReadCause = "asked", confirmCopy?: LiveSnapshot): Promise<boolean> {
   if (!hasBridge() || (!checkHold && cloudHold(id))) return false
   const existing = fetching.get(id)
   if (existing) return existing.answer
@@ -693,7 +704,10 @@ export async function hydrateLive(id: string, quiet = false, checkHold = false, 
       }))
     return true
   }
-  const requested = checkHold ? readLiveSnapshot(id, "check", undefined, undefined, why) : readLiveSnapshot(id, true, undefined, opening && !fresh ? preview : undefined, why)
+  // Only the immediate reread can use this answer. Closing, superseding or unlisting the
+  // conversation discards it along with this hydration.
+  let candidate: LiveSnapshot | undefined
+  const requested = checkHold ? readLiveSnapshot(id, "check", undefined, undefined, why) : readLiveSnapshot(id, true, undefined, opening && !fresh ? preview : undefined, why, fresh ? confirmCopy : undefined)
   const answer = requested
     .then((snapshot) => {
       if (hydration.superseded || read.unlisted || read.closed) return false
@@ -703,6 +717,8 @@ export async function hydrateLive(id: string, quiet = false, checkHold = false, 
       const gone = snapshot && !("kind" in snapshot) && goneSince(snapshot.session.id, since)
       // Taken newer meanwhile, held still or not (let go of, or no longer listed): that's newer than what it says.
       if (readAnswered(id, read, snapshot && !("kind" in snapshot) ? snapshot : null, fresh) || gone) {
+        if (why === "copy-changed" && !read.moved && snapshot && !("kind" in snapshot) &&
+            snapshot.copy && snapshot.history && snapshot.epoch && snapshot.session.id === id) candidate = snapshot
         if (!acpStore.get().conversations[id]) pending.delete(id)
         restoredLive(id)
         const state = acpStore.get()
@@ -813,7 +829,9 @@ export async function hydrateLive(id: string, quiet = false, checkHold = false, 
             stuck.delete(id)
             return
           }
-          if (acpStore.get().conversations[id]) void hydrateLive(id, false, false, false, queued ?? (waiting === "listing" ? "listing" : "behind"))
+          if (queued === "copy-changed" && !waiting) return refreshSelectedCopy(id)
+          if (acpStore.get().conversations[id]) void hydrateLive(id, false, false, false, queued ?? (waiting === "listing" ? "listing" : "behind"),
+            queued === "unplaced" && !waiting ? candidate : undefined)
         }
         if (tries === 0) queueMicrotask(again)
         else setTimeout(again, Math.min(8_000, 125 * 2 ** tries))

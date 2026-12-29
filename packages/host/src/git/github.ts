@@ -154,13 +154,21 @@ async function ghJson<TResult>(
   cwd: string,
   args: string[],
   parse: GitHubParser<TResult>,
-  expectedHead?: string,
+  options: { expectedHead?: string; reportFailures?: boolean } = {},
 ): Promise<TResult | null> {
   try {
-    const value: JsonValue = JSON.parse(await gh(cwd, args, undefined, expectedHead))
-    return parse(value)
+    const value: JsonValue = JSON.parse(await gh(cwd, args, undefined, options.expectedHead))
+    const parsed = parse(value)
+    if (options.reportFailures && parsed === null) throw new Error("Invalid GitHub status response")
+    return parsed
   } catch (cause) {
     if (cause instanceof GitHubRateLimitError || cause instanceof GitHubRepositoryLookupError) throw cause
+    if (options.reportFailures) {
+      const failure = CommandFailure.safeParse(cause)
+      if (args[0] === "pr" && args[2] === "--json" && failure.success && /^no pull requests found for branch /i.test(failure.data.stderr)) return null
+      // The same report can help choose a repository for a write. Keep stderr private there too.
+      throw new Error("GitHub could not complete the status read.", { cause })
+    }
     return null
   }
 }
@@ -238,7 +246,7 @@ async function accountUser(cwd: string): Promise<GitHubUser | null> {
     if (githubAnonymous(cause)) throw new GitHubSignInLocked(Date.now() + 60_000)
     const failure = LookupFailure.safeParse(cause)
     if (failure.success && (failure.data.code === 4 || SIGNED_OUT.test(`${failure.data.stderr ?? ""}\n${failure.data.message ?? ""}`))) return null
-    hostLog("github", "the account lookup failed", { error: cause instanceof Error ? cause.message.slice(0, 200) : String(cause).slice(0, 200) })
+    hostLog("github", "the account lookup failed")
     throw new GitHubRepositoryLookupError(Date.now() + 60_000)
   }
   try {
@@ -606,13 +614,13 @@ export async function pullForBranch(cwd: string): Promise<PullRequest | null> {
 }
 
 /** Read the id and head with the checks. A second lookup after taking a turn could pick up a later push. */
-export async function pullSnapshot(cwd: string, number?: number) {
+export async function pullSnapshot(cwd: string, number?: number, options: { reportFailures?: boolean } = {}) {
   const selector = number === undefined ? [] : [String(number)]
   return ghJson(cwd, ["pr", "view", ...selector, "--json", `${PULL_FIELDS},id,headRefOid`], value => {
     if (!isJsonObject(value)) return null
     const raw = parseRawPull(value)
     return raw && { pull: toPull(raw), id: stringValue(value.id), headRefOid: stringValue(value.headRefOid) }
-  })
+  }, options)
 }
 
 export async function listPulls(
@@ -1191,7 +1199,7 @@ export async function listBranchPulls(cwd: string, liveHeads: readonly string[] 
       const checks = withoutSuperseded(parseJsonArray(value.statusCheckRollup, parseRawCheck) ?? []).map(toCheck)
       const number = numberValue(value.number), branch = stringValue(value.headRefName), state = stringValue(value.state)
       return { head, checks, number, branch, state, draft: booleanValue(value.isDraft) }
-    }, expected ?? pull.head)
+    }, { expectedHead: expected ?? pull.head })
     if (!reading || reading.number !== pull.number || reading.branch !== pull.branch || reading.head !== (expected ?? pull.head)) return { ...pull, checks: null }
     const checks = reading.checks
     const word = checks.length === 0 ? null : checks.some(check => check.state === "failed" || check.state === "cancelled") ? "failed" as const : checks.some(check => check.state === "running") ? "running" as const : "passed" as const
@@ -1409,7 +1417,7 @@ interface FailedRun {
 }
 
 /** The GitHub Actions runs on the branch whose head is `commit` and that failed, newest first. */
-export async function failedRuns(cwd: string, branch: string, commit: string): Promise<FailedRun[]> {
+export async function failedRuns(cwd: string, branch: string, commit: string, options: { reportFailures?: boolean } = {}): Promise<FailedRun[]> {
   const runs = await ghJson(cwd, ["run", "list", "--branch", branch, "--limit", "30", "--json", "databaseId,headSha,conclusion,workflowName,url"], (value) => {
     if (!Array.isArray(value)) return null
     const runs = value.filter(isJsonObject).filter((entry) => stringValue(entry.headSha) === commit)
@@ -1426,7 +1434,7 @@ export async function failedRuns(cwd: string, branch: string, commit: string): P
       failed.push({ id, workflow: stringValue(entry.workflowName) ?? "workflow", url: stringValue(entry.url) ?? "" })
     })
     return failed
-  })
+  }, options)
   return runs ?? []
 }
 

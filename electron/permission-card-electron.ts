@@ -10,6 +10,12 @@ import { electronPrivacy } from "./computer-permissions-electron.js"
 import { bundleIdFromPlist } from "./desktop-notifications.js"
 import { appBundleOf, bundleNameFromPlist, cardPlacement, cardState, nextGrant, settingsWindow, stepGranted, WINDOW_LIST_SCRIPT, type Rect } from "./permission-card.js"
 
+interface GrantAttempt {
+  step: GrantStep
+  locating: boolean
+  lastLocate: number
+}
+
 type Grants = Pick<MakoComputerPermissions, "accessibility" | "screenRecording">
 
 /** The card's own box, in points; its window is larger by `SHADOW` on each side for the shadow. */
@@ -58,14 +64,12 @@ export class PermissionGuide {
   readonly #options: PermissionGuideOptions
   #window: BrowserWindow | undefined
   #loaded: Promise<void> | undefined
-  #step: GrantStep | undefined
+  // A reopen can ask for the same grant while the previous window is still leaving.
+  #attempt: GrantAttempt | undefined
   #phase: CardState["phase"] = "drag"
-  #side: CardState["side"] = "left"
   #settings: Rect | undefined
   #unseen = 0
   #tick: ReturnType<typeof setInterval> | undefined
-  #locating = false
-  #lastLocate = 0
   #hold: ReturnType<typeof setTimeout> | undefined
   #startedAt = 0
   #icon: Promise<{ data: string; drag: NativeImage } | undefined> | undefined
@@ -91,7 +95,7 @@ export class PermissionGuide {
     clearInterval(this.#tick)
     clearTimeout(this.#hold)
     this.#tick = this.#hold = undefined
-    this.#step = undefined
+    this.#attempt = undefined
     ipcMain.removeListener(PERMISSION_CARD_CHANNEL, this.#listener)
     const window = this.#window
     this.#window = this.#loaded = undefined
@@ -105,27 +109,36 @@ export class PermissionGuide {
   async #begin(step: GrantStep): Promise<void> {
     clearTimeout(this.#hold)
     this.#hold = undefined
-    this.#step = step
+    clearInterval(this.#tick)
+    this.#tick = undefined
+    const attempt = { step, locating: false, lastLocate: 0 }
+    this.#attempt = attempt
     this.#phase = "drag"
     this.#unseen = 0
     await this.#options.reset(step).catch(() => undefined)
+    if (this.#attempt !== attempt) return
     await this.#options.openUrl(privacyPaneUrl(step))
+    if (this.#attempt !== attempt) return
     this.#options.log("the permission card shows", { step })
     // Placed once System Settings' window is up, so the card arrives beside it rather than jumping there.
     const appeared = Date.now()
-    while (Date.now() - appeared < APPEAR_MS && this.#step === step) {
-      this.#settings = await this.#locate()
+    while (Date.now() - appeared < APPEAR_MS && this.#attempt === attempt) {
+      const settings = await this.#locate(attempt)
+      if (this.#attempt !== attempt) return
+      this.#settings = settings
       if (this.#settings) break
       await new Promise((resolve) => setTimeout(resolve, 200))
     }
-    if (this.#step !== step) return
+    if (this.#attempt !== attempt) return
     await this.#render()
-    this.#tick ??= setInterval(() => void this.#look(), POLL_MS)
+    if (this.#attempt !== attempt) return
+    this.#tick = setInterval(() => void this.#look(), POLL_MS)
   }
 
   async #look(): Promise<void> {
-    const step = this.#step
-    if (!step) return
+    const attempt = this.#attempt
+    if (!attempt) return
+    const { step } = attempt
     if (Date.now() - this.#startedAt > GIVE_UP_MS) {
       this.#options.log("the permission card gave up waiting")
       this.stop()
@@ -137,18 +150,19 @@ export class PermissionGuide {
       const next = nextGrant(grants)
       this.#phase = next ? "granted" : "done"
       await this.#render()
+      if (this.#attempt !== attempt) return
       this.#hold = setTimeout(() => {
+        if (this.#attempt !== attempt) return
         this.#hold = undefined
-        if (this.#step !== step) return
         if (next) void this.#begin(next)
         else this.stop()
       }, next ? GRANTED_HOLD_MS : DONE_HOLD_MS)
       return
     }
-    if (this.#landed() || this.#locating || Date.now() - this.#lastLocate < LOCATE_MS) return
-    const settings = await this.#locate()
+    if (this.#landed() || attempt.locating || Date.now() - attempt.lastLocate < LOCATE_MS) return
+    const settings = await this.#locate(attempt)
     // The grant may have landed, or the person closed the card, while the window was looked for.
-    if (this.#step !== step || this.#landed()) return
+    if (this.#attempt !== attempt || this.#landed()) return
     // Two looks without the window: System Settings closed (or went to another Space), so the card offers it again.
     this.#unseen = settings ? 0 : this.#unseen + 1
     const phase = settings ? "drag" : this.#unseen >= 2 ? "reopen" : this.#phase
@@ -172,26 +186,26 @@ export class PermissionGuide {
       return
     }
     if (ask === "reopen") {
-      if (this.#step) await this.#begin(this.#step)
+      if (this.#attempt) await this.#begin(this.#attempt.step)
       return
     }
+    const attempt = this.#attempt
     const bundle = appBundleOf(this.#options.executable)
     const icon = await this.#iconImages()
-    if (!bundle || !icon) return
+    if (!bundle || !icon || this.#attempt !== attempt || event.sender.isDestroyed()) return
     event.sender.startDrag({ file: bundle, icon: icon.drag })
   }
 
   async #render(): Promise<void> {
-    const step = this.#step
-    if (!step) return
+    const attempt = this.#attempt
+    if (!attempt) return
+    const { step } = attempt
     const window = this.#ensureWindow()
     const placement = cardPlacement(this.#settings, this.#screenFor(this.#settings), CARD)
-    this.#side = placement.side
     window.setBounds({ x: placement.x - SHADOW, y: placement.y - SHADOW, width: CARD.width + 2 * SHADOW, height: CARD.height + 2 * SHADOW })
-    const icon = await this.#iconImages()
-    const state = cardState({ phase: this.#phase, step, permissions: this.#options.read(), side: this.#side, appName: this.#options.appName, ...(icon && { icon: icon.data }) })
-    await this.#loaded
-    if (window.isDestroyed()) return
+    const [icon] = await Promise.all([this.#iconImages(), this.#loaded])
+    if (this.#attempt !== attempt || this.#window !== window || window.isDestroyed()) return
+    const state = cardState({ phase: this.#phase, step, permissions: this.#options.read(), side: placement.side, appName: this.#options.appName, ...(icon && { icon: icon.data }) })
     if (!window.isVisible()) window.showInactive()
     await window.webContents.executeJavaScript(`window.makoPermissionCard?.render(${JSON.stringify(state)})`).catch(() => undefined)
   }
@@ -259,15 +273,15 @@ export class PermissionGuide {
   }
 
   /** System Settings' window now, or undefined when it isn't on screen. */
-  #locate(): Promise<Rect | undefined> {
-    this.#locating = true
-    this.#lastLocate = Date.now()
+  #locate(attempt: GrantAttempt): Promise<Rect | undefined> {
+    attempt.locating = true
+    attempt.lastLocate = Date.now()
     return new Promise<Rect | undefined>((resolve) => {
       execFile("/usr/bin/osascript", ["-l", "JavaScript", "-e", WINDOW_LIST_SCRIPT], { timeout: 3_000, encoding: "utf8" }, (error, stdout) => {
         resolve(error ? undefined : settingsWindow(stdout))
       })
     }).finally(() => {
-      this.#locating = false
+      attempt.locating = false
     })
   }
 }

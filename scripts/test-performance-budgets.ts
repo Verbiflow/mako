@@ -83,7 +83,7 @@ const grown = (() => {
 })()
 const prompt = { id: "p", role: "user" as const, blocks: [{ type: "text" as const, text: "Explain it" }] }
 const earlierTurns: Exchange[] = Array.from({ length: 300 }, (_, index) => ({ id: `e${index}`, prompt, response: [], system: [] }))
-const turnsOf = (text: string): Exchange[] => [...earlierTurns, { id: "now", prompt, system: [], response: [{ id: "a", role: "assistant", blocks: [{ type: "text", text }] }] }]
+const turnsOf = (text: string): Exchange[] => [...earlierTurns, { id: "now", prompt, system: [], response: [{ id: "a", role: "assistant", streaming: true, blocks: [{ type: "text", text }] }] }]
 
 /** A tree's budgets measured in a run of its own, each read from the line it prints; an older tree prints them the same way, whatever it then concludes. */
 const budgetRuns = async (_reference: string, _keys: string[], scratch: string): Promise<Measurer> => {

@@ -1,8 +1,10 @@
+import { writerKey, type Writers } from "../base/memory-writers.js"
+import { MemoryFiles, memoryProjection, MemoryFilesSchema } from "../base/memory-files.js"
 import { createHash, randomUUID } from "node:crypto"
 import { readdir, readFile } from "node:fs/promises"
 import { basename, dirname, join } from "node:path"
 import { z } from "zod"
-import { AccountMemorySchema, ProjectKeySchema, repositoryOf, trustKey, type AccountMemory, type AccountRules, type AccountRulesAnswer, type ProjectKey } from "@mako/protocol/account-rules"
+import { sameAccountLesson, memoryOperation, AccountMemorySchema, ProjectKeySchema, repositoryOf, trustKey, type AccountMemory, type AccountRules, type AccountRulesAnswer, type ProjectKey } from "@mako/protocol/account-rules"
 import { PreferenceEntrySchema, type PreferenceEntry } from "@mako/protocol/preferences"
 import type { FailureBoundary } from "../base/error-message.js"
 import { logOutcome } from "../base/host-log.js"
@@ -38,10 +40,13 @@ interface RulesAccountStore {
 
 /** `rule-layers.json`'s person parts, as `Apexes` keeps them (`PersonRulesFile`). */
 export interface PersonRules {
+  writers?: Writers
   you?: string
   youAt?: number
   folders: Record<string, { you?: string; shared?: string; youAt?: number; sharedAt?: number }>
   memories: unknown[]
+  /** Local removals awaiting agreement. Absence alone can be an older build’s eviction. */
+  removedMemories?: string[]
   /** A path was reused. Keep its former contents locally without assigning them to the replacement. */
   detached?: { folder: string; project: string | null; layers?: unknown; memories: unknown[] }[]
   /** Only approvals given under this owner may follow it to a new machine. */
@@ -106,6 +111,10 @@ const StateSchema = z.lazy(() => z.object({
   agreed: z.record(z.string(), PreferenceEntrySchema),
   /** Reconcile an interrupted send against a fresh read before offering another edit. */
   pending: z.boolean().optional(),
+  /** Match a first save even when its reply was lost and Forget has since removed the local copy. */
+  memorySaves: z.record(z.string(), z.string()).optional(),
+  /** Unconfirmed removals keep their original ordering against the baseline in agreed. */
+  memoryRemovals: z.record(z.string(), z.object({ at: z.number(), op: z.string(), value: z.null() })).optional(),
   /** Each folder's project; null for a folder with no GitHub remote. */
   projects: z.record(z.string(), ProjectKeySchema.nullable()),
   /** The person's rules from before the account was followed were taken in (`adoptLegacy`). */
@@ -115,7 +124,7 @@ type State = z.infer<typeof StateSchema>
 
 /** An entry as this device reads it: a layer's words, a lesson, or a harness's trust in a repository. */
 type Value = { text: string } | { memory: AccountMemory } | { trusted: true }
-type Local = Map<string, { value: Value; at: number }>
+type Local = Map<string, { value: Value; at: number; memory?: Memory }>
 
 const TextSchema = z.string().min(1)
 
@@ -140,12 +149,12 @@ function said(value: Value | undefined): string {
 }
 
 /** The account's entries a file holds: the person's layers, each project's two, and each lesson whose project is known. */
-function entriesOf(file: PersonRules, projectOf: (folder: string) => ProjectKey | undefined): Local {
+function entriesOf(file: PersonRules, projectOf: (folder: string) => ProjectKey | undefined, removed?: Set<string>): Local {
   const local: Local = new Map()
-  const put = (key: string, value: Value, at: number) => {
+  const put = (key: string, value: Value, at: number, memory?: Memory) => {
     const held = local.get(key)
     // Two clones of one project: the layer edited last speaks for it.
-    if (!held || at > held.at) local.set(key, { value, at })
+    if (!held || at > held.at) local.set(key, { value, at, memory })
   }
   if (file.you) put("you", { text: file.you }, file.youAt ?? 0)
   for (const [folder, layers] of Object.entries(file.folders)) {
@@ -157,22 +166,27 @@ function entriesOf(file: PersonRules, projectOf: (folder: string) => ProjectKey 
   for (const raw of file.memories) {
     const memory = MemorySchema.safeParse(raw).data
     // One replaced by another is no lesson any more: the account hears it removed, and this device keeps its history.
-    if (!memory || memory.supersededBy) continue
+    if (!memory) continue
+    if (memory.supersededBy) {
+      removed?.add(memory.id)
+      continue
+    }
     const project = memory.scope === "you" ? undefined : memory.folder ? projectOf(memory.folder) : undefined
     if (memory.scope !== "you" && !project) continue
     const lesson: AccountMemory = { scope: memory.scope, ...(project && { project }), topic: memory.topic, lesson: memory.lesson, savedAt: memory.savedAt, confirmedAt: memory.confirmedAt, ...(memory.by && { by: memory.by }) }
-    put(`memory:${memory.id}`, { memory: lesson }, Math.max(memory.savedAt, memory.confirmedAt))
+    put(`memory:${memory.id}`, { memory: lesson }, Math.max(memory.savedAt, memory.confirmedAt), memory)
   }
   return local
 }
 
 /** The person's rules file from before the account was followed, as far as taking it in needs. */
 const LegacyRulesSchema = z.lazy(() => z.object({
+  memoryFiles: MemoryFilesSchema.optional(),
   you: z.string().optional(),
   youAt: z.number().optional(),
   folders: z.record(z.string(), z.object({ you: z.string().optional(), shared: z.string().optional(), youAt: z.number().optional(), sharedAt: z.number().optional() })).default({}),
-  memories: z.array(z.unknown()).default([]),
-}))
+  memories: z.array(z.unknown()).optional(),
+}).transform((file, context) => memoryProjection(file, context)))
 const LegacyAgreedSchema = z.lazy(() => z.object({ agreed: z.record(z.string(), PreferenceEntrySchema) }))
 
 /** Where following the account's rules stands, in Settings › Diagnostics and as one `rules-sync look` line a look. */
@@ -285,7 +299,7 @@ export class RulesAccount {
     if (legacy && !state.adopted) {
       // Read first: what another device removed from the account since must not come back from this device's old file.
       const account = await this.#deps.store.read().catch(() => undefined)
-      const adopted = account && current() ? await this.#adopt(legacy, state, dirname(path), new Set(Object.keys(account.rules))) : undefined
+      const adopted = account && current() ? await this.#adopt(legacy, state, dirname(path), new Set(Object.keys(account.rules)), current) : undefined
       if (adopted !== undefined) {
         outcome.adopted = adopted
         state.adopted = true
@@ -334,7 +348,8 @@ export class RulesAccount {
     if (!file) return fail("rules-unreadable")
     const projectOf = (folder: string) => byKey.get(projectPathKey(folder)) ?? undefined
     const trust = this.#trust(homes, file)
-    const before = withTrust(entriesOf(file, projectOf), trust)
+    const removed = new Set(file.removedMemories)
+    const before = withTrust(entriesOf(file, projectOf, removed), trust)
     // A different checkout, even another clone, cannot prove that the old folder's missing entries were removed.
     const previous = new Set(Object.entries(state.projects).flatMap(([folder, project]) => {
       const now = byKey.get(projectPathKey(folder))
@@ -344,13 +359,28 @@ export class RulesAccount {
       const project = projectFor(key, entry)
       if (project && previous.has(project) && !before.has(key)) delete state.agreed[key]
     }
-    const writes = this.#changes(before, state.agreed, homes)
+    const writes = this.#changes(before, state.agreed, homes, removed, file.writers)
+    const removals = { ...state.memoryRemovals }
+    for (const [key, entry] of Object.entries(removals)) {
+      if (writes[key]?.value === null) writes[key] = entry
+      else if (before.has(key) || !state.agreed[key]) delete removals[key]
+    }
     const sending = !state.pending && Object.keys(writes).length > 0
+    if (sending) {
+      state.memorySaves = {}
+      for (const [key, entry] of Object.entries(writes)) {
+        if (!key.startsWith("memory:")) continue
+        if (entry.value === null) removals[key] = { ...entry, value: null }
+        else state.memorySaves[key] = entry.op
+      }
+      state.memoryRemovals = removals
+    }
     if (sending || changedBinding) {
       await this.#keep(path, { ...state, projects: known, pending: sending || state.pending })
       if (!current()) return skip("account-changed")
       if (!(await this.#unchanged(projects, projectsIn(writes, homes)))) return skip("folder-changed")
     }
+    if (!current()) return skip("account-changed")
     let answer: AccountRulesAnswer | undefined
     try {
       answer = sending ? await this.#deps.store.write(writes) : await this.#deps.store.read()
@@ -365,6 +395,7 @@ export class RulesAccount {
       for (const project of projectsIn({ [key]: entry }, homes)) used.add(project)
     }
     if (!(await this.#unchanged(projects, used))) return skip("folder-changed")
+    if (!current()) return skip("account-changed")
     if (sending) outcome.sent = Object.keys(writes).length
     const homed = (key: string, value: Value | undefined): boolean => {
       if (key === "you") return true
@@ -381,6 +412,7 @@ export class RulesAccount {
     const rules = answer.rules
     this.#deps.rules.change((now) => {
       read = true
+      let attributed = false
       const fresh = withTrust(entriesOf(now, projectOf), trust)
       for (const [key, entry] of Object.entries(rules)) {
         const value = valueOf(key, entry.value)
@@ -390,24 +422,43 @@ export class RulesAccount {
           agreed[key] = entry
           continue
         }
+        // The account accepted this exact save. Record it even if Forget happened before the
+        // reply, so the next pass can remove it. A different device's edit cannot prove acceptance.
+        if (state.memorySaves?.[key] === entry.op) {
+          agreed[key] = entry
+          if (removed.has(key.slice("memory:".length)) && !before.has(key)) continue
+        }
         // Edited while this look was out: the next one sends it.
         if (said(fresh.get(key)?.value) !== said(before.get(key)?.value)) {
           outcome.deferred++
           continue
         }
         // A lost response or a sign-out interrupted the previous send. Keep an edit the account hasn't received.
-        if (state.pending && writes[key] && said(before.get(key)?.value) !== said(value)) continue
+        if (state.pending && writes[key] && said(before.get(key)?.value) !== said(value)) {
+          // Only retry Forget against the exact entry we saw. The account may have accepted
+          // the removal and received a new save before we could read back its answer.
+          const baseline = state.agreed[key]
+          if (writes[key].value !== null || !key.startsWith("memory:") || (baseline?.op === entry.op && baseline.at === entry.at)) continue
+        }
+        delete removals[key]
         agreed[key] = entry
-        if (said(fresh.get(key)?.value) === said(value)) continue
-        apply(now, key, value, entry.at, homes)
-        outcome.taken++
+        let memory = fresh.get(key)?.memory
+        if (said(fresh.get(key)?.value) !== said(value)) {
+          memory = apply(now, key, value, entry.at, homes)
+          outcome.taken++
+        }
+        // The winning operation can change the writer even when both devices saved identical words.
+        if (memory && answer.writers && this.#deps.scope && takeWriters(now, memory, answer.writers[key])) attributed = true
       }
+      const pending = now.removedMemories?.filter((id) => !removed.has(id) || agreed[`memory:${id}`]?.value != null)
+      const cleared = pending?.length !== now.removedMemories?.length
+      if (cleared) now.removedMemories = pending
       if (outcome.taken) settleClashes(now)
-      return outcome.taken > 0
+      return attributed || cleared || outcome.taken > 0
     })
     // A file that couldn't be read just now keeps what was agreed, so nothing reads as removed here.
     if (!read) return fail("rules-unreadable")
-    await this.#keep(path, { version: 1, projects: known, agreed, ...(state.adopted && { adopted: true }) })
+    await this.#keep(path, { version: 1, projects: known, agreed, ...(Object.keys(removals).length > 0 && { memoryRemovals: removals }), ...(state.adopted && { adopted: true }) })
     this.#revision = Math.max(this.#revision, answer.revision)
     return undefined
   }
@@ -424,7 +475,7 @@ export class RulesAccount {
    * and was filled from the account, so a lesson only the old file holds was never shown here to forget, and one that
    * reached the account and was forgotten anywhere is a removal the account keeps.
    */
-  async #adopt(legacy: string, state: State, root: string, account: ReadonlySet<string>): Promise<number | undefined> {
+  async #adopt(legacy: string, state: State, root: string, account: ReadonlySet<string>, current: () => boolean): Promise<number | undefined> {
     // Unowned edits could be another person's on a shared device: taken in only where one account was ever followed.
     const others = (await readdir(dirname(root)).catch(() => [])).filter((owner) => owner !== basename(root))
     if (others.length) {
@@ -440,12 +491,13 @@ export class RulesAccount {
     let old: z.infer<typeof LegacyRulesSchema> | undefined
     try {
       old = LegacyRulesSchema.safeParse(JSON.parse(text)).data
+      if (old) old.memories = new MemoryFiles(dirname(legacy), text).read(old)
     } catch {
       old = undefined
     }
     if (!old) {
       logOutcome({ area: "rules-sync", op: "adopt older rules", outcome: "failed", reason: "unreadable" })
-      return 0
+      return undefined
     }
     const settled = new Set([...account, ...Object.keys(state.agreed), ...(await this.#legacyAgreed())])
     // A folder's own rules are the account's by its project: kept or removed there, they stay as the account says.
@@ -456,6 +508,7 @@ export class RulesAccount {
     }
     let taken = 0
     let read = false
+    if (!current()) return undefined
     const kept = old
     this.#deps.rules.change((file) => {
       read = true
@@ -497,7 +550,8 @@ export class RulesAccount {
   }
 
   /** Every entry that differs here from what this device and the account last agreed on, stamped to follow it. */
-  #changes(local: Local, agreed: Record<string, PreferenceEntry>, homes: ReadonlyMap<ProjectKey, readonly string[]>): AccountRules {
+  #changes(local: Local, agreed: Record<string, PreferenceEntry>, homes: ReadonlyMap<ProjectKey, readonly string[]>, removed: ReadonlySet<string>, writers?: Writers): AccountRules {
+    const device = this.#deps.scope?.()?.device
     const now = this.#deps.now?.() ?? Date.now()
     const writes: AccountRules = {}
     for (const key of new Set([...local.keys(), ...Object.keys(agreed)])) {
@@ -508,8 +562,19 @@ export class RulesAccount {
       if (said(here?.value) === said(valueOf(key, held?.value))) continue
       // Trust another device gave, or this one's harness no longer holds, isn't taken back from here.
       if (!here && key.startsWith("trust:")) continue
+      const forgetting = !here && key.startsWith("memory:")
+      if (forgetting && !removed.has(key.slice("memory:".length))) continue
       const value = here ? ("trusted" in here.value ? true : "text" in here.value ? here.value.text : here.value.memory) : null
-      writes[key] = { value, at: Math.max(here?.at ?? now, (held?.at ?? 0) + 1), op: randomUUID() }
+      const memory = here?.memory
+      const marks = memory && writers?.[writerKey(memory)]
+      const id = randomUUID()
+      let op: string = forgetting ? id + ":forget" : id
+      if (memory && device && marks?.editor === writerKey(memory, device, true)) {
+        op = memoryOperation(id, marks.original === writerKey(memory, device) ? "created" : "edited")
+      } else if (memory && sameAccountLesson(held?.value, value)) {
+        op = memoryOperation(id, "confirm")
+      }
+      writes[key] = { value, at: Math.max(here?.at ?? now, (held?.at ?? 0) + 1), op }
     }
     return writes
   }
@@ -618,8 +683,22 @@ function withTrust(local: Local, trust: ReadonlyMap<string, true>): Local {
   return local
 }
 
+/** Keep the same private comparisons for a received edit as for a local save. */
+function takeWriters(file: PersonRules, memory: Memory, writers: { original?: string; editor?: string } | undefined): boolean {
+  const key = writerKey(memory)
+  const held = file.writers?.[key]
+  const original = writers?.original && writerKey(memory, writers.original)
+  const accountEditor = writers?.editor && writerKey(memory, writers.editor)
+  const revision = writerKey(memory, undefined, true)
+  if (!held?.editor && held?.original === original && held?.accountEditor === accountEditor && (!accountEditor || held?.revision === revision)) return false
+  file.writers ??= {}
+  if (original || accountEditor) file.writers[key] = { original, accountEditor, revision }
+  else delete file.writers[key]
+  return true
+}
+
 /** One of the account's entries (undefined: removed) written into the file, at every folder of its project. */
-function apply(file: PersonRules, key: string, value: Value | undefined, at: number, homes: ReadonlyMap<ProjectKey, readonly string[]>): void {
+function apply(file: PersonRules, key: string, value: Value | undefined, at: number, homes: ReadonlyMap<ProjectKey, readonly string[]>): Memory | undefined {
   const text = value && "text" in value ? value.text : undefined
   if (key === "you") {
     file.you = text
@@ -633,10 +712,11 @@ function apply(file: PersonRules, key: string, value: Value | undefined, at: num
     const lesson = value && "memory" in value ? value.memory : undefined
     const folder = lesson?.project ? homes.get(lesson.project)?.[0] : undefined
     if (lesson && (lesson.scope === "you" || folder)) {
-      // The account keeps no provenance: this device's stays while the lesson's words are the same.
+      // Quotes and lesson kinds stay local.
       const kept = held && held.lesson === lesson.lesson ? memoryProvenance(held) : {}
       const memory: Memory = { id, scope: lesson.scope, ...(folder && { folder }), topic: lesson.topic, lesson: lesson.lesson, savedAt: lesson.savedAt, confirmedAt: lesson.confirmedAt, ...(lesson.by && { by: lesson.by }), ...kept }
-      memories.push(memory)
+      file.memories = [...memories, memory]
+      return memory
     }
     file.memories = memories
     return
@@ -667,7 +747,14 @@ function settleClashes(file: PersonRules): void {
     }
     const topic = `${memory.scope}\0${memory.folder ?? ""}\0${memory.topic.toLowerCase()}`
     const held = kept.get(topic)
-    if (!held || memory.confirmedAt > held.confirmedAt || (memory.confirmedAt === held.confirmedAt && memory.id > held.id)) kept.set(topic, memory)
+    if (!held) {
+      kept.set(topic, memory)
+      continue
+    }
+    const newer = memory.confirmedAt > held.confirmedAt || (memory.confirmedAt === held.confirmedAt && memory.id > held.id)
+    if (newer) kept.set(topic, memory)
+    file.removedMemories ??= []
+    file.removedMemories.push(newer ? held.id : memory.id)
   }
   file.memories = [...others, ...kept.values()]
 }

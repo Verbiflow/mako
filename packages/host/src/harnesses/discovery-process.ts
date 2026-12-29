@@ -12,6 +12,8 @@ export interface DiscoveryOptions {
   cwd?: string
   timeoutMs?: number
   priority?: "launch" | "background"
+  /** Claim a rotating login only after discovery has a slot and an executable. */
+  beforeSpawn?: () => Promise<boolean>
   /**
    * When `timeoutMs` starts counting. `queued` (the default) bounds the whole
    * query, for discovery that answers from its last snapshot meanwhile.
@@ -143,6 +145,7 @@ export class DiscoveryProcesses {
       options.signal?.throwIfAborted()
       if (waited >= timeout)
         throw new Error(`${label} discovery timed out in the queue after ${timeout} ms`)
+      if (options.beforeSpawn && !await options.beforeSpawn()) throw new Error("Discovery cancelled before launch")
       const grouped = !onWindows()
       // Recorded as holding no session, so a harness that can't tell which session a process holds counts it as Mako's.
       const child = spawnProviderProcess(executable, options.args, {

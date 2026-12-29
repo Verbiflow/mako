@@ -2,6 +2,8 @@ import { rowCode, type BoardIssue, type BoardPull, type BoardPullDetail } from "
 import type { GitDiff } from "@mako/host/contracts/git-workspace-search"
 import { readBoardPull } from "@/state/project-board"
 import { desktop } from "@/state/desktop"
+import { windowRoutesStore } from "@/state/window-routes"
+import { pullsPane } from "@/state/inbox-view"
 import { viewer } from "@/state/viewer"
 import { personNow } from "@/state/screen-origin"
 
@@ -11,10 +13,11 @@ import { personNow } from "@/state/screen-origin"
  * view's Start a Thread (T) is how work on it begins here (`startThreadFromIssue`).
  */
 export function openBoardRow(row: BoardPull | BoardIssue, multi: ReadonlySet<string> = new Set()): void {
-  if (!("head" in row)) {
+  if (!("head" in row) || windowRoutesStore.get().routes) {
     void desktop.openUrl(row.url)
     return
   }
+  pullsPane.close()
   // Named by its code alone: a tab's name reads as a path, and titles hold slashes.
   void viewer.openDiff(personNow(), rowCode(row, multi), async () => {
     const detail = await readBoardPull({ repository: row.repository, number: row.number })

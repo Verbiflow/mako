@@ -1,6 +1,8 @@
+import type { tidyDecisions } from "./tidy.js"
 import { z } from "zod"
 import type { MethodTable } from "../base/methods.js"
 import type { HostEvent } from "../contracts/host-events-boot.js"
+import { GATEWAY_CLIENT, hostClient, hostSocketCall, personalDevice } from "../base/host-client.js"
 import { ThreadMarkChangeSchema, type ThreadMarkChange, type ThreadMarkEntry } from "../contracts/thread-marks.js"
 import { isMakoNote, ThreadIdSchema } from "../contracts/thread-identity.js"
 import type { LiveRequest } from "../contracts/live-conversations.js"
@@ -14,16 +16,20 @@ const OperationIdSchema = z.string().uuid()
  * Every change is told to every window as `thread-marks`, and reaches the person's other devices with the Sessions
  * this host reports.
  */
-export function declareThreadMarkMethods(methods: MethodTable, input: { store: ThreadStore | null; emit(event: HostEvent): void }) {
+export function declareThreadMarkMethods(methods: MethodTable, input: { store: ThreadStore | null; emit(event: HostEvent): void; review: ReturnType<typeof tidyDecisions>["review"] }) {
   const { store, emit } = input
   methods.handle("mako:thread-marks", (): ThreadMarkEntry[] => store?.marks() ?? [])
   methods.handle("mako:thread-mark", (operationId: string, thread: string, change: ThreadMarkChange): ThreadMarkEntry => {
     if (!store) throw new Error("This Mako couldn't open its Thread store, so it can't mark a Thread.")
-    const entry = store.markThread({
+    const parsed = ThreadMarkChangeSchema.parse(change)
+    const human = !hostSocketCall()?.sessionProof && (!hostClient().startsWith(GATEWAY_CLIENT) || personalDevice())
+    if (parsed.review && !human) throw new Error("Open this suggestion in your review list.")
+    const entry = parsed.review ? input.review(ThreadIdSchema.parse(thread), parsed.review, OperationIdSchema.parse(operationId)) : store.markThread({
       operationId: OperationIdSchema.parse(operationId),
       thread: ThreadIdSchema.parse(thread),
-      change: ThreadMarkChangeSchema.parse(change),
+      change: parsed,
       actor: store.person(),
+      humanDone: parsed.humanDone === true && human,
     })
     emit({ type: "thread-marks", marks: [entry] })
     return entry
@@ -42,16 +48,15 @@ export function declareThreadMarkMethods(methods: MethodTable, input: { store: T
  * Done: that's the same news telling the agent, not new work. A person's Done ends at any turn, as they resumed it.
  *
  * A mark that lands while a turn runs (the pull request merged as the agent lands it) stands: that turn is the work
- * that merged, and the next one ends it. Nothing is filed under "N done" until it's been Done three days
- * (`foldsAsDone`), so no Thread at work is.
+ * that merged, and the next one ends it.
  */
 export function doneEndsAtWork(input: { store: ThreadStore | null; emit(event: HostEvent): void }, thread: string | undefined, carrier: Pick<LiveRequest, "actor"> | undefined): void {
   const { store, emit } = input
   const id = ThreadIdSchema.safeParse(thread)
   if (!store?.writable || !id.success) return
   const mark = store.markEntry(id.data)
-  if (mark?.status !== "done") return
-  if (mark.by !== "person" && isMakoNote(carrier?.actor)) return
+  if (!mark?.tidy && mark?.status !== "done") return
+  if (mark.status === "done" && mark.by !== "person" && isMakoNote(carrier?.actor)) return
   const entry = store.workStarted(id.data)
   if (entry) emit({ type: "thread-marks", marks: [entry] })
 }

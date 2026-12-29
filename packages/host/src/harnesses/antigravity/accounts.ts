@@ -1,5 +1,6 @@
-import { ProbeDeferred, UsageProbes } from "../usage-probes.js"
+import { UsageProbes } from "../usage-probes.js"
 import type { AccountUsage } from "../../contracts/accounts.js"
+import { createHash } from "node:crypto"
 import { existsSync } from "node:fs"
 import { readdir, readFile, rm, stat } from "node:fs/promises"
 import { homedir } from "node:os"
@@ -124,7 +125,6 @@ async function managedSignIns(root: AccountRoot, selection: string | null): Prom
     if (kind) account.kind = kind.kind
     if (kind?.kind === "agent-platform") {
       account.label = `${kind.project} · ${kind.location}`
-      account.identity = `agent-platform:${kind.project}:${kind.location}:${kind.credentials ?? "adc"}`
       if (!kindSignedIn(kind, appData, signInFile(env, name))) account.signedOut = true
       accounts.push(account)
       continue
@@ -197,11 +197,14 @@ export function antigravityAccounts(root: AccountRoot, secrets: Secrets) {
     const expires = instant(token.expiry)
     return {
       revision: credentialFingerprint([token.access_token, token.refresh_token]),
+      // The process-local revision changes on restart. Only the last confirmed
+      // access on a reusable Google grant may renew again across profiles.
+      reusableAccess: createHash("sha256").update(JSON.stringify([token.access_token, token.refresh_token])).digest("hex"),
       fingerprint: chainFingerprint(token.refresh_token),
       expiresAt: expires ? Date.parse(expires) : undefined,
     }
   }
-  const usage = async (name: string): Promise<AccountUsage> => {
+  const usage = async (name: string, claim?: () => Promise<boolean>): Promise<AccountUsage> => {
     const base = childProcessEnv(process.env)
     if (!name || name === "default") return readAgyUsage(base, unread)
     const kind = await readAccountKind(root.dir("antigravity", name)).catch(() => undefined)
@@ -213,16 +216,13 @@ export function antigravityAccounts(root: AccountRoot, secrets: Secrets) {
       if (kind) await writeAgySettings(join(gemini, AGY_CLI_DATA), kind)
       // Find agy in the person's environment, but give it only this account's sign-in.
       const env = { ...own, HOME: home, USERPROFILE: home, GEMINI_HOME: gemini, AGY_CLI_FORCE_FILE_TOKEN_STORAGE: "1" }
-      return readAgyUsage(own, unread, (executable) => runAgyUsage(executable, env), true)
+      return readAgyUsage(own, unread, (executable) => runAgyUsage(executable, env, claim), true)
     })
   }
   const read = async (name: string, renewal = false): Promise<AccountUsage> => {
     const pair = await inspect(name).catch(() => null)
     if (!pair && !renewal) return usage(name)
-    const result = pair && await probes.read(name, pair.revision, pair.fingerprint, async () => {
-      if (!agyExecutable(withoutOtherSignIns(childProcessEnv(process.env)))) throw new ProbeDeferred()
-      return usage(name)
-    }, async () => (await inspect(name))?.revision === pair.revision)
+    const result = pair && await probes.nativeUsage(name, pair, claim => usage(name, claim), () => inspect(name))
     return result ?? { status: "unavailable", detail: "Antigravity did not report quota." }
   }
   return withApiKeyAccounts({
@@ -263,6 +263,7 @@ export function antigravityAccounts(root: AccountRoot, secrets: Secrets) {
       const result = await read(name)
       return result.status === "error" ? { status: "error", detail: "Antigravity did not report quota." } : result
     },
+    usageProbes: probes,
     renewal: {
       leadMs: 60_000,
       async inspect(name) {
@@ -298,13 +299,16 @@ export function antigravityAccounts(root: AccountRoot, secrets: Secrets) {
       return {}
     },
     deviceAccounts: {
+      opaque: "chain",
       async read(name) {
         if (name === "default" || (await readAccountKind(root.dir("antigravity", name)))?.kind === "agent-platform") return null
         const raw = await readOptionalFile(signInFile(childProcessEnv(process.env), name))
         if (!raw) return null
         // Only the source has the refresh token. Application Default Credentials and service key paths stay local.
-        const payload = DeviceSignIn.parse(JSON.parse(raw))
-        return { payload, label: payload.id_token_email, expiresAt: instant(payload.token.expiry) }
+        const contents = JSON.parse(raw)
+        const payload = DeviceSignIn.parse(contents)
+        const refresh = RenewableToken.safeParse(contents).data?.token.refresh_token
+        return { payload, label: payload.id_token_email, expiresAt: instant(payload.token.expiry), ...(refresh && { renewalFingerprint: createHash("sha256").update(refresh).digest("hex") }) }
       },
       identity(payload) {
         const parsed = DeviceSignIn.safeParse(payload)

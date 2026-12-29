@@ -3,7 +3,7 @@ import type { AgentsPlaceInput, Report, ThreadParent } from "../contracts/agents
 import type { ThreadStore } from "../threads/index.js"
 import { noteLine } from "./agent-tool-compact.js"
 import { notesOfStart, resultLine } from "./lead-notes.js"
-import { noteLine as sharedLine, notesForBrief, notesSince, personLines, sharedBlock, siblingLines, type SiblingFacts } from "../contracts/shared-notes.js"
+import { noteLine as sharedLine, notesForBrief, newsForFin, personLines, sharedBlock, siblingLines, type SiblingFacts } from "../contracts/shared-notes.js"
 import type { AgentsDeps } from "./agent-deps.js"
 import type { Apex } from "./queued-starts.js"
 import { firstLine } from "./fin-words.js"
@@ -29,8 +29,6 @@ export class FinNotes {
   private readonly states: FinStates
   private readonly callers: FinCallers
   private readonly handoffs: FinHandoffs
-  /** When each Fin was last given what its lead's shared notes gained (`notesNews`). */
-  private readonly notesHeard = new Map<string, number>()
 
   constructor(parts: FinNotesParts) {
     this.deps = parts.deps
@@ -85,19 +83,13 @@ export class FinNotes {
   noteStart(apex: Apex, input: AgentsStartInput, child: string): void {
     if (apex.away) return
     const earlier = this.store()!.edges().children(apex.thread).filter((edge) => edge.child !== child)
-    this.deps.notes?.add(apex.thread, notesOfStart(input.brief, earlier.map((edge) => ({ name: edge.name, boundaries: edge.asked.brief.boundaries })), this.now()))
+    this.deps.notes?.add(apex.thread, notesOfStart(input.brief, earlier.map((edge) => ({ name: edge.name, boundaries: edge.asked.brief.boundaries })), this.now()), true)
   }
 
-  /**
-   * What the shared notes gained since this Fin last heard from its lead and that bears on it, beneath the message it's
-   * getting anyway: nothing is sent for a note alone. A host that restarted counts from the Fin's start again.
-   */
-  notesNews(edge: ThreadParent, message: string): string {
-    const notes = this.deps.notes
-    if (!notes || edge.remote) return ""
-    const news = sharedBlock(notesSince(notes.read(edge.parent), this.notesHeard.get(edge.child) ?? edge.createdAt, `${edge.asked.brief.objective}\n${(edge.asked.touches ?? []).join("\n")}`, `fin:${edge.name}`, message))
-    this.notesHeard.set(edge.child, this.now())
-    return news
+  /** Only the lead can select news. A placed Fin's device never reads a local namesake of its lead. */
+  news(edge: ThreadParent, message: string): ReturnType<typeof newsForFin> {
+    if (edge.remote) return []
+    return newsForFin(this.deps.notes?.read(edge.parent), edge.createdAt, `${edge.asked.brief.objective}\n${(edge.asked.touches ?? []).join("\n")}`, `fin:${edge.name}`, message)
   }
 
   /** A question answered, as the shared notes keep it: what was asked and what was decided. */

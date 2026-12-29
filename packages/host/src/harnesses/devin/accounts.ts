@@ -417,6 +417,7 @@ export function createDevinAccountCapability(root: AccountRoot): SelectableAccou
       credentialFileFingerprint(name === "default" ? devinCredentialsPath(env) : accountCredentials(root, name)),
     accountUsage: (name) => usageFor(readings, name === "default" ? devinCredentialsPath(process.env) : accountCredentials(root, name)),
     deviceAccounts: {
+      opaque: "native",
       list: async () => [
         { harness: "devin", name: "default", source: "cli", active: false, dir: devinCredentialsPath(process.env) },
         ...await managedAccounts(root, null),

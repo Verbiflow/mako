@@ -80,8 +80,15 @@ function place(temporary: string, path: string, exclusive: boolean | undefined):
   else renameSync(temporary, path)
 }
 
+interface AsyncPublishOptions extends PublishOptions {
+  /** Preserve a source timestamp when moving existing notes into their own file. */
+  modified?: Date
+  /** Recheck an editable file after staging, just before placement. Throw to cancel publication. */
+  beforePlace?: () => void
+}
+
 /** A large write can stream its bytes; a synchronous one takes them whole. */
-export async function publishFile(path: string, data: string | Uint8Array | AsyncIterable<Uint8Array>, options: PublishOptions = {}): Promise<void> {
+export async function publishFile(path: string, data: string | Uint8Array | AsyncIterable<Uint8Array>, options: AsyncPublishOptions = {}): Promise<void> {
   const folder = dirname(path)
   await mkdir(folder, { recursive: true, ...options.dirMode !== undefined && { mode: options.dirMode } })
   if (!options.foreignFolder) for (const name of await readdir(folder)) if (abandoned(name)) await rm(join(folder, name), { force: true })
@@ -90,15 +97,20 @@ export async function publishFile(path: string, data: string | Uint8Array | Asyn
     const handle = await open(temporary, "wx", options.mode)
     try {
       await handle.writeFile(data)
+      if (options.modified) await handle.utimes(options.modified, options.modified)
       await handle.sync()
     } finally {
       await handle.close()
     }
     if (options.foreignFolder) {
+      options.beforePlace?.()
       if (options.exclusive) await link(temporary, path)
       else await rename(temporary, path)
     } else {
-      await withFileLockBriefly(placeLock(path), () => place(temporary, path, options.exclusive), options)
+      await withFileLockBriefly(placeLock(path), () => {
+        options.beforePlace?.()
+        place(temporary, path, options.exclusive)
+      }, options)
     }
   } finally {
     await rm(temporary, { force: true })

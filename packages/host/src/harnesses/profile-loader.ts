@@ -55,6 +55,8 @@ export interface ProviderProfileLoader extends ProviderCapability {
   /** Mako's model choices for this harness until the person makes their own. */
   defaults: HarnessDefaults
   transport: HarnessProfile["transport"]
+  /** The session validates its own native model ID, including models that plugins register after startup.
+   * An unchanged local session can continue on that ID without a separate discovery process. */
   nativeModelIds?: true
   /**
    * Names the account and endpoint a discovery reads, and nothing else: the key of its list in the cache every host of

@@ -951,6 +951,10 @@ window (`electron/permission-card-electron.ts`, its page
 `src/permission-card/page.ts`): Mako's icon, which the person drags straight
 into the pane's list, and one line saying what to do.
 
+Closing or reopening retires the current attempt immediately. A late window
+lookup, page load or grant response cannot show the old card, resume polling
+or advance the replacement, even when both ask for the same grant.
+
 - **Beside, never centered.** The card finds System Settings' window by its
   bundle id's process through Core Graphics (`WINDOW_LIST_SCRIPT`, a window's
   frame needs no grant, only its title would) and stands to its right, else

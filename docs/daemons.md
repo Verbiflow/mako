@@ -84,9 +84,25 @@ batch of a 342,965-row Cursor chat 1.4 s, and between them they timed out the
 host's 3 s status request 31 times in a day and a half. A copy waits for its
 turn by the work it costs (`MS_PER_MIB`, 100 ms a MiB: 15 s for 146 MB), and a
 Session changed before its turn goes when the turn comes, not at the next look.
-The copies of Sessions at work also share one budget (`COPIES_SHARE`, a twentieth
-of a core between them): each waits its last copy's time, times the Sessions at
-work, over that share. A Fin's transcript is one long turn, and a view's decode
+
+For busy Sessions, the first refresh after creating a copy has a different
+cost from creating it. Building the view and capturing every chunk can take
+tens of seconds. Charging that time again at a twentieth of a core delayed
+the first new lines by minutes. For this one refresh, the scheduler caps
+the wait per busy Session at 100 ms per MiB with a one-second minimum,
+then multiplies by the number of busy Sessions. A cheaper measured cost
+still wins, subject to the normal size and one-second floors.
+
+After that, busy refreshes target a twentieth of a core between them
+(`COPIES_SHARE`). Each waits its last refresh's CPU time multiplied by
+the number of busy Sessions and divided by that share. The daemon counts
+both user and system CPU across the process, including worker threads
+and any concurrent work. Time spent waiting for disk or a turn to run
+doesn't use that budget. The size floor charges the bytes the busy writer actually read on the last refresh. A restart retains
+the header time and size on disk. The next successful refresh supplies
+a new measurement.
+
+A Fin's transcript is one long turn, and a view's decode
 started again only where a turn began, so each copy cost the whole decode, about
 4.6 ms a MiB. Paced by size alone each Session at work took a twentieth of a core:
 ten Fins at work on 20 MiB transcripts held the daemon at 33 to 46% of a core,
@@ -101,11 +117,51 @@ and stores kept in databases (Cursor's, OpenCode's, Devin's) are read whole. So 
 copy's view is brought up to date from the lines since the last copy: on a 20 MiB Claude Code
 Fin, about 6 KB and 17 ms of CPU a step instead of 21 MB and 720 ms (`npm run
 bench:view-continue`; `test/<harness>-resume.mjs` check the result is a whole
-decode's at every cut). A copy still reads its whole view out, 64 entries at a
-time, about 200 ms of CPU at 20 MiB. A device that's online is read live, so a
-copy a few seconds further behind is never what a reader sees.
+decode's at every cut). A Codex history replayed as messages alone may have
+neither turns nor message IDs. Its final text block is read again with the
+reply's original timestamp so subsequent usage can still attach to it.
+Continuation assumes append-only records. A changed stamp without growth
+requires a full decode because an edit can precede the sealed tail.
+On growth the decoder checks file identity and the last 4 KiB before the
+old newline. Like capture of append-only JSONL originals, this cannot
+detect a writer changing earlier bytes in the same file and appending
+before the next observation while preserving that tail.
+
+A continued view can keep its first SQLite file as an immutable part. Its
+optional `firstFile` ID survives only while that part does. The copy writer
+remembers one entry count and byte offset up to the earlier of the part's
+end and the decoder's resume point. A later write skips those rows only
+when the same first file covers them, the destination's file identity,
+size and timestamps still match, and the padded header still fits.
+After an interrupted write, on a restart, with an older view or when
+redacting held values, it compares the body from the beginning. The
+saved copy format and the capture of originals are unchanged. A device
+that's online is read live.
 Captures of Sessions outside the scope (the backfill's) look at nothing, and
 captures during a look are looked at together after it, one look at a time.
+
+On refresh the receiver shares unchanged chunks with the previous in-memory view of the
+same Session. Each byte range must match the new manifest
+by position and hash. The new view reads its own header and indexes only the tail on
+open. A window paging back through the previous view keeps its original lines.
+After downloading, the reader checks whether the old manifest survived. If eviction
+took it, the reader writes back the bytes it holds before publishing. Other Sessions can publish
+while those writes run. The reader tracks chunks removed by intervening evictions
+and rewrites any it holds before committing the manifest, with eviction excluded
+during that final step. Each save takes its place before yielding to another open,
+so a slow restore finishing last cannot displace a newer open. A scan records its order
+and read time when it receives the head, then waits for any save of the same Session. Network reads remain concurrent. A newer demand supersedes an outstanding
+background check, including one that falls back to its old copy offline.
+Even when several opens
+share a timestamp, the reader holds at most three views in memory and keeps
+at most eight manifests, reserving space for the latest open first.
+
+When another device pages back through a saved copy, `HeldCopy` indexes line
+starts from the end. A page and a background fill can finish in either order.
+Each adds only the chunks that now connect to the ones already indexed. The
+reader joins a line across chunk boundaries before decoding it. It needs the
+whole text only for a lookup by ID. To measure paging with the chunks already
+on the device, run `npm run bench:copy-reader -- --entries 80000 --mb 80 --runs 3 --page-back`.
 
 A reading copy keeps its SQLite snapshot open between slices. The cache can
 evict the view immediately and closes its reader when the copy releases it.
@@ -396,3 +452,21 @@ losses of its reader with the reason it saw (`threads/reader-history.ts`),
 shown in Settings › Maintenance with the reader's log. Once a reader restarted
 every 20 to 60 s for an hour and nothing said why. `test/syncd-log.mjs` and
 `test-reader-history.ts` cover these.
+
+### Refreshing a selected display
+
+Sync daemon version 38 accepts an optional placement binding in the upload scope and a minimum
+version on a newest-page read. The binding goes into the display header and the file version's
+detail at capture. Queued uploads keep their original binding. A previous writer's unbound
+display still opens on demand. A changed placement on a tagged copy forces a redraw even
+when the records and translator match, including after restart.
+
+A focused window reading records subscribes through its host while the owner is off. Multiple
+windows share the watch. The last window to leave, a refused reading, a move or an owner
+return releases it. When a focus lease lapses, the next heartbeat can resume from the last
+read if the source still matches. A focused display beyond the four on one account socket
+waits for a slot and leaves the queue on blur. A reconnect asks from the version read, so a lost notification can catch up.
+The desk rereads through the usual route, giving live and peer history their usual priority.
+Only if the read reaches records does the minimum bypass a younger cache entry. A head taken
+before the commit can be followed by one shared demand. A kept answer waits for another
+notification or a real read. Paging still checks the original stamp.

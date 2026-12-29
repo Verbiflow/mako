@@ -4,9 +4,9 @@ import { getMako } from "@/lib/bridge"
 import { acpStore, activeAcp, activeLiveAcp } from "@/state/acp-state"
 import { store as sessionStore } from "@/state/session"
 import { openSessionDraft, threadGroupsStore } from "@/state/thread-groups"
-import { runPlaceStore } from "@/state/run-place"
+import { composerDraftKey, runPlaceStore } from "@/state/run-place"
 import { pendingPlan, withNativePlan } from "@/state/plan-choice"
-import { startAccountStore } from "@/state/start-account"
+import { startAccountFor } from "@/state/start-account"
 import { settingsForSend } from "@/state/composer-settings"
 import { chosenAccessModes } from "@/state/access-choices"
 import { threadsStore } from "@/state/thread-store"
@@ -120,7 +120,7 @@ export function sendingCloudDraft(cwd: string): void {
 /** Use Send's plan without consuming it. A launch the preparation cannot express waits for Send. */
 async function composerLaunch(cwd: string): Promise<CloudPrepareLaunch | undefined> {
   const harness = threadsStore.get().composerHarness
-  if (startAccountStore.get().chosen[harness] || runPlaceStore.get().bring) return undefined
+  if (startAccountFor(harness, composerDraftKey(cwd)) || runPlaceStore.get().bring) return undefined
   const target = { kind: "new" as const, cwd, harness }
   const start = withNativePlan(pendingPlan(target), {
     modeId: chosenAccessModes()[harness],

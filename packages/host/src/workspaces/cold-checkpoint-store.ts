@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from "node:crypto"
 import { createReadStream } from "node:fs"
-import { copyFile, mkdir, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises"
+import { cloneFile } from "@mako/lazy/clone-file"
+import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { pipeline } from "node:stream/promises"
 import { z } from "zod"
@@ -90,7 +91,7 @@ export class ColdCheckpoints implements ColdAccount {
     const at = this.#bundle(checkpoint.sha256)
     const part = join(this.#folder, `.${randomUUID()}.part`)
     try {
-      await copyFile(file, part)
+      await cloneFile(file, part)
       await rename(part, at)
     } finally {
       await rm(part, { force: true })
@@ -113,7 +114,7 @@ export class ColdCheckpoints implements ColdAccount {
   /** Into `file`: this disk's copy when it reads back whole, else the account's, checked the same way. */
   async read(sha256: string, file: string): Promise<void> {
     if (await this.heldBytes(sha256) !== null) {
-      await copyFile(this.#bundle(sha256), file)
+      await cloneFile(this.#bundle(sha256), file)
       if ((await digest(file)).sha256 === sha256) return
     }
     const account = this.#account()

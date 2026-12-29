@@ -1,3 +1,4 @@
+import { AutomationOutputs } from "./media/index.js"
 import { ApiRunStarts, declareApiRunMethods, turnKey } from "./conversations/index.js"
 import { apiRunUnreachable } from "@mako/protocol/device-runs"
 import { cloneableRemote } from "./contracts/place-checkout.js"
@@ -14,7 +15,7 @@ import { join } from "node:path"
 import { ThreadIdSchema } from "./contracts/thread-identity.js"
 import { hostLog, hostWarn } from "./base/host-log.js"
 import type { PullRequest } from "./contracts/git-workspace-search.js"
-import { WorkspaceClients, Automations, AutomationStore, AutomationCloud, planAutomationStart, reserveStanding, type AutomationStartPorts, AutomationNotStartedError, type AutomationLaunch, type AutomationsDeps, type AutomationThreadReading, UserAutomations, SHIPPED_GATES, FIX_CHECKS, PullChecks, PULL_CHECKS_EVERY_MS, threadNow, reportOf, pullRepository, readLooseEndsGate, readFriction, readMemoryTidy, automationUsageOf } from "./workspaces/index.js"
+import { WorkspaceClients, Automations, AutomationStore, AutomationCloud, planAutomationStart, reserveStanding, type AutomationStartPorts, AutomationNotStartedError, type AutomationLaunch, type AutomationsDeps, type AutomationThreadReading, UserAutomations, SHIPPED_GATES, FIX_CHECKS, PullChecks, PULL_CHECKS_EVERY_MS, threadNow, reportOf, pullRepository, readLooseEndsGate, readFriction, readMemoryTidy, automationUsageOf, tidyReviewer, sessionRetentionDays } from "./workspaces/index.js"
 import { chatsRoot } from "./base/chats.js"
 import { isUserAutomations, USER_AUTOMATIONS } from "./contracts/automations.js"
 import { threadToken } from "@mako/sessions/thread-references"
@@ -33,7 +34,7 @@ import type { HostConfig } from "./host-config.js"
 import type { HostEnvironment } from "./base/host-environment.js"
 import type { HostMethods } from "./transport/index.js"
 import type { HostTelemetry } from "./usage/index.js"
-import type { Threads } from "./threads/index.js"
+import { tidyDecisions, type Threads } from "./threads/index.js"
 import type { Workspaces } from "./workspaces/index.js"
 
 /** How often automations look at what's due; a slot that comes between two looks is aimed at besides (`soon`). */
@@ -45,6 +46,8 @@ const CommandKilledSchema = z.lazy(() => z.object({ killed: z.literal(true) }).l
 
 /** What automations, their cloud runs and pull requests' checks read of the core. */
 interface AutomationsParts {
+  native: Conversations["native"]
+  runs: Conversations["runs"]
   config: HostConfig
   fixtureDesk: boolean
   automationsFolder: string
@@ -76,7 +79,7 @@ interface AutomationsParts {
  * here or in the cloud, the public API's run starts, the checks of the pull requests agents open, and the link that
  * registers them with the person's account.
  */
-export function openAutomations({ config, fixtureDesk, automationsFolder, automationStore, live, methods, late, environment, shell, emit, workspaceClients, workspaces, rulesRoot, threads, cloudConversations, providerHost, preferences, harnesses, finDefaults, apiRunOfConversation, telemetry, git, machineLink, accountProject }: AutomationsParts) {
+export function openAutomations({ native, runs, config, fixtureDesk, automationsFolder, automationStore, live, methods, late, environment, shell, emit, workspaceClients, workspaces, rulesRoot, threads, cloudConversations, providerHost, preferences, harnesses, finDefaults, apiRunOfConversation, telemetry, git, machineLink, accountProject }: AutomationsParts) {
   // Automations (`workspaces/automations.ts`): every open project's, and every one with an automation on, on one job.
   const pullRequiredChecks = new RequiredChecks()
   // Linked to the person's Mako account (`AutomationCloud`): only a person's own Mac registers, never a cloud machine's
@@ -87,9 +90,41 @@ export function openAutomations({ config, fixtureDesk, automationsFolder, automa
   // or the fixture desk. Their runs and gates work in a Chats folder of their own.
   const userAutomations = config.machineAgentFd === undefined && !fixtureDesk ? new UserAutomations(automationsFolder, { timezone: () => Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC" }) : undefined
   const automationFolder = (project: string) => (isUserAutomations(project) ? join(chatsRoot(), "Automations") : project)
+  const tidySources = { threads, live, native, emit, automationStore }
+  if (userAutomations) automationStore.notebooks.source = {
+    account: () => late.cloud?.automations?.notebook?.(),
+    portable: async project => isUserAutomations(project) ? USER_AUTOMATIONS : accountProject(project),
+  }
   const workspaceAutomations = new Automations({
+    outputs: new AutomationOutputs({
+      folder: join(automationsFolder, "pending-outputs"),
+      cloud: () => late.cloud,
+      project: async project => isUserAutomations(project) ? USER_AUTOMATIONS : accountProject(project),
+      data: conversation => {
+        const thread = threads.store?.journalPlacement(conversation)?.thread
+        return workspaces.environments?.launchedWith(conversation)?.threadDataDir ?? (thread && workspaces.threadData?.path(thread))
+      },
+    }),
     store: automationStore,
+    machineHost: config.machineAgentFd !== undefined,
     ...(userAutomations && { user: userAutomations }),
+    ...(userAutomations && { tidyFinishedWork: tidyReviewer({
+      decisions: tidyDecisions(tidySources),
+      file: join(automationsFolder, "tidy-finished-work.json"),
+      days: sessionRetentionDays(workspaces.retention),
+      excluded: id => !!automationStore.runByConversation(id) || !!apiRunOfConversation(id),
+      idle: () => !live.hasActiveWork() && !runs.lifecycleWork().length && !native.lifecycleWork().length,
+      read: async id => {
+        if (live.blocksArchive(id) || live.pendingAsk(id)) return undefined
+        if (!await live.readIn([id], "review a quiet Thread")) return undefined
+        return live.blocksArchive(id) || live.pendingAsk(id) ? undefined : live.held(id)
+      },
+      reply: (id, request) => live.turnReply(id, request)?.text,
+      model: async onUsage => {
+        const choice = await late.utility?.resolve("commit", undefined, onUsage)
+        return choice?.kind === "ready" ? choice.model : undefined
+      },
+    }) }),
     usageOf: (conversation, request) => automationUsageOf(live.held(conversation)?.requests ?? [], request),
     archive: async (conversation) => {
       await methods.invoke("mako:thread-archive", [{ id: randomUUID(), target: { kind: "live", id: conversation }, archived: true }])
@@ -114,6 +149,7 @@ export function openAutomations({ config, fixtureDesk, automationsFolder, automa
     legacyLaunches: join(environment.dataRoot, "automation-launches"),
     startThread: (launch) => startAutomationThread(launch),
     externalTurn: (owner, key) => late.conversations?.automationRoutes?.externalTurn(owner, key),
+    activeRequest: (conversation, session) => config.machineAgentFd === undefined && threads.store?.journalPlacement(conversation)?.session === session ? live.activeRequest(conversation) : null,
     threadOf: (conversation, request, exact) => automationThreadOf(conversation, request, exact),
     stopThread: async (conversation, request) => {
       if (!request) return live.cancel(conversation)
@@ -139,7 +175,7 @@ export function openAutomations({ config, fixtureDesk, automationsFolder, automa
           if (command.includes("loose-ends")) {
             // GitHub is read for what waits on the Threads' own pull requests, within its day's budget and conditionally.
             const ownPulls = workspaces.worktrees ? new Set(workspaces.worktrees.pullsHeld().map((each) => each.worktree)) : undefined
-            const { reading, printed } = await readLooseEndsGate({ userRoot: environment.userRoot, dataRoot: environment.dataRoot, now, ...(ownPulls && { ownPulls }) }, refOf)
+            const { reading, printed } = await readLooseEndsGate({ memory: await workspaceAutomations.looseEndsMemory(), userRoot: environment.userRoot, dataRoot: environment.dataRoot, now, ...(ownPulls && { ownPulls }) }, refOf)
             // What it asked GitHub, as counts only: a budget can be read from the log.
             if (reading.github) hostLog("automations", "loose ends read GitHub", reading.github)
             return { exit: reading.items.length ? 0 : 1, stdout: JSON.stringify(printed), stderr: "" }
@@ -314,8 +350,8 @@ export function openAutomations({ config, fixtureDesk, automationsFolder, automa
       if (why) throw new AutomationNotStartedError(why)
     }
     // Its `to` first: an Apex here that takes it, by its definition or the router's word, or a Thread of its own.
-    const routed = bound ? undefined : await late.conversations?.automationRoutes?.route({ project: launch.project, definition, run: launch.run, conversationId: launch.conversationId, requestId: launch.requestId, text: launch.text, ...(launch.branch && { branch: launch.branch }) })
-    if (routed?.kind === "apex") return { conversation: routed.conversation, to: routed.to }
+    const routed = bound ? undefined : await late.conversations?.automationRoutes?.route(launch)
+    if (routed?.kind === "apex") return routed
     if (launch.run.external) throw new AutomationNotStartedError("The approved Apex could not take this request here.")
     const to = routed?.to
     const planned = await planAutomationStart(automationStartPorts, {

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { mkdtemp, mkdir, readFile, rm, utimes, writeFile } from "node:fs/promises"
+import { mkdtemp, mkdir, readFile, rm, symlink, truncate, utimes, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join, sep } from "node:path"
 import type { SDKMessage } from "@anthropic-ai/claude-agent-sdk"
@@ -9,6 +9,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js"
 import type { Entry } from "@mako/sessions/entries"
+import { ToolDetailSchema } from "@mako/sessions/content"
 import { reduceLiveUpdates, type LiveUpdate } from "@mako/sessions/live-content"
 import { identifyTool } from "@mako/sessions/tool-identity"
 import { callMedia, MEDIA_META, mediaDetails, mediaFacts, mediaKind, SHOW_MEDIA_LINE, turnMedia } from "@mako/sessions/turn-media"
@@ -233,6 +234,13 @@ const [byTime, byDigest] = await media.confirm([
 assert.ok(byTime?.kind === "kept" && byTime.media.digest === shown.digest)
 assert.ok(byDigest?.kind === "kept" && (await readFile(byDigest.media.file, "utf8")).includes("Report"), "the page as it was shown")
 await assert.rejects(media.show(join(shots, "notes.txt")), /isn't an image/)
+const legacyPath = join(shots, "older.html")
+const legacyDigest = createHash("sha256").update("older").digest("hex")
+const legacyFolder = join(root, "store", "pages", legacyDigest + "-" + createHash("sha256").update(legacyPath).digest("hex").slice(0, 12))
+await mkdir(legacyFolder)
+await writeFile(join(legacyFolder, "older.html"), "older")
+const [legacyPage] = await media.confirm([{ callId: "older", path: legacyPath, evidence: "shown", digest: legacyDigest, endedAt: 1 }])
+assert.ok(legacyPage?.kind === "kept" && legacyPage.media.file === join(legacyFolder, "older.html"))
 // A file the turn's record of changes names comes with the content the turn left: kept while the file holds it, from the copy after.
 const chart = join(shots, "chart.png")
 await writeFile(chart, PNG)
@@ -295,6 +303,82 @@ const [clientEnd, serverEnd] = InMemoryTransport.createLinkedPair()
 await server.connect(serverEnd)
 const client = new Client({ name: "test", version: "1.0.0" })
 await client.connect(clientEnd)
+const showSite = async () => {
+  const response = await client.callTool({ name: "show", arguments: { name: "Site", files: [{ path: join(site, "index.html") }] } })
+  const [detail] = mediaDetails(JsonMeta.parse(response._meta ?? null))
+  assert.ok(detail?.type === "media")
+  return detail
+}
+const firstSite = await showSite()
+assert.equal(firstSite.version, 1)
+await writeFile(join(site, "theme.css"), "h1 { color: blue }")
+const changedSite = await showSite()
+assert.equal(changedSite.version, 2, "an imported CSS edit alone advances the page")
+assert.equal((await showSite()).version, 2)
+assert.equal(await readFile(join(keptFolder, "theme.css"), "utf8"), "h1 { color: navy }")
+const savedCheck = (detail: typeof firstSite, callId: string) => {
+  const [candidate] = callMedia({ id: callId, status: "completed", details: [detail] })
+  assert.ok(candidate?.digest && candidate.pageDigest && candidate.path)
+  return { callId, path: candidate.path, digest: candidate.digest, pageDigest: candidate.pageDigest, evidence: "shown" as const, endedAt: Date.now() }
+}
+const original = savedCheck(firstSite, "site-one")
+const edited = savedCheck(changedSite, "site-two")
+assert.equal(original.digest, edited.digest)
+assert.notEqual(original.pageDigest, edited.pageDigest)
+assert.deepEqual(ToolDetailSchema.parse(firstSite), firstSite, "the daemon preserves the page identity")
+const oldShow = { type: "media", via: "show", files: [{ path: original.path, digest: original.digest }] }
+assert.deepEqual(ToolDetailSchema.parse(oldShow), oldShow, "a recorded show from before page hashes still reads")
+assert.equal(media.shownFile("conversation", original.path), null, "a bare path cannot choose a page version")
+await rm(join(site, "theme.css"))
+assert.equal((await showSite()).version, 3, "a missing import no longer rides along")
+const [ambiguous] = await media.confirm([{ callId: "ambiguous", evidence: "shown", path: original.path, digest: original.digest, endedAt: Date.now() }])
+assert.equal(ambiguous?.kind, "dropped", "an old entry hash cannot decide between published trees")
+const [two, one] = await media.confirm([edited, original])
+assert.ok(two?.kind === "kept" && one?.kind === "kept")
+assert.equal(one.media.file, sitePage.media.file)
+assert.equal(await readFile(join(two.media.file, "..", "theme.css"), "utf8"), "h1 { color: blue }")
+await writeFile(join(two.media.file, "..", "theme.css"), "h1 { color: pink }")
+assert.equal(await media.hasCopy([edited], two.media.file), false)
+assert.equal((await media.confirm([edited]))[0]?.kind, "dropped", "a changed asset cannot be restored from another version")
+assert.equal(await media.hasCopy([original], one.media.file), true)
+
+const portable = join(root, "portable")
+await mkdir(portable)
+const entry = join(portable, ".report.html")
+const markup = '<link href="a.css"><img src="linked.png"><script>fetch("credentials.json")</script>'
+await writeFile(entry, markup)
+await writeFile(join(portable, "a.css"), "")
+await writeFile(join(portable, "credentials.json"), "{}")
+if (process.platform !== "win32") await symlink(join(site, "chart.png"), join(portable, "linked.png"))
+const copies = await Promise.all(Array.from({ length: 4 }, () => media.show(entry)))
+const portableCopy = copies[0]!
+assert.equal(new Set(copies.map((copy) => copy.file)).size, 1)
+assert.deepEqual((await readdir(join(portableCopy.file, ".."))).sort(), ["a.css", "index.html"])
+const relocated = join(portable, "index.html")
+await writeFile(relocated, markup)
+assert.equal((await media.show(relocated)).file, portableCopy.file, "only portable names and contents enter the identity")
+assert.ok((await readdir(join(root, "store", "pages"))).every((file) => !file.endsWith(".tmp")))
+
+// A harness without metadata can record two calls inside the clock-skew allowance.
+let clock = Date.now()
+const timed = new TurnMedia(join(root, "timed"), () => clock)
+const early = await timed.show(relocated)
+clock += 500
+await writeFile(join(portable, "a.css"), "body {}")
+await timed.show(relocated)
+const [asShown] = await timed.confirm([{ callId: "early", path: relocated, evidence: "shown", startedAt: clock - 550, endedAt: clock - 450 }])
+assert.ok(asShown?.kind === "kept" && asShown.media.file === early.file, "a later show inside clock tolerance cannot replace this call")
+timed.close()
+
+const many = Array.from({ length: 201 }, (_, i) => i + ".css")
+for (const name of many) await writeFile(join(portable, name), "")
+await writeFile(join(portable, "huge.bin"), "")
+await truncate(join(portable, "huge.bin"), 50 * 1024 * 1024 + 1)
+await writeFile(relocated, '<img src="huge.bin">' + many.map((path) => `<link href="${path}">`).join(""))
+const bounded = await media.show(relocated)
+const members = await readdir(join(bounded.file, ".."))
+assert.equal(members.length, 201)
+assert.ok(!members.includes("huge.bin") && !members.includes("200.css"))
 const result = await client.callTool({ name: "show", arguments: { files: [{ path: "home.png", caption: "Home" }], title: "Sign-in" } })
 assert.equal(result.isError, undefined)
 const stated = mediaDetails(z.json().parse(result._meta ?? null))

@@ -1,3 +1,4 @@
+import { standalonePage, useInboxView } from "@/state/inbox-view"
 import { claimOpen } from "@/state/screen-origin"
 import type { ReactNode } from "react"
 import { IconAction } from "@/components/ui/kit"
@@ -34,6 +35,7 @@ import {
  * bar itself carries no title.
  */
 export function TitleBar() {
+  const page = useInboxView(standalonePage)
   const builtinRunning = useSession(
     (state) => state.meta?.isStreaming ?? false
   )
@@ -82,7 +84,7 @@ export function TitleBar() {
           <Slot name="titlebar.leading" />
         </>
       }
-      trailing={
+      trailing={page ? <TitleBarStatus /> : (
         <>
           <TitleBarStatus />
           <Slot name="titlebar.trailing" />
@@ -119,7 +121,7 @@ export function TitleBar() {
             <PanelRightIcon />
           </IconAction>
         </>
-      }
+      )}
     />
   )
 }

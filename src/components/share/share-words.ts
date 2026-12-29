@@ -1,10 +1,10 @@
 import type { ShareAudience } from "@mako/protocol/shares"
 
 /** What a share opens to whoever may watch it, said once wherever a Thread is shared. */
-export const SHARE_LINE = "Whoever you share it with can watch this Thread live: its messages, steps and everything it made, with your keys and home folder hidden. Nobody can send to it."
+export const SHARE_LINE = "Viewers can follow messages, steps and saved files live. They can’t send messages or control your screen."
 
 /** The words a Thread's menu offers it by, on the desk, in a laptop's browser and on a phone. */
-export const SHARE_ACTION = "Share…"
+export const SHARE_ACTION = "Share Thread…"
 
 /** Who may watch, as the panel offers it. A team's isn't offered until Teams opens it. */
 export const AUDIENCE_WORDS = { link: "Anyone with the link", emails: "Only people you add" } as const

@@ -300,6 +300,24 @@ test("one profile's Fin settings cannot fill another account's empty model choic
   assert.equal(readings, 1, "one new reading for the signed-out window")
 })
 
+test("automatic moves require fresh local approval from the same signed-in owner", () => {
+  const root = scratch()
+  const host = store(root, account())
+  const file = join(root, "fin-defaults.json")
+  const first = new FinDefaultsStore(file, host)
+  const initial = first.limitApproval()
+  assert.deepEqual(initial, { revision: "", interchangeable: [], fins: [] })
+  assert.throws(() => first.limitApproval({ ...initial, interchangeable: [{ harness: "demo", login: "default" }] }))
+  const saved = first.limitApproval({ ...initial, interchangeable: ["a", "b"].map(id => ({ harness: "demo", login: "login:" + id.repeat(64) })) })
+  assert.deepEqual(new FinDefaultsStore(file, host).limitApproval(), saved)
+  assert.throws(() => first.limitApproval(initial), /changed/)
+  assert.deepEqual(host.values(), {})
+  host.bind(account(undefined, "bea").end)
+  assert.deepEqual(first.limitApproval(), initial)
+  host.bind(undefined)
+  assert.throws(() => first.limitApproval(initial), /Sign in/)
+})
+
 test("a desktop edit arriving after an account switch cannot reach the next owner", async () => {
   const root = scratch()
   const b = account(undefined, "bea")
@@ -307,8 +325,12 @@ test("a desktop edit arriving after an account switch cannot reach the next owne
   const scope = host.owner
   const methods = new HostMethods({ fixtureDesk: false, route: async () => ({ handled: false }), presentHistory: (value) => value, breadcrumb: () => {}, declaring: async () => {}, work: unwatchedWork })
   declarePreferenceMethods(methods, host)
-  declareFinDefaultMethods(methods, new FinDefaultsStore(join(root, "fin-defaults.json"), host))
+  declareFinDefaultMethods(methods, new FinDefaultsStore(join(root, "fin-defaults.json"), host), undefined, undefined, true)
+  const approvals = { revision: "", interchangeable: [], fins: [] }
+  await assert.rejects(methods.invoke("mako:limit-approval", [scope, approvals], "gateway:desktop:remote"), /own windows/)
+  await assert.rejects(methods.invoke("mako:limit-approval", [scope, approvals], "local", false, undefined, { sessionProof: "fixture" }), /on this device/)
   host.bind(b.end)
+  await assert.rejects(methods.invoke("mako:limit-approval", [scope, approvals]), /account changed/)
   await assert.rejects(methods.invoke("mako:preference-set", ["cloud.dailySpendCents", 3550, scope]), /account changed/)
   await assert.rejects(methods.invoke("mako:fin-role-rules-save", ["forFins", "Old draft", scope]), /account changed/)
   await assert.rejects(methods.invoke("mako:fin-default-choose", ["codex", null, scope]), /account changed/)

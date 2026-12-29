@@ -2,9 +2,10 @@ import "./lib/scratch-git.mjs"
 import assert from "node:assert/strict"
 import { execFileSync } from "node:child_process"
 import { randomUUID } from "node:crypto"
-import { existsSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import { mock } from "node:test"
 import { ThreadStore } from "@mako/host/threads/store"
 import { ThreadWorktreeService } from "@mako/host/workspaces/thread-worktrees"
 import { Git } from "@mako/git"
@@ -363,13 +364,169 @@ await assert.rejects(service.switchBranch(switchId, { branch: "fin/third", base:
 writeFileSync(join(switching.path, "app", "app.txt"), "changed\n")
 await assert.rejects(service.switchBranch(switchId, { branch: "fin/third" }), /app has uncommitted changes, which would ride onto fin\/third\. Commit them on fin\/second first/)
 git(join(switching.path, "app"), "checkout", "--", "app.txt")
+const switchApp = join(switching.path, "app")
+const switchApi = join(switching.path, "api")
+const local = join(switchApp, "first-work.txt")
+const exclude = join(suite, "app", ".git", "info", "exclude")
+writeFileSync(exclude, "first-work.txt\n")
+const collisionMove = (branch: string) => service.switchBranch(switchId, { branch, base: "fin/first" })
+writeFileSync(local, "local")
+assert.equal(git(switchApp, "status", "--porcelain"), "")
+await assert.rejects(collisionMove("ignored-file"))
+assert.equal(readFileSync(local, "utf8"), "local")
+assert.equal(git(switchApi, "branch", "--show-current"), "fin/second")
+assert.equal(service.threadCheckout(switchId)?.branch, "fin/second")
+rmSync(local)
+mkdirSync(local)
+writeFileSync(join(local, "child"), "nested")
+await assert.rejects(collisionMove("ignored-dir"))
+assert.equal(readFileSync(join(local, "child"), "utf8"), "nested")
+rmSync(local, { recursive: true })
+if (process.platform !== "win32") {
+  symlinkSync("missing", local)
+  await assert.rejects(collisionMove("ignored-link"))
+  assert.equal(readlinkSync(local), "missing")
+  rmSync(local)
+}
+writeFileSync(join(switchApp, "First-work.txt"), "alias")
+if (existsSync(local)) {
+  await assert.rejects(collisionMove("ignored-case"))
+  assert.equal(readFileSync(local, "utf8"), "alias")
+}
+rmSync(join(switchApp, "First-work.txt"))
+writeFileSync(exclude, "")
+writeFileSync(local, "untracked")
+await assert.rejects(collisionMove("untracked-file"))
+assert.equal(readFileSync(local, "utf8"), "untracked")
+git(switchApp, "add", "first-work.txt")
+writeFileSync(local, "unstaged")
+await assert.rejects(collisionMove("staged-file"), /uncommitted changes/)
+assert.equal(git(switchApp, "show", ":first-work.txt"), "untracked")
+assert.equal(readFileSync(local, "utf8"), "unstaged")
+git(switchApp, "reset", "--", "first-work.txt")
+rmSync(local)
 // app refuses fin/fourth only at the switch (a branch fin/fourth/x holds its name as a folder): api, switched first,
-// goes back to fin/second and drops the branch it made, so the worktree is never on two branches.
+// goes back to fin/second and keeps the new branch for recovery.
 git(join(switching.path, "app"), "branch", "fin/fourth/x")
 await assert.rejects(service.switchBranch(switchId, { branch: "fin/fourth" }))
 for (const { name } of repositories) assert.equal(git(join(switching.path, name), "branch", "--show-current"), "fin/second", `${name} is back on its branch`)
-assert.equal(git(join(switching.path, "api"), "branch", "--list", "fin/fourth"), "", "api's new branch is gone")
+assert.equal(git(switchApi, "rev-parse", "fin/fourth"), git(switchApi, "rev-parse", "fin/second"))
 assert.equal(service.threadCheckout(switchId)?.branch, "fin/second", "the Thread's record didn't move")
+
+// A checkout can gain ignored files between the forward switch and a later member's failure.
+commit(switchApi, "return")
+const original = git(switchApi, "rev-parse", "HEAD")
+const returning = join(switchApi, "return.txt")
+writeFileSync(join(suite, "api", ".git", "info", "exclude"), "return.txt\n")
+const output = gitRunner.output.bind(gitRunner)
+// A failed switch can have moved HEAD, or changed the index without moving HEAD.
+const hooks = join(root, "hooks")
+mkdirSync(hooks)
+writeFileSync(join(hooks, "post-checkout"), "#!/bin/sh\nexit 1\n", { mode: 0o755 })
+git(switchApi, "config", "core.hooksPath", hooks)
+try {
+  await assert.rejects(collisionMove("hook-failed"), (error: Error) => {
+    assert.ok(error.message.includes(switchApi))
+    assert.ok(error.message.includes(original))
+    assert.ok(error.message.includes("hook-failed"))
+    assert.ok(error.message.includes(git(switchApi, "rev-parse", "HEAD")))
+    return true
+  })
+} finally {
+  git(switchApi, "config", "--unset", "core.hooksPath")
+}
+assert.equal(git(switchApi, "branch", "--show-current"), "hook-failed")
+assert.equal(existsSync(returning), false)
+git(switchApi, "switch", "fin/second")
+git(switchApi, "branch", "collision/sub")
+await assert.rejects(collisionMove("collision"), (error: Error) => {
+  assert.ok(error.message.includes(switchApi))
+  assert.ok(error.message.includes(original))
+  assert.match(error.message, /staged/)
+  return true
+})
+assert.equal(git(switchApi, "branch", "--show-current"), "fin/second")
+assert.equal(git(switchApi, "status", "--porcelain"), "D  return.txt")
+git(switchApi, "restore", "--source=HEAD", "--staged", "--worktree", "return.txt")
+
+for (const owner of ["other-owner", "(detached)"]) {
+  git(switchApi, "switch", "-c", owner)
+  await assert.rejects(collisionMove("wrong-owner"), (error: Error) => error.message.includes(owner))
+  assert.equal(git(switchApi, "branch", "--show-current"), owner)
+  git(switchApi, "switch", "fin/second")
+}
+const savedApi = join(root, "saved-api")
+renameSync(switchApi, savedApi)
+try {
+  git(root, "clone", "-q", "--branch", "fin/second", join(suite, "api"), switchApi)
+  await assert.rejects(collisionMove("wrong-clone"), /checkout changed/)
+  assert.equal(git(switchApi, "branch", "--show-current"), "fin/second")
+} finally {
+  rmSync(switchApi, { recursive: true, force: true })
+  renameSync(savedApi, switchApi)
+}
+
+// Stage exactly the next switch's contents. Git alone would silently consume the staged change.
+for (const phase of ["forward", "rollback", "persist"]) {
+  const during = mock.method(gitRunner, "output", async (cwd: string, args: readonly string[], background?: boolean) => {
+    if (args[0] !== "switch" || !args.includes("-c")) return output(cwd, args, background)
+    if (cwd === switchApp && phase === "rollback") {
+      git(switchApi, "restore", "--source=fin/second", "--staged", "--worktree", "return.txt")
+      throw new Error("later member refused")
+    }
+    const result = await output(cwd, args, background)
+    if (cwd === switchApi && phase === "forward")
+      git(switchApp, "restore", "--source=fin/first", "--staged", "--worktree", "first-work.txt")
+    if (cwd === switchApp && phase === "persist")
+      git(switchApi, "restore", "--source=fin/second", "--staged", "--worktree", "return.txt")
+    return result
+  })
+  try {
+    await assert.rejects(collisionMove(phase), /staged/)
+  } finally {
+    during.mock.restore()
+  }
+  assert.equal(service.threadCheckout(switchId)?.branch, "fin/second")
+  assert.equal(git(switchApp, "branch", "--show-current"), "fin/second")
+  if (phase === "forward") {
+    assert.equal(git(switchApp, "show", ":first-work.txt"), "first-work")
+    git(switchApp, "restore", "--staged", "--worktree", "first-work.txt")
+  } else {
+    assert.equal(git(switchApi, "show", ":return.txt"), "return")
+    git(switchApi, "restore", "--staged", "--worktree", "return.txt")
+    git(switchApi, "switch", "fin/second")
+  }
+}
+for (const branch of ["attached", "detached", "advanced"]) {
+  if (branch === "detached") git(switchApi, "switch", "--detach", original)
+  const fail = mock.method(gitRunner, "output", async (cwd: string, args: readonly string[], background?: boolean) => {
+    if (cwd === switchApp && args[0] === "switch") {
+      if (branch === "advanced") commit(switchApi, "concurrent")
+      else writeFileSync(returning, "local")
+      throw new Error("second repository refused")
+    }
+    return output(cwd, args, background)
+  })
+  try {
+    await assert.rejects(collisionMove(branch), (error: Error) => {
+      assert.match(error.message, /second repository refused/)
+      assert.ok(error.message.includes(`Kept ${branch} in ${switchApi}`))
+      assert.ok(error.message.includes(`returning to ${branch === "detached" ? original : "fin/second"}`))
+      return true
+    })
+  } finally {
+    fail.mock.restore()
+  }
+  if (branch === "advanced") {
+    assert.equal(git(switchApi, "show", "advanced:concurrent.txt"), "concurrent")
+  } else {
+    assert.equal(readFileSync(returning, "utf8"), "local")
+    assert.equal(git(switchApi, "branch", "--show-current"), branch)
+    rmSync(returning)
+  }
+  assert.equal(git(switchApi, "rev-parse", "fin/second"), original)
+  git(switchApi, "switch", "fin/second")
+}
 await service.abandon(switchId)
 await service.settled()
 

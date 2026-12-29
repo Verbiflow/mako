@@ -1,9 +1,11 @@
+import { previewFiles, type OpenFiles } from "./open-files.js"
 import { randomUUID } from "node:crypto"
 import type { BigIntStats } from "node:fs"
 import { dirname, join, sep } from "node:path"
 import { z } from "zod"
 import { writeFileAtomically } from "@mako/lazy/atomic-file"
-import { diskFiles, removeTree } from "../base/physical-files.js"
+import { recoveryFolder, retirementTree, visitRetirement } from "./retirement-tree.js"
+import { diskFiles } from "../base/physical-files.js"
 import { edgeStopped } from "../contracts/agents.js"
 import { ThreadIdSchema, type ThreadId } from "../contracts/thread-identity.js"
 import type { ThreadStore } from "../threads/index.js"
@@ -12,7 +14,7 @@ import { SCRATCH_BUDGET_QUIET_MS, type ReclaimItem, type ScratchBudget } from ".
 
 // The disk as it is (`base/physical-files.ts`): under Electron's Node, `node:fs` opens an `.asar` it meets (every
 // `node_modules/electron` holds one) as a folder, and keeps it open.
-const { lstat, mkdir, readFile, readdir, realpath, rename, rm, rmdir } = diskFiles
+const { lstat, mkdir, readFile, readdir, realpath, rm, rmdir } = diskFiles
 
 export const SCRATCH_PASS_MS = 60 * 60_000
 export const ThreadScratchSettingsSchema = z.lazy(() => z.object({
@@ -56,6 +58,7 @@ function sameFolder(record: Record, folder: BigIntStats): boolean {
 function removableFolder(record: Record, folder: BigIntStats): boolean {
   return bornAt(folder) !== undefined && sameFolder(record, folder)
 }
+const INTERRUPTED = "A previous retirement is unconfirmed; its generation is kept for review."
 const UNDATED = "This disk doesn't keep when a folder was made, so this folder can't be told from one made in its place; it is kept."
 const OwnerReceiptSchema = z.lazy(() => z.object({ pid: z.number().int().positive().max(2_147_483_647) }))
 class ScratchRefused extends Error {}
@@ -92,7 +95,7 @@ interface Deps {
   title?(thread: ThreadId): string | undefined
   using(path: string, thread: ThreadId): Promise<string[]>
   /** A complete open-file snapshot; rejection is unknown, not an empty list. */
-  openFiles(): Promise<string[]>
+  openFiles: OpenFiles
   /** Exclusive bytes where the platform can measure them; null is never represented as zero. */
   privateBytes(path: string): Promise<number | null>
   /**
@@ -222,23 +225,18 @@ export class ThreadScratch {
     return result.value
   }
 
-  /** The Threads with a folder registered here. */
-  async owners(): Promise<ThreadId[]> {
-    const names = await readdir(this.#deps.registry).catch((): string[] => [])
-    return names.flatMap((name) => { const parsed = ThreadIdSchema.safeParse(name.endsWith(".json") ? name.slice(0, -5) : ""); return parsed.success ? [parsed.data] : [] })
+  /** Done may examine named fixtures only in a root whose launch record still matches. */
+  async doneRoot(thread: ThreadId) {
+    if (this.#closed || this.kind !== "scratch") return
+    const record = await this.#record(thread)
+    if (!record?.identity?.born || record.retiring || await realpath(this.#deps.registry) !== this.#deps.registry) return
+    const folder = await this.#folder(thread)
+    if (record.identity.device !== String(folder.dev) || !removableFolder(record, folder)) return
+    return record
   }
 
-  /**
-   * The Thread's folder while it's the one registered to it surely enough to remove from (`removableFolder`), read
-   * under its lock: undefined when none is, it's being retired, the folder there now was made in its place, or its disk
-   * keeps no time a folder was made, so a replacement can't be told apart. What only computes the name (`path`) doesn't say.
-   */
-  registered(thread: ThreadId): Promise<string | undefined> {
-    return this.#locked(thread, async () => {
-      const record = await this.#record(thread)
-      if (!record || record.retiring || !record.identity) return undefined
-      return removableFolder(record, await this.#folder(thread)) ? this.path(thread) : undefined
-    }).catch(() => undefined)
+  async withDoneLocks(thread: ThreadId, work: () => Promise<void>): Promise<void> {
+    await this.#settingsLocked(() => this.#locked(thread, work))
   }
 
   /** Called before a provider launch; an existing unregistered folder is never adopted. */
@@ -283,6 +281,7 @@ export class ThreadScratch {
   /** A receipt holds its tree until its creator is positively absent, even with no open files. */
   async #receiptHeld(path: string): Promise<boolean> {
     for (const entry of await readdir(path, { withFileTypes: true })) {
+      if (recoveryFolder(entry.name)) return true
       const child = join(path, entry.name)
       if (entry.name.endsWith(".owner.json")) {
         const info = await lstat(child)
@@ -297,7 +296,7 @@ export class ThreadScratch {
   }
 
   /** `waiver`: who agreed to remove it (`Waiver`), so a waiting period, or for the person an open ancestor, no longer keeps it. */
-  async #inspect(thread: ThreadId, settings: ThreadScratchSettings, open: string[] | undefined, waiver: Waiver = false): Promise<ThreadScratchEntry> {
+  async #inspect(thread: ThreadId, settings: ThreadScratchSettings, openFiles: OpenFiles, waiver: Waiver = false): Promise<ThreadScratchEntry> {
     const entry: ThreadScratchEntry = { kind: this.kind, thread, title: this.#deps.title?.(thread), path: this.path(thread), privateBytes: null, reason: "Ownership is unavailable.", eligible: false, class: "keep" }
     // A waiting period or an open ancestor is noted and the rest still looked at, so "Needs your OK" lists only roots
     // nothing uses.
@@ -308,7 +307,7 @@ export class ThreadScratch {
       const record = await this.#record(thread)
       if (record?.retiring) {
         entry.retainedPath = join(dirname(entry.path), `.${this.kind}-retiring-${record.generation}`)
-        throw new ScratchRefused("A previous retirement is unconfirmed; its generation is kept for review.")
+        throw new ScratchRefused(INTERRUPTED)
       }
       if (!record?.identity) throw new ScratchRefused("No complete ownership record; legacy and incomplete scratch are kept.")
       entry.generation = record.generation; entry.usedAt = record.usedAt
@@ -333,6 +332,7 @@ export class ThreadScratch {
       }
       if (this.kind !== "data" && !archived && !(fin && finished) && !quiet)
         wait(`The Thread has not been quiet for ${settings.idleDays} days.`)
+      const open = await openFiles(entry.path).catch(() => undefined)
       if (!open) throw new ScratchRefused("Open-file inspection is unavailable.")
       if ((await this.#deps.using(entry.path, thread)).length || open.some(path => path === entry.path || path.startsWith(`${entry.path}${sep}`)))
         throw new ScratchRefused("A provider, terminal or process has this scratch open.")
@@ -355,7 +355,7 @@ export class ThreadScratch {
   async preview(): Promise<ThreadScratchReport> {
     const settings = await this.settings(), entries: ThreadScratchEntry[] = []
     const names = await readdir(this.#deps.registry).catch((error: NodeJS.ErrnoException) => { if (error.code === "ENOENT") return []; throw error })
-    const open = names.length ? await this.#deps.openFiles().catch(() => undefined) : []
+    const open = previewFiles(this.#deps.openFiles)
     for (const name of names) {
       const parsed = ThreadIdSchema.safeParse(name.endsWith(".json") ? name.slice(0, -5) : "")
       if (parsed.success) entries.push(await this.#inspect(parsed.data, settings, open))
@@ -371,7 +371,7 @@ export class ThreadScratch {
   async #run(): Promise<ThreadScratchReport> {
     const settings = await this.settings()
     if (!this.#removing(settings) || this.#closed) return { settings, entries: [], at: this.#now(), everyMs: SCRATCH_PASS_MS }
-    await this.#finishRetirements()
+    // The same generation can gain new files after a rename. Leave interrupted removals for review.
     const report = await this.preview()
     for (const planned of report.entries) {
       if (!planned.eligible) continue
@@ -464,50 +464,43 @@ export class ThreadScratch {
 
   async #retire(planned: { thread: ThreadId; path: string; generation?: string }, waive: Waiver, enabled: (settings: ThreadScratchSettings) => boolean): Promise<void> {
     await this.#settingsLocked(() => this.#locked(planned.thread, async () => {
-      const settings = await this.settings(), open = await this.#deps.openFiles()
-      const current = await this.#inspect(planned.thread, settings, open, waive)
+      const record = await this.#record(planned.thread)
+      if (record?.retiring) throw new ScratchRefused(INTERRUPTED)
+      if (!record?.identity || !removableFolder(record, await this.#folder(planned.thread))) throw new ScratchRefused("Scratch ownership disappeared.")
+      const tree = await retirementTree(planned.path)
+      const owner = this.#deps.owner(planned.thread)
+      const archived = this.#deps.archived?.(planned.thread)
+      const settings = await this.settings()
+      const current = await this.#inspect(planned.thread, settings, this.#deps.openFiles, waive)
       if (!enabled(settings)) throw new ScratchRefused(OFF_REASON)
       if (!current.eligible || (planned.generation !== undefined && current.generation !== planned.generation)) throw new ScratchRefused(current.eligible ? "Scratch retirement changed or was cancelled." : current.reason)
-      const record = await this.#record(planned.thread)
-      if (!record?.identity || record.retiring) throw new ScratchRefused("Scratch ownership disappeared.")
+      if (current.generation !== record.generation || JSON.stringify(await this.#record(planned.thread)) !== JSON.stringify(record) ||
+        this.#deps.archived?.(planned.thread) !== archived || !owner || JSON.stringify(this.#deps.owner(planned.thread)) !== JSON.stringify(owner))
+        throw new ScratchRefused("Scratch changed during inspection.")
       const parent = dirname(planned.path), retired = join(parent, `.${this.kind}-retiring-${record.generation}`)
       if (this.#closed) throw new ScratchRefused("The host is stopping; scratch retirement was cancelled.")
       await this.#publish(this.#note(planned.thread), { ...record, retiring: true })
       if (this.#closed) throw new ScratchRefused("The host stopped after retirement intent; the generation is kept for review.")
       if (this.kind === "data" && waive !== true && this.#deps.archived?.(planned.thread) !== true && this.#deps.ancestorsClosed?.(planned.thread) !== true) throw new ScratchRefused("An ancestor reopened after retirement intent; the generation is kept for review.")
-      await rename(planned.path, retired)
+      if (await lstat(retired).then(() => true, error => error.code !== "ENOENT"))
+        throw new ScratchRefused("A previous retirement is kept for review.")
+      await diskFiles.rename(planned.path, retired)
       const info = await lstat(retired, { bigint: true })
       if (!removableFolder(record, info) || !info.isDirectory() || info.isSymbolicLink())
         throw new ScratchRefused("Scratch retirement identity is unknown; it is kept for review.")
-      // The registered generation only: never an app or legacy Thread folder. Nested links are not followed.
-      await removeTree(retired)
+      await visitRetirement(retired, tree, false)
+      const paths = [planned.path, retired]
+      const opened = await this.#deps.openFiles(retired)
+      if (opened.some(file => paths.some(path => file === path || file.startsWith(path + sep))) ||
+        (await this.#deps.using(retired, planned.thread)).length || (await this.#deps.using(planned.path, planned.thread)).length ||
+        await lstat(planned.path).then(() => true, error => error.code !== "ENOENT") ||
+        await this.#receiptHeld(retired) || this.#deps.archived?.(planned.thread) !== archived ||
+        (this.kind === "data" && !archived && waive !== true && this.#deps.ancestorsClosed?.(planned.thread) !== true) ||
+        this.#closed || JSON.stringify(this.#deps.owner(planned.thread)) !== JSON.stringify(owner))
+        throw new ScratchRefused("Scratch use changed during retirement. Its files are kept for review.")
+      await visitRetirement(retired, tree, true)
       await rm(this.#note(planned.thread))
     }))
-  }
-
-  /**
-   * A retirement that stopped after its folder was renamed aside (the host quit, or the removal failed): its intent is
-   * on disk and the folder aside is still the registered one, so the pass finishes it. Until 2026-12 a removal under
-   * Electron's Node stopped at the first `.asar` file and left such generations for good. Anything else about a
-   * retiring record (the folder back in place, another folder aside) stays for review.
-   */
-  async #finishRetirements(): Promise<void> {
-    const names = await readdir(this.#deps.registry).catch(() => [])
-    for (const name of names) {
-      const parsed = ThreadIdSchema.safeParse(name.endsWith(".json") ? name.slice(0, -5) : "")
-      if (!parsed.success || this.#closed) continue
-      const thread = parsed.data
-      await this.#locked(thread, async () => {
-        const record = await this.#record(thread)
-        if (!record?.retiring || !record.identity) return
-        const retired = join(dirname(this.path(thread)), `.${this.kind}-retiring-${record.generation}`)
-        const info = await lstat(retired, { bigint: true }).catch(() => undefined)
-        const back = await lstat(this.path(thread)).then(() => true, () => false)
-        if (!info || back || !info.isDirectory() || info.isSymbolicLink() || !removableFolder(record, info)) return
-        await removeTree(retired)
-        await rm(this.#note(thread))
-      }).catch(() => undefined)
-    }
   }
 
   /** Scratch against its budget as the last pass measured it, for Settings › Storage. */

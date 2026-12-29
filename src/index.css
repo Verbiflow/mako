@@ -391,7 +391,7 @@
    *             cards. `.overlay-panel`.
    *
    * Each is a shadow in the look's own ink (`--shadow-ink`, the shell taken toward black, so Kelp's falls green and
-   * Dusk's violet) and a 0.5px edge in its text colour, so all six looks carry it without a token of their own. Dark
+   * Dusk's violet) and a 0.5px edge in its text colour, so all looks carry it without a token of their own. Dark
    * mode adds a 0.5px top rim light, a surface catching light from above. The edge is what parts a raised panel from a
    * busy background (the engraving, aurora, a glass workbench); the shadow is what parts it from the composer under it.
    */
@@ -1861,6 +1861,7 @@ diffs-container {
   .hover-row:is(:hover, :focus-visible, :has(:focus-visible), :has([data-state="open"])) {
     --row-fill: var(--fill-hover);
   }
+  .hover-row:has(> [data-list-check][aria-checked=true]),
   .hover-row[data-selected] {
     --row-fill: var(--fill-selected);
   }
@@ -2740,6 +2741,77 @@ button.ref-token:hover { --ref-bg: var(--ref-fill-hover); }
 }
 
 /* The pickers' tiles: each background small and still, from the same art and tokens. */
+[data-theme-picker] {
+  container-type: inline-size;
+}
+.theme-grid, .background-grid {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+@container (min-width: 17rem) {
+  .theme-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+@container (min-width: 20rem) {
+  .background-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+@container (min-width: 24rem) {
+  .theme-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+}
+@container (min-width: 35rem) {
+  .theme-grid { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+}
+.background-grid [role="option"] > span:first-child {
+  height: auto;
+  aspect-ratio: 2 / 1;
+}
+.theme-miniature {
+  background-color: var(--shell);
+}
+.theme-miniature[data-theme-miniature="glass"] {
+  background-image:
+    radial-gradient(ellipse 80% 120% at 0% 0%, color-mix(in oklab, var(--sea) 50%, transparent), transparent),
+    radial-gradient(ellipse 90% 75% at 100% 100%, color-mix(in oklab, var(--sea) 35%, transparent), transparent);
+}
+
+/* One monochrome print per scene. Only the picker uses the small plates.
+ * Keep the fin in frame at the same relative position even on tall or very wide panes. */
+[data-background="golden-gate"] {
+  --landscape-art: url("/artwork/golden-gate.webp");
+  --landscape-preview: url("/artwork/golden-gate-small.webp");
+}
+[data-background="fjord"] {
+  --landscape-art: url("/artwork/fjord.webp");
+  --landscape-preview: url("/artwork/fjord-small.webp");
+}
+[data-background="isles"] {
+  --landscape-art: url("/artwork/isles.webp");
+  --landscape-preview: url("/artwork/isles-small.webp");
+}
+.landscape,
+.background-tile:is([data-background="golden-gate"], [data-background="fjord"], [data-background="isles"])::after,
+.window-backdrop:is([data-background="golden-gate"], [data-background="fjord"], [data-background="isles"])::after {
+  mask:
+    linear-gradient(black, black) exclude,
+    var(--landscape-art) 70% 78% / cover no-repeat luminance;
+}
+.landscape {
+  position: absolute;
+  bottom: 0;
+  width: 100%;
+  aspect-ratio: 3 / 2;
+  max-height: 100%;
+  background: linear-gradient(145deg, var(--sea) 16%, var(--foreground) 64%, var(--sea) 96%);
+}
+.background-tile:is([data-background="golden-gate"], [data-background="fjord"], [data-background="isles"])::after {
+  --landscape-art: var(--landscape-preview);
+  background: linear-gradient(120deg, var(--sea), var(--foreground));
+  opacity: 0.85;
+}
+/* Stay within the two ink limits tested by glassHolds, even on the darkest cliffs. */
+.window-backdrop:is([data-background="golden-gate"], [data-background="fjord"], [data-background="isles"])::after {
+  background: linear-gradient(145deg, var(--glass-sea), var(--glass-ink) 66%);
+  opacity: 0.68;
+}
+
 .background-tile {
   position: relative;
   display: block;
@@ -2812,6 +2884,7 @@ button.ref-token:hover { --ref-bg: var(--ref-fill-hover); }
   font-weight: 550;
 }
 .rail-scroll {
+  position: relative;
   scrollbar-color: color-mix(in oklab, var(--foreground) 23%, transparent) transparent;
   scrollbar-width: thin;
 }
@@ -2886,6 +2959,17 @@ button.ref-token:hover { --ref-bg: var(--ref-fill-hover); }
   opacity: 0.5;
 }
 
+/* Frost only the shallow strip over the still scene. A scrolling pane never sits under this filter.
+ * The shell tint keeps the light within the bounds checked by glassHolds. */
+@supports (backdrop-filter: blur(1px)) {
+  @media (prefers-reduced-transparency: no-preference) and (forced-colors: none) {
+    [data-window-shell]:has(> .window-backdrop) header[data-chrome] {
+      background-image: linear-gradient(115deg, color-mix(in oklab, var(--shell) 36%, transparent), transparent 48%, color-mix(in oklab, var(--shell) 24%, transparent));
+      backdrop-filter: blur(10px);
+    }
+  }
+}
+
 /* The remaining hints need a little more contrast on light glass. */
 :root.light {
   --glass-faint: color-mix(in oklab, var(--foreground) 11%, var(--faint));
@@ -2930,6 +3014,19 @@ button.ref-token:hover { --ref-bg: var(--ref-fill-hover); }
 .light .ocean-scene {
   --ocean-opacity: 0.25;
   mix-blend-mode: multiply;
+}
+
+/* Leave clear paper behind the launcher. Keep the water visible to the edge of a narrow pane,
+ * where even the whole print may occupy just the bottom quarter of the scene. */
+.ocean-scene:has(> .landscape) {
+  --ocean-opacity: 0.42;
+  mask-image:
+    radial-gradient(ellipse 46% 42% at 50% 27%, transparent 48%, black),
+    linear-gradient(to bottom, transparent 10%, black 54%, black 95%, transparent);
+  mask-composite: intersect;
+}
+.light .ocean-scene:has(> .landscape) {
+  --ocean-opacity: 0.34;
 }
 
 .light .ocean-engraving {

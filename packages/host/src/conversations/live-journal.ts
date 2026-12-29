@@ -2556,17 +2556,26 @@ export function storedRetirementState(root: string, id: string): { finished: boo
     const metadata = metadataRow(db)
     if (!metadata) return undefined
     const summary = journalSummary(metadata)
-    let pending = false
-    for (const row of db.prepare(`SELECT value FROM requests WHERE value LIKE '%"status":"queued"%' OR value LIKE '%"status":"held"%' OR value LIKE '%"status":"dispatching"%'`).all()) {
-      const request = StoredRequestSchema.parse(JSON.parse(RowSchema.parse(row).value))
-      if (request.status === "queued" || request.status === "held" || request.status === "dispatching") pending = true
+    // Uncertain delivery needs its own resolution. A later successful turn can settle a failed or interrupted
+    // turn, but a notification or cancellation says nothing about whether the work resumed.
+    const pending = db.prepare(`SELECT 1 FROM requests WHERE json_extract(value, '$.status') IN ('queued','held','dispatching','uncertain') LIMIT 1`).get()
+    const order = db.prepare("SELECT keys FROM request_order WHERE id=1").get()
+    const newest = order
+      ? db.prepare(`SELECT ${NEWEST_FACTS} FROM (SELECT r.value FROM json_each(?) AS queue LEFT JOIN requests AS r ON r.id = queue.value ORDER BY queue.key DESC)`).iterate(RowKeysSchema.parse(order).keys)
+      : db.prepare(`SELECT ${NEWEST_FACTS} FROM requests ORDER BY rowid DESC`).iterate()
+    let recovery = false
+    for (const row of newest) {
+      const request = NewestRowSchema.parse(row)
+      if (request.aside || request.status === "canceled") continue
+      recovery = request.status !== "completed"
+      break
     }
     // When work last moved in it, as the journal records it, never the file's time: a host opening, checkpointing or
     // migrating journals rewrites them while nobody works. On 2026-12-18, 509 of one Mac's ~650 journals had been
     // rewritten within two days, so quiet Threads read as just used and their worktrees and scratch were never retired.
     return {
-      finished: !pending && !summary.hasSessionQuestions && !summary.hasCompactionRecovery && summary.transferWakeAt === undefined &&
-        (summary.session.status === "ready" || summary.session.status === "failed" || summary.session.status === "closed"),
+      finished: !pending && !recovery && !summary.hasSessionQuestions && !summary.hasCompactionRecovery && summary.transferWakeAt === undefined &&
+        (summary.session.status === "ready" || summary.session.status === "closed"),
       at: Math.max(summary.createdAt, journalActivity(db).at),
     }
   } finally { db.close() }

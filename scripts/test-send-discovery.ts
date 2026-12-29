@@ -168,6 +168,7 @@ try {
     // Nothing of one account answers for another.
     account = "two"
     const otherBoot = await restarted.snapshots(workspace("one"))
+    assert.equal(restarted.held(profile.id), undefined, "summary readers never see the outgoing login")
     assert.equal(otherBoot[0]?.pending, true, "Another account has no snapshot to paint")
     assert.equal(otherBoot[0]?.models.length, 0, "and never the first account's models")
     await quiet()
@@ -353,7 +354,8 @@ try {
   assert.deepEqual(await profiles.resolveLaunch(profile.id, workspace("one"), tuned, { fromDevice: true }), tuned)
   await assert.rejects(profiles.resolveLaunch(profile.id, workspace("one"), { model: "retired" }, { fromDevice: true }), /Choose another model/)
   const beforeNativeSelection = launchLoads
-  const nativeSelection = { model: "provider-native-id", options: {} }
+  await assert.rejects(profiles.resolveLaunch(profile.id, workspace("native-selection"), { model: "retired" }), /Choose another model/)
+  const nativeSelection = { model: "fixture-model", options: {} }
   assert.equal(
     await profiles.resolveLaunch(
       profile.id,
@@ -405,6 +407,8 @@ try {
   assert.equal(kept.configurationError, "cursor-agent discovery timed out during cursor/list_available_models after 30000 ms. Showing the last discovered settings.", "the failure and what is shown read as two sentences")
   const afterFailure = new HarnessProfiles(providerHost, new ProviderProfileCache(storePath))
   assert.equal((await afterFailure.snapshots(workspace("flaky")))[0]?.configurationError, undefined, "a failed discovery is never persisted")
+  assert.equal((await afterFailure.snapshots(workspace("flaky")))[0]?.stale, true, "restarting cannot authorize a failed refresh")
+  await assert.rejects(afterFailure.resolveLaunch(profile.id, workspace("flaky"), { model: "account-model" }), /Refresh/)
   await afterFailure.stop()
   let failedLoads = loads
   await profiles.get(profile.id, false, workspace("flaky"))
@@ -429,8 +433,8 @@ try {
   assert.equal(loads, failedLoads + 1, "however long it has failed, a read asks again within the cap")
   await until(() => reported.at(-1) === workspace("flaky"))
   failedLoads = loads
-  // A send during the failure validates against the last catalogue at once
-  // instead of waiting on another 30 s discovery, and retries it behind.
+  // A failed refresh keeps the labels, but cannot authorize a model that may have been withdrawn.
+  await assert.rejects(profiles.resolveLaunch(profile.id, workspace("flaky"), { model: "account-model" }), /Refresh/)
   delete loader.nativeModelIds
   now += FAILED_DISCOVERY_MAX_MS + 1
   failWith = null
@@ -438,13 +442,10 @@ try {
   const reportedBeforeSend = reported.length
   const sendGate = Promise.withResolvers<void>()
   hold = sendGate.promise
-  const sent = await Promise.race([
-    profiles.resolveLaunch(profile.id, workspace("flaky"), { model: "account-model" }),
-    new Promise<"waited">((resolve) => setTimeout(() => resolve("waited"), 200)),
-  ])
-  assert.deepEqual(sent, { model: "account-model" }, "a send never waits on a refresh while a catalogue is known")
-  assert.equal(loads, sendLoads + 1, "the failed catalogue is retried behind the send")
+  const sent = profiles.resolveLaunch(profile.id, workspace("flaky"), { model: "account-model" })
+  await until(() => loads === sendLoads + 1)
   sendGate.resolve()
+  assert.deepEqual(await sent, { model: "account-model" })
   hold = null
   await until(() => reported.length > reportedBeforeSend)
   const healed = await profiles.forSend(profile.id, workspace("flaky"))
@@ -646,6 +647,11 @@ try {
       } finally {
         await next.stop()
       }
+      // A later account refresh in another folder cannot extend the life of withdrawn project models.
+      now += DISPLAY_TTL_MS + 1
+      await writeFile(join(project, "providers.json"), JSON.stringify({ models: [] }))
+      await profiles.get(id, true, elsewhere)
+      await assert.rejects(profiles.resolveLaunch(id, project, { model: "stand-in/project-model" }), /Choose another model/)
     } finally {
       unregister()
     }
@@ -758,6 +764,7 @@ try {
     "Send discovery: a window's start, the heartbeat, a send and a Fin's start read what is held (memory, disk, the account's list) and discover nothing; the picker asks once; nothing crosses accounts; a runtime change is one discovery; failures back off; a send in a new folder launches on what the folder configures (parsed, lent by a worktree with the same project file, or discovered); a project's own models are its own; option validation, concurrent launches, aliases and the revision fence are preserved"
   )
 } finally {
+  await profiles.stop()
   await rm(workspaceRoot, { recursive: true, force: true })
   stopReporting()
   only.mock.restore()

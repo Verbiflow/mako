@@ -1,6 +1,10 @@
+export function visibleRailRow(row: HTMLElement): boolean {
+  return row.offsetParent !== null && !row.closest("[inert]")
+}
+
 /** The left rail's Thread rows as drawn, top to bottom, those folded away left out: what ⌘1–9 and a ⇧-click's range count. */
 export function railThreadRows(): HTMLElement[] {
-  return [...document.querySelectorAll<HTMLElement>(".thread-jump-scope [data-thread-row]")].filter((row) => row.offsetParent !== null && !row.closest("[inert]"))
+  return [...document.querySelectorAll<HTMLElement>(".thread-jump-scope [data-thread-row]")].filter(visibleRailRow)
 }
 
 /** Their keys (`data-flip-key`), for a ⇧-click's range. */

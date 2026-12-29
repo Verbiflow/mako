@@ -1,3 +1,4 @@
+import { buildMacPublication } from "./build-mac-publication.mjs"
 import { ownedScratch } from "./lib/owned-scratch.mjs"
 import assert from "node:assert/strict"
 import { z } from "zod"
@@ -46,7 +47,7 @@ const stageOwner = ownedScratch("mako-package-inputs-")
 const stage = stageOwner.path
 // The helpers that ship beside the executable in Contents/MacOS, each built to build/<name>: staged, copied and signed
 // from this one list. The device key helper joins it once it's built (below).
-const helpers = ["mako-notification-status", "mako-sleep-watch", "mako-file-events", "mako-video"]
+const helpers = ["mako-notification-status", "mako-sleep-watch", "mako-file-events", "mako-publish", "mako-video"]
 /** `DEVICE_KEY_HELPER` in packages/host/src/control/device-key.ts: where the host looks for it. */
 const DEVICE_KEY_HELPER = "mako-device-key"
 /** `NATIVE_SCREENS_ADDON` in packages/host/src/base/screen-native.ts: where the host looks for it. */
@@ -129,6 +130,7 @@ async function manifest(root) {
 }
 let failed = false, primary, cleanupFailed = false, cleanupError
 try {
+  buildMacPublication({ required: true })
   // The notification authorization helper ships beside the executable; see
   // electron/notification-authorization.ts for why it must live there.
   execFileSync(process.execPath, [join(project, "scripts/build-notification-status.mjs"), "--require", "--if-fresh"], { cwd: project, stdio: "inherit" })

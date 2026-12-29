@@ -90,7 +90,13 @@ const batch = new AgentsWorld({ root: dir, now: () => Date.now() + advance, repo
     await turn.world.agents.report(turn.caller, { status: "done", summary: "Verified.", clientKey: "verified" })
     return "Verified."
   }
-  if (yielded.has(name)) return name === "no-result" ? "" : "ok"
+  if (yielded.has(name)) {
+    const answered = name === "questions" && !turn.world.store.openReportAsks(producers.get(name)!.child).length
+    if (answered || (name === "resume" && turn.text.includes("Finish now."))) {
+      await turn.world.agents.report(turn.caller, { status: "done", summary: "Finished.", clientKey: "finished" })
+    }
+    return name === "no-result" ? "" : "ok"
+  }
   yielded.add(name)
   if (name === "questions") {
     for (const status of ["blocked", "needs-input"] as const) {
@@ -102,6 +108,7 @@ const batch = new AgentsWorld({ root: dir, now: () => Date.now() + advance, repo
     return "Waiting for both answers."
   }
   const arm = (key: string, seconds: number) => turn.world.agents.turnWait(turn.caller, { description: "Verify the result", seconds, clientKey: key })
+  if (name === "pause") await turn.world.agents.report(turn.caller, { status: "progress", summary: "Still verifying.", clientKey: "verify" })
   const armed = await arm("first", 600)
   assert.ok("outcome" in armed && armed.outcome === "armed")
   if (name === "replace") await arm("second", 1200)
@@ -149,9 +156,10 @@ try {
       const woke = !immediate && !resumed && (name === "early" || elapsed > (name === "replace" ? 1200 : 600))
       const reports = batch.store.reportsOf(fin.child)
       const first = reports[0]!
-      assert.equal(first.status, immediate ? "done" : "progress", name)
-      assert.equal(Boolean(first.implicit), name !== "explicit" && name !== "progress", name)
-      const success = immediate || (woke && name !== "no-result") || resumed
+      assert.equal(first.status, name === "cancel" ? "failed" : immediate ? "done" : "progress", name)
+      if (name === "cancel") assert.equal(first.unfinished, true, "cancelling a wait gives no result")
+      assert.equal(Boolean(first.implicit), name !== "explicit" && name !== "progress" && name !== "pause", name)
+      const success = name === "explicit" || (woke && name !== "no-result") || resumed
       assert.equal(launches(name), success ? 1 : 0, name)
       assert.equal(wakes.filter(each => each === name).length, woke ? 1 : 0, name)
       const wait = batch.store.turnWaitFrom(fin.conversation, fin.request)
@@ -166,6 +174,16 @@ try {
   await batch.restart()
   await batch.settle(300, 10_000, "ignore")
   check(0)
+  // A sibling's information can start a turn while the original work is still pending.
+  const peer = producers.get("worker-codex")!
+  const sender = batch.caller(producers.get("explicit")!.conversation)
+  const sent = await batch.agents.send(sender, { to: "fin:worker-codex", text: "The fixture is ready.", clientKey: "fixture" })
+  assert.ok(!("refused" in sent))
+  await batch.settle(300, 10_000, "ignore")
+  assert.equal(batch.prompts.filter(prompt => prompt.conversation === peer.conversation && prompt.text.includes("The fixture is ready.")).length, 1)
+  assert.deepEqual(batch.store.reportsOf(peer.child).map(report => report.status), ["progress"])
+  check(0)
+
   // Acknowledging a direct note and answering one exact question leave the timer's work outstanding.
   const reply = producers.get("reply")!
   const ids = []
@@ -211,7 +229,7 @@ try {
     assert.equal(launches("questions"), ask === newer ? 0 : 1, "only the final answer can finish the untimed work")
   }
   assert.deepEqual(batch.store.reportsOf(questions.child).map(report => report.status), ["blocked", "needs-input", "done"])
-  // The old timer is still armed. A fresh turn that didn't arm it can finish normally.
+  // The old timer is still armed. A fresh turn can report its result and retire the timer.
   const resumed = producers.get("resume")!
   batch.live.submit(resumed.conversation, randomUUID(), "Finish now.", [])
   await batch.settle(300, 10_000, "ignore")
@@ -221,6 +239,8 @@ try {
   const paused = producers.get("pause")!
   const wait = batch.store.turnWaitFrom(paused.conversation, paused.request)!
   assert.ok(batch.agents.stopWaiting(paused.conversation, wait.id))
+  await batch.restart()
+  assert.deepEqual(batch.store.reportsOf(paused.child).map(report => report.status), ["progress"], "Stop waiting remains silent after restart")
   await batch.settle(300, 10_000, "ignore")
   assert.equal(launches("pause"), 0)
   await batch.agents.report(batch.caller(paused.conversation), { status: "done", summary: "Finished separately.", clientKey: "finish" })

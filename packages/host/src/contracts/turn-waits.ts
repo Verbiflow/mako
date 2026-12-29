@@ -46,9 +46,9 @@ const TurnWaitItemSchema = z.lazy(() => z.discriminatedUnion("kind", [
   /** A Fin of this Thread: its next report, or its end. `fin` is its Thread, `name` how the note names it. */
   z.object({ kind: z.literal("fin"), fin: z.string().min(1).max(200), name: z.string().min(1).max(200) }),
   /** A pull request by its `pullKey`, until its checks settle, a review lands or it merges; merged or closed ends any. */
-  z.object({ kind: z.literal("pull"), pull: z.string().min(1).max(300), until: z.enum(["checks", "review", "merge"]).optional() }),
+  z.object({ kind: z.literal("pull"), pull: z.string().min(1).max(300), since: z.number().optional(), until: z.enum(["checks", "review", "merge"]).optional() }),
   /** This Thread's app check of a tier: the run going now, or the next one. */
-  z.object({ kind: z.literal("check"), tier: z.enum(["quick", "full"]), target: z.string().min(1).max(32).optional() }),
+  z.object({ kind: z.literal("check"), tier: z.enum(["quick", "full"]), target: z.string().min(1).max(32).optional(), startedAt: z.number().optional() }),
   /** The person's answer, on one of their devices, to a call of this Thread's that waits for it (`RemoteControl.watchAsk`). */
   z.object({ kind: z.literal("device"), device: z.string().min(1).max(200), ask: z.string().min(1).max(200) }),
   /**
@@ -64,6 +64,9 @@ const TurnWaitItemSchema = z.lazy(() => z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("condition"), script: z.string().min(1).max(WAIT_COMMAND_MAX), said: z.string().min(1).max(WAIT_COMMAND_MAX), cwd: z.string().max(4096).optional(), every: z.number().min(WAIT_EVERY_S.least).max(WAIT_EVERY_S.most), allowed: z.literal(true).optional(), device: z.string().min(1).max(200).optional() }),
 ]))
 export type TurnWaitItem = z.infer<typeof TurnWaitItemSchema>
+
+/** The app fills in the start time so a restored wait can recognize its run. */
+export type CheckWatch = Pick<Extract<TurnWaitItem, { kind: "check" }>, "target" | "startedAt">
 
 /** An item's key in its wait: what `met` names it by. */
 export function turnWaitItemKey(item: TurnWaitItem): string {

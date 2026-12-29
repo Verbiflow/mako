@@ -1,10 +1,13 @@
+import { GATEWAY_CLIENT, hostClient, hostSocketCall } from "../base/host-client.js"
+import { randomUUID } from "node:crypto"
+import { LimitPolicySchema, noFallback, type LimitApproval } from "../contracts/limit-policy.js"
 import type { CloudFinLimits } from "../contracts/fin-tuning.js"
 import { readFileSync, statSync } from "node:fs"
 import { publishFileSync } from "../base/published-files.js"
 import { hostLog } from "../base/host-log.js"
 import { z } from "zod"
 import { SessionSettingsSchema, type SessionSettings } from "@mako/sessions/settings"
-import { FinPolicySchema, FinRuleSchema, FinTargetSchema, ROLE_RULES_CHARS, RunOutSchema, movesOnByItself, runOutOf, type RunOut, type FinCapacityReading, type FinChoicesReading, type FinDefaults, type FinPolicy, ROLE_RULES, type RoleRules } from "../contracts/fin-tuning.js"
+import { FinDefaultSchema, type FinDefault, FinPolicySchema, FinRuleSchema, FinTargetSchema, ROLE_RULES_CHARS, RunOutSchema, movesOnByItself, runOutOf, type RunOut, type FinCapacityReading, type FinChoicesReading, type FinDefaults, type FinPolicy, ROLE_RULES, type RoleRules } from "../contracts/fin-tuning.js"
 import type { MethodTable } from "../base/methods.js"
 import type { JsonObject } from "../contracts/json.js"
 import { ROLE_PREFERENCE, type PreferenceName, type PreferenceValue } from "../contracts/preferences.js"
@@ -36,7 +39,7 @@ const Unread = z.json()
 const StoredSchema = z.lazy(() => z
   .object({
     version: z.literal(1),
-    chosen: SettingsByHarness.default({}),
+    chosen: z.record(z.string(), FinDefaultSchema.optional().catch(undefined)).default({}),
     used: SettingsByHarness.default({}),
     /** Each rule read alone: one in a shape a newer Mako wrote is left out, never the others. */
     policy: z
@@ -103,6 +106,29 @@ export class FinDefaultsStore {
   constructor(file: string, preferences?: FinPreferences) {
     this.#file = file
     this.#preferences = preferences
+  }
+
+  /** Kept outside synced preferences. Only the desktop editor can grant this device permission. */
+  limitApproval(edit?: LimitApproval): LimitApproval {
+    const owner = this.#preferences?.owner
+    if (!owner || !/^[a-f0-9]{64}$/.test(owner)) {
+      if (edit) throw new Error("Sign in to Mako to approve automatic moves.")
+      return noFallback
+    }
+    const file = this.#file + ".limits-" + owner
+    let current = noFallback
+    try {
+      current = LimitPolicySchema.extend({ revision: z.uuid() }).parse(JSON.parse(readFileSync(file, "utf8")))
+    } catch (error) {
+      if (edit && !(error instanceof Error && "code" in error && error.code === "ENOENT"))
+        throw new Error("Couldn’t read the last approval. Reopen Settings and try again.", { cause: error })
+    }
+    if (!edit) return current
+    if (current.revision !== edit.revision) throw new Error("These choices changed. Reopen Settings to review them.")
+    const next = { ...LimitPolicySchema.parse({ interchangeable: edit.interchangeable, fins: edit.fins }), revision: randomUUID() }
+    if (new Set(next.fins.map(item => item.harness)).size !== next.fins.length) throw new Error("Choose one model and login per harness.")
+    publishFileSync(file, JSON.stringify(next))
+    return next
   }
 
   reading(): FinChoicesReading {
@@ -177,7 +203,7 @@ export class FinDefaultsStore {
   /**
    * When a plan runs out mid-work (`RunOut`): the Settings › Models row's, on the desk or the web. Kept as chosen even
    * when it's the default, so an older build's question isn't asked again. `continue`, which an older web client may
-   * still send, is ask: Mako never moves work by itself.
+   * still send, is ask. This preference grants no permission to move.
    */
   chooseRunOut(choice: RunOut): FinChoicesReading {
     const parsed: RunOut = RunOutSchema.parse(choice) === "wait" ? "wait" : "ask"
@@ -209,10 +235,10 @@ export class FinDefaultsStore {
   }
 
   /** Fins on `harness` run on `settings`, or with none, on what the person uses there. */
-  choose(harness: string, settings: SessionSettings | null): FinChoicesReading {
+  choose(harness: string, settings: FinDefault | null): FinChoicesReading {
     HarnessSchema.parse(harness)
-    const parsed = settings === null ? undefined : SessionSettingsSchema.parse(settings)
-    if (parsed && !parsed.model) throw new Error("A Fins default names a model.")
+    const parsed = settings === null ? undefined : FinDefaultSchema.parse(settings)
+    if (parsed && !parsed.model && !parsed.account) throw new Error("A Fins default names a model.")
     if (this.#preferences) {
       const before = this.#synced().chosen
       if (!same(before[harness], parsed)) {
@@ -323,13 +349,18 @@ export class FinDefaultsStore {
 }
 
 /** Settings › Models on every window and the web app's Macs: read, with how many Fins this device and the cloud run at once, and chosen. */
-export function declareFinDefaultMethods(methods: MethodTable, store: FinDefaultsStore, capacity?: () => FinCapacityReading | undefined, cloud?: () => CloudFinLimits): void {
+export function declareFinDefaultMethods(methods: MethodTable, store: FinDefaultsStore, capacity?: () => FinCapacityReading | undefined, cloud?: () => CloudFinLimits, desktop = false): void {
+  methods.handle("mako:limit-approval", (scope: string, edit?: LimitApproval) => {
+    if (!scope || !desktop || hostClient().startsWith(GATEWAY_CLIENT) || hostSocketCall()?.sessionProof) throw new Error("Choose automatic moves on this device.")
+    return store.forScope(scope).limitApproval(edit)
+  })
+
   const read = (reading: FinChoicesReading): FinChoicesReading => {
     const held = capacity?.()
     return { ...reading, ...(held && { capacity: held }), ...(cloud && { cloud: cloud() }) }
   }
   methods.handle("mako:fin-defaults", () => read(store.reading()))
-  methods.handle("mako:fin-default-choose", (harness: string, settings: SessionSettings | null, scope?: string) => read(store.forScope(scope).choose(harness, settings)))
+  methods.handle("mako:fin-default-choose", (harness: string, settings: FinDefault | null, scope?: string) => read(store.forScope(scope).choose(harness, settings)))
   methods.handle("mako:fin-policy-save", (policy: FinPolicy, scope?: string) => read(store.forScope(scope).savePolicy(policy)))
   methods.handle("mako:fin-role-rules-save", (role: RoleRules, text: string, scope?: string) => read(store.forScope(scope).saveRoleRules(role, text)))
   methods.handle("mako:fin-on-run-out", (choice: RunOut, scope?: string) => read(store.forScope(scope).chooseRunOut(choice)))

@@ -42,10 +42,13 @@ export class AccountUsageReadings {
   /** The latest good reading per account, kept through failed refreshes. */
   private readonly lastGood = new Map<string, Extract<AccountUsage, { status: "ok" }>>()
   private readonly reads = new Map<string, Promise<AccountUsage>>()
+  private readonly background = new Map<string, Promise<AccountUsage>>()
+  /** A credential check can outlive the login or turn it started under. */
+  private readonly generations = new Map<string, symbol>()
   /** Effective credential equality remains host-only, independent of display name/email. */
   private readonly revisions = new Map<string, string>()
   /** Who each `harness:name` was signed in as when the accounts were last listed. */
-  private readonly identities = new Map<string, string>()
+  private readonly identities = new Map<string, { label: string; principal?: string }>()
   private readonly listeners = new Set<(harness: string, name: string, usage: AccountUsage) => void>()
   /** Told every good reading as it's kept, moved or not: what ends a cooldown early (`AccountCooldowns`). */
   private readonly readers = new Set<(harness: string, name: string, usage: Extract<AccountUsage, { status: "ok" }>) => void>()
@@ -65,7 +68,7 @@ export class AccountUsageReadings {
     return () => this.readers.delete(listener)
   }
 
-  /** Readings that change outside a request: a live session's limits. */
+  /** A new reading reaches every window and the usage digest, whoever asked first. */
   onChange(listener: (harness: string, name: string, usage: AccountUsage) => void): () => void {
     this.listeners.add(listener)
     return () => this.listeners.delete(listener)
@@ -74,9 +77,11 @@ export class AccountUsageReadings {
   async read(provider: AccountProvider, name: string): Promise<AccountUsage> {
     const key = `${provider}:${name}`
     const capability = this.capabilities.get(provider)
+    const generation = this.generations.get(key)
     let revision: string | undefined
     try { revision = await capability?.credentialRevision(name) }
     catch { return { status: "error", detail: "The account credentials could not be read." } }
+    if (generation !== this.generations.get(key) && revision !== this.revisions.get(key)) return superseded()
     if (revision !== undefined && this.revisions.get(key) !== revision) {
       this.forgetKey(key)
       this.revisions.set(key, revision)
@@ -85,6 +90,7 @@ export class AccountUsageReadings {
     if (cached && Date.now() < cached.expiresAt) return cached.usage
     const reading = this.reads.get(key)
     if (reading) return reading
+    this.background.delete(key)
     const read: Promise<AccountUsage> = this.readNative(capability, provider, name)
       .then(async (result) => {
         // A native refresh can rotate credentials while reading. Never cache a
@@ -92,9 +98,12 @@ export class AccountUsageReadings {
         const after = await capability?.credentialRevision(name).catch(() => undefined)
         if (after !== revision) {
           if (this.reads.get(key) === read) this.forgetKey(key)
-          return result
+          return superseded()
         }
-        return this.settle(key, read, result)
+        if (this.reads.get(key) !== read) return superseded()
+        const usage = this.settle(key, result)
+        this.publish(provider, name, usage)
+        return usage
       })
       .finally(() => {
         if (this.reads.get(key) === read) this.reads.delete(key)
@@ -132,9 +141,7 @@ export class AccountUsageReadings {
     if (pending) return pending
     if (cheaper) return this.readThrough(provider, name, cheaper, hold, true)
     this.cache.delete(key)
-    const usage = await this.read(provider, name)
-    for (const listener of this.listeners) listener(provider, name, usage)
-    return usage
+    return this.read(provider, name)
   }
 
   /**
@@ -143,13 +150,29 @@ export class AccountUsageReadings {
    */
   private async readThrough(provider: AccountProvider, name: string, reader: (name: string) => Promise<AccountUsage>, hold: CredentialHold | undefined, always: boolean): Promise<AccountUsage> {
     const key = `${provider}:${name}`
+    const pending = this.background.get(key)
+    if (pending) return pending
+    const current = () => this.background.get(key) === read
+    const read: Promise<AccountUsage> = this.readBackground(provider, name, reader, hold, always, current)
+      .finally(() => { if (current()) this.background.delete(key) })
+    this.background.set(key, read)
+    return read
+  }
+
+  private async readBackground(provider: string, name: string, reader: (name: string) => Promise<AccountUsage>, hold: CredentialHold | undefined, always: boolean, current: () => boolean): Promise<AccountUsage> {
+    const key = `${provider}:${name}`
     const capability = this.capabilities.get(provider)
-    // Through the host's held reads (`hold`): the revision before and after the read is one Keychain read, or an
-    // attribute check that asks nobody, rather than two reads of the secret every few minutes.
-    const revision = await capability?.credentialRevision(name, undefined, hold).catch(() => undefined)
-    const result = await reader(name).catch((error) => ({ status: "error" as const, detail: error instanceof Error ? error.message : String(error) }))
-    if (result.status !== "ok" || this.reads.has(key)) return result
-    if (await capability?.credentialRevision(name, undefined, hold).catch(() => undefined) !== revision) return result
+    const check = () => capability?.credentialRevision(name, undefined, hold).catch(() => undefined)
+    const revision = await check()
+    if (!current() || revision === undefined) return superseded()
+    const result = await reader(name).catch(() => ({ status: "error" as const }))
+    if (result.status !== "ok") return result
+    if (await check() !== revision || !current()) return superseded()
+    if (this.revisions.get(key) !== revision) {
+      this.generations.set(key, Symbol())
+      this.lastGood.delete(key)
+      this.revisions.set(key, revision)
+    }
     const before = this.lastGood.get(key)
     // A cheaper reader may not see the plan's name or its reset credits (Codex's are read only through its app-server):
     // those stand from the last full reading, as everything it does say replaces what that reading said.
@@ -160,7 +183,7 @@ export class AccountUsageReadings {
       readAt: Date.now(),
     }
     this.store(key, usage, Date.now())
-    if (always || !sameWindows(before, usage)) for (const listener of this.listeners) listener(provider, name, usage)
+    if (always || !sameReading(before, usage)) this.publish(provider, name, usage)
     return usage
   }
 
@@ -169,18 +192,26 @@ export class AccountUsageReadings {
    * and tells listeners, so the meter moves without a request. With no whole
    * reading to amend, the account is read again instead.
    */
-  observe(harness: string, name: string, amend: UsageAmendment): void {
+  observe(harness: string, name: string, amend: UsageAmendment, revision?: string): void {
     const key = `${harness}:${name}`
+    // A still-running process may belong to the login that was replaced under this name.
+    if (revision !== undefined && this.revisions.get(key) !== revision) {
+      void this.read(harness, name)
+      return
+    }
     const now = Date.now()
     const usage = amend(this.cache.get(key)?.usage ?? this.lastGood.get(key))
     if (!usage) {
-      void this.read(harness, name).then((read) => {
-        for (const listener of this.listeners) listener(harness, name, read)
-      })
+      void this.read(harness, name)
       return
     }
-    this.reads.delete(key)
+    this.expire(key)
     this.store(key, usage, now)
+    this.publish(harness, name, usage)
+  }
+
+  private publish(harness: string, name: string, usage: AccountUsage): void {
+    if (this.cache.get(`${harness}:${name}`)?.usage !== usage) return
     for (const listener of this.listeners) listener(harness, name, usage)
   }
 
@@ -197,9 +228,7 @@ export class AccountUsageReadings {
       return await capability.useResetCredit(name, attempt, credit)
     } finally {
       this.forget(harness, name)
-      void this.read(harness, name).then((usage) => {
-        for (const listener of this.listeners) listener(harness, name, usage)
-      })
+      void this.read(harness, name)
     }
   }
 
@@ -207,33 +236,35 @@ export class AccountUsageReadings {
    * The harness was just used — a turn ended in Mako, or its session store
    * changed from anywhere — so its readings are old. Drops them and says
    * whether windows should read again: at most once per `throttleMs` per
-   * harness, so a busy session does not become a stream of requests. A use
+   * account (harness for unbound writes), so a busy session does not become a stream of requests. A use
    * inside the throttle isn't lost: with `later`, the readings are dropped
    * when it ends and `later` says so, once however many uses came between,
    * so the last turn of a run is read rather than left to the next one.
    */
-  spent(harness: string, throttleMs = SPENT_THROTTLE_MS, later?: () => void): boolean {
+  spent(harness: string, throttleMs = SPENT_THROTTLE_MS, later?: () => void, name?: string): boolean {
     if (!this.capabilities.get(harness)) return false
-    const last = this.spentAt.get(harness) ?? 0
+    const scope = name ? `${harness}:${name}` : harness
+    const last = this.spentAt.get(scope) ?? 0
     const wait = last + throttleMs - Date.now()
     if (wait > 0) {
-      if (later && !this.trailing.has(harness)) {
+      if (later && !this.trailing.has(scope)) {
         const timer = setTimeout(() => {
-          this.trailing.delete(harness)
+          this.trailing.delete(scope)
           // A timer can fire a millisecond before `Date.now()` says the throttle ended; handing `later` on waits out
           // that millisecond, where without it the turn's read was lost.
-          if (this.spent(harness, throttleMs, later)) later()
+          if (this.spent(harness, throttleMs, later, name)) later()
         }, wait)
         timer.unref?.()
-        this.trailing.set(harness, timer)
+        this.trailing.set(scope, timer)
       }
       return false
     }
-    clearTimeout(this.trailing.get(harness))
-    this.trailing.delete(harness)
-    this.spentAt.set(harness, Date.now())
-    for (const key of this.cache.keys())
-      if (key.startsWith(`${harness}:`)) this.cache.delete(key)
+    clearTimeout(this.trailing.get(scope))
+    this.trailing.delete(scope)
+    this.spentAt.set(scope, Date.now())
+    if (name) this.expire(scope)
+    else for (const key of new Set([...this.cache.keys(), ...this.reads.keys(), ...this.background.keys()]))
+      if (key.startsWith(`${harness}:`)) this.expire(key)
     return true
   }
 
@@ -249,7 +280,7 @@ export class AccountUsageReadings {
       if (!usage.windows.length) return []
       return [{
         harness,
-        account: (this.identities.get(key) || name).slice(0, 256),
+        account: (this.identities.get(key)?.label || name).slice(0, 256),
         ...usage.plan && { plan: usage.plan.slice(0, 64) },
         readAt: Math.round(usage.readAt ?? Date.now()),
         windows: usage.windows.filter((window) => Number.isFinite(window.usedPercent)).slice(0, 16).map((window) => ({ usedPercent: Math.min(10_000, Math.max(0, window.usedPercent)), windowMinutes: Math.max(0, Math.round(window.windowMinutes)), resetsAt: window.resetsAt === null ? null : Math.max(0, Math.round(window.resetsAt)), ...window.scope && { scope: window.scope.slice(0, 64) } })),
@@ -261,7 +292,7 @@ export class AccountUsageReadings {
   heldOf(harness: string, name: string): { usage: Extract<AccountUsage, { status: "ok" }>; identity?: string } | undefined {
     const key = `${harness}:${name}`
     const usage = this.lastGood.get(key)
-    const identity = this.identities.get(key)
+    const identity = this.identities.get(key)?.label
     return usage && { usage, ...(identity && { identity }) }
   }
 
@@ -274,10 +305,11 @@ export class AccountUsageReadings {
   noteIdentities(accounts: readonly HarnessAccount[]): void {
     for (const account of accounts) {
       const key = `${account.harness}:${account.name}`
-      const identity = account.email ?? account.plan ?? ""
+      const label = account.email ?? account.plan ?? ""
+      const principal = account.portableIdentity ?? account.identity
       const known = this.identities.get(key)
-      if (known !== undefined && known !== identity) this.forgetKey(key)
-      this.identities.set(key, identity)
+      if (account.missing || (known && (known.label !== label || known.principal !== principal))) this.forgetKey(key)
+      this.identities.set(key, { label, principal })
     }
   }
 
@@ -296,46 +328,49 @@ export class AccountUsageReadings {
     }
   }
 
-  /**
-   * A read that a newer one, a live reading or a new login superseded while it
-   * was in flight answers its caller but leaves the cache alone.
-   */
-  private settle(key: string, read: Promise<AccountUsage>, result: AccountUsage): AccountUsage {
+  private settle(key: string, result: AccountUsage): AccountUsage {
     const at = Date.now()
     const usage: AccountUsage = result.status === "ok" ? { ...result, readAt: at } : result
     const good = this.lastGood.get(key)
     const kept =
-      this.reads.get(key) === read &&
       usage.status === "error" &&
       good !== undefined &&
       !hasReset(good, at) &&
       at - (good.readAt ?? 0) < LAST_GOOD_MS
         ? good
         : undefined
-    if (this.reads.get(key) === read) this.store(key, kept ?? usage, at, kept !== undefined || usage.status !== "ok")
+    this.store(key, kept ?? usage, at, kept !== undefined || usage.status !== "ok")
     return kept ?? usage
   }
 
   private readNative(capability: ProviderAccountCapability | undefined, provider: string, name: string): Promise<AccountUsage> {
     if (!capability) return Promise.resolve({ status: "unavailable", detail: `Native usage is unavailable for ${provider}` })
-    return capability.accountUsage(name).catch((error) => ({
+    return capability.accountUsage(name).catch(() => ({
       status: "error" as const,
-      detail: error instanceof Error ? error.message : String(error),
+      detail: "The provider could not report usage.",
     }))
   }
 
-  private forgetKey(key: string): void {
+  private expire(key: string): void {
+    this.generations.set(key, Symbol())
+    this.background.delete(key)
     this.cache.delete(key)
     this.reads.delete(key)
+  }
+
+  private forgetKey(key: string): void {
+    this.expire(key)
     this.lastGood.delete(key)
+    this.revisions.delete(key)
   }
 }
 
-/** Whether two readings show the same windows, so a background read that moved nothing tells no one. */
-function sameWindows(before: AccountUsage | undefined, after: Extract<AccountUsage, { status: "ok" }>): boolean {
-  if (before?.status !== "ok" || before.windows.length !== after.windows.length) return false
-  return before.windows.every((window, index) => {
-    const other = after.windows[index]!
-    return window.usedPercent === other.usedPercent && window.resetsAt === other.resetsAt && window.scope === other.scope
-  })
+function superseded(): AccountUsage {
+  return { status: "error", detail: "The account changed during the usage check." }
+}
+
+/** Age alone is quiet. Credits, overage, plan and scope can change without moving a percentage. */
+function sameReading(before: AccountUsage | undefined, after: AccountUsage): boolean {
+  if (before?.status !== "ok" || after.status !== "ok") return false
+  return JSON.stringify({ ...before, readAt: undefined }) === JSON.stringify({ ...after, readAt: undefined })
 }

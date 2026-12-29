@@ -164,3 +164,34 @@ minute falls on all of them; still compare runs taken at a similar load, with se
 Run Codex live with `--at 1`. OpenAI answers 429 once several Codex sessions run on one account in the same minute, and
 Codex waits that minute out: with eight sessions at once a turn's first call came after 45 s instead of 6. A turn that
 sits still for most of a minute and then goes on with all the others is that, not a late wake.
+
+## Choosing whether to recall a project decision
+
+Run the fixture separately with `npm run eval:orch-tools -- --set recall --dry-run`.
+It starts no harness. A scripted MCP client lists the ordinary tools and uses a fresh Thread store
+and folder lessons for each sample. The three questions ask for a dispatch code. One code changed,
+one exists only in a sibling project and one was never set. Neither the questions nor the startup
+listing contains a code. The fixture checks three successful traces and seven deliberate failures,
+including a lucky guess and a repeated lookup. This verifies the store, MCP path and grading.
+It provides no evidence of a model's tool choice, accuracy or speed.
+
+A person who explicitly opts in to real models for their run can use the existing sealed API key route.
+It requires the project variable `MAKO_EVAL_GEMINI_API_KEY` and the person's `MAKO_REAL_MODELS=1` opt-in.
+Agents never enable it. The recall set accepts only this harness and model, with normal routing,
+primer and lean listing. It reads no personal sign-ins.
+
+```sh
+npm run eval:orch-tools:live -- antigravity --model gemini-4-neon --set recall --samples 1 --out "$MAKO_THREAD_DATA_DIR"
+```
+
+One sample costs three turns. The default takes two per case and a third on disagreement.
+Each turn gets a new grant. The server counts recall calls and counts each after the first as extra.
+A pass requires one successful lookup, the current lesson for the updated code or a relevant lookup
+for a missing code (the project topic or an unfiltered read), and just the code or UNKNOWN in the
+assistant text, ignoring case and surrounding whitespace. A stale or sibling code in returned
+lessons or assistant text fails the turn. A failed sample or provider error fails the run.
+
+`results.jsonl` records per-sample scores, milliseconds to first lookup, lookup durations and elapsed
+turn time including driver setup and settling. The summary uses nearest-rank elapsed p50 and p95.
+With one to three samples these describe only the observed turns. Use a fresh output folder for each run.
+Run `npx tsx scripts/test-recall-eval.ts` to check refusal, chained skip, replay rejection and the scripted fixture.

@@ -269,11 +269,13 @@ try {
   const opened = await getMako().setCwd(status.cwd)
   const opening = Promise.withResolvers<typeof opened>()
   const setCwd = mock.method(getMako(), "setCwd", () => opening.promise)
+  const localOpens = [actions.openWorkspace(status.cwd), actions.openWorkspace(status.cwd)]
+  assert.equal(setCwd.mock.callCount(), 1, "simultaneous local focus effects share a bind too")
   const firstOpen = actions.openWorkspace(status.cwd, peer.session.id)
   const duplicate = actions.openWorkspace(status.cwd, peer.session.id)
   opening.resolve(opened)
-  await Promise.all([firstOpen, duplicate])
-  assert.equal(setCwd.mock.callCount(), 1, "bind one folder per simultaneous focus")
+  await Promise.all([...localOpens, firstOpen, duplicate])
+  assert.equal(setCwd.mock.callCount(), 2, "a remote owner sharing the path needs a separate bind")
   setCwd.mock.restore()
   const behind = Promise.withResolvers<typeof opened>()
   const switching = mock.method(getMako(), "setCwd", async (_path: string, id?: string) =>

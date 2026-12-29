@@ -12,7 +12,7 @@ export const section = {
   icon: LaptopIcon,
   keywords: ["sign in", "sign out", "log in", "mako account", "browsers", "cloud", "github", "google", "devices", "machine", "linux", "server", "add a machine", "mako-host", "join", "docker", "remove device", "online", "quiet", "mac"],
   rows: [
-    { title: "Devices", anchor: "devices", keywords: ["mac", "machine", "phone", "add a machine", "ssh"] },
+    { title: "Devices", anchor: "devices", keywords: ["mac", "machine", "phone", "add a machine", "ssh", "view screen", "screen sharing", "remote control"] },
     { title: "Trusted devices", anchor: "trusted-devices", keywords: ["pair", "verify", "device key", "grants"] },
     { title: "Offline reading", anchor: "read-while-this-computer-sleeps", keywords: ["messages", "reading copies", "recent", "seven days", "read while this computer sleeps", "server copies"] },
     { title: "Sync", keywords: ["cloud", "upload", "last 7 days", "backup"] },

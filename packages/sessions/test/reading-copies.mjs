@@ -6,7 +6,7 @@ import { join } from "node:path"
 import { test } from "node:test"
 import { versionChunks } from "@mako/protocol/records"
 import { copyFile, CopyHeaderSchema, parseCopy, readCopyHeader, ReadingCopies, ReceivedCopies } from "../dist/reading-copies.js"
-import { CopyReader, MemoryCopyStore } from "../dist/copy-reader.js"
+import { COPIES_KEPT, CopyReader, HeldCopy, MemoryCopyStore } from "../dist/copy-reader.js"
 import { ZstdFrames } from "../dist/zstd-frames.js"
 import { MemoryRemote } from "./memory-remote.mjs"
 
@@ -193,7 +193,7 @@ test("a capture is looked at alone and at once; captures while a look is under w
   }
 })
 
-test("copies at work share one budget: each waits its last copy's time, times the Sessions at work, over the share they take together", async () => {
+test("busy copies share the first refresh by size and later ones by measured CPU time", async () => {
   const folder = await mkdtemp(join(tmpdir(), "mako-reading-copies-share-"))
   try {
     const names = ["a", "b", "c", "d"]
@@ -201,46 +201,62 @@ test("copies at work share one budget: each waits its last copy's time, times th
     const stamps = Object.fromEntries(names.map((name) => [name, "n:1"]))
     const drawn = []
     let now = 7_000_000
-    // Each copy takes 300 ms, its view's decode most of it, as a Fin's long turn decoded whole does.
+    let cpu = 0
+    // Opening the first view costs 15 s. Each refresh takes 1 s but uses only 300 ms of CPU.
     const views = {
       view: async (path) => {
         const name = path.slice("/rail/".length, -".jsonl".length)
         drawn.push(name)
-        now += 300
+        const cold = name === "a" && stamps.a === "n:1"
+        now += cold ? 15_000 : 1_000
+        cpu += cold ? 15_000 : 300
         return sessionView(name, sessions[name])
       },
       stamp: (path) => stamps[path.slice("/rail/".length, -".jsonl".length)],
       translator: () => "t-1",
     }
     const remote = new MemoryRemote("gateway/d-1")
-    const copies = new ReadingCopies(folder, views, () => {}, { now: () => now, remote: () => remote })
+    const copies = new ReadingCopies(folder, views, () => {}, { now: () => now, cpuMs: () => cpu, remote: () => remote })
     const scope = { sessions: names.map((name) => ({ harness: "claude", nativeId: name, path: `/rail/${name}.jsonl`, thread: `t-${name}`, busy: true, tier: "now" })), paused: false }
     copies.scope(scope)
     copies.link({ id: "d-1", base: "https://cloud.test/v1/devices/d-1/records", authorization: "Bearer a" })
     await copies.settled()
     assert.deepEqual(drawn.splice(0), names)
 
-    // Every one changed 5 s later: past a second, and past what their size asks, but four at 300 ms a copy, over a
-    // twentieth of a core, is a copy each 24 s.
-    const wrote = now
-    now += 5_000
-    for (const name of names) {
-      sessions[name].push(turn(`${name}-2`))
-      stamps[name] = "n:2"
+    const changeAll = async (version) => {
+      for (const name of names) {
+        sessions[name].push(turn(`${name}-${version}`))
+        stamps[name] = `n:${version}`
+      }
+      copies.scope({ ...scope })
+      await copies.settled()
     }
+
+    // Four busy Sessions share the first refresh. Charging the cold decode again would stall "a" for 20 minutes.
+    const opened = now
+    now += 500
+    await changeAll(2)
+    assert.deepEqual(drawn, [], "even the first refresh shares the budget")
+    now = opened + 4_000
     copies.scope({ ...scope })
     await copies.settled()
-    assert.deepEqual(drawn, [], "four copies at work of 300 ms each wait longer than a second")
+    assert.deepEqual(drawn.splice(0), names, "every Session gets a first refresh")
+
+    // The four refreshes cost 300 ms each. At a twentieth of a core each waits 24 s.
+    const wrote = now
+    now += 5_000
+    await changeAll(3)
+    assert.deepEqual(drawn, [], "the measured refresh cost now governs all four")
     now = wrote + 24_500
     copies.scope({ ...scope })
     await copies.settled()
     assert.deepEqual(drawn.splice(0), names, "and go once the share allows")
 
     // Alone at work, the same copy goes after 6 s: a Session's pace is its own again once the others rest.
-    const alone = { sessions: [scope.sessions[0], ...scope.sessions.slice(1).map((session) => ({ ...session, busy: false, tier: "week" }))], paused: false }
+    const alone = { sessions: [scope.sessions[3], ...scope.sessions.slice(0, 3).map((session) => ({ ...session, busy: false, tier: "week" }))], paused: false }
     const wroteAlone = now
-    sessions.a.push(turn("a-3"))
-    stamps.a = "n:3"
+    sessions.d.push(turn("d-4"))
+    stamps.d = "n:4"
     now += 5_000
     copies.scope(alone)
     await copies.settled()
@@ -248,7 +264,7 @@ test("copies at work share one budget: each waits its last copy's time, times th
     now = wroteAlone + 6_500
     copies.scope({ ...alone })
     await copies.settled()
-    assert.deepEqual(drawn.splice(0), ["a"])
+    assert.deepEqual(drawn.splice(0), ["d"])
     copies.stop()
   } finally {
     await rm(folder, { recursive: true, force: true })
@@ -335,6 +351,8 @@ test("another device reads a copy as it stands: the newest version, a page at a 
     const owner = new ReadingCopies(join(folder, "studio"), views, () => {}, { now: () => ownerNow, remote: () => remote })
     const scope = { sessions: [{ harness: "claude", nativeId: "s-1", path: "/rail/s-1.jsonl", thread: "t-1", busy: true, tier: "now" }], paused: false }
     const link = { id: "https://cloud.test/v1/devices/studio/records", base: "https://cloud.test/v1/devices/studio/records", authorization: "Bearer b" }
+    const display = { session: crypto.randomUUID(), tag: "b".repeat(64) }
+    scope.sessions[0].display = display
     owner.scope(scope)
     owner.link(link)
     await owner.settled()
@@ -358,9 +376,51 @@ test("another device reads a copy as it stands: the newest version, a page at a 
     assert.deepEqual(remote.versions.map((each) => each.version.kind), ["replace", "replace"], "a copy is taken whole each time, never as an append")
     now += 9_000
     assert.equal((await reader.page(link, "claude", "s-1", undefined, 10)).total, 250, "within 10 s of the last read: as it was")
+    assert.deepEqual(JSON.parse(remote.versions.at(-1).version.detail).display, display)
+    assert.deepEqual(newest.header.display, display)
+    const before = pulls
+    const both = await Promise.all([1, 2].map(() => reader.page(link, "claude", "s-1", undefined, 10, newest.through + 1)))
+    assert.deepEqual(both.map(page => page.total), [251, 251])
+    assert.equal(pulls, before + 1)
+    assert.ok(both[0].through > newest.through)
+    await reader.page(link, "claude", "s-1", undefined, 10, both[0].through)
+    assert.equal(pulls, before + 1, "a repeated notice uses the same copy")
     now += 1_000
     assert.equal((await reader.page(link, "claude", "s-1", undefined, 10)).total, 251, "then the newest")
     assert.equal(await reader.page(link, "claude", "nobody", undefined, 10), null)
+
+    // An old demand was already on the wire when a newer version committed.
+    remote.answersHead = true
+    const arrived = Promise.withResolvers()
+    const release = Promise.withResolvers()
+    const head = remote.head.bind(remote)
+    let heads = 0
+    remote.head = async (...args) => {
+      heads++
+      const held = await head(...args)
+      if (heads === 1) {
+        arrived.resolve()
+        await release.promise
+      }
+      return held
+    }
+    now += 10_000
+    const inFlight = reader.page(link, "claude", "s-1", undefined, 10)
+    await arrived.promise
+    entries.push(turn(251))
+    stamp = "n:3"
+    ownerNow += 10_000
+    owner.scope(scope)
+    await owner.settled()
+    const demand = minimum => reader.page(link, "claude", "s-1", undefined, 10, minimum)
+    const waiting = [demand(3), demand(3)]
+    release.resolve()
+    assert.equal((await inFlight).through, 2)
+    assert.deepEqual((await Promise.all(waiting)).map(page => page.through), [3, 3])
+    assert.equal(heads, 2, "one shared trailing head")
+    remote.head = async () => { heads++; throw new Error("offline") }
+    assert.deepEqual((await Promise.all([demand(4), demand(4)])).map(page => page.through), [3, 3])
+    assert.equal(heads, 3, "a kept result does not retry")
     owner.stop()
     reader.close()
   } finally {
@@ -386,6 +446,258 @@ function watched(remote) {
   })
   return { proxy, asked }
 }
+
+test("an eviction while a newer page downloads cannot strand the shared prefix offline", async () => {
+  const store = new MemoryCopyStore()
+  const bodies = new Map()
+  const makeHead = (nativeId, through, total) => {
+    const chunks = []
+    let size = 0
+    const add = value => {
+      const body = Buffer.from(JSON.stringify(value) + "\n")
+      const hash = createHash("sha256").update(body).digest("hex")
+      bodies.set(hash, { hash, body, codec: 0, size: body.length })
+      chunks.push(hash)
+      size += body.length
+    }
+    add({ copy: 1, harness: "claude", nativeId, translator: "t", total, stamp: String(through), at: through })
+    for (let i = 0; i < total; i++) add({ id: String(i), type: "text", text: (i < 9 ? "a" : String(through)).repeat(60_000) })
+    return { through, units: [{ key: "session.copy", versions: [{ kind: "replace", size: total ? size : 64 * 1024 * 1024, chunks: chunks.join("") }] }] }
+  }
+  const started = Promise.withResolvers()
+  const resume = Promise.withResolvers()
+  const large = makeHead("large", 1, 0)
+  let head = makeHead("session", 2, 19)
+  const remote = {
+    head: async (_provider, name) => name === "large" ? large : head,
+    readChunks: async hashes => hashes.map(hash => bodies.get(hash)),
+  }
+  const create = () => new CopyReader({ store, remote: () => remote, decode: frame => frame })
+  const reader = create()
+  const open = () => reader.open("studio", "claude", "session", { fresh: true })
+  await (await open()).fill()
+  head = makeHead("session", 3, 19)
+  const read = remote.readChunks
+  remote.readChunks = async hashes => {
+    remote.readChunks = read
+    started.resolve()
+    await resume.promise
+    return read(hashes)
+  }
+  const pending = open()
+  await started.promise
+  await reader.open("studio", "claude", "large")
+  assert.equal((await store.manifests()).length, 1)
+  resume.resolve()
+  const next = await pending
+  await next.fill()
+  assert.ok(next.whole)
+  assert.equal((await store.chunks(versionChunks(next.manifest))).size, 20)
+  remote.head = remote.readChunks = async () => { throw new Error("offline") }
+  const restarted = await create().open("studio", "claude", "session")
+  assert.deepEqual(await restarted.read(), await next.read())
+})
+
+function restoreFixture(firstSize, now = () => 1) {
+  const store = new MemoryCopyStore()
+  const bodies = new Map()
+  const chunk = value => {
+    const body = Buffer.from(JSON.stringify(value) + "\n")
+    const hash = createHash("sha256").update(body).digest("hex")
+    bodies.set(hash, { hash, body, codec: 0, size: body.length })
+    return hash
+  }
+  const shared = chunk(turn(1))
+  const remote = {
+    head: async (_provider, nativeId) => {
+      const header = chunk({ copy: 1, harness: "claude", nativeId, translator: "t", total: 1, stamp: "one", at: 1 })
+      const chunks = header + (nativeId === "other" ? chunk(turn(2)) : shared)
+      const size = nativeId === "second" ? 64 * 1024 * 1024 : nativeId === "first" ? firstSize : 5000
+      return { through: 1, units: [{ key: "session.copy", versions: [{ kind: "replace", size, chunks }] }] }
+    },
+    readChunks: async hashes => hashes.map(hash => bodies.get(hash)),
+  }
+  const create = () => new CopyReader({ store, now, remote: () => remote, decode: frame => frame, digest: async body => createHash("sha256").update(body).digest("hex") })
+  return { store, remote, create }
+}
+
+test("a queued scan cannot take offline space from a later open", async () => {
+  const { store, create } = restoreFixture(64 * 1024 * 1024)
+  const reader = create()
+  const started = Promise.withResolvers()
+  const resume = Promise.withResolvers()
+  const keep = store.keepManifest.bind(store)
+  store.keepManifest = async (...args) => {
+    store.keepManifest = keep
+    started.resolve()
+    await resume.promise
+    await keep(...args)
+  }
+  const first = reader.open("studio", "claude", "first")
+  await started.promise
+  const scan = reader.scan("studio", "claude", "second")
+  const last = reader.open("studio", "claude", "other")
+  // Let the in-memory scan and open both queue behind the first save.
+  await new Promise(resolve => setImmediate(resolve))
+  resume.resolve()
+  await Promise.all([first, scan, last])
+  assert.deepEqual((await store.manifests()).map(([key]) => key), ["studio\nclaude\nother"])
+})
+
+async function interleavedRestore(firstSize, { scanDuringRestore = false } = {}) {
+  let clock = 1
+  const { store, remote, create } = restoreFixture(firstSize, () => clock)
+  const reader = create()
+  const open = name => reader.open("studio", "claude", name, { fresh: true })
+  await open("first")
+  await open("second")
+  const started = Promise.withResolvers()
+  const resume = Promise.withResolvers()
+  const keep = store.keepChunks.bind(store)
+  store.keepChunks = async chunks => {
+    store.keepChunks = keep
+    await keep(chunks)
+    started.resolve()
+    await resume.promise
+  }
+  const restoring = open("first")
+  await started.promise
+  const scan = scanDuringRestore ? reader.scan("studio", "claude", "first") : undefined
+  // Let the scan read its head and wait on the save of the same Session.
+  if (scan) {
+    await new Promise(resolve => setImmediate(resolve))
+    clock++
+  }
+  // All other operations, including hashing, complete within this turn.
+  const other = await Promise.race([open("other"), new Promise(resolve => setImmediate(resolve))])
+  resume.resolve()
+  assert.ok(other, "the unrelated open waited behind the restore")
+  assert.deepEqual((await other.read()).entries, [turn(2)])
+  await Promise.all([restoring, scan])
+  remote.head = remote.readChunks = async () => { throw new Error("offline") }
+  return { store, restart: name => create().open("studio", "claude", name) }
+}
+
+test("a late restoration cannot displace the more recent open offline, even when clocks tie", async () => {
+  const { store, restart } = await interleavedRestore(64 * 1024 * 1024)
+  assert.deepEqual((await store.manifests()).map(([key]) => key), ["studio\nclaude\nother"])
+  assert.deepEqual((await (await restart("other")).read()).entries, [turn(2)])
+})
+
+test("a scan waiting for its own restore cannot evict a later open offline", async () => {
+  const { restart } = await interleavedRestore(64 * 1024 * 1024, { scanDuringRestore: true })
+  assert.deepEqual((await (await restart("other")).read()).entries, [turn(2)])
+})
+
+test("a delayed scan keeps the timestamp of its head for offline retention", async () => {
+  const { store } = await interleavedRestore(5000, { scanDuringRestore: true })
+  assert.equal((await store.manifest("studio\nclaude\nfirst")).readAt, 1)
+  assert.equal((await store.manifest("studio\nclaude\nother")).readAt, 2)
+})
+
+test("an unrelated open can evict shared chunks during a restore without breaking offline restart", async () => {
+  const { restart } = await interleavedRestore(5000)
+  assert.deepEqual((await (await restart("first")).read()).entries, [turn(1)])
+  assert.deepEqual((await (await restart("other")).read()).entries, [turn(2)])
+})
+
+test("a late background check cannot replace a demanded copy, even when the check loses its link", async () => {
+  for (const outcome of ["old", "offline", "missing"]) {
+    const store = new MemoryCopyStore()
+    const bodies = new Map()
+    const head = through => {
+      const header = { copy: 1, harness: "claude", nativeId: "session", translator: "t", total: 1, stamp: String(through), at: through }
+      const body = Buffer.from(JSON.stringify(header) + "\n" + JSON.stringify(turn(through)) + "\n")
+      const hash = createHash("sha256").update(body).digest("hex")
+      bodies.set(hash, { hash, body, codec: 0, size: body.length })
+      return { through, units: [{ key: "session.copy", versions: [{ kind: "replace", size: body.length, chunks: hash }] }] }
+    }
+    const stale = head(2)
+    await store.keepChunks(new Map([...bodies].map(([hash, chunk]) => [hash, chunk.body])))
+    const delayed = Promise.withResolvers()
+    const remote = { head: async () => head(1), readChunks: async hashes => hashes.map(hash => bodies.get(hash)) }
+    const changed = []
+    const reader = () => new CopyReader({ store, remote: () => remote, decode: frame => frame, changed: () => changed.push(true) })
+    const open = (from, how) => from.open("studio", "claude", "session", how)
+    const first = await open(reader())
+    remote.head = () => delayed.promise
+    const current = reader()
+    assert.equal((await open(current)).manifest.through, 1)
+    remote.head = async () => head(3)
+    assert.equal((await open(current, { minimum: 3 })).manifest.through, 3)
+    if (outcome === "offline") delayed.reject(new Error("offline"))
+    else delayed.resolve(outcome === "old" ? stale : null)
+    await new Promise(resolve => setImmediate(resolve))
+    assert.equal((await open(current)).manifest.through, 3)
+    assert.equal(current.reads()[0].through, 3)
+    assert.equal((await store.manifests())[0][1].through, 3)
+    assert.deepEqual(changed, [])
+    assert.equal((await store.chunks(versionChunks(first.manifest))).size, 1, "replacement cannot retire bytes shared with other readers")
+
+    const [[key, manifest]] = await store.manifests()
+    await store.forget([key], versionChunks(manifest))
+    remote.head = remote.readChunks = async () => { throw new Error("offline") }
+    await open(current, { fresh: true })
+    const reopened = await open(reader(), { fresh: true })
+    assert.deepEqual((await reopened.read()).entries, [turn(3)], "same head restores the evicted bytes before publishing its manifest")
+  }
+})
+
+test("opening Sessions in the same millisecond respects both cache bounds and keeps the newest", async () => {
+  const store = new MemoryCopyStore()
+  let heads = 0
+  const remote = {
+    head: async (_harness, nativeId) => {
+      heads++
+      const body = Buffer.from(JSON.stringify({ copy: 1, harness: "claude", nativeId, translator: "t", stamp: "1", at: 1, total: 0 }) + "\n")
+      const hash = createHash("sha256").update(body).digest("hex")
+      await store.keepChunks(new Map([[hash, body]]))
+      return { through: 1, units: [{ key: "session.copy", versions: [{ kind: "replace", size: body.length, chunks: hash }] }] }
+    },
+  }
+  const reader = new CopyReader({ store, remote: () => remote, decode: frame => frame, now: () => 1 })
+  const open = index => reader.open("studio", "claude", String(index))
+  for (let index = 0; index <= COPIES_KEPT; index++) await open(index)
+  assert.equal((await store.manifests()).length, COPIES_KEPT)
+  const before = heads
+  for (let index = COPIES_KEPT; index > COPIES_KEPT - 3; index--) await open(index)
+  assert.equal(heads, before, "three most recent views held")
+  await open(0)
+  assert.equal(heads, before + 1, "the oldest view must ask again")
+})
+
+test("paging back after a disconnect joins split characters and keeps the newest duplicate ID", async () => {
+  const entries = ["old", "🌊", "middle", "new"].map((text, n) => ({ id: n === 3 ? "0" : String(n), type: "text", text: text + "x".repeat(512 * 1024) }))
+  const header = { copy: 1, harness: "claude", nativeId: "s-1", translator: "t-1", stamp: "1", at: 1, total: entries.length }
+  const line = n => Buffer.from(JSON.stringify(entries[n]))
+  const split = line(1).indexOf("🌊") + 1
+  for (const ending of ["", "\n"]) {
+    const bodies = [
+      Buffer.from(JSON.stringify(header) + "\n"), line(0),
+      Buffer.concat([Buffer.from("\n"), line(1).subarray(0, split)]),
+      line(1).subarray(split, split + 1), line(1).subarray(split + 1),
+      Buffer.concat([Buffer.from("\n"), line(2), Buffer.from("\n")]), Buffer.concat([line(3), Buffer.from(ending)]),
+    ]
+    const chunks = new Map(bodies.map(body => [createHash("sha256").update(body).digest("hex"), body]))
+    const manifest = { chunks: [...chunks.keys()].join(""), size: bodies.reduce((sum, body) => sum + body.length, 0) }
+    let offline = false
+    const copy = new HeldCopy(manifest, async hashes => {
+      if (offline) throw new Error("offline")
+      return { chunks: new Map(hashes.map(hash => [hash, chunks.get(hash)])), fetched: hashes.length, bytes: 0 }
+    }, () => {})
+    assert.deepEqual((await copy.page(undefined, 2)).entries, entries.slice(2))
+    assert.equal(copy.whole, false)
+    offline = true
+    await assert.rejects(copy.page(2, 2), /offline/)
+    assert.deepEqual(await copy.entry("0"), entries[3])
+    offline = false
+    const [older] = await Promise.all([copy.page(2, 2), copy.fill()])
+    assert.deepEqual(older.entries, entries.slice(0, 2))
+    assert.deepEqual((await copy.read()).entries, entries)
+    assert.deepEqual(await copy.entry("1"), entries[1])
+    assert.deepEqual(await copy.entry("0"), entries[3])
+  }
+})
 
 test("every device reads a copy the same way: its current versions at once, the newest page from a few chunks at the end, earlier pages and entries by ID as asked, and what it read kept for when the account's out of reach", async () => {
   const folder = await mkdtemp(join(tmpdir(), "mako-copy-reader-"))
@@ -443,22 +755,44 @@ test("every device reads a copy the same way: its current versions at once, the 
     assert.equal(await phone.open("d-studio", "claude", "s-1"), copy, "unchanged, the copy already held")
     assert.deepEqual([asked.head, asked.hashes], [2, hashes])
 
+    // A larger Session evicted this saved copy while the window held it. If the same
+    // head reinstates only the manifest, the next refresh can leave all shared bytes missing.
+    const [[savedKey]] = await store.manifests()
+    await store.forget([savedKey], versionChunks(copy.manifest))
+    assert.equal(await phone.open("d-studio", "claude", "s-1", { fresh: true }), copy)
+    assert.equal(asked.hashes, hashes)
+
     // Its next turn: a new version, read from the chunks it doesn't have yet.
     entries.push(turn(1000))
     stamp = "n:2"
     now += 10_000
     owner.scope(scope)
     await owner.settled()
+    const load = store.chunks.bind(store)
+    const lookedUp = []
+    store.chunks = hashes => {
+      lookedUp.push(...hashes)
+      return load(hashes)
+    }
     const next = await phone.open("d-studio", "claude", "s-1")
     assert.notEqual(next, copy)
     assert.equal((await next.page(undefined, 1)).entries[0].id, "e-1000")
     assert.equal(copy.total, 1000, "the version paged through stays as it was")
+    assert.equal(next.whole, false, "opening the newest page leaves earlier lines to the fill")
+    await next.fill()
+    assert.deepEqual((await next.read()).entries, entries)
+    assert.deepEqual((await copy.read()).entries, whole.entries)
+    const previous = versionChunks(copy.manifest)
+    const unchanged = versionChunks(next.manifest).filter((hash, index) => previous[index] === hash)
+    assert.ok(unchanged.length > copy.tailChunks)
+    assert.equal(lookedUp.filter(hash => unchanged.includes(hash)).length, 0, "unchanged chunks already held never cross storage again")
 
     // The account out of reach: a reader that's never read it opens what this one kept, as it was last read.
     asked.down = true
     const offline = await reader().open("d-studio", "claude", "s-1")
     assert.equal((await offline.page(undefined, 1)).entries[0].id, "e-1000")
     assert.equal(offline.manifest.through, next.manifest.through)
+    assert.deepEqual((await offline.read()).entries, entries, "all shared chunks survived eviction, refresh and offline restart")
     asked.down = false
 
     // A chunk that isn't what its hash says is refused, never kept or drawn.
@@ -1120,4 +1454,115 @@ test("an unindexed display store resumes on the current link and pushes a reused
     copies.stop()
     await rm(root, { recursive: true, force: true })
   }
+})
+
+test("a continued view skips only the immutable entries still in the same copy", async () => {
+  const { ViewCache, hiddenView } = await import("../dist/view-cache.js")
+  const folder = await mkdtemp(join(tmpdir(), "mako-copy-prefix-"))
+  const cache = new ViewCache(join(folder, "views"), () => "t-1")
+  const { ref } = sessionView("active", [])
+  const file = copyFile(folder, ref.harness, ref.nativeId)
+  const entries = Array.from({ length: 151 }, (_, index) => turn(index))
+  const remote = new MemoryRemote("copies")
+  const slices = []
+  let now = 1_000_000
+  let version = 1
+  let redaction = null
+  const stamp = () => ({ bytes: version, mtimeMs: version })
+  const resume = () => ({ byte: 0, entry: entries.length - 1, seal: { identity: "", from: 0, to: 0, sha256: "" } })
+  const copies = new ReadingCopies(folder, {
+    stamp: () => String(version), translator: () => "t-1",
+    view: async () => {
+      const snapshot = await cache.view(ref.path, stamp())
+      const current = hiddenView(snapshot, redaction)
+      return { ref, release: snapshot.retain(), view: {
+        total: current.total, translator: current.translator, copyPrefix: current.copyPrefix,
+        json: async (start, end, frames) => {
+          slices.push(start)
+          return current.json(start, end, frames)
+        },
+      } }
+    },
+  }, () => {}, { now: () => now, cpuMs: () => 0, remote: () => remote })
+  const frames = new ZstdFrames()
+  const check = async (start) => {
+    await copies.settled()
+    assert.equal(slices.splice(0)[0], start)
+    const reader = new CopyReader({ remote: () => remote, store: new MemoryCopyStore(), decode: (frame) => frames.decompress(frame) })
+    const got = await (await reader.open("device", ref.harness, ref.nativeId)).read()
+    assert.deepEqual(got.entries, entries)
+  }
+  const grow = async (start) => {
+    version++
+    now += 2000
+    entries.push(turn(entries.length))
+    assert.ok(await cache.continued(ref.path, stamp(), async (from) => ({ ref, entries: entries.slice(from.entry), resume: resume() })))
+    copies.changed(ref.harness, ref.nativeId)
+    await check(start)
+  }
+  try {
+    await cache.write(ref.path, stamp(), { ref, entries, resume: resume() }, 50)
+    copies.scope({ sessions: [{ ...ref, thread: "t", busy: true, tier: "now" }], paused: false })
+    copies.link({ id: remote.id, base: "https://example.com", authorization: "fixture" })
+    await check(0)
+    await grow(150)
+    await grow(151)
+    await truncate(file, 100)
+    await grow(0)
+    redaction = { hideJson: () => undefined }
+    await grow(0)
+    redaction = null
+    await grow(0)
+    await grow(151)
+    version++
+    now += 2000
+    entries[0] = turn("replaced")
+    await cache.write(ref.path, stamp(), { ref, entries, resume: resume() }, 50)
+    copies.changed(ref.harness, ref.nativeId)
+    await check(0)
+  } finally {
+    copies.stop()
+    frames.close()
+    cache.close()
+    await rm(folder, { recursive: true, force: true })
+  }
+})
+
+test("a new placement redraws unchanged tagged records on the same path even across restart or an outstanding view", async t => {
+  const folder = await mkdtemp(join(tmpdir(), "copy-placement-"))
+  t.after(() => rm(folder, { recursive: true, force: true }))
+  const remote = new MemoryRemote("gateway/studio")
+  const link = { id: "studio", base: "https://cloud.test/v1/devices/studio/records", authorization: "Bearer b" }
+  const entered = Promise.withResolvers(), finish = Promise.withResolvers()
+  let delay = false
+  const views = { stamp: () => "same", translator: () => "t-1", view: async () => {
+    if (delay) {
+      entered.resolve()
+      await finish.promise
+    }
+    return sessionView("s", [turn(1)])
+  } }
+  const open = () => new ReadingCopies(folder, views, () => {}, { remote: () => remote })
+  const session = crypto.randomUUID()
+  const scope = (letter) => ({ paused: false, sessions: [{ harness: "claude", nativeId: "s", path: "/rail/s.jsonl", thread: "t", busy: true, tier: "now",
+    display: { session, tag: letter.repeat(64) } }] })
+  let copies = open()
+  t.after(() => copies.stop())
+  copies.scope(scope("a"))
+  copies.link(link)
+  await copies.settled()
+  copies.scope(scope("b"))
+  await copies.settled()
+  copies.stop()
+  copies = open()
+  copies.scope(scope("c"))
+  copies.link(link)
+  await copies.settled()
+  delay = true
+  copies.scope(scope("d"))
+  await entered.promise
+  copies.scope(scope("e"))
+  finish.resolve()
+  await copies.settled()
+  assert.deepEqual(remote.versions.map(each => JSON.parse(each.version.detail).display.tag[0]), ["a", "b", "c", "e"])
 })

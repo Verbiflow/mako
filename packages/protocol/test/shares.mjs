@@ -75,3 +75,12 @@ describe("a shared Thread on the wire", () => {
     assert.ok(SharedThreadSchema.safeParse({ title: "Fix the login", harness: "codex", conversation: "c-1", createdAt: new Date().toISOString(), artifacts: [], asleep: false }).success)
   })
 })
+
+test("one output requires its receipt, named readers and an expiry", () => {
+  const output = { series: "a".repeat(64), occurrence: "run", revision: 2, sha256: "b".repeat(64), bytes: 10, file: "report.html", name: "Report", at: 10 }
+  const start = { output, audience: { kind: "emails", emails: ["reader@example.com"] }, expiresAt: "2030-01-01T00:00:00Z" }
+  assert.deepEqual(ShareStartSchema.parse(start), start)
+  for (const change of [{ conversation: "c" }, { audience: { kind: "link" } }, { expiresAt: undefined }, { output: { ...output, sha256: undefined } }]) {
+    assert.equal(ShareStartSchema.safeParse({ ...start, ...change }).success, false)
+  }
+})
