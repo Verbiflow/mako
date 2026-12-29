@@ -852,8 +852,10 @@ New suggestions wait for a fresh review.
 
 Marking selected Threads Done dismisses unchecked suggestions until the corresponding work changes.
 Later, Dismiss and Keep open affect only checked Threads. Undo reopens confirmed approvals. The desk
-shows the local cleanup result when available. Refresh reads the result again without repeating
-the decision. Free space readings describe the whole volume, including concurrent writes.
+shows local worktree and scratch results separately when available. Undo cannot restore removed scratch files. Refresh reads the result again without repeating
+the decision. An offline device checks local files after it reconnects. If the owner did not confirm a
+decision, Review unconfirmed keeps the remaining choices and sends nothing until another explicit action.
+Free space readings describe the whole volume, including concurrent writes.
 
 A person's Done lets each device retire a verified checkout as described in [Storage](storage.md). The rail can show historical savings from older builds. Work that starts in a Done Thread ends its Done
 (`doneEndsAtWork`): its status clears, not back to the one before, so it reads as at work on every surface. It's heard

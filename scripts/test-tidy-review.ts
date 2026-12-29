@@ -35,6 +35,8 @@ try {
   const result = await reviewTidy([picked, picked, offline, { ...stale, id: randomUUID() }], "approve", [skipped])
   assert.equal(result.confirmed, 1)
   assert.equal(result.unconfirmed, 2)
+  assert.ok(result.unconfirmedIds.has(offline.id))
+  assert.ok(!result.unconfirmedIds.has(picked.id))
   assert.equal(await result.undo?.(), 1)
   assert.deepEqual(calls, ["approve " + picked.thread, "approve " + offline.thread, "dismiss " + skipped.thread, "undo " + picked.thread])
 } finally {

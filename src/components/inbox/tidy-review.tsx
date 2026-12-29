@@ -19,7 +19,8 @@ export interface ReviewRow extends TidyProposal {
 
 type Decision = Parameters<typeof reviewTidy>[1]
 type Result = Awaited<ReturnType<typeof reviewTidy>>
-type Preview = Map<string, DonePreview>
+type Item = Pick<DonePreview, "eligible" | "reason" | "allocatedBytes" | "receipt">
+type Preview = ReadonlyMap<string, DonePreview & { scratch?: Item }>
 interface Props {
   rows: ReviewRow[]
   decide: typeof reviewTidy
@@ -75,9 +76,15 @@ function Review({ rows, decide, preview }: Props) {
   const [reading, setReading] = useState<{ rows: ReviewRow[]; data: Preview | null }>()
   const [revision, setRevision] = useState(0)
   const subjects = result?.selected ?? shown
+  const unresolved = rows.filter(row => result?.reply.unconfirmedIds.has(row.id))
+  function reviewUnconfirmed() {
+    setShown(unresolved)
+    anchor.current = undefined
+    setResult(undefined)
+  }
   const data = reading?.rows === subjects ? reading.data : undefined
   useEffect(() => {
-    if (!preview || (result && result.action !== "approve")) return
+    if (!preview || !subjects.length || (result && result.action !== "approve")) return
     let active = true
     void preview(subjects.map(row => row.thread)).then(
       value => { if (active) setReading({ rows: subjects, data: value }) },
@@ -95,7 +102,8 @@ function Review({ rows, decide, preview }: Props) {
     setBusy(true)
     try {
       const reply = await decide(checked, action, action === "approve" ? unchecked : [])
-      setResult({ action, reply, selected: checked, at })
+      const selected = checked.filter(row => !reply.unconfirmedIds.has(row.id))
+      setResult({ action, reply, selected, at })
     } catch {
       setMessage("Couldn’t confirm the decision. Check the Threads before trying again.")
     } finally {
@@ -111,7 +119,7 @@ function Review({ rows, decide, preview }: Props) {
         <DialogClose asChild><IconAction label="Close review"><XIcon /></IconAction></DialogClose>
       </header>
       {result ? (
-        <Outcome {...result} data={data} refresh={preview ? refresh : null} />
+        <Outcome {...result} failed={shown.filter(row => result.reply.unconfirmedIds.has(row.id))} review={unresolved.length ? reviewUnconfirmed : undefined} data={data} refresh={preview ? refresh : null} />
       ) : (
         <>
           <div className="flex items-center gap-2 px-5 pb-2">
@@ -141,12 +149,13 @@ function Review({ rows, decide, preview }: Props) {
                         <span className="block truncate text-ui font-medium group-open:whitespace-normal group-open:wrap-anywhere">{row.title}</span>
                         <span className="block truncate text-label text-muted-foreground group-open:whitespace-normal">{reason ?? row.reason}</span>
                       </span>
-                      {detail?.eligible === false ? <ShieldIcon aria-label="Protected or unverified files" className="size-3.5 shrink-0 text-muted-foreground" /> : null}
+                      {detail?.eligible === false || detail?.scratch?.eligible === false ? <ShieldIcon aria-label="Protected or unverified files" className="size-3.5 shrink-0 text-muted-foreground" /> : null}
                       <ChevronDownIcon className="size-3.5 shrink-0 text-faint group-open:rotate-180" />
                     </summary>
                     <div className="space-y-1 pt-1 text-label wrap-anywhere text-muted-foreground">
                       <p>{[row.project, row.device, `Last active ${whenAgo(row.activity)}`].filter(Boolean).join(" · ")}</p>
-                      {detail ? <p>{detail.reason} {detail.allocatedBytes != null ? `${formatBytes(detail.allocatedBytes)} allocated.` : null}</p> : null}
+                      {detail ? <ItemPreview label="Worktree" item={detail} /> : null}
+                      {detail?.scratch ? <ItemPreview label="Scratch" item={detail.scratch} /> : null}
                     </div>
                   </details>
                 </div>
@@ -157,7 +166,7 @@ function Review({ rows, decide, preview }: Props) {
             {message ? <p role="alert" className="text-attention">{message}</p> : null}
             {added || stale.size ? <div role="status">Suggestions changed. <Action disabled={busy} tone="tonal" onClick={() => setShown(rows)}>Review updates</Action></div> : null}
             {preview && !data ? <p role="status">{data === null ? <>Couldn’t check local files. {refresh}</> : "Checking local files…"}</p> : null}
-            <p>Done lets each device remove worktrees verified against saved commits. Local changes and private files stay. Undo reopens Threads. Mako restores removed worktrees on next use.</p>
+            <p>Done lets each device remove verified worktrees and disposable scratch files. Local changes stay. Undo reopens Threads and worktrees return on next use. Deleted scratch files can’t be restored.</p>
             {unchecked.length ? <p>Marking Done dismisses {unchecked.length} unchecked suggestion{unchecked.length === 1 ? "" : "s"} until the work changes.</p> : null}
             <div className="flex flex-wrap items-center gap-1 [&_button]:pointer-coarse:min-h-11">
               <Action disabled={disabled} title="Suggest again in a day" onClick={() => void submit("later", Date.now())}>Later</Action>
@@ -174,7 +183,25 @@ function Review({ rows, decide, preview }: Props) {
   )
 }
 
-function Outcome({ action, reply, selected, at, data, refresh }: {
+function ItemPreview({ label, item }: { label: string; item: Item }) {
+  return <p>{label} · {item.reason} {item.allocatedBytes != null ? `${formatBytes(item.allocatedBytes)} allocated.` : null}</p>
+}
+
+function CleanupResult({ label, item, at }: { label: string; item?: Item; at: number }) {
+  const receipt = item?.receipt && item.receipt.at >= at ? item.receipt : undefined
+  return (
+    <>
+      <p>{label} · {receipt?.reason ?? "Waiting for cleanup results"}</p>
+      {receipt?.freeBefore != null && receipt.freeAfter != null ? (
+        <p>Volume free space · {formatBytes(receipt.freeBefore)} → {formatBytes(receipt.freeAfter)}</p>
+      ) : null}
+    </>
+  )
+}
+
+function Outcome({ action, reply, selected, at, data, refresh, failed, review }: {
+  failed: ReviewRow[]
+  review?: () => void
   action: Decision
   reply: Result
   selected: ReviewRow[]
@@ -191,19 +218,26 @@ function Outcome({ action, reply, selected, at, data, refresh }: {
   return (
     <div className="space-y-3 px-5 py-4 text-label text-muted-foreground">
       <p ref={summaryRef} tabIndex={-1} role="status" className="text-ui text-foreground outline-none">{confirmed} Thread{confirmed === 1 ? "" : "s"} {summary}</p>
-      {unconfirmed ? <p>{unconfirmed} {unconfirmed === 1 ? "decision" : "decisions"} unconfirmed. Check the Threads before taking another action.</p> : null}
+      {cleanup ? <p>Offline devices check their files when they reconnect.</p> : null}
       {cleanup ? selected.map(row => {
-        const latest = data?.get(row.thread)?.receipt
-        const receipt = latest && latest.at >= at ? latest : undefined
-        return <div key={row.id}>
-          <p className="truncate font-medium text-foreground">{row.title}</p>
-          <p>{refresh ? "This device" : row.device} · {receipt ? receipt.reason : (refresh ? "Cleanup unconfirmed" : "Check cleanup on the owning device")}</p>
-          {receipt?.freeBefore != null && receipt.freeAfter != null ? (
-            <p>Free space on the volume changed from {formatBytes(receipt.freeBefore)} to {formatBytes(receipt.freeAfter)}.</p>
-          ) : null}
-        </div>
+        const detail = data?.get(row.thread)
+        return (
+          <div key={row.id}>
+            <p className="truncate font-medium text-foreground">{row.title} · {refresh ? "This device" : row.device}</p>
+            {refresh ? <CleanupResult label="Worktree" item={detail} at={at} /> : <p>Check cleanup on the owning device.</p>}
+            {detail?.scratch ? <CleanupResult label="Scratch" item={detail.scratch} at={at} /> : null}
+          </div>
+        )
       }) : null}
       {cleanup && data === null ? <p>Couldn’t read cleanup results.</p> : null}
+      {unconfirmed ? (
+        <div className="space-y-1">
+          <p className="text-attention">{unconfirmed} {unconfirmed === 1 ? "decision" : "decisions"} unconfirmed by the owner</p>
+          {failed.map(row => <p key={row.id} className="wrap-anywhere">{row.title} · {row.device}</p>)}
+          <p>Nothing will be sent again automatically.</p>
+          {review ? <Action tone="tonal" onClick={review}>Review unconfirmed</Action> : null}
+        </div>
+      ) : null}
       {undo ? <p role="status">{undo}</p> : null}
       <div className="flex flex-wrap items-center gap-2">
         {reply.undo && !undo ? <Action tone="tonal" onClick={async () => {
