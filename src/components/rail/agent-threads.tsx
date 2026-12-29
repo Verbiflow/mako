@@ -136,7 +136,7 @@ import { FirstProject } from "@/components/rail/first-project"
 import { FolderDrop } from "@/components/shell/folder-drop"
 import { openProjectPalette } from "@/state/open-project"
 import { CustomizeItems, RailTop } from "@/components/rail/rail-top"
-import { useInboxView } from "@/state/inbox"
+import { standalonePage, useInboxView } from "@/state/inbox-view"
 import { archivedLive, archivedThread, useThreadArchives } from "@/state/thread-lifecycle"
 import { RailSkeleton } from "@/components/rail/rail-activity"
 import { ProjectAvatar } from "@/components/rail/rail-avatars"
@@ -807,7 +807,7 @@ export function AgentThreads() {
     [folders, listed, resting, held, recent, sections, settledKeys, threadPages, showSettled, pages, collapsed, hiddenProjects, showAllPinned, showAllFolders, showHidden, apexPlaces]
   )
   useRowFlip(scroller, `${grouping}:${searchActive}`, rowOrder)
-  const inboxOpen = useInboxView((state) => state.open || state.automations || state.pulls)
+  const inboxOpen = useInboxView(standalonePage)
   const quietPinned = held
   const shownPinned = showAllPinned
     ? quietPinned

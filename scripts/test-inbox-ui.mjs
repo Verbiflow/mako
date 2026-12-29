@@ -254,6 +254,7 @@ async function checkWindow() {
   await until(`document.querySelector('[data-inbox]') !== null`, "Cmd+Shift+U opens the Inbox")
   await until(`document.activeElement?.matches('[data-inbox-item]')`, "the first item focused")
   assert.equal(await evaluate(`document.querySelector('[data-rail-top-row="inbox"]').getAttribute('aria-current')`), "page", "the Inbox row is the open one")
+  assert.equal(await evaluate("document.querySelector('[data-workbench]').offsetWidth"), 0, "Inbox replaces the workbench")
   const items = await evaluate(`[...document.querySelectorAll('[data-inbox-section="needs"] [data-inbox-item]')].map((node) => ({ key: node.dataset.inboxItem, kind: node.dataset.inboxKind, fin: node.dataset.fin, text: node.innerText.replace(/\\s+/g, ' ') }))`)
   console.log("INBOX", JSON.stringify(items))
   assert.equal(items.length, expected, "the Inbox lists every fact")

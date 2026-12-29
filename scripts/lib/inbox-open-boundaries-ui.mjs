@@ -22,7 +22,7 @@ export async function checkInboxOpenBoundaries({ window, base, evaluate, until, 
     const pending = new Promise((resolve) => {release = resolve})
     window.openBoundary = {key, original, method, release, asked: false, reads: 0, activations: [], start: acpStore.get().activeKey}
     const activate = acp.activate
-    acp.activate = (...args) => {window.openBoundary.activations.push(args[0]); return activate(...args)}
+    acp.activate = (...args) => {window.openBoundary.activations.push(args[1]); return activate(...args)}
     window.mako[method] = async (...args) => {
       if (args[0] === key) {window.openBoundary.asked = true; window.openBoundary.reads++; await pending}
       return original(...args)
@@ -72,7 +72,7 @@ export async function checkInboxOpenBoundaries({ window, base, evaluate, until, 
 
   for (const method of ["openSession", "openTab"]) {
     await load()
-    await evaluate(`Promise.all([import('/src/state/session.ts'), import('/src/state/tabs.ts')]).then(([{actions, store}, {tabsStore}]) => {
+    await evaluate(`Promise.all([import('/src/state/session.ts'), import('/src/state/tabs.ts'), import('/src/state/screen-origin.ts')]).then(([{actions, store}, {tabsStore}, {claimOpen}]) => {
       let release
       const pending = new Promise((resolve) => {release = resolve})
       window.searchBoundary = {release, method: '${method}', original: window.mako.${method}}
@@ -81,7 +81,7 @@ export async function checkInboxOpenBoundaries({ window, base, evaluate, until, 
         await pending
         return next
       }
-      window.searchBoundary.done = actions.${method}(${method === "openSession" ? "'/mock/claude.jsonl'" : "{cwd: '/Users/you/new-navigation-target'}"})
+      window.searchBoundary.done = actions.${method}(${method === "openSession" ? "'/mock/claude.jsonl'" : "claimOpen(), {cwd: '/Users/you/new-navigation-target'}"})
       window.searchBoundary.before = {meta: store.get().meta, tabs: tabsStore.get()}
     })`)
     await click('[data-rail-top-row="inbox"]')
@@ -93,7 +93,7 @@ export async function checkInboxOpenBoundaries({ window, base, evaluate, until, 
 
   for (const method of ["pickWorkspace", "newChat"]) {
     await load()
-    await evaluate(`Promise.all([import('/src/state/session.ts'), import('/src/state/chat-folders.ts')]).then(([{actions, store}, {chatFoldersStore}]) => {
+    await evaluate(`Promise.all([import('/src/state/session.ts'), import('/src/state/chat-folders.ts'), import('/src/state/screen-origin.ts')]).then(([{actions, store}, {chatFoldersStore}, {claimOpen}]) => {
       let release
       const pending = new Promise((resolve) => {release = resolve})
       window.chooserBoundary = {release, opened: 0, asked: false}
@@ -102,7 +102,7 @@ export async function checkInboxOpenBoundaries({ window, base, evaluate, until, 
       window.mako.chatFolders = async () => {window.chooserBoundary.asked = true; await pending; return {root: '/Users/you/Chats', projects: []}}
       chatFoldersStore.set({root: ''})
       store.set({machine: {...store.get().machine, chooseFolder: true}})
-      window.chooserBoundary.done = actions.${method}()
+      window.chooserBoundary.done = actions.${method}(${method === "pickWorkspace" ? "claimOpen()" : ""})
     })`)
     await until(`window.chooserBoundary.asked`, "folder lookup/chooser pending")
     await click('[data-rail-top-row="inbox"]')
@@ -117,7 +117,7 @@ export async function checkInboxOpenBoundaries({ window, base, evaluate, until, 
     const key = Object.values(acpStore.get().conversations).find((item) => item.kind === 'live' && item.key !== acpStore.get().activeKey).key
     window.lazyBoundary = {key, activations: [], start: acpStore.get().activeKey}
     const activate = acp.activate
-    acp.activate = (...args) => {window.lazyBoundary.activations.push(args[0]); return activate(...args)}
+    acp.activate = (...args) => {window.lazyBoundary.activations.push(args[1]); return activate(...args)}
   })`)
   await evaluate(`import('/src/components/notifications/notification-toast.tsx').then(({showNotificationToast}) => showNotificationToast({id: 'boundary-notification', kind: 'finished', subject: {id: 'boundary-live', target: {kind: 'live', key: window.lazyBoundary.key}, title: 'Delayed notification', agent: 'Codex'}, body: 'Open the fixture', at: Date.now(), seen: false}))`)
   await until(`Boolean(document.querySelector('[data-sonner-toast] [role="status"] button'))`, "notification boundary control")
@@ -137,6 +137,8 @@ export async function checkInboxOpenBoundaries({ window, base, evaluate, until, 
     window.mako.threadApp = async () => view
     putThreadApp(cwd, view)
   })`)
+  await click('[data-rail-top-row="inbox"]')
+  await until(`document.querySelector('[data-app-control]')?.offsetWidth > 0`, "the app menu is back")
   await click('[data-app-control]')
   await until(`Boolean(document.querySelector('[data-app-action="open-setup"]'))`, "Setup boundary control")
   await evaluate(`import('/src/state/inbox-view.ts').then(({inboxView}) => {document.querySelector('[data-app-action="open-setup"]').click(); inboxView.open()})`)

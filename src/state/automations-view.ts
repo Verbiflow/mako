@@ -4,8 +4,6 @@ import { automationsPane, inboxViewStore } from "@/state/inbox-view"
 import { setPref } from "@/state/prefs"
 import { createHook, createStore } from "@/state/store"
 import { personNow, type Origin } from "@/state/screen-origin"
-import { stage } from "@/state/stage"
-import { viewer } from "@/state/viewer"
 
 /**
  * Where Automations stands while it covers the conversation: the list (with its filter and search), one automation
@@ -51,8 +49,6 @@ export function rowKey(project: string, id: string): string {
  */
 export function openAutomations(by: Origin, route: AutomationsRoute = { kind: "list" }): void {
   by.apply(() => {
-    viewer.showAgent(by)
-    stage.showChat()
     automationsViewStore.set({ route })
     automationsPane.open()
   })

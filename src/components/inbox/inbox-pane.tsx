@@ -217,7 +217,7 @@ export function InboxPane() {
   const empty = !needs && !toRead && !today.length && !proposed
   return (
     <section data-inbox aria-label="Inbox" className="absolute inset-0 z-30 flex min-h-0 flex-col bg-surface">
-      <ListPage scrollRef={root} title="Inbox" summary={<span data-inbox-summary>{summary(needs, toRead, proposed)}</span>} summaryTone={needs ? "attention" : "faint"}>
+      <ListPage className="[&_[data-ask-answers]]:max-w-[88ch] [&_[data-ask-question]]:max-w-[88ch]" scrollRef={root} title="Inbox" summary={<span data-inbox-summary>{summary(needs, toRead, proposed)}</span>} summaryTone={needs ? "attention" : "faint"}>
         {empty ? (
           <p data-inbox-empty className="pt-24 text-center text-ui text-faint">
             Nothing needs you

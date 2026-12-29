@@ -1,7 +1,6 @@
 import { claimOpen, personNow } from "@/state/screen-origin"
-import { inboxView } from "@/state/inbox-view"
+import { inboxView, inboxViewStore, pullsPane, standalonePage } from "@/state/inbox-view"
 import { useEffect } from "react"
-import { openPullsPage } from "@/components/pulls/open-pulls-page"
 import { openNewApex } from "@/state/apexes"
 import { setupLeftStore, showSetupChecklist } from "@/state/setup-checklist"
 import {
@@ -114,6 +113,19 @@ function cycleEffort() {
 function stepsTurns(): boolean {
   const active = document.activeElement
   return canStepTurns() && (!isTypingTarget(active) || Boolean(active?.closest("[data-command-palette]")))
+}
+
+// A page still has window, navigation and application commands. Everything else targets the parked Thread.
+const PAGE_COMMANDS = new Set([
+  "view.notifications", "attention.next", "view.automations", "attention.clear", "view.command-palette",
+  "session.new", "apex.new", "workspace.open", "workspace.switch-project", "workspace.clone", "workspace.new-project",
+  "view.toggle-rail", "view.search-sessions", "view.threads", "view.pulls-page", "view.all-projects",
+  "view.guide", "view.finish-setup", "view.settings", "view.usage", "view.toggle-theme",
+])
+
+function deskCommand(command: DeskCommand): DeskCommand {
+  if (command.id.startsWith("app.") || PAGE_COMMANDS.has(command.id)) return command
+  return { ...command, when: () => !standalonePage(inboxViewStore.get()) && command.when?.() !== false }
 }
 
 const DESK_COMMANDS: DeskCommand[] = [
@@ -591,8 +603,8 @@ const DESK_COMMANDS: DeskCommand[] = [
     id: "view.pulls-page",
     title: "Open pull requests across projects",
     section: "View",
-    hint: "Every project's pull requests and issues, over the conversation",
-    run: () => openPullsPage(),
+    hint: "Pull requests and issues across all projects",
+    run: pullsPane.open,
   },
   {
     id: "view.output",
@@ -773,7 +785,7 @@ const DESK_COMMANDS: DeskCommand[] = [
  */
 export function useDeskCommands() {
   useEffect(() => {
-    const disposers = [registerCommands(DESK_COMMANDS), installBuiltins(), installProjectCommands()]
+    const disposers = [registerCommands(DESK_COMMANDS.map(deskCommand)), installBuiltins(), installProjectCommands()]
     return () => disposers.forEach((dispose) => dispose())
   }, [])
 
@@ -796,7 +808,7 @@ export function useDeskCommands() {
       // `key` is what synthetic events actually carry. Attached sessions cycle
       // with ⌘⇧[ and ⌘⇧] instead.
       const digit = digitOf(event)
-      if (mod && event.shiftKey && !event.altKey && !(event.metaKey && event.ctrlKey) && digit > 0) {
+      if (!standalonePage(inboxViewStore.get()) && mod && event.shiftKey && !event.altKey && !(event.metaKey && event.ctrlKey) && digit > 0) {
         event.preventDefault()
         if (digit === 1) {
           viewer.showAgent(personNow())
