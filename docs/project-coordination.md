@@ -36,9 +36,10 @@ database. The reader supplies the enrolled destination and maps the journal's tu
 An absent queue means no reader supplied a result. No destination is configured
 by default and neither desk call can submit or dispatch work.
 
-A host may install an account exchange for supported project keys. An unenrolled project
-uses its local record. A failed exchange propagates to the caller. There is no automatic
-fallback write or retry after an uncertain outcome. The exchange owns enrollment and migration.
+For signed-in Threads with an account project key, the account exchange is the only authority.
+A missing transport, older gateway or failed exchange stops the operation.
+Unsigned and local-only scopes remain local. Signing in never uploads local facts. There is no automatic
+fallback write or retry after an uncertain outcome.
 Membership remains a local projection. These additive desk calls leave existing calls and
 wire formats unchanged. Older hosts reject the new calls. Clients should omit unavailable
 controls and never infer an empty record from an unknown method.

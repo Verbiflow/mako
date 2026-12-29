@@ -18,7 +18,7 @@ function digest(value: string) {
 /** A project exists even before its first edit. Keep just its current facts, independent of any Session journal. */
 export class ProjectCoordinationStore {
   queue?: (request: { projectId: string; owner: string | undefined }) => Promise<ProjectQueue | undefined>
-  exchange?: (request: { projectId: string; threadId: string; owner: string; change?: ProjectChange }) => Promise<ProjectState | undefined>
+  exchange?: (request: { projectId: string; threadId: string; owner: string; change?: ProjectChange }) => Promise<ProjectState>
 
   private readonly file: string
   private readonly source: CoordinationSource
@@ -66,12 +66,14 @@ export class ProjectCoordinationStore {
       if (result) queue = ProjectQueueSchema.parse(result)
       check()
     }
-    let remote
-    if (owner && projectKeyOf(projectId) && this.exchange) {
-      remote = await this.exchange({ owner, projectId, threadId, change })
+    let state: ProjectState
+    if (owner && projectKeyOf(projectId)) {
+      if (!this.exchange) throw new Error("Reconnect the account before coordinating this project.")
+      state = ProjectStateSchema.parse(await this.exchange({ owner, projectId, threadId, change }))
       check()
+    } else {
+      state = this.local(digest(JSON.stringify([owner, projectId])), threadId, change)
     }
-    const state = remote ? ProjectStateSchema.parse(remote) : this.local(digest(JSON.stringify([owner, projectId])), threadId, change)
     const snapshot = { ...state, projectId, threads, ...(queue && { queue }) }
     checkText(snapshot)
     return snapshot

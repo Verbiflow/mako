@@ -37,13 +37,13 @@ try {
   const source = {
     owner: () => owner,
     listed: () => rows,
-    identities: async () => ({ main: "github.com/example/app", worktree: "github.com/example/app", other: "github.com/example/other" }),
+    identities: async () => ({ main: "git.example.com/example/app", worktree: "git.example.com/example/app", other: "git.example.com/example/other" }),
   }
   const reopen = () => new ProjectCoordinationStore(join(root, "projects.sqlite"), source)
   const store = reopen()
   const head = "a".repeat(40)
   store.queue = async ({ projectId, owner }) => {
-    if (owner !== "account-a" || projectId !== "github.com/example/app") return
+    if (owner !== "account-a" || projectId !== "git.example.com/example/app") return
     return {
       revision: head, destination: "example/app/main",
       attempts: [{ batch: randomUUID(), base: head, ids: ["patch"], candidate: head, result: "fail" }],
@@ -89,10 +89,33 @@ try {
   assert.equal(restored.claims.length, 1)
   owner = "account-b"
   assert.equal((await store.read(first)).version, 0)
-  store.exchange = async () => { owner = "account-a"; return empty }
-  await assert.rejects(store.read(first), /account/)
-  store.exchange = async () => { throw new Error("Offline") }
-  await assert.rejects(store.change(peer, { ...claim, expectedVersion: 4 }), /Offline/)
+  const portable = () => new ProjectCoordinationStore(join(root, "projects.sqlite"), {
+    ...source,
+    identities: async () => ({ main: "github.com/example/app", other: "github.com/example/other" }),
+  })
+  const device = portable()
+  await assert.rejects(device.change(first, claim), /Reconnect/)
+  device.exchange = async () => { owner = "account-a"; return empty }
+  await assert.rejects(device.read(first), /account/)
+  let authoritative = empty
+  let writes = 0
+  device.exchange = async ({ threadId, change }) => {
+    if (change) {
+      authoritative = applyProjectChange(authoritative, threadId, change, 1)
+      writes++
+    }
+    throw new Error("Offline")
+  }
+  await assert.rejects(device.change(first, claim), /Offline/)
+  const reconnected = portable()
+  reconnected.exchange = async ({ threadId, change }) => {
+    if (change) authoritative = applyProjectChange(authoritative, threadId, change, 2)
+    return authoritative
+  }
+  assert.equal((await reconnected.read(peer)).claims[0]?.ownerThreadId, first)
+  await assert.rejects(reconnected.change(peer, claim), /changed/)
+  assert.equal(writes, 1)
+  await assert.rejects(portable().read(peer), /Reconnect/)
   assert.equal((await reopen().read(peer)).version, 4)
   const calls: string[] = []
   const old = createMakoBridge({
