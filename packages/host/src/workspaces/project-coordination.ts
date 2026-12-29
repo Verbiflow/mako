@@ -1,9 +1,15 @@
 import { createHash } from "node:crypto"
 import { DatabaseSync } from "node:sqlite"
+import { z } from "zod"
+import type { Json } from "@mako/protocol"
+import { hostStopping } from "../base/host-scope.js"
 import { applyProjectChange, ProjectChangeSchema, ProjectQueueSchema, type ProjectQueue, ProjectStateSchema, type ProjectChange, type ProjectCoordination, type ProjectMember, type ProjectState } from "@mako/protocol/project-coordination"
 import { maskWritten } from "../base/written-mask.js"
 import { projectKeyOf } from "../contracts/project-identity.js"
 import { checkoutKey } from "../contracts/worktree-paths.js"
+
+const RowSchema = z.lazy(() => z.object({ state: z.string() }))
+const TextSchema = z.string()
 
 interface CoordinationSource {
   owner(): string | undefined
@@ -85,7 +91,7 @@ export class ProjectCoordinationStore {
       db.exec("CREATE TABLE IF NOT EXISTS projects (scope TEXT PRIMARY KEY, state TEXT NOT NULL)")
       if (change) db.exec("BEGIN IMMEDIATE")
       const row = db.prepare("SELECT state FROM projects WHERE scope = ?").get(key)
-      const current = typeof row?.state === "string" ? ProjectStateSchema.parse(JSON.parse(row.state)) :
+      const current = row ? ProjectStateSchema.parse(JSON.parse(RowSchema.parse(row).state)) :
         { version: 0, claims: [], decisions: [], evidence: [] }
       if (!change) return current
       const next = applyProjectChange(current, threadId, change, Date.now())
@@ -99,8 +105,10 @@ export class ProjectCoordinationStore {
 }
 
 function checkText(value: ProjectState | ProjectChange) {
-  JSON.stringify(value, (_key, field: unknown) => {
-    if (typeof field === "string" && maskWritten(field) !== field)
+  if (!hostStopping()?.masked) return
+  JSON.stringify(value, (_key, field: Json | undefined) => {
+    const text = TextSchema.safeParse(field).data
+    if (text && maskWritten(text) !== text)
       throw new Error("Remove private values before sharing project information.")
     return field
   })
