@@ -1,3 +1,4 @@
+import { OutputSelectionSchema } from "@mako/protocol/run-artifacts"
 import { ExternalAddressSchema } from "@mako/protocol/automations-cloud"
 import { BriefSchema, type Brief } from "@mako/host/contracts/agents"
 import { wallAt } from "@mako/host/contracts/automation-cron"
@@ -367,7 +368,14 @@ function sectionFields(key: FormSectionKey, definition: JsonValue | undefined, w
       const parsed = AutomationResultSchema.safeParse(value)
       const result: [string, string, string?] = parsed.success ? [FORM_LABELS.result, RESULT_WORDS[parsed.data].label, RESULT_WORDS[parsed.data].detail] : [FORM_LABELS.result, shown(value) ?? ""]
       const delivery = AutomationDeliverySchema.safeParse(partOf(definition, "notificationDelivery")).data
-      return delivery ? [result, ["Notifications", DELIVERY_WORDS[delivery]]] : [result]
+      const fields: [string, string, string?][] = [result]
+      if (delivery) fields.push(["Notifications", DELIVERY_WORDS[delivery]])
+      const outputs = partOf(definition, "outputs")
+      if (outputs !== undefined) {
+        const files = OutputSelectionSchema.array().safeParse(outputs)
+        fields.push(["Private account files", files.success ? files.data.map(row => row.name + " (" + row.file + ")").join(", ") : shown(outputs) ?? ""])
+      }
+      return fields
     }
   }
 }

@@ -72,6 +72,7 @@ interface Draft {
   doneWhen: string
   boundaries: string
   output: string
+  outputs: NonNullable<AutomationDefinitionInput["outputs"]>
   triggers: AutomationTrigger[]
   harness: string
   model: string
@@ -122,6 +123,7 @@ function draftOf(project: string, seed: Partial<AutomationDefinitionInput>, id: 
     objective: seed.prompt?.objective ?? "",
     doneWhen: (seed.prompt?.doneWhen ?? []).join("\n"),
     boundaries: (seed.prompt?.boundaries ?? []).join("\n"),
+    outputs: seed.outputs ?? [],
     output: seed.prompt?.output ?? "",
     triggers: readTriggers(seed.triggers) ?? [{ kind: "schedule", cron: "0 9 * * 1-5", timezone: localZone() }],
     harness: start.harness ?? "",
@@ -196,6 +198,7 @@ function definitionOf(draft: Draft) {
       ...(tokenBudget !== undefined && { tokenBudget }),
     },
     ...(draft.delivery !== "default" && { notificationDelivery: draft.delivery }),
+    ...(draft.outputs.length && { outputs: draft.outputs }),
     result: draft.result,
   }
 }
@@ -464,6 +467,21 @@ export function AutomationEditor({ route }: { route: EditRoute }) {
             <Labeled label={FORM_LABELS.output} hint="What its report says">
               <input aria-label="Output" className={cn(FIELD, "w-full")} placeholder="Each failure, its cause, and the pull request that fixes it" value={draft.output} onChange={(event) => set("output", event.target.value)} />
             </Labeled>
+            <div className="flex flex-col gap-2">
+              <div className="flex flex-wrap items-center justify-between gap-1">
+                <span className="text-label font-medium">Private account files</span>
+                {draft.outputs.length < 4 && <Action size="xs" tone="tonal" onClick={() => set("outputs", [...draft.outputs, { name: "", file: "" }])}>Add file</Action>}
+              </div>
+              {draft.outputs.length > 0 && <p className="text-label text-muted-foreground">Save these files from each new local Thread’s data folder to your account. Use filenames without folders, up to 4 MiB each. Set the away order to wait.</p>}
+              {draft.outputs.map((output, index) => (
+                <div key={index} className="flex items-center gap-1">
+                  <input className={cn(FIELD, "min-w-0 flex-1")} aria-label={`File label ${index + 1}`} placeholder="Weekly report" value={output.name} onChange={event => set("outputs", draft.outputs.map((item, i) => i === index ? { ...item, name: event.target.value } : item))} />
+                  <input className={cn(FIELD, "min-w-0 flex-1")} aria-label={`Filename ${index + 1}`} placeholder="report.txt" value={output.file} onChange={event => set("outputs", draft.outputs.map((item, i) => i === index ? { ...item, file: event.target.value } : item))} />
+                  <Action tone="quiet" size="xs" onClick={() => set("outputs", draft.outputs.filter((_, i) => i !== index))}>Remove</Action>
+                </div>
+              ))}
+              <Problem field="outputs" text={shownProblem("outputs")} />
+            </div>
           </Block>
 
           <Block title={FORM_SECTIONS.triggers} help="Any of these starts a run. Run now always works, whatever's here.">
