@@ -1,3 +1,4 @@
+export { AutomationOutputs } from "./automation-outputs.js"
 import type { MethodTable } from "../base/methods.js"
 import type { MediaChecks, MediaConfirmation } from "../contracts/turn-media.js"
 import type { TurnMedia } from "./turn-media.js"

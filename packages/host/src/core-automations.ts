@@ -1,3 +1,4 @@
+import { AutomationOutputs } from "./media/index.js"
 import { ApiRunStarts, declareApiRunMethods, turnKey } from "./conversations/index.js"
 import { apiRunUnreachable } from "@mako/protocol/device-runs"
 import { cloneableRemote } from "./contracts/place-checkout.js"
@@ -91,6 +92,15 @@ export function openAutomations({ native, runs, config, fixtureDesk, automations
   const automationFolder = (project: string) => (isUserAutomations(project) ? join(chatsRoot(), "Automations") : project)
   const tidySources = { threads, live, native, emit, automationStore }
   const workspaceAutomations = new Automations({
+    outputs: new AutomationOutputs({
+      folder: join(automationsFolder, "pending-outputs"),
+      cloud: () => late.cloud,
+      project: async project => isUserAutomations(project) ? USER_AUTOMATIONS : accountProject(project),
+      data: conversation => {
+        const thread = threads.store?.journalPlacement(conversation)?.thread
+        return workspaces.environments?.launchedWith(conversation)?.threadDataDir ?? (thread && workspaces.threadData?.path(thread))
+      },
+    }),
     store: automationStore,
     machineHost: config.machineAgentFd !== undefined,
     ...(userAutomations && { user: userAutomations }),

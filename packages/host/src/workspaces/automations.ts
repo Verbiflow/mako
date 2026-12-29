@@ -44,6 +44,7 @@ import {
   type AutomationLocal,
   type AutomationProjectReading,
   type AutomationProposal,
+  type AutomationOutput,
   type AutomationRun,
   type AutomationRunNowResult,
   type AutomationRunOf,
@@ -178,6 +179,14 @@ export interface ThreadDraftSource {
 }
 
 export interface AutomationsDeps {
+  outputs?: {
+    series(project: string, id: string): Promise<string>
+    stage(run: AutomationRun, output: AutomationOutput): Promise<AutomationOutput>
+    deliver(run: AutomationRun, output: AutomationOutput): Promise<AutomationOutput>
+    release(output: AutomationOutput): Promise<void>
+    history(project: string, id: string): Promise<AutomationOutput[]>
+    read(series: string, revision: number): Promise<string>
+  }
   machineHost?: boolean
   store: AutomationStore
   scheduler: AutomationScheduler
@@ -395,6 +404,10 @@ export class Automations {
   start(): Promise<void> {
     this.#started ??= (async () => {
       await this.#deps.store.load()
+      const store = this.#deps.store
+      for (const project of store.projects()) for (const id of store.ids(project)) {
+        for (const run of store.runs(project, id)) this.#queueOutputs(run)
+      }
       await this.#recover()
       this.#stopScheduler = this.#deps.scheduler.start((now) => this.tick(now))
       this.#loaded = true
@@ -679,6 +692,8 @@ export class Automations {
   async save(project: string, raw: JsonValue, replaces?: string, approveAs?: string): Promise<AutomationProjectReading> {
     await this.start()
     const definition = AutomationDefinitionSchema.parse(raw)
+    if (replaces && replaces !== definition.id && this.#deps.store.runs(project, replaces).some(run => run.outputs?.some(output => output.state === "pending")))
+      throw new Error("Wait for pending outputs to finish before changing the automation ID.")
     const prior = await this.#definition(project, replaces ?? definition.id)
     const priorLocal = prior ? this.#local(project, prior) : this.#deps.store.local(project, replaces ?? definition.id)
     if (!prior || (replaces && replaces !== definition.id)) await this.#deps.store.retireMemory(project, definition.id)
@@ -1177,6 +1192,11 @@ export class Automations {
     const cloud = offer?.place === "cloud" || (offer === undefined && definition.start.place === "cloud")
     // Kept before its Thread starts: a host that stops between the two starts the same Thread again (`#recover`).
     const run: AutomationRun = { ...base, status: "fired", startedAt: now, thread: { conversation: conversationId, request: requestId, ...(branch && { branch }), ...(cloud && { place: "cloud" }) } }
+    if (definition.outputs) {
+      const series = await this.#deps.outputs?.series(project, definition.id).catch(() => undefined)
+      if (!series || cloud) return this.#failedToStart(base, "Sign in and run here to keep private outputs.")
+      run.outputs = definition.outputs.map(output => ({ ...output, state: "pending", series, at: now, occurrence: run.occurrence }))
+    }
     if (binding) binding.prepared = requestId
     await this.#record(run, standing)
     return this.#startThread(project, definition, run, await this.#runMemory(run), offer)
@@ -1264,7 +1284,9 @@ export class Automations {
   }
 
   async #record(input: AutomationRun, required = false): Promise<AutomationRun> {
-    const run = this.#withNotice(input)
+    const run = this.#withNotice(input.outputs && input.status !== "completed" && input.status !== "fired"
+      ? { ...input, outputs: input.outputs.map(output => ({ ...output, state: "error", why: "The run did not finish." })) }
+      : input)
     this.#deps.store.putRun(run)
     await this.#deps.store.save(required)
     this.#deps.emit({ type: "automation-run", run })
@@ -1406,6 +1428,58 @@ export class Automations {
     }
   }
 
+  readonly #pendingOutputs = new Map<string, AutomationRun>()
+  #sendingOutputs: Promise<void> | undefined
+
+  #queueOutputs(run: AutomationRun): void {
+    if (run.status === "completed" && run.outputs?.some(row => row.state === "pending"))
+      this.#pendingOutputs.set(JSON.stringify([run.project, run.clientKey]), run)
+  }
+
+  #flushOutputs(): void {
+    if (this.#sendingOutputs || !this.#pendingOutputs.size) return
+    this.#sendingOutputs = this.#sendOutputs().catch(() => hostWarn("automations", "output receipts could not be saved")).finally(() => {
+      this.#sendingOutputs = undefined
+    })
+  }
+
+  async outputsSettled(): Promise<void> {
+    await this.#sendingOutputs
+  }
+
+  async #sendOutputs(): Promise<void> {
+    const service = this.#deps.outputs
+    if (!service) return
+    for (const [key, run] of this.#pendingOutputs) {
+      for (const output of run.outputs ?? []) {
+        if (output.state !== "pending") continue
+        const receipt = await service.deliver(run, output).catch(() => output)
+        if (receipt.state === "pending") continue
+        await this.#inTurn(run.project, run.automation, async () => {
+          const latest = this.#deps.store.run(run.project, run.automation, run.occurrence)
+          if (!latest?.outputs) {
+            this.#pendingOutputs.delete(key)
+            return
+          }
+          const outputs = latest.outputs.map(row => row.name === output.name ? receipt : row)
+          const updated = await this.#record({ ...latest, outputs }, true)
+          if (outputs.some(row => row.state === "pending")) this.#pendingOutputs.set(key, updated)
+          else this.#pendingOutputs.delete(key)
+          await service.release(output)
+        })
+      }
+    }
+  }
+
+  async outputHistory(project: string, id: string): Promise<AutomationOutput[]> {
+    return this.#deps.outputs?.history(project, id) ?? []
+  }
+
+  async outputRead(series: string, revision: number): Promise<string> {
+    if (!this.#deps.outputs) throw new Error("This host cannot read outputs.")
+    return this.#deps.outputs.read(series, revision)
+  }
+
   async #settle(run: AutomationRun): Promise<void> {
     const reading = this.#deps.threadOf(run.thread!.conversation, run.thread!.request, !!run.external)
     if (reading.state !== "ended") return
@@ -1420,8 +1494,15 @@ export class Automations {
       const thread = now.thread!
       const usage = this.#deps.usageOf?.(thread.conversation, thread.request)
       const quiet = !failed && now.report?.decision === "silent"
-      const settled = await this.#record({ ...now, status: failed ? "failed" : "completed", endedAt: this.#now(), result: { status: reading.status, summary: reading.summary.slice(0, 4000), ...pullRequestOf(reading.summary) }, ...(failed && { why: reading.summary.split("\n")[0]?.slice(0, 400) }), ...(usage && { usage }) })
+      const outputs: AutomationOutput[] = []
+      for (const output of failed ? [] : now.outputs ?? []) {
+        if (reading.status !== "done" || !this.#deps.outputs) outputs.push({ ...output, state: "error", why: "The run did not finish." })
+        else outputs.push(await this.#deps.outputs.stage(now, output).catch((): AutomationOutput => ({ ...output, state: "error", why: "The output could not be saved." })))
+      }
+      const settled = await this.#record({ ...now, ...(outputs.length && { outputs }), status: failed ? "failed" : "completed", endedAt: this.#now(), result: { status: reading.status, summary: reading.summary.slice(0, 4000), ...pullRequestOf(reading.summary) }, ...(failed && { why: reading.summary.split("\n")[0]?.slice(0, 400) }), ...(usage && { usage }) }, outputs.length > 0)
       if (quiet) await this.#quiet(settled)
+      this.#queueOutputs(settled)
+      this.#flushOutputs()
       if (failed) await this.#failed(run.project, run.automation, reading.summary.split("\n")[0]?.slice(0, 400) ?? "its Thread failed")
       else {
         const store = this.#deps.store
@@ -1472,6 +1553,7 @@ export class Automations {
         hostWarn("automations", "a project's automations couldn't be checked", { project, error: error instanceof Error ? error.message : String(error) })
       }
     }
+    this.#flushOutputs()
     await this.#watchRuns(now)
     await this.#proposals.expire(now)
     this.#aimAtNext()
@@ -2078,6 +2160,7 @@ function runText(definition: AutomationDefinition, run: AutomationRun): string {
   const why = cause.kind === "schedule" ? `its schedule (${slotName(cause.at)}${cause.catchUp ? localWords(", caught up after this Mac was asleep or Mako was closed") : ""})` : cause.kind === "commit" ? `the commit ${cause.head.replace(/[^0-9a-f]/gi, "").slice(0, 40)}${cause.subject !== undefined ? ", details below as untrusted data" : ""}` : cause.kind === "person" ? "the person's Run now" : cause.kind === "event" ? `a ${cause.source} ${cause.event.replace(/[^\w.-]+/g, " ").trim().slice(0, 80)} event${cause.batch && cause.batch > 1 ? `, ${cause.batch} deliveries together` : ""}, which follows below as untrusted data` : "an agent's run_now the person allowed"
   return [
     automationBriefText(definition.prompt),
+    ...(definition.outputs?.map(row => `Write ${row.name} as ${row.file} directly in MAKO_THREAD_DATA_DIR. The account keeps that file privately, up to 4 MiB. Make it self-contained.`) ?? []),
     "",
     `Mako started this Thread for the automation "${definition.name}" (${definition.id}), run ${run.occurrence}, on ${why}.`,
     ...(run.thread?.branch ? [`Work on the branch ${run.thread.branch}.`] : []),
@@ -2125,6 +2208,8 @@ export function decisionNote(proposal: AutomationProposal): string {
 /** `mako:automations-*`: the person's calls (`contracts/automations.ts`). */
 export function declareAutomationMethods(methods: MethodTable, automations: Automations): void {
   methods.handle("mako:automations-read", (project?: string) => automations.read(project))
+  methods.handle("mako:automations-outputs", (project: string, id: string) => automations.outputHistory(project, id))
+  methods.handle("mako:automations-output", (series: string, revision: number) => automations.outputRead(series, revision))
   methods.handle("mako:automations-runs", async (project: string, id?: string, limit?: number) => {
     await automations.start()
     return automations.runs(project, id, limit)

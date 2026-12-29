@@ -49,7 +49,7 @@ import { sameWaiting, WaitingInputSchema, WaitingMessageSchema, type WaitingInpu
 import type { SessionPublishing } from "./machine-runtime.js"
 import { ContinueStateSchema, type ContinueState } from "@mako/protocol/continues"
 import { SHARES_PATH, ShareListSchema, ShareListingSchema, sharePath, type ShareAudience, type ShareListing } from "@mako/protocol/shares"
-import { artifactBlobPath, artifactKeepQuery, ArtifactKeepSchema, ArtifactRecordAnswerSchema, threadArtifactsPath, type ArtifactKeep, type ArtifactManifest, type ArtifactRecordAnswer } from "@mako/protocol/run-artifacts"
+import { OUTPUTS_PATH, OUTPUT_MAX_BYTES, OutputSeriesSchema, OutputRevisionSchema, OutputReceiptSchema, type OutputWrite, artifactBlobPath, artifactKeepQuery, ArtifactKeepSchema, ArtifactRecordAnswerSchema, threadArtifactsPath, type ArtifactKeep, type ArtifactManifest, type ArtifactRecordAnswer } from "@mako/protocol/run-artifacts"
 import type { ArtifactBlobBody, ArtifactBlobRequest } from "../contracts/artifact-blobs.js"
 import { checkpointPolicyPath, CheckpointPolicySchema, DeviceCheckpointAnswerSchema, deviceCheckpointBundlePath, DeviceCheckpointListSchema, deviceCheckpointPath, deviceCheckpointsPath, type DeviceCheckpoint, type DeviceCheckpointAnswer, type DeviceCheckpointList } from "@mako/protocol/device-checkpoints"
 import { OwnerAnswerSchema, OwnerAskSchema, QuietAnswerSchema, QuietNoteSchema, type OwnerAnswer, type OwnerAsk, type QuietAnswer, type QuietNote } from "@mako/protocol/handoff"
@@ -1888,6 +1888,24 @@ export class CloudAccounts {
    * Whether one of this device's Threads keeps what its turns make (`@mako/protocol/run-artifacts`); `parent`, the
    * Thread that started it if it's a Fin, whose run its artifacts belong to.
    */
+  async outputHistory(series: string) {
+    const response = await this.#call("artifacts.keep", "GET", `${OUTPUTS_PATH}/${OutputSeriesSchema.parse(series)}`)
+    return OutputRevisionSchema.array().parse(await response.json())
+  }
+
+  async outputRead(series: string, revision: number): Promise<string> {
+    const response = await this.#call("artifacts.blob", "GET", `${OUTPUTS_PATH}/${OutputSeriesSchema.parse(series)}/${z.number().int().positive().parse(revision)}`)
+    const bytes = Buffer.from(await response.arrayBuffer())
+    if (bytes.length > OUTPUT_MAX_BYTES || createHash("sha256").update(bytes).digest("hex") !== response.headers.get("x-output-sha256"))
+      throw new Error("The output did not match its receipt.")
+    return bytes.toString("base64")
+  }
+
+  async outputKeep(write: OutputWrite) {
+    const response = await this.#call("artifacts.record", "PUT", OUTPUTS_PATH, write)
+    return OutputReceiptSchema.parse(await response.json())
+  }
+
   async artifactKeep(thread: string, parent?: string): Promise<ArtifactKeep> {
     const response = await this.#call("artifacts.keep", "GET", `${threadArtifactsPath(thread)}/keep${artifactKeepQuery(thread, parent)}`, undefined, false, [404])
     // A cloud from before artifacts keeps none.
@@ -1943,7 +1961,8 @@ export class CloudAccounts {
    */
   async artifactBlob(sha256: string, method: Parameters<ArtifactBlobRequest>[0], path: string, body?: ArtifactBlobBody): Promise<CloudResponse> {
     const sent = !body ? undefined : "json" in body ? { bytes: body.json.bytes } : new FileBody(body.file, body.bytes, undefined, { start: body.start, ...(body.headers && { headers: body.headers }) })
-    return this.#againOn5xx(() => this.#call("artifacts.blob", method, `${artifactBlobPath(sha256)}${path}`, sent, false, "any"))
+    const scope = this.#enrollment
+    return this.#againOn5xx(() => this.#call("artifacts.blob", method, `${artifactBlobPath(sha256)}${path}`, sent, false, "any", undefined, scope))
   }
 
   /** A turn's manifest, once its files are sent: what the account keeps, lacks and skipped. */
@@ -3064,7 +3083,7 @@ export class CloudAccounts {
    */
   async #call(route: CloudRoute, method: CloudRequest["method"], path: string, body?: JsonValue | FileBody | Question, retried = false, answers: readonly number[] | "any" = [], correlationId?: string, original?: AccountEventScope): Promise<CloudResponse> {
     // Bind the first dispatch and its retry before token acquisition can yield to another sign-in.
-    const checkReply = route.startsWith("variables.") || route.startsWith("github-account.") || route.startsWith("sign-ins.") || route === "rules.read" || route === "rules.write" || route === "sessions.list" || route === "sessions.retained" || route.startsWith("messages.")
+    const checkReply = route.startsWith("artifacts.") || route.startsWith("variables.") || route.startsWith("github-account.") || route.startsWith("sign-ins.") || route === "rules.read" || route === "rules.write" || route === "sessions.list" || route === "sessions.retained" || route.startsWith("messages.")
     const guarded = checkReply || finAdmission(route) || path === ACCOUNT_USAGE_PATH
     const scope = original ?? (guarded ? this.#enrollment : undefined)
     if (guarded && (!scope || this.#closed)) throw new Removed()

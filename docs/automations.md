@@ -459,3 +459,11 @@ A missing or expensive model defers uncertain cases without reloading their hist
 `npx tsx scripts/test-tidy-finished-work.ts` for a disposable evaluation with simulated prior reviews and a fake model.
 Run `npx tsx scripts/test-tidy-scheduler.ts` to drive the scheduler and a temporary SQLite decision store through
 catch-up, dismissal, restart, held work and new activity. Only the model and conversation input are scripted.
+
+## Private output history
+
+To keep a file after a successful local run, include `"outputs": [{"name":"Daily report","file":"daily.html"}]` in the definition and review the change before approving it. Select one to four uniquely named files. Use a new Thread here with no fallback. Each run writes fresh, self-contained files directly in `MAKO_THREAD_DATA_DIR`. Use simple filenames, up to 120 characters, with letters, numbers, dots, hyphens and underscores. A file must be nonempty and at most 4 MiB. Links, folders, linked stylesheets and other unselected files are excluded. A standalone HTML report needs its styles inline.
+
+This requires a signed-in account and a project identity. A run may complete while its outputs are still pending. Mako saves the selected copies before archiving and resumes on its regular automation check when the same account reconnects. At 64 pending files a new selection reports an error. Missing or rejected files have their own error. Check history before generating a replacement.
+
+The account numbers accepted outputs across the automation and retains its last 100 revisions, including repeated content. Match by name to compare versions. A delayed output older than the retired history can expire. The history is private across the account's devices. Keeping it does not turn on Thread sharing or general artifact collection. Sharing a Thread separately can still expose files shown there.
