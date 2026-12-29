@@ -146,6 +146,11 @@ try {
   revoked.add(first)
   await exercise(b, "revoked", 'return await tools.mako.project_peers({query:"Tester"})', /peers/)
   assert.ok(!replies.get("revoked").includes(first))
+  // Reopen settled journals so no active provider or pending native cleanup owns the archive.
+  await host.stop()
+  host = open()
+  await host.start()
+  assert.deepEqual(roster(await read()), roster(record))
   const archive = archived => call("thread-archive", { id: randomUUID(), target: { kind: "live", id: b }, archived })
   await archive(true)
   assert.deepEqual(roster(await read()), [first])
@@ -188,11 +193,12 @@ try {
   host = open()
   await host.start()
   assert.equal((await read()).queue, undefined)
+  assert.equal(await call("project-peer", {}, {}), "access")
   console.log("passed unenrolled queue absence")
 } finally {
   await host.stop()
   await service.close()
   await model.close()
 }
-// End the sealed host process after all three hosts and their external resources have closed.
+// End the sealed host process after all hosts and their external resources have closed.
 process.exit(0)

@@ -27,6 +27,7 @@ const rows = [...pins, outside].map(p => ListedSessionSchema.parse({
 }))
 const message = { to: b.thread, topic: "build", kind: "evidence", text: "fixture evidence", clientKey: "one" }
 const methods = new Map<string, HostMethods>()
+const cursorPage = z.object({ cursor: z.uuid() })
 const result = z.array(z.object({ text: z.string() }))
 let lost = false
 let sends = 0
@@ -123,7 +124,7 @@ try {
   const progress = { ...message, kind: "progress", text: "same progress" }
   for (let i = 0; i < 32; i++)
     assert.match(await first.call("project_send", { ...progress, clientKey: "progress-" + i }), i ? /coalesced/ : /stored/)
-  const cursor = z.object({ cursor: z.uuid() }).parse(JSON.parse(await second.call("project_inbox"))).cursor
+  const cursor = cursorPage.parse(JSON.parse(await second.call("project_inbox"))).cursor
   assert.match(await second.call("project_checkpoint", { cursor }), /saved/)
   const retired = await first.call("project_send", { ...progress, clientKey: "progress-32" })
   const prefix = /retired:([0-9a-f]{32})/.exec(retired)?.[1]

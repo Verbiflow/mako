@@ -316,19 +316,18 @@ export async function openConversationTools({ methods, deviceInventory, publicat
   }
   const read = (thread: string) => opened.projectCoordination.read(thread)
   const canContact = (from: string, to: string) => !!peers && peers.includes(from) && peers.includes(to) && peers.canContact(from, to)
-  const link = mailbox && peers?.placements && project && "owner" in project.scope && deviceTrust
-    ? projectPeerLink(methods, mailbox, {
-      account: () => late.cloud?.projectAccount?.(),
-      trust: deviceTrust.trust,
-      placements: () => peers.placements?.() ?? [],
-      read, canContact,
-      local: pin => {
-        const row = sessions.inventory()?.find(item => item.session === pin.session && item.thread === pin.thread &&
-          item.generation === pin.generation && item.project?.identity === project.projectId && !item.move)
-        if (row && threads.store?.journalPlacement(row.conversation)?.session === pin.session) return peerGrant(row.conversation)
-        return undefined
-      },
-    }) : undefined
+  const link = projectPeerLink(methods, mailbox, peers?.placements && project && "owner" in project.scope && deviceTrust ? {
+    account: () => late.cloud?.projectAccount?.(),
+    trust: deviceTrust.trust,
+    placements: () => peers.placements?.() ?? [],
+    read, canContact,
+    local: pin => {
+      const row = sessions.inventory()?.find(item => item.session === pin.session && item.thread === pin.thread &&
+        item.generation === pin.generation && item.project?.identity === project.projectId && !item.move)
+      if (row && threads.store?.journalPlacement(row.conversation)?.session === pin.session) return peerGrant(row.conversation)
+      return undefined
+    },
+  } : undefined)
   late.agentServers = await startConversationMcp(live, (bindingId, operation, signal, steps) => controlSessions.request(bindingId, operation, signal, steps), [
     ...workspaceMovers.agentTools,
     ...(issueLinks ? [(server, conversationId, conversation) => registerIssueTools(server, {
