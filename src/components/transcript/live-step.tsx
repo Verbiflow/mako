@@ -32,6 +32,8 @@ import { ChatStyleContext } from "./chat-style"
 
 /** What the newest step of a running turn is, read from the turn's own messages. */
 export interface LiveStepData {
+  /** A steer followed the running calls. Keep the silence clock visible alongside them. */
+  steered?: boolean
   /** The newest call still running, when one is. */
   call?: ToolCall
   /**
@@ -50,6 +52,7 @@ export interface LiveStepData {
 
 /** The provider's and Mako's word on a turn, beyond what its messages say. */
 interface LiveTurnStatus extends AgentActivity {
+  steering?: boolean
   native?: "compacting" | "retrying" | "waiting"
   /** When the turn last produced anything, on the host's clock. */
   activityAt?: number
@@ -76,7 +79,9 @@ function useLiveTurnStatus(): LiveTurnStatus {
     const connecting = live.session.status === "starting"
     const preparing = live.session.status !== "running" && Boolean(live.requests?.some((request) => request.status === "dispatching") || promptDelivery(live).starting)
     const activity = agentActivity({ blocks: NO_BLOCKS, waiting: Boolean(live.permission), connecting, preparing, switchingAccount, native: live.nativeActivity, harness: live.session.harness })
-    return { ...activity, native: live.nativeActivity?.kind, activityAt: live.activityAt }
+    const action = live.control?.actions?.at(-1)
+    const steering = action?.state.kind === "dispatching" && action.input.kind !== "compact"
+    return { ...activity, steering, native: live.nativeActivity?.kind, activityAt: live.activityAt }
   }, shallowEqual)
 }
 
@@ -129,6 +134,7 @@ export function LiveRow({ step, open = false, answering = false }: { step: LiveS
   const kind: AgentActivityKind = waiting ? "waiting" : native ? "working" : call ? toolKindActivity(call.tool.kind) : step.thinking ? "reasoning" : "working"
   const thought = step.thought && call && !open && !waiting && !native ? <ThoughtLine text={step.thought} /> : null
   const items = call && !waiting && !native ? groupAgentCalls(step.calls) : []
+  const quietFor = quiet && !waiting && status.activityAt !== undefined ? <QuietFor since={status.activityAt} standalone={items.length > 0} /> : null
   if (items.length)
     return (
       <div role="status" data-agent-activity={kind} data-live-step={items.length > 1 ? "calls" : items[0]!.kind === "agents" ? "agents" : ""} className="flex min-w-0 flex-col">
@@ -136,9 +142,9 @@ export function LiveRow({ step, open = false, answering = false }: { step: LiveS
         {items.map((item) =>
           item.kind === "agents" ? <AgentGroup key={item.id} calls={item.calls} provider={step.provider} /> : <ToolRow key={item.call.id} call={item.call} />
         )}
+        {step.steered || status.steering ? quietFor : null}
       </div>
     )
-  const quietFor = quiet && !waiting && status.activityAt !== undefined ? <QuietFor since={status.activityAt} /> : null
   const words: ReactNode = waiting || native ? (
     <>
       {waiting ? <span className="shrink-0 text-foreground">{status.label}</span> : <Shimmer text={status.label} className="shrink-0" />}
@@ -214,9 +220,9 @@ function ThoughtLine({ text }: { text: string }) {
   )
 }
 
-/** "No output for 4m" beside a wait or a thought that has said nothing for a while; minutes, so it counts without rendering. A call says how long it has run instead (`ToolWords`). */
-function QuietFor({ since }: { since: number }) {
-  return <Ticking words={(now) => `· no output for ${quietDuration(now - since)}`} className="shrink-0 text-faint" />
+/** "No output for 4m" beside a wait or a thought that has said nothing for a while; minutes, so it counts without rendering. After a steer the call keeps its own duration and the silence gets its own line. */
+function QuietFor({ since, standalone }: { since: number; standalone?: boolean }) {
+  return <Ticking words={(now) => `${standalone ? "No" : "· no"} output for ${quietDuration(now - since)}`} className={standalone ? "pl-6 text-faint" : "shrink-0 text-faint"} />
 }
 
 /** How long the provider has been at it, or how long until its next attempt. */

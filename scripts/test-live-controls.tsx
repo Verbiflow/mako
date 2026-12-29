@@ -688,6 +688,10 @@ for (const [toolKind, expected] of [["search","searching"],["execute","executing
 }
 assert.doesNotMatch(renderToStaticMarkup(<ActivityMark state="waiting" size={64} />), /<canvas/)
 const pendingTool = {type:"tool" as const,id:"build",toolKind:"execute",title:"npm run build",input:"{}",output:"",status:"pending"}
+for (const status of ["running", "in_progress", "pending"]) {
+  const blocks = [{ ...pendingTool, status }, { type: "user" as const, text: "Check the parser", steeringFor: "turn" }]
+  assert.equal(agentActivity({ ...activityBase, blocks, quietForMs: 61_000 }).label, "No output for 1m · npm run build")
+}
 assert.equal(agentActivity({...activityBase,blocks:[pendingTool],quietForMs:59_999}).label,"npm run build","a minute of quiet is ordinary")
 assert.deepEqual(agentActivity({...activityBase,blocks:[pendingTool],quietForMs:3*60_000+10_000}),{kind:"executing",label:"No output for 3m · npm run build"})
 assert.deepEqual(agentActivity({...activityBase,blocks:[{type:"thinking",text:"Weighing"}],quietForMs:65*60_000}),{kind:"reasoning",label:"No output for 1h 5m"})
