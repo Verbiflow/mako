@@ -29,11 +29,12 @@ const HEADER_BYTES = 512 * 1024
 /** The answers' database in the media's root, beside the copies (its `-wal` and `-shm` too). */
 export const MEDIA_DATABASE = "media.db"
 
+const PageDigest = z.lazy(() => z.string().regex(/^[a-f0-9]{64}$/))
 const KeptSchema = z.lazy(() => z.object({
   path: z.string(),
   file: z.string(),
   digest: z.string().optional(),
-  pageDigest: z.string().regex(/^[a-f0-9]{64}$/).optional(),
+  pageDigest: PageDigest.optional(),
   kind: z.enum(["image", "video", "audio", "html", "pdf"]),
   mimeType: z.string(),
   bytes: z.number(),
@@ -239,8 +240,8 @@ export class TurnMedia {
       // Some readers kept only the entry hash. It can identify a single version, never choose among several.
       const rows = this.db.prepare("SELECT DISTINCT json_extract(media, '$.pageDigest') AS pageDigest FROM shown WHERE path = ? AND json_extract(media, '$.digest') = ? LIMIT 2").all(path, digest)
       if (rows.length > 1) throw new Error("The HTML alone identifies more than one page version.")
-      const only = rows[0]?.pageDigest
-      if (typeof only === "string" && /^[a-f0-9]{64}$/.test(only)) return this.kept(path, digest, kind, only)
+      const only = PageDigest.safeParse(rows[0]?.pageDigest)
+      if (only.success) return this.kept(path, digest, kind, only.data)
     }
     if (!found?.isFile() || found.size > copyLimit(kind)) return undefined
     const media = { path, file, digest, kind, mimeType: mimeOf(path, kind), bytes: found.size, ...(pageDigest && { pageDigest }) }
