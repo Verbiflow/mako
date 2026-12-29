@@ -1,3 +1,5 @@
+import { TIDY_REASONS } from "@mako/host/contracts/tidy"
+import type { DonePreview } from "@mako/host/contracts/done-preview"
 import { noFallback, type LimitApproval } from "@mako/host/contracts/limit-policy"
 import type { PinTarget } from "@/lib/frozen-pins"
 import type { LifecycleBackground, LifecycleState, LifecycleWork } from "@mako/host/contracts/app-lifecycle"
@@ -1058,6 +1060,19 @@ export function installMockBridge() {
     const cwd = threads[0]?.cwd
     return threads.filter((ref) => ref.cwd === cwd).slice(-3).flatMap((ref) => ref.threadId ?? [])
   }
+  const tidy = new URLSearchParams(globalThis.location?.search).get("tidy")
+  const approvals = new Map<string, string>()
+  if (tidy !== null) {
+    const names = ["Trace the webhook delay", "Update keyboard shortcuts", "Polish the export dialog"]
+    for (const [index, thread] of doneBuildsThreads().entries()) {
+      titles.set(thread, { thread, title: names[index]!, source: "user" })
+      const createdAt = Date.now() - index
+      marks.set(thread, {
+        thread, status: null, statusAt: null, by: null, unreadAt: null,
+        tidy: { thread, id: crypto.randomUUID(), createdAt, activity: createdAt - (index + 1) * 86_400_000, reason: TIDY_REASONS[index]! },
+      })
+    }
+  }
   /** What Done Threads' build output came to: their Cargo targets freed, and a Fin's held while its starting Thread works. */
   const doneBuildsReport: DoneBuildsReport = doneBuildsScene
     ? (() => {
@@ -1484,13 +1499,36 @@ export function installMockBridge() {
       if (doneBuildsScene && !marks.size) for (const thread of doneBuildsThreads()) marks.set(thread, { thread, status: "done", statusAt: Date.now() - 4 * 24 * 3_600_000, by: "pull", unreadAt: null })
       return [...marks.values()]
     },
+    previewDone: async (threads: string[]): Promise<DonePreview[]> => {
+      if (tidy === "error") throw new Error("Preview unavailable")
+      return threads.map(thread => {
+        const eligible = titles.get(thread)?.title !== "Polish the export dialog"
+        const at = marks.get(thread)?.statusAt
+        return {
+          thread, eligible, allocatedBytes: eligible ? 256 * 1024 ** 2 : null,
+          reason: eligible ? "No unique changes found." : "Local changes protect this worktree.",
+          ...(at && { receipt: {
+            state: eligible ? "retired" : "kept", at, freeBefore: null, freeAfter: null,
+            reason: eligible ? "Removed the disposable worktree." : "Kept the worktree with local changes.",
+          } }),
+        }
+      })
+    },
     doneBuilds: async () => doneBuildsReport,
     freeDoneBuilds: async () => ({ report: doneBuildsReport, freedBytes: 0 }),
     markThread: async (_operationId: string, thread: string, change: ThreadMarkChange) => {
       const now = Date.now()
       const held = marks.get(thread) ?? { thread, status: null, statusAt: null, by: null, unreadAt: null }
+      if (change.review) {
+        const { action, id } = change.review
+        if (tidy === "error" || (action === "undo" ? approvals.get(thread) !== id : held.tidy?.id !== id)) throw new Error("Suggestion changed")
+        if (action === "approve") approvals.set(thread, id)
+        else approvals.delete(thread)
+        change = { status: action === "approve" ? "done" : null }
+      }
       const entry: ThreadMarkEntry = {
         ...held,
+        tidy: undefined,
         ...(change.status !== undefined && { status: change.status, statusAt: change.status === null ? null : now, by: change.status === null ? null : "person" }),
         ...(change.unread !== undefined && { unreadAt: change.unread ? now : null }),
       }
