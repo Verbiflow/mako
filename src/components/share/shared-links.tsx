@@ -17,22 +17,23 @@ export function SharedLinks({ touch = false, onOpen }: { touch?: boolean; onOpen
   const shares = useShares((state) => state.shares)
   const failure = useShares((state) => state.listFailure)
   useEffect(() => void threadShares.load(), [])
-  const live = shares?.filter((share) => !share.stoppedAt) ?? []
-  const stopped = shares?.filter((share) => share.stoppedAt) ?? []
+  const empty = shares?.length === 0
   return (
     <div className="flex flex-col gap-2" data-shared-links>
       {touch ? <h2 className="text-label font-medium text-faint">Shared links</h2> : <Eyebrow>Shared links</Eyebrow>}
-      <ListCard className={touch ? "flex flex-col px-0" : undefined}>
-        {shares === undefined ? (
-          <ListCardRow className="flex items-center gap-2 text-ui text-muted-foreground"><Spinner className="size-3.5" />Reading your shared links…</ListCardRow>
-        ) : live.length === 0 && stopped.length === 0 ? (
-          <ListCardRow>
-            <p className="text-ui text-muted-foreground">Nothing is shared. Share a Thread from its menu, and whoever you share it with can watch it live.</p>
-          </ListCardRow>
-        ) : (
-          [...live, ...stopped].map((share) => <SharedLinkRow key={share.token} share={share} touch={touch} {...(onOpen && { onOpen })} />)
-        )}
-      </ListCard>
+      {failure && empty ? null : (
+        <ListCard className={touch ? "flex flex-col px-0" : undefined}>
+          {shares === undefined ? (
+            <ListCardRow className="flex items-center gap-2 text-ui text-muted-foreground"><Spinner className="size-3.5" />Reading your shared links…</ListCardRow>
+          ) : empty ? (
+            <ListCardRow>
+              <p className="text-ui text-muted-foreground">Nothing is shared. Share a Thread from its menu, and whoever you share it with can watch it live.</p>
+            </ListCardRow>
+          ) : (
+            shares.map((share) => <SharedLinkRow key={share.token} share={share} touch={touch} {...(onOpen && { onOpen })} />)
+          )}
+        </ListCard>
+      )}
       {failure ? (
         <p className="flex items-center gap-2 px-1 text-label text-negative">
           <span className="min-w-0 flex-1">Your shared links couldn't be read: {failure}</span>
@@ -46,6 +47,7 @@ export function SharedLinks({ touch = false, onOpen }: { touch?: boolean; onOpen
 }
 
 function SharedLinkRow({ share, touch, onOpen }: { share: ShareListing; touch: boolean; onOpen?: (share: ShareListing) => void }) {
+  const stale = useShares((state) => !!state.listFailure)
   const busy = useShares((state) => state.busy === share.conversation)
   const failure = useShares((state) => (state.failure?.conversation === share.conversation ? state.failure.message : undefined))
   const [confirming, setConfirming] = useState(false)
@@ -82,7 +84,7 @@ function SharedLinkRow({ share, touch, onOpen }: { share: ShareListing; touch: b
         </div>
       ) : (
         <div className="flex shrink-0 items-center gap-1">
-          <Action size="xs" aria-label={`Copy the link to ${share.title}`} onClick={() => void copyShareLink(share).then(setCopied)}>
+          <Action size="xs" disabled={stale} aria-label={`Copy the link to ${share.title}`} onClick={() => void copyShareLink(share).then(setCopied)}>
             {copied ? <CheckIcon /> : <CopyIcon />}{copied ? "Copied" : "Copy"}
           </Action>
           <Action size="xs" tone="danger" data-share-action="stop" onClick={() => setConfirming(true)}>Stop</Action>

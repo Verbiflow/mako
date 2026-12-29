@@ -472,7 +472,7 @@ function DeskThreadMenu({ thread: id, conversation }: { thread: string | undefin
   return (
     <>
       <MenuItem onSelect={() => void copyLink()}>
-        <LinkIcon className="size-3.5" />Copy link
+        <LinkIcon className="size-3.5" />Copy private link
       </MenuItem>
       {shared ? (
         <MenuItem data-thread-action="share" onSelect={(event) => threadShares.openDialog(shared, thread.title, anchorFor(shared, event.currentTarget))}>

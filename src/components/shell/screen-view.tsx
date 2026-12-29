@@ -26,12 +26,14 @@ function ScreenView({ view }: { view: OpenScreenView }) {
   const [painted, setPainted] = useState(false)
   const [problem, setProblem] = useState<string | null>(null)
   const [inputProblem, setInputProblem] = useState<string | null>(null)
+  const [controlling, setControlling] = useState(false)
   const [locked, setLocked] = useState(false)
 
   useLayoutEffect(() => {
     const element = canvas.current
     const context = element?.getContext("2d", { desynchronized: true })
     if (!element || !context) return
+    layer.current?.focus()
     let closed = false
     let box: { width: number; height: number } | undefined
     let visible = false
@@ -62,7 +64,14 @@ function ScreenView({ view }: { view: OpenScreenView }) {
       box: () => box,
       reset: () => player.restart(),
       packet: (bytes) => player.push(bytes),
-      failed: setProblem,
+      failed(reason) {
+        setProblem(reason)
+        if (reason) {
+          visible = false
+          setControlling(false)
+          setPainted(false)
+        }
+      },
     })
     return () => {
       closed = true
@@ -73,10 +82,16 @@ function ScreenView({ view }: { view: OpenScreenView }) {
   }, [view])
 
   useEffect(() => {
+    if (!controlling) return
     const root = layer.current
     const element = canvas.current
     if (!root || !element) return
-    const input = screenInputSender(view, setInputProblem)
+    let active = true
+    const input = screenInputSender(view, (reason) => {
+      if (!active || !reason) return
+      setInputProblem(reason)
+      setControlling(false)
+    })
     const keys = new Set<string>()
     const buttons = new Set<number>()
     const send = (event: ScreenInputEvent) => input.send(event)
@@ -153,6 +168,7 @@ function ScreenView({ view }: { view: OpenScreenView }) {
     document.addEventListener("pointerlockchange", lockChanged)
     root.focus()
     return () => {
+      active = false
       letGo()
       input.close()
       element.removeEventListener("pointermove", move)
@@ -167,7 +183,7 @@ function ScreenView({ view }: { view: OpenScreenView }) {
       document.removeEventListener("pointerlockchange", lockChanged)
       if (isLocked()) document.exitPointerLock()
     }
-  }, [view])
+  }, [view, controlling])
 
   const shown = problem ?? (painted ? null : `Connecting to ${view.name}…`)
   return (
@@ -175,9 +191,25 @@ function ScreenView({ view }: { view: OpenScreenView }) {
       <div className="flex h-10 shrink-0 items-center gap-2 border-b border-hairline px-3 text-ui">
         <span className="min-w-0 flex-1 truncate font-medium">{view.name}</span>
         {inputProblem ? <span role="status" className="truncate text-label text-caution" title={inputProblem}>{inputProblem}</span> : null}
-        <Action size="xs" data-screen-view-lock={locked ? "on" : "off"} disabled={!painted} onClick={() => locked ? document.exitPointerLock() : void canvas.current?.requestPointerLock()} title="Hold the pointer in the view and send its moves, as a game reads a mouse. Escape lets it go.">
-          {locked ? "Release pointer" : "Lock pointer"}
+        {!controlling ? <span className="text-label text-muted-foreground">View only</span> : null}
+        <Action
+          size="xs"
+          data-screen-view-control
+          disabled={!painted || !!problem}
+          onClick={() => {
+            setInputProblem(null)
+            setLocked(false)
+            setControlling(!controlling)
+          }}
+          title={controlling ? "Keep watching without sending input" : "Send your pointer, wheel and keys to this device"}
+        >
+          {controlling ? "Stop control" : "Take control"}
         </Action>
+        {controlling ? (
+          <Action size="xs" data-screen-view-lock={locked ? "on" : "off"} disabled={!painted} onClick={() => locked ? document.exitPointerLock() : void canvas.current?.requestPointerLock()} title="Hold the pointer in the view and send its moves, as a game reads a mouse. Escape lets it go.">
+            {locked ? "Release pointer" : "Lock pointer"}
+          </Action>
+        ) : null}
         <Action size="xs" tone="tonal" data-screen-view-close onClick={closeScreenView}>
           Close
         </Action>
