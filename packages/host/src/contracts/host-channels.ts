@@ -514,6 +514,8 @@ export const HOST_CHANNELS = [
   "mako:project-board",
   "mako:project-clone",
   "mako:project-clone-cancel",
+  "mako:project-coordinate",
+  "mako:project-coordination",
   "mako:project-create",
   "mako:project-here",
   "mako:project-hints",
