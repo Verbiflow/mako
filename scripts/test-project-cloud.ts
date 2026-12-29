@@ -55,6 +55,22 @@ try {
   stub.mock.restore()
 }
 
+const operations: string[] = []
+const receipts = projectTransport({
+  rows: () => [row], machine: () => null,
+  account: () => ({ owner: request.owner, exchange: async ask => {
+    assert.ok("op" in ask)
+    operations.push(ask.op)
+    return { state, applied: true }
+  } }),
+})
+const edit = (expectedVersion: number) => receipts({ ...request, change: { kind: "claim", path: "src", expectedVersion, id: "edit" } })
+for (const version of [0, 0x123456789abc, 0xffffffffffff, 0]) await edit(version)
+assert.deepEqual(operations.map(op => op.slice(0, 15)), ["00000000-0000-8", "12345678-9abc-8", "ffffffff-ffff-8", "00000000-0000-8"])
+assert.equal(new Set(operations).size, 4)
+await assert.rejects(edit(0x1000000000000), /project version/)
+assert.equal(operations.length, 4)
+
 const link = { gatewayUrl: url, machine: "m-00000000000000c4", credential: randomUUID() }
 let linked: typeof link | null = link
 const machine = projectTransport({ rows: () => [row], machine: () => linked, account: () => undefined })
