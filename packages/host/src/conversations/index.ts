@@ -6,6 +6,7 @@ import { readPeerWorkspace, type WorkspacePermission } from "./peer-workspace.js
 import type { HeldWrite, WriteOf } from "../contracts/held-writes.js"
 import type { PeerWorkspaceRead, ProjectPreview, ProjectRequest, ProjectSyncScope, SavedWorktreeReply, SavedWorktreeRequest } from "../contracts/synced-project.js"
 import { desktopProjectSource, type ProjectSync } from "./project-sync.js"
+export { projectPeerLink } from "./project-peer-link.js"
 export { ProjectPeers, registerProjectPeers } from "./project-peers.js"
 export { ProjectSync, publishedProject, publicationMismatch } from "./project-sync.js"
 export { ProjectAnswers } from "./project-answers.js"

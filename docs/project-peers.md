@@ -2,7 +2,7 @@
 
 Run `node_modules/.bin/tsx --tsconfig tsconfig.scripts.json scripts/test-project-peers.ts`.
 The focused test starts an in-memory client and server and opens
-a disposable SQLite database. No model runs, no provider selection changes and no public wire changes.
+a disposable SQLite database. No model runs, no provider selection changes and no real account is required.
 
 An image tester searches `project_peers` for the renderer's claimed path before starting duplicate work.
 Results match the Thread ID, title or claimed path. Pass `next` as `after` for more matches.
@@ -34,7 +34,8 @@ enrollment. A new enrollment must use a fresh generation shared by its participa
   come from tool arguments. A claim by an absent Thread cannot add it to discovery.
 - A stored message waits for a read. It starts no turn, sends no notification and changes no parent
   report, approval or pending wait. An offline recipient can catch up later. The sender needs the
-  authority online to write. Reuse the same client key and exact inputs if the reply is lost.
+  authority online to write. If a reply is lost, report the outcome as unknown. Never retry automatically.
+  An explicitly authorized retry uses the same client key and exact inputs on the same mailbox.
   Changing the destination or contents conflicts. The journal records each key and message together.
 - Consecutive identical progress for one sender, recipient and topic shares one entry. A changed
   report, blocker, resolution or evidence breaks the run. A resolution is only the sender's assertion.
@@ -56,8 +57,33 @@ an explicit local scope, a generation, an allowlist of Threads and directional c
 The host opens one mailbox for that profile and closes it on shutdown. Each call checks the active
 agent binding, full access, local placement, project membership and the current enrollment. API runs,
 machines and fixture desks receive no grant. Changing the enrollment generation separates old mail.
-Mail and retry receipts persist together on this host. There is no cross-device delivery or default
-enrollment. The standard desktop launcher supplies no grants.
+Mail and retry receipts persist together on the recipient host. The standard desktop launcher
+supplies no grants. Each sender can use 4,096 distinct keys per enrollment on each host.
+At capacity, new keys return `full` and existing keys still settle. No live key is evicted.
+Topics, messages and keys allow 512, 16,384 and 256 characters respectively.
+
+## Paired desktops
+
+To opt in, the trusted host owner on both desktops supplies the same portable project,
+account, enrollment generation and `project.peers.placements()` list. Pin each enrolled
+Thread to its device ID, Session ID and placement generation. Change the enrollment generation
+when changing those pins. The list grants no contact by itself. Both hosts must allow the
+direction, have a full-access local Session and see both current placements on the account.
+Each sender signs the request for its target. Discovery asks the target before sharing its
+title and joins the answer to the existing claims. Neither a new project nor an unpublished
+Session is published by this process.
+
+Only the route lookup goes through the gateway. The peer call needs a direct connection,
+because a gateway queue can retain request bodies. A disconnected device cannot accept new
+mail. Reading a page checks its senders again and gives no cursor on a failed connection.
+An empty page contacts no other desktop. There is no background delivery or automatic wake.
+A move leaves existing mail on its original device. Cloud machines and local-only scopes
+have no cross-device grant. Older hosts without this call cannot accept a delivery.
+
+Run `node_modules/.bin/tsx --tsconfig tsconfig.scripts.json scripts/test-project-peer-link.ts`
+for two isolated host method tables with simulated account placement and trust. The
+`mako:project-peer` method uses the existing host operation envelope. No new link frame
+is needed. An unknown method fails closed and its replay policy is `never`.
 
 After the host build, run `PROJECT_PROOF_PORT=30000 node scripts/prove-project-host.mjs`
 with OpenCode available and six consecutive loopback ports reserved, replacing 30000 with the first.

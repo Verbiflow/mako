@@ -1,0 +1,141 @@
+import assert from "node:assert/strict"
+import { randomUUID } from "node:crypto"
+import { Client } from "@modelcontextprotocol/sdk/client/index.js"
+import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
+import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js"
+import { z } from "zod"
+import { ListedSessionSchema } from "@mako/protocol/thread-listing"
+import { unwatchedWork } from "@mako/host/base/event-loop"
+import { HostMethods } from "@mako/host/transport/methods"
+import { decodeRuntimeValue } from "@mako/host/contracts/runtime-value"
+import { hostCallReplay } from "@mako/host/contracts/host-call-policy"
+import { projectPeerLink } from "@mako/host/conversations/project-peer-link"
+import { ProjectPeers, registerProjectPeers } from "@mako/host/conversations/project-peers"
+
+const projectId = "github.com/acme/project"
+const owner = "account"
+const enrollment = randomUUID()
+const pin = () => ({ thread: randomUUID(), session: randomUUID(), generation: 1, device: randomUUID() })
+const a = pin()
+const b = pin()
+const outside = pin()
+const pins = [a, b]
+const rows = [...pins, outside].map(p => ListedSessionSchema.parse({
+  thread: p.thread, session: p.session, generation: p.generation, conversation: randomUUID(),
+  harness: "codex", state: "idle", project: { identity: projectId, folder: "/fixture" },
+  listedAt: new Date().toISOString(), createdAt: new Date().toISOString(), activityAt: new Date().toISOString(), runsOn: { kind: "device", deviceId: p.device },
+}))
+const message = { to: b.thread, topic: "build", kind: "evidence", text: "fixture evidence", clientKey: "one" }
+const methods = new Map<string, HostMethods>()
+const result = z.array(z.object({ text: z.string() }))
+let lost = false
+let sends = 0
+let offline = false
+let via = "desktop"
+let signed = true
+let changed = false
+
+async function device(here: typeof a, title: string) {
+  const box = new ProjectPeers(":memory:")
+  const table = new HostMethods({ fixtureDesk: false, route: async () => ({ handled: false }), presentHistory: value => value,
+    breadcrumb() {}, declaring: async () => {}, work: unwatchedWork })
+  methods.set(here.device, table)
+  const grant = { projectId, threadId: here.thread, enrollment, account: JSON.stringify([owner]) }
+  const state = { owner, live: true, allowed: true }
+  const read = async () => ({
+    projectId, threads: [{ threadId: here.thread, title, parentThreadId: randomUUID() }],
+    claims: [{ ownerThreadId: b.thread, path: "src/build" }, { ownerThreadId: outside.thread, path: "src/build" }],
+  })
+  const canContact = (from: string, to: string) => state.allowed && from === a.thread && to === b.thread
+  const link = projectPeerLink(table, box, {
+    read, canContact, placements: () => pins,
+    local: p => state.live && p.thread === here.thread ? grant : undefined,
+    trust: { refresh: async () => {}, callerAuth: async () => ({}), check: async () => ({ run: true, trust: signed ? "free" : "unchecked" }) },
+    account: () => ({
+      owner: state.owner, device: here.device, current: () => state.owner === owner,
+      listings: async () => rows,
+      direct: async (target, args, current) => {
+        assert.ok(current())
+        if (offline) throw new Error("Offline")
+        const write = z.object({ message: z.object({}) }).safeParse(args[0]).success
+        if (write) sends++
+        const value = await methods.get(target)!.invoke("mako:project-peer", [...args], "gateway:" + via + ":" + here.device)
+        if (changed) state.owner = "other"
+        if (write && lost) throw new Error("Lost reply")
+        return decodeRuntimeValue(value)
+      },
+    }),
+  })
+  const server = new McpServer({ name: "project", version: "test" })
+  const client = new Client({ name: "fixture", version: "test" })
+  const [one, two] = InMemoryTransport.createLinkedPair()
+  registerProjectPeers(server, box, { caller: () => state.live && state.owner === owner ? grant : undefined, read, canContact, link })
+  await Promise.all([server.connect(one), client.connect(two)])
+  return {
+    state,
+    async call(name: string, args: Record<string, string> = {}) {
+      const response = await client.callTool({ name, arguments: args })
+      return result.parse(response.content)[0].text
+    },
+    async close() { await client.close(); await server.close(); box.close() },
+  }
+}
+
+const first = await device(a, "Tester")
+const second = await device(b, "Builder")
+const search = () => first.call("project_peers", { query: "src/build" })
+try {
+  assert.equal(hostCallReplay("mako:project-peer"), "never")
+  await assert.rejects(methods.get(b.device)!.invoke("mako:project-peer", [{}, {}], "gateway:runtime:gateway:machine"))
+  assert.match(await search(), /Builder/)
+  assert.doesNotMatch(await search(), new RegExp(outside.thread))
+  assert.match(await second.call("project_send", { ...message, to: a.thread }), /access/)
+  signed = false
+  assert.doesNotMatch(await search(), /Builder/)
+  signed = true
+  via = "web"
+  assert.doesNotMatch(await search(), /Builder/)
+  via = "desktop"
+  second.state.allowed = false
+  assert.match(await first.call("project_send", message), /access/)
+  second.state.allowed = true
+  rows[1].generation++
+  assert.doesNotMatch(await search(), /Builder/)
+  rows[1].generation--
+  offline = true
+  assert.doesNotMatch(await search(), /Builder/)
+  offline = false
+  lost = true
+  assert.match(await first.call("project_send", message), /unknown/)
+  assert.equal(sends, 1)
+  lost = false
+  assert.match(await first.call("project_send", message), /replay/)
+  assert.match(await first.call("project_send", { ...message, text: "changed" }), /conflict/)
+  assert.equal((await second.call("project_inbox")).match(/fixture evidence/g)?.length, 1)
+  offline = true
+  assert.match(await second.call("project_inbox"), /access/)
+  offline = false
+  assert.match(await second.call("project_inbox"), /fixture evidence/)
+  first.state.live = false
+  assert.doesNotMatch(await second.call("project_inbox"), /fixture evidence/)
+  first.state.live = true
+  changed = true
+  assert.doesNotMatch(await search(), /Builder/)
+  console.log("Cross-parent MCP discovery, direction, revocation, reconnect, loss and late account change passed")
+} finally {
+  await first.close()
+  await second.close()
+}
+
+const bounded = new ProjectPeers(":memory:")
+try {
+  const scope = { project: projectId, self: a.thread, members: new Map([[a.thread, "Tester"], [b.thread, "Builder"]]) }
+  const progress = { ...message, kind: "progress" as const }
+  for (let key = 0; key < 4096; key++) {
+    assert.equal(bounded.send(scope, { ...progress, clientKey: String(key) }), key ? "coalesced" : "stored")
+  }
+  assert.equal(bounded.send(scope, progress), "full")
+  assert.equal(bounded.send(scope, { ...progress, clientKey: "0" }), "replay")
+} finally {
+  bounded.close()
+}
