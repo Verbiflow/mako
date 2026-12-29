@@ -1,6 +1,6 @@
-import { createHash } from "node:crypto"
+import { createHash, randomUUID } from "node:crypto"
 import { type BigIntStats, lstatSync } from "node:fs"
-import { lstat, mkdir, open } from "node:fs/promises"
+import { lstat, mkdir, open, rename } from "node:fs/promises"
 import { join } from "node:path"
 import { withFileLock } from "../base/file-lock.js"
 import { clearStaged, publishFile } from "../base/published-files.js"
@@ -71,6 +71,15 @@ export async function remembered(folder: string, project: string, id: string, le
   return legacy && legacy !== file.text ? file.text + "\n" + legacy : file.text
 }
 
+/** Keep removed notes privately, under a name no automation ID resolves to. */
+export async function archiveMemory(folder: string, project: string, id: string) {
+  if (!await directory(folder, false)) return
+  const path = memoryPath(folder, project, id)
+  await withFileLock(path + ".lock", async () => {
+    if (await infoOf(path)) await rename(path, path + "." + randomUUID() + ".retired.md")
+  })
+}
+
 function edit(current: string, find: string | undefined, text: string) {
   if (find === "") return current + text
   if (find === undefined) {
@@ -87,6 +96,7 @@ export interface MemoryOwner {
   project: string
   id: string
   request: string
+  check?(): void
   legacy(): { text: string; at: number } | undefined
   retireLegacy(): Promise<void>
 }
@@ -97,16 +107,20 @@ export async function automationMemory(owner: MemoryOwner, input: AutomationRunI
   const path = memoryPath(folder, project, id)
   if (!await directory(folder, true)) throw new Error(conflict)
   return withFileLock(path + ".lock", async () => {
+    owner.check?.()
     let file = await read(path, true)
+    owner.check?.()
     const legacy = owner.legacy()
     if (legacy !== undefined) {
       if (file && file.text !== legacy.text) throw new Error("An older host changed inline notes. Reconcile state.json with the Markdown file before continuing.")
       if (!file) {
-        await publishFile(path, valid(legacy.text), { ...PRIVATE, exclusive: true, modified: new Date(legacy.at) })
+        await publishFile(path, valid(legacy.text), { ...PRIVATE, exclusive: true, modified: new Date(legacy.at), beforePlace: owner.check })
         file = await read(path)
         if (file?.text !== legacy.text) throw new Error(conflict)
       }
+      owner.check?.()
       await owner.retireLegacy()
+      owner.check?.()
     }
     const revision = () => createHash("sha256").update(JSON.stringify([path, request, file?.stamp])).update(file?.text ?? "").digest("hex")
     const offset = input.offset ?? 0
@@ -119,6 +133,7 @@ export async function automationMemory(owner: MemoryOwner, input: AutomationRunI
         ...PRIVATE,
         exclusive: !file,
         beforePlace: () => {
+          owner.check?.()
           if (before && stamp(lstatSync(path, { bigint: true })) !== before) throw new Error(conflict)
         },
       })
