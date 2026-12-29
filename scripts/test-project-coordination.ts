@@ -116,6 +116,14 @@ try {
   await assert.rejects(reconnected.change(peer, claim), /changed/)
   assert.equal(writes, 1)
   await assert.rejects(portable().read(peer), /Reconnect/)
+  reconnected.exchange = async () => {
+    rows.splice(rows.findIndex(row => row.threadId === first), 1)
+    return authoritative
+  }
+  const afterRemoval = await reconnected.read(peer)
+  assert.deepEqual(afterRemoval.threads.map(row => row.threadId), [peer])
+  assert.equal(afterRemoval.claims[0]?.ownerThreadId, first, "removing a member never transfers its claims")
+  await assert.rejects(reconnected.read(first), /local Thread/)
   assert.equal((await reopen().read(peer)).version, 4)
   const calls: string[] = []
   const old = createMakoBridge({

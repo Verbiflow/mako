@@ -47,38 +47,42 @@ export class ProjectCoordinationStore {
     const listed = this.source.listed(owner)
     const own = listed.find(row => row.threadId === threadId)
     if (!own) throw new Error("Reopen a local Thread in this project.")
-    const identities = await this.source.identities([...new Set(listed.map(row => row.folder))])
+    const folders = [...new Set(listed.map(row => row.folder))]
+    const identities = await this.source.identities(folders)
     const key = (folder: string) => identities[folder] ?? "local:" + digest(checkoutKey(folder))
     const projectId = key(own.folder)
-    const ambiguous = new Set(listed.filter(row => key(row.folder) !== projectId).map(row => row.threadId))
-    if (ambiguous.has(threadId)) throw new Error("Choose a Thread with one project.")
-    const members = new Map<string, ProjectMember>()
-    for (const { threadId, title, parentThreadId } of listed) {
-      if (!ambiguous.has(threadId)) members.set(threadId, { threadId, title: maskWritten(title), parentThreadId })
+    const matching = new Set(folders.filter(folder => key(folder) === projectId))
+    // Recheck after every asynchronous read. A Thread spanning two projects cannot act for either.
+    const current = () => {
+      if (owner !== this.source.owner()) throw new Error("Reopen the Thread on its account.")
+      const rows = this.source.listed(owner)
+      const outside = new Set(rows.filter(row => !matching.has(row.folder)).map(row => row.threadId))
+      if (outside.has(threadId) || !rows.some(row => row.threadId === threadId && row.folder === own.folder))
+        throw new Error("Reopen a Thread in one project.")
+      return rows.filter(row => !outside.has(row.threadId))
     }
-    const threads = [...members.values()]
-    for (const member of threads) {
-      if (member.parentThreadId && !members.has(member.parentThreadId)) delete member.parentThreadId
-    }
-    const check = () => {
-      if (owner !== this.source.owner() || !this.source.listed(owner).some(row => row.threadId === threadId && row.folder === own.folder))
-        throw new Error("Reopen the Thread on its account.")
-    }
-    check()
+    let rows = current()
     if (change) checkText(change)
     let queue
     if (this.queue) {
       const result = await this.queue({ projectId, owner })
       if (result) queue = ProjectQueueSchema.parse(result)
-      check()
+      rows = current()
     }
     let state: ProjectState
     if (owner && projectKeyOf(projectId)) {
       if (!this.exchange) throw new Error("Reconnect the account before coordinating this project.")
       state = ProjectStateSchema.parse(await this.exchange({ owner, projectId, threadId, change }))
-      check()
+      rows = current()
     } else {
       state = this.local(digest(JSON.stringify([owner, projectId])), threadId, change)
+    }
+    const members = new Map<string, ProjectMember>()
+    for (const { threadId, title, parentThreadId } of rows)
+      members.set(threadId, { threadId, title: maskWritten(title), parentThreadId })
+    const threads = [...members.values()]
+    for (const member of threads) {
+      if (member.parentThreadId && !members.has(member.parentThreadId)) delete member.parentThreadId
     }
     const snapshot = { ...state, projectId, threads, ...(queue && { queue }) }
     checkText(snapshot)
