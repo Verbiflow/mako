@@ -30,9 +30,9 @@ function Review({ project, id, fingerprint }: Props) {
       setBusy(false)
     }
   }
-  const button = (label: string, action: NotebookAction) => <Action size="xs" disabled={busy} onClick={() => void choose(action)}>{label}</Action>
+  const button = (label: string, action: NotebookAction) => <Action size="xs" data-notebook-action={action} disabled={busy} onClick={() => void choose(action)}>{label}</Action>
   const notes = (label: string, text: string) => <div>{label}<pre className="mt-1 max-h-40 overflow-auto whitespace-pre-wrap break-words bg-muted p-2 font-mono">{text || "Empty"}</pre></div>
-  return <div className="flex min-w-0 flex-col gap-2 text-label">
+  return <div data-notebook className="flex min-w-0 flex-col gap-2 text-label">
     <p className="text-muted-foreground">Sync is optional on each desktop. Local notes stay here unless you import them. Notes a run reads go to its model and Thread history.</p>
     {error && <p role="alert">{error}</p>}
     {review && <>
@@ -52,7 +52,7 @@ function Review({ project, id, fingerprint }: Props) {
             {button("Keep account copy", "accept")}
             {review.canPublish && button("Replace with my edit", "publish")}
           </> : review.status !== "synced" && button("Use account copy", "join")}
-          <Action size="xs" disabled={busy} onClick={() => setConfirm(true)}>Forget…</Action>
+          <Action size="xs" data-notebook-action="confirm" disabled={busy} onClick={() => setConfirm(true)}>Forget…</Action>
         </>}
         {review.status !== "local" && review.draft === undefined && button("Use local notes", "local")}
       </>}
