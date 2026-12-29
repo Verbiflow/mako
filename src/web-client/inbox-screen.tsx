@@ -1,4 +1,6 @@
-import { useMemo } from "react"
+import { TidyReview } from "@/components/inbox/tidy-review"
+import { reviewOnOwner } from "./review-on-owner"
+import { useMemo, useState } from "react"
 import { checkWebAnswer, checkWebPlan, useWebApexesOf, useWebPlanAsks } from "./apexes"
 import { QuestionLine } from "./apex-digest"
 import { planQuestion } from "@mako/host/contracts/apexes"
@@ -48,7 +50,12 @@ export function InboxScreen({ onBack, onOpen }: { onBack: (() => void) | undefin
   useWebApexesOf(client, threads)
   const planAsks = useWebPlanAsks(client)
   const count = webInboxCount(threads, asks, folded.placed, planAsks, dismissed, now)
-  const empty = !count && !toRead.length && !older.fins.length && !older.waiting.length
+  const [reviewing, setReviewing] = useState(false)
+  const tidy = threads.flatMap(thread => thread.tidy ? [{
+    ...thread.tidy, title: thread.title, project: thread.project, device: thread.where,
+    offline: !!thread.quietSince || list.phase !== "live",
+  }] : [])
+  const empty = !reviewing && !count && !toRead.length && !older.fins.length && !older.waiting.length
   // A Fin's ask opens its Apex's Thread, where its Shiver card holds it.
   const openApex = (id: string) => {
     const thread = threads.find((each) => each.id === id)
@@ -154,6 +161,12 @@ export function InboxScreen({ onBack, onOpen }: { onBack: (() => void) | undefin
           <button type="button" data-inbox-dismissed={putAsideHere.length} onClick={() => undismissAsks(putAsideHere)} className="web-needs-more px-4">
             {putAsideHere.length} dismissed · Show again
           </button>
+        ) : null}
+        {reviewing || tidy.length ? (
+          <section aria-label="Proposed" data-inbox-section="proposed" className="web-section px-5">
+            <h2 className="web-section-label -mx-5">Proposed</h2>
+            <TidyReview key={list.accountId} rows={tidy} decide={reviewOnOwner(client, list.accountId)} onOpenChange={setReviewing} />
+          </section>
         ) : null}
         {toRead.length ? (
           <section aria-label="To read" data-inbox-section="read" className="web-section">

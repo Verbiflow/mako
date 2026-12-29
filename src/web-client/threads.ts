@@ -1,3 +1,5 @@
+import { inTidyInbox } from "@/lib/tidy-review"
+import type { TidyProposal } from "@mako/host/contracts/tidy"
 import { STARTED_IT } from "@mako/host/contracts/agents"
 import type { ArchivedThread, ListedSession, ListedState, QuietWhy } from "@mako/protocol/thread-listing"
 import type { WaitingMessage } from "@mako/protocol/waiting"
@@ -58,6 +60,7 @@ export interface WebThread {
    */
   projectFolder?: string
   /** Where its work stands, as its owner keeps it (`ReportedSession.workStatus`), and since when (ms). */
+  tidy?: TidyProposal
   workStatus?: WorkStatus
   workStatusAt?: number
   /** The person marked it to read again, on any device (`ReportedSession.markedUnread`). */
@@ -237,6 +240,7 @@ function fold(id: string, sessions: WebSession[], archived?: ArchivedThread): We
   if (standing === "working" && workingSince !== undefined) thread.workingSince = workingSince
   if (projects.size === 1) thread.project = [...projects][0]!
   if (folders.size === 1) thread.projectFolder = [...folders][0]!
+  if (marked?.tidy?.thread === thread.id && inTidyInbox(marked.tidy) && !archived && !waitingMessages && marked.runsOn.kind === "device" && !marked.workStatus && !marked.markedUnread && standing === "idle") thread.tidy = marked.tidy
   if (marked?.workStatus) {
     thread.workStatus = marked.workStatus
     thread.workStatusAt = marked.workStatusAt ?? 0
