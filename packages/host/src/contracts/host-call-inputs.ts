@@ -1411,8 +1411,8 @@ const inputs = {
         text: z.string().optional(),
         deliver: z
           .union([
-            z.literal("queue"),
             z.literal("steer"),
+            z.literal("queue"),
             z.literal("interrupt"),
           ])
           .optional(),
@@ -2122,7 +2122,7 @@ const inputs = {
           task: z.string().optional(),
           text: z.string(),
           by: z.number().optional(),
-          deliver: z.union([z.literal("queue"), z.literal("steer")]).optional(),
+          deliver: z.union([z.literal("steer"), z.literal("queue")]).optional(),
           why: z.string().optional(),
         }),
         account: z.string(),
@@ -6439,8 +6439,8 @@ const inputs = {
       z.object({
         action: z
           .union([
-            z.literal("list"),
             z.literal("start"),
+            z.literal("list"),
             z.literal("cancel"),
             z.literal("hold"),
           ])
