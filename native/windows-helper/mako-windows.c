@@ -869,9 +869,45 @@ static BOOL default_stream_only(const wchar_t *path, BOOL directory) {
 }
 
 #define TREE_PATH 32768
-static TreeUse tree_entry(QueryInformation query, wchar_t *path, size_t length, unsigned depth, BOOL directory, BOOL root);
+typedef struct { ULONGLONG index, size; LONGLONG change, write; } TreeStamp;
+typedef struct {
+  QueryInformation query;
+  TreeStamp *entries;
+  size_t capacity, count, position;
+  BOOL comparing;
+} TreeScan;
 
-static TreeUse tree_children(QueryInformation query, wchar_t *path, size_t length, unsigned depth) {
+// Names and directory structure stay watched across both walks. A changed identity or write
+// stamp, missing entry or different enumeration order cancels a second walk.
+static BOOL same_entry(TreeScan *scan, HANDLE file, const BY_HANDLE_FILE_INFORMATION *info) {
+  FILE_BASIC_INFO times;
+  if (!GetFileInformationByHandleEx(file, FileBasicInfo, &times, (DWORD)sizeof(times))) return FALSE;
+  TreeStamp stamp = {
+    ((ULONGLONG)info->nFileIndexHigh << 32) | info->nFileIndexLow,
+    ((ULONGLONG)info->nFileSizeHigh << 32) | info->nFileSizeLow,
+    times.ChangeTime.QuadPart, times.LastWriteTime.QuadPart
+  };
+  if (scan->comparing) {
+    if (scan->position >= scan->count) return FALSE;
+    const TreeStamp *saved = &scan->entries[scan->position++];
+    return saved->index == stamp.index && saved->size == stamp.size &&
+      saved->change == stamp.change && saved->write == stamp.write;
+  }
+  if (scan->count >= 500000) return FALSE;
+  if (scan->count == scan->capacity) {
+    size_t capacity = scan->capacity ? scan->capacity * 2 : 128;
+    TreeStamp *entries = realloc(scan->entries, capacity * sizeof(TreeStamp));
+    if (!entries) return FALSE;
+    scan->entries = entries;
+    scan->capacity = capacity;
+  }
+  scan->entries[scan->count++] = stamp;
+  return TRUE;
+}
+
+static TreeUse tree_entry(TreeScan *scan, wchar_t *path, size_t length, unsigned depth, BOOL directory, BOOL root);
+
+static TreeUse tree_children(TreeScan *scan, wchar_t *path, size_t length, unsigned depth) {
   if (length + 3 > TREE_PATH) return TREE_UNKNOWN;
   path[length] = L'\\';
   path[length + 1] = L'*';
@@ -889,7 +925,7 @@ static TreeUse tree_children(QueryInformation query, wchar_t *path, size_t lengt
     size_t size = wcslen(entry.cFileName);
     if (!size || length + size + 2 > TREE_PATH || (entry.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT)) break;
     memcpy(path + length + 1, entry.cFileName, (size + 1) * sizeof(wchar_t));
-    TreeUse child = tree_entry(query, path, length + size + 1, depth + 1, (entry.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0, FALSE);
+    TreeUse child = tree_entry(scan, path, length + size + 1, depth + 1, (entry.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0, FALSE);
     if (child != TREE_CLEAR) {
       result = child;
       break;
@@ -899,9 +935,48 @@ static TreeUse tree_children(QueryInformation query, wchar_t *path, size_t lengt
   return result;
 }
 
+static TreeUse inspect_entry(TreeScan *scan, wchar_t *path, size_t length, unsigned depth, BOOL directory, HANDLE file) {
+  BY_HANDLE_FILE_INFORMATION info;
+  if (!GetFileInformationByHandle(file, &info) || !same_entry(scan, file, &info)) return TREE_UNKNOWN;
+  TreeUse use = file_users(scan->query, file, path);
+  if (use != TREE_CLEAR) return use;
+  if (!default_stream_only(path, directory)) return TREE_UNKNOWN;
+  return directory ? tree_children(scan, path, length, depth) : TREE_CLEAR;
+}
+
+// NTFS can deliver a delayed last-write notification on the first read of a newly written
+// file. Only that signal permits one complete reinspection, with the same root still pinned.
+static TreeUse watch_tree(TreeScan *scan, wchar_t *path, unsigned depth, HANDLE file) {
+  size_t length = wcslen(path);
+  HANDLE names = FindFirstChangeNotificationW(path, TRUE, FILE_NOTIFY_CHANGE_FILE_NAME | FILE_NOTIFY_CHANGE_DIR_NAME |
+    FILE_NOTIFY_CHANGE_ATTRIBUTES | FILE_NOTIFY_CHANGE_SIZE | FILE_NOTIFY_CHANGE_SECURITY);
+  if (names == INVALID_HANDLE_VALUE) return TREE_UNKNOWN;
+  HANDLE writes = FindFirstChangeNotificationW(path, TRUE, FILE_NOTIFY_CHANGE_LAST_WRITE);
+  TreeUse result = TREE_UNKNOWN;
+  if (writes != INVALID_HANDLE_VALUE) {
+    result = inspect_entry(scan, path, length, depth, TRUE, file);
+    DWORD signal = WaitForSingleObject(writes, 0);
+    if (result == TREE_CLEAR && signal != WAIT_TIMEOUT) {
+      if (signal != WAIT_OBJECT_0 || WaitForSingleObject(names, 0) != WAIT_TIMEOUT || !FindNextChangeNotification(writes))
+        result = TREE_UNKNOWN;
+    }
+    if (result == TREE_CLEAR && signal == WAIT_OBJECT_0) {
+      path[length] = 0;
+      scan->comparing = TRUE;
+      result = inspect_entry(scan, path, length, depth, TRUE, file);
+      if (scan->position != scan->count) result = TREE_UNKNOWN;
+    }
+    if (result == TREE_CLEAR && (WaitForSingleObject(names, 0) != WAIT_TIMEOUT || WaitForSingleObject(writes, 0) != WAIT_TIMEOUT))
+      result = TREE_UNKNOWN;
+    FindCloseChangeNotification(writes);
+  }
+  FindCloseChangeNotification(names);
+  return result;
+}
+
 // Pin each directory against rename as we descend. Refuse junctions even above the root.
 // A subtree change during enumeration invalidates the answer, including a notification overflow.
-static TreeUse tree_entry(QueryInformation query, wchar_t *path, size_t length, unsigned depth, BOOL directory, BOOL root) {
+static TreeUse tree_entry(TreeScan *scan, wchar_t *path, size_t length, unsigned depth, BOOL directory, BOOL root) {
   if (depth > 192) return TREE_UNKNOWN;
   wchar_t *next = root ? wcschr(path + length, L'\\') : NULL;
   if (next) *next = 0;
@@ -913,23 +988,9 @@ static TreeUse tree_entry(QueryInformation query, wchar_t *path, size_t length, 
       ((info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0) == directory) {
     if (next) {
       *next = L'\\';
-      result = tree_entry(query, path, (size_t)(next - path) + 1, depth + 1, TRUE, TRUE);
-    } else {
-      result = file_users(query, file, path);
-      if (result == TREE_CLEAR && !default_stream_only(path, directory)) result = TREE_UNKNOWN;
-      if (directory && result == TREE_CLEAR) {
-        HANDLE watch = root ? FindFirstChangeNotificationW(path, TRUE, FILE_NOTIFY_CHANGE_FILE_NAME |
-          FILE_NOTIFY_CHANGE_DIR_NAME | FILE_NOTIFY_CHANGE_ATTRIBUTES | FILE_NOTIFY_CHANGE_SIZE |
-          FILE_NOTIFY_CHANGE_LAST_WRITE | FILE_NOTIFY_CHANGE_SECURITY) : INVALID_HANDLE_VALUE;
-        if (!root || watch != INVALID_HANDLE_VALUE)
-          result = tree_children(query, path, root ? wcslen(path) : length, depth);
-        else result = TREE_UNKNOWN;
-        if (root && watch != INVALID_HANDLE_VALUE) {
-          if (WaitForSingleObject(watch, 0) != WAIT_TIMEOUT) result = TREE_UNKNOWN;
-          FindCloseChangeNotification(watch);
-        }
-      }
-    }
+      result = tree_entry(scan, path, (size_t)(next - path) + 1, depth + 1, TRUE, TRUE);
+    } else if (root) result = watch_tree(scan, path, depth, file);
+    else result = inspect_entry(scan, path, length, depth, directory, file);
   }
   CloseHandle(file);
   return result;
@@ -953,7 +1014,10 @@ static int tree_use(const wchar_t *root) {
   if (!path) return 1;
   memcpy(path, L"\\\\?\\", 4 * sizeof(wchar_t));
   memcpy(path + 4, root, (size + 1) * sizeof(wchar_t));
-  TreeUse result = tree_entry(query, path, 7, 0, TRUE, TRUE);
+  TreeScan scan = { 0 };
+  scan.query = query;
+  TreeUse result = tree_entry(&scan, path, 7, 0, TRUE, TRUE);
+  free(scan.entries);
   free(path);
   if (result == TREE_UNKNOWN) return 1;
   wprintf(L"%ls\ndone\n", result == TREE_CLEAR ? L"clear" : L"held");
