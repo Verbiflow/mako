@@ -7,7 +7,7 @@ import { RecipeRefresh } from "./setup-runs.js"
 import type { PriorityClass } from "../contracts/leases.js"
 import { AppDataRetention } from "./app-data-retention.js"
 import { ColdWorktrees } from "./cold-worktrees.js"
-import { openFilePaths } from "./open-files.js"
+import { openFilePaths, windowsTreeFiles, type OpenFiles } from "./open-files.js"
 import { ColdCheckpoints, retiredCounts, savedWorktrees, type ColdAccountReader } from "./cold-checkpoint-store.js"
 import { turnOf } from "../base/poll-answers.js"
 import { ThreadScratch, threadArchived, SCRATCH_PASS_MS, threadDataAncestorsClosed } from "./thread-scratch.js"
@@ -397,18 +397,18 @@ export function openWorkspaces(deps: WorkspacesDeps): Workspaces {
     : null
   // A worktree's files changing is heard from the tree watches the host already keeps, never from one of its own.
   if (worktrees) deps.trees?.follow((root, paths) => worktrees.filesHeard(root, paths))
-  const openFiles = async (): Promise<string[]> => {
-    if (onWindows()) throw new Error("Open-file inspection is unavailable on Windows.")
+  const openFiles: OpenFiles = onWindows() ? Object.assign(windowsTreeFiles, { scoped: true }) : async () => {
     const { stdout, stderr } = await reader.run("lsof", ["-nP", "-F0n", "-u", String(process.getuid?.())], { timeout: 10_000, maxBuffer: 32 * 1024 * 1024 })
     if (stderr.trim() || !stdout.trim()) throw new Error("Open-file inspection was incomplete.")
     return openFilePaths(stdout)
   }
 
   // A handle opened after the first inspection follows the checkout into its private holding folder.
-  const checkoutGuard = (path: string, thread: ThreadId, activity: () => number | undefined) => {
+  const checkoutGuard = (path: string, thread: ThreadId, activity: () => number | undefined, finalCheck?: () => Promise<void>) => {
     const at = activity()
     return async (hold: string) => {
-      if (at === undefined || !deps.retirementUsers || (await openFiles()).some(file => pathInside(hold, file) || pathInside(path, file)) ||
+      await finalCheck?.()
+      if (at === undefined || !deps.retirementUsers || (await openFiles(hold)).some(file => pathInside(hold, file) || pathInside(path, file)) ||
         (await deps.retirementUsers(path, thread)).length || (await deps.retirementUsers(hold, thread)).length || activity() !== at)
         throw new Error("The Thread resumed or its checkout is open. Its files were kept.")
     }

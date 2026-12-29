@@ -94,6 +94,24 @@ try {
   assert.equal(await readFile(join(outside, "proof"), "utf8"), "outside", "nested links never turn into foreign cleanup")
   assert.equal(await readFile(join(dirname(path), "kept-proof"), "utf8"), "not scratch", "the Thread's durable data survives")
 
+  // The first two checks can be clear while a child is opened as the folder moves.
+  const scoped = new ThreadScratch({
+    root: data, registry: join(root, "scoped-owners"), settings: join(root, "scoped-settings.json"), now: () => now,
+    owner: () => owner, fin: () => true, using: async () => [], privateBytes: async () => 64,
+    openFiles: Object.assign(async (folder: string) => folder.includes(".scratch-retiring-") ? [folder] : [], { scoped: true }),
+  })
+  try {
+    const moving = ThreadIdSchema.parse(randomUUID())
+    const source = await scoped.ensure(moving)
+    await writeFile(join(source, "file"), "held")
+    await scoped.configure({ mode: "remove", idleDays: 7, kept: [] })
+    const [entry] = (await scoped.run()).entries
+    assert.match(entry!.reason, /use changed/)
+    const kept = (await scoped.preview()).entries[0]!.retainedPath
+    assert.ok(kept)
+    assert.equal(await readFile(join(kept, "file"), "utf8"), "held")
+  } finally { scoped.close() }
+
   const inspecting = ThreadIdSchema.parse(randomUUID())
   const checking = await scratch.ensure(inspecting)
   let measures = 0
