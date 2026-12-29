@@ -1,3 +1,5 @@
+import { FindingsReview } from "@/components/inbox/automation-review"
+import { TidyResults } from "@/components/inbox/tidy-desk"
 import { AutomationNotebook } from "./automation-notebook"
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react"
 import { ArrowLeftIcon, CloudIcon, CopyIcon, PencilLineIcon, PlayIcon, Trash2Icon, TriangleAlertIcon } from "lucide-react"
@@ -59,6 +61,8 @@ export function AutomationPage({ project, id }: { project: string; id: string })
     )
   }
   const { definition, local } = view
+  const tidy = isUserAutomations(project) && id === "tidy-finished-work"
+  const latest = view.lastRun
   const next = nextRunOf(view, now)
   const note = standingNote(view)
   const pending = (proposals ?? []).filter((proposal) => proposal.status === "pending")
@@ -91,6 +95,20 @@ export function AutomationPage({ project, id }: { project: string; id: string })
       </header>
       <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
         <div className="flex w-full max-w-[1280px] flex-col gap-6 px-(--automation-gutter) pt-3 pb-10">
+          {tidy ? (
+            <section className="max-w-[800px] bg-raised px-4 py-2" aria-label="Review suggestions">
+              <TidyResults />
+              <p className="pb-1 text-label leading-relaxed text-muted-foreground">
+                {local.enabled ? "On allows scheduled checks." : "Scheduled checks are off by default. Run now checks once."}
+                {definition.notificationDelivery === "silent" ? " New suggestions stay here." : " New suggestions appear in Inbox under Proposed."}
+                {" Only you can mark selected Threads Done. This moves them out of active work and can start cleanup on the owning device."}
+              </p>
+            </section>
+          ) : latest?.status === "completed" && latest.report?.items ? (
+            <section className="max-w-[800px] bg-raised px-4" aria-label="Latest findings">
+              <FindingsReview key={latest.occurrence} name={definition.name} report={latest.report} />
+            </section>
+          ) : null}
           {note ? (
             <p data-automation-page-note={note.tone} className={cn("flex max-w-[800px] items-start gap-2 bg-raised px-3.5 py-2.5 text-ui", note.tone === "caution" ? "text-caution" : note.tone === "negative" ? "text-negative" : "text-muted-foreground")}>
               {note.tone === "faint" ? <CloudIcon aria-hidden className="mt-1 size-3.5 shrink-0" /> : <TriangleAlertIcon aria-hidden className="mt-1 size-3.5 shrink-0" />}
@@ -124,7 +142,7 @@ export function AutomationPage({ project, id }: { project: string; id: string })
             {isUserAutomations(project) ? (
               <p data-automation-page-yours className="text-label leading-relaxed text-muted-foreground">
                 {view.shipped
-                  ? "Mako ships this one and turns it on for you. It spends at most its token budget a run. Edit it and the edit is yours; turn it off and it stays off, on every device."
+                  ? "This built-in automation uses your own settings. Turning it off stops automatic runs on all your devices."
                   : "Yours alone: it isn't in any project's files, and its runs work in a Chats folder of their own."}
               </p>
             ) : (
@@ -134,7 +152,7 @@ export function AutomationPage({ project, id }: { project: string; id: string })
             )}
           </Part>
 
-          {!(isUserAutomations(project) && id === "tidy-finished-work") && (
+          {!tidy && (
             <Part title="Notebook">
               <AutomationNotebook project={project} id={id} fingerprint={view.fingerprint} />
             </Part>

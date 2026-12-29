@@ -4,6 +4,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { threadName } from "@mako/host/contracts/thread-names"
 import { byCause, type InboxRow } from "@/components/inbox/inbox-causes"
 import { AskRow, AutomationFailRow, ClusterRow, DescriptionProposalRow, PlanRow, ReadRow } from "@/components/inbox/inbox-rows"
+import type { AutomationRunReport } from "@mako/host/contracts/automations"
+import { FindingsReview } from "./automation-review"
 import { TidyDesk } from "./tidy-desk"
 import { useTidyProposals } from "@/state/tidy"
 import { ListPage, ListRow, ListSection } from "@/components/ui/list"
@@ -56,6 +58,7 @@ interface FailedAutomation {
   project: string
   id: string
   name: string
+  report?: AutomationRunReport
   kind: "failed" | "finished"
   at: number
 }
@@ -69,7 +72,7 @@ function useFailedAutomations(): FailedAutomation[] {
         reading.automations.flatMap((view) => {
           const notice = unreadAutomation(view.lastRun, seenAt)
           if (!notice) return []
-          return [{ key: `automation:${view.project}#${view.definition.id}`, project: view.project, id: view.definition.id, name: view.definition.name, ...notice }]
+          return [{ key: `automation:${view.project}#${view.definition.id}`, project: view.project, id: view.definition.id, name: view.definition.name, report: notice.kind === "finished" ? view.lastRun?.report : undefined, ...notice }]
         })
       ),
     [projects, seenAt]
@@ -173,13 +176,16 @@ export function InboxPane() {
     onSelect: select,
     onBack: () => inboxView.close(),
     onOpen: (key) => {
-      if (key === "tidy") return root.current?.querySelector<HTMLButtonElement>("[data-tidy-review]")?.click()
+      const failure = failures.get(key)
+      if (key === "tidy" || failure?.report?.items) {
+        const row = walkedRows(root.current).find(each => each.dataset.listRow === key)
+        return row?.querySelector<HTMLButtonElement>("[data-automation-review]")?.click()
+      }
       const ask = asks.get(key)
       const item = ask?.kind === "cause" ? ask.members[0] : (ask ?? reads.get(key))
       if (item) return openInboxItem(item)
       const plan = plans.get(key)
       if (plan) return openPlan(plan)
-      const failure = failures.get(key)
       if (failure) openAutomation(failure)
     },
     onKey: (event, key, typing) => {
@@ -263,7 +269,11 @@ export function InboxPane() {
         ) : null}
         {toRead ? (
           <ListSection label="To read" count={toRead} data-inbox-section="read">
-            {failedAutomations.map((each) => (
+            {failedAutomations.map((each) => each.report?.items ? (
+              <ListRow key={each.key} rowKey={each.key} data-inbox-item={each.key} data-inbox-kind="automation" selected={selected === each.key} onFocus={() => select(each.key)}>
+                <FindingsReview key={each.at} name={each.name} report={each.report} onOpen={() => openAutomation(each)} />
+              </ListRow>
+            ) : (
               <AutomationFailRow key={each.key} rowKey={each.key} name={each.name} kind={each.kind} at={each.at} selected={selected === each.key} onSelect={select} onOpen={() => openAutomation(each)} />
             ))}
             {model.toRead.map((item) => (

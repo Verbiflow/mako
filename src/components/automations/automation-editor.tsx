@@ -587,6 +587,7 @@ export function AutomationEditor({ route }: { route: EditRoute }) {
                 : draft.delivery === "silent" ? "Keep results and failures in Runs. Requests for approval still reach you."
                 : draft.delivery === "desktop" ? "New findings and failures go to Inbox. Desktop banners follow your notification settings."
                 : "Show new findings and failures in Inbox without a banner."}
+              {!draft.deviceTask && (draft.delivery === "desktop" || draft.delivery === "inbox") && " Ask for a list in the prompt. Each result can group up to 10 findings for review."}
             </p>
           </Block>
 

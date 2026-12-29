@@ -14,6 +14,7 @@ const waiting: AutomationRun = { ...account, occurrence: "waiting", status: "que
 const prior = previousResults([run, waiting, account])
 assert.equal(prior.size, 1)
 assert.equal(prior.get(run), account)
+assert.equal(resultText({ ...run, report: { ...run.report!, items: ["One", "Two"] } }), "Two changes\nReview both\n• One\n• Two\n\nFull result")
 assert.equal(resultText(waiting), undefined)
 assert.equal(resultText(account), "Full result")
 assert.equal(resultText(run), "Two changes\nReview both\n\nFull result")

@@ -323,6 +323,10 @@ assert.equal(finDisclosure(true, false, true, true), "fixed", "Show Fins never o
 assert.equal(finDisclosure(false, false, false, true), undefined, "Show Fins leaves plain Threads alone")
 
 const finding = { status: "completed", notificationDelivery: "inbox", at: 300, noticeAt: 100, report: { decision: "notify", outcome: "findings", title: "Check the build", summary: "Review it.", at: 300 } } as const
+const grouped = { ...finding, report: { ...finding.report, items: ["One", "Two"] } }
+assert.equal(failedAutomationRuns({ projects: [{ automations: [{ lastRun: grouped }] }] }, 0), 1)
+assert.equal(unreadAutomation({ ...grouped, notificationDelivery: undefined }, 0), undefined)
+assert.equal(unreadAutomation({ ...grouped, notificationDelivery: "silent" }, 0), undefined)
 assert.equal(unreadAutomation(finding, 100), undefined, "a repeated finding stays read")
 assert.deepEqual(unreadAutomation(finding, 0), { kind: "finished", at: 100 })
 assert.equal(unreadAutomation({ ...finding, notificationDelivery: "silent", status: "failed" }, 0), undefined)

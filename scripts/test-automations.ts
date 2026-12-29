@@ -691,10 +691,10 @@ await test("delivery belongs to the approved definition and unchanged findings s
   assert.notEqual(automationFingerprint(definition), automationFingerprint(AutomationDefinitionSchema.parse(task)))
   const folder = await project([definition])
   const state = join(scratch, "notice-state")
-  const finish = async (world: World, key: string, title: string) => {
+  const finish = async (world: World, key: string, title: string, items = ["Build"]) => {
     const start = await byHand(world, folder, task.id, key)
     assert.ok("run" in start && start.run.thread)
-    await world.automations.report(start.run.thread.conversation, { decision: "notify", outcome: "findings", title, summary: "Open the report." })
+    await world.automations.report(start.run.thread.conversation, { decision: "notify", outcome: "findings", title, items, summary: "Open the report." })
     await end(world, start.run, "done")
     return runsOf(world, folder, task.id)[0]!
   }
@@ -706,9 +706,12 @@ await test("delivery belongs to the approved definition and unchanged findings s
   const repeated = await finish(back, "second", "Review the build")
   assert.equal(repeated.noticeAt, first.noticeAt)
   back.clock.now += HOUR
-  const changed = await finish(back, "third", "Review the tests")
+  const changed = await finish(back, "third", "Review the build", ["Tests"])
   assert.equal(changed.noticeAt, changed.endedAt)
   assert.notEqual(changed.noticeAt, first.noticeAt)
+  back.clock.now += HOUR
+  const renamed = await finish(back, "fourth", "Review the tests", ["Tests"])
+  assert.equal(renamed.noticeAt, renamed.endedAt)
 })
 
 await test("auto-pause after three failures in a row, with the reason; turning it on again clears it", async () => {
