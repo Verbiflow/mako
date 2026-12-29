@@ -601,6 +601,7 @@ async function refusedSteer(unknown = false): Promise<void> {
       return "Noted."
     }
     if (spoken(turn.text).startsWith(FROM_AGENTS)) return "Going on."
+    if (turn.text.includes("Check formatting separately")) return "Done."
     child = turn.conversation
     // A question is what a working Apex is steered with (a finished result waits for its turn's end, FOCUS_MS).
     const asked = await turn.world.agents.report(turn.caller, { status: "needs-input", summary: "Two configs.", question: "Which lint config?", clientKey: "q" })
@@ -627,6 +628,14 @@ async function refusedSteer(unknown = false): Promise<void> {
       assert.equal(w.store.undeliveredReports().length, 0)
       const read = await w.agents.read(apex.caller, { child: "lint" })
       assert.ok("pending" in read && read.pending?.asks.some(ask => ask.question === "Which lint config?"))
+      const sent = await w.agents.send(apex.caller, { to: "lint", text: "Check formatting separately", clientKey: "separate" })
+      assert.ok(!("refused" in sent), JSON.stringify(sent))
+      assert.equal(sent.closes, undefined, "an unrelated send cannot close an unconfirmed question")
+      await w.settle()
+      const edge = w.store.edges().all[0]!
+      const ask = w.store.openReportAsks(edge.child).find(report => report.question === "Which lint config?")
+      assert.ok(ask)
+      assert.equal(w.store.reportDeliveredAt(ask.id), undefined, "outbox retirement is not evidence of receipt")
       return
     }
     assert.equal(w.agents.wakes.pending(), 1, "the refused digest still waits")

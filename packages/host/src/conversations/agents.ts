@@ -321,6 +321,7 @@ export class Agents implements AgentOperations, ConversationChildren {
         this.store()?.assignWake(reports.filter(stored), request)
         for (const id of reports) if (id.startsWith(HELD_PREFIX)) this.queue.heldIn(id.slice(HELD_PREFIX.length), request)
       },
+      unconfirmed: report => this.store()?.markReportUnconfirmed(report),
       delivered: (reports, at) => {
         this.store()?.markReportsDelivered(reports.filter(stored), at)
         for (const id of reports) if (id.startsWith(HELD_PREFIX)) this.queue.dropHeld(id.slice(HELD_PREFIX.length))

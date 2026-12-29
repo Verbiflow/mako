@@ -776,7 +776,9 @@ The action owns the saved row. Acceptance consumes it once. A confirmed refusal 
 its original queue position and the receipt shows `fallback: "queue"` even after dispatch.
 An unknown outcome is never a reason to repeat a message. This also applies when the
 lead receives a question by steer. An unconfirmed steer closes the report outbox without
-queuing a second digest. The question remains open in `agents_read` until answered.
+queuing a second digest. It provides no delivery time, so it cannot start the lead's
+answer window or let an unrelated message close the question. The question remains
+open in `agents_read` after a restart. An explicit refusal still queues the digest.
 
 ### Recovering a start or a decision
 

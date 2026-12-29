@@ -115,6 +115,10 @@ export const THREAD_STORE_READS = 1
  */
 export const THREAD_STORE_MIGRATION = 7
 
+// NULL is replayable, including on older hosts. A lost acknowledgement must leave the outbox
+// without supplying a delivery time to question handling. Reports use Unix milliseconds.
+const UNCONFIRMED_STEER = -1
+
 /** The fields of a profile this build knows: a row keeps the rest a newer build added. */
 const APEX_FIELDS: ReadonlySet<string> = new Set(ApexProfileSchema.keyof().options)
 /** Fields an earlier build kept that this one migrated away: a row written again drops them. */
@@ -1955,7 +1959,8 @@ export class ThreadStore {
   reportDeliveredAt(id: string): number | undefined {
     this.syncVersion()
     const row = this.sql("SELECT delivered_at FROM thread_reports WHERE id = ?").get(id)
-    return row ? DeliveredAtRowSchema.parse(row).delivered_at ?? undefined : undefined
+    const at = row && DeliveredAtRowSchema.parse(row).delivered_at
+    return at === UNCONFIRMED_STEER ? undefined : at ?? undefined
   }
 
   /**
@@ -2239,6 +2244,11 @@ export class ThreadStore {
       const assign = this.sql("UPDATE thread_reports SET wake_request = ? WHERE id = ? AND wake_request IS NULL AND delivered_at IS NULL")
       for (const id of ids) assign.run(request, id)
     })
+  }
+
+  /** Never repeat a steer with a missing acknowledgement or overwrite a confirmed receipt. */
+  markReportUnconfirmed(id: string): void {
+    this.write(() => this.sql("UPDATE thread_reports SET delivered_at = ? WHERE id = ? AND delivered_at IS NULL").run(UNCONFIRMED_STEER, id))
   }
 
   /** The parent heard these reports, in the turn or step that carried them. */
