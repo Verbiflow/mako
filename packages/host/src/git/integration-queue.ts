@@ -4,7 +4,7 @@ import { z } from "zod"
 import {
   IntegrationActivitySchema, IntegrationChangeSchema as changeSchema, IntegrationCommitSchema as oid,
   IntegrationHistorySchema, IntegrationKeySchema as key,
-} from "../contracts/integration-queue.js"
+} from "@mako/protocol/project-coordination"
 import { landPullRequest, type PersonOf } from "./pull-requests.js"
 
 const policySchema = z.lazy(() => z.object({

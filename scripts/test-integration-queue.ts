@@ -6,6 +6,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { Git, type RunOptions } from "@mako/git"
 import { integrationEvidence, integrationReader } from "@mako/host/git/integration-evidence"
+import { IntegrationActivitySchema, IntegrationHistorySchema, ProjectQueueSchema, applyProjectChange, type ProjectState, type ProjectChange } from "@mako/protocol/project-coordination"
 import { IntegrationQueue, type IntegrationPolicy, type IntegrationWorker } from "@mako/host/git/integration-queue"
 
 const started = performance.now()
@@ -31,6 +32,12 @@ try {
   git("update-ref", "refs/heads/main", initial)
   const a = change("a")
   const b = change("b")
+  const minimal = { id: a.id, head: a.head, status: "queued" }
+  const active = { base: initial, phase: "testing", ids: [a.id] }
+  assert.equal(IntegrationHistorySchema.safeParse({ attempts: [], changes: [minimal] }).success, false)
+  assert.equal(IntegrationActivitySchema.safeParse(active).success, false)
+  const desk = ProjectQueueSchema.parse({ destination: "sample-main", revision: initial, attempts: [], changes: [minimal], active })
+  assert.equal(desk.active?.phase, "testing")
   const queue = open()
   await queue.initialize()
   await Promise.all([queue.submit(a), open().submit(b)])
@@ -48,6 +55,9 @@ try {
     assert.ok(projection?.active)
     assert.equal(projection.active.phase, "testing")
     assert.equal("owner" in projection.active, false)
+    assert.equal("batch" in projection.active, false)
+    assert.equal("core" in projection.changes[0], false)
+    assert.equal("dependencies" in projection.changes[0], false)
     assert.equal("turn" in projection, false)
     assert.equal(await open().run(worker), "busy")
     return "pass"
@@ -55,29 +65,29 @@ try {
   assert.deepEqual(tested, [git("rev-parse", "main")])
   assert.equal(await open().run(worker), "idle")
   console.log("Independent clients share one turn and publish exactly the tested merge.")
-  const evidence: { id: string; source: string; revision: string; summary: string }[] = []
+  let state: ProjectState = { version: 0, claims: [], evidence: [], decisions: [] }
   let conflict = true
   const project = {
-    read: async (threadId: string) => ({ projectId: "sample", threads: [{ threadId }], version: evidence.length, evidence }),
-    change: async (_thread: string, row: typeof evidence[number] & { expectedVersion: number }) => {
-      assert.equal(row.expectedVersion, evidence.length)
+    read: async (threadId: string) => ({ projectId: "sample", threads: [{ threadId, title: "Test" }], ...state }),
+    change: async (threadId: string, row: Extract<ProjectChange, { kind: "evidence" }>) => {
+      assert.equal(row.expectedVersion, state.version)
       if (conflict) throw new Error("stale version")
-      evidence.push(row)
-      return project.read(_thread)
+      state = applyProjectChange(state, threadId, row, state.version)
+      return project.read(threadId)
     },
   }
-  const scope = { projectId: "sample", threadId: "reader", destination: "sample-main" }
+  const scope = { projectId: "sample", threadId: "36be0252-bfac-47f1-bfb2-64f076bc032a", destination: "sample-main" }
   await assert.rejects(integrationEvidence(queue, project, { ...scope, projectId: "other" }))
   await assert.rejects(integrationEvidence(queue, project, scope), /stale version/)
   assert.equal(await queue.run(worker), "idle")
   conflict = false
   await integrationEvidence(queue, project, scope)
   await integrationEvidence(queue, project, scope)
-  assert.equal(evidence.length, 2)
-  assert.deepEqual(evidence.map(row => row.revision), [tested[0], tested[0]])
+  assert.equal(state.evidence.length, 2)
+  assert.deepEqual(state.evidence.map(row => row.revision), [tested[0], tested[0]])
   const first = await reader({ owner: "owner", projectId: "sample" })
   assert.ok(first)
-  assert.deepEqual(evidence.map(row => row.source).sort(), ["a", "b"].map(id => `queue/sample-main/${first.attempts[0].batch}/${id}`))
+  assert.deepEqual(state.evidence.map(row => row.source).sort(), ["a", "b"].map(id => `queue/sample-main/${first.attempts[0].batch}/${id}`))
 
   const fixture = async (branch: string, rules = policy) => {
     git("update-ref", "refs/heads/" + branch, initial)
@@ -136,7 +146,7 @@ try {
     assert.equal(view.attempts.length, 3)
     assert.equal(new Set(view.attempts.map(test => test.batch)).size, 1)
     await integrationEvidence(instance, project, { ...scope, destination: fault })
-    assert.equal(evidence.filter(row => row.source.startsWith(`queue/${fault}/${view.attempts[0].batch}/`)).length, 4)
+    assert.equal(state.evidence.filter(row => row.source.startsWith(`queue/${fault}/${view.attempts[0].batch}/`)).length, 4)
     assert.deepEqual(view.attempts.map(test => test.result), ["fail", "pass", fault === "failed" ? "fail" : "pass"])
     assert.deepEqual(runs, [["a", "b"], ["a"], ["b"]])
     assert.equal(git("rev-parse", fault), initial)

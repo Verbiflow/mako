@@ -1,13 +1,6 @@
 import { createHash } from "node:crypto"
-import { IntegrationProjectionSchema } from "../contracts/integration-queue.js"
+import { ProjectQueueSchema, type ProjectChange, type ProjectCoordination } from "@mako/protocol/project-coordination"
 import type { IntegrationQueue } from "./integration-queue.js"
-
-interface Evidence {
-  id: string
-  source: string
-  revision: string
-  summary: string
-}
 
 /** The host binds an enrolled destination and project to the authenticated Thread. */
 interface Scope {
@@ -16,16 +9,11 @@ interface Scope {
   threadId: string
 }
 
-interface Snapshot {
-  projectId: string
-  threads: { threadId: string }[]
-  version: number
-  evidence: Evidence[]
-}
+type Snapshot = Pick<ProjectCoordination, "projectId" | "version" | "threads" | "evidence">
 
 interface Coordination {
   read(threadId: string): Promise<Snapshot>
-  change(threadId: string, row: Evidence & { kind: "evidence"; expectedVersion: number }): Promise<Snapshot>
+  change(threadId: string, row: Extract<ProjectChange, { kind: "evidence" }>): Promise<Snapshot>
 }
 
 function membership(current: Snapshot, scope: Scope) {
@@ -42,7 +30,7 @@ export function integrationReader(queue: IntegrationQueue, binding: { owner: str
   return async (request: { owner: string | undefined; projectId: string }) => {
     if (!owner || owner !== request.owner || projectId !== request.projectId) return undefined
     const { revision, changes, attempts, turn } = await queue.read()
-    return IntegrationProjectionSchema.parse({ destination, revision, changes, attempts, active: turn })
+    return ProjectQueueSchema.parse({ destination, revision, changes, attempts, active: turn })
   }
 }
 
