@@ -98,6 +98,7 @@ export const ToolDetailSchema = z.lazy(() => z.discriminatedUnion("type", [
       caption: z.string().max(500).optional(),
       /** The SHA-256 of the copy Mako kept when it showed the file. */
       digest: z.string().regex(/^[a-f0-9]{64}$/).optional(),
+      pageDigest: z.string().regex(/^[a-f0-9]{64}$/).optional(),
     })).min(1).max(64),
   }),
 ]))

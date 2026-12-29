@@ -246,8 +246,20 @@ markup links: it follows names from the page to its stylesheets, scripts and
 modules, JSON and glTF files, and from each to what it names in turn, keeping
 those that are files of the page's folder, at most 200 and 50 MB. A name in a
 script is looked for beside the page, where `fetch` resolves it, and beside the
-script, where `import` does. A page kept by an older build keeps the copy it
-had, since its original folder may have changed since.
+script, where `import` does. Only files up to 2 MiB are scanned for links.
+The snapshot skips missing files, links through symlinks, hard-linked assets,
+hidden and sensitive names, and paths that cannot travel across devices.
+
+The entry's `digest` still verifies the HTML alone. A new `show` also records
+`pageDigest`, the SHA-256 of the JSON pair of the portable entry name and a
+list sorted by relative path. Each row contains the slash-separated path,
+SHA-256 and byte count of one file, including the entry. Unsafe entry names
+become `index.html`. The host publishes the folder in one rename. An edit to
+an imported stylesheet or a missing picture changes the page version even
+when the HTML is unchanged. Identical copies reuse one folder across source
+locations. A saved page must still match its full manifest before the host
+grants it or restores it. Older records can still find their original folder
+by HTML digest and source path.
 A name below the page's folder may be a link elsewhere in the Thread's folder
 the page was read in (`lib -> ../shared/lib`, the grant's `root`), never
 outside it and never to a hidden file. A window loads the page on its own
