@@ -13,10 +13,11 @@ const Digest = z.string().regex(/^[0-9a-f]{64}$/)
 const CloudThreadId = z.string().regex(/^t-[0-9a-f]{16}$/)
 
 /**
- * Where a cloud Fin from a project folder of several repositories works on its machine: the folder its first repository
- * has on the placing device, which the machine makes at the same path, as a project folder's move does, with the
- * others beside it. One in a person's folder there, `/Users/<name>/…` or `/home/<name>/…`, never the machine's own
- * user's home, with no empty, `.` or `..` part: the machine makes no other.
+ * Where a cloud Fin from a project folder of several repositories works on its machine, with the others beside it: the
+ * folder its first repository has on the placing device when that device's path is in a person's home folder, or else
+ * the one its name gives there (`/home/mako/projects/<owner>/<repository>/…`), as a project folder's move does. One in
+ * a person's folder there, `/Users/<name>/…` or `/home/<name>/…`, never the machine's own user's home, with no empty,
+ * `.` or `..` part: the machine makes no other.
  */
 export const CloudFinFolderSchema = z.string().max(1024).regex(/^\/(Users|home)(\/(?!\.{1,2}(\/|$))[^/\0]+)(?<!^\/home\/node)(\/(?!\.{1,2}(\/|$))[^/\0]+)+$/, "expected a folder under /Users/<name>/ or /home/<name>/")
 

@@ -16,7 +16,8 @@ import { type AgentPlaces, placeName, type ResolvedPlace } from "./agent-places.
 import { carriedFiles, tooMuchToCarry } from "./sent-files.js"
 import { baseBranch } from "./fin-source.js"
 import type { CommittedFinSource } from "../contracts/fin-source.js"
-import { CloudFinFolderSchema, CloudFinStartSchema, cloudFinInputSha256, cloudFinThread, type CloudFinAnswer, type CloudFinPlaced } from "@mako/protocol/cloud-fins"
+import { cloudRootOf } from "../contracts/cloud-folder.js"
+import { CloudFinStartSchema, cloudFinInputSha256, cloudFinThread, type CloudFinAnswer, type CloudFinPlaced } from "@mako/protocol/cloud-fins"
 import type { Apexes } from "./apexes.js"
 import type { AgentsDeps } from "./agent-deps.js"
 import { type Apex, type CloudAway, parseQueued, placeOf, type QueuedStart, type StartRecord } from "./queued-starts.js"
@@ -36,6 +37,12 @@ import type { PlacedFins } from "./placed-fins.js"
 /** What a start placed elsewhere says beside its answer: the harness the cloud took in place of the one it inherited. */
 interface StartNote {
   note?: string
+}
+
+/** Where a cloud machine makes a project folder's first repository, `path` in it, for one at `folder` here. */
+function projectThere(folder: string, path: string, repository: string): string {
+  const project = folder.replace(/(?<=.)[\\/]+$/, "")
+  return `${cloudRootOf({ folder: `${project}/${path}`, project, repository })}/${path}`
 }
 
 /** What lets a Fin from a project folder start in the cloud anyway: its cwd naming one of the folder's repositories. */
@@ -540,12 +547,10 @@ export class AwayStarts {
   private async cloudAway(op: string, apex: Apex, input: AgentsStartInput, tier: AccessTier, harness: string, thread: string, folder: string): Promise<CloudAway> {
     const workspace = input.workspace
     const source = await this.deps.cloudFins!.capture(folder, workspace?.branch ? { branch: workspace.branch } : workspace?.base ? { base: workspace.base } : undefined)
-    // A project folder's: its machine makes this folder's own path, with each repository at its place in it.
-    let base = folder
-    while (base.length > 1 && base.endsWith("/")) base = base.slice(0, -1)
-    const at = source.project ? `${base}/${source.project.path}` : undefined
-    if (at && !CloudFinFolderSchema.safeParse(at).success)
-      throw new Error(`a cloud machine makes a folder of several repositories at its own path, which must be under /Users or /home. ${oneRepository(source)}`)
+    // A project folder's: its machine makes the folder where a moved Thread's is (`cloudRootOf`), its own path when it's
+    // in a home folder and otherwise the one its first repository's name gives, with each repository at its place in it.
+    // A Windows folder, a network share's or one on another disk sends nothing of its path.
+    const at = source.project ? projectThere(folder, source.project.path, source.repository.url) : undefined
     const inputSha256 = await cloudFinInputSha256({
       version: input.account === undefined ? ORCHESTRATION_VERSION : ACCOUNT_PLACEMENT_VERSION,
       ...(input.account !== undefined && { account: input.account }),
