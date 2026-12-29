@@ -94,7 +94,7 @@ function described(): void {
   assert.deepEqual(properties.wake?.enum?.sort(), ["decisions", "never"])
   assert.ok(agentToolSchema(start).safeParse({ brief: { objective: "Look" }, wake: "finish" }).success)
   for (const field of ["mode", "wake", "timeoutMs"]) assert.equal(properties[field]?.description, start.mcp.fields[field], `${field} is described to the model`)
-  assert.match(start.mcp.description, /mode wait only when your next step can't go on without its result/)
+  assert.match(start.mcp.description, /mode wait only when you need the result now/)
   assert.match(start.mcp.fields.mode!, /Never wait on work that can run while you do other things/)
   assert.match(start.mcp.fields.wake!, /questions go to the person/)
   assert.match(start.mcp.description, new RegExp(`${WAIT_LIMIT_MS / 1000} seconds`))
