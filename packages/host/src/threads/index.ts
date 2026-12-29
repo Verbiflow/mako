@@ -16,6 +16,8 @@ import { ThreadLifecycle, followNativeArchives, type LiveThreads, type NativeQue
 import { declareThreadLifecycleMethods } from "./lifecycle-methods.js"
 import { declareThreadGroupMethods } from "./group-methods.js"
 import { declareThreadTitleMethods } from "./title-methods.js"
+import { tidyDecisions } from "./tidy.js"
+export { tidyDecisions }
 import { declareThreadMarkMethods } from "./mark-methods.js"
 import { declareChatFolderMethods } from "./chat-folder-methods.js"
 import { Lineage } from "./lineage.js"
@@ -186,7 +188,7 @@ function openSessionMemory(userRoot: string, ledger: SessionMemoryHost, readOnly
 interface ThreadMethodsDeps {
   publicationOwner?: () => string | undefined
   threads: Threads
-  live: LiveThreads & { announceGroup(thread: string): void }
+  live: LiveThreads & { lastMoved?(id: string): number | undefined; announceGroup(thread: string): void }
   native: NativeQueue
   /** Ends a headless run on a native session, given the token its stop control was shown. */
   nativeStops: { token(path: string): string | null; abort(path: string, token: string): void }
@@ -243,7 +245,7 @@ export function declareThreadMethods(methods: MethodTable, { threads, live, nati
   declareThreadGroupMethods(methods, store, (thread) => live.announceGroup(thread), threads.storeProblem,
     (message) => hostWarn("threads", "a Thread group change failed", { error: message }), publicationOwner)
   declareThreadTitleMethods(methods, { store, emit, ...(regenerateTitle && { regenerate: regenerateTitle }) })
-  declareThreadMarkMethods(methods, { store, emit })
+  declareThreadMarkMethods(methods, { store, emit, review: tidyDecisions({ threads, live, native, emit }).review })
   declareChatFolderMethods(methods)
   return lifecycle
 }

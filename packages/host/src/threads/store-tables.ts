@@ -19,7 +19,7 @@ export const HELD_BY_TABLE = new Map<string, "edges" | "threads" | "both" | "nei
   agent_report_actions: "neither", agent_spawns: "neither", apex_mail_out: "neither", apex_messages: "neither", apexes: "neither", fin_messages: "neither", fin_pulls: "neither", app_environments: "neither", executions: "neither", fin_moves: "neither",
   limit_notices: "neither", locators: "neither", moves: "neither", operations: "neither", placement_changes: "neither", principals: "neither",
   retired_worktrees: "neither", store_meta: "neither", store_migrations: "neither", thread_environments: "neither", thread_places: "neither",
-  thread_api_runs: "neither", thread_issues: "neither", thread_marks: "neither", thread_purposes: "neither", thread_reports: "neither", thread_splits: "neither", thread_worktree_repositories: "neither",
+  thread_api_runs: "neither", thread_issues: "neither", thread_marks: "neither", thread_tidy: "neither", thread_purposes: "neither", thread_reports: "neither", thread_splits: "neither", thread_worktree_repositories: "neither",
   thread_worktrees: "neither", title_changes: "neither", title_exchanges: "neither", turn_waits: "neither", wait_starts: "neither",
 }))
 
@@ -220,6 +220,8 @@ CREATE TABLE IF NOT EXISTS thread_purposes (
  * unchecked so a later build can add one; a build that doesn't know a status shows none. Added without a number.
  */
 export const MARK_TABLE = `
+CREATE TABLE IF NOT EXISTS thread_tidy (
+  thread_id TEXT PRIMARY KEY REFERENCES threads(id), record TEXT NOT NULL, pending INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS thread_marks (
   thread_id TEXT PRIMARY KEY REFERENCES threads(id), status TEXT, status_at INTEGER, status_by TEXT, merged_pull TEXT,
   unread_at INTEGER, updated_at INTEGER NOT NULL);

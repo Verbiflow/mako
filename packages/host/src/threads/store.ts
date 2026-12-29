@@ -1,3 +1,5 @@
+import { canSuggest, checkReview, proposed, readTidy, saveTidy } from "./tidy-store.js"
+import type { TidyProposal, TidyReview } from "../contracts/tidy.js"
 import type { AgentsAnswered } from "../contracts/agent-tools.js"
 import { TurnWaitSchema, type TurnWait, type TurnWaitCancel, type TurnWaitMet } from "../contracts/turn-waits.js"
 import { ApiRunBoundSchema, type ApiRunBound } from "@mako/protocol/device-runs"
@@ -3190,15 +3192,24 @@ export class ThreadStore {
     return [...found.values()]
   }
 
+  /** An older host may have made the store opened by a read-only desk. */
+  private markRows(): string {
+    return this.writable || this.sql("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'thread_tidy'").get()
+      ? "SELECT m.*, t.record AS proposal FROM thread_marks m LEFT JOIN thread_tidy t ON t.thread_id = m.thread_id AND t.pending = 1"
+      : "SELECT m.* FROM thread_marks m"
+  }
+
   /** Every Thread the person marked, following merges into the Thread that stands. */
   marks(): ThreadMarkEntry[] {
     const found = new Map<string, ThreadMarkEntry>()
-    for (const row of this.sql("SELECT thread_id, status, status_at, status_by, unread_at FROM thread_marks ORDER BY updated_at").all()) {
+    for (const row of this.sql(this.markRows() + " ORDER BY updated_at").all()) {
       const parsed = MarkRowSchema.parse(row)
       const thread = this.thread(ThreadIdSchema.parse(parsed.thread_id))
       if (!thread || !thread.sessions.every(session => this.executionState(session).state === "here")) continue
       const entry = markEntry(thread.id, parsed)
-      if (entry.status !== null || entry.unreadAt !== null) found.set(thread.id, entry)
+      const tidy = proposed(row.proposal)
+      if (tidy?.thread === thread.id && !entry.status && !entry.unreadAt) entry.tidy = tidy
+      if (entry.tidy || entry.status !== null || entry.unreadAt !== null) found.set(thread.id, entry)
     }
     return [...found.values()]
   }
@@ -3207,8 +3218,61 @@ export class ThreadStore {
   markEntry(id: ThreadId): ThreadMarkEntry | undefined {
     const thread = this.thread(id)
     if (!thread || !thread.sessions.every(session => this.executionState(session).state === "here")) return undefined
-    const row = this.sql("SELECT thread_id, status, status_at, status_by, unread_at FROM thread_marks WHERE thread_id = ?").get(thread.id)
-    return row ? markEntry(thread.id, MarkRowSchema.parse(row)) : { thread: thread.id, status: null, statusAt: null, by: null, unreadAt: null }
+    const row = this.sql(this.markRows() + " WHERE m.thread_id = ?").get(thread.id)
+    const entry = row ? markEntry(thread.id, MarkRowSchema.parse(row)) : { thread: thread.id, status: null, statusAt: null, by: null, unreadAt: null }
+    const tidy = proposed(row?.proposal)
+    return tidy && !entry.status && !entry.unreadAt ? { ...entry, tidy } : entry
+  }
+
+  canSuggest(thread: ThreadId, stamp: string): boolean {
+    return canSuggest(readTidy(text => this.sql(text), thread), stamp, this.now())
+  }
+
+  propose(thread: ThreadId, stamp: string, activity: number, reason: TidyProposal["reason"]): ThreadMarkEntry | undefined {
+    return this.write(() => {
+      const mark = this.markEntry(thread)
+      if (this.self.kind !== "device" || mark?.thread !== thread || mark.status || mark.unreadAt !== null ||
+          !this.thread(thread)?.sessions.every(session => this.executionState(session).state === "here") ||
+          !this.canSuggest(thread, stamp)) return
+      const at = this.now()
+      this.sql("INSERT OR IGNORE INTO thread_marks (thread_id, updated_at) VALUES (?, ?)").run(thread, at)
+      const proposal = { id: randomUUID(), thread, activity, reason, createdAt: at }
+      saveTidy(text => this.sql(text), { proposal, stamp, decision: "pending", doneAt: null, at })
+      return { ...mark, tidy: proposal }
+    })
+  }
+
+  reviewTidy(thread: ThreadId, review: TidyReview, operationId: string, current: () => string | undefined): ThreadMarkEntry {
+    return this.write(() => {
+      const actor = this.person()
+      const sql = (text: string) => this.sql(text)
+      this.receipt(operationId, "review-tidy", { thread, marks: review.action + ":" + review.id }, actor, () => {
+        const before = this.markEntry(thread)
+        if (this.self.kind !== "device" || before?.thread !== thread || before.unreadAt !== null ||
+            (review.action === "undo" ? before.status !== "done" || before.by !== "person" : before.status !== null))
+          throw new Error("This Thread changed. Review its status again.")
+        const row = checkReview(readTidy(sql, thread), review, current(), before.statusAt)
+        let doneAt = null
+        if (review.action === "approve" || review.action === "undo") {
+          const approve = review.action === "approve"
+          const change: ThreadMarkChange = { status: approve ? "done" : null }
+          const input = { thread, actor, operationId: randomUUID(), change, humanDone: approve }
+          doneAt = this.markThread(input).statusAt
+        }
+        saveTidy(sql, { ...row, decision: review.action, at: this.now(), doneAt })
+        return { thread, id: review.id, action: review.action, reason: row.proposal.reason }
+      }, z.object({ thread: ThreadIdSchema }))
+      const entry = this.markEntry(thread)
+      if (!entry) throw new Error("That Thread no longer exists")
+      return entry
+    })
+  }
+
+  private closeSuggestion(thread: ThreadId, reopen: boolean): void {
+    const sql = (text: string) => this.sql(text)
+    const row = readTidy(sql, thread)
+    if (row && (reopen || row.decision === "pending" || row.decision === "approve"))
+      saveTidy(sql, { ...row, decision: reopen || row.decision === "approve" ? "reopen" : "dismiss", at: this.now() })
   }
 
   /** The person's change to a Thread's marks; a repeat of `operationId` changes nothing again. */
@@ -3222,6 +3286,8 @@ export class ThreadStore {
           throw new Error("This Thread moved. Open it on its current computer to change its status.")
         const now = this.now()
         this.sql("INSERT OR IGNORE INTO thread_marks (thread_id, updated_at) VALUES (?, ?)").run(thread.id, now)
+        if (input.change.status !== undefined || input.change.unread)
+          this.closeSuggestion(thread.id, input.change.status !== undefined && input.change.status !== "done" && this.markEntry(thread.id)?.status === "done")
         if (input.change.status !== undefined)
           this.sql("UPDATE thread_marks SET status = ?, status_at = ?, status_by = ?, updated_at = ? WHERE thread_id = ?")
             .run(input.change.status, input.change.status === null ? null : now, input.change.status === null ? null : "person", now, thread.id)
@@ -3268,7 +3334,10 @@ export class ThreadStore {
       if (!thread) return undefined
       const changed = this.sql("UPDATE thread_marks SET status = NULL, status_at = NULL, status_by = NULL, updated_at = ? WHERE thread_id = ? AND status = 'done'")
         .run(this.now(), thread.id)
-      return changed.changes ? this.markEntry(thread.id) : undefined
+      if (changed.changes) this.closeSuggestion(thread.id, true)
+      else if (this.markEntry(thread.id)?.tidy) this.closeSuggestion(thread.id, false)
+      else return
+      return this.markEntry(thread.id)
     })
   }
 

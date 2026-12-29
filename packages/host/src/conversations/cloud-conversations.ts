@@ -41,7 +41,7 @@ import { CLOUD_FOLDER_WHERE, listedContinueChoice, listedOwner, listedPromptedAt
 import { laterPrompt, promptedAfter } from "../contracts/worked-at.js"
 import type { FollowRecorder, SyncRecorder } from "../contracts/sync-readings.js"
 import { listedArchiveInputs, type ArchiveInputs } from "../contracts/cloud-archive.js"
-import { markOwner, marksNothing, type ThreadMarkEntry } from "../contracts/thread-marks.js"
+import { ThreadMarkChangeSchema, markOwner, marksNothing, type ThreadMarkEntry } from "../contracts/thread-marks.js"
 import { GATEWAY_CLIENT, hostClient, hostSocketCall, hostCorrelation, hostHistoryPaging, withCorrelation, withHostClient } from "../base/host-client.js"
 import { hostLog, hostWarn, logOutcome } from "../base/host-log.js"
 import { bootFolder, CloudRepositorySchema, githubRepositoryUrl, type CloudPrepareLaunch, type CloudPrepareOutcome, type CloudProjectsOffer, type CloudRepository, type CloudStartStep } from "../contracts/cloud-threads.js"
@@ -1283,6 +1283,7 @@ export class CloudConversations {
         throw new Error("Waiting for this Thread’s current computer. Try again after the list updates.")
       // The local method verifies every Session still executes here, even when this listing has no row.
       if (!selected || (selected.runsOn.kind === "device" && selected.runsOn.deviceId === this.#device)) return { handled: false }
+      if (selected.runsOn.kind !== "device" && ThreadMarkChangeSchema.parse(args[2]).review) throw new Error("Review this Thread on its own device.")
       const entry = await this.#current(this.#views.id(selected))
       const owner = listedOwner(selected)
       if (!entry?.summary || entry.finOf || entry.summary.threadId !== thread || entry.summary.sessionId !== selected.session ||
@@ -5174,16 +5175,17 @@ export class CloudConversations {
       if (this.#unplacedMarks.delete(thread) ||
           (previous !== undefined && this.#useLocalMarks(previous) !== this.#useLocalMarks(row))) reconsider.add(thread)
       if (this.#useLocalMarks(row)) continue
-      if (!row || (!row.workStatus && !row.markedUnread) ||
+      if (!row || (!row.workStatus && !row.markedUnread && !row.tidy) ||
           this.#entries.get(this.#views.id(row))?.summary?.sessionId !== row.session) continue
       listedMarks.set(thread, {
+        ...(row.tidy?.thread === thread && row.runsOn.kind === "device" && { tidy: row.tidy }),
         thread, by: null, status: row.workStatus ?? null, statusAt: row.workStatusAt ?? null, unreadAt: row.markedUnread ? 0 : null,
       })
     }
     const marks: ThreadMarkEntry[] = []
     for (const [thread, mark] of listedMarks) {
       const old = this.#listedMarks.get(thread)
-      if (old?.status !== mark.status || old.statusAt !== mark.statusAt || old.unreadAt !== mark.unreadAt) marks.push(mark)
+      if (old?.tidy?.id !== mark.tidy?.id || old?.status !== mark.status || old.statusAt !== mark.statusAt || old.unreadAt !== mark.unreadAt) marks.push(mark)
     }
     // On withdrawal or return the store may already have a new mark, or a cancelled move may
     // have restored the old one. Resolve it just as a fresh window would, only for changed owners.

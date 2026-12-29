@@ -809,6 +809,17 @@ It checks activity again before sending each Thread to its owner. The result cou
 changes separately. Undo reopens confirmed Threads whose activity and Done mark still match. For a later
 change, open the Done group and choose Reopen. Neither action archives work or removes files.
 
+Tidy proposals belong to the device that owns every Session of a Thread. Link version 46 lists the pending
+proposal with its marks, including a fixed explanation chosen from three sentences. Older links omit it.
+The store keeps one decision per Thread separately from model memory. A new turn withdraws the proposal.
+Ignoring it leaves it pending. Dismiss and leaving a row unchecked on approval suppress the same activity.
+Later waits at least a day before the next assessment. Keep open and reopening approved work veto new suggestions.
+
+The desk sends each choice to the owner through the same mark route. It checks the proposal ID, activity across
+Sessions, ownership and busy state again when the click arrives. Only approval sets the person's Done mark.
+Undo checks that the same approval still holds. A missing reply counts as unconfirmed. Offline desks never
+schedule a new approval for later. The next listing reconciles the mark with the owner.
+
 A Thread's workflow status (Backlog, In progress, In review, Done) and Mark as unread are the Thread store's
 (`thread_marks`, `contracts/thread-marks.ts`, `mako:thread-mark`, replayed by its operation id), told to windows as
 `thread-marks` and to other devices on the Sessions a host reports (`workStatus`, `markedUnread`, link version 29;

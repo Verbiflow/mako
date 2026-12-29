@@ -1,0 +1,78 @@
+import assert from "node:assert/strict"
+import { randomUUID } from "node:crypto"
+import { mkdtempSync, rmSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { ThreadStore } from "@mako/host/threads/store"
+import { tidyDecisions } from "@mako/host/threads/tidy"
+import { ThreadMarkChangeSchema } from "@mako/host/contracts/thread-marks"
+import { TIDY_REASONS, type TidyReview } from "@mako/host/contracts/tidy"
+import type { LiveSummary } from "@mako/host/contracts/live-conversations"
+
+const root = mkdtempSync(join(tmpdir(), "tidy-"))
+const path = join(root, "threads.sqlite")
+let at = 10000
+const now = () => at
+let store = new ThreadStore(path, { now })
+try {
+  const id = randomUUID()
+  const { thread, session } = store.registerJournal({ conversationId: id, harness: "codex", createdAt: 1, bindings: [] }, { kind: "service", name: "migration" })
+  const summary: LiveSummary = {
+    session: { id, harness: "codex", status: "ready", connection: "connected", cwd: "/project", modes: [], configOptions: [], currentMode: null },
+    threadId: thread, sessionId: session, createdAt: 1, revision: 1,
+  }
+  let activity = 100
+  let busy = false
+  const decisions = tidyDecisions({
+    threads: { get store() { return store }, archives: { hidden: () => new Set() }, catalog: { activity: () => ({}) } },
+    live: { summaries: () => [summary], lastMoved: () => activity, blocksArchive: () => busy },
+    native: { list: () => [] },
+    emit: () => {},
+  })
+  function suggest() {
+    const [candidate] = decisions.candidates()
+    assert.ok(candidate)
+    assert.equal(decisions.suggest(candidate, "/private/path"), undefined)
+    const proposal = decisions.suggest(candidate, TIDY_REASONS[0])
+    assert.ok(proposal)
+    assert.equal(decisions.suggest(candidate, TIDY_REASONS[1]), undefined)
+    return proposal
+  }
+  function decide(id: string, action: TidyReview["action"], op = randomUUID()) {
+    return decisions.review(thread, { id, action }, op)
+  }
+  const first = suggest()
+  store.close()
+  store = new ThreadStore(path, { now })
+  assert.deepEqual(store.marks()[0]?.tidy, first)
+  assert.deepEqual(decisions.candidates(), [])
+  assert.equal(store.markEntry(thread)?.status, null)
+  assert.ok(!ThreadMarkChangeSchema.safeParse({ status: "done", review: { id: first.id, action: "dismiss" } }).success)
+  busy = true
+  assert.throws(() => decide(first.id, "approve"))
+  busy = false
+  activity++
+  assert.throws(() => decide(first.id, "approve"))
+  const second = suggest()
+  assert.throws(() => decide(first.id, "approve"))
+  decide(second.id, "dismiss")
+  assert.deepEqual(decisions.candidates(), [])
+  activity++
+  const later = suggest()
+  decide(later.id, "later")
+  assert.deepEqual(decisions.candidates(), [])
+  at += 86_400_001
+  const approved = suggest()
+  const op = randomUUID()
+  const done = decide(approved.id, "approve", op)
+  assert.equal(done.status, "done")
+  assert.equal(done.by, "person")
+  assert.deepEqual(decide(approved.id, "approve", op), done)
+  assert.throws(() => decide(approved.id, "dismiss", op))
+  assert.equal(decide(approved.id, "undo").status, null)
+  assert.equal(decide(approved.id, "approve", op).status, null)
+  assert.deepEqual(decisions.candidates(), [])
+} finally {
+  store.close()
+  rmSync(root, { recursive: true, force: true })
+}

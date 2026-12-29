@@ -2978,8 +2978,15 @@ test("every Session the account lists is listed here, unopened and waking nothin
   assert.deepEqual(finished?.attention, { kind: "finished", key: attentionKey(onStudio("idle")) }, "the Studio's turn ended: what the account would tell the phone, under its key")
   assert.equal(shown(studioConversation)?.attention, undefined, "said on that listing alone, so a window reloaded since never hears it again")
   const before = told("live-listed").length
-  say({ seq: 7, event: { type: "sessions-listed", sessions: [onStudio("idle", { title: "Retry the webhooks with backoff", listedAt: "2026-10-24T21:00:00.000Z" })] } })
-  assert.equal(told("live-listed").length, before, "a change a row wouldn't show tells nobody")
+  const tidy = { thread: studioConversation, id: randomUUID(), activity: 100, createdAt: 200, reason: "The requested answer was delivered." } as const
+  say({ seq: 7, event: { type: "sessions-listed", sessions: [onStudio("idle", { tidy, title: "Retry the webhooks with backoff", listedAt: "2026-10-24T21:00:00.000Z" })] } })
+  assert.deepEqual(router.listedMarks()[0]?.tidy, tidy)
+  assert.deepEqual(told("thread-marks").at(-1).marks[0].tidy, tidy)
+  const review = { review: { id: tidy.id, action: "approve" } }
+  assert.ok((await router.route("mako:thread-mark", [randomUUID(), studioConversation, review])).handled)
+  assert.deepEqual(studioCalls, ["mako:thread-mark"])
+  studioCalls.length = 0
+  assert.equal(told("live-listed").length, before, "a proposal updates the marks alone")
   const remembered = await readFile(file, "utf8").catch(() => "{\"conversations\":[]}")
   assert.equal(JSON.parse(remembered).conversations.length, 0, "listed ones aren't remembered; the list says them again")
 

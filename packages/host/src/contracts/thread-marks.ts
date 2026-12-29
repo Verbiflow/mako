@@ -1,3 +1,4 @@
+import { TidyReviewSchema, type TidyProposal } from "./tidy.js"
 import { sameRunsOn, type ListedSession } from "@mako/protocol/thread-listing"
 import { z } from "zod"
 
@@ -21,6 +22,7 @@ export const WORK_STATUS_WORDS = {
 } as const satisfies Record<WorkStatus, string>
 
 export interface ThreadMarkEntry {
+  tidy?: TidyProposal
   thread: string
   /** Where its work stands; null: no status. */
   status: WorkStatus | null
@@ -34,14 +36,14 @@ export interface ThreadMarkEntry {
 
 /** A change to a Thread's marks: `status` (null clears it) and `unread`, each only when given. */
 export const ThreadMarkChangeSchema = z.lazy(() => z
-  .object({ status: WorkStatusSchema.nullable().optional(), unread: z.boolean().optional() })
+  .object({ review: TidyReviewSchema.optional(), status: WorkStatusSchema.nullable().optional(), unread: z.boolean().optional() })
   .strict()
-  .refine((change) => change.status !== undefined || change.unread !== undefined, "A mark change changes something"))
+  .refine((change) => change.review ? change.status === undefined && change.unread === undefined : change.status !== undefined || change.unread !== undefined, "A mark change changes something"))
 export type ThreadMarkChange = z.infer<typeof ThreadMarkChangeSchema>
 
 /** Whether an entry marks nothing, so a window can drop it. */
 export function marksNothing(entry: ThreadMarkEntry): boolean {
-  return entry.status === null && entry.unreadAt === null
+  return !entry.tidy && entry.status === null && entry.unreadAt === null
 }
 
 /**
@@ -52,6 +54,6 @@ export function markOwner(held: ListedSession | null | undefined, row: ListedSes
   if (held === null || row.move || row.state === "moving" || (held && !sameRunsOn(held.runsOn, row.runsOn))) return null
   if (!held || row.listedAt > held.listedAt) return row
   if (held.listedAt > row.listedAt) return held
-  if (held.workStatus !== row.workStatus || held.markedUnread !== row.markedUnread) return null
+  if (held.tidy?.id !== row.tidy?.id || held.workStatus !== row.workStatus || held.markedUnread !== row.markedUnread) return null
   return row.session < held.session ? row : held
 }
