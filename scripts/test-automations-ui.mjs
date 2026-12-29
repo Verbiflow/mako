@@ -332,7 +332,7 @@ async function checkWindow() {
   assert.match(await text('[data-run="' + (await evaluate(`document.querySelectorAll('[data-run]')[0].dataset.run`)) + '"] [data-run-gate-key]'), /11873,11871/)
   assert.equal(await evaluate(`document.querySelectorAll('[data-next-runs] span.tabular').length`), 3, "the next three runs")
   await clearToasts()
-  await aligned("[data-automation-page] h1", "[data-automation-page] [data-form-section] h3", "[data-automation-page] [aria-label=Notebook] h2", "[data-automation-page] [aria-label=Runs] h2")
+  await aligned("[data-automation-page] h1", "[data-automation-page] [data-form-section] h3", "[data-automation-page] [data-automation-form]:not([data-form-compared]) [data-form-section] h3", "[data-automation-page] [aria-label=Notebook] h2", "[data-automation-page] [aria-label=Runs] h2")
   assert.ok(await evaluate(`document.querySelector('[data-automation-page] [aria-label=Runs]').offsetWidth > 900`), "runs use the wide desk")
   await capture("page-triage.png")
   const linkCount = () => evaluate(`import('/src/lib/bridge.ts').then(async ({ getMako }) => (await getMako().shares()).length)`)

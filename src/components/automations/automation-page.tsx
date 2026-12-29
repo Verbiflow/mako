@@ -101,7 +101,7 @@ export function AutomationPage({ project, id }: { project: string; id: string })
             </p>
           ) : null}
           {local.enabled && !approvedNow(view) ? (
-            <section data-automation-page-changed aria-label="Changed since you approved it" className="flex flex-col gap-3 bg-raised px-4 py-3.5">
+            <section data-automation-page-changed aria-label="Changed since you approved it" className="-mx-4 flex max-w-[832px] flex-col gap-3 bg-raised px-4 py-3.5">
               <h2 className="text-ui font-medium text-foreground">{local.approvedDefinition === undefined ? "Not yet approved: it runs nothing until you approve what it says" : "Changed since you approved it: it runs nothing until you approve what it says now"}</h2>
               <DefinitionChange change="update" before={local.approvedDefinition} after={shown} className="-mx-2 max-w-[816px]" />
               <div>
@@ -112,7 +112,7 @@ export function AutomationPage({ project, id }: { project: string; id: string })
             </section>
           ) : null}
           {pending.map((proposal) => (
-            <section key={proposal.id} aria-label="Proposed change" className="max-w-[800px] bg-raised px-4 py-3.5">
+            <section key={proposal.id} aria-label="Proposed change" className="-mx-4 max-w-[832px] bg-raised px-4 py-3.5">
               <ProposalBlock proposal={proposal} onDecide={(approve) => automations.decide(proposal.id, approve).then(Boolean)} />
             </section>
           ))}
