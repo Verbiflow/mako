@@ -251,3 +251,57 @@ test("the person's notice names the Threads that crossed in one sentence, and di
     "Estimated storage on this Mac: Render the trailer 41.0 GB, Rust port 20.5 GB, A Thread 22.0 GB, and 2 more. Removing shared files may free less.",
     "several in one pass: one notice, the first three named")
 })
+
+test("quiet estimates notice missing and recreated roots and in-place writes without scanning on reads", async () => {
+  const thread = id(), scratch = join(root, "quiet"), file = join(scratch, "output")
+  let walksDone = 0, now = Date.now()
+  const make = () => new ThreadFootprints({
+    file: join(root, "quiet.json"), threads: async () => [thread], roots: () => ({ scratch }),
+    working: () => [], now: () => now,
+    measure: async (paths) => { walksDone++; return footprintWalk(paths) },
+  })
+  await mkdir(scratch)
+  await writeFile(file, Buffer.alloc(MB, 1))
+  await make().pass()
+  const cache = make()
+  await cache.pass()
+  assert.equal(walksDone, 1)
+  await writeFile(file, Buffer.alloc(2 * MB, 1))
+  await cache.pass()
+  assert.equal((await cache.list())[0]?.logical, 2 * MB)
+  await removeScratch(scratch)
+  await cache.pass()
+  assert.equal((await cache.list())[0]?.bytes, 0)
+  await mkdir(join(scratch, "nested"), { recursive: true })
+  const deep = join(scratch, "nested", "out")
+  await writeFile(deep, "a")
+  await cache.pass()
+  assert.equal((await cache.list())[0]?.logical, 1)
+  await writeFile(deep, "changed")
+  now += 24 * 60 * 60_000
+  assert.deepEqual(await cache.list(), [])
+  assert.equal(walksDone, 4)
+  await cache.pass()
+  assert.equal((await cache.list())[0]?.logical, 7)
+  cache.changed(thread)
+  assert.deepEqual(await cache.list(), [])
+})
+
+test("a partial estimate retries while quiet and a cleanup cancels an unheard warning", async () => {
+  const thread = id()
+  let now = Date.now(), active = true, partial = true, bytes = 25 * GB
+  const cache = new ThreadFootprints({
+    file: join(root, "retry.json"), threads: async () => [thread], roots: () => ({}),
+    working: () => active ? [thread] : [], now: () => now,
+    measure: async () => ({ bytes, parts: { scratch: bytes, data: 0, worktree: 0 }, logical: bytes, lengths: false, largest: [], partial }),
+  })
+  await cache.pass()
+  active = false
+  await cache.pass()
+  partial = false
+  bytes = 0
+  now += 60 * 60_000
+  await cache.pass()
+  assert.equal((await cache.list())[0]?.partial, false)
+  assert.deepEqual(await cache.notices(thread), [])
+})
