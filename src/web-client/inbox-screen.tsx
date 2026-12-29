@@ -53,7 +53,7 @@ export function InboxScreen({ onBack, onOpen }: { onBack: (() => void) | undefin
   const [reviewing, setReviewing] = useState(false)
   const tidy = threads.flatMap(thread => thread.tidy ? [{
     ...thread.tidy, title: thread.title, project: thread.project, device: thread.where,
-    offline: !!thread.quietSince || list.phase !== "live",
+    blocked: thread.quietSince || list.phase !== "live" ? "Device offline · Pending" : undefined,
   }] : [])
   const empty = !reviewing && !count && !toRead.length && !older.fins.length && !older.waiting.length
   // A Fin's ask opens its Apex's Thread, where its Shiver card holds it.

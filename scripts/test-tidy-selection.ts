@@ -26,11 +26,11 @@ test("shift applies the clicked checkbox to the range in either direction", () =
 })
 
 test("offline rows never become unintentional dismissals or approvals on reconnect", () => {
-  const away = rows.map(row => ({ ...row, offline: true }))
+  const away = rows.map(row => ({ ...row, blocked: "Device offline" }))
   const disconnected = reviewSelection(rows, away, selected)
-  assert.equal(disconnected.offline.size, rows.length)
+  assert.equal(disconnected.blocked.size, rows.length)
   assert.deepEqual([...disconnected.checked, ...disconnected.unchecked], [])
-  const reconnected = reviewSelection(rows.map(row => ({ ...row, offline: true })), rows, new Set())
+  const reconnected = reviewSelection(rows.map(row => ({ ...row, blocked: "Device offline" })), rows, new Set())
   assert.equal(reconnected.stale.size, rows.length)
   assert.deepEqual([...reconnected.checked, ...reconnected.unchecked], [])
 })
