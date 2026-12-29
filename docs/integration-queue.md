@@ -59,15 +59,13 @@ landing, protected branches and CI configuration are unchanged.
 ## Project evidence
 
 The host may bind a queue to an enrolled project and stable destination ID and supply the authenticated Thread ID.
-Keep those bindings on the host. The read-only `integrationProjection` checks membership through project coordination
-and returns journal revision, changes, active phase and test history. A batch ID groups the initial test with any
-individual retests. A conflict has no tested candidate. The projection grants no actions.
+Keep those bindings on the host. A batch ID groups the initial test with any individual retests.
+A conflict has no tested candidate. The projection grants no actions.
 
 For the optional project queue reader, assign `integrationReader(queue, { owner, projectId, destination })`
 to the coordination store's queue hook. It refuses other accounts, signed-out readers and other projects.
 The store checks Thread membership and applies `ProjectQueueSchema` to the result. This retains the destination, revision, test history,
-changes and active turn. Evidence remains available separately for decisions. Calling the membership-checking
-projection in the store hook would recursively read the same store.
+changes and active turn. Evidence remains available separately for decisions. The reader must never call back into the store.
 
 Call `integrationEvidence` separately from the worker. Each completed test produces one immutable evidence row
 per participating change. Its source is `queue/<destination>/<batch>/<change>` with URI-encoded destination and change IDs.

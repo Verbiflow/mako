@@ -5,7 +5,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { Git, type RunOptions } from "@mako/git"
-import { integrationEvidence, integrationProjection, integrationReader } from "@mako/host/git/integration-evidence"
+import { integrationEvidence, integrationReader } from "@mako/host/git/integration-evidence"
 import { IntegrationQueue, type IntegrationPolicy, type IntegrationWorker } from "@mako/host/git/integration-queue"
 
 const started = performance.now()
@@ -67,7 +67,7 @@ try {
     },
   }
   const scope = { projectId: "sample", threadId: "reader", destination: "sample-main" }
-  await assert.rejects(integrationProjection(queue, project, { ...scope, projectId: "other" }))
+  await assert.rejects(integrationEvidence(queue, project, { ...scope, projectId: "other" }))
   await assert.rejects(integrationEvidence(queue, project, scope), /stale version/)
   assert.equal(await queue.run(worker), "idle")
   conflict = false
@@ -75,7 +75,8 @@ try {
   await integrationEvidence(queue, project, scope)
   assert.equal(evidence.length, 2)
   assert.deepEqual(evidence.map(row => row.revision), [tested[0], tested[0]])
-  const first = await integrationProjection(queue, project, scope)
+  const first = await reader({ owner: "owner", projectId: "sample" })
+  assert.ok(first)
   assert.deepEqual(evidence.map(row => row.source).sort(), ["a", "b"].map(id => `queue/sample-main/${first.attempts[0].batch}/${id}`))
 
   const fixture = async (branch: string, rules = policy) => {
@@ -129,7 +130,9 @@ try {
       return files.includes("b") && (fault === "failed" || files.includes("a")) ? "fail" : "pass"
     } })
     assert.equal(outcome, fault)
-    const view = await integrationProjection(instance, project, { ...scope, destination: fault })
+    const readHistory = integrationReader(instance, { owner: "owner", projectId: "sample", destination: fault })
+    const view = await readHistory({ owner: "owner", projectId: "sample" })
+    assert.ok(view)
     assert.equal(view.attempts.length, 3)
     assert.equal(new Set(view.attempts.map(test => test.batch)).size, 1)
     await integrationEvidence(instance, project, { ...scope, destination: fault })
