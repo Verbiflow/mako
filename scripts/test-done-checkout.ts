@@ -70,13 +70,27 @@ try {
   assert.equal(store.worktrees().length, 1, "an old protected request never acts on changed files")
   const conversation = store.threadConversations([thread]).get(thread)![0]![0]!
   const wait = randomUUID()
-  store.armTurnWait({ id: wait, thread, conversation, description: "Pending", items: [], returnWhen: "any", createdAt: 1, endsBy: 2, met: {}, state: "armed" })
+  const arm = (id: string) => store.armTurnWait({ id, thread, conversation, description: "Pending", items: [], returnWhen: "any", createdAt: 1, endsBy: 2, met: {}, state: "armed" })
+  arm(wait)
   assert.equal((await preview()).eligible, false)
   store.claimTurnWait(wait, { at: 3, why: "time", request: randomUUID(), text: "resuming" })
   assert.equal((await preview()).eligible, false, "a fired wait can still wake this Thread")
   await done.heard([approve()])
   assert.equal(store.worktrees().length, 1)
   store.markTurnWaitDelivered(wait, 4)
+  assert.equal((await preview()).eligible, true, "a delivered wait no longer protects a settled checkout")
+  const lateWait = randomUUID()
+  atHold = async () => {
+    arm(lateWait)
+    store.claimTurnWait(lateWait, { at: 3, why: "time", request: randomUUID(), text: "resuming" })
+  }
+  await done.heard([approve()])
+  atHold = undefined
+  assert.equal(store.undeliveredTurnWaits().length, 1)
+  assert.equal(store.worktrees().length, 1, "a late undelivered wake puts the checkout back")
+  assert.equal(store.retiredWorktrees().length, 0)
+  store.markTurnWaitDelivered(lateWait, 4)
+  assert.equal((await preview()).eligible, true)
   const queued = { op: "start:pending:1", tree: thread, at: Date.now(), record: "{}" }
   store.queueSpawn(queued)
   assert.equal((await preview()).eligible, false, "a queued Fin has no edge yet")
