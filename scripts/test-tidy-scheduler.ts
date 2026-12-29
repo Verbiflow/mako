@@ -143,7 +143,7 @@ try {
   const previousNotices = notices
   for (change of ["disable", "toggle", "sync", "failure", "local"] as const) {
     activity = clock
-    const before = calls
+    const before: number = calls
     assert.equal(await advance(30), undefined, change)
     assert.equal(notices, previousNotices, "no late proposal event")
     const latest = scheduler.runs(USER_AUTOMATIONS, automation)[0]!
