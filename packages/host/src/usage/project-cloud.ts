@@ -10,6 +10,14 @@ interface ProjectTransport {
   machine(): MachineGatewayLink | null
 }
 
+/** Bind each receipt to one version so a retired operation cannot become a new edit. */
+function projectOperation(version: number) {
+  if (!Number.isSafeInteger(version) || version < 0 || version > 0xffffffffffff)
+    throw new Error("Read a project version that fits the operation identifier.")
+  const prefix = version.toString(16).padStart(12, "0")
+  return `${prefix.slice(0, 8)}-${prefix.slice(8)}-8${randomUUID().slice(15)}`
+}
+
 /** Use the same Session inventory as publication. A missing placement cannot turn into an independent local write. */
 export function projectTransport(source: ProjectTransport) {
   return async ({ owner, projectId, threadId, change }: { owner: string; projectId: string; threadId: string; change?: ProjectChange }) => {
@@ -17,7 +25,7 @@ export function projectTransport(source: ProjectTransport) {
     const row = placement()
     if (!row) throw new Error("Reconnect the project Thread and read its state again.")
     const ask = ProjectExchangeSchema.parse({ project: projectId, threadId, session: row.session, generation: row.generation,
-      ...change && { change, op: randomUUID() } })
+      ...change && { change, op: projectOperation(change.expectedVersion) } })
     const link = source.machine()
     let reply: ProjectReply
     if (link && owner === "machine:" + link.machine) {

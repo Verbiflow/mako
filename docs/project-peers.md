@@ -45,6 +45,25 @@ enrollment. A new enrollment must use a fresh generation shared by its participa
   the default read resumes there. Use `after: "start"` to recover earlier mail. Reading alone never
   acknowledges anything.
 
+## Backpressure and retention
+
+The mailbox accepts up to 1,024 unread messages for a recipient in one enrollment and
+32 distinct retry keys for a single progress entry. A sender should reuse its original key
+for a retry. A new send returns `full` if either limit would be exceeded or the resulting
+SQLite database, including indexes, would exceed 64 MiB. The last limit spans enrollments.
+A checkpoint frees unread capacity. It keeps replay history and may grow the database
+beyond the admission threshold. Temporary SQLite journal files are separate.
+
+A new operation returns `too_large` for a body over 8 KiB, a topic over 512 bytes, a key
+or Thread ID over 256 bytes, or an encoded project scope over 4 KiB. Both refusal results
+leave the operation unaccepted. Stop sending on backpressure. Use the existing reporting
+path for a blocker. Exact retries and conflicts still resolve at capacity.
+
+No automatic eviction occurs. Opaque client keys have no expiry or ordering that proves an
+old retry can never return. A new enrollment isolates mail without reclaiming storage.
+Before general rollout, define a retirement mechanism that permanently rejects retired
+keys and preserves unread data. A full profile otherwise remains closed to new messages.
+
 ## Measurements and limits
 
 In one local run, 186, 471 and 1,000 senders each submitted the same progress twice under distinct
