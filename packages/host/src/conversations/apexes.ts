@@ -2008,25 +2008,40 @@ export class Apexes {
     return merges.act(own.conversation, { thread: own.thread, ...(folder && { folder }), reads: (other) => (other === undefined ? reading.memories : this.memories(this.layers(), other)) }, input)
   }
 
+  /** Read only the caller's scoped sources. A replaced item is kept to invalidate old references. */
+  projectMemories(session: string, conversation: string): Memory[] | undefined {
+    const own = this.callerThread({ kind: "agent", session })
+    if ("refused" in own || own.conversation !== conversation) return
+    const result = this.recallSources(conversation)
+    if (!("refused" in result)) return result.memories
+  }
+
+  private recallSources(conversation: string, scope?: MemoryScope) {
+    const folder = this.folderOf(conversation)
+    const file = this.layers(false)
+    if (file.unreadable) return { refused: "failed" as const, why: "Check the saved rule-layers.json file before recalling memories." }
+    const root = this.deps.rulesRoot?.() ?? this.deps.userRoot
+    const docs = (file.memoryFiles ?? []).filter(doc =>
+      (!scope || doc.scope === scope) && (doc.scope === "you" || sameFolder(doc.folder, folder)))
+    try {
+      file.memories = new MemoryFiles(root, undefined).read({ memories: file.memories, memoryFiles: docs })
+    } catch {
+      return { refused: "failed" as const, why: "Check that each MEMORY.md exists and each ## topic has a lesson." }
+    }
+    const account = folder ? this.deps.accountRules?.(folder) : undefined
+    const memories = withAccountMemories(this.memories(file, folder), account, folder)
+    return { file, root, docs, memories }
+  }
+
   /** `memory_recall`: what this Thread reads, best answer first, each with where it came from (`recallAnswer`). */
   async recall(caller: AgentCaller, input: MemoryRecallInput): Promise<MemoryRecallResult> {
     const own = this.callerThread(caller, input.conversation)
     if ("refused" in own) return own
     // Recall loads at its first call, not as the host starts.
     const { recallAnswer } = await import("../contracts/memory-recall.js")
-    const folder = this.folderOf(own.conversation)
-    const file = this.layers(false)
-    if (file.unreadable) return { refused: "failed", why: "Check the saved rule-layers.json file before recalling memories." }
-    const root = this.deps.rulesRoot?.() ?? this.deps.userRoot
-    const docs = (file.memoryFiles ?? []).filter(doc =>
-      (!input.scope || doc.scope === input.scope) && (doc.scope === "you" || sameFolder(doc.folder, folder)))
-    try {
-      file.memories = new MemoryFiles(root, undefined).read({ memories: file.memories, memoryFiles: docs })
-    } catch {
-      return { refused: "failed", why: "Check that each MEMORY.md exists and each ## topic has a lesson." }
-    }
-    const account = folder ? this.deps.accountRules?.(folder) : undefined
-    const memories = withAccountMemories(this.memories(file, folder), account, folder)
+    const sources = this.recallSources(own.conversation, input.scope)
+    if ("refused" in sources) return sources
+    const { file, root, docs, memories } = sources
     const answer = recallAnswer(memories, input, (id) => this.titleOf(id))
     if ("refused" in answer) return answer
     const device = this.deps.memoryDevice?.()

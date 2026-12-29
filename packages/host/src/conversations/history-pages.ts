@@ -44,7 +44,7 @@ interface HistoryAccess {
 }
 
 /** Device reads need the paired device's file grant. Only a machine needs hosted compute. */
-export async function access(places: HistoryPlaces | undefined, caller: string, apex: string, selected?: ReadonlySet<string> | { matchesDevice(id: string): boolean }): Promise<HistoryAccess> {
+export async function access(places: HistoryPlaces | undefined, caller: string, apex: string, selected?: "local" | ReadonlySet<string> | { matchesDevice(id: string): boolean }): Promise<HistoryAccess> {
   const cloud = places?.cloud()
   const account = cloud?.accountId?.()
   const devices = new Set<string>()
@@ -52,6 +52,7 @@ export async function access(places: HistoryPlaces | undefined, caller: string, 
   if (!places || !cloud || !account || places.listed()?.account !== account || !cloud.accountHeard?.()) return local
   const device = await cloud.deviceId().catch(() => undefined)
   if (!device) return local
+  if (selected === "local") return { ...local, device, partial: false }
   const wanted = new Set<string>()
   let machine = false
   // The dispatch device may have stopped owning any Session. Check its grant only, without listing or waking it.

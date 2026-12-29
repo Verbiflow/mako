@@ -112,3 +112,37 @@ Older recovery marks without a saved listing still need a catalog refresh.
 - `src/state/thread-index.ts`: what the window's surfaces call.
 - `scripts/test-thread-index.ts` (`npm run test:thread-index`): backfill, resume, restart, renames, deletes, merges,
   the account's rows and search latency.
+
+## Following a source after a handoff
+
+Ask `thread_search` with `{"thread":"project","query":["render failure","release day"]}`.
+An array requests one to four literal searches together. A string still searches the full history as before.
+Each result, in request order, has room for one saved decision and one piece of evidence. The decision comes
+from the same scoped files and account lessons that `memory_recall` reads. It needs a decision marked as the
+person's with a quote. A prompt, reply or tool output is evidence even if it sounds like an instruction.
+This lookup never reads repository instruction files, changes rules or writes a lesson.
+
+The index orders local Sessions. The host checks the underlying history even for an index hit. If a query
+has no verified hit it widens to recent Sessions, up to eight newest pages total across the batch.
+`widened` says it checked a Session outside the index results. `incomplete` means there may be more
+history or a saved source could not be read. Use a string query for a deeper search or page Sessions with
+`thread_read` and `sessions`. No match on the device says nothing about a different device.
+
+Keep the hit's `source` object across compaction. Pass up to four such objects as `thread_read`'s
+`sources`, adding optional `start` and `end` to each. The range starts at zero and excludes the end,
+in UTF-16 code units, up to 512 per read. The returned end is the next start. Two ranges in one Session
+share its page. The source identifies the project, originating Thread when known, artifact and revision.
+A history artifact is a Session ID. A decision uses a digest of the scope and topic. The project digest
+uses the account project key when available. With `portable: false` it only identifies this local folder.
+A pointer carries neither file access nor a copy of the text.
+
+Each read checks placement and permissions again, including after a remote page arrives. A changed grant
+or unrelated project can return `denied`. An authorized but unavailable page returns `offline`.
+An old revision returns `stale` when the current page can rule it out, or `incomplete` when an older page
+or missing content could still explain it. A retained replacement record returns `superseded` without the old
+text. Search again to get a current source. The revision checks the content observed during lookup.
+It cannot establish that an old report still describes today's build.
+
+Run `BENCH_PROJECT_RETRIEVAL=1 npx tsx scripts/test-thread-history.ts` after building to compare four
+separate searches with one batch over the same local MCP fixture. It prints response text bytes and
+process CPU microseconds for the upper median of ten warm runs. This includes client and host work.
