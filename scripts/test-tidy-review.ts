@@ -27,7 +27,7 @@ Object.defineProperty(globalThis, "window", { configurable: true, value: {
       calls.push(choice.action + " " + thread)
       if (thread === offline.thread) throw new Error("Offline")
       const done = choice.action === "approve"
-      return { thread, status: done ? "done" : null, statusAt: done ? 10 : null, by: done ? "person" : null, unreadAt: null }
+      return { thread, ...(done && { doneRequest: randomUUID() }), status: done ? "done" : null, statusAt: done ? 10 : null, by: done ? "person" : null, unreadAt: null }
     },
   },
 } })
