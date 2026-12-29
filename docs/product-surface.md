@@ -851,7 +851,9 @@ device. A changed, withdrawn or offline suggestion stays out of the selected and
 New suggestions wait for a fresh review.
 
 Marking selected Threads Done dismisses unchecked suggestions until the corresponding work changes.
-Later, Dismiss and Keep open affect only checked Threads. Undo reopens confirmed approvals and can
+Select all available and Shift selection skip blocked and outdated suggestions. The header counts
+those separately because the decision leaves them unchanged. Later defers checked suggestions for
+a day, Dismiss hides them until work changes and Keep open stops suggestions for those Threads. Undo reopens confirmed approvals and can
 stop pending cleanup. It cannot restore removed files. The desk shows local worktree and scratch
 results separately when available. Refresh reads the result again without repeating the decision.
 

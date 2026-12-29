@@ -14,6 +14,7 @@ export function reviewSelection<T extends Suggestion>(shown: readonly T[], curre
   const live = new Map(current.map(row => [row.id, row]))
   const stale = new Set<string>()
   const blocked = new Map<string, string>()
+  const available: T[] = []
   const checked: T[] = []
   const unchecked: T[] = []
   for (const row of shown) {
@@ -31,10 +32,20 @@ export function reviewSelection<T extends Suggestion>(shown: readonly T[], curre
       stale.add(row.id)
       continue
     }
+    available.push(row)
     if (picked.has(row.id)) checked.push(row)
     else unchecked.push(row)
   }
-  return { checked, unchecked, stale, blocked, added: live.size }
+  return { available, checked, unchecked, stale, blocked, added: live.size }
+}
+
+export function toggleAvailable(rows: readonly Suggestion[], picked: ReadonlySet<string>, select: boolean) {
+  const next = new Set(picked)
+  for (const row of rows) {
+    if (select) next.add(row.id)
+    else next.delete(row.id)
+  }
+  return next
 }
 
 export function toggleReview(order: readonly Suggestion[], picked: ReadonlySet<string>, id: string, anchor?: string) {

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
-import { reviewSelection, toggleReview } from "../src/lib/tidy-selection"
+import { reviewSelection, toggleAvailable, toggleReview } from "../src/lib/tidy-selection"
 
 const rows = ["one", "two", "three", "four"].map((id) => ({ id, thread: id, activity: 5 }))
 const selected = new Set(rows.map(row => row.id))
@@ -51,4 +51,15 @@ test("a changed owner requires a new review, while an unchanged remote suggestio
   assert.deepEqual(review.checked, remote.slice(1))
   assert.deepEqual([...review.stale], ["one"])
   assert.deepEqual(review.unchecked, [])
+})
+
+test("select all available leaves offline and stale choices alone", () => {
+  const current = [rows[0]!, rows[1]!, { ...rows[2]!, blocked: "Offline" }]
+  const picked = new Set(["one", "four"])
+  const review = reviewSelection(rows, current, picked)
+  assert.deepEqual(review.available.map(row => row.id), ["one", "two"])
+  assert.equal(review.blocked.size + review.stale.size, 2)
+  const all = toggleAvailable(review.available, picked, true)
+  assert.deepEqual(all, new Set(["one", "two", "four"]))
+  assert.deepEqual(toggleAvailable(review.available, all, false), new Set(["four"]))
 })
