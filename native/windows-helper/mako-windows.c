@@ -839,7 +839,7 @@ static TreeUse file_users(QueryInformation query, HANDLE file) {
   FileUsers users = { 0 };
   // FileProcessIdsUsingFileInformation (47).
   if (query(file, &io, &users, (ULONG)sizeof(users), 47) != 0 || io.status != 0 ||
-      !users.count || users.count > _countof(users) ||
+      !users.count || users.count > _countof(users.ids) ||
       io.information < offsetof(FileUsers, ids) + users.count * sizeof(ULONG_PTR) ||
       io.information > sizeof(users)) return TREE_UNKNOWN;
   for (ULONG i = 0; i < users.count; i++)
