@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import { execFileSync } from "node:child_process"
 import { randomUUID } from "node:crypto"
-import { mkdir, mkdtemp, readFile, readdir, realpath, rm, writeFile } from "node:fs/promises"
+import { copyFile, link, mkdir, mkdtemp, readFile, readdir, realpath, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { FINISHED_CLOSE } from "@mako/host/contracts/agents"
@@ -73,21 +73,33 @@ try {
   await configure("remove")
   await assert.rejects(done.approveScratch(thread, stale))
   await make().heard(store.doneRequests())
+  assert.ok((await readdir(a)).includes("index"), "changing retention does not replay an old Done")
   await writeFile(join(b, "index"), "unique")
   assert.equal((await preview()).eligible, false)
   await rm(b, { recursive: true })
   const c = fixture(fin, child.thread)
+  await link(join(c, "index"), join(c, "plain-0"))
+  assert.equal((await preview()).eligible, false, "shared files stay")
+  await rm(join(c, "plain-0"))
+  await copyFile(join(c, "index"), join(c, "plain-0"))
+  await writeFile(join(c, "kept-0"), Buffer.alloc(4096))
+  assert.equal((await preview()).eligible, false, "same-length edits stay")
+  await rm(join(c, "kept-0"))
   await writeFile(join(c, ".keep"), "")
   assert.equal((await preview()).eligible, false)
   await rm(join(c, ".keep"))
   const row = await preview()
   assert.ok(row.eligible, row.reason)
   assert.ok((row.allocatedBytes ?? 0) > 0)
+  const before = await readdir(path)
+  await preview()
+  assert.deepEqual(await readdir(path), before, "a preview never moves files")
   await done.heard([approve()])
   for (const item of [a, c]) await assert.rejects(readdir(item), { code: "ENOENT" })
   assert.equal(await readFile(join(path, "render"), "utf8"), "unique")
   assert.deepEqual(dirty, new Set([thread, child.thread]))
   assert.equal((await preview()).receipt?.state, "retired")
+  assert.equal((await done.preview([thread]))[0]?.receipt?.state, "kept", "a missing checkout is independent")
   await configure("preview")
   store.markThread({ operationId: randomUUID(), thread, actor: store.person(), change: { status: "done" } })
   const manual = fixture(path, thread)
