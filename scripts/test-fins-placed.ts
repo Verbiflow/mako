@@ -18,6 +18,7 @@ import { listedUnderApex, ORCHESTRATION_VERSION, PlacedRulesSchema, type AgentCa
 import type { AgentsMoveResult, AgentsReadResult, AgentsSendResult, AgentsStarted, AgentsStartInput, AgentsStartResult, AgentsStopResult } from "@mako/host/contracts/agent-tools"
 import { gatewayHostCalls, sendWithRepeats } from "@mako/host/contracts/gateway-host-calls"
 import { RuntimeDisconnectedError, ThreadFencedError } from "@mako/host/contracts/host-connection"
+import { hostCallSchema } from "@mako/host/contracts/host-call-inputs"
 import { decodeRuntimeValue } from "@mako/host/contracts/runtime-value"
 import { OUTBOX_JOB, type PlaceDevice, type PlaceLink } from "@mako/host/conversations/agent-places"
 import { Client } from "@modelcontextprotocol/sdk/client/index.js"
@@ -70,6 +71,7 @@ assert.equal(tree("@mako/host/contracts/host-connection"), tree("@mako/host/conv
   "the host's contracts and conversations load from different trees: run this as npm run test:fins-placed does, with plain tsx")
 const root = mkdtempSync(join(tmpdir(), "mako-fins-placed-"))
 const REMOTE = "git@github.com:acme/app.git"
+const LegacyPeerSchema = z.object({ to: z.string(), text: z.string() })
 /** What a placement carries of its rules, read from the call as it left. */
 const PlacementRulesSchema = z.object({ rules: PlacedRulesSchema })
 /** What a placement carries of its API run's binding, read from the call as it left. */
@@ -1684,12 +1686,12 @@ async function peerIntent(): Promise<void> {
 
     // An older relay reads only the original two handoff fields. The same words still queue.
     const sent = cloud.sent.find(call => call.channel === "mako:agents-notice" && JSON.stringify(call.args).includes(correction.request))!
-    const old = JSON.parse(JSON.stringify(sent.args[0])) as AgentsNoticeInput
+    const [old] = hostCallSchema("mako:agents-notice").parse(sent.args)
     old.report.id += "-legacy"
     old.id += "-legacy"
     const invalid = { ...old, report: { ...old.report, handoff: { ...old.report.handoff, deliver: "interrupt" } } }
     await assert.rejects(lead.methods.invoke(sent.channel, [invalid]), /deliver/)
-    old.report.handoff = z.object({ to: z.string(), text: z.string() }).parse(old.report.handoff)
+    old.report.handoff = LegacyPeerSchema.parse(old.report.handoff)
     assert.deepEqual(decodeRuntimeValue(await lead.methods.invoke(sent.channel, [old])), { heard: true })
     const legacy = () => rows().find(row => row.id === namedUuid(`peer:${old.report.id}`))
     await until("legacy queue", () => Boolean(legacy()))
