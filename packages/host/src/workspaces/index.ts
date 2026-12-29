@@ -1,4 +1,5 @@
 import type { DonePreview } from "../contracts/done-preview.js"
+import { inspectDoneScratch } from "./done-scratch.js"
 import { inspectDone } from "./done-checkout.js"
 import { DoneRetirement } from "./done-retirement.js"
 import type { ThreadMarkEntry } from "../contracts/thread-marks.js"
@@ -451,6 +452,16 @@ export function openWorkspaces(deps: WorkspacesDeps): Workspaces {
   const done = deps.where?.place === "local" && retention && store && shared && worktrees ? new DoneRetirement({
     root: shared,
     current: thread => deps.currentMark?.(thread),
+    scratch: async (thread, mark) => {
+      if (!scratch) throw new Error("Scratch is unavailable.")
+      return inspectDoneScratch({
+        store, scratch, openFiles, archived: deps.archived,
+        finished: id => mark?.by === null && id === thread ? deps.settledCopy?.(id) : deps.finished?.(id),
+        settled: async () => deps.settleJournals?.(),
+        using: async (path, id) => Boolean((await usingCheckout(path, id)).length || (await deps.working(path)).length),
+        changed: id => footprints?.changed(id),
+      }, thread, mark)
+    },
     inspect: (thread, mark) => inspectDone({
       root: shared, store, worktrees, retention, openFiles,
       finished: id => deps.finished?.(id),

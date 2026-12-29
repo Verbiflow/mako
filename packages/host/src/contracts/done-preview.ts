@@ -7,11 +7,15 @@ export interface DoneReceipt {
   freeAfter: number | null
 }
 
-export interface DonePreview {
-  thread: string
+export interface DoneItem {
   eligible: boolean
   reason: string
-  /** Allocation of this checkout alone, never a promise of free space. */
+  /** Allocation of the verified item, never a promise of free space. */
   allocatedBytes: number | null
   receipt?: DoneReceipt
+}
+
+export interface DonePreview extends DoneItem {
+  thread: string
+  scratch?: DoneItem
 }

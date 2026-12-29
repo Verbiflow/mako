@@ -66,7 +66,7 @@ async function receipts(deps: Deps, path: string, rows: ThreadWorktree[]) {
   return found.sort()
 }
 
-function family(deps: Deps, thread: ThreadId) {
+export function family(deps: Pick<Deps, "store" | "finished" | "archived">, thread: ThreadId, limit = Infinity) {
   const { store } = deps
   const edges = store.edges()
   const seen = new Set<string>()
@@ -95,7 +95,10 @@ function family(deps: Deps, thread: ThreadId) {
     if (!sessions?.length || sessions.some(ids => !ids.length || ids.some(key => store.hasPendingTurnWait(key))))
       throw new Protection("A related conversation is waiting or unavailable.")
     states.push({ id, at, sessions, owners, edge })
-    for (const child of edges.children(id)) pending.push(child.child)
+    for (const child of edges.children(id)) {
+      if (seen.size + pending.length >= limit) throw new Protection("Too many related Threads to verify together.")
+      pending.push(child.child)
+    }
   }
   if (!seen.has(thread) || (edges.of(thread) && !threadDataAncestorsClosed(store, deps.archived, thread)))
     throw new Protection("An ancestor still has this Fin open.")
@@ -109,7 +112,7 @@ export async function inspectDone(deps: Deps, thread: ThreadId, mark?: ThreadMar
   const members = () => store.worktrees().filter(row => row.thread === thread)
   const rows = members()
   const first = rows[0]
-  if (!first) throw new Protection("No managed checkout here. Scratch and personal files stay.")
+  if (!first) throw new Protection("No managed checkout here.")
   const path = worktreeCheckout(first)
   if (!strictlyInside(worktrees.root, path) || await realpath(path) !== path || rows.some(row =>
     worktreeCheckout(row) !== path || !inside(path, row.path) || inside(path, row.repoRoot) || row.start?.adopted))

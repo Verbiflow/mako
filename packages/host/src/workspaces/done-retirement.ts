@@ -22,6 +22,7 @@ export class Protection extends Error {}
 interface Deps {
   root: string
   current(thread: ThreadId): ThreadMarkEntry | undefined
+  scratch?: Deps["inspect"]
   inspect(thread: ThreadId, mark?: ThreadMarkEntry): Promise<{
     path: string
     allocatedBytes: number | null
@@ -77,13 +78,26 @@ export class DoneRetirement {
     for (const thread of new Set(threads)) {
       const row: DonePreview = { thread, eligible: false, allocatedBytes: null, reason: unavailable }
       result.push(row)
+      if (this.#deps.scratch) {
+        row.scratch = { eligible: false, allocatedBytes: null, reason: "Mako couldn’t verify this scratch." }
+        try {
+          const id = request(this.#deps.current(thread))
+          if (id) row.scratch.receipt = await this.#read(join(this.#root, id), true)
+          const item = await this.#deps.scratch(thread)
+          row.scratch.allocatedBytes = item.allocatedBytes
+          row.scratch.eligible = true
+          row.scratch.reason = "Only verified benchmark fixtures can go. Other outputs stay."
+        } catch (error) {
+          if (error instanceof Protection) row.scratch.reason = error.message
+        }
+      }
       try {
         const id = request(this.#deps.current(thread))
         if (id) row.receipt = await this.#read(join(this.#root, id))
         const item = await this.#deps.inspect(thread)
         row.allocatedBytes = item.allocatedBytes
         row.eligible = true
-        row.reason = "The checkout matches its saved commits. Scratch, installs and private outputs stay."
+        row.reason = "The checkout matches its saved commits. Installs and private outputs stay."
       } catch (error) {
         if (error instanceof Protection) row.reason = error.message
       }
@@ -91,17 +105,17 @@ export class DoneRetirement {
     return result
   }
 
-  async #read(folder: string): Promise<DoneReceipt | undefined> {
+  async #read(folder: string, scratch = false): Promise<DoneReceipt | undefined> {
     const info = await lstat(folder).catch((error: NodeJS.ErrnoException) => {
       if (error.code !== "ENOENT") throw error
     })
     if (!info) return
-    const file = join(folder, "result.json")
+    const file = join(folder, scratch ? "scratch.json" : "result.json")
     try {
       if (info.isDirectory() && await realpath(file) === file && (await lstat(file)).isFile())
         return Receipt.parse(JSON.parse(await readFile(file, "utf8")))
     } catch { /* An interrupted write is an unknown outcome. */ }
-    return { state: "uncertain", reason: unknown, at: info.mtimeMs, freeBefore: null, freeAfter: null }
+    return { state: "uncertain", reason: scratch ? "Scratch cleanup is unconfirmed." : unknown, at: info.mtimeMs, freeBefore: null, freeAfter: null }
   }
 
   async #run(thread: ThreadId, id: string): Promise<void> {
@@ -118,31 +132,36 @@ export class DoneRetirement {
     if (await realpath(this.#root) !== this.#root) return
     const folder = join(this.#root, id)
     if (await this.#read(folder)) return
-    const receipt: DoneReceipt = { state: "kept", reason: unavailable, at: Date.now(), freeBefore: null, freeAfter: null }
-    let item: Awaited<ReturnType<Deps["inspect"]>> | undefined
-    try {
-      item = await this.#deps.inspect(thread, check())
-    } catch (error) {
-      if (error instanceof Protection) receipt.reason = error.message
-    }
     check()
     await mkdir(folder, { mode: 0o700 })
     if (await realpath(folder) !== folder) return
-    if (item) {
+    if (this.#deps.scratch) await this.#apply(thread, check, folder, this.#deps.scratch, true)
+    await this.#apply(thread, check, folder, this.#deps.inspect, false)
+  }
+
+  async #apply(thread: ThreadId, check: () => ThreadMarkEntry, folder: string, inspect: Deps["inspect"], scratch: boolean) {
+    const receipt: DoneReceipt = {
+      state: "kept", reason: scratch ? "Mako couldn’t verify this scratch." : unavailable,
+      at: Date.now(), freeBefore: null, freeAfter: null,
+    }
+    try {
+      const item = await inspect(thread, check())
       receipt.freeBefore = await available(item.path)
       try {
         check()
         await item.retire(check)
         receipt.state = "retired"
-        receipt.reason = "The checkout was retired. Its commits and restore record remain."
+        receipt.reason = scratch ? "Verified benchmark fixtures were removed." : "The checkout was retired. Its commits and restore record remain."
       } catch (error) {
         receipt.state = error instanceof Protection ? "kept" : "uncertain"
-        receipt.reason = error instanceof Protection ? error.message : unknown
+        receipt.reason = error instanceof Protection ? error.message : scratch ? "Scratch cleanup is unconfirmed." : unknown
       }
       receipt.freeAfter = await available(this.#deps.root)
+    } catch (error) {
+      if (error instanceof Protection) receipt.reason = error.message
     }
     receipt.at = Date.now()
     if (await realpath(folder) === folder)
-      await writeFile(join(folder, "result.json"), JSON.stringify(receipt), { mode: 0o600, flag: "wx", flush: true })
+      await writeFile(join(folder, scratch ? "scratch.json" : "result.json"), JSON.stringify(receipt), { mode: 0o600, flag: "wx", flush: true })
   }
 }

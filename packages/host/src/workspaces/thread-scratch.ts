@@ -224,6 +224,20 @@ export class ThreadScratch {
     return result.value
   }
 
+  /** Done may examine named fixtures only in a root whose launch record still matches. */
+  async doneRoot(thread: ThreadId) {
+    if (this.#closed || this.kind !== "scratch") return
+    const record = await this.#record(thread)
+    if (!record?.identity?.born || record.retiring || await realpath(this.#deps.registry) !== this.#deps.registry) return
+    const folder = await this.#folder(thread)
+    if (record.identity.device !== String(folder.dev) || !removableFolder(record, folder)) return
+    return record
+  }
+
+  async withDoneLocks(thread: ThreadId, work: () => Promise<void>): Promise<void> {
+    await this.#settingsLocked(() => this.#locked(thread, work))
+  }
+
   /** Called before a provider launch; an existing unregistered folder is never adopted. */
   ensure(thread: ThreadId): Promise<string> {
     ThreadIdSchema.parse(thread)
