@@ -169,21 +169,23 @@ export class DoneRetirement {
     if (!choice || choice.stream !== stream || choice.generation !== generation) return Promise.resolve(refused(stale))
     this.#choices.delete(thread)
     const run = this.#tail.then(async () => {
-      const mark = this.#owner(thread)
-      const check = () => {
-        if (Date.now() >= choice.expires || !isDeepStrictEqual(mark, this.#owner(thread))) throw new Protection(stale)
-        return mark
+      try {
+        const mark = this.#owner(thread)
+        const check = () => {
+          if (Date.now() >= choice.expires || !isDeepStrictEqual(mark, this.#owner(thread))) throw new Protection(stale)
+          return mark
+        }
+        const item = await this.#deps.inspect(thread, check(), "confirm")
+        if (item.proof !== choice.proof) return refused(stale)
+        const folder = await this.#claim("checkout-" + thread)
+        if (!folder) throw new Error(unknown)
+        const receipt = await this.#apply(thread, check, folder, async () => item, false)
+        if (receipt.state !== "uncertain") await diskFiles.rename(folder, join(this.#root, "checkout-result-" + generation))
+        return receipt
+      } catch (error) {
+        if (error instanceof Protection) return refused(error.message)
+        throw error
       }
-      const item = await this.#deps.inspect(thread, check(), "confirm")
-      if (item.proof !== choice.proof) return refused(stale)
-      const folder = await this.#claim("checkout-" + thread)
-      if (!folder) throw new Error(unknown)
-      const receipt = await this.#apply(thread, check, folder, async () => item, false)
-      if (receipt.state !== "uncertain") await diskFiles.rename(folder, join(this.#root, "checkout-result-" + generation))
-      return receipt
-    }).catch((error: unknown) => {
-      if (error instanceof Protection) return refused(error.message)
-      throw error
     })
     this.#tail = run.then(() => {}, () => {})
     return run
