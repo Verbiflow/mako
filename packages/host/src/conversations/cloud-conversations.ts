@@ -788,6 +788,7 @@ export class CloudConversations {
   readonly #otherJournals = new Map<string, Set<string>>()
   readonly #pendingCatalog = new Map<string, ReadingKey>()
   #markOwners = new Map<string, ListedSession | null>()
+  replayDone?: () => void
   #listedMarks = new Map<string, ThreadMarkEntry>()
   /** Local marks visible before the initial listing or between a withdrawal and its replacement. */
   #unplacedMarks = new Set<string>()
@@ -3541,7 +3542,32 @@ export class CloudConversations {
     return owner === undefined || (owner?.runsOn.kind === "device" && owner.runsOn.deviceId === this.#device)
   }
 
-  /** A new window needs the same marks as one that heard the list arrive. They stay out of local cleanup. */
+  /** An old, moving, ambiguous or disconnected account view cannot authorize retirement. */
+  retirementMark(thread: string, local?: ThreadMarkEntry, sessions?: readonly SessionId[]): ThreadMarkEntry | undefined {
+    const account = this.#options.account()
+    const device = account?.currentDevice?.()
+    const owner = this.#markOwners.get(thread)
+    if (this.#closed || this.#repairThrough || owner === null) return
+    if (!device) return owner === undefined ? local : undefined
+    if (!this.#list.known || device.account !== this.#accountId || device.device !== this.#device) return
+    if (this.#useLocalMarks(owner)) return local
+    if (!owner || owner.runsOn.kind !== "device" || !owner.doneRequest || account?.accountHeard?.() !== true ||
+        !sessions?.length || this.#list.quietSince(owner.runsOn.deviceId) || !this.#completeListing) return
+    // Only a known handoff of every Session can let a later device speak for a checkout here.
+    const store = this.#options.threads?.()
+    for (const session of sessions) {
+      const execution = store?.execution(session)
+      const row = this.#list.sessions().get(session)
+      if (!row || row.thread !== thread || row.doneRequest !== owner.doneRequest || row.workStatus !== "done" ||
+        row.state !== "idle" || row.move || row.fins?.length || row.waitingFor || row.waitingOn || row.background ||
+        row.runsOn.kind !== "device" || row.runsOn.deviceId !== owner.runsOn.deviceId ||
+        execution?.state !== "elsewhere" || execution.owner.kind !== "device" ||
+        execution.owner.device !== row.runsOn.deviceId || row.generation !== execution.generation) return
+    }
+    return this.#listedMarks.get(thread)
+  }
+
+  /** A new window needs the same marks as one that heard the list arrive. */
   listedMarks(local: readonly ThreadMarkEntry[] = []): readonly ThreadMarkEntry[] {
     return [...local.filter(mark => {
       const owner = this.#markOwners.get(mark.thread)
@@ -4788,6 +4814,7 @@ export class CloudConversations {
             })
             if (changed || firstList || this.#reading) this.#reconcile()
             else this.#archivedNow()
+            if (firstList || failed || this.#completeListing) this.replayDone?.()
             for (const peer of this.#peers.values()) for (const entry of peer.off?.readers ?? []) {
               const session = entry.summary?.sessionId
               if (session && (previous.has(session) || this.#list.allWaiting().has(session) || this.#waitingReplies.has(entry))) {

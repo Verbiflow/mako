@@ -48,6 +48,7 @@ export function eventFanOut({ shell, web, spent, late }: EventFanOutParts): (eve
     }
     // A conversation another device watches goes to it as it changes (`SessionPublisher`), and its row, a Session
     // archived here or a Thread renamed here changes what every device lists.
+    if (event.type === "thread-marks") void late.done?.heard(event.marks)
     late.sessions?.own(event)
     late.threadIndex?.heard(event)
     // A batch of a public API run's tree here goes into the run's log in the account, as a cloud run's machine's does.

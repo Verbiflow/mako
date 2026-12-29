@@ -3203,6 +3203,16 @@ export class ThreadStore {
     return [...found.values()]
   }
 
+  /** Startup takes only explicit outstanding requests, never a sweep over workflow statuses. */
+  doneRequests(): ThreadMarkEntry[] {
+    const requests: ThreadMarkEntry[] = []
+    for (const row of this.sql("SELECT thread_id, status, status_at, status_by, unread_at FROM thread_marks WHERE status = 'done' AND status_by GLOB 'person:*'").all()) {
+      const mark = MarkRowSchema.parse(row)
+      requests.push(markEntry(mark.thread_id, mark))
+    }
+    return requests
+  }
+
   /** One Thread's marks, following merges; an entry of nulls when it has none. */
   markEntry(id: ThreadId): ThreadMarkEntry | undefined {
     const thread = this.thread(id)
