@@ -88,6 +88,12 @@ export class ProjectPeers {
         PRIMARY KEY(project,sender,operation)
       );
       CREATE INDEX IF NOT EXISTS event_receipts ON receipt(event);
+      CREATE TABLE IF NOT EXISTS retirement (singleton INTEGER PRIMARY KEY CHECK(singleton=1), prefix TEXT NOT NULL);
+      CREATE TRIGGER IF NOT EXISTS retired_keys BEFORE INSERT ON receipt
+        WHEN EXISTS(SELECT 1 FROM retirement WHERE substr(NEW.operation,1,33) <> prefix || ':')
+        BEGIN SELECT RAISE(ABORT, 'Retired mail key'); END;
+      CREATE VIEW IF NOT EXISTS acknowledged AS
+        SELECT mail.seq FROM checkpoint JOIN mail USING(project,recipient) WHERE mail.seq <= checkpoint.through;
     `)
   }
 
@@ -115,32 +121,37 @@ export class ProjectPeers {
         db.exec("ROLLBACK")
         return "too_large"
       }
-      // Retiring a key while its enrollment can still write would silently turn a retry into a new message.
-      if (db.prepare("SELECT 1 FROM receipt WHERE project=? AND sender=? LIMIT 1 OFFSET 4095").get(project, self)) {
-        db.exec("COMMIT")
-        return "full"
+      const prefix = db.prepare("SELECT prefix FROM retirement WHERE singleton=1").get()?.prefix
+      if (typeof prefix === "string" && !clientKey.startsWith(prefix + ":")) {
+        db.exec("ROLLBACK")
+        return "retired:" + prefix
       }
       // Only consecutive identical progress can disappear. A blocker or changed evidence breaks the run.
       const previous = kind === "progress" ? db.prepare(`SELECT seq,kind,body FROM mail
         WHERE project=? AND recipient=? AND sender=? AND topic=? ORDER BY seq DESC LIMIT 1`).get(project, to, self, topic) : undefined
       const same = previous?.kind === kind && previous.body === text
-      // Arbitrary retry keys cannot be forgotten safely. Refuse more before writing either half.
+      // A new blocker must still fit when one progress entry has exhausted its retry keys.
       const full = same
         ? db.prepare("SELECT 1 FROM receipt WHERE event=? LIMIT 1 OFFSET ?").get(previous.seq, receiptsPerEvent - 1)
         : db.prepare(`SELECT 1 FROM mail WHERE project=? AND recipient=? AND seq>coalesce(
             (SELECT through FROM checkpoint WHERE project=? AND recipient=?),0) LIMIT 1 OFFSET ?`)
           .get(project, to, project, to, unreadLimit - 1)
+      if (full && same && db.prepare("SELECT 1 FROM acknowledged WHERE seq=?").get(previous.seq))
+        return this.#retire()
       if (full) {
         db.exec("ROLLBACK")
         return "full"
       }
+      if (db.prepare("SELECT 1 FROM receipt WHERE project=? AND sender=? LIMIT 1 OFFSET 4095").get(project, self))
+        return this.#retire()
+      db.exec("SAVEPOINT admission")
       const event = same ? previous.seq : db.prepare("INSERT INTO mail(id,project,sender,recipient,topic,kind,body) VALUES(?,?,?,?,?,?,?)")
         .run(randomUUID(), project, self, to, topic, kind, text).lastInsertRowid
       db.prepare("INSERT INTO receipt VALUES(?,?,?,?)").run(project, self, clientKey, event)
       // Include index splits in the budget. Checkpoints can still advance after admission stops.
-      if (db.prepare("SELECT 1 FROM pragma_page_count(), pragma_page_size() WHERE page_count * page_size > ?").get(mailboxBytes)) {
-        db.exec("ROLLBACK")
-        return "full"
+      if (db.prepare("SELECT 1 FROM pragma_page_count(), pragma_page_size(), pragma_freelist_count() WHERE (page_count - freelist_count) * page_size > ?").get(mailboxBytes)) {
+        db.exec("ROLLBACK TO admission")
+        return this.#retire()
       }
       db.exec("COMMIT")
       return same ? "coalesced" : "stored"
@@ -148,6 +159,25 @@ export class ProjectPeers {
       db.exec("ROLLBACK")
       throw error
     }
+  }
+
+  /** Inside the admission transaction. A new unpredictable prefix fences forgotten keys.
+   * Retained receipts always win, even across rotations. Never resubmit the triggering send. */
+  #retire(): string {
+    const db = this.#db
+    if (!db.prepare("SELECT 1 FROM acknowledged LIMIT 1").get()) {
+      db.exec("ROLLBACK")
+      return "full"
+    }
+    const prefix = randomUUID().replaceAll("-", "")
+    db.prepare("INSERT OR REPLACE INTO retirement VALUES(1,?)").run(prefix)
+    db.exec(`
+      DELETE FROM receipt WHERE event IN (SELECT seq FROM acknowledged);
+      DELETE FROM mail WHERE seq IN (SELECT seq FROM acknowledged);
+      DELETE FROM checkpoint;
+      COMMIT;
+    `)
+    return "retired:" + prefix
   }
 
   #sequence({ project, self, members }: PeerScope, cursor: string): number {
@@ -159,9 +189,17 @@ export class ProjectPeers {
 
   /** Reading never advances a checkpoint. A lost reply can be recovered and a late acknowledgment cannot rewind it. */
   checkpoint(scope: PeerScope, cursor: string): void {
-    const seq = this.#sequence(scope, cursor)
-    this.#db.prepare(`INSERT INTO checkpoint VALUES(?,?,?) ON CONFLICT(project,recipient)
-      DO UPDATE SET through=max(through,excluded.through)`).run(scope.project, scope.self, seq)
+    const db = this.#db
+    db.exec("BEGIN IMMEDIATE")
+    try {
+      const seq = this.#sequence(scope, cursor)
+      db.prepare(`INSERT INTO checkpoint VALUES(?,?,?) ON CONFLICT(project,recipient)
+        DO UPDATE SET through=max(through,excluded.through)`).run(scope.project, scope.self, seq)
+      db.exec("COMMIT")
+    } catch (error) {
+      db.exec("ROLLBACK")
+      throw error
+    }
   }
 
   read(scope: PeerScope, after?: string) {
@@ -237,7 +275,7 @@ export function registerProjectPeers(server: McpServer, mailbox: ProjectPeers, a
     return { peers: found.slice(0, pageSize), next: found.length > pageSize ? found[pageSize - 1].id : undefined }
   }))
   server.registerTool("project_send", {
-    description: "Send evidence or a blocker to one project peer. Never retry an unknown outcome automatically. Keep clientKey for an authorized exact retry. Stores without waking. Report decisions and results to your own parent.",
+    description: "Send evidence or a blocker to one project peer. Never retry an unknown outcome automatically. Keep clientKey for an authorized exact retry. On retired:<prefix>, never rekey an old send. Begin new client keys with <prefix> followed by a colon. Stores without waking. Report decisions and results to your own parent.",
     inputSchema: peerMessage,
   }, input => answer("from", scope => mailbox.send(scope, input), input))
   server.registerTool("project_inbox", {
@@ -246,7 +284,7 @@ export function registerProjectPeers(server: McpServer, mailbox: ProjectPeers, a
     annotations: { readOnlyHint: true },
   }, ({ after }) => answer("to", scope => mailbox.read(scope, after), undefined, { after }))
   server.registerTool("project_checkpoint", {
-    description: "Save an inbox cursor once you have recorded what matters. This only advances your own reading position.",
+    description: "Save an inbox cursor once you have recorded what matters. Acknowledged history may be reclaimed under storage pressure.",
     inputSchema: z.strictObject({ cursor: z.uuid() }),
   }, ({ cursor }) => answer("to", scope => {
     mailbox.checkpoint(scope, cursor)

@@ -50,7 +50,7 @@ enrollment. A new enrollment must use a fresh generation shared by its participa
 The mailbox accepts up to 1,024 unread messages for a recipient in one enrollment and
 32 distinct retry keys for a single progress entry. A sender should reuse its original key
 for a retry. A new send returns `full` if either limit would be exceeded or the resulting
-SQLite database, including indexes, would exceed 64 MiB. The last limit spans enrollments.
+SQLite database, including indexes, would exceed 64 MiB. The last limit counts occupied pages across enrollments.
 A checkpoint frees unread capacity. It keeps replay history and may grow the database
 beyond the admission threshold. Temporary SQLite journal files are separate.
 
@@ -59,10 +59,18 @@ or Thread ID over 256 bytes, or an encoded project scope over 4 KiB. Both refusa
 leave the operation unaccepted. Stop sending on backpressure. Use the existing reporting
 path for a blocker. Exact retries and conflicts still resolve at capacity.
 
-No automatic eviction occurs. Opaque client keys have no expiry or ordering that proves an
-old retry can never return. A new enrollment isolates mail without reclaiming storage.
-Before general rollout, define a retirement mechanism that permanently rejects retired
-keys and preserves unread data. A full profile otherwise remains closed to new messages.
+When the profile or sender runs out of space, or an acknowledged progress entry exhausts
+its retry keys, the recipient host can reclaim acknowledged messages and their receipts.
+It rotates a random profile-wide prefix in the same transaction. Unread messages and their
+receipts survive. An earlier writer cannot insert retired keys. SQLite reuses released pages.
+A profile full of unread messages stays closed until recipients advance their checkpoints.
+
+A response of `retired:<prefix>` means the current request made no delivery. It cannot
+tell whether an earlier attempt succeeded. Never rekey and resend an uncertain operation.
+For a genuinely new message, start the client key with that prefix and a colon. An older
+desktop that cannot decode the reply sees an unknown outcome. No automatic retry occurs.
+After a cursor is reclaimed, resume from the default inbox. Explicit replay from `start`
+covers retained history only.
 
 ## Measurements and limits
 
@@ -78,8 +86,7 @@ agent binding, full access, local placement, project membership and the current 
 machines and fixture desks receive no grant. Changing the enrollment generation separates old mail.
 Mail and retry receipts persist together on the recipient host. The standard desktop launcher
 supplies no grants. Each sender can use 4,096 distinct keys per enrollment on each host.
-At capacity, new keys return `full` and existing keys still settle. No live key is evicted.
-Topics, messages and keys allow 512, 16,384 and 256 characters respectively.
+When every message is unread, further keys return `full` and existing keys still settle.
 
 ## Paired desktops
 

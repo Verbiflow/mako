@@ -119,6 +119,19 @@ try {
   first.state.live = false
   assert.doesNotMatch(await second.call("project_inbox"), /fixture evidence/)
   first.state.live = true
+  const progress = { ...message, kind: "progress", text: "same progress" }
+  for (let i = 0; i < 32; i++)
+    assert.match(await first.call("project_send", { ...progress, clientKey: "progress-" + i }), i ? /coalesced/ : /stored/)
+  const cursor = z.object({ cursor: z.uuid() }).parse(JSON.parse(await second.call("project_inbox"))).cursor
+  assert.match(await second.call("project_checkpoint", { cursor }), /saved/)
+  const retired = await first.call("project_send", { ...progress, clientKey: "progress-32" })
+  const prefix = /retired:([0-9a-f]{32})/.exec(retired)?.[1]
+  assert.ok(prefix)
+  assert.equal(await first.call("project_send", message), retired)
+  assert.match(await first.call("project_send", { ...message, kind: "blocker", text: "new blocker", clientKey: prefix + ":fresh" }), /stored/)
+  const resumed = await second.call("project_inbox")
+  assert.match(resumed, /new blocker/)
+  assert.doesNotMatch(resumed, /fixture evidence/)
   changed = true
   assert.doesNotMatch(await search(), /Builder/)
   console.log("Cross-parent MCP discovery, direction, revocation, reconnect, loss and late account change passed")
