@@ -834,11 +834,21 @@ typedef LONG (NTAPI *QueryInformation)(HANDLE, RenameStatus *, void *, ULONG, UL
 typedef struct { ULONG count; ULONG_PTR ids[128]; } FileUsers;
 typedef enum { TREE_UNKNOWN, TREE_CLEAR, TREE_HELD } TreeUse;
 
-static TreeUse file_users(QueryInformation query, HANDLE file) {
+static HANDLE inspect_handle(const wchar_t *path, DWORD access) {
+  return CreateFileW(path, FILE_READ_ATTRIBUTES | access, FILE_SHARE_READ | FILE_SHARE_WRITE,
+    NULL, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, NULL);
+}
+
+static TreeUse file_users(QueryInformation query, HANDLE file, const wchar_t *path) {
+  // NTFS omits the querying file object. Open a separate one to prove the list covers this entry.
+  HANDLE control = inspect_handle(path, FILE_READ_DATA);
+  if (control == INVALID_HANDLE_VALUE) return TREE_UNKNOWN;
   RenameStatus io = { 0 };
   FileUsers users = { 0 };
   // FileProcessIdsUsingFileInformation (47).
-  if (query(file, &io, &users, (ULONG)sizeof(users), 47) != 0 || io.status != 0 ||
+  LONG status = query(file, &io, &users, (ULONG)sizeof(users), 47);
+  CloseHandle(control);
+  if (status != 0 || io.status != 0 ||
       !users.count || users.count > _countof(users.ids) ||
       io.information < offsetof(FileUsers, ids) + users.count * sizeof(ULONG_PTR) ||
       io.information > sizeof(users)) return TREE_UNKNOWN;
@@ -895,8 +905,7 @@ static TreeUse tree_entry(QueryInformation query, wchar_t *path, size_t length, 
   if (depth > 192) return TREE_UNKNOWN;
   wchar_t *next = root ? wcschr(path + length, L'\\') : NULL;
   if (next) *next = 0;
-  HANDLE file = CreateFileW(path, FILE_READ_ATTRIBUTES | (next ? FILE_TRAVERSE : FILE_READ_DATA), FILE_SHARE_READ | FILE_SHARE_WRITE,
-    NULL, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, NULL);
+  HANDLE file = inspect_handle(path, next ? FILE_TRAVERSE : FILE_READ_DATA);
   if (file == INVALID_HANDLE_VALUE) return GetLastError() == ERROR_SHARING_VIOLATION ? TREE_HELD : TREE_UNKNOWN;
   BY_HANDLE_FILE_INFORMATION info;
   TreeUse result = TREE_UNKNOWN;
@@ -906,7 +915,7 @@ static TreeUse tree_entry(QueryInformation query, wchar_t *path, size_t length, 
       *next = L'\\';
       result = tree_entry(query, path, (size_t)(next - path) + 1, depth + 1, TRUE, TRUE);
     } else {
-      result = file_users(query, file);
+      result = file_users(query, file, path);
       if (result == TREE_CLEAR && !default_stream_only(path, directory)) result = TREE_UNKNOWN;
       if (directory && result == TREE_CLEAR) {
         HANDLE watch = root ? FindFirstChangeNotificationW(path, TRUE, FILE_NOTIFY_CHANGE_FILE_NAME |
