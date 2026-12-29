@@ -184,17 +184,27 @@ function activateNow(key: string, conversation: AcpConversation, refresh: boolea
   return true
 }
 
-/** A relist can name several stores for one native Session. Keep the first, as a search in list order would. */
-function firstRecords(refs: readonly ThreadRef[]) {
-  const records = new Map<string, Map<string, ThreadRef>>()
-  for (const ref of refs) {
-    const { harness, nativeId } = ref
+interface MissingRecord {
+  conversation: LiveAcpConversation
+  harness: string
+  nativeId: string
+}
+
+/** Remember only the Sessions missing from the catalog. When several stores match, the first one wins. */
+function movedRecords(refs: readonly ThreadRef[], missing: readonly MissingRecord[]) {
+  const records = new Map<string, Map<string, ThreadRef | null>>()
+  for (const { harness, nativeId } of missing) {
     let byId = records.get(harness)
     if (!byId) {
       byId = new Map()
       records.set(harness, byId)
     }
-    if (!byId.has(nativeId)) byId.set(nativeId, ref)
+    byId.set(nativeId, null)
+  }
+  for (const ref of refs) {
+    const byId = records.get(ref.harness)
+    const id = ref.nativeId
+    if (byId?.get(id) === null) byId.set(id, ref)
   }
   return records
 }
@@ -324,8 +334,7 @@ export const acp = {
     }
     const catalog = threadsStore.get().threads
     const single = refs.length === 1 ? refs[0] : undefined
-    let claimedPaths: Set<string> | undefined
-    let incoming: Map<string, Map<string, ThreadRef>> | undefined
+    const missing: MissingRecord[] = []
     for (const conversation of Object.values(state.conversations)) {
       // A peer's native paths and IDs belong to its own catalog.
       if (conversation.kind !== "live" || conversation.elsewhere) continue
@@ -335,7 +344,12 @@ export const acp = {
       if (single && (single.harness !== harness || single.nativeId !== nativeId || single.path === conversation.threadPath)) continue
       // Never jump to another store under the same id while the original is listed.
       if (conversation.threadPath && refsByPath(catalog).has(conversation.threadPath)) continue
-      if (!single) incoming ??= firstRecords(refs)
+      missing.push({ conversation, harness, nativeId })
+    }
+    if (!missing.length) return
+    const incoming = single ? undefined : movedRecords(refs, missing)
+    let claimedPaths: Set<string> | undefined
+    for (const { conversation, harness, nativeId } of missing) {
       const ref = single ?? incoming?.get(harness)?.get(nativeId)
       if (!ref || ref.path === conversation.threadPath) continue
       claimedPaths ??= new Set(liveAcpConversations(state).map(other => other.threadPath).filter((path): path is string => Boolean(path)))
