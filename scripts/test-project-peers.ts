@@ -8,6 +8,7 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js"
 import { z } from "zod"
 import { ProjectPeers, peerScope, registerProjectPeers, type PeerScope } from "@mako/host/conversations/project-peers"
 
+const discovery = z.object({ peers: z.array(z.object({ id: z.string() })), next: z.string().optional() })
 const content = z.array(z.object({ text: z.string() }))
 const root = mkdtempSync(join(process.env.MAKO_THREAD_SCRATCH_DIR || tmpdir(), "peer-mail-"))
 const path = join(root, "mail.sqlite")
@@ -43,12 +44,30 @@ try {
       await call("project_send", { ...mail, ...extra })
     assert.deepEqual(peers.read(renderer).messages, [])
     assert.match(await call("project_send", mail), /stored/)
+    const roster = new Map(members)
+    for (let i = 0; i < 1000; i++) roster.set("peer-" + i, "Shared topic")
+    scope = { ...tester, members: roster }
+    const seen = new Set<string>()
+    let after: string | undefined
+    do {
+      const page = discovery.parse(JSON.parse(await call("project_peers", { query: "Shared", ...(after && { after }) })))
+      for (const peer of page.peers) {
+        assert.ok(!seen.has(peer.id))
+        seen.add(peer.id)
+      }
+      after = page.next
+    } while (after)
+    assert.equal(seen.size, 1000)
     scope = undefined
     assert.match(await call("project_peers", { query: "render" }), /access/)
     scope = other
     assert.doesNotMatch(await call("project_inbox", {}), /Reproduced/)
     scope = renderer
     assert.match(await call("project_inbox", {}), /Reproduced/)
+    const checkpoint = peers.read(renderer).cursor
+    assert.ok(checkpoint)
+    assert.match(await call("project_checkpoint", { cursor: checkpoint }), /saved/)
+    assert.doesNotMatch(await call("project_inbox", {}), /Reproduced/)
   } finally {
     await client.close()
     await server.close()
@@ -61,7 +80,7 @@ try {
   for (const to of ["tester", "missing", "all"]) assert.equal(peers.send(tester, { ...mail, to }), "access")
   assert.deepEqual(peers.read({ ...renderer, project: "two" }).messages, [])
   assert.equal(peers.send(other, { ...mail, kind: "evidence" }), "stored")
-  const first = peers.read(renderer)
+  const first = peers.read(renderer, "start")
   assert.equal(first.messages.length, 2)
   assert.ok(first.cursor)
   assert.throws(() => peers.read(other, first.cursor))
@@ -96,16 +115,18 @@ try {
     }
     const written = performance.now()
     let page = peers.read(target)
+    let bytes = Buffer.byteLength(JSON.stringify(page))
     const messages = [...page.messages]
     while (page.more) {
       page = peers.read(target, page.cursor)
+      bytes += Buffer.byteLength(JSON.stringify(page))
       messages.push(...page.messages)
     }
     assert.equal(new Set(messages.map(row => row.from)).size, size)
     assert.equal(messages.length, size)
     const empty = peers.read(target, page.cursor)
     assert.deepEqual(empty.messages, [])
-    console.log({ size, writeMs: written - begun, readMs: performance.now() - written, bytes: Buffer.byteLength(JSON.stringify(messages)), caughtUpBytes: Buffer.byteLength(JSON.stringify(empty)) })
+    console.log({ size, writeMs: written - begun, readMs: performance.now() - written, bytes, caughtUpBytes: Buffer.byteLength(JSON.stringify(empty)) })
   }
 } finally {
   peers.close()
