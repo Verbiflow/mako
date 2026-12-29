@@ -4,7 +4,7 @@ import { preferenceScope } from "./preference"
 import { markPending, threadMarksStore } from "./thread-marks"
 
 export function localScratchAvailable(): boolean {
-  return globalThis.window?.mako?.localWindow === true && typeof window.mako.approveDoneScratch === "function"
+  return globalThis.window?.mako?.localWindow === true
 }
 
 export interface ScratchReview {
