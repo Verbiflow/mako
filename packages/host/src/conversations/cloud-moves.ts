@@ -1,7 +1,7 @@
 import type { ThreadStore } from "../threads/index.js"
 import { callDigest, type CarriedAuth } from "@mako/protocol/device-trust"
 import { captureLeaving, checkoutWork, SecretScan, unpushedSecret } from "./cloud-checkpoints.js"
-import { mapThere, placedInCloud, sessionThere, thereOf } from "./cloud-place.js"
+import { mapThere, placedInCloud, sessionFoldersThere, sessionThere, thereOf } from "./cloud-place.js"
 import { cloudHolds, cloudRootOf } from "../contracts/cloud-folder.js"
 import { historyFor } from "../attribution/index.js"
 import { askingOf, bundled, ContinuedGaveSchema, ContinuedHomeSchema, ContinuedMemberSchema, continuedPlace, finishHome, heldThere, makeHome, putPlace, settleContinued, type ContinuedGave } from "./continued-checkout.js"
@@ -1064,7 +1064,8 @@ export class CloudMoves {
         if (!planned.project || !planned.projectFrom) throw new Error("The checkpoint needs the original project folder.")
         checkCheckpointProject(planned.project, planned.projectFrom, repositories.map(row => ({ path: row.folder, repoRoot: row.root, url: row.url })))
       }
-      return { thread: weighed.thread, folder: planned.folder, repository: { url: first.url }, paths: weighed.sessions.map((session) => session.path), harness: weighed.sessions[0]?.harness ?? "", planned: true, repositories, ...planned.project && { project: planned.project, ...planned.projectFrom && { projectFrom: planned.projectFrom } }, ...this.#cloudRoot(planned.folder, planned.project, first.url) }
+      const ready: ReadyPlan = { thread: weighed.thread, folder: planned.folder, repository: { url: first.url }, paths: weighed.sessions.map((session) => session.path), harness: weighed.sessions[0]?.harness ?? "", planned: true, repositories, ...planned.project && { project: planned.project, ...planned.projectFrom && { projectFrom: planned.projectFrom } }, ...this.#cloudRoot(planned.folder, planned.project, first.url) }
+      return this.#withSessionFolders(ready, weighed)
     }
     const plan = await this.#plan(conversationId, MoveIdSchema.parse(randomUUID()), { why: "asked" })
     const ready: ReadyPlan = { checkPlace: () => this.#checkPlace(plan), thread: plan.thread, folder: plan.folder, repository: plan.repository, paths: plan.sessions.map((session) => session.path), harness: plan.sessions[0]?.harness ?? "", ...plan.cloudRoot !== undefined && { cloudRoot: plan.cloudRoot } }
@@ -1072,7 +1073,7 @@ export class CloudMoves {
     if (!selected) throw new Error(changed)
     if (!plan.project) {
       if (selected.path !== plan.folder || selected.worktrees.some(row => row.path !== plan.folder)) throw new Error(changed)
-      return ready
+      return this.#withSessionFolders(ready, plan)
     }
     const project = plan.project
     const members = [{ path: plan.folder, ...plan.repository }, ...plan.others]
@@ -1098,7 +1099,14 @@ export class CloudMoves {
           worktrees.some(member => !current.worktrees.some(row => row.path === member.path && row.repoRoot === member.repoRoot))) throw new Error(changed)
     }
     checkPlace()
-    return { ...ready, checkPlace, project, projectFrom: project, worktrees: { ...linked, parents } }
+    return this.#withSessionFolders({ ...ready, checkPlace, project, projectFrom: project, worktrees: { ...linked, parents } }, plan)
+  }
+
+  /** `ready` with where the machine opens each Session, when the Thread's folder has another path there. */
+  #withSessionFolders(ready: ReadyPlan, { folder, sessions }: { folder: string; sessions: readonly PlanSession[] }): ReadyPlan {
+    if (ready.cloudRoot === undefined) return ready
+    const works = sessions.map(({ session, conversationId }) => ({ session, cwd: this.#options.session(conversationId)?.cwd ?? folder }))
+    return { ...ready, sessionFolders: sessionFoldersThere({ ...ready, ...ready.worktrees && { others: ready.worktrees.members.map((member) => member.path) } }, works) }
   }
 
   /**

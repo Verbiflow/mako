@@ -6,6 +6,7 @@ import { writeFileAtomically } from "@mako/lazy/atomic-file"
 import { PARKED_PER_THREAD_MAX, QUIET_OTHERS_MAX, QUIET_THREADS_MAX, type QuietRepository, type AcknowledgedCheckpoint, type QuietAnswer, type QuietNote, type QuietRefusal, type QuietThread } from "@mako/protocol/handoff"
 import { errorMessage } from "../base/error-message.js"
 import { hostLog, hostWarn } from "../base/host-log.js"
+import { sessionsAt } from "../contracts/cloud-folder.js"
 import { goesOff, type HandOffCandidate, type HandOffChange, type HandOffResult, type HandOffSettings, type ThreadHandOff, type ThreadMoveOutcome } from "../contracts/cloud-threads.js"
 import { SHUTDOWN_HOLD_MS } from "../contracts/desktop-channel.js"
 import type { LiveSnapshot, LiveSummary } from "../contracts/live-conversations.js"
@@ -60,6 +61,8 @@ type CloudHandOffsOptions = {
     project?(thread: string): Promise<string | undefined>
     /** With `project`: the folder of this Mac's it mirrors, by which the account places each Session there (`CloudReadiness.noteProjectFrom`). */
     projectFrom?(thread: string): Promise<string | undefined>
+    /** With `project`: where the machine opens each Session, by its ID, when it can't make this Mac's folder (`CloudReadiness.noteSessionFolders`). */
+    sessionFolders(thread: string): Promise<Record<string, string> | undefined>
     /**
      * Records the note as it goes (`CloudReadiness.noted`): which checkpoints each Thread's carried, after the account
      * left out what its gateway doesn't take. The way back takes a Thread's changes out of the project folder only where
@@ -246,8 +249,9 @@ export class CloudHandOffs {
         const others = checkpoint ? ((await goingAway.others?.(each.gone.thread)) ?? []).slice(0, QUIET_OTHERS_MAX) : []
         const project = checkpoint && (await goingAway.project?.(each.gone.thread))
         const projectFrom = project && (await goingAway.projectFrom?.(each.gone.thread))
+        const folders = project && (await goingAway.sessionFolders(each.gone.thread))
         const parked = each.gone.parked.slice(0, PARKED_PER_THREAD_MAX).map(({ stopped, ...turn }) => ({ ...turn, ...stopped.length && { stopped } }))
-        threads.push({ thread: each.gone.thread, sessions: listed, parked, ...checkpoint && { checkpoint }, ...others.length && { others }, ...project && { project }, ...projectFrom && { projectFrom } })
+        threads.push({ thread: each.gone.thread, sessions: folders ? sessionsAt(listed, folders) : listed, parked, ...checkpoint && { checkpoint }, ...others.length && { others }, ...project && { project }, ...projectFrom && { projectFrom } })
       }
       const note: QuietNote = { note: handOff, reason: why, at: Date.now(), threads: threads.slice(0, QUIET_THREADS_MAX) }
       let heard: NoteHeard

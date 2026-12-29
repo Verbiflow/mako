@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto"
 import { join } from "node:path"
 import { test } from "node:test"
 import type { ListedContinue } from "@mako/protocol/continues"
-import type { OwnerAnswer, OwnerAsk } from "@mako/protocol/handoff"
+import { OwnerAskSchema, type OwnerAnswer, type OwnerAsk, type QuietSession } from "@mako/protocol/handoff"
 import type { ThreadMoveOutcome } from "@mako/host/contracts/cloud-threads"
 import { AwayNotes, GOING_LAPSES_MS } from "@mako/host/conversations/away-notes"
 import { ownerHold } from "@mako/host/conversations/owner-check"
@@ -26,7 +26,7 @@ function notes(answer: () => Promise<OwnerAnswer | "unserved">, file = join(test
   const away = new AwayNotes({
     file,
     owner: () => async (ask) => {
-      asked.push(ask)
+      asked.push(OwnerAskSchema.parse(ask))
       return answer()
     },
     deviceId: async () => "8f1c1a52-6c2e-4d8e-9d1e-1b2b3c4d5e6f",
@@ -41,6 +41,23 @@ function notes(answer: () => Promise<OwnerAnswer | "unserved">, file = join(test
 
 /** A join under way says where its Session is, and what waits on that has run. */
 const joined = () => new Promise((resolve) => setTimeout(resolve, 20))
+
+test("a note that says where the machine opens its Sessions holds them by what the account is asked", async () => {
+  const opens: QuietSession[] = [{ session: sessions.a, generation: 3, folder: "/home/mako/repos/acme/api/src" }, { session: sessions.b, generation: 1 }]
+  for (const held of ["noted", "hold"] as const) {
+    const n = notes(async () => ({ sessions: [
+      { session: sessions.a, answer: "departed", generation: 4, cloudThread: "t-cloud", op: randomUUID(), phase: "continued" },
+      { session: sessions.b, answer: "yours", generation: 1 },
+    ] }))
+    if (held === "noted") await n.away.noted(randomUUID(), opens)
+    else n.away.hold(opens)
+    await n.away.ask()
+    await joined()
+    assert.deepEqual(n.asked, [{ sessions: [{ session: sessions.a, generation: 3 }, { session: sessions.b, generation: 1 }] }], held)
+    assert.deepEqual(n.joined.map((each) => each.session), [sessions.a], `${held}: the continued one is joined`)
+    assert.deepEqual(n.away.held(), [], `${held}: and both are let go`)
+  }
+})
 
 test("held with no timer, through a restart, while the account can't answer", async () => {
   let reachable = false
@@ -216,7 +233,7 @@ test("a going-away that didn't happen lapses two minutes after its note settled,
   const away = new AwayNotes({
     file: join(testScratch("mako-away-"), "away.json"),
     owner: () => async (ask) => {
-      asked.push(ask)
+      asked.push(OwnerAskSchema.parse(ask))
       return { sessions: [{ session: sessions.c, answer: "yours", generation: 1 }] }
     },
     deviceId: async () => undefined,
@@ -251,7 +268,7 @@ test("a going-away cut short after parking (its flush throws) still settles: two
   const away = new AwayNotes({
     file: join(folder, "away.json"),
     owner: () => async (ask) => {
-      asked.push(ask)
+      asked.push(OwnerAskSchema.parse(ask))
       return { sessions: [{ session: sessions.a, answer: "yours", generation: 1 }] }
     },
     deviceId: async () => undefined,
@@ -273,6 +290,7 @@ test("a going-away cut short after parking (its flush throws) still settles: two
     goingAway: {
       flush: async () => { throw new Error("the disk is full") },
       checkpoint: async () => undefined,
+      sessionFolders: async () => undefined,
       quiet: async () => "unserved",
       accepted: (note, held) => away.noted(note, held),
       going: () => away.going(),

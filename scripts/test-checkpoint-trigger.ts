@@ -78,7 +78,7 @@ function world(options: { roots?: string[]; captureMs?: number; deaf?: boolean; 
   let refusal: Error | undefined
   let made = 0
   /** Where the Thread's move would put it, and its branch: the test moves it. */
-  const place: Pick<ReadyPlan, "folder" | "repository" | "cloudRoot" | "project" | "projectFrom"> = { folder: "/home/ada/worktrees/fix", repository }
+  const place: Pick<ReadyPlan, "folder" | "repository" | "cloudRoot" | "project" | "projectFrom" | "sessionFolders"> = { folder: "/home/ada/worktrees/fix", repository }
   /** Each repository's worktree of its own branch, in the order of `roots`; the root itself with none. */
   const folders: string[] = []
   let failSends = 0
@@ -415,7 +415,7 @@ test("a folder no machine can make is kept ready where the cloud holds it, one c
   const there = "/home/mako/repos/octocat/hello-world"
   for (const folder of ["C:\\Users\\ada\\worktrees\\fix", "/Volumes/work/fix"]) {
     const w = world()
-    Object.assign(w.place, { folder, cloudRoot: there })
+    Object.assign(w.place, { folder, cloudRoot: there, sessionFolders: { s: `${there}/Src` } })
     await works(w)
     assert.ok(w.asks.length > 1, "asked again each round, which keeps it")
     assert.deepEqual([...new Set(w.asks.map((ask) => ask.folder))], [there], "never at this device's own path")
@@ -424,6 +424,7 @@ test("a folder no machine can make is kept ready where the cloud holds it, one c
     // A going-away's note names both places: where the machine holds the folder, and the one here its Sessions work in.
     assert.equal((await settling(w.readiness.noteCheckpoint("local-1")))?.sha256, w.sent.at(-1)!.sha256)
     assert.deepEqual([await settling(w.readiness.noteOthers("local-1")), await settling(w.readiness.noteProject("local-1")), await settling(w.readiness.noteProjectFrom("local-1"))], [[], there, "/project/api"], "the main checkout until its own branch is made")
+    assert.deepEqual(await settling(w.readiness.noteSessionFolders("local-1")), { s: `${there}/Src` }, "and where the machine opens each Session")
     // A move takes it only for the folder it stands by at, in both places.
     assert.equal(await settling(w.readiness.take("local-1", folder, repository, folder)), undefined, "not for one at this device's path")
     assert.equal(await settling(w.readiness.take("local-1", "/Volumes/work/other", repository, there)), undefined, "nor for another folder here")
@@ -455,7 +456,8 @@ test("a project no machine can make is named by where the machine holds each rep
 
 test("a cloud Thread kept ready before both places were is named once its next round says where the machine holds it", async () => {
   const w = world()
-  Object.assign(w.place, { folder: "C:\\Users\\ada\\worktrees\\fix", cloudRoot: "/home/mako/repos/octocat/hello-world" })
+  const sessionFolders = { s: "/home/mako/repos/octocat/hello-world" }
+  Object.assign(w.place, { folder: "C:\\Users\\ada\\worktrees\\fix", cloudRoot: "/home/mako/repos/octocat/hello-world", sessionFolders })
   await works(w)
   // As the version before this one kept it.
   const kept = KeptEntriesSchema.parse(JSON.parse(readFileSync(w.file, "utf8")))
@@ -463,12 +465,19 @@ test("a cloud Thread kept ready before both places were is named once its next r
   assert.ok(entry?.cloudRoot)
   delete entry.cloudRoot
   delete entry.projectFrom
+  delete entry.sessionFolders
   writeFileSync(w.file, JSON.stringify(kept))
   const later = w.fresh()
   assert.deepEqual([await settling(later.noteCheckpoint("local-1")), await settling(later.noteOthers("local-1")), await settling(later.noteProject("local-1")), await settling(later.noteProjectFrom("local-1"))], [undefined, [], undefined, undefined], "never this device's folder as the machine's")
+  assert.equal(await settling(later.noteSessionFolders("local-1")), undefined)
   await settling(later.refresh())
+  assert.deepEqual(await settling(later.noteSessionFolders("local-1")), sessionFolders)
   assert.deepEqual([await settling(later.noteProject("local-1")), await settling(later.noteProjectFrom("local-1"))], ["/home/mako/repos/octocat/hello-world", "/project/api"])
   assert.deepEqual([...w.standing], ["t-standby"], "the same cloud Thread")
+  // Its Session moved on: the next round names what the plan does now, and nothing once both places share the folder.
+  w.place.sessionFolders = undefined
+  await settling(later.refresh())
+  assert.equal(await settling(later.noteSessionFolders("local-1")), undefined)
 })
 
 test("a cloud Thread standing by at another place there is left for a new one", async () => {

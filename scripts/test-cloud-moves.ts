@@ -12,7 +12,7 @@ import { finAdmissionFailure } from "./lib/fin-admission-failure.ts"
 import { AgentsWorld } from "./lib/agents-world.ts"
 import { execFileSync } from "node:child_process"
 import { randomUUID } from "node:crypto"
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, truncateSync, writeFileSync } from "node:fs"
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, truncateSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { z } from "zod"
@@ -1449,6 +1449,8 @@ try {
     /** A second tab's conversation, on another harness; archived once its own case is done. */
     let other: string | undefined
     let archived = false
+    /** The folder its Session works in, when it isn't the one inside the first repository. */
+    let worksIn: string | undefined
     const s = setup(`place-${name}`, { make: (base) => {
       const { cloudRoot: _anywhere, ...rest } = base
       return {
@@ -1464,7 +1466,7 @@ try {
         checkout: () => ({ path: project ?? checkout, worktrees: members.map((path) => ({ path, repoRoot: path })), ...project && { project } }),
         // A folder inside a repository, in another case where this disk takes one.
         archived: (id) => archived && id === other,
-        session: (id) => { const session = base.session(id === other ? s.conversation : id); return session && { ...session, ...id === other && { harness: "claude", nativeId: "n-2", nativePath: "/claude/n-2.jsonl" }, cwd: join(checkout, existsSync(join(checkout, "sRC")) ? "sRC" : "Src") } },
+        session: (id) => { const session = base.session(id === other ? s.conversation : id); return session && { ...session, ...id === other && { harness: "claude", nativeId: "n-2", nativePath: "/claude/n-2.jsonl" }, cwd: worksIn ?? join(checkout, existsSync(join(checkout, "sRC")) ? "sRC" : "Src") } },
         outside: () => left.map((path) => ({ path, access: "write" as const })),
         history: async () => history,
         ready: { take: async (...asked) => { taken.push(asked); return undefined } },
@@ -1495,6 +1497,18 @@ try {
     }
     opens = ["claude", "codex"]
     assert.equal(await s.moves.refusal(s.conversation), undefined, "a quit would hand it off, and an agent hears nothing against it")
+    assert.deepEqual((await s.moves.readyPlan(s.conversation)).sessionFolders, { [s.session]: `${there}/Src` }, "a note and a cloud checkpoint name its Session's folder there, as the disk spells it")
+    if (lib) {
+      // Another repository's folder may be a link to where it really is: the machine still has it inside the project.
+      const really = join(root, `${name}-worker`)
+      renameSync(lib, really)
+      symlinkSync(really, lib)
+      worksIn = lib
+      assert.deepEqual((await s.moves.readyPlan(s.conversation)).sessionFolders, { [s.session]: `${top}/worker` }, "one in another repository is named there too")
+      worksIn = undefined
+      rmSync(lib)
+      renameSync(really, lib)
+    }
     // A Thread with a tab on another harness goes only where both open.
     const second = randomUUID()
     const { session: tab } = s.threads.createSession({ operationId: randomUUID(), thread: ThreadIdSchema.parse(s.thread), actor: s.threads.person() })
@@ -1562,10 +1576,11 @@ try {
     // From the project's own folder, a Thread is kept ready at the worktree it would move from, in both places.
     const again = setup(`place-${name}-ready`, { worktree: false, make: (base) => {
       const { cloudRoot: _anywhere, ...rest } = base
-      return { ...rest, foreignFolder: async () => opens, ownBranch: async (each) => each, planned: async () => ({ folder: checkout, repository: checkout, branch: "mako/fix", repositories: members.map((folder) => ({ root: folder, folder })), ...project && { project, projectFrom: project } }) }
+      return { ...rest, session: (id) => { const session = base.session(id); return session && { ...session, cwd: join(checkout, existsSync(join(checkout, "sRC")) ? "sRC" : "Src") } }, foreignFolder: async () => opens, ownBranch: async (each) => each, planned: async () => ({ folder: checkout, repository: checkout, branch: "mako/fix", repositories: members.map((folder) => ({ root: folder, folder })), ...project && { project, projectFrom: project } }) }
     } })
     const planned = await again.moves.readyPlan(again.conversation)
     assert.deepEqual([planned.folder, planned.project, planned.cloudRoot], [checkout, project, top])
+    assert.deepEqual(planned.sessionFolders, { [again.session]: `${there}/Src` }, "and each Session's folder there, as the disk spells it")
     // To another device: this device's folder is told as before, and it gets no place in the cloud.
     const device = setup(`place-${name}-device`, { make: (base) => ({ ...base, cloudRoot: () => assert.fail("no cloud holds it"), git: Object.assign(new Git(), { succeeds: async () => true }), checkout: () => ({ path: checkout, worktrees: [{ path: checkout }] }), session: (each) => { const session = base.session(each); return session && { ...session, cwd: checkout } }, devices: { call: async () => null, adopt: async () => {} } }) })
     assert.equal(await device.moves.refusal(device.conversation, { device: randomUUID() }), undefined, "another device takes it")

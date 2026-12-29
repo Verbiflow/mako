@@ -54,7 +54,7 @@ The record, `DeviceCheckpoint` in `@mako/protocol/device-checkpoints`:
 | `project`, `projectFrom` | The enclosing worktree on the machine and the project or worktree it mirrors on the device. A Thread whose folder no machine can make always has both, and its `folder` and `others` are the machine's too ([A folder with another path in the cloud](device-network.md#a-folder-with-another-path-in-the-cloud)) |
 | `changed`, `unpushed` | How many files and commits it holds, for the words |
 | `left` | What stayed on the device and why (`MoveLeft`: too large, a secret's name, not pushed with LFS) |
-| `sessions` | Each Session at its generation, and the turn that was running, if one was (`SavedConversation.turn`) |
+| `sessions` | Each Session at its generation, the folder the machine opens it in when it can't make the device's, and the turn that was running, if one was (`SavedConversation.turn`) |
 
 A project-folder Thread's checkpoint holds only its own changes, read from the attribution journal
 (`captureThreadCheckpoint`), as its going-away note does today; it never carries another Thread's edits.

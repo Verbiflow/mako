@@ -41,6 +41,9 @@ type AwayNotesOptions = {
   now?(): number
 }
 
+/** A Session as the owner question carries it, strictly: a note's also says which folder the machine opens it in. */
+const asAsked = ({ session, generation }: OwnerAsk["sessions"][number]) => ({ session, generation })
+
 /**
  * The Sessions a going-away's note named that the account took (`QuietAnswer` accepted): the account may continue
  * them while this Mac is quiet, so none of them runs here until the account says whose they are (`owner`). Unlike the
@@ -143,7 +146,7 @@ export class AwayNotes {
     const known = new Set(held?.sessions.map((each) => each.session))
     const added = sessions.filter((each) => !known.has(each.session) && !this.#claimedSince(each.session, each.generation))
     if (!added.length) return
-    this.#held = { version: 1, note: held?.note ?? "", at: held?.at ?? this.#now(), sessions: [...(held?.sessions ?? []), ...added] }
+    this.#held = { version: 1, note: held?.note ?? "", at: held?.at ?? this.#now(), sessions: [...(held?.sessions ?? []), ...added.map(asAsked)] }
     hostLog("away", "Sessions the account may have continued wait for it to say whose they are", { sessions: added.length })
     void this.#save().catch((error: Error) => hostWarn("away", "the Sessions held for the account's word weren't written; they're held in memory", { error: error.message }))
   }
@@ -172,7 +175,7 @@ export class AwayNotes {
     const own = this.#ofNote?.note === note ? this.#ofNote.sessions : new Set(sessions.flatMap(({ session }) => (before.some((each) => each.session === session) ? [] : [session])))
     this.#ofNote = { note, sessions: own }
     const waiting = before.filter(({ session }) => !named.has(session) && (!own.has(session) || this.#listed.has(session)))
-    const held = [...sessions, ...waiting]
+    const held = [...sessions.map(asAsked), ...waiting]
     this.#held = held.length ? { version: 1, note, at: (this.#options.now ?? Date.now)(), sessions: held } : undefined
     await this.#save()
   }

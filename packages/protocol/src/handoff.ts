@@ -82,6 +82,15 @@ export const QuietProjectSchema = z.string().min(1).max(QUIET_PROJECT_MAX).regex
 /** The device's folder a `project` mirrors, absolute as its system writes it: from `/`, a drive or a share (`CLOUD_PLACE_LINK_VERSION`). */
 export const QuietProjectFromSchema = z.string().min(1).max(QUIET_PROJECT_MAX).regex(/^(?:\/|[A-Za-z]:[\\/]|\\\\)/)
 
+/**
+ * One of a Thread's Sessions, at the generation it held. `folder`: where it opens on the machine, inside `project`, when
+ * no machine can make the Thread's folder. The device names it, since only the device can read how its disk spells a
+ * folder that Windows and most Macs open in any case, and the machine opens only that spelling. A Session named without
+ * one is placed by its path from `projectFrom`. Sent only to a gateway that says `cloudPlace` (`CLOUD_PLACE_LINK_VERSION`).
+ */
+export const QuietSessionSchema = z.lazy(() => SessionAt.extend({ folder: QuietProjectSchema.optional() }).strict())
+export type QuietSession = z.infer<typeof QuietSessionSchema>
+
 export const QuietThreadSchema = z.lazy(() => z.object({
   thread: ThreadIdSchema,
   project: QuietProjectSchema.optional(),
@@ -94,7 +103,7 @@ export const QuietThreadSchema = z.lazy(() => z.object({
    * (`CLOUD_PLACE_LINK_VERSION`).
    */
   projectFrom: QuietProjectFromSchema.optional(),
-  sessions: z.array(SessionAt).min(1).max(OWNER_SESSIONS_MAX),
+  sessions: z.array(QuietSessionSchema).min(1).max(OWNER_SESSIONS_MAX),
   checkpoint: AcknowledgedCheckpointSchema.optional(),
   /** The Thread's turns parked as the device went away, for the continue to send on; absent from devices before it. */
   parked: z.array(ParkedTurnSchema).max(PARKED_PER_THREAD_MAX).optional(),

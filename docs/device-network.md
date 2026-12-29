@@ -722,7 +722,9 @@ Opening or revealing one of its files opens the copy here (`CloudFollow.here`).
   it gets ready (`mako:move-ready`), which stops a move to one made from an older image before anything is released.
 - A going-away's note and a cloud checkpoint name both places: `project` is where the machine holds the folder the
   Thread works in, and `projectFrom` that folder here, in this device's own spelling, by which the account places each
-  Session. A continue is made at the machine's, and this device joins it as its own move: its worktree here, or the one
+  Session. Each Session also names the folder the machine opens it in (`sessionFoldersThere`): Windows and most Macs open
+  a folder in any case, the machine only as Git spells it, and only this device can read how its disk does. One opened
+  since its note or checkpoint names none, and is placed by its path from `projectFrom`. A continue is made at the machine's, and this device joins it as its own move: its worktree here, or the one
   the Thread's branch would have (`continuedPlace` in `continued-checkout.ts`). They go only to an account whose gateway
   says it continues from them as this device's runtime links (`cloudPlace` in `enrolled`, on a link that agreed
   `CLOUD_PLACE_LINK_VERSION`). The version alone isn't enough: a gateway built on the newer package agrees it without

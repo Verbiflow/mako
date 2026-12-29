@@ -736,7 +736,8 @@ for (const kept of [true, false]) scenario(kept ? "a crashed turn of a Thread th
   const answered = gate<void>()
   const away = new AwayNotes({
     file: join(root, `away-${kept}.json`),
-    owner: () => async () => {
+    owner: () => async (ask) => {
+      OwnerAskSchema.parse(ask)
       await answered.promise
       return owned
     },
@@ -823,7 +824,8 @@ scenario("offline past the owner check, a Thread with a cloud checkpoint runs no
   const answered = gate<void>()
   const away = new AwayNotes({
     file: join(root, "away-offline.json"),
-    owner: () => async () => {
+    owner: () => async (ask) => {
+      OwnerAskSchema.parse(ask)
       await answered.promise
       return owned
     },
@@ -872,7 +874,10 @@ for (const [why, fails] of unjoined) scenario(`a Session the cloud took stays he
   let says = false
   const away: AwayNotes = new AwayNotes({
     file: join(root, `away-unjoined-${why.length}.json`),
-    owner: () => async () => ({ sessions: [{ session: w.placed.session, answer: "departed", generation: w.generation + 2, cloudThread: w.cloudThread, op: w.op, phase: "continued" }] }),
+    owner: () => async (ask) => {
+      OwnerAskSchema.parse(ask)
+      return { sessions: [{ session: w.placed.session, answer: "departed", generation: w.generation + 2, cloudThread: w.cloudThread, op: w.op, phase: "continued" }] }
+    },
     deviceId: async () => mac,
     join: (session, listed) => w.moves.joinContinue(session, listed),
     released: () => w.owner.moves.ownerChecked(),
@@ -965,7 +970,10 @@ scenario("a Thread brought back from the cloud runs a message sent right after, 
   let owned: OwnerAnswer = { sessions: [] }
   const away: AwayNotes = new AwayNotes({
     file: join(root, "away-returned.json"),
-    owner: () => async () => owned,
+    owner: () => async (ask) => {
+      OwnerAskSchema.parse(ask)
+      return owned
+    },
     deviceId: async () => mac,
     join: (session, listed) => w.moves.joinContinue(session, listed),
     released: () => w.owner.moves.ownerChecked(),

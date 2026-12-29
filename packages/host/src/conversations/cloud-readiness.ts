@@ -94,6 +94,8 @@ const ReadyEntrySchema = z.lazy(() => z.object({
   project: z.string().optional(),
   /** With `project` or `cloudRoot`: the folder of this Mac's it mirrors (`noteProjectFrom`). */
   projectFrom: z.string().optional(),
+  /** With `cloudRoot`: where the machine opens each Session, by its ID (`noteSessionFolders`). */
+  sessionFolders: z.record(z.string(), z.string()).optional(),
   at: z.number(),
 }))
 type ReadyEntry = z.infer<typeof ReadyEntrySchema>
@@ -152,6 +154,8 @@ export type ReadyPlan = {
   projectFrom?: string
   /** Where the cloud's machine holds `project`, or `folder` without one, when it's another path there (`cloudRootOf`). */
   cloudRoot?: string
+  /** With `cloudRoot`: where the machine opens each Session, by its ID, as this disk spells it (`sessionFoldersThere`). */
+  sessionFolders?: Record<string, string>
 }
 
 /**
@@ -410,6 +414,12 @@ export class CloudReadiness {
     return entry?.project || entry?.cloudRoot !== undefined ? entry.projectFrom : undefined
   }
 
+  /** Where the machine opens each of `thread`'s Sessions, by its ID, when it can't make this Mac's folder: each beside `noteProject`. */
+  async noteSessionFolders(thread: string): Promise<Record<string, string> | undefined> {
+    const entry = await this.#noteEntry(thread)
+    return entry?.cloudRoot === undefined ? undefined : entry.sessionFolders
+  }
+
   /**
    * What the cloud acknowledged of a Thread in the main checkout, by repository, for its going-away to name; with `op`,
    * a continue the account made of it, the checkpoints the note that continue came from carried (`noted`), and none
@@ -617,6 +627,8 @@ export class CloudReadiness {
       else delete ready.project
       if (plan.cloudRoot !== undefined) ready.cloudRoot = plan.cloudRoot
       else delete ready.cloudRoot
+      if (plan.sessionFolders) ready.sessionFolders = plan.sessionFolders
+      else delete ready.sessionFolders
       if (plan.cloudRoot !== undefined || (plan.project && plan.projectFrom)) ready.projectFrom = mirroredFolder(plan)
       else delete ready.projectFrom
       if (checkpoint) ready.checkpoint = checkpoint
