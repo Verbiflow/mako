@@ -2,6 +2,7 @@
 import { createRoot } from "react-dom/client"
 import type { Entry } from "@mako/sessions/entries"
 import { ConversationTimeline } from "@/components/transcript/conversation-timeline"
+import { acpStore } from "@/state/acp-state"
 import { TranscriptPaneContext } from "@/state/conversation-scope"
 import { TooltipProvider } from "@/components/ui/tooltip"
 import { entriesToMessages } from "@/lib/entry-messages"
@@ -59,6 +60,12 @@ bridge.readThreadFile = async (_thread, path) => {
 }
 const bundle = params.get("scene") === "bundle"
 if (bundle) {
+  // Media reads wait until the live conversation has an owner.
+  acpStore.set({ conversations: { bundle: {
+    kind: "live", key: "bundle", draftKey: "bundle", harness: "claude", cwd: project,
+    session: { id: "bundle", harness: "claude", cwd: project, status: "ready", connection: "connected", modes: [], currentMode: null, configOptions: [] },
+    requests: [], permission: null, sending: false, canceling: false, blocks: [], queued: [], hiddenUserPrompt: null, createdAt: 0, updatedAt: 0,
+  } } })
   bridge.readLiveFile = (id, path) => bridge.readThreadFile(id, path)
   bridge.pageBundle = async (_id, _version, action) => action === "review"
     ? { kind: "review", files: ["signups.html", "styles/chart.css", "data/week.json"], bytes: 3210 }
