@@ -452,3 +452,5 @@ It contains no prompts or replies. The gate records stamps before a call, so a l
 is never replayed automatically. A changed stamp makes the Thread eligible again after another quiet period.
 A missing or expensive model defers uncertain cases without reloading their history each time. Run
 `npx tsx scripts/test-tidy-finished-work.ts` for a disposable evaluation with simulated prior reviews and a fake model.
+Run `npx tsx scripts/test-tidy-scheduler.ts` to drive the scheduler and a temporary SQLite decision store through
+catch-up, dismissal, restart, held work and new activity. Only the model and conversation input are scripted.

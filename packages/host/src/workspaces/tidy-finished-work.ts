@@ -2,7 +2,9 @@ import { readFile } from "node:fs/promises"
 import { z } from "zod"
 import type { JsonSchema } from "@mako/git"
 import { publishFile } from "../base/published-files.js"
-import type { AutomationRunUsage } from "../contracts/automations.js"
+import { TIDY_REASONS, type TidyDecisions, type TidyCandidate } from "../contracts/tidy.js"
+import type { LiveRequest } from "../contracts/live-conversations.js"
+import type { AutomationDelivery, AutomationRunUsage } from "../contracts/automations.js"
 import { goalTokens } from "../contracts/live-goals.js"
 import { fastModel, listPrice } from "../contracts/model-prices.js"
 import { costOf } from "../contracts/own-prices.js"
@@ -51,6 +53,44 @@ export interface ReviewInput<T extends ReviewTarget> {
   evidence(target: T): Promise<Evidence | null | undefined>
   suggest(target: T, reason: 0 | 1 | 2): boolean
   model(onUsage: (counts: TokenCounts | undefined) => void): Promise<ReviewModel | undefined>
+}
+
+interface ReviewConversation {
+  requests: readonly Pick<LiveRequest, "id" | "status" | "actor" | "attachments" | "text" | "displayText">[]
+  goal?: { status: string; objective: string }
+}
+
+interface ReviewSources extends Pick<ReviewInput<TidyCandidate>, "file" | "idle" | "model"> {
+  decisions: TidyDecisions
+  days(): Promise<number>
+  excluded(id: string): boolean
+  read(id: string): Promise<ReviewConversation | undefined>
+  reply(id: string, request: string): string | undefined
+}
+
+/** Read only the person's objective and the reply after the final tool, never tool output or attachments. */
+export function tidyReviewer(sources: ReviewSources) {
+  return async (now: number, delivery?: AutomationDelivery) => reviewFinishedWork<TidyCandidate>({
+    file: sources.file, idle: sources.idle, model: sources.model,
+    now, days: await sources.days(),
+    candidates: () => sources.decisions.candidates().filter(row => !sources.excluded(row.conversationId)),
+    suggest: (target, reason) => !!sources.decisions.suggest(target, TIDY_REASONS[reason], delivery),
+    evidence: async ({ conversationId }) => {
+      const held = await sources.read(conversationId)
+      if (!held) return undefined
+      if (held.goal && held.goal.status !== "complete") return null
+      const last = held.requests.at(-1)
+      if (!last || last.status !== "completed" || held.requests.some(request =>
+        request.status === "held" || request.status === "queued" || request.status === "dispatching" || request.status === "uncertain")) return null
+      const asks = held.requests.filter(request => !request.actor || request.actor.kind === "person")
+      if (!asks.length || asks.some(request => request.attachments.length)) return null
+      const requests = asks.map(request => (request.displayText ?? request.text).trim())
+      const latest = requests.at(-1)!
+      const objective = [held.goal?.objective, ...requests.slice(0, -1)].filter(Boolean).join("\n") || latest
+      const reply = sources.reply(conversationId, last.id)?.trim()
+      return reply ? { objective, latest, reply } : null
+    },
+  })
 }
 
 export function quietHours(days: number): number {

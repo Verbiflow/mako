@@ -14,8 +14,7 @@ import { join } from "node:path"
 import { ThreadIdSchema } from "./contracts/thread-identity.js"
 import { hostLog, hostWarn } from "./base/host-log.js"
 import type { PullRequest } from "./contracts/git-workspace-search.js"
-import { WorkspaceClients, Automations, AutomationStore, AutomationCloud, planAutomationStart, reserveStanding, type AutomationStartPorts, AutomationNotStartedError, type AutomationLaunch, type AutomationsDeps, type AutomationThreadReading, UserAutomations, SHIPPED_GATES, FIX_CHECKS, PullChecks, PULL_CHECKS_EVERY_MS, threadNow, reportOf, pullRepository, readLooseEndsGate, readFriction, readMemoryTidy, automationUsageOf } from "./workspaces/index.js"
-import { reviewFinishedWork, sessionRetentionDays } from "./workspaces/index.js"
+import { WorkspaceClients, Automations, AutomationStore, AutomationCloud, planAutomationStart, reserveStanding, type AutomationStartPorts, AutomationNotStartedError, type AutomationLaunch, type AutomationsDeps, type AutomationThreadReading, UserAutomations, SHIPPED_GATES, FIX_CHECKS, PullChecks, PULL_CHECKS_EVERY_MS, threadNow, reportOf, pullRepository, readLooseEndsGate, readFriction, readMemoryTidy, automationUsageOf, tidyReviewer, sessionRetentionDays } from "./workspaces/index.js"
 import { chatsRoot } from "./base/chats.js"
 import { isUserAutomations, USER_AUTOMATIONS } from "./contracts/automations.js"
 import { threadToken } from "@mako/sessions/thread-references"
@@ -35,7 +34,6 @@ import type { HostEnvironment } from "./base/host-environment.js"
 import type { HostMethods } from "./transport/index.js"
 import type { HostTelemetry } from "./usage/index.js"
 import { tidyDecisions, type Threads } from "./threads/index.js"
-import { TIDY_REASONS } from "./contracts/tidy.js"
 import type { Workspaces } from "./workspaces/index.js"
 
 /** How often automations look at what's due; a slot that comes between two looks is aimed at besides (`soon`). */
@@ -91,42 +89,28 @@ export function openAutomations({ native, runs, config, fixtureDesk, automations
   // or the fixture desk. Their runs and gates work in a Chats folder of their own.
   const userAutomations = config.machineAgentFd === undefined && !fixtureDesk ? new UserAutomations(automationsFolder, { timezone: () => Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC" }) : undefined
   const automationFolder = (project: string) => (isUserAutomations(project) ? join(chatsRoot(), "Automations") : project)
-  const tidy = userAutomations && tidyDecisions({ threads, live, native, emit })
+  const tidySources = { threads, live, native, emit, automationStore }
   const workspaceAutomations = new Automations({
     store: automationStore,
     machineHost: config.machineAgentFd !== undefined,
     ...(userAutomations && { user: userAutomations }),
-    tidyFinishedWork: async (now, delivery) => {
-      if (!tidy) return
-      return reviewFinishedWork({
-        candidates: () => tidy.candidates().filter(row => !automationStore.runByConversation(row.conversationId) && !apiRunOfConversation(row.conversationId)),
-        suggest: (target, reason) => !!tidy.suggest(target, TIDY_REASONS[reason], delivery),
-        now,
-        file: join(automationsFolder, "tidy-finished-work.json"),
-        days: await sessionRetentionDays(workspaces.retention)(),
-        idle: () => !live.hasActiveWork() && !runs.lifecycleWork().length && !native.lifecycleWork().length,
-        evidence: async ({ conversationId }) => {
-          if (live.blocksArchive(conversationId) || live.pendingAsk(conversationId)) return undefined
-          if (!await live.readIn([conversationId], "review a quiet Thread")) return undefined
-          const held = live.held(conversationId)
-          if (!held || live.blocksArchive(conversationId) || live.pendingAsk(conversationId)) return undefined
-          if (held.goal && held.goal.status !== "complete") return null
-          const last = held.requests.at(-1)
-          if (!last || last.status !== "completed" || held.requests.some(request => request.status === "held" || request.status === "queued" || request.status === "uncertain")) return null
-          const asks = held.requests.filter(request => !request.actor || request.actor.kind === "person")
-          if (!asks.length || asks.some(request => request.attachments.length)) return null
-          const requests = asks.map(request => (request.displayText ?? request.text).trim())
-          const latest = requests.at(-1)!
-          const objective = [held.goal?.objective, ...requests.slice(0, -1)].filter(Boolean).join("\n") || latest
-          const reply = live.turnReply(conversationId, last.id)?.text.trim()
-          return reply ? { objective, latest, reply } : null
-        },
-        model: async onUsage => {
-          const choice = await late.utility?.resolve("commit", undefined, onUsage)
-          return choice?.kind === "ready" ? choice.model : undefined
-        },
-      })
-    },
+    ...(userAutomations && { tidyFinishedWork: tidyReviewer({
+      decisions: tidyDecisions(tidySources),
+      file: join(automationsFolder, "tidy-finished-work.json"),
+      days: sessionRetentionDays(workspaces.retention),
+      excluded: id => !!automationStore.runByConversation(id) || !!apiRunOfConversation(id),
+      idle: () => !live.hasActiveWork() && !runs.lifecycleWork().length && !native.lifecycleWork().length,
+      read: async id => {
+        if (live.blocksArchive(id) || live.pendingAsk(id)) return undefined
+        if (!await live.readIn([id], "review a quiet Thread")) return undefined
+        return live.blocksArchive(id) || live.pendingAsk(id) ? undefined : live.held(id)
+      },
+      reply: (id, request) => live.turnReply(id, request)?.text,
+      model: async onUsage => {
+        const choice = await late.utility?.resolve("commit", undefined, onUsage)
+        return choice?.kind === "ready" ? choice.model : undefined
+      },
+    }) }),
     usageOf: (conversation, request) => automationUsageOf(live.held(conversation)?.requests ?? [], request),
     archive: async (conversation) => {
       await methods.invoke("mako:thread-archive", [{ id: randomUUID(), target: { kind: "live", id: conversation }, archived: true }])
