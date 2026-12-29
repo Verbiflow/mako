@@ -149,9 +149,7 @@ process CPU microseconds for the upper median of ten warm runs. This includes cl
 
 ### Compatibility
 
-The hidden `thread_history` adapter serves Sessions that listed tools before the split.
-It calls the same history reader. Remove its registration and alias tests at the link cutoff
-in `MERGED_TOOLS_KEPT_UNTIL_LINK`, when supported builds have stopped listing the old name.
-Past transcripts can still display that name. New callers use `thread_read` with `turns: "last"`
+The tool split removed the `thread_history` alias at link version 46. Past transcripts can still
+display that name. Use `thread_search` to find earlier work and `thread_read` with `turns: "last"`
 for the newest turn. Session cursors still page older history, and `memory_recall` still supplies
-lesson provenance and file locations. Neither is a second store for project evidence.
+lesson provenance and file locations.
