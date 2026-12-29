@@ -29,6 +29,7 @@ const message = { to: b.thread, topic: "build", kind: "evidence", text: "fixture
 const methods = new Map<string, HostMethods>()
 const cursorPage = z.object({ cursor: z.uuid() })
 const result = z.array(z.object({ text: z.string() }))
+const peerWrite = z.object({ message: z.object({}) })
 let lost = false
 let sends = 0
 let offline = false
@@ -58,7 +59,7 @@ async function device(here: typeof a, title: string) {
       direct: async (target, args, current) => {
         assert.ok(current())
         if (offline) throw new Error("Offline")
-        const write = z.object({ message: z.object({}) }).safeParse(args[0]).success
+        const write = peerWrite.safeParse(args[0]).success
         if (write) sends++
         const value = await methods.get(target)!.invoke("mako:project-peer", [...args], "gateway:" + via + ":" + here.device)
         if (changed) state.owner = "other"
