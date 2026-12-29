@@ -6,6 +6,8 @@ import { join } from "node:path"
 import { USER_AUTOMATIONS } from "@mako/host/contracts/automations"
 import type { LiveSummary } from "@mako/host/contracts/live-conversations"
 import { TIDY_REASONS } from "@mako/host/contracts/tidy"
+import { LiveJournal, storedRetirementState } from "@mako/host/conversations/live-journal"
+import { auditSnapshot } from "./performance-audit-fixtures"
 import { ThreadStore } from "@mako/host/threads/store"
 import { tidyDecisions } from "@mako/host/threads/tidy"
 import { wantsCloud } from "@mako/host/workspaces/automation-cloud"
@@ -32,10 +34,18 @@ try {
     session: { id, harness: "codex", status: "ready", connection: "connected", cwd: "/project", modes: [], configOptions: [], currentMode: null },
     threadId: thread, sessionId: session, createdAt: activity, revision: 1,
   }
+  const snapshot = auditSnapshot(0)
+  snapshot.session.id = id
+  snapshot.session.status = "ready"
+  snapshot.requests.push({ id: randomUUID(), text: "Fix the build", createdAt: activity, status: "completed", attachments: [] })
+  const journal = new LiveJournal(root, id)
+  journal.commit(snapshot)
+  await journal.close()
+  assert.equal(storedRetirementState(root, id)?.finished, true)
   const automationStore = new AutomationStore(root)
   const sources = {
     threads: { get store() { return store }, archives: { hidden: () => new Set<string>() }, catalog: { activity: () => ({}) } },
-    live: { summaries: () => [summary], lastMoved: () => activity, blocksArchive: () => false, requests: () => undefined },
+    live: { summaries: () => [summary], lastMoved: () => activity, blocksArchive: () => false, requests: () => undefined, coldSettled: (conversation: string) => storedRetirementState(root, conversation)?.finished === true },
     automationStore, native: { list: () => [] }, emit: () => {},
   }
   const decisions = tidyDecisions(sources)
