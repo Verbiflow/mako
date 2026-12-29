@@ -1,4 +1,3 @@
-import { activityStamp, doneProof } from "../base/done-proof.js"
 import { displayBinding } from "./copy-binding.js"
 import { SelectedCopies } from "./selected-copies.js"
 import type { MethodTable } from "../base/methods.js"
@@ -3555,36 +3554,6 @@ export class CloudConversations {
   /** A listing can veto a request. Only the local store can confirm one synchronously. */
   retirementMark(thread: string, local?: ThreadMarkEntry, sessions?: readonly SessionId[]): ThreadMarkEntry | undefined {
     if (!local || local.by !== "person") return
-    return this.#retirementCandidate(thread, local, sessions) === local ? local : undefined
-  }
-
-  /** Never use a retained listing as the owner's acknowledgement. A fresh controls read is required again
-   * immediately before removal. No proof on an older owner, or a changed link while it answers, keeps the copy. */
-  async confirmRetirement(thread: string, request: string, sessions: readonly SessionId[]): Promise<(() => ThreadMarkEntry | undefined) | undefined> {
-    const owner = this.#markOwners.get(thread)
-    const generation = this.#ownerCheck.generation()
-    const seq = this.#list.seq
-    const current = () => {
-      if (this.#ownerCheck.generation() !== generation || this.#list.seq !== seq || this.#markOwners.get(thread) !== owner) return
-      const mark = this.#retirementCandidate(thread, undefined, sessions)
-      return mark?.doneRequest === request ? mark : undefined
-    }
-    const mark = current()
-    if (!mark || mark.statusAt === null || !owner || owner.runsOn.kind !== "device") return
-    const stamps: string[] = []
-    for (const session of sessions) {
-      const row = this.#list.sessions().get(session)
-      if (!row || row.capture) return
-      stamps.push(session + ":" + row.generation, row.conversation + ":" + Date.parse(row.activityAt))
-    }
-    const expected = doneProof(thread, request, mark.statusAt, activityStamp(stamps))
-    const answer = await this.#callThread(thread, "mako:thread-controls", [{ kind: "live", id: owner.conversation }], {
-      runtime: "d-" + owner.runsOn.deviceId, conversationId: owner.conversation, passive: true,
-    })
-    if (LooseObjectSchema.safeParse(decodeRuntimeValue(answer)).data?.doneProof === expected && current()) return current
-  }
-
-  #retirementCandidate(thread: string, local?: ThreadMarkEntry, sessions?: readonly SessionId[]): ThreadMarkEntry | undefined {
     const account = this.#options.account()
     const device = account?.currentDevice?.()
     const owner = this.#markOwners.get(thread)
@@ -3602,9 +3571,9 @@ export class CloudConversations {
     }
     if (!this.#list.known || device.account !== this.#accountId || device.device !== this.#device ||
         !this.#completeListing || this.#ownerCheck.waiting() !== undefined || !this.#retirementDevices.has(device.device)) return
-    if (owner && owner.runsOn.kind !== "device") return
-    const source = owner?.runsOn.kind === "device" ? owner.runsOn.deviceId : device.device
-    if (!this.#retirementDevices.has(source) || this.#list.quietSince(source)) return
+    const source = device.device
+    if (owner && (owner.runsOn.kind !== "device" || owner.runsOn.deviceId !== source)) return
+    if (this.#list.quietSince(source)) return
     // A newly listed Session or a capped owner could hide work even on the computer that received the click.
     let count = 0
     const known = new Set<string>(sessions)
@@ -3613,20 +3582,15 @@ export class CloudConversations {
       if (row.thread === thread && !known.has(row.session)) return
     }
     if (!owner) return localOnly()
-    const here = source === device.device
     for (const session of sessions) {
       const execution = store.execution(session)
       const row = this.#list.sessions().get(session)
       if (!row || row.thread !== thread || row.state !== "idle" || row.move || row.fins?.length ||
           row.waitingFor || row.waitingOn || row.background || row.runsOn.kind !== "device" ||
           row.runsOn.deviceId !== source || execution?.generation !== row.generation) return
-      if (here) {
-        if (execution.state !== "here") return
-      } else if (!owner.doneRequest || row.doneRequest !== owner.doneRequest || row.workStatus !== "done" ||
-          execution.state !== "elsewhere" || execution.owner.kind !== "device" || execution.owner.device !== source) return
+      if (execution.state !== "here") return
     }
-    if (here) return local
-    return this.#listedMarks.get(thread)
+    return local
   }
 
   /** A new window needs the same marks as one that heard the list arrive. */
@@ -4734,7 +4698,6 @@ export class CloudConversations {
       if (this.#listFailure) this.#cure("word")
       if (linked) {
         this.#deviceLinked(linked, away)
-        if (away && this.replayDone) void this.#readList()
       }
     })
     // A read that failed after a gap or a new link left what it was for undone (the gap repaired, the owner check

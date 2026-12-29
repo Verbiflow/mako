@@ -30,7 +30,7 @@ try {
   let held = false
   const decisions = tidyDecisions({
     threads: { get store() { return store }, archives: { hidden: () => new Set() }, catalog: { activity: () => ({}) } },
-    automationStore: { runByConversation: () => automation },
+    automationStore: { runByConversation: () => automation ? { occurrence: "fixture" } : undefined },
     live: { coldSettled: () => false, requests: () => held ? [{ status: "held" }] : [], summaries: () => [summary], lastMoved: () => activity, blocksArchive: () => busy },
     native: { list: () => [] },
     emit: () => {},

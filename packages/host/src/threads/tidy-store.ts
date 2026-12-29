@@ -1,9 +1,10 @@
-import type { StatementSync } from "node:sqlite"
+import type { StatementSync, SQLOutputValue } from "node:sqlite"
 import { TidyProposalSchema } from "@mako/protocol/thread-listing"
 import { z } from "zod"
 import type { TidyReview } from "../contracts/tidy.js"
 import type { ThreadId } from "../contracts/thread-identity.js"
 
+const Text = z.string()
 const ProposalRecord = z.object({
   proposal: TidyProposalSchema,
   stamp: z.string(),
@@ -19,15 +20,15 @@ type Sql = (text: string) => StatementSync
 /** One current decision per Thread. Click receipts live with the other mark operations. */
 export function readTidy(sql: Sql, thread: ThreadId): TidyRecord | undefined {
   const row = sql("SELECT record FROM thread_tidy WHERE thread_id = ?").get(thread)
-  if (typeof row?.record === "string") return RecordSchema.parse(JSON.parse(row.record))
+  if (row) return RecordSchema.parse(JSON.parse(Text.parse(row.record)))
 }
 
 export function saveTidy(sql: Sql, row: TidyRecord): void {
   sql("INSERT OR REPLACE INTO thread_tidy (thread_id, record, pending) VALUES (?, ?, ?)").run("thread" in row ? row.thread : row.proposal.thread, JSON.stringify(row), Number(row.decision === "pending"))
 }
 
-export function proposed(record: unknown) {
-  if (typeof record === "string") return ProposalRecord.parse(JSON.parse(record)).proposal
+export function proposed(record: SQLOutputValue | undefined) {
+  if (record != null) return ProposalRecord.parse(JSON.parse(Text.parse(record))).proposal
 }
 
 export function canSuggest(row: TidyRecord | undefined, stamp: string, now: number): boolean {

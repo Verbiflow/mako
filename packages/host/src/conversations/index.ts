@@ -253,7 +253,6 @@ export interface Conversations {
    */
   resumed: Promise<void>
   settleJournals(): Promise<void>
-  settledCopy(thread: import("../contracts/thread-identity.js").ThreadId): number | undefined
   continuation: ContinuationPlanner<unknown>
   /** Replies with their history as pages, for clients that page it. */
   history: LiveHistoryReader
@@ -1133,7 +1132,6 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
     commitAttribution,
     live,
     resumed,
-    settledCopy: thread => retirementThreads?.settledCopy(thread),
     settleJournals: async () => retirements?.settled(),
     finishedThreadAt: (thread) => retirementThreads?.finished(thread),
     scratchQuietSince: (thread) => retirementThreads?.quietSince(thread),

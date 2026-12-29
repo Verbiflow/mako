@@ -462,7 +462,7 @@ export async function openCoreConversations({ late, workspaces, controlSessions,
   if (workspaces.done && threads.store) {
     const replay = () => {
       const local = threads.store?.doneRequests() ?? []
-      void workspaces.done?.heard(cloudConversations?.listedMarks(local) ?? local)
+      void workspaces.done?.heard(local)
     }
     if (cloudConversations) cloudConversations.replayDone = replay
     void opened.resumed.then(replay).catch(() => { /* A later opening reads outstanding requests. */ })
