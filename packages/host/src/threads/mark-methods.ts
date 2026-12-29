@@ -2,6 +2,7 @@ import type { tidyDecisions } from "./tidy.js"
 import { z } from "zod"
 import type { MethodTable } from "../base/methods.js"
 import type { HostEvent } from "../contracts/host-events-boot.js"
+import { GATEWAY_CLIENT, hostClient, hostSocketCall, personalDevice } from "../base/host-client.js"
 import { ThreadMarkChangeSchema, type ThreadMarkChange, type ThreadMarkEntry } from "../contracts/thread-marks.js"
 import { isMakoNote, ThreadIdSchema } from "../contracts/thread-identity.js"
 import type { LiveRequest } from "../contracts/live-conversations.js"
@@ -21,11 +22,14 @@ export function declareThreadMarkMethods(methods: MethodTable, input: { store: T
   methods.handle("mako:thread-mark", (operationId: string, thread: string, change: ThreadMarkChange): ThreadMarkEntry => {
     if (!store) throw new Error("This Mako couldn't open its Thread store, so it can't mark a Thread.")
     const parsed = ThreadMarkChangeSchema.parse(change)
+    const human = !hostSocketCall()?.sessionProof && (!hostClient().startsWith(GATEWAY_CLIENT) || personalDevice())
+    if (parsed.review && !human) throw new Error("Open this suggestion in your review list.")
     const entry = parsed.review ? input.review(ThreadIdSchema.parse(thread), parsed.review, OperationIdSchema.parse(operationId)) : store.markThread({
       operationId: OperationIdSchema.parse(operationId),
       thread: ThreadIdSchema.parse(thread),
       change: parsed,
       actor: store.person(),
+      humanDone: parsed.humanDone === true && human,
     })
     emit({ type: "thread-marks", marks: [entry] })
     return entry

@@ -71,6 +71,17 @@ try {
   assert.equal(threads.markPullMerged(second.thread, pull), undefined, "a Thread already Done isn't marked again")
   assert.equal(threads.markEntry(second.thread)?.by, "person", "and keeps who marked it")
 
+  assert.equal(threads.markEntry(second.thread)?.doneRequest, undefined)
+  assert.equal(merged?.doneRequest, undefined)
+  const request = { operationId: randomUUID(), thread: second.thread, change: { status: "done" }, actor: person, humanDone: true } as const
+  const explicit = threads.markThread(request)
+  assert.ok(explicit.doneRequest)
+  assert.equal(threads.markThread(request).doneRequest, explicit.doneRequest)
+  assert.equal(threads.markThread({ ...request, operationId: randomUUID(), change: { unread: true }, humanDone: false }).doneRequest, explicit.doneRequest)
+  threads.workStarted(second.thread)
+  assert.equal(threads.markThread(request).doneRequest, undefined, "replay never resurrects a cancelled request")
+  threads.markThread({ ...request, operationId: randomUUID(), humanDone: false, change: { status: "done", unread: false } })
+
   // Work that starts in a Done Thread ends its Done (the person's report, 2026-12-08: a merged Thread resumed with a
   // message stayed under "1 done" with its spinner going).
   const told: HostEvent[] = []

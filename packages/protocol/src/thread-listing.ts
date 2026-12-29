@@ -361,6 +361,7 @@ export const ReportedSessionSchema = z
      * `done`; a merged pull request marks `done` too), and since when, ms (link version 29 on). Absent: no status.
      */
     tidy: TidyProposalSchema.optional(),
+    doneRequest: z.uuidv4().optional(),
     workStatus: ListedWorkStatusSchema.optional(),
     workStatusAt: z.number().int().nonnegative().optional(),
     /** The person marked its Thread to read again (link version 29 on); opening it on any device reads it. */
@@ -525,14 +526,10 @@ function finStateOf19(state: ListedFinState): ListedFinState {
  * whole; from 43, without proposals; from 42, without its project's identity; from 31, a listed Apex without the rest of its description; before 6 a gateway knows neither `capture` nor `nativeId`, so a Session Mako hasn't opened isn't listed there
  * and the rest go without their native IDs.
  */
-export function rowsForLink(given: readonly ReportedSession[], version: number): ReportedSession[] {
-  if (version >= TIDY_VERSION) return [...given]
-  given = given.map(row => {
-    if (!row.tidy) return row
-    const { tidy: _tidy, ...older } = row
-    return older
-  })
-  if (version >= PROJECT_IDENTITY_VERSION) return [...given]
+export function rowsForLink(current: readonly ReportedSession[], version: number): ReportedSession[] {
+  if (version >= TIDY_VERSION) return [...current]
+  const given = current.map(({ tidy: _tidy, doneRequest: _request, ...older }) => older)
+  if (version >= PROJECT_IDENTITY_VERSION) return given
   // Before version 43 a gateway knows no project identity: the row goes filed by its folder alone.
   const rows = given.map((row) => {
     if (row.project?.identity === undefined) return row
@@ -706,6 +703,7 @@ export function sameListed(left: ListedSession | undefined, right: ListedSession
     left.repository?.branch === right.repository?.branch &&
     left.forkOf === right.forkOf &&
     left.tidy?.id === right.tidy?.id &&
+    left.doneRequest === right.doneRequest &&
     left.workStatus === right.workStatus &&
     left.workStatusAt === right.workStatusAt &&
     left.markedUnread === right.markedUnread &&

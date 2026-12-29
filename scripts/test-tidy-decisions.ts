@@ -69,6 +69,8 @@ try {
   const second = suggest()
   assert.throws(() => decide(first.id, "approve"))
   decide(second.id, "dismiss")
+  store.close()
+  store = new ThreadStore(path, { now })
   assert.deepEqual(decisions.candidates(), [])
   activity++
   const later = suggest()
@@ -80,9 +82,18 @@ try {
   const done = decide(approved.id, "approve", op)
   assert.equal(done.status, "done")
   assert.equal(done.by, "person")
+  assert.ok(done.doneRequest)
+  store.close()
+  store = new ThreadStore(path, { now })
+  assert.deepEqual(store.doneRequests(), [done])
   assert.deepEqual(decide(approved.id, "approve", op), done)
   assert.throws(() => decide(approved.id, "dismiss", op))
+  busy = true
+  assert.throws(() => decide(approved.id, "undo"))
+  busy = false
   assert.equal(decide(approved.id, "undo").status, null)
+  assert.deepEqual(store.doneRequests(), [])
+  assert.throws(() => decide(approved.id, "approve"))
   assert.equal(decide(approved.id, "approve", op).status, null)
   assert.deepEqual(decisions.candidates(), [])
   for (const outcome of ["keep", "reopen"] as const) {

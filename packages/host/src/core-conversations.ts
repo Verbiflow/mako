@@ -459,6 +459,14 @@ export async function openCoreConversations({ late, workspaces, controlSessions,
   })
   trace("conversations opened")
   late.conversations = opened
+  if (workspaces.done && threads.store) {
+    const replay = () => {
+      const local = threads.store?.doneRequests() ?? []
+      void workspaces.done?.heard(cloudConversations?.listedMarks(local) ?? local)
+    }
+    if (cloudConversations) cloudConversations.replayDone = replay
+    void opened.resumed.then(replay).catch(() => { /* A later opening reads outstanding requests. */ })
+  }
   conversationsOpen(opened)
   cloudConversations?.registerWorktreeProjects(git, opened.projectLinks)
   // An account's limit has room again (a reading shows it, or a turn ran on it): what waits on it goes now, not at its reset.

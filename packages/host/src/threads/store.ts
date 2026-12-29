@@ -3214,6 +3214,16 @@ export class ThreadStore {
     return [...found.values()]
   }
 
+  /** Startup takes only explicit outstanding requests, never a sweep over workflow statuses. */
+  doneRequests(): ThreadMarkEntry[] {
+    const requests: ThreadMarkEntry[] = []
+    for (const row of this.sql("SELECT thread_id, status, status_at, status_by, unread_at FROM thread_marks WHERE status = 'done' AND status_by GLOB 'person:*'").all()) {
+      const mark = MarkRowSchema.parse(row)
+      requests.push(markEntry(mark.thread_id, mark))
+    }
+    return requests
+  }
+
   /** One Thread's marks, following merges; an entry of nulls when it has none. */
   markEntry(id: ThreadId): ThreadMarkEntry | undefined {
     const thread = this.thread(id)
@@ -3276,9 +3286,10 @@ export class ThreadStore {
   }
 
   /** The person's change to a Thread's marks; a repeat of `operationId` changes nothing again. */
-  markThread(input: { operationId: string; thread: ThreadId; change: ThreadMarkChange; actor: Actor }): ThreadMarkEntry {
+  markThread(input: { operationId: string; thread: ThreadId; change: ThreadMarkChange; humanDone?: boolean; actor: Actor }): ThreadMarkEntry {
     return this.write(() => {
-      const marked = this.receipt(input.operationId, "mark-thread", { thread: input.thread, marks: [input.change.status === undefined ? "" : `status:${input.change.status}`, input.change.unread === undefined ? "" : `unread:${input.change.unread}`].filter(Boolean).join(" ") }, input.actor, () => {
+      const explicit = input.humanDone && input.change.status === "done" && input.actor.kind === "person"
+      const marked = this.receipt(input.operationId, "mark-thread", { thread: input.thread, ...(explicit && { humanDone: true }), marks: [input.change.status === undefined ? "" : `status:${input.change.status}`, input.change.unread === undefined ? "" : `unread:${input.change.unread}`].filter(Boolean).join(" ") }, input.actor, () => {
         const thread = this.thread(input.thread)
         if (!thread) throw new Error("That Thread no longer exists")
         // An old journal can survive a transfer or withdrawal. Its existence cannot authorize cleanup here.
@@ -3290,7 +3301,7 @@ export class ThreadStore {
           this.closeSuggestion(thread.id, input.change.status !== undefined && input.change.status !== "done" && this.markEntry(thread.id)?.status === "done")
         if (input.change.status !== undefined)
           this.sql("UPDATE thread_marks SET status = ?, status_at = ?, status_by = ?, updated_at = ? WHERE thread_id = ?")
-            .run(input.change.status, input.change.status === null ? null : now, input.change.status === null ? null : "person", now, thread.id)
+            .run(input.change.status, input.change.status === null ? null : now, input.change.status === null ? null : explicit ? `person:${randomUUID()}` : "person", now, thread.id)
         if (input.change.unread !== undefined)
           this.sql("UPDATE thread_marks SET unread_at = ?, updated_at = ? WHERE thread_id = ?").run(input.change.unread ? now : null, now, thread.id)
         return { thread: thread.id }
@@ -5928,6 +5939,8 @@ function markEntry(thread: string, row: z.infer<typeof MarkRowSchema>): ThreadMa
     thread,
     status: status.success ? status.data : null,
     statusAt: status.success ? row.status_at : null,
+    // Older hosts read an unfamiliar author as the person. Replacing the status always clears the request too.
+    ...(row.status === "done" && row.status_by?.startsWith("person:") && { doneRequest: z.uuidv4().parse(row.status_by.slice(7)) }),
     by: status.success ? (row.status_by === "pull" || row.status_by === "issue" ? row.status_by : "person") : null,
     unreadAt: row.unread_at,
   }

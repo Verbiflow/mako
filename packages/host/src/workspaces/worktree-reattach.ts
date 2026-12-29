@@ -101,7 +101,7 @@ export async function reattachWorktree(git: Git, repoRoot: string, folder: strin
  * including ignored directories, and hash the bytes without Git filters. A conversion that can't be proved
  * identical keeps the checkout. A clean retirement can also leave empty directories that Git never recorded.
  */
-export async function restoredFilesMatch(git: Git, path: string, tree: string, allowEmptyFolders = false): Promise<boolean> {
+export async function restoredFilesMatch(git: Git, path: string, tree: string, allowEmptyFolders = false, checkKeeps = false): Promise<boolean> {
   const expected = new Map<string, string>()
   const entries = await git.readOutput(path, ["ls-tree", "-rtz", tree])
   for (const entry of entries.split("\0").slice(0, -1)) {
@@ -113,6 +113,7 @@ export async function restoredFilesMatch(git: Git, path: string, tree: string, a
   for await (const entry of await opendir(path, { recursive: true })) {
     const file = relative(path, join(entry.parentPath, entry.name)).split(sep).join("/")
     if (file === ".git" && entry.isFile()) continue
+    if (checkKeeps && (entry.name === ".keep" || entry.name.endsWith(".owner.json"))) return false
     const saved = expected.get(file)
     if (!saved && allowEmptyFolders && entry.isDirectory()) continue
     if (!saved || file.includes("\n") || file.includes("\r") || file.includes("\uFFFD")) return false

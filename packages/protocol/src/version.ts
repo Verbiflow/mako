@@ -71,7 +71,7 @@ export const PROTOCOL_VERSION = 1
  */
 export const LINK_VERSION = 46
 
-/** The owner can list a completion proposal with a Thread’s marks. */
+/** Link 46 carries completion proposals and explicit Done requests. */
 export const TIDY_VERSION = 46
 /** The first link version a gateway may send `port-socket` and a WebSocket's messages on (`ports.ts`). */
 export const PORT_SOCKET_LINK_VERSION = 44
