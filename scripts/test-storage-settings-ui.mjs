@@ -106,14 +106,10 @@ async function check() {
       review.style.width = "300px"
       review.querySelector("summary").focus()
     }`)
-    const activate = async () => {
-      for (const type of ["keyDown", "keyUp"]) {
-        await page.debugger.sendCommand("Input.dispatchKeyEvent", { type, key: "Enter", code: "Enter", windowsVirtualKeyCode: 13 })
-      }
-      await frames(page)
+    for (const type of ["keyDown", "keyUp"]) {
+      await page.debugger.sendCommand("Input.dispatchKeyEvent", { type, key: " ", code: "Space", windowsVirtualKeyCode: 32 })
     }
-    await activate()
-    await until('!!document.querySelector("[data-family][open]")')
+    await until('!!document.querySelector("[data-family][open] [data-reclaim-item]")')
     assert.match(await evaluate('document.querySelector("[data-family][open]").innerText'), /phone-open-2/)
     assert.equal(await evaluate('document.querySelectorAll("[data-family] [role=checkbox]").length'), 0)
     assert.equal(await evaluate('document.querySelectorAll("[data-storage-review] [aria-checked=true]").length'), 0)
