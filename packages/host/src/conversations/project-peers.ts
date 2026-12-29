@@ -53,7 +53,7 @@ const send = z.strictObject({
   text: line,
   clientKey: line,
 })
-const row = z.object({ id: z.string(), sender: z.string(), topic: z.string(), kind: category, body: z.string() })
+const row = z.lazy(() => z.object({ id: z.string(), sender: z.string(), topic: z.string(), kind: category, body: z.string() }))
 const pageSize = 50
 
 /** One authority owns the log. A successful write means stored for the recipient, never read or acted on. */
