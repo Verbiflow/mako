@@ -9,7 +9,7 @@ import type { DesktopGitInput, DesktopGitSigner } from "./desktop-git.js"
 import { readArchive, tidyHistoryReads, type ArchiveSlice } from "./archive-reader.js"
 import type { ArchiveItem, ArchiveQuery, ArchiveResults, HistoryHeads, HistoryQuery, HistoryReceipt, HistoryResults, HistoryWrite } from "@mako/protocol/session-history"
 import type { WakeFacts } from "@mako/protocol/wake"
-import type { ShareAudience } from "@mako/protocol/shares"
+import type { OutputShareStart, ShareAudience } from "@mako/protocol/shares"
 import type { ApiKeyCreate } from "@mako/protocol/public-api"
 import { heavy } from "../base/heavy-packages.js"
 import type { DeviceCheckpoint, DeviceCheckpointAnswer, DeviceCheckpointList } from "@mako/protocol/device-checkpoints"
@@ -829,6 +829,7 @@ export function declareCloudAccountMethods(methods: MethodTable & Pick<HostMetho
   // Shared Threads (`@mako/protocol/shares`): the account's links, made and stopped by the person, from any device.
   methods.handle("mako:shares", () => cloud.shares())
   // What the conversation's turns made before now is the host's that runs it to keep (`mako:live-keep-made`), asked by the window.
+  methods.handle("mako:share-output", (start: OutputShareStart) => cloud.shareOutput(start))
   methods.handle("mako:share-thread", (conversation: string, audience?: ShareAudience) => cloud.shareThread(conversation, audience))
   methods.handle("mako:share-change", (token: string, audience: ShareAudience) => cloud.changeShare(token, audience))
   methods.handle("mako:share-stop", (token: string) => cloud.stopShare(token))

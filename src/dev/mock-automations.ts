@@ -407,7 +407,7 @@ export function mockAutomations(emit: (event: HostEvent) => void) {
   const triage = runs[key(AUTOMATION_PROJECTS.mako, "nightly-ci-triage")]!.filter(each => each.result)
   const files = reports.map((source, index): AutomationOutput => {
     const entry = index ? triage[2 - index] : undefined
-    const file: AutomationOutput = { name: "CI report", file: "report.txt", series, revision: index + 1, bytes: source.length, state: "kept", occurrence: entry?.occurrence ?? "earlier", at: entry?.at ?? NOW - 15 * DAY }
+    const file: AutomationOutput = { name: "CI report", file: "report.txt", series, sha256: String(index + 1).repeat(64), revision: index + 1, bytes: source.length, state: "kept", occurrence: entry?.occurrence ?? "earlier", at: entry?.at ?? NOW - 15 * DAY }
     if (entry) entry.outputs = [file]
     return file
   })

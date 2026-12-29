@@ -1,4 +1,5 @@
 import { useState } from "react"
+import { OutputShare } from "@/components/share/output-share"
 import { Action } from "@/components/ui/kit"
 import { OUTPUT_PREVIEW_BYTES, outputSource, type FileVersion } from "@/lib/automation-outputs"
 import { downloadOutput, readOutput } from "@/state/automation-outputs"
@@ -45,6 +46,7 @@ function OutputFile({ output, previous }: FileVersion) {
             <Action tone="quiet" size="xs" disabled={busy} data-open-output onClick={() => void act("open")}>Open</Action>
             {previous && <Action tone="quiet" size="xs" disabled={busy} data-compare-output onClick={() => void act("compare")}>Compare with v{previous.revision}</Action>}
             <Action tone="quiet" size="xs" disabled={busy} data-download-output onClick={() => void act("download")}>Download</Action>
+            <OutputShare output={output} />
           </>
         ) : <span className="text-caution">{state === "pending" ? "Saving to account" : why ?? "Not saved"}</span>}
       </div>
@@ -53,7 +55,7 @@ function OutputFile({ output, previous }: FileVersion) {
       {preview && (
         <div data-output-preview className="bg-raised p-2">
           <div className="flex items-center justify-between text-faint">
-            <span>Private account file · v{revision}</span>
+            <span>Account file · v{revision}</span>
             <Action tone="quiet" size="xs" onClick={() => setPreview(undefined)}>Close</Action>
           </div>
           <div className="max-h-72 overflow-auto leading-relaxed select-text">
@@ -69,6 +71,6 @@ function OutputFile({ output, previous }: FileVersion) {
 
 export function OutputFiles({ files }: { files?: FileVersion[] }) {
   return files?.map(({ output, previous }) => (
-    <OutputFile key={JSON.stringify([output.series, output.name, output.revision, previous?.revision])} output={output} previous={previous} />
+    <OutputFile key={JSON.stringify([output.series, output.name, output.occurrence, output.revision, output.sha256, previous?.revision])} output={output} previous={previous} />
   ))
 }
