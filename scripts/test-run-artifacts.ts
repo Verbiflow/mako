@@ -595,3 +595,66 @@ test("a video's preview is taken by Mako's video helper first, at most 640 on it
     assert.equal(tried, 2)
   }
 })
+
+test("only the selected shown page version travels, including imported styles, after the source is gone", async () => {
+  const root = await mkdtemp(join(scratch, "bundle-"))
+  const source = join(root, "source")
+  const page = join(source, "report.html")
+  const css = join(source, "styles", "color.css")
+  await mkdir(join(source, "styles"), { recursive: true })
+  await writeFile(page, '<link href="styles/main.css">')
+  await writeFile(join(source, "styles", "main.css"), '@import "color.css";')
+  await writeFile(join(source, "private.txt"), "never send")
+  const conversation = "page"
+  let at = NOW
+  const media = new TurnMedia(join(root, "media"), () => at++)
+  const keep = { keep: true, used: { bytes: 0, files: 0 } }
+  const { account, manifests, held } = fakeAccount(keep)
+  const artifacts = new RunArtifacts({ media, sources: sources(account, new Map([[conversation, { entries: [prompt()] }]])), scratch: join(root, "out") })
+  try {
+    await writeFile(css, "body{color:red}")
+    const first = await media.show(page, { conversation })
+    await writeFile(css, "body{color:blue}")
+    const second = await media.show(page, { conversation })
+    assert.equal(first.digest, second.digest)
+    assert.ok(first.pageDigest && second.pageDigest && first.pageDigest !== second.pageDigest)
+    await rm(source, { recursive: true })
+    const review = await artifacts.pageBundle(conversation, first.pageDigest, "review")
+    assert.deepEqual(review.files, ["report.html", "styles/color.css", "styles/main.css"])
+    assert.equal(held.size, 0)
+    assert.equal((await artifacts.pageBundle("other", first.pageDigest, "save")).kind, "unavailable")
+    keep.keep = false
+    assert.equal((await artifacts.pageBundle(conversation, first.pageDigest, "save")).kind, "off")
+    keep.keep = true
+    assert.equal(held.size, 0)
+    const start = performance.now()
+    for (const digest of [first.pageDigest, first.pageDigest, second.pageDigest]) {
+      assert.equal((await artifacts.pageBundle(conversation, digest, "save")).kind, "saved")
+    }
+    const entries = manifests.map((manifest) => manifest.entries[0]!)
+    assert.equal(entries[0]!.sha256, entries[1]!.sha256)
+    assert.notEqual(entries[0]!.sha256, entries[2]!.sha256)
+    assert.equal(held.size, 4)
+    assert.ok(!JSON.stringify(manifests).includes(root))
+    console.log("Three saves", performance.now() - start, "ms, unique bytes", [...held.values()].reduce((n, b) => n + b.length, 0))
+    await writeFile(join(first.file, "..", "styles", "color.css"), "body{color:tan}")
+    await rm(join(second.file, "..", "styles", "color.css"))
+    for (const digest of [first.pageDigest, second.pageDigest]) assert.equal((await artifacts.pageBundle(conversation, digest, "save")).kind, "unavailable")
+    assert.equal(manifests.length, 3)
+    await rm(join(root, "media", "pages"), { recursive: true })
+    const other = join(root, "other")
+    for (const file of entries[0]!.files!) {
+      const path = join(other, file.path)
+      await mkdir(join(path, ".."), { recursive: true })
+      await writeFile(path, held.get(file.sha256)!)
+    }
+    const restored = new TurnMedia(join(root, "restored"))
+    try {
+      assert.equal((await restored.show(join(other, "report.html"))).pageDigest, first.pageDigest)
+    } finally {
+      restored.close()
+    }
+  } finally {
+    media.close()
+  }
+})
