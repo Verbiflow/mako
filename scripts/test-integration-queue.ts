@@ -66,7 +66,8 @@ try {
   await integrationEvidence(queue, project, scope)
   assert.equal(evidence.length, 2)
   assert.deepEqual(evidence.map(row => row.revision), [tested[0], tested[0]])
-  assert.equal(new Set(evidence.map(row => row.source)).size, 2)
+  const first = await integrationProjection(queue, project, scope)
+  assert.deepEqual(evidence.map(row => row.source).sort(), ["a", "b"].map(id => `queue/sample-main/${first.attempts[0].batch}/${id}`))
 
   const fixture = async (branch: string, rules = policy) => {
     git("update-ref", "refs/heads/" + branch, initial)
@@ -121,6 +122,9 @@ try {
     assert.equal(outcome, fault)
     const view = await integrationProjection(instance, project, { ...scope, destination: fault })
     assert.equal(view.attempts.length, 3)
+    assert.equal(new Set(view.attempts.map(test => test.batch)).size, 1)
+    await integrationEvidence(instance, project, { ...scope, destination: fault })
+    assert.equal(evidence.filter(row => row.source.startsWith(`queue/${fault}/${view.attempts[0].batch}/`)).length, 4)
     assert.deepEqual(view.attempts.map(test => test.result), ["fail", "pass", fault === "failed" ? "fail" : "pass"])
     assert.deepEqual(runs, [["a", "b"], ["a"], ["b"]])
     assert.equal(git("rev-parse", fault), initial)

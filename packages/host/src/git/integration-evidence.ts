@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto"
+import { IntegrationProjectionSchema, type IntegrationProjection } from "../contracts/integration-queue.js"
 import type { IntegrationQueue } from "./integration-queue.js"
 
 interface Evidence {
@@ -35,13 +36,10 @@ function membership(current: Snapshot, scope: Scope) {
 }
 
 /** A read-only projection. No owner token or write capability crosses this boundary. */
-export async function integrationProjection(queue: IntegrationQueue, project: Coordination, scope: Scope) {
+export async function integrationProjection(queue: IntegrationQueue, project: Coordination, scope: Scope): Promise<IntegrationProjection> {
   membership(await project.read(scope.threadId), scope)
   const { revision, changes, attempts, turn } = await queue.read()
-  return {
-    destination: scope.destination, revision, changes, attempts,
-    ...(turn && { active: { phase: turn.phase, ids: turn.ids, base: turn.base, candidate: turn.candidate } }),
-  }
+  return IntegrationProjectionSchema.parse({ destination: scope.destination, revision, changes, attempts, active: turn })
 }
 
 /** Record immutable test results separately from publication. A stale version ends this pass. */
@@ -51,8 +49,8 @@ export async function integrationEvidence(queue: IntegrationQueue, project: Coor
   for (const attempt of attempts) {
     if (!attempt.candidate) continue
     for (const change of attempt.ids) {
-      const source = `queue/${encodeURIComponent(scope.destination)}/${encodeURIComponent(change)}`
-      const id = createHash("sha256").update(JSON.stringify([source, attempt.batch, attempt.ids])).digest("hex")
+      const source = `queue/${encodeURIComponent(scope.destination)}/${attempt.batch}/${encodeURIComponent(change)}`
+      const id = createHash("sha256").update(JSON.stringify([source, attempt.ids])).digest("hex")
       const revision = attempt.candidate
       const summary = `Tests ${attempt.result === "pass" ? "passed" : "failed"} for ${attempt.ids.length} change${attempt.ids.length === 1 ? "" : "s"} on ${attempt.base}.`
       const previous = current.evidence.find(row => row.id === id)

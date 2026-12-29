@@ -64,8 +64,8 @@ and returns journal revision, changes, active phase and test history. A batch ID
 individual retests. A conflict has no tested candidate. The projection grants no actions.
 
 Call `integrationEvidence` separately from the worker. Each completed test produces one immutable evidence row
-per participating change. Its source identifies the destination and change, and its revision is the exact tested
-candidate. An individual pass does not imply publication. A merge conflict or delegated platform check has no local
+per participating change. Its source is `queue/<destination>/<batch>/<change>` with URI-encoded destination and change IDs.
+The batch groups split retests. The revision is the exact tested candidate. An individual pass does not imply publication. A merge conflict or delegated platform check has no local
 test commit to export. Version mismatches stop the pass. A subsequent pass reads existing evidence first and skips
 matching rows. Recording evidence never runs the queue. The coordinator must enforce its own project membership,
 version and capacity limits. This adapter has no desk bridge registration.

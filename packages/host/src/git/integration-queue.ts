@@ -1,28 +1,19 @@
 import { randomUUID } from "node:crypto"
 import type { Git } from "@mako/git"
 import { z } from "zod"
+import {
+  IntegrationActivitySchema, IntegrationChangeSchema as changeSchema, IntegrationCommitSchema as oid,
+  IntegrationHistorySchema, IntegrationKeySchema as key,
+} from "../contracts/integration-queue.js"
 import { landPullRequest, type PersonOf } from "./pull-requests.js"
 
-const oid = z.string().regex(/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/)
-const key = z.string().min(1).max(200)
-const changeSchema = z.object({
-  id: key, head: oid, dependencies: z.array(key), core: z.boolean(), pull: z.number().int().positive().optional(),
-})
 const policySchema = z.lazy(() => z.object({
   mode: z.enum(["direct", "github"]), review: z.boolean(), batch: z.number().int().min(1).max(8), revision: key,
   repository: key.optional(),
 }))
-const stateSchema = z.lazy(() => z.object({
+const stateSchema = z.lazy(() => IntegrationHistorySchema.extend({
   policy: policySchema,
-  attempts: z.array(z.object({
-    batch: z.uuid(), base: oid, ids: z.array(key), candidate: oid.optional(), result: z.enum(["pass", "fail", "conflict"]),
-  })).default([]),
-  changes: z.array(changeSchema.extend({
-    status: z.enum(["queued", "landed", "failed", "interaction", "blocked"]), commit: oid.optional(),
-  })),
-  turn: z.object({
-    owner: z.uuid(), batch: z.uuid(), base: oid, ids: z.array(key), phase: z.enum(["testing", "dispatch", "platform"]), candidate: oid.optional(),
-  }).optional(),
+  turn: IntegrationActivitySchema.extend({ owner: z.uuid() }).optional(),
 }))
 type State = z.infer<typeof stateSchema>
 type Change = z.infer<typeof changeSchema>
