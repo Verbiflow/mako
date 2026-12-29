@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto"
 import assert from "node:assert/strict"
-import { link, mkdir, mkdtemp, readFile, rm, stat, utimes, writeFile } from "node:fs/promises"
+import { link, mkdir, mkdtemp, readdir, readFile, rm, stat, utimes, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { DatabaseSync } from "node:sqlite"
@@ -45,6 +45,8 @@ async function test(name: string, run: () => Promise<void> | void) {
 }
 
 interface World {
+  store: AutomationStore
+  active: Map<string, string>
   automations: Automations
   tool: AutomationTool
   starts: AutomationLaunch[]
@@ -77,13 +79,17 @@ function makeWorld(state: string, open: string[], options: { clock?: { now: numb
     },
   }
   const askGate = new AgentAskGate(live)
+  const store = new AutomationStore(state)
+  const active = new Map<string, string>()
   const automations = new Automations({
-    store: new AutomationStore(state),
+    store,
+    activeRequest: (conversation) => active.get(conversation) ?? null,
     scheduler: { start: () => () => {} },
     emit: () => {},
     openProjects: () => open,
     startThread: async (launch) => {
       starts.push(launch)
+      active.set(launch.conversationId, launch.requestId)
       if (!threads.has(launch.conversationId)) threads.set(launch.conversationId, { state: "working" })
       return {}
     },
@@ -103,7 +109,7 @@ function makeWorld(state: string, open: string[], options: { clock?: { now: numb
     ...(options.user && { user: options.user }),
   })
   const tool = new AutomationTool({ conversationOf: (session) => session, tier: () => "full", folderOf: () => open[0], automations: () => automations, gate: askGate })
-  return { automations, tool, starts, threads, archived, folded, gates, usage, clock, setGate: (outcome) => void (gate = outcome) }
+  return { store, active, automations, tool, starts, threads, archived, folded, gates, usage, clock, setGate: (outcome) => void (gate = outcome) }
 }
 
 let projects = 0
@@ -221,6 +227,75 @@ await test("result is refused outside a run, and for words that aren't a result"
 })
 
 /* ------------------------------------------------------------------ memory and usage */
+
+await test("memory requires one active local request, including on a shared Apex", async () => {
+  const folder = await project([{ id: "a", name: "A", prompt: brief }])
+  const world = makeWorld(join(scratch, "request"), [folder])
+  await turnOn(world, folder, "a")
+  const run = await runOnce(world, folder, "a", "first")
+  const session = run.thread!.conversation
+  const read = () => world.tool.act({ kind: "agent", session }, { action: "memory" })
+  const page = await read()
+  assert.ok("outcome" in page && page.outcome === "memory")
+  const write = () => world.tool.act({ kind: "agent", session }, { action: "memory_edit", revision: page.revision, text: "private" })
+  const pending = write()
+  world.active.set(session, "another-request")
+  assert.ok("refused" in await pending)
+  assert.equal((await world.store.memory(folder, "a", run.thread!.request, { action: "memory" })).text, "")
+  assert.ok("refused" in await read())
+  assert.ok("refused" in await write())
+  world.active.set(session, run.thread!.request)
+  const other = { ...run, automation: "b", to: { via: "routed" as const, apex: randomUUID(), why: "shared" } }
+  world.store.putRun(other)
+  assert.ok("refused" in await read())
+  world.store.putRun({ ...other, status: "completed" })
+  world.store.putRun({ ...run, thread: { ...run.thread!, place: "cloud" } })
+  assert.ok("refused" in await read())
+  world.store.putRun(run)
+  await end(world, run)
+  assert.ok("refused" in await read())
+  assert.ok("refused" in await write())
+})
+
+await test("disabling preserves Markdown while forgetting an ID retires it", async () => {
+  const state = join(scratch, "retire")
+  const store = new AutomationStore(state)
+  const read = () => store.memory("user:", "a", "request", { action: "memory" })
+  const page = await read()
+  await store.memory("user:", "a", "request", { action: "memory_edit", revision: page.revision, text: "private" })
+  store.setLocal("user:", "a", { enabled: false, failures: 0 })
+  assert.equal((await read()).text, "private")
+  await store.forget("user:", "a")
+  assert.equal((await read()).text, "")
+  const files = join(state, "memory-v1")
+  const archived = (await readdir(files)).find(name => name.endsWith(".retired.md"))
+  assert.ok(archived)
+  assert.equal(await readFile(join(files, archived), "utf8"), "private")
+})
+
+await test("replacing an ID and reusing it never transfers the old notes or standing Thread", async () => {
+  const original = { id: "before", name: "Before", prompt: brief, thread: "standing" as const }
+  const folder = await project([original])
+  const state = join(scratch, "replaced")
+  const world = makeWorld(state, [folder])
+  await turnOn(world, folder, original.id)
+  const run = await runOnce(world, folder, original.id, "first")
+  const session = run.thread!.conversation
+  const page = await world.tool.act({ kind: "agent", session }, { action: "memory" })
+  assert.ok("outcome" in page && page.outcome === "memory")
+  const write = await world.tool.act({ kind: "agent", session }, { action: "memory_edit", revision: page.revision, text: "old private note" })
+  assert.ok("outcome" in write)
+  await end(world, run)
+  await world.automations.save(folder, { ...original, id: "after" }, original.id)
+  await world.automations.save(folder, original)
+  const fresh = makeWorld(state, [folder])
+  for (const id of ["before", "after"]) {
+    await turnOn(fresh, folder, id)
+    const next = await runOnce(fresh, folder, id, "second")
+    assert.notEqual(next.thread!.conversation, session)
+    assert.match(fresh.starts.at(-1)!.text, /Its memory is empty/)
+  }
+})
 
 await test("memory: written by a run, paged Markdown, read by the next run fenced as untrusted with its last run's time", async () => {
   const folder = await project([{ id: "m", name: "M", prompt: brief }])
