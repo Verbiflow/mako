@@ -1484,6 +1484,7 @@ export function installMockBridge() {
       if (doneBuildsScene && !marks.size) for (const thread of doneBuildsThreads()) marks.set(thread, { thread, status: "done", statusAt: Date.now() - 4 * 24 * 3_600_000, by: "pull", unreadAt: null })
       return [...marks.values()]
     },
+    previewDone: async () => [],
     doneBuilds: async () => doneBuildsReport,
     freeDoneBuilds: async () => ({ report: doneBuildsReport, freedBytes: 0 }),
     markThread: async (_operationId: string, thread: string, change: ThreadMarkChange) => {
