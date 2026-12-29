@@ -43,8 +43,10 @@ export class TidyStorageReview {
   #pending?: Promise<void>
   report?: TidyStorage
   #cursor = 0
+  #revision = 0
 
   invalidate() {
+    this.#revision++
     if (this.report) delete this.report.choice
   }
 
@@ -61,8 +63,11 @@ export class TidyStorageReview {
     }
     if (!candidates.size) return report
     const thread = ThreadIdSchema.parse([...candidates][this.#cursor++ % candidates.size])
+    const revision = this.#revision
     const allocatedBytes = await this.#sources.copies(thread)
-    if (current() && allocatedBytes && allocatedBytes > 0) report.choice = { thread, allocatedBytes, inbox }
+    if (current() && this.#revision === revision && this.report === report && allocatedBytes && allocatedBytes > 0) {
+      report.choice = { thread, allocatedBytes, inbox }
+    }
     return report
   }
 
@@ -86,21 +91,21 @@ export class TidyStorageReview {
     const threads: TidyStorage["threads"] = []
     const roots = new Map<ThreadId, { familyTitle?: string; familyDone: boolean }>()
     for (const { row, family } of ranked.slice(0, 100)) {
-      const { thread, title, parts, bytes, partial, lengths, measuredAt } = row
+      const { thread, parts, bytes, partial, lengths, measuredAt } = row
       const hold = threads.length < 12 ? await sources.hold(row) : "Cached only. Ownership needs review."
       const root = roots.get(family) ?? { familyTitle: sources.title(family), familyDone: sources.done(family) }
       roots.set(family, root)
-      threads.push({ thread, title, parts, bytes, partial, lengths, measuredAt, family, ...root,
-        done: sources.done(thread), hold })
+      const title = thread === family ? root.familyTitle : sources.title(thread)
+      const done = thread === family ? root.familyDone : sources.done(thread)
+      threads.push({ thread, title, parts, bytes, partial, lengths, measuredAt, family, ...root, done, hold })
     }
     const names = await cacheNames(sources.root)
     const users = sources.consumers()
     const present = new Set(names)
     for (const key of this.#caches.keys()) if (!present.has(key)) this.#caches.delete(key)
-    const next = names.find(name => {
-      const reading = this.#caches.get(name)
-      return !reading || at - reading.measuredAt >= DAY
-    })
+    const oldest = [...this.#caches.values()].sort((a, b) => a.measuredAt - b.measuredAt)[0]
+    const next = names.find(name => !this.#caches.has(name)) ??
+      (oldest && at - oldest.measuredAt >= DAY ? oldest.name : undefined)
     if (next) {
       const path = join(sources.root, next)
       const reading = await sources.measure(path)

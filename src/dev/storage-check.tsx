@@ -4,6 +4,7 @@
 // once the parts are measured; `&open` opens the largest family, and
 // `&confirm` reviews the first checkpoint set. No host is touched.
 import { createRoot } from "react-dom/client"
+import { TidyResults } from "@/components/inbox/tidy-desk"
 import { StorageSection } from "@/components/settings/storage-section"
 import { TooltipProvider } from "@/components/ui/tooltip"
 import { installMockBridge } from "./mock-bridge"
@@ -25,7 +26,7 @@ if (search.has("scratch") && window.mako) {
   applyThreadMarks(threads.map(({ threadId }) => ({ thread: threadId, status: "done", by: "pull", statusAt: 1, unreadAt: null })))
   const generation = "a".repeat(64)
   const held = { eligible: false, allocatedBytes: null, reason: "A .keep file protects this scratch." }
-  const retired = { state: "retired", reason: "Verified benchmark copies were removed.", at: 1, freeBefore: null, freeAfter: null } as const
+  const retired = { state: "retired", reason: "Verified benchmark copies were removed.", at: 1, allocatedBytes: 24 * 1024 ** 2, freeBefore: 48 * 1024 ** 3, freeAfter: 48 * 1024 ** 3 } as const
   let removed = false
   window.mako.localWindow = !search.has("remote") || undefined
   const storage = window.mako.storage
@@ -34,6 +35,7 @@ if (search.has("scratch") && window.mako) {
   const gib = 1024 ** 3
   const tidy = {
     at, remaining: 0, pending: 0,
+    choice: search.has("inbox") ? { thread: ids[0]!, allocatedBytes: 24 * 1024 ** 2, inbox: true } : undefined,
     threads: threads.map(({ threadId, title }, i) => ({
       thread: threadId, title, family: ids[i === 1 ? 0 : i]!, familyDone: true,
       familyTitle: i < 2 ? threads[0]!.title : title, done: true,
@@ -88,7 +90,7 @@ if (root)
     <TooltipProvider>
       <div className="min-h-screen bg-background p-6 text-foreground">
         <div className={search.has("narrow") ? "max-w-[320px]" : "max-w-[720px]"} data-fixture-storage>
-          <StorageSection />
+          {search.has("inbox") ? <TidyResults /> : <StorageSection />}
         </div>
       </div>
     </TooltipProvider>,

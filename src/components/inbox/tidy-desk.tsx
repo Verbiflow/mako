@@ -15,7 +15,9 @@ export function useLocalTidyStorage(inbox = false, run?: number) {
     if (!localScratchAvailable()) return
     let active = true
     void readStorage(false).then(({ tidy }) => {
-      if (active && tidy && (tidy.threads.length || tidy.caches.length)) setRead({ scope, report: inbox && !tidy.choice?.inbox ? { ...tidy, choice: undefined } : tidy })
+      if (!active) return
+      const report = tidy && (tidy.threads.length || tidy.caches.length) ? tidy : undefined
+      setRead({ scope, report: inbox && report && !report.choice?.inbox ? { ...report, choice: undefined } : report })
     }, () => undefined)
     return () => { active = false }
   }, [scope, inbox, run])

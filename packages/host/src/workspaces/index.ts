@@ -567,7 +567,7 @@ export function openWorkspaces(deps: WorkspacesDeps): Workspaces {
           kept = new Set((await owned.settings()).kept)
           working = new Set(deps.workingThreads?.())
           edges = store.edges()
-          return measuring.list()
+          return measuring.list(false)
         },
         measure: path => walks.cache(path),
         consumers: () => environments.cacheUsers(),

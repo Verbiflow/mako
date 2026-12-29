@@ -31,8 +31,12 @@ try {
   })
   let walks = 0, probes = 0
   const users = new Set([ids[0]!, ids[1]!])
+  let invalidate = false
   const review = new TidyStorageReview({
-    copies: async () => 4096,
+    copies: async () => {
+      if (invalidate) review.invalidate()
+      return 4096
+    },
     root, footprints: async () => footprints,
     measure: async folder => { walks++; return footprintWalk({ data: folder }, 100_000, undefined, true) },
     title: () => "Example", parent: id => children.has(id) ? parent : undefined,
@@ -63,10 +67,13 @@ try {
   assert.deepEqual(review.report?.choice, { thread: ids[0], allocatedBytes: 4096, inbox: false })
   review.invalidate()
   assert.equal(review.report?.choice, undefined)
+  invalidate = true
+  await review.review(() => true, true)
+  assert.equal(review.report?.choice, undefined, "an invalidation during verification cancels the choice")
   const start = performance.now()
   for (let i = 0; i < 100; i++) await review.refresh()
   assert.equal(walks, 2)
-  assert.equal(probes, 12 * 104)
+  assert.equal(probes, 12 * 105)
   console.log("600 cached Threads, 100 warm reviews, no recursive reads, ms", performance.now() - start)
 } finally {
   await rm(temp, { recursive: true, force: true })

@@ -89,7 +89,7 @@ export function TidyStorageList({ report }: { report: TidyStorage }) {
         <div className="border-t border-border py-2">
           <p className="text-ui font-medium text-foreground">Benchmark copies · {formatBytes(report.choice.allocatedBytes)} allocated</p>
           <p>{report.threads.find(row => row.thread === report.choice?.thread)?.title ?? report.threads.find(row => row.family === report.choice?.thread)?.familyTitle} · {report.choice.thread.slice(0, 8)} · Done</p>
-          <ScratchChoice thread={report.choice.thread} />
+          <ScratchChoice key={report.choice.thread} thread={report.choice.thread} />
         </div>
       ) : null}
       {report.caches.map(cache => (
