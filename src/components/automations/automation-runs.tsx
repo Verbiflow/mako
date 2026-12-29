@@ -3,7 +3,7 @@ import { accountOutputs } from "@/state/automation-outputs"
 import { outputHistory, type FileVersion } from "@/lib/automation-outputs"
 import { Action } from "@/components/ui/kit"
 import { RunResult } from "./run-result"
-import { previousResults, resultText } from "@/lib/automation-results"
+import { hasResult, previousResults } from "@/lib/automation-results"
 import { TidyResults } from "@/components/inbox/tidy-desk"
 import { memo, useEffect, useState } from "react"
 import { ChevronRightIcon, ExternalLinkIcon, GitPullRequestIcon, KeyRoundIcon } from "lucide-react"
@@ -37,16 +37,18 @@ export function AutomationRuns({ project, id, harness, definition }: { project: 
       setReading("failed")
     }
   }
+  const [failed, setFailed] = useState(false)
   const [resultsOnly, setResultsOnly] = useState(false)
-  const runs = useAutomations((state) => state.runs[runsKey(project, id)])
+  const recorded = useAutomations((state) => state.runs[runsKey(project, id)])
   useEffect(() => {
-    void automations.loadRuns(project, id)
+    void automations.loadRuns(project, id).then(ok => setFailed(!ok))
   }, [project, id])
-  if (!runs) return <Skeleton className="h-24 w-full" />
+  const runs = recorded ?? []
+  if (!recorded && !failed) return <Skeleton className="h-24 w-full" />
   const tidy = isUserAutomations(project) && id === "tidy-finished-work"
   const { byRun, other } = outputHistory(runs, account)
   const previous = previousResults(runs)
-  const results = runs.filter(run => resultText(run) || byRun.has(run.occurrence))
+  const results = runs.filter(run => hasResult(run) || byRun.has(run.occurrence))
   const visible = resultsOnly && results.length ? results : runs
   return (
     <>
@@ -65,19 +67,20 @@ export function AutomationRuns({ project, id, harness, definition }: { project: 
           </label>
         )}
       </div>
-      {!runs.length && !tidy && <p data-runs-empty className="text-ui text-faint">No runs recorded here yet.</p>}
+      {failed && <Action tone="quiet" size="xs" onClick={() => void automations.loadRuns(project, id).then(ok => setFailed(!ok))}>Retry loading runs</Action>}
+      {!failed && !runs.length && !tidy && <p data-runs-empty className="text-ui text-faint">No runs recorded here yet.</p>}
       {reading === "failed" && <p role="alert" className="text-label text-caution">Couldn’t check account files. Reconnect and try again.</p>}
       {reading === "loaded" && <p role="status" className="text-label text-faint">{account.length ? "Recent private files in your account (" + account.length + ")" : "No files returned by this account"}</p>}
       {other.length > 0 && (
-        <section className="flex flex-col gap-1 text-label">
-          <h3 className="font-medium">Account files without a run here</h3>
+        <details className="text-label" open={!runs.length}>
+          <summary className="cursor-pointer py-1 font-medium">Account files without a run here ({other.length})</summary>
           {other.map(([occurrence, files]) => (
             <div key={occurrence}>
               <span className="text-faint">{new Date(files[0]!.output.at).toLocaleString()}</span>
               <OutputFiles files={files} />
             </div>
           ))}
-        </section>
+        </details>
       )}
       <ol data-automation-runs={visible.length} className="-mx-2 flex flex-col">
         {foldSkips(visible).map((entry) => (
@@ -117,7 +120,7 @@ function RequestStatus({ request }: { request: NonNullable<AutomationRun["extern
 const RunRow = memo(function RunRow({ run, files, previous, harness, definition }: { files?: FileVersion[]; run: AutomationRun; previous?: AutomationRun; harness?: string; definition?: Pick<AutomationDefinition, "start"> }) {
   const [open, setOpen] = useState(false)
   const [review, setReview] = useState(false)
-  const result = resultText(run)
+  const result = hasResult(run)
   const status = runStatus(run)
   const line = runLine(run)
   // A run that ran here or in the cloud after its preferred place couldn't take it says so above its result.
@@ -125,7 +128,7 @@ const RunRow = memo(function RunRow({ run, files, previous, harness, definition 
   const checked = run.runWhen?.verdict === "run" ? runWhenWords(run) : undefined
   const eventUrl = run.cause.kind === "event" ? run.cause.url : undefined
   const thread = run.thread
-  const context = run.gate?.context !== undefined ? JSON.stringify(run.gate.context, null, 2) : undefined
+  const context = open && run.gate?.context !== undefined ? JSON.stringify(run.gate.context, null, 2) : undefined
   const details = Boolean(run.gate || run.thread?.branch || (!result && line && line.length > 90) || checked || eventUrl)
   return (
     <div data-run={run.occurrence} data-run-status={run.status} className="group/run flex flex-col">

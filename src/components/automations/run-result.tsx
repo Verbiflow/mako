@@ -13,13 +13,11 @@ function ThreadAccess({ conversation }: { conversation: string }) {
   const share = useShares(state => liveShareOf(state, conversation))
   const failed = useShares(state => state.listFailure !== null)
   const [checking, setChecking] = useState(true)
-  async function check() {
-    await threadShares.load()
-    setChecking(false)
-  }
-  useEffect(() => { void check() }, [])
+  useEffect(() => {
+    if (checking) void threadShares.load().then(() => setChecking(false))
+  }, [checking])
   if (checking) return <span>Checking Thread links…</span>
-  if (failed) return <button type="button" className="underline" onClick={() => { setChecking(true); void check() }}>Check Thread links again</button>
+  if (failed) return <button type="button" className="underline" onClick={() => setChecking(true)}>Check Thread links again</button>
   if (!share) return <span>No live link listed for this Thread</span>
   return <span className="text-caution">Live Thread · {audienceLine(share.audience)} can watch the conversation and its files</span>
 }

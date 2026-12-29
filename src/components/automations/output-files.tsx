@@ -1,6 +1,6 @@
 import { useState } from "react"
 import { Action } from "@/components/ui/kit"
-import { outputSource, type FileVersion } from "@/lib/automation-outputs"
+import { OUTPUT_PREVIEW_BYTES, outputSource, type FileVersion } from "@/lib/automation-outputs"
 import { downloadOutput, readOutput } from "@/state/automation-outputs"
 import { Changes } from "./run-result"
 
@@ -16,15 +16,19 @@ function OutputFile({ output, previous }: FileVersion) {
     setFailed(false)
     try {
       if (action === "download") return await downloadOutput(output)
-      const compare = action === "compare" && previous
-      if (compare && output.sha256 && output.sha256 === previous.sha256) {
+      const compare = action === "compare" ? previous : undefined
+      if (compare && output.sha256 && output.sha256 === compare.sha256) {
         setPreview({ kind: "note", text: "Identical files" })
         return
       }
-      const text = outputSource(await readOutput(output))
-      const before = compare && text !== undefined ? outputSource(await readOutput(previous)) : undefined
+      const large = (output.bytes ?? 0) > OUTPUT_PREVIEW_BYTES || (compare?.bytes ?? 0) > OUTPUT_PREVIEW_BYTES
+      const text = large ? undefined : outputSource(await readOutput(output))
+      const before = compare && text !== undefined ? outputSource(await readOutput(compare)) : undefined
       if (text !== undefined && (!compare || before !== undefined)) setPreview({ kind: "source", text, before })
-      else setPreview({ kind: "note", text: compare ? "Different files. Download each version to inspect it." : "Download to view this file. Preview supports small text files." })
+      else {
+        const sizes = compare?.bytes && output.bytes ? `v${compare.revision} · ${compare.bytes.toLocaleString()} bytes → v${revision} · ${output.bytes.toLocaleString()} bytes. ` : ""
+        setPreview({ kind: "note", text: sizes + "Download to inspect the file. Preview supports small text files." })
+      }
     } catch {
       setFailed(true)
     } finally {

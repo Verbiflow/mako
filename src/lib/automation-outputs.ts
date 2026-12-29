@@ -26,9 +26,11 @@ export function outputHistory(runs: readonly AutomationRun[], account: readonly 
   return { byRun, other }
 }
 
+export const OUTPUT_PREVIEW_BYTES = 128 * 1024
+
 /** Keep even active HTML as plain source. Bound both decoding work and the number of lines a diff can draw. */
 export function outputSource(bytes: Uint8Array): string | undefined {
-  if (bytes.length > 128 * 1024) return undefined
+  if (bytes.length > OUTPUT_PREVIEW_BYTES) return undefined
   try {
     const text = new TextDecoder("utf-8", { fatal: true }).decode(bytes)
     if (!text.includes("\0") && text.split("\n", 1001).length <= 1000) return text

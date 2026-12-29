@@ -226,14 +226,15 @@ function problemsOf(draft: Draft, taken: ReadonlySet<string>, notInCloud: (harne
     for (const issue of parsed.error.issues) {
       const [head, second, third] = issue.path
       const key =
-        head === "prompt" ? String(second ?? "objective")
+        head === undefined && draft.outputs.length ? "outputs"
+        : head === "prompt" ? String(second ?? "objective")
         : head === "triggers" && /^\d+$/.test(String(second)) ? `trigger:${String(second)}`
         : head === "start" && (second === "place" || second === "whenAway") ? "place"
         : head === "start" && second === "workspace" ? `workspace.${String(third ?? "branch")}`
         : head === "limits" ? `limits.${String(second)}`
         : head === "gate" ? (second === "timeoutS" ? "gate.timeout" : "gate")
         : String(head ?? "form")
-      if (!problems.has(key)) problems.set(key, issue.message)
+      if (!problems.has(key)) problems.set(key, head === "outputs" && second !== undefined ? "Give each file a label and a simple filename, such as report.txt." : issue.message)
     }
   }
   if (!draft.name.trim()) problems.set("name", "Give it a name.")
@@ -467,21 +468,6 @@ export function AutomationEditor({ route }: { route: EditRoute }) {
             <Labeled label={FORM_LABELS.output} hint="What its report says">
               <input aria-label="Output" className={cn(FIELD, "w-full")} placeholder="Each failure, its cause, and the pull request that fixes it" value={draft.output} onChange={(event) => set("output", event.target.value)} />
             </Labeled>
-            <div className="flex flex-col gap-2">
-              <div className="flex flex-wrap items-center justify-between gap-1">
-                <span className="text-label font-medium">Private account files</span>
-                {draft.outputs.length < 4 && <Action size="xs" tone="tonal" onClick={() => set("outputs", [...draft.outputs, { name: "", file: "" }])}>Add file</Action>}
-              </div>
-              {draft.outputs.length > 0 && <p className="text-label text-muted-foreground">Save these files from each new local Thread’s data folder to your account. Use filenames without folders, up to 4 MiB each. Set the away order to wait.</p>}
-              {draft.outputs.map((output, index) => (
-                <div key={index} className="flex items-center gap-1">
-                  <input className={cn(FIELD, "min-w-0 flex-1")} aria-label={`File label ${index + 1}`} placeholder="Weekly report" value={output.name} onChange={event => set("outputs", draft.outputs.map((item, i) => i === index ? { ...item, name: event.target.value } : item))} />
-                  <input className={cn(FIELD, "min-w-0 flex-1")} aria-label={`Filename ${index + 1}`} placeholder="report.txt" value={output.file} onChange={event => set("outputs", draft.outputs.map((item, i) => i === index ? { ...item, file: event.target.value } : item))} />
-                  <Action tone="quiet" size="xs" onClick={() => set("outputs", draft.outputs.filter((_, i) => i !== index))}>Remove</Action>
-                </div>
-              ))}
-              <Problem field="outputs" text={shownProblem("outputs")} />
-            </div>
           </Block>
 
           <Block title={FORM_SECTIONS.triggers} help="Any of these starts a run. Run now always works, whatever's here.">
@@ -539,6 +525,21 @@ export function AutomationEditor({ route }: { route: EditRoute }) {
               options={entriesOf(RESULT_WORDS).map(([value, words]) => ({ value, label: words.label, detail: words.detail }))}
             />
             {draft.result === "pull-request" && !draft.worktree ? <p className="text-label text-caution">A pull request needs a branch of its own: turn on “Its own worktree” above.</p> : null}
+            <div className="flex flex-col gap-2">
+              <div className="flex flex-wrap items-center justify-between gap-1">
+                <span className="text-label font-medium">Private account files</span>
+                {draft.outputs.length < 4 && <Action size="xs" tone="tonal" onClick={() => set("outputs", [...draft.outputs, { name: "", file: "" }])}>Add file</Action>}
+              </div>
+              {draft.outputs.length > 0 && <p className="text-label text-muted-foreground">Save these files from each new local Thread’s data folder to your account. Use filenames without folders, up to 4 MiB each. Set the away order to wait.</p>}
+              {draft.outputs.map((output, index) => (
+                <div key={index} className="flex items-center gap-1">
+                  <input className={cn(FIELD, "min-w-0 flex-1")} aria-label={`File label ${index + 1}`} placeholder="Weekly report" value={output.name} onChange={event => set("outputs", draft.outputs.map((item, i) => i === index ? { ...item, name: event.target.value } : item))} />
+                  <input className={cn(FIELD, "min-w-0 flex-1")} aria-label={`Filename ${index + 1}`} placeholder="report.txt" value={output.file} onChange={event => set("outputs", draft.outputs.map((item, i) => i === index ? { ...item, file: event.target.value } : item))} />
+                  <Action tone="quiet" size="xs" onClick={() => set("outputs", draft.outputs.filter((_, i) => i !== index))}>Remove</Action>
+                </div>
+              ))}
+              <Problem field="outputs" text={shownProblem("outputs")} />
+            </div>
           </Block>
 
           <Block title={FORM_SECTIONS.details} help="A gate: a cheap command run first in the project folder: exit 0 runs, exit 1 skips quietly, anything else fails. A JSON object it prints is the run's context; its key stops a repeat.">
