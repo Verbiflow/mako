@@ -88,6 +88,8 @@ try {
   })
   const automation = TIDY_FINISHED_WORK.id
   const view = (await scheduler.reading(USER_AUTOMATIONS)).automations[0]!
+  automationStore.notebooks.source = { account: () => assert.fail("Tidy has no notebook"), portable: async () => USER_AUTOMATIONS }
+  await assert.rejects(scheduler.notebook(USER_AUTOMATIONS, automation, view.fingerprint, "review"), /Review the automation/)
   assert.equal(view.local.enabled, false)
   assert.equal(wantsCloud(view.definition, true), false)
   await scheduler.setEnabled(USER_AUTOMATIONS, automation, true)

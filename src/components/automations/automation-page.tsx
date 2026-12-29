@@ -1,3 +1,4 @@
+import { AutomationNotebook } from "./automation-notebook"
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react"
 import { ArrowLeftIcon, CloudIcon, CopyIcon, PencilLineIcon, PlayIcon, Trash2Icon, TriangleAlertIcon } from "lucide-react"
 import { AutomationRuns } from "@/components/automations/automation-runs"
@@ -123,7 +124,7 @@ export function AutomationPage({ project, id }: { project: string; id: string })
             {isUserAutomations(project) ? (
               <p data-automation-page-yours className="text-label leading-relaxed text-muted-foreground">
                 {view.shipped
-                  ? "Mako ships this one and turns it on for you. It reads only what this device keeps and spends at most its token budget a run. Edit it and the edit is yours; turn it off and it stays off, on every device."
+                  ? "Mako ships this one and turns it on for you. It spends at most its token budget a run. Edit it and the edit is yours; turn it off and it stays off, on every device."
                   : "Yours alone: it isn't in any project's files, and its runs work in a Chats folder of their own."}
               </p>
             ) : (
@@ -132,6 +133,12 @@ export function AutomationPage({ project, id }: { project: string; id: string })
               </p>
             )}
           </Part>
+
+          {!(isUserAutomations(project) && id === "tidy-finished-work") && (
+            <Part title="Notebook">
+              <AutomationNotebook project={project} id={id} fingerprint={view.fingerprint} />
+            </Part>
+          )}
 
           <Part title="Runs" wide>
             <WeekLine week={view.week} />
