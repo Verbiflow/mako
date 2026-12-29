@@ -1,3 +1,4 @@
+import { projectSource } from "@/lib/project-source"
 import { ProjectQueueView } from "./project-queue"
 import { useState, type ReactNode } from "react"
 import { ChevronRightIcon, RefreshCwIcon } from "lucide-react"
@@ -16,10 +17,13 @@ export function ProjectRecord({ anchor, onThread, children, remote }: { remote?:
     : <span className="text-label text-faint">Former thread · {id.slice(0, 8)}</span>
   const finding = (id: string) => {
     const row = evidence.get(id)
-    return row && <div key={id} className="space-y-1 py-2">
+    if (!row) return null
+    const pointer = projectSource(row.source, row.revision, threads)
+    return <div key={id} className="space-y-1 py-2">
       <p>{row.summary}</p>
-      <p className="text-label text-muted-foreground">{row.source} · <code>{row.revision}</code>{row.path && <> · <code>{row.path}</code></>}</p>
-      {source(row.ownerThreadId)}
+      <p className="text-label text-muted-foreground">{pointer.label} · <code title={row.revision}>{row.revision.slice(0, 12)}</code>{row.path && <> · <code>{row.path}</code></>}</p>
+      {pointer.thread && <div>{source(pointer.thread)}</div>}
+      {pointer.thread !== row.ownerThreadId && <div className="text-label text-muted-foreground">Shared by {source(row.ownerThreadId)}</div>}
     </div>
   }
   const term = query.trim().toLowerCase()

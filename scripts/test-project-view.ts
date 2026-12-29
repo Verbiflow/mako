@@ -58,3 +58,19 @@ test("the queue explains a split failure once and keeps every commit inside disc
   assert.match(summary, /Alpha blending and Edge smoothing/)
   assert.doesNotMatch(summary, /Copy commit|[0-9a-f]{8}/)
 })
+
+test("structured evidence links only a current project member at the cited revision", async () => {
+  const { projectSource } = await import("../src/lib/project-source")
+  const thread = "e93c80dc-ce7f-4ef6-a3d7-de8cc908d6a2"
+  const members = new Map([[thread, "Render edges"]])
+  const revision = "a".repeat(64)
+  const pointer = { kind: "evidence", thread, project: "b".repeat(64), revision, artifact: "64de7c82-be14-46c0-96fd-fa96952bcc61" }
+  const source = JSON.stringify(pointer)
+  assert.deepEqual(projectSource(source, revision, members), { label: "Thread excerpt", thread })
+  assert.equal(projectSource(source, revision, new Map()).thread, undefined)
+  assert.equal(projectSource(source, "c".repeat(64), members).thread, undefined)
+  for (const invalid of ["{", JSON.stringify({ ...pointer, project: "other" }), JSON.stringify({ ...pointer, kind: "decision" })]) {
+    assert.deepEqual(projectSource(invalid, revision, members), { label: "Source unavailable" })
+  }
+  assert.equal(projectSource("Test output", revision, members).label, "Test output")
+})

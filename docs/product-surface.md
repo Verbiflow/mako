@@ -596,7 +596,9 @@ the page offers Back instead of guessing another folder.
 The title and section headings share the left gutter of the Inbox, Automations and Pull requests
 (`ListPage`). Requests come first. Project work uses the rail's Thread and Session identities.
 Opening a request takes the person to the original Thread, where its access controls still apply.
-A decision opens its source evidence and owner. Only the local desk reads saved project instructions
+A decision opens its source evidence and owner. A history pointer links to its Thread only
+when the revision matches the shared finding and the Thread is still in the project. Opening
+the Thread does not resolve the original excerpt. Only the local desk reads saved project instructions
 and lessons, excluding global and superseded memories. Project facts come from the selected
 Thread's host (`project-coordination.md`). Refresh, reconnect and returning to the page read
 again. A failed read keeps the mounted page's previous answer with a warning. Changing account
