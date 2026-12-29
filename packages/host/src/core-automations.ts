@@ -96,11 +96,11 @@ export function openAutomations({ native, runs, config, fixtureDesk, automations
     store: automationStore,
     machineHost: config.machineAgentFd !== undefined,
     ...(userAutomations && { user: userAutomations }),
-    tidyFinishedWork: async now => {
+    tidyFinishedWork: async (now, delivery) => {
       if (!tidy) return
       return reviewFinishedWork({
         candidates: () => tidy.candidates().filter(row => !automationStore.runByConversation(row.conversationId) && !apiRunOfConversation(row.conversationId)),
-        suggest: (target, reason) => !!tidy.suggest(target, TIDY_REASONS[reason]),
+        suggest: (target, reason) => !!tidy.suggest(target, TIDY_REASONS[reason], delivery),
         now,
         file: join(automationsFolder, "tidy-finished-work.json"),
         days: await sessionRetentionDays(workspaces.retention)(),
