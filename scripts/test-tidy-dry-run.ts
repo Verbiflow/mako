@@ -5,6 +5,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { DatabaseSync } from "node:sqlite"
 import { LiveJournal } from "@mako/host/conversations/live-journal"
+import { PrincipalIdSchema } from "@mako/host/contracts/thread-identity"
 import { ThreadStore } from "@mako/host/threads/store"
 import { auditSnapshot } from "./performance-audit-fixtures"
 import { dryRun } from "./lib/tidy-dry-run"
@@ -34,7 +35,7 @@ try {
   const snapshot = auditSnapshot(0)
   snapshot.session.id = id
   snapshot.session.status = "ready"
-  snapshot.requests.push({ id: requestId, text: "private prompt", status: "completed", attachments: [], createdAt: 2 })
+  snapshot.requests.push({ id: requestId, actor: { kind: "person", principal: PrincipalIdSchema.parse(randomUUID()) }, text: "private prompt", status: "completed", attachments: [], createdAt: 2 })
   snapshot.blocks.push({ type: "user", requestId, text: "private prompt" }, { type: "text", text: "private reply" })
   const journal = new LiveJournal(folder, id)
   journal.commit(snapshot)
@@ -47,6 +48,17 @@ try {
   assert.doesNotMatch(JSON.stringify(report), /private|fixture|prompt|reply/)
   assert.equal(dryRun(root, root, Date.now()).counts.recent, 1)
   const db = new DatabaseSync(file)
+  db.exec("PRAGMA journal_mode=WAL")
+  db.exec("UPDATE blocks SET value=json_set(value,'$.text','tests failed') WHERE id=1")
+  assert.equal(review().counts.unavailable, 1)
+  db.exec("PRAGMA wal_checkpoint(TRUNCATE)")
+  assert.equal(review().counts.blocked, 1)
+  db.exec("INSERT INTO blocks(id,value) VALUES(2,json_object('type','tool','text','private tool'))")
+  db.exec("PRAGMA wal_checkpoint(TRUNCATE)")
+  assert.equal(review().counts.incomplete, 1)
+  db.exec("INSERT INTO blocks(id,value) VALUES(3,json_object('type','text','text','final'))")
+  db.exec("PRAGMA wal_checkpoint(TRUNCATE)")
+  assert.equal(review().counts.uncertain, 1)
   db.exec("UPDATE requests SET value=json_set(value,'$.status','uncertain')")
   db.close()
   assert.equal(review().counts.unresolved, 1)

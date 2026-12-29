@@ -47,6 +47,15 @@ try {
   function decide(id: string, action: TidyReview["action"], op = randomUUID()) {
     return decisions.review(thread, { id, action }, op)
   }
+  const [heldCandidate] = decisions.candidates()
+  assert.ok(heldCandidate)
+  store.close()
+  store = new ThreadStore(path, { readOnly: true, now })
+  assert.deepEqual(decisions.candidates(), [])
+  assert.equal(decisions.suggest(heldCandidate, TIDY_REASONS[0]), undefined)
+  assert.throws(() => decide(randomUUID(), "approve"))
+  store.close()
+  store = new ThreadStore(path, { now })
   automation = true
   assert.deepEqual(decisions.candidates(), [])
   automation = false

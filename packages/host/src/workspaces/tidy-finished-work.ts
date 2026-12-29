@@ -11,6 +11,7 @@ import { costOf } from "../contracts/own-prices.js"
 import type { TokenCounts } from "../contracts/providers-acp.js"
 
 const HOUR = 3_600_000
+export const TIDY_EVIDENCE_BYTES = 7600
 const READ_LIMIT = 12
 const REVIEW_LIMIT = 4
 const Verdicts = z.lazy(() => z.object({ verdicts: z.array(z.enum(["answer", "verified", "keep"])).max(REVIEW_LIMIT) }).strict())
@@ -86,12 +87,21 @@ export function tidyReviewer(sources: ReviewSources) {
       const asks = held.requests.filter(request => !request.actor || request.actor.kind === "person")
       if (!asks.length || asks.some(request => request.attachments.length)) return null
       const requests = asks.map(request => (request.displayText ?? request.text).trim())
-      const latest = requests.at(-1)!
-      const objective = [held.goal?.objective, ...requests.slice(0, -1)].filter(Boolean).join("\n") || latest
-      const reply = sources.reply(conversationId, last.id)?.trim()
-      return reply ? { objective, latest, reply } : null
+      return tidyEvidence(requests, sources.reply(conversationId, last.id), held.goal?.objective)
     },
   })
+}
+
+export function tidyEvidence(requests: readonly string[], answer?: string, goal?: string): Evidence | null {
+  const latest = requests.at(-1)
+  const reply = answer?.trim()
+  if (latest === undefined || !reply) return null
+  const objective = [goal, ...requests.slice(0, -1)].filter(Boolean).join("\n") || latest
+  return { objective, latest, reply }
+}
+
+export function quietEnough(activity: number, cutoff: number): boolean {
+  return activity > 0 && activity <= cutoff
 }
 
 export function quietHours(days: number): number {
@@ -113,6 +123,14 @@ async function history(file: string) {
     return undefined
   })
   return History.parse(text === undefined ? { reviewed: [], calls: [] } : JSON.parse(text))
+}
+
+/** The same evidence boundary applies before any model call or local manual review. */
+export function localVerdict(evidence: Evidence | null) {
+  if (!evidence || !evidence.objective || !evidence.latest || !evidence.reply) return "incomplete"
+  if (/\b(?:waiting for (?:your|approval)|still blocked|could not verify|not yet complete|tests? failed)\b/i.test(evidence.reply)) return "blocked"
+  if (evidence.latest !== evidence.objective && /^(?:that fixed it|this is complete|everything works now|that answers my question)[.!]?$/i.test(evidence.latest)) return "confirmed"
+  return Buffer.byteLength(JSON.stringify(evidence)) <= TIDY_EVIDENCE_BYTES ? "uncertain" : "oversize"
 }
 
 function classify(reply: string, count: number) {
@@ -137,7 +155,7 @@ export async function reviewFinishedWork<T extends ReviewTarget>(input: ReviewIn
   }
   const calls = before.calls.filter(at => now - at < 24 * HOUR)
   const cutoff = now - quietHours(input.days) * HOUR
-  const targets = input.candidates().filter(row => row.activity > 0 && row.activity <= cutoff && previous(row) !== "checked")
+  const targets = input.candidates().filter(row => quietEnough(row.activity, cutoff) && previous(row) !== "checked")
   if (!targets.length) return
   // Give old work a turn even when new work becomes eligible faster than we can review it.
   targets.sort((a, b) => b.activity - a.activity || a.thread.localeCompare(b.thread))
@@ -183,12 +201,11 @@ export async function reviewFinishedWork<T extends ReviewTarget>(input: ReviewIn
       break
     }
     if (evidence === undefined) continue
-    if (!evidence || !evidence.objective || !evidence.latest || !evidence.reply ||
-      /\b(?:waiting for (?:your|approval)|still blocked|could not verify|not yet complete|tests? failed)\b/i.test(evidence.reply)) mark(row)
-    else if (evidence.latest !== evidence.objective && /^(?:that fixed it|this is complete|everything works now|that answers my question)[.!]?$/i.test(evidence.latest)) {
+    const result = localVerdict(evidence)
+    if (result === "confirmed") {
       mark(row)
       propose(row, 2)
-    } else if (Buffer.byteLength(JSON.stringify(evidence)) <= 7600) {
+    } else if (evidence && result === "uncertain") {
       batch.push({ target: row, evidence })
     } else mark(row)
   }
