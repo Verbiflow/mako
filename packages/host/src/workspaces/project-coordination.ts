@@ -20,7 +20,13 @@ export class ProjectCoordinationStore {
   queue?: (request: { projectId: string; owner: string | undefined }) => Promise<ProjectQueue | undefined>
   exchange?: (request: { projectId: string; threadId: string; owner: string; change?: ProjectChange }) => Promise<ProjectState | undefined>
 
-  constructor(private readonly file: string, private readonly source: CoordinationSource) {}
+  private readonly file: string
+  private readonly source: CoordinationSource
+
+  constructor(file: string, source: CoordinationSource) {
+    this.file = file
+    this.source = source
+  }
 
   read(threadId: string) {
     return this.access(threadId)
