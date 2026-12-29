@@ -14,8 +14,9 @@ interface Details {
 
 function protection(live: AcpConversation, proposal: TidyProposal): string | undefined {
   if (live.quietSince !== undefined) return "Device offline"
+  if (live.kind === "starting") return "Work in progress"
   if (live.copy || live.readRefusal) return "Waiting for the owner"
-  if (live.kind === "starting" || live.session.status === "running" || live.session.status === "starting" ||
+  if (live.session.status === "running" || live.session.status === "starting" ||
     live.waitingOn || live.waitingFor || busyFins(live.children) || live.permission || live.queued.length) return "Work in progress"
   if (live.session.status === "failed" || Math.max(live.promptedAt ?? 0, live.movedAt ?? 0) > proposal.activity)
     return "Activity changed"
