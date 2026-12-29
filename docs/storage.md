@@ -991,20 +991,20 @@ An active ancestor or a pending follow-up protects the group. A deep write may l
 ownership or that files can go. Missing, expired and invalidated readings wait for the next footprint
 pass. Settings can still inspect registered folders and historical Done Threads independently.
 
-The local review also lists closed Fins with cached worktree bytes, including IDs outside the 100
-detail rows. Choosing one and pressing **Preview checkout** runs Maintenance’s quiet-period and Git
+The local review lists project copies for closed Fins, including those outside the 100 detail rows.
+Search by Fin, parent Thread or project. Sizes come from the last measurement. **Check files** runs Maintenance’s quiet-period and Git
 inspection on that checkout and Done’s ownership, family, recovery and file checks. An open ancestor,
 unfinished sibling, pending action, offline owner, keep, ignored file or uncommitted work can block
 the preview. Related Threads contribute safety checks only. The scratch limit still applies to scratch.
 
-**Retire checkout** consumes a five-minute preview in the same local window. The host checks again,
+**Remove local copy** consumes a five-minute preview in the same local window. The host checks again,
 including a fetch, and compares the checkout identity, saved commits, receipts, owner generations,
 activity and allocation. A failed inspection before the claim keeps the checkout and asks the person to check access.
 A lost reply remains unconfirmed. A device-wide claim survives an interrupted removal. Unknown outcomes
 block another attempt. On the owning desktop, an interrupted checkout’s receipt and refreshed
 preview can show the recovery folder. The host checks the local restore record and the holding
 folder each time. A closed Fin with both a checkout registration and a matching restore record stays
-in the picker even if the move erased its measured footprint. A missing or redirected folder gives no location. The path stays out of the
+in the list even if the move erased its measured footprint. A missing or redirected folder gives no location. The path stays out of the
 stored receipt and shared Done previews. After successful retirement, a message can restore the checkout from the saved record and pinned commits.
 This action never changes status, scratch, shared caches or retention settings. Use the separate
 Tidy finished work suggestions to review Done decisions. No scheduled run requests checkout removal.

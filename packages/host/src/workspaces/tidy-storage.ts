@@ -12,7 +12,7 @@ interface Sources {
   position?: string
   footprints(): Promise<ThreadFootprint[]>
   measure(path: string): Promise<MeasuredFootprint>
-  reserved?(): ThreadId[]
+  registrations?(): Map<ThreadId, { project: string; name?: string; reserved: boolean }>
   closed(thread: ThreadId): boolean
   parent(thread: ThreadId): ThreadId | undefined
   copies(thread: ThreadId): Promise<number | undefined>
@@ -162,8 +162,18 @@ export class TidyStorageReview {
     if (sources.position) await publishFile(sources.position, String(this.#offset), { mode: 0o600 }).catch(() => undefined)
     const attention = needsReview(threads) ? this.report?.attention : undefined
     // Once a move starts, the original checkout can measure zero even while its hold needs review.
-    const measured = ranked.filter(item => item.closed && item.row.parts.worktree > 0).map(item => item.row.thread)
-    const checkouts = [...new Set([...measured, ...(sources.reserved?.() ?? []).filter(sources.closed)])]
+    const registrations = sources.registrations?.()
+    const copies = new Map<ThreadId, ThreadFootprint | undefined>()
+    for (const [id, info] of registrations ?? []) if (info.reserved && sources.closed(id)) copies.set(id, undefined)
+    for (const { row, closed } of ranked) if (closed && row.parts.worktree > 0) copies.set(row.thread, row)
+    const checkouts = Array.from(copies, ([thread, row]) => {
+      const info = registrations?.get(thread)
+      const parent = sources.parent(thread)
+      return {
+        thread, title: sources.title(thread) || info?.name, parent, parentTitle: parent && sources.title(parent),
+        project: info?.project, reserved: info?.reserved, bytes: row?.parts.worktree, partial: row?.partial,
+      }
+    })
     this.report = { at, threads, checkouts, caches, attention, checked: this.#offset, total: ranked.length, remaining: rows.length - threads.length, pending: names.length - caches.length }
   }
 }

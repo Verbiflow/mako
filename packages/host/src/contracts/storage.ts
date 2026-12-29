@@ -176,7 +176,16 @@ export interface TidyCache {
 
 export interface TidyStorage {
   /** Closed Fins with measured or partially retired checkouts, including those outside the detail page. Never a removal grant. */
-  checkouts?: string[]
+  checkouts?: {
+    thread: string
+    title?: string
+    parent?: string
+    parentTitle?: string
+    project?: string
+    bytes?: number
+    partial?: boolean
+    reserved?: boolean
+  }[]
   /** Informational only, even if a family has many closed Fins. */
   attention?: { inbox: boolean }
   checked?: number

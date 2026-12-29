@@ -11,6 +11,7 @@ export function localScratchAvailable(): boolean {
 interface Result {
   line: string
   recovery?: string
+  removed?: boolean
 }
 
 export interface StorageChoice extends Result {
@@ -60,6 +61,7 @@ export async function previewCheckout(thread: string): Promise<StorageChoice> {
           const receipt = await bridge.approveFinCheckout(thread, generation)
           if (receipt.state === "uncertain" && current() && receipt.recovery)
             return { line: receipt.reason, recovery: receipt.recovery }
+          if (receipt.state === "retired") return { line: "Local copy removed. Send the Fin a message to restore it.", removed: true }
           return { line: outcome(receipt) }
         } catch {
           return { line: unknown }

@@ -1,56 +1,41 @@
-import { useState } from "react"
+import { useId, useState } from "react"
 import type { TidyStorage } from "@mako/host/contracts/storage"
 import { IfCanReveal } from "@/components/ui/machine-gate"
 import { desktop } from "@/state/desktop"
 import { useThreadTitleLookup } from "@/state/thread-titles"
-import { Action, Select } from "@/components/ui/kit"
+import { Action, Field, ListCard, ListCardRow } from "@/components/ui/kit"
 import { formatAgo, formatBytes, plural } from "@/lib/format"
 import { localScratchAvailable, previewCheckout, previewScratch, type StorageChoice } from "@/state/done-scratch"
 
 export function ScratchChoice({ thread }: { thread: string }) {
-  return <Choice thread={thread} checkout={false} />
-}
-
-function Choice({ thread, checkout }: { thread: string; checkout: boolean }) {
   const [review, setReview] = useState<StorageChoice>()
   const [busy, setBusy] = useState(false)
   async function read() {
     setBusy(true)
-    setReview({ line: checkout ? "Checking the checkout…" : "Checking scratch…" })
-    setReview(await (checkout ? previewCheckout : previewScratch)(thread))
+    setReview({ line: "Checking scratch…" })
+    setReview(await previewScratch(thread))
     setBusy(false)
   }
   async function remove() {
     if (!review?.approve) return
     setBusy(true)
-    setReview({ line: checkout ? "Retiring the checkout…" : "Removing verified copies…" })
+    setReview({ line: "Removing verified copies…" })
     setReview(await review.approve())
     setBusy(false)
   }
   return (
     <div className="flex flex-wrap items-center gap-2 pt-2">
       <div role="status" className="min-w-0 basis-full text-label text-muted-foreground">
-        {checkout && review?.approve ? (
+        {review?.allocatedBytes ? (
           <p className="text-foreground">
-            Retire this Fin’s checkout on this device? {review.allocatedBytes != null ? `It occupies ${formatBytes(review.allocatedBytes)} allocated. ` : "Allocation unknown. "}
-            Commits, scratch, history and other checkouts stay. The Fin’s status won’t change.
-          </p>
-        ) : !checkout && review?.allocatedBytes ? (
-          <p className="text-foreground">
-            Remove only verified index benchmark copies ({formatBytes(review.allocatedBytes)} allocated)
+            Remove the verified search test files ({formatBytes(review.allocatedBytes)} allocated)
             from this Thread and its closed Fins on this device? Other files stay. This can’t be undone.
           </p>
         ) : null}
         {review?.line}
-        {review?.recovery ? <p className="mt-1 select-text wrap-anywhere text-foreground">{review.recovery}</p> : null}
       </div>
-      {review?.recovery ? (
-        <IfCanReveal>
-          <Action tone="tonal" size="xs" onClick={() => { if (review.recovery) void desktop.showInFolder(review.recovery) }}>Show recovery folder</Action>
-        </IfCanReveal>
-      ) : null}
-      <Action tone="tonal" size="xs" disabled={busy} onClick={read}>{review ? "Refresh" : checkout ? "Preview checkout" : "Preview copies"}</Action>
-      {review?.approve ? <Action tone="danger" size="xs" onClick={remove}>{checkout ? "Retire checkout" : "Remove copies"}</Action> : null}
+      <Action tone="tonal" size="xs" disabled={busy} onClick={read}>{review ? "Refresh" : "Preview copies"}</Action>
+      {review?.approve ? <Action tone="danger" size="xs" onClick={remove}>Remove copies</Action> : null}
     </div>
   )
 }
@@ -61,22 +46,98 @@ function basis(row: Pick<Row, "lengths" | "measuredAt" | "partial">) {
   return [row.lengths ? "Logical" : "Allocated", row.partial && "partial", formatAgo(row.measuredAt)].filter(Boolean).join(" · ")
 }
 
-function FinCheckouts({ report }: { report: TidyStorage }) {
-  const [selected, select] = useState("")
-  const title = useThreadTitleLookup()
-  const ids = report.checkouts ?? []
-  const rows = new Map(report.threads.map(row => [row.thread, row]))
-  const thread = ids.includes(selected) ? selected : ""
-  if (!ids.length) return null
+type Copy = NonNullable<TidyStorage["checkouts"]>[number]
+
+function CopyRow({ copy, title, context }: { copy: Copy; title: string; context: string }) {
+  const [review, setReview] = useState<StorageChoice>()
+  const [busy, setBusy] = useState(false)
+  async function check() {
+    setBusy(true)
+    setReview({ line: "Checking files and activity…" })
+    setReview(await previewCheckout(copy.thread))
+    setBusy(false)
+  }
+  async function remove() {
+    if (!review?.approve) return
+    setBusy(true)
+    setReview({ line: "Removing this copy…" })
+    setReview(await review.approve())
+    setBusy(false)
+  }
+  const label = useId()
+  const folder = review?.recovery
+  const size = review?.allocatedBytes ?? copy.bytes
   return (
-    <div className="border-t border-border py-2">
-      <p className="text-ui font-medium text-foreground">Review one checkout · {plural(ids.length, "closed Fin")}</p>
-      <p className="mb-2">Choose a Fin to check its files, activity and owner. Open ancestors and pending follow-ups can keep a checkout here.</p>
-      <Select aria-label="Closed Fin on this device" className="w-full min-w-0" value={thread} onChange={event => select(event.target.value)}>
-        <option value="">Choose a closed Fin</option>
-        {ids.map(id => <option key={id} value={id}>{title(id) || rows.get(id)?.title || "Fin"} · {id.slice(0, 8)}</option>)}
-      </Select>
-      {thread ? <Choice key={thread} thread={thread} checkout /> : null}
+    <ListCardRow className="min-w-0 wrap-anywhere">
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+        <div className="min-w-0 flex-1 basis-56">
+          <p id={label} className="text-ui font-medium text-foreground">{title}</p>
+          <p className="mt-0.5">{context}</p>
+          {!review?.removed && <p className="mt-1 tabular-nums">
+            {size ? `${formatBytes(size)} on disk${copy.partial && !review?.allocatedBytes ? " (partial)" : ""}` : "Size unknown"}
+            {!review && (copy.reserved ? " · Check for interrupted cleanup" : " · Not checked")}
+          </p>}
+        </div>
+        {!review?.removed && !folder && (
+          <Action tone="tonal" size="xs" aria-describedby={label} aria-disabled={busy} onClick={() => {
+            if (busy) return
+            if (review?.approve) setReview(undefined)
+            else void check()
+          }}>{review?.approve ? "Cancel" : review ? "Check again" : "Check files"}</Action>
+        )}
+      </div>
+      <div role="status" className="select-text text-ui text-foreground">
+        {folder ? (
+          <div className="mt-3">
+            <p className="font-medium">Cleanup may be incomplete</p>
+            <p className="mt-1">Check the recovery folder for files you need. Copy them somewhere safe before making changes.</p>
+            <IfCanReveal>
+              <Action className="mt-2" tone="tonal" size="xs" onClick={() => void desktop.showInFolder(folder)}>Show recovery folder</Action>
+            </IfCanReveal>
+            <details className="mt-2 text-label text-muted-foreground">
+              <summary className="cursor-pointer">Folder location</summary>
+              <p className="mt-1">{folder}</p>
+            </details>
+          </div>
+        ) : review?.approve ? (
+          <div className="mt-3">
+            <p className="font-medium">Remove this local copy?</p>
+            <p className="mt-1">The files match the saved commits. Your commits, conversation, separate scratch folder and other project copies stay. Send this Fin a message to restore the project files.</p>
+            <div className="mt-2 flex flex-wrap gap-2">
+              <Action size="xs" tone="danger" aria-describedby={label} onClick={remove}>Remove local copy</Action>
+            </div>
+          </div>
+        ) : review && <p className="mt-2">{review.line}</p>}
+      </div>
+    </ListCardRow>
+  )
+}
+
+function FinCheckouts({ report }: { report: TidyStorage }) {
+  const [query, setQuery] = useState("")
+  const [limit, setLimit] = useState(6)
+  const lookup = useThreadTitleLookup()
+  const copies = report.checkouts ?? []
+  if (!copies.length) return null
+  const term = query.trim().toLowerCase()
+  const matches = copies.map(copy => {
+    const title = lookup(copy.thread) || copy.title || "Untitled Fin"
+    const parent = lookup(copy.parent) || copy.parentTitle
+    const context = [copy.project, parent].filter(Boolean).join(" · ") || "Parent Thread unavailable"
+    return { copy, title, context }
+  }).filter(row => !term || `${row.title} ${row.context}`.toLowerCase().includes(term))
+  return (
+    <div className="mb-4">
+      <h4 className="text-ui font-medium text-foreground">Project copies on this device</h4>
+      <p className="mb-3 mt-1">Each closed Fin below used its own copy of the project. Check its files before deciding what to remove. Sizes are estimates.</p>
+      <Field type="search" aria-label="Search project copies" placeholder="Search by Fin, Thread or project" className="w-full" value={query}
+        onChange={event => { setQuery(event.target.value); setLimit(6) }} />
+      <p className="my-2" role="status">{term ? `${matches.length} of ${copies.length} copies` : plural(copies.length, "local copy", "local copies")}</p>
+      <ListCard className="divide-y divide-border">
+        {matches.slice(0, limit).map(row => <CopyRow key={row.copy.thread} {...row} />)}
+      </ListCard>
+      {!matches.length && <Action size="xs" onClick={() => setQuery("")}>Clear search</Action>}
+      {limit < matches.length && <Action className="mt-2" size="xs" onClick={() => setLimit(limit + 12)}>Show more copies</Action>}
     </div>
   )
 }
@@ -88,22 +149,22 @@ function Family({ rows, offered }: { rows: Row[]; offered?: string }) {
   return (
     <details className="border-t border-border py-2">
       <summary className="cursor-pointer text-ui font-medium wrap-anywhere">
-        <span className="float-right ml-2 tabular-nums">{formatBytes(bytes)} cached</span>
-        {first.familyTitle || (first.family === first.thread && first.title) || `Thread ${first.family.slice(0, 8)}`}
+        <span className="float-right ml-2 tabular-nums">{formatBytes(bytes)} estimated</span>
+        {first.familyTitle || (first.family === first.thread && first.title) || "Untitled Thread"}
         <span className="ml-1 text-label font-normal text-muted-foreground">· {plural(count, "Thread")}{first.familyDone ? " · Done" : ""}</span>
       </summary>
       {first.closedFins ? <p className="pt-1 text-label text-muted-foreground">{plural(first.closedFins, "closed Fin")}. Closing a Fin doesn’t release its files.</p> : null}
-      {count > 32 ? <p className="pt-1 text-label text-muted-foreground">Scratch stays together above the 32-Thread limit. Review closed Fins’ checkouts individually.</p> : null}
+      {count > 32 ? <p className="pt-1 text-label text-muted-foreground">This group is too large to check temporary files together. You can still check individual project copies above.</p> : null}
       {rows.length < count ? <p className="pt-1 text-label text-muted-foreground">Showing {rows.length} of {count} measured members.</p> : null}
       {count <= 32 && first.family !== offered && first.familyDone && !rows.some(row => row.thread === first.family) && localScratchAvailable()
         ? <ScratchChoice thread={first.family} /> : null}
       {rows.map(row => (
         <div key={row.thread} className="mt-2 border-l border-border pl-3 text-label wrap-anywhere text-muted-foreground">
-          <p className="text-foreground">{row.title || "Untitled Thread"} · {row.thread.slice(0, 8)}{row.closed ? " · Closed Fin" : row.family !== row.thread ? " · Fin" : ""}{row.done ? " · Done" : ""}</p>
+          <p className="text-foreground">{row.title || "Untitled Thread"}{row.closed ? " · Closed Fin" : row.family !== row.thread ? " · Fin" : ""}{row.done ? " · Done" : ""}</p>
           <p>{[
-            row.parts.scratch > 0 && `Scratch ${formatBytes(row.parts.scratch)}`,
+            row.parts.scratch > 0 && `Temporary files ${formatBytes(row.parts.scratch)}`,
             row.parts.data > 0 && `Retained data ${formatBytes(row.parts.data)}`,
-            row.parts.worktree > 0 && `Worktree ${formatBytes(row.parts.worktree)}`,
+            row.parts.worktree > 0 && `Project copy ${formatBytes(row.parts.worktree)}`,
           ].filter(Boolean).join(" · ")}</p>
           <p>{basis(row)}</p>
           <p>Keep · {row.hold ?? "Outputs, history and unverified files stay."}</p>
@@ -125,30 +186,31 @@ export function TidyStorageList({ report }: { report: TidyStorage }) {
   if (!families.size && !report.caches.length && !report.checkouts?.length) return null
   return (
     <section data-tidy-storage className="mb-4 min-w-0 text-label text-muted-foreground">
-      <h4 className="text-ui font-medium text-foreground">Local storage by Thread</h4>
-      <p className="mb-2 mt-1">Cached estimates can include shared blocks. Review checkouts and benchmark copies separately. For work that needs Done, review suggestions in Tidy finished work. Review Rewind separately in Maintenance.</p>
-      {report.total ? <p className="mb-2">Review position {report.checked} of {report.total}. Each pass checks up to 12 members. Cached sizes may be stale and don’t predict savings.</p> : null}
       {localScratchAvailable() ? <FinCheckouts key={report.at} report={report} /> : null}
       {report.choice ? (
         <div className="border-t border-border py-2">
-          <p className="text-ui font-medium text-foreground">Benchmark copies · {formatBytes(report.choice.allocatedBytes)} allocated</p>
-          <p>{report.threads.find(row => row.thread === report.choice?.thread)?.title ?? report.threads.find(row => row.family === report.choice?.thread)?.familyTitle} · {report.choice.thread.slice(0, 8)} · Done</p>
+          <p className="text-ui font-medium text-foreground">Search test files · {formatBytes(report.choice.allocatedBytes)} allocated</p>
+          <p>{report.threads.find(row => row.thread === report.choice?.thread)?.title ?? report.threads.find(row => row.family === report.choice?.thread)?.familyTitle} · Done</p>
           <ScratchChoice key={report.choice.thread} thread={report.choice.thread} />
         </div>
       ) : null}
-      {report.caches.map(cache => (
-        <div key={cache.name} className="border-t border-border py-2 wrap-anywhere">
-          <p className="text-ui font-medium text-foreground"><span className="float-right ml-2 tabular-nums">{formatBytes(cache.bytes)}</span>{cache.name} · Build cache</p>
-          <p>{basis(cache)}{cache.incremental ? ` · Includes ${formatBytes(cache.incremental)} Rust incremental` : ""}</p>
-          <p>Keep · {cache.consumers ? `Used by at least ${plural(cache.consumers, "Thread")}.` : "No confirmed owner."} Other builds may depend on it.</p>
+      <details className="border-t border-border pt-2">
+        <summary className="cursor-pointer text-ui font-medium text-foreground">Storage by Thread and shared build files</summary>
+        <p className="my-2">These estimates can include shared files. Removing a copy may free less space.</p>
+        {report.caches.map(cache => (
+          <div key={cache.name} className="border-t border-border py-2 wrap-anywhere">
+            <p className="text-ui font-medium text-foreground"><span className="float-right ml-2 tabular-nums">{formatBytes(cache.bytes)}</span>{cache.name} · Build cache</p>
+            <p>{basis(cache)}{cache.incremental ? ` · Includes ${formatBytes(cache.incremental)} Rust incremental` : ""}</p>
+            <p>Keep · {cache.consumers ? `Used by at least ${plural(cache.consumers, "Thread")}.` : "No confirmed owner."} Other builds may depend on it.</p>
+          </div>
+        ))}
+        {report.pending ? <p>{plural(report.pending, "cache")} awaiting measurement.</p> : null}
+        <div className="text-foreground">
+          {[...families].slice(0, limit).map(([id, rows]) => <Family key={id} rows={rows} offered={report.choice?.thread} />)}
         </div>
-      ))}
-      {report.pending ? <p>{plural(report.pending, "cache")} awaiting measurement.</p> : null}
-      <div className="text-foreground">
-        {[...families].slice(0, limit).map(([id, rows]) => <Family key={id} rows={rows} offered={report.choice?.thread} />)}
-      </div>
-      {limit < families.size ? <Action size="xs" onClick={() => setLimit(limit + 8)}>Show more families</Action> : null}
-      {report.remaining ? <p>{plural(report.remaining, "Thread")} outside this detail view. Family estimates include all measured members.</p> : null}
+        {limit < families.size ? <Action size="xs" onClick={() => setLimit(limit + 8)}>Show more Threads</Action> : null}
+        {report.remaining ? <p>{plural(report.remaining, "Thread")} outside this detail view. Family estimates include all measured members.</p> : null}
+      </details>
     </section>
   )
 }

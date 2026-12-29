@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react"
-import { ListCard, ListCardRow, Select } from "@/components/ui/kit"
+import { Action, Field, ListCard, ListCardRow } from "@/components/ui/kit"
 import { ScratchChoice } from "@/components/tidy-storage"
 import { localScratchAvailable } from "@/state/done-scratch"
 import { usePreferenceScope } from "@/state/preference"
@@ -13,7 +13,8 @@ export function DoneScratchReview() {
 }
 
 function LocalDoneThreads() {
-  const [selected, select] = useState("")
+  const [query, search] = useState("")
+  const [limit, setLimit] = useState(6)
   const marks = useThreadMarks(state => state.byThread)
   const refs = useThreads(state => state.threads)
   const title = useThreadTitleLookup()
@@ -28,20 +29,23 @@ function LocalDoneThreads() {
     return Array.from(names)
   }, [marks, refs, title])
   if (!rows.length) return null
-  const thread = rows.find(([id]) => id === selected)?.[0]
-  const mark = thread && marks[thread]
+  const matches = rows.filter(([, name]) => name.toLowerCase().includes(query.trim().toLowerCase()))
   return (
-    <section data-done-scratch>
-      <h3 className="pb-2 text-ui font-medium">Benchmark copies in Done Threads</h3>
-      <ListCard>
-        <ListCardRow>
-          <Select className="w-full min-w-0" aria-label="Done Thread on this device" value={thread ?? ""} onChange={event => select(event.target.value)}>
-            <option value="">Choose a Done Thread on this device</option>
-            {rows.map(([id, name]) => <option key={id} value={id}>{name} · {id.slice(0, 8)}</option>)}
-          </Select>
-          {thread && mark ? <ScratchChoice key={JSON.stringify([thread, mark.statusAt, mark.by, mark.doneRequest])} thread={thread} /> : null}
-        </ListCardRow>
+    <details data-done-scratch>
+      <summary className="cursor-pointer pb-2 text-ui font-medium">Test files in Done Threads</summary>
+      <p className="mb-2 text-label text-muted-foreground">Check for temporary copies Mako created to measure search speed. Other files stay.</p>
+      <Field className="mb-2 w-full" type="search" aria-label="Search Done Threads" placeholder="Search Done Threads" value={query}
+        onChange={event => { search(event.target.value); setLimit(6) }} />
+      <ListCard className="divide-y divide-border">
+        {matches.slice(0, limit).map(([thread, name]) => (
+          <ListCardRow key={thread} className="wrap-anywhere text-ui">
+            {name}
+            <ScratchChoice key={JSON.stringify(marks[thread])} thread={thread} />
+          </ListCardRow>
+        ))}
       </ListCard>
-    </section>
+      {!matches.length && <p className="text-label text-muted-foreground">No matching Threads</p>}
+      {matches.length > limit && <Action size="xs" onClick={() => setLimit(limit + 12)}>Show more Threads</Action>}
+    </details>
   )
 }

@@ -79,7 +79,7 @@ try {
   const seen = new Set<string>()
   const families = ids.slice(550, 553)
   const mixed = (reserved: typeof ids = []) => new TidyStorageReview({
-    reserved: () => reserved,
+    registrations: () => new Map(reserved.map(id => [id, { project: "Calendar", reserved: true }])),
     root: join(temp, "absent"), position: join(temp, "cursor"),
     footprints: async () => footprints.slice(0, 532).map(row => ({ ...row, parts: { scratch: 0, data: 0, worktree: row.bytes } })),
     parent: id => {
@@ -101,8 +101,8 @@ try {
   assert.equal(large?.attention?.inbox, true)
   assert.equal(large?.choice, undefined)
   assert.equal(large?.checkouts?.length, 531)
-  assert.equal(large?.checkouts?.includes(ids[1]!), false)
-  assert.ok(large?.checkouts?.includes(ids[531]!))
+  assert.equal(large?.checkouts?.some(row => row.thread === ids[1]), false)
+  assert.ok(large?.checkouts?.some(row => row.thread === ids[531] && row.parentTitle === "Mixed family" && row.bytes === 1024 ** 3))
   assert.equal(large?.threads.length, 100)
   assert.equal(seen.size, 12)
   for (let i = 1; i < 45; i++) await mixed().refresh()
@@ -110,7 +110,10 @@ try {
   const interrupted = mixed([ids[0]!, ids[1]!, ids[532]!])
   await interrupted.refresh()
   assert.equal(interrupted.report?.checkouts?.length, 532)
-  assert.equal(interrupted.report?.checkouts?.at(-1), ids[532], "a reserved checkout stays reviewable after its measurement disappears")
+  const missing = interrupted.report?.checkouts?.find(row => row.thread === ids[532])
+  assert.equal(missing?.project, "Calendar")
+  assert.equal(missing?.reserved, true)
+  assert.equal(missing?.bytes, undefined, "an interrupted move has no current measurement")
 } finally {
   await rm(temp, { recursive: true, force: true })
 }

@@ -581,9 +581,12 @@ export function openWorkspaces(deps: WorkspacesDeps): Workspaces {
           const item = await done?.previewScratch(thread)
           return item?.generation ? item.allocatedBytes ?? undefined : undefined
         },
-        reserved: () => {
+        registrations: () => {
           const saved = new Map(store.retiredWorktrees().map(row => [row.path, row.thread]))
-          return store.worktrees().filter(row => saved.get(worktreeCheckout(row)) === row.thread).map(row => row.thread)
+          return new Map(store.worktrees().map(row => [row.thread, {
+            project: basename(row.project), name: edges.of(row.thread)?.name,
+            reserved: saved.get(worktreeCheckout(row)) === row.thread,
+          }]))
         },
         parent: thread => edges.of(thread)?.parent,
         closed: thread => closedFinished(edges.of(thread)),

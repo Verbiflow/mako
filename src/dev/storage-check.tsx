@@ -19,11 +19,12 @@ document.documentElement.classList.toggle("light", search.get("theme") !== "dark
 installMockBridge()
 // ?scratch exercises the one-time choice with a mock bridge and no filesystem.
 if (search.has("scratch") && window.mako) {
-  const threads = ["Index copy timing", "Protected scratch", search.has("large") ? "Finished comparison" : "Interrupted cleanup"].map((title, i) => ({
+  const large = search.has("large")
+  const threads = [large ? "Prepare the calendar release" : "Measure search speed", "Fix duplicate reminder emails", "Test calendar sync across time zones"].map((title, i) => ({
     title, threadId: crypto.randomUUID(), path: `fixture-${i}`, nativeId: String(i), harness: "fixture",
   }))
   threadsStore.set({ threads })
-  applyThreadMarks(threads.map(({ threadId }) => ({ thread: threadId, status: "done", by: "pull", statusAt: 1, unreadAt: null })))
+  if (!large) applyThreadMarks(threads.map(({ threadId }) => ({ thread: threadId, status: "done", by: "pull", statusAt: 1, unreadAt: null })))
   const generation = "a".repeat(64)
   const held = { eligible: false, allocatedBytes: null, reason: "A .keep file protects this scratch." }
   const retired = { state: "retired", reason: "Verified benchmark copies were removed.", at: 1, allocatedBytes: 24 * 1024 ** 2, freeBefore: 48 * 1024 ** 3, freeAfter: 48 * 1024 ** 3 } as const
@@ -33,15 +34,20 @@ if (search.has("scratch") && window.mako) {
   const ids = threads.map(({ threadId }) => threadId)
   const at = Date.now() - 600_000
   const gib = 1024 ** 3
-  const large = search.has("large")
+  const checkouts = Array.from({ length: 280 }, (_, i) => ({
+    thread: ids[i + 1] ?? crypto.randomUUID(),
+    title: threads[i + 1]?.title ?? (i === 2 ? "Check that recurring events keep the correct start time when a team member changes their home time zone during daylight saving time" : `Verify calendar import for team ${i + 1}`),
+    parent: ids[0], parentTitle: threads[0]!.title, project: "Calendar",
+    bytes: i === 2 ? undefined : Math.round(2.5 * gib / (i + 1)),
+  }))
   const tidy = {
     at, remaining: 0, pending: 0,
-    ...(large && { checkouts: [ids[1]!, ids[2]!], attention: { inbox: true }, checked: 24, total: 340 }),
+    ...(large && { checkouts, attention: { inbox: true }, checked: 24, total: 340 }),
     choice: !large && search.has("inbox") ? { thread: ids[0]!, allocatedBytes: 24 * 1024 ** 2, inbox: true } : undefined,
     threads: threads.map(({ threadId, title }, i) => ({
       thread: threadId, title, family: ids[i === 1 || large ? 0 : i]!, familyDone: !large,
       ...(large && { familyMembers: 300, closedFins: 280, familyBytes: 120 * gib, closed: i > 0 }),
-      familyTitle: i < 2 ? threads[0]!.title : title, done: !large,
+      familyTitle: large || i < 2 ? threads[0]!.title : title, done: !large,
       hold: i === 1 ? "Protected by .keep." : large ? "Files changed or are missing. The previous size needs a new measurement." : undefined,
       parts: { scratch: (3 - i) * gib, data: gib / 2, worktree: gib }, measuredAt: at, bytes: (4.5 - i) * gib,
     })),
@@ -56,9 +62,9 @@ if (search.has("scratch") && window.mako) {
     recovery: "/Users/someone/worktrees/project/.mako-retiring-0123456789abcdef01234567",
   } : undefined
   window.mako.previewFinCheckout = async thread => {
-    if (thread !== ids[2]) return { thread, ...held, reason: "A .keep file protects this Thread." }
+    if (thread !== ids[2]) return { thread, ...held, reason: "This copy is protected by a .keep file. Mako will leave it here." }
     if (retiredFin) return { thread, ...held, reason: "No managed checkout here.", ...interruption }
-    return { thread, eligible: true, generation, allocatedBytes: gib, reason: "The checkout matches its saved commits. A new message restores it." }
+    return { thread, eligible: true, generation, allocatedBytes: checkouts[1]!.bytes, reason: "The checkout matches its saved commits. A new message restores it." }
   }
   window.mako.approveFinCheckout = async (thread, version) => {
     if (thread !== ids[2] || version !== generation || retiredFin) throw new Error("Preview changed")
