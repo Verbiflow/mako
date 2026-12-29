@@ -591,9 +591,10 @@ async function waitTimesOut(): Promise<void> {
 
 /** An Apex still at work on a step-steer harness: the result it waited for is never steered in; a background child's report is. */
 /** A busy apex whose harness refuses the steer: the report isn't lost, it starts the Apex's next turn. */
-async function refusedSteer(): Promise<void> {
+async function refusedSteer(unknown = false): Promise<void> {
   let child = ""
-  const w = new AgentsWorld({ root: join(root, "refused-steer"), refuseSteers: true, script: async (turn) => {
+  const w = new AgentsWorld({ root: join(root, unknown ? "uncertain-steer" : "refused-steer"), ...(!unknown && { refuseSteers: true }),
+    heard: message => { if (unknown && message.kind === "steer") throw new Error("Lost acknowledgement") }, script: async (turn) => {
     if (turn.text === "go") {
       started(await turn.world.agents.start(turn.caller, { brief: { objective: "Run lint" }, harness: "codex", name: "lint", clientKey: "l", cwd: turn.world.root }))
       await turn.world.hold(turn.conversation)
@@ -612,6 +613,22 @@ async function refusedSteer(): Promise<void> {
     await until("the child's report", () => child !== "" && w.store.reportsOf(w.store.edges().all[0]!.child, 0).length === 1)
     await delay(WAKE_COALESCE_MS + 500)
     assert.equal(wakesOf(w, apex.conversation).length, 0, "no turn starts while the Apex's runs")
+    if (unknown) {
+      assert.equal(w.live.snapshot(apex.conversation)?.control?.actions?.at(-1)?.state.kind, "uncertain")
+      assert.equal(w.agents.wakes.pending(), 0, "an unknown steer must never create a fallback digest")
+      w.release(apex.conversation)
+      await w.settle()
+      assert.equal(wakesOf(w, apex.conversation).length, 0)
+      assert.equal(w.steers.filter(item => item.text.includes("Which lint config?")).length, 1)
+      assert.equal(w.store.undeliveredReports().length, 0)
+      await w.restart()
+      await w.settle()
+      assert.equal(wakesOf(w, apex.conversation).length, 0)
+      assert.equal(w.store.undeliveredReports().length, 0)
+      const read = await w.agents.read(apex.caller, { child: "lint" })
+      assert.ok("pending" in read && read.pending?.asks.some(ask => ask.question === "Which lint config?"))
+      return
+    }
     assert.equal(w.agents.wakes.pending(), 1, "the refused digest still waits")
     const held = w.live.snapshot(apex.conversation)?.control?.actions ?? []
     assert.equal(held.at(-1)?.state.kind, "not-accepted", "the harness refused it")
@@ -802,6 +819,7 @@ try {
   await waitTimesOut()
   await waitNeverSteers()
   await refusedSteer()
+  await refusedSteer(true)
   await waitOnApproval()
   await sixHarnesses()
   await waitAcrossRestart()

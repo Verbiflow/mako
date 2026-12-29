@@ -1,3 +1,4 @@
+import { AdmissionRefusedError } from "../contracts/host-connection.js"
 import { hostLog, hostWarn } from "../base/host-log.js"
 import { baseStanding, branchSince, checkoutSince } from "../base/checkout-since.js"
 import { WAIT_LIMIT_MS, type AgentMoved } from "../contracts/agent-tools.js"
@@ -184,19 +185,19 @@ export class FinDeliveries {
     return this.digestSteers.has(id)
   }
 
-  steer(conversation: string, id: string, text: string): Promise<boolean> | false {
+  steer(conversation: string, id: string, text: string): Promise<boolean | "unknown"> | false {
     const running = this.deps.live.held(conversation)?.requests.find((request) => request.status === "dispatching")
     if (!running) return false
     this.digestSteers.add(id)
     return this.deps.live.act(conversation, { kind: "steer", id, requestId: running.id, text, attachments: [] }, "native").then(
       (action) => {
-        const took = action.state.kind === "accepted" || action.state.kind === "completed"
-        if (!took) hostWarn("agents", "a digest wasn't taken by the running turn", { conversation, state: action.state.kind })
-        return took
+        if (action.state.kind === "accepted" || action.state.kind === "completed") return true
+        if (action.state.kind === "not-accepted") return false
+        return "unknown" as const
       },
       (error) => {
-        hostWarn("agents", "a digest could not join the running turn", { conversation, error: errorMessage({ error }) })
-        return false
+        hostWarn("agents", "a digest steer did not confirm delivery", { conversation, error: errorMessage({ error }) })
+        return error instanceof AdmissionRefusedError ? false : "unknown" as const
       }).finally(() => this.digestSteers.delete(id))
   }
 

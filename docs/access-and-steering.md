@@ -769,7 +769,9 @@ still settle the lead's reminder. Peer replies and placed sends have no such loc
 While a steer awaits confirmation, the send returns `queued` with `continuity: "pending"`.
 The action owns the saved row. Acceptance consumes it once. A confirmed refusal restores
 its original queue position and the receipt shows `fallback: "queue"` even after dispatch.
-An unknown outcome is never a reason to repeat a message.
+An unknown outcome is never a reason to repeat a message. This also applies when the
+lead receives a question by steer. An unconfirmed steer closes the report outbox without
+queuing a second digest. The question remains open in `agents_read` until answered.
 
 ### Recovering a start or a decision
 
