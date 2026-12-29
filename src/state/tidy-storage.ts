@@ -13,7 +13,7 @@ export function useLocalTidyStorage(inbox = false, run?: number) {
     void readStorage(false).then(({ tidy }) => {
       if (!active) return
       const report = tidy && (tidy.threads.length || tidy.caches.length) ? tidy : undefined
-      setRead({ scope, report: inbox && report && !report.choice?.inbox ? { ...report, choice: undefined } : report })
+      setRead({ scope, report: inbox && report && !report.choice?.inbox && !report.attention?.inbox ? { ...report, choice: undefined, attention: undefined } : report })
     }, () => undefined)
     return () => { active = false }
   }, [scope, inbox, run])

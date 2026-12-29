@@ -39,7 +39,7 @@ try {
     },
     root, footprints: async () => footprints,
     measure: async folder => { walks++; return footprintWalk({ data: folder }, 100_000, undefined, true) },
-    title: () => "Example", parent: id => children.has(id) ? parent : undefined,
+    closed: id => children.has(id), title: () => "Example", parent: id => children.has(id) ? parent : undefined,
     done: id => id === ids[0],
     hold: async row => { probes++; return row.thread === ids[1] ? "Protected by .keep." : undefined },
     consumers: () => new Map([["shared", users]]),
@@ -75,6 +75,33 @@ try {
   assert.equal(walks, 2)
   assert.equal(probes, 12 * 105)
   console.log("600 cached Threads, 100 warm reviews, no recursive reads, ms", performance.now() - start)
+
+  const seen = new Set<string>()
+  const families = ids.slice(550, 553)
+  const mixed = () => new TidyStorageReview({
+    root: join(temp, "absent"), position: join(temp, "cursor"),
+    footprints: async () => footprints.slice(0, 532),
+    parent: id => {
+      const index = ids.indexOf(id)
+      return index >= 532 ? undefined : families[index < 173 ? 0 : index < 225 ? 1 : 2]
+    },
+    closed: id => id !== ids[1],
+    title: () => "Mixed family", done: () => false,
+    hold: async row => {
+      seen.add(row.thread)
+      return row.thread === ids[0] ? "Missing" : row.thread === ids[1] ? "Active" : "Parent open"
+    },
+    copies: async () => assert.fail("no family can be removed"),
+    measure: async () => assert.fail("no cache"),
+    consumers: () => new Map(),
+  })
+  const large = await mixed().review(() => true, true)
+  assert.deepEqual(new Set(large?.threads.map(row => row.familyMembers)), new Set([173, 52, 307]))
+  assert.equal(large?.attention?.inbox, true)
+  assert.equal(large?.choice, undefined)
+  assert.equal(seen.size, 12)
+  for (let i = 1; i < 45; i++) await mixed().refresh()
+  assert.equal(seen.size, 532, "fresh instances resume beyond the first hundred and visit every family")
 } finally {
   await rm(temp, { recursive: true, force: true })
 }

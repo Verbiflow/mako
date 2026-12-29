@@ -11,6 +11,8 @@ const footprint = z.object({
   thread: z.string().uuid(), partial: z.boolean().optional(), measuredAt: z.number(),
   parts: z.object({ scratch: z.number(), data: z.number(), worktree: z.number() }),
 })
+const index = z.object({ version: z.literal(1), threads: z.array(footprint) })
+
 function summary(root: string) {
   const rows = checkpoint(join(root, "threads.sqlite"), db => db.prepare(
     "SELECT t.id thread, p.parent_thread parent, k.status IS 'done' done, p.closed_at IS NOT NULL closed FROM threads t LEFT JOIN thread_parents p ON p.child_thread=t.id LEFT JOIN thread_marks k ON k.thread_id=t.id",
@@ -19,7 +21,7 @@ function summary(root: string) {
   const path = join(root, "thread-footprints.json")
   const stat = lstatSync(path)
   if (!stat.isFile() || realpathSync(path) !== path || stat.size > 64 * 1024 ** 2) throw new Error("Unavailable")
-  const { threads } = z.object({ version: z.literal(1), threads: z.array(footprint) }).parse(JSON.parse(readFileSync(path, "utf8")))
+  const { threads } = index.parse(JSON.parse(readFileSync(path, "utf8")))
   const groups = new Map<string, { done: boolean; closedFins: number; members: number; scratch: number; data: number; worktree: number; partial: number; oldest: number }>()
   for (const row of threads) {
     const id = familyRoot(row.thread, key => byId.get(key)?.parent ?? undefined)

@@ -18,7 +18,7 @@ const { lstat, mkdir, readFile, readdir, realpath, rmdir } = diskFiles
 
 interface Deps {
   root: string
-  store: Pick<ThreadStore, "worktrees" | "execution" | "thread" | "threadConversations" | "edges" | "hasPendingTurnWait" | "journalPlacement" | "queuedSpawns">
+  store: Pick<ThreadStore, "worktrees" | "execution" | "thread" | "threadConversations" | "edges" | "hasPendingTurnWait" | "journalPlacement" | "queuedSpawns" | "pendingActionThreads">
   worktrees: Pick<ThreadWorktreeService, "root" | "verifyDone" | "remove">
   retention: Pick<WorktreeRetention, "settings">
   finished(thread: ThreadId): number | undefined
@@ -79,11 +79,13 @@ export function family(deps: Pick<Deps, "store" | "finished" | "archived">, thre
     root = parent.parent
   }
   seen.clear()
+  const actions = store.pendingActionThreads()
   const pending = [root]
   const states = []
   while (pending.length) {
     const id = pending.pop()!
     const edge = edges.of(id)
+    if (actions.has(id)) throw new Protection("A related Thread has a pending follow-up.")
     const related = store.thread(id)
     if (seen.has(id) || related?.id !== id || edge?.placed || edge?.remote || (id !== thread && id !== root && !closedFinished(edge)))
       throw new Protection("A related Fin is open, moved or missing.")

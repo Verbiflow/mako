@@ -97,7 +97,7 @@ export function tidyReviewer(sources: ReviewSources) {
         return tidyEvidence(requests, sources.reply(conversationId, last.id), held.goal?.objective)
       },
     })
-    if (!current() || !storage?.choice) return result
+    if (!current() || (!storage?.choice && !storage?.attention)) return result
     return { ...result, proposals: (result?.proposals ?? 0) + 1 }
   }
 }

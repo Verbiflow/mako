@@ -117,7 +117,7 @@ export function InboxPane() {
   const tidy = useTidyProposals().filter(inTidyInbox)
   const [reviewing, setReviewing] = useState(false)
   const storage = useLocalTidyStorage(true)
-  const showTidy = reviewing || tidy.length > 0 || storage?.choice?.inbox === true
+  const showTidy = reviewing || tidy.length > 0 || storage?.choice?.inbox === true || storage?.attention?.inbox === true
   const clusters = useRouting((state) => state.clusters)
   const suggestions = useRouting((state) => state.suggestions)
   const proposing = useApexList().filter((apex) => apex.proposed)

@@ -41,7 +41,7 @@ interface Props {
 
 export function TidyReview({ onOpenChange, ...props }: Props) {
   return (
-    <AutomationReview kind="tidy" title="Tidy finished work" count={props.rows.length + Number(!!props.storage?.choice)} onOpenChange={onOpenChange}>
+    <AutomationReview kind="tidy" title="Tidy finished work" count={props.rows.length + Number(!!(props.storage?.choice || props.storage?.attention))} onOpenChange={onOpenChange}>
       {props.storage ? (
         <details open={!props.rows.length} className="mx-5 mb-2 max-h-64 shrink-0 overflow-y-auto overscroll-contain text-label">
           <summary className="cursor-pointer pb-2 font-medium">Review local storage separately</summary>

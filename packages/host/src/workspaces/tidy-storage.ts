@@ -1,5 +1,6 @@
 import { familyRoot } from "./tidy-family.js"
 import { join } from "node:path"
+import { publishFile } from "../base/published-files.js"
 import { diskFiles } from "../base/physical-files.js"
 import type { TidyStorage, TidyCache } from "../contracts/storage.js"
 import { ThreadIdSchema, type ThreadId } from "../contracts/thread-identity.js"
@@ -8,8 +9,10 @@ import type { MeasuredFootprint } from "./tree-walks.js"
 
 interface Sources {
   root: string
+  position?: string
   footprints(): Promise<ThreadFootprint[]>
   measure(path: string): Promise<MeasuredFootprint>
+  closed(thread: ThreadId): boolean
   parent(thread: ThreadId): ThreadId | undefined
   copies(thread: ThreadId): Promise<number | undefined>
   title(thread: ThreadId): string | undefined
@@ -19,6 +22,10 @@ interface Sources {
 }
 
 const DAY = 86_400_000
+
+function needsReview(rows: TidyStorage["threads"]) {
+  return rows.some(row => ((row.closedFins ?? 0) > 0 || (row.familyMembers ?? 0) > 32) && (row.familyBytes ?? 0) >= 1024 ** 3)
+}
 
 /** Cache ownership is a hint only. Even one registered checkout can share a target with other builds. */
 async function cacheNames(root: string) {
@@ -43,6 +50,7 @@ export class TidyStorageReview {
   #pending?: Promise<void>
   report?: TidyStorage
   #cursor = 0
+  #offset?: number
   #revision = 0
 
   invalidate() {
@@ -55,9 +63,12 @@ export class TidyStorageReview {
     await this.refresh()
     const report = this.report
     if (!report || !current()) return
+    if (needsReview(report.threads)) {
+      report.attention = { inbox }
+    }
     const candidates = new Set<string>()
     for (const row of report.threads) {
-      if (!row.parts.scratch || row.partial) continue
+      if (!row.parts.scratch || row.partial || (row.familyMembers ?? 0) > 32) continue
       if (row.familyDone) candidates.add(row.family)
       else if (row.done) candidates.add(row.thread)
     }
@@ -81,23 +92,52 @@ export class TidyStorageReview {
     const sources = this.#sources
     const at = Date.now()
     const rows = (await sources.footprints()).filter(row => row.bytes > 0)
-    const totals = new Map<ThreadId, number>()
+    const totals = new Map<ThreadId, { familyBytes: number; familyMembers: number; closedFins: number }>()
     const ranked = rows.map(row => {
       const family = familyRoot(row.thread, sources.parent)
-      totals.set(family, (totals.get(family) ?? 0) + row.bytes)
-      return { row, family }
+      const closed = sources.closed(row.thread)
+      const total = totals.get(family) ?? { familyBytes: 0, familyMembers: 0, closedFins: 0 }
+      total.familyBytes += row.bytes
+      total.familyMembers++
+      if (closed) total.closedFins++
+      totals.set(family, total)
+      return { row, family, closed, total }
     })
-    ranked.sort((a, b) => totals.get(b.family)! - totals.get(a.family)! || b.row.bytes - a.row.bytes)
+    ranked.sort((a, b) => b.total.familyBytes - a.total.familyBytes || b.row.bytes - a.row.bytes)
+    // Keep a representative from each large family visible. Rotate the actual probes across the
+    // whole index so the largest family cannot monopolize verification.
+    const selected = new Set<(typeof ranked)[number]>()
+    const represented = new Set<ThreadId>()
+    for (const item of ranked) {
+      if (represented.has(item.family)) continue
+      selected.add(item)
+      represented.add(item.family)
+      if (represented.size === 50) break
+    }
+    if (this.#offset === undefined && sources.position) {
+      const saved = await diskFiles.readFile(sources.position, "utf8").catch(() => "")
+      if (/^\d{1,9}$/.test(saved)) this.#offset = Number(saved)
+    }
+    if (this.#offset === undefined || this.#offset >= ranked.length) this.#offset = 0
+    const batch = ranked.slice(this.#offset, this.#offset + 12)
+    const checking = new Set(batch)
+    for (const item of batch) selected.add(item)
+    for (const item of ranked) {
+      if (selected.size >= 100) break
+      selected.add(item)
+    }
     const threads: TidyStorage["threads"] = []
     const roots = new Map<ThreadId, { familyTitle?: string; familyDone: boolean }>()
-    for (const { row, family } of ranked.slice(0, 100)) {
+    for (const item of ranked) {
+      if (!selected.has(item)) continue
+      const { row, family, total, closed } = item
       const { thread, parts, bytes, partial, lengths, measuredAt } = row
-      const hold = threads.length < 12 ? await sources.hold(row) : "Cached only. Ownership needs review."
+      const hold = checking.has(item) ? await sources.hold(row) : "Cached only. Ownership needs review."
       const root = roots.get(family) ?? { familyTitle: sources.title(family), familyDone: sources.done(family) }
       roots.set(family, root)
       const title = thread === family ? root.familyTitle : sources.title(thread)
       const done = thread === family ? root.familyDone : sources.done(thread)
-      threads.push({ thread, title, parts, bytes, partial, lengths, measuredAt, family, ...root, done, hold })
+      threads.push({ thread, title, parts, bytes, partial, lengths, measuredAt, family, ...root, ...total, closed, done, hold })
     }
     const names = await cacheNames(sources.root)
     const users = sources.consumers()
@@ -116,6 +156,10 @@ export class TidyStorageReview {
       const reading = this.#caches.get(name)
       return reading ? [{ ...reading, consumers: users.get(name)?.size ?? 0 }] : []
     }).sort((a, b) => b.bytes - a.bytes)
-    this.report = { at, threads, caches, remaining: rows.length - threads.length, pending: names.length - caches.length }
+    this.#offset += batch.length
+    // The cursor carries no selection or permission. Losing it only repeats metadata checks.
+    if (sources.position) await publishFile(sources.position, String(this.#offset), { mode: 0o600 }).catch(() => undefined)
+    const attention = needsReview(threads) ? this.report?.attention : undefined
+    this.report = { at, threads, caches, attention, checked: this.#offset, total: ranked.length, remaining: rows.length - threads.length, pending: names.length - caches.length }
   }
 }

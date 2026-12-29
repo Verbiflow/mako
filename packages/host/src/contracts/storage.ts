@@ -175,6 +175,10 @@ export interface TidyCache {
 }
 
 export interface TidyStorage {
+  /** Informational only, even if a family has many closed Fins. */
+  attention?: { inbox: boolean }
+  checked?: number
+  total?: number
   /** A reason to offer review. A fresh, generation-bound preview is still required. */
   choice?: { thread: string; allocatedBytes: number; inbox: boolean }
   at: number
@@ -184,6 +188,10 @@ export interface TidyStorage {
     family: string
     familyTitle?: string
     familyDone: boolean
+    familyMembers?: number
+    closedFins?: number
+    familyBytes?: number
+    closed?: boolean
     done: boolean
     hold?: string
     parts: { scratch: number; data: number; worktree: number }

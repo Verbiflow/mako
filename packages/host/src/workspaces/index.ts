@@ -561,12 +561,15 @@ export function openWorkspaces(deps: WorkspacesDeps): Workspaces {
       let kept = new Set<ThreadId>()
       let working = new Set<ThreadId>()
       let edges = store.edges()
+      let actions = store.pendingActionThreads()
       tidyStorage = new TidyStorageReview({
         root: buildCaches,
+        position: join(shared, "tidy-storage-position"),
         footprints: async () => {
           kept = new Set((await owned.settings()).kept)
           working = new Set(deps.workingThreads?.())
           edges = store.edges()
+          actions = store.pendingActionThreads()
           return measuring.list(false)
         },
         measure: path => walks.cache(path),
@@ -576,15 +579,33 @@ export function openWorkspaces(deps: WorkspacesDeps): Workspaces {
           return item?.generation ? item.allocatedBytes ?? undefined : undefined
         },
         parent: thread => edges.of(thread)?.parent,
+        closed: thread => closedFinished(edges.of(thread)),
         title: thread => store.thread(thread)?.title,
         done: thread => deps.currentMark?.(thread)?.status === "done",
         hold: async ({ thread, parts }) => {
           if (kept.has(thread)) return "Kept in retention settings."
           if (working.has(thread)) return "Work is active."
-          if (!await measuring.current(thread)) return "Files changed. The cached size may be stale."
+          if (!await measuring.current(thread)) {
+            measuring.changed(thread)
+            return "Files changed or are missing. The previous size needs a new measurement."
+          }
           const reason = (parts.scratch ? await owned.storageHold(thread) : undefined) ??
             (parts.data ? await data.storageHold(thread) : undefined)
           if (reason) return reason
+          const seen = new Set<ThreadId>()
+          let id = thread
+          while (true) {
+            if (seen.has(id) || seen.size >= 64) return "An ancestor is unknown."
+            seen.add(id)
+            if (actions.has(id)) return "A related Thread has a pending follow-up."
+            if (working.has(id)) return "An ancestor is active."
+            const edge = edges.of(id)
+            if (!edge) break
+            if (edge.remote || edge.placed) return "A related owner is elsewhere."
+            if (!closedFinished(edge)) return "A Fin in this chain is still open or unfinished."
+            id = edge.parent
+          }
+          if (id !== thread && !deps.finished?.(id)) return "The parent is open or its completion is unknown."
           if (!deps.scratchOwner?.(thread)) return "Active, elsewhere or ownership unknown."
         },
       })

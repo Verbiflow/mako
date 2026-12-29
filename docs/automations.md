@@ -480,8 +480,8 @@ slot to another device. A machine host has no personal defaults.
 Tidy uses the scheduler's approval, overlap and daily limits. The host reads eligible Threads directly. No shell
 gate, agent Thread or tool runs. A review can suggest Done and separately surface a verified set of local benchmark copies from an
 already Done family. Neither suggestion authorizes removal. Storage measurements and ownership stay
-on the device and out of the classification prompt. The Inbox shows a storage-only suggestion even
-when no Thread needs a status change, unless delivery is silent. See [storage](storage.md#tidy-storage-review).
+on the device and out of the classification prompt. The Inbox can show an informational review of large families with held files, even when no
+Thread needs a status change and no files can go. Silent delivery keeps it on the automation page. See [storage](storage.md#tidy-storage-review).
 
 A Thread first qualifies after one third of the worktree retention period, between six hours and three days.
 The largest recently measured eligible family gets the first read. Review then alternates between the

@@ -981,8 +981,13 @@ call site. The bench itself says what the host and its session reader wrote in a
 
 Tidy finished work and Maintenance use the same local readings. The scheduled pass groups the
 footprint index by Thread and Fin ancestry, even when only Fins have files. It shows up to 100
-members in family size order. It checks the roots and largest direct children of the first twelve
-against their saved stamps. A deep write may leave a stamp unchanged. Estimates never prove
+members, keeping representatives from the largest 50 families visible. A local cursor in
+`tidy-storage-position` advances through twelve members per pass and survives restarts. The order
+can change as new estimates arrive. Each pass checks the roots and largest direct children of
+those members against saved stamps. Missing or changed readings queue for remeasurement.
+A family with at least 1 GiB cached and closed Fins or over 32 measured members can surface
+for review even without a Done mark. The 32-member scratch verification limit still applies.
+An active ancestor or a pending follow-up protects the group. A deep write may leave a stamp unchanged. Estimates never prove
 ownership or that files can go. Missing, expired and invalidated readings wait for the next footprint
 pass. Settings can still inspect registered folders and historical Done Threads independently.
 

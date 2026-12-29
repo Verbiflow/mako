@@ -147,6 +147,10 @@ try {
   await assert.rejects(invoke("gateway:web:fixture"))
   await assert.rejects(invoke("gateway:desktop:fixture", {}))
   assert.ok((await readdir(manual)).includes("index"))
+  const blocked = mock.method(store, "pendingActionThreads", () => new Map([[thread, { custody: 1, reported: new Map<string, number>() }]]))
+  await assert.rejects(invoke(desk, {}), /pending follow-up/)
+  blocked.mock.restore()
+  assert.ok((await readdir(manual)).includes("index"))
   const execution = store.execution.bind(store)
   const moved = mock.method(store, "execution", (session: Parameters<ThreadStore["execution"]>[0]) => {
     const owner = execution(session)

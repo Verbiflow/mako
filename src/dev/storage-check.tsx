@@ -33,13 +33,16 @@ if (search.has("scratch") && window.mako) {
   const ids = threads.map(({ threadId }) => threadId)
   const at = Date.now() - 600_000
   const gib = 1024 ** 3
+  const large = search.has("large")
   const tidy = {
     at, remaining: 0, pending: 0,
-    choice: search.has("inbox") ? { thread: ids[0]!, allocatedBytes: 24 * 1024 ** 2, inbox: true } : undefined,
+    ...(large && { attention: { inbox: true }, checked: 24, total: 340 }),
+    choice: !large && search.has("inbox") ? { thread: ids[0]!, allocatedBytes: 24 * 1024 ** 2, inbox: true } : undefined,
     threads: threads.map(({ threadId, title }, i) => ({
-      thread: threadId, title, family: ids[i === 1 ? 0 : i]!, familyDone: true,
-      familyTitle: i < 2 ? threads[0]!.title : title, done: true,
-      hold: i === 1 ? "Protected by .keep." : undefined,
+      thread: threadId, title, family: ids[i === 1 ? 0 : i]!, familyDone: !large,
+      ...(large && { familyMembers: i < 2 ? 300 : 40, closedFins: i < 2 ? 280 : 38, familyBytes: (i < 2 ? 120 : 32) * gib, closed: i === 1 }),
+      familyTitle: i < 2 ? threads[0]!.title : title, done: !large,
+      hold: i === 1 ? "Protected by .keep." : large ? "Files changed or are missing. The previous size needs a new measurement." : undefined,
       parts: { scratch: (3 - i) * gib, data: gib / 2, worktree: gib }, measuredAt: at, bytes: (4.5 - i) * gib,
     })),
     caches: [{ name: "Example", consumers: 4, bytes: 12 * gib, incremental: 5 * gib, measuredAt: at, partial: false, lengths: false }],
