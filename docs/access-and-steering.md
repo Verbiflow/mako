@@ -2615,10 +2615,13 @@ sends the person's steer through the host and fails if Mako stopped the turn
 for it or the agent never heard it.
 
 A steer's receipt says `accepted` only once the harness took it: Claude's
-`command_lifecycle` or the step that reads it, Codex's `turn/steer` answer,
+`command_lifecycle` start or completion, echo or reply naming the message, Codex's `turn/steer` answer,
 Grok's interject, Devin's and Antigravity's second prompt answered or the turn
-going on after it (`AcpPromptTurn.steer`), Cursor's `complete_delivered`. A
-steer refused (an ACP prompt that errs or is cancelled, Cursor's
+going on after it (`AcpPromptTurn.steer`), Cursor's `complete_delivered`. Claude can still withdraw a queued steer before it starts.
+While the CLI holds it behind a command the receipt stays pending, even beyond the deadline for
+an unanswered send. Stop can withdraw it. A cancellation or a turn ending without evidence of delivery
+keeps the words in the receipt without sending them again.
+A steer refused (an ACP prompt that errs or is cancelled, Cursor's
 `revert_to_followup`) comes back `not-accepted` and goes as the next message,
 with a notice saying so. Cursor holds a steer while a subagent runs (77 s in the
 `--lands` check): its receipt waits for Cursor's answer, and Mako never sends

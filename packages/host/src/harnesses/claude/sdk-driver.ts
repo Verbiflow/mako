@@ -113,6 +113,8 @@ interface Receipt {
   /** The steered message, recorded when Claude echoes it, and what Mako showed for it where that differs. */
   text: string
   shown?: string
+  /** The CLI can withdraw a queued message until it starts. Stop withdraws it before interrupting the command. */
+  queued?: true
   resolve(result: ProviderSteerResult): void
   reject(error: Error): void
   timer: ReturnType<typeof setTimeout>
@@ -149,11 +151,6 @@ interface Live {
   /** A Stop that keeps the process is under way (`keepStopped`): the next result is the stopped turn's, and ends it. */
   interrupt?: { ended(): void }
   receipts: Map<string, Receipt>
-  /**
-   * Steers the CLI took into its queue (`command_lifecycle` `queued`) and hasn't read into the turn yet, by uuid. A Stop
-   * withdraws them before it interrupts: the CLI lets a running command finish when a message waits behind it.
-   */
-  unread: Set<string>
   closed: boolean
   steered: boolean
   finishing: boolean
@@ -260,15 +257,7 @@ function stop(live: Live): void {
   live.permissions.close()
   live.query.close()
   void live.disposeApprovals()
-  for (const receipt of live.receipts.values()) {
-    clearTimeout(receipt.timer)
-    receipt.reject(
-      new Error(
-        "Claude disconnected before confirming steering delivery. Do not resend automatically."
-      )
-    )
-  }
-  live.receipts.clear()
+  rejectSteers(live, "Claude disconnected before confirming steering delivery. Do not resend automatically.")
   live.promptReceipt = undefined
   live.awaitingTurn = undefined
 }
@@ -280,16 +269,11 @@ function endStopped(engine: Engine, live: Live, nativePath: string | undefined):
   live.interrupt = undefined
   live.awaitingTurn = undefined
   live.steered = false
-  live.unread.clear()
   live.finishing = false
   live.promptReceipt = undefined
   live.compaction = undefined
   live.permissions.close()
-  for (const receipt of live.receipts.values()) {
-    clearTimeout(receipt.timer)
-    receipt.reject(new Error("Claude was stopped before confirming steering delivery. Do not resend automatically."))
-  }
-  live.receipts.clear()
+  rejectSteers(live, "Claude was stopped before confirming steering delivery. Do not resend automatically.")
   engine.patch(live, { nativePath, status: "ready", lastStop: "interrupted", error: undefined, failureEvidence: undefined, backgroundTasks: 0 })
   ended?.ended()
 }
@@ -315,7 +299,7 @@ async function keepStopped(engine: Engine, live: Live, withinMs: number): Promis
       const ended = new Promise<void>((resolve) => { live.interrupt = { ended: resolve } })
       // Mako's own steers still queued go first, so the interrupt finds nothing waiting behind the running command.
       const withdraw = live.query.cancelAsyncMessage?.bind(live.query)
-      if (withdraw) for (const uuid of live.unread) if (await withdraw(uuid)) live.unread.delete(uuid)
+      if (withdraw) for (const [uuid, receipt] of live.receipts) if (receipt.queued) await withdraw(uuid)
       const receipt = await live.query.interrupt({ cancelQueued: true })
       if (receipt?.still_queued.length) throw new Error("the interrupt left messages queued")
       // Its own message never started (it was still queued, and went with the rest): no turn is left to report an end.
@@ -351,13 +335,28 @@ async function keepStopped(engine: Engine, live: Live, withinMs: number): Promis
   }
 }
 
+/** Once the turn ends, even a late queue acknowledgement cannot make a steer safe to send again. */
+function rejectSteers(live: Live, reason: string): void {
+  for (const receipt of live.receipts.values()) {
+    clearTimeout(receipt.timer)
+    receipt.reject(new Error(reason))
+  }
+  live.receipts.clear()
+}
+
 function acknowledge(live: Live, message: SDKMessage): void {
   const ids = claudeAcknowledged(message)
   const lifecycle = claudeCommandLifecycle(message)
   const queued = lifecycle?.state === "queued" ? lifecycle.command_uuid : undefined
-  // Read into the turn, or gone from the queue: either way no longer a steer the CLI holds.
-  for (const id of ids) if (id !== queued) live.unread.delete(id)
-  if (lifecycle?.state === "cancelled") live.unread.delete(lifecycle.command_uuid)
+  if (lifecycle?.state === "cancelled") {
+    const receipt = live.receipts.get(lifecycle.command_uuid)
+    if (receipt) {
+      clearTimeout(receipt.timer)
+      live.receipts.delete(lifecycle.command_uuid)
+      // Stop can withdraw the command. A refusal would immediately send the words back as a new turn.
+      receipt.reject(new Error("Claude cancelled the message before confirming steering delivery."))
+    }
+  }
   const prompt = live.promptReceipt
   if (prompt && ids.has(prompt.id)) {
     live.promptReceipt = undefined
@@ -367,8 +366,13 @@ function acknowledge(live: Live, message: SDKMessage): void {
     const receipt = live.receipts.get(id)
     if (!receipt) continue
     clearTimeout(receipt.timer)
+    // A long command may keep the steer queued past the receipt deadline. The CLI owns it now, but
+    // can still withdraw it. Wait for its start, echo or answer before recording it as delivered.
+    if (id === queued) {
+      receipt.queued = true
+      continue
+    }
     live.receipts.delete(id)
-    if (id === queued) live.unread.add(id)
     live.stream?.steered(receipt.text, receipt.shown)
     receipt.resolve({ kind: "accepted" })
   }
@@ -627,7 +631,7 @@ async function pump(engine: Engine, live: Live): Promise<void> {
       if (live.awaitingTurn && claudeOwnTurnEnded(message, live.awaitingTurn)) continue
       live.awaitingTurn = undefined
       live.steered = false
-      live.unread.clear()
+      rejectSteers(live, "Claude ended the turn without confirming steering delivery.")
       live.finishing = true
       live.permissions.close()
       const nativeForkId = message.is_error
@@ -995,7 +999,6 @@ export function createClaudeSdkDriver(
         requests: new ClaudeRequests(),
         capabilities: new Set(),
         receipts: new Map(),
-        unread: new Set(),
         closed: false,
         steered: false,
         finishing: false,

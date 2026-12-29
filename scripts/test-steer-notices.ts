@@ -50,6 +50,8 @@ assert.equal(actionNotice([action("Use the other branch", REFUSED, "steer", 1, "
 assert.equal(personPromptedAt([], [action("Use the other branch", { kind: "accepted" }, "steer", 5, "native")]), undefined, "and isn't the person writing")
 
 // What a notice says about the person's words is true: a refused steer goes as the next message, and a compaction had none.
+const pending = describeActionRecovery(action("Check the parser", { kind: "dispatching" }))
+assert.doesNotMatch(pending.guidance, /stops the turn|within a second/, "a pending steer has no automatic interrupt")
 const refused = describeActionRecovery(mine)
 assert.doesNotMatch(refused.guidance, /remains available/, "the words didn't stay anywhere to edit")
 assert.match(refused.guidance, /next message/)

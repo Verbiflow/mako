@@ -36,7 +36,7 @@ export function describeActionRecovery(action: LiveAction) {
     case "dispatching":
       return compact
         ? { title: `${label} awaiting confirmation`, guidance: "Mako saved the action. The agent has not confirmed acceptance yet." }
-        : { title: `Steering`, guidance: "Mako is handing your message to the agent. If the agent hasn't taken it within a second, Mako stops the turn and sends it as the next message." }
+        : { title: `Steering`, guidance: "The agent may need to finish its current step before it takes your message." }
     case "accepted":
       return { title: `${label} ${compact ? "in progress" : "accepted"}`, guidance: "The agent accepted the action. Completion has not been confirmed." }
     case "completed":
