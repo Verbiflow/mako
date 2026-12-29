@@ -74,3 +74,11 @@ test("structured evidence links only a current project member at the cited revis
   }
   assert.equal(projectSource("Test output", revision, members).label, "Test output")
 })
+
+test("shared queue results name the change without exposing a batch identifier", async () => {
+  const { projectSource } = await import("../src/lib/project-source")
+  const batch = "e93c80dc-ce7f-4ef6-a3d7-de8cc908d6a2"
+  const read = (name: string) => projectSource(`queue/release%2Fnext/${batch}/${name}`, "a".repeat(40), new Map())
+  assert.deepEqual(read("Alpha%20blending"), { label: "Alpha blending · release/next", queue: true })
+  assert.equal(read("%").label, "Source unavailable")
+})

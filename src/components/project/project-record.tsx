@@ -4,7 +4,8 @@ import { useState, type ReactNode } from "react"
 import { ChevronRightIcon, RefreshCwIcon } from "lucide-react"
 import { Action } from "@/components/ui/kit"
 import { liveMemory } from "@mako/host/contracts/memory"
-import { useProjectRead, readProject, readRules } from "@/state/project-coordination"
+import { useProjectRead } from "./use-project-read"
+import { readProject, readRules } from "@/state/project-coordination"
 
 export function ProjectRecord({ anchor, onThread, children, remote }: { remote?: boolean; children: ReactNode; anchor: string; onThread: (id: string) => void }) {
   const { data, status, refresh, offline } = useProjectRead(readProject, anchor, remote)
@@ -19,12 +20,16 @@ export function ProjectRecord({ anchor, onThread, children, remote }: { remote?:
     const row = evidence.get(id)
     if (!row) return null
     const pointer = projectSource(row.source, row.revision, threads)
-    return <div key={id} className="space-y-1 py-2">
+    const detail = <div key={id} className="space-y-1 py-2">
       <p>{row.summary}</p>
-      <p className="text-label text-muted-foreground">{pointer.label} · <code title={row.revision}>{row.revision.slice(0, 12)}</code>{row.path && <> · <code>{row.path}</code></>}</p>
+      <p className="text-label text-muted-foreground">{!pointer.queue && <>{pointer.label} · </>}<code>{row.revision}</code>{row.path && <> · <code>{row.path}</code></>}</p>
       {pointer.thread && <div>{source(pointer.thread)}</div>}
       {pointer.thread !== row.ownerThreadId && <div className="text-label text-muted-foreground">Shared by {source(row.ownerThreadId)}</div>}
     </div>
+    return pointer.queue ? <details key={id}>
+      <summary className="cursor-pointer py-1">Test result · {pointer.label}</summary>
+      {detail}
+    </details> : detail
   }
   const term = query.trim().toLowerCase()
   const matches = (text: string) => text.toLowerCase().includes(term)

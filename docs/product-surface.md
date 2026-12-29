@@ -607,7 +607,8 @@ or anchor discards it.
 The integration queue appears only when a host supplies one. A combined failure is explained
 once when every member passed alone on the same base in that batch. Review test results shows
 the combined candidate and the individual retests. Queue history holds the identifiers and
-commit links for copying. A passing test never implies publication. This projection has no
+commit links for copying. Shared queue findings name the change and destination, with the
+test summary and revision under details. A passing test never implies publication. This projection has no
 write actions. A missing queue supplies no information about whether work is waiting.
 
 Use `?mock&app=rail` for the desktop and `/scripts/web-desk.html?webapp&coordination` on the
