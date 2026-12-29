@@ -140,6 +140,7 @@ export function PullRow({ pull, selected, multi, width, onSelect, onOpen, wide }
   const note = pullNote(pull)
   return (
     <ListRow
+      check={wide ? { label: pull.title, revision: pull.url } : undefined}
       rowKey={pull.key}
       selected={selected}
       data-pull={pull.key}
@@ -147,7 +148,7 @@ export function PullRow({ pull, selected, multi, width, onSelect, onOpen, wide }
       className={wide ? undefined : DENSE_ROW}
       onClick={onSelect}
       onDoubleClick={onOpen}
-      onKeyDown={(event) => { if (event.key === " ") { event.preventDefault(); onOpen() } }}
+      onKeyDown={(event) => { if (!wide && event.key === " ") { event.preventDefault(); onOpen() } }}
     >
       <PullGlyph pull={pull} />
       <span style={{ width }} className="tabular shrink-0 text-label text-faint">{rowCode(pull, multi)}</span>
@@ -168,6 +169,7 @@ export function PullRow({ pull, selected, multi, width, onSelect, onOpen, wide }
 export function IssueRow({ issue, selected, multi, width, onSelect, onOpen, onStart, wide }: RowProps & { issue: BoardIssue; onStart?: () => void }) {
   return (
     <ListRow
+      check={wide ? { label: issue.title, revision: issue.url } : undefined}
       rowKey={issue.key}
       selected={selected}
       data-issue={issue.key}

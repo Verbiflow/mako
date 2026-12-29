@@ -1,7 +1,7 @@
 import { personNow } from "@/state/screen-origin"
 import { memo } from "react"
 import { z } from "zod"
-import { CheckIcon, CopyIcon, LaptopIcon, MoreHorizontalIcon, PencilLineIcon, PlayIcon, PowerIcon, Trash2Icon } from "lucide-react"
+import { CopyIcon, LaptopIcon, MoreHorizontalIcon, PencilLineIcon, PlayIcon, PowerIcon, Trash2Icon } from "lucide-react"
 import { automationOwner, isUserAutomations, type AutomationElsewhere, type AutomationProposal, type AutomationView } from "@mako/host/contracts/automations"
 import { ProposalBlock } from "@/components/automations/automation-proposal"
 import { TRIGGER_ICONS } from "@/components/automations/trigger-icons"
@@ -46,7 +46,7 @@ function nextWords(view: AutomationView, now: number): NextWords {
 /** The line under a row that needs the person: why, and the one action that fixes it. */
 function FixLine({ fix }: { fix: AutomationFix }) {
   return (
-    <span data-automation-fix={fix.tone} className="flex w-full min-w-0 items-center gap-2 pl-6.5">
+    <span data-automation-fix={fix.tone} className="flex w-full min-w-0 items-center gap-2 pl-13">
       <span className={cn("min-w-0 max-w-[96ch] flex-1 truncate text-label", FIX_TONE[fix.tone])} title={fix.text}>
         {fix.text}
       </span>
@@ -73,7 +73,7 @@ function FixLine({ fix }: { fix: AutomationFix }) {
  * a pending proposal opens under it, answerable in place. Keys on the selected row (`automations-view.tsx`): Enter
  * opens it, E edits, R runs it now, T turns it on or off, Delete deletes it.
  */
-export const AutomationRow = memo(function AutomationRow({ view, proposals, now, selected, reviewing, checked = false, showProject, onSelect, onReview }: { view: AutomationView; proposals: readonly AutomationProposal[]; now: number; selected: boolean; reviewing: boolean; checked?: boolean; showProject: boolean; onSelect: (key: string) => void; onReview: (key: string) => void }) {
+export const AutomationRow = memo(function AutomationRow({ view, proposals, now, selected, reviewing, showProject, onSelect, onReview }: { view: AutomationView; proposals: readonly AutomationProposal[]; now: number; selected: boolean; reviewing: boolean; showProject: boolean; onSelect: (key: string) => void; onReview: (key: string) => void }) {
   const { definition, local, standing, project } = view
   const key = rowKey(project, definition.id)
   const Icon = TRIGGER_ICONS[definition.triggers.find((trigger) => trigger.kind !== "manual")?.kind ?? "manual"]
@@ -91,6 +91,7 @@ export const AutomationRow = memo(function AutomationRow({ view, proposals, now,
       <ListRow
         rowKey={key}
         selected={selected}
+        check={local.enabled ? { label: definition.name, revision: view.fingerprint } : undefined}
         data-automation-row={key}
         aria-label={`${definition.name}: ${triggersLine(definition)}`}
         onClick={() => {
@@ -99,8 +100,8 @@ export const AutomationRow = memo(function AutomationRow({ view, proposals, now,
         }}
         className={cn(fix && "h-auto flex-wrap gap-y-0.5 py-2")}
       >
-        <span data-automation-checked={checked || undefined} className={cn("flex size-4 shrink-0 items-center justify-center", checked ? "bg-foreground text-background" : off ? "text-faint" : "text-muted-foreground")}>
-          {checked ? <CheckIcon aria-label="Checked" className="size-3" strokeWidth={3} /> : <Icon aria-hidden className="size-3.5" />}
+        <span className={cn("flex size-4 shrink-0 items-center justify-center", off ? "ml-6.5 text-faint" : "text-muted-foreground")}>
+          <Icon aria-hidden className="size-3.5" />
         </span>
         <span className={cn("min-w-0 flex-1 truncate text-ui font-medium", off ? "text-foreground/60" : "text-foreground")}>{definition.name}</span>
         {owner ? (
@@ -157,7 +158,7 @@ export const AutomationRow = memo(function AutomationRow({ view, proposals, now,
       </ListRow>
       {reviewing
         ? pending.map((proposal) => (
-            <div key={proposal.id} className="pt-1 pr-2 pb-3 pl-8.5">
+            <div key={proposal.id} className="pt-1 pr-2 pb-3 pl-15">
               <ProposalBlock proposal={proposal} compact onDecide={(approve) => automations.decide(proposal.id, approve).then(Boolean)} />
             </div>
           ))
@@ -216,7 +217,7 @@ function RowMenu({ view }: { view: AutomationView }) {
 export function ElsewhereRow({ automation }: { automation: AutomationElsewhere }) {
   const { key, id, name, on, paused, home } = automation
   return (
-    <div data-automation-elsewhere={id} className="flex min-h-10 min-w-0 items-center gap-2.5 px-2">
+    <div data-automation-elsewhere={id} className="flex min-h-10 min-w-0 items-center gap-2.5 pr-2 pl-8.5">
       <span className={cn("flex size-4 shrink-0 items-center justify-center", on ? "text-muted-foreground" : "text-faint")}>
         <LaptopIcon aria-hidden className="size-3.5" />
       </span>
@@ -244,7 +245,7 @@ export function ProposedRow({ proposal, selected, reviewing, onSelect, onReview 
   return (
     <div data-automation-proposed={proposal.automation} className="flex flex-col">
       <ListRow rowKey={key} selected={selected} onClick={() => onSelect(key)} className="h-auto flex-wrap gap-y-0.5 py-2">
-        <span className="flex size-4 shrink-0 items-center justify-center">
+        <span className="ml-6.5 flex size-4 shrink-0 items-center justify-center">
           <span aria-hidden className="size-1.5 rounded-full bg-attention" />
         </span>
         <span className="min-w-0 flex-1 truncate text-ui font-medium text-foreground">{name}</span>
@@ -252,7 +253,7 @@ export function ProposedRow({ proposal, selected, reviewing, onSelect, onReview 
         <FixLine fix={{ text: PROPOSAL_CHANGE_WORDS.create, tone: "attention", action: { kind: "review", label: "Review proposal", run: () => onReview(key) } }} />
       </ListRow>
       {reviewing ? (
-        <div className="pt-1 pr-2 pb-3 pl-8.5">
+        <div className="pt-1 pr-2 pb-3 pl-15">
           <ProposalBlock proposal={proposal} compact onDecide={(approve) => automations.decide(proposal.id, approve).then(Boolean)} />
         </div>
       ) : null}

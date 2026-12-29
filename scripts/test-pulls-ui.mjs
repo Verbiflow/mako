@@ -162,6 +162,17 @@ async function check() {
     "the page's sections are the panel's"
   )
   assert.match(await evaluate("document.querySelector('[data-pulls-page] [data-board-problem]').innerText"), /acme\/infra couldn't be read/, "the page says the failed repository too")
+  const chosen = await evaluate(`(() => {
+    const rows = [...document.querySelectorAll('[data-pulls-page] [data-pull]')].filter(row => !row.closest('[inert]'))
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: async text => { window.copied = text } } })
+    rows[0].dispatchEvent(new MouseEvent("click", { bubbles: true, ctrlKey: true }))
+    rows[2].dispatchEvent(new MouseEvent("click", { bubbles: true, shiftKey: true }))
+    return rows.slice(0, 3).map(row => row.querySelector('[data-list-check]').dataset.listCheck)
+  })()`)
+  await until(`Boolean(document.querySelector('[data-list-bulk="3"]'))`, "Ctrl-click and Shift-click select a range")
+  await click("[data-list-bulk] button")
+  await until("Boolean(window.copied) && !document.querySelector('[data-list-bulk]')", "copy succeeds and clears")
+  assert.equal(await evaluate("delete navigator.clipboard; window.copied"), chosen.join("\n"), "links in page order")
   await evaluate("document.querySelector('[data-pulls-page] [data-pull=\"acme/api#412\"]').click(); true")
   await until("document.querySelector('[data-board-preview]')?.dataset.boardPreview === 'acme/api#412'", "the preview")
   await until("/lint/.test(document.querySelector('[data-board-preview]').innerText) && /Retries now back off/.test(document.querySelector('[data-board-preview]').innerText)", "the preview's checks and description")

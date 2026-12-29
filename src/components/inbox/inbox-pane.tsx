@@ -7,6 +7,8 @@ import { AskRow, AutomationFailRow, ClusterRow, DescriptionProposalRow, PlanRow,
 import { TidyDesk } from "./tidy-desk"
 import { useTidyProposals } from "@/state/tidy"
 import { ListPage, ListRow, ListSection } from "@/components/ui/list"
+import { useListBulk } from "@/components/ui/use-list-bulk"
+import { markInboxRead } from "@/state/thread-status"
 import { useListKeys, walkedRows } from "@/components/ui/use-list-keys"
 import { harnessLabel, useHarnessIdentity } from "@/lib/harness-label"
 import type { ThreadRef } from "@/lib/types"
@@ -159,6 +161,11 @@ export function InboxPane() {
     forgetRead(item.path)
   }
 
+  const bulk = useListBulk(root, {
+    label: "Mark read",
+    scope: "inbox",
+    run: (rows) => markInboxRead(rows.flatMap(({ key }) => reads.get(key) ?? [])),
+  })
   useListKeys({
     root,
     enabled: true,
@@ -217,7 +224,7 @@ export function InboxPane() {
   const empty = !needs && !toRead && !today.length && !proposed
   return (
     <section data-inbox aria-label="Inbox" className="absolute inset-0 z-30 flex min-h-0 flex-col bg-surface">
-      <ListPage className="[&_[data-ask-answers]]:max-w-[88ch] [&_[data-ask-question]]:max-w-[88ch]" scrollRef={root} title="Inbox" summary={<span data-inbox-summary>{summary(needs, toRead, proposed)}</span>} summaryTone={needs ? "attention" : "faint"}>
+      <ListPage bulk={bulk} className="[&_[data-ask-answers]]:max-w-[88ch] [&_[data-ask-question]]:max-w-[88ch]" scrollRef={root} title="Inbox" summary={<span data-inbox-summary>{summary(needs, toRead, proposed)}</span>} summaryTone={needs ? "attention" : "faint"}>
         {empty ? (
           <p data-inbox-empty className="pt-24 text-center text-ui text-faint">
             Nothing needs you

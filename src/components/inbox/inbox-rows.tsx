@@ -452,6 +452,7 @@ export function ReadRow({ item, selected, read, onSelect, onSettle }: { item: Re
       selected={selected}
       data-inbox-item={item.key}
       data-inbox-kind={item.kind}
+      check={!read ? { label: item.title, revision: `${item.kind}:${item.at}` } : undefined}
       data-inbox-read={read || undefined}
       onClick={() => {
         onSelect(item.key)

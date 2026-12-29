@@ -2,6 +2,7 @@ import { useMemo, useRef, useState } from "react"
 import { RotateCwIcon, SlidersHorizontalIcon } from "lucide-react"
 import { multiRepositoryKeys, needsYou, repositoryKey, type BoardIssue, type BoardPull } from "@mako/host/contracts/project-pulls"
 import { ListPage, ListSearch, ListToolbar, ViewChips, type ListView } from "@/components/ui/list"
+import { useListBulk } from "@/components/ui/use-list-bulk"
 import { useListKeys } from "@/components/ui/use-list-keys"
 import { IconAction } from "@/components/ui/kit"
 import { BoardList } from "@/components/pulls/board-list"
@@ -88,6 +89,16 @@ export function PullsPage({ given }: { given?: readonly string[] }) {
     if (folder) void startThreadFromIssue(issue, folder)
   }
 
+  const bulk = useListBulk(root, {
+    label: "Copy links",
+    scope: JSON.stringify([board.viewer, filter, query]),
+    success: count => count === 1 ? "Copied 1 link" : `Copied ${count} links`,
+    run: async (picked) => {
+      const links = picked.filter(row => byKey.get(row.key)?.url === row.revision)
+      if (links.length) await navigator.clipboard.writeText(links.map(row => row.revision).join("\n"))
+      return links.map(row => row.key)
+    },
+  })
   useListKeys({
     root,
     enabled: true,
@@ -125,6 +136,7 @@ export function PullsPage({ given }: { given?: readonly string[] }) {
       <div className="flex min-h-0 min-w-0 flex-1 flex-col @3xl/board:flex-row">
         <div ref={root} className="flex min-h-0 min-w-0 flex-1 flex-col">
           <ListPage
+            bulk={bulk}
             title="Pull requests"
             summary={summary}
             summaryTone={needs ? "attention" : "faint"}
