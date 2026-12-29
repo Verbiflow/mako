@@ -32,6 +32,7 @@ export const MachinePeerAskSchema = z.lazy(() => z.strictObject({
   action: z.discriminatedUnion("kind", [
     z.strictObject({ kind: z.literal("listen") }),
     z.strictObject({ kind: z.literal("probe") }),
+    z.strictObject({ kind: z.literal("take"), ticket }),
     z.strictObject({ kind: z.literal("send"), ticket, message }),
     z.strictObject({ kind: z.literal("receipt"), ticket, result: receipt }),
   ]),
