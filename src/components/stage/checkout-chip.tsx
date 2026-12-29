@@ -40,7 +40,7 @@ export function BackgroundCheckout({ cwd }: { cwd: string }) {
 export function CheckoutChip({ cwd, device, composer }: { cwd?: string; device?: string; composer?: boolean }) {
   const { selected, folder, worktree, outside, where, message, linked } = useCurrentCheckout(cwd, device)
   const style = composer ? "h-7 max-w-60 gap-1.5 px-2 text-ui" : "h-6 max-w-60 gap-1 px-1.5 text-label"
-  if (!cwd) return null
+  if (!cwd || (!selected && !message)) return null
   if (!selected) return <span className={`flex min-w-0 items-center text-faint ${style}`}><span className="truncate">{message}</span></span>
   const { branch, changed, ahead } = selected
   const counts = [
