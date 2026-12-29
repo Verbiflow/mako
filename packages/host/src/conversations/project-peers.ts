@@ -56,6 +56,9 @@ const send = z.strictObject({
 })
 const row = z.lazy(() => z.object({ id: z.string(), sender: z.string(), topic: z.string(), kind: category, body: z.string() }))
 const pageSize = 50
+const unreadLimit = 1024
+const receiptsPerEvent = 32
+const mailboxBytes = 64 * 1024 * 1024
 
 /** One authority owns the log. A successful write means stored for the recipient, never read or acted on. */
 export class ProjectPeers {
@@ -65,6 +68,7 @@ export class ProjectPeers {
     this.#db = new DatabaseSync(path)
     this.#db.exec(`
       PRAGMA journal_mode=WAL;
+      PRAGMA journal_size_limit=4194304;
       CREATE TABLE IF NOT EXISTS mail (
         seq INTEGER PRIMARY KEY, id TEXT UNIQUE, project TEXT, sender TEXT, recipient TEXT,
         topic TEXT, kind TEXT, body TEXT
@@ -78,6 +82,7 @@ export class ProjectPeers {
         project TEXT, sender TEXT, operation TEXT, event INTEGER,
         PRIMARY KEY(project,sender,operation)
       );
+      CREATE INDEX IF NOT EXISTS event_receipts ON receipt(event);
     `)
   }
 
@@ -99,13 +104,34 @@ export class ProjectPeers {
         db.exec("COMMIT")
         return kept.recipient === to && kept.topic === topic && kept.kind === kind && kept.body === text ? "replay" : "conflict"
       }
+      // Always answer accepted operations above, even if a new send would exceed a limit.
+      if (Buffer.byteLength(project) > 4096 || Buffer.byteLength(self) > 256 || Buffer.byteLength(to) > 256 ||
+          Buffer.byteLength(topic) > 512 || Buffer.byteLength(text) > 8192 || Buffer.byteLength(clientKey) > 256) {
+        db.exec("ROLLBACK")
+        return "too_large"
+      }
       // Only consecutive identical progress can disappear. A blocker or changed evidence breaks the run.
       const previous = kind === "progress" ? db.prepare(`SELECT seq,kind,body FROM mail
         WHERE project=? AND recipient=? AND sender=? AND topic=? ORDER BY seq DESC LIMIT 1`).get(project, to, self, topic) : undefined
       const same = previous?.kind === kind && previous.body === text
+      // Arbitrary retry keys cannot be forgotten safely. Refuse more before writing either half.
+      const full = same
+        ? db.prepare("SELECT 1 FROM receipt WHERE event=? LIMIT 1 OFFSET ?").get(previous.seq, receiptsPerEvent - 1)
+        : db.prepare(`SELECT 1 FROM mail WHERE project=? AND recipient=? AND seq>coalesce(
+            (SELECT through FROM checkpoint WHERE project=? AND recipient=?),0) LIMIT 1 OFFSET ?`)
+          .get(project, to, project, to, unreadLimit - 1)
+      if (full) {
+        db.exec("ROLLBACK")
+        return "full"
+      }
       const event = same ? previous.seq : db.prepare("INSERT INTO mail(id,project,sender,recipient,topic,kind,body) VALUES(?,?,?,?,?,?,?)")
         .run(randomUUID(), project, self, to, topic, kind, text).lastInsertRowid
       db.prepare("INSERT INTO receipt VALUES(?,?,?,?)").run(project, self, clientKey, event)
+      // Include index splits in the budget. Checkpoints can still advance after admission stops.
+      if (db.prepare("SELECT 1 FROM pragma_page_count(), pragma_page_size() WHERE page_count * page_size > ?").get(mailboxBytes)) {
+        db.exec("ROLLBACK")
+        return "full"
+      }
       db.exec("COMMIT")
       return same ? "coalesced" : "stored"
     } catch (error) {
