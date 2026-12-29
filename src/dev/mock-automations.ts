@@ -17,6 +17,8 @@ import {
   type AutomationDraft,
   type AutomationElsewhere,
   type AutomationHook,
+  type NotebookAction,
+  type NotebookReview,
   type AutomationRunOf,
   type AutomationLocal,
   type AutomationProjectReading,
@@ -400,6 +402,7 @@ export function mockAutomations(emit: (event: HostEvent) => void) {
   const runs = seedRuns()
   const proposals = proposalsSeed()
   let elsewhere: AutomationElsewhere[] = [{ key: "device:studio/4f1c", id: "photo-backup", name: "Check the photo backup", on: true, home: "Studio" }]
+  const notebooks = new Map<string, string>()
   const hooks = new Map<string, { provider: AutomationHook["provider"]; url: string }>()
   const key = (project: string, id: string) => `${project}\u0000${id}`
 
@@ -560,6 +563,13 @@ export function mockAutomations(emit: (event: HostEvent) => void) {
         if (!found) return null
         const name = Object.values(definitions).flat().find((each) => each.id === found.automation)?.name ?? found.automation
         return { project: found.project, id: found.automation, occurrence: found.occurrence, name }
+      },
+      automationNotebook: async (project: string, id: string, _fingerprint: string, action: NotebookAction): Promise<NotebookReview> => {
+        const key = JSON.stringify([project, id])
+        const local = "## Follow-up\nCheck the next weekly report."
+        if (action === "empty" || action === "import") notebooks.set(key, action === "empty" ? "" : local)
+        if (action === "forget" || action === "local") notebooks.delete(key)
+        return { status: notebooks.has(key) ? "synced" : "local", local, remote: notebooks.get(key), revision: notebooks.size, token: "review" }
       },
       automationHook: async (name: string, provider: AutomationHook["provider"] = "webhook", rotate = false): Promise<AutomationHook> => {
         const held = hooks.get(name)

@@ -4,6 +4,7 @@ import { toast } from "sonner"
 import { inboxView } from "@/state/inbox-view"
 import { z } from "zod"
 import type {
+  NotebookAction,
   AutomationDefinition,
   AutomationDraft,
   AutomationElsewhere,
@@ -245,6 +246,9 @@ export function reviewChange(request: Omit<AutomationReview, "answer" | "anchor"
 let loading: Promise<void> | null = null
 
 export const automations = {
+  notebook(project: string, id: string, fingerprint: string, action: NotebookAction, token?: string) {
+    return getMako().automationNotebook(project, id, fingerprint, action, token)
+  },
   /** Every project's reading; once, unless `force`. */
   load(force = false): Promise<void> {
     if (!hasBridge()) return Promise.resolve()

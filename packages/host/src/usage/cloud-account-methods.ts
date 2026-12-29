@@ -1056,6 +1056,7 @@ export function declareCloudAccountMethods(methods: MethodTable & Pick<HostMetho
       runs: (after) => cloud.automationRuns(after),
       claim: (input) => cloud.claimAutomationRun(input),
       decline: (input) => cloud.declineAutomationRun(input),
+      notebook: () => cloud.notebookAccount(),
       hook: (input) => cloud.automationHook(input),
       pulls: () => cloud.automationPulls(),
       reportPulls: (pulls) => cloud.reportAutomationPulls(pulls),

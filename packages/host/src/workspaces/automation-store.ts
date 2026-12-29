@@ -1,3 +1,4 @@
+import { AutomationNotebooks } from "./automation-notebooks.js"
 import { createHash, randomUUID } from "node:crypto"
 import { copyFile, readdir, readFile, rm } from "node:fs/promises"
 import { dirname, join } from "node:path"
@@ -334,6 +335,7 @@ const PROPOSALS_KEPT = 200
 export class AutomationStore {
   readonly #path: string
   /** A revision from another device or host lifetime can never authorize an edit here. */
+  readonly notebooks: AutomationNotebooks
   readonly #memoryScope = randomUUID()
   readonly #runsFolder: string
   #state: State = { version: 1, projects: {}, proposals: [], cloud: { cursor: 0, registrations: [] } }
@@ -349,6 +351,7 @@ export class AutomationStore {
   #unreadable = false
 
   constructor(folder: string) {
+    this.notebooks = new AutomationNotebooks(folder)
     this.#path = join(folder, "state.json")
     this.#runsFolder = join(folder, RUNS_FOLDER)
   }
@@ -479,6 +482,7 @@ export class AutomationStore {
       if (entry.local.memory) await this.memory(project, id, "retire", { action: "memory" })
       await this.save(true)
     }
+    await this.notebooks.retire(project, id)
     await archiveMemory(dirname(this.#path), project, id)
   }
 

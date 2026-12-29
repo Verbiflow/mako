@@ -967,3 +967,16 @@ export function cloudTriggerWaiting(trigger: AutomationTrigger, cloudRegistered:
 
 /** Why a Slack trigger never fires: Mako's cloud has no Slack app yet, and the account refuses to register one, saying this. */
 export const SLACK_UNCONNECTED = "Slack isn't connected to Mako's cloud yet"
+
+/** Desktop-only review. No notebook content travels on an automation event or a registration. */
+export type NotebookAction = "review" | "empty" | "import" | "join" | "forget" | "local" | "accept" | "publish"
+export interface NotebookReview {
+  status: "local" | "synced" | "conflict" | "detached"
+  token: string
+  revision: number
+  local?: string
+  oversized?: boolean
+  remote?: string
+  draft?: string
+  canPublish?: boolean
+}
