@@ -135,7 +135,7 @@ export function AutomationPage({ project, id }: { project: string; id: string })
 
           <Part title="Runs" wide>
             <WeekLine week={view.week} />
-            <AutomationRuns project={project} id={id} harness={definition.start.harness} definition={definition} />
+            <AutomationRuns key={JSON.stringify([project, id])} project={project} id={id} harness={definition.start.harness} definition={definition} />
           </Part>
 
           {decided.length ? (
