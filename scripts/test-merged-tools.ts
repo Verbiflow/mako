@@ -3,49 +3,39 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js"
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js"
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
-import { LINK_VERSION } from "@mako/protocol"
+import { AGENT_TOOL_ROLES } from "@mako/host/contracts/agent-tools"
 import type { JsonValue } from "@mako/host/contracts/json"
 import { asksNobody } from "@mako/host/contracts/apexes"
-import { MERGED_TOOLS, MERGED_TOOLS_KEPT_UNTIL_LINK, readsOnly } from "@mako/host/contracts/merged-tools"
+import { readsOnly } from "@mako/host/contracts/merged-tools"
 import { readOnlyMakoOption } from "@mako/host/harnesses/acp-access"
-import { hideMergedTools } from "@mako/host/tools/compact-schema"
 import { startConversationMcp } from "@mako/host/tools/conversation-mcp"
 import { registerEnvironmentTools, type EnvironmentTools } from "@mako/host/workspaces/environment-tools"
 import { makoRegistrars } from "./lib/mako-tool-list.ts"
 
-/**
- * Four `mako` tools merged into the tool each was a mode of (`MERGED_TOOLS`):
- * app_restart into app_start (restart), app_probe into app_status (probe), appearance_get into appearance_set (naming
- * nothing to change) and recipe_guide into recipe_save (guide). No listing names the old ones, every old name still
- * answers a call, each new mode does what its old tool did, a read-only mode asks nobody as the read-only tool did, and
- * the old names go at a recorded link version.
- */
-
-// Listed: the tool each became, never the old name, for an agent of every role and before its turn.
-const endpoint = await startConversationMcp({ authorizeAgent: () => {} }, async () => null, makoRegistrars("thread", { fullAccess: true }))
-try {
-  const grant = endpoint.mint("binding", "22222222-2222-4222-8222-222222222222")
+// A stale client can skip tools/list. Check dispatch on the same HTTP server a harness calls.
+const retired = ["app_restart", "app_probe", "appearance_get", "recipe_guide", "agents_wait", "thread_history"]
+for (const role of AGENT_TOOL_ROLES) {
+  const endpoint = await startConversationMcp({ authorizeAgent: () => {} }, async () => null, makoRegistrars(role, { fullAccess: true }))
   const client = new Client({ name: "test", version: "1.0.0" })
-  await client.connect(new StreamableHTTPClientTransport(new URL(grant.makoUrl!), { requestInit: { headers: { Authorization: `Bearer ${grant.token}` } } }))
-  const { tools } = await client.listTools()
-  const names = new Set(tools.map((tool) => tool.name))
-  for (const [old, { into }] of MERGED_TOOLS) {
-    assert.ok(!names.has(old), `${old} isn't listed`)
-    assert.ok(names.has(into), `${into}, which ${old} became, is`)
-    // Still answered: a session listed it before the merge. The stub behind every tool throws when it's called, so the
-    // call reached the tool, not the SDK's "not found".
-    const called = await client.callTool({ name: old, arguments: {} })
-    const text = JSON.stringify(called.content)
-    assert.doesNotMatch(text, /not found/i, `${old} still answers: ${text}`)
+  try {
+    const grant = endpoint.mint("binding", "22222222-2222-4222-8222-222222222222")
+    await client.connect(new StreamableHTTPClientTransport(new URL(grant.makoUrl!), { requestInit: { headers: { Authorization: `Bearer ${grant.token}` } } }))
+    const { tools } = await client.listTools()
+    const names = new Set(tools.map((tool) => tool.name))
+    for (const name of retired) {
+      assert.ok(!names.has(name), `${role} must not list ${name}`)
+      const result = await client.callTool({ name, arguments: {} })
+      assert.equal(result.isError, true)
+      assert.match(JSON.stringify(result.content), /not found/i, `${name} must have no handler`)
+    }
+    for (const name of ["app_start", "app_status", "recipe_save", "wait", "thread_search", "thread_read"]) {
+      assert.ok(names.has(name), `${role} lists ${name}`)
+    }
+    assert.equal(names.has("appearance_set"), role === "thread" || role === "lead")
+  } finally {
+    await client.close()
+    endpoint.close()
   }
-  for (const name of ["agents_wait", "thread_history"]) {
-    assert.ok(!names.has(name))
-    const result = await client.callTool({ name, arguments: {} })
-    assert.match(JSON.stringify(result.content), /not found/i, name + " must have no handler")
-  }
-  await client.close()
-} finally {
-  endpoint.close()
 }
 
 // Each mode calls what its old tool called, with the same arguments.
@@ -56,7 +46,7 @@ try {
     calls.push(`${String(method)}(${JSON.stringify(args.slice(1))})`)
     return Promise.resolve(`${String(method)} answered`)
   } }) as EnvironmentTools
-  const server = hideMergedTools(new McpServer({ name: "mako", version: "test" }))
+  const server = new McpServer({ name: "mako", version: "test" })
   registerEnvironmentTools(server, tools, () => "conversation")
   const [serverEnd, clientEnd] = InMemoryTransport.createLinkedPair()
   const client = new Client({ name: "test", version: "1.0.0" })
@@ -66,19 +56,17 @@ try {
     const answer = await client.callTool({ name, arguments: args })
     return { calls: [...calls], answer: JSON.stringify(answer.content), failed: answer.isError === true }
   }
-  assert.deepEqual((await call("app_start", { restart: true, target: "web" })).calls, (await call("app_restart", { target: "web" })).calls)
+  assert.deepEqual((await call("app_start", { restart: true, target: "web" })).calls, ['restart([null,"web"])'])
   assert.deepEqual((await call("app_start", { target: "web" })).calls, ['start([null,"web"])'], "without restart it only starts")
-  assert.deepEqual((await call("app_status", { probe: true })).calls, (await call("app_probe", {})).calls)
+  assert.deepEqual((await call("app_status", { probe: true })).calls, ['probe([])'])
   assert.deepEqual((await call("app_status", {})).calls, ['status([{"versions":false,"recipe":false}])'])
-  assert.deepEqual((await call("recipe_save", { guide: "index" })).calls, (await call("recipe_guide", {})).calls, "the index is recipe_guide with no section")
-  assert.deepEqual((await call("recipe_save", { guide: "save" })).calls, (await call("recipe_guide", { section: "save" })).calls)
+  assert.deepEqual((await call("recipe_save", { guide: "index" })).calls, ['guide([null])'])
+  assert.deepEqual((await call("recipe_save", { guide: "save" })).calls, ['guide(["save"])'])
   assert.deepEqual((await call("recipe_save", { version: 3, reason: "Go back" })).calls, ['restore([3,"Go back"])'], "saving is as it was")
   const mixed = await call("recipe_save", { guide: "index", version: 3, reason: "Go back" })
   assert.ok(mixed.failed && !mixed.calls.length, "a guide read saves nothing, and says so")
   const unexplained = await call("recipe_save", { version: 3 })
   assert.ok(unexplained.failed && /reason/.test(unexplained.answer) && !unexplained.calls.length, "a save still says why")
-  const { tools: listed } = await client.listTools()
-  assert.deepEqual(listed.filter((tool) => MERGED_TOOLS.has(tool.name)), [], "hideMergedTools lists none of the old names")
   await client.close()
 }
 
@@ -97,6 +85,11 @@ assert.equal(readOnlyMakoOption("wait", listedReadOnly, options, { action: "star
 assert.equal(readOnlyMakoOption("wait", listedReadOnly, options), undefined, "a request without its input reads nothing")
 assert.equal(readOnlyMakoOption("app_status", listedReadOnly, options, { probe: true }), "allow")
 
-// The old names go once every build that listed them is replaced: at the recorded link version, this fails until then.
-assert.ok(LINK_VERSION < MERGED_TOOLS_KEPT_UNTIL_LINK, `LINK_VERSION reached ${MERGED_TOOLS_KEPT_UNTIL_LINK}: remove MERGED_TOOLS' old names, their registrations and this check`)
-console.log(`PASS: ${MERGED_TOOLS.size} merged tools are listed only as the tool each became, still answer by their old names until link ${MERGED_TOOLS_KEPT_UNTIL_LINK}, and their reads ask nobody`)
+for (const tool of ["recipe_save", "appearance_set"]) {
+  const read = tool === "recipe_save" ? { guide: "index" } : { tokens: true }
+  const write = tool === "recipe_save" ? { version: 2 } : { theme: "Abyss" }
+  assert.equal(readOnlyMakoOption(tool, listedReadOnly, options, read), "allow")
+  assert.equal(readOnlyMakoOption(tool, listedReadOnly, options, write), undefined)
+}
+assert.equal(readOnlyMakoOption("app_start", listedReadOnly, options, { restart: true }), undefined)
+console.log("PASS: six retired names absent and uncallable for every role, canonical modes keep their access checks")

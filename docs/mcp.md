@@ -541,14 +541,12 @@ A tool that was only a mode of another is that tool's mode, so a listing pays fo
 | `recipe_guide` | `recipe_save` with `guide` (`index`, a section or `all`) |
 | `thread_history` | `thread_search` for `action: "search"`; `thread_read` for the rest, picked by what the call names: nothing or `index: true` for `turns`, `turns` for `read`, `ref` for `payload`, `export: true`, `thread: "project"` for `list`, `sessions` for `batch`; `read` without `turns`, the newest turn, is `turns: "last"` |
 
-At link 46 the host retired the coordination aliases `agents_wait` and `thread_history`.
-A held wait goes through `mako:turn-wait`. Already armed waits use their existing keys and
-pending actions keep their original owners. Old transcript entries still display their original
-names. A stale caller must list tools again. Neither retired name can start new work.
+At link 46 the host retired all six old names. Saved transcripts still show them. Stale callers
+must list tools again. A held wait goes through `mako:turn-wait`. Already armed waits keep their
+keys and pending actions keep their original owners.
 
-The remaining compatibility registrations are hidden by `hideMergedTools`. A mode
-that does what a read-only tool did asks nobody, at any access, as that tool didn't (`readsOnly`, read by
-`asksNobody` and agy's `readOnlyMakoOption`).
+Read-only modes still ask nobody at any access (`readsOnly`). Restarting, saving a recipe and
+changing the look retain their usual access checks.
 
 Simulator replies put the JSON on one line so indentation in a console or
 accessibility tree doesn't push a complete reading out of the reply.

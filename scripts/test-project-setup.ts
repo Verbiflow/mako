@@ -131,7 +131,7 @@ assert.equal(
 const none = appSetupContext({ kind: "none", project: "shop", root: "/shop" })
 assert.ok(
   none?.text.includes(ENVIRONMENT_SETUP_PROMPT) &&
-    none.text.includes("recipe_guide"),
+    none.text.includes('recipe_save with guide "index"'),
   "referencing an app with no recipe asks for the same setup, and names the guide"
 )
 assert.deepEqual(

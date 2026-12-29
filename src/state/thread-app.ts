@@ -60,7 +60,7 @@ interface ThreadAppDriver {
   stopApps?(apps: string[]): Promise<void>
   /** A project's recipe written out, for Settings. */
   setup?(root: string): Promise<ProjectAppSetup>
-  /** What the app touches outside its checkout and ports, as an agent's app_probe sees it. */
+  /** What the app touches outside its checkout and ports, as app_status reports with probe enabled. */
   probe?(cwd: string): Promise<AppProbeView>
   /** The person's Approve on a committed recipe's card: records the text the card showed, then reads the app again. */
   approveRecipe?(cwd: string, approval: RecipeApprovalView): Promise<void>

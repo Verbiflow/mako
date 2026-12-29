@@ -29,7 +29,7 @@ const FINAL = [
 ].join("\n")
 
 const BEATS: Beat[] = [
-  { after: 900, updates: [tool("guide", "mcp__mako__recipe_guide", "other")] },
+  { after: 900, updates: [tool("guide", "mcp__mako__recipe_save", "other", '{"guide":"index"}')] },
   { after: 700, updates: [done("guide"), tool("status", "mcp__mako__app_status", "other", "{}")] },
   { after: 500, updates: [done("status", "mako has no recipe yet.")] },
   { after: 500, updates: [say("look", "I'll see how mako runs today, then give each Thread its own ports and data.")] },

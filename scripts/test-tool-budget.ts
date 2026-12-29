@@ -5,7 +5,6 @@ import o200kBase from "js-tiktoken/ranks/o200k_base"
 import { AGENT_TOOL_ROLES, AGENT_TOOLS, ROLE_HIDES, type AgentToolRole } from "@mako/host/contracts/agent-tools"
 import { SIMULATOR_TOOLS } from "@mako/host/contracts/simulators"
 import { THREAD_TOOLS } from "@mako/host/contracts/thread-tools"
-import { MERGED_TOOLS } from "@mako/host/contracts/merged-tools"
 import { antigravityAcp } from "@mako/host/harnesses/antigravity/acp"
 import { compactSchema, compactToolLists } from "@mako/host/tools/compact-schema"
 import { COMPUTER_MANIFEST } from "@mako/host/tools/computer-manifest"
@@ -59,9 +58,8 @@ async function measure(role: AgentToolRole): Promise<RoleCost> {
 
 const measured = Object.fromEntries(await Array.fromAsync(AGENT_TOOL_ROLES, async (role) => [role, await measure(role)] as const))
 
-// Each role is offered every agents_* tool but those it hides, and every other tool alike, but for the old names of the
-// tools merged into another (`MERGED_TOOLS`), which answer a call and are never listed.
-const everyAgentTool = AGENT_TOOLS.map((tool) => tool.mcp.name).filter((name) => !MERGED_TOOLS.has(name))
+// Each role is offered every agents_* tool but those it hides, and every other tool alike.
+const everyAgentTool = AGENT_TOOLS.map((tool) => tool.mcp.name)
 const others = Object.keys(measured["fin-lead"].tools).filter((name) => !name.startsWith("agents_"))
 for (const role of AGENT_TOOL_ROLES) {
   const hidden = new Set(ROLE_HIDES[role].map((verb) => `agents_${verb}`))
@@ -99,7 +97,7 @@ async function sdkAnnotations(role: AgentToolRole): Promise<Map<string, ToolAnno
   const { tools } = await client.listTools()
   await client.close()
   await server.close()
-  return new Map(tools.filter((tool) => !MERGED_TOOLS.has(tool.name)).map((tool) => [tool.name, { ...tool.annotations }]))
+  return new Map(tools.map((tool) => [tool.name, { ...tool.annotations }]))
 }
 
 // Annotations leave out each hint equal to what MCP says its absence means (`DEFAULT_HINTS`: readOnlyHint false,

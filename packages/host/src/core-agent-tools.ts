@@ -175,7 +175,7 @@ export function openAgentTools({ late, live, projectVariables, config, fixtureDe
     harnesses: () => providerHost.profiles.list().map((loader) => loader.provider),
     gate: late.agentAsks,
   })
-  // An agent's `appearance_get` and `appearance_set`: the person's palette, through the preference Settings writes.
+  // An agent's `appearance_set`: the person's palette, through the preference Settings writes.
   late.appearanceTool = new AppearanceTool({
     conversationOf: (session) => threads.store?.conversationsOf(session).at(-1),
     titleOf: (id) => live.listedOne(id)?.threadTitle,

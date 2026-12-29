@@ -195,7 +195,6 @@ const reads = [
   "mako:access-choices",
   "mako:preferences",
   /** `AppearanceTool.get`: the palette in effect and those to choose from. */
-  "mako:appearance-get",
   "mako:thread-continuation-plan",
   "mako:thread-restore-plan",
   /** Weighs a Thread's harnesses against what the cloud says it runs; changes nothing. */
