@@ -6,9 +6,11 @@ import { CHILD_GROUPS, childGroup, childStateOf, membershipLine, type ChildGroup
 import type { FinReportCard } from "@mako/host/contracts/fin-reports"
 import type { NativeAgent } from "@mako/host/contracts/native-agents"
 import { NeedsRow, SettledLine, ShiverCard, ShiverLineRow } from "@/components/viewer/shiver-card"
+import { wakeReader } from "@/components/transcript/use-wake-reports"
 import { FinReports } from "@/components/transcript/fin-report"
 import { TranscriptSourceContext } from "@/components/transcript/source-context"
 import { APEX_CONVERSATION, APEX_THREAD, APEX_TITLE, apexFin, apexFins, apexSnapshot, apexSummaries, benchApexes } from "@/dev/mock-apex-thread"
+import { reconcileRoster } from "@/lib/native-roster"
 import { buildRows, shiverRowKey } from "@/lib/shiver-rows"
 import { stopFins } from "@/state/live-stop"
 import { acpStore, threadChildren } from "@/state/acp-state"
@@ -29,6 +31,14 @@ import { applyLiveBatch, applyLiveSnapshot, listLive, markLiveOwnerDisconnected,
  */
 
 const scene = apexFins()
+// A compact change has already recovered unchanged entries from the held roster.
+const held = { agents: scene, limited: false }
+const renamed = { ...scene[0]!, title: "Updated in the same millisecond" }
+const patched = { ...held, agents: [renamed, ...scene.slice(1)] }
+assert.equal(reconcileRoster(held, patched) === patched, true, "no second copy of a reconciled patch")
+const reordered = { ...held, agents: structuredClone(scene).reverse() }
+assert.equal(reconcileRoster(held, reordered)?.agents[0], scene.at(-1))
+assert.equal(personAsks(scene) === personAsks(scene), true, "every wake reads one roster's questions together")
 const byName = (agents: readonly NativeAgent[], name: string) => agents.find((agent) => agent.child?.name === name)!
 const threadOf = (name: string) => byName(scene, name).child!.thread
 // A harness's mark reads as its initials until the host describes it; it isn't words on the row.
@@ -217,6 +227,9 @@ const update = () => {
     options: /data-fin-report-option|data-fin-answer/.test(html),
   }
 }
+const readWake = wakeReader(wake)
+const firstWake = readWake(scene)
+assert.equal(readWake(scene.map(agent => agent.child?.name === "swipe" ? { ...agent, observedAt: 1 } : agent)), firstWake)
 const shiver = update()
 assert.equal(shiver.open, 1, "only what needs the person stays open")
 assert.match(shiver.words, /^Quiet-hours push wording asks you Which tone .* Answer below$/, `named as theirs, and where it's answered: ${shiver.words}`)
@@ -227,11 +240,18 @@ assert.equal(shiver.closed, true, "closed until it's opened")
 // The roster says so as the host does once the answer reaches the Fin: at work on it, with who answered and what.
 const onAnswer = (agent: NativeAgent): NativeAgent => ({ ...agent, state: { kind: "working" }, child: { ...agent.child!, state: { kind: "working", step: "Read your answer", answered: { by: "person", answer: "Plain" } } } })
 roster(scene.map((agent) => (agent.child?.name === "push-wording" ? onAnswer(agent) : agent)))
+const readAnswer = readWake(threadChildren(acpStore.get(), APEX_THREAD))
+assert.equal(readAnswer[0]?.answered, "You answered: Plain")
+assert.equal(readAnswer[0]?.waits, false)
+assert.equal(readAnswer[1], firstWake[1], "one answer keeps the other reports")
 const answered = update()
 assert.match(answered.words, /^Quiet-hours push wording asked you Which tone .* You answered: Plain$/, `one line with its answer: ${answered.words}`)
 // A done Fin's decision its Apex still has to make stays open among the finished ones, its options never inert buttons.
 const decided = (on: "lead" | "person"): ChildState => ({ kind: "ended", outcome: "done", decision: { question: "Ship the cached list or the fresh read on pull?", on, ask: { kind: "report", id: "report:pull-refresh:read", options: [{ label: "Fresh read" }, { label: "Cached list" }], recommended: 0 } } })
 roster(scene.map((agent) => (agent.child?.name === "pull-refresh" ? apexFin(11, decided("lead")) : agent)))
+const pending = readWake(threadChildren(acpStore.get(), APEX_THREAD))
+assert.equal(pending.at(-1)?.open, true)
+assert.equal(pending.at(-1)?.card.decides, "lead")
 const lead = update()
 assert.equal(lead.open, 2, "the person's ask and the Apex's open decision stay open")
 assert.match(lead.words, /Pull to refresh grok · finished · asks the Thread that started it/i, lead.words)
@@ -239,6 +259,10 @@ assert.equal(lead.options, false, "an Apex's decision shows no options the perso
 assert.match(lead.fold, /^4 Fins finished/, "the finished ones fold without it")
 // Left past its time, the decision went to the person: the report still says the Apex decides, the roster the person.
 roster(scene.map((agent) => (agent.child?.name === "pull-refresh" ? apexFin(11, decided("person")) : agent)))
+const passed = readWake(threadChildren(acpStore.get(), APEX_THREAD))
+assert.equal(passed.at(-1)?.card.decides, "person")
+assert.equal(passed.at(-1)?.waits, true)
+assert.equal(readWake(scene).at(-1)?.open, false)
 const escalated = update()
 assert.match(escalated.words, /Pull to refresh finished · needs you/, `an escalated decision stays open, as the person's: ${escalated.words}`)
 assert.equal(escalated.words.match(/asks you|needs you/g)?.length, 2, "two read as needing the person")
