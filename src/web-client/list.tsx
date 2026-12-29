@@ -1,3 +1,4 @@
+import { goTo } from "./route"
 import { ExitScene } from "@/components/ui/exit"
 import { apexWorkedAt } from "@mako/host/contracts/apex-belonging"
 import { finsWord } from "@mako/host/contracts/agents"
@@ -363,10 +364,12 @@ function ThreadRows({ wide, threads, children }: { wide: boolean; threads: reado
 type RowProps = Parameters<typeof ThreadRow>[0]
 
 /**
- * One project: its row (the project's tile and name, a tap folding its Threads away, a dot while folded if one needs
+ * One project: its row (the project's tile and name, the chevron folding its Threads away, a dot while folded if one needs
  * the person), its Threads with each Apex's Fins under it, and its Done Threads as one "N done" line.
  */
 function ProjectGroup({ wide, group, rowProps, apexes, placedByApex, onOpen }: { wide: boolean; group: RailGroup; rowProps: (thread: WebThread) => RowProps; apexes: ReadonlySet<string>; placedByApex: ReadonlyMap<string, readonly WebThread[]>; onOpen: (thread: WebThread) => void }) {
+  const client = useWebClient()
+  const anchor = group.threads[0] ?? group.done[0]
   const closed = useFolds((state) => state.closedProjects.has(group.key))
   const { shown: doneShown, toggle: toggleDone } = useDoneFold(group.done.length)
   const needs = group.threads.some((thread) => thread.standing === "waiting" && !thread.quietSince)
@@ -378,17 +381,19 @@ function ProjectGroup({ wide, group, rowProps, apexes, placedByApex, onOpen }: {
     )}</ThreadRows>
   return (
     <section data-project-group={group.key || "chats"} aria-label={group.name} className="web-project">
-      <button type="button" data-project-row aria-expanded={!closed} onClick={() => toggleFold("closedProjects", group.key)} className="web-project-row">
-        {group.key === CHATS_KEY ? (
-          <span aria-hidden className="flex size-5 shrink-0 items-center justify-center text-faint">
-            <MessagesSquareIcon className="size-4" strokeWidth={1.75} />
-          </span>
-        ) : (
-          <ProjectTile name={group.name} />
-        )}
-        <span data-project-name className="min-w-0 flex-1 truncate text-ui font-medium text-foreground/80">{group.name}</span>
-        {closed && needs ? <span data-folder-needs aria-label="Something here needs you" className="rail-attention-dot" /> : null}
-      </button>
+      <div className="web-project-row">
+        <button type="button" data-project-row aria-label={`${closed ? "Expand" : "Collapse"} ${group.name}`} aria-expanded={!closed} onClick={() => toggleFold("closedProjects", group.key)} className="-mx-3 flex size-11 shrink-0 items-center justify-center text-faint">
+          <ChevronRightIcon aria-hidden className={cn("size-4 transition-transform duration-200", !closed && "rotate-90")} />
+        </button>
+        <button type="button" className="flex min-w-0 flex-1 items-center gap-2 self-stretch text-left" onClick={() => {
+          if (group.key === CHATS_KEY || !anchor) toggleFold("closedProjects", group.key)
+          else goTo({ kind: "project", anchor: anchor.id }, client.options.base)
+        }}>
+          {group.key === CHATS_KEY ? <MessagesSquareIcon aria-hidden className="size-4 text-faint" /> : <ProjectTile name={group.name} />}
+          <span data-project-name className="min-w-0 flex-1 truncate text-ui font-medium text-foreground/80">{group.name}</span>
+          {closed && needs ? <span data-folder-needs aria-label="Something here needs you" className="rail-attention-dot" /> : null}
+        </button>
+      </div>
       {closed ? null : (
         <>
           <ul role="list" className="web-rows web-nest">

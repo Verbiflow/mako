@@ -1,0 +1,61 @@
+import { useCloudAccount } from "@/state/cloud-account"
+import { ProjectRules } from "./project-record"
+import { threadName } from "@mako/host/contracts/thread-names"
+import { harnessLabel } from "@/components/rail/harness-meta"
+import { threadFolderKey } from "@/lib/thread-folders"
+import { sameAcpPresence, selectAcpPresence } from "@/state/acp-presence"
+import { useRailAcp } from "@/state/acp-state"
+import { inboxView, useInboxView, type ProjectPage } from "@/state/inbox-view"
+import { useRailProjects } from "@/state/rail-projects"
+import { actions } from "@/state/session"
+import { rowThread, useThreadGroups } from "@/state/thread-groups"
+import { useThreadMarks } from "@/state/thread-marks"
+import { openIndexedThread } from "@/state/thread-index"
+import { useThreadTitleLookup } from "@/state/thread-titles"
+import { threadStatus, useThreads } from "@/state/threads"
+import { ProjectView, type ProjectWork } from "./project-view"
+
+const priority = { waiting: 4, failed: 3, working: 2, moving: 2, idle: 1, offline: 0 }
+
+export function DesktopProject() {
+  const project = useInboxView(state => state.project)
+  return project ? <Project key={project.cwd} project={project} /> : null
+}
+
+function Project({ project }: { project: ProjectPage }) {
+  const { folderMap } = useRailProjects()
+  const listing = useThreads(state => state)
+  const live = useRailAcp(selectAcpPresence, sameAcpPresence)
+  const threadOf = useThreadGroups(state => state.threadOf)
+  const titleOf = useThreadTitleLookup()
+  const marks = useThreadMarks(state => state.byThread)
+  const account = useCloudAccount(({ account }) => account?.state.status === "signed-in" ? account.state.account.id : undefined)
+  const work = new Map<string, ProjectWork>()
+  for (const row of [...live, ...listing.threads]) {
+    if (threadFolderKey(row, folderMap) !== project.cwd) continue
+    const id = rowThread(row, threadOf)
+    if (!id || marks[id]?.status === "done") continue
+    const status = "path" in row ? threadStatus(row, listing).kind : row.status
+    const standing = status === "needs-permission" ? "waiting" : status === "failed" ? "failed"
+      : ["running", "starting", "background", "working", "external-active"].includes(status) ? "working" : "idle"
+    const previous = work.get(id)
+    if (previous && priority[previous.status] >= priority[standing]) continue
+    work.set(id, {
+      id, title: previous?.title ?? titleOf(id, "path" in row ? row.path : row.threadPath) ?? threadName("path" in row ? undefined : row.threadTitle, row, harnessLabel),
+      where: "path" in row ? undefined : row.elsewhere,
+      status: standing,
+    })
+  }
+  const anchor = [...work.values()].find(row => !row.where)?.id
+  const open = (thread: string) => void openIndexedThread({ thread })
+  return <ProjectView anchor={project.remote ? undefined : anchor} account={account} name={project.name} work={[...work.values()]}
+    onThread={open}
+    onBack={() => {
+      inboxView.close()
+      document.querySelector<HTMLElement>(`[data-open-project="${CSS.escape(project.cwd)}"]`)?.focus({ preventScroll: true })
+    }}
+    onNew={() => void actions.newConversationIn(inboxView.beginOpen(), project.cwd, project.remote ? "remote" : "rail")}
+  >
+    {!project.remote && <ProjectRules key={account} folder={project.cwd} onThread={open} />}
+  </ProjectView>
+}
