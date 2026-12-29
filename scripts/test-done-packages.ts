@@ -2,7 +2,7 @@ import "./lib/scratch-git.mjs"
 import { execFileSync } from "node:child_process"
 import assert from "node:assert/strict"
 import { randomBytes, randomUUID } from "node:crypto"
-import { mkdir, mkdtemp, readFile, realpath, rm, writeFile, statfs, lstat } from "node:fs/promises"
+import { mkdir, mkdtemp, readFile, realpath, rm, writeFile, statfs, lstat, symlink, readlink } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { Git } from "@mako/git"
@@ -105,9 +105,33 @@ async function check() {
     await writeFile(file(path), bytes)
     assert.notEqual((await packages.reclaim([item], "approve")).get(item.id), true)
     for (const folder of [seed, path]) await writeFile(second(folder), bytes)
+    // A matching install can have hundreds of extra files and a same-size local patch.
+    // Verify that neither the package nor its parent ever becomes the unit of removal.
+    const local = join(path, "node_modules/example")
+    const notes = Array.from({ length: 310 }, (_, i) => join(local, "note-" + i))
+    for (const note of notes) await writeFile(note, "only here")
+    const alias = join(local, "alias")
+    await symlink("notes", alias)
+    const unique = join(local, "unlisted")
+    const original = bytes.subarray(0, 9 * 1024 ** 2)
+    const edited = randomBytes(original.length)
+    await writeFile(unique, original)
+    const patch = join(local, "patched")
+    await writeFile(join(seed, "node_modules/example/patched"), original)
+    await writeFile(patch, edited)
+    const untouched = [extra, ...notes, alias, unique, patch]
+    const identities = async () => {
+      const entries = []
+      for (const target of untouched) {
+        const info = await lstat(target, { bigint: true })
+        entries.push([info.ino, info.ctimeNs])
+      }
+      return entries
+    }
+    const prior = await identities()
     const storage = new MakoStorage({ roots: [root], collectors: () => [], emit: () => {}, reclaimers: () => [packages] })
     const plan = await storage.plan()
-    assert.equal(plan.items.length, 2)
+    assert.deepEqual(plan.items.map(item => item.path).sort(), [file(path), second(path)].sort())
     const ids = plan.items.map(entry => entry.id)
     assert.equal((await storage.reclaim("now", ids)).removed.length, 0)
     assert.equal((await storage.reclaim("approve", [item.id])).unmatched, 1)
@@ -125,7 +149,11 @@ async function check() {
     assert.deepEqual(await readFile(file(path)), bytes)
     assert.notEqual((await lstat(file(path))).ino, (await lstat(file(seed))).ino)
     assert.deepEqual(await readFile(second(path)), bytes)
+    assert.deepEqual(await identities(), prior)
     assert.equal(await readFile(extra, "utf8"), "unique")
+    assert.equal(await readlink(alias), "notes")
+    assert.deepEqual(await readFile(unique), original)
+    assert.deepEqual(await readFile(patch), edited)
     assert.deepEqual(await review(), [])
     await writeFile(file(seed), "changed")
     assert.deepEqual(await readFile(file(path)), bytes)
