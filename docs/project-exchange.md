@@ -24,4 +24,9 @@ the operation ID and rejects writes against old versions. The record has a
 Local-only projects continue using local storage. Earlier local facts aren't
 automatically imported into an account.
 
+New edits use UUIDv8 operation IDs. The first 48 bits encode the expected version in
+big-endian order. The remaining payload bits distinguish independent attempts. Versions above
+281474976710655 fail before transmission. Earlier draft clients used UUIDv4. Their existing
+receipts remain readable, but new edits need a current client.
+
 Run `npx tsx scripts/test-project-cloud.ts` after building the host dependencies.
