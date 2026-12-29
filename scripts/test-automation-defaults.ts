@@ -360,6 +360,7 @@ await test("Tidy runs one local slot after days offline, even with a shared swit
   const own = await world.automations.reading(USER_AUTOMATIONS)
   const tidy = own.automations.find(view => view.definition.id === id)
   assert.ok(tidy)
+  assert.equal(tidy.definition.notificationDelivery, "inbox")
   assert.equal(wantsCloud(tidy.definition, true), false)
   assert.equal(AutomationDefinitionSchema.safeParse({ ...tidy.definition, start: { place: "cloud" } }).success, false)
   for (const view of own.automations) await world.automations.setEnabled(USER_AUTOMATIONS, view.definition.id, view === tidy)

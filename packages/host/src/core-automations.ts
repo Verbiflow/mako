@@ -15,7 +15,7 @@ import { ThreadIdSchema } from "./contracts/thread-identity.js"
 import { hostLog, hostWarn } from "./base/host-log.js"
 import type { PullRequest } from "./contracts/git-workspace-search.js"
 import { WorkspaceClients, Automations, AutomationStore, AutomationCloud, planAutomationStart, reserveStanding, type AutomationStartPorts, AutomationNotStartedError, type AutomationLaunch, type AutomationsDeps, type AutomationThreadReading, UserAutomations, SHIPPED_GATES, FIX_CHECKS, PullChecks, PULL_CHECKS_EVERY_MS, threadNow, reportOf, pullRepository, readLooseEndsGate, readFriction, readMemoryTidy, automationUsageOf } from "./workspaces/index.js"
-import { reviewFinishedWork, sessionRetentionDays, type ReviewInput } from "./workspaces/index.js"
+import { reviewFinishedWork, sessionRetentionDays } from "./workspaces/index.js"
 import { chatsRoot } from "./base/chats.js"
 import { isUserAutomations, USER_AUTOMATIONS } from "./contracts/automations.js"
 import { threadToken } from "@mako/sessions/thread-references"
@@ -34,7 +34,8 @@ import type { HostConfig } from "./host-config.js"
 import type { HostEnvironment } from "./base/host-environment.js"
 import type { HostMethods } from "./transport/index.js"
 import type { HostTelemetry } from "./usage/index.js"
-import type { Threads } from "./threads/index.js"
+import { tidyDecisions, type Threads } from "./threads/index.js"
+import { TIDY_REASONS } from "./contracts/tidy.js"
 import type { Workspaces } from "./workspaces/index.js"
 
 /** How often automations look at what's due; a slot that comes between two looks is aimed at besides (`soon`). */
@@ -45,16 +46,7 @@ const CommandExitSchema = z.lazy(() => z.object({ code: z.number().int(), stdout
 const CommandKilledSchema = z.lazy(() => z.object({ killed: z.literal(true) }).loose())
 
 /** What automations, their cloud runs and pull requests' checks read of the core. */
-interface TidyTarget {
-  thread: string
-  activity: number
-  stamp: string
-  conversationId: string
-  cwd: string
-}
-
 interface AutomationsParts {
-  tidy?: Pick<ReviewInput<TidyTarget>, "candidates" | "suggest">
   native: Conversations["native"]
   runs: Conversations["runs"]
   config: HostConfig
@@ -88,7 +80,7 @@ interface AutomationsParts {
  * here or in the cloud, the public API's run starts, the checks of the pull requests agents open, and the link that
  * registers them with the person's account.
  */
-export function openAutomations({ tidy, native, runs, config, fixtureDesk, automationsFolder, automationStore, live, methods, late, environment, shell, emit, workspaceClients, workspaces, rulesRoot, threads, cloudConversations, providerHost, preferences, harnesses, finDefaults, apiRunOfConversation, telemetry, git, machineLink, accountProject }: AutomationsParts) {
+export function openAutomations({ native, runs, config, fixtureDesk, automationsFolder, automationStore, live, methods, late, environment, shell, emit, workspaceClients, workspaces, rulesRoot, threads, cloudConversations, providerHost, preferences, harnesses, finDefaults, apiRunOfConversation, telemetry, git, machineLink, accountProject }: AutomationsParts) {
   // Automations (`workspaces/automations.ts`): every open project's, and every one with an automation on, on one job.
   const pullRequiredChecks = new RequiredChecks()
   // Linked to the person's Mako account (`AutomationCloud`): only a person's own Mac registers, never a cloud machine's
@@ -99,14 +91,16 @@ export function openAutomations({ tidy, native, runs, config, fixtureDesk, autom
   // or the fixture desk. Their runs and gates work in a Chats folder of their own.
   const userAutomations = config.machineAgentFd === undefined && !fixtureDesk ? new UserAutomations(automationsFolder, { timezone: () => Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC" }) : undefined
   const automationFolder = (project: string) => (isUserAutomations(project) ? join(chatsRoot(), "Automations") : project)
+  const tidy = userAutomations && tidyDecisions({ threads, live, native, emit })
   const workspaceAutomations = new Automations({
     store: automationStore,
     machineHost: config.machineAgentFd !== undefined,
     ...(userAutomations && { user: userAutomations }),
     tidyFinishedWork: async now => {
-      if (!userAutomations || !tidy) return
+      if (!tidy) return
       return reviewFinishedWork({
-        ...tidy,
+        candidates: () => tidy.candidates().filter(row => !automationStore.runByConversation(row.conversationId) && !apiRunOfConversation(row.conversationId)),
+        suggest: (target, reason) => !!tidy.suggest(target, TIDY_REASONS[reason]),
         now,
         file: join(automationsFolder, "tidy-finished-work.json"),
         days: await sessionRetentionDays(workspaces.retention)(),

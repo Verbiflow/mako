@@ -13,17 +13,18 @@ try {
   const rows = [row("new", 1), row("confirmed", 26), row("incomplete", 27), row("ambiguous", 28)]
   let reads = 0
   let calls = 0
+  const pending = new Set<string>()
   const suggestions: string[] = []
   const input: ReviewInput<typeof rows[number]> = {
     file: join(root, "review.json"), now, days: 3, idle: () => true,
-    candidates: () => rows,
+    candidates: () => rows.filter(row => !pending.has(row.stamp)),
     evidence: async candidate => {
       reads++
       if (candidate.thread === "confirmed") return { objective: "Fix the build", latest: "That fixed it.", reply: "Great." }
       if (candidate.thread === "incomplete") return null
       return { objective: "Explain the build failure", latest: "Why did it fail?", reply: "The import pointed at the wrong file." }
     },
-    suggest: (candidate, reason) => { suggestions.push(candidate.thread + "/" + reason); return true },
+    suggest: (candidate, reason) => { pending.add(candidate.stamp); suggestions.push(candidate.thread + "/" + reason); return true },
     model: async () => ({
       id: "openai/gpt-5-mini",
       complete: async request => {
@@ -51,6 +52,9 @@ try {
   assert.equal((await reviewFinishedWork(malicious))?.proposals, 0)
   assert.equal(await reviewFinishedWork(input), undefined)
   assert.equal(suggestions.length, 2)
+  pending.delete("confirmed-1")
+  assert.equal((await reviewFinishedWork(input))?.proposals, 1)
+  assert.equal(calls, 1, "a snoozed suggestion reuses the previous result")
   console.log("Previous review reused. Changed activity reevaluated. No model call while busy, unchanged or unpriced.")
 
   const backlog = Array.from({ length: 80 }, (_, i) => row("work-" + i, 24 + i))
@@ -59,7 +63,7 @@ try {
   const bounded: typeof input = {
     ...input,
     file: join(root, "backlog.json"),
-    candidates: () => backlog,
+    candidates: () => backlog.filter(row => !pending.has(row.stamp)),
     evidence: async target => {
       read.push(target.thread)
       return { objective: "Fix the bug", latest: "Verify it", reply: "Regression passed on the patched build." }

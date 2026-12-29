@@ -194,7 +194,7 @@ export interface AutomationsDeps {
   runGate(project: string, command: string, timeoutMs: number): Promise<GateOutcome>
   /** The project's HEAD, its branch and the commit's subject; undefined outside a repository. */
   head(project: string): Promise<{ head: string; branch?: string; subject?: string } | undefined>
-  tidyFinishedWork?: (now: number) => Promise<{ proposals: number; usage?: AutomationRun["usage"] } | undefined>
+  tidyFinishedWork?: (now: number, delivery: AutomationDefinition["notificationDelivery"]) => Promise<{ proposals: number; usage?: AutomationRun["usage"] } | undefined>
   runWhen?: RunWhenJudge
   /** Mako's note to an agent's conversation, once, under `request`. */
   tell(conversation: string, request: string, text: string): Promise<void>
@@ -1070,7 +1070,7 @@ export class Automations {
     const startedAt = this.#now()
     let review
     try {
-      review = await this.#deps.tidyFinishedWork?.(startedAt)
+      review = await this.#deps.tidyFinishedWork?.(startedAt, definition.notificationDelivery)
     } catch {
       const why = "The review could not finish on this device."
       const failed = await this.#record({ ...base, status: "failed", startedAt, endedAt: this.#now(), why })
@@ -1751,7 +1751,7 @@ export class Automations {
       if (change === "update" && !current) return { refused: "no-automation", why: `No automation in ${project} has the id ${id}: list gives each one's id.` }
       // A create says its away order, the new default when the agent gave none; an update keeps what the file says.
       const start = given && JsonObjectSchema.safeParse(given.start ?? {}).data
-      const created = change === "create" && start ? { start: { ...start, whenAway: start.whenAway ?? newAwayOrder() } } : {}
+      const created = change === "create" && given?.execution !== "per-device" && start ? { start: { ...start, whenAway: start.whenAway ?? newAwayOrder() } } : {}
       const merged = { ...(current && JsonObjectSchema.parse(JsonSchema.parse(JSON.parse(JSON.stringify(current))))), ...given, ...created, id }
       const parsed = AutomationDefinitionSchema.safeParse(merged)
       if (!parsed.success) return { refused: "invalid", why: parsed.error.issues.slice(0, 4).map((issue) => `${issue.path.join(".") || "definition"}: ${issue.message}`).join("; ") }

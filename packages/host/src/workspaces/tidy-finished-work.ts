@@ -57,9 +57,12 @@ export function quietHours(days: number): number {
   return Math.min(72, Math.max(6, days * 8))
 }
 
+const Review = z.lazy(() => z.object({
+  stamp: z.string(),
+  result: z.union([z.literal("checked"), z.literal("waiting"), z.literal(0), z.literal(1), z.literal(2)]),
+}))
 const History = z.lazy(() => z.object({
-  reviewed: z.array(z.tuple([z.string(), z.string()])),
-  waiting: z.array(z.tuple([z.string(), z.string()])),
+  reviewed: z.array(z.tuple([z.string(), Review])),
   calls: z.array(z.number()),
 }))
 
@@ -68,7 +71,7 @@ async function history(file: string) {
     if (error.code !== "ENOENT") throw error
     return undefined
   })
-  return text === undefined ? { reviewed: [], waiting: [], calls: [] } : History.parse(JSON.parse(text))
+  return History.parse(text === undefined ? { reviewed: [], calls: [] } : JSON.parse(text))
 }
 
 function classify(reply: string, count: number) {
@@ -87,10 +90,13 @@ export async function reviewFinishedWork<T extends ReviewTarget>(input: ReviewIn
   const { now, file } = input
   const before = await history(file)
   const reviewed = new Map(before.reviewed)
-  const waiting = new Map(before.waiting)
+  const previous = (row: T) => {
+    const entry = reviewed.get(row.thread)
+    return entry?.stamp === row.stamp ? entry.result : undefined
+  }
   const calls = before.calls.filter(at => now - at < 24 * HOUR)
   const cutoff = now - quietHours(input.days) * HOUR
-  const targets = input.candidates().filter(row => row.activity > 0 && row.activity <= cutoff && reviewed.get(row.thread) !== row.stamp)
+  const targets = input.candidates().filter(row => row.activity > 0 && row.activity <= cutoff && previous(row) !== "checked")
   if (!targets.length) return
   // Give old work a turn even when new work becomes eligible faster than we can review it.
   targets.sort((a, b) => b.activity - a.activity || a.thread.localeCompare(b.thread))
@@ -106,23 +112,36 @@ export async function reviewFinishedWork<T extends ReviewTarget>(input: ReviewIn
   const batch: Array<{ target: T; evidence: Evidence }> = []
   let proposals = 0
   let changed = false
-  const mark = (row: T) => {
-    waiting.delete(row.thread)
-    reviewed.set(row.thread, row.stamp)
+  const mark = (row: T, result: z.infer<typeof Review>["result"] = "checked") => {
+    reviewed.set(row.thread, { stamp: row.stamp, result })
     changed = true
   }
-  const save = () => publishFile(file, JSON.stringify({ reviewed: [...reviewed], waiting: [...waiting], calls }), { mode: 0o600, dirMode: 0o700 })
-  for (let i = 0, end = targets.length - 1; i < READ_LIMIT && i < targets.length && batch.length < REVIEW_LIMIT; i++) {
-    if (!input.idle()) break
+  const propose = (row: T, reason: 0 | 1 | 2) => {
+    if (input.suggest(row, reason)) {
+      proposals++
+      mark(row, reason)
+    }
+  }
+  const save = () => publishFile(file, JSON.stringify({ reviewed: [...reviewed], calls }), { mode: 0o600, dirMode: 0o700 })
+  let reads = 0
+  for (let i = 0, end = targets.length - 1; i < targets.length && reads < READ_LIMIT && batch.length < REVIEW_LIMIT; i++) {
     const row = i % 2 ? targets[end--]! : targets[i / 2]!
-    if (waiting.get(row.thread) === row.stamp && (calls.length >= 4 || !await eligibleModel())) continue
+    const prior = previous(row)
+    if (prior === "waiting" && (calls.length >= 4 || !await eligibleModel())) continue
+    if (!input.idle()) break
+    reads++
+    // Pending and dismissed rows stay out of candidates. A snoozed proposal may return unchanged.
+    if (typeof prior === "number") {
+      propose(row, prior)
+      continue
+    }
     const evidence = await input.evidence(row)
     if (evidence === undefined) continue
     if (!evidence || !evidence.objective || !evidence.latest || !evidence.reply ||
       /\b(?:waiting for (?:your|approval)|still blocked|could not verify|not yet complete|tests? failed)\b/i.test(evidence.reply)) mark(row)
-    else if (/^(?:that fixed it|this is complete|everything works now|that answers my question)[.!]?$/i.test(evidence.latest)) {
-      if (input.suggest(row, 2)) proposals++
+    else if (evidence.latest !== evidence.objective && /^(?:that fixed it|this is complete|everything works now|that answers my question)[.!]?$/i.test(evidence.latest)) {
       mark(row)
+      propose(row, 2)
     } else if (Buffer.byteLength(JSON.stringify(evidence)) <= 7600) {
       batch.push({ target: row, evidence })
     } else mark(row)
@@ -132,7 +151,7 @@ export async function reviewFinishedWork<T extends ReviewTarget>(input: ReviewIn
   if (!batch.length || !input.idle() || calls.length >= 4) return local
   const model = await eligibleModel()
   if (!model) {
-    for (const { target } of batch) waiting.set(target.thread, target.stamp)
+    for (const { target } of batch) mark(target, "waiting")
     await save()
     return local
   }
@@ -143,12 +162,14 @@ export async function reviewFinishedWork<T extends ReviewTarget>(input: ReviewIn
   calls.push(now)
   for (const item of batch) mark(item.target)
   await save()
+  changed = false
   const reply = await model.complete({ instructions, prompt, schema, maxOutputTokens: 256, reasoning: "low" }, AbortSignal.timeout(20_000))
   const verdicts = classify(reply, batch.length)
   for (const [i, item] of batch.entries()) {
     const verdict = verdicts[i]
-    if ((verdict === "answer" || verdict === "verified") && input.suggest(item.target, verdict === "answer" ? 0 : 1)) proposals++
+    if (verdict === "answer" || verdict === "verified") propose(item.target, verdict === "answer" ? 0 : 1)
   }
+  if (changed) await save()
   const price = listPrice(model.id, now)
   const usd = counts && price && costOf(price, model.id, counts)
   return { proposals, ...(counts && { usage: { tokens: goalTokens(counts), ...(usd != null && { usd }) } }) }
