@@ -2408,6 +2408,7 @@ const inputs = {
         outcome: z.string().optional(),
         title: z.string().optional(),
         summary: z.string().optional(),
+        items: z.array(z.string()).optional(),
         revision: z.string().optional(),
         offset: z.number().optional(),
         find: z.string().optional(),
