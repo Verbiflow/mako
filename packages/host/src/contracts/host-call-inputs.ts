@@ -5412,6 +5412,23 @@ const inputs = {
         .union([z.literal("paired"), z.literal("candidate"), z.literal("sync")])
         .optional(),
     ]),
+  "mako:project-staging": () =>
+    z.tuple([
+      z.union([
+        z.object({ threadId: z.string(), action: z.literal("inspect") }),
+        z.object({
+          threadId: z.string(),
+          action: z.union([z.literal("enable"), z.literal("submit")]),
+          context: z.string(),
+          commit: z.string(),
+        }),
+        z.object({
+          threadId: z.string(),
+          action: z.union([z.literal("resume"), z.literal("disable")]),
+          context: z.string(),
+        }),
+      ]),
+    ]),
   "mako:project-sync": () =>
     z.tuple([
       z.object({
@@ -7113,6 +7130,7 @@ const domains = /* @__PURE__ */ new Map<HostChannel, HostMethodDomain>([
   ["mako:project-settings", "workspaces"],
   ["mako:project-settings-save", "workspaces"],
   ["mako:project-source", "conversations"],
+  ["mako:project-staging", "conversations"],
   ["mako:project-sync", "conversations"],
   ["mako:project-variables", "workspaces"],
   ["mako:project-variables-here", "workspaces"],

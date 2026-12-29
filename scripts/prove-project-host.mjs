@@ -3,7 +3,7 @@ import "./lib/scratch-git.mjs"
 import assert from "node:assert/strict"
 import { execFileSync } from "node:child_process"
 import { randomUUID } from "node:crypto"
-import { mkdirSync, writeFileSync } from "node:fs"
+import { mkdirSync, renameSync, writeFileSync } from "node:fs"
 import { homedir } from "node:os"
 import { join } from "node:path"
 import { setTimeout as delay } from "node:timers/promises"
@@ -12,7 +12,7 @@ import { installCrashReporting } from "@mako/host/base/crash"
 import { createHost } from "@mako/host/create-host"
 import { processHostConfig } from "@mako/host/host-config"
 import { ThreadStore, threadStorePath } from "@mako/host/threads/store"
-import { provisionProjectQueue, submitProjectChange } from "@mako/host/git/project-worker"
+import { projectAuthorities, provisionProjectQueue, submitProjectChange } from "@mako/host/git/project-worker"
 import { IntegrationQueue } from "@mako/host/git/integration-queue"
 import { invokeRuntime } from "@mako/host/transport/connection"
 import { openCodeStandIn } from "./lib/stand-in-configs.mjs"
@@ -242,6 +242,78 @@ try {
   assert.deepEqual(reopened.evidence, failed.evidence)
   assert.deepEqual(reopened.queue, failed.queue)
   console.log("passed local queue restart without duplicate evidence")
+  // Retain the offline fixture separately. The normal desk now starts without an authority.
+  await host.stop()
+  renameSync(local, join(root, "offline.git"))
+  host = open()
+  await host.start()
+  const staging = (action = "inspect", options = {}) => call("project-staging", { threadId: first, action, ...options })
+  const fresh = await staging()
+  assert.equal(fresh.phase, "new")
+  const enable = { context: fresh.context, commit: initial }
+  await assert.rejects(staging("enable", { ...enable, commit: "HEAD" }))
+  await assert.rejects(staging("enable", { ...enable, commit: "--upload-pack=other" }))
+  await assert.rejects(staging("enable", { ...enable, threadId: second }))
+  await assert.rejects(invokeRuntime(socket, randomUUID(), "mako:project-staging", [{ threadId: first, action: "enable", ...enable }]))
+  await assert.rejects(invokeRuntime(socket, client, "mako:project-staging", [{ threadId: first, action: "enable", ...enable }], 1, { sessionProof: randomUUID() }))
+  assert.equal((await projectAuthorities(service, dataRoot)).length, 0)
+  const active = await staging("enable", enable)
+  assert.equal(active.phase, "running")
+  assert.equal(active.queue.changes.length, 0)
+  await assert.rejects(staging("enable", enable))
+  const [authority] = await projectAuthorities(service, dataRoot)
+  await assert.rejects(submitProjectChange(service, authority.root, folder, accepted))
+  const submit = commit => staging("submit", { context: active.context, commit })
+  const settle = async count => {
+    for (const deadline = Date.now() + 30000; Date.now() < deadline; await delay(100)) {
+      const view = await staging()
+      if (view.queue.changes.length === count && !view.queue.active && view.queue.changes.every(row => row.status !== "queued")) return view.queue
+    }
+    throw new Error("Missing staging receipt")
+  }
+  await Promise.all([submit(accepted), submit(bad), submit(accepted)])
+  const history = await settle(2)
+  assert.equal(history.changes.find(row => row.head === bad).status, "failed")
+  assert.equal(history.changes.find(row => row.head === accepted).commit, git("-C", authority.root, "rev-parse", "integration"))
+  assert.equal(source("rev-parse", "main"), bad)
+  assert.equal(git("-C", authority.root, "remote"), "")
+  assert.equal((await read()).queue, undefined)
+  assert.deepEqual((await read()).evidence, failed.evidence)
+  await host.stop()
+  host = open()
+  await host.start()
+  const again = await staging()
+  assert.deepEqual(again.queue, history)
+  await assert.rejects(submit(bad))
+  assert.equal((await staging("disable", { context: again.context })).phase, "disabled")
+  await host.stop()
+  host = open()
+  await host.start()
+  const off = await staging()
+  assert.equal(off.phase, "disabled")
+  assert.deepEqual(off.queue, history)
+  await assert.rejects(staging("submit", { context: off.context, commit: accepted }))
+  console.log("passed local owner, fresh destination, simultaneous and duplicate submissions, stale context, restart and durable disable")
+  await host.stop()
+  renameSync(authority.root, join(root, "disabled.git"))
+  config.projectResults = {
+    policy: "desktop-suite",
+    async read({ candidate, policy }) {
+      return { candidate, policy, expiresAt: Date.now() - 1, passed: true }
+    },
+  }
+  host = open()
+  await host.start()
+  const checked = await staging("enable", { context: (await staging()).context, commit: initial })
+  assert.equal(checked.policy, config.projectResults.policy)
+  await staging("submit", { context: checked.context, commit: accepted })
+  const held = await settle(1)
+  assert.equal(held.changes[0].status, "blocked")
+  assert.equal(held.attempts[0].result, "pass")
+  const [guarded] = await projectAuthorities(service, dataRoot)
+  assert.equal(git("-C", guarded.root, "rev-parse", "integration"), initial)
+  console.log("passed Git check while stale application evidence held the candidate")
+
 } finally {
   await host.stop()
   await service.close()

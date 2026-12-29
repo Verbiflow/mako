@@ -1,4 +1,4 @@
-import type { ProjectChange } from "@mako/protocol/project-coordination"
+import type { ProjectChange, ProjectQueue } from "@mako/protocol/project-coordination"
 
 export type { ProjectChange, ProjectCoordination, ProjectMember, ProjectState } from "@mako/protocol/project-coordination"
 
@@ -8,4 +8,18 @@ export interface ProjectRead {
 
 export interface ProjectEdit extends ProjectRead {
   change: ProjectChange
+}
+
+export type StagingRequest =
+  | { threadId: string; action: "inspect" }
+  | { threadId: string; action: "enable" | "submit"; context: string; commit: string }
+  | { threadId: string; action: "disable" | "resume"; context: string }
+
+export interface StagingView {
+  context: string
+  phase: "new" | "running" | "paused" | "disabled"
+  base?: string
+  policy?: string
+  queue?: ProjectQueue
+  original?: boolean
 }

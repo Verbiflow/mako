@@ -37,7 +37,7 @@ export function ProjectQueueView({ queue, stale }: { queue: ProjectQueue; stale:
   if (!changes.length && !batches.length && !active) return null
 
   const tests = ({ first, retests }: typeof batches[number]) => (
-    <div key={first.batch} className="my-2 space-y-2 bg-fill-hover p-3">
+    <div key={first.batch} className="my-2 space-y-2 bg-fill-hover p-1 @xs:p-3">
       <div className="flex flex-wrap items-center justify-between gap-1 text-label text-muted-foreground">
         <span>Batch {first.batch.slice(0, 8)}</span>
         <span>Base <Revision value={first.base} /></span>
@@ -61,7 +61,7 @@ export function ProjectQueueView({ queue, stale }: { queue: ProjectQueue; stale:
         {tests(batch)}
       </details>
     </div>)}
-    {pending.map(change => <div key={change.id} className="flex items-baseline justify-between gap-3">
+    {pending.map(change => <div key={change.id} className="flex flex-wrap items-baseline justify-between gap-3">
       <span>{name(change.id)}</span>
       <span className="shrink-0 text-label text-muted-foreground">{active?.ids.includes(change.id) ? phases[active.phase] : statuses[change.status]}</span>
     </div>)}
@@ -73,7 +73,8 @@ export function ProjectQueueView({ queue, stale }: { queue: ProjectQueue; stale:
       {active && <p>{phases[active.phase]} on <Revision value={active.base} />{active.candidate && <> candidate <Revision value={active.candidate} /></>}</p>}
       {changes.map(change => <div key={change.id} className="flex flex-wrap items-center gap-2 py-1">
         <span className="min-w-0 flex-1">{name(change.id)}</span>
-        <Revision value={change.commit ?? change.head} />
+        <Revision value={change.head} />
+        {change.commit && change.commit !== change.head && <>→ <Revision value={change.commit} /></>}
         <span className="text-label text-muted-foreground">{statuses[change.status]}</span>
       </div>)}
       {history.map(tests)}

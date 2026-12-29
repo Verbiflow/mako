@@ -2,7 +2,7 @@ import { readFile } from "node:fs/promises"
 import { Git } from "@mako/git"
 import { provisionProjectQueue, submitProjectChange } from "@mako/host/git/project-worker"
 
-// An offline operator command. The desktop, agents and project recipes have no provisioning method.
+// Offline authorities stay separate from destinations created on the desktop.
 const [action, target, source, input, ...extra] = process.argv.slice(2)
 if (!target || !source || !input || extra.length || !["provision", "submit"].includes(action))
   throw new Error("Use provision <profile> <source> <grant.json> or submit <authority> <source> <commit>.")

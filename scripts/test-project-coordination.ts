@@ -27,7 +27,7 @@ const root = await mkdtemp(join(process.env.MAKO_THREAD_SCRATCH_DIR ?? tmpdir(),
 try {
   const nested = randomUUID(), peer = randomUUID(), other = randomUUID()
   const rows = [
-    { threadId: first, title: "First", folder: "main" },
+    { threadId: first, title: "First", folder: "main", sessionId: randomUUID() },
     { threadId: second, title: "Child", parentThreadId: first, folder: "worktree" },
     { threadId: nested, title: "Nested", parentThreadId: second, folder: "worktree" },
     { threadId: peer, title: "Independent", folder: "main" },
@@ -51,6 +51,13 @@ try {
       active: { phase: "testing", base: head, ids: ["patch"], owner: randomUUID() },
     }
   }
+  const session = await store.localProject(first)
+  assert.ok(session.permits())
+  rows[0].sessionId = randomUUID()
+  assert.equal(session.permits(), false)
+  owner = "account-b"
+  assert.throws(session.permits, /account/)
+  owner = "account-a"
   const snapshot = await store.read(first)
   assert.equal(snapshot.threads.length, 4)
   assert.equal(snapshot.queue?.active?.phase, "testing")
@@ -134,6 +141,7 @@ try {
   assert.deepEqual(calls, ["mako:project-coordination"])
   assert.equal(hostCallReplay("mako:project-coordination"), "read")
   assert.equal(hostCallReplay("mako:project-coordinate"), "never")
+  assert.equal(hostCallReplay("mako:project-staging"), "never")
   console.log("Passed project membership, ownership, restart, compaction, account isolation and old host checks.")
 } finally {
   await rm(root, { recursive: true, force: true })

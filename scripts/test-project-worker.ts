@@ -32,6 +32,7 @@ try {
   await assert.rejects(provisionProjectQueue(git, root, source, JSON.stringify(grant)))
   const submit = (head: string) => submitProjectChange(git, target, source, head)
   await assert.rejects(submit("HEAD"))
+  await assert.rejects(submit(base))
   const first = await commit("a", "one\n")
   command(source, "checkout", "-q", "--detach", base)
   const second = await commit("b", "two\n")
@@ -115,6 +116,44 @@ try {
   await rename(join(target, "grant.json"), join(target, "revoked"))
   assert.deepEqual(await projectAuthorities(git, root), [])
   await assert.rejects(submit(first))
+  // A repository's upload-pack must not be involved in imports.
+  const hidden = join(source, ".git", "config")
+  const saved = join(root, "source-config")
+  await rename(hidden, saved)
+  await writeFile(hidden, "invalid git config\n")
+  const verified = join(root, "verified")
+  const protectedRoot = await provisionProjectQueue(git, verified, source, JSON.stringify({ ...grant, policy: "suite-v1" }))
+  await rename(saved, hidden)
+  const [staging] = await projectAuthorities(git, verified)
+  for (const verdict of ["missing", "stale", "policy", "candidate", "failed", "passed"]) {
+    command(source, "checkout", "-q", "--detach", base)
+    const change = await commit(verdict, "clean\n")
+    await submitProjectChange(git, protectedRoot, source, change)
+    const done = Promise.withResolvers<void>()
+    const stop = new AbortController()
+    const runner = await startProjectWorker(git, staging, stop.signal, async () => {}, async (worker, action) => {
+      const outcome = action === "run" ? await staging.queue.run(worker) : "reconcile"
+      if (outcome === "blocked" || outcome === "landed") done.resolve()
+      return { outcome, recorded: true }
+    }, {
+      policy: "suite-v1",
+      async read({ candidate, policy }) {
+        if (verdict === "missing") return
+        return {
+          candidate: verdict === "candidate" ? change : candidate,
+          policy: verdict === "policy" ? "suite-v0" : policy,
+          expiresAt: Date.now() + (verdict === "stale" ? -1 : 60000),
+          passed: verdict !== "failed",
+        }
+      },
+    })
+    try { await wait(done) } finally { stop.abort(); await runner.stop() }
+    const history = await staging.queue.read()
+    assert.equal(history.attempts.at(-1)?.result, "pass", "Git check remains distinct")
+    assert.equal(history.changes.at(-1)?.status, verdict === "passed" ? "landed" : "blocked")
+    assert.equal(command(protectedRoot, "rev-parse", "integration"), verdict === "passed" ? history.attempts.at(-1)?.candidate : base)
+  }
+  console.log("Passed exact application policy and candidate, stale, missing, failed and conflicting results.")
   console.log("Passed offline intake, exclusive worker, competing submitters, exact candidates, failed test, duplicate, lost dispatch across restart and revocation.")
 } finally {
   await git.close()

@@ -15,8 +15,42 @@ about application tests, review, required checks or permission to merge elsewher
 Use a dedicated trusted OS account. Protect the profile, Git configuration and authority from
 untrusted writers, including agents with shell access. Filesystem ownership cannot distinguish
 processes running with the same user privileges. Keep the authority on a local filesystem. The
-operator commands below belong outside a recipe or agent. Neither the agent tool list nor the
-desk provides a way to provision, submit or change policy. Peer consent grants no queue access.
+desk owner alone manages staging. Peer consent grants no queue access.
+
+### From the desktop
+
+Open a standalone Git project with a local full-access Thread. Expand **Local staging** on the project
+page, paste the full starting commit ID and choose **Enable staging**. This creates a new private bare
+repository immediately. No existing branch, remote, checkout path or recipe can be selected. Enter
+another full commit ID from that repository and choose **Submit commit**. Use a descendant of the
+starting commit. Import reads objects through a temporary bare repository, without loading the
+checkout’s Git configuration, checking out files or running project code. Linked Git directories,
+alternate object stores and folders containing multiple repositories are outside this workflow.
+
+**Refresh staging** reads the journal. Expand **Queue history and commits** for each Git check and
+its exact candidate. A failed check leaves the destination alone. Submit a corrected commit with a
+new ID. A paused worker can resume after access is restored. **Check receipt** reconciles a pending
+write and never sends it again. **Disable staging** permanently stops intake and keeps the history,
+including any write already dispatched. A disabled destination cannot be reused or overwritten.
+
+The host pins account, device, project, folder, Thread, Session and placement generation. Submissions
+require the original full-access Session. Another full-access local Thread in the same project and
+account may inspect and disable. Reopen the panel after a host restart or account change. The local
+socket method refuses Session proofs, is absent from the gateway and agent tools and never replays.
+The local journal stays out of shared project memory. The owner must trust other processes with
+access to this profile and socket. An unsigned local profile is separate from each signed-in account.
+
+A trusted host can supply a read-only application result source through `HostConfig.projectResults`.
+Enrollment pins its policy revision. The worker still runs the Git check. Before dispatch it asks
+for a result scoped to that account, project, exact candidate and policy. Only an unexpired pass
+for both the candidate and policy qualifies. Missing, stale, mismatched or failing results block
+that change. An unavailable reader pauses work. A Git pass in history describes only that check,
+even when application evidence blocked publication. Ordinary launches have no verifier installed.
+Neither the desk nor a project can install one. There is no application execution on the host.
+
+### Offline operator authorities
+
+The older operator workflow below is independent. It cannot manage desktop staging.
 
 After building the host, the owner prepares a JSON grant outside the checkout. Supply the exact
 project identity from the project record, the acting local Thread ID, an explicit display name
@@ -58,8 +92,7 @@ and holds further admission. A lost answer is never permission to send a second 
 
 Run `npx tsx scripts/test-project-worker.ts` for competing submissions, competing workers, refusal,
 offline recovery and revocation. The sealed host exercise in [project peers](project-peers.md)
-also opens an ordinary host without an injected project, checks the desk read after a live and
-an offline submission, and verifies the same evidence after restart.
+also exercises offline and live requests, simultaneous desktop submissions, Session refusals, restart and disable.
 
 ## Ownership
 
@@ -122,7 +155,7 @@ A conflict has no tested candidate. The projection grants no actions.
 The host owner supplies an existing queue and its stable destination in `HostConfig.project.integration`.
 The host wires `integrationReader` into project reads for that project and account. A separate, explicit
 `localOnly` enrollment works only while signed out. Only the trusted worker runs the queue. No agent
-or desk request can change the destination, enqueue a change or authorize publication.
+or desk request can change this injected destination, enqueue a change there or authorize publication.
 The store checks Thread membership and applies `ProjectQueueSchema` to the result. This retains the destination, revision, test history,
 changes and active turn. Evidence remains available separately for decisions. The reader must never call back into the store.
 

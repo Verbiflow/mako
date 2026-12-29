@@ -24,7 +24,7 @@ export type IntegrationPolicy = z.infer<typeof policySchema>
 
 /** Supplied by the authority, never by a submitter. A failure means a reproducible test failure. Infrastructure errors throw. */
 export interface IntegrationWorker {
-  authorize(change: Change, base: string): Promise<{ approved: boolean; allowed: boolean }>
+  authorize(change: Change, base: string, candidate?: string): Promise<{ approved: boolean; allowed: boolean }>
   test(candidate: string, changes: readonly Change[]): Promise<"pass" | "fail">
   github?: {
     enqueue(change: Change, repository: string, base: string, review: boolean): Promise<void>
@@ -180,9 +180,9 @@ export class IntegrationQueue {
     return this.#finish(turn, "landed", turn.candidate)
   }
 
-  async #blocked(rows: Change[], base: string, worker: IntegrationWorker) {
+  async #blocked(rows: Change[], base: string, worker: IntegrationWorker, candidate?: string) {
     for (const row of rows) {
-      const decision = await worker.authorize(structuredClone(row), base)
+      const decision = await worker.authorize(structuredClone(row), base, candidate)
       if (!decision.allowed || (this.#policy.review && !decision.approved)) return row.id
     }
     return undefined
@@ -226,7 +226,7 @@ export class IntegrationQueue {
         }
         turn.candidate = candidate
       }
-      const revoked = await this.#blocked(rows, base, worker)
+      const revoked = await this.#blocked(rows, base, worker, turn.candidate)
       if (revoked) return await this.#finish({ ...turn, ids: [revoked] }, "blocked", undefined, attempts)
       if (await this.#base() !== base) return await this.#finish(turn, "queued", undefined, attempts)
       return await this.#dispatch(turn, rows, worker, attempts)

@@ -1,3 +1,4 @@
+import type { StagingView } from "@mako/host/contracts/project-coordination"
 import { TIDY_REASONS } from "@mako/host/contracts/tidy"
 import type { DonePreview } from "@mako/host/contracts/done-preview"
 import { noFallback, type LimitApproval } from "@mako/host/contracts/limit-policy"
@@ -1049,6 +1050,7 @@ export function installMockBridge() {
   const purposes: ThreadPurpose[] = scene === "rail" ? [...RAIL_PURPOSES] : []
   /** Threads renamed in this page, as the Thread store keeps them. */
   const titles = new Map<string, ThreadTitleEntry>()
+  const staging = new Map<string, StagingView>()
   /** The person's marks on Threads (`mako:thread-marks`), as the host's store keeps them. */
   const marks = new Map<string, ThreadMarkEntry>()
   // An indexed result must have the same identity as the rail row it can also match.
@@ -1572,6 +1574,24 @@ export function installMockBridge() {
     importThreadTitles: async () => [],
     worktrees: async () => listedWorktrees(),
     // As the host reads them (`ProjectIdentities`): the scene's own, else a repository named for its folder, as `folderSource` says.
+    projectStaging: async request => {
+      const view: StagingView = staging.get(request.threadId) ?? { context: "fixture", phase: "new" }
+      if (request.action === "enable") {
+        view.phase = "running"
+        view.base = request.commit
+        view.queue = { destination: "Local staging · Git check", revision: request.commit, changes: [], attempts: [] }
+      }
+      if (request.action === "submit" && view.queue && view.base) {
+        const id = "Change " + (view.queue.changes.length + 1)
+        const failed = request.commit.startsWith("f")
+        const candidate = crypto.randomUUID().replaceAll("-", "") + "12345678"
+        view.queue.changes.push({ id, head: request.commit, status: failed ? "failed" : "landed", ...(!failed && { commit: candidate }) })
+        view.queue.attempts.push({ batch: crypto.randomUUID(), base: view.base, ids: [id], candidate, result: failed ? "fail" : "pass" })
+      }
+      if (request.action === "disable") view.phase = "disabled"
+      staging.set(request.threadId, view)
+      return structuredClone(view)
+    },
     projectCoordination: async ({ threadId }) => (scene === "rail" && railProject(threadId)) || {
       projectId: "fixture", version: 0, threads: [], claims: [], decisions: [], evidence: [],
     },

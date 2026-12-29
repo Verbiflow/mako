@@ -1,3 +1,4 @@
+import type { StagingRequest, StagingView } from "../contracts/project-coordination.js"
 import { createHash } from "node:crypto"
 import { DatabaseSync } from "node:sqlite"
 import { z } from "zod"
@@ -13,7 +14,7 @@ const TextSchema = z.string()
 
 interface CoordinationSource {
   owner(): string | undefined
-  listed(owner: string | undefined): (ProjectMember & { folder: string })[]
+  listed(owner: string | undefined): (ProjectMember & { folder: string; sessionId?: string })[]
   identities(folders: string[]): Promise<Record<string, string | null>>
 }
 
@@ -23,6 +24,7 @@ function digest(value: string) {
 
 /** A project exists even before its first edit. Keep just its current facts, independent of any Session journal. */
 export class ProjectCoordinationStore {
+  staging?: (request: StagingRequest) => Promise<StagingView | null>
   queue?: (request: { projectId: string; owner: string | undefined }) => Promise<ProjectQueue | undefined>
   exchange?: (request: { projectId: string; threadId: string; owner: string; change?: ProjectChange }) => Promise<ProjectState>
 
@@ -46,7 +48,15 @@ export class ProjectCoordinationStore {
     return this.access(threadId, ProjectChangeSchema.parse(change), { destination, permits })
   }
 
-  private async access(threadId: string, change?: ProjectChange, test?: { destination: string; permits(): boolean }): Promise<ProjectCoordination> {
+  async localProject(threadId: string) {
+    const { owner, projectId, own, current } = await this.membership(threadId)
+    const { sessionId, folder } = own
+    const permits = () => current().some(row => row.threadId === threadId && row.sessionId === sessionId && row.folder === folder)
+    if (!sessionId || !permits()) throw new Error("Open a local Session in the project.")
+    return { owner, projectId, sessionId, folder, permits }
+  }
+
+  async membership(threadId: string) {
     const owner = this.source.owner()
     const listed = this.source.listed(owner)
     const own = listed.find(row => row.threadId === threadId)
@@ -65,6 +75,11 @@ export class ProjectCoordinationStore {
         throw new Error("Reopen a Thread in one project.")
       return rows.filter(row => !outside.has(row.threadId))
     }
+    return { owner, projectId, own, current }
+  }
+
+  private async access(threadId: string, change?: ProjectChange, test?: { destination: string; permits(): boolean }): Promise<ProjectCoordination> {
+    const { owner, projectId, current } = await this.membership(threadId)
     let rows = current()
     if (change) checkText(change)
     let queue

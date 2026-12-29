@@ -14,6 +14,7 @@ import { watchTree, watchOutsideGitDir } from "./workspaces/index.js"
 import type { ThreadRef } from "@mako/sessions"
 import { unreadCounts } from "@mako/sessions/unread-index"
 import { watchWake } from "./base/wake.js"
+import { sessionAccessTier } from "./contracts/access.js"
 import { openProjectQueues } from "./core-project-queues.js"
 import { projectTransport, declareTelemetryMethods, type MachineGatewayLink } from "./usage/index.js"
 import { liveToolEffects, mcpSetupFailures, liveCallBounds, AccessChoiceStore, declareAccessChoiceMethods, PreferenceStore, declarePreferenceMethods, type CloudSignInPlace, type PrefetchOutcome } from "./harnesses/index.js"
@@ -280,11 +281,11 @@ export async function openCore(shell: CoreShell): Promise<Core> {
       late.conversations?.live.journalOpened()
     }
   }, (error: Error) => hostWarn("attribution", "the journal could not open; changes aren't attributed this run", { error: error.message }))
-  let wakeQueues: (() => void) | undefined
+  let queues: Awaited<ReturnType<typeof openProjectQueues>>
   const wake = watchWake(shell.jobs, (source) => {
     hostLog("host", "woke", { source })
     fileEvents.woke()
-    wakeQueues?.()
+    queues?.wake()
     late.cloud?.wake()
     late.renewAccounts?.()
     void Promise.resolve(late.signInsInStep?.()).catch(() => undefined).then(() => emit({ type: "account-catalog" }))
@@ -363,7 +364,17 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     account: () => late.cloud?.projectAccount?.(),
     machine: machineLink,
   })
-  if (!fixtureDesk && !cloudMachine) wakeQueues = await openProjectQueues(config, git, opened.projectCoordination, shell.stopping)
+  if (deviceInventory && !cloudMachine) queues = await openProjectQueues(config, git, opened.projectCoordination, shell.stopping, (owner, conversation, thread) => {
+    const signed = late.cloud?.projectAccount?.()
+    if (owner ? signed?.owner !== owner || !signed.current() : signed || late.cloud?.accountId?.()) return
+    if (apiRunOfConversation(conversation) || sessionAccessTier(opened.live.session(conversation)) !== "full") return
+    const placement = threads.store?.journalPlacement(conversation)
+    if (!placement || placement.thread !== thread) return
+    const execution = threads.store?.execution(placement.session)
+    if (execution && execution.state !== "here") return
+    return [signed?.device, placement.session, execution?.generation ?? 1]
+  })
+  opened.projectCoordination.staging = queues?.manage
   const { live, runs, native } = opened
   advertiseThisMac({ config, fixtureDesk, control, secrets, workspaces, harnesses, providerHost, late, finCapacity, opened, ownCapabilities, jobs, atWork })
   // A message held until a time (a usage limit's reset) sends itself within a tick of it, across restarts.

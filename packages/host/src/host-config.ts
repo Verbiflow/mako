@@ -11,6 +11,8 @@ const MACHINE_AGENT_FD_ENV = "MAKO_MACHINE_AGENT_FD"
 
 /** What a host is started with: where it keeps its data, where clients reach it, and what it may launch. */
 export interface HostConfig {
+  /** Optional trusted verifier for local staging. No desk or repository can install it. */
+  projectResults?: import("./git/index.js").ProjectResults
   /** Only a trusted host owner supplies enrollment. An unsigned device is a separate scope. */
   project?: {
     scope: { owner: string } | { localOnly: true }

@@ -524,6 +524,7 @@ export const HOST_CHANNELS = [
   "mako:project-settings",
   "mako:project-settings-save",
   "mako:project-source",
+  "mako:project-staging",
   "mako:project-sync",
   "mako:project-variables",
   "mako:project-variables-here",

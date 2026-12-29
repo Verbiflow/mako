@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto"
 import { watch } from "node:fs"
-import { access, mkdir, readFile, readdir, writeFile } from "node:fs/promises"
+import { access, lstat, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises"
 import { join, resolve } from "node:path"
 import type { Git } from "@mako/git"
 import { IntegrationCommitSchema, IntegrationKeySchema } from "@mako/protocol/project-coordination"
@@ -21,7 +21,16 @@ const GrantSchema = z.lazy(() => z.strictObject({
   publication: z.literal("local-integration-only"),
   test: z.literal("git-diff-check"),
   base: IntegrationCommitSchema,
+  pin: z.string().regex(/^[a-f0-9]{64}$/).optional(),
+  policy: IntegrationKeySchema.optional(),
 }))
+export interface ProjectResults {
+  policy: string
+  read(request: { projectId: string; owner?: string; candidate: string; policy: string }): Promise<{
+    candidate: string; policy: string; expiresAt: number; passed: boolean
+  } | undefined>
+}
+
 type Enrollment = z.infer<typeof GrantSchema>
 
 function digest(value: string) {
@@ -42,36 +51,64 @@ function journal(git: Git, root: string, grant: Enrollment) {
   })
 }
 
+async function initializeBare(git: Git, root: string, branch: string, head: string) {
+  const format = head.length === 64 ? "sha256" : "sha1"
+  await git.output(root, ["init", "--bare", "--template=", "--object-format=" + format, "-b", branch])
+}
+
 async function importCommit(git: Git, root: string, source: string, head: string, ref: string) {
-  await git.output(root, ["-c", "protocol.allow=never", "-c", "protocol.file.allow=always", "fetch",
-    "--no-tags", "--no-recurse-submodules", "--no-write-fetch-head", "--", resolve(source), head + ":" + ref])
+  // Never run upload-pack in the checkout. Give a throwaway bare repository only its objects.
+  const repository = resolve(source, ".git")
+  const objects = join(repository, "objects")
+  if (/[\r\n]/.test(objects) || !(await lstat(repository)).isDirectory() || !(await lstat(objects)).isDirectory() ||
+      (await readdir(join(objects, "info"))).includes("alternates")) throw new Error("Open a standalone Git project.")
+  const view = await mkdtemp(join(root, "import-"))
+  try {
+    await initializeBare(git, view, "input", head)
+    await writeFile(join(view, "objects", "info", "alternates"), objects + "\n")
+    await git.output(view, ["update-ref", "refs/heads/input", head])
+    await git.output(root, ["-c", "protocol.allow=never", "-c", "protocol.file.allow=always", "fetch",
+      "--no-tags", "--no-recurse-submodules", "--no-write-fetch-head", "--", view, head + ":" + ref])
+  } finally {
+    await rm(view, { recursive: true, force: true })
+  }
   if (await git.output(root, ["cat-file", "-t", head]) !== "commit") throw new Error("Submit an exact commit.")
 }
 
-/** Offline owner entry point. Never initialize a journal over a pre-existing repository. */
-export async function provisionProjectQueue(git: Git, dataRoot: string, source: string, input: string) {
+/** Owner entry point. Never initialize a journal over a pre-existing repository. */
+export async function provisionProjectQueue(git: Git, dataRoot: string, source: string, input: string, validate?: () => void) {
   const grant = GrantSchema.parse(JSON.parse(input))
+  if (grant.pin && !validate) throw new Error("Enable staging on this desktop.")
   const directory = join(dataRoot, "project-queues")
   await ensurePrivateDirectory(directory, "project queues")
   const root = join(directory, key(grant))
   await mkdir(root, { mode: 0o700 })
-  await git.output(root, ["init", "--bare", "--template=", "-b", "integration"])
-  await git.output(root, ["config", "user.name", "Mako integration"])
-  await git.output(root, ["config", "user.email", "integration@example.com"])
-  await importCommit(git, root, source, grant.base, "refs/heads/integration")
-  await journal(git, root, grant).initialize()
-  await mkdir(join(root, "requests"))
-  await writeFile(join(root, "grant.json"), JSON.stringify(grant), { flag: "wx", mode: 0o600 })
+  try {
+    await initializeBare(git, root, "integration", grant.base)
+    await git.output(root, ["config", "user.name", "Mako integration"])
+    await git.output(root, ["config", "user.email", "integration@example.com"])
+    await importCommit(git, root, source, grant.base, "refs/heads/integration")
+    await journal(git, root, grant).initialize()
+    await mkdir(join(root, "requests"))
+    validate?.()
+    await writeFile(join(root, "grant.json"), JSON.stringify(grant), { flag: "wx", mode: 0o600 })
+  } catch (error) {
+    await rm(root, { recursive: true, force: true })
+    throw error
+  }
   return root
 }
 
 /** The owner imports the object first. An empty file named for the pinned commit is the durable request. */
-export async function submitProjectChange(git: Git, root: string, source: string, commit: string) {
+export async function submitProjectChange(git: Git, root: string, source: string, commit: string, validate?: () => void) {
   const head = IntegrationCommitSchema.parse(commit)
   const grant = await load(root)
+  if (head.length !== grant.base.length || head === grant.base) throw new Error("Submit a new commit from the same project.")
+  if (grant.pin && (!validate || (await readdir(root)).includes("disabled"))) throw new Error("Submit from the enrolled desktop.")
   await journal(git, root, grant).read()
   await importCommit(git, root, source, head, "refs/mako/input/" + head)
   await git.output(root, ["merge-base", "--is-ancestor", grant.base, head])
+  validate?.()
   await writeFile(join(root, "requests", head), "", { mode: 0o600 })
 }
 
@@ -91,7 +128,8 @@ export async function projectAuthorities(git: Git, dataRoot: string) {
       await ensurePrivateDirectory(root, "project queue")
       const grant = await load(root)
       if (entry.name !== key(grant)) throw new Error("This grant belongs to another project.")
-      authorities.push({ root, grant, queue: journal(git, root, grant) })
+      const disabled = (await readdir(root)).includes("disabled")
+      authorities.push({ root, grant, disabled, queue: journal(git, root, grant) })
     } catch {
       hostWarn("integration", "Skipped an incomplete or revoked project queue.")
     }
@@ -99,24 +137,31 @@ export async function projectAuthorities(git: Git, dataRoot: string) {
   return authorities
 }
 
-type Authority = Awaited<ReturnType<typeof projectAuthorities>>[number]
+export type Authority = Awaited<ReturnType<typeof projectAuthorities>>[number]
 
 export async function startProjectWorker(git: Git, authority: Authority, signal: AbortSignal, checkMembership: () => Promise<void>,
-  run: (worker: IntegrationWorker, action: "reconcile" | "run") => Promise<{ outcome: string; recorded: boolean }>) {
+  run: (worker: IntegrationWorker, action: "reconcile" | "run") => Promise<{ outcome: string; recorded: boolean }>, results?: ProjectResults) {
   const { grant, root, queue } = authority
   const requests = join(root, "requests")
   const check = async () => {
     signal.throwIfAborted()
-    if (JSON.stringify(await load(root)) !== JSON.stringify(grant) ||
+    if (authority.disabled || JSON.stringify(await load(root)) !== JSON.stringify(grant) ||
         await git.output(root, ["rev-parse", "--is-bare-repository"]) !== "true" ||
         await git.output(root, ["remote"]) !== "") throw new Error("Reconnect the local authority.")
     signal.throwIfAborted()
   }
   const worker: IntegrationWorker = {
-    async authorize(change) {
+    async authorize(change, _base, candidate) {
       await check()
       const pinned = await git.output(root, ["rev-parse", "--verify", "refs/mako/input/" + change.head])
       await access(join(requests, change.head))
+      if (candidate && grant.pin && results?.policy !== grant.policy) return { allowed: false, approved: false }
+      if (candidate && grant.policy) {
+        const { projectId, policy, scope } = grant
+        const result = results?.policy === policy && await results.read({ projectId, policy, candidate, ...("owner" in scope && { owner: scope.owner }) })
+        if (!result || result.candidate !== candidate || result.policy !== policy || result.passed !== true ||
+            !Number.isSafeInteger(result.expiresAt) || result.expiresAt <= Date.now()) return { allowed: false, approved: false }
+      }
       return { allowed: pinned === change.head, approved: false }
     },
     async test(candidate) {
@@ -157,6 +202,7 @@ export async function startProjectWorker(git: Git, authority: Authority, signal:
   let active: Promise<void> | undefined
   let pending = false
   let closed = false
+  let paused = false
   const wake = () => {
     if (closed || signal.aborted) return
     pending = true
@@ -164,8 +210,8 @@ export async function startProjectWorker(git: Git, authority: Authority, signal:
       try {
         while (pending && !signal.aborted) {
           pending = false
-          try { await drain() }
-          catch { if (!signal.aborted) hostWarn("integration", "Project queue paused until the next request or restart.") }
+          try { paused = false; await drain() }
+          catch { paused = true; if (!signal.aborted) hostWarn("integration", "Project queue paused until the next request or restart.") }
         }
       } finally { active = undefined }
     })()
@@ -174,7 +220,7 @@ export async function startProjectWorker(git: Git, authority: Authority, signal:
     const watcher = watch(requests, { persistent: false, signal }, wake)
     watcher.on("error", () => hostWarn("integration", "Restart to resume watching project submissions."))
     wake()
-    return { wake, async stop() {
+    return { wake, paused: () => paused, async stop() {
       closed = true
       pending = false
       watcher.close()

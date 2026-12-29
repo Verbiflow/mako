@@ -65,7 +65,7 @@ import { finLocation } from "./fin-location.js"
 import { LiveHistoryReader } from "./live-history-reader.js"
 import { LiveHistoryReadSchema, type LiveHistoryRead } from "../contracts/live-history.js"
 import { createContinuationPlanner, type ContinuationPlanner } from "./continuation.js"
-import type { ProjectRead, ProjectEdit } from "../contracts/project-coordination.js"
+import type { ProjectRead, ProjectEdit, StagingRequest } from "../contracts/project-coordination.js"
 import { ProjectCoordinationStore, WorkspaceSnapshots, type ConversationFiles, type Workspaces, type WorkspaceMovers } from "../workspaces/index.js"
 import { priceEstimate } from "../usage/index.js"
 import type { OwnPrices } from "../contracts/own-prices.js"
@@ -1179,7 +1179,7 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
               (allowed && !allowed.has(session.id))) return []
           const folder = folders.get(session.cwd) ?? projectFolder(session.cwd)
           folders.set(session.cwd, folder)
-          return [{ threadId, folder, title: threadTitle ?? session.title ?? "", parentThreadId: edges.of(threadId)?.parent }]
+          return [{ threadId, sessionId: session.id, folder, title: threadTitle ?? session.title ?? "", parentThreadId: edges.of(threadId)?.parent }]
         })
       },
     }),
@@ -1845,6 +1845,7 @@ export function declareConversationMethods(methods: MethodTable, deps: Conversat
     if (machineCall()) throw new Error(NOT_THE_PERSON)
     return conversations.folderSource(folder)
   })
+  methods.handle("mako:project-staging", (request: StagingRequest) => conversations.projectCoordination.staging?.(request) ?? null)
   methods.handle("mako:project-coordination", (request: ProjectRead) => conversations.projectCoordination.read(request.threadId))
   methods.handle("mako:project-coordinate", (request: ProjectEdit) => conversations.projectCoordination.change(request.threadId, request.change))
   /** Folders' project identities, null where one has none: what the rail groups by and the account keeps choices by. */
