@@ -740,6 +740,37 @@ A Fin can acknowledge a note or answer while a timer or another blocking questio
 That acknowledgement leaves dependent Fins queued. Once the last blocking question is answered and no timer
 remains, the turn can finish normally. An explicit result still counts.
 
+### Choosing when a Fin hears a message
+
+For a correction or an answer that unblocks the current turn, a lead or sibling uses
+`agents_send` with `deliver: "steer"`. The harness decides when it can take the message.
+Routine follow-ups use `deliver: "queue"` (the default). Neither choice issues a stop.
+Only the lead can explicitly request `interrupt`. A sibling provides information only.
+Use `reply: "none"` for an FYI. It can still start a turn, but completing that notification
+alone creates no result or wake. Use ordinary progress for news the lead can read later.
+For a question that needs an answer, a lead uses `expects: "answer"`. The Fin can link a
+progress report with `answers: [request]`.
+
+A rate refusal sends nothing. For a blocker, use one progress report with an explicit
+`handoff: {to: "fin:name"}` and the correction the lead should pass on. A notice routes
+the report under the Fin's wake policy. It does not confirm a wake, a reply or a relay.
+A report with `delivered: "none"` requests no lead notice. A question or an action stays
+open until answered or settled, even if someone reads the report.
+
+For a local send, use `agents_read` with just `child: "send:<Fin ID>:<request>"` from
+the sending Session, using the exact `child` and `request` returned by `agents_send`.
+Look once when the outcome matters. The read neither wakes the Fin nor changes its queue.
+The receipt gives age in milliseconds from admission, dispatch time in epoch milliseconds
+when recorded, folded turn status, and provider evidence. Submission alone does not confirm
+acceptance. The enclosing turn ending does not establish that the model acted on a steer.
+Only an explicitly linked report counts as an answered receipt. An ordinary result can
+still settle the lead's reminder. Peer replies and placed sends have no such local link.
+
+While a steer awaits confirmation, the send returns `queued` with `continuity: "pending"`.
+The action owns the saved row. Acceptance consumes it once. A confirmed refusal restores
+its original queue position and the receipt shows `fallback: "queue"` even after dispatch.
+An unknown outcome is never a reason to repeat a message.
+
 ### Recovering a start or a decision
 
 A call with no `clientKey` isn't refused: Mako makes one (`KeylessCalls`), the same for the same words within two

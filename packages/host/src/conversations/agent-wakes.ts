@@ -715,7 +715,7 @@ export function digest(notices: readonly Notice[], counts: string, facts?: (noti
       cards.push(card(notice, opening(report.summary)))
       acting(notice)
     }
-    lines.push(`  agents_send to each passes it on.`)
+    lines.push(`  agents_send once per Fin. Steer to correct or unblock current work, queue for later.`)
   }
   if (awaiting.length) {
     lines.push(`${awaiting.length} ${awaiting.length === 1 ? "waits" : "wait"} on someone else to act:`)

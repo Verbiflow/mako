@@ -29,6 +29,7 @@ import { newsId, prepareNews } from "./fin-news.js"
 import type { FinNotes } from "./fin-notes.js"
 import { asHost, type ThreadReach } from "./thread-reach.js"
 import type { PlacedFins } from "./placed-fins.js"
+import { queuedSteer } from "./fin-receipts.js"
 import type { FinDeliveries } from "./fin-deliveries.js"
 import { textStartsWith } from "./paged-entries.js"
 
@@ -157,12 +158,16 @@ export class FinMessages {
     // One folded into a turn that went (`joinedInto`) was heard there: its words are what it said, not its carrier's.
     const passed = queued ?? steeredIn
     if (!was || !passed) return { refused: "unknown-child", why: `${from.name} has no such message.` }
+    const steer = queued && queuedSteer(this.deps.live.held(was), input.request)?.state.kind
+    const accepted = steer === "accepted" || steer === "completed"
+    if (queued?.status === "uncertain" || (steer && !accepted && steer !== "not-accepted"))
+      return { refused: "unavailable", why: "Delivery is unconfirmed. Check the original receipt before redirecting." }
     const words = agentWords(passed.text)
     const text = words?.passedOn ? words.body : passed.text
     if (queued && (queued.status === "queued" || queued.status === "held"))
       this.deps.live.editQueued(was, { requestId: queued.id, expectedText: queued.text, change: { kind: "remove" } })
     // One that already went folded into its sender's earlier message (`joinedInto`) was delivered, not withdrawn.
-    const withdrawn = queued !== undefined && (queued.status === "queued" || queued.status === "held" || (queued.status === "canceled" && !queued.joinedInto))
+    const withdrawn = !accepted && queued !== undefined && (queued.status === "queued" || queued.status === "held" || (queued.status === "canceled" && !queued.joinedInto))
     const sent = await this.deliveries.deliver(to, namedUuid(`redirect:${input.request}:${to.child}`), text, passed.attachments, undefined, "steer")
     if ("refused" in sent) return sent
     if (!sent.deduped) this.routes.redirected += 1
@@ -225,6 +230,14 @@ export class FinMessages {
     return { to: edge.name, fin: edge.child, delivery: sent.delivery }
   }
 
+  private repeat(kept: AgentsSent, edge: ThreadParent): AgentsSendResult {
+    if (kept.child !== edge.child) return { refused: "conflict", why: "This send key already addressed another Fin." }
+    const conversation = !edge.placed && kept.continuity === "pending" && this.index.conversationOf(edge.child)
+    const latest = conversation && this.deliveries.deliveryReceipt(conversation, edge.name, kept.request)
+    if (latest && "refused" in latest) return latest
+    return { ...kept, ...(latest && { ...latest, continuity: latest.continuity }), deduped: true }
+  }
+
   async send(caller: AgentCaller, input: AgentsSendInput): Promise<AgentsSendResult> {
     const began = performance.now()
     const apex = this.callers.apexOf(caller)
@@ -240,7 +253,7 @@ export class FinMessages {
     const op = `send:${apex.session}:${input.clientKey}`
     const request = namedUuid(op)
     const kept = this.sent.get(op)
-    if (kept) return kept.child === edge.child ? { ...kept, deduped: true } : { refused: "conflict", why: "This send key already addressed another Fin." }
+    if (kept) return this.repeat(kept, edge)
     if (edge.placed) return this.sendAway(apex, edge, ownWordsOnly(input), op, began)
     const carriedNews = apex.away && edge.remote ? input.news : undefined
     let own = input.text?.trim()
@@ -370,7 +383,7 @@ export class FinMessages {
   private async sendToSibling(sender: Apex, own: ThreadParent, sibling: ThreadParent, input: AgentsSendInput, began: number): Promise<AgentsSendResult> {
     const op = `send:${sender.session}:${input.clientKey}`
     const kept = this.sent.get(op)
-    if (kept) return kept.child === sibling.child ? { ...kept, deduped: true } : { refused: "conflict", why: "This send key already addressed another Fin." }
+    if (kept) return this.repeat(kept, sibling)
     const name = `fin:${sibling.name}`
     if (input.forward) return refuse(op, "conflict", `forward passes the person's message on, which only your lead has: write what ${name} needs as text.`)
     if (input.deliver === "interrupt") return refuse(op, "conflict", `Another ${FIN_WORD}'s turn is its own to end: queue (the default), or steer when what it's doing now is wrong.`)
@@ -388,11 +401,11 @@ export class FinMessages {
     const counted = store.finSendsSince({ request, sender: own.child, thread: sibling.child, at: now, since: now - HOUR_MS })
     if (!counted.existed && !counted.answers && counted.recent.length >= APEX_SENDS_PER_HOUR) {
       const minutes = Math.max(1, Math.ceil((counted.recent[0] + HOUR_MS - now) / 60_000))
-      return refuse(op, "rate-limited", `${name} had ${APEX_SENDS_PER_HOUR} messages from you in the last hour; the next can go in ${minutes} min. If it can't wait, report it to your lead.`)
+      return refuse(op, "rate-limited", `${name} had ${APEX_SENDS_PER_HOUR} messages from you in the last hour; the next can go in ${minutes} min. Nothing sent. For a current blocker, use agents_report progress with handoff {to: "${name}"} and the correction your lead should steer.`)
     }
     store.addFinMessage({ request, sender: own.child, thread: sibling.child, at: now })
     if (input.note?.trim() && !own.remote) this.deps.notes?.add(own.parent, [{ kind: "learned", at: now, by: `fin:${own.name}`, text: input.note }])
-    const sent = await this.reachPeer(own, sibling, op, words, input, files, began)
+    const sent = await this.reachPeer(own, sibling, op, words, input, files, began, sender.session)
     if ("refused" in sent) return refuse(op, sent.refused, sent.why)
     this.sent.set(op, sent)
     hostLog("agents", "send sibling", { op, from: own.child, to: sibling.child, request: sent.request, delivery: sent.delivery, ms: Math.round(performance.now() - began) })
@@ -407,10 +420,10 @@ export class FinMessages {
   }
 
   /** One Fin's words to another of the same lead, wherever that one runs, from the device their lead is on. */
-  private async reachPeer(from: ThreadParent, sibling: ThreadParent, op: string, words: string, how: Pick<AgentsSendInput, "deliver" | "reply">, files: PromptAttachment[], began: number): Promise<AgentsSendResult> {
+  private async reachPeer(from: ThreadParent, sibling: ThreadParent, op: string, words: string, how: Pick<AgentsSendInput, "deliver" | "reply">, files: PromptAttachment[], began: number, session?: string): Promise<AgentsSendResult> {
     const sent = sibling.placed
       ? await this.sendAway(this.index.apexOfEdge(sibling), sibling, { to: sibling.child, text: words, peer: from.name, clientKey: `peer:${op}`, ...(how.deliver && { deliver: how.deliver }), ...(how.reply && { reply: how.reply }), ...(files.length && { carried: await carriedFiles(files) }) }, op, began)
-      : await this.deliverPeer(sibling, namedUuid(op), from.name, words, how, files, SessionIdSchema.parse(this.store()!.thread(from.child)?.sessions.at(-1) ?? from.parentSession))
+      : await this.deliverPeer(sibling, namedUuid(op), from.name, words, how, files, SessionIdSchema.parse(session ?? this.store()!.thread(from.child)?.sessions.at(-1) ?? from.parentSession))
     if (!("refused" in sent)) this.peersSaid.said(from.parent, { from: from.name, to: sibling.name, words, at: this.now() })
     return sent
   }

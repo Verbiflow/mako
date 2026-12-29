@@ -15,6 +15,7 @@ import type { AgentWakes, ParentReady } from "./agent-wakes.js"
 import { namedUuid } from "./cloud-moves.js"
 import { placeName } from "./agent-places.js"
 import type { AgentsDeps, Delivered } from "./agent-deps.js"
+import { queuedSteer } from "./fin-receipts.js"
 import { makoSent, sentAs, TURN_WAIT_ACTOR } from "./fin-requests.js"
 import type { FinIndex } from "./fin-index.js"
 import type { FinStates } from "./fin-states.js"
@@ -39,15 +40,17 @@ interface Attaching {
   expects?: "answer"
 }
 
-/** How long a steer waits for its child's turn to start, and then for its harness's answer, before the call answers without it. */
-const STEER_WAIT_MS = 3_000
-
+/** A slower harness keeps ownership until it answers, even after the sender returns. */
 const STEER_ANSWER_MS = 2_000
 
 /** A message on its way to a Fin, and whether a Stop came meanwhile; `worktree`, what became of a worktree Mako had retired from under it, for its sender's receipt. */
 interface Crossing {
   stopped: boolean
   worktree?: string
+}
+
+function pendingSteer(name: string): Delivered {
+  return { delivery: "queued", continuity: "pending", hears: `Steer pending for ${name}. A refusal leaves it in order for a later turn. Do not resend.` }
 }
 
 function unconfirmedDelivery(name: string): Delivered {
@@ -333,16 +336,17 @@ export class FinDeliveries {
   }
 
   /** A transfer may have been recorded before a turn exists. Never submit it a second time. */
-  private deliveryReceipt(conversation: string, name: string, request: string): Delivered | AgentRefused | undefined {
+  deliveryReceipt(conversation: string, name: string, request: string): Delivered | AgentRefused | undefined {
     const snapshot = this.deps.live.held(conversation) ?? this.deps.live.snapshot(conversation)
     const turn = sentAs(snapshot?.requests ?? [], request)
     const transfer = snapshot?.control?.transfers.find(item => item.input.id === request)
     // Steering cancels the queue row when it takes ownership. Its own receipt is authoritative.
-    const steer = snapshot?.control?.actions?.find(item => item.input.kind === "steer-queued" && item.input.queuedRequestId === request)
+    const steer = queuedSteer(snapshot, request)
     if (steer?.state.kind === "accepted" || steer?.state.kind === "completed")
       return { delivery: "steer", continuity: "reuse", hears: `${name} already took it in a running turn.`, deduped: true }
-    if (steer && steer.state.kind !== "not-accepted" && steer.state.kind !== "failed")
-      return { ...unconfirmedDelivery(name), delivery: "steer", deduped: true }
+    if (steer?.state.kind === "dispatching") return { ...pendingSteer(name), deduped: true }
+    if (steer && steer.state.kind !== "not-accepted")
+      return { ...unconfirmedDelivery(name), deduped: true }
     if (!turn && !transfer) return undefined
     if (turn?.status === "uncertain" || transfer?.state.kind === "uncertain")
       return { ...unconfirmedDelivery(name), deduped: true }
@@ -526,20 +530,15 @@ export class FinDeliveries {
    * Steers a message already queued for a working child (`steer-queued`, as the window steers a queued message) into
    * its running turn. Refused, then or later, it stays where it was queued, so what was sent after it still comes
    * after; taken, it leaves the queue; never confirmed, it isn't sent again. A harness can hold a steer until what runs
-   * returns (Cursor, its subagent): the call answers after `STEER_WAIT_MS` and `STEER_ANSWER_MS` at most, before that.
+   * returns (Cursor, its subagent): the call answers after at most `STEER_ANSWER_MS`.
    * `why` when it never went into the turn, so it waits for the turn's end.
    */
   async steerInto(conversation: string, name: string, request: string, text: string, attachments: PromptAttachment[]): Promise<Delivered | { why: string }> {
     const steering = this.deps.live.steering(conversation)
     const harness = this.deps.harnessLabel(this.deps.live.session(conversation)?.harness ?? "unknown")
     if (!steering) return { why: `${harness} takes no message into a running turn.` }
-    const deadline = Date.now() + STEER_WAIT_MS
-    const turn = () => this.deps.live.held(conversation)?.requests.find((asked) => asked.status === "dispatching" && asked.nativeRun)
-    // A turn just handed to its harness has no run yet while its session still reads ready: wait for it too, rather than
-    // queue a steer that arrived as the turn began (land-2's 911d68d2, 2026-11-16).
-    const starting = () => this.deps.live.session(conversation)?.status !== "ready" || Boolean(this.deps.live.held(conversation)?.requests.some((asked) => asked.status === "dispatching"))
-    while (!turn() && Date.now() < deadline && starting()) await new Promise((resolve) => setTimeout(resolve, 50))
-    const running = turn()
+    // LiveActions parks a steer on the dispatching turn until its run starts. Never chase a later turn.
+    const running = this.deps.live.held(conversation)?.requests.find(asked => asked.status === "dispatching" && asked.id !== request)
     // Its own message went with the turn that just began, folded into the one before it (`foldQueued`): it's heard.
     const wentWith = (): Delivered | undefined => {
       const carrier = sentAs(this.deps.live.held(conversation)?.requests ?? [], request)
@@ -551,23 +550,22 @@ export class FinDeliveries {
     const already = wentWith()
     if (already) return already
     const action = Promise.resolve().then(() => this.deps.live.act(conversation, { kind: "steer-queued", id: namedUuid(`steer:${request}`), requestId: running.id, queuedRequestId: request, text, attachments }, "native"))
+    let timer: ReturnType<typeof setTimeout> | undefined
     const answered = await Promise.race([
       action.then((taken) => taken.state, (error) => ({ kind: "refused" as const, reason: errorMessage({ error }) })),
-      new Promise<undefined>((resolve) => setTimeout(() => resolve(undefined), Math.max(0, deadline - Date.now()) + STEER_ANSWER_MS)),
-    ])
-    const unconfirmed = (reason: string): Delivered => ({ delivery: "steer", continuity: "uncertain", hears: `${harness} didn't confirm ${name} took it (${reason}); Mako won't send it again, so look for it in ${name}'s next report before sending it once more.` })
-    if (!answered)
-      return { delivery: "steer", hears: `${harness} holds it until what ${name} is running now returns, then ${name} hears it${steering.answersOnEnd ? "; if its turn ends first, it goes as its next message" : ""}.` }
+      new Promise<undefined>((resolve) => { timer = setTimeout(() => resolve(undefined), STEER_ANSWER_MS) }),
+    ]).finally(() => clearTimeout(timer))
+    if (!answered || answered.kind === "dispatching") return pendingSteer(name)
     if (answered.kind === "refused") {
       const folded = wentWith()
       if (folded) return folded
       // Refused before its harness heard it, it's still queued; one whose action took it from the queue has an unknown outcome.
       const status = this.deps.live.held(conversation)?.requests.find((asked) => asked.id === request)?.status
-      return status === "queued" || status === "held" ? { why: `it couldn't go into its running turn (${answered.reason})` } : unconfirmed(answered.reason)
+      return status === "queued" || status === "held" ? { why: `it couldn't go into its running turn (${answered.reason})` } : unconfirmedDelivery(name)
     }
     if (answered.kind === "not-accepted")
       return { delivery: "queued", hears: `${harness} didn't take it into ${name}'s running turn, so ${name} hears it when that turn ends, as its next message.` }
-    if (answered.kind === "uncertain" || answered.kind === "failed") return wentWith() ?? unconfirmed(answered.reason)
+    if (answered.kind !== "accepted" && answered.kind !== "completed") return wentWith() ?? unconfirmedDelivery(name)
     return { delivery: "steer", hears: `${name} hears it ${steering.hears} (${harness}).` }
   }
 
