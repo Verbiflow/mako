@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from "react"
-import { CheckIcon, ChevronDownIcon, ListChecksIcon, ShieldIcon, XIcon } from "lucide-react"
+import { CheckIcon, ChevronDownIcon, ShieldIcon } from "lucide-react"
 import type { TidyProposal } from "@mako/host/contracts/tidy"
 import type { DonePreview } from "@mako/host/contracts/done-preview"
 import { Popover } from "radix-ui"
-import { AnchoredPopover, AnchoredTitle } from "@/components/ui/anchored"
-import { Action, IconAction } from "@/components/ui/kit"
+import { AutomationReview } from "./automation-review"
+import { Action } from "@/components/ui/kit"
 import { whenAgo } from "@/lib/automation-words"
 import { formatBytes } from "@/lib/format"
 import { reviewSelection, toggleAvailable, toggleReview } from "@/lib/tidy-selection"
@@ -37,32 +37,10 @@ interface Props {
 }
 
 export function TidyReview({ onOpenChange, ...props }: Props) {
-  const anchor = useRef<HTMLButtonElement>(null)
-  const [open, setOpen] = useState(false)
-  function change(next: boolean) {
-    setOpen(next)
-    onOpenChange?.(next)
-  }
   return (
-    <>
-      <button ref={anchor} aria-haspopup="dialog" aria-expanded={open} onClick={() => change(!open)} type="button" disabled={!props.rows.length} data-tidy-review className="pressable flex min-h-10 w-full min-w-0 items-center gap-2.5 text-left hover:bg-fill-hover">
-        <ListChecksIcon aria-hidden className="size-4 shrink-0 text-muted-foreground" />
-        <span className="min-w-0 flex-1 text-ui font-medium">Tidy finished work</span>
-        <span className="shrink-0 text-label text-muted-foreground">{props.rows.length ? `Review ${props.rows.length}` : "No suggestions"}</span>
-      </button>
-      <AnchoredPopover open={open} anchor={anchor} onOpenChange={change}
-        className="w-[min(620px,96vw)] overflow-y-auto p-0 motion-reduce:animate-none"
-        onOpenAutoFocus={event => {
-          if (!(event.target instanceof HTMLElement)) return
-          const box = event.target.querySelector<HTMLButtonElement>('[role="checkbox"]:enabled')
-          if (!box) return
-          event.preventDefault()
-          box.focus()
-        }}
-      >
-        <Review {...props} />
-      </AnchoredPopover>
-    </>
+    <AutomationReview kind="tidy" title="Tidy finished work" count={props.rows.length} onOpenChange={onOpenChange}>
+      <Review {...props} />
+    </AutomationReview>
   )
 }
 
@@ -136,10 +114,6 @@ function Review({ rows, decide, preview }: Props) {
   }}>Refresh</Action>
   return (
     <>
-      <header className="flex items-center gap-2 px-5 pt-4">
-        <AnchoredTitle className="flex-1 text-title font-semibold">Tidy finished work</AnchoredTitle>
-        <Popover.Close asChild><IconAction label="Close review"><XIcon /></IconAction></Popover.Close>
-      </header>
       {result ? (
         <Outcome {...result} failed={shown.filter(row => result.reply.unconfirmedIds.has(row.id))} review={unresolved.length ? reviewUnconfirmed : undefined} data={data} refresh={preview && hasLocal ? refresh : null} />
       ) : (

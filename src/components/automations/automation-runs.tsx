@@ -4,7 +4,6 @@ import { outputHistory, type FileVersion } from "@/lib/automation-outputs"
 import { Action } from "@/components/ui/kit"
 import { RunResult } from "./run-result"
 import { hasResult, previousResults } from "@/lib/automation-results"
-import { TidyResults } from "@/components/inbox/tidy-desk"
 import { memo, useEffect, useState } from "react"
 import { ChevronRightIcon, ExternalLinkIcon, GitPullRequestIcon, KeyRoundIcon } from "lucide-react"
 import { isUserAutomations, type AutomationOutput, type AutomationDefinition, type AutomationRun } from "@mako/host/contracts/automations"
@@ -52,7 +51,6 @@ export function AutomationRuns({ project, id, harness, definition }: { project: 
   const visible = resultsOnly && results.length ? results : runs
   return (
     <>
-      {tidy ? <TidyResults /> : null}
       <div className="flex flex-wrap items-center justify-between gap-1 text-label text-faint">
         <span>Recent local and synced runs ({runs.length})</span>
         {!tidy && (
