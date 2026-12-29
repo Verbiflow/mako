@@ -1155,12 +1155,17 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
     folderSource: sourceOf,
     projectIdentities,
     projectCoordination: new ProjectCoordinationStore(join(dataRoot, "project-coordination.sqlite"), {
-      owner: () => deps.publicationOwner?.(),
+      owner: () => {
+        if (!deps.machineNotices) return deps.publicationOwner?.()
+        const machine = deps.machineNotices()?.machine
+        if (!machine) throw new Error("Reconnect this machine to read its project.")
+        return "machine:" + machine
+      },
       identities: folders => projectIdentities.identities(folders),
       listed: owner => {
         const store = threads.store
         if (!store) return []
-        const allowed = owner ? store.publication(owner).conversations : undefined
+        const allowed = owner && !deps.machineNotices ? store.publication(owner).conversations : undefined
         const edges = store.edges()
         const folders = new Map<string, string>()
         return live.listed().flatMap(({ threadId, session, threadTitle, elsewhere }) => {
