@@ -106,6 +106,18 @@ try {
   assert.equal(store.retiredWorktrees().length, 0)
   assert.equal(await readFile(join(path, ".gitignore"), "utf8"), "node_modules/\n")
   undo = false
+  let moved = false
+  const execution = store.execution.bind(store)
+  const changed = mock.method(store, "execution", (session: Parameters<ThreadStore["execution"]>[0]) => {
+    const owner = execution(session)
+    return moved && owner ? { ...owner, generation: owner.generation + 1 } : owner
+  })
+  atHold = async () => { moved = true }
+  await done.heard([approve()])
+  changed.mock.restore()
+  assert.equal(moved, true)
+  assert.equal(store.worktrees().length, 1, "a new local generation still invalidates approval")
+  assert.equal(store.retiredWorktrees().length, 0)
   const data = join(root, "thread-data", thread)
   await mkdir(data, { recursive: true })
   const keep = join(data, ".keep")
