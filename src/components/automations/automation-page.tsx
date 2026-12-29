@@ -13,7 +13,7 @@ import { useApexNamed } from "@/state/apexes"
 import { automationOwner, isUserAutomations, type AutomationTrigger } from "@mako/host/contracts/automations"
 import { useHarnessIdentity } from "@/lib/harness-label"
 import { cn } from "@/lib/utils"
-import { approvedNow, automations, automationView, definitionJson, useAutomations } from "@/state/automations"
+import { approvedNow, automations, automationView, runsKey, definitionJson, useAutomations } from "@/state/automations"
 import { AutomationFormView, DefinitionChange } from "@/components/automations/automation-form-view"
 import { automationsBack, duplicateAutomation, editAutomation, goAutomations } from "@/state/automations-view"
 
@@ -65,11 +65,11 @@ export function AutomationPage({ project, id }: { project: string; id: string })
   const decided = (proposals ?? []).filter((proposal) => proposal.status !== "pending").slice(0, 5)
   return (
     <div data-automation-page={definition.id} className="flex min-h-0 flex-1 flex-col">
-      <header className="flex shrink-0 items-center gap-2 px-5 pt-3 pb-2">
+      <header className="flex shrink-0 flex-wrap items-center gap-2 px-5 pt-3 pb-2">
         <button type="button" onClick={automationsBack} aria-label="Back to Automations" title="Back (Esc)" className="pressable flex size-7 items-center justify-center text-muted-foreground hover:bg-fill-hover hover:text-foreground">
           <ArrowLeftIcon className="size-3.5" />
         </button>
-        <div className="min-w-0 flex-1">
+        <div className="min-w-0 flex-1 basis-40">
           <h1 className="truncate text-title font-semibold text-foreground">{definition.name}</h1>
           <p className="truncate text-label text-faint">
             {projectName(project)} · {definition.id} · {next ? <span data-page-next title={nextRunTitle(next)}>next {zoneDate(next.at, next.zone)}</span> : local.enabled ? (view.standing === "paused" ? "paused" : definition.triggers.some((trigger) => trigger.kind !== "manual") ? "starts when its triggers fire" : "only by Run now") : "off"}
@@ -142,7 +142,7 @@ export function AutomationPage({ project, id }: { project: string; id: string })
 
           <Part title="Runs" wide>
             <WeekLine week={view.week} />
-            <AutomationRuns project={project} id={id} harness={definition.start.harness} definition={definition} />
+            <AutomationRuns key={runsKey(project, id)} project={project} id={id} harness={definition.start.harness} definition={definition} />
           </Part>
 
           {decided.length ? (

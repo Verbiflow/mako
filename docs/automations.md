@@ -483,3 +483,11 @@ To keep a file after a successful local run, include `"outputs": [{"name":"Daily
 This requires a signed-in account and a project identity. A run may complete while its outputs are still pending. Mako saves the selected copies before archiving and resumes on its regular automation check when the same account reconnects. At 64 pending files a new selection reports an error. Missing or rejected files have their own error. Check history before generating a replacement.
 
 The account numbers accepted outputs across the automation and retains its last 100 revisions, including repeated content. Match by name to compare versions. A delayed output older than the retired history can expire. The history is private across the account's devices. Keeping it does not turn on Thread sharing or general artifact collection. Sharing a Thread separately can still expose files shown there.
+
+### Reviewing a run
+
+Open an automation’s **Runs** to see its most recent 100 records on this device, including account runs already synced here. **Results only** hides runs without a report, final reply or selected file. **Review result** opens the recorded text even if the Thread is archived. Compare it with the preceding available result or download it as plain text. This exports only the report and reply. Gate context and the rest of the conversation stay out of the download.
+
+**Check account files** fetches the account’s recent file records on demand. Files from the same occurrence appear together. Expand **Account files without a run here** for earlier or other-device files whose run record is missing. Revision numbers cover all file names. Compare uses the previous available revision with the same name in the same series. Open displays UTF-8 source up to 128 KiB and 1,000 lines, including HTML as text. Download retrieves the selected revision, including binary files. An older local receipt can outlive the file in the account.
+
+Review never creates a link. A live Thread link covers the conversation and its files, including future updates. It cannot pin a single file version or collect comments tied to that version.
