@@ -367,8 +367,11 @@ async function main() {
   const reader = new LiveHistoryReader()
   // What the Thread index answers a project's search with, once the test sets it.
   let indexHits: ThreadIndexHit[] | undefined
+  const decision = { id: randomUUID(), scope: "folder" as const, kind: "decision" as const, saidBy: "person" as const,
+    topic: "Release", lesson: "Use Tuesday", quote: "Tuesday", confirmedAt: started, savedAt: started, supersededBy: "" }
   const tools = threadHistoryTools({
     project: {
+      memories: () => [decision],
       local: (id, input) => reader.read(id, input, async () => live.loaded(id) ? live.windowSnapshot(id) : null, () => live.coldView(id, { releasing: true })),
       lastMoved: () => undefined,
       origin: () => undefined,
@@ -665,6 +668,24 @@ async function main() {
     assert.ok((await call({ action: "batch", thread: "project", sessions: [{ session: placed(idZ)!.sessionId! }] })).isError)
     assert.ok((await call({ action: "list", thread: "project", since: "yesterday" })).isError)
     assert.ok((await call({ action: "batch", thread: "project", sessions: [...selected, ...selected, ...selected] })).isError)
+    // A pointer alone survives a fresh request. Never resolve it against a different project or decision.
+    const find = async () => Result.parse(await agent.callTool({ name: "thread_search", arguments: { thread: "project", query: ["Friday", "Tuesday"] } })).content[0]!.text
+    const found = await find()
+    assert.match(found, /ship on Friday/)
+    assert.match(found, /Use Tuesday/)
+    assert.ok(!found.includes(CWD))
+    const hit = z.object({ source: z.record(z.string(), z.string()) })
+    const [evidence, kept] = z.object({ results: z.array(z.object({ hits: z.array(hit) })) }).parse(JSON.parse(found)).results.map(row => row.hits[0]!.source)
+    const reopen = async (source: Record<string, string>) => Result.parse(await agent.callTool({ name: "thread_read",
+      arguments: { sources: [{ ...source, start: 0, end: 6 }] } })).content[0]!.text
+    assert.match(await reopen(evidence!), /ZEPHYR/)
+    assert.match(await reopen({ ...evidence, project: "github.com/example/elsewhere" }), /denied/)
+    assert.match(await reopen({ ...evidence, revision: "0".repeat(64) }), /stale/)
+    decision.lesson = "Use Thursday"
+    assert.match(await reopen(kept!), /stale/)
+    decision.supersededBy = randomUUID()
+    assert.match(await reopen(kept!), /superseded/)
+    assert.doesNotMatch(await find(), /Use Thursday/)
     await checkProjectHistory(live.snapshot(idA)!, threads, catalog)
 
     // A grant whose binding isn't running a turn reads nothing.
