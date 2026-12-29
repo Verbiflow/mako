@@ -19,9 +19,9 @@ export default function ProjectScreen({ anchor, onBack, onNew, onThread }: {
     {list.phase === "starting" ? "Opening project…" : "This project isn’t listed here."}
     <Action onClick={onBack}>Back</Action>
   </div>
-  return <ProjectView anchor={anchor} account={list.accountId} name={projectOf(folder) ?? folder} onBack={onBack} onNew={() => onNew(folder)} onThread={onThread}
+  return <ProjectView key={folder} remote anchor={anchor} account={list.accountId} name={projectOf(folder) ?? folder} onBack={onBack} onNew={() => onNew(folder)} onThread={onThread}
     work={rows.filter(row => row.projectFolder === folder && row.workStatus !== "done").map(row => ({
-      id: row.id, title: row.title, where: row.where, status: row.quietSince ? "offline" : row.standing,
+      id: row.id, title: row.title, request: row.waitingOn, where: row.where, status: row.quietSince ? "offline" : row.standing,
     }))}
   />
 }

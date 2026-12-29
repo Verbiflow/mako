@@ -5,8 +5,8 @@ import { Action } from "@/components/ui/kit"
 import { liveMemory } from "@mako/host/contracts/memory"
 import { useProjectRead, readProject, readRules } from "@/state/project-coordination"
 
-export function ProjectRecord({ anchor, onThread, children }: { children: ReactNode; anchor: string; onThread: (id: string) => void }) {
-  const { data, status, refresh } = useProjectRead(readProject, anchor)
+export function ProjectRecord({ anchor, onThread, children, remote }: { remote?: boolean; children: ReactNode; anchor: string; onThread: (id: string) => void }) {
+  const { data, status, refresh, offline } = useProjectRead(readProject, anchor, remote)
   const [query, setQuery] = useState("")
   const [expanded, setExpanded] = useState(false)
   const threads = new Map(data?.threads.map(row => [row.threadId, row.title]))
@@ -32,15 +32,15 @@ export function ProjectRecord({ anchor, onThread, children }: { children: ReactN
   const findings = data?.evidence.filter(row => !cited.has(row.id) && matches([row.source, row.summary, row.path, row.revision].join(" "))).reverse() ?? []
   const visible = expanded || term
   return <>
-    {data?.queue && <ProjectQueueView queue={data.queue} stale={status === "stale"} />}
+    {data?.queue && <ProjectQueueView queue={data.queue} stale={offline || status === "stale"} />}
     {children}
     <section className="space-y-2 px-2 [overflow-wrap:anywhere]">
       <div className="flex items-center gap-2">
         <h2 className="flex-1 font-semibold">Project memory</h2>
-        {status === "reading" && <span role="status" className="text-label text-faint">Refreshing…</span>}
-        <Action aria-label="Refresh project memory" disabled={status === "reading"} onClick={refresh} className="pointer-coarse:size-11"><RefreshCwIcon />{status === "stale" && "Retry"}</Action>
+        {!offline && status === "reading" && <span role="status" className="text-label text-faint">Refreshing…</span>}
+        {!offline && <Action aria-label="Refresh project memory" disabled={status === "reading"} onClick={refresh} className="pointer-coarse:size-11"><RefreshCwIcon />{status === "stale" && "Retry"}</Action>}
       </div>
-      {status === "stale" && <p role="status" className="text-muted-foreground">{data ? "Couldn’t refresh. These are the last decisions and findings this device received." : "Couldn’t load decisions and findings. Retry when the project’s device is online."}</p>}
+      {offline ? <p role="status" className="text-muted-foreground">{data ? "Offline. Showing the last decisions and findings received." : "Decisions and findings will load when you reconnect."}</p> : status === "stale" && <p role="status" className="text-muted-foreground">{data ? "Couldn’t refresh. These are the last decisions and findings this device received." : "Couldn’t load decisions and findings. Retry when the project’s device is online."}</p>}
       {data && <>
         {!data.decisions.length && !data.evidence.length ? <p className="text-muted-foreground">No decisions or shared findings yet.</p> : <>
           {(data.decisions.length + data.evidence.length > 4 || query) && <input type="search" aria-label="Find decisions or sources" placeholder="Find decisions or sources" value={query} onChange={event => setQuery(event.target.value)} className="h-8 w-full bg-fill-hover px-2 placeholder:text-faint pointer-coarse:h-11" />}

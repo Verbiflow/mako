@@ -9,6 +9,7 @@ export interface ProjectWork {
   id: string
   title: string
   where?: string
+  request?: string
   status: "waiting" | "working" | "failed" | "idle" | "moving" | "offline"
 }
 
@@ -24,10 +25,11 @@ interface ProjectProps {
   onThread: (id: string) => void
   anchor?: string
   account?: string
+  remote?: boolean
   children?: ReactNode
 }
 
-export function ProjectView({ name, work, onBack, onNew, onThread, anchor, account, children }: ProjectProps) {
+export function ProjectView({ name, work, onBack, onNew, onThread, anchor, account, remote, children }: ProjectProps) {
   const pane = useRef<HTMLElement>(null)
   const [more, setMore] = useState(false)
   useLayoutEffect(() => {
@@ -36,11 +38,11 @@ export function ProjectView({ name, work, onBack, onNew, onThread, anchor, accou
   const waiting = work.filter(row => row.status === "waiting" || row.status === "failed")
   const active = work.filter(row => row.status === "working" || row.status === "moving")
   const recent = work.filter(row => row.status === "idle" || row.status === "offline")
-  const rows = (items: ProjectWork[]) => items.map(({ id, title, status, where }) => (
+  const rows = (items: ProjectWork[]) => items.map(({ id, title, status, where, request }) => (
     <button key={id} type="button" onClick={() => onThread(id)} className="group flex min-h-10 w-full items-center gap-3 px-2 py-2 text-left hover:bg-fill-hover pointer-coarse:min-h-11">
       <span aria-hidden className={cn("size-1.5 shrink-0 rounded-full", status === "working" ? "bg-positive" : status === "waiting" || status === "failed" ? "bg-attention" : "bg-faint/45")} />
       <span className="flex min-w-0 flex-1 flex-col gap-1 [overflow-wrap:anywhere] @lg:flex-row @lg:items-baseline @lg:justify-between @lg:gap-4">
-        <span>{title}</span>
+        <span>{title}{status === "waiting" && request && <span className="mt-1 block text-muted-foreground">{request}</span>}</span>
         <span className={cn("shrink-0 text-label", status === "waiting" ? "text-attention" : "text-muted-foreground")}>
           {[where, status === "waiting" ? "Review request" : standing[status]].filter(Boolean).join(" · ")}
         </span>
@@ -61,14 +63,14 @@ export function ProjectView({ name, work, onBack, onNew, onThread, anchor, accou
         className="pt-[env(safe-area-inset-top)]"
         actions={<div className="flex shrink-0 items-center gap-1">
           <Action aria-label="New thread" onClick={onNew} className="pointer-coarse:h-11">
-            <PlusIcon />New<span className="-ml-0.5 hidden @sm/list:inline">thread</span>
+            <PlusIcon /><span>New<span className="hidden @sm/list:inline"> thread</span></span>
           </Action>
           <Action aria-label="Back" title="Back (Esc)" onClick={onBack} className="pointer-coarse:size-11"><XIcon /></Action>
         </div>}
       >
         <div className="@container max-w-[88ch] space-y-6 pt-5">
           {waiting.length > 0 && <section><h2 className="mb-1 px-2 font-semibold">Needs you</h2>{rows(waiting)}</section>}
-          {anchor ? <ProjectRecord key={JSON.stringify([account, anchor])} anchor={anchor} onThread={onThread}>{current}</ProjectRecord> : current}
+          {anchor ? <ProjectRecord key={JSON.stringify([account, anchor])} anchor={anchor} remote={remote} onThread={onThread}>{current}</ProjectRecord> : current}
           {children}
           {recent.length > 0 && <section>
             <h2 className="mb-1 px-2 font-semibold">Recent threads</h2>

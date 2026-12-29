@@ -189,7 +189,7 @@ store.set({ messages: [], stream: null })
 // The same project on the wide rail and the phone, with a decision, evidence and two passing retests.
 const imageRows = search.has("coordination") ? [
   row({ thread: uuid("render", 2), session: uuid("render", 1), conversation: uuid("render", 3), harness: fixtureHarnesses[0].provider,
-    state: "waiting", waitingFor: "question", title: "Render premultiplied alpha on transparent edges", folder: "/fixture/Image rendering", createdAt: now, activityAt: now }),
+    state: "waiting", waitingFor: "question", waitingOn: "Which change should we revise first?", title: "Render premultiplied alpha on transparent edges", folder: "/fixture/Image rendering", createdAt: now, activityAt: now }),
   row({ thread: uuid("verify", 2), session: uuid("verify", 1), conversation: uuid("verify", 3), harness: fixtureHarnesses[1].provider,
     state: "working", title: "Verify image case 41 on light and dark backgrounds", folder: "/fixture/Image rendering", createdAt: now, activityAt: now, runsOn: { kind: "device", deviceId: PLACED_DEVICE } }),
 ] : []
