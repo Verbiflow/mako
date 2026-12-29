@@ -101,7 +101,16 @@ async function check() {
     await evaluate(`{
       window.removals = []
       const remove = window.mako.reclaimStorage
-      window.mako.reclaimStorage = (...args) => { removals.push(args); return remove(...args) }
+      window.mako.reclaimStorage = async (...args) => {
+        removals.push(args)
+        const report = await remove(...args)
+        const latest = report.reclaims[0]
+        const [set] = latest.removed
+        const kept = { ...set, class: "keep", reviewedSet: false, parts: ["second"], bytes: set.bytes / 2, reason: "A turn needs this checkpoint." }
+        const partial = { ...latest, removed: [{ ...set, parts: ["first"], bytes: set.bytes / 2 }], kept: [kept] }
+        const stale = { ...latest, at: new Date(Date.now() - 10000).toISOString(), removed: [], unmatched: 1 }
+        return { ...report, reclaims: [partial, stale], plan: { ...report.plan, items: [...report.plan.items, kept] } }
+      }
       const review = document.querySelector("[data-storage-review]")
       review.style.width = "300px"
       review.querySelector("summary").focus()
@@ -125,6 +134,9 @@ async function check() {
     await press(page, review + " button", { text: "Review selection" })
     await press(page, review + " button", { text: "Remove checkpoints" })
     assert.deepEqual(await evaluate("removals"), [["now", ["snapshots:fixture"]]])
+    await until('document.querySelector("[data-storage-reclaims]").innerText.includes("1 checkpoint removed. 1 checkpoint left for review.")')
+    assert.match(await evaluate('document.querySelector("[data-storage-reclaims]").innerText'), /Nothing matched the current preview/)
+    assert.equal(await evaluate('document.querySelectorAll("[data-storage-review] [role=checkbox]").length'), 0)
     await evaluate('document.querySelector("[data-storage-review]").style.width = ""')
     const period = `document.querySelector('[aria-label="Quiet period on this device"]')`
     assert.equal(await evaluate(`${period}.value`), "7")

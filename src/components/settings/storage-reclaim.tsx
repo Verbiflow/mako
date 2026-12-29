@@ -188,10 +188,20 @@ export function StorageReview({ plan, busy, onRemove }: { plan: ReclaimPlan; bus
 const TRIGGERS = { person: "when you asked", "low disk": "when the disk ran low", done: "from Done Threads' build output" } satisfies Record<ReclaimOutcome["trigger"], string>
 
 function reclaimLine(outcome: ReclaimOutcome): string {
-  const kept = outcome.kept.length ? `, ${plural(outcome.kept.length, "item")} kept (${outcome.kept[0]!.reason.replace(/\.$/, "").toLowerCase()})` : ""
+  const when = `${TRIGGERS[outcome.trigger]}, ${formatAgo(outcome.at)}`
+  if (outcome.unmatched && !outcome.removed.length && !outcome.kept.length) {
+    return `Nothing matched the current preview ${when}. Choose Look again to review the available sets.`
+  }
+  const rows = [...outcome.removed, ...outcome.kept]
+  const checkpoints = rows.length > 0 && rows.every(item => item.store === "snapshots" && item.parts?.length)
+  const count = (items: ReclaimItem[]) => checkpoints
+    ? plural(items.reduce((total, item) => total + (item.parts?.length ?? 0), 0), "checkpoint")
+    : plural(items.length, "item")
   const change = !outcome.measuredFreeSpace ? "Free space change unknown"
     : outcome.freedBytes ? `Free space increased by ${formatBytes(outcome.freedBytes)}` : "No increase in free space"
-  return `${change} ${TRIGGERS[outcome.trigger]}, ${formatAgo(outcome.at)}. ${plural(outcome.removed.length, "item")} removed${kept}.`
+  const kept = outcome.kept.length ? ` ${count(outcome.kept)} left for review. ${outcome.kept[0]!.reason}` : ""
+  const unmatched = outcome.unmatched ? ` ${plural(outcome.unmatched, "selection")} no longer matched. Choose Look again.` : ""
+  return `${change} ${when}. ${count(outcome.removed)} removed.${kept}${unmatched}`
 }
 
 /** The latest removals, the person's and the low-disk pass's, newest first. */

@@ -13,6 +13,8 @@ import type { HostEvent } from "../contracts/host-events-boot.js"
 import {
   storageLowBytes,
   STORAGE_LOW_BYTES,
+  PartialReclaim,
+  type ReclaimResult,
   type ReclaimItem,
   type ReclaimOutcome,
   type ReclaimPlan,
@@ -109,19 +111,6 @@ export interface HarnessStorage {
   collecting(): boolean
   last(): StorageCollection | undefined
 }
-
-/** A grouped item can lose some Sessions before another one must stay. */
-export class PartialReclaim {
-  readonly removedBytes: number
-  readonly keptReason: string
-
-  constructor(removedBytes: number, keptReason: string) {
-    this.removedBytes = removedBytes
-    this.keptReason = keptReason
-  }
-}
-
-export type ReclaimResult = true | string | PartialReclaim
 
 /**
  * A store of Mako's whose folders belong to Threads, projects or turns, and which knows when each is expendable
@@ -345,6 +334,7 @@ export class MakoStorage {
     const [root] = this.#deps.roots
     const before = root ? await this.#readDisk(root) : null
     const outcome: ReclaimOutcome = { at: new Date().toISOString(), trigger, consent, freedBytes: 0, removed: [], kept: [] }
+    if (wanted.size > chosen.length) outcome.unmatched = wanted.size - chosen.length
     const reclaimers = this.#deps.reclaimers?.() ?? []
     const ownerOf = (item: ReclaimItem) => reclaimers.find((reclaimer) => reclaimer.store === item.store && (reclaimer.owns?.(item) ?? true))
     for (const reclaimer of new Set(chosen.map(ownerOf))) {
@@ -352,12 +342,23 @@ export class MakoStorage {
       const results = reclaimer ? await reclaimer.reclaim(items, consent).catch((error) => new Map(items.map((item) => [item.id, errorMessage({ error })]))) : new Map<string, string>()
       for (const item of items) {
         const result = results.get(item.id) ?? "Its store is unavailable on this host."
-        if (result === true) outcome.removed.push(item)
-        else if (result instanceof PartialReclaim) {
-          // Keep the original item in the plan. Only the completed part counts toward freed space.
-          outcome.removed.push({ ...item, id: `${item.id}:removed`, bytes: result.removedBytes })
-          outcome.kept.push({ ...item, class: "keep", bytes: null, reason: result.keptReason })
-        } else outcome.kept.push({ ...item, class: "keep", reason: result })
+        if (result === true) {
+          outcome.removed.push(item)
+          continue
+        }
+        const kept: ReclaimItem = { ...item, class: "keep", reason: result instanceof PartialReclaim ? result.keptReason : result }
+        delete kept.reviewedSet
+        if (result instanceof PartialReclaim) {
+          const removed = { ...item, id: `${item.id}:removed`, bytes: result.removedBytes }
+          delete removed.reviewedSet
+          kept.bytes = result.parts?.keptBytes ?? null
+          if (result.parts) {
+            removed.parts = result.parts.removed
+            kept.parts = result.parts.kept
+          }
+          if (!result.parts || result.parts.removed.length) outcome.removed.push(removed)
+        }
+        outcome.kept.push(kept)
       }
     }
     for (const path of outcome.removed.flatMap((item) => item.parts ?? [item.path])) this.#sizes.delete(path)
@@ -365,8 +366,8 @@ export class MakoStorage {
     if (after) this.#disk = after
     const counted = outcome.removed.reduce((sum, item) => sum + (item.bytes ?? 0), 0)
     // The disk's own reading, so clones' shared blocks aren't counted as freed; what was removed when it can't be read.
-    outcome.measuredFreeSpace = Boolean(before && after)
-    outcome.freedBytes = before && after ? Math.max(0, after.freeBytes - before.freeBytes) : counted
+    outcome.measuredFreeSpace = Boolean(outcome.removed.length && before && after)
+    outcome.freedBytes = outcome.removed.length && before && after ? Math.max(0, after.freeBytes - before.freeBytes) : counted
     if (this.#plan) {
       const removed = new Set(outcome.removed.map((item) => item.id))
       const kept = new Map(outcome.kept.map((item) => [item.id, item]))

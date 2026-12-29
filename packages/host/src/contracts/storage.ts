@@ -61,6 +61,21 @@ export interface ReclaimItem {
   reason: string
 }
 
+/** A grouped removal can finish some Sessions or checkpoints before the rest must stay. */
+export class PartialReclaim {
+  readonly removedBytes: number
+  readonly keptReason: string
+  readonly parts?: { removed: string[]; kept: string[]; keptBytes: number | null }
+
+  constructor(removedBytes: number, keptReason: string, parts?: PartialReclaim["parts"]) {
+    this.removedBytes = removedBytes
+    this.keptReason = keptReason
+    if (parts) this.parts = parts
+  }
+}
+
+export type ReclaimResult = true | string | PartialReclaim
+
 export interface ReclaimPlan {
   at: string
   items: ReclaimItem[]
@@ -76,6 +91,8 @@ export interface ReclaimOutcome {
   measuredFreeSpace?: boolean
   /** The change in free space, falling back to the removed items' estimates when the disk couldn't be read. */
   freedBytes: number
+  /** Choices no longer present or eligible in the active preview. */
+  unmatched?: number
   removed: ReclaimItem[]
   /** Items asked for that a fresh look kept, each with why. */
   kept: ReclaimItem[]

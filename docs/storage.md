@@ -24,7 +24,9 @@ cannot prove the contents of an old folder are disposable. The host still uses i
 policies below. Nothing starts selected. Only a settled Rewind set selected by its active budget
 can be checked here. Review the count and size, then confirm removal. Changing the preview clears
 the selection. A set ID covers its exact parts. The host checks the current budget and active turns
-again, and Keep all blocks removal. Older hosts without this set identity get a read-only review.
+again, and Keep all blocks removal. Only confirmed checkpoint removals count toward the estimate.
+Any remaining parts stay in the review with a reason. If the selected set no longer matches,
+choose **Look again** for a fresh preview. Mako never retries a confirmation automatically. Older hosts without this set identity get a read-only review.
 The extra fields are optional local report metadata and leave the link, public API and daemon wires unchanged.
 
 **Quiet period on this device** uses seven elapsed days by default. Pick 3, 7, 14 or 30 days
