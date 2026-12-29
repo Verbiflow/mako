@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { randomUUID } from "node:crypto"
-import { access, mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, utimes, writeFile } from "node:fs/promises"
+import { access, link, mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, utimes, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { after, test } from "node:test"
@@ -15,6 +15,7 @@ import { AppDataRetention } from "@mako/host/workspaces/app-data-retention"
 import { LocalUpdates } from "@mako/host/application/local-updates"
 import { UpdateBuildCopies } from "@mako/host/usage/storage-collectors"
 import { Git } from "@mako/git"
+import { TreeWalks } from "@mako/host/workspaces/tree-walks"
 import { ThreadScratch } from "@mako/host/workspaces/thread-scratch"
 import { WorktreeRetention } from "@mako/host/workspaces/worktree-retention"
 
@@ -68,7 +69,8 @@ test("scratch, turned on: removed once archived, a finished Fin's, or quiet; nev
   assert.equal(await exists(scratch.path(running)), true, "a running turn's stays")
   assert.equal(await exists(scratch.path(busy)), true, "an open file's stays")
 
-  const item = (id: ThreadId) => ({ id: `scratch:${scratch.path(id)}`, store: "scratch" as const, path: scratch.path(id), label: id, thread: id, bytes: 1, class: "approve" as const, reason: "" })
+  const reviewed = await scratch.items()
+  const item = (id: ThreadId) => reviewed.find(row => row.thread === id)!
   assert.notEqual((await scratch.reclaim([item(personal)], "now")).get(item(personal).id), true, "Mako's own pass never takes what needs the person's OK")
   assert.equal((await scratch.reclaim([item(running), item(busy)], "approve")).get(item(running).id) === true, false, "the person's OK never takes a running turn's scratch")
   assert.equal(await exists(scratch.path(busy)), true, "nor one a process has open")
@@ -83,6 +85,46 @@ test("scratch, turned on: removed once archived, a finished Fin's, or quiet; nev
   await scratch.run()
   assert.equal(await exists(scratch.path(later)), true, "a terminal in it keeps it, archived and quiet or not")
   scratch.close()
+})
+
+test("scratch approval covers the reviewed generation and files, including every hard link", async () => {
+  const base = join(root, "links"), id = thread()
+  const walks = new TreeWalks()
+  const scratch = new ThreadScratch({
+    root: join(base, "data"), registry: join(base, "owners"), settings: join(base, "settings.json"), walks,
+    owner: () => ({ quietAt: 0 }), archived: () => true, using: async () => [], openFiles: async () => [], privateBytes: async () => null,
+  })
+  const offer = async () => (await scratch.items())[0]!
+  const approve = async (item: ReclaimItem) => (await scratch.reclaim([item], "approve")).get(item.id)
+  try {
+    const path = await scratch.ensure(id), file = join(path, "first"), other = join(path, "sub", "second")
+    await mkdir(join(path, "sub"))
+    await writeFile(file, "one")
+    await link(file, other)
+    const pair = await offer()
+    assert.equal(pair.class, "approve")
+    assert.equal(await approve(pair), true)
+    assert.equal(await exists(path), false)
+    await scratch.ensure(id)
+    await writeFile(file, "one")
+    assert.notEqual(await approve(pair), true)
+    const single = await offer()
+    await writeFile(file, "two")
+    assert.notEqual(await approve(single), true)
+    assert.notEqual(await approve({ ...single, id: "scratch:" + path }), true)
+    const fresh = await offer()
+    await link(file, join(base, "outside"))
+    assert.equal((await offer()).class, "keep")
+    assert.notEqual(await approve(fresh), true)
+    await scratch.configure({ mode: "remove", idleDays: 3, kept: [] })
+    await scratch.run()
+    assert.equal(await readFile(file, "utf8"), "two")
+    assert.equal(JSON.parse(await readFile(join(base, "owners", id + ".json"), "utf8")).retiring, undefined)
+    await rm(join(base, "outside"))
+    await link(file, join(path, "second"))
+    await scratch.run()
+    assert.equal(await exists(path), false)
+  } finally { scratch.close(); await walks.close() }
 })
 
 test("default settings: no scratch folder is removed by itself, not by quiet days, the budget or a low disk", async () => {
