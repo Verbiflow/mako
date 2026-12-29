@@ -1740,6 +1740,7 @@ export function installMockBridge() {
     resolveFileReferences: async () => null,
     liveTurnMedia: (_id, checks) => mockTurnMedia(checks),
     resolveTurnMedia: mockTurnMedia,
+    pageBundle: async () => ({ kind: "off" }),
     chooseFileReference: async () => undefined,
     lostVersions: async () => [],
     restoreVersion: async () => { throw new Error("The mock bridge keeps no versions") },

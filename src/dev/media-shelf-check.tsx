@@ -2,6 +2,7 @@
 import { createRoot } from "react-dom/client"
 import type { Entry } from "@mako/sessions/entries"
 import { ConversationTimeline } from "@/components/transcript/conversation-timeline"
+import { acpStore } from "@/state/acp-state"
 import { TranscriptPaneContext } from "@/state/conversation-scope"
 import { TooltipProvider } from "@/components/ui/tooltip"
 import { entriesToMessages } from "@/lib/entry-messages"
@@ -57,11 +58,24 @@ bridge.readThreadFile = async (_thread, path) => {
   if (!file) throw new Error(removed.has(path.split("/").at(-1) ?? "") ? "The file was removed since" : `No file at ${path}`)
   return { path, contents: file.html ?? "", size: file.html?.length ?? 80_000, binary: !file.html, truncated: false, mimeType: file.mimeType, ...file.media && { media: file.media }, ...file.url && { previewUrl: file.url }, ...file.width && { width: file.width, height: file.height } }
 }
+const bundle = params.get("scene") === "bundle"
+if (bundle) {
+  // Media reads wait until the live conversation has an owner.
+  acpStore.set({ conversations: { bundle: {
+    kind: "live", key: "bundle", draftKey: "bundle", harness: "claude", cwd: project,
+    session: { id: "bundle", harness: "claude", cwd: project, status: "ready", connection: "connected", modes: [], currentMode: null, configOptions: [] },
+    requests: [], permission: null, sending: false, canceling: false, blocks: [], queued: [], hiddenUserPrompt: null, createdAt: 0, updatedAt: 0,
+  } } })
+  bridge.readLiveFile = (id, path) => bridge.readThreadFile(id, path)
+  bridge.pageBundle = async (_id, _version, action) => action === "review"
+    ? { kind: "review", files: ["signups.html", "styles/chart.css", "data/week.json"], bytes: 3210 }
+    : { kind: "saved" }
+}
 bridge.resolveFileUrl = (url) => url
 bridge.resolveTurnMedia = async (checks) => checks.map((check) => {
   const file: FixtureFile | undefined = fileOf(check.path) ?? (removed.has(check.path.split("/").at(-1) ?? "") ? { mimeType: "text/html" } : undefined)
   return file
-    ? { kind: "kept" as const, media: { path: check.path, file: check.path, digest: "0".repeat(64), kind: file.media ?? "html", mimeType: file.mimeType, bytes: 80_000, ...file.width && { width: file.width, height: file.height } } }
+    ? { kind: "kept" as const, media: { path: check.path, file: check.path, digest: "0".repeat(64), ...bundle && { pageDigest: "1".repeat(64) }, kind: file.media ?? "html", mimeType: file.mimeType, bytes: 80_000, ...file.width && { width: file.width, height: file.height } } }
     : { kind: "dropped" as const, reason: "No such file" }
 })
 
@@ -89,6 +103,11 @@ const named = (id: string, name: string, version: number, path: string, caption:
 })
 
 const scenes = new Map<string, Entry[]>(Object.entries({
+  bundle: [
+    prompt("Show me weekly signups."),
+    show("chart", undefined, [{ path: project + "/signups.html" }]),
+    answer("Signups peaked in week eight."),
+  ],
   // A page shown again as it changes, under one name: each card says its version, and the earlier ones link the newest.
   versions: [
     prompt("Chart signups by week and show me."),
@@ -187,7 +206,7 @@ createRoot(document.getElementById("root")!).render(
     <TranscriptPaneContext value="media-shelf">
       <div className="h-screen bg-background text-foreground">
         <div className="mx-auto flex h-full max-w-[760px] flex-col px-6">
-          <ConversationTimeline source={{ threadPath: "/fixture/media-shelf.jsonl" }} identity="media-shelf" exchanges={exchanges} empty={null} entrance={false} />
+          <ConversationTimeline source={bundle ? { liveId: "bundle" } : { threadPath: "/fixture/media-shelf.jsonl" }} identity="media-shelf" exchanges={exchanges} empty={null} entrance={false} />
         </div>
       </div>
     </TranscriptPaneContext>

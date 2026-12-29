@@ -24,7 +24,7 @@ type Instant = number
  * The SHA-256 of a copy the host kept, as hex.
  * @wire z.string().regex(/^[a-f0-9]{64}$/)
  */
-type Digest = string
+export type Digest = string
 
 /**
  * One file a turn's records say the turn made or showed (`MediaCandidate`
@@ -82,3 +82,10 @@ export type MediaConfirmation =
   | { kind: "kept"; media: KeptMedia }
   | { kind: "dropped"; reason: string }
   | { kind: "pending" }
+
+/** Review lists only the captured paths. Saving never changes whether a run keeps artifacts. */
+export type PageBundleResult =
+  | { kind: "review"; files: string[]; bytes: number }
+  | { kind: "saved" | "off" | "full" | "unavailable" }
+
+export type PageBundleAction = "review" | "save"
