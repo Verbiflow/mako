@@ -13,6 +13,8 @@ let scratch: DoneItem & { generation?: string } = verified
 let owner = thread
 let reads = 0
 const writes: string[][] = []
+const retired = { state: "retired", reason: "Verified copies removed.", at: 2, freeAfter: null, freeBefore: null } as const
+const uncertain = { ...retired, state: "uncertain", reason: "Check files." } as const
 const bridge = {
   localWindow: false,
   async previewDone(ids: string[]) {
@@ -22,7 +24,8 @@ const bridge = {
   },
   async approveDoneScratch(...args: string[]) {
     writes.push(args)
-    throw new Error("Reply lost")
+    if (args[1] === generation) throw new Error("Reply lost")
+    return args[1] === "b".repeat(64) ? retired : uncertain
   },
 }
 Object.defineProperty(globalThis, "window", { configurable: true, value: { mako: bridge } })
@@ -38,7 +41,9 @@ try {
   owner = thread
   scratch = { ...verified, eligible: true, generation: undefined }
   assert.equal((await previewScratch(thread)).approve, undefined)
-  scratch = { ...verified, receipt: { state: "uncertain", reason: "Check files.", at: 1, freeAfter: null, freeBefore: null } }
+  scratch = { ...verified, allocatedBytes: null }
+  assert.equal((await previewScratch(thread)).approve, undefined)
+  scratch = { ...verified, receipt: uncertain }
   assert.equal((await previewScratch(thread)).approve, undefined)
   scratch = verified
   const prior = await previewScratch(thread)
@@ -55,7 +60,23 @@ try {
   const [lost] = await Promise.all([fresh.approve(), fresh.approve()])
   assert.match(lost, /unconfirmed/i)
   assert.equal((await previewScratch(thread)).approve, undefined)
+  scratch = { ...verified, generation: undefined, receipt: retired }
+  assert.deepEqual(await previewScratch(thread), { line: retired.reason }, "a refresh resolves the lost reply")
   assert.deepEqual(writes, [[thread, generation]])
+
+  for (const [version, receipt] of [["b".repeat(64), retired], ["c".repeat(64), uncertain]] as const) {
+    scratch = { ...verified, generation: version, receipt: { ...retired, state: "kept", reason: verified.reason } }
+    const offered = await previewScratch(thread)
+    assert.ok(offered.approve)
+    const result = await offered.approve()
+    scratch = { ...verified, generation: undefined, receipt }
+    const refreshed = await previewScratch(thread)
+    assert.equal(refreshed.approve, undefined)
+    assert.equal(refreshed.line, result)
+    if (receipt.state === "uncertain") assert.match(result, /unconfirmed/i)
+    else assert.equal(result, retired.reason)
+  }
+  assert.deepEqual(writes, [generation, "b".repeat(64), "c".repeat(64)].map(version => [thread, version]))
 } finally {
   Reflect.deleteProperty(globalThis, "window")
 }

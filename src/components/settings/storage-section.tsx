@@ -15,6 +15,7 @@ import { bringBackWorktree, saveWorktreeRetention } from "@/state/worktrees"
 import type { WorktreeRetentionEdit, WorktreeRetentionReport } from "@mako/host/contracts/thread-worktrees"
 import { localWords } from "@mako/protocol/computer-words"
 import { syncStatus, useSyncStatus } from "@/state/sync-status"
+import { DoneScratchReview } from "./done-scratch-review"
 
 /** How often the section reads the report while a preview or a removal runs behind it. */
 const FOLLOW_MS = 1500
@@ -232,6 +233,8 @@ export function StorageSection() {
 
         {failure ? <MendLine mend={failure} className="pt-2" /> : null}
       </section>
+
+      <DoneScratchReview />
 
       {report ? (
         <StorageRetention

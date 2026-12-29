@@ -152,8 +152,13 @@ a .keep file, unresolved activity or an unknown open-file reading stops removal.
 The scratch result in the preview is independent of the checkout. A fresh Done or
 approved review checks again. A previous Done gives no permission for a new attempt.
 
-For an already Done Thread, a local preview can also offer a separate one-time
-choice to remove just the verified fixtures, even with automatic cleanup off.
+In the desktop app, open Settings → Maintenance → Review storage. Under
+**Benchmark copies in Done Threads**, choose a local Done Thread and select
+**Preview copies**. The preview shows the allocation of verified synthetic
+index copies for that Thread and its closed Fins. Free space may change by
+less. **Remove copies** applies only to that preview, even with automatic
+cleanup off. If the result is unconfirmed, **Refresh** reads it again without
+repeating the removal.
 `mako:done-scratch-approve` binds that choice to the exact mark, owner activity,
 retention settings, registered roots and file identities in the preview. It
 checks them again and claims the generation once before removing anything.
