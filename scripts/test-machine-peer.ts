@@ -30,6 +30,7 @@ for (const sender of ["desktop", "cloud"] as const) {
   const sent: MachinePeerAsk["action"]["kind"][] = []
   let enabled = false
   let revoke = false
+  let receipt: string | undefined
   const mailbox = new ProjectPeers(":memory:")
   const link = (side: "desktop" | "cloud") => machinePeerLink(mailbox, {
     side,
@@ -37,7 +38,11 @@ for (const sender of ["desktop", "cloud"] as const) {
     async post(path, { action }) {
       assert.equal(path, side === "desktop" ? "/v1/accounts/" + contact.account + "/project-peer" : "/v1/machines/" + contact.cloud.machine + "/project-peer")
       sent.push(action.kind)
-      if (action.kind === "send") throw new Error("Lost reply")
+      if (action.kind === "send") {
+        assert.equal(action.message.clientKey, message.clientKey)
+        if (!receipt) throw new Error("Lost reply")
+        return Response.json(receipt)
+      }
       if (action.kind === "take") {
         if (revoke) enabled = false
         return Response.json({ ticket, message })
@@ -57,6 +62,13 @@ for (const sender of ["desktop", "cloud"] as const) {
   assert.equal(await reader.send(recipient, { ...message, to: from.threadId }, () => true), "access")
   assert.equal(await writer.send(from, message, () => true), "unknown")
   assert.deepEqual(sent, ["probe", "probe", "send"])
+  for (const result of [retired, "too_large"]) {
+    receipt = result
+    const before = sent.length
+    assert.equal(await writer.send(from, message, () => true), result)
+    assert.deepEqual(sent.slice(before), ["probe", "send"])
+  }
+  receipt = undefined
   const scope = peerScope(recipient, { ...view, threads: [...view.threads, { threadId: message.to, title: "to" }] })
   revoke = true
   assert.equal(await reader.listen(), "access")
